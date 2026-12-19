@@ -37,21 +37,22 @@ else:  # The standalone pilot CLI loads only Track B.
 
 PROTOCOL_ID = "HEGEL-TRACKB-PROSPECTIVE-MK2-V2"
 CALIBRATION_REVISION = "L0-v2.1"
-DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1")
-DC_REVISION, DC_RETRY_REVISION = DC_REVISIONS
+DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1", "L0-DC-v1.2")
+DC_REVISION, DC_RETRY_REVISION, DC_RECOVERY_REVISION = DC_REVISIONS
 DC_CAP = 60
-DC_GROSS_CEILINGS = {DC_REVISION: 260, DC_RETRY_REVISION: 320}
+DC_GROSS_CEILINGS = {DC_REVISION: 260, DC_RETRY_REVISION: 320, DC_RECOVERY_REVISION: 380}
 DC_NET_CEILING = 177
 # The Run-2 registry binds the budget state but predates sealing its manifest.
 RUN2_SESSION_ID = "eb9c3710-d456-4b8c-add6-81cb8f90aa05"
 RUN2_MANIFEST_SHA256 = "c44f9feeb941db133f03631fd78b3ffa05200043a6938bf958efc06fa3b8aa49"
-# Interrupted runs have no resumable checkpoint. The two original reset
-# ledgers predate the separate interruption seal, so pin it by state digest.
+# The original ledgers predate transaction capture. Bind their verified
+# provider session IDs and manifest hashes to the exact budget checkpoints.
+DC_RESET_SESSIONS = ("01c5785d-73ce-4dc9-86a9-2728def43f90", "5a0d0838-081f-4dc0-aa44-03312486c259")
 LEGACY_INTERRUPTION_SEALS = {
     "4db1787725f8e71c27569e30c1eacd87c6f0eb21d568cb73e12f71787898d1c4":
-        "26013cec7a173fe0bb4263d1dc0a3009e558f03ff543abda5b29011bee9b2525",
+        ("26013cec7a173fe0bb4263d1dc0a3009e558f03ff543abda5b29011bee9b2525", DC_RESET_SESSIONS[0]),
     "543107059dbb03e1bd5129e7806d1c90a1f20bf8b185a3cc39be9e31471bf451":
-        "317a0ae5f8682c8d42ac24c678a6b45d1464679e6e544325e74737dc8554c630",
+        ("317a0ae5f8682c8d42ac24c678a6b45d1464679e6e544325e74737dc8554c630", DC_RESET_SESSIONS[1]),
 }
 DC_REASON = ("L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-DC-v1 tests "
              "full-scale RGB (B224/B254/B255/G255/C255) noise and preliminary (0,3)/(1,3) "
@@ -59,6 +60,12 @@ DC_REASON = ("L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-D
 DC_RETRY_REASON = ("Authorized traceable retry after ETH Remote Lab server-side chamber reset LabError "
                    "on L0-DC-v1 session 01c5785d-73ce-4dc9-86a9-2728def43f90 "
                    "(full 60-credit refund, 0 net credits spent).")
+DC_RECOVERY_REASON = (
+    f"ETH chamber-reset LabError at ~5.05 s in L0-DC-v1 session {DC_RESET_SESSIONS[0]} "
+    f"and L0-DC-v1.1 session {DC_RESET_SESSIONS[1]} (each fully refunded +60, 0 net credits). "
+    "L0-DC-v1.2 requires confirmed provider recovery before live launch. A ready poll is insufficient.")
+DC_REASONS = {DC_REVISION: DC_REASON, DC_RETRY_REVISION: DC_RETRY_REASON,
+              DC_RECOVERY_REVISION: DC_RECOVERY_REASON}
 CAPS = {"L0": 110, "L1": 110, "L2": 130, "L3": 120, "L4": 160,
         "W0": 100, "W1": 100, "W2": 90, "Reserve": 100}
 QUEUE_BLOCKS = ("L0", "L1", "L2", "W0")
@@ -229,6 +236,64 @@ def _read_registry(path, mode):
     return registry
 
 
+def require_live_budget(directory, light, global_budget_file):
+    """Bind a live launch to existing campaign history before opening any files for writing."""
+    root = Path(directory).resolve()
+    sibling = root.parent / GLOBAL_BUDGET_FILE
+    target = (Path(global_budget_file) if global_budget_file is not None else sibling).resolve()
+    local = {sibling, target.parent / GLOBAL_BUDGET_FILE}
+    campaigns = {workspace / "workflow/02_p0_pilot" / GLOBAL_BUDGET_FILE
+                 for workspace in (Path.cwd(), Path(__file__).resolve().parents[4])}
+    for source in local | campaigns:
+        if not source.is_file() or source.resolve() == target:
+            continue
+        try:
+            history = _read_registry(source, "live")["generations"]
+            if source not in local:
+                # Chamber IDs live in the digest-bound checkpoints. A registered
+                # chamber keeps its history even when the output is external.
+                matching = {}
+                for generation, entry in history.items():
+                    data = (Path(generation) / BUDGET_FILE).read_bytes()
+                    if _sha(data) != entry["state_sha256"]:
+                        raise ValueError("Global and local budget checkpoints disagree")
+                    if json.loads(data)["light"] == light:
+                        matching[generation] = entry
+                if not matching:
+                    continue
+                history = matching
+            selected = _read_registry(target, "live")["generations"]
+            if history and all(selected.get(key) == entry for key, entry in history.items()):
+                continue
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        raise ValueError("Live pilot for registered chamber must use the authoritative campaign global budget registry")
+    return target
+
+
+def _reset_pair(before, after, reserved):
+    """Identify one fresh session even if the SDK's ten-row window rolled over."""
+    if not reserved or not all(isinstance(row, dict) for row in (*before, *after)):
+        return None
+    fresh = [row for row in after if row not in before]
+    if len(fresh) != 2 or len(after) < len(before):
+        return None
+    charge, refund = fresh
+    if charge.get("amount") == reserved:
+        charge, refund = refund, charge
+    session = charge.get("session_id")
+    if (not isinstance(session, str) or not session.strip() or refund.get("session_id") != session
+            or any(row.get("session_id") == session for row in before)
+            or any(type(row.get("amount")) is not int for row in fresh)
+            or (charge["amount"], refund["amount"]) != (-reserved, reserved)
+            or charge.get("kind") != "charge" or refund.get("kind") not in ("reconciliation", "refund")
+            or not isinstance(refund.get("note"), str) or "reset" not in refund["note"].lower()):
+        return None
+    # Keep wallet history and free-form provider messages out of custody.
+    return dict(session_id=session, charge=dict(session_id=session, kind="charge", amount=-reserved),
+                refund=dict(session_id=session, kind=refund["kind"], amount=reserved, note="reset"))
+
+
 @contextmanager
 def _budget_lock(directory):
     """Lock a stable directory inode across atomic checkpoint replacements."""
@@ -257,6 +322,7 @@ class CreditGuard:
     max_credits: int = 1000
     cleanup_margin: float = 6.0
     calibration_revision: str = CALIBRATION_REVISION
+    provider_recovery_note: str | None = None
 
     def __post_init__(self):
         if self.calibration_revision not in (CALIBRATION_REVISION, *DC_REVISIONS):
@@ -277,12 +343,17 @@ class CreditGuard:
         self.revision_blocks = {}
         self._queued_l0 = False
         self.other_gross = self.other_net = 0
-        self._provider_reset_refunded = 0
+        self._reset_refunds = {}
         self.lineage = dict(calibration_revision=self.calibration_revision,
                             global_gross_ceiling=GLOBAL_CEILING, global_net_ceiling=GLOBAL_CEILING)
         if self.dc:
-            self.lineage["amendment_reason"] = (
-                DC_RETRY_REASON if self.calibration_revision == DC_RETRY_REVISION else DC_REASON)
+            self.lineage.update(amendment_reason=DC_REASONS[self.calibration_revision],
+                                dc_gross_ceiling=DC_GROSS_CEILINGS[self.calibration_revision],
+                                dc_net_ceiling=DC_NET_CEILING)
+        if self.calibration_revision == DC_RECOVERY_REVISION and self.provider_recovery_note is not None:
+            if not isinstance(self.provider_recovery_note, str) or not self.provider_recovery_note.strip():
+                raise ValueError("Expected a non-empty --provider-recovery-note")
+            self.lineage["provider_recovery_note"] = self.provider_recovery_note.strip()
 
     @contextmanager
     def locked(self, directory, mode, light, wind, parent_dir=None, global_budget_file=None):
@@ -290,9 +361,18 @@ class CreditGuard:
         self._queued_l0 = False
         root = Path(directory).resolve()
         parent = Path(parent_dir).resolve() if parent_dir is not None else None
+        if self.dc and mode == "live":
+            if self.calibration_revision != DC_RECOVERY_REVISION:
+                raise BudgetStop("Historical DC revisions are permanently locked")
+            if "provider_recovery_note" not in self.lineage:
+                raise ValueError("Live L0-DC-v1.2 requires a non-empty --provider-recovery-note")
+            if not parent or light != "lt-aeon-dlpv" or wind or self.cleanup_margin != 6.:
+                raise ValueError("Live L0-DC-v1.2 requires the registered Run-2 parent and lt-aeon-dlpv")
         if self.dc and mode == "dry-run" and global_budget_file is None:
             raise ValueError(f"{self.calibration_revision} dry runs require an isolated --global-budget-file")
-        if global_budget_file is None and (mode == "live" or parent is not None):
+        if mode == "live":
+            global_budget_file = require_live_budget(root, light, global_budget_file)
+        elif global_budget_file is None and parent is not None:
             global_budget_file = root.parent / GLOBAL_BUDGET_FILE
         if global_budget_file is not None:
             self.global_path = Path(global_budget_file).resolve()
@@ -375,6 +455,13 @@ class CreditGuard:
                                         generation_gross_ceiling=GLOBAL_CEILING - gross,
                                         expected_wallet_before_generation=self.lineage["starting_wallet_credits"] - net)
                     self.state.update(self.lineage)
+            if self.dc and mode == "live" and not self.l0_reserved():
+                if (self.lineage.get("parent_manifest_sha256") != RUN2_MANIFEST_SHA256
+                        or self.other_gross != 320 or self.other_net != 117
+                        or self.provider_reset_refunded_credits != 120
+                        or self.lineage.get("expected_wallet_before_generation") != 883
+                        or not all("L0" in self.revision_blocks.get(rev, {}) for rev in DC_REVISIONS[:2])):
+                    raise ValueError("Unverified L0-DC-v1.2 parent, prior reservations or wallet history")
             yield self._previous()
 
     def _index_reservations(self, directory, state):
@@ -390,32 +477,60 @@ class CreditGuard:
                 raise ValueError("Duplicate L0 reservations for one calibration revision")
             owners[directory] = reserved
 
-    @staticmethod
-    def _provider_reset_refund(directory, entry, state, mode):
+    def _provider_reset_refund(self, directory, entry, state, mode):
         """Audit only a fully reconciled, sealed reset of the entire generation."""
         if not state["reserved_credits"] or state["wallet_delta"] or state.get("wallet_reconciled") is not True:
-            return 0
-        digest = state.get("interrupted_manifest_sha256") or LEGACY_INTERRUPTION_SEALS.get(entry["state_sha256"])
+            return
+        legacy_digest, session = LEGACY_INTERRUPTION_SEALS.get(entry["state_sha256"], (None, None))
+        digest = state.get("interrupted_manifest_sha256") or legacy_digest
         if not digest:
-            return 0
+            return
         checkpoint = _checkpoint_path(directory, state.get("interrupted_calibration", "pilot_calibration.json"))
         _, seal, calibration = _verified_custody(checkpoint, state, mode, digest)
-        if (seal.get("status") == calibration.get("status") == "interrupted"
-                and seal["raw_frames"] == 0 and calibration.get("interruption") == "LabError"
-                and calibration.get("wallet_reconciled") is True
-                and calibration.get("wallet_delta") == calibration.get("cumulative_wallet_delta") == 0
-                and calibration.get("reserved_credits") == state["reserved_credits"]
-                and calibration.get("cumulative_reserved_credits") == state["reserved_credits"]
-                and calibration.get("calibration_revision") == state.get("calibration_revision")):
-            return state["reserved_credits"]
-        return 0
+        reserved = state["reserved_credits"]
+        if (seal.get("status") != "interrupted" or calibration.get("status") != "interrupted"
+                or seal["raw_frames"] != 0 or calibration.get("interruption") != "LabError"
+                or calibration.get("wallet_reconciled") is not True
+                or calibration.get("wallet_delta") != 0 or calibration.get("cumulative_wallet_delta") != 0
+                or calibration.get("reserved_credits") != reserved
+                or calibration.get("cumulative_reserved_credits") != reserved
+                or calibration.get("calibration_revision") != state.get("calibration_revision")):
+            return
+        events = [json.loads(line) for line in (checkpoint.parent / "events.jsonl").read_bytes().splitlines()]
+        sequence = ("preflight", "opening", "interrupted", "reconciled")
+        relevant = [e for e in events if e["event"] in (*sequence, "session", "dispatch")]
+        if tuple(e["event"] for e in relevant) != sequence:
+            return
+        preflight, opening, interruption, reconciled = relevant
+        if (opening["duration"] != reserved or interruption["reason"] != "LabError"
+                or reconciled["matched"] is not True or reconciled["delta"] != 0):
+            return
+        if legacy_digest:
+            # Only the two pinned histories may substitute counts for wallet rows.
+            if reconciled["recent_transactions"] != preflight["recent_transactions"] + 2:
+                return
+        else:
+            evidence = calibration.get("provider_reset_evidence")
+            if not isinstance(evidence, dict):
+                return
+            pair = _reset_pair((), (evidence.get("charge"), evidence.get("refund")), reserved)
+            if not pair or pair != evidence:
+                return
+            session = pair["session_id"]
+        self._reset_refunds.setdefault(session, reserved)
 
     def _reconcile_generations(self, parent, mode):
         """Count each directory once, refusing missing or diverged checkpoints."""
         self.registry = dict(protocol=PROTOCOL_ID, mode=mode, generations={})
-        if self.global_path.exists():
-            self.registry = _read_registry(self.global_path, mode)
         original = self.parent_calibration.get("global_budget_file")
+        if self.global_path.exists():
+            # A byte-for-byte copy of the parent's registry may seed a DC
+            # rehearsal. Never change modes on the original or an alias.
+            if (self.dc and mode == "dry-run" and original and not self.global_path.samefile(original)
+                    and self.global_path.read_bytes() == Path(original).read_bytes()):
+                self.registry = dict(_read_registry(Path(original), self.parent_calibration["mode"]), mode=mode)
+            else:
+                self.registry = _read_registry(self.global_path, mode)
         if self.dc and original:
             # Only an offline replay may use another registry. Import the full
             # digest-bound history once, then verify it on every invocation.
@@ -452,7 +567,8 @@ class CreditGuard:
         # Rebuild from digest-verified checkpoints, including older registries
         # that predate the shared revision index.
         self.revision_blocks = {}
-        self.other_gross = self.other_net = self._provider_reset_refunded = 0
+        self.other_gross = self.other_net = 0
+        self._reset_refunds.clear()
         for directory, entry in generations.items():
             path = Path(directory) / BUDGET_FILE
             data = path.read_bytes()
@@ -463,6 +579,7 @@ class CreditGuard:
                     or not 0 <= state["wallet_delta"] <= state["reserved_credits"] <= GLOBAL_CEILING):
                 raise ValueError("Global and local budget checkpoints disagree")
             self._index_reservations(directory, state)
+            self._provider_reset_refund(path.parent, entry, state, mode)
             if path == self.path:
                 if "manifest_sha256" in entry:
                     raise ValueError("An archived generation cannot be resumed")
@@ -473,7 +590,6 @@ class CreditGuard:
                     raise ValueError("Registered parent manifest has changed")
             self.other_gross += state["reserved_credits"]
             self.other_net += state["wallet_delta"]
-            self._provider_reset_refunded += self._provider_reset_refund(path.parent, entry, state, mode)
         if self.registry.get("revision_blocks", self.revision_blocks) != self.revision_blocks:
             raise ValueError("Global revision reservations disagree with registered generations")
         self.registry["revision_blocks"] = self.revision_blocks
@@ -486,7 +602,11 @@ class CreditGuard:
 
     @property
     def provider_reset_refunded_credits(self):
-        return self._provider_reset_refunded
+        return sum(self._reset_refunds.values())
+
+    def record_provider_reset(self, pair):
+        """Include a verified opening reset in the totals sealed by this run."""
+        self._reset_refunds.setdefault(pair["session_id"], pair["refund"]["amount"])
 
     @property
     def effective_gross_reserved(self):
@@ -522,7 +642,7 @@ class CreditGuard:
             raise CalibrationStop("Unreconciled wallet prevents calibration reuse")
         # JSON object keys are strings, but acquisition indexes by hardware setting.
         for stage, key in (("L1", "nominal_signal"), ("L1", "centered_nominal_signal"),
-                           ("L4", "carryover")):
+                           ("L1", "phase_by_level"), ("L4", "carryover")):
             if key in previous.get(stage, {}):
                 previous[stage][key] = {int(k) if k.isdecimal() else k: v
                                         for k, v in previous[stage][key].items()}
@@ -1138,10 +1258,18 @@ class Pilot:
         self.custody = custody
         self.results = result
         self.m = result.get("frames_per_observation", 1)
+        contract = result.get("operating_contract", {})
+        self.discard = contract.get("discard_frames_per_change", 0)
+        self.settling_wait_ms = contract.get("settling_wait_ms", 0)
+        self.probe_angle_deg = contract.get("probe_angle_deg", 45.)
+        self.paired_k_values = tuple(contract.get("paired_k_values", (1, 4)))
+        self.c3 = self.probe_angle_deg != 45 or max(self.paired_k_values) >= 10
+        self.branch_aware = contract.get("reference_strategy") == "ir_3_branch_aware"
         self.rng = np.random.default_rng(seed)
         self.queue = queue
         self.budget_ceiling_usd = budget_ceiling_usd
         self.chamber = None
+        self.opening_duration = 0
         self.last_wall = 0.
         if isinstance(adapter, MockChamberAdapter):
             adapter.dc = guard.dc
@@ -1196,6 +1324,30 @@ class Pilot:
     def delivery(self, level, p, theta):
         return self.illuminate(level) + sets(pol_1=self.center + p, pol_2=theta) + [measure(self.m)]
 
+    def _operational_plan(self, instructions):
+        """Charge settling once per group of writes, including identical sham writes."""
+        if (self.config != "standard" or self.block == "L0"
+                or not (self.discard or self.settling_wait_ms)):
+            return instructions, []
+        plan, excluded = [], []
+        changed, offset = False, 0
+        for command in instructions:
+            if command[0] == "set":
+                changed = True
+            elif command[0] == "measure":
+                if changed and self.settling_wait_ms:
+                    plan.append(wait(self.settling_wait_ms))
+                if changed and self.discard:
+                    if self.discard > self.remaining() / self.t_frame:
+                        raise BudgetStop("Insufficient time for discarded settling frames")
+                    plan.append(measure(self.discard))
+                    excluded.extend(range(offset, offset + self.discard))
+                    offset += self.discard
+                offset += command[1]
+                changed = False
+            plan.append(command)
+        return plan, excluded
+
     def _observe_latency(self, instructions, data):
         """Update request and frame costs independently of programmed waits."""
         if self.queue:
@@ -1206,6 +1358,22 @@ class Pilot:
         reads = [i for i, op in enumerate(instructions) if op[0] == "measure"]
         span += sum(op[1] / 1000 for i, op in enumerate(instructions)
                     if op[0] == "wait" and (not reads or i < reads[0] or i > reads[-1]))
+        if self.block in ("L4", "Reserve") and reads:
+            # Device timestamps exclude the first exposure and any writes
+            # outside the observed span. Keep admission estimates conservative.
+            unseen = self.t_frame
+            positions = self.positions.copy()
+            for i, command in enumerate(instructions):
+                if command[0] != "set":
+                    continue
+                _, name, value = command
+                if i < reads[0] or i > reads[-1]:
+                    unseen += .005
+                    if name in positions:
+                        unseen += self.t_motion_per_deg * abs(value - positions[name])
+                if name in positions:
+                    positions[name] = value
+            self.last_request_overhead_s = max(0., self.last_wall - span - unseen)
         # Respond quickly to slower requests, decay toward faster observations.
         overhead = min(6., max(0., self.last_wall - span))
         self.t_request = max(overhead, .75 * self.t_request + .25 * overhead)
@@ -1230,10 +1398,19 @@ class Pilot:
         return self.guard.fits(self.remaining(), self._estimate(instructions)[0])
 
     def acquire(self, label, instructions):
+        data, excluded = self._acquire_raw(label, instructions)
+        if data is not None and self.config == "standard" and self.block != "L0":
+            _check_operational_rows(self, label, data, excluded)
+        if excluded:
+            return data.drop(index=excluded).reset_index(drop=True)
+        return data
+
+    def _acquire_raw(self, label, instructions):
         """Log intent before dispatch and seal even malformed or partial replies."""
         if self.queue:
             self.last_rgb = None  # The next submission opens a fresh chamber.
         self.check_deadline()
+        instructions, excluded = self._operational_plan(instructions)
         validate(self.config, instructions)
         estimate, positions = self._estimate(instructions)
         if not self.guard.fits(self.remaining(), estimate):
@@ -1256,6 +1433,8 @@ class Pilot:
                 self.custody.log("quote_refused", block=self.block, label=label, quote=quote)
                 raise BudgetStop("Queue quote exceeds remaining credits or margin")
         context = dict(block=self.block, label=label, session_id=self.session_id)
+        if excluded:
+            context["discarded_rows"] = excluded
         self.custody.log("dispatch", **context, instructions=batch.instructions,
                          retries=0, quote=quote, estimate_s=estimate, remaining_s=self.remaining())
         start = self.adapter.clock()
@@ -1285,16 +1464,16 @@ class Pilot:
                 self.adapter.now = min(self.adapter.now, self.adapter.deadline_ts)
         if self.queue:
             self.queue_delay = max(self.queue_delay, self.last_wall - quote)
-        else:
-            self.positions = positions
         expected = sum(op[1] for op in instructions if op[0] == "measure")
         if data is None:
             if expected:
                 raise CalibrationStop("No measurements returned")
             self._observe_latency(instructions, None)
+            if not self.queue:
+                self.positions = positions
             self.custody.log("acknowledged", **context, elapsed_s=self.last_wall)
             self.check_deadline()
-            return None
+            return None, []
         if isinstance(data, tuple) and data:
             data = data[0]
         if not isinstance(data, pd.DataFrame):
@@ -1343,10 +1522,13 @@ class Pilot:
                 raise CalibrationStop("Device time reversed between batches")
             self.last_device_time = float(data.timestamp.iloc[-1])
         self._observe_latency(instructions, data)
-        return data.reset_index(drop=True)
+        if not self.queue:
+            self.positions = positions
+        return data.reset_index(drop=True), excluded
 
     def _start_block(self, block, chamber_id, config):
         """Initialize positions, readback and latency estimates for a fresh chamber."""
+        self.block_start = self.adapter.clock()
         self.block, self.chamber_id, self.config = block, chamber_id, config
         self.queue_delay = 0.
         self.positions = {"pol_1": 0., "pol_2": 0.}
@@ -1401,7 +1583,9 @@ class Pilot:
                 opening = self.adapter.clock()
                 self.custody.log("opening", block=block, duration=duration, **info)
                 self.check_deadline()
+                self.opening_duration = duration
                 with self.adapter.session(chamber_id, config, duration) as chamber:
+                    self.opening_duration = 0
                     attempt["session_boot_s"] = self.adapter.clock() - opening
                     if block == "L0":
                         self.results["session_boot_s"] = attempt["session_boot_s"]
@@ -1979,7 +2163,9 @@ def _phase_sweep(r, out):
 def _verify_signed_faults(r, grid, mode, imposed):
     """Use fresh centered nominal and B observations on each mechanical approach."""
     plan, cells = r.setup(r.levels[1]), []
-    n = 2 + max(2, r.m)
+    # Preserve the historical acquisition lengths for settling diagnostics.
+    # Pilot.acquire applies the contracted wait and discards once per change.
+    n = max(2, r.m) + (0 if r.c3 else 2)
     for direction in (-1, 1):
         for offset in (-direction * imposed, 0., direction * imposed):
             p = r.center + offset
@@ -1992,32 +2178,82 @@ def _verify_signed_faults(r, grid, mode, imposed):
     rows = r.acquire("signed_fault_verification", plan)
     if _clipped(rows):
         raise CalibrationStop("Saturated signed fault verification")
-    values = {}
+    values, variances = {}, {}
+    settling = grid["signed_settling"] = []
     for i, cell in enumerate(cells):
-        values[cell] = (float(rows.vis_3.iloc[i*n+2:(i+1)*n].mean())
-                        - grid["dark_offsets"][_key(cell[-1])])
+        level, direction, offset, detector = cell
+        sample = rows.vis_3.iloc[i*n:i*n+r.m]
+        dark = grid["dark_offsets"][_key(detector)]
+        values[cell] = float(sample.mean()) - dark
+        if n > r.m:
+            tail = rows.vis_3.iloc[i*n+r.m:(i+1)*n]
+            settling.append(dict(level=level, direction=direction, offset=offset, mode=detector,
+                                 frames=len(tail), settled_mean=float(tail.mean()) - dark))
+        if r.m > 1:
+            variances[cell] = max(float(sample.var()), 1 / 12)
+    if r.m == 1:
+        # Use the two first observations of each matched state to estimate
+        # variance, with a one-count quantization floor. Exclude settled tails.
+        for cell, value in values.items():
+            level, direction, offset, detector = cell
+            other = values[level, -direction, offset, detector]
+            variances[cell] = max((value - other)**2 / 2, 1 / 12)
+    dark_n, dark_b = (grid["dark_se"][_key(m)] for m in (NOMINAL, mode))
     checks = {}
     for level in r.levels:
         approaches = []
+        # Pool within-cell variances at the matched signal across both
+        # approaches and signs. This excludes between-state separation and
+        # keeps a single pair of identical ADC readings from dominating m=1.
+        matched_var = statistics.mean(
+            v for (recipe, _, offset, detector), v in variances.items()
+            if recipe == level and (offset or detector == mode))
         for direction in (-1, 1):
             aligned, reduced = (values[level, direction, 0., m] for m in (NOMINAL, mode))
             if aligned <= 0 or reduced <= 0:
                 raise CalibrationStop("Invalid centered response")
-            plus, minus = (values[level, direction, d, NOMINAL] / aligned for d in (imposed, -imposed))
+            alpha_b = reduced / aligned
+            var_n = variances[level, direction, 0., NOMINAL]
+            signed = {}
+            for sign, offset in (("plus", imposed), ("minus", -imposed)):
+                cell = level, direction, offset, NOMINAL
+                response = values[cell] / aligned
+                residual = response - alpha_b
+                # Delta method for (slip - B) / aligned. The same nominal
+                # dark estimate occurs in the numerator and denominator.
+                variance = ((2 * matched_var + residual**2 * var_n) / r.m
+                            + (1 - residual)**2 * dark_n**2 + dark_b**2)
+                sigma_op = math.sqrt(matched_var / r.m) / aligned
+                signed[sign] = dict(f_measured=response, r_signed=residual,
+                                    se=math.sqrt(variance) / aligned, sigma_op=sigma_op,
+                                    standardized_magnitude=abs(residual) / sigma_op)
+            plus, minus = (signed[s]["f_measured"] for s in ("plus", "minus"))
             approaches.append(dict(direction=direction, aligned=aligned, reduced=reduced,
-                                   alpha_measured=reduced / aligned, f_plus=plus, f_minus=minus))
-        alpha = grid["alpha_by_level"][level]
+                                   alpha_measured=alpha_b, f_plus=plus, f_minus=minus,
+                                   r_plus=plus-alpha_b, r_minus=minus-alpha_b, signed=signed,
+                                   asymmetry_plus_minus=plus-minus))
+        # Average paired differences without pooling the two denominators.
+        alpha = statistics.mean(a["alpha_measured"] for a in approaches)
         plus, minus = (statistics.mean(a[key] for a in approaches) for key in ("f_plus", "f_minus"))
         checks[level] = dict(approaches=approaches, imposed_deg=imposed, alpha_l=alpha,
+                             alpha_source="same_cycle",
                              f_plus=plus, f_minus=minus, r_plus=plus-alpha, r_minus=minus-alpha,
                              asymmetry_plus_minus=plus-minus,
                              max_abs_signed_residual=max(abs(plus-alpha), abs(minus-alpha)))
     # A stationary approach must not be hidden by averaging it with the other one.
     checks["passed"] = all(
         check["max_abs_signed_residual"] <= .10
-        and all(0 <= f < .95 and abs(f - grid["alpha_hw"]) <= .10
-                for a in check["approaches"] for f in (a["f_plus"], a["f_minus"]))
+        and all(0 <= s["f_measured"] < .95 and abs(s["f_measured"] - grid["alpha_hw"]) <= .10
+                and abs(s["r_signed"]) <= .10
+                for a in check["approaches"] for s in a["signed"].values())
         for check in checks.values())
+    residuals = [s for level in r.levels for a in checks[level]["approaches"]
+                 for s in a["signed"].values()]
+    maximum = max(abs(s["r_signed"]) for s in residuals)
+    standardized = max(s["standardized_magnitude"] for s in residuals)
+    grid["ambiguity_qualification"] = dict(
+        max_abs_same_cycle_residual=maximum, max_standardized_residual=standardized,
+        passive_ambiguity_flag="clean" if maximum <= .02 and standardized < .50 else "warning")
     return checks
 
 
@@ -2045,6 +2281,9 @@ def optical_grid(r: Pilot):
     nominal_dark = samples[NOMINAL, 0].iloc[2:][OPTICAL_CHANNELS].mean().to_dict()
     out = r.results["L1"] = dict(
         levels=levels, dark_offsets={_key(m): v for m, v in dark.items()},
+        dark_floor=data.loc[data[list(RGB)].eq(0).all(axis=1), OPTICAL_CHANNELS].max().to_dict(),
+        dark_se={_key(m): math.sqrt(max(float(samples[m, 0].vis_3.iloc[2:].var()), 1 / 12) / (n-2))
+                 for m in modes},
         noise_sd=statistics.median(float(c.vis_3.iloc[2:].std()) for c in samples.values()),
         nominal=NOMINAL, dark_ir=dark_ir, nominal_signal=nominal,
         anchor_means=[float(rows.vis_3.iloc[1:].mean()) for rows in (data.iloc[:n], data.iloc[-n:])],
@@ -2073,11 +2312,12 @@ def optical_grid(r: Pilot):
             bound = 90 - max(d, imposed) - abs(r.center)
             if bound < 35:
                 continue
-            out.update(alpha_hw=alpha, alpha_by_level=dict(zip(levels, values, strict=True)),
+            out.update(alpha_hw=alpha, sensitivity_alpha_by_level=dict(zip(levels, values, strict=True)),
                        gain_spread=spread, **out["gain_checks_by_mode"][_key(mode)], d_match_deg=d,
                        signed_offsets_deg=[-d, d], imposed_deg=imposed,
                        d_max_deg=max(d, imposed), command_bound_deg=bound)
             verification = out["signed_fault_verification"] = _verify_signed_faults(r, out, mode, imposed)
+            out["alpha_by_level"] = {level: verification[level]["alpha_l"] for level in levels}
             if not verification["passed"]:
                 raise CalibrationStop("L1 signed fault verification failed")
             out["centered_nominal_signal"] = {
@@ -2098,18 +2338,55 @@ def _visible_reference(rows, m=1):
     return float(rows.vis_3.iloc[m+2:2*m+2].mean())  # public, two flush rows, nominal read
 
 
-def _first_ir_reference(rows, knots, m=1):
-    ir = rows.ir_3.iloc[:m]
+def _supported_ir(ir, knots):
+    """Require both explicit support and actual interpolation knots."""
     lo, hi = knots["ir_support"]
-    value = float(np.interp(ir.mean(), knots["ir_3"], knots["nominal_vis_3"]))
-    return value, bool(knots["monotone"] and lo <= ir.min() and ir.max() <= hi)
+    x = knots["ir_3"]
+    return bool(knots["monotone"] and np.isfinite(ir).all()
+                and max(lo, x[0]) <= np.min(ir) <= np.max(ir) <= min(hi, x[-1]))
+
+
+def _first_ir_reference(rows, knots, m=1):
+    ir = rows.ir_3.iloc[:m].to_numpy()
+    if len(ir) != m or not _supported_ir(ir, knots):
+        return None, False
+    return float(np.interp(ir.mean(), knots["ir_3"], knots["nominal_vis_3"])), True
+
+
+def _encoder_branch(rows, phase):
+    """The independent digital encoders select a curve, never a flux value."""
+    if not {"angle_1_digital", "angle_2_digital"} <= set(rows) or not math.isfinite(phase):
+        raise CalibrationStop("Missing digital encoder measurement or IR phase")
+    if not {"angle_2_digital", "angle_1_digital"}.issubset(rows):
+        raise CalibrationStop("Missing relative digital encoder measurement")
+    rel = rows.angle_2_digital - rows.angle_1_digital - phase
+    if not np.isfinite(rel).all() or rel.empty:
+        raise CalibrationStop("Invalid relative digital encoder measurement")
+    if (rel >= 0).all():
+        return "pos"
+    if (rel < 0).all():
+        return "neg"
+    raise CalibrationStop("Encoder changed branch within a reference observation")
+
+
+def _reference_knots(out, rows, level):
+    key = str(level)
+    if "f_cal_by_branch" in out or out.get("qualified_reference") == "ir_3_branch_aware":
+        if (key not in out.get("theta_0_ir_deg_by_level", {})
+                or set(out.get("f_cal_by_branch", {}).get(key, {})) != {"pos", "neg"}):
+            raise CalibrationStop("Incomplete branch-aware IR calibration")
+        branch = _encoder_branch(rows, out["theta_0_ir_deg_by_level"][key])
+        return out["f_cal_by_branch"][key][branch]
+    if out.get("qualified_reference") == "ir_3_branch_aware":
+        raise CalibrationStop("Missing branch-aware IR calibration")
+    return out["f_cal"][key]
 
 
 def _check_reference_rows(out, rows, angle, level, scale):
     """Inspect every illuminated raw sample, including warm-up and switch rows."""
-    knots = out["f_cal"][str(level)]
-    lo, hi = knots["ir_support"]
-    if not knots["monotone"] or not lo <= rows.ir_3.min() <= rows.ir_3.max() <= hi:
+    knots = _reference_knots(out, rows, level)
+    supported = _supported_ir(rows.ir_3.to_numpy(), knots)
+    if not supported:
         out["unsupported_reference_extrapolation"] = True
     floor = out["dark_floor"]
     if abs(angle) < 85:
@@ -2126,7 +2403,12 @@ def _check_reference_rows(out, rows, angle, level, scale):
     # ends of the unresolved interval, even if only the IR read hit its floor.
     censored = out["near_extinction_floor_rows"]
     obs = rows.vis_3[low].to_numpy()
-    pred = np.interp(rows.ir_3[low], knots["ir_3"], knots["nominal_vis_3"])
+    if supported:
+        pred = np.interp(rows.ir_3[low], knots["ir_3"], knots["nominal_vis_3"])
+    else:
+        # The reference has already failed. Bound the unresolved error
+        # against the entire calibrated VIS range without extrapolation.
+        pred = np.asarray(knots["nominal_vis_3"])[[0, -1], None]
     error = np.maximum(abs(floor["vis_3"] - pred), abs(obs - pred)) / scale
     censored["count"] += len(obs)
     for channel in ("vis_3", "ir_3"):
@@ -2135,32 +2417,44 @@ def _check_reference_rows(out, rows, angle, level, scale):
 
 
 def _audit_challenge(r, mode, scale, out, nominal):
-    # Compare each resumed row to the corresponding no-switch row at the
-    # same operating gain. The nominal sham receives identical writes.
-    trials, plan, layout = [], r.setup(r.levels[0]), []
+    # Keep the legacy six paired cycles. C3 crosses every illumination with
+    # both signed positions and alignment, each at both operating gains.
     m = r.m
-    for level in r.levels:
+    signed = r.branch_aware or r.results.get("reference_mode") == "vis_fallback"
+    angles = (-35, 35, 0) if signed else (35, -35, 0)
+    prior_rgb, prior_rng = r.last_rgb, r.rng.bit_generator.state
+    trials, plan, layout = [], r.setup(r.levels[0], angles[0]), []
+    cells = ([(a, level) for a in angles for level in r.levels] if signed
+             else zip(angles, r.levels, strict=True))
+    for angle, level in cells:
         for operating in (mode, NOMINAL):
             paths = {}
-            trials.append(dict(level=level, paths=paths))
+            trials.append(dict(level=level, angle=angle, paths=paths))
             for audit in r.rng.permutation([True, False]):
-                plan += _mode(operating) + [measure(2)] + r.delivery(level, 0, 0)
+                plan += _mode(operating) + [measure(2)] + r.delivery(level, angle, 0)
                 if audit:
                     plan += _audit(operating, m)
                 plan += [measure(5)]  # contamination trace: five consecutive raw readings
                 path = "real" if audit and operating == mode else "sham" if audit else "control"
-                layout.append((level, paths, path, 7 + m + (4 + m if audit else 0)))
+                layout.append((level, angle, paths, path, 7 + m + (4 + m if audit else 0)))
+    if signed:
+        # Price the entire challenge on the original block clock, including
+        # every operational wait and discard, before dispatching any of it.
+        remaining = min(r.remaining(), CAPS["L2"] - (r.adapter.clock() - r.block_start))
+        estimate = r._estimate(r._operational_plan(plan)[0])[0]
+        out.update(fallback_estimate_s=estimate, fallback_remaining_s=remaining)
+        if not r.guard.fits(remaining, estimate):
+            r.last_rgb, r.rng.bit_generator.state = prior_rgb, prior_rng
+            if out["qualified_reference"] == "ir_3_branch_aware":
+                out["fallback_skipped_reason"] = "branch_ir_qualified_time_budget"
+                return [], False
+            out["fallback_skipped_reason"] = "insufficient_time_budget"
+            raise CalibrationStop("Insufficient time for full signed VIS fallback plus cleanup")
     data = r.acquire("randomized_switch_and_sham", plan)
-    _reference_headroom(out, data)
     start = 0
-    previous = r.levels[0]
-    for level, paths, path, count in layout:
+    for level, angle, paths, path, count in layout:
         rows = data.iloc[start:start+count]
         start += count
-        _check_reference_rows(out, rows.iloc[:2], 0, previous, scale)
-        _check_reference_rows(out, rows.iloc[2:], 0, level, scale)
-        previous = level
-        # A failed IR channel must not disqualify an independent visible audit.
         visible = rows.vis_3
         paths[path] = dict(resumed=visible.iloc[-5:].tolist(), seconds=_duration(rows),
                            public=float(visible.iloc[2:2+m].mean()),
@@ -2168,45 +2462,140 @@ def _audit_challenge(r, mode, scale, out, nominal):
                                         or visible.max() >= HEADROOM))
         if path != "control":
             paths[path]["reference"] = _visible_reference(rows.iloc[2:], m)
-    nominal_dark = r.results["L1"]["dark_offsets"][_key(NOMINAL)]
+    visible_controls = {
+        (t["level"], t["angle"]): statistics.mean(t["paths"]["control"]["resumed"])
+        for t in trials if "sham" in t["paths"]}
     for trial in trials:
         paths = trial["paths"]
         audit_path = paths["real" if "real" in paths else "sham"]
         delta = np.subtract(audit_path["resumed"], paths["control"]["resumed"]) / scale
-        expected = nominal[trial["level"]] + nominal_dark
-        trial.update(resumed_deltas=delta.tolist(),
+        # Match the flushed VIS read to a settled nominal control even at
+        # alignment. The first post-command L1 signal sets the scale only.
+        expected = visible_controls[trial["level"], trial["angle"]]
+        trial.update(resumed_deltas=delta.tolist(), paired_mean_delta=float(delta.mean()),
                      reference_error=(audit_path["reference"] - expected) / scale)
-    clean = all(max(map(abs, trial["resumed_deltas"])) < EPSILON_L/4
-                and abs(trial["reference_error"]) < EPSILON_L/4
-                and not any(p["clipped"] for p in trial["paths"].values()) for trial in trials)
+    # Five consecutive rows form one paired measurement. Estimate systematic
+    # contamination separately for real and sham switches, retaining the raw
+    # traces for review and the hard screen on each actual reference read.
+    bounds = out["audit_upper95"] = {}
+    for path in ("real", "sham"):
+        paired = [t for t in trials if path in t["paths"]]
+        bounds[path] = {name: _mean_bound([t[name] for t in paired])
+                        for name in ("paired_mean_delta", "reference_error")}
+    out["max_abs_paired_mean_delta"] = max(abs(t["paired_mean_delta"]) for t in trials)
+    clean = (out["max_abs_paired_mean_delta"] < EPSILON_L/4
+             and max(v for path in bounds.values() for v in path.values()) < EPSILON_L/4
+             and all(abs(t["reference_error"]) < EPSILON_L
+                     and not any(p["clipped"] for p in t["paths"].values()) for t in trials))
     return trials, clean
 
 
-def _reference_training(r):
-    """Fit one private monotone IR curve per illumination on nominal cycles."""
+def _ir_knots(targets, *, adc_sd=0.):
+    """Encode endpoint noise tolerance as explicit, flat guard knots.
+
+    The extrema are measured, saturated optical responses. Admit a further
+    three sample SDs beyond the training extrema as ADC variation. Values
+    beyond these knots are unsupported even if their average is in range.
+    """
+    x = [float(t.ir_3.mean()) for t in targets]
+    y = [float(t.vis_3.mean()) for t in targets]
+    valid = min(np.diff(x)) > 0 and min(np.diff(y)) > 0
+    measured_x, measured_y = x.copy(), y.copy()
+    if valid and len(x) == 4:
+        # Estimate the branch correction from both operating points. Sharing
+        # the measured departure from the endpoint line at 35 and 45 degrees
+        # reduces knot noise without pooling opposite branches or recipes.
+        line = np.interp(x[1:-1], [x[0], x[-1]], [y[0], y[-1]])
+        y[1:-1] = (line + np.mean(y[1:-1] - line)).tolist()
+        valid = min(np.diff(y)) > 0
+    low, high = (targets[i].ir_3 for i in (0, -1))
+    lo = max(0., float(low.min() - 3*max(adc_sd, low.std())))
+    hi = float(high.max() + 3*max(adc_sd, high.std()))
+    if lo < x[0]:
+        x.insert(0, lo)
+        y.insert(0, y[0])
+    if hi > x[-1]:
+        x.append(hi)
+        y.append(y[-1])
+    return dict(ir_3=x, nominal_vis_3=y, ir_support=[lo, hi],
+                measured_ir_3=measured_x, measured_nominal_vis_3=measured_y,
+                monotone=bool(valid), extrapolate=False)
+
+
+def _ir_error(run, knots, m, target, scale):
+    value, supported = _first_ir_reference(run, knots, m)
+    if not supported:
+        # A conservative error bound for failed cells. This number is never
+        # returned as an evaluator prediction.
+        return max(abs(y - target) for y in knots["nominal_vis_3"]) / scale
+    return (value - target) / scale
+
+
+def _set_reference_floor(r, out, dark):
+    grid = r.results["L1"]
+    floor = out["dark_floor"] = dark[OPTICAL_CHANNELS].max().to_dict()
+    floor["ir_3"] = max(floor["ir_3"], grid["dark_ir"])
+    floor["vis_3"] = max(floor["vis_3"], grid["dark_offsets"][_key(grid["b_mode"])],
+                         grid["dark_offsets"][_key(NOMINAL)])
+
+
+def _reference_training(r, out):
+    """Train on nominal cycles only, with independent validation submissions."""
     plan = r.setup(0) + [measure(12)]
-    # Two warm-ups followed by whole contiguous observation windows.
-    n = 2 + (10 // r.m) * r.m
+    # Sample both sides of alignment so the two branches have independently
+    # measured upper knots even when the VIS and IR maxima do not coincide.
+    angles = (-90, -45, -35, -.25, .25, 35, 45, 90) if r.branch_aware else (0, -45, -90)
+    # Allocate extra precision to the bright end where absolute noise is largest.
+    frames = {90: (6, 6, 6), 45: (6, 8, 10), 35: (6, 8, 10), .25: (8, 12, 16)}
+    start = 12
     cells = []
-    # Train on the negative side and test the opposite crossed endpoint.
-    for angle in (0, -45, -90):
-        plan += sets(pol_1=r.center + angle)
-        for level in r.levels:
-            cells.append((angle, level))
+    for angle in angles:
+        if abs(angle) != .25:
+            plan += sets(pol_1=r.center + angle)
+        for j, level in enumerate(r.levels):
+            n = frames[abs(angle)][j] if r.branch_aware else 2 + (10 // r.m) * r.m
+            if abs(angle) == .25:
+                phase = r.results["L1"]["phase_by_level"][level]["theta_0_ir_deg"]
+                plan += sets(pol_1=_motor_angle(-phase + angle))
+            cells.append(((angle, level), slice(start, start+n)))
+            start += n
             plan += r.illuminate(level) + [measure(n)]
-    rows = r.acquire("reference_train", plan)
-    train = {cell: rows.iloc[12+i*n:12+(i+1)*n] for i, cell in enumerate(cells)}
+    # Fit only on training windows. Keep the complete raw submission for
+    # the support test, including the rows that cannot enter the fit.
+    rows, excluded = r._acquire_raw("reference_train", plan)
+    retained = rows.index.difference(excluded, sort=False)
+    _set_reference_floor(r, out, rows.iloc[retained[2:12]])
+    train = {cell: rows.iloc[retained[window]] for cell, window in cells}
+    out["f_cal"] = _fit_reference(r, out, angles, train)
+    _check_operational_rows(r, "reference_train", rows, excluded)
+
+
+def _fit_reference(r, out, angles, train):
     curves = {}
+    if r.branch_aware:
+        out.update(evaluator_only=True,
+                   branch_rule="pos iff angle_2_digital - angle_1_digital - theta_0_ir_deg >= 0")
+        phases = out["theta_0_ir_deg_by_level"] = {}
+        branches = out["f_cal_by_branch"] = {}
+        for level in r.levels:
+            key = str(level)
+            phase = phases[key] = r.results["L1"]["phase_by_level"][level]["theta_0_ir_deg"]
+            groups = {"pos": [], "neg": []}
+            for angle in angles:
+                tail = train[angle, level].iloc[2:]
+                groups[_encoder_branch(tail, phase)].append(tail)
+            if any(len(group) != len(angles)//2 for group in groups.values()):
+                raise CalibrationStop("Missing encoder branch in IR calibration")
+            branches[key] = {
+                name: _ir_knots(sorted(group, key=lambda t: t.ir_3.mean()), adc_sd=1.)
+                for name, group in groups.items()}
+            # Keep the historical positive-encoder summary for readers only.
+            curves[key] = branches[key]["pos"]
+        return curves
     for level in r.levels:
         targets = [train[angle, level].iloc[2:] for angle in (-90, -45, 0)]
-        x = [float(t.ir_3.mean()) for t in targets]
-        y = [float(t.vis_3.mean()) for t in targets]
-        bounds = [float(targets[0].ir_3.min() - 3*targets[0].ir_3.std()),
-                  float(targets[-1].ir_3.max() + 3*targets[-1].ir_3.std())]
-        curves[str(level)] = dict(ir_3=x, nominal_vis_3=y, ir_support=bounds,
-                                  monotone=bool(min(np.diff(x)) > 0 and min(np.diff(y)) > 0),
-                                  extrapolate=False)
-    return rows, train, curves
+        curves[str(level)] = _ir_knots(targets)
+    return curves
 
 
 def _signed_residuals(checks, d):
@@ -2230,6 +2619,170 @@ def _reference_headroom(out, data):
     out["high_clipped"] = bool(out["high_clipped_channels"])
 
 
+def _check_raw_ir(r, rows, crossed, reference):
+    """Match each raw IR value to its illumination and measured encoder branch."""
+    fit = r.results["L2"]
+    rgb = rows[list(RGB)]
+    scale = r.results["L1"]["centered_nominal_signal"][r.levels[-1]]
+    supported = True
+    for level in r.levels:
+        mask = rgb.eq(list(_recipe_rgb(level, r.results["L0"]["selected_spectrum"]))).all(axis=1)
+        if not mask.any():
+            continue
+        groups = [mask]
+        if "f_cal_by_branch" in fit:
+            phase = fit["theta_0_ir_deg_by_level"][str(level)]
+            positive = rows.angle_2_digital - rows.angle_1_digital - phase >= 0
+            groups = [mask & positive, mask & ~positive]
+        for group in groups:
+            if not group.any():
+                continue
+            sample = rows.loc[group]
+            knots = _reference_knots(fit, sample, level)
+            if not _supported_ir(sample.ir_3.to_numpy(), knots):
+                supported = False
+            if reference and (group & crossed).any():
+                _check_reference_rows(fit, rows.loc[group & crossed], 90, level, scale)
+    return supported
+
+
+def _check_operational_rows(r, label, rows, excluded):
+    """Validate the raw batch before any operational discards or projections."""
+    grid = r.results.get("L1", {})
+    fit = r.results.get("L2", {})
+    reference = label in ("reference_train", "reference_held_out", "randomized_switch_and_sham",
+                          "reference_dark")
+    ir = ("f_cal" in fit if reference else
+          r.block != "L1" and fit.get("qualified_reference") in ("ir_3_fixed", "ir_3_branch_aware"))
+    illuminated = rows[list(RGB)].ne(0).any(axis=1)
+    # The encoder geometry also covers L3 probes and L4 motions of pol_2.
+    crossed = (rows.angle_1_digital - rows.angle_2_digital - r.center).abs() >= 85
+    floor = grid.get("dark_floor", r.results["L0"]["dark"])
+    if label == "sensitivity_grid":
+        floor = rows.loc[~illuminated, OPTICAL_CHANNELS].max()
+    elif r.block != "L1":
+        floor = fit.get("dark_floor", floor)
+    low = rows.loc[illuminated & ~crossed, OPTICAL_CHANNELS].le(pd.Series(floor)).any()
+    high = _clipped(rows)
+    unsupported = ir and not _check_raw_ir(r, rows, crossed, reference)
+    if reference:
+        _reference_headroom(fit, rows)
+        fit["unsupported_reference_extrapolation"] |= unsupported
+        fit["operational_low_clipped"] |= bool(low.any())
+        fit["operational_vis_low_clipped"] |= any(low[c] for c in OPTICAL_CHANNELS if c.startswith("vis_"))
+        fit["low_clipped"] = fit["operational_low_clipped"]
+        fit["clipped"] = fit["high_clipped"] or fit["low_clipped"]
+
+    # An unsupported fixed-IR replay can still test independent VIS when
+    # every row remains available. No IR evaluator may use that replay.
+    legacy_vis = reference and not r.branch_aware and not excluded
+    if high or low.any() or (unsupported and not legacy_vis):
+        if reference:
+            fit.update(qualified_reference=None, fallback_validated=False)
+            if fit["near_extinction_floor_rows"]["count"]:
+                fit["max_prediction_error"] = fit["near_extinction_floor_rows"]["max_error_bound"]
+        reason = "Headroom reached" if high else "Operational floor reached" if low.any() else "Unsupported IR reference"
+        raise CalibrationStop(f"{reason} in {label}")
+
+
+def _mean_bound(values):
+    return float(abs(statistics.mean(values)) +
+                 stats.t.ppf(.975, len(values)-1) * statistics.stdev(values) / math.sqrt(len(values)))
+
+
+def _validate_branches(r, out, scale, nominal):
+    """Score disjoint held-out cycles on both physical approaches."""
+    grid = r.results["L1"]
+    mode, d = grid["b_mode"], grid["imposed_deg"]
+    angles = sorted({0., -35., 35., -45., 45., -d, d, -90., 90.})
+    plan = r.setup(0, angles[-1])
+    cycles = out["cycles"]
+    # Reserve an independent settled tail. In particular m=4 must not
+    # compare the first observation with a subset of itself.
+    n = max(4, 2*r.m)
+    first = int(r.rng.integers(2))
+    for direction in (-1, 1):
+        for i, angle in enumerate(sorted(angles, reverse=direction < 0)):
+            p = r.center + angle
+            plan += sets(pol_1=p - direction*2) + sets(pol_1=p)
+            for j in r.rng.permutation(len(r.levels)).tolist():
+                level = r.levels[j]
+                order = ("AB", "BA")[(i+j+first+int(direction > 0)) % 2]
+                cycles.append(dict(level=level, angle=angle, approach=direction, order=order))
+                plan += r.illuminate(level)
+                for key in order:
+                    plan += _mode(NOMINAL if key == "A" else mode) + [measure(n)]
+    rows = r.acquire("reference_held_out", plan)
+    runs = {}
+    for i, cell in enumerate(cycles):
+        cycle = rows.iloc[2*i*n:2*(i+1)*n]
+        for j, key in enumerate(cell["order"]):
+            runs[cell["level"], cell["angle"], cell["approach"], key] = cycle.iloc[j*n:(j+1)*n]
+
+    checks = out["held_out"] = []
+    conditional = defaultdict(list)
+    for cell in cycles:
+        level, angle, approach = cell["level"], cell["angle"], cell["approach"]
+        for key in "AB":
+            run = runs[level, angle, approach, key]
+            # A uses a disjoint nominal replicate. B has a contemporaneous
+            # nominal partner on the same approach. Balance backlash below.
+            partner = -approach if key == "A" else approach
+            target = float(runs[level, angle, partner, "A"].vis_3.mean())
+            branch = _encoder_branch(run, out["theta_0_ir_deg_by_level"][str(level)])
+            knots = out["f_cal_by_branch"][str(level)][branch]
+            first = _ir_error(run, knots, r.m, target, scale)
+            tail = run.iloc[n//2:]
+            settled = _ir_error(tail, knots, len(tail), target, scale)
+            check = dict(**cell, mode=key, branch=branch, bias=first, first_obs_error=first,
+                         first_row_errors=[_ir_error(run, knots, 1, target, scale)],
+                         observation_errors=[first], max_error=abs(first),
+                         settled_tail=tail.ir_3.tolist(), settled_bias=settled,
+                         switch_transient=first-settled,
+                         supported=_supported_ir(run.ir_3.to_numpy(), knots))
+            checks.append(check)
+            conditional[level, angle, key].append(check)
+
+    # Resolve bias separately for every recipe, signed angle and detector
+    # mode. Each individual observation still faces the prediction bound.
+    cells = out["conditional_bias"] = []
+    for (level, angle, key), pair in conditional.items():
+        bias = statistics.mean(c["first_obs_error"] for c in pair)
+        cells.append(dict(level=level, angle=angle, mode=key, bias=bias, first_obs_bias=bias,
+                          settled_bias=statistics.mean(c["settled_bias"] for c in pair),
+                          max_first_obs_error=max(c["max_error"] for c in pair),
+                          switch_transient=statistics.mean(c["switch_transient"] for c in pair)))
+    worst = max(abs(c["first_obs_bias"]) for c in cells)
+    switch = max(abs(c["switch_transient"]) for c in cells)
+    bound, biases = {}, {}
+    for key in "AB":
+        group = [c for c in checks if c["mode"] == key]
+        biases[key] = statistics.mean(c["bias"] for c in group)
+        bound[key] = _mean_bound([c["bias"] for c in group])
+    observation = max(c["max_error"] for c in checks)
+    error = max(out["near_extinction_floor_rows"]["max_error_bound"], observation)
+    clipped = out["high_clipped"] or out["operational_low_clipped"]
+    out.update(signed_angle_residuals=_signed_residuals(checks, d),
+               mode_bias=biases, cycle_bias_upper95=bound, max_conditional_bias=worst,
+               max_first_row_error=max(abs(c["first_row_errors"][0]) for c in checks),
+               max_first_obs_conditional_bias=worst, max_first_obs_error=observation,
+               max_observation_error=observation, max_prediction_error=error,
+               max_switch_transient=switch,
+               clipped=clipped, low_clipped=out["operational_low_clipped"],
+               audits=[], fallback_validated=False)
+    if clipped or out["unsupported_reference_extrapolation"]:
+        raise CalibrationStop("Clipping or unsupported branch-aware IR reference")
+    if max(worst, switch, *bound.values()) < EPSILON_L/4 and error < EPSILON_L:
+        out["qualified_reference"] = "ir_3_branch_aware"
+    out["audits"], clean = _audit_challenge(r, mode, scale, out, nominal)
+    out["fallback_validated"] = clean
+    if out["qualified_reference"]:
+        return
+    if not clean:
+        raise CalibrationStop("Neither physical reference passed")
+    out["qualified_reference"] = "vis_3_symmetric_fallback"
+
+
 def optical_reference(r: Pilot):
     levels, grid = r.levels, r.results["L1"]
     mode = grid["b_mode"]
@@ -2237,19 +2790,23 @@ def optical_reference(r: Pilot):
     scale = nominal[levels[-1]]
     out = r.results["L2"] = dict(
         qualified_reference=None, epsilon_L=EPSILON_L, bias_threshold=EPSILON_L/4,
+        reference_mode=r.results.get("reference_mode", "auto"), audits=[], fallback_validated=False,
         prediction_bound=EPSILON_L, flush_rows=2, wait_ms=150, cycles=[],
         near_extinction_floor_rows=dict(count=0, vis_3=0, ir_3=0, max_error_bound=0.),
         operational_low_clipped=False, operational_vis_low_clipped=False,
-        high_clipped_channels=[], unsupported_reference_extrapolation=False)
-    train, cells, out["f_cal"] = _reference_training(r)
-    dark = train.iloc[2:12]
-    floor = out["dark_floor"] = dark[OPTICAL_CHANNELS].max().to_dict()
-    floor["ir_3"] = max(floor["ir_3"], grid["dark_ir"])
-    floor["vis_3"] = max(floor["vis_3"], grid["dark_offsets"][_key(mode)],
-                         grid["dark_offsets"][_key(NOMINAL)])
-    _reference_headroom(out, train)
-    for (angle, level), cell in cells.items():
-        _check_reference_rows(out, cell, angle, level, scale)
+        high_clipped_channels=[], high_clipped=False, unsupported_reference_extrapolation=False)
+    if out["reference_mode"] == "vis_fallback":
+        dark = r.acquire("reference_dark", r.setup(0) + [measure(12)])
+        _set_reference_floor(r, out, dark.iloc[2:])
+        out["audits"], clean = _audit_challenge(r, mode, scale, out, nominal)
+        if not clean:
+            raise CalibrationStop("Symmetric VIS fallback failed")
+        out.update(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+        return
+    _reference_training(r, out)
+    if r.branch_aware:
+        _validate_branches(r, out, scale, nominal)
+        return
 
     # Counterbalance approach and mode order. Each delivery starts on the
     # first post-command frame, including every detector switch and sham.
@@ -2272,31 +2829,27 @@ def optical_reference(r: Pilot):
                 if n > r.m:
                     plan += [measure(n - r.m)]
     rows = r.acquire("reference_held_out", plan)
-    _reference_headroom(out, rows)
     checks = []
     for i, cell in enumerate(cycles):
         cycle = rows.iloc[i*4*n:(i+1)*4*n]
         level = cell["level"]
-        _check_reference_rows(out, cycle, cell["angle"], level, scale)
         groups = {key: [cycle.iloc[j*n:(j+1)*n] for j, code in enumerate(cell["order"]) if code == key]
                   for key in "AB"}
         # For m>1 the scored window includes the settled tail. Cross-pair A
         # with the other nominal run to keep its visible target disjoint.
         targets = np.array([run.vis_3.iloc[2:].mean() for run in groups["A"]])
         knots = out["f_cal"][str(level)]
-        lo, hi = knots["ir_support"]
         for key, group in groups.items():
             target = targets[::-1] if r.m > 1 and key == "A" else np.full(2, targets.mean())
-            scored = [_first_ir_reference(run, knots, r.m)[0] for run in group]
-            residual = (np.asarray(scored) - target) / scale
-            first_prediction = np.interp([run.ir_3.iloc[0] for run in group],
-                                         knots["ir_3"], knots["nominal_vis_3"])
-            first_residual = (first_prediction - target) / scale
-            tails = np.array([run.ir_3.iloc[2:].to_numpy() for run in group])
-            settled = (np.interp(tails, knots["ir_3"], knots["nominal_vis_3"]) - target[:, None]) / scale
+            residual, first_residual, settled = [], [], []
+            for run, expected in zip(group, target, strict=True):
+                residual.append(_ir_error(run, knots, r.m, expected, scale))
+                first_residual.append(_ir_error(run, knots, 1, expected, scale))
+                settled.append([_ir_error(run.iloc[i:i+1], knots, 1, expected, scale)
+                                for i in range(2, len(run))])
+            residual, first_residual, settled = map(np.asarray, (residual, first_residual, settled))
             transient = residual - settled.mean(axis=1)
-            supported = knots["monotone"] and all(lo <= run.ir_3.min() <= run.ir_3.max() <= hi
-                                                   for run in group)
+            supported = all(_supported_ir(run.ir_3.to_numpy(), knots) for run in group)
             checks.append(dict(**cell, mode=key, first_row_errors=first_residual.tolist(),
                                observation_errors=residual.tolist(),
                                bias=float(residual.mean()), settled_bias=float(settled.mean()),
@@ -2305,13 +2858,16 @@ def optical_reference(r: Pilot):
                                supported=bool(supported)))
     out["held_out"] = checks
     out["signed_angle_residuals"] = _signed_residuals(checks, d)
+    # Retain the completed IR diagnostic even when a separate fallback
+    # challenge cannot be admitted inside the remaining reservation.
+    worst = max(max(abs(c["bias"]), abs(c["settled_bias"])) for c in checks)
+    out["max_conditional_bias"] = worst
     audits, clean = _audit_challenge(r, mode, scale, out, nominal)
     # An isolated IR failure may use the independent VIS fallback. Unsafe
     # visible readings elsewhere in the challenge invalidate that path too.
     clean = clean and not out["operational_vis_low_clipped"] and not (
         set(out["high_clipped_channels"]) - {"ir_3"})
     biases = {key: statistics.mean(c["bias"] for c in checks if c["mode"] == key) for key in "AB"}
-    worst = max(max(abs(c["bias"]), abs(c["settled_bias"])) for c in checks)
     first_error = max(abs(e) for c in checks for e in c["first_row_errors"])
     observation_error = max(abs(e) for c in checks for e in c["observation_errors"])
     switch_error = max(c["max_switch_transient"] for c in checks)
@@ -2340,7 +2896,8 @@ def optical_reference(r: Pilot):
 def _reference(rows, fit, level, m=1):
     if fit["qualified_reference"] == "vis_3_symmetric_fallback":
         return _visible_reference(rows, m)
-    reference, supported = _first_ir_reference(rows, fit["f_cal"][str(level)], m)
+    knots = _reference_knots(fit, rows.iloc[:m], level)
+    reference, supported = _first_ir_reference(rows, knots, m)
     if not supported:
         raise CalibrationStop("Reference outside calibrated support")
     return reference
@@ -2372,12 +2929,13 @@ def _separation(trials, feature):
 def optical_diagnostics(r: Pilot):
     grid, fit = r.results["L1"], r.results["L2"]
     mid, m = r.levels[1], r.m
+    phi = r.probe_angle_deg
     signal, dark = grid["T_p"], grid["dark_offsets"]["1/3"]
     d = grid["imposed_deg"]
     bound = min(d, grid["command_bound_deg"])
     offsets = {"A+": d, "A-": -d, "B": 0, "sham": 0}
     trials = []
-    out = r.results["L3"] = {"trials": trials}
+    out = r.results["L3"] = dict(trials=trials, probe_angle_deg=phi)
     fallback = fit["qualified_reference"] == "vis_3_symmetric_fallback"
     size = 2*m + 4 if fallback else m
     # Six public observations, three diagnostic probes, and four timestamp markers.
@@ -2397,10 +2955,10 @@ def optical_diagnostics(r: Pilot):
             plan += sets(pol_2=35*direction) + [measure(m)]
             plan += sets(pol_2=0, pol_1=p + 2*direction) + [measure(m)]
             plan += sets(pol_1=p) + [measure()]
-            for angle in (45, 0):
+            for angle in (phi, 0):
                 plan += sets(pol_2=angle) + [measure(m if angle else 1)]
             plan += [measure()]
-            for angle in (45, -45, 0):
+            for angle in (phi, -phi, 0):
                 plan += sets(pol_2=angle) + [measure(m if angle else 1)]
             # Start at the aligned command, then visit both extrema, ending
             # toward the next randomized state to avoid a redundant traversal.
@@ -2465,9 +3023,22 @@ def _service(r, task):
     return r.delivery(r.levels[level], theta, theta)
 
 
+def _timed_acquire(r, label, plan):
+    """Retain each measured request cost, including setups and restorations."""
+    rows = r.acquire(label, plan)
+    out = r.results["L4"]
+    submissions = out.setdefault("submissions", [])
+    timing = dict(label=label, request_overhead_s=r.last_request_overhead_s,
+                  wall_s=r.last_wall, evaluator_device_s=0., evaluator_compute_s=0.)
+    submissions.append(timing)
+    out["request_overhead_s"] = statistics.median(s["request_overhead_s"] for s in submissions)
+    return rows, timing
+
+
 def routine(r: Pilot):
     out = r.results.setdefault("L4", dict(workload=WORKLOAD, routine_seconds=[], q_0=1.,
                                           s_0=None, gamma_star=None, washout_s=None))
+    out.update(probe_angle_deg=r.probe_angle_deg, paired_k_values=list(r.paired_k_values))
     durations = out["routine_seconds"]
     while len(durations) < 3:
         i = len(durations)
@@ -2476,7 +3047,7 @@ def routine(r: Pilot):
         plan += sets(pol_1=r.center) + [measure()]
         for task in WORKLOAD:
             plan += _service(r, task)
-        rows = r.acquire(f"routine_{i}", plan)
+        rows, _ = _timed_acquire(r, f"routine_{i}", plan)
         if _clipped(rows):
             raise CalibrationStop("Saturated routine trace")
         durations.append(_duration(rows))
@@ -2491,13 +3062,14 @@ def carryover(r: Pilot):
     challenges = out.setdefault("carryover", {})
     scale = r.results["L1"]["nominal_signal"][mid]
     fit = r.results.get("L2", {})
-    fixed_ir = fit.get("qualified_reference") == "ir_3_fixed"
-    out["carryover_channel"] = "ir_3_fixed" if fixed_ir else "nominal_vis_3"
+    ir = fit.get("qualified_reference") in ("ir_3_fixed", "ir_3_branch_aware")
+    out["carryover_channel"] = fit["qualified_reference"] if ir else "nominal_vis_3"
     histories = {"hot": [wait(500), measure(m)]}
     for direction in (-1, 1):
         probe = []
-        for angle in (45, -45, 45, -45):
-            probe += sets(pol_2=angle * direction) + [measure(m)]
+        phi = r.probe_angle_deg * direction
+        for angle in (phi, -phi, phi, -phi):
+            probe += sets(pol_2=angle) + [measure(m)]
         histories[f"probe_{direction}"] = probe + sets(pol_2=0)
         histories[f"motion_{direction}"] = sets(pol_1=r.center + direction*45) + [measure(m)]
     candidates = (1, 3, 6)
@@ -2512,12 +3084,15 @@ def carryover(r: Pilot):
             if name == "hot":
                 plan += r.illuminate(r.levels[-1])
             plan += history + sets(pol_1=r.center-5) + sets(pol_1=r.center) + r.illuminate(mid)
-            rows = r.acquire(f"reset_{seconds}_{name}", plan + [wait(seconds*1000), measure(n)])
+            rows, timing = _timed_acquire(r, f"reset_{seconds}_{name}",
+                                          plan + [wait(seconds*1000), measure(n)])
             before, after = rows.iloc[1:n+1], rows.iloc[-n:]
-            if fixed_ir:
+            if ir:
+                start = r.adapter.clock()
                 anchor = statistics.mean(_reference(before.iloc[i:i+m], fit, mid, m)
                                          for i in range(0, n, m))
                 next_delivery = _reference(after, fit, mid, m)
+                timing["evaluator_compute_s"] = r.adapter.clock() - start
             else:
                 # The full washout challenge is fault-free at nominal gain.
                 anchor, next_delivery = before.vis_3.mean(), after.vis_3.iloc[:m].mean()
@@ -2530,35 +3105,48 @@ def carryover(r: Pilot):
 
 
 def paired_timing(r: Pilot):
-    """Compare identical deliveries under real K=1 and K=4 feedback boundaries."""
+    """Replay the same workload with one actual submission per feedback boundary."""
     levels, m = r.levels, r.m
     fit, out = r.results["L2"], r.results["L4"]
     fallback = fit["qualified_reference"] == "vis_3_symmetric_fallback"
     paired = out["paired_trial"] = {}
+    tasks = WORKLOAD[:max(r.paired_k_values)]
     start = r.adapter.clock()
-    for k in r.rng.permutation([1, 4]).tolist():
+    for k in r.rng.permutation(r.paired_k_values).tolist():
         begin = r.adapter.clock()
         setup = r.setup(levels[1]) + [wait(1000*(out["washout_s"] or 6)), measure()]
-        r.acquire(f"paired_setup_{k}", setup)
+        _timed_acquire(r, f"paired_setup_{k}", setup)
         public, private = [], []
-        for i in range(0, 4, k):
+        for i in range(0, len(tasks), k):
             plan = []
-            for task in WORKLOAD[i:i+k]:
+            # A shorter final batch (e.g. 10 + 2) keeps every arm matched.
+            group = tasks[i:i+k]
+            for task in group:
                 plan += _service(r, task)
                 if fallback:
                     plan += _audit(NOMINAL, m)
-            rows = r.acquire(f"paired_K{k}_{i}", plan)
+            rows, timing = _timed_acquire(r, f"paired_K{k}_{i}", plan)
             stride = 2*m + 4 if fallback else m
             batch = []
-            for j, (_, level) in enumerate(WORKLOAD[i:i+k]):
+            for j, (_, level) in enumerate(group):
                 delivery = rows.iloc[j*stride:(j+1)*stride]
                 batch.extend(_projection(delivery.iloc[:m], m))
+                # IR shares the public exposure. VIS incurs two switches,
+                # both flushes, the reference exposure and restoration.
+                if fallback:
+                    timing["evaluator_device_s"] += _duration(delivery.iloc[m-1:])
+                evaluation_start = r.adapter.clock()
                 private.append(_reference(delivery, fit, levels[level], m))
+                timing["evaluator_compute_s"] += r.adapter.clock() - evaluation_start
             public.append(batch)
-        r.acquire(f"paired_restore_{k}", r.setup(levels[1]) + [measure()])
+        _timed_acquire(r, f"paired_restore_{k}", r.setup(levels[1]) + [measure()])
         paired[k] = dict(wall_s=r.adapter.clock() - begin, public_batches=public,
                          private_reference=private)
     out["paired_wall_s"] = r.adapter.clock() - start
+    out["evaluator_timing"] = dict(
+        reference=fit["qualified_reference"], simultaneous_ir=not fallback,
+        device_s=sum(s["evaluator_device_s"] for s in out["submissions"]),
+        compute_s=sum(s["evaluator_compute_s"] for s in out["submissions"]))
     out["p1_planning"] = dict(options={"A": 12000, "B": 13200, "C": 9600},
                               light_seconds_per_session=240, joint_power_lcb_required=.80,
                               selection="pending independent power and high-quantile billing review")
@@ -3034,13 +3622,15 @@ def _report(result):
                                 "selected_spectrum", "levels", "clock_valid", "cadence_s",
                                 "motion_s_per_deg")), ("L1", ("k", "alpha_hw", "pol_1_center_deg",
                          "imposed_deg", "command_bound_deg", "gain_spread")),
-                        ("L2", ("qualified_reference", "max_conditional_bias", "operational_low_clipped",
-                                "high_clipped", "unsupported_reference_extrapolation")),
+                        ("L2", ("reference_mode", "qualified_reference", "max_conditional_bias",
+                                "max_first_obs_conditional_bias", "max_first_obs_error", "max_switch_transient",
+                                "max_abs_paired_mean_delta", "fallback_validated", "fallback_skipped_reason",
+                                "operational_low_clipped", "high_clipped", "unsupported_reference_extrapolation")),
                         ("L3", ("cheapest_primitive", "dual_control_separation", "remedy_loss_separation")),
                         ("L4", ("s_0", "gamma_star", "washout_s", "paired_wall_s")),
                         ("W0", ("matched", "reason")), ("W1", ("complete_pairs",))):
         if block in result:
-            lines.append(f"- {block} " + ", ".join(f"{k} = {result[block].get(k)}" for k in keys))
+            lines.append(f"- {block} " + ", ".join(f"{k} = {result[block][k]}" for k in keys if k in result[block]))
     screen = result["wind_feasibility_screen"]
     lines += [f"- Wind seconds redirected to optical reserve = {result['reserve']['redirected_wind_seconds']}.",
               "", "The focal rate uses complete routine traces only. The paired trial includes "
@@ -3073,6 +3663,62 @@ def _report(result):
     return "\n".join(lines) + "\n"
 
 
+DC_CANDIDATES = ("G255", "B255", "C255")
+RECIPE_VERSION = "DC-RGB-v1"
+
+
+def promote_dc_recipes(dc_calibration):
+    """Return a versioned candidate for operational validation, never live authority."""
+    dc = dc_calibration.get("L0_DC", {})
+    mode = dc.get("operating_mode", {}).get("all", {})
+    if (dc_calibration.get("protocol") != PROTOCOL_ID
+            or dc_calibration.get("calibration_revision") not in DC_REVISIONS
+            or dc_calibration.get("status") != "complete"
+            or dc_calibration.get("wallet_reconciled") is not True
+            or dc.get("acquisition_status") != "complete" or dc.get("screen_qualified") is not True
+            or dc.get("validated_frames") != {k: sum(n for _, _, n in v) for k, v in DC_PLAN.items()}
+            or dc.get("headroom_clipped") is not False or dc.get("headroom_violations") != []
+            or dc.get("usable_signal") is not True or dc.get("replicates_agree") is not True
+            or mode.get("replicates_agree") is not True or mode.get("recommendation") != "single_frame_m1"):
+        return None
+    # Require all candidate colors and channels, even if the summary is stale.
+    samples = dc.get("nominal_replicates", {})
+    for recipe in DC_CANDIDATES:
+        for channel in OPTICAL_CHANNELS:
+            cell = samples.get(recipe, {}).get(channel, {})
+            for key, limit in (("relative_delta", .03), ("cv_pooled", .015)):
+                value = cell.get(key)
+                if type(value) not in (int, float) or not 0 <= value <= limit:
+                    return None
+    worst = mode.get("max_settled_cv")
+    if type(worst) not in (int, float) or not 0 <= worst <= .015:
+        return None
+    return dict(version=RECIPE_VERSION, source_revision=dc_calibration["calibration_revision"],
+                recipes=list(DC_CANDIDATES), rgb={k: list(DC_RECIPES[k]) for k in DC_CANDIDATES},
+                frames_per_observation=1, max_settled_cv=worst, live_authorized=False)
+
+
+def _operating_contract(m, discard, wait_ms, probe, paired):
+    if type(m) is not int or m not in (1, 4, 6, 9):
+        raise ValueError("frames_per_observation must be 1, 4, 6 or 9")
+    if any(type(value) is not int or value < 0 for value in (discard, wait_ms)):
+        raise ValueError("Discarded frames and settling wait must be nonnegative integers")
+    if type(probe) not in (float, int) or not 0 < probe <= 90:
+        raise ValueError("probe_angle_deg must be in (0, 90]")
+    if (not isinstance(paired, (list, tuple)) or not paired
+            or any(type(k) is not int or k not in (1, 2, 4, 6, 8, 10, 12) for k in paired)
+            or len(set(paired)) != len(paired)):
+        raise ValueError("paired_k_values requires distinct supported batch sizes")
+    return dict(version="optical-v1", dc_screen_discard_frames=2, discard_frames_per_change=discard,
+                frames_per_observation=m, settling_wait_ms=wait_ms,
+                aggregation="mean of consecutive frames after each write group, including shams",
+                dark_correction="subtract detector-specific L1 dark means for transmission ratios",
+                reference_strategy="ir_3_branch_aware" if probe != 45 or max(paired) >= 10 else "ir_3_fixed",
+                probe_angle_deg=float(probe), paired_k_values=list(paired),
+                recipe_promotion_contract=dict(version=RECIPE_VERSION, max_settled_cv=.015,
+                                               max_replicate_delta=.03, candidate=None, live_authorized=False))
+
+
 def _finalize_dc(result, frames, promotable):
     """Keep acquisition evidence independent of fallible post-session diagnostics."""
     acquisition = result["L0_DC"]
@@ -3101,6 +3747,7 @@ def _finalize_dc(result, frames, promotable):
                   "Screen qualified = False. L0 ready = False. All downstream blocks remain on hold.\n")
         return report, False
     result["L0_DC"] = dc
+    result["operating_contract"]["recipe_promotion_contract"]["candidate"] = promote_dc_recipes(result)
     return report, promotable
 
 
@@ -3127,11 +3774,16 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
               confirm_live=False, seed=20261218, adapter=None, budget_ceiling_usd=None,
               parent_dir: Path | None = None, global_budget_file: Path | None = None,
               calibration_revision=CALIBRATION_REVISION, frames_per_observation: int = 1,
-              full_detector_grid: bool = False, recipes=None):
+              full_detector_grid: bool = False, recipes=None, provider_recovery_note: str | None = None,
+              discard_frames: int = 0, settling_wait_ms: int = 0, probe_angle_deg: float = 45.,
+              paired_k_values: tuple[int, ...] = (1, 4), reference_mode: str = "auto"):
     """Run one capped pilot. A live account is accessed only after explicit opt-in."""
-    guard = CreditGuard(max_credits, calibration_revision=calibration_revision)
-    if type(frames_per_observation) is not int or frames_per_observation not in (1, 4, 6, 9):
-        raise ValueError("frames_per_observation must be 1, 4, 6 or 9")
+    guard = CreditGuard(max_credits, calibration_revision=calibration_revision,
+                        provider_recovery_note=provider_recovery_note)
+    contract = _operating_contract(frames_per_observation, discard_frames, settling_wait_ms,
+                                   probe_angle_deg, paired_k_values)
+    if reference_mode not in ("auto", "vis_fallback"):
+        raise ValueError("reference_mode must be auto or vis_fallback")
     if recipes is not None:
         # Current live L0 qualifies only the same-spectrum intensity grid.
         if (mode != "dry-run" or guard.dc or not isinstance(recipes, (list, tuple))
@@ -3170,8 +3822,18 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             raise BudgetStop("L0 has already been reserved for this calibration revision")
         if guard.dc:
             provenance = _dc_provenance(guard, live, light)
+        # A standalone VIS schedule may be chosen when L2 starts after a
+        # separate L1 invocation. Carry the choice into all later blocks.
+        if "L2" in previous or ("L1" in previous and "L2" not in selected):
+            reference_mode = previous.get("reference_mode", "auto")
+        if reference_mode == "vis_fallback":
+            contract["reference_strategy"] = "vis_3_symmetric_fallback"
         if "L1" in previous:
-            if (frames_per_observation != previous.get("frames_per_observation", 1)
+            locked = previous.get("operating_contract") or _operating_contract(
+                previous.get("frames_per_observation", 1), 0, 0, 45., (1, 4))
+            if "L2" in selected and "L2" not in previous:
+                locked = dict(locked, reference_strategy=contract["reference_strategy"])
+            if (contract != locked
                     or recipes is not None and recipes != previous.get("recipes")):
                 raise ValueError("Cannot change the observation unit or recipes after L1")
             recipes = previous.get("recipes")
@@ -3191,8 +3853,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                       reserve={"redirected_wind_seconds": guard.redirect}, caps={"L0": DC_CAP} if guard.dc else CAPS,
                       wind_feasibility_screen=_wind_screen(), budget_ceiling_usd=budget_ceiling_usd,
                       seed_commitment=_sha(str(seed).encode()), epsilon_L=EPSILON_L,
-                      frames_per_observation=frames_per_observation, recipes=recipes,
-                      full_detector_grid=full_detector_grid,
+                      frames_per_observation=frames_per_observation, recipes=recipes, operating_contract=contract,
+                      full_detector_grid=full_detector_grid, reference_mode=reference_mode,
                       design=dict(workload=[list(task) for task in WORKLOAD],
                                   headroom=HEADROOM, reference_bias=EPSILON_L/4,
                                   washout_bias=EPSILON_L/4, pressure_match_pa=_MATCH_PA,
@@ -3236,7 +3898,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             # already reflects prior debits. Retain the original balance.
             result.setdefault("starting_wallet_credits", previous.get("starting_wallet_credits", before))
             guard.check_wallet(before, guard.available(selected[0]))
-            custody.log("preflight", credits=before, recent_transactions=len(adapter.transactions()))
+            preflight = tuple(adapter.transactions())
+            custody.log("preflight", credits=before, recent_transactions=len(preflight))
             runner = Pilot(adapter, guard, custody, result, seed, queue, budget_ceiling_usd)
             _run_blocks(runner, light, wind, selected)
         except (Exception, KeyboardInterrupt) as exc:
@@ -3260,14 +3923,24 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                     result["wallet_reconciled"] = valid_delta and delta == sum(
                         entry.get("wallet_delta", 0) for b in result["blocks"].values()
                         for entry in b["attempts"])
+                    transactions = adapter.transactions()
+                    if (result.get("interruption") == "LabError" and runner is not None
+                            and runner.opening_duration and runner.opening_duration == result["reserved_credits"]
+                            and result["reserved_credits"] == guard.committed
+                            and result["wallet_reconciled"] and delta == 0 and custody.count == 0):
+                        pair = _reset_pair(preflight, transactions, runner.opening_duration)
+                        if pair:
+                            result["provider_reset_evidence"] = pair
                     custody.log("reconciled", delta=delta, matched=result["wallet_reconciled"],
-                                recent_transactions=len(adapter.transactions()))
+                                recent_transactions=len(transactions))
                 except Exception:
                     result["wallet_reconciled"] = False
                     custody.log("wallet_unavailable")
                 # Keep the last good checkpoint for audit, but prevent its reuse
                 # if this invocation left the generation's wallet unresolved.
                 guard.state["wallet_reconciled"] = result["wallet_reconciled"]
+                if result["wallet_reconciled"] and "provider_reset_evidence" in result:
+                    guard.record_provider_reset(result["provider_reset_evidence"])
                 if not result["wallet_reconciled"]:
                     result["status"] = "interrupted"
                     result.setdefault("interruption", "WalletReconciliationFailed")

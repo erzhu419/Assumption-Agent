@@ -8,6 +8,7 @@ Session variability, ADC scales and the simulated IR reference remain synthetic.
 from __future__ import annotations
 
 from contextlib import redirect_stdout
+from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from io import StringIO
 from math import copysign, isclose, isfinite, sqrt, ulp
@@ -15,8 +16,8 @@ from math import copysign, isclose, isfinite, sqrt, ulp
 import numpy as np
 
 from .protocol import (
-    PROTOCOL_ID, SAFE_ACTION, STATES, CalibratedModel, Task, matched_offset_deg, routine_rate,
-    validate_command,
+    ALLOWED_BATCH_SIZES, PROTOCOL_ID, SAFE_ACTION, STATES, CalibratedModel, Task,
+    matched_offset_deg, routine_rate, validate_command,
 )
 
 
@@ -49,10 +50,13 @@ class HardwarePhysicsProfile:
     # Motor travel reserved for the calibrated origin, separate from optical residuals.
     calibrated_center_deg: float = -1.9125
     probe_angle_deg: float = 45.0
+    discard_frames_per_change: int = 0
 
     def __post_init__(self):
         if type(self.averaging_m) is not int or self.averaging_m not in (1, 4, 6, 9):
             raise ValueError("averaging_m must be 1, 4, 6 or 9")
+        if type(self.discard_frames_per_change) is not int or self.discard_frames_per_change < 0:
+            raise ValueError("discard_frames_per_change must be a nonnegative integer")
         if not .001 <= self.single_frame_cv <= .25:
             raise ValueError("single_frame_cv must be in [0.001, 0.25]")
         if not 0 <= self.lag1_rho < .9:
@@ -81,7 +85,7 @@ class HardwarePhysicsProfile:
 
     @property
     def extra_seconds(self) -> float:
-        return (self.averaging_m - 1) * self.cadence_seconds
+        return (self.averaging_m - 1 + self.discard_frames_per_change) * self.cadence_seconds
 
 
 def run2_mk2_profile(single_frame_cv: float, averaging_m: int = 1, *,
@@ -90,6 +94,7 @@ def run2_mk2_profile(single_frame_cv: float, averaging_m: int = 1, *,
                      cadence_seconds: float = .11917, motion_s_per_deg: float = .009854,
                      k_ext: float = .00352, routine_command_overhead_s: float = .25,
                      calibrated_center_deg: float = -1.9125, probe_angle_deg: float = 45.0,
+                     discard_frames_per_change: int = 0,
                      ) -> HardwarePhysicsProfile:
     return HardwarePhysicsProfile(
         single_frame_cv=single_frame_cv, averaging_m=averaging_m, alpha_hw=alpha_hw,
@@ -97,6 +102,7 @@ def run2_mk2_profile(single_frame_cv: float, averaging_m: int = 1, *,
         cadence_seconds=cadence_seconds, motion_s_per_deg=motion_s_per_deg, k_ext=k_ext,
         routine_command_overhead_s=routine_command_overhead_s,
         calibrated_center_deg=calibrated_center_deg, probe_angle_deg=probe_angle_deg,
+        discard_frames_per_change=discard_frames_per_change,
     )
 
 
@@ -163,6 +169,11 @@ class Pilot:
     model: CalibratedModel
     reference: Reference
     diagnostics: dict
+
+    @property
+    def evaluator_overhead_s(self) -> float:
+        """Additional device time per scored delivery, outside physical service."""
+        return self.diagnostics.get("evaluator_overhead_s", 0.)
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +245,8 @@ class _Frame:
     flux: float  # Synthetic truth used only in the independent L2 audit.
     vis_clipped: bool = False
     ir_clipped: bool = False
+    nominal_vis_3: float | None = None
+    nominal_clipped: bool = False
 
     @property
     def visible_saturated(self) -> bool:
@@ -292,6 +305,7 @@ class _Bench:
         self.service_base = 1.70
         self.extra_seconds = 0.
         self.b_gain = .5
+        self.symmetric_vis = False
         self.macro_seconds = {}
         if profile is not None:
             self.b_gain = profile.alpha_hw
@@ -345,14 +359,18 @@ class _Bench:
     def _burst(self, signal: float, flux: float, ir_flux: float) -> _Frame:
         """Accumulate contiguous ADC readings at one fixed optical setting."""
         m = self.profile.averaging_m
+        # Imported L3/L4 timestamps already include discarded post-command
+        # frames. They advance the frame process but never enter the mean.
+        if self.profile.discard_frames_per_change:
+            self._frame_noise(self.profile.discard_frames_per_change)
         # Allocate up to one ADC count of the specified visible variance to
         # read noise. The remaining variance scales with the optical signal.
         # The independent synthetic IR error retains the L2 noise scale.
         sd = abs(signal) * self.profile.single_frame_cv
         additive = min(1 / _VIS_FULL, sd)
         multiplicative = sqrt(sd * sd - additive * additive)
-        vis_sum = ir_sum = 0
-        vis_clipped = ir_clipped = False
+        vis_sum = ir_sum = nominal_sum = 0
+        vis_clipped = ir_clipped = nominal_clipped = False
         ambient, factor = self.params.ambient, self.params.noise_factor
         for source, read, private in self._frame_noise(m).tolist():
             error = factor * (source * multiplicative + read * additive)
@@ -362,8 +380,17 @@ class _Bench:
             ir_clipped |= not 0 < ir < 65535
             vis_sum += vis
             ir_sum += ir
+            if self.symmetric_vis:
+                # A private nominal observation even when the public detector
+                # is already nominal. The selected evaluator uses the private
+                # innovation, independent of the two visible-source draws.
+                nominal = flux * (1 + factor * self.profile.single_frame_cv * private)
+                count = _adc(_VIS_DARK + _VIS_FULL * (nominal + ambient))
+                nominal_clipped |= not 0 < count < 65535
+                nominal_sum += count
         self.clock += self.extra_seconds
-        return _Frame(vis_sum / m, ir_sum / m, flux, vis_clipped, ir_clipped)
+        return _Frame(vis_sum / m, ir_sum / m, flux, vis_clipped, ir_clipped,
+                      nominal_sum / m if self.symmetric_vis else None, nominal_clipped)
 
     def read(self, p: float, theta: float, offset: float, diode: int, elapsed: float,
              exposure: int = 3, red: int = _RED) -> _Frame:
@@ -439,17 +466,49 @@ def _mode(state: str, d_match: float) -> tuple[float, int]:
     return sign * d_match, int(state != "B")
 
 
+def _validate_overheads(request_overhead_s, evaluator_overhead_s):
+    if not all(isfinite(t) and t >= 0 for t in (request_overhead_s, evaluator_overhead_s)):
+        raise ValueError("Billing overheads must be finite and nonnegative")
+
+
+def billing_overhead(requests, deliveries, *, request_overhead_s: float = 0.,
+                     evaluator_overhead_s: float = 0.):
+    """Additional billed seconds beyond the existing per-submission jitter.
+
+    A probe and a service batch each count as one submission. Only scored
+    deliveries incur evaluator cost. Counts can be vectors of block totals.
+    """
+    _validate_overheads(request_overhead_s, evaluator_overhead_s)
+    return np.asarray(requests) * request_overhead_s + np.asarray(deliveries) * evaluator_overhead_s
+
+
 class LightTunnel:
     """One reset period. The proxy owns this object and all private outcomes."""
 
     def __init__(self, pilot: Pilot, session_seed: int, noise_seed: int,
                  stress: str = "nominal", period: int = 0,
-                 profile: HardwarePhysicsProfile | None = None):
+                 profile: HardwarePhysicsProfile | None = None, *,
+                 request_overhead_s: float = 0., evaluator_overhead_s: float | None = None):
         if profile is None and "hardware_profile" in pilot.diagnostics:
             profile = HardwarePhysicsProfile(**pilot.diagnostics["hardware_profile"])
         self._bench = _Bench(session_seed, noise_seed, stress, period, pilot.model, profile)
         self._model = pilot.model
         self._reference = pilot.reference
+        self.reference_mode = pilot.diagnostics.get("qualified_reference", "ir_3_fixed")
+        self._bench.symmetric_vis = self.reference_mode == "vis_3_symmetric_fallback"
+        if profile is not None and "calibration" in pilot.diagnostics:
+            # Measured timings include the entire observation unit. Replaying
+            # the m-frame and settling charges again would double-count them.
+            self._bench.service_base = pilot.model.service_base_seconds
+            self._bench.extra_seconds = 0.
+            self._bench.macro_seconds = pilot.diagnostics["diagnostic_seconds"]
+        if evaluator_overhead_s is None:
+            evaluator_overhead_s = pilot.evaluator_overhead_s
+        _validate_overheads(request_overhead_s, evaluator_overhead_s)
+        self._measured_request_s = pilot.diagnostics.get("calibration", {}).get("L4", {}).get(
+            "request_overhead_s")
+        self._request_overhead_s = request_overhead_s
+        self._evaluator_overhead_s = evaluator_overhead_s
         self.outage = self._bench.params.outage
         washout = pilot.diagnostics["washout_seconds"]
         self.reset_seconds = washout + 0.6
@@ -458,9 +517,17 @@ class LightTunnel:
         self.probe_failures: tuple[str, ...] = ()
         self._probe_overhead = 0.0
 
+    def _submission_seconds(self):
+        # L4 measures the total nonoverlapping round trip. Still draw the
+        # synthetic delay so changing billing never changes sensor innovations.
+        baseline = self._bench.rng.uniform(0.08, 0.18)
+        if self._measured_request_s is not None:
+            baseline = self._measured_request_s
+        return baseline + self._request_overhead_s
+
     def probe(self, state: str, primitive: str) -> tuple[tuple[float, ...], float]:
         rows, elapsed = self._bench.diagnostic(*_mode(state, self._model.d_match), primitive)
-        self._probe_overhead = self._bench.rng.uniform(0.08, 0.18)
+        self._probe_overhead = self._submission_seconds()
         self.probe_failures = ()
         # The probe has no scored IR outcome. Its IR channel is never a trigger.
         if any(frame.visible_saturated for frame in rows):
@@ -472,6 +539,12 @@ class LightTunnel:
 
     def _audit_reference(self, frame: _Frame) -> tuple[float | None, str | None]:
         """Read the private evaluator channel without advancing chamber time."""
+        if self._bench.symmetric_vis:
+            if frame.nominal_vis_3 is None or frame.nominal_clipped:
+                return None, "invalid nominal VIS audit"
+            return self._reference.public(frame.nominal_vis_3), None
+        # Synthetic IR is phase-aligned, so both branches share the affine
+        # map. The physical calibration remains in the imported metadata.
         low, high = self._reference.ir_range
         if frame.ir_clipped or not 0 < frame.ir_3 < 65535:
             return None, "ir_3 saturation"
@@ -498,8 +571,9 @@ class LightTunnel:
         total = 0.0
         # Session administration, imposition or sham, evaluator bookkeeping
         # and one network round trip per batch are billed separately.
-        overhead = 0.35 + 0.02 * task.k + self._bench.rng.uniform(0.08, 0.18)
+        overhead = 0.35 + 0.02 * task.k + self._submission_seconds()
         overhead += self._probe_overhead
+        overhead += task.k * self._evaluator_overhead_s
         self._probe_overhead = 0.0
         fallback = bool(self.probe_failures)
         for p in path:
@@ -735,25 +809,122 @@ def calibrate_pilot(seed: int, profile: HardwarePhysicsProfile | None = None) ->
     return Pilot(model, ref, diagnostics)
 
 
-def pilot_from_calibration(data: dict, seed: int) -> Pilot:
-    """Use the optical pilot fit for both planning and physical execution.
+def _validate_paired_trial(routine, contract):
+    paired, wall = routine.get("paired_trial"), routine.get("paired_wall_s")
+    if (not isinstance(paired, dict) or not paired
+            or not all(isinstance(arm, dict) and arm for arm in paired.values())
+            or type(wall) not in (float, int) or not isfinite(wall) or wall <= 0):
+        raise ValueError("L4 requires a completed paired_trial and positive paired_wall_s")
+    # Keys are integers in memory and strings after a JSON round trip.
+    sizes = set(map(str, paired))
+    if len(sizes) != len(paired) or not sizes.issubset(map(str, ALLOWED_BATCH_SIZES)):
+        raise ValueError("L4 paired_trial requires distinct supported batch sizes")
+    for section in (contract, routine):
+        if "paired_k_values" in section:
+            expected = section["paired_k_values"]
+            if (not isinstance(expected, (list, tuple)) or len(expected) != len(sizes)
+                    or sizes != set(map(str, expected))):
+                raise ValueError("L4 paired_trial does not cover the declared batch sizes")
 
-    The offline ADC and reference operate on synthetic counts. Only their
-    nuisance estimates are retained, never a mix of real and simulated counts.
+    def finite_readings(values):
+        return (isinstance(values, list) and bool(values)
+                and all(type(x) in (int, float) and isfinite(x) for x in values))
+
+    # paired_timing gives each arm the same workload prefix, including
+    # a short final batch when the largest K is not a multiple of this K.
+    deliveries = max(map(int, sizes))
+    for key, arm in paired.items():
+        k = int(key)
+        batches = arm.get("public_batches")
+        lengths = [min(k, deliveries - i) for i in range(0, deliveries, k)]
+        if (not isinstance(batches, list) or not all(map(finite_readings, batches))
+                or list(map(len, batches)) != lengths):
+            raise ValueError(f"L4 paired_trial K={k} requires complete finite public_batches")
+        private = arm.get("private_reference")
+        if not finite_readings(private) or len(private) != deliveries:
+            raise ValueError(f"L4 paired_trial K={k} requires {deliveries} finite private_reference values")
+
+
+def _evaluator_overhead(reference, routine, upgraded):
+    if reference.get("qualified_reference") != "vis_3_symmetric_fallback":
+        return 0., "simultaneous_ir"
+
+    def seconds(value):
+        if type(value) not in (float, int) or not isfinite(value) or value < 0:
+            raise ValueError("Invalid measured VIS evaluator timing")
+        return float(value)
+
+    if "evaluator_overhead_s_per_delivery" in routine:
+        return seconds(routine["evaluator_overhead_s_per_delivery"]), "measured"
+    timing = routine.get("evaluator_timing", {})
+    if not isinstance(timing, dict):
+        raise ValueError("Invalid L4 evaluator_timing")
+    if "device_s" in timing:
+        # Each scored delivery contributes one private reference, even when
+        # a feedback batch contains multiple deliveries or a short final batch.
+        paired = routine.get("paired_trial", {})
+        deliveries = [arm.get("private_reference") for arm in paired.values()]
+        if not deliveries or not all(isinstance(rows, (list, tuple)) and rows for rows in deliveries):
+            raise ValueError("L4 evaluator timing requires paired_trial delivery counts")
+        return seconds(timing["device_s"]) / sum(map(len, deliveries)), "measured"
+
+    # Earlier artifacts recorded the matched control and switched path at L2.
+    costs = []
+    for audit in reference.get("audits", ()):
+        paths = audit.get("paths", {})
+        switched = paths.get("real", paths.get("sham", {}))
+        control = paths.get("control", {})
+        if "seconds" in switched and "seconds" in control:
+            costs.append(seconds(switched["seconds"]) - seconds(control["seconds"]))
+    if costs:
+        return seconds(sum(costs) / len(costs)), "measured"
+    if upgraded:
+        raise ValueError("Upgraded VIS calibration requires measured evaluator timing")
+    return .896, "fallback_default"
+
+
+def pilot_from_calibration(data: dict, seed: int) -> Pilot:
+    """Replay the calibrated optics, observation unit and timing contract offline.
+
+    The original artifact, including recipe, phase and reference calibration,
+    stays evaluator-only. The ADC and reference operate on synthetic counts.
+    Raw hardware calibration knots cannot be applied to those counts.
     """
     if not isinstance(data, dict) or data.get("protocol", PROTOCOL_ID) != PROTOCOL_ID:
         raise ValueError("Pilot protocol mismatch")
-    optics, probes, routine = data["L1"], data["L3"], data["L4"]
-    if not all(isinstance(section, dict) for section in (optics, probes, routine)):
-        raise ValueError("Pilot requires complete L1, L3 and L4 blocks")
+    timing, reference = data.get("L0", {}), data.get("L2", {})
+    optics, probes, routine = data.get("L1"), data.get("L3"), data.get("L4")
+    contract = data.get("operating_contract", {})
+    if not all(isinstance(section, dict) for section in
+               (timing, optics, reference, probes, routine, contract)):
+        raise ValueError("Pilot requires valid calibration blocks including L1, L2, L3 and L4")
+    upgraded = ("operating_contract" in data or "calibration_revision" in data
+                or "pol_1_center_deg" in optics or "probe_angle_deg" in probes)
+    if upgraded and data.get("status") != "complete":
+        raise ValueError("Upgraded calibration requires status 'complete'")
+    mode = reference.get("qualified_reference", None if upgraded else "ir_3_fixed")
+    if mode not in ("ir_3_branch_aware", "ir_3_fixed", "vis_3_symmetric_fallback"):
+        raise ValueError("Missing or unsupported L2 qualified_reference")
+    if upgraded:
+        _validate_paired_trial(routine, contract)
+    evaluator, evaluator_source = _evaluator_overhead(reference, routine, upgraded)
     k, alpha = optics["k"], optics["alpha_hw"]
-    d, bound = optics["d_match_deg"], optics["command_bound_deg"]
-    if not (0 <= k < alpha < 1 and 0 < d < 90 and 0 < bound <= 90 - d + 1e-9):
+    if not 0 <= k < alpha < 1:
+        raise ValueError("Invalid L1 optical fit")
+    center = optics.get("pol_1_center_deg", 0.)
+    continuous = optics.get("d_match_deg", matched_offset_deg(alpha, k))
+    if "imposed_deg" not in optics and "d_match_deg" not in optics:
+        raise ValueError("L1 requires imposed_deg or d_match_deg")
+    d, bound = optics.get("imposed_deg", continuous), optics["command_bound_deg"]
+    if not (0 < continuous < 90 and 0 < d < 90 and 0 < bound <= 90 - abs(center) - d + 1e-9):
         raise ValueError("Invalid L1 optical fit or common command domain")
+    if "imposed_deg" in optics and not isclose(d, round(d / _STEP) * _STEP, abs_tol=1e-9):
+        raise ValueError("L1 imposed_deg must be a whole motor step")
+    phi = probes.get("probe_angle_deg", contract.get("probe_angle_deg", 45.))
     primitive = probes["cheapest_primitive"]
     if primitive not in _MACROS:
         raise ValueError("L3 requires a validated diagnostic primitive")
-    timings = probes.get("timings", probes.get("diagnostic_seconds"))
+    timings = probes.get("diagnostic_seconds", probes.get("timings"))
     if not isinstance(timings, dict):
         raise ValueError("L3 requires timings or diagnostic_seconds")
     durations = {}
@@ -770,10 +941,19 @@ def pilot_from_calibration(data: dict, seed: int) -> Pilot:
     if washout is None or not isfinite(washout) or washout <= 0:
         raise ValueError("Within-session trials require a validated L4 washout")
 
+    request = routine.get("request_overhead_s", 0.)
+    boot = data.get("session_boot_s", timing.get("session_boot_s"))
+    if not (isfinite(request) and request >= 0
+            and (boot is None or (isfinite(boot) and boot >= 0))):
+        raise ValueError("Invalid session boot or request overhead")
     nuisance = calibrate_pilot(seed)
     # L0 compares a 45-degree round trip to the same stationary sequence.
-    overhead = data.get("L0", {}).get("motion_overhead_s")
-    motion = nuisance.model.motion if overhead is None else overhead / 90.
+    if timing.get("motion_s_per_deg") is not None:
+        motion, source = timing["motion_s_per_deg"], "L0.motion_s_per_deg"
+    elif timing.get("motion_overhead_s") is not None:
+        motion, source = timing["motion_overhead_s"] / 90., "L0.motion_overhead_s"
+    else:
+        motion, source = nuisance.model.motion, "synthetic"
     # Both polarizers follow each L4 angle from an aligned start. Subtract
     # that average travel before charging each controller for its own moves.
     workload = routine.get("workload")
@@ -786,12 +966,41 @@ def pilot_from_calibration(data: dict, seed: int) -> Pilot:
         raise ValueError("L0 motion and L4 workload imply invalid service time")
     model = replace(nuisance.model, k_ext=k, alpha_hw=alpha, d_match=d, d_max=90. - bound,
                     s0=s0, motion=motion, service_base_seconds=base,
-                    primitive=primitive, **durations)
-    return Pilot(model, nuisance.reference, {
+                    primitive=primitive, probe_angle_deg=phi, **durations)
+    frames = contract.get("frames_per_observation", data.get("frames_per_observation", 1))
+    discard = contract.get("discard_frames_per_change", 0)
+    cadence = timing.get("cadence_s", .11917)
+    if not isfinite(cadence) or cadence <= 0:
+        raise ValueError("Invalid L0 cadence_s")
+    diagnostics = {
         "source": "pilot_calibration.json", "pilot_mode": data.get("mode", "unspecified"),
-        "command_bound_deg": bound, "diagnostic_seconds": durations,
+        "calibration": deepcopy(data), "operating_contract": deepcopy(contract),
+        "cadence_s": cadence, "motion_source": source, "motion_s_per_deg": motion,
+        "pol_1_center_deg": center, "d_match_continuous_deg": continuous,
+        "imposed_deg": d, "command_bound_deg": bound, "qualified_reference": mode,
+        "frames_per_observation": frames, "discard_frames_per_change": discard,
+        "probe_angle_deg": phi, "diagnostic_seconds": durations, "request_overhead_s": request,
+        "evaluator_overhead_s": evaluator, "evaluator_overhead_source": evaluator_source,
         "washout_seconds": washout, "routine_mean_travel_deg": travel,
-        "motion_source": "synthetic" if overhead is None else "L0.motion_overhead_s",
         "synthetic_assumptions": "ADC, reference, noise, trigger threshold, drift, jitter and administration",
-    })
+    }
+    if boot is not None:
+        diagnostics["boot_seconds"] = boot
+    # Legacy continuous fits keep their original chamber and noise model.
+    if "imposed_deg" in optics or contract or frames != 1 or mode == "vis_3_symmetric_fallback":
+        # x = encoder 2 minus encoder 1. The simulation uses the opposite
+        # orientation, so its residual is center + theta_0_vis, in degrees.
+        residual = center + optics["theta_0_vis_deg"] if "theta_0_vis_deg" in optics else None
+        profile = HardwarePhysicsProfile(
+            single_frame_cv=contract.get("single_frame_cv", .015), averaging_m=frames,
+            discard_frames_per_change=discard, alpha_hw=alpha, k_ext=k, k_ir=k,
+            calibrated_center_deg=center, probe_angle_deg=phi,
+            residual_center_error_deg=.10 if residual is None else abs(residual),
+            center_sign=None if residual is None else (1 if residual >= 0 else -1),
+            boot_seconds=diagnostics.get("boot_seconds", 2.), cadence_seconds=cadence,
+            motion_s_per_deg=motion,
+            routine_command_overhead_s=max(0., base - cadence * (frames + discard)),
+        )
+        diagnostics.update(hardware_profile=asdict(profile), sigma_eff=profile.sigma_eff)
+    return Pilot(model, nuisance.reference, diagnostics)
 

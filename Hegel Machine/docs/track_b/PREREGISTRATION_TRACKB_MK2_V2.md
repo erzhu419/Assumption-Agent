@@ -16,9 +16,10 @@ Our frozen retrospective study (*When Better Diagnostics Fail to Improve Decisio
 **Track B asks and tests the complementary general physical law on live, closed-loop hardware:**
 > **Central Hypothesis**: *The net economic return to interrupting a physical process to diagnose a fault is governed prospectively by the expected irreversible physical delivery loss accumulated before ordinary operation supplies decision-relevant feedback.*
 
-Rather than relying solely on an average controller victory, Track B tests **two mutually reinforcing, falsifiable discoveries on real physical hardware**:
-1. **Discovery 1 — Prospectively Predicted Physical Sign Reversal ($A(K)$ Crossover)**: Holding the physical workload fixed on Light Tunnel Mk2 and randomizing the **committed production batch size** $K \in \{K_{\rm short}, K_{\rm long}\}$ (e.g., $K \in \{1, 2, 4\}$ consecutive physical deliveries committed via real hardware batches before observations return — zero artificial post-hoc censoring!), we prospectively predict from Stage P0-Pilot calibration where net diagnostic value $A(K) = \E[J_{\rm defer} - J_{\rm probe}]$ reverses sign from negative ($A(K_{\rm short}) < 0$: passive dual control beats interruption) to positive ($A(K_{\rm long}) > 0$: interrupting to physically diagnose beats deferring).
-2. **Discovery 2 — Closed-Loop Non-Stationary Phase Boundary vs. Dual Control, Caching, & Naive Triggers**: Across $N \ge 40$–$50$ genuinely independent randomized physical sessions (balanced Williams crossover design), we test whether a unified value-gated, scope-invalidated controller (`Hegel-Live`) simultaneously beats the **strongest no-extra-measurement Bayesian dual-control challenger** (`Joint-Bayes-NoExtra`, permitted legitimate informative operating actions), **persistent caching** (`Cache-Forever`, which wins or stays competitive under stationary negative control $\lambda = 0$), **pilot-optimized periodic probing** (`Periodic-Opt`), and a **strictly matched trigger-only ablation** (`Residual-Only`) — plus optional **cross-physics predictive transfer** of the frozen abstract decision rule to Wind Tunnel Mk2!
+Track B separates the physical prediction from the controller comparisons.
+
+1. **Primary prediction.** Holding the physical workload fixed on Light Tunnel Mk2, vary the number $K$ of consecutive deliveries committed before feedback returns. Use calibration to predict where the value of a forced diagnostic, $A(K)=\mathbb E[J_{\rm defer}-J_{\rm probe}]$, changes sign. C3 tests $K=1,4,12$ with real hardware batches. Deferral should win at 1 and probing at the high horizon.
+2. **Secondary controller comparisons.** In changing sessions with a balanced Williams design, compare `Hegel-Live` with passive dual control, persistent caching, periodic probing and a matched trigger-only ablation. Evaluate stationary protection and excess probing separately under concealed stationarity. Cross-physics transfer to Wind Tunnel Mk2 is conditional on §2.2.
 
 ---
 
@@ -33,16 +34,16 @@ Rather than relying solely on an average controller victory, Track B tests **two
     $$d_{\rm match} = \arccos\!\sqrt{\frac{\alpha_{\rm hw} - k}{1 - k}} \qquad (k < \alpha_{\rm hw} < 1).$$
   - Freeze a **common feasible command domain** $|p|\le b=90^\circ-\max(d_{\rm match},d)-|c|$ for every controller and state. Here $c$ is the calibrated center and $d$ the quantized magnitude of $d_{\rm match}$. Require $b\ge35^\circ$. Both signs then stay strictly inside the motor limits of $\pm180^\circ$ without state-dependent clipping.
 - **Calibrated Plane-3 Physical Transmission Reference (Evaluator-Only)**:
-  - For the **preferred reference**, keep `t_ir_3` and `diode_ir_3` fixed and auxiliary emitters off. Fit a private monotone map from `ir_3` to nominal visible counts for each illumination. Validate on separate L2 measurements in both visible detector modes under the limits in §4.5.
-  - **Conditional Fallback**: If `ir_3` fails cross-channel stability in Pilot Block L2, run an identical symmetric switching-and-flush audit sequence in EVERY state (including shams): public read $\to$ write nominal settings $\to$ validated wait $\to$ discard warm-up rows $\to$ reference read $\to$ restore operating settings $\to$ wait & flush (validated via randomized real-vs-sham contamination checks on the next 5 readings).
+  - For the **preferred C3 reference**, keep `t_ir_3` and `diode_ir_3` fixed and auxiliary emitters off. Fit a private monotone map from `ir_3` to nominal visible counts for each illumination and encoder branch. Validate on separate L2 measurements in both visible detector modes under §§4.5–4.6.
+  - **Conditional fallback.** Use symmetric VIS only after the paired-cycle challenge in §4.6 passes. Apply the same sequence in every state, including shams. Take a public reading, write nominal settings, wait, flush, read the reference, restore operating settings, wait and flush again.
   - All claims report **calibrated plane-3 physical transmission** (never claiming absolute radiometric watts without radiometric calibration).
 - **Cheapest Validated Physical Diagnostic Primitive**:
-  - Benchmark BOTH a standardized two-sided crossed-angle macro ($\pm 45^\circ$ from fixed reference geometry, or full joint likelihood incorporating current $p$) AND a **one-sided physical diagnostic macro** ($+45^\circ$ alone, which separates ideal matched $45^\circ$ faults into $Y_{A+} \approx 1, Y_{A-} \approx 0, Y_B \approx 0.25$) in Pilot Block L3.
+  - Benchmark two-sided and one-sided diagnostic macros in L3 at $\pm35^\circ$ and $+35^\circ$ for C3. Retain $45^\circ$ for legacy replay.
   - Give **every active arm** access to the cheapest validated diagnostic primitive so the study never artificially inflates the cost of physical diagnosis.
 - **Anti-Leakage Whitelist & Strict Execution State Machine**:
   - **Permitted Public Optical Telemetry (identical for all arms)**: Own commanded inputs, task targets & schedule preview, released `vis_3` (plus `vis_1` and `current_ls` only after Pilot Block L2/L3 confirms zero cross-channel fault leakage).
   - **Strictly Private**: Actual `pol_1`, `angle_1*`, `pot_1_volts`, motor/supply currents, `vis_2`, `ir_3`, detector config parameters, timestamps/wall clocks, retries, and hidden fault state.
-  - **Per-Request Frozen-State Machine**: Hidden state transitions occur on a prespecified per-request Markov kernel (frozen throughout any probe, restoration, and committed batch — including silent A$\leftrightarrow$B and sham non-transitions, never deterministic toggling). All controllers receive the true design prior/transition kernel (never forcing them to guess an experimenter-chosen hazard from pilot noise).
+  - **Per-request state.** Hidden states follow a prespecified Markov kernel between requests and stay fixed throughout each probe, restoration and committed batch. Allow silent A$\leftrightarrow$B changes and sham non-transitions. Controllers always receive the usual deployment prior and transition kernel. Conceal the stationary control sessions described in §3.3.
   - **Salted Cryptographic Blinding**: Before opening confirmatory sessions, publish the generator code, design prior, and a **salted SHA-256 commitment** to all hidden fault schedules, Williams allocations, and reserve sessions; reveal the master seed and salt ONLY after all raw confirmatory hardware outputs are sealed!
 
 ### 2.2 Secondary Cross-Physics Predictive Transfer: Wind Tunnel Mk2 (`full` configuration)
@@ -55,17 +56,17 @@ Rather than relying solely on an average controller victory, Track B tests **two
 
 ## 3. Upgraded Five-Arm Core, Objective ($\gamma^*$), & Statistical Design
 
-### 3.1 Unified Five-Arm Confirmatory Core (Exact 10-Session Williams Balance)
+### 3.1 Five-Arm Controller Comparisons (Exact 10-Session Williams Balance)
 
-All five confirmatory arms share the **exact same belief-update engine, calibrated physical likelihood, feasible command set, task preview, and action optimizer**, isolating acquisition rules cleanly with **zero strawmen**:
+The five arms share a calibrated physical likelihood, feasible command set, task preview and action optimizer. Their acquisition and updating rules differ as follows.
 
 | Arm | Acquisition & Update Rule | Scientific Role |
 |---|---|---|
-| **G · `Hegel-Live`** | Shared change/scope-invalidation trigger + prospective value gate: $\text{Probe}_t = \Ind\{\text{Eligible}_t\}\Ind\{Q_0(h_t) - Q_1(h_t) > 0\}$, where $Q_0(h_t)$ explicitly models **continued passive + dual-control learning and future probe options** | **Primary Controller (H1, H2)** |
+| **G · `Hegel-Live`** | Shared change trigger and prospective value gate, $\text{Probe}_t = \Ind\{\text{Eligible}_t\}\Ind\{Q_0(h_t) - Q_1(h_t) > 0\}$, where $Q_0(h_t)$ includes continued passive and dual-control learning and future probe options | Focal controller in secondary comparisons |
 | **P · `Joint-Bayes-NoExtra`** | **Zero extra measurements**; full online Bayesian belief update from ALL scored operating deliveries AND permitted legitimate **dual-control exploratory actions** (e.g., $\pm 2^\circ$ scored adjustments, with every delivery scored!) | **Strongest Challenger to Need for Active Probing (H1)** |
-| **C · `Cache-Forever`** | Matched initial diagnostic probe, then persistent frozen fault identity (ordinary tracking feedback continues) | **Persistent Cache Benchmark (H1 & H3a Negative Control)** |
+| **C · `Cache-Forever`** | Initial diagnostic probe, then persistent frozen fault identity with ordinary tracking feedback | Cache benchmark in H1, H3a and H3b |
 | **F · `Periodic-Opt`** | Fixed re-probing period & phase optimized offline on independent simulated pilot distribution; continues ordinary passive updating between probes | **Best Scheduled Probing Benchmark (H1)** |
-| **R · `Residual-Only`** | **Identical** initialization, residual/eligibility trigger, belief update, action optimizer, and diagnostic primitive as `G`; probes whenever eligible (no value gate) | **Strictly Isolated Ablation for Value-Gating (H2)** |
+| **R · `Residual-Only`** | Shares G’s eligibility trigger, belief update, action optimizer and diagnostic primitive. Probes whenever eligible without the value gate | Trigger-only comparator for G vs R and long-batch safety |
 
 *(Optional: keep `Always-Probe` and naive local `Never-Probe` as zero-credit Stage P0-Sim benchmarks, or add `Always-Probe` only if Pilot Block L4 verifies ample per-session time headroom; if `G` uses uncertainty alarms alongside residual alarms, `R` shares the exact same trigger set and is labeled `Trigger-Only`.)*
 
@@ -87,22 +88,26 @@ All five confirmatory arms share the **exact same belief-update engine, calibrat
   - 5 arms $\implies$ exact **10-session Williams first-order balanced cycle** (controlling both period order and immediate predecessor carryover!).
   - Challenge candidate washouts (`1 s`, `3 s`, `6 s`) in Pilot Block L4 after hottest illumination, longest probe chain, and opposite mechanical directions; lock the shortest washout keeping next-delivery bias within tolerance (fallback: paired/between-session matched blocks if memory persists).
   - Distribute sessions across **multiple calendar days, time slots, and available chamber units** (recording hardware IDs and provider maintenance logs; reporting day-cluster sensitivity).
-- **Locked Hierarchical Testing Sequence**:
-  - **H1 (Intersection-Union Primary Conjunction on Non-Stationary Sessions)**:
-    - Test $D_{sb} = J_{sb} - J_{sG}$ for $b \in \{P, C, F\}$ via 10,000-draw studentized whole-block bootstrap (cross-checked by design-respecting Monte Carlo randomization inference).
-    - Intersection-union test: $p_{\rm IUT} = \max_{b \in \{P, C, F\}} p_b < 0.05$ and $\text{LCB}_{95}(\Gamma_{\rm H1}) = \min_{b \in \{P, C, F\}} \text{LCB}_{95}(\Delta_b) > 0$.
-  - **H2 (Fixed Sequence Following H1 — Multi-Condition Mechanistic Proof)**:
-    - Require ALL THREE: (1) $\text{LCB}_{95}(\overline{J}_R - \overline{J}_G) > 0$ overall; (2) $\text{LCB}_{95}(\overline{\tau}_R - \overline{\tau}_G) > 0$ (reduced diagnostic time) in the prospectively defined low-value ($K_{\rm short}$) stratum; and (3) upper one-sided 95% bound on $\overline{L}_G - \overline{L}_R$ below a predeclared noninferiority margin $\delta_{\rm NI}$ in the high-value ($K_{\rm long}$) stratum.
-  - **H0-Crossover (Prospective Physical Sign-Reversal Estimand, Paired Forced Probe vs. Defer)**:
-    - Using identical common ambiguous prehistories and common continuation algorithm across randomized $K_{\rm short}$ vs. $K_{\rm long}$ hardware batches, require BOTH $\text{UCB}_{95}(A(K_{\rm short})) < 0$ AND $\text{LCB}_{95}(A(K_{\rm long})) > 0$ (where $A(K) = \E[J_{\rm defer} - J_{\rm probe}]$).
-  - **H3a (Stationary Negative Control, $N = 10$ sessions)**: Treated as an explicit falsification & noninferiority check (upper bound on $J_C - J_G$ below predeclared margin), never claiming equivalence from mere non-significance.
+- **Sole primary confirmatory endpoint — Forced Crossover.** Let $J=J_{\rm op}$ and $A(K)=\mathbb E[J_{\rm defer}-J_{\rm probe}]$. Require both one-sided 95% bounds to pass the intersection–union test, $U_{95}\{A(1)\}<0$ **and** $L_{95}\{A(K_{\rm high})\}>0$. Freeze $K_{\rm high}$ before confirmation (12 for C3). Treat the intermediate horizon and the magnitude of the interaction as secondary.
+  - Randomize the six paths within each paired block. Hold the fault, assigned prefix conditions, information available by design and continuation algorithm fixed. Each physical execution has fresh measurement and timing noise. Retain the resulting differences in observed prefixes.
+  - Bootstrap whole paired blocks. For fault-stratified trials resample within A+, A− and B with fixed weights 0.25, 0.25 and 0.50. Use studentized limits with the safeguard widths frozen on separate planning data. Validate both sign boundaries independently of fitting.
+- **Key secondary endpoints in changing sessions.** For **G vs P** require $L_{95}(J_P-J_G)>0$. For **G vs R** require both $L_{95}(J_R-J_G)>0$ overall and $L_{95}(\tau_R-\tau_G)>0$ for short-batch diagnostic time. Here and below, bounds on controller contrasts refer to population means of paired session differences.
+- **Secondary H1 conjunction.** In the five-arm design, require $L_{95}(J_b-J_G)>0$ for every $b\in\{P,C,F\}$. Use a 10,000-draw studentized whole-block bootstrap for controller comparisons and cross-check with design-respecting randomization inference.
+- **Long-batch safety.** In each changing session $i$, compute the difference in mean long-batch tracking loss $D_i=L^{\rm long}_{G,i}-L^{\rm long}_{R,i}\in[-1,1]$ (both $K=10$ batches for C3). Report frequency and mean separately.
+  - **Exact binomial tail risk.** Count sessions with $D_i>0.10$. Test $H_0\colon p_{0.10}=\Pr(D_i>0.10)\ge0.10$ against $p_{0.10}<0.10$ at one-sided 5%. Report the lower-tail exact binomial p-value at 0.10 and the one-sided 95% Clopper–Pearson upper limit. Before lock, justify both thresholds and verify independent, equal-risk session indicators under the allocation design. If these assumptions fail, calibrate inference for that design before claiming protection.
+  - **Secondary mean noninferiority (NI).** Retain the Maurer–Pontil empirical Bernstein bound and require $U_{95}(\mathbb E[D_i])<0.03$. Passing the frequency test alone establishes no mean NI claim.
+- **Mechanistic negative controls.** Use ten physically stationary sessions. Conceal stationarity from all controllers by supplying the ordinary deployment transition prior and observation model.
+  - **H3a, deployment protection.** G applies its value gate at the initial step. Require $U_{95}(J_G-J_C)<0.02$.
+  - **H3b, matched initialization.** Give G, C and `G_no_renewal` the same initial probe and information. The ablation keeps G’s passive Bayesian updating and dual control while disabling all later probes. Compare post-initial probe counts and diagnostic seconds alongside tracking loss and $J_{\rm op}$.
 - **Missing Data & Failure Accounting**: Freeze a safe fallback action for saturation/timeout/inadmissible states; never silently delete policy-caused failures; distinguish verified Remote Lab infrastructure outages (replaced from pre-seeded reserve queue) from policy failures and publish a missing-outcome tipping-point sensitivity analysis.
 
 ---
 
 ## 4. Verified Power, Revised Budget Options, & Exact Stage P0 Execution Plan
 
-### 4.1 Offline Power & Budget Reality (Verified via `TrackB_Design_Checks.py`)
+### 4.1 Power and budget planning
+
+The following Gaussian H1+H2 calculations and cost options document the earlier controller study. They omit the forced blocks and cannot qualify the primary endpoint.
 - Under 5-arm Williams balance (`10`-session exact cycles), Gaussian sensitivity checks (`100,000` replicates, correlation $\rho = 0.5$):
   - **`N = 30` changing + `10` stationary (`40` sessions)**: `83.2%` joint H1+H2 power when all paired effects $d_z = 0.60$ (`63.6%` at $d_z = 0.50$).
   - **`N = 40` changing + `10` stationary (`50` sessions — PREFERRED)**: **`80.1%` joint H1+H2 power even at $d_z = 0.50$**, rising to **`93.8%` at $d_z = 0.60$**!
@@ -114,7 +119,7 @@ All five confirmatory arms share the **exact same belief-update engine, calibrat
 | **Option B (Lean Optical + Wind Crossover)** | `40` Light (`30`+`10`) $\times 240\text{ s}$ + `20` Wind paired crossover $\times 180\text{ s}$ | `13,200` | `$211.20` | **`$248.47`** |
 | **Option C (Tight Budget — Optical Only)** | `40` Light (`30`+`10`) $\times 240\text{ s}$ | `9,600` | `$153.60` | **`$180.71`** |
 
-*(Final selection among Options A/B/C is locked at Stage P1 by a prewritten precision-and-cost rule using Stage P0-Pilot measured durations and post-pilot Stage P0-Sim joint power $\ge 80\%$ — NEVER by peeking at policy rankings!)*
+For Stage P1, require a safeguarded one-sided 95% lower confidence bound of at least 80% on joint forced-crossover power and a Type I error rate at most 5.5% at each sign boundary. Validate under independent execution for nominal conditions, doubled noise and drift, slow-tail timing and 5% exogenous failure. Use pilot timings to compare joint p95 cost across qualifying designs, including forced blocks, changing and stationary sessions, evaluator time and the reserve. If no design meets all gates, keep Stage P1 on hold.
 
 ### 4.2 Exact Stage P0-Sim (`0` Credits, `$0`) & Stage P0-Pilot (`<= 1,000` Free Starter Credits, `$0`) Roadmap
 
@@ -124,12 +129,12 @@ All five confirmatory arms share the **exact same belief-update engine, calibrat
 2. **Stage P0-Pilot (Live Zurich Hardware Calibration — `1,000` Free Starter Credits, `$0`)**:
    - **L0 (`110 s`, amendment L0-v2.1)** covers dark offsets, red and white sweeps, Malus screens, clock validation and motor timing.
    - **L1 (`110 s`)**: Discrete `diode_vis_3` $\times$ `t_vis_3` sensitivity grid, Malus curve & finite extinction $k$, encoder backlash; freeze matched $(d_{\rm match}, \alpha_{\rm hw})$.
-   - **L2 (`130 s`)**: Randomized ABBA/BAAB reference challenge qualifying fixed evaluator-only `ir_3` vs. symmetric `vis_3` switching fallback + contamination audit on next 5 rows.
+   - **L2 (`130 s`)** qualifies the private branch-aware `ir_3` reference or tests the standalone symmetric `vis_3` fallback under §4.6. Retain fixed IR for legacy replay.
    - **L3 (`120 s`)**: Fresh randomized realizations of `A+`, `A-`, `B`, sham: test initial ambiguity, passive $+35^\circ$ separation, dual-control $\pm 2^\circ$ micro-perturbation, one-sided vs. two-sided diagnostic macros, and remedy loss separation.
    - **L4 (`160 s`)**: `>= 3` complete fault-free 16-delivery routine traces locking $s_0 \implies \gamma^* = q_0 / s_0$; `1/3/6 s` washout challenge; compact end-to-end timed batch trial.
    - **W0–W2 (`290 s`: `100 + 100 + 90 s`)**: Wind `full` signed pressure matching (`load_in=0.50, load_out=0.20, hatch=0°` vs. `30°/45°`), intake-step dynamics (`0.50->0.80->0.50`), and held-out discrimination/remedy check (if W0 fails signed match, immediately redirect W1/W2 credits to optical reserve!).
    - **Reserve (`100 s`)**: Strictly for unresolved optical timing/reference/carryover checks.
-3. **Stage P1 (Public Time-Stamped Lock)**: Freeze `pilot_calibration.json`, post-pilot P0-Sim power report, locked $\gamma^*$, analytical crossover prediction $K^*$, salted schedule commitment, and chosen Option A/B/C budget on OSF/Zenodo/GitHub before spending a single paid confirmatory credit!
+3. **Stage P1 (Public Time-Stamped Lock)**. Freeze `pilot_calibration.json`, the post-pilot P0-Sim power report, $\gamma^*$, the crossover prediction $K^*$, the selected design and full budget, and the salted schedule commitment before spending any paid confirmatory credits. Publish the lock on OSF, Zenodo or GitHub.
 
 ### 4.3 Amendment L0-v2.1
 
@@ -170,8 +175,28 @@ For **L1–L4**, freeze `frames_per_observation` at $m\in\{1,4,6,9\}$ (default 1
 
 Before L1 can release the detector mode, require both mean signed residuals at each level to have magnitude at most 0.10. On each mechanical approach, both transmission ratios must be below 0.95 and within 0.10 of $\alpha_{\rm hw}$. Average the two dark-corrected nominal readings at $c$ for each level to obtain its centered baseline.
 
-**L2** reports mean bias and maximum error separately by sign at ±35°, ±45° and $\pm d$ for A and B. Use the centered L1 baselines for the symmetric visible fallback audit and the high level’s centered baseline for the normalization scale $S$. Count plane-3 floor readings at intentional extinction ($|a|\ge85^\circ$ from center) and bound normalized error by $\max(|\text{floor}-\text{prediction}|,|\text{observation}-\text{prediction}|)/S$. Estimate each of the six optical floors from the settled dark training rows. Reject fixed IR for any illuminated channel at or below its floor at $|a|<85^\circ$, any channel reaching 62,258.25 counts or any reading outside calibrated IR support. Require bias and switch transients below $\epsilon_L/4=0.01$ and prediction error including the floor bound below $\epsilon_L=0.04$. The symmetric visible fallback requires its own successful audit.
+**L2 IR validation** reports mean bias and maximum error separately by sign at ±35°, ±45° and $\pm d$ for A and B. Both reference schedules use the high level’s centered L1 signal for the normalization scale $S$. Count plane-3 floor readings at intentional extinction ($|a|\ge85^\circ$ from center) and bound normalized error by $\max(|\text{floor}-\text{prediction}|,|\text{observation}-\text{prediction}|)/S$. Estimate each of the six optical floors from the settled dark rows. Reject IR for any illuminated channel at or below its floor at $|a|<85^\circ$, any channel reaching 62,258.25 counts or any reading outside calibrated IR support. Require bias and switch transients below $\epsilon_L/4=0.01$ and prediction error including the floor bound below $\epsilon_L=0.04$. The symmetric visible fallback requires its own successful audit.
 
-Every live generation uses a shared registry, including launches without a parent. The default is `pilot_global_budget.json` beside the output directory. When the workflow registry exists, the CLI requires an explicit `--global-budget-file` for output outside its directory.
+Every live generation uses the authoritative campaign history, including launches without a parent. The default registry is `pilot_global_budget.json` beside the output directory. An explicit `--global-budget-file` must preserve every digest-bound campaign generation and the original registry binding of any registered parent.
 
-Count **provider reset refunds** only from digest-verified generations with sealed `interrupted` status, `LabError`, reconciled zero wallet delta and zero raw frames. The two resets account for 120 credits, giving 200 effective gross from 320 gross and 117 net spent. Effective gross is informational. Enforce the 1,000-credit ceiling independently on gross reservations and net spend. Both DC revisions remain locked at their original gross limits of 260 and 320.
+### 4.6 Turn 5 release conditions and C3 calibration
+
+**L0-DC-v1.2** permits one interactive 60-credit L0 reservation on `lt-aeon-dlpv` after confirmed ETH recovery. Require the sealed Run-2 parent, a fresh wallet check at 883, live authorization and an affirmative `--provider-recovery-note` in both the event log and calibration. A ready poll alone is insufficient. Keep the identical 116 frames in two submissions, six seconds for cleanup, zero automatic retries and `l0_ready = False`. Cumulative limits are **380 gross and 177 net**. The 260 and 320 generations stay locked. Reservation locks v1.2 across siblings even if opening fails.
+
+**Refund accounting.** Verify sealed interrupted opening, `LabError`, no dispatch or raw frames, reconciled zero wallet delta and a fresh full debit and matching reset refund for one unique provider session. Count each pair once. Only the two pinned historical seals may use their verified session IDs and transaction counts (5→7 and 7→9). Pre-charge failures, client errors, early releases and partial acquisitions do not qualify. The two refunds give 320 gross, 120 refunded, 200 effective gross and 117 net. Effective gross is informational. Raw reservations retain the 1,000-credit global ceiling regardless of refunds.
+
+**Operating contract.** Promote G255/B255/C255 to a `DC-RGB-v1` candidate only after a qualified screen with headroom, replicate agreement within 3% and worst pooled CV ≤1.5%. Live named recipes and downstream release remain on hold. The DC screen excludes two settling rows per cell. Freeze the operational wait and discarded rows per group of writes (both default to zero) and average the next $m$ frames. This defines the first operational observation for both 35° and 45° signed verification. Retain and charge every row, including shams. Before discarding any illuminated rows, check six-channel headroom, the operational floors away from extinction and IR support wherever calibrated IR is used. Include all L3 and L4 acquisitions.
+
+**C3.** In L1 compare each signed slip with the dark-corrected B ratio from the same recipe and approach. Report uncertainty and asymmetry. Keep the 0.10 stop and flag passive ambiguity as clean only when every residual is ≤0.02 in magnitude and below 0.50 operational SD.
+
+**L2 branch-aware IR.** The private evaluator chooses the positive curve exactly when `angle_2_digital - angle_1_digital - theta_0_ir_deg >= 0`. Fit separate monotone IR-to-VIS knots per recipe and branch. Reject unsupported readings. Neither commands, latent labels nor arm IDs select a branch. Controllers receive no IR, encoder or branch timing signal. Validate on fresh A/B readings from both approaches at 0°, ±35°, ±45°, ±d and ±90°.
+
+For each recipe, signed angle and detector mode, take the first operational observation on each approach. Require the absolute mean error across approaches below 1% and every absolute first-observation error below 4% of $S$. Require the absolute mean first-to-tail difference across approaches below 1% in **each** cell. Report later IR readings separately as settling diagnostics. Use the last $\max(2,m)$ of $\max(4,2m)$ retained frames for the transient comparison, disjoint from the first $m$. Apply the floor and headroom checks in §4.5.
+
+**L2 symmetric VIS fallback.** For every recipe at each of 0°, −35° and +35°, randomize real-switch and sham-switch cycles against their corresponding no-switch controls. For each pair, subtract the control’s five-row resumed mean from the switched five-row resumed mean and divide by $S$. Require the absolute paired mean difference **for every recipe, position and switch type** below 1%. Report the individual rows to show random variation.
+
+Compare each nominal reference read with its contemporaneous nominal no-switch control at the same recipe and position, including alignment. Normalize by $S$ and require every absolute reference error below 4%. Separately for real and sham switches, require the pooled 95% bound $|\bar x|+t_{0.975,n-1}s/\sqrt n$ below 1% for both paired differences and reference errors, where $n$ counts pairs. Retain the raw clipping checks.
+
+Admit the full signed challenge only if it fits within the 130-second L2 cap including startup and six seconds for cleanup. When IR already qualifies and time is insufficient, record the skipped challenge and leave VIS unqualified. Select `--reference-mode vis_fallback` before L2 to run only the dark baseline and the full signed challenge within the same cap. The six paired cycles retained for historical fixed-IR replay cannot qualify C3.
+
+L3 times +35° and ±35° through restoration. L4 uses ±35° probe histories and matched deliveries at K = 1, 10 and 12 (or 1 and 12), including actual feedback submissions, reference acquisition and restoration. Keep the legacy 45° and K = 1, 4 defaults for historical replay. Price the complete schedule offline including boot, request latency and teardown. Require six seconds of cleanup headroom before dispatch.

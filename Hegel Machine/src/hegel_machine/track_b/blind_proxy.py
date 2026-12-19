@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scipy.special import softmax
 
-from .controllers import Controller
+from .controllers import FORCED, Controller
 from .protocol import (
     ARMS, FAULT_PRIOR, STATES, FailureAccounting, Ledgers, Task,
     transition_matrix, validate_command,
@@ -95,6 +95,8 @@ class Episode:
     eligible: list[bool] = field(default_factory=list)
     short_seconds: float = 0.
     long_loss: list[float] = field(default_factory=list)
+    # Parallel to eligible, excluding the aligned check in forced comparisons.
+    diagnostic_seconds_by_request: list[float] = field(default_factory=list)
 
     def score(self, gamma: float, *, diagnostic_only=False) -> float:
         clock = self.time.diagnostic if diagnostic_only else self.time.operational
@@ -141,7 +143,7 @@ class BlindChamberProxy:
                             period=period, phase=phase, prior=prior,
                             gate_initial_step=gate_initial_step)
         retired = False
-        if arm in ("ProbeNow", "DeferNow"):
+        if arm in FORCED:
             # The same scored aligned check precedes both forced interventions.
             prefix = self._deliver(result, self._states[0], Task(1), (), (0.,))
             retired = bool(prefix.failures)
@@ -151,6 +153,7 @@ class BlindChamberProxy:
         for i, task in enumerate(self._tasks):
             state = self._states[i]
             diagnostic = ()
+            seconds = 0.
             eligible = False
             reason = "retired" if retired else None
             if not retired:
@@ -181,6 +184,7 @@ class BlindChamberProxy:
                 commands = result.failures.fallback(reason, task.k)
                 retired = True
             result.eligible.append(eligible)
+            result.diagnostic_seconds_by_request.append(seconds)
             batch = self._deliver(result, state, task, diagnostic, commands, retired)
             retired = retired or bool(batch.failures)
             if not retired:
@@ -235,13 +239,14 @@ def verify_transcript_invariance(pilot: Pilot, seed: int = 31, *,
     tasks = (Task(1), Task(2), Task(long_k), Task(1, 5.), Task(long_k))
     options = dict(gate_initial_step=gate_initial_step, long_k=long_k)
     kernel = transition_matrix()
-    for arm in ARMS:
+    policy_seed = int(np.random.default_rng([seed, 99]).integers(2**62))
+    for arm in (*ARMS, "G_no_renewal", *FORCED):
         a = LightTunnel(pilot, seed, seed + 1)
         left = BlindChamberProxy(a, pilot, tasks, STATES + ("A_minus",)).run(
-            arm, kernel, seed, **options)
+            arm, kernel, policy_seed, **options)
         b = _PairedReplay(pilot, seed + 2, seed + 3, period=4).replay(left.history)
         other = ("B", "healthy", "A_plus", "A_minus", "B")
-        right = BlindChamberProxy(b, pilot, tasks, other).run(arm, kernel, seed, **options)
+        right = BlindChamberProxy(b, pilot, tasks, other).run(arm, kernel, policy_seed, **options)
         if left.history != right.history or left.eligible != right.eligible:
             return False
         for x, y in zip(left.history, right.history, strict=True):

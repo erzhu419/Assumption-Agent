@@ -5,13 +5,22 @@ import math
 import sys
 from pathlib import Path
 
-DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1")
+DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1", "L0-DC-v1.2")
 PILOT_DIR = Path("workflow/02_p0_pilot")
 GLOBAL_BUDGET_FILE = "pilot_global_budget.json"
 
 
+def _pilot_module():
+    sys.dont_write_bytecode = True
+    module_dir = str(Path(__file__).resolve().parents[2] / "src/hegel_machine/track_b")
+    if module_dir not in sys.path:
+        sys.path.insert(0, module_dir)
+    import remote_pilot
+    return remote_pilot
+
+
 def parse_args(argv=None) -> argparse.Namespace:
-    """Validate the launch arguments without loading the chamber adapter."""
+    """Validate launch arguments before constructing a chamber adapter."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
     parser.add_argument("--calibration-revision", choices=("L0-v2.1", *DC_REVISIONS), default="L0-v2.1")
@@ -34,6 +43,15 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="Pre-VAT Option B planning ceiling including contingency, no spending authority")
     parser.add_argument("--blocks", help="Comma-separated pilot blocks, e.g. L0,L1,L2")
     parser.add_argument("--frames-per-observation", type=int, choices=(1, 4, 6, 9), default=1)
+    parser.add_argument("--discard-frames", type=int, default=0,
+                        help="Additional raw rows to discard after each optical command change in L1–L4")
+    parser.add_argument("--settling-wait-ms", type=int, default=0)
+    parser.add_argument("--probe-angle-deg", type=float, default=45., help="Use 35 for C3")
+    parser.add_argument("--reference-mode", choices=("auto", "vis_fallback"), default="auto",
+                        help="Select automatic L2 reference qualification or a standalone signed VIS audit")
+    parser.add_argument("--paired-k-values", default="1,4", help="Feedback boundaries, e.g. 1,10,12 for C3")
+    parser.add_argument("--provider-recovery-note", type=str.strip,
+                        help="Record affirmative ETH recovery evidence before live L0-DC-v1.2")
     parser.add_argument("--full-detector-grid", action="store_true", help="Request all eight L1 modes")
     parser.add_argument("--queue", action="store_true", help="Queue fixed grids only (L0, L1, L2, W0)")
     parser.add_argument("--confirm-live", action="store_true", help="Authorize live spending up to the ceiling")
@@ -54,6 +72,17 @@ def parse_args(argv=None) -> argparse.Namespace:
         parser.error("--budget-ceiling-usd must be finite and nonnegative")
     if args.seed < 0:
         parser.error("--seed must be nonnegative")
+    if args.discard_frames < 0 or args.settling_wait_ms < 0:
+        parser.error("Discarded frames and settling wait must be nonnegative")
+    if not 0 < args.probe_angle_deg <= 90:
+        parser.error("--probe-angle-deg must be in (0, 90]")
+    try:
+        args.paired_k_values = tuple(int(k) for k in args.paired_k_values.split(","))
+    except ValueError:
+        parser.error("--paired-k-values must be comma-separated integers")
+    if (len(set(args.paired_k_values)) != len(args.paired_k_values)
+            or set(args.paired_k_values) - {1, 2, 4, 6, 8, 10, 12}):
+        parser.error("--paired-k-values requires distinct supported batch sizes")
     if not math.isfinite(args.mock_slowdown) or args.mock_slowdown < 1:
         parser.error("--mock-slowdown must be finite and at least 1")
     blocks = None
@@ -72,19 +101,22 @@ def parse_args(argv=None) -> argparse.Namespace:
     if dc and not live and args.global_budget_file is None:
         parser.error(f"{revision} dry runs require an isolated --global-budget-file")
     if live:
+        if revision == "L0-DC-v1.2" and not args.provider_recovery_note:
+            parser.error("Live L0-DC-v1.2 requires --provider-recovery-note with affirmative ETH recovery evidence")
         if dc and not args.parent_dir:
             parser.error(f"Live {revision} requires --parent-dir for the registered L0-v2.1 generation")
         if not args.light_chamber_id:
             parser.error("Live mode requires --light-chamber-id")
+        # Locate the campaign even with an explicit registry or no output path.
+        candidates = (PILOT_DIR, Path(__file__).resolve().parents[3] / PILOT_DIR)
+        registered = next((d for d in candidates if (d / GLOBAL_BUDGET_FILE).is_file()), None)
+        args.out_dir = args.out_dir or (registered or PILOT_DIR) / "live"
         if args.global_budget_file is None:
-            # Also find the workflow registry when invoked from Hegel Machine/ or elsewhere.
-            candidates = (PILOT_DIR, Path(__file__).resolve().parents[3] / PILOT_DIR)
-            registered = next((d for d in candidates if (d / GLOBAL_BUDGET_FILE).is_file()), None)
-            args.out_dir = args.out_dir or (registered or PILOT_DIR) / "live"
             directory = args.out_dir.resolve().parent
             if registered is not None and directory != registered.resolve():
                 parser.error("Live output outside the pilot directory requires --global-budget-file")
             args.global_budget_file = directory / GLOBAL_BUDGET_FILE
+        _pilot_module().require_live_budget(args.out_dir, args.light_chamber_id, args.global_budget_file)
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
                 or args.mock_slowdown != 1 or args.mock_hardware_profile != "default"
                 or args.mock_cv != .012 or args.recipes):
@@ -111,21 +143,22 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     live = args.mode == "live"
     out_dir = args.out_dir or PILOT_DIR / ("live" if live else "dry_run")
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/hegel_machine/track_b"))
-    from remote_pilot import MockChamberAdapter, run_pilot
+    pilot = _pilot_module()
 
     try:
-        adapter = None if live else MockChamberAdapter(
+        adapter = None if live else pilot.MockChamberAdapter(
             seed=args.seed, ir_drift=args.mock_ir_drift, wind_mismatch=args.mock_wind_mismatch,
             slowdown=args.mock_slowdown, switch_transient=args.mock_switch_transient,
             hardware_profile=args.mock_hardware_profile, cv=args.mock_cv,
         )
-        result = run_pilot(
+        result = pilot.run_pilot(
             out_dir, mode=args.mode, parent_dir=args.parent_dir, global_budget_file=args.global_budget_file,
             calibration_revision=args.calibration_revision,
+            provider_recovery_note=args.provider_recovery_note,
+            discard_frames=args.discard_frames, settling_wait_ms=args.settling_wait_ms,
+            probe_angle_deg=args.probe_angle_deg, paired_k_values=args.paired_k_values,
             frames_per_observation=args.frames_per_observation, full_detector_grid=args.full_detector_grid,
-            recipes=args.recipes,
+            recipes=args.recipes, reference_mode=args.reference_mode,
             light_chamber_id=args.light_chamber_id,
             wind_chamber_id=args.wind_chamber_id, credentials_file=args.credentials_file,
             blocks=args.blocks, max_credits=args.max_credits, queue=args.queue,

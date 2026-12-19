@@ -9,6 +9,8 @@ over the two decisions. This is a finite-lookahead approximation.
 
 R (Trigger-Only) buys the shared diagnostic on every eligible opportunity.
 G uses the same residual and uncertainty alarms, then checks prospective value.
+G_no_renewal buys once at initialization and retains G's passive Bayesian
+filter and scored dual-control actions throughout the episode.
 """
 
 from __future__ import annotations
@@ -48,7 +50,8 @@ def forced_crossover(execute: Callable[[int, str], float], rng: np.random.Genera
                      batch_sizes=BATCH_SIZES) -> np.ndarray:
     """Randomize K and paired order, returning effects in ascending K order.
 
-    The evaluator restores the common ambiguous prefix before each call.
+    Each call starts with the same assigned aligned check. Its observations
+    can differ when the evaluator uses independent execution noise.
     """
     sizes = validate_batch_sizes(batch_sizes)
     effects = np.empty(len(sizes))
@@ -105,7 +108,7 @@ class Controller:
     def __init__(self, arm: str, model: CalibratedModel, kernel: np.ndarray,
                  seed: int, period: int = 4, phase: int = 0, prior: tuple = FAULT_PRIOR,
                  *, gate_initial_step: bool = False):
-        if arm not in (*ARMS, *FORCED, *BENCHMARKS) or not 0 <= phase < period:
+        if arm not in (*ARMS, *FORCED, *BENCHMARKS, "G_no_renewal") or not 0 <= phase < period:
             raise ValueError("Invalid arm or periodic schedule")
         self.arm, self.model = arm, model
         self.gate_initial_step = gate_initial_step
@@ -277,7 +280,8 @@ class Controller:
             probe = self.eligible and (legacy_initial or self._gate())
         elif self.arm == "R":
             probe = self.eligible
-        elif self.arm == "C":
+        elif self.arm in ("C", "G_no_renewal"):
+            # Only C freezes its identity estimate in commit() and _update().
             probe = not self._index
         elif self.arm == "F":
             probe = self._index % self.period == self.phase

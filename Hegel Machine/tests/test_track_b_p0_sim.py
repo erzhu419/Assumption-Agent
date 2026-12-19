@@ -1,6 +1,7 @@
 """Offline contract, physics, blinding and statistical checks for Track B."""
 
 from dataclasses import FrozenInstanceError, fields, replace
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -1228,3 +1229,699 @@ def test_redesign_selection_requires_both_regimes_before_ranking(monkeypatch):
     for pair in matrix.values():
         pair[PRIMARY[0]] = case(0., 100)
     assert _select(matrix)["winner"] is None
+
+
+def test_p1_replay_uses_a_separate_policy_stream(monkeypatch, compact_pilot):
+    calls = []
+
+    class LoggedController(Controller):
+        def __init__(self, arm, model, kernel, seed, **kwargs):
+            calls.append((arm, seed))
+            super().__init__(arm, model, kernel, seed, **kwargs)
+
+    monkeypatch.setattr(proxy, "Controller", LoggedController)
+    seed = 77
+    expected = int(np.random.default_rng([seed, 99]).integers(2**62))
+    assert proxy.audit_controller_no_clock_imports()
+    assert proxy.verify_transcript_invariance(compact_pilot, seed, long_k=16, gate_initial_step=True)
+    assert {s for _, s in calls} == {expected}
+    for arm in (*ARMS, "G_no_renewal", "ProbeNow", "DeferNow"):
+        assert calls.count((arm, expected)) == 2
+
+
+def test_p1_independent_paths_preserve_assignment_and_advance_period(monkeypatch, compact_pilot):
+    from hegel_machine.track_b import power_sim
+
+    plans = forced_plans(Streams.from_seed(761), 2)
+    grid, salt = (1, 4, 12), 103
+    environments, executions = [], []
+
+    def chamber(pilot, session, noise, stress, period=0, **kwargs):
+        env = LightTunnel(pilot, session, noise, stress, period, **kwargs)
+        environments.append((session, noise, env._bench.period, env._bench.drift))
+        return env
+
+    class LoggedProxy(proxy.BlindChamberProxy):
+        def run(self, arm, kernel, seed, **kwargs):
+            ep = super().run(arm, kernel, seed, **kwargs)
+            assert len(ep.losses) == 16 and ep.eligible[0]
+            assert bool(ep.history[1].diagnostic) == (arm == "ProbeNow")
+            executions.append((ep.history[1].task.k, arm, seed, set(self._states), ep.history[0]))
+            return ep
+
+    monkeypatch.setattr(power_sim, "LightTunnel", chamber)
+    monkeypatch.setattr(power_sim, "BlindChamberProxy", LoggedProxy)
+
+    def simulate(**kwargs):
+        environments.clear()
+        executions.clear()
+        return run_forced(compact_pilot, plans, np.random.default_rng(5), 60,
+                          batch_sizes=grid, gate_initial_step=True, **kwargs)
+
+    legacy = simulate()
+    assert legacy == simulate(execution_mode="common_noise_mechanism", salt=salt)
+    assert environments[:6] == [(plans[0].session, plans[0].noise, 0, 0.)] * 6
+    assert len({entry[-1] for entry in executions[:6]}) == 1
+    assignments = [entry[:-1] for entry in executions]
+    fresh = simulate(execution_mode="independent_execution_power", salt=salt)
+    assert fresh["paired_A"] != legacy["paired_A"]
+    assert [entry[:-1] for entry in executions] == assignments
+    for i, slot in enumerate(plans):
+        rows = slice(6 * i, 6 * i + 6)
+        assert len({entry[-1].vis_3 for entry in executions[rows]}) > 1
+        for pos, (env, path) in enumerate(zip(environments[rows], executions[rows], strict=True)):
+            noise = int(np.random.default_rng([slot.noise, pos, salt]).integers(2**63))
+            assert env[:3] == (slot.session, noise, pos)
+            assert (env[3] > 0) == (pos > 0)
+            _, _, policy, states, prefix = path
+            assert policy == slot.policy and states == {slot.state}
+            assert prefix.task == Task(1) and prefix.commands == (0.,) and not prefix.diagnostic
+    with pytest.raises(ValueError, match="execution mode"):
+        simulate(execution_mode="unknown")
+
+    class MisalignedCheck(LoggedProxy):
+        def run(self, *args, **kwargs):
+            ep = super().run(*args, **kwargs)
+            ep.history[0] = replace(ep.history[0], commands=(1.,))
+            return ep
+
+    monkeypatch.setattr(power_sim, "BlindChamberProxy", MisalignedCheck)
+    with pytest.raises(RuntimeError, match="forced intervention"):
+        simulate(execution_mode="independent_execution_power")
+
+
+def test_p1_forced_billing_counts_all_paths_and_probes(compact_pilot):
+    slots = forced_plans(Streams.from_seed(44), 2)
+    episodes = []
+
+    def simulate(**kwargs):
+        return run_forced(compact_pilot, slots, np.random.default_rng(8), 60,
+                          batch_sizes=(1, 4, 12), execution_mode="independent_execution_power",
+                          gate_initial_step=True, **kwargs)
+
+    baseline = simulate(audit=lambda ep, states: episodes.append(ep))
+    priced = simulate(request_overhead_s=.5, evaluator_overhead_s=.896)
+    assert priced["paired_A"] == baseline["paired_A"]
+    # Two paths per K. Each path includes the aligned check, a K-batch
+    # and 15-K unit batches. Count additional diagnostic submissions.
+    for i, bill in enumerate(priced["billed_seconds"]):
+        block = episodes[6 * i:6 * i + 6]
+        probes = sum(bool(row.diagnostic) for ep in block for row in ep.history)
+        assert probes >= 3 and priced["requests"][i] == 68 + probes
+        assert baseline["billed_seconds"][i] == pytest.approx(
+            26.6 + sum(ep.time.billed.seconds for ep in block))
+        assert bill - baseline["billed_seconds"][i] == pytest.approx(.5 * (68 + probes) + .896 * 96)
+
+
+def test_p1_lean_williams_and_incremental_core_billing(compact_pilot):
+    from hegel_machine.track_b.protocol import LEAN_ARMS
+
+    kernel = transition_matrix()
+    streams = Streams.from_seed(42)
+    slots = session_plans(streams, 12, kernel, (1, 1, 2, 10), arms=LEAN_ARMS)
+    for cycle in (slots[:6], slots[6:]):
+        rows = [slot.allocation for slot in cycle]
+        assert check_williams(rows, arms=LEAN_ARMS)
+        assert len(set(rows)) == 6 and all(set(row) == set("GPR") for row in rows)
+        for offset in (0, 4):
+            assert sum(any(t.k == 10 for t in s.tasks[offset:offset + 2]) for s in cycle) == 3
+    with pytest.raises(ValueError):
+        session_plans(streams, 10, kernel, arms=LEAN_ARMS)
+
+    def simulate(**kwargs):
+        return run_block(compact_pilot, slots[0], kernel, "nominal", (4, 0),
+                         long_k=10, gate_initial_step=True, **kwargs)
+
+    core = simulate()
+    assert set(core.outcomes) == set("GPR")
+    eps = list(core.outcomes.values())
+    assert core.bill() == pytest.approx(26.6 + sum(ep.time.billed.seconds for ep in eps))
+    requests = 3 * 8 + sum(bool(row.diagnostic) for ep in eps for row in ep.history)
+    assert simulate(request_overhead_s=1.).bill() - core.bill() == pytest.approx(requests)
+    assert simulate(evaluator_overhead_s=.896).bill() - core.bill() == pytest.approx(.896 * 3 * 28)
+    with pytest.raises(ValueError):
+        simulate(request_overhead_s=-.1)
+    with pytest.raises(ValueError):
+        simulate(evaluator_overhead_s=np.nan)
+
+
+def _p1_calibration(mode):
+    step, k, alpha, center = .1125, .00352, .50, -1.9125
+    continuous = matched_offset_deg(alpha, k)
+    slip = round(continuous / step) * step
+    vis = mode == "vis_3_symmetric_fallback"
+    return {
+        "status": "complete",
+        "session_boot_s": 27.2,
+        "operating_contract": {"frames_per_observation": 4, "discard_frames_per_change": 2,
+                               "recipe": "G255", "single_frame_cv": .0467},
+        "L0": {"cadence_s": .12, "motion_s_per_deg": .009, "motion_overhead_s": .81},
+        "L1": {"pol_1_center_deg": center, "theta_0_vis_deg": 1.93, "imposed_deg": slip,
+               "d_match_deg": continuous, "k": k, "alpha_hw": alpha, "command_bound_deg": 40.},
+        "L2": {"qualified_reference": mode, "phase_gap_deg": .604},
+        "L3": {"probe_angle_deg": 35., "cheapest_primitive": "one_sided",
+               "diagnostic_seconds": {"one_sided": 1.94, "two_sided": 3.21}},
+        "L4": {"s_0": 1.25, "gamma_star": .8, "washout_s": 3., "request_overhead_s": 1.28,
+               "paired_k_values": [1, 4], "paired_wall_s": 32.,
+               "paired_trial": {
+                   "1": {"wall_s": 18., "public_batches": [[1.]] * 4, "private_reference": [1.] * 4},
+                   "4": {"wall_s": 14., "public_batches": [[1.] * 4], "private_reference": [1.] * 4},
+               },
+               "evaluator_timing": {"reference": mode, "simultaneous_ir": not vis,
+                                    "device_s": 7.3268 if vis else 0., "compute_s": .08}},
+    }
+
+
+@pytest.mark.parametrize("mode", ["ir_3_branch_aware", "ir_3_fixed", "vis_3_symmetric_fallback"])
+def test_p1_calibration_round_trip_and_realized_angles(monkeypatch, mode):
+    data = _p1_calibration(mode)
+    step, center, slip = .1125, data["L1"]["pol_1_center_deg"], data["L1"]["imposed_deg"]
+    pilot = pilot_from_calibration(data, 95)
+    m, diag = pilot.model, pilot.diagnostics
+    assert diag["calibration"] == data and diag["operating_contract"] == data["operating_contract"]
+    assert pilot_from_calibration(json.loads(json.dumps(diag["calibration"])), 95) == pilot
+    assert (m.k_ext, m.alpha_hw, m.d_match, m.d_max, m.motion) == (.00352, .50, slip, 50., .009)
+    assert (m.s0, m.gamma, m.probe_angle_deg, m.primitive) == (1.25, .8, 35., "one_sided")
+    assert (m.probe_seconds, m.two_sided) == (1.94, 3.21)
+    assert diag["request_overhead_s"] == 1.28 and diag["command_bound_deg"] == 40.
+    evaluator = .915850 if mode == "vis_3_symmetric_fallback" else 0.
+    assert pilot.evaluator_overhead_s == pytest.approx(evaluator)
+    env = LightTunnel(pilot, 17, 20)
+    bench = env._bench
+    profile = bench.profile
+    assert profile.calibrated_center_deg == center
+    assert profile.boot_seconds == diag["boot_seconds"] == 27.2
+    assert profile.cadence_seconds == .12 and profile.sigma_eff == pytest.approx(.0467 / 2)
+    assert (profile.averaging_m, profile.discard_frames_per_change) == (4, 2)
+    assert env.reset_seconds == 3.6 and env.reference_mode == diag["qualified_reference"] == mode
+    assert bench.symmetric_vis == (mode == "vis_3_symmetric_fallback")
+    angles, counts = [], []
+    frame_noise = bench._frame_noise
+
+    def record_angle(angle, extinction):
+        angles.append(angle)
+        return transmission(angle, extinction)
+
+    def count_frames(n):
+        counts.append(n)
+        return frame_noise(n)
+
+    monkeypatch.setattr(simulator, "transmission", record_angle)
+    monkeypatch.setattr(bench, "_frame_noise", count_frames)
+    monkeypatch.setattr(bench, "duration", lambda base, travel: base + m.motion * travel)
+    # Imported L3 and L4 timings already include settling and averaging.
+    assert env.probe("A_plus", m.primitive)[1] == pytest.approx(1.94)
+    assert angles[0] == pytest.approx(slip - step * round(35. / step) + center + 1.93)
+    angles.clear()
+    counts.clear()
+    batch = env.deliver("A_minus", Task(1), (40.,))
+    assert counts == [2, 4] and not batch.failures
+    assert batch.overhead == pytest.approx(.35 + .02 + 2 * 1.28 + evaluator)
+    assert angles[0] == pytest.approx(step * round(40. / step) - slip + center + 1.93)
+    assert batch.seconds == pytest.approx(m.s0 + 40 * m.motion)
+    with pytest.raises(ValueError, match="common"):
+        env.deliver("healthy", Task(1), (40.01,))
+    data["operating_contract"]["recipe"] = "B255"
+    assert diag["calibration"]["operating_contract"]["recipe"] == "G255"
+    data["L1"]["imposed_deg"] += .01
+    with pytest.raises(ValueError, match="motor step"):
+        pilot_from_calibration(data, 95)
+
+
+def test_p1_measured_vis_billing_reaches_execution_and_selector():
+    from hegel_machine.track_b import power_sim as ps
+
+    data = _p1_calibration("vis_3_symmetric_fallback")
+    pilot = pilot_from_calibration(data, 95)
+    assert pilot.diagnostics["evaluator_overhead_source"] == "measured"
+    assert pilot.evaluator_overhead_s == pytest.approx(7.3268 / 8)
+    batch = LightTunnel(pilot, 17, 20).deliver("healthy", Task(1), (0.,))
+    assert batch.overhead == pytest.approx(.35 + .02 + 1.28 + .915850)
+    override = LightTunnel(pilot, 17, 20, evaluator_overhead_s=0.)
+    assert override.deliver("healthy", Task(1), (0.,)).overhead == pytest.approx(.35 + .02 + 1.28)
+
+    # Identical seeded paths and bootstrap draws isolate the per-delivery
+    # charge in the actual selection budgets, up to whole-credit rounding.
+    data["L4"].pop("evaluator_timing")
+    data["L4"]["evaluator_overhead_s_per_delivery"] = .5
+    cheaper = pilot_from_calibration(data, 95)
+    assert cheaper.evaluator_overhead_s == .5
+    assert ps.calibration_fingerprint(pilot) != ps.calibration_fingerprint(cheaper)
+    options = dict(planning_blocks=8, replicates=20, draws=20)
+    measured = ps.select_p1_design(pilot, **options)
+    control = ps.select_p1_design(cheaper, **options)
+    assert measured["evaluator_overhead_s"] == pytest.approx(.915850)
+    assert len(measured["candidates"]) == len(ps.P1_CROSS_SIZES)
+    per_block = 2 * len(measured["batch_sizes"]) * measured["total_deliveries"]
+    for row, other in zip(measured["candidates"], control["candidates"], strict=True):
+        extra = row["p95_usd_with_reserve"] - other["p95_usd_with_reserve"]
+        expected_seconds = row["N_cross"] * per_block * (.915850 - .5)
+        assert extra * .85 / .016 == pytest.approx(expected_seconds, abs=1.)
+
+
+def test_p1_legacy_vis_without_measured_evaluator():
+    data = _p1_calibration("vis_3_symmetric_fallback")
+    del data["L4"]["evaluator_timing"]
+    with pytest.raises(ValueError):
+        pilot_from_calibration(data, 95)
+    del data["status"], data["operating_contract"], data["L3"]["probe_angle_deg"]
+    del data["L1"]["pol_1_center_deg"], data["L1"]["theta_0_vis_deg"]
+    pilot = pilot_from_calibration(data, 95)
+    assert pilot.evaluator_overhead_s == .896
+    assert pilot.diagnostics["evaluator_overhead_source"] == "fallback_default"
+
+
+def test_p1_vis_audit_timing_excludes_matched_control():
+    data = _p1_calibration("vis_3_symmetric_fallback")
+    del data["L4"]["evaluator_timing"]
+    data["L2"]["audits"] = [
+        {"paths": {"real": {"seconds": 2.5}, "control": {"seconds": 1.5}}},
+        {"paths": {"sham": {"seconds": 2.8}, "control": {"seconds": 2.0}}},
+    ]
+    pilot = pilot_from_calibration(data, 95)
+    assert pilot.evaluator_overhead_s == pytest.approx(.9)
+    assert pilot.diagnostics["evaluator_overhead_source"] == "measured"
+
+
+@pytest.mark.parametrize("status", ["partial", "interrupted", None])
+def test_p1_rejects_incomplete_calibration_status(status):
+    data = _p1_calibration("ir_3_branch_aware")
+    data["status"] = status
+    with pytest.raises(ValueError):
+        pilot_from_calibration(data, 95)
+
+
+@pytest.mark.parametrize("missing", ["L2", "qualified_reference", "paired_wall_s", "paired_trial",
+                                     "paired_arm"])
+def test_p1_rejects_incomplete_calibration_blocks(missing):
+    data = _p1_calibration("ir_3_branch_aware")
+    if missing == "L2":
+        del data["L2"]
+    elif missing == "qualified_reference":
+        data["L2"]["qualified_reference"] = None
+    elif missing == "paired_arm":
+        del data["L4"]["paired_trial"]["1"]
+    else:
+        del data["L4"][missing]
+    with pytest.raises(ValueError):
+        pilot_from_calibration(data, 95)
+
+
+def test_p1_rejects_truncated_vis_private_reference():
+    data = _p1_calibration("vis_3_symmetric_fallback")
+    paired = data["L4"]["paired_trial"]
+    paired["4"]["private_reference"].pop()
+    assert sum(len(arm["private_reference"]) for arm in paired.values()) == 7
+    with pytest.raises(ValueError, match="private_reference"):
+        pilot_from_calibration(data, 95)
+
+
+@pytest.mark.parametrize("field,values", [
+    ("public_batches", []),
+    ("public_batches", [[1., 1.], [1., 1.]]),
+    ("public_batches", [[1., 1., 1., np.inf]]),
+    ("public_batches", [[1., 1., 1., "1"]]),
+    ("private_reference", [1., 1., 1., np.nan]),
+    ("private_reference", [1., 1., 1., True]),
+])
+def test_p1_rejects_malformed_paired_deliveries(field, values):
+    data = _p1_calibration("ir_3_fixed")
+    data["L4"]["paired_trial"]["4"][field] = values
+    with pytest.raises(ValueError, match=field):
+        pilot_from_calibration(data, 95)
+
+
+def test_p1_paired_arms_must_complete_the_same_workload():
+    data = _p1_calibration("vis_3_symmetric_fallback")
+    paired = {
+        1: {"public_batches": [[1.]] * 12, "private_reference": [1.] * 12},
+        10: {"public_batches": [[1.] * 10, [1.] * 2], "private_reference": [1.] * 12},
+        12: {"public_batches": [[1.] * 12], "private_reference": [1.] * 12},
+    }
+    data["L4"].update(paired_k_values=[1, 10, 12], paired_trial=paired)
+    assert pilot_from_calibration(data, 95).evaluator_overhead_s == pytest.approx(7.3268 / 36)
+    # Removing both sides of the short final batch still breaks arm matching.
+    paired[10]["public_batches"].pop()
+    del paired[10]["private_reference"][-2:]
+    with pytest.raises(ValueError, match="public_batches"):
+        pilot_from_calibration(data, 95)
+
+
+@pytest.mark.parametrize("k", [8, 10])
+def test_p1_larger_design_propagates_workload_and_gate(compact_pilot, monkeypatch, k):
+    from hegel_machine.track_b import power_sim as ps
+
+    slots = session_plans(Streams.from_seed(131), 10, transition_matrix(), (1, 1, 2, k))
+    seen = []
+
+    def check(*args, **options):
+        block = run_block(*args, **options)
+        assert all(len(ep.long_loss) == 2 * k for ep in block.outcomes.values())
+        seen.append((options["long_k"], options["gate_initial_step"]))
+        return block
+
+    monkeypatch.setattr(ps, "run_block", check)
+    result = ps.larger_design_power(compact_pilot, slots, (4, 0), 57, 20, gate_initial_step=True)
+    assert seen == [(k, True)] * 10 and result["resampling_unit"] == "Williams cycle"
+    with pytest.raises(ValueError, match="long batches"):
+        ps.larger_design_power(compact_pilot, slots, (4, 0), 57, 20, long_k=4)
+
+
+def test_p1_stratified_calendar_and_paired_bootstrap():
+    from hegel_machine.track_b import power_sim as ps
+
+    for n in (24, 32, 40):
+        plans = ps.stratified_forced_plans(Streams.from_seed(97), n)
+        states = [s.state for s in plans]
+        assert [states.count(s) for s in STATES[1:]] == [n // 4, n // 4, n // 2]
+        assert states != sorted(states) and len(set(s.order for s in plans)) == n
+        assert ps.stratified_forced_plans(Streams.from_seed(97), n) == plans
+    with pytest.raises(ValueError):
+        ps.stratified_forced_plans(Streams.from_seed(97), 30)
+
+    # Compare the vectorized pivots against independent within-stratum indexing.
+    states = np.repeat(STATES[1:], [8, 8, 16])
+    rng = np.random.default_rng(21)
+    x = rng.normal([-.10, .01, .10], .02, size=(32, 3))
+    x[:, 2] += np.repeat([.2, .2, -.2], [8, 8, 16])
+    grid = (1, 4, 12)
+    result = ps.analyze_stratified_crossover(x, states, np.random.default_rng(31), 400,
+                                             batch_sizes=grid)
+    direct = np.random.default_rng(31)
+    mean, variance, resampled, resampled_var = 0., 0., 0., 0.
+    for label, weight in zip(STATES[1:], FAULT_PRIOR[1:], strict=True):
+        rows = x[states == label]
+        n = len(rows)
+        y = rows[direct.integers(n, size=(400, n), dtype=np.int32)]
+        mean += weight * rows.mean(axis=0)
+        variance += weight ** 2 * rows.var(axis=0, ddof=1) / n
+        resampled += weight * y.mean(axis=1)
+        resampled_var += weight ** 2 * y.var(axis=1, ddof=1) / n
+    t = (resampled - mean) / np.sqrt(resampled_var)
+    expected = mean - np.quantile(t, .95, axis=0, method="higher") * np.sqrt(variance)
+    assert result["passed"]
+    for i, interval in enumerate(result["by_k"].values()):
+        assert interval["mean"] == pytest.approx(mean[i])
+        assert interval["se"] == pytest.approx(np.sqrt(variance[i]))
+        assert interval["lcb95"] == pytest.approx(expected[i])
+
+    # Heterogeneous deterministic strata have zero within-stratum variance.
+    labels = np.repeat(STATES[1:], [3, 4, 30])
+    effects = np.tile([-.1, 0., -.1], (len(labels), 1))
+    effects[labels != "B", 2] = .3
+    law = dict(paired_A=effects, states=labels, billed_seconds=np.where(labels == "B", 1., 2.))
+    power = ps.stratified_crossover_power(law, 32, 18, replicates=100, draws=100)
+    assert power["power"]["hits"] == 100 and power["budget"]["p95_credits"] == 48
+    interval = ps.analyze_stratified_crossover(effects, labels, rng, 100)["by_k"]["4"]
+    assert interval["mean"] == pytest.approx(.10) and interval["se"] == 0
+    with pytest.raises(ValueError):
+        ps.stratified_crossover_power(law, 30, 18, 20, 20)
+
+
+@pytest.mark.parametrize("stratified", [False, True])
+def test_p1_boundary_translation_and_guard(stratified):
+    from hegel_machine.track_b import power_sim as ps
+
+    states = np.repeat(STATES[1:], [150, 150, 300])
+    data = np.random.default_rng(12).normal([-.12, 0, .1], .02, size=(600, 3))
+    law = {"paired_A": data, "states": states}
+    settings = dict(stratified=stratified, replicates=2500, draws=120)
+    n = 32 if stratified else 30
+    widths = ps.forced_boundary_guard(law, n, np.random.default_rng(84),
+                                       stratified=stratified, replicates=2000)
+    check = ps.calibrate_forced_boundary_type_i(law, n, np.random.default_rng(17),
+                                                 guard=widths, **settings)
+    assert check["type_i_gate"] and check["max_type_i"] <= .055
+    assert check["mean_A_low"] < 0 < check["mean_A_high"]
+    for key, col in (("low_zero", 0), ("high_zero", -1)):
+        centered = data.copy()
+        centered[:, col] -= centered[:, col].mean()
+        # Direct simulation with just this marginal translated to the boundary.
+        translated = ps.forced_power_and_calibration(
+            {**law, "paired_A": centered, "billed_seconds": np.ones(len(data))},
+            n, np.random.default_rng(17), guard=widths, **settings)
+        assert translated["power"] == check[key]
+        assert translated["unguarded"]["power"] == check["unguarded"][key]
+        assert 0 < check[key]["rate"] <= check["unguarded"][key]["rate"]
+    # A wrong-signed companion endpoint prevents rejection of the conjunction.
+    data[:, -1] = -.3
+    assert ps.calibrate_forced_boundary_type_i(law, n, np.random.default_rng(11),
+                                                stratified=stratified, replicates=50,
+                                                draws=40)["low_zero"]["hits"] == 0
+
+
+def test_p1_exact_tail_risk_is_distinct_from_mean_ni():
+    from hegel_machine.track_b.power_sim import exact_tail_risk_safety
+
+    differences = np.full(50, .10)
+    differences[0] = np.nextafter(.1, 1.)
+    result = exact_tail_risk_safety(differences)
+    assert result["harm_events"] == result["max_passing_events"] == 1
+    assert result["size"] == result["p_value"] == pytest.approx(.9 ** 50 + 5 * .9 ** 49)
+    assert result["power_at_0.01"] == pytest.approx(.99 ** 50 + .5 * .99 ** 49)
+    assert result["power_at_0.025"] == pytest.approx(.975 ** 50 + 1.25 * .975 ** 49)
+    assert result["passed"] and result["ucb95"] < .10 < empirical_bernstein_ucb(differences)
+    differences[1] = .2
+    assert not exact_tail_risk_safety(differences)["passed"]
+    assert exact_tail_risk_safety(np.zeros(40))["ucb95"] == pytest.approx(1 - .05 ** (1 / 40))
+    assert exact_tail_risk_safety(np.ones(40))["ucb95"] == 1.
+    for bad in ([], [np.nan], [[0., 1.]], [-1.01]):
+        with pytest.raises(ValueError):
+            exact_tail_risk_safety(bad)
+
+
+def test_p1_stationary_prior_direction_and_matched_renewal(monkeypatch, compact_pilot):
+    from hegel_machine.track_b import power_sim as ps
+
+    streams = Streams.from_seed([20261218, 2])
+    session_plans(streams, 50, transition_matrix(), (1, 1, 2, 10))
+    slots = session_plans(streams, 10, np.eye(4), (1, 1, 2, 10))
+    calls = []
+    original = ps._episode
+
+    def log(pilot, slot, session, arm, period, kernel, *args, **kwargs):
+        np.testing.assert_array_equal(kernel, transition_matrix())
+        assert len(set(slot.states)) == 1
+        ep = original(pilot, slot, session, arm, period, kernel, *args, **kwargs)
+        calls.append((arm, kwargs["gate_initial_step"], ep))
+        return ep
+
+    monkeypatch.setattr(ps, "_episode", log)
+    result = ps.stationary_control_study(compact_pilot, slots, np.random.default_rng(41))
+    a, b = result["H3a"], result["H3b"]
+    assert a["mean"] == pytest.approx(.00337, abs=.0001)
+    assert a["ucb95"] > a["margin"] == .02 and not a["passed"]
+    assert a["arms"]["G"]["initial_probes"] == 3
+    assert CACHE_MARGIN == .03 and b["matched_initial_information"]
+    for i in range(0, len(calls), 5):
+        assert calls[i][:2] == ("G", True)
+        matched = calls[i + 2:i + 5]
+        assert all(not gated and ep.history[0].diagnostic for _, gated, ep in matched)
+        assert len({ep.history[0].diagnostic for _, _, ep in matched}) == 1
+    for arm, row in b["arms"].items():
+        assert row["initial_probes"] == 10
+        assert (row["post_initial_probes"] > 0) == (arm == "G")
+        actual = sum(sum(ep.diagnostic_seconds_by_request[1:]) for name, gated, ep in calls
+                     if name == arm and not gated)
+        assert row["post_initial_diagnostic_seconds"] == pytest.approx(actual)
+    with pytest.raises(ValueError, match="stationary"):
+        ps.stationary_control_study(compact_pilot, [replace(slots[0], states=("B", "A_plus")),
+                                                     *slots[1:]], np.random.default_rng(14))
+
+
+def test_p1_no_renewal_retains_bayesian_control(compact_pilot):
+    model = compact_pilot.model
+    g, ablation = [Controller(name, model, transition_matrix(), 17)
+                   for name in ("G", "G_no_renewal")]
+    preview = (Task(1), Task(10), Task(1))
+    for policy in (g, ablation):
+        assert policy.begin(preview)
+        policy.commit((.96,))
+        policy.observe((.5,))
+    np.testing.assert_array_equal(g.belief, ablation.belief)
+    assert g.begin(preview[1:]) and not ablation.begin(preview[1:])
+    np.testing.assert_array_equal(g.belief, ablation.belief)
+    assert ablation.commit(()) == (g._planned,) * 10
+    before = ablation.belief.copy()
+    ablation.observe((.1,) * 10)
+    assert not np.array_equal(before, ablation.belief)
+
+
+def test_p1_physical_curve_and_deterministic_selection(compact_pilot):
+    from hegel_machine.track_b import power_sim as ps
+    from hegel_machine.track_b.protocol import ALLOWED_BATCH_SIZES, BATCH_SIZES
+
+    assert BATCH_SIZES == (1, 2, 4) and ALLOWED_BATCH_SIZES == (1, 2, 4, 6, 8, 10, 12, 16)
+    m = compact_pilot.model
+    curve = ps.dimensionless_crossover(m)
+    assert curve["delta_probe_seconds"] == pytest.approx(20. * m.motion)
+    c35, c45 = curve["by_angle"].values()
+    assert c45["K_star"] - c35["K_star"] == pytest.approx(curve["delta_K_star"])
+    for c in (c35, c45):
+        for k in (1, 4, 12):
+            assert c["Lambda"][str(k)] == pytest.approx(k / c["K_star"])
+    assert c35["Lambda"]["4"] < 1 < c35["Lambda"]["12"]
+    narrow = replace(compact_pilot, model=replace(m, d_max=55.01))
+    assert ps.select_p1_design(narrow)["selected"] is None
+
+    high = calibrate_pilot(20261218, run2_mk2_profile(.015, alpha_hw=.65, probe_angle_deg=35.))
+    options = dict(planning_blocks=48, replicates=500, draws=100, exploratory_nominal_only=True)
+    result = ps.select_p1_design(high, **options)
+    assert result == ps.select_p1_design(high, **options)
+    assert result["batch_sizes"] == [1, 4, 16] and result["total_deliveries"] == 20
+    assert 7 < result["K_star"] < 8.1
+    assert result["exploratory_only"] is True
+    assert result["selected"] is None and result["qualified"] is False
+    chosen = result["exploratory_candidate"]
+    assert chosen and chosen["power_lcb95"] >= .80 and chosen["max_type_i"] <= .055
+    assert chosen["p95_usd_with_reserve"] == min(
+        row["p95_usd_with_reserve"] for row in result["candidates"] if row["passes_gates"])
+
+
+def test_p1_standalone_pwm_is_exploratory_only():
+    from hegel_machine.track_b import power_sim as ps
+
+    pwm = calibrate_pilot(20261218, run2_mk2_profile(.0467, 4, probe_angle_deg=35.))
+    result = ps.select_p1_design(pwm, planning_blocks=16, replicates=50, draws=40)
+    assert result["scenarios"] == ["nominal"]
+    assert result["exploratory_only"] is True
+    assert result["qualified_for_p1"] is False and result["selected_design"] is None
+    assert result["qualified"] is False and result["selected"] is None
+
+
+@pytest.fixture(scope="module")
+def p1_fast_report():
+    proc = subprocess.run(
+        [sys.executable, "-W", "error", str(HM / "scripts/track_b/run_p1_contract_study.py"),
+         "--mode", "fast", "--workers", "5"],
+        capture_output=True, text=True, check=True, timeout=60,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert not proc.stderr
+    return json.loads(proc.stdout)
+
+
+def test_p1_selector_rejects_pwm_evidence_for_dc(compact_pilot, p1_fast_report):
+    from hegel_machine.track_b import power_sim as ps
+
+    regimes = p1_fast_report["regimes"]
+    dc = {s: data["by_n"] for s, data in regimes["dc_1p5_m1"]["stresses"].items()}
+    doubled = regimes["pwm_4p67_m4"]["stresses"]["doubled_noise_drift"]["by_n"]
+    assert doubled["40"]["calibration_fingerprint"] != ps.calibration_fingerprint(compact_pilot)
+    for evidence in ({"doubled_noise_drift": doubled}, {**dc, "doubled_noise_drift": doubled}):
+        result = ps.select_p1_design(compact_pilot, evidence=evidence)
+        assert result["evidence_calibration_mismatch"] is True
+        assert result["qualified_for_p1"] is False and result["selected_design"] is None
+        assert result["qualified"] is False and result["selected"] is None
+
+
+def test_p1_rejects_imported_evidence_from_different_frame_noise(monkeypatch):
+    from hegel_machine.track_b import power_sim as ps
+
+    monkeypatch.syspath_prepend(str(HM / "scripts/track_b"))
+    import run_p1_contract_study as study
+
+    data = _p1_calibration("ir_3_branch_aware")
+    data["L3"]["diagnostic_seconds"]["one_sided"] = 1.5
+    high = pilot_from_calibration(data, 95)
+    data["operating_contract"]["single_frame_cv"] = .015
+    low = pilot_from_calibration(data, 95)
+    assert high.model == low.model and high.model.probe_seconds == 1.5
+    assert high.diagnostics["frames_per_observation"] == low.diagnostics["frames_per_observation"] == 4
+    assert high.diagnostics["sigma_eff"] == .0467 / 2
+    assert low.diagnostics["sigma_eff"] == .015 / 2
+    assert ps.calibration_fingerprint(high) != ps.calibration_fingerprint(low)
+
+    # Use the same four-stress planning draws for both imported calibrations.
+    def evidence(pilot):
+        seed, regime, design = 20261218, 1, study.DESIGNS["fast"]
+        laws = {s: [study._population(pilot, seed, regime, s, i, design) for i in range(3)]
+                for s in study.STRESSES}
+        guards = study._guard_envelope(laws, seed, regime, design)
+        return {s: study._compare(group, guards, seed, regime, s, design)["by_n"]
+                for s, group in laws.items()}
+
+    high_evidence = evidence(high)
+    assert ps.select_p1_design(high, evidence=high_evidence)["N_cross"] == 40
+    assert ps.select_p1_design(low, evidence=evidence(low))["N_cross"] == 32
+    result = ps.select_p1_design(low, evidence=high_evidence)
+    assert result["evidence_calibration_mismatch"] is True
+    assert result["qualified_for_p1"] is False and result["selected_design"] is None
+
+
+def test_p1_selector_requires_bound_evidence_under_all_four_stresses(compact_pilot, p1_fast_report):
+    from hegel_machine.track_b import power_sim as ps
+
+    # Give every stress passing statistical gates so any rejection below
+    # depends on the calibration and stress contract alone.
+    stresses = p1_fast_report["regimes"]["dc_1p5_m1"]["stresses"]
+    evidence = {
+        stress: {n: {**row, "power": {"lcb95": .99}, "power_gate": True,
+                     "boundary_type_i": {"max_type_i": .01, "type_i_gate": True}}
+                 for n, row in data["by_n"].items()}
+        for stress, data in stresses.items()
+    }
+    result = ps.select_p1_design(compact_pilot, evidence=evidence)
+    assert result["exploratory_only"] is False and result["qualified_for_p1"] is True
+    assert result["selected_design"]["N_cross"] == 24
+    nominal = evidence["nominal"]
+    partial = ps.select_p1_design(compact_pilot, evidence={"nominal": nominal})
+    assert partial["exploratory_only"] is True and partial["exploratory_candidate"]
+    assert partial["qualified_for_p1"] is False and partial["selected_design"] is None
+    cloned = ps.select_p1_design(compact_pilot, evidence=dict.fromkeys(stresses, nominal))
+    assert cloned["qualified_for_p1"] is False and cloned["selected_design"] is None
+    del nominal["24"]["calibration_fingerprint"]
+    unbound = ps.select_p1_design(compact_pilot, evidence=evidence)
+    assert unbound["evidence_calibration_mismatch"] is True
+    assert unbound["qualified_for_p1"] is False and unbound["selected_design"] is None
+
+
+def test_p1_fast_offline_cli(p1_fast_report):
+    report = p1_fast_report
+    assert report["mode"] == "fast" and report["candidate"] == "C3_k10_phi35"
+    assert report["execution_mode"] == "independent_execution_power"
+    assert report["credits_spent"] == report["live_calls"] == report["network_calls"] == 0
+    assert report["audit"]["controller_no_clock_imports"]
+    assert all(report["audit"]["transcript_invariant"].values())
+    assert report["summary_md"].startswith("# Track B Stage P1")
+    assert len(report["endpoint_hierarchy"]) == 4
+    assert set(report["regimes"]) == {"dc_1p5_m1", "pwm_4p67_m4"}
+    for case in report["regimes"].values():
+        trial = case["illustrative_trial"]
+        assert trial["stratum_counts"] == {"A_plus": 8, "A_minus": 8, "B": 16}
+        raw = trial["unguarded"]["by_k"]
+        assert trial["by_k"]["1"]["ucb95"] >= raw["1"]["ucb95"]
+        assert trial["by_k"]["12"]["lcb95"] <= raw["12"]["lcb95"]
+        assert set(case["stresses"]) == set(STRESSES) - {"misspecified_prior"}
+        fingerprint = case["selection"]["calibration_fingerprint"]
+        calibration = {key: value for key, value in case["model"].items()
+                       if key not in ("threshold", "service_base_seconds")}
+        profile = case["profile"]
+        calibration.update(hardware_profile=profile,
+                           effective_cv=profile["single_frame_cv"] / np.sqrt(profile["averaging_m"]),
+                           boot_seconds=profile["boot_seconds"],
+                           frames_per_observation=case["profile"]["averaging_m"],
+                           qualified_reference="ir_3_fixed", evaluator_overhead_s=0., request_overhead_s=0.)
+        payload = json.dumps(calibration, sort_keys=True, separators=(",", ":")).encode()
+        assert fingerprint == sha256(payload).hexdigest()
+        for stress, data in case["stresses"].items():
+            assert len({tuple(p["seed"]) for p in data["populations"]}) == 3
+            assert set(data["by_n"]) == {"30", "24", "32", "40"}
+            for n, row in data["by_n"].items():
+                assert row["stress"] == stress
+                assert row["calibration_fingerprint"] == fingerprint
+                assert row["unguarded"]["calibration_fingerprint"] == fingerprint
+                assert row["stratified"] == (n != "30")
+                assert row["planning_blocks"] == 2 * report["design"]["population_blocks"]
+                assert row["power"]["hits"] <= row["unguarded"]["power"]["hits"]
+                assert row["boundary_type_i"]["type_i_gate"] == (
+                    row["boundary_type_i"]["max_type_i"] <= .055)
+        assert case["core"]["tail_risk"]["n"] == case["core"]["sessions"] == 60
+        assert case["core"]["mean_NI"]["margin"] == DELTA_NI
+        assert case["core"]["stationary"]["H3a"]["margin"] == .02
+        assert case["core"]["williams_cycle_rows"] == {"five_arm": 10, "lean": 6}
+        for arm in ("five_arm", "lean"):
+            costs = [r[arm]["p95_usd_with_reserve"] for r in case["billing"].values()]
+            assert costs[0] < costs[1] < costs[2] and costs[3] > costs[0]
+        for row in case["billing"].values():
+            assert row["lean"]["p95_usd_with_reserve"] < row["five_arm"]["p95_usd_with_reserve"]

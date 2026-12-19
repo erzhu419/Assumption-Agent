@@ -13,12 +13,13 @@ import numpy as np
 
 PROTOCOL_ID = "HEGEL-TRACKB-PROSPECTIVE-MK2-V2"
 ARMS = ("G", "P", "C", "F", "R")
+LEAN_ARMS = ("G", "P", "R")
 ARM_LABELS = {"G": "G (Hegel-Live)", "P": "P (Joint-Bayes-NoExtra)",
               "C": "C (Cache-Forever)", "F": "F (Periodic-Opt)", "R": "R (Trigger-Only)"}
 STATES = ("healthy", "A_plus", "A_minus", "B")
 FAULT_PRIOR = (0., .25, .25, .5)
 BATCH_SIZES = (1, 2, 4)
-ALLOWED_BATCH_SIZES = (1, 2, 4, 6, 8, 10, 12)
+ALLOWED_BATCH_SIZES = (1, 2, 4, 6, 8, 10, 12, 16)
 DEFAULT_BATCH_HALVES = (1, 1, 2, 4)
 SAFE_ACTION = 0.0
 PRICES = (.25, .5, 1., 2., 4.)
@@ -115,22 +116,30 @@ def fault_schedule(rng, count: int, kernel, prior=FAULT_PRIOR) -> tuple[str, ...
     return tuple(result)
 
 
-def check_williams(rows) -> bool:
+def check_williams(rows, arms=ARMS) -> bool:
     """Check period margins, complete blocks and every directed adjacency."""
+    arms = tuple(arms)
+    n = len(arms)
     x = np.asarray(rows)
-    if x.shape != (10, 5) or any(set(row) != set(ARMS) for row in x):
+    if (arms not in (ARMS, LEAN_ARMS) or x.shape != (2 * n, n)
+            or any(set(row) != set(arms) for row in x)):
         return False
-    indices = np.array([[ARMS.index(a) for a in row] for row in x])
-    pairs = np.bincount((5 * indices[:, :-1] + indices[:, 1:]).ravel(), minlength=25)
-    return (all(np.all(np.bincount(col, minlength=5) == 2) for col in indices.T)
-            and np.array_equal(pairs.reshape(5, 5), 2 * (1 - np.eye(5))))
+    indices = np.array([[arms.index(a) for a in row] for row in x])
+    pairs = np.bincount((n * indices[:, :-1] + indices[:, 1:]).ravel(), minlength=n * n)
+    return (all(np.all(np.bincount(col, minlength=n) == 2) for col in indices.T)
+            and np.array_equal(pairs.reshape(n, n), 2 * (1 - np.eye(n))))
 
 
-def williams_cycle(rng: np.random.Generator) -> np.ndarray:
-    first = (np.arange(5)[:, None] + [0, 1, -1, 2, -2]) % 5
-    rows = rng.permutation(ARMS)[np.vstack((first, first[:, ::-1]))]
+def williams_cycle(rng: np.random.Generator, arms=ARMS) -> np.ndarray:
+    """Randomize labels and rows of a full or lean odd-order Williams design."""
+    arms = tuple(arms)
+    if arms not in (ARMS, LEAN_ARMS):
+        raise ValueError("Use the five-arm or lean G/P/R design")
+    n = len(arms)
+    first = (np.arange(n)[:, None] + [0, 1, -1, 2, -2][:n]) % n
+    rows = rng.permutation(arms)[np.vstack((first, first[:, ::-1]))]
     rows = rng.permutation(rows)
-    if not check_williams(rows):
+    if not check_williams(rows, arms):
         raise RuntimeError("Unbalanced assignment")
     return rows
 
@@ -233,15 +242,17 @@ class SessionPlan:
 
 
 def session_plans(streams: Streams, n: int, kernel, batch_halves=DEFAULT_BATCH_HALVES,
-                  *, balance_second_half=None) -> tuple[SessionPlan, ...]:
+                  *, balance_second_half=None, arms=ARMS) -> tuple[SessionPlan, ...]:
     """Cross each arm with the same two four-request workload halves.
 
-    The first long batch is early five times per cycle. The redesign also
+    The first long batch is early in half the sessions per cycle. The redesign also
     balances the second half independently. Legacy callers retain their
     original unrestricted second permutation and exact random stream.
     """
-    if n <= 0 or n % 10:
-        raise ValueError("Use complete ten-session cycles")
+    arms = tuple(arms)
+    cycle = 2 * len(arms)
+    if arms not in (ARMS, LEAN_ARMS) or n <= 0 or n % cycle:
+        raise ValueError("Use complete ten-session five-arm or six-session G/P/R cycles")
     half = tuple(batch_halves)
     if len(half) != 4 or any(type(k) is not int or k not in ALLOWED_BATCH_SIZES for k in half):
         raise ValueError("Each half requires four allowed batch sizes")
@@ -258,10 +269,10 @@ def session_plans(streams: Streams, n: int, kernel, batch_halves=DEFAULT_BATCH_H
         return sizes
 
     plans = []
-    for _ in range(n // 10):
-        orders = williams_cycle(streams.order)
-        early = streams.preview.permutation(10) < 5
-        second_early = streams.preview.permutation(10) < 5 if balance_second_half else None
+    for _ in range(n // cycle):
+        orders = williams_cycle(streams.order, arms)
+        early = streams.preview.permutation(cycle) < len(arms)
+        second_early = streams.preview.permutation(cycle) < len(arms) if balance_second_half else None
         for i, row in enumerate(orders):
             sizes = balanced_half(early[i])
             sizes += (balanced_half(second_early[i]) if balance_second_half

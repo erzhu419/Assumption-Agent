@@ -1,19 +1,22 @@
-"""Paired inference and planning for the five-arm optical experiment.
+"""Paired inference and planning for the Track B optical experiment.
 
 One row is an independent session, including both workload strata. The five
 superiority contrasts share whole-session bootstrap draws. H2 compares G to
 R (Trigger-Only) with a bounded-mean upper limit for long-batch tracking.
-All limits are one-sided 95%. The allocation test targets the global sharp null.
+The P1 primary sign IUT uses independent executions, with optional fixed
+fault proportions. The P0 allocation test targets the global sharp null.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+import hashlib
+import json
 
 import numpy as np
 from scipy.special import ndtr
-from scipy.stats import beta
+from scipy.stats import beta, binom
 
 from .blind_proxy import BlindChamberProxy
 from .controllers import (
@@ -21,7 +24,7 @@ from .controllers import (
 )
 from .protocol import (
     ALLOWED_BATCH_SIZES, ARMS, ARM_LABELS, BATCH_SIZES, DEFAULT_BATCH_HALVES, FAULT_PRIOR,
-    PRICES, STATES, SessionPlan, Streams, session_plans, transition_matrix,
+    PRICES, STATES, SessionPlan, Streams, Task, session_plans, transition_matrix,
 )
 from .simulator import LightTunnel, Pilot, transmission
 
@@ -30,12 +33,44 @@ from .simulator import LightTunnel, Pilot, transmission
 DELTA_NI = 0.03
 NI_MARGINS = (DELTA_NI, .05)
 NI_METHOD = "Maurer–Pontil empirical Bernstein, one-sided 95%, support [-1, 1]"
-CACHE_MARGIN = 0.03
+CACHE_MARGIN = 0.03       # Historical P0, C minus G.
+STATIONARY_MARGIN = 0.02  # Concealed P1, G minus C.
 LOCKED_DRAWS = 10_000
 FAST_DRAWS = 400
 ENDPOINTS = ("P", "C", "F", "R", "short_tau", "long_tracking_NI")
 G, P, C, F, R = (ARMS.index(arm) for arm in "GPCFR")
 _LEGACY_BOOT_SECONDS = 2.
+
+
+def calibration_fingerprint(pilot: Pilot) -> str:
+    """Identify the fitted optics, observation unit and calibrated billing inputs."""
+    diagnostics = pilot.diagnostics
+    profile = diagnostics.get("hardware_profile", {})
+    contract = diagnostics.get("operating_contract", {})
+    fields = ("k_ext", "alpha_hw", "d_match", "d_max", "sigma", "sigma_b", "motion", "s0",
+              "one_sided", "two_sided", "primitive", "probe_angle_deg")
+    calibration = {key: getattr(pilot.model, key) for key in fields}
+    # Imported fits retain a synthetic model sigma. LightTunnel draws frames
+    # from the full hardware profile, including the signed center residual.
+    if profile:
+        calibration["hardware_profile"] = profile
+    if "sigma_eff" in diagnostics:
+        calibration["effective_cv"] = diagnostics["sigma_eff"]
+    # Some observation settings, such as the settling wait, exist only in
+    # the acquisition contract. Keep unrelated run metadata out of the hash.
+    for key in ("single_frame_cv", "effective_cv", "lag1_rho", "discard_frames_per_change",
+                "settling_wait_ms", "residual_center_error_deg", "calibrated_center_deg", "cadence_seconds"):
+        if key in diagnostics or key in contract:
+            calibration[key] = diagnostics.get(key, contract.get(key))
+    calibration.update(
+        boot_seconds=diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS),
+        frames_per_observation=diagnostics.get("frames_per_observation", profile.get("averaging_m", 1)),
+        qualified_reference=diagnostics.get("qualified_reference", "ir_3_fixed"),
+        evaluator_overhead_s=pilot.evaluator_overhead_s,
+        request_overhead_s=diagnostics.get("request_overhead_s", 0.),
+    )
+    payload = json.dumps(calibration, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _matrix(values, width, *, rows=None):
@@ -70,6 +105,29 @@ def empirical_bernstein_ucb(differences, alpha=.05):
     n, log_term = x.shape[-1], np.log(2. / alpha)
     return (x.mean(axis=-1) + np.sqrt(2 * x.var(axis=-1, ddof=1) * log_term / n)
             + 7 * 2. * log_term / (3 * (n - 1)))
+
+
+def exact_tail_risk_safety(differences, *, epsilon=.10, p0=.10, alpha=.05):
+    """Test Pr(G − R > epsilon) < p0 with one Bernoulli outcome per session.
+
+    Exact operating characteristics assume independent, equal-risk sessions.
+    This frequency claim is distinct from bounded mean noninferiority.
+    """
+    x = np.asarray(differences, dtype=float)
+    if (x.ndim != 1 or not x.size or not np.all(np.abs(x) <= 1)
+            or not 0 <= epsilon <= 1 or not 0 < p0 < 1 or not 0 < alpha < 1):
+        raise ValueError("Invalid session differences, harm threshold or probability")
+    n = len(x)
+    events = int(np.sum(x > epsilon))
+    p_value = float(binom.cdf(events, n, p0))
+    upper = float(beta.ppf(1 - alpha, events + 1, n - events)) if events < n else 1.
+    cutoff = int(binom.ppf(alpha, n, p0)) - 1
+    size, power_01, power_025 = binom.cdf(cutoff, n, [p0, .01, .025])
+    return {"n": n, "epsilon": epsilon, "p0": p0, "alpha": alpha, "harm_events": events,
+            "harm_rate": events / n, "p_value": p_value, "ucb": upper,
+            **({"ucb95": upper} if alpha == .05 else {}),
+            "passed": p_value < alpha, "max_passing_events": cutoff, "size": float(size),
+            "power_at_0.01": float(power_01), "power_at_0.025": float(power_025)}
 
 
 def _pivots(samples, rng, draws):
@@ -172,8 +230,9 @@ def _long_batch(batch_sizes, long_k):
 
 
 def analyze_trial(j, short_tau, long_loss, assignments, stationary_j, rng,
-                  draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZES, long_k=None):
-    """Apply the H1 conjunction, subsequent H2 gate, and stationary H3a."""
+                  draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZES, long_k=None,
+                  stationary_margin=None):
+    """Keep the P0 C−G comparison by default. P1 supplies a G−C margin."""
     contrasts = _contrasts(j, short_tau, long_loss)
     differences = contrasts[:, -1]
     tracking = {"method": NI_METHOD, "mean": float(differences.mean()),
@@ -191,7 +250,12 @@ def analyze_trial(j, short_tau, long_loss, assignments, stationary_j, rng,
     conditions = (overall["lcb95"] > 0 and tau["lcb95"] > 0
                   and tracking["ucb95"] < DELTA_NI)
     stationary = _matrix(stationary_j, 5, rows=10)
-    cache, = studentized_bootstrap(stationary[:, C] - stationary[:, G], rng, draws)
+    if stationary_margin is None:
+        stationary_margin = CACHE_MARGIN
+        comparison = stationary[:, C] - stationary[:, G]
+    else:
+        comparison = stationary[:, G] - stationary[:, C]
+    cache, = studentized_bootstrap(comparison, rng, draws)
     return {
         "bootstrap_draws": draws,
         "H1": {"passed": h1, "p_iut": p_iut, "lcb95": lcb,
@@ -199,8 +263,8 @@ def analyze_trial(j, short_tau, long_loss, assignments, stationary_j, rng,
         "H2": {"passed": h1 and conditions, "conditions_met": conditions, "arm": ARM_LABELS["R"],
                "exploratory": not h1, "overall": overall, "short_tau": tau,
                "long_loss": tracking, "delta_ni": DELTA_NI},
-        "H3a": {"passed": cache["ucb95"] < CACHE_MARGIN,
-                "margin": CACHE_MARGIN, **cache},
+        "H3a": {"passed": cache["ucb95"] < stationary_margin,
+                "margin": stationary_margin, **cache},
         "randomization": williams_randomization(j, assignments, rng, draws),
     }
 
@@ -441,8 +505,9 @@ def analytical_crossover(model, batch_sizes=BATCH_SIZES, total_deliveries=16):
 
 
 def _episode(pilot, slot, session, arm, period, kernel, stress, periodic, *,
-             long_k, gate_initial_step, audit):
-    env = LightTunnel(pilot, session, slot.noise[period], stress, period)
+             long_k, gate_initial_step, audit, request_overhead_s=0., evaluator_overhead_s=None):
+    env = LightTunnel(pilot, session, slot.noise[period], stress, period,
+                      request_overhead_s=request_overhead_s, evaluator_overhead_s=evaluator_overhead_s)
     proxy = BlindChamberProxy(env, pilot, slot.tasks, slot.states)
     # Only this declared negative stress supplies a wrong design law.
     if stress == "misspecified_prior":
@@ -502,6 +567,18 @@ def forced_plans(streams, n):
     ) for _ in range(n))
 
 
+def stratified_forced_plans(streams, n_blocks):
+    """Fix fault counts, shuffle calendar order and preassign path-order seeds."""
+    if type(n_blocks) is not int or n_blocks <= 0 or n_blocks % 4:
+        raise ValueError("Use a positive multiple of four forced blocks")
+    counts = [n_blocks // 4, n_blocks // 4, n_blocks // 2]
+    faults = streams.fault.permutation(np.repeat(STATES[1:], counts))
+    return tuple(ForcedPlan(
+        str(state), *streams.environment.integers(2**63, size=2).tolist(),
+        int(streams.controller.integers(2**63)), int(streams.order.integers(2**63)),
+    ) for state in faults)
+
+
 def _forced_start(pilot, slot, stress, boot):
     """Share one startup and a deterministic reserve queue across all paths."""
     if not stress.startswith("exogenous"):
@@ -518,38 +595,56 @@ def _forced_start(pilot, slot, stress, boot):
 
 
 def run_forced(pilot: Pilot, plans, rng, draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZES,
-               total_forced_deliveries=16, gate_initial_step=False, stress="nominal", audit=None):
-    """Use common random numbers for an exactly paired scored prefix.
+               total_forced_deliveries=16, gate_initial_step=False, stress="nominal", audit=None,
+               execution_mode="common_noise_mechanism", salt=20261219, stratified=False, guard=None,
+               request_overhead_s: float = 0., evaluator_overhead_s: float | None = None):
+    """Pair the assigned aligned check and persistent fault across randomized paths.
 
-    The imposed ambiguous fault persists. After that prefix and the forced
-    choice, both paths use the same value-gated continuation on unit batches.
+    P0 clones the realized check. P1 preserves the day and policy but gives
+    each execution its own period, private timing and measurement innovations.
     """
+    if execution_mode not in ("common_noise_mechanism", "independent_execution_power"):
+        raise ValueError("Unknown forced execution mode")
+    if guard is not None and not stratified:
+        raise ValueError("Only a stratified P1 trial can use a frozen design guard")
+    independent = execution_mode == "independent_execution_power"
     grid = validate_batch_sizes(batch_sizes)
     workloads = {k: forced_workload(k, total_forced_deliveries) for k in grid}
     prior = _WRONG_PRIOR if stress == "misspecified_prior" else FAULT_PRIOR
     boot = pilot.diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS)
     outages = failed_prefixes = failed_deliveries = 0
-    effects, bills = [], []
+    effects, bills, requests, faults = [], [], [], []
+    failed_paths = 0
     for slot in plans:
         prefixes, costs = [], []
+        faults.append(slot.state)
+        submissions = 0
         session, failures, failed_time = _forced_start(pilot, slot, stress, boot)
         outages += failures
 
         def execute(k, arm):
-            nonlocal failed_deliveries
-            # Cloning the synthetic initial conditions keeps the *realized*
-            # check identical without censoring any subsequent batch rows.
-            env = LightTunnel(pilot, session, slot.noise, stress)
+            nonlocal failed_deliveries, submissions
+            pos = len(costs) if independent else 0
+            noise = (int(np.random.default_rng([slot.noise, pos, salt]).integers(2**63))
+                     if independent else slot.noise)
+            env = LightTunnel(pilot, session, noise, stress, pos,
+                              request_overhead_s=request_overhead_s,
+                              evaluator_overhead_s=evaluator_overhead_s)
             tasks = workloads[k]
             states = (slot.state,) * len(tasks)
             proxy = BlindChamberProxy(env, pilot, tasks, states)
             episode = proxy.run(arm, np.eye(4), slot.policy, prior=prior,
                                 long_k=max(grid), gate_initial_step=gate_initial_step)
-            # A failed prefix retires both policies. Keep all fallback losses.
+            # Retirement is local to a path. Retain every assigned fallback loss.
             eligible = episode.eligible[0]
-            prefixes.append((episode.history[0], eligible))
+            prefix = episode.history[0]
+            prefixes.append((prefix, eligible))
             costs.append(episode.time.billed.seconds)
-            if (len(episode.losses) != total_forced_deliveries
+            submissions += billing_counts((episode,))[0]
+            if (prefix.task != Task(1) or prefix.commands != (0.,)
+                    or prefix.diagnostic or len(prefix.vis_3) != 1
+                    or len(episode.losses) != total_forced_deliveries
+                    or episode.history[1].task != tasks[0]
                     or bool(episode.history[1].diagnostic) != (eligible and arm == "ProbeNow")):
                 raise RuntimeError("Invalid forced intervention")
             failed_deliveries += episode.failures.failed_deliveries
@@ -558,14 +653,26 @@ def run_forced(pilot: Pilot, plans, rng, draws=LOCKED_DRAWS, *, batch_sizes=BATC
             return episode.score(pilot.model.gamma)
 
         effects.append(forced_crossover(execute, np.random.default_rng(slot.order), grid))
-        if len(set(prefixes)) != 1:
+        if not independent and len(set(prefixes)) != 1:
             raise RuntimeError("Unequal public prehistories in forced contrast")
-        failed_prefixes += int(not prefixes[0][1])
+        failed = sum(not eligible for _, eligible in prefixes)
+        failed_prefixes += int(failed > 0)
+        failed_paths += failed
         bills.append(boot + failed_time + sum(costs))
-    result = {**analyze_crossover(effects, rng, draws, batch_sizes=grid), "blocks": len(plans),
+        requests.append(submissions)
+    inference = (analyze_stratified_crossover(effects, faults, rng, draws, batch_sizes=grid, guard=guard)
+                 if stratified else analyze_crossover(effects, rng, draws, batch_sizes=grid))
+    source = {"calibration_fingerprint": calibration_fingerprint(pilot), "stress": stress}
+    if guard is not None:
+        inference["unguarded"].update(source)
+    result = {**inference, **source, "blocks": len(plans),
               "deliveries_per_path": total_forced_deliveries, "billed_seconds": bills,
               "paired_A": np.asarray(effects).tolist()}
-    if stress != "nominal" or gate_initial_step:
+    if independent or stratified:
+        result.update(execution_mode=execution_mode, states=faults, requests=requests,
+                      probe_angle_deg=pilot.model.probe_angle_deg,
+                      failed_prefix_paths=failed_paths)
+    if stress != "nominal" or gate_initial_step or independent or stratified:
         result.update(verified_outages=outages, failed_prefix_blocks=failed_prefixes,
                       failed_deliveries=failed_deliveries)
     return result
@@ -580,13 +687,14 @@ class Block:
     boot_seconds: float = _LEGACY_BOOT_SECONDS
 
     def bill(self):
-        # Only the five randomized arms belong to the proposed physical trial.
+        # Benchmarks outside the randomized allocation are simulation only.
         return (self.boot_seconds + self.outage_seconds
-                + sum(self.outcomes[a].time.billed.seconds for a in ARMS))
+                + sum(self.outcomes[a].time.billed.seconds for a in ARMS if a in self.assignment))
 
 
 def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benchmarks=False,
-              batch_sizes=BATCH_SIZES, long_k=None, gate_initial_step=False, audit=None):
+              batch_sizes=BATCH_SIZES, long_k=None, gate_initial_step=False, audit=None,
+              request_overhead_s: float = 0., evaluator_overhead_s: float | None = None):
     """Preserve randomized slot, fault trajectory and workload on replacement."""
     failed_time = 0.
     long_k = _long_batch(batch_sizes, long_k)
@@ -595,7 +703,8 @@ def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benc
         outcomes = {}
         for period, arm in enumerate(order):
             ep = _episode(pilot, slot, session, arm, period, kernel, stress, periodic,
-                          long_k=long_k, gate_initial_step=gate_initial_step, audit=audit)
+                          long_k=long_k, gate_initial_step=gate_initial_step, audit=audit,
+                          request_overhead_s=request_overhead_s, evaluator_overhead_s=evaluator_overhead_s)
             if ep.failures.verified_outages:
                 # Infrastructure disconnect detected on startup, before a policy acts.
                 # Budget a full cold boot per failed attempt when measured.
@@ -606,6 +715,80 @@ def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benc
             return Block(slot.allocation, outcomes, attempt, failed_time,
                          pilot.diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS))
     raise RuntimeError("Prescheduled replacements exhausted, analysis stopped")
+
+
+def billing_counts(episodes):
+    """Count submissions (service batches and probes) and scored deliveries."""
+    requests = deliveries = 0
+    for ep in episodes:
+        requests += len(ep.history) + sum(bool(row.diagnostic) for row in ep.history)
+        deliveries += len(ep.losses)
+    return requests, deliveries
+
+
+def stationary_control_study(pilot, stationary_slots, rng, *, long_k=10,
+                             stationary_margin=STATIONARY_MARGIN, draws=LOCKED_DRAWS):
+    """Conceal constant fault schedules behind the usual deployment prior.
+
+    H3a uses actual randomized positions. For H3b replay all three policies
+    at G's position with the same initial measurement and acquisition cost.
+    The common-noise ablation is mechanistic, outside the primary IUT.
+    """
+    if len(stationary_slots) < 2 or not 0 < stationary_margin < 1:
+        raise ValueError("Require stationary slots and a positive stationary margin")
+    kernel = transition_matrix()
+    deployment = {"G": [], "C": []}
+    matched = {"G": [], "C": [], "G_no_renewal": []}
+    bills = []
+    for slot in stationary_slots:
+        if len(set(slot.states)) != 1:
+            raise ValueError("Expected a stationary physical schedule")
+
+        def run(arm, position, gate):
+            return _episode(pilot, slot, slot.session_seed, arm, position, kernel,
+                            "nominal", (4, 0), long_k=long_k, gate_initial_step=gate, audit=None)
+
+        for arm, episodes in deployment.items():
+            episodes.append(run(arm, slot.allocation.index(arm), True))
+        for arm, episodes in matched.items():
+            episodes.append(run(arm, slot.allocation.index("G"), False))
+        initial = [eps[-1].history[0].diagnostic for eps in matched.values()]
+        if not initial[0] or len(set(initial)) != 1:
+            raise RuntimeError("Matched acquisition requires identical initial information")
+        # Budget all five trajectories conservatively, including the ablations.
+        paths = [eps[-1] for group in (deployment, matched) for eps in group.values()]
+        seconds = pilot.diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS)
+        bills.append([seconds + sum(ep.time.billed.seconds for ep in paths), *billing_counts(paths)])
+
+    def scores(eps):
+        return np.array([ep.score(pilot.model.gamma) for ep in eps])
+
+    def summarize(episodes):
+        return {
+            "initial_probes": sum(bool(ep.history[0].diagnostic) for ep in episodes),
+            "post_initial_probes": sum(bool(row.diagnostic) for ep in episodes for row in ep.history[1:]),
+            "post_initial_diagnostic_seconds": sum(sum(ep.diagnostic_seconds_by_request[1:])
+                                                   for ep in episodes),
+            "mean_tracking_loss": float(np.mean([ep.losses for ep in episodes])),
+            "mean_J_op": float(scores(episodes).mean()),
+        }
+
+    diff = scores(deployment["G"]) - scores(deployment["C"])
+    interval, = studentized_bootstrap(diff, rng, draws)
+    arms = {arm: summarize(eps) for arm, eps in matched.items()}
+    effects = {}
+    for name, left, right in (("initial_gating", summarize(deployment["G"]), arms["G"]),
+                              ("passive_adaptation", arms["G_no_renewal"], arms["C"]),
+                              ("active_renewal", arms["G"], arms["G_no_renewal"])):
+        effects[name] = {key: left[key] - right[key] for key in left}
+    return {
+        "sessions": len(stationary_slots), "controller_prior": kernel.tolist(),
+        "H3a": {**interval, "contrast": "J_G - J_C", "margin": stationary_margin,
+                "passed": interval["ucb95"] < stationary_margin,
+                "arms": {arm: summarize(eps) for arm, eps in deployment.items()}},
+        "H3b": {"matched_initial_information": True, "arms": arms, "effects": effects},
+        "billing_seconds_requests_deliveries": bills,
+    }
 
 
 def _endpoints(blocks, gamma):
@@ -683,6 +866,8 @@ def crossover_power(planning, n, seed, replicates=10_000, draws=LOCKED_DRAWS, *,
         interaction_positive[rows] = samples.mean(axis=1).sum(axis=1) > 0
     joint = _rate(passed.all(axis=1) & interaction_positive)
     return {"N_cross": n, "planning_blocks": len(x), "bootstrap_draws": draws,
+            "calibration_fingerprint": planning.get("calibration_fingerprint"),
+            "stress": planning.get("stress"),
             f"negative_K{grid[0]}": _rate(passed[:, 0]),
             f"positive_K{grid[-1]}": _rate(passed[:, 1]),
             "power": joint, "power_gate": joint["lcb95"] >= .80, "budget": _costs(costs)}
@@ -736,10 +921,18 @@ def _tipping(blocks, gamma):
     return ranges
 
 
-def larger_design_power(pilot, plans, periodic, seed, replicates):
+def larger_design_power(pilot, plans, periodic, seed, replicates, *, long_k=None,
+                        gate_initial_step=False):
     """Planning sensitivity on fresh balanced cycles, outside the core gates."""
     kernel = transition_matrix()
-    blocks = [run_block(pilot, slot, kernel, "nominal", periodic) for slot in plans]
+    if not plans:
+        raise ValueError("Expected complete cycles")
+    if long_k is None:
+        long_k = max(t.k for t in plans[0].tasks)
+    if any(not {1, long_k} <= {t.k for t in slot.tasks} for slot in plans):
+        raise ValueError("Each session needs short and long batches")
+    blocks = [run_block(pilot, slot, kernel, "nominal", periodic, long_k=long_k,
+                        gate_initial_step=gate_initial_step) for slot in plans]
     rng = np.random.default_rng(seed)
     result = estimate_power(*_endpoints(blocks, pilot.model.gamma), rng, replicates, whole_cycles=True)
     result["sparse_spike_null"] = sparse_spike_null(len(plans), rng, replicates)
@@ -798,3 +991,367 @@ def run_scenario(pilot, manifest, periodic, stress, seed, sizes, replicates, dra
             "raw": {"coordinates": COORDINATES, "changing": _raw_blocks(changing),
                     "stationary": _raw_blocks(controls)}}
 
+
+def _fault_groups(states, blocks):
+    labels = np.asarray(states)
+    if labels.shape != (blocks,) or not np.isin(labels, STATES[1:]).all():
+        raise ValueError("Expected one forced fault label per block")
+    groups = tuple(np.flatnonzero(labels == state) for state in STATES[1:])
+    if any(len(group) < 2 for group in groups):
+        raise ValueError("Studentization requires at least two blocks per fault stratum")
+    return groups
+
+
+def _stratified_pivots(samples, rng, draws):
+    """Bootstrap whole rows within each fault, pairing all K in every draw.
+
+    samples contains three arrays [trial, block within stratum, endpoint].
+    SE² = sum_h w_h² s_h² / n_h, recalculated inside each resample. Pooling
+    variances across strata would reintroduce between-fault variation.
+    """
+    trials, _, endpoints = samples[0].shape
+    center = np.zeros((trials, endpoints))
+    variance = np.zeros_like(center)
+    delta = np.zeros((trials, draws, endpoints))
+    variance_star = np.zeros_like(delta)
+    for weight, x in zip(FAULT_PRIOR[1:], samples, strict=True):
+        n = x.shape[1]
+        mean = np.where(np.ptp(x, axis=1) == 0, x[:, 0], x.mean(axis=1))
+        center += weight * mean
+        z = weight * (x - mean[:, None])
+        squares = z * z
+        variance += squares.mean(axis=1) / (n - 1)
+        # Bound memory for a large planning population with 10,000 draws.
+        chunk = max(1, 1_000_000 // (trials * n))
+        for start in range(0, draws, chunk):
+            size = min(chunk, draws - start)
+            rows = slice(start, start + size)
+            idx = rng.integers(n, size=(trials * size, n), dtype=np.int32)
+            idx += (np.arange(trials * size, dtype=np.int32) * n)[:, None]
+            counts = np.bincount(idx.ravel(), minlength=idx.size).reshape(trials, size, n)
+            freq = counts / n
+            shift = freq @ z
+            delta[:, rows] += shift
+            variance_star[:, rows] += (freq @ squares - shift * shift) / (n - 1)
+    # As for _pivots, constant laws have point intervals. A zero-SE
+    # resample of a nonconstant law receives the signed limiting pivot.
+    floor = np.where(variance == 0, 1., variance * np.finfo(float).eps)
+    np.maximum(variance_star, floor[:, None], out=variance_star)
+    return center, np.sqrt(variance), delta / np.sqrt(variance_star)
+
+
+def _guard_widths(guard):
+    widths = np.asarray(guard, dtype=float)
+    if widths.shape != (2,) or not np.isfinite(widths).all() or np.any(widths < 0):
+        raise ValueError("Supply two nonnegative finite widths for the low and high limits")
+    return widths
+
+
+def analyze_stratified_crossover(values, states, rng, draws=LOCKED_DRAWS, *,
+                                 batch_sizes=BATCH_SIZES, guard=None):
+    """Population-weighted paired bootstrap-t intervals and primary sign IUT."""
+    grid = validate_batch_sizes(batch_sizes)
+    x = _matrix(values, len(grid))
+    if draws < 20:
+        raise ValueError("Invalid forced bootstrap design")
+    groups = _fault_groups(states, len(x))
+    x = np.column_stack((x, x[:, -1] - x[:, 0]))
+    center, se, pivot = _stratified_pivots([x[g][None] for g in groups], rng, draws)
+    low = np.quantile(pivot, .05, axis=1, method="lower")
+    high = np.quantile(pivot, .95, axis=1, method="higher")
+    tail = np.count_nonzero(pivot * se[:, None] >= center[:, None], axis=1)
+    *by_k, interaction = [
+        {"mean": float(m), "se": float(s), "lcb95": float(lo), "ucb95": float(hi),
+         "p_positive": float((hits + 1) / (draws + 1))}
+        for m, s, lo, hi, hits in zip(center[0], se[0], (center - high * se)[0],
+                                      (center - low * se)[0], tail[0], strict=True)
+    ]
+
+    def summarize(intervals):
+        return {"bootstrap_draws": draws,
+                "stratum_counts": dict(zip(STATES[1:], map(len, groups), strict=True)),
+                "stratum_weights": dict(zip(STATES[1:], FAULT_PRIOR[1:], strict=True)),
+                "passed": intervals[0]["ucb95"] < 0 < intervals[-1]["lcb95"],
+                "by_k": dict(zip(map(str, grid), intervals, strict=True)),
+                "interaction": interaction}
+
+    if guard is None:
+        return summarize(by_k)
+    widths = _guard_widths(guard).tolist()
+    adjusted = [dict(interval) for interval in by_k]
+    first, last = adjusted[0], adjusted[-1]
+    first["ucb95"] = max(first["ucb95"], first["mean"] + widths[0])
+    last["lcb95"] = min(last["lcb95"], last["mean"] - widths[1])
+    # Only the original bootstrap supplies p-values. The guard defines
+    # a fixed-level decision through its widened one-sided limits.
+    for endpoint in (first, last):
+        endpoint.pop("p_positive")
+    return {**summarize(adjusted), "guard": widths, "unguarded": summarize(by_k)}
+
+
+def _forced_sampling_groups(law, n, stratified):
+    """Return planning indices, population weights and trial allocations."""
+    blocks = len(law["paired_A"])
+    if not isinstance(n, (int, np.integer)) or n < 2:
+        raise ValueError("Use at least two forced blocks")
+    if not stratified:
+        return [(np.arange(blocks), 1., n)]
+    if n < 8 or n % 4:
+        raise ValueError("Use a multiple of four and at least two blocks per stratum")
+    groups = _fault_groups(law.get("states"), blocks)
+    return [(g, w, int(w * n)) for g, w in zip(groups, FAULT_PRIOR[1:], strict=True)]
+
+
+def _law_mean(y):
+    # Repeated non-dyadic constants must give an exact zero after centering.
+    return np.where(np.ptp(y, axis=0) == 0, y[0], y.mean(axis=0))
+
+
+def forced_boundary_guard(law, n, rng, *, stratified=False, replicates=50_000, tail=.025):
+    """Fit optional minimum CI widths on a separate planning population.
+
+    A small trial can miss rare timing events and underestimate variance.
+    Estimate the upper quantile of the *favorable* signed mean error at
+    each endpoint. Freeze these widths before independent validation.
+    This empirical safeguard can only widen the bootstrap-t limits.
+    """
+    x = np.asarray(law["paired_A"], dtype=float)
+    if x.ndim != 2 or x.shape[1] < 2 or not 0 < tail < .5 or replicates < 20:
+        raise ValueError("Invalid forced boundary calibration")
+    x = _matrix(x, x.shape[1])
+    signed = np.column_stack((-x[:, 0], x[:, -1]))
+    error = np.zeros((replicates, 2))
+    for g, weight, count in _forced_sampling_groups(law, n, stratified):
+        centered = signed[g] - _law_mean(signed[g])
+        batch = max(1, 250_000 // count)
+        for start in range(0, replicates, batch):
+            rows = slice(start, start + batch)
+            idx = rng.integers(len(g), size=(len(error[rows]), count))
+            error[rows] += weight * centered[idx].mean(axis=1)
+    widths = np.quantile(error, 1 - tail, axis=0, method="higher")
+    return tuple(np.maximum(0., widths).tolist())
+
+
+def forced_power_and_calibration(law, n, rng, *, stratified=False, replicates=10_000,
+                                 draws=FAST_DRAWS, batch_sizes=None, guard=None):
+    """Conditional power and two one-margin translations of the same trials.
+
+    Use signed endpoints (-A_low, A_high). Translating one entire marginal
+    by its planning mean translates its lower limit by exactly the same
+    amount. This preserves dependence, including fault-specific deviations,
+    while leaving the other endpoint untouched. Both limits must pass even
+    under the null. These checks are conditional on the planning population.
+    """
+    if batch_sizes is None:
+        batch_sizes = sorted(map(int, law.get("by_k", BATCH_SIZES)))
+    grid = validate_batch_sizes(batch_sizes)
+    if "by_k" in law and set(law["by_k"]) != set(map(str, grid)):
+        raise ValueError("Planning and analysis must use the same forced grid")
+    x = _matrix(law["paired_A"], len(grid))
+    signed = np.column_stack((-x[:, 0], x[:, -1]))
+    bills = np.asarray(law["billed_seconds"], dtype=float)
+    if bills.shape != (len(x),) or not np.isfinite(bills).all() or (bills < 0).any():
+        raise ValueError("Need one finite nonnegative bill per forced block")
+    if replicates < 1 or draws < 20:
+        raise ValueError("Invalid forced power design")
+    widths = None if guard is None else _guard_widths(guard)
+    groups = _forced_sampling_groups(law, n, stratified)
+    pools = [(signed[g], bills[g], count) for g, _, count in groups]
+    null_shift = sum(w * _law_mean(signed[g]) for g, w, _ in groups)
+    quantile = int(np.ceil(.95 * (draws - 1)))
+    lower = np.empty((replicates, 2))
+    centers = np.empty_like(lower)
+    costs = np.zeros(replicates)
+    batch = min(64, max(1, 1_000_000 // (draws * n)))
+    for start in range(0, replicates, batch):
+        rows = slice(start, start + batch)
+        samples = []
+        for y, b, count in pools:
+            idx = rng.integers(len(y), size=(len(costs[rows]), count))
+            samples.append(y[idx])
+            costs[rows] += b[idx].sum(axis=1)
+        if stratified:
+            center, se, pivot = _stratified_pivots(samples, rng, draws)
+        else:
+            center, se, pivot = _pivots(samples[0], rng, draws)
+        pivot.partition(quantile, axis=1)
+        centers[rows] = center
+        lower[rows] = center - se * pivot[:, quantile]
+
+    def summarize(bounds):
+        passed = bounds > 0
+        joint = _rate(passed.all(axis=1))
+        low = _rate((bounds[:, 0] > null_shift[0]) & passed[:, 1])
+        high = _rate((bounds[:, 1] > null_shift[1]) & passed[:, 0])
+        worst = max(low["rate"], high["rate"])
+        return {"N_cross": n, "planning_blocks": len(x), "bootstrap_draws": draws,
+                "calibration_fingerprint": law.get("calibration_fingerprint"),
+                "stress": law.get("stress"),
+                "execution_mode": law.get("execution_mode"), "batch_sizes": list(grid),
+                "deliveries_per_path": law.get("deliveries_per_path"),
+                "probe_angle_deg": law.get("probe_angle_deg"),
+                "stratified": stratified,
+                f"negative_K{grid[0]}": _rate(passed[:, 0]),
+                f"positive_K{grid[-1]}": _rate(passed[:, 1]),
+                "power": joint, "power_gate": joint["lcb95"] >= .80, "budget": _costs(costs),
+                "boundary_type_i": {"low_zero": low, "high_zero": high,
+                                    "mean_A_low": float(-null_shift[0]),
+                                    "mean_A_high": float(null_shift[1]),
+                                    "max_type_i": worst, "type_i_gate": worst <= .055}}
+
+    if widths is None:
+        return summarize(lower)
+    return {**summarize(np.minimum(lower, centers - widths)),
+            "guard": widths.tolist(), "unguarded": summarize(lower)}
+
+
+def stratified_crossover_power(planning, n, seed, replicates=10_000, draws=LOCKED_DRAWS, *,
+                               batch_sizes=None, guard=None):
+    """Resample complete paired blocks in a fixed 1:1:2 allocation."""
+    rng = np.random.default_rng([seed, 4, n])
+    return forced_power_and_calibration(planning, n, rng, stratified=True, replicates=replicates,
+                                        draws=draws, batch_sizes=batch_sizes, guard=guard)
+
+
+def calibrate_forced_boundary_type_i(law, n, rng, *, stratified=False, replicates=10_000,
+                                     draws=FAST_DRAWS, batch_sizes=None, guard=None):
+    """Evaluate each boundary null of the forced sign-reversal IUT."""
+    if "billed_seconds" not in law:
+        law = {**law, "billed_seconds": np.zeros(len(law["paired_A"]))}
+    result = forced_power_and_calibration(law, n, rng, stratified=stratified,
+                                          replicates=replicates, draws=draws,
+                                          batch_sizes=batch_sizes, guard=guard)
+    source = {"calibration_fingerprint": result["calibration_fingerprint"], "stress": result["stress"]}
+    if guard is None:
+        return {**source, **result["boundary_type_i"]}
+    return {**source, **result["boundary_type_i"], "guard": result["guard"],
+            "unguarded": {**source, **result["unguarded"]["boundary_type_i"]}}
+
+
+P1_CROSS_SIZES = (24, 32, 40)
+P1_EXECUTION = "independent_execution_power"
+P1_STRESSES = ("nominal", "doubled_noise_drift", "slow_tail_timing", "exogenous_5pct_failure")
+
+
+def dimensionless_crossover(model, batch_sizes=(1, 4, 12), total_deliveries=16):
+    """Hold the fit fixed and change only the round-trip diagnostic travel.
+
+    The displaced angle is a prediction, never evidence of L3 qualification.
+    One-sided probes add two legs and two-sided probes add four.
+    """
+    grid = validate_batch_sizes(batch_sizes)
+    prediction = analytical_crossover(model, grid, total_deliveries)
+    benefit = prediction["loss_saved_per_delivery"]
+    legs = 2 if model.primitive == "one_sided" else 4
+
+    def curve(phi):
+        seconds = model.probe_seconds + legs * model.motion * (phi - model.probe_angle_deg)
+        if not seconds > 0:
+            raise ValueError("Travel adjustment implies an invalid probe duration")
+        price = model.gamma * seconds
+        return {"probe_angle_deg": phi, "probe_seconds": seconds, "K_star": price / benefit,
+                "Lambda": {str(k): k * benefit / price for k in grid}}
+
+    low, high = curve(35.), curve(45.)
+    return {**prediction, **curve(model.probe_angle_deg), "gamma_star": model.gamma,
+            "by_angle": {"35": low, "45": high},
+            "delta_probe_seconds": legs * 10 * model.motion,
+            "delta_K_star": legs * 10 * model.motion * model.gamma / benefit}
+
+
+def _nominal_design_evidence(pilot, grid, total, blocks, replicates, draws):
+    """Standalone post-calibration screen with disjoint width fitting and validation."""
+    laws = []
+    for population in range(2):
+        streams = Streams.from_seed([20261218, 80, population])
+        slots = stratified_forced_plans(streams, blocks)
+        laws.append(run_forced(
+            pilot, slots, streams.analysis, draws=100, batch_sizes=grid,
+            total_forced_deliveries=total, gate_initial_step=True, stratified=True,
+            execution_mode=P1_EXECUTION, evaluator_overhead_s=pilot.evaluator_overhead_s,
+        ))
+    result = {}
+    for n in P1_CROSS_SIZES:
+        guard = forced_boundary_guard(laws[0], n, np.random.default_rng([20261218, 81, n]),
+                                      stratified=True)
+        result[str(n)] = forced_power_and_calibration(
+            laws[1], n, np.random.default_rng([20261218, 82, n]), stratified=True,
+            replicates=replicates, draws=draws, guard=guard)
+    return {"nominal": result}
+
+
+def select_p1_design(pilot, *, evidence=None, planning_blocks=600, replicates=10_000,
+                     draws=FAST_DRAWS, exploratory_nominal_only=False):
+    """Select the cheapest qualifying size for the calibrated diagnostic.
+
+    Freeze the horizon before simulation. Aim for twice K*, using the
+    extended grid when 12 falls short. Do not substitute an uncalibrated
+    diagnostic on the basis of its predicted travel time. Standalone
+    nominal planning is exploratory. Only independently validated evidence
+    covering all four P1 stresses can qualify a design.
+    """
+    model = pilot.model
+    bound = min(90. - model.d_max, pilot.diagnostics.get("command_bound_deg", 90. - model.d_max))
+    fingerprint = calibration_fingerprint(pilot)
+    scenarios = ["nominal"] if evidence is None else list(evidence)
+    exploratory = exploratory_nominal_only or set(scenarios) != set(P1_STRESSES)
+    result = {"command_bound_deg": bound, "selected": None, "qualified": False,
+              "selected_design": None, "qualified_for_p1": False, "N_cross": None,
+              "exploratory_only": exploratory, "exploratory_candidate": None,
+              "calibration_fingerprint": fingerprint, "evidence_calibration_mismatch": False,
+              "evaluator_overhead_s": pilot.evaluator_overhead_s, "scenarios": scenarios,
+              "execution_mode": P1_EXECUTION, "probe_angle_deg": model.probe_angle_deg}
+    if not bound >= 35.:
+        return {**result, "reason": "Production command domain below 35 degrees"}
+    if model.probe_angle_deg not in (35., 45.):
+        return {**result, "reason": "Diagnostic outside the calibrated menu"}
+    star = analytical_crossover(model)["K_star"]
+    high = 12 if 2 * star <= 12 else 16
+    total = high + 4
+    grid = (1, 4, high)
+    curve = dimensionless_crossover(model, grid, total)
+    result.update(K_star=star, Lambda=curve["Lambda"], K_high=high,
+                  total_deliveries=total, batch_sizes=list(grid))
+    if not 1 < star < high:
+        return {**result, "reason": "No predicted sign change on the eligible grid"}
+    if evidence is None:
+        evidence = _nominal_design_evidence(pilot, grid, total, planning_blocks, replicates, draws)
+    # Check provenance before comparing guards or ranking any size. A single
+    # foreign row invalidates the comparison, even if another size passes.
+    sources = [(stress, row) for stress, group in evidence.items() for row in group.values()]
+    if any(row.get("calibration_fingerprint") != fingerprint for _, row in sources):
+        return {**result, "evidence_calibration_mismatch": True,
+                "reason": "evidence_calibration_mismatch"}
+    if any(row.get("stress") != stress for stress, row in sources):
+        return {**result, "reason": "evidence_stress_mismatch"}
+    if not evidence or any(str(n) not in group for group in evidence.values() for n in P1_CROSS_SIZES):
+        return {**result, "reason": "Incomplete candidate evidence"}
+    candidates = []
+    for n in P1_CROSS_SIZES:
+        rows = [group[str(n)] for group in evidence.values()]
+        if any(row["N_cross"] != n or not row["stratified"]
+               or row["execution_mode"] != P1_EXECUTION
+               or row["probe_angle_deg"] != model.probe_angle_deg
+               or row["deliveries_per_path"] != total or row["batch_sizes"] != list(grid)
+               or f"positive_K{high}" not in row or "negative_K1" not in row
+               or row.get("guard") != rows[0].get("guard") for row in rows):
+            raise ValueError("Inconsistent stratified design evidence")
+        lcb = min(r["power"]["lcb95"] for r in rows)
+        size = max(r["boundary_type_i"]["max_type_i"] for r in rows)
+        cost = max(r["budget"]["p95_usd_with_reserve"] for r in rows)
+        passes = lcb >= .80 and size <= .055
+        candidates.append({"N_cross": n, "K_high": high, "total_deliveries": total,
+                           "calibration_fingerprint": fingerprint,
+                           "probe_angle_deg": model.probe_angle_deg, "guard": rows[0].get("guard"),
+                           "power_lcb95": lcb, "max_type_i": size, "p95_usd_with_reserve": cost,
+                           "passes_gates": passes, "qualified": passes and not exploratory})
+    chosen = min((row for row in candidates if row["passes_gates"]),
+                 key=lambda row: (row["p95_usd_with_reserve"], row["N_cross"]), default=None)
+    if exploratory:
+        return {**result, "candidates": candidates, "exploratory_candidate": chosen,
+                "reason": "Exploratory only. P1 qualification requires the full four-stress study."}
+    return {**result, "candidates": candidates,
+            "qualified": chosen is not None, "selected": chosen,
+            "qualified_for_p1": chosen is not None, "selected_design": chosen,
+            "N_cross": chosen["N_cross"] if chosen else None,
+            "reason": "Minimum qualifying p95 cost" if chosen else "No size passed both gates"}

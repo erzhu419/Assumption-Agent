@@ -261,16 +261,19 @@ def test_first_post_actuation_ir_fault_rejects_fixed_reference(tmp_path, monkeyp
     monkeypatch.setattr(pilot._MockSession, "_light", inject)
     result = pilot.run_pilot(tmp_path, blocks=["L0", "L1", "L2"])
     ref = result["L2"]
+    if fault in (0, 65535):
+        assert ref["clipped"] and ref["high_clipped" if fault == 65535 else "low_clipped"]
+        assert ref["qualified_reference"] is None and not ref["fallback_validated"]
+        assert result["blocks"]["L2"]["status"] == "partial"
+        return
     assert ref["qualified_reference"] == "vis_3_symmetric_fallback"
     assert ref["fallback_validated"]
     assert max(abs(row["settled_bias"]) for row in ref["held_out"]) < ref["bias_threshold"]
     if fault == "transient":
         assert ref["max_first_row_error"] > ref["prediction_bound"]
         assert ref["max_switch_transient"] > ref["bias_threshold"]
-    elif fault == 17:
-        assert fault > ref["dark_floor"]["ir_3"] and not all(c["supported"] for c in ref["held_out"])
     else:
-        assert ref["clipped"] and ref["high_clipped" if fault == 65535 else "low_clipped"]
+        assert fault > ref["dark_floor"]["ir_3"] and not all(c["supported"] for c in ref["held_out"])
 
 
 def test_unmatched_wind_redirect(tmp_path):
@@ -407,7 +410,7 @@ def test_legacy_mock_evidence_remains_intact(tmp_path):
 
 
 def test_queue_costs_and_downloads(tmp_path):
-    result = pilot.run_pilot(tmp_path, queue=True)
+    result = pilot.run_pilot(tmp_path, queue=True, adapter=pilot.MockChamberAdapter(first_row_deficit=0))
     assert result["status"] == "complete"
     assert set(result["blocks"]) == set(pilot.QUEUE_BLOCKS)
     assert result["L2"]["qualified_reference"] == "ir_3_fixed"
@@ -950,6 +953,112 @@ def test_cli_measurement_unit_and_full_grid(tmp_path):
         pilot.run_pilot(tmp_path, blocks=["L2"], frames_per_observation=6)
 
 
+@pytest.mark.parametrize("option,value", [
+    ("--discard-frames", "-1"), ("--settling-wait-ms", "-20"), ("--probe-angle-deg", "nan"),
+    ("--probe-angle-deg", "0"), ("--paired-k-values", "1,1"), ("--paired-k-values", "1,,12"),
+    ("--paired-k-values", "1,13")])
+def test_operating_cli_fails_before_acquisition(option, value):
+    with pytest.raises(SystemExit):
+        cli.parse_args([option, value])
+
+
+def test_operating_contract_charges_settling_and_freezes_unit(tmp_path):
+    args = ["--out-dir", str(tmp_path), "--blocks", "L0,L1", "--mock-hardware-profile", RUN2_PROFILE,
+            "--recipes", *COLOR_RECIPES, "--discard-frames", "1", "--settling-wait-ms", "10",
+            "--probe-angle-deg", "35", "--paired-k-values", "1,10,12"]
+    assert cli.main(args) == 0
+    result = read(tmp_path)
+    contract = result["operating_contract"]
+    assert contract["discard_frames_per_change"] == contract["frames_per_observation"] == 1
+    assert contract["dc_screen_discard_frames"] == 2 and contract["settling_wait_ms"] == 10
+    assert contract["probe_angle_deg"] == 35 and contract["paired_k_values"] == [1, 10, 12]
+    event = next(e for e in events(tmp_path) if e.get("label") == "signed_fault_verification")
+    raw = _raw_batch(tmp_path, event["label"])
+    assert len(raw) == 24 * 3 and event["discarded_rows"] == list(range(0, len(raw), 3))
+    assert sum(i.startswith("WAIT,10") for i in event["instructions"]) == 24
+    grid = result["L1"]
+    assert grid["signed_fault_verification"]["passed"]
+    residuals = []
+    for level in COLOR_RECIPES:
+        check = grid["signed_fault_verification"][level]
+        assert check["alpha_source"] == "same_cycle"
+        selected = raw[raw[list(pilot.RGB)].eq(list(pilot.DC_RECIPES[level])).all(axis=1)]
+        for index, approach in enumerate(check["approaches"]):
+            sample = selected.iloc[index*12+1:(index+1)*12:3]
+            a, b = sample.vis_3.iloc[1:3]
+            alpha = (b-grid["dark_offsets"]["0/3"]) / (a-grid["dark_offsets"]["1/3"])
+            assert approach["alpha_measured"] == pytest.approx(alpha)
+            for sign in ("plus", "minus"):
+                signed = approach["signed"][sign]
+                assert signed["r_signed"] == pytest.approx(approach["f_"+sign] - alpha)
+                assert signed["se"] > 0 and signed["sigma_op"] > 0
+                assert signed["standardized_magnitude"] == pytest.approx(abs(signed["r_signed"]) / signed["sigma_op"])
+                residuals.append(signed)
+    ambiguity = grid["ambiguity_qualification"]
+    maximum = max(abs(item["r_signed"]) for item in residuals)
+    standardized = max(item["standardized_magnitude"] for item in residuals)
+    assert ambiguity["max_abs_same_cycle_residual"] == maximum
+    assert ambiguity["max_standardized_residual"] == standardized
+    assert ambiguity["passive_ambiguity_flag"] == ("clean" if maximum <= .02 and standardized < .5 else "warning")
+    with pytest.raises(ValueError, match="observation unit"):
+        pilot.run_pilot(tmp_path, blocks=["L2"], probe_angle_deg=35., paired_k_values=(1, 10, 12))
+
+
+def test_queue_first_power_on_deficit_stops_signed_verification(tmp_path):
+    # Each queued batch opens a fresh chamber. The default turn-on deficit
+    # affects the first slip even though the later aligned reading is settled.
+    result = pilot.run_pilot(tmp_path, queue=True)
+    assert result["blocks"]["L1"]["attempts"][0]["reason"] == "L1 signed fault verification failed"
+    assert result["L1"]["ambiguity_qualification"]["max_abs_same_cycle_residual"] > .10
+    assert "L2" in result["skipped"]
+
+
+@pytest.mark.parametrize("angle,discard,m", [(45, 0, 1), (35, 0, 1), (45, 1, 4)])
+def test_l1_first_signed_observation_stops_on_gross_residual(tmp_path, monkeypatch, angle, discard, m):
+    light = pilot._MockSession._light
+
+    def perturb(self, frame):
+        light(self, frame)
+        if self.owner.current_label == "signed_fault_verification":
+            frame.loc[discard, "vis_3"] += 65 * m
+
+    monkeypatch.setattr(pilot._MockSession, "_light", perturb)
+    result = pilot.run_pilot(tmp_path, blocks=["L0", "L1"], recipes=COLOR_RECIPES,
+                             adapter=pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0),
+                             probe_angle_deg=angle, discard_frames=discard, frames_per_observation=m)
+    grid = result["L1"]
+    check = grid["signed_fault_verification"]
+    residual = check["G255"]["approaches"][0]["signed"]["plus"]["r_signed"]
+    assert residual == pytest.approx(.269388, abs=1e-6)
+    assert grid["ambiguity_qualification"]["max_abs_same_cycle_residual"] == residual
+    assert not check["passed"] and "b_mode" not in grid
+    attempt = result["blocks"]["L1"]["attempts"][0]
+    assert attempt["status"] == "partial" and attempt["reason"] == "L1 signed fault verification failed"
+
+
+def test_l1_discard_and_settled_tail_are_excluded_from_signed_statistics(tmp_path, monkeypatch):
+    light = pilot._MockSession._light
+
+    def perturb(self, frame):
+        light(self, frame)
+        if self.owner.current_label == "signed_fault_verification":
+            # Row 1 alone is operational when discard=1 and m=1.
+            frame.loc[[0, 2], "vis_3"] += 300
+
+    def grid(name):
+        adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0)
+        return pilot.run_pilot(tmp_path / name, blocks=["L0", "L1"], adapter=adapter,
+                               recipes=COLOR_RECIPES, discard_frames=1)["L1"]
+
+    baseline = grid("baseline")
+    monkeypatch.setattr(pilot._MockSession, "_light", perturb)
+    altered = grid("perturbed")
+    assert altered["signed_fault_verification"]["passed"]
+    assert altered["signed_fault_verification"] == baseline["signed_fault_verification"]
+    assert altered["ambiguity_qualification"] == baseline["ambiguity_qualification"]
+    assert altered["signed_settling"][0]["settled_mean"] > baseline["signed_settling"][0]["settled_mean"]
+
+
 def test_phase_sign_and_realized_motor_grid(tmp_path):
     adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0)
     result = pilot.run_pilot(tmp_path, blocks=["L0", "L1"], adapter=adapter)
@@ -1164,16 +1273,18 @@ def test_floor_error_uses_farthest_endpoint_and_checks_ir_support():
     assert out["near_extinction_floor_rows"]["max_error_bound"] == 1.04
 
 
-def _run2_timing_replay(root, m):
+def _run2_timing_replay(root, m, *, cv=0., paired=None):
     """Price complete batches even when admission would stop a real pilot.
 
-    Use the measured phase, gain, motor and clock model with frame noise off
-    to separate schedule cost from stochastic qualification and washout choice.
+    Keep legacy timing noiseless. The C3 replay uses the contracted request
+    latency and includes the washout actually selected on the supplied noise.
     This test uses only synthetic sessions and never edits the admission limits.
     """
-    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0.)
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=cv,
+                                       request_latency_s=1.5 if paired else 1.28)
+    options = dict(probe_angle_deg=35., paired_k_values=paired) if paired else {}
     result = pilot.run_pilot(root / "opening", blocks=["L0"], adapter=adapter,
-                             frames_per_observation=m, recipes=COLOR_RECIPES)
+                             frames_per_observation=m, recipes=COLOR_RECIPES, **options)
     assert result["l0_ready"]
     custody = pilot.Custody(root / "schedule")
     runner = pilot.Pilot(adapter, pilot.CreditGuard(), custody, result, 20261218, False)
@@ -1184,7 +1295,7 @@ def _run2_timing_replay(root, m):
         runner._start_block(block, "mock", "standard")
         # Separate mock time horizon for measuring overruns. No pilot
         # reservation, checkpoint promotion or change to CreditGuard.
-        horizon = 210
+        horizon = 400 if paired else 210
         adapter.cleanup_ts = start + horizon
         adapter.deadline_ts = adapter.cleanup_ts - runner.guard.cleanup_margin
         adapter.inspect("mock", "standard", False)
@@ -1196,6 +1307,356 @@ def _run2_timing_replay(root, m):
               f"margin {pilot.CAPS[block] - times[block]:+.6f} s")
     assert runner.guard.committed == result["credits_spent"] == 0
     return result, times
+
+
+def _check_first_observations(ref):
+    assert len(ref["conditional_bias"]) == 3 * 9 * 2
+    for cell in ref["conditional_bias"]:
+        pair = [c for c in ref["held_out"] if all(c[k] == cell[k] for k in ("level", "angle", "mode"))]
+        assert {c["approach"] for c in pair} == {-1, 1} and len(pair) == 2
+        assert all(c["observation_errors"] == [c["first_obs_error"]] and c["settled_tail"] for c in pair)
+        bias = statistics.mean(c["first_obs_error"] for c in pair)
+        assert cell["first_obs_bias"] == cell["bias"] == bias
+        assert cell["max_first_obs_error"] == max(abs(c["first_obs_error"]) for c in pair)
+        assert cell["switch_transient"] == pytest.approx(bias - statistics.mean(c["settled_bias"] for c in pair))
+    assert ref["max_first_obs_conditional_bias"] == max(abs(c["first_obs_bias"]) for c in ref["conditional_bias"])
+    assert ref["max_switch_transient"] == max(abs(c["switch_transient"]) for c in ref["conditional_bias"])
+    assert ref["max_first_obs_error"] == max(abs(c["first_obs_error"]) for c in ref["held_out"])
+
+
+def _check_branch_calibration(result):
+    grid, ref = result["L1"], result["L2"]
+    _check_first_observations(ref)
+    assert ref["max_switch_transient"] < .01
+    assert ref["max_first_obs_conditional_bias"] == ref["max_conditional_bias"]
+    assert ref["max_first_obs_error"] < .04
+    assert not ref["fallback_validated"] and ref["audits"] == []
+    assert ref["fallback_skipped_reason"] == "branch_ir_qualified_time_budget"
+    assert ref["fallback_estimate_s"] + 6 > ref["fallback_remaining_s"]
+    assert ref["qualified_reference"] == "ir_3_branch_aware"
+    assert set(ref["f_cal"]) == set(ref["f_cal_by_branch"]) == set(COLOR_RECIPES)
+    assert not ref["clipped"] and not ref["unsupported_reference_extrapolation"]
+    assert ref["max_conditional_bias"] < ref["bias_threshold"] == .01
+    assert ref["max_prediction_error"] < ref["prediction_bound"] == .04
+    assert ref["max_conditional_bias"] == max(abs(c["bias"]) for c in ref["conditional_bias"])
+    assert ref["max_prediction_error"] == max(ref["near_extinction_floor_rows"]["max_error_bound"],
+                                              max(c["max_error"] for c in ref["held_out"]))
+    d = grid["imposed_deg"]
+    for level in COLOR_RECIPES:
+        curves = ref["f_cal_by_branch"][level]
+        assert set(curves) == {"neg", "pos"}
+        for knots in curves.values():
+            assert knots["monotone"] and not knots["extrapolate"]
+            assert np.all(np.diff(knots["ir_3"]) > 0) and np.all(np.diff(knots["nominal_vis_3"]) >= 0)
+            lo, hi = knots["ir_support"]
+            for value in (lo - .001, hi + .001):
+                assert pilot._first_ir_reference(pd.DataFrame({"ir_3": [value]}), knots) == (None, False)
+        cells = [c for c in ref["held_out"] if c["level"] == level]
+        assert {(c["angle"], c["approach"], c["mode"]) for c in cells} == {
+            (angle, approach, mode) for angle in {0, -35, 35, -45, 45, -d, d, -90, 90}
+            for approach in (-1, 1) for mode in "AB"}
+        assert {c["branch"] for c in cells} == {"pos", "neg"} and all(c["supported"] for c in cells)
+        # Hold the IR sample and public command fixed. Only the relative
+        # digital readout can distinguish the two private response curves.
+        ir = statistics.mean(curves["pos"]["ir_support"])
+        phase = ref["theta_0_ir_deg_by_level"][level]
+        responses = []
+        for delta, name in ((0., "pos"), (-.01, "neg")):
+            rows = pd.DataFrame(dict(ir_3=[ir], angle_1_digital=[0.], angle_2_digital=[phase+delta],
+                                     pol_1=[45.], pol_2=[0.]))
+            value = pilot._reference(rows, ref, level)
+            responses.append(value)
+            assert value == pytest.approx(pilot._first_ir_reference(rows, curves[name])[0])
+        assert responses[0] != responses[1]
+        with pytest.raises(pilot.CalibrationStop, match="digital encoder"):
+            pilot._reference(rows.drop(columns="angle_2_digital"), ref, level)
+        with pytest.raises(pilot.CalibrationStop, match="branch-aware"):
+            pilot._reference(rows, dict(ref, f_cal_by_branch={}), level)
+
+
+@pytest.mark.parametrize("m", [1, 4])
+def test_c3_complete_low_noise_run2_replay(tmp_path, m):
+    result, times = _run2_timing_replay(tmp_path, m, cv=.003, paired=(1, 12))
+    _check_branch_calibration(result)
+    assert result["session_boot_s"] == pytest.approx(26.6)
+    assert result["L0"]["motion_s_per_deg"] == pytest.approx(.009854)
+    assert result["L0"]["cadence_s"] == pytest.approx(.11917)
+    schedule = tmp_path / "schedule"
+    for block, elapsed in times.items():
+        wall = sum(e["elapsed_s"] for e in events(schedule)
+                   if e["event"] == "received" and e["block"] == block)
+        assert elapsed == pytest.approx(2.56 + 26.6 + wall + .1)
+    assert {b for b, t in times.items() if t + 6 > pilot.CAPS[b]} == (set() if m == 1 else {"L2", "L3", "L4"})
+    assert {b for b, t in times.items() if t > pilot.CAPS[b]} == (set() if m == 1 else {"L2", "L4"})
+    diagnostic, timing = result["L3"], result["L4"]
+    assert diagnostic["probe_angle_deg"] == 35 and diagnostic["cheapest_primitive"] == "one_sided"
+    metric = diagnostic["metrics"]["one_sided"]
+    assert metric["accuracy"] == 1 and metric["min_gap"] > .25
+    assert set(metric["predictions"]) == {"A+", "A-", "B", "sham"}
+    raw = _raw_batch(schedule, "diagnostics_0")
+    assert list(raw.pol_2.iloc[6*m:9*m+4]) == [0] + [35]*m + [0, 0] + [35]*m + [-35]*m + [0]
+    assert diagnostic["diagnostic_seconds"]["one_sided"] == pytest.approx(70*.009854 + .01 + (m+1)*.11917)
+    assert timing["paired_k_values"] == [1, 12]
+    for k in timing["paired_k_values"]:
+        arm = timing["paired_trial"][k]
+        assert list(map(len, arm["public_batches"])) == [k] * (12 // k)
+        assert len(arm["private_reference"]) == 12
+    assert timing["request_overhead_s"] == pytest.approx(1.5)
+    assert all(s["request_overhead_s"] == pytest.approx(1.5) for s in timing["submissions"])
+    assert timing["evaluator_timing"]["simultaneous_ir"] and timing["evaluator_timing"]["device_s"] == 0
+    for direction in (-1, 1):
+        probe = _raw_batch(schedule, f"reset_1_probe_{direction}")
+        assert list(probe.pol_2[probe.pol_2 != 0]) == [a*direction for a in (35, -35, 35, -35) for _ in range(m)]
+    ref = result["L2"]
+    print(f"C3 m={m} L2 bias={ref['max_conditional_bias']:.9f}, error={ref['max_prediction_error']:.9f}, "
+          f"L3 +35 gap={metric['min_gap']:.9f}, accuracy={metric['accuracy']}, washout={timing['washout_s']}s")
+
+
+@pytest.mark.parametrize("m,cv", [(1, 0.), (1, .003), (4, .012)])
+def test_guarded_c3_calibration_and_exports(tmp_path, m, cv):
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=cv, request_latency_s=1.5)
+    pilot.run_pilot(tmp_path, adapter=adapter, blocks=LIGHT_BLOCKS, recipes=COLOR_RECIPES,
+                    probe_angle_deg=35., paired_k_values=(1, 12), frames_per_observation=m)
+    result = read(tmp_path)
+    assert result["mock"]["theta_0_deg"] - result["mock"]["ir_theta_0_deg"] == pytest.approx(.604)
+    assert result["operating_contract"]["frames_per_observation"] == m
+    assert result["L4"]["request_overhead_s"] == pytest.approx(1.5)
+    if cv == 0:
+        ref = result["L2"]
+        assert ref["max_conditional_bias"] < .002
+        for mode in "AB":
+            assert abs(ref["signed_angle_residuals"]["45"][mode]["bias_plus_minus"]) < .003
+    if m == 1:
+        _check_branch_calibration(result)
+        assert result["status"] == "complete"
+        assert result["L3"]["diagnostic_seconds"] and result["L4"]["paired_k_values"] == [1, 12]
+    else:
+        # The independent m=4 settling tail cannot fit the real L2 cap.
+        attempt = result["blocks"]["L2"]["attempts"][0]
+        assert attempt["status"] == "partial" and "reference_held_out plus cleanup" in attempt["reason"]
+        assert not result["L2"]["qualified_reference"] and "L3" in result["skipped"]
+        assert "paired_wall_s" not in result["L4"]
+    assert all(e["estimate_s"] + 6 <= e["remaining_s"] for e in events(tmp_path) if e["event"] == "dispatch")
+
+
+@pytest.mark.parametrize("seed", [20261218, 20261223])
+def test_c3_run2_first_observation_gates_reject_noisy_cells(tmp_path, seed):
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, seed=seed, cv=.012, request_latency_s=1.5)
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS[:4], recipes=COLOR_RECIPES, seed=seed,
+                             probe_angle_deg=35, paired_k_values=(1, 12), adapter=adapter)
+    ref = result["L2"]
+    _check_first_observations(ref)
+    angle = -45 if seed == 20261218 else result["L1"]["imposed_deg"]
+    cell = next(c for c in ref["conditional_bias"] if (c["level"], c["angle"], c["mode"]) == ("C255", angle, "A"))
+    if seed == 20261218:
+        assert ref["max_first_obs_conditional_bias"] < .01 and ref["max_first_obs_error"] < .04
+        assert cell["switch_transient"] == pytest.approx(-.01251214, abs=1e-8)
+        assert ref["max_switch_transient"] > .01
+    else:
+        assert cell["first_obs_bias"] == pytest.approx(-.01562614, abs=1e-8)
+        assert ref["max_first_obs_conditional_bias"] > .01
+    assert ref["qualified_reference"] is None and ref["fallback_skipped_reason"] == "insufficient_time_budget"
+    assert result["blocks"]["L2"]["status"] == "partial" and "L3" in result["skipped"]
+    assert not any(e.get("label") == "randomized_switch_and_sham" for e in events(tmp_path))
+
+
+@pytest.mark.parametrize("discard,perturbations", [(0, [40, 40]), (1, [40, 40]), (0, [80, -80])])
+def test_c3_first_observation_cannot_be_diluted_by_settled_rows(tmp_path, monkeypatch, discard, perturbations):
+    light = pilot._MockSession._light
+
+    def perturb(self, frame):
+        light(self, frame)
+        if self.owner.current_label == "reference_held_out":
+            selected = (frame[list(pilot.RGB)].eq(list(pilot.DC_RECIPES["C255"])).all(axis=1)
+                        & frame.pol_1.between(32, 34) & frame.diode_vis_3.eq(0) & frame.intervention.eq(1))
+            assert selected.sum() == 2
+            frame.loc[frame.index[selected] + discard, "ir_3"] += perturbations
+
+    monkeypatch.setattr(pilot._MockSession, "_light", perturb)
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0, request_latency_s=1.5,
+                                       startup_s=5 if discard else 26.6)
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS[:3], recipes=COLOR_RECIPES, discard_frames=discard,
+                             probe_angle_deg=35, paired_k_values=(1, 12), adapter=adapter)
+    ref = result["L2"]
+    _check_first_observations(ref)
+    cell = next(c for c in ref["conditional_bias"] if (c["level"], c["angle"], c["mode"]) == ("C255", 35, "B"))
+    assert abs(cell["settled_bias"]) < .001
+    if perturbations == [40, 40]:
+        assert cell["first_obs_bias"] == pytest.approx(.025224, abs=1e-6)
+        assert ref["max_first_obs_conditional_bias"] == cell["first_obs_bias"] > .01
+        assert ref["max_first_obs_error"] < .04
+    else:
+        assert max(ref["max_first_obs_conditional_bias"], ref["max_switch_transient"]) < .01
+        assert ref["max_first_obs_error"] == cell["max_first_obs_error"] > .04
+    assert ref["qualified_reference"] is None and result["blocks"]["L2"]["status"] == "partial"
+
+
+@pytest.mark.parametrize("channel,value,flag", [
+    ("ir_3", 30000, "unsupported_reference_extrapolation"),
+    ("vis_2", 0, "operational_low_clipped"), ("ir_1", 65535, "high_clipped")])
+def test_c3_rejects_broken_reference_and_unsafe_operating_rows(tmp_path, monkeypatch, channel, value, flag):
+    light = pilot._MockSession._light
+
+    def corrupt(self, frame):
+        light(self, frame)
+        if self.owner.current_label == "reference_held_out":
+            frame.loc[frame.pol_1.abs() < 5, channel] = value
+
+    monkeypatch.setattr(pilot._MockSession, "_light", corrupt)
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0)
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS[:4], recipes=COLOR_RECIPES,
+                             probe_angle_deg=35, paired_k_values=(1, 12), adapter=adapter)
+    ref = result["L2"]
+    assert ref[flag] and ref["qualified_reference"] is None and not ref["fallback_validated"]
+    assert result["blocks"]["L2"]["status"] == "partial" and "L3" in result["skipped"]
+
+
+@pytest.mark.parametrize("block,label,channel,value", [
+    ("L2", "reference_train", "vis_2", 0),
+    ("L2", "reference_train", "ir_3", 30000),
+    ("L2", "reference_held_out", "vis_2", 0),
+    ("L2", "reference_held_out", "ir_3", 30000),
+    ("L2", "reference_held_out", "vis_2", 65535),
+    ("L3", "diagnostics_0", "vis_2", 65535),
+    ("L3", "diagnostics_0", "vis_2", 0),
+    ("L4", "paired_K12_0", "ir_1", 65535),
+    ("L4", "routine_0", "ir_3", 30000),
+    ("L4", "reset_1_hot", "ir_2", 0),
+])
+def test_c3_raw_operational_safety_stops_before_next_request(tmp_path, monkeypatch, block, label, channel, value):
+    light = pilot._MockSession._light
+    injected = []
+
+    def corrupt(self, frame):
+        light(self, frame)
+        if self.owner.current_label == label:
+            row = 0
+            if block == "L2":
+                row = frame.index[frame.pol_1.abs().lt(5) & frame[list(pilot.RGB)].ne(0).any(axis=1)][0]
+            frame.loc[row, channel] = value
+            injected.append(row)
+
+    monkeypatch.setattr(pilot._MockSession, "_light", corrupt)
+    discard = int(block == "L2")
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0, request_latency_s=1.5,
+                                       startup_s=5 if discard else 26.6)
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS[:LIGHT_BLOCKS.index(block)+1],
+                             recipes=COLOR_RECIPES, discard_frames=discard, probe_angle_deg=35,
+                             paired_k_values=(1, 12), adapter=adapter)
+    attempt = result["blocks"][block]["attempts"][0]
+    reason = {65535: "Headroom reached", 0: "Operational floor reached", 30000: "Unsupported IR reference"}[value]
+    assert attempt["status"] == "partial" and attempt["reason"] == f"{reason} in {label}"
+    requests = [e for e in events(tmp_path) if e["event"] == "dispatch"]
+    assert requests[-1]["label"] == label and len(injected) == 1
+    assert _raw_batch(tmp_path, label).loc[injected[0], channel] == value
+    if discard:
+        assert injected[0] in requests[-1]["discarded_rows"]
+        assert result["L2"]["qualified_reference"] is None and not result["L2"]["fallback_validated"]
+    else:
+        assert injected == [0]
+        assert "paired_wall_s" not in result.get("L4", {})
+
+
+def test_c3_signed_vis_audit_distinguishes_noise_from_contamination(tmp_path, monkeypatch):
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=.012, request_latency_s=1.5)
+    result = pilot.run_pilot(tmp_path / "opening", blocks=LIGHT_BLOCKS[:3], recipes=COLOR_RECIPES,
+                             probe_angle_deg=35, paired_k_values=(1, 12), adapter=adapter)
+    grid, ref = result["L1"], result["L2"]
+    runner = pilot.Pilot(adapter, pilot.CreditGuard(), pilot.Custody(tmp_path / "challenge"),
+                         result, 20261218, False)
+    nominal = grid["centered_nominal_signal"]
+
+    def challenge():
+        # Replay the exact audit sample. Schedule admission is tested separately
+        # on the ordinary capped block with inspection and boot included.
+        runner._start_block("L2", "mock", "standard")
+        adapter.cleanup_ts = adapter.clock() + 130
+        adapter.deadline_ts = adapter.cleanup_ts - 6
+        with adapter.session("mock", "standard", 130) as chamber:
+            runner.chamber = chamber
+            return pilot._audit_challenge(runner, grid["b_mode"], nominal["C255"], ref, nominal)
+
+    trials, clean = challenge()
+    assert not clean and {t["angle"] for t in trials} == {-35, 0, 35}
+    discrepancy = next(t for t in trials if t["level"] == "C255" and t["angle"] == 35 and "sham" in t["paths"])
+    assert discrepancy["paired_mean_delta"] == pytest.approx(-.01024911, abs=1e-8)
+    assert ref["max_abs_paired_mean_delta"] > .01
+    assert ref["audit_upper95"]["sham"]["paired_mean_delta"] == pytest.approx(.00535169, abs=1e-8)
+    assert max(abs(v) for t in trials for v in t["resumed_deltas"]) > .01
+    assert all(t["paired_mean_delta"] == pytest.approx(statistics.mean(t["resumed_deltas"])) for t in trials)
+    assert all(bounds["paired_mean_delta"] < .01 for bounds in ref["audit_upper95"].values())
+    light = pilot._MockSession._light
+
+    def contaminate(self, frame):
+        light(self, frame)
+        # Each real switch returns to reduced gain after the nominal read.
+        gain = frame.diode_vis_3.to_numpy()
+        for start in np.flatnonzero(np.diff(gain) < 0) + 1:
+            frame.loc[start+2:start+6, "vis_3"] += 50
+
+    monkeypatch.setattr(pilot._MockSession, "_light", contaminate)
+    _, clean = challenge()
+    assert not clean and ref["audit_upper95"]["real"]["paired_mean_delta"] >= .01
+
+
+def test_c3_standalone_vis_fallback_fits_run2_clock(tmp_path):
+    assert cli.parse_args(["--reference-mode", "vis_fallback"]).reference_mode == "vis_fallback"
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=.003, request_latency_s=1.5)
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS[:3], recipes=COLOR_RECIPES,
+                             probe_angle_deg=35, paired_k_values=(1, 12), reference_mode="vis_fallback",
+                             adapter=adapter)
+    ref = result["L2"]
+    assert result["status"] == "complete" and ref["qualified_reference"] == "vis_3_symmetric_fallback"
+    assert result["operating_contract"]["reference_strategy"] == ref["qualified_reference"]
+    assert ref["fallback_validated"] and not ref["cycles"] and "f_cal" not in ref
+    assert ref["max_abs_paired_mean_delta"] < .01
+    assert all(v < .01 for bounds in ref["audit_upper95"].values() for v in bounds.values())
+    assert {(a["level"], a["angle"], "real" in a["paths"]) for a in ref["audits"]} == {
+        (level, angle, real) for level in COLOR_RECIPES for angle in (-35, 0, 35) for real in (True, False)}
+    attempt, = result["blocks"]["L2"]["attempts"]
+    assert attempt["session_boot_s"] == pytest.approx(26.6)
+    requests = [e for e in events(tmp_path) if e["event"] == "received" and e["block"] == "L2"]
+    assert [e["label"] for e in requests] == ["reference_dark", "randomized_switch_and_sham"]
+    elapsed = attempt["elapsed_s"]
+    assert elapsed == pytest.approx(2.56 + 26.6 + sum(e["elapsed_s"] for e in requests) + .1)
+    assert elapsed + 6 <= attempt["reserved"] == pilot.CAPS["L2"] == 130
+    print(f"Standalone signed VIS L2 {elapsed:.6f} s, remaining {130-elapsed:.6f} s")
+
+
+def test_standalone_vis_cli_after_separate_l1_uses_all_signed_positions(tmp_path):
+    args = ["--out-dir", str(tmp_path), "--mock-hardware-profile", RUN2_PROFILE, "--mock-cv", "0"]
+    assert cli.main([*args, "--blocks", "L0,L1", "--recipes", *COLOR_RECIPES]) == 0
+    assert cli.main([*args, "--blocks", "L2", "--reference-mode", "vis_fallback"]) == 0
+    state = read(tmp_path, pilot.BUDGET_FILE)
+    result = read(tmp_path, state["calibration"])
+    assert result["L2"]["qualified_reference"] == "vis_3_symmetric_fallback"
+    assert len(result["L2"]["audits"]) == 18 and "f_cal" not in result["L2"]
+    resumed = pilot.run_pilot(tmp_path, blocks=["L3"],
+                              adapter=pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0))
+    assert resumed["reference_mode"] == "vis_fallback"
+    assert resumed["operating_contract"] == result["operating_contract"]
+
+
+def test_c3_standalone_vis_rejects_excess_pooled_uncertainty(tmp_path):
+    adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=.012, request_latency_s=1.5)
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS[:3], recipes=COLOR_RECIPES, probe_angle_deg=35,
+                             paired_k_values=(1, 12), reference_mode="vis_fallback", adapter=adapter)
+    ref = result["L2"]
+    assert ref["max_abs_paired_mean_delta"] < .01
+    assert ref["audit_upper95"]["real"]["reference_error"] > .01
+    assert ref["qualified_reference"] is None and not ref["fallback_validated"]
+    assert result["blocks"]["L2"]["attempts"][0]["reason"] == "Symmetric VIS fallback failed"
+
+
+def test_c3_paired_ten_and_twelve_use_matched_workloads(tmp_path):
+    result, _ = _run2_timing_replay(tmp_path, 1, cv=.003, paired=(1, 10, 12))
+    timing = result["L4"]
+    assert timing["paired_k_values"] == [1, 10, 12]
+    for k, sizes in ((1, [1]*12), (10, [10, 2]), (12, [12])):
+        arm = timing["paired_trial"][k]
+        assert list(map(len, arm["public_batches"])) == sizes
+        assert len(arm["private_reference"]) == 12
+        assert _raw_batch(tmp_path / "schedule", f"paired_restore_{k}").pol_2.iloc[-1] == 0
 
 
 @pytest.mark.parametrize("m", [1, 4, 6])
@@ -1291,10 +1752,21 @@ def test_noisy_mean_uses_all_and_only_public_frames(tmp_path):
         assert arm["private_reference"][i] == pytest.approx(expected)
 
 
+def test_fixed_ir_routine_rejects_single_out_of_support_frame(tmp_path):
+    adapter = pilot.MockChamberAdapter()
+    adapter.cadence_s = .028
+    result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS, frames_per_observation=4, adapter=adapter)
+    attempt, = result["blocks"]["L4"]["attempts"]
+    assert attempt["status"] == "partial" and "routine_2" in attempt["reason"]
+    hi = result["L2"]["f_cal"]["160"]["ir_support"][1]
+    assert _raw_batch(tmp_path, "routine_2").loc[28, "ir_3"] == 2146 > hi
+    assert result["L4"]["gamma_star"] is None and "paired_trial" not in result["L4"]
+
+
 @pytest.mark.parametrize("m", [1, 4, 6, 9])
 def test_all_observation_units_end_to_end_on_fast_mock(tmp_path, m):
     # Isolate frame grouping from the separate Run-2 wall-clock feasibility test.
-    adapter = pilot.MockChamberAdapter()
+    adapter = pilot.MockChamberAdapter(seed=20261219 if m == 4 else 20261218)
     adapter.cadence_s = .028
     result = pilot.run_pilot(tmp_path, blocks=LIGHT_BLOCKS, frames_per_observation=m, adapter=adapter)
     assert result["status"] == "complete" and result["credits_spent"] == 0
@@ -1714,6 +2186,91 @@ def test_fresh_live_cli_cannot_reserve_730_after_320(tmp_path, monkeypatch):
     assert read(directory, registry.name)["global_gross_reserved"] == 950
 
 
+def test_parentless_live_launch_rejects_empty_alternate_registry_before_730(tmp_path):
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    prior = pilot.CreditGuard()
+    with prior.locked(tmp_path / "prior", "live", "lt-offline", "wt-offline"):
+        for block in ("L3", "W0", "W1"):
+            prior.commit(block, pilot.CAPS[block])
+    before = registry.read_bytes()
+    assert json.loads(before)["global_gross_reserved"] == 320
+    alternate = tmp_path / "alternate.json"
+    empty = dict(protocol=pilot.PROTOCOL_ID, mode="live", generations={},
+                 global_gross_reserved=0, global_net_spent=0)
+    alternate.write_text(json.dumps(empty))
+    root = tmp_path / "fresh"
+    blocks = ("L0", "L1", "L2", "L3", "L4", "W0")
+    assert sum(pilot.CAPS[block] for block in blocks) == 730
+    message = "Live pilot for registered chamber must use the authoritative campaign global budget registry"
+    with pytest.raises(ValueError, match=message):
+        cli.main(["--mode", "live", "--light-chamber-id", "lt-offline", "--wind-chamber-id", "wt-offline",
+                  "--blocks", ",".join(blocks), "--confirm-live", "--out-dir", str(root),
+                  "--global-budget-file", str(alternate)])
+    guard = pilot.CreditGuard()
+    with pytest.raises(ValueError, match=message):
+        with guard.locked(root, "live", "lt-offline", "wt-offline", global_budget_file=alternate):
+            pytest.fail("Guard admitted a second registry")
+    assert guard.committed == 0 and not root.exists()
+    assert registry.read_bytes() == before and read(tmp_path, alternate.name) == empty
+
+
+@pytest.mark.parametrize("empty_registry", [False, True])
+def test_live_guard_rejects_implicit_external_registry_before_730(tmp_path, monkeypatch, empty_registry):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    directory = workspace / "workflow/02_p0_pilot"
+    prior = pilot.CreditGuard()
+    with prior.locked(directory / "prior", "live", "lt-offline", "wt-offline"):
+        for block in ("L3", "W0", "W1"):
+            prior.commit(block, pilot.CAPS[block])
+    registry = directory / pilot.GLOBAL_BUDGET_FILE
+    before = registry.read_bytes()
+    assert json.loads(before)["global_gross_reserved"] == 320
+
+    root = tmp_path / "external" / "fresh"
+    alternate = root.parent / pilot.GLOBAL_BUDGET_FILE
+    if empty_registry:
+        alternate.parent.mkdir()
+        empty = dict(protocol=pilot.PROTOCOL_ID, mode="live", generations={},
+                     global_gross_reserved=0, global_net_spent=0)
+        alternate.write_text(json.dumps(empty))
+    blocks = ("L0", "L1", "L2", "L3", "L4", "W0")
+    assert sum(pilot.CAPS[block] for block in blocks) == 730
+    guard = pilot.CreditGuard()
+    message = "Live pilot for registered chamber must use the authoritative campaign global budget registry"
+    with pytest.raises(ValueError, match=message):
+        with guard.locked(root, "live", "lt-offline", "wt-offline", global_budget_file=None):
+            for block in blocks:
+                guard.commit(block, pilot.CAPS[block])
+    assert guard.committed == 0 and not root.exists()
+    assert registry.read_bytes() == before
+    if empty_registry:
+        assert read(root.parent, alternate.name) == empty
+    else:
+        assert not alternate.exists()
+
+
+def test_live_workspace_registry_follows_registered_chamber_outside_workflow(tmp_path):
+    root, alternate = tmp_path / "outside", tmp_path / "missing.json"
+    args = ["--mode", "live", "--light-chamber-id", "lt-aeon-dlpv", "--confirm-live",
+            "--global-budget-file", str(alternate)]
+    for extra in ([], ["--out-dir", str(root)]):
+        with pytest.raises(ValueError, match="authoritative campaign global budget"):
+            cli.parse_args(args + extra)
+    with pytest.raises(ValueError, match="authoritative campaign global budget"):
+        with pilot.CreditGuard().locked(root, "live", "lt-aeon-dlpv", None, global_budget_file=alternate):
+            pytest.fail("Guard admitted a new registry outside the workspace")
+    assert not list(tmp_path.iterdir())
+    # Matching aggregate totals alone cannot substitute for the sealed history.
+    altered = read(RUN1.parent, pilot.GLOBAL_BUDGET_FILE)
+    altered["generations"][str(RUN1)]["manifest_sha256"] = "0" * 64
+    alternate.write_text(json.dumps(altered))
+    with pytest.raises(ValueError, match="authoritative campaign global budget"):
+        cli.parse_args(args + ["--out-dir", str(root)])
+    assert not root.exists()
+
+
 def test_live_cli_rejects_unlinked_output_before_login(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     directory = tmp_path / "workflow/02_p0_pilot"
@@ -1821,7 +2378,7 @@ def test_wallet_preflight_under_offline_transport(tmp_path, monkeypatch, balance
     virtual.balance = balance
     monkeypatch.setattr(pilot, "LiveChamberAdapter", lambda _: virtual)
     result = pilot.run_pilot(tmp_path / "active", mode="live", confirm_live=True,
-                             light_chamber_id="lt-aeon-dlpv", blocks=["L0"], parent_dir=RUN1)
+                             light_chamber_id="mock-light-mk2", blocks=["L0"], parent_dir=RUN1)
     if balance == 966:
         assert virtual.counter == 1 and result["global_gross_reserved"] == 200
         assert result["global_net_spent"] == 1000 - virtual.balance
@@ -1907,6 +2464,7 @@ DC_INTERRUPTED = RUN1.with_name("live_lt_aeon_dlpv_dc_v1")
 DC_RETRY_INTERRUPTED = RUN1.with_name("live_lt_aeon_dlpv_dc_v1_1")
 DC_REVISION = "L0-DC-v1"
 DC_RETRY_REVISION = "L0-DC-v1.1"
+DC_RECOVERY_REVISION = "L0-DC-v1.2"
 DC_A, DC_B = "dc_nominal_forward", "dc_gain_and_reversed"
 
 
@@ -1999,6 +2557,30 @@ def _run_dc(root, adapter=None, **mock_controls):
                                adapter=adapter or pilot.MockChamberAdapter(**mock_controls))
 
 
+def test_dc_candidate_promotion_is_separate_from_live_authority(tmp_path):
+    root, registry = tmp_path / "screen", tmp_path / pilot.GLOBAL_BUDGET_FILE
+    assert cli.main(["--out-dir", str(root), "--blocks", "L0", "--calibration-revision", DC_RECOVERY_REVISION,
+                     "--global-budget-file", str(registry), "--mock-hardware-profile", RUN2_PROFILE]) == 0
+    result = read(root)
+    assert result["l0_ready"] is False and result["L0_DC"]["screen_qualified"]
+    contract = result["operating_contract"]
+    assert contract["dc_screen_discard_frames"] == 2 and contract["discard_frames_per_change"] == 0
+    spec = pilot.promote_dc_recipes(result)
+    assert spec == contract["recipe_promotion_contract"]["candidate"]
+    assert spec["version"] == "DC-RGB-v1" and spec["recipes"] == list(COLOR_RECIPES)
+    assert spec["rgb"] == {key: list(pilot.DC_RECIPES[key]) for key in COLOR_RECIPES}
+    assert spec["frames_per_observation"] == 1 and spec["live_authorized"] is False
+    for change in (dict(screen_qualified=False), dict(headroom_clipped=True), dict(replicates_agree=False),
+                   dict(acquisition_status="partial"), dict(usable_signal=False)):
+        assert pilot.promote_dc_recipes(dict(result, L0_DC=dict(result["L0_DC"], **change))) is None
+    assert pilot.promote_dc_recipes(dict(result, wallet_reconciled=False)) is None
+    result["L0_DC"]["nominal_replicates"]["G255"]["ir_1"]["cv_pooled"] = .016
+    assert pilot.promote_dc_recipes(result) is None
+    with pytest.raises(ValueError, match="offline"):
+        pilot.run_pilot(tmp_path / "blocked", mode="live", confirm_live=True, light_chamber_id="lt-aeon-dlpv",
+                        recipes=spec["recipes"], blocks=["L1"])
+
+
 def test_dc_v1_screen_and_spent_sibling_limits(tmp_path):
     # A 23-second mock boot reproduces Run 2's 83-credit debit without reopening the real v1 reservation.
     parent = tmp_path / "mock_v2"
@@ -2028,7 +2610,7 @@ def test_dc_v1_screen_and_spent_sibling_limits(tmp_path):
 
 def test_dc_retry_live_arguments_only(monkeypatch):
     monkeypatch.chdir(ROOT.parent)
-    assert cli.DC_REVISIONS == pilot.DC_REVISIONS == (DC_REVISION, DC_RETRY_REVISION)
+    assert cli.DC_REVISIONS == pilot.DC_REVISIONS == (DC_REVISION, DC_RETRY_REVISION, DC_RECOVERY_REVISION)
     args = cli.parse_args([
         "--mode", "live", "--calibration-revision", "L0-DC-v1.1", "--light-chamber-id", "lt-aeon-dlpv",
         "--credentials-file", "~/.config/causalchamber/credentials.ini", "--blocks", "L0",
@@ -2373,7 +2955,7 @@ def test_dc_final_wallet_failure_blocks_qualification(tmp_path, monkeypatch, las
     assert read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["global_gross_reserved"] == 320
 
 
-@pytest.mark.parametrize("revision", [DC_REVISION, DC_RETRY_REVISION])
+@pytest.mark.parametrize("revision", pilot.DC_REVISIONS)
 @pytest.mark.parametrize("options", [
     *[dict(blocks=["L0", block]) for block in ("L1", "L2", "L3", "L4", "W0", "W1", "W2", "Reserve")],
     dict(blocks=["L0"], queue=True), dict(blocks=["L0"], wind_chamber_id="mock-wind"), dict(),
@@ -2560,7 +3142,8 @@ def test_dc_corrupted_gain_geometry_or_channel_never_qualifies(tmp_path, monkeyp
     assert len(dc["cells"]) == 6 and (tmp_path / "0002_L0.csv").is_file()
 
 
-@pytest.mark.parametrize("revision,prior_cap", [(DC_REVISION, 200), (DC_RETRY_REVISION, 260)])
+@pytest.mark.parametrize("revision,prior_cap", [
+    (DC_REVISION, 200), (DC_RETRY_REVISION, 260), (DC_RECOVERY_REVISION, 320)])
 def test_dc_guard_caps_and_gen1_fallback(tmp_path, revision, prior_cap):
     with pytest.raises(ValueError, match="revision"):
         pilot.CreditGuard(calibration_revision="unregistered")
@@ -2671,10 +3254,10 @@ def test_provider_reset_audit_of_current_registry_preserves_both_locks(tmp_path)
                        for p in root.iterdir())]
     before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
     registry = tmp_path / source.name
-    registry.write_text(json.dumps(dict(read(source.parent, source.name), mode="dry-run")))
+    shutil.copyfile(source, registry)
     isolated = registry.read_bytes()
-    assert pilot.DC_GROSS_CEILINGS == {DC_REVISION: 260, DC_RETRY_REVISION: 320}
-    for revision in pilot.DC_REVISIONS:
+    assert pilot.DC_GROSS_CEILINGS == {DC_REVISION: 260, DC_RETRY_REVISION: 320, DC_RECOVERY_REVISION: 380}
+    for revision in (DC_REVISION, DC_RETRY_REVISION):
         guard = pilot.CreditGuard(calibration_revision=revision)
         root = tmp_path / revision
         with guard.locked(root, "dry-run", "mock-light-mk2", None, RUN2, registry):
@@ -2690,6 +3273,26 @@ def test_provider_reset_audit_of_current_registry_preserves_both_locks(tmp_path)
                             parent_dir=RUN2, global_budget_file=registry)
         assert not adapter.counter and not list(root.iterdir())
         assert registry.read_bytes() == isolated
+    root = tmp_path / DC_RECOVERY_REVISION
+    args = dict(blocks=["L0"], calibration_revision=DC_RECOVERY_REVISION,
+                parent_dir=RUN2, global_budget_file=registry)
+    result = pilot.run_pilot(root, **args)
+    assert result["status"] == "complete" and result["reserved_credits"] == 60
+    assert result["global_gross_reserved"] == 380 and result["global_net_spent"] <= 177
+    assert result["effective_gross_reserved"] == 260 and result["provider_reset_refunded_credits"] == 120
+    assert result["automatic_retries"] == result["credits_spent"] == 0 and not result["l0_ready"]
+    assert result["design"]["cleanup_margin_s"] == 6 and result["dc_net_ceiling"] == 177
+    assert result["L0_DC"]["validated_frames"] == {DC_A: 46, DC_B: 70}
+    assert (root / "dc_plan.json").read_bytes() == (DC_RETRY_INTERRUPTED / "dc_plan.json").read_bytes()
+    for text in (*pilot.DC_RESET_SESSIONS, "5.05 s", "LabError", "+60", "0 net", "confirmed provider recovery"):
+        assert text in result["amendment_reason"]
+    _check_dc_seal(root, 2)
+    after = registry.read_bytes()
+    assert json.loads(after)["mode"] == "dry-run"
+    for target in (root, tmp_path / "sibling"):
+        with pytest.raises(pilot.BudgetStop, match="already been reserved"):
+            pilot.run_pilot(target, **args)
+        assert registry.read_bytes() == after
     assert before == {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
 
 
@@ -2702,18 +3305,129 @@ def test_each_global_limit_independently_blocks_reservation(gross, net):
         guard.commit("L1", 1)
 
 
-@pytest.mark.parametrize("reset", [True, False])
-def test_provider_reset_seal_and_strict_global_ceiling(tmp_path, reset):
+def _refund_rows(session, amount):
+    return [dict(session_id=session, kind="reconciliation", amount=amount, note="error while resetting chamber"),
+            dict(session_id=session, kind="charge", amount=-amount)]
+
+
+def test_reset_requires_a_unique_fresh_full_transaction_pair():
+    pair = _refund_rows("new", 60)
+    prior = [dict(session_id=f"existing-{i}") for i in range(10)]
+    assert pilot._reset_pair(prior, pair + prior[:8], 60)["session_id"] == "new"
+    refund, charge = pair
+    for changes in ([], [refund], [charge], pair * 2, [dict(refund, amount=59), charge],
+                    [dict(refund, session_id="other"), charge], [dict(refund, note="early release"), charge],
+                    [refund, dict(charge, kind="payment")], _refund_rows("existing-0", 60)):
+        assert pilot._reset_pair(prior, changes + prior, 60) is None
+    assert pilot._reset_pair(pair, pair, 60) is None
+
+
+def test_provider_reset_pair_counted_once_across_sealed_generations(tmp_path):
+    class LabError(RuntimeError):
+        pass
+
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    for folder in ("first", "duplicate"):
+        adapter = pilot.MockChamberAdapter()
+
+        def fail_opening(chamber_id, config, duration):
+            adapter.history.extend(_refund_rows("same-session", duration))
+            raise LabError()
+
+        adapter.session = fail_opening
+        with pytest.raises(LabError):
+            pilot.run_pilot(tmp_path / folder, blocks=["W0"], adapter=adapter, global_budget_file=registry)
+        immediate = read(tmp_path / folder)
+        assert immediate["provider_reset_refunded_credits"] == 100
+        assert immediate["effective_gross_reserved"] == (0 if folder == "first" else 100)
+    guard = pilot.CreditGuard()
+    with guard.locked(tmp_path / "audit", "dry-run", "light", None, global_budget_file=registry):
+        assert guard.totals() == dict(global_gross_reserved=200, provider_reset_refunded_credits=100,
+                                      effective_gross_reserved=100, global_net_spent=0)
+
+
+def test_recovery_gate_precedes_login_and_is_sealed_with_verified_reset(tmp_path, monkeypatch):
+    class LabError(RuntimeError):
+        pass
+
+    root, registry = tmp_path / "new", tmp_path / pilot.GLOBAL_BUDGET_FILE
+    args = ["--mode", "live", "--blocks", "L0", "--light-chamber-id", "lt-aeon-dlpv", "--confirm-live",
+            "--calibration-revision", DC_RECOVERY_REVISION, "--out-dir", str(root), "--parent-dir", str(RUN2),
+            "--global-budget-file", str(registry)]
+    for extra in ([], ["--provider-recovery-note", "   "]):
+        with pytest.raises(SystemExit):
+            cli.parse_args(args + extra)
+    with pytest.raises(ValueError, match="provider-recovery-note"):
+        pilot.run_pilot(root, mode="live", confirm_live=True, light_chamber_id="lt-aeon-dlpv",
+                        blocks=["L0"], calibration_revision=DC_RECOVERY_REVISION,
+                        parent_dir=RUN2, global_budget_file=registry, provider_recovery_note=" ")
+    assert not list(tmp_path.iterdir())
+    # Redirect the sealed parent pointer only in memory. All locks, mock
+    # reservations, interrupted custody and wallet writes use the private copy.
+    source = RUN2.parent / registry.name
+    shutil.copyfile(source, registry)
+    lineage = pilot._parent_lineage
+
+    def local_parent(parent, mode, path, *, dc):
+        assert path == registry
+        fields, calibration = lineage(parent, mode, source, dc=dc)
+        return fields, dict(calibration, global_budget_file=str(registry))
+
+    monkeypatch.setattr(pilot, "_parent_lineage", local_parent)
+    virtual = pilot.MockChamberAdapter()
+    virtual.balance = 883
+    monkeypatch.setattr(pilot, "LiveChamberAdapter", lambda _: virtual)
+
+    def reset(chamber_id, config, duration):
+        virtual.history.extend(_refund_rows("new-session", duration))
+        raise LabError()
+
+    virtual.session = reset
+    note = "Offline test only, ETH confirmed successful reset after remediation"
+    assert cli.main(args + ["--provider-recovery-note", note]) == 1
+    sealed = read(root)
+    assert sealed["provider_recovery_note"] == events(root)[0]["provider_recovery_note"] == note
+    assert sealed["interruption"] == "LabError" and sealed["wallet_delta"] == 0
+    evidence = sealed["provider_reset_evidence"]
+    assert evidence["session_id"] == "new-session"
+    assert [evidence[key]["amount"] for key in ("charge", "refund")] == [-60, 60]
+    for checkpoint in (sealed, read(root, pilot.BUDGET_FILE)):
+        assert checkpoint["global_gross_reserved"] == 380 and checkpoint["global_net_spent"] == 117
+        assert checkpoint["provider_reset_refunded_credits"] == 180
+        assert checkpoint["effective_gross_reserved"] == 200
+    report = (root / "pilot_report.md").read_text()
+    assert "Global gross reserved = 380" in report
+    assert "provider_reset_refunded_credits = 180" in report
+    assert "effective_gross_reserved = 200" in report
+    assert len([e for e in events(root) if e["event"] == "opening"]) == 1
+    _check_dc_seal(root, 0)
+    guard = pilot.CreditGuard()
+    with guard.locked(tmp_path / "audit", "live", "lt-aeon-dlpv", None, global_budget_file=registry):
+        assert guard.provider_reset_refunded_credits == 180
+        assert guard.effective_gross_reserved == 200
+
+
+@pytest.mark.parametrize("failure", ["pre_debit", "client", "reset"])
+def test_provider_reset_seal_and_strict_global_ceiling(tmp_path, failure):
     class LabError(RuntimeError):
         pass
 
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
     root = tmp_path / "interrupted"
     adapter = pilot.MockChamberAdapter()
-    adapter.session = Mock(side_effect=LabError() if reset else RuntimeError())
+    def fail_opening(*args):
+        if failure != "pre_debit":
+            adapter.history.extend(_refund_rows("reset-session", 110))
+        raise RuntimeError() if failure == "client" else LabError()
+
+    adapter.session = fail_opening
     with pytest.raises(RuntimeError):
         pilot.run_pilot(root, blocks=["L0"], adapter=adapter, global_budget_file=registry)
     state = read(root, pilot.BUDGET_FILE)
+    reset = failure == "reset"
+    assert ("provider_reset_evidence" in read(root)) == reset
+    assert state["provider_reset_refunded_credits"] == (110 if reset else 0)
+    assert state["effective_gross_reserved"] == (0 if reset else 110)
     assert "calibration" not in state and state["wallet_reconciled"] and state["wallet_delta"] == 0
     seal = root / "pilot_custody_manifest.json"
     assert hashlib.sha256(seal.read_bytes()).hexdigest() == state["interrupted_manifest_sha256"]
