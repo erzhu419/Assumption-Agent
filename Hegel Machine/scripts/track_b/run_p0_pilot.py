@@ -8,10 +8,13 @@ from pathlib import Path
 DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1", "L0-DC-v1.2")
 C3_REVISION = "C3-v1"
 C3_L2_REVISION = "C3-v2"
+C3_L3_REVISION = "C3-v3"
 C3_RECIPES = ("G255", "B255", "C255")
 C3_CAP = 110
 C3_L2_CAP = 145
+C3_L3_CAP = 120
 C3_L2_PROBE_ANGLE_DEG = 30.0
+C3_L3_PROBE_ANGLE_DEG = 30.0
 PILOT_DIR = Path("workflow/02_p0_pilot")
 GLOBAL_BUDGET_FILE = "pilot_global_budget.json"
 
@@ -30,12 +33,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
     parser.add_argument("--calibration-revision",
-                        choices=("L0-v2.1", *DC_REVISIONS, C3_REVISION, C3_L2_REVISION),
+                        choices=("L0-v2.1", *DC_REVISIONS, C3_REVISION, C3_L2_REVISION, C3_L3_REVISION),
                         default="L0-v2.1")
     parser.add_argument("--out-dir", type=Path, help="Defaults to workflow/02_p0_pilot/dry_run or live")
     parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
     parser.add_argument("--l1-certificate", type=Path,
-                        help="Immutable offline L1 certificate JSON required for C3-v2")
+                        help="Immutable offline L1 certificate JSON required for C3-v2 and C3-v3")
+    parser.add_argument("--l2-certificate", type=Path,
+                        help="Immutable offline L2 evidence certificate JSON required for C3-v3")
     parser.add_argument("--global-budget-file", type=Path,
                         help="Shared budget, defaults to pilot_global_budget.json beside --out-dir "
                              "for live runs or when --parent-dir is set. Required for live output "
@@ -68,7 +73,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=20261218)
     mock = parser.add_argument_group("Offline mock controls")
     mock.add_argument("--recipes", nargs=3, help="Offline L1–L4 recipe IDs, e.g. G255 B255 C255")
-    mock.add_argument("--mock-hardware-profile", choices=("default", "run2_lt_aeon_dlpv"), default="default")
+    mock.add_argument("--mock-hardware-profile",
+                      choices=("default", "run2_lt_aeon_dlpv", "c3_lt_aeon_dlpv"),
+                      default=None)
     mock.add_argument("--mock-cv", type=float, default=.012)
     mock.add_argument("--mock-ir-drift", action="store_true")
     mock.add_argument("--mock-wind-mismatch", action="store_true")
@@ -107,8 +114,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     dc = revision in DC_REVISIONS
     c3 = revision == C3_REVISION
     c3_l2 = revision == C3_L2_REVISION
-    if args.l1_certificate is not None and not c3_l2:
-        parser.error("--l1-certificate is supported only for C3-v2")
+    c3_l3 = revision == C3_L3_REVISION
+    if args.l1_certificate is not None and not (c3_l2 or c3_l3):
+        parser.error("--l1-certificate is supported only for C3-v2 and C3-v3")
+    if args.l2_certificate is not None and not c3_l3:
+        parser.error("--l2-certificate is supported only for C3-v3")
     if dc and (blocks != ["L0"] or args.queue or args.wind_chamber_id is not None):
         parser.error(f"{revision} requires --blocks L0 only, without --queue or --wind-chamber-id")
     if c3:
@@ -139,8 +149,29 @@ def parse_args(argv=None) -> argparse.Namespace:
             parser.error(f"{revision} requires --probe-angle-deg 30")
         if args.reference_mode != "auto":
             parser.error(f"{revision} requires --reference-mode auto")
+    if c3_l3:
+        if blocks != ["L3"] or args.queue or args.wind_chamber_id is not None or args.full_detector_grid:
+            parser.error(f"{revision} requires --blocks L3 only, without --queue, --wind-chamber-id or --full-detector-grid")
+        if args.max_credits > C3_L3_CAP:
+            parser.error(f"{revision} requires --max-credits <= {C3_L3_CAP}")
+        if not args.parent_dir:
+            parser.error(f"{revision} requires --parent-dir for the sealed C3-v2 generation")
+        if not args.l1_certificate:
+            parser.error(f"{revision} requires --l1-certificate for the offline L1 certificate")
+        if not args.l2_certificate:
+            parser.error(f"{revision} requires --l2-certificate for the offline L2 evidence certificate")
+        if tuple(args.recipes or ()) != C3_RECIPES:
+            parser.error(f"{revision} requires --recipes G255 B255 C255 in exact order")
+        if args.frames_per_observation != 1 or args.discard_frames != 0 or args.settling_wait_ms != 0:
+            parser.error(f"{revision} requires uniform frames_per_observation=1, discard_frames=0 and settling_wait_ms=0")
+        if float(args.probe_angle_deg) != C3_L3_PROBE_ANGLE_DEG:
+            parser.error(f"{revision} requires --probe-angle-deg 30")
+        if args.paired_k_values != (1, 10, 12):
+            parser.error(f"{revision} requires --paired-k-values 1,10,12")
+        if args.reference_mode != "auto":
+            parser.error(f"{revision} requires --reference-mode auto")
     live = args.mode == "live"
-    if (dc or c3 or c3_l2) and not live and args.global_budget_file is None:
+    if (dc or c3 or c3_l2 or c3_l3) and not live and args.global_budget_file is None:
         parser.error(f"{revision} dry runs require an isolated --global-budget-file")
     if live:
         if revision == "L0-DC-v1.2" and not args.provider_recovery_note:
@@ -149,7 +180,7 @@ def parse_args(argv=None) -> argparse.Namespace:
             parser.error(f"Live {revision} requires --parent-dir for the registered L0-v2.1 generation")
         if not args.light_chamber_id:
             parser.error("Live mode requires --light-chamber-id")
-        if (c3 or c3_l2) and args.light_chamber_id != "lt-aeon-dlpv":
+        if (c3 or c3_l2 or c3_l3) and args.light_chamber_id != "lt-aeon-dlpv":
             parser.error(f"Live {revision} requires --light-chamber-id lt-aeon-dlpv")
         # Locate the campaign even with an explicit registry or no output path.
         candidates = (PILOT_DIR, Path(__file__).resolve().parents[3] / PILOT_DIR)
@@ -161,9 +192,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                 parser.error("Live output outside the pilot directory requires --global-budget-file")
             args.global_budget_file = directory / GLOBAL_BUDGET_FILE
         _pilot_module().require_live_budget(args.out_dir, args.light_chamber_id, args.global_budget_file)
-        live_recipes_allowed = (c3 or c3_l2) and tuple(args.recipes or ()) == C3_RECIPES
+        live_recipes_allowed = (c3 or c3_l2 or c3_l3) and tuple(args.recipes or ()) == C3_RECIPES
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
-                or args.mock_slowdown != 1 or args.mock_hardware_profile != "default"
+                or args.mock_slowdown != 1 or args.mock_hardware_profile not in (None, "default")
                 or args.mock_cv != .012 or (args.recipes and not live_recipes_allowed)):
             parser.error("Mock controls require --mode dry-run")
         if not args.confirm_live:
@@ -172,6 +203,7 @@ def parse_args(argv=None) -> argparse.Namespace:
             limit = (min(60, args.max_credits) if dc
                      else min(C3_CAP, args.max_credits) if c3
                      else min(C3_L2_CAP, args.max_credits) if c3_l2
+                     else min(C3_L3_CAP, args.max_credits) if c3_l3
                      else args.max_credits)
             phrase = f"LIVE {limit}"
             print(f"Live pilot on {args.light_chamber_id} with wind chamber "
@@ -183,6 +215,8 @@ def parse_args(argv=None) -> argparse.Namespace:
             if not confirmed:
                 parser.error("Live pilot canceled before login")
 
+    if args.mock_hardware_profile is None:
+        args.mock_hardware_profile = "c3_lt_aeon_dlpv" if (c3_l3 and not live) else "default"
     args.blocks = blocks
     return args
 
@@ -199,11 +233,22 @@ def _qualified_complete(pilot, result) -> bool:
             or result.get("l2_ready") is not True
             or result.get("L2", {}).get("qualified_reference") != "ir_3_branch_aware"):
         return False
+    if result.get("calibration_revision") == C3_L3_REVISION:
+        l3 = result.get("L3", {})
+        if (result.get("l1_certified") is not True
+                or result.get("l2_evidence_certified") is not True
+                or result.get("l2_ready") is not False
+                or result.get("L2", {}).get("qualified_reference") is not None
+                or l3.get("entry_check", {}).get("passed") is not True
+                or l3.get("remedy_ordering_robust") is not True):
+            return False
     for block in result.get("selected", ()):
         if block in ("L0", "L1", "L2", "W0", "W1") and not pilot._ready(result, block):
             return False
-        if block == "L3" and not result.get("L3", {}).get("cheapest_primitive"):
-            return False
+        if block == "L3":
+            l3 = result.get("L3", {})
+            if not l3.get("cheapest_primitive") or l3.get("remedy_ordering_robust") is False:
+                return False
         if block == "L4":
             l4 = result.get("L4", {})
             if l4.get("s_0") is None or l4.get("gamma_star") is None:
@@ -232,6 +277,7 @@ def main(argv=None) -> int:
             calibration_revision=args.calibration_revision,
             provider_recovery_note=args.provider_recovery_note,
             l1_certificate=args.l1_certificate,
+            l2_certificate=args.l2_certificate,
             discard_frames=args.discard_frames, settling_wait_ms=args.settling_wait_ms,
             probe_angle_deg=args.probe_angle_deg, paired_k_values=args.paired_k_values,
             frames_per_observation=args.frames_per_observation, full_detector_grid=args.full_detector_grid,

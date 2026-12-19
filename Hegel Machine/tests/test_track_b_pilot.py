@@ -1392,13 +1392,14 @@ def test_c3_complete_low_noise_run2_replay(tmp_path, m):
     assert {b for b, t in times.items() if t + 6 > pilot.CAPS[b]} == (set() if m == 1 else {"L2", "L3", "L4"})
     assert {b for b, t in times.items() if t > pilot.CAPS[b]} == (set() if m == 1 else {"L2", "L4"})
     diagnostic, timing = result["L3"], result["L4"]
-    assert diagnostic["probe_angle_deg"] == 35 and diagnostic["cheapest_primitive"] == "one_sided"
+    phi35 = pilot._motor_angle(35)
+    assert diagnostic["probe_angle_deg"] == pytest.approx(phi35) and diagnostic["cheapest_primitive"] == "one_sided"
     metric = diagnostic["metrics"]["one_sided"]
     assert metric["accuracy"] == 1 and metric["min_gap"] > .25
     assert set(metric["predictions"]) == {"A+", "A-", "B", "sham"}
     raw = _raw_batch(schedule, "diagnostics_0")
-    assert list(raw.pol_2.iloc[6*m:9*m+4]) == [0] + [35]*m + [0, 0] + [35]*m + [-35]*m + [0]
-    assert diagnostic["diagnostic_seconds"]["one_sided"] == pytest.approx(70*.009854 + .01 + (m+1)*.11917)
+    assert list(raw.pol_2.iloc[6*m:9*m+4]) == pytest.approx([0] + [phi35]*m + [0, 0] + [phi35]*m + [-phi35]*m + [0])
+    assert diagnostic["diagnostic_seconds"]["one_sided"] == pytest.approx(2*phi35*.009854 + .01 + (m+1)*.11917)
     assert timing["paired_k_values"] == [1, 12]
     for k in timing["paired_k_values"]:
         arm = timing["paired_trial"][k]
@@ -3498,18 +3499,28 @@ def test_provider_reset_seal_and_strict_global_ceiling(tmp_path, failure):
 
 DC_COMPLETED = RUN1.with_name("live_lt_aeon_dlpv_dc_v1_2")
 C3_V1_SEALED = RUN1.with_name("live_lt_aeon_dlpv_c3_v1")
+C3_V2_SEALED = RUN1.with_name("live_lt_aeon_dlpv_c3_v2")
 L1_CERT_FILE = RUN1.parent / "certificates/c3_v1_l1_cert_v1.json"
+L2_CERT_FILE = RUN1.parent / "certificates/c3_v2_l2_cert_v1.json"
 C3_REVISION = "C3-v1"
 C3_L2_REVISION = "C3-v2"
+C3_L3_REVISION = "C3-v3"
+C3_PROFILE = "c3_lt_aeon_dlpv"
 
 
 def _live_campaign_hashes():
     source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
+    sealed_roots = [
+        root for root in (
+            RUN1, RUN2, DC_INTERRUPTED, DC_RETRY_INTERRUPTED, DC_COMPLETED, C3_V1_SEALED, C3_V2_SEALED
+        )
+        if root.is_dir()
+    ]
     files = [
         source,
-        *( [L1_CERT_FILE] if L1_CERT_FILE.is_file() else [] ),
-        *(p for root in (RUN1, RUN2, DC_INTERRUPTED, DC_RETRY_INTERRUPTED, DC_COMPLETED, C3_V1_SEALED)
-          for p in root.iterdir()),
+        *([L1_CERT_FILE] if L1_CERT_FILE.is_file() else []),
+        *([L2_CERT_FILE] if L2_CERT_FILE.is_file() else []),
+        *(p for root in sealed_roots for p in root.iterdir()),
     ]
     return {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
 
@@ -4322,12 +4333,47 @@ def test_turn6_case10_c3_l1_timing_margin_and_r20_provenance(tmp_path, monkeypat
 import certify_l1_offline as cert_cli
 
 
+def _pre_c3_v2_registry(monkeypatch, target=None, *, mode="dry-run"):
+    """Replay the 490-credit pre-C3-v2 snapshot for historical Turn-8 mock tests."""
+    source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
+    read_registry = getattr(pilot._read_registry, "_orig_fn", pilot._read_registry)
+    original = read_registry(source, "live")
+    pre_gens = (RUN1, RUN2, DC_INTERRUPTED, DC_RETRY_INTERRUPTED, DC_COMPLETED, C3_V1_SEALED)
+    entries = {
+        str(path): {k: v for k, v in original["generations"][str(path)].items()
+                    if not (path == C3_V1_SEALED and k == "manifest_sha256")}
+        for path in pre_gens
+    }
+    pre_revs = (pilot.CALIBRATION_REVISION, *pilot.DC_REVISIONS, C3_REVISION)
+    index = {rev: original["revision_blocks"][rev] for rev in pre_revs}
+    snapshot = dict(
+        original,
+        generations=entries,
+        revision_blocks=index,
+        global_gross_reserved=sum(entry["reserved_credits"] for entry in entries.values()),
+        global_net_spent=sum(entry["wallet_delta"] for entry in entries.values()),
+    )
+    assert snapshot["global_gross_reserved"] == 490 and snapshot["global_net_spent"] == 230
+
+    def read_snapshot(path, req_mode):
+        if Path(path).resolve() == source.resolve() and req_mode == "live":
+            return json.loads(json.dumps(snapshot))
+        return read_registry(path, req_mode)
+
+    read_snapshot._orig_fn = read_registry
+    monkeypatch.setattr(pilot, "_read_registry", read_snapshot)
+    if target is not None:
+        out_data = dict(json.loads(json.dumps(snapshot)), mode=mode)
+        Path(target).write_text(pilot._encode(out_data, 2))
+    return snapshot
+
+
 def _isolated_c3_v2_live_env(tmp_path, monkeypatch, *, balance=770, cv=.003, startup_s=26.15):
-    """Stub live transport against an isolated tmp_path copy of the 490-credit global budget."""
+    """Stub live transport against an isolated tmp_path copy of the 490-credit pre-C3-v2 budget."""
     source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
     registry.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, registry)
+    _pre_c3_v2_registry(monkeypatch, registry, mode="live")
     lineage_fn = pilot._parent_lineage
 
     def local_parent(parent, mode, path, *, dc=False, **kwargs):
@@ -4623,10 +4669,10 @@ def test_turn8_r24_and_exact_c3_v2_l2_live_cli_launch_contract(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("outcome", ["complete", "partial", "interrupted"])
-def test_turn8_r24_duplicate_reservation_and_sibling_lock(tmp_path, outcome):
+def test_turn8_r24_duplicate_reservation_and_sibling_lock(tmp_path, monkeypatch, outcome):
     before = _live_campaign_hashes()
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
-    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, registry)
+    _pre_c3_v2_registry(monkeypatch, registry, mode="dry-run")
     first = tmp_path / "c3_v2_first"
     adapter = pilot.MockChamberAdapter(
         hardware_profile=RUN2_PROFILE, cv=0,
@@ -4686,7 +4732,7 @@ def test_turn8_r24_r25_ledger_block_chamber_queue_angle_and_fresh_child_guards(t
 
     # 3. Pre-occupied non-empty output directory is rejected (fresh-child enforcement).
     reg_dry = tmp_path / "reg_dry.json"
-    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, reg_dry)
+    _pre_c3_v2_registry(monkeypatch, reg_dry, mode="dry-run")
     non_empty = tmp_path / "not_fresh"
     non_empty.mkdir()
     (non_empty / "stray.txt").write_text("occupied")
@@ -4756,7 +4802,7 @@ def test_turn8_r24_r25_ledger_block_chamber_queue_angle_and_fresh_child_guards(t
 def test_turn8_r26_r27_upper_knot_bracketing_30_0375_residuals_and_split_watchdog(tmp_path, monkeypatch):
     before = _live_campaign_hashes()
     reg = tmp_path / pilot.GLOBAL_BUDGET_FILE
-    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, reg)
+    _pre_c3_v2_registry(monkeypatch, reg, mode="dry-run")
     out_dir = tmp_path / "c3_v2_r26_r27"
     adapter = pilot.MockChamberAdapter(
         hardware_profile=RUN2_PROFILE, cv=0, startup_s=26.15, pre_opening_s=2.76, request_latency_s=1.5,
@@ -4824,7 +4870,7 @@ def test_turn8_r26_r27_upper_knot_bracketing_30_0375_residuals_and_split_watchdo
             frame.loc[near_peak, "angle_1_digital"] = -5.0  # x_enc = +5.0 > theta_0_ir -> all "pos"
 
     reg2 = tmp_path / "reg_collapse.json"
-    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, reg2)
+    _pre_c3_v2_registry(monkeypatch, reg2, mode="dry-run")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(pilot._MockSession, "_light", collapse_upper_branch)
         bad_br = pilot.run_pilot(
@@ -4840,7 +4886,7 @@ def test_turn8_r26_r27_upper_knot_bracketing_30_0375_residuals_and_split_watchdo
     # R27 adaptive timing recheck before reference_held_out_1 dispatch: if reference_held_out_-1
     # consumes almost all remaining deadline, reference_held_out_1 is withheld cleanly before cleanup.
     reg3 = tmp_path / "reg_slow.json"
-    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, reg3)
+    _pre_c3_v2_registry(monkeypatch, reg3, mode="dry-run")
     slow_adapter = pilot.MockChamberAdapter(hardware_profile=RUN2_PROFILE, cv=0, startup_s=26.15)
     orig_submit = pilot._MockSession._submit_instructions
 
@@ -4962,4 +5008,780 @@ def test_turn8_r28_r29_suppressed_vis_fallback_and_l2_failure_modes_exit_nonzero
     if failure_mode in ("floor_violation", "incomplete_half_1"):
         dispatched = [e["label"] for e in events(out_dir) if e["event"] == "dispatch"]
         assert "reference_held_out_1" not in dispatched
+    assert _live_campaign_hashes() == before
+
+
+# Turn-10 Pre-L3 Promotion & Offline L2 Certification Regression Suite (R30-R37)
+
+import certify_l2_offline as l2_cert_cli
+
+
+def _isolated_c3_v3_live_env(
+    tmp_path, monkeypatch, *, balance=657, cv=.003, startup_s=26.078, request_latency_s=1.5
+):
+    """Stub live transport against an isolated tmp_path copy of the 635-credit pre-C3-v3 budget."""
+    source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, registry)
+    lineage_fn = pilot._parent_lineage
+
+    def local_parent(parent, mode, path, *, dc=False, **kwargs):
+        assert Path(path).resolve().is_relative_to(tmp_path.resolve())
+        fields, calibration = lineage_fn(parent, mode, source, dc=dc, **kwargs)
+        return fields, dict(calibration, global_budget_file=str(path))
+
+    monkeypatch.setattr(pilot, "_parent_lineage", local_parent)
+    virtual = pilot.MockChamberAdapter(
+        hardware_profile=C3_PROFILE, cv=cv, startup_s=startup_s, request_latency_s=request_latency_s,
+    )
+    virtual.balance = balance
+    monkeypatch.setattr(pilot, "LiveChamberAdapter", lambda _: virtual)
+    return registry, virtual
+
+
+def test_turn10_r30_r36_offline_l2_certificate_determinism_null_settling_and_tampering_rejection(tmp_path):
+    before = _live_campaign_hashes()
+    assert L1_CERT_FILE.is_file() and L2_CERT_FILE.is_file()
+    source_budget = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
+
+    # 1. Verify legacy L1 certificate CLI still reproduces c3_v1_l1_cert_v1.json byte-for-byte.
+    l1_check = tmp_path / "certs" / "c3_v1_recheck.json"
+    assert cert_cli.main([
+        "--c3-v1-dir", str(C3_V1_SEALED),
+        "--global-budget-file", str(source_budget),
+        "--out", str(l1_check),
+    ]) == 0
+    assert l1_check.read_bytes() == L1_CERT_FILE.read_bytes()
+    assert json.loads(l1_check.read_text(encoding="utf8"))["certificate_sha256"] == (
+        "8650bcbd2e92d32709ff4654143d0ab9e6147e43199f5feeff04414e55cb2904"
+    )
+
+    # 2. Verify deterministic L2 certificate generation matches worktree and off-worktree archive byte-for-byte.
+    cert_tmp_1 = tmp_path / "certs" / "c3_v2_l2_cert_1.json"
+    cert_tmp_2 = tmp_path / "certs" / "c3_v2_l2_cert_2.json"
+    assert l2_cert_cli.main([
+        "--c3-v2-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE),
+        "--global-budget-file", str(source_budget),
+        "--out", str(cert_tmp_1),
+    ]) == 0
+    assert l2_cert_cli.main([
+        "--c3-v2-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE),
+        "--global-budget-file", str(source_budget),
+        "--out", str(cert_tmp_2),
+    ]) == 0
+    assert cert_tmp_1.read_bytes() == cert_tmp_2.read_bytes() == L2_CERT_FILE.read_bytes()
+
+    archive_cert = Path(
+        "/home/erzhu419/mine_code/Asumption Agent/data/track_b_live_archive/certificates/c3_v2_l2_cert_v1.json"
+    )
+    if archive_cert.is_file():
+        assert archive_cert.read_bytes() == L2_CERT_FILE.read_bytes()
+
+    verified = pilot.verify_l2_certificate(
+        L2_CERT_FILE, C3_V2_SEALED, l1_certificate=L1_CERT_FILE, global_budget_file=source_budget, mode="live"
+    )
+    assert verified["certificate_version"] == pilot.C3_L2_CERT_VERSION == "C3-v2-L2-CERT-v1"
+    assert verified["session_id"] == pilot.C3_V2_SESSION_ID == "ba5f554e-b861-4407-9020-33c3145d7f81"
+    assert verified["acquisition_complete"] is True
+    assert verified["original_gate_passed"] is False
+    assert verified["qualified_reference"] is None
+    assert verified["l2_ready"] is False
+    assert verified["candidate_reference"] == "ir_3_branch_aware"
+    assert verified["eligible_for_l3_transfer_check"] is True
+    assert verified["authorized_child_revision"] == C3_L3_REVISION == "C3-v3"
+    assert verified["authorized_child_blocks"] == ["L3"]
+    assert read(C3_V2_SEALED)["status"] == "partial"
+    assert read(C3_V2_SEALED)["l2_ready"] is False
+
+    gate = verified["gate_reproduction"]
+    assert gate["original_gate_passed"] is False
+    assert gate["max_conditional_bias"] == pytest.approx(0.01017403308363697)
+    assert gate["max_switch_transient"] == pytest.approx(0.010163107756187877)
+    assert gate["max_settled_conditional_bias"] == pytest.approx(0.007859345365696992)
+    assert gate["max_first_obs_error"] == pytest.approx(0.02147815844761622)
+    assert gate["max_prediction_error"] == pytest.approx(0.02147815844761622)
+    assert gate["censored_near_extinction_max_error_bound"] == pytest.approx(0.003783828708458787)
+    assert len(gate["exceeded_conditional_bias_cells"]) == 1
+    assert len(gate["exceeded_switch_transient_cells"]) == 1
+    assert (
+        gate["exceeded_conditional_bias_cells"][0]["level"],
+        gate["exceeded_conditional_bias_cells"][0]["angle"],
+        gate["exceeded_conditional_bias_cells"][0]["mode"],
+    ) == ("B255", 30.0375, "A")
+    assert (
+        gate["exceeded_switch_transient_cells"][0]["level"],
+        gate["exceeded_switch_transient_cells"][0]["angle"],
+        gate["exceeded_switch_transient_cells"][0]["mode"],
+    ) == ("C255", 30.0375, "B")
+    assert verified["L2"]["timing_provenance"]["total_raw_frames"] == 648
+    assert [s["rows"] for s in verified["L2"]["timing_provenance"]["submissions"]] == [216, 216, 216]
+    assert verified["l2_cadence_diagnostics"]["no_intervention_median_s"] == pytest.approx(0.1110058, abs=1e-6)
+    assert verified["l2_cadence_diagnostics"]["stationary_intervention_median_s"] == pytest.approx(0.1380123, abs=1e-6)
+    assert verified["boot_provenance"]["session_boot_s"] == pytest.approx(26.07837218901841, abs=1e-6)
+    assert verified["upstream_spectral_monitoring"]["evaluator_only"] is True
+    assert len(verified["upstream_spectral_monitoring"]["by_submission"]) == 3
+
+    # 3. R36: Near-extinction +-90 deg cells emit JSON null (None) for fractional fields, never 1e9 artifacts.
+    settling_cells = verified["L2"]["public_vis_settling"]["cells"]
+    settling_summary = verified["L2"]["public_vis_settling"]["summary"]
+    near_ext = [c for c in settling_cells if c["settled_tail_2_3_net"] <= 1e-9]
+    pos_tail = [c for c in settling_cells if c["settled_tail_2_3_net"] > 1e-9]
+    assert len(settling_cells) == 108 and len(near_ext) == 16 and len(pos_tail) == 92
+    assert all(c["row0_vs_tail_2_3_frac"] is None and c["row1_vs_tail_2_3_frac"] is None for c in near_ext)
+    assert all(math.isfinite(c["row0_minus_tail_2_3_counts"]) for c in near_ext)
+    assert all(math.isfinite(c["scaled_first_obs_vs_tail"]) for c in near_ext)
+    assert settling_summary["overall"]["cells"] == 108
+    assert settling_summary["overall"]["valid_frac_cells"] == 92
+    assert settling_summary["overall"]["excluded_near_extinction_cells"] == 16
+    assert abs(settling_summary["overall"]["max_abs_row0_vs_tail_2_3_frac"]) < 10.0
+
+    # Unit check when ALL cells in a bucket have near-zero/negative tail_net -> fractional stats are None.
+    dark_only = [
+        dict(
+            level="B255", mode=[1, 3], direction=1, offset=90.0, optical_transition="sham",
+            mechanical_changed=True, settled_tail_2_3_net=tail_val,
+            row0_minus_tail_2_3_counts=-1.5, row1_minus_tail_2_3_counts=-0.5,
+            row0_vs_tail_2_3_frac=pilot._four_frame_frac(-1.5, tail_val),
+            row1_vs_tail_2_3_frac=pilot._four_frame_frac(-0.5, tail_val),
+            scaled_first_obs_vs_tail=-1.5 / 719.5,
+        )
+        for tail_val in (0.0, -0.5, 1e-12)
+    ]
+    dark_sum = pilot._summarize_four_frame_settling(dark_only)["overall"]
+    assert dark_sum["cells"] == 3
+    assert dark_sum["valid_frac_cells"] == 0 and dark_sum["excluded_near_extinction_cells"] == 3
+    assert dark_sum["mean_row0_vs_tail_2_3_frac"] is None
+    assert dark_sum["max_abs_row0_vs_tail_2_3_frac"] is None
+    assert dark_sum["mean_row0_minus_tail_2_3_counts"] == pytest.approx(-1.5)
+    assert dark_sum["mean_scaled_first_obs_vs_tail"] == pytest.approx(-1.5 / 719.5)
+
+    # 4. Output inside sealed C3-v2/C3-v1 or overwriting budget/L1 cert MUST be rejected.
+    c3_v2_copy = shutil.copytree(C3_V2_SEALED, tmp_path / "c3_v2_copy")
+    for bad_out in (c3_v2_copy / "inside_l2.json", source_budget, L1_CERT_FILE):
+        with pytest.raises(ValueError):
+            l2_cert_cli.main([
+                "--c3-v2-dir", str(c3_v2_copy),
+                "--l1-certificate", str(L1_CERT_FILE),
+                "--global-budget-file", str(source_budget),
+                "--out", str(bad_out),
+            ])
+
+    # 5. Tampered L2 cert (without and with recomputed digest, or non-null qualified_reference) MUST fail.
+    bad_digest = tmp_path / "bad_l2_digest.json"
+    t1 = json.loads(cert_tmp_1.read_text(encoding="utf8"))
+    t1["gate_reproduction"]["max_conditional_bias"] = 0.009
+    bad_digest.write_text(pilot._encode(t1, 2))
+    with pytest.raises(ValueError, match="self-integrity digest"):
+        pilot.verify_l2_certificate(
+            bad_digest, C3_V2_SEALED, l1_certificate=L1_CERT_FILE, global_budget_file=source_budget
+        )
+
+    bad_replay = tmp_path / "bad_l2_replay.json"
+    t2 = json.loads(cert_tmp_1.read_text(encoding="utf8"))
+    t2["gate_reproduction"]["max_conditional_bias"] = 0.009
+    t2.pop("certificate_sha256")
+    t2["certificate_sha256"] = pilot._sha(pilot._canonical_json_bytes(t2))
+    bad_replay.write_text(pilot._encode(t2, 2))
+    with pytest.raises(ValueError, match="disagrees with sealed C3-v2"):
+        pilot.verify_l2_certificate(
+            bad_replay, C3_V2_SEALED, l1_certificate=L1_CERT_FILE, global_budget_file=source_budget
+        )
+
+    for illegal_patch in (
+        {"qualified_reference": "ir_3_branch_aware"},
+        {"l2_ready": True},
+        {"original_gate_passed": True},
+        {"authorized_child_blocks": ["L3", "L4"]},
+        {"authorized_child_revision": "C3-v4"},
+    ):
+        bad_sem = tmp_path / "bad_l2_sem.json"
+        t3 = json.loads(cert_tmp_1.read_text(encoding="utf8"))
+        t3.update(illegal_patch)
+        t3.pop("certificate_sha256")
+        t3["certificate_sha256"] = pilot._sha(pilot._canonical_json_bytes(t3))
+        bad_sem.write_text(pilot._encode(t3, 2))
+        with pytest.raises(ValueError):
+            pilot.verify_l2_certificate(
+                bad_sem, C3_V2_SEALED, l1_certificate=L1_CERT_FILE, global_budget_file=source_budget
+            )
+
+    # 6. Tampered raw L2 CSV on disposable C3-v2 copy MUST fail custody SHA-256 verification.
+    (c3_v2_copy / "0002_L2.csv").write_text((c3_v2_copy / "0002_L2.csv").read_text() + "\n")
+    reg_copy = tmp_path / "reg_c3v2_tampered.json"
+    reg_data = json.loads(source_budget.read_bytes())
+    reg_data["generations"][str(c3_v2_copy)] = reg_data["generations"].pop(str(C3_V2_SEALED))
+    reg_data["revision_blocks"][C3_L2_REVISION]["L2"] = {str(c3_v2_copy): 145}
+    reg_copy.write_text(pilot._encode(reg_data, 2))
+    with pytest.raises(ValueError, match="digest"):
+        pilot.certify_l2_from_sealed(
+            c3_v2_copy, l1_certificate=L1_CERT_FILE, global_budget_file=reg_copy
+        )
+
+    assert _live_campaign_hashes() == before
+
+
+def test_turn10_r31_to_r35_exact_c3_v3_l3_cli_contract_entry_check_quantization_and_schedule(
+    tmp_path, monkeypatch
+):
+    before = _live_campaign_hashes()
+
+    # 1. Validate verbatim Turn-10 C3-v3 L3 CLI launch contract from repository root.
+    with pytest.MonkeyPatch.context() as parse_ctx:
+        parse_ctx.chdir(ROOT.parent)
+        parsed = cli.parse_args([
+            "--mode", "live",
+            "--calibration-revision", "C3-v3",
+            "--light-chamber-id", "lt-aeon-dlpv",
+            "--parent-dir", "workflow/02_p0_pilot/live_lt_aeon_dlpv_c3_v2",
+            "--l1-certificate", "workflow/02_p0_pilot/certificates/c3_v1_l1_cert_v1.json",
+            "--l2-certificate", "workflow/02_p0_pilot/certificates/c3_v2_l2_cert_v1.json",
+            "--out-dir", "workflow/02_p0_pilot/live_lt_aeon_dlpv_c3_v3",
+            "--global-budget-file", "workflow/02_p0_pilot/pilot_global_budget.json",
+            "--blocks", "L3",
+            "--max-credits", "120",
+            "--recipes", "G255", "B255", "C255",
+            "--frames-per-observation", "1",
+            "--discard-frames", "0",
+            "--settling-wait-ms", "0",
+            "--probe-angle-deg", "30",
+            "--paired-k-values", "1,10,12",
+            "--reference-mode", "auto",
+            "--seed", "20261218",
+            "--confirm-live",
+        ])
+    assert parsed.mode == "live" and parsed.confirm_live
+    assert parsed.calibration_revision == C3_L3_REVISION
+    assert parsed.light_chamber_id == "lt-aeon-dlpv"
+    assert parsed.l1_certificate == Path("workflow/02_p0_pilot/certificates/c3_v1_l1_cert_v1.json")
+    assert parsed.l2_certificate == Path("workflow/02_p0_pilot/certificates/c3_v2_l2_cert_v1.json")
+    assert parsed.blocks == ["L3"] and parsed.max_credits == 120
+    assert parsed.recipes == ["G255", "B255", "C255"]
+    assert parsed.frames_per_observation == 1 and parsed.discard_frames == 0 and parsed.settling_wait_ms == 0
+    assert parsed.probe_angle_deg == 30.0 and parsed.paired_k_values == (1, 10, 12)
+    assert parsed.reference_mode == "auto" and parsed.seed == 20261218
+
+    # 2. Verify pre-preflight materialization preserves l2_ready=False & qualified_reference=None
+    # while enabling the C3-v3 provisional reference accessor exclusively for L3.
+    registry, virtual = _isolated_c3_v3_live_env(tmp_path, monkeypatch, balance=657, cv=.003, startup_s=26.078)
+    probe_dir = tmp_path / "c3_v3_materialized_check"
+    guard = pilot.CreditGuard(
+        120, calibration_revision=C3_L3_REVISION, l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE
+    )
+    with guard.locked(probe_dir, "live", "lt-aeon-dlpv", None, C3_V2_SEALED, registry) as pre_state:
+        assert guard._previous() == {}
+        assert pre_state["l1_entry_ready"] is True and pre_state["l1_certified"] is True
+        assert pre_state["l2_evidence_certified"] is True
+        assert pre_state["l2_ready"] is False
+        assert pre_state["L2"]["qualified_reference"] is None
+        assert pilot._ready(pre_state, "L1") is True
+        assert pilot._ready(pre_state, "L2") is False
+        assert pilot._active_l3_provisional_reference(pre_state) == "ir_3_branch_aware"
+        assert pilot._effective_reference(pre_state, block="L3") == "ir_3_branch_aware"
+        assert pilot._effective_reference(pre_state, block="L4") is None
+        assert pilot._prereq_ready(pre_state, "L3") is True
+        assert pilot._prereq_ready(pre_state, "L4") is False
+        assert pilot.carryover_channel(pre_state) == "nominal_vis_3"
+
+    # 3. Execute the verbatim Turn-10 C3-v3 L3 CLI end-to-end against isolated /tmp budget + balance=657.
+    child_dir = tmp_path / "live_lt_aeon_dlpv_c3_v3"
+    exit_code = cli.main([
+        "--mode", "live",
+        "--calibration-revision", "C3-v3",
+        "--light-chamber-id", "lt-aeon-dlpv",
+        "--parent-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE),
+        "--l2-certificate", str(L2_CERT_FILE),
+        "--out-dir", str(child_dir),
+        "--global-budget-file", str(registry),
+        "--blocks", "L3",
+        "--max-credits", "120",
+        "--recipes", "G255", "B255", "C255",
+        "--frames-per-observation", "1",
+        "--discard-frames", "0",
+        "--settling-wait-ms", "0",
+        "--probe-angle-deg", "30",
+        "--paired-k-values", "1,10,12",
+        "--reference-mode", "auto",
+        "--seed", "20261218",
+        "--confirm-live",
+    ])
+    assert exit_code == 0
+    assert virtual.counter == 1
+    result = read(child_dir)
+    state = read(child_dir, pilot.BUDGET_FILE)
+    updated_reg = json.loads(registry.read_bytes())
+
+    # R31 assertions: strict L2 non-qualification & 120-credit C3-v3 budget envelope.
+    assert result["status"] == result["acquisition_status"] == "complete"
+    assert result["wallet_reconciled"] is True
+    assert result["automatic_retries"] == 0
+    assert result["l0_ready"] is False
+    assert result["l1_entry_ready"] is True and result["l1_certified"] is True
+    assert result["l2_evidence_certified"] is True
+    assert result["l2_ready"] is False and state["l2_ready"] is False
+    assert result["L2"]["qualified_reference"] is None
+    assert pilot._ready(result, "L2") is False
+    assert pilot._prereq_ready(result, "L4") is False
+    assert pilot.carryover_channel(result) == "nominal_vis_3"
+    assert list(result["blocks"]) == ["L3"] and "L4" not in result
+    assert result["reserved_credits"] == 120
+    assert result["global_gross_reserved"] == 755
+    assert result["c3_v3_gross_ceiling"] == 755
+    assert result["c3_v3_net_ceiling"] == 463
+    assert result["c3_v3_min_wallet_credits"] == 537
+    assert result["provider_reset_refunded_credits"] == 120
+    assert result["effective_gross_reserved"] == 635
+    assert 343 < result["global_net_spent"] == 343 + result["wallet_delta"] <= 463
+    assert virtual.wallet() == 657 - result["wallet_delta"] >= 537
+    assert updated_reg["revision_blocks"][C3_L3_REVISION] == {"L3": {str(child_dir): 120}}
+
+    # R32 assertions: exact 84-frame entry check layout & preserved diagnostic RNG stream.
+    l3 = result["L3"]
+    entry = l3["entry_check"]
+    assert entry["passed"] is True and entry["failed_checks"] == []
+    assert entry["retroactive_l2_qualification_mutation"] is False
+    assert entry["total_frames"] == 84
+    assert (entry["conditioning_frames"], entry["targeted_frames"], entry["restoration_frames"]) == (48, 32, 4)
+    assert entry["target_offset_deg"] == pytest.approx(30.0375)
+    assert entry["target_pol_1_deg"] == pytest.approx(28.125)
+    assert abs(entry["b255_nominal_mean_first_obs_bias"]) < 0.010
+    assert abs(entry["c255_reduced_mean_switch_transient"]) < 0.010
+    assert entry["max_first_obs_abs_error"] < 0.040
+    assert entry["max_settled_abs_error"] < 0.040
+
+    entry_df = _raw_batch(child_dir, "l3_entry_check")
+    assert len(entry_df) == 84
+    assert np.allclose(entry_df.pol_2, 0.0, atol=pilot.POL_READBACK_ATOL_DEG)
+    assert np.allclose(entry_df.pol_1.iloc[0:48], -1.9125, atol=pilot.POL_READBACK_ATOL_DEG)
+    assert np.allclose(entry_df.pol_1.iloc[48:80], 28.125, atol=pilot.POL_READBACK_ATOL_DEG)
+    assert np.allclose(entry_df.pol_1.iloc[80:84], -1.9125, atol=pilot.POL_READBACK_ATOL_DEG)
+    # Verify opposite mechanical approaches in wire instructions (30.125 -> 28.125 vs 26.125 -> 28.125).
+    entry_disp = next(e for e in events(child_dir) if e["event"] == "dispatch" and e["label"] == "l3_entry_check")
+    pol1_cmds = [cmd for cmd in entry_disp["instructions"] if cmd.startswith("SET,pol_1,")]
+    assert pol1_cmds == [
+        "SET,pol_1,-1.9125",
+        "SET,pol_1,30.125", "SET,pol_1,28.125",
+        "SET,pol_1,26.125", "SET,pol_1,28.125",
+        "SET,pol_1,-1.9125",
+    ]
+    # Verify cell RGB and detector order: Approach -1 (C255 AB, B255 BA), Approach +1 (B255 AB, C255 BA).
+    expected_slices = [
+        (48, 52, (0, 255, 255), (1, 3)),
+        (52, 56, (0, 255, 255), (0, 3)),
+        (56, 60, (0, 0, 255), (0, 3)),
+        (60, 64, (0, 0, 255), (1, 3)),
+        (64, 68, (0, 0, 255), (1, 3)),
+        (68, 72, (0, 0, 255), (0, 3)),
+        (72, 76, (0, 255, 255), (0, 3)),
+        (76, 80, (0, 255, 255), (1, 3)),
+    ]
+    for start_i, stop_i, exp_rgb, exp_det in expected_slices:
+        sl = entry_df.iloc[start_i:stop_i]
+        assert (sl[list(pilot.RGB)] == list(exp_rgb)).all().all()
+        assert (sl[["diode_vis_3", "t_vis_3"]] == list(exp_det)).all().all()
+
+    # Verify diagnostic RNG permutations match fresh default_rng(20261218) bit-for-bit!
+    ref_rng = np.random.default_rng(20261218)
+    expected_pass0 = ref_rng.permutation(["A+", "A-", "B", "sham"]).tolist()
+    expected_pass1 = ref_rng.permutation(["A+", "A-", "B", "sham"]).tolist()
+    assert [t["state"] for t in l3["trials"] if t["pass"] == 0] == expected_pass0
+    assert [t["state"] for t in l3["trials"] if t["pass"] == 1] == expected_pass1
+
+    # R33 assertions: quantized 30.0375 deg on BOTH ordinary and active diagnostic moves + versioned workload.
+    assert l3["requested_probe_angle_deg"] == 30.0
+    assert l3["quantized_probe_angle_deg"] == l3["probe_angle_deg"] == pytest.approx(30.0375)
+    for pass_i, dir_sign in ((0, 1), (1, -1)):
+        diag_df = _raw_batch(child_dir, f"diagnostics_{pass_i}")
+        assert len(diag_df) == 64
+        nonzero_pol2 = diag_df.pol_2[diag_df.pol_2 != 0].to_numpy(dtype=float)
+        assert len(nonzero_pol2) == 4 * 4  # 4 states * (1 ordinary + 1 one_sided + 2 two_sided)
+        assert np.all(np.isclose(np.abs(nonzero_pol2), 30.0375, atol=pilot.POL_READBACK_ATOL_DEG))
+        # Ordinary move on state 0 row 4 uses +30.0375*dir_sign; active moves use +30.0375 and +-30.0375.
+        state0 = diag_df.iloc[0:16]
+        assert state0.pol_2.iloc[4] == pytest.approx(30.0375 * dir_sign, abs=pilot.POL_READBACK_ATOL_DEG)
+        assert state0.pol_2.iloc[7] == pytest.approx(30.0375, abs=pilot.POL_READBACK_ATOL_DEG)
+        assert state0.pol_2.iloc[10] == pytest.approx(30.0375, abs=pilot.POL_READBACK_ATOL_DEG)
+        assert state0.pol_2.iloc[11] == pytest.approx(-30.0375, abs=pilot.POL_READBACK_ATOL_DEG)
+
+    assert result["operating_contract"]["version"] == pilot.C3_V3_CONTRACT_VERSION == "optical-v1.1-c3-v3"
+    assert result["design"]["workload_version"] == pilot.C3_V3_WORKLOAD_VERSION
+    off_axis = sorted({abs(theta) for theta, _ in result["design"]["workload"] if theta != 0})
+    assert off_axis == [pytest.approx(30.0375)]
+    # Legacy WORKLOAD constant remains intact at +-35.
+    assert {abs(theta) for theta, _ in pilot.WORKLOAD if theta != 0} == {35}
+
+    # R34 assertions: 84 + 64 + 64 = 212 frames, < 60 s watchdog, dynamic schedule admissions, timing provenance.
+    tp = l3["timing_provenance"]
+    assert tp["total_raw_frames"] == 212
+    assert [s["label"] for s in tp["submissions"]] == ["l3_entry_check", "diagnostics_0", "diagnostics_1"]
+    assert [s["rows"] for s in tp["submissions"]] == [84, 64, 64]
+    assert tp["all_submissions_below_watchdog"] is True
+    assert all(s["estimate_s"] < 60.0 and s["wall_s"] < 60.0 for s in tp["submissions"])
+    assert tp["cleanup_margin_s"] == 6.0
+    assert tp["inherited_l2_session_boot_s"] == pytest.approx(26.07837218901841, abs=1e-5)
+    assert tp["inherited_l2_cadence_diagnostics"]["no_intervention_median_s"] == pytest.approx(0.1110058, abs=1e-6)
+    assert tp["inherited_l2_cadence_diagnostics"]["stationary_intervention_median_s"] == pytest.approx(
+        0.1380123, abs=1e-6
+    )
+    assert [a["stage"] for a in tp["schedule_admissions"]] == [
+        "before_l3_entry_check", "before_diagnostics_0", "before_diagnostics_1"
+    ]
+    assert list(tp["schedule_admissions"][0]["pending_estimates_s"]) == [
+        "l3_entry_check", "diagnostics_0", "diagnostics_1"
+    ]
+    assert tp["schedule_admissions"][0]["projected_post_cleanup_margin_s"] == pytest.approx(6.05, abs=0.25)
+
+    # R35 assertions: 128 diagnostic rows IR-supported, passive observability, 0.12386 remedy envelope, spectral log.
+    assert l3["diagnostic_row_support_verified"] is True
+    assert l3["evaluated_diagnostic_rows"] == 128
+    assert l3["passive_observability"]["verified"] is True
+    assert l3["passive_observability"]["public_observable"] == "vis_3"
+    assert l3["remedy_error_envelope"] == pytest.approx(2.0 * 0.04 * 719.5 / 464.7251045496894)
+    assert l3["remedy_error_envelope"] == pytest.approx(0.12385817, abs=1e-6)
+    assert l3["remedy_loss_separation"] > l3["remedy_error_envelope"]
+    assert l3["remedy_ordering_robust"] is True
+    assert l3["remedy_ordering_status"] == "robust"
+    assert l3["crossed_remedy_censoring"]["within_epsilon_L"] is True
+    assert l3["remedy_reference_consistency"]["consistent"] is True
+    assert [s["label"] for s in l3["upstream_spectral_monitoring"]["by_submission"]] == [
+        "l3_entry_check", "diagnostics_0", "diagnostics_1"
+    ]
+
+    # Resume reload check preserves L2 non-qualification & C3-v3 materialized lineage.
+    with pytest.MonkeyPatch.context() as resume_ctx:
+        resume_ctx.setattr(pilot, "require_live_budget", lambda _d, _l, gbf: Path(gbf).resolve())
+        resumed_guard = pilot.CreditGuard(
+            120, calibration_revision=C3_L3_REVISION, l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE
+        )
+        with resumed_guard.locked(child_dir, "live", "lt-aeon-dlpv", None, C3_V2_SEALED, registry) as resumed_prev:
+            assert resumed_prev["l1_certified"] is True and resumed_prev["l2_evidence_certified"] is True
+            assert resumed_prev["l2_ready"] is False
+            assert resumed_prev["L2"]["qualified_reference"] is None
+            assert not pilot._ready(resumed_prev, "L2")
+
+    assert _live_campaign_hashes() == before
+
+
+@pytest.mark.parametrize("outcome", ["complete", "partial", "interrupted"])
+def test_turn10_r31_duplicate_reservation_and_sibling_lock(tmp_path, outcome):
+    before = _live_campaign_hashes()
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, registry)
+    first = tmp_path / "c3_v3_first"
+    adapter = pilot.MockChamberAdapter(
+        hardware_profile=C3_PROFILE, cv=0,
+        incomplete_reply_on="diagnostics_0" if outcome == "partial" else None,
+    )
+    kwargs = dict(
+        calibration_revision=C3_L3_REVISION, parent_dir=C3_V2_SEALED,
+        l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE,
+        global_budget_file=registry, blocks=["L3"], max_credits=120, recipes=COLOR_RECIPES,
+        probe_angle_deg=30., paired_k_values=(1, 10, 12),
+    )
+    if outcome == "interrupted":
+        adapter.session = Mock(side_effect=RuntimeError("simulated L3 opening failure"))
+        with pytest.raises(RuntimeError, match="simulated L3 opening failure"):
+            pilot.run_pilot(first, adapter=adapter, **kwargs)
+    else:
+        res = pilot.run_pilot(first, adapter=adapter, **kwargs)
+        assert res["status"] == outcome
+
+    reg_after = registry.read_bytes()
+    assert json.loads(reg_after)["revision_blocks"][C3_L3_REVISION] == {"L3": {str(first): 120}}
+    fresh_adapter = pilot.MockChamberAdapter(hardware_profile=C3_PROFILE, cv=0)
+    for target in (first, tmp_path / "c3_v3_sibling"):
+        with pytest.raises(pilot.BudgetStop, match="already been reserved"):
+            pilot.run_pilot(target, adapter=fresh_adapter, **kwargs)
+    assert fresh_adapter.counter == 0
+    assert not (tmp_path / "c3_v3_sibling").exists() or not list((tmp_path / "c3_v3_sibling").iterdir())
+    assert registry.read_bytes() == reg_after
+    assert _live_campaign_hashes() == before
+
+
+def test_turn10_r31_wallet_ceilings_lineage_and_cli_rejections(tmp_path):
+    before = _live_campaign_hashes()
+
+    # 1. Wrong live wallet balance rejected before opening (0 sessions, 0 reserved credits).
+    for bad_wallet in (656, 658, 770, 536, 119):
+        with pytest.MonkeyPatch.context() as mp:
+            reg_w, virt_w = _isolated_c3_v3_live_env(tmp_path / f"w_{bad_wallet}", mp, balance=bad_wallet)
+            out_w = tmp_path / f"w_{bad_wallet}" / "out"
+            code = cli.main([
+                "--mode", "live", "--calibration-revision", C3_L3_REVISION,
+                "--light-chamber-id", "lt-aeon-dlpv", "--parent-dir", str(C3_V2_SEALED),
+                "--l1-certificate", str(L1_CERT_FILE), "--l2-certificate", str(L2_CERT_FILE),
+                "--out-dir", str(out_w), "--global-budget-file", str(reg_w),
+                "--blocks", "L3", "--max-credits", "120", "--recipes", *COLOR_RECIPES,
+                "--probe-angle-deg", "30", "--paired-k-values", "1,10,12", "--confirm-live",
+            ])
+            assert code == 1 and virt_w.counter == 0
+            assert read(out_w)["status"] == "interrupted" and read(out_w)["reserved_credits"] == 0
+
+    # 2. Release ceilings (755 gross / 463 net) enforce hard bounds on CreditGuard.
+    for bad_gross, bad_net in ((636, 343), (635, 344), (755, 343), (635, 463)):
+        g = pilot.CreditGuard(
+            120, calibration_revision=C3_L3_REVISION, l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE
+        )
+        g.other_gross, g.other_net = bad_gross, bad_net
+        assert g.available("L3") < 120
+        with pytest.raises(pilot.BudgetStop):
+            g.commit("L3", 120)
+
+    # 3. Non-empty output directory & wrong parent generation rejected.
+    reg_dry = tmp_path / "reg_dry.json"
+    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, reg_dry)
+    non_empty = tmp_path / "occupied_c3v3"
+    non_empty.mkdir()
+    (non_empty / "stray.txt").write_text("occupied")
+    with pytest.raises(ValueError, match="fresh empty child"):
+        pilot.run_pilot(
+            non_empty, calibration_revision=C3_L3_REVISION, parent_dir=C3_V2_SEALED,
+            l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE, global_budget_file=reg_dry,
+            blocks=["L3"], max_credits=120, recipes=COLOR_RECIPES,
+            probe_angle_deg=30., paired_k_values=(1, 10, 12),
+        )
+
+    for bad_parent in (RUN1, RUN2, DC_COMPLETED, C3_V1_SEALED):
+        with pytest.raises(ValueError):
+            pilot.run_pilot(
+                tmp_path / f"bad_p_{bad_parent.name}", calibration_revision=C3_L3_REVISION,
+                parent_dir=bad_parent, l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE,
+                global_budget_file=reg_dry, blocks=["L3"], max_credits=120, recipes=COLOR_RECIPES,
+                probe_angle_deg=30., paired_k_values=(1, 10, 12),
+            )
+
+    # 4. CLI rejects forbidden blocks, caps > 120, missing certificates, --l2-certificate on C3-v1/v2, etc.
+    base = [
+        "--mode", "dry-run", "--calibration-revision", C3_L3_REVISION,
+        "--parent-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE), "--l2-certificate", str(L2_CERT_FILE),
+        "--out-dir", str(tmp_path / "cli_reject"), "--global-budget-file", str(reg_dry),
+        "--blocks", "L3", "--max-credits", "120", "--recipes", *COLOR_RECIPES,
+        "--probe-angle-deg", "30", "--paired-k-values", "1,10,12",
+    ]
+    for bad_override in (
+        ["--queue"],
+        ["--blocks", "L0"],
+        ["--blocks", "L1"],
+        ["--blocks", "L2"],
+        ["--blocks", "L4"],
+        ["--blocks", "L3,L4"],
+        ["--blocks", "L3,Reserve"],
+        ["--blocks", "W0"],
+        ["--wind-chamber-id", "wt-offline"],
+        ["--full-detector-grid"],
+        ["--max-credits", "121"],
+        ["--probe-angle-deg", "35"],
+        ["--paired-k-values", "1,4"],
+        ["--reference-mode", "vis_fallback"],
+        ["--recipes", "B255", "G255", "C255"],
+        ["--frames-per-observation", "4"],
+        ["--discard-frames", "1"],
+        ["--settling-wait-ms", "10"],
+    ):
+        with pytest.raises(SystemExit):
+            cli.parse_args(base + bad_override)
+
+    for missing_flag in ("--l1-certificate", "--l2-certificate", "--parent-dir"):
+        trimmed = [
+            a for i, a in enumerate(base)
+            if a != missing_flag and (i == 0 or base[i - 1] != missing_flag)
+        ]
+        with pytest.raises(SystemExit):
+            cli.parse_args(trimmed)
+
+    with pytest.raises(SystemExit):
+        cli.parse_args([
+            "--mode", "dry-run", "--calibration-revision", C3_L2_REVISION,
+            "--parent-dir", str(C3_V1_SEALED), "--l1-certificate", str(L1_CERT_FILE),
+            "--l2-certificate", str(L2_CERT_FILE), "--out-dir", str(tmp_path / "c3v2_bad"),
+            "--global-budget-file", str(reg_dry), "--blocks", "L2", "--max-credits", "145",
+            "--recipes", *COLOR_RECIPES, "--probe-angle-deg", "30", "--paired-k-values", "1,10,12",
+        ])
+
+    assert _live_campaign_hashes() == before
+
+
+@pytest.mark.parametrize(
+    "failure_mode",
+    [
+        "entry_b255_bias",
+        "entry_c255_transient",
+        "entry_single_obs_0_040",
+        "entry_unsupported_ir",
+        "entry_discrete_readback",
+        "diag_unsupported_ir",
+        "insufficient_time_before_diag_0",
+        "insufficient_time_before_diag_1",
+        "remedy_ordering_unresolved",
+        "crossed_remedy_censored_bound",
+    ],
+)
+def test_turn10_r32_r34_r35_failure_injections_abort_or_exit_nonzero(tmp_path, monkeypatch, failure_mode):
+    before = _live_campaign_hashes()
+    registry, virtual = _isolated_c3_v3_live_env(tmp_path, monkeypatch, balance=657, cv=0, startup_s=26.078)
+    orig_light = pilot._MockSession._light
+    orig_submit = pilot._MockSession._submit_instructions
+
+    if failure_mode == "entry_b255_bias":
+        # Shift B255 ir_3 inside calibrated support on BOTH targeted approaches so |mean_first_obs_bias| >= 0.010
+        # while every single observation stays < 0.040.
+        def b255_bias(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "l3_entry_check":
+                mask = (
+                    np.isclose(frame.pol_1, 28.125)
+                    & (frame.blue == 255) & (frame.green == 0)
+                    & (frame.diode_vis_3 == 1)
+                )
+                frame.loc[mask, "ir_3"] = frame.loc[mask, "ir_3"] + 40
+
+        monkeypatch.setattr(pilot._MockSession, "_light", b255_bias)
+    elif failure_mode == "entry_c255_transient":
+        # Inject first-row IR transient on C255 B=(0,3) cells only -> |mean_switch_transient| >= 0.010 (< 0.040).
+        def c255_transient(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "l3_entry_check":
+                for row_idx in (52, 72):  # First frame of C255 B=(0,3) on Approach -1 and Approach +1
+                    frame.loc[row_idx, "ir_3"] = int(frame.loc[row_idx, "ir_3"]) + 40
+
+        monkeypatch.setattr(pilot._MockSession, "_light", c255_transient)
+    elif failure_mode == "entry_single_obs_0_040":
+        # Equal-and-opposite +-90 IR counts on C255 B first rows: mean bias/transient ~ 0, but single |error| >= 0.040!
+        def single_obs_spike(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "l3_entry_check":
+                frame.loc[52, "ir_3"] = int(frame.loc[52, "ir_3"]) + 90
+                frame.loc[72, "ir_3"] = int(frame.loc[72, "ir_3"]) - 90
+
+        monkeypatch.setattr(pilot._MockSession, "_light", single_obs_spike)
+    elif failure_mode == "entry_unsupported_ir":
+        def entry_ir_out(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "l3_entry_check":
+                frame.loc[48, "ir_3"] = 25000
+
+        monkeypatch.setattr(pilot._MockSession, "_light", entry_ir_out)
+    elif failure_mode == "entry_discrete_readback":
+        def entry_disc_mismatch(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "l3_entry_check":
+                frame["diode_vis_3"] = frame["diode_vis_3"].astype(float)
+                frame.loc[48, "diode_vis_3"] = float(frame.loc[48, "diode_vis_3"]) + 1e-6
+
+        monkeypatch.setattr(pilot._MockSession, "_light", entry_disc_mismatch)
+    elif failure_mode == "diag_unsupported_ir":
+        def diag_ir_out(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "diagnostics_0":
+                frame.loc[0, "ir_3"] = 25000
+
+        monkeypatch.setattr(pilot._MockSession, "_light", diag_ir_out)
+    elif failure_mode == "insufficient_time_before_diag_0":
+        # Leave 50 s before session end after l3_entry_check: enough for diagnostics_0 (~31.9 s + 6 s),
+        # NOT enough for diagnostics_0 + diagnostics_1 + 6 s (~69.7 s)! Proves whole-schedule repricing!
+        def stall_entry(self, instructions):
+            df = orig_submit(self, instructions)
+            if self.owner.current_label == "l3_entry_check":
+                self.owner.now = self.end - 50.0
+            return df
+
+        monkeypatch.setattr(pilot._MockSession, "_submit_instructions", stall_entry)
+    elif failure_mode == "insufficient_time_before_diag_1":
+        # Leave 28 s before session end after diagnostics_0: < diagnostics_1 (~31.9 s) + 6 s cleanup!
+        def stall_diag0(self, instructions):
+            df = orig_submit(self, instructions)
+            if self.owner.current_label == "diagnostics_0":
+                self.owner.now = self.end - 28.0
+            return df
+
+        monkeypatch.setattr(pilot._MockSession, "_submit_instructions", stall_diag0)
+    elif failure_mode == "remedy_ordering_unresolved":
+        # Compress wrong-remedy IR deviation on sham state in diagnostics_1 while keeping nominal VIS consistent
+        # (< 0.040 error) and inside B255 ir_support [0, 718.24] so 0 < min(wrong_minus_correct) < 0.12386!
+        def compress_sham_remedies(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "diagnostics_1":
+                for r_idx in (62, 63):
+                    frame.loc[r_idx, "ir_3"] = 640
+                    frame.loc[r_idx, "vis_3"] = 433
+
+        monkeypatch.setattr(pilot._MockSession, "_light", compress_sham_remedies)
+    elif failure_mode == "crossed_remedy_censored_bound":
+        def bad_crossed_remedy(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "diagnostics_0":
+                crossed = (frame.pol_2 == 0) & ((frame.pol_1 - (-1.9125)).abs() >= 85)
+                frame.loc[crossed, "vis_3"] = 0
+                frame.loc[crossed, "ir_3"] = 260
+
+        monkeypatch.setattr(pilot._MockSession, "_light", bad_crossed_remedy)
+
+    out_dir = tmp_path / f"c3_v3_fail_{failure_mode}"
+    code = cli.main([
+        "--mode", "live",
+        "--calibration-revision", "C3-v3",
+        "--light-chamber-id", "lt-aeon-dlpv",
+        "--parent-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE),
+        "--l2-certificate", str(L2_CERT_FILE),
+        "--out-dir", str(out_dir),
+        "--global-budget-file", str(registry),
+        "--blocks", "L3",
+        "--max-credits", "120",
+        "--recipes", "G255", "B255", "C255",
+        "--frames-per-observation", "1",
+        "--discard-frames", "0",
+        "--settling-wait-ms", "0",
+        "--probe-angle-deg", "30",
+        "--paired-k-values", "1,10,12",
+        "--reference-mode", "auto",
+        "--seed", "20261218",
+        "--confirm-live",
+    ])
+    assert code == 1
+    res = read(out_dir)
+    assert res["wallet_reconciled"] is True
+    assert res["automatic_retries"] == 0
+    assert res["l2_ready"] is False
+    assert res["L2"]["qualified_reference"] is None
+    assert not pilot._ready(res, "L2")
+    dispatched = [e["label"] for e in events(out_dir) if e["event"] == "dispatch"]
+
+    if failure_mode.startswith("entry_"):
+        assert res["status"] == "partial"
+        assert dispatched == ["l3_entry_check"]
+        if failure_mode in ("entry_b255_bias", "entry_c255_transient", "entry_single_obs_0_040"):
+            assert res["L3"]["entry_check"]["passed"] is False
+    elif failure_mode == "diag_unsupported_ir":
+        assert res["status"] == "partial"
+        assert dispatched == ["l3_entry_check", "diagnostics_0"]
+        assert "Unsupported IR reference" in res["blocks"]["L3"]["attempts"][0]["reason"]
+    elif failure_mode == "insufficient_time_before_diag_0":
+        assert res["status"] == "partial"
+        assert dispatched == ["l3_entry_check"]
+        assert "Insufficient remaining session time for L3 schedule at diagnostics_0" in (
+            res["blocks"]["L3"]["attempts"][0]["reason"]
+        )
+    elif failure_mode == "insufficient_time_before_diag_1":
+        assert res["status"] == "partial"
+        assert dispatched == ["l3_entry_check", "diagnostics_0"]
+        assert "Insufficient remaining session time for L3 schedule at diagnostics_1" in (
+            res["blocks"]["L3"]["attempts"][0]["reason"]
+        )
+    elif failure_mode == "remedy_ordering_unresolved":
+        assert res["status"] == "complete"
+        assert dispatched == ["l3_entry_check", "diagnostics_0", "diagnostics_1"]
+        assert 0.0 < res["L3"]["remedy_loss_separation"] < res["L3"]["remedy_error_envelope"]
+        assert res["L3"]["remedy_ordering_robust"] is False
+        assert res["L3"]["remedy_ordering_status"] == "unresolved"
+        report_md = (out_dir / "pilot_report.md").read_text(encoding="utf8")
+        assert "remedy_ordering_status = unresolved" in report_md
+    elif failure_mode == "crossed_remedy_censored_bound":
+        assert res["status"] == "partial"
+        assert "Crossed-remedy censored floor error bound" in res["blocks"]["L3"]["attempts"][0]["reason"]
+
     assert _live_campaign_hashes() == before

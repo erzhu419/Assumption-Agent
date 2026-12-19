@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import fcntl
 import hashlib
 import io
@@ -106,6 +107,32 @@ C3_L2_REASON = (
     "versioned probe_angle_deg 35.0 -> 30.0 / quantized 30.0375 deg, 216+216+216 "
     "L2 split under 60 s SDK watchdog, strict ir_3_branch_aware). Authorizes "
     "interactive L2 exclusively up to 145 gross credits; L3-L4 strictly held."
+)
+C3_L2_CERT_VERSION = "C3-v2-L2-CERT-v1"
+C3_V2_SESSION_ID = "ba5f554e-b861-4407-9020-33c3145d7f81"
+C3_V2_MANIFEST_SHA256 = "f1de664b61802558051725d884bc18de8122bfd101ace93bcda3981d00d6bf6e"
+C3_V2_STATE_SHA256 = "858f5a249f59059d49dd0859e425a5c4dd5f604edfde7c085f76299a810779e2"
+C3_V2_L2_SUBMISSION_SPECS = (
+    ("reference_train", "0001_L2.csv", 216),
+    ("reference_held_out_-1", "0002_L2.csv", 216),
+    ("reference_held_out_1", "0003_L2.csv", 216),
+)
+C3_L3_REVISION = "C3-v3"
+C3_L3_CAP = 120
+C3_L3_GROSS_CEILING = 755
+C3_L3_NET_CEILING = 463
+C3_L3_MIN_WALLET_AFTER = 537
+C3_L3_EXPECTED_WALLET_BEFORE = 657
+C3_L3_PROBE_ANGLE_DEG = 30.0
+C3_V3_CONTRACT_VERSION = "optical-v1.1-c3-v3"
+C3_V3_WORKLOAD_VERSION = "workload-v1.1-c3-v3"
+C3_L3_REASON = (
+    "Turn-10 pre-L3 conditional promotion from offline-certified sealed C3-v2 session "
+    "ba5f554e-b861-4407-9020-33c3145d7f81 (648/648 frames, original_gate_passed=False, "
+    "qualified_reference=None, l2_ready=False preserved; max_first_obs_error=0.02148 < 0.040, "
+    "max_settled_conditional_bias=0.00786 < 0.010, frozen ir_3_branch_aware estimator, "
+    "84-frame prospective L3 entry check + 64+64 quantized 30.0375 deg diagnostic passes). "
+    "Authorizes interactive L3 exclusively up to 120 gross credits; L4-Wind-Reserve strictly held."
 )
 DC_RECOVERY_SESSION_ID = "7eef644e-b293-4ab7-b0d7-2334e4d50044"
 DC_RECOVERY_MANIFEST_SHA256 = "c96560b5b02019e018e16835a7880f1aa2cf201730c0904e5984f9c799ed3554"
@@ -226,9 +253,9 @@ def _verified_custody(checkpoint, state, mode, expected_digest=None):
     return digest, seal, calibration
 
 
-def _parent_lineage(parent, mode, global_path, *, dc=False, c3=False, c3_l2=False):
+def _parent_lineage(parent, mode, global_path, *, dc=False, c3=False, c3_l2=False, c3_l3=False):
     """Read the sealed evidence and cross-check the mutable parent checkpoint."""
-    extended = dc or c3 or c3_l2
+    extended = dc or c3 or c3_l2 or c3_l3
     state_bytes = (parent / BUDGET_FILE).read_bytes()
     state = json.loads(state_bytes)
     if state.get("wallet_reconciled") is False or not state.get("calibration"):
@@ -263,7 +290,7 @@ def _parent_lineage(parent, mode, global_path, *, dc=False, c3=False, c3_l2=Fals
                 raise ValueError("Parent lineage disagrees with sealed calibration")
         attempts = [a["session_id"] for b in calibration["blocks"].values()
                     for a in b["attempts"] if a.get("session_id")]
-        if (c3 or c3_l2) and (not attempts or attempts != sessions):
+        if (c3 or c3_l2 or c3_l3) and (not attempts or attempts != sessions):
             raise ValueError("Parent session ledger disagrees with events")
         if c3 and (mode == "live" or calibration.get("parent_manifest_sha256") == RUN2_MANIFEST_SHA256):
             if attempts != [DC_RECOVERY_SESSION_ID]:
@@ -271,6 +298,9 @@ def _parent_lineage(parent, mode, global_path, *, dc=False, c3=False, c3_l2=Fals
         if c3_l2 and (mode == "live" or calibration.get("mode") == "live"):
             if attempts != [C3_V1_SESSION_ID]:
                 raise ValueError("Unexpected C3-v1 parent session ID")
+        if c3_l3 and (mode == "live" or calibration.get("mode") == "live"):
+            if attempts != [C3_V2_SESSION_ID]:
+                raise ValueError("Unexpected C3-v2 parent session ID")
         ids = [*calibration.get("parent_session_ids", []), *attempts, *sessions]
         if RUN2_SESSION_ID in attempts and lineage["parent_manifest_sha256"] != RUN2_MANIFEST_SHA256:
             raise ValueError("Run-2 custody manifest digest mismatch")
@@ -379,32 +409,50 @@ class CreditGuard:
     calibration_revision: str = CALIBRATION_REVISION
     provider_recovery_note: str | None = None
     l1_certificate: Path | str | None = None
+    l2_certificate: Path | str | None = None
 
     def __post_init__(self):
-        if self.calibration_revision not in (CALIBRATION_REVISION, *DC_REVISIONS, C3_REVISION, C3_L2_REVISION):
+        if self.calibration_revision not in (
+                CALIBRATION_REVISION, *DC_REVISIONS, C3_REVISION, C3_L2_REVISION, C3_L3_REVISION):
             raise ValueError("Unknown calibration revision")
         self.dc = self.calibration_revision in DC_REVISIONS
         self.c3_rev = self.calibration_revision == C3_REVISION
         self.c3_l2_rev = self.calibration_revision == C3_L2_REVISION
+        self.c3_l3_rev = self.calibration_revision == C3_L3_REVISION
         self.parent_calibration = {}
+        self.c3_v1_parent_calibration = {}
         self.dc_parent_calibration = {}
         self.ancestor_calibration = {}
         self.parent_root = None
+        self.c3_v1_parent_root = None
         self.certified_l1_bundle = None
-        if not self.c3_l2_rev and self.l1_certificate is not None:
-            raise ValueError("--l1-certificate is supported only for C3-v2")
-        if self.c3_l2_rev:
+        self.certified_l2_bundle = None
+        if not (self.c3_l2_rev or self.c3_l3_rev) and self.l1_certificate is not None:
+            raise ValueError("--l1-certificate is supported only for C3-v2 and C3-v3")
+        if not self.c3_l3_rev and self.l2_certificate is not None:
+            raise ValueError("--l2-certificate is supported only for C3-v3")
+        if self.c3_l2_rev or self.c3_l3_rev:
             if self.l1_certificate is None or not str(self.l1_certificate).strip():
-                raise ValueError(f"{C3_L2_REVISION} requires --l1-certificate")
+                raise ValueError(f"{self.calibration_revision} requires --l1-certificate")
             self.l1_certificate_path = Path(self.l1_certificate).resolve()
         else:
             self.l1_certificate_path = None
+        if self.c3_l3_rev:
+            if self.l2_certificate is None or not str(self.l2_certificate).strip():
+                raise ValueError(f"{C3_L3_REVISION} requires --l2-certificate")
+            self.l2_certificate_path = Path(self.l2_certificate).resolve()
+            if self.l2_certificate_path == self.l1_certificate_path:
+                raise ValueError("--l1-certificate and --l2-certificate must point to distinct certificate files")
+        else:
+            self.l2_certificate_path = None
         if type(self.max_credits) is not int or not 1 <= self.max_credits <= 1000:
             raise ValueError("Credit limit must be an integer from 1 to 1000")
         if self.c3_rev and self.max_credits > C3_CAP:
             raise ValueError(f"{C3_REVISION} credit limit must be an integer from 1 to {C3_CAP}")
         if self.c3_l2_rev and self.max_credits > C3_L2_CAP:
             raise ValueError(f"{C3_L2_REVISION} credit limit must be an integer from 1 to {C3_L2_CAP}")
+        if self.c3_l3_rev and self.max_credits > C3_L3_CAP:
+            raise ValueError(f"{C3_L3_REVISION} credit limit must be an integer from 1 to {C3_L3_CAP}")
         if not math.isfinite(self.cleanup_margin) or self.cleanup_margin <= 0:
             raise ValueError("Invalid cleanup margin")
         self.committed = 0
@@ -434,6 +482,13 @@ class CreditGuard:
                                 c3_v2_net_ceiling=C3_L2_NET_CEILING,
                                 c3_v2_min_wallet_credits=C3_L2_MIN_WALLET_AFTER,
                                 l1_certificate_file=str(self.l1_certificate_path))
+        if self.c3_l3_rev:
+            self.lineage.update(amendment_reason=C3_L3_REASON,
+                                c3_v3_gross_ceiling=C3_L3_GROSS_CEILING,
+                                c3_v3_net_ceiling=C3_L3_NET_CEILING,
+                                c3_v3_min_wallet_credits=C3_L3_MIN_WALLET_AFTER,
+                                l1_certificate_file=str(self.l1_certificate_path),
+                                l2_certificate_file=str(self.l2_certificate_path))
         if self.calibration_revision == DC_RECOVERY_REVISION and self.provider_recovery_note is not None:
             if not isinstance(self.provider_recovery_note, str) or not self.provider_recovery_note.strip():
                 raise ValueError("Expected a non-empty --provider-recovery-note")
@@ -463,7 +518,12 @@ class CreditGuard:
                 raise ValueError("C3-v2 requires a sealed C3-v1 --parent-dir without wind and a 6 s cleanup margin")
             if mode == "live" and light != "lt-aeon-dlpv":
                 raise ValueError("Live C3-v2 requires lt-aeon-dlpv")
-        if (self.dc or self.c3_rev or self.c3_l2_rev) and mode == "dry-run" and global_budget_file is None:
+        if self.c3_l3_rev:
+            if not parent or wind or self.cleanup_margin != 6.:
+                raise ValueError("C3-v3 requires a sealed C3-v2 --parent-dir without wind and a 6 s cleanup margin")
+            if mode == "live" and light != "lt-aeon-dlpv":
+                raise ValueError("Live C3-v3 requires lt-aeon-dlpv")
+        if (self.dc or self.c3_rev or self.c3_l2_rev or self.c3_l3_rev) and mode == "dry-run" and global_budget_file is None:
             raise ValueError(f"{self.calibration_revision} dry runs require an isolated --global-budget-file")
         if mode == "live":
             global_budget_file = require_live_budget(root, light, global_budget_file)
@@ -475,15 +535,22 @@ class CreditGuard:
         self.path = root / BUDGET_FILE
         if parent and (root.is_relative_to(parent) or self.global_path.is_relative_to(parent)):
             raise ValueError("Parent evidence must remain read-only")
-        if self.c3_l2_rev:
+        if self.c3_l2_rev or self.c3_l3_rev:
             if (self.l1_certificate_path is None or self.l1_certificate_path.is_symlink()
                     or not self.l1_certificate_path.is_file()):
                 raise ValueError("Missing or invalid --l1-certificate file")
             if (self.l1_certificate_path.is_relative_to(parent)
                     or self.l1_certificate_path.is_relative_to(root)):
                 raise ValueError("L1 certificate must reside outside parent and child custody directories")
+            if self.c3_l3_rev:
+                if (self.l2_certificate_path is None or self.l2_certificate_path.is_symlink()
+                        or not self.l2_certificate_path.is_file()):
+                    raise ValueError("Missing or invalid --l2-certificate file")
+                if (self.l2_certificate_path.is_relative_to(parent)
+                        or self.l2_certificate_path.is_relative_to(root)):
+                    raise ValueError("L2 certificate must reside outside parent and child custody directories")
             if not self.path.exists() and root.exists() and any(root.iterdir()):
-                raise ValueError("C3-v2 requires a fresh empty child output directory")
+                raise ValueError(f"{self.calibration_revision} requires a fresh empty child output directory")
         for target in (root, self.global_path):
             if target and any((ancestor / BUDGET_FILE).is_file() for ancestor in target.parents
                               if ancestor != root):
@@ -500,7 +567,8 @@ class CreditGuard:
                 self.global_fd = locks.enter_context(_budget_lock(self.global_path.parent))
             if parent:
                 parent_opts = ({"c3": True} if self.c3_rev
-                               else {"c3_l2": True} if self.c3_l2_rev else {})
+                               else {"c3_l2": True} if self.c3_l2_rev
+                               else {"c3_l3": True} if self.c3_l3_rev else {})
                 lineage, self.parent_calibration = _parent_lineage(
                     parent, mode, self.global_path, dc=self.dc, **parent_opts)
                 self.lineage.update(lineage)
@@ -563,6 +631,77 @@ class CreditGuard:
                         l1_certificate_version=self.certified_l1_bundle["certificate_version"],
                         l1_certificate_sha256=self.certified_l1_bundle["certificate_sha256"],
                     )
+                if self.c3_l3_rev:
+                    if (mode == "live" or (light and light != "mock-light-mk2")) and lineage["parent_chamber_id"] != light:
+                        raise ValueError("C3-v3 chamber disagrees with sealed C3-v2 parent")
+                    if self.parent_calibration.get("calibration_revision") != C3_L2_REVISION:
+                        raise ValueError("C3-v3 requires a sealed C3-v2 parent")
+                    if (self.parent_calibration.get("l2_ready") is not False
+                            or self.parent_calibration.get("L2", {}).get("qualified_reference") is not None):
+                        raise ValueError("C3-v3 requires sealed C3-v2 to preserve l2_ready=False and qualified_reference=None")
+                    c3_v1_dir = self.parent_calibration.get("parent_dir")
+                    if not c3_v1_dir:
+                        raise ValueError("C3-v3 parent is missing its C3-v1 lineage")
+                    c3_v1_path = Path(c3_v1_dir).resolve()
+                    self.c3_v1_parent_root = c3_v1_path
+                    if (root.is_relative_to(c3_v1_path) or self.global_path.is_relative_to(c3_v1_path)
+                            or self.l1_certificate_path.is_relative_to(c3_v1_path)
+                            or self.l2_certificate_path.is_relative_to(c3_v1_path)):
+                        raise ValueError("C3-v1 evidence must remain read-only")
+                    c3_v1_lineage, self.c3_v1_parent_calibration = _parent_lineage(
+                        c3_v1_path, mode, self.global_path, dc=True, c3_l2=True)
+                    if (self.c3_v1_parent_calibration.get("calibration_revision") != C3_REVISION
+                            or c3_v1_lineage["parent_manifest_sha256"] != self.parent_calibration.get("parent_manifest_sha256")
+                            or c3_v1_lineage["parent_state_sha256"] != self.parent_calibration.get("parent_state_sha256")
+                            or c3_v1_lineage["parent_chamber_id"] != lineage["parent_chamber_id"]):
+                        raise ValueError("C3-v3 parent C3-v1 lineage mismatch")
+                    dc_dir = self.c3_v1_parent_calibration.get("parent_dir")
+                    if not dc_dir:
+                        raise ValueError("C3-v3 C3-v1 parent is missing its L0-DC-v1.2 lineage")
+                    dc_path = Path(dc_dir).resolve()
+                    if (root.is_relative_to(dc_path) or self.global_path.is_relative_to(dc_path)
+                            or self.l1_certificate_path.is_relative_to(dc_path)
+                            or self.l2_certificate_path.is_relative_to(dc_path)):
+                        raise ValueError("L0-DC-v1.2 evidence must remain read-only")
+                    dc_lineage, self.dc_parent_calibration = _parent_lineage(
+                        dc_path, mode, self.global_path, dc=True, c3=True)
+                    if (self.dc_parent_calibration.get("calibration_revision") != DC_RECOVERY_REVISION
+                            or dc_lineage["parent_manifest_sha256"] != self.c3_v1_parent_calibration.get("parent_manifest_sha256")
+                            or dc_lineage["parent_state_sha256"] != self.c3_v1_parent_calibration.get("parent_state_sha256")
+                            or dc_lineage["parent_chamber_id"] != lineage["parent_chamber_id"]):
+                        raise ValueError("C3-v3 ancestor L0-DC-v1.2 lineage mismatch")
+                    ancestor_dir = self.dc_parent_calibration.get("parent_dir")
+                    if not ancestor_dir:
+                        raise ValueError("C3-v3 L0-DC-v1.2 ancestor is missing its L0-v2.1 ancestor lineage")
+                    ancestor_path = Path(ancestor_dir).resolve()
+                    if (root.is_relative_to(ancestor_path) or self.global_path.is_relative_to(ancestor_path)
+                            or self.l1_certificate_path.is_relative_to(ancestor_path)
+                            or self.l2_certificate_path.is_relative_to(ancestor_path)):
+                        raise ValueError("Ancestor evidence must remain read-only")
+                    ancestor_lineage, self.ancestor_calibration = _parent_lineage(
+                        ancestor_path, mode, self.global_path, dc=True)
+                    if (self.ancestor_calibration.get("calibration_revision") != CALIBRATION_REVISION
+                            or ancestor_lineage["parent_manifest_sha256"] != self.dc_parent_calibration.get("parent_manifest_sha256")
+                            or ancestor_lineage["parent_state_sha256"] != self.dc_parent_calibration.get("parent_state_sha256")
+                            or ancestor_lineage["parent_chamber_id"] != lineage["parent_chamber_id"]):
+                        raise ValueError("C3-v3 ancestor L0-v2.1 lineage mismatch")
+                    self.certified_l1_bundle = verify_l1_certificate(
+                        self.l1_certificate_path, c3_v1_path, global_budget_file=self.global_path,
+                        ignore_generations={str(root)}, mode=mode,
+                    )
+                    self.certified_l2_bundle = verify_l2_certificate(
+                        self.l2_certificate_path, parent, c3_v1_dir=c3_v1_path,
+                        l1_certificate=self.l1_certificate_path, global_budget_file=self.global_path,
+                        ignore_generations={str(root)}, mode=mode,
+                    )
+                    if self.certified_l2_bundle["l1_certificate_sha256"] != self.certified_l1_bundle["certificate_sha256"]:
+                        raise ValueError("L2 certificate L1 digest binding disagrees with verified L1 certificate")
+                    self.lineage.update(
+                        l1_certificate_version=self.certified_l1_bundle["certificate_version"],
+                        l1_certificate_sha256=self.certified_l1_bundle["certificate_sha256"],
+                        l2_certificate_version=self.certified_l2_bundle["certificate_version"],
+                        l2_certificate_sha256=self.certified_l2_bundle["certificate_sha256"],
+                    )
             self.dir_fd = (self.global_fd if self.global_path and self.global_path.parent == root
                            else locks.enter_context(_budget_lock(root)))
             self.state = dict(protocol=PROTOCOL_ID, mode=mode, light=light, wind=wind, **self.lineage)
@@ -610,7 +749,7 @@ class CreditGuard:
                         source_net = source.get("global_net_spent", source["cumulative_wallet_delta"])
                         gross = max(self.other_gross, source_gross)
                         net = max(self.other_net, source_net)
-                    elif self.c3_rev or self.c3_l2_rev:
+                    elif self.c3_rev or self.c3_l2_rev or self.c3_l3_rev:
                         source = self.parent_calibration
                         source_gross = source.get("global_gross_reserved", source["cumulative_reserved_credits"])
                         source_net = source.get("global_net_spent", source["cumulative_wallet_delta"])
@@ -672,11 +811,39 @@ class CreditGuard:
                             or not all("L0" in self.revision_blocks.get(rev, {})
                                        for rev in (CALIBRATION_REVISION, *DC_REVISIONS))):
                         raise ValueError("Unverified C3-v2 parent, prior reservations or wallet history")
+            if self.c3_l3_rev and not self.l3_reserved():
+                starting_wallet = self.lineage.get("starting_wallet_credits", GLOBAL_CEILING)
+                if (self.other_gross + self.max_credits > C3_L3_GROSS_CEILING
+                        or self.other_net + self.max_credits > C3_L3_NET_CEILING
+                        or starting_wallet - (self.other_net + self.max_credits) < C3_L3_MIN_WALLET_AFTER):
+                    raise ValueError("Prior reservations or spending exceed C3-v3 global release ceilings")
+                if mode == "live":
+                    if (self.lineage.get("parent_manifest_sha256") != C3_V2_MANIFEST_SHA256
+                            or self.lineage.get("parent_state_sha256") != C3_V2_STATE_SHA256
+                            or self.parent_calibration.get("parent_manifest_sha256") != C3_V1_MANIFEST_SHA256
+                            or self.parent_calibration.get("parent_state_sha256") != C3_V1_STATE_SHA256
+                            or self.c3_v1_parent_calibration.get("parent_manifest_sha256") != DC_RECOVERY_MANIFEST_SHA256
+                            or self.c3_v1_parent_calibration.get("parent_state_sha256") != DC_RECOVERY_STATE_SHA256
+                            or self.dc_parent_calibration.get("parent_manifest_sha256") != RUN2_MANIFEST_SHA256
+                            or C3_V2_SESSION_ID not in self.lineage.get("parent_session_ids", ())
+                            or C3_V1_SESSION_ID not in self.lineage.get("parent_session_ids", ())
+                            or DC_RECOVERY_SESSION_ID not in self.lineage.get("parent_session_ids", ())
+                            or RUN2_SESSION_ID not in self.lineage.get("parent_session_ids", ())
+                            or self.other_gross != 635 or self.other_net != 343
+                            or self.provider_reset_refunded_credits != 120
+                            or self.lineage.get("expected_wallet_before_generation") != C3_L3_EXPECTED_WALLET_BEFORE
+                            or "L2" not in self.revision_blocks.get(C3_L2_REVISION, {})
+                            or "L1" not in self.revision_blocks.get(C3_REVISION, {})
+                            or not all("L0" in self.revision_blocks.get(rev, {})
+                                       for rev in (CALIBRATION_REVISION, *DC_REVISIONS))):
+                        raise ValueError("Unverified C3-v3 parent, prior reservations or wallet history")
             previous = self._previous()
             if self.c3_rev:
                 previous = _c3_materialized_state(self, previous)
             elif self.c3_l2_rev:
                 previous = _c3_v2_materialized_state(self, previous)
+            elif self.c3_l3_rev:
+                previous = _c3_v3_materialized_state(self, previous)
             yield previous
 
     def _index_reservations(self, directory, state):
@@ -690,7 +857,8 @@ class CreditGuard:
             owners = self.revision_blocks.setdefault(revision, {}).setdefault(block, {})
             if ((block == "L0"
                  or (revision == C3_REVISION and block == "L1")
-                 or (revision == C3_L2_REVISION and block == "L2"))
+                 or (revision == C3_L2_REVISION and block == "L2")
+                 or (revision == C3_L3_REVISION and block == "L3"))
                     and owners and directory not in owners):
                 raise ValueError(f"Duplicate {block} reservations for one calibration revision")
             owners[directory] = reserved
@@ -741,7 +909,7 @@ class CreditGuard:
         """Count each directory once, refusing missing or diverged checkpoints."""
         self.registry = dict(protocol=PROTOCOL_ID, mode=mode, generations={})
         original = self.parent_calibration.get("global_budget_file")
-        extended = self.dc or self.c3_rev or self.c3_l2_rev
+        extended = self.dc or self.c3_rev or self.c3_l2_rev or self.c3_l3_rev
         if self.global_path.exists():
             # A byte-for-byte copy of the parent's registry may seed a DC/C3
             # rehearsal. Never change modes on the original or an alias.
@@ -768,9 +936,20 @@ class CreditGuard:
                 archived = self.registry["generations"].get(ancestor, {})
                 if archived.get("manifest_sha256") != self.parent_calibration["parent_manifest_sha256"]:
                     raise ValueError("Missing or changed ancestor manifest")
-                if (self.c3_rev or self.c3_l2_rev) and archived.get("state_sha256") != self.parent_calibration.get("parent_state_sha256"):
+                if (self.c3_rev or self.c3_l2_rev or self.c3_l3_rev) and archived.get("state_sha256") != self.parent_calibration.get("parent_state_sha256"):
                     raise ValueError("Missing or changed ancestor state")
             if self.c3_l2_rev:
+                grand = self.dc_parent_calibration.get("parent_dir")
+                archived_grand = self.registry["generations"].get(grand, {}) if grand else {}
+                if (archived_grand.get("manifest_sha256") != self.dc_parent_calibration.get("parent_manifest_sha256")
+                        or archived_grand.get("state_sha256") != self.dc_parent_calibration.get("parent_state_sha256")):
+                    raise ValueError("Missing or changed L0-v2.1 ancestor in global budget")
+            if self.c3_l3_rev:
+                dc_anc = self.c3_v1_parent_calibration.get("parent_dir")
+                archived_dc = self.registry["generations"].get(dc_anc, {}) if dc_anc else {}
+                if (archived_dc.get("manifest_sha256") != self.c3_v1_parent_calibration.get("parent_manifest_sha256")
+                        or archived_dc.get("state_sha256") != self.c3_v1_parent_calibration.get("parent_state_sha256")):
+                    raise ValueError("Missing or changed L0-DC-v1.2 ancestor in global budget")
                 grand = self.dc_parent_calibration.get("parent_dir")
                 archived_grand = self.registry["generations"].get(grand, {}) if grand else {}
                 if (archived_grand.get("manifest_sha256") != self.dc_parent_calibration.get("parent_manifest_sha256")
@@ -859,6 +1038,11 @@ class CreditGuard:
                 raise BudgetStop(f"Unexpected wallet balance before {self.calibration_revision}")
             if balance - duration < C3_L2_MIN_WALLET_AFTER:
                 raise BudgetStop("Planned C3-v2 reservation breaches minimum wallet floor")
+        elif self.c3_l3_rev and "expected_wallet_before_generation" in self.lineage:
+            if balance != self.lineage["expected_wallet_before_generation"] - self.wallet_delta:
+                raise BudgetStop(f"Unexpected wallet balance before {self.calibration_revision}")
+            if balance - duration < C3_L3_MIN_WALLET_AFTER:
+                raise BudgetStop("Planned C3-v3 reservation breaches minimum wallet floor")
         elif self.state.get("mode") == "live" and "parent_dir" in self.lineage:
             if balance != self.lineage["starting_wallet_credits"] - self.totals()["global_net_spent"]:
                 raise BudgetStop("Unexpected live wallet balance")
@@ -908,6 +1092,8 @@ class CreditGuard:
             return C3_CAP if block == "L1" else 0
         if self.c3_l2_rev:
             return C3_L2_CAP if block == "L2" else 0
+        if self.c3_l3_rev:
+            return C3_L3_CAP if block == "L3" else 0
         if self.redirect and block in ("W1", "W2"):
             return 0
         return CAPS[block] + (self.redirect if block == "Reserve" else 0)
@@ -923,6 +1109,10 @@ class CreditGuard:
     def l2_reserved(self):
         revision = self.lineage["calibration_revision"]
         return bool(self.by_block.get("L2") or "L2" in self.revision_blocks.get(revision, {}))
+
+    def l3_reserved(self):
+        revision = self.lineage["calibration_revision"]
+        return bool(self.by_block.get("L3") or "L3" in self.revision_blocks.get(revision, {}))
 
     def available(self, block):
         if block == "L0" and self.l0_reserved() and not self._queued_l0:
@@ -950,6 +1140,14 @@ class CreditGuard:
             net_rem = C3_L2_NET_CEILING - totals["global_net_spent"]
             return max(0, min(self.limit("L2") - self.by_block["L2"], self.max_credits - self.committed,
                               gross_rem, net_rem, self._global_headroom()))
+        if self.c3_l3_rev:
+            if block != "L3" or self.l3_reserved():
+                return 0
+            totals = self.totals()
+            gross_rem = C3_L3_GROSS_CEILING - totals["global_gross_reserved"]
+            net_rem = C3_L3_NET_CEILING - totals["global_net_spent"]
+            return max(0, min(self.limit("L3") - self.by_block["L3"], self.max_credits - self.committed,
+                              gross_rem, net_rem, self._global_headroom()))
         return max(0, min(self.limit(block) - self.by_block[block], self.max_credits - self.committed,
                           self._global_headroom()))
 
@@ -967,6 +1165,11 @@ class CreditGuard:
                 raise BudgetStop(f"{self.calibration_revision} permits one interactive L2 reservation up to {C3_L2_CAP} credits")
             if self.l2_reserved():
                 raise BudgetStop("L2 has already been reserved for this calibration revision")
+        if self.c3_l3_rev:
+            if queue or block != "L3":
+                raise BudgetStop(f"{self.calibration_revision} permits one interactive L3 reservation up to {C3_L3_CAP} credits")
+            if self.l3_reserved():
+                raise BudgetStop("L3 has already been reserved for this calibration revision")
         if block == "L0" and self.l0_reserved() and not (queue and self._queued_l0):
             raise BudgetStop("L0 has already been reserved for this calibration revision")
         if type(amount) is not int or not 0 < amount <= self.available(block):
@@ -1122,29 +1325,31 @@ class MockChamberAdapter:
                  incomplete_reply_on: str | None = None, dc_255_noise_scale: float | None = None,
                  clip_recipe: str | None = None, clip_on: str | None = None,
                  hardware_profile: str = "default", cv: float = .012):
-        if hardware_profile not in ("default", "run2_lt_aeon_dlpv"):
+        if hardware_profile not in ("default", "run2_lt_aeon_dlpv", "c3_lt_aeon_dlpv"):
             raise ValueError("Unknown mock hardware profile")
         if not math.isfinite(cv) or not 0 <= cv <= 1:
             raise ValueError("Mock cv must be a fractional SD in [0, 1]")
         self.hardware_profile = hardware_profile
         self.run2 = hardware_profile == "run2_lt_aeon_dlpv"
-        self.cv = cv if self.run2 else None
-        self.cadence_s = .11917 if self.run2 else .110
-        self.theta_0_deg = 1.955 if self.run2 else 0.
-        self.ir_theta_0_deg = 1.351 if self.run2 else 0.
-        self.k_vis = .00352 if self.run2 else None
-        self.k_ir = .00648 if self.run2 else None
+        self.c3_profile = hardware_profile == "c3_lt_aeon_dlpv"
+        self.cv = cv if (self.run2 or self.c3_profile) else None
+        self.cadence_s = .1110058 if self.c3_profile else (.11917 if self.run2 else .110)
+        self.intervention_cadence_s = .1380123 if self.c3_profile else None
+        self.theta_0_deg = 1.95 if self.c3_profile else (1.955 if self.run2 else 0.)
+        self.ir_theta_0_deg = 1.995 if self.c3_profile else (1.351 if self.run2 else 0.)
+        self.k_vis = .001 if self.c3_profile else (.00352 if self.run2 else None)
+        self.k_ir = .0039 if self.c3_profile else (.00648 if self.run2 else None)
         if startup_s is None:
-            startup_s = 26.6 if self.run2 else 27.
+            startup_s = 26.078 if self.c3_profile else (26.6 if self.run2 else 27.)
         if pre_opening_s is None:
-            pre_opening_s = 2.56 if self.run2 else 0.
+            pre_opening_s = 2.709 if self.c3_profile else (2.56 if self.run2 else 0.)
         if motor_s_per_deg is None:
-            motor_s_per_deg = .009854 if self.run2 else .010
+            motor_s_per_deg = .00985396 if self.c3_profile else (.009854 if self.run2 else .010)
         if first_row_deficit is None:
             # Run 2 showed no systematic turn-on loss at operating intensities.
-            first_row_deficit = 0. if self.run2 else .25
+            first_row_deficit = 0. if (self.run2 or self.c3_profile) else .25
         if dc_255_noise_scale is None:
-            dc_255_noise_scale = cv if self.run2 else .005
+            dc_255_noise_scale = cv if (self.run2 or self.c3_profile) else .005
         # The optional image decoder announces missing torch on package import.
         with redirect_stdout(io.StringIO()):
             from causalchamber.simulators.lt.sensors.main import Deterministic
@@ -1212,15 +1417,22 @@ class MockChamberAdapter:
     def _timeline(self, instructions, config, initial=None):
         """Use the same device times for queue quotes and simulated execution."""
         positions = dict(initial or {})
+        changed = False
         for command in instructions:
             op, *args = command.split(",")
             if op == "WAIT":
                 yield op, args, int(args[0]) / 1000
                 continue
             if op == "MSR":
-                cadence = .120 if not self.run2 and self.current_label in DC_PLAN else self.cadence_s
-                seconds = int(args[0]) * (cadence if config == "standard" else .085)
+                n = int(args[0])
+                if config == "standard" and self.c3_profile and self.intervention_cadence_s is not None and changed:
+                    seconds = self.intervention_cadence_s + (n - 1) * self.cadence_s
+                else:
+                    cadence = .120 if not (self.run2 or self.c3_profile) and self.current_label in DC_PLAN else self.cadence_s
+                    seconds = n * (cadence if config == "standard" else .085)
+                changed = False
             else:
+                changed = True
                 name, value = args[0], float(args[1])
                 travel = abs(value - positions.get(name, 0))
                 positions[name] = value
@@ -1228,7 +1440,7 @@ class MockChamberAdapter:
                     seconds = .005
                     if travel and name.startswith("pol_"):
                         # Run 2 measured the full moving-minus-stationary round trip.
-                        seconds += self.motor_s_per_deg * travel + (0. if self.run2 else .05)
+                        seconds += self.motor_s_per_deg * travel + (0. if (self.run2 or self.c3_profile) else .05)
                 else:
                     seconds = .002 + (.004 * travel if name == "hatch" else 0)
             yield op, args, seconds * self.slowdown
@@ -1349,8 +1561,15 @@ class _MockSession(lab.Chamber):
                 self._advance(seconds)
             else:
                 count = int(args[0])
-                for _ in range(count):
-                    self._advance(seconds / count)
+                first_step_s = (
+                    self.owner.intervention_cadence_s * self.owner.slowdown
+                    if (self.config == "standard" and self.owner.c3_profile
+                        and self.owner.intervention_cadence_s is not None and self.changed and count > 1)
+                    else seconds / count
+                )
+                rest_step_s = (seconds - first_step_s) / (count - 1) if count > 1 else first_step_s
+                for frame_idx in range(count):
+                    self._advance(first_step_s if frame_idx == 0 else rest_step_s)
                     self.count += 1
                     row = dict(self.values, timestamp=1_800_000_000 + self.owner.now,
                                counter=self.count, intervention=int(self.changed))
@@ -1400,6 +1619,30 @@ class _MockSession(lab.Chamber):
             gain = np.exp2((inp["diode_" + name] + inp["t_" + name]).to_numpy() - nominal_gain)
             raw[name] = (rgb @ aligned) * gain * (k + (1 - k) * np.cos(np.deg2rad(x - phase))**2)
 
+    def _c3_signals(self, inp, raw):
+        """Reproduce measured lt-aeon-dlpv C3-v1/C3-v2 optical scales and (0,3) alpha_hw."""
+        rgb = inp[list(RGB)].to_numpy() / 255.0
+        x = .046 * (np.rint(inp.pol_2.to_numpy() / .046) - np.rint(inp.pol_1.to_numpy() / .046))
+        vis_gain = np.where(
+            (inp["diode_vis_3"].to_numpy() == 0) & (inp["t_vis_3"].to_numpy() == 3),
+            0.4006779661016949,
+            np.exp2((inp["diode_vis_3"] + inp["t_vis_3"]).to_numpy() - 4),
+        )
+        k_vis = self.owner.k_vis
+        raw["vis_3"] = (
+            (rgb @ np.array([135.0, 257.5, 469.2]))
+            * vis_gain
+            * (k_vis + (1.0 - k_vis) * np.cos(np.deg2rad(x - self.owner.theta_0_deg)) ** 2)
+        )
+        ir_gain = np.exp2((inp["diode_ir_3"] + inp["t_ir_3"]).to_numpy() - 5)
+        raw["ir_3"] = (
+            ((rgb @ np.array([6.0, 4.2, 3.0]))
+             + (rgb @ np.array([1425.0, 949.0, 684.0]))
+             * np.cos(np.deg2rad(x - self.owner.ir_theta_0_deg)) ** 2)
+            * ir_gain
+            + 1.0
+        )
+
     def _light(self, frame):
         inp = frame.copy()
         # Preserve the commanded RGB in custody. Apply the low-duty knee
@@ -1416,6 +1659,8 @@ class _MockSession(lab.Chamber):
         raw = dict(zip(sim.outputs_names, sim.simulate_from_inputs(inp), strict=True))
         if self.owner.run2:
             self._run2_signals(inp, raw)
+        elif self.owner.c3_profile:
+            self._c3_signals(inp, raw)
         transient = frame.pop("transient").to_numpy()
         rising = frame.pop("rising").to_numpy()
         for name, values in raw.items():
@@ -1436,7 +1681,7 @@ class _MockSession(lab.Chamber):
                     # Distinct vis_3 offsets exercise both mode-specific baselines.
                     offset = np.where(frame.diode_vis_3 == 0, 12., 4.) if name == "vis_3" else 4.
                     counts = signal * (1 + self._dc_noise()) + offset
-                elif self.owner.run2:
+                elif self.owner.run2 or self.owner.c3_profile:
                     # Independent per-channel frame fluctuations plus ADC read
                     # noise. Extinction can legitimately reach the zero rail.
                     sd = np.hypot(self.owner.cv * signal, 1.) if self.owner.cv else 0.
@@ -1536,7 +1781,8 @@ class Pilot:
         self.settling_wait_ms = contract.get("settling_wait_ms", 0)
         self.probe_angle_deg = contract.get("probe_angle_deg", 45.)
         self.paired_k_values = tuple(contract.get("paired_k_values", (1, 4)))
-        self.c3 = guard.c3_rev or guard.c3_l2_rev or self.probe_angle_deg != 45 or max(self.paired_k_values) >= 10
+        self.c3 = (guard.c3_rev or guard.c3_l2_rev or getattr(guard, "c3_l3_rev", False)
+                   or self.probe_angle_deg != 45 or max(self.paired_k_values) >= 10)
         self.branch_aware = contract.get("reference_strategy") == "ir_3_branch_aware"
         self.rng = np.random.default_rng(seed)
         self.queue = queue
@@ -1546,6 +1792,7 @@ class Pilot:
         self.last_wall = 0.
         self.commanded_settings = {}
         self.block_submissions = []
+        self.t_intervention_frame = None
         if isinstance(adapter, MockChamberAdapter):
             adapter.dc = guard.dc
         if guard.dc:
@@ -1553,19 +1800,26 @@ class Pilot:
             self.dc_frames = {}
             custody.save("dc_plan.json", _encode(self.dc_plan, 2))
 
-    def _estimate(self, instructions):
-        positions = self.positions.copy()
-        seconds = self.t_request + .05  # custody and fsync
+    def _estimate(self, instructions, *, initial_positions=None):
+        positions = (self.positions if initial_positions is None else initial_positions).copy()
+        seconds = self.t_request + (0. if getattr(self.guard, "c3_l3_rev", False) else .05)
         if self.guard.dc:
             # No motion or waits. Allow 0.50 s for settings across both submissions.
             frames = sum(op[1] for op in instructions if op[0] == "measure")
             return seconds + .25 + frames * self.t_frame, positions
+        changed = False
         for op, *args in instructions:
             if op == "measure":
-                seconds += args[0] * self.t_frame
+                n = args[0]
+                if changed and self.t_intervention_frame is not None:
+                    seconds += self.t_intervention_frame + (n - 1) * self.t_frame
+                else:
+                    seconds += n * self.t_frame
+                changed = False
             elif op == "wait":
                 seconds += args[0] / 1000
             else:
+                changed = True
                 name, value = args
                 seconds += .30 if name == "hatch" else .005
                 if name in positions:
@@ -1853,10 +2107,20 @@ class Pilot:
         self.commanded_settings = {}
         self.block_submissions = []
         self.t_request = 1.50
+        self.t_intervention_frame = None
         timing = self.results.get("provenance_inherited", self.results.get("L0", {}))
         self.t_frame = .110 if config == "standard" else .100
         if config == "standard" and block != "L0":
             self.t_frame = timing.get("cadence_s", self.t_frame)
+        if getattr(self.guard, "c3_l3_rev", False) and config == "standard" and block == "L3":
+            l2_cad = timing.get("l2_cadence_diagnostics", {})
+            if isinstance(l2_cad.get("no_intervention_median_s"), (int, float)) and l2_cad["no_intervention_median_s"] > 0:
+                self.t_frame = float(l2_cad["no_intervention_median_s"])
+            if isinstance(l2_cad.get("stationary_intervention_median_s"), (int, float)) and l2_cad["stationary_intervention_median_s"] > 0:
+                self.t_intervention_frame = float(l2_cad["stationary_intervention_median_s"])
+            l2_req = timing.get("l2_conservative_request_overhead_s")
+            if isinstance(l2_req, (int, float)) and l2_req > 0:
+                self.t_request = max(self.t_request, float(l2_req))
         if self.guard.dc:
             self.t_frame = max(.120, timing.get("cadence_s", 0.))
         measured = timing.get("motion_s_per_deg")
@@ -1874,6 +2138,10 @@ class Pilot:
                 block != "L2" or self.queue or config != "standard"
                 or action is not optical_reference or not self.branch_aware):
             raise ValueError(f"{self.guard.calibration_revision} permits only interactive standard branch-aware L2 calibration")
+        if getattr(self.guard, "c3_l3_rev", False) and (
+                block != "L3" or self.queue or config != "standard"
+                or action is not optical_diagnostics or not self.branch_aware):
+            raise ValueError(f"{self.guard.calibration_revision} permits only interactive standard branch-aware L3 diagnostics")
         if block in ("L1", "L2", "L3", "L4") and not _prereq_ready(self.results, block):
             raise CalibrationStop(f"Qualified {REQUIRES[block]} required before {block}")
         start = self.adapter.clock()
@@ -1916,6 +2184,7 @@ class Pilot:
                     attempt["session_boot_s"] = self.adapter.clock() - opening
                     if (block == "L0" or (self.guard.c3_rev and block == "L1")
                             or (self.guard.c3_l2_rev and block == "L2")
+                            or (getattr(self.guard, "c3_l3_rev", False) and block == "L3")
                             or (config == "standard" and "session_boot_s" not in self.results)):
                         self.results["session_boot_s"] = attempt["session_boot_s"]
                     self.chamber = chamber
@@ -1959,6 +2228,8 @@ class Pilot:
                     _finalize_l1_timing_provenance(self, attempt)
                 if block == "L2" and "L2" in self.results:
                     _finalize_l2_timing_provenance(self, attempt)
+                if block == "L3" and "L3" in self.results:
+                    _finalize_l3_timing_provenance(self, attempt)
                 if self.guard.dc:
                     dc = self.results["L0_DC"]
                     dc["acquisition_status"] = attempt["status"]
@@ -2464,21 +2735,62 @@ def _classify_optical_transition(prev_rgb, prev_mode, prev_pol, next_rgb, next_m
                 mechanical_changed=mechanical_changed)
 
 
-def _summarize_four_frame_settling(entries):
+def _four_frame_frac(delta_counts: float, tail_net: float) -> float | None:
+    if not math.isfinite(tail_net) or tail_net <= 1e-9:
+        return None
+    return float(delta_counts / tail_net)
+
+
+def _is_valid_settling_frac_entry(entry: dict) -> bool:
+    tail_net = entry.get("settled_tail_2_3_net")
+    r0 = entry.get("row0_vs_tail_2_3_frac")
+    r1 = entry.get("row1_vs_tail_2_3_frac")
+    return (
+        isinstance(tail_net, (int, float))
+        and math.isfinite(tail_net)
+        and tail_net > 1e-9
+        and isinstance(r0, (int, float))
+        and isinstance(r1, (int, float))
+        and math.isfinite(r0)
+        and math.isfinite(r1)
+    )
+
+
+def _summarize_four_frame_settling(entries, *, legacy_schema: bool = False):
     valid = [e for e in entries if "settled_tail_2_3_net" in e]
     if not valid:
         return {}
 
     def _agg(subset):
-        return dict(
+        frac_valid = [e for e in subset if _is_valid_settling_frac_entry(e)]
+        excluded_count = len(subset) - len(frac_valid)
+        if frac_valid:
+            mean_r0 = statistics.mean(e["row0_vs_tail_2_3_frac"] for e in frac_valid)
+            mean_r1 = statistics.mean(e["row1_vs_tail_2_3_frac"] for e in frac_valid)
+            max_r0 = max(abs(e["row0_vs_tail_2_3_frac"]) for e in frac_valid)
+            max_r1 = max(abs(e["row1_vs_tail_2_3_frac"]) for e in frac_valid)
+        else:
+            mean_r0 = mean_r1 = max_r0 = max_r1 = None
+        out_agg = dict(
             cells=len(subset),
-            mean_row0_vs_tail_2_3_frac=statistics.mean(e["row0_vs_tail_2_3_frac"] for e in subset),
-            mean_row1_vs_tail_2_3_frac=statistics.mean(e["row1_vs_tail_2_3_frac"] for e in subset),
-            max_abs_row0_vs_tail_2_3_frac=max(abs(e["row0_vs_tail_2_3_frac"]) for e in subset),
-            max_abs_row1_vs_tail_2_3_frac=max(abs(e["row1_vs_tail_2_3_frac"]) for e in subset),
+            mean_row0_vs_tail_2_3_frac=mean_r0,
+            mean_row1_vs_tail_2_3_frac=mean_r1,
+            max_abs_row0_vs_tail_2_3_frac=max_r0,
+            max_abs_row1_vs_tail_2_3_frac=max_r1,
             mean_row0_minus_tail_2_3_counts=statistics.mean(e["row0_minus_tail_2_3_counts"] for e in subset),
             mean_row1_minus_tail_2_3_counts=statistics.mean(e["row1_minus_tail_2_3_counts"] for e in subset),
         )
+        if not legacy_schema:
+            out_agg["valid_frac_cells"] = len(frac_valid)
+            out_agg["excluded_near_extinction_cells"] = excluded_count
+            if all(isinstance(e.get("scaled_first_obs_vs_tail"), (int, float)) for e in subset):
+                out_agg["mean_scaled_first_obs_vs_tail"] = statistics.mean(
+                    e["scaled_first_obs_vs_tail"] for e in subset
+                )
+                out_agg["max_abs_scaled_first_obs_vs_tail"] = max(
+                    abs(e["scaled_first_obs_vs_tail"]) for e in subset
+                )
+        return out_agg
 
     by_transition, by_recipe, by_mode, by_position = {}, {}, {}, {}
     for key in sorted({e["optical_transition"] for e in valid}):
@@ -2497,6 +2809,56 @@ def _summarize_four_frame_settling(entries):
                     for flag in (False, True) if any(e["mechanical_changed"] is flag for e in valid)
                 },
                 by_recipe=by_recipe, by_mode=by_mode, by_approach_and_position=by_position)
+
+
+def _summarize_upstream_spectral_ratios(submissions_with_frames, levels) -> dict:
+    """Evaluator-only upstream unpolarized vis_1 / ir_1 monitoring across submissions."""
+    by_submission = []
+    first_by_recipe = {}
+    shifts_by_recipe = {str(level): {} for level in levels}
+    for label, frame in submissions_with_frames:
+        if frame is None or not {"vis_1", "ir_1", *RGB} <= set(frame):
+            continue
+        rgb_df = frame[list(RGB)]
+        per_recipe = {}
+        for level in levels:
+            key = str(level)
+            target_rgb = list(_recipe_rgb(level))
+            mask = rgb_df.eq(target_rgb).all(axis=1)
+            if not mask.any():
+                continue
+            sub = frame.loc[mask]
+            vis1 = sub.vis_1.to_numpy(dtype=float)
+            ir1 = sub.ir_1.to_numpy(dtype=float)
+            valid = np.isfinite(vis1) & np.isfinite(ir1) & (ir1 > 0)
+            mean_vis1 = float(np.mean(vis1))
+            mean_ir1 = float(np.mean(ir1))
+            if valid.all() and len(ir1):
+                ratios = vis1 / ir1
+                mean_ratio = float(np.mean(ratios))
+                sd_ratio = float(np.std(ratios, ddof=1)) if len(ratios) > 1 else 0.0
+                ratio_of_means = float(mean_vis1 / mean_ir1) if mean_ir1 > 0 else None
+            else:
+                mean_ratio = sd_ratio = ratio_of_means = None
+            per_recipe[key] = dict(
+                rows=int(len(sub)),
+                mean_vis_1=mean_vis1,
+                mean_ir_1=mean_ir1,
+                mean_vis_1_over_ir_1=mean_ratio,
+                sd_vis_1_over_ir_1=sd_ratio,
+                ratio_of_means=ratio_of_means,
+            )
+            if mean_ratio is not None and mean_ratio > 0:
+                anchor = first_by_recipe.setdefault(key, mean_ratio)
+                shifts_by_recipe[key][label] = float((mean_ratio - anchor) / anchor)
+        by_submission.append(dict(label=label, total_rows=int(len(frame)), by_recipe=per_recipe))
+    return dict(
+        evaluator_only=True,
+        used_in_estimator=False,
+        used_in_controller=False,
+        by_submission=by_submission,
+        relative_shift_vs_first_submission={k: v for k, v in shifts_by_recipe.items() if v},
+    )
 
 
 def _adverse_branch_diagnostics(r, out, imposed):
@@ -2693,7 +3055,6 @@ def _verify_signed_faults(r, grid, mode, imposed):
                 row1_net = float(cell_rows.vis_3.iloc[1]) - dark
                 tail_2_3 = cell_rows.vis_3.iloc[2:]
                 tail_2_3_net = float(tail_2_3.mean()) - dark
-                denom = max(tail_2_3_net, 1e-9)
                 entry.update(
                     row0_net=row0_net,
                     row1_net=row1_net,
@@ -2701,13 +3062,15 @@ def _verify_signed_faults(r, grid, mode, imposed):
                     settled_tail_2_3_net=tail_2_3_net,
                     row0_minus_tail_2_3_counts=row0_net - tail_2_3_net,
                     row1_minus_tail_2_3_counts=row1_net - tail_2_3_net,
-                    row0_vs_tail_2_3_frac=(row0_net - tail_2_3_net) / denom,
-                    row1_vs_tail_2_3_frac=(row1_net - tail_2_3_net) / denom,
+                    row0_vs_tail_2_3_frac=_four_frame_frac(row0_net - tail_2_3_net, tail_2_3_net),
+                    row1_vs_tail_2_3_frac=_four_frame_frac(row1_net - tail_2_3_net, tail_2_3_net),
                 )
             settling.append(entry)
         if r.m > 1:
             variances[cell] = max(float(sample.var()), 1 / 12)
-    grid["signed_settling_summary"] = _summarize_four_frame_settling(settling)
+    grid["signed_settling_summary"] = _summarize_four_frame_settling(
+        settling, legacy_schema=getattr(r, "_legacy_l1_cert_schema", False)
+    )
     for level in r.levels:
         if set(centered_encoder[level]) == {-1, 1}:
             by_dir = {str(d): statistics.mean(centered_encoder[level][d]) for d in (-1, 1)}
@@ -2840,15 +3203,14 @@ def optical_grid(r: Pilot):
         tail_net = float(tail_2_3.mean()) - dark_val
         row0_net = float(cell_rows.vis_3.iloc[0]) - dark_val
         row1_net = float(cell_rows.vis_3.iloc[1]) - dark_val
-        denom = max(tail_net, 1e-9)
         grid_settling.append(dict(
             level=level_cell, mode=mode_cell, direction=0, offset=0.,
             settled_tail_2_3_frames=len(tail_2_3), settled_tail_2_3_net=tail_net,
             row0_net=row0_net, row1_net=row1_net,
             row0_minus_tail_2_3_counts=row0_net - tail_net,
             row1_minus_tail_2_3_counts=row1_net - tail_net,
-            row0_vs_tail_2_3_frac=(row0_net - tail_net) / denom,
-            row1_vs_tail_2_3_frac=(row1_net - tail_net) / denom,
+            row0_vs_tail_2_3_frac=_four_frame_frac(row0_net - tail_net, tail_net),
+            row1_vs_tail_2_3_frac=_four_frame_frac(row1_net - tail_net, tail_net),
             **trans,
         ))
     out = r.results["L1"] = dict(
@@ -2864,7 +3226,9 @@ def optical_grid(r: Pilot):
         nominal_settling={level: _settling(samples[NOMINAL, level], nominal_dark)
                           for level in levels},
         grid_settling_transitions=grid_settling,
-        grid_settling_summary=_summarize_four_frame_settling(grid_settling))
+        grid_settling_summary=_summarize_four_frame_settling(
+            grid_settling, legacy_schema=getattr(r, "_legacy_l1_cert_schema", False)
+        ))
     if _clipped(data) or min(nominal.values()) <= 0:
         raise CalibrationStop("Unsafe detector grid")
     ratios = {_key(m): [(means[m, level] - dark[m]) / nominal[level] for level in levels]
@@ -2981,9 +3345,11 @@ def _encoder_branch(rows, phase):
     raise CalibrationStop("Encoder changed branch within a reference observation")
 
 
-def _reference_knots(out, rows, level):
+def _reference_knots(out, rows, level, *, expected_reference=None):
     key = str(level)
-    if "f_cal_by_branch" in out or out.get("qualified_reference") == "ir_3_branch_aware":
+    if (expected_reference == "ir_3_branch_aware"
+            or "f_cal_by_branch" in out
+            or out.get("qualified_reference") == "ir_3_branch_aware"):
         if (key not in out.get("theta_0_ir_deg_by_level", {})
                 or set(out.get("f_cal_by_branch", {}).get(key, {})) != {"pos", "neg"}):
             raise CalibrationStop("Incomplete branch-aware IR calibration")
@@ -2991,6 +3357,8 @@ def _reference_knots(out, rows, level):
         return out["f_cal_by_branch"][key][branch]
     if out.get("qualified_reference") == "ir_3_branch_aware":
         raise CalibrationStop("Missing branch-aware IR calibration")
+    if key not in out.get("f_cal", {}):
+        raise CalibrationStop("Missing IR calibration knots")
     return out["f_cal"][key]
 
 
@@ -3248,18 +3616,75 @@ def _reference_headroom(out, data):
     out["high_clipped"] = bool(out["high_clipped_channels"])
 
 
+def _active_l3_provisional_reference(results: dict) -> str | None:
+    """Return C3-v3's L3-only candidate IR reference without mutating L2 qualification."""
+    if (results.get("wallet_reconciled") is False
+            or results.get("calibration_revision") != C3_L3_REVISION
+            or results.get("l1_certified") is not True
+            or results.get("l2_evidence_certified") is not True
+            or results.get("l2_ready") is not False
+            or not _ready(results, "L1")):
+        return None
+    l2_cert = results.get("l2_certificate_summary", {})
+    if (l2_cert.get("version") != C3_L2_CERT_VERSION
+            or l2_cert.get("acquisition_complete") is not True
+            or l2_cert.get("original_gate_passed") is not False
+            or l2_cert.get("qualified_reference") is not None
+            or l2_cert.get("l2_ready") is not False
+            or l2_cert.get("candidate_reference") != "ir_3_branch_aware"
+            or l2_cert.get("eligible_for_l3_transfer_check") is not True
+            or l2_cert.get("authorized_child_revision") != C3_L3_REVISION
+            or l2_cert.get("authorized_child_blocks") != ["L3"]):
+        return None
+    fit = results.get("L2", {})
+    recipes = results.get("recipes") or ()
+    if (fit.get("qualified_reference") is not None
+            or not recipes
+            or not isinstance(fit.get("dark_floor"), dict)
+            or not isinstance(fit.get("theta_0_ir_deg_by_level"), dict)
+            or not isinstance(fit.get("f_cal_by_branch"), dict)):
+        return None
+    for level in recipes:
+        key = str(level)
+        if (key not in fit["theta_0_ir_deg_by_level"]
+                or set(fit["f_cal_by_branch"].get(key, {})) != {"pos", "neg"}):
+            return None
+    return "ir_3_branch_aware"
+
+
+def _effective_reference(results: dict, *, block: str | None = None) -> str | None:
+    """Resolve either a qualified L2 reference or C3-v3's L3-only provisional IR reference."""
+    fit = results.get("L2", {})
+    qualified = fit.get("qualified_reference")
+    if results.get("calibration_revision") == C3_L3_REVISION:
+        if qualified is not None:
+            return None
+        return _active_l3_provisional_reference(results) if block == "L3" else None
+    if qualified in ("ir_3_fixed", "ir_3_branch_aware", "vis_3_symmetric_fallback"):
+        return qualified
+    return None
+
+
 def _check_raw_ir(r, rows, crossed, reference):
     """Match each raw IR value to its illumination and measured encoder branch."""
     fit = r.results["L2"]
+    expected_ref = None if reference else _effective_reference(r.results, block=getattr(r, "block", None))
+    if r.results.get("calibration_revision") == C3_L3_REVISION and not reference:
+        if expected_ref != "ir_3_branch_aware":
+            raise CalibrationStop("Missing authorized C3-v3 provisional branch-aware IR reference")
     rgb = rows[list(RGB)]
-    scale = r.results["L1"]["centered_nominal_signal"][r.levels[-1]]
+    nominal_map = r.results["L1"].get("centered_nominal_signal", r.results["L1"]["nominal_signal"])
+    scale = nominal_map[r.levels[-1]]
     supported = True
     for level in r.levels:
         mask = rgb.eq(list(r._resolve_rgb(level))).all(axis=1)
         if not mask.any():
             continue
         groups = [mask]
-        if "f_cal_by_branch" in fit:
+        if expected_ref == "ir_3_branch_aware" or "f_cal_by_branch" in fit:
+            if (str(level) not in fit.get("theta_0_ir_deg_by_level", {})
+                    or set(fit.get("f_cal_by_branch", {}).get(str(level), {})) != {"pos", "neg"}):
+                raise CalibrationStop("Incomplete branch-aware IR calibration")
             phase = fit["theta_0_ir_deg_by_level"][str(level)]
             positive = rows.angle_2_digital - rows.angle_1_digital - phase >= 0
             groups = [mask & positive, mask & ~positive]
@@ -3267,7 +3692,7 @@ def _check_raw_ir(r, rows, crossed, reference):
             if not group.any():
                 continue
             sample = rows.loc[group]
-            knots = _reference_knots(fit, sample, level)
+            knots = _reference_knots(fit, sample, level, expected_reference=expected_ref)
             if not _supported_ir(sample.ir_3.to_numpy(), knots):
                 supported = False
             if reference and (group & crossed).any():
@@ -3302,8 +3727,12 @@ def _check_operational_rows(r, label, rows, excluded):
     fit = r.results.get("L2", {})
     held_out = _is_reference_held_out_label(label)
     reference = held_out or label in ("reference_train", "randomized_switch_and_sham", "reference_dark")
+    eff_ref = _effective_reference(r.results, block=getattr(r, "block", None))
+    if r.results.get("calibration_revision") == C3_L3_REVISION and getattr(r, "block", None) == "L3":
+        if eff_ref != "ir_3_branch_aware":
+            raise CalibrationStop("C3-v3 L3 requires an active provisional branch-aware IR reference")
     ir = ("f_cal" in fit if reference else
-          r.block != "L1" and fit.get("qualified_reference") in ("ir_3_fixed", "ir_3_branch_aware"))
+          r.block != "L1" and eff_ref in ("ir_3_fixed", "ir_3_branch_aware"))
     illuminated = rows[list(RGB)].ne(0).any(axis=1)
     # Only intentional +-90 deg extinction calibration cells (pol_2 == 0) and
     # private evaluator-only opposite-sign crossed remedy cells in L3 (pol_2 == 0)
@@ -3420,15 +3849,14 @@ def _validate_branches(r, out, scale, nominal):
         tail_net = float(tail_rows.mean()) - dark_val
         row0_net = float(cell_rows.vis_3.iloc[0]) - dark_val
         row1_net = float(cell_rows.vis_3.iloc[1]) - dark_val
-        denom = max(abs(tail_net), 1e-9)
         vis_settling_cells.append(dict(
             level=level, mode=det, state_key=key, direction=approach, offset=angle,
             settled_tail_2_3_frames=len(tail_rows), settled_tail_2_3_net=tail_net,
             row0_net=row0_net, row1_net=row1_net,
             row0_minus_tail_2_3_counts=row0_net - tail_net,
             row1_minus_tail_2_3_counts=row1_net - tail_net,
-            row0_vs_tail_2_3_frac=(row0_net - tail_net) / denom,
-            row1_vs_tail_2_3_frac=(row1_net - tail_net) / denom,
+            row0_vs_tail_2_3_frac=_four_frame_frac(row0_net - tail_net, tail_net),
+            row1_vs_tail_2_3_frac=_four_frame_frac(row1_net - tail_net, tail_net),
             scaled_first_obs_vs_tail=(float(cell_rows.vis_3.iloc[:r.m].mean()) - float(tail_rows.mean())) / scale,
             **trans,
         ))
@@ -3619,10 +4047,13 @@ def optical_reference(r: Pilot):
         raise CalibrationStop("Neither physical reference passed")
 
 
-def _reference(rows, fit, level, m=1):
-    if fit["qualified_reference"] == "vis_3_symmetric_fallback":
+def _reference(rows, fit, level, m=1, *, effective_reference=None):
+    ref_kind = effective_reference if effective_reference is not None else fit.get("qualified_reference")
+    if ref_kind == "vis_3_symmetric_fallback":
         return _visible_reference(rows, m)
-    knots = _reference_knots(fit, rows.iloc[:m], level)
+    if effective_reference is not None and ref_kind not in ("ir_3_fixed", "ir_3_branch_aware"):
+        raise CalibrationStop("Missing qualified or provisional IR reference")
+    knots = _reference_knots(fit, rows.iloc[:m], level, expected_reference=ref_kind)
     reference, supported = _first_ir_reference(rows, knots, m)
     if not supported:
         raise CalibrationStop("Reference outside calibrated support")
@@ -3652,71 +4083,498 @@ def _separation(trials, feature):
                 accuracy=sum(s == guess for s, guess in hits.items()) / len(hits))
 
 
+def _plan_illuminate(prev_rgb, level):
+    rgb = (0, 0, 0) if (not isinstance(level, bool) and isinstance(level, (int, np.integer)) and int(level) == 0) else _recipe_rgb(level)
+    changes = _rgb_transition(prev_rgb, rgb)
+    if prev_rgb is not None:
+        changes += [("set", name, value) for name, old, value in zip(RGB, prev_rgb, rgb) if old == value]
+    return changes, rgb
+
+
+def _plan_setup(center, prev_rgb, level, p=0., mode=NOMINAL):
+    illum, next_rgb = _plan_illuminate(prev_rgb, level)
+    return sets(**LIGHT_BASE) + illum + sets(pol_1=center + p, pol_2=0) + _mode(mode), next_rgb
+
+
+def _build_l3_entry_check_plan(center: float, b_mode: tuple[int, int], phi: float, start_rgb):
+    """Construct the exact 84-frame C3-v3 L3 conditioning and prospective transfer check."""
+    p_target = center + phi
+    plan, rgb = _plan_setup(center, start_rgb, "B255", 0., NOMINAL)
+    plan += [measure(48)]
+    prev_vis_rgb, prev_vis_mode, prev_vis_pol = rgb, NOMINAL, (center, 0.)
+    bursts = []
+    offset_cursor = 48
+    schedule = (
+        (-1, (("C255", "AB"), ("B255", "BA"))),
+        (1, (("B255", "AB"), ("C255", "BA"))),
+    )
+    for approach, pairs in schedule:
+        plan += sets(pol_1=p_target - approach * 2) + sets(pol_1=p_target)
+        approach_moved = True
+        for level, order in pairs:
+            illum, rgb = _plan_illuminate(rgb, level)
+            plan += illum
+            next_pol = (p_target, 0.)
+            for key in order:
+                det = NOMINAL if key == "A" else tuple(b_mode)
+                trans = _classify_optical_transition(
+                    prev_vis_rgb, prev_vis_mode, prev_vis_pol, rgb, det, next_pol,
+                    approach_moved=approach_moved,
+                )
+                plan += _mode(det) + [measure(4)]
+                bursts.append(dict(
+                    level=level, angle=phi, pol_1_deg=p_target, approach=approach,
+                    mode=key, detector=list(det), start=offset_cursor, stop=offset_cursor + 4,
+                    transition=trans,
+                ))
+                offset_cursor += 4
+                prev_vis_rgb, prev_vis_mode, prev_vis_pol = rgb, det, next_pol
+                approach_moved = False
+    illum, rgb = _plan_illuminate(rgb, "B255")
+    plan += illum + sets(pol_1=center, pol_2=0) + _mode(NOMINAL) + [measure(4)]
+    layout = dict(
+        conditioning_slice=(0, 48),
+        targeted_slice=(48, 80),
+        restoration_slice=(80, 84),
+        total_frames=84,
+        target_offset_deg=phi,
+        target_pol_1_deg=p_target,
+        bursts=bursts,
+    )
+    return plan, layout, rgb
+
+
+def _build_l3_diagnostic_pass_plan(
+    r: Pilot, *, center: float, mid, m: int, phi: float, ordinary_phi: float | None = None,
+    d: float, bound: float, b_mode: tuple[int, int], fallback: bool, direction: int,
+    states: list[str], start_rgb
+):
+    """Build one 64-frame (at m=1, IR ref) L3 diagnostic pass without mutating Pilot state."""
+    ord_angle = phi if ordinary_phi is None else ordinary_phi
+    offsets = {"A+": d, "A-": -d, "B": 0, "sham": 0}
+    plan, orders = [], []
+    rgb = start_rgb
+    for state, following in zip(states, states[1:] + ["sham"], strict=True):
+        offset = offsets[state]
+        det = tuple(b_mode) if state == "B" else NOMINAL
+        if isinstance(mid, str):
+            setup_cmds, rgb = _plan_setup(center, rgb, mid, offset - direction * 5, det)
+        else:
+            spectrum = r.results["L0"]["selected_spectrum"]
+            next_rgb = _recipe_rgb(mid, spectrum)
+            changes = _rgb_transition(rgb, next_rgb)
+            if rgb is not None:
+                changes += [("set", name, val) for name, old, val in zip(RGB, rgb, next_rgb) if old == val]
+            rgb = next_rgb
+            setup_cmds = sets(**LIGHT_BASE) + changes + sets(pol_1=center + offset - direction * 5, pol_2=0) + _mode(det)
+        plan += setup_cmds
+        p = center + offset
+        plan += sets(pol_1=p) + [measure(4 * m)]
+        plan += sets(pol_2=ord_angle * direction) + [measure(m)]
+        plan += sets(pol_2=0, pol_1=p + 2 * direction) + [measure(m)]
+        plan += sets(pol_1=p) + [measure()]
+        for angle in (phi, 0):
+            plan += sets(pol_2=angle) + [measure(m if angle else 1)]
+        plan += [measure()]
+        for angle in (phi, -phi, 0):
+            plan += sets(pol_2=angle) + [measure(m if angle else 1)]
+        actions = {"A+": -bound, "A-": bound, "B": 0}
+        order = ("B", "A+", "A-") if offsets[following] > offset else ("B", "A-", "A+")
+        orders.append(order)
+        for label in order:
+            plan += sets(pol_1=p + actions[label]) + [measure(m)]
+            if fallback:
+                plan += _audit(det, m)
+    return plan, orders, rgb
+
+
+def _admit_l3_remaining_schedule(r: Pilot, out: dict, stage: str, current_label: str, pending_plans: list[tuple[str, list]]):
+    """Dynamically reprice current + all remaining L3 submissions + 6 s cleanup before dispatch."""
+    pos = r.positions.copy()
+    estimates = {}
+    for label, raw_plan in pending_plans:
+        op_plan, _ = r._operational_plan(raw_plan)
+        est_s, pos = r._estimate(op_plan, initial_positions=pos)
+        estimates[label] = float(est_s)
+    total_est = float(sum(estimates.values()))
+    rem_s = float(r.remaining())
+    below_watchdog = all(est < HTTP_TIMEOUT_S for est in estimates.values())
+    fits_all = bool(below_watchdog and r.guard.fits(rem_s, total_est))
+    admission = dict(
+        stage=stage,
+        current_label=current_label,
+        remaining_s=rem_s,
+        cleanup_margin_s=float(r.guard.cleanup_margin),
+        sdk_watchdog_timeout_s=HTTP_TIMEOUT_S,
+        t_request_s=float(r.t_request),
+        t_frame_no_intervention_s=float(r.t_frame),
+        t_frame_intervention_s=(float(r.t_intervention_frame) if r.t_intervention_frame is not None else None),
+        t_motion_per_deg_s=float(r.t_motion_per_deg),
+        pending_estimates_s=estimates,
+        total_remaining_estimate_s=total_est,
+        projected_post_cleanup_margin_s=float(rem_s - total_est - r.guard.cleanup_margin),
+        all_pending_below_watchdog=below_watchdog,
+        fits_remaining_schedule=fits_all,
+    )
+    out.setdefault("schedule_admissions", []).append(admission)
+    r.custody.log("l3_schedule_admission", block=r.block, **admission)
+    if not below_watchdog:
+        raise BudgetStop(f"Planned L3 submission in {stage} exceeds 60 s SDK watchdog")
+    if not fits_all:
+        raise BudgetStop(f"Insufficient remaining session time for L3 schedule at {current_label} plus cleanup")
+    return admission
+
+
+def _evaluate_l3_entry_check(
+    r: Pilot, batch: pd.DataFrame, layout: dict, grid: dict, fit: dict, phi: float, ref_scale: float
+) -> dict:
+    """Evaluate the 84-frame C3-v3 prospective transfer check without refitting or retries."""
+    if len(batch) != 84:
+        raise CalibrationStop("Incomplete L3 entry check reply")
+    if not np.allclose(batch.pol_2.to_numpy(dtype=float), 0.0, rtol=0., atol=POL_READBACK_ATOL_DEG):
+        raise CalibrationStop("L3 entry check requires pol_2 == 0 across all 84 frames")
+    cond_rows = batch.iloc[0:48]
+    rest_rows = batch.iloc[80:84]
+    runs = {}
+    settling_cells = []
+    for info in layout["bursts"]:
+        cell_rows = batch.iloc[info["start"]:info["stop"]]
+        runs[info["level"], info["approach"], info["mode"]] = cell_rows
+        det_tuple = tuple(info["detector"])
+        dark_val = grid["dark_offsets"][_key(det_tuple)]
+        tail_rows = cell_rows.vis_3.iloc[2:]
+        tail_net = float(tail_rows.mean()) - dark_val
+        row0_net = float(cell_rows.vis_3.iloc[0]) - dark_val
+        row1_net = float(cell_rows.vis_3.iloc[1]) - dark_val
+        settling_cells.append(dict(
+            level=info["level"], mode=list(det_tuple), state_key=info["mode"],
+            direction=info["approach"], offset=phi,
+            settled_tail_2_3_frames=len(tail_rows), settled_tail_2_3_net=tail_net,
+            row0_net=row0_net, row1_net=row1_net,
+            row0_minus_tail_2_3_counts=row0_net - tail_net,
+            row1_minus_tail_2_3_counts=row1_net - tail_net,
+            row0_vs_tail_2_3_frac=_four_frame_frac(row0_net - tail_net, tail_net),
+            row1_vs_tail_2_3_frac=_four_frame_frac(row1_net - tail_net, tail_net),
+            scaled_first_obs_vs_tail=(float(cell_rows.vis_3.iloc[:r.m].mean()) - float(tail_rows.mean())) / ref_scale,
+            **info["transition"],
+        ))
+
+    burst_checks = []
+    by_cell = defaultdict(list)
+    all_supported = True
+    for info in layout["bursts"]:
+        level, approach, key = info["level"], info["approach"], info["mode"]
+        run = runs[level, approach, key]
+        partner = -approach if key == "A" else approach
+        target = float(runs[level, partner, "A"].vis_3.mean())
+        phase = fit["theta_0_ir_deg_by_level"][str(level)]
+        branch = _encoder_branch(run, phase)
+        knots = fit["f_cal_by_branch"][str(level)][branch]
+        first_val, first_ok = _first_ir_reference(run, knots, r.m)
+        tail = run.iloc[2:]
+        settled_val, settled_ok = _first_ir_reference(tail, knots, len(tail))
+        raw_ok = _supported_ir(run.ir_3.to_numpy(), knots)
+        supported = bool(first_ok and settled_ok and raw_ok)
+        all_supported = all_supported and supported
+        first_err = _ir_error(run, knots, r.m, target, ref_scale)
+        settled_err = _ir_error(tail, knots, len(tail), target, ref_scale)
+        transient = first_err - settled_err
+        rec = dict(
+            level=level, angle=phi, pol_1_deg=info["pol_1_deg"], approach=approach,
+            mode=key, branch=branch, supported=supported,
+            target_nominal_vis_3=target,
+            first_ir_pred_vis_3=first_val,
+            settled_ir_pred_vis_3=settled_val,
+            first_obs_error=first_err,
+            settled_error=settled_err,
+            settled_bias=settled_err,
+            switch_transient=transient,
+            max_abs_error=max(abs(first_err), abs(settled_err)),
+        )
+        burst_checks.append(rec)
+        by_cell[level, key].append(rec)
+
+    cell_summaries = {}
+    for (level, key), pair in by_cell.items():
+        cell_summaries[f"{level}_{key}"] = dict(
+            level=level,
+            angle=phi,
+            mode=key,
+            replicates=len(pair),
+            mean_first_obs_bias=statistics.mean(c["first_obs_error"] for c in pair),
+            mean_settled_bias=statistics.mean(c["settled_error"] for c in pair),
+            mean_switch_transient=statistics.mean(c["switch_transient"] for c in pair),
+            max_first_obs_abs_error=max(abs(c["first_obs_error"]) for c in pair),
+            max_settled_abs_error=max(abs(c["settled_error"]) for c in pair),
+        )
+
+    max_first_abs = max(abs(c["first_obs_error"]) for c in burst_checks)
+    max_settled_abs = max(abs(c["settled_error"]) for c in burst_checks)
+    b255_a_bias = cell_summaries["B255_A"]["mean_first_obs_bias"]
+    c255_b_transient = cell_summaries["C255_B"]["mean_switch_transient"]
+
+    cond_ir1 = cond_rows.ir_1.to_numpy(dtype=float)
+    cond_vis1 = cond_rows.vis_1.to_numpy(dtype=float)
+    cond_ratios = cond_vis1 / cond_ir1 if (cond_ir1 > 0).all() else None
+    cond_first8 = float(np.mean(cond_ratios[:8])) if cond_ratios is not None else None
+    cond_last8 = float(np.mean(cond_ratios[-8:])) if cond_ratios is not None else None
+
+    gate_checks = dict(
+        all_rows_ir_supported=bool(all_supported),
+        max_first_obs_abs_error_lt_0_040=bool(max_first_abs < EPSILON_L),
+        max_settled_abs_error_lt_0_040=bool(max_settled_abs < EPSILON_L),
+        b255_nominal_mean_first_obs_bias_lt_0_010=bool(abs(b255_a_bias) < EPSILON_L / 4),
+        c255_reduced_mean_switch_transient_lt_0_010=bool(abs(c255_b_transient) < EPSILON_L / 4),
+    )
+    failed_checks = [name for name, ok in gate_checks.items() if not ok]
+    return dict(
+        passed=not failed_checks,
+        failed_checks=failed_checks,
+        gate_checks=gate_checks,
+        total_frames=84,
+        conditioning_frames=48,
+        targeted_frames=32,
+        restoration_frames=4,
+        target_offset_deg=phi,
+        target_pol_1_deg=layout["target_pol_1_deg"],
+        pol_2_deg=0.0,
+        reference_scale_counts=ref_scale,
+        epsilon_L=EPSILON_L,
+        bias_threshold=EPSILON_L / 4,
+        max_first_obs_abs_error=max_first_abs,
+        max_settled_abs_error=max_settled_abs,
+        b255_nominal_mean_first_obs_bias=b255_a_bias,
+        c255_reduced_mean_switch_transient=c255_b_transient,
+        conditioning_summary=dict(
+            recipe="B255",
+            frames=48,
+            mean_vis_3=float(cond_rows.vis_3.mean()),
+            mean_ir_3=float(cond_rows.ir_3.mean()),
+            first_8_vis_1_over_ir_1=cond_first8,
+            last_8_vis_1_over_ir_1=cond_last8,
+            rel_shift_last8_vs_first8=(
+                float((cond_last8 - cond_first8) / cond_first8)
+                if cond_first8 and cond_last8 is not None else None
+            ),
+        ),
+        restoration_summary=dict(
+            recipe="B255",
+            frames=4,
+            mean_vis_3=float(rest_rows.vis_3.mean()),
+            mean_ir_3=float(rest_rows.ir_3.mean()),
+        ),
+        burst_checks=burst_checks,
+        cell_summaries=cell_summaries,
+        public_vis_settling=dict(
+            cells=settling_cells,
+            summary=_summarize_four_frame_settling(settling_cells),
+            max_abs_scaled_first_obs_vs_tail=max(abs(c["scaled_first_obs_vs_tail"]) for c in settling_cells),
+        ),
+        upstream_spectral_sections=_summarize_upstream_spectral_ratios(
+            [
+                ("conditioning", cond_rows),
+                ("approach_-1", batch.iloc[48:64]),
+                ("approach_1", batch.iloc[64:80]),
+                ("restoration", rest_rows),
+            ],
+            r.levels,
+        ),
+        retroactive_l2_qualification_mutation=False,
+    )
+
+
 def optical_diagnostics(r: Pilot):
     grid, fit = r.results["L1"], r.results["L2"]
     mid, m = r.levels[1], r.m
-    phi = r.probe_angle_deg
-    signal, dark = grid["T_p"], grid["dark_offsets"]["1/3"]
+    requested_phi = float(r.probe_angle_deg)
+    phi = _motor_angle(requested_phi)
+    c3_v3 = getattr(r.guard, "c3_l3_rev", False)
+    active_workload = _workload_for_contract(r.results.get("operating_contract"))
+    ordinary_phi = (
+        phi if r.c3
+        else _motor_angle(max(abs(theta) for theta, _ in active_workload if theta != 0))
+    )
+    eff_ref = _effective_reference(r.results, block="L3")
+    if eff_ref is None:
+        raise CalibrationStop("Missing qualified or authorized provisional physical reference for L3")
+    contract = r.results.get("operating_contract", {})
+    if c3_v3:
+        if (eff_ref != "ir_3_branch_aware"
+                or fit.get("qualified_reference") is not None
+                or r.results.get("l2_ready") is not False
+                or m != 1 or r.discard != 0 or r.settling_wait_ms != 0
+                or contract.get("public_observable") != "vis_3"):
+            raise CalibrationStop("C3-v3 L3 contract or provisional reference invariant violated")
+    elif "public_observable" in contract and contract["public_observable"] != "vis_3":
+        raise CalibrationStop("Controller passive observability requires public_observable == 'vis_3'")
+    nominal_map = grid.get("centered_nominal_signal", grid["nominal_signal"])
+    ref_scale = float(nominal_map[r.levels[-1]])
+    signal, dark = float(grid["T_p"]), float(grid["dark_offsets"]["1/3"])
+    remedy_error_envelope = float(2.0 * EPSILON_L * ref_scale / signal)
     d = grid["imposed_deg"]
     bound = min(d, grid["command_bound_deg"])
+    b_mode = tuple(grid["b_mode"])
     offsets = {"A+": d, "A-": -d, "B": 0, "sham": 0}
     trials = []
-    out = r.results["L3"] = dict(trials=trials, probe_angle_deg=phi)
-    fallback = fit["qualified_reference"] == "vis_3_symmetric_fallback"
-    size = 2*m + 4 if fallback else m
+    out = r.results["L3"] = dict(
+        trials=trials,
+        probe_angle_deg=phi,
+        requested_probe_angle_deg=requested_phi,
+        quantized_probe_angle_deg=phi,
+        reference_source=eff_ref,
+        provisional_reference=bool(c3_v3),
+    )
+    fallback = eff_ref == "vis_3_symmetric_fallback"
+    size = 2 * m + 4 if fallback else m
     # Six public observations, three diagnostic probes, and four timestamp markers.
-    remedies = 9*m + 4
-    stride = remedies + 3*size
+    remedies = 9 * m + 4
+    stride = remedies + 3 * size
+    spectral_batches = []
+
+    if c3_v3:
+        initial_rng_state = copy.deepcopy(r.rng.bit_generator.state)
+        entry_plan, entry_layout, rgb_after_entry = _build_l3_entry_check_plan(
+            r.center, b_mode, phi, r.last_rgb
+        )
+        preview_rng = np.random.default_rng()
+        preview_rng.bit_generator.state = copy.deepcopy(initial_rng_state)
+        preview_rgb = rgb_after_entry
+        preview_diags = []
+        for repeat, direction in enumerate((1, -1)):
+            p_states = preview_rng.permutation(list(offsets)).tolist()
+            p_plan, _, preview_rgb = _build_l3_diagnostic_pass_plan(
+                r, center=r.center, mid=mid, m=m, phi=phi, ordinary_phi=ordinary_phi, d=d, bound=bound,
+                b_mode=b_mode, fallback=fallback, direction=direction,
+                states=p_states, start_rgb=preview_rgb,
+            )
+            preview_diags.append((f"diagnostics_{repeat}", p_plan))
+        _admit_l3_remaining_schedule(
+            r, out, "before_l3_entry_check", "l3_entry_check",
+            [("l3_entry_check", entry_plan), *preview_diags],
+        )
+        r.last_rgb = rgb_after_entry
+        entry_batch = r.acquire("l3_entry_check", entry_plan)
+        spectral_batches.append(("l3_entry_check", entry_batch))
+        if r.rng.bit_generator.state != initial_rng_state:
+            raise RuntimeError("L3 entry check unexpectedly mutated diagnostic RNG state")
+        entry_report = _evaluate_l3_entry_check(r, entry_batch, entry_layout, grid, fit, phi, ref_scale)
+        out["entry_check"] = entry_report
+        out["entry_check_passed"] = entry_report["passed"]
+        if not entry_report["passed"]:
+            raise CalibrationStop(
+                f"L3 prospective entry check failed ({', '.join(entry_report['failed_checks'])})"
+            )
+
+    pass_specs = []
+    plan_rgb = r.last_rgb
     for repeat, direction in enumerate((1, -1)):
-        # Pack each predetermined pass. No decision depends on intermediate
-        # reads, and each diagnostic still has separate aligned timestamps.
         states = r.rng.permutation(list(offsets)).tolist()
-        plan, orders = [], []
-        for state, following in zip(states, states[1:] + ["sham"], strict=True):
-            offset = offsets[state]
-            mode = grid["b_mode"] if state == "B" else NOMINAL
-            plan += r.setup(mid, offset - direction*5, mode)
-            p = r.center + offset
-            plan += sets(pol_1=p) + [measure(4*m)]
-            plan += sets(pol_2=35*direction) + [measure(m)]
-            plan += sets(pol_2=0, pol_1=p + 2*direction) + [measure(m)]
-            plan += sets(pol_1=p) + [measure()]
-            for angle in (phi, 0):
-                plan += sets(pol_2=angle) + [measure(m if angle else 1)]
-            plan += [measure()]
-            for angle in (phi, -phi, 0):
-                plan += sets(pol_2=angle) + [measure(m if angle else 1)]
-            # Start at the aligned command, then visit both extrema, ending
-            # toward the next randomized state to avoid a redundant traversal.
-            actions = {"A+": -bound, "A-": bound, "B": 0}
-            order = ("B", "A+", "A-") if offsets[following] > offset else ("B", "A-", "A+")
-            orders.append(order)
-            for label in order:
-                plan += sets(pol_1=p + actions[label]) + [measure(m)]
-                if fallback:
-                    plan += _audit(mode, m)
-        batch = r.acquire(f"diagnostics_{repeat}", plan)
+        plan, orders, plan_rgb = _build_l3_diagnostic_pass_plan(
+            r, center=r.center, mid=mid, m=m, phi=phi, ordinary_phi=ordinary_phi, d=d, bound=bound,
+            b_mode=b_mode, fallback=fallback, direction=direction,
+            states=states, start_rgb=plan_rgb,
+        )
+        pass_specs.append((repeat, direction, states, plan, orders, plan_rgb))
+
+    evaluated_diag_rows = 0
+    floor = fit.get("dark_floor", grid.get("dark_floor", {}))
+    crossed_remedy_rows = 0
+    censored_floor_rows = 0
+    censored_vis3_rows = 0
+    censored_ir3_rows = 0
+    max_censored_error_bound = 0.0
+    nominal_remedy_errors = []
+    remedies_evaluated = 0
+
+    for pass_idx, (repeat, direction, states, plan, orders, next_rgb) in enumerate(pass_specs):
+        label_pass = f"diagnostics_{repeat}"
+        if c3_v3:
+            remaining_plans = [( f"diagnostics_{rep}", pl ) for rep, _, _, pl, _, _ in pass_specs[pass_idx:]]
+            _admit_l3_remaining_schedule(
+                r, out, f"before_{label_pass}", label_pass, remaining_plans
+            )
+        r.last_rgb = next_rgb
+        batch = r.acquire(label_pass, plan)
+        spectral_batches.append((label_pass, batch))
+        if eff_ref in ("ir_3_fixed", "ir_3_branch_aware"):
+            for row_idx in range(len(batch)):
+                row_df = batch.iloc[row_idx:row_idx + 1]
+                row_knots = _reference_knots(fit, row_df, mid, expected_reference=eff_ref)
+                if not _supported_ir(row_df.ir_3.to_numpy(), row_knots):
+                    raise CalibrationStop(f"Unsupported IR reference on row {row_idx} of {label_pass}")
+                evaluated_diag_rows += 1
+        else:
+            evaluated_diag_rows += int(len(batch))
+
         for index, state in enumerate(states):
-            data = batch.iloc[index*stride:(index+1)*stride]
-            public = (np.asarray(_projection(data.iloc[:6*m], m)) - dark) / signal
+            data = batch.iloc[index * stride:(index + 1) * stride]
+            public_slice = data.iloc[:6 * m][["vis_3"]]
+            public = (np.asarray(_projection(public_slice, m)) - dark) / signal
             trial = {"pass": repeat, "state": state, "approach": direction,
-                     "first_row": (float(data.vis_3.iloc[0]) - dark) / signal,
+                     "first_row": (float(public_slice.vis_3.iloc[0]) - dark) / signal,
                      "first_observation": public[0], "aligned": public[-3],
                      "aligned_history": public[:4].tolist(), "ordinary": public[4],
                      "micro": public[5], "macro_seconds": {}, "remedy_losses": {}}
             trials.append(trial)
-            for name, rows in (("one_sided", data.iloc[6*m:7*m+2]),
-                               ("two_sided", data.iloc[7*m+2:remedies])):
-                trial[name] = ((np.asarray(_projection(rows.iloc[1:-1], m)) - dark) / signal).tolist()
+            for name, rows in (("one_sided", data.iloc[6 * m:7 * m + 2]),
+                               ("two_sided", data.iloc[7 * m + 2:remedies])):
+                macro_public = rows.iloc[1:-1][["vis_3"]]
+                trial[name] = ((np.asarray(_projection(macro_public, m)) - dark) / signal).tolist()
                 trial["macro_seconds"][name] = _duration(rows)
+            # Verify no public or active-probe row in [:remedies] was exempted as a crossed remedy.
+            public_and_probe = data.iloc[:remedies]
+            if ((public_and_probe.pol_2.eq(0)) & ((public_and_probe.pol_1 - r.center).abs() >= 85)).any():
+                raise CalibrationStop("Unexpected crossed-remedy exemption on public or probe rows")
             # Hold the remedy target at peak mid-level transmission. Each
             # candidate action belongs to the same feasible domain in all states.
             for i, label in enumerate(orders[index]):
-                flux = _reference(data.iloc[remedies+i*size:remedies+(i+1)*size], fit, mid, m)
+                rem_rows = data.iloc[remedies + i * size:remedies + (i + 1) * size]
+                flux = _reference(rem_rows, fit, mid, m, effective_reference=eff_ref)
                 trial["remedy_losses"][label] = abs((flux - dark) / signal - 1)
+                remedies_evaluated += 1
+                if eff_ref in ("ir_3_fixed", "ir_3_branch_aware"):
+                    rem_obs = rem_rows.iloc[:m]
+                    is_crossed_rem = bool(
+                        rem_obs.pol_2.eq(0).all()
+                        and ((rem_obs.pol_1 - r.center).abs() >= 85).all()
+                        and ((rem_obs.angle_1_digital - rem_obs.angle_2_digital - r.center).abs() >= 85).all()
+                    )
+                    low_mask = (
+                        (rem_obs.vis_3 <= floor["vis_3"]) | (rem_obs.ir_3 <= floor["ir_3"])
+                        if {"vis_3", "ir_3"} <= set(floor) else pd.Series(False, index=rem_obs.index)
+                    )
+                    if is_crossed_rem:
+                        crossed_remedy_rows += len(rem_obs)
+                        if low_mask.any():
+                            if state == "B":
+                                raise CalibrationStop("Reduced-gain state B unexpectedly entered crossed-remedy domain")
+                            rem_knots = _reference_knots(fit, rem_obs, mid, expected_reference=eff_ref)
+                            low_obs = rem_obs.vis_3[low_mask].to_numpy(dtype=float)
+                            low_pred = np.interp(rem_obs.ir_3[low_mask], rem_knots["ir_3"], rem_knots["nominal_vis_3"])
+                            err_bound = np.maximum(abs(floor["vis_3"] - low_pred), abs(low_obs - low_pred)) / ref_scale
+                            censored_floor_rows += int(low_mask.sum())
+                            censored_vis3_rows += int((rem_obs.vis_3 <= floor["vis_3"]).sum())
+                            censored_ir3_rows += int((rem_obs.ir_3 <= floor["ir_3"]).sum())
+                            max_censored_error_bound = max(max_censored_error_bound, float(err_bound.max()))
+                    elif low_mask.any():
+                        raise CalibrationStop("Uncrossed remedy row hit dark floor")
+                    if state != "B":
+                        obs_vis = float(rem_obs.vis_3.mean())
+                        if is_crossed_rem and low_mask.any():
+                            rem_err = max(abs(floor["vis_3"] - flux), abs(obs_vis - flux)) / ref_scale
+                        else:
+                            rem_err = abs(flux - obs_vis) / ref_scale
+                        nominal_remedy_errors.append(float(rem_err))
             correct = "B" if state == "sham" else state
             losses = trial["remedy_losses"]
             trial["wrong_minus_correct"] = min(v for k, v in losses.items() if k != correct) - losses[correct]
+
+    if max_censored_error_bound >= EPSILON_L:
+        raise CalibrationStop("Crossed-remedy censored floor error bound exceeded epsilon_L")
+    max_nom_remedy_err = max(nominal_remedy_errors) if nominal_remedy_errors else 0.0
+    if c3_v3 and max_nom_remedy_err >= EPSILON_L:
+        raise CalibrationStop("Remedy IR reference disagreed with nominal VIS observation")
+
     metrics = {key: _separation(trials, key) for key in
                ("first_row", "first_observation", "aligned", "ordinary", "micro", "one_sided", "two_sided")}
     # Compare like-signed operating moves within each pass, since their signs
@@ -3730,10 +4588,47 @@ def optical_diagnostics(r: Pilot):
     valid = [name for name in costs if metrics[name]["accuracy"] == 1
              and metrics[name]["min_gap"] > max(EPSILON_L, 6 * grid["noise_sd"] / signal)]
     aligned = [t["aligned"] for t in trials if t["state"] != "sham"]
-    out.update(metrics=metrics, ambiguity_span=max(aligned) - min(aligned),
-               dual_control_separation=metrics["micro"]["within_pass_min_gap"],
-               diagnostic_seconds=costs, cheapest_primitive=min(valid, key=costs.get) if valid else None,
-               remedy_loss_separation=min(t["wrong_minus_correct"] for t in trials))
+    remedy_sep = float(min(t["wrong_minus_correct"] for t in trials))
+    remedy_robust = bool(remedy_sep > remedy_error_envelope)
+    out.update(
+        metrics=metrics,
+        ambiguity_span=max(aligned) - min(aligned),
+        dual_control_separation=metrics["micro"]["within_pass_min_gap"],
+        diagnostic_seconds=costs,
+        cheapest_primitive=min(valid, key=costs.get) if valid else None,
+        remedy_loss_separation=remedy_sep,
+        remedy_reference_scale_counts=ref_scale,
+        remedy_target_signal_counts=signal,
+        remedy_error_envelope=remedy_error_envelope,
+        remedy_ordering_robust=remedy_robust,
+        remedy_ordering_status="robust" if remedy_robust else "unresolved",
+        diagnostic_row_support_verified=True,
+        evaluated_diagnostic_rows=evaluated_diag_rows,
+        remedy_reference_consistency=dict(
+            reference_source=eff_ref,
+            remedies_evaluated=remedies_evaluated,
+            nominal_remedies_checked=len(nominal_remedy_errors),
+            max_nominal_remedy_abs_error=max_nom_remedy_err,
+            epsilon_L=EPSILON_L,
+            consistent=bool(max_nom_remedy_err < EPSILON_L),
+        ),
+        crossed_remedy_censoring=dict(
+            crossed_remedy_rows=crossed_remedy_rows,
+            censored_floor_rows=censored_floor_rows,
+            vis_3_floor_rows=censored_vis3_rows,
+            ir_3_floor_rows=censored_ir3_rows,
+            max_censored_error_bound=max_censored_error_bound,
+            within_epsilon_L=bool(max_censored_error_bound < EPSILON_L),
+        ),
+        passive_observability=dict(
+            public_observable="vis_3",
+            private_channels_excluded=["ir_1", "vis_1", "ir_2", "vis_2", "ir_3",
+                                       "angle_1", "angle_1_digital", "angle_2_digital"],
+            remedy_rows_excluded_from_controller=True,
+            verified=True,
+        ),
+        upstream_spectral_monitoring=_summarize_upstream_spectral_ratios(spectral_batches, r.levels),
+    )
 
 
 # Each quarter contains two aligned and two off-axis targets. Level indices
@@ -3742,6 +4637,17 @@ WORKLOAD = ((0, 1), (35, 2), (0, 0), (-35, 1),
             (0, 2), (-35, 0), (0, 1), (35, 1),
             (0, 0), (35, 1), (0, 2), (-35, 1),
             (0, 1), (-35, 2), (0, 1), (35, 0))
+
+
+def _workload_for_contract(contract: dict | None = None):
+    if isinstance(contract, dict) and contract.get("version") == C3_V3_CONTRACT_VERSION:
+        phi = float(contract.get("quantized_probe_angle_deg",
+                                 _motor_angle(contract.get("probe_angle_deg", C3_L3_PROBE_ANGLE_DEG))))
+        return tuple(
+            (0 if theta == 0 else (phi if theta > 0 else -phi), level)
+            for theta, level in WORKLOAD
+        )
+    return WORKLOAD
 
 
 def _service(r, task):
@@ -3762,7 +4668,8 @@ def _timed_acquire(r, label, plan):
 
 
 def routine(r: Pilot):
-    out = r.results.setdefault("L4", dict(workload=WORKLOAD, routine_seconds=[], q_0=1.,
+    active_workload = _workload_for_contract(r.results.get("operating_contract"))
+    out = r.results.setdefault("L4", dict(workload=active_workload, routine_seconds=[], q_0=1.,
                                           s_0=None, gamma_star=None, washout_s=None))
     out.update(probe_angle_deg=r.probe_angle_deg, paired_k_values=list(r.paired_k_values))
     durations = out["routine_seconds"]
@@ -3771,15 +4678,20 @@ def routine(r: Pilot):
         # Initial approach and conditioning are outside the two device stamps.
         plan = r.setup(r.levels[2 if i % 2 else 0], 5 if i % 2 else -5)
         plan += sets(pol_1=r.center) + [measure()]
-        for task in WORKLOAD:
+        for task in active_workload:
             plan += _service(r, task)
         rows, _ = _timed_acquire(r, f"routine_{i}", plan)
         if _clipped(rows):
             raise CalibrationStop("Saturated routine trace")
         durations.append(_duration(rows))
         out.setdefault("routine_vis_3", []).append(_projection(rows.iloc[1:], r.m))
-    out["s_0"] = statistics.median(durations) / len(WORKLOAD)
+    out["s_0"] = statistics.median(durations) / len(active_workload)
     out["gamma_star"] = out["q_0"] / out["s_0"]
+
+
+def carryover_channel(results: dict, *, block: str = "L4") -> str:
+    eff_ref = _effective_reference(results, block=block)
+    return eff_ref if eff_ref in ("ir_3_fixed", "ir_3_branch_aware") else "nominal_vis_3"
 
 
 def carryover(r: Pilot):
@@ -3788,12 +4700,15 @@ def carryover(r: Pilot):
     challenges = out.setdefault("carryover", {})
     scale = r.results["L1"]["nominal_signal"][mid]
     fit = r.results.get("L2", {})
-    ir = fit.get("qualified_reference") in ("ir_3_fixed", "ir_3_branch_aware")
-    out["carryover_channel"] = fit["qualified_reference"] if ir else "nominal_vis_3"
+    eff_ref = _effective_reference(r.results, block=r.block)
+    ir = eff_ref in ("ir_3_fixed", "ir_3_branch_aware")
+    out["carryover_channel"] = carryover_channel(r.results, block=r.block)
     histories = {"hot": [wait(500), measure(m)]}
+    contract = r.results.get("operating_contract", {})
+    probe_base = float(contract["quantized_probe_angle_deg"]) if "quantized_probe_angle_deg" in contract else r.probe_angle_deg
     for direction in (-1, 1):
         probe = []
-        phi = r.probe_angle_deg * direction
+        phi = probe_base * direction
         for angle in (phi, -phi, phi, -phi):
             probe += sets(pol_2=angle) + [measure(m)]
         histories[f"probe_{direction}"] = probe + sets(pol_2=0)
@@ -3815,9 +4730,9 @@ def carryover(r: Pilot):
             before, after = rows.iloc[1:n+1], rows.iloc[-n:]
             if ir:
                 start = r.adapter.clock()
-                anchor = statistics.mean(_reference(before.iloc[i:i+m], fit, mid, m)
+                anchor = statistics.mean(_reference(before.iloc[i:i+m], fit, mid, m, effective_reference=eff_ref)
                                          for i in range(0, n, m))
-                next_delivery = _reference(after, fit, mid, m)
+                next_delivery = _reference(after, fit, mid, m, effective_reference=eff_ref)
                 timing["evaluator_compute_s"] = r.adapter.clock() - start
             else:
                 # The full washout challenge is fault-free at nominal gain.
@@ -3834,9 +4749,13 @@ def paired_timing(r: Pilot):
     """Replay the same workload with one actual submission per feedback boundary."""
     levels, m = r.levels, r.m
     fit, out = r.results["L2"], r.results["L4"]
-    fallback = fit["qualified_reference"] == "vis_3_symmetric_fallback"
+    eff_ref = _effective_reference(r.results, block=r.block)
+    if eff_ref is None:
+        raise CalibrationStop("Missing qualified physical reference for L4 paired timing")
+    fallback = eff_ref == "vis_3_symmetric_fallback"
     paired = out["paired_trial"] = {}
-    tasks = WORKLOAD[:max(r.paired_k_values)]
+    active_workload = _workload_for_contract(r.results.get("operating_contract"))
+    tasks = active_workload[:max(r.paired_k_values)]
     start = r.adapter.clock()
     for k in r.rng.permutation(r.paired_k_values).tolist():
         begin = r.adapter.clock()
@@ -3862,7 +4781,7 @@ def paired_timing(r: Pilot):
                 if fallback:
                     timing["evaluator_device_s"] += _duration(delivery.iloc[m-1:])
                 evaluation_start = r.adapter.clock()
-                private.append(_reference(delivery, fit, levels[level], m))
+                private.append(_reference(delivery, fit, levels[level], m, effective_reference=eff_ref))
                 timing["evaluator_compute_s"] += r.adapter.clock() - evaluation_start
             public.append(batch)
         _timed_acquire(r, f"paired_restore_{k}", r.setup(levels[1]) + [measure()])
@@ -3870,7 +4789,7 @@ def paired_timing(r: Pilot):
                          private_reference=private)
     out["paired_wall_s"] = r.adapter.clock() - start
     out["evaluator_timing"] = dict(
-        reference=fit["qualified_reference"], simultaneous_ir=not fallback,
+        reference=eff_ref, simultaneous_ir=not fallback,
         device_s=sum(s["evaluator_device_s"] for s in out["submissions"]),
         compute_s=sum(s["evaluator_compute_s"] for s in out["submissions"]))
     out["p1_planning"] = dict(options={"A": 12000, "B": 13200, "C": 9600},
@@ -3881,7 +4800,7 @@ def paired_timing(r: Pilot):
 def optical_timing(r: Pilot):
     routine(r)
     carryover(r)
-    if r.results.get("L2", {}).get("qualified_reference"):
+    if _effective_reference(r.results, block="L4"):
         paired_timing(r)
 
 # Wind calibration
@@ -4205,9 +5124,9 @@ def _l1_entry_qualified(results):
     if results.get("wallet_reconciled") is False:
         return False
     rev = results.get("calibration_revision")
-    if rev not in (C3_REVISION, C3_L2_REVISION):
+    if rev not in (C3_REVISION, C3_L2_REVISION, C3_L3_REVISION):
         return False
-    if rev == C3_L2_REVISION and (
+    if rev in (C3_L2_REVISION, C3_L3_REVISION) and (
             results.get("l1_certified") is not True
             or results.get("l1_certificate_summary", {}).get("version") != C3_L1_CERT_VERSION
             or results.get("l1_certificate_summary", {}).get("ready_L1") is not True):
@@ -4245,7 +5164,7 @@ def _ready(results, block):
         levels = results.get("recipes") or results.get("L0", {}).get("levels", ())
         if ("pol_1_center_deg" not in grid or not grid.get("b_mode")
                 or grid.get("b_mode_review_required") is True
-                or (results.get("calibration_revision") in (C3_REVISION, C3_L2_REVISION)
+                or (results.get("calibration_revision") in (C3_REVISION, C3_L2_REVISION, C3_L3_REVISION)
                     and tuple(grid["b_mode"]) != (0, 3))
                 or verified.get("passed") is not True
                 or not levels
@@ -4253,12 +5172,18 @@ def _ready(results, block):
             return False
         if block == "L2" and results.get("calibration_revision") == C3_L2_REVISION:
             return results.get("L2", {}).get("qualified_reference") == "ir_3_branch_aware"
+        if block == "L2" and results.get("calibration_revision") == C3_L3_REVISION:
+            return False
     key = {"L1": "b_mode", "L2": "qualified_reference",
            "W0": "matched", "W1": "ready"}[block]
     return bool(results.get(block, {}).get(key))
 
 
 def _prereq_ready(results, block):
+    if results.get("calibration_revision") == C3_L3_REVISION:
+        return (block == "L3"
+                and _ready(results, "L1")
+                and _effective_reference(results, block="L3") == "ir_3_branch_aware")
     prereq = REQUIRES.get(block)
     if prereq is None:
         return _ready(results, None)
@@ -4350,7 +5275,10 @@ def _report(result):
              f"Wallet reconciled = {result.get('wallet_reconciled', 'unknown')}. "
              f"L0 ready = {result['l0_ready']}."
              + (f" L1 entry ready = {result['l1_entry_ready']}." if "l1_entry_ready" in result else "")
-             + (f" L1 certified = {result['l1_certified']}." if "l1_certified" in result else ""),
+             + (f" L1 certified = {result['l1_certified']}." if "l1_certified" in result else "")
+             + (f" L2 ready = {result['l2_ready']}." if "l2_ready" in result else "")
+             + (f" L2 evidence certified = {result['l2_evidence_certified']}."
+                if "l2_evidence_certified" in result else ""),
              f"Real credits spent **{result['credits_spent']}**. "
              f"Gross reservations this run {result['reserved_credits']}. "
              f"Cumulative reservations {result['cumulative_reserved_credits']} of {result['max_credits']}.",
@@ -4399,7 +5327,9 @@ def _report(result):
                                 "max_first_obs_conditional_bias", "max_first_obs_error", "max_switch_transient",
                                 "max_abs_paired_mean_delta", "fallback_validated", "fallback_skipped_reason",
                                 "operational_low_clipped", "high_clipped", "unsupported_reference_extrapolation")),
-                        ("L3", ("cheapest_primitive", "dual_control_separation", "remedy_loss_separation")),
+                        ("L3", ("entry_check_passed", "cheapest_primitive", "dual_control_separation",
+                                "remedy_loss_separation", "remedy_error_envelope",
+                                "remedy_ordering_robust", "remedy_ordering_status")),
                         ("L4", ("s_0", "gamma_star", "washout_s", "paired_wall_s")),
                         ("W0", ("matched", "reason")), ("W1", ("complete_pairs",))):
         if block in result:
@@ -4668,6 +5598,63 @@ def _finalize_l2_timing_provenance(r: Pilot, attempt: dict):
     )
 
 
+def _finalize_l3_timing_provenance(r: Pilot, attempt: dict):
+    timing_src = r.results.get("provenance_inherited", r.results.get("L0", {}))
+    l1_tp = r.results.get("L1", {}).get("timing_provenance", {})
+    l2_tp = r.results.get("L2", {}).get("timing_provenance", {})
+    submissions = list(attempt.get("submissions", ()))
+    no_int_medians = [
+        s["no_intervention_median_s"] for s in submissions
+        if s.get("no_intervention_median_s") is not None
+    ]
+    stat_int_medians = [
+        s["stationary_intervention_median_s"] for s in submissions
+        if s.get("stationary_intervention_median_s") is not None
+    ]
+    contract = r.results.get("operating_contract", {})
+    requested_probe = float(contract.get("requested_probe_angle_deg", r.probe_angle_deg))
+    quantized_probe = float(contract.get("quantized_probe_angle_deg", _motor_angle(requested_probe)))
+    r.results["L3"]["timing_provenance"] = dict(
+        inherited_run2_cadence_s=timing_src.get("cadence_s"),
+        inherited_run2_motion_s_per_deg=timing_src.get("motion_s_per_deg"),
+        inherited_l1_session_boot_s=l1_tp.get("session_boot_s", timing_src.get("c3_v1_session_boot_s")),
+        inherited_l2_session_boot_s=l2_tp.get("session_boot_s", timing_src.get("c3_v2_session_boot_s")),
+        inherited_l2_pre_opening_s=l2_tp.get("pre_opening_s", timing_src.get("c3_v2_pre_opening_s")),
+        inherited_l2_cadence_diagnostics=(
+            l2_tp.get("observed_l2_cadence_diagnostics") or timing_src.get("l2_cadence_diagnostics")
+        ),
+        inherited_l2_conservative_request_overhead_s=timing_src.get("l2_conservative_request_overhead_s"),
+        cleanup_margin_s=float(r.guard.cleanup_margin),
+        opening_duration_s=attempt.get("opening_duration_s", attempt.get("reserved", 0)),
+        pre_opening_s=attempt.get("pre_opening_s"),
+        session_boot_s=attempt.get("session_boot_s"),
+        block_elapsed_s=attempt.get("elapsed_s"),
+        sdk_watchdog_timeout_s=HTTP_TIMEOUT_S,
+        max_submission_estimate_s=float(max((s["estimate_s"] for s in submissions), default=0.)),
+        max_submission_wall_s=float(max((s["wall_s"] for s in submissions), default=0.)),
+        all_submissions_below_watchdog=bool(
+            submissions and all(s["wall_s"] < HTTP_TIMEOUT_S and s["estimate_s"] < HTTP_TIMEOUT_S
+                                for s in submissions)
+        ),
+        total_submission_wall_s=float(sum(s["wall_s"] for s in submissions)),
+        total_raw_frames=int(sum(s["rows"] for s in submissions)),
+        submissions=submissions,
+        schedule_admissions=list(r.results["L3"].get("schedule_admissions", ())),
+        observed_l3_cadence_diagnostics=dict(
+            no_intervention_median_s=statistics.median(no_int_medians) if no_int_medians else None,
+            stationary_intervention_median_s=statistics.median(stat_int_medians) if stat_int_medians else None,
+        ),
+        contracted_observation_unit=dict(
+            frames_per_observation=r.m,
+            discard_frames_per_change=r.discard,
+            settling_wait_ms=r.settling_wait_ms,
+            requested_probe_angle_deg=requested_probe,
+            quantized_probe_angle_deg=quantized_probe,
+            public_observable="vis_3",
+        ),
+    )
+
+
 def _canonical_json_bytes(payload) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=_json, allow_nan=False).encode("utf8")
 
@@ -4698,6 +5685,7 @@ class _SealedL1ReplayPilot(Pilot):
         )
         self._c3_v1_root = c3_v1_root
         self._pending_batches = list(sealed_batches)
+        self._legacy_l1_cert_schema = True
         self._start_block("L1", chamber_id, "standard")
         self.max_abs_pol_readback_diff_deg = {"pol_1": 0.0, "pol_2": 0.0}
         self.max_abs_discrete_readback_diff = 0.0
@@ -5199,6 +6187,621 @@ def verify_l1_certificate(
     return recomputed
 
 
+class _SealedL2ReplayPilot(Pilot):
+    """Deterministic, strictly read-only replay of sealed C3-v2 L2 CSVs and events."""
+
+    def __init__(self, c3_v2_root: Path, result: dict, sealed_batches: list[dict], chamber_id: str, seed: int):
+        replay_guard = SimpleNamespace(
+            dc=False, c3_rev=False, c3_l2_rev=True, c3_l3_rev=False, cleanup_margin=6.0
+        )
+        super().__init__(
+            adapter=SimpleNamespace(clock=lambda: 0.0, cleanup_ts=math.inf, deadline_ts=math.inf),
+            guard=replay_guard,
+            custody=_ReadOnlyReplayCustody(),
+            result=result,
+            seed=seed,
+            queue=False,
+        )
+        self._c3_v2_root = c3_v2_root
+        self._pending_batches = list(sealed_batches)
+        self.consumed_frames: list[tuple[str, pd.DataFrame]] = []
+        self._start_block("L2", chamber_id, "standard")
+        self.max_abs_pol_readback_diff_deg = {"pol_1": 0.0, "pol_2": 0.0}
+        self.max_abs_discrete_readback_diff = 0.0
+
+    def _acquire_raw(self, label, instructions):
+        if not self._pending_batches:
+            raise ValueError(f"Unexpected extra L2 replay submission {label}")
+        spec = self._pending_batches.pop(0)
+        if label != spec["label"]:
+            raise ValueError(f"L2 replay submission order mismatch: expected {spec['label']}, got {label}")
+        instructions, excluded = self._operational_plan(instructions)
+        if excluded:
+            raise ValueError("C3-v2 L2 replay expected zero discarded rows")
+        validate("standard", instructions)
+        batch = Batch(None)
+        for op, *args in instructions:
+            if op == "measure":
+                batch.measure(args[0], delay=0)
+            elif op == "wait":
+                batch.wait(args[0])
+            else:
+                batch.set(*args)
+        if batch.instructions != spec["instructions"]:
+            raise ValueError(f"Planned wire instructions disagree with sealed events.jsonl for {label}")
+        csv_path = self._c3_v2_root / spec["raw"]
+        if csv_path.is_symlink() or not csv_path.is_file():
+            raise ValueError(f"Missing or invalid sealed raw CSV {spec['raw']}")
+        csv_bytes = csv_path.read_bytes()
+        if _sha(csv_bytes) != spec["sha256"]:
+            raise ValueError(f"Sealed CSV SHA-256 mismatch for {spec['raw']}")
+        data = pd.read_csv(io.BytesIO(csv_bytes))
+        expected = sum(op[1] for op in instructions if op[0] == "measure")
+        required = [*OPTICAL_CHANNELS, "angle_1", "angle_1_digital", "angle_2_digital",
+                    *RGB, "current_ls", "timestamp"]
+        if (data.empty or len(data) != expected or len(data) != spec["rows"]
+                or not data.columns.is_unique or not set(required).issubset(data)
+                or not all(pd.api.types.is_numeric_dtype(data[k]) for k in required)
+                or not np.isfinite(data[required].to_numpy(dtype=float, na_value=np.nan)).all()
+                or not np.all(np.diff(data.timestamp) > 0)):
+            raise CalibrationStop(f"Incomplete or invalid sealed measurement frame in {spec['raw']}")
+        readings = data[OPTICAL_CHANNELS].to_numpy(dtype=float)
+        if (readings < 0).any() or (readings > 65535).any():
+            raise CalibrationStop(f"Optical reading outside [0, 65535] ADC domain in {spec['raw']}")
+        tracked = dict(self.commanded_settings)
+        rgb = {c: tracked[c] for c in RGB if c in tracked}
+        expected_rgb = []
+        expected_cols = defaultdict(list)
+        measured_so_far = 0
+        for op, *args in instructions:
+            if op == "set":
+                tracked[args[0]] = args[1]
+                if args[0] in RGB:
+                    rgb[args[0]] = args[1]
+            elif op == "measure":
+                count = args[0]
+                if len(rgb) == len(RGB):
+                    expected_rgb.extend([tuple(rgb[c] for c in RGB)] * count)
+                for col, val in tracked.items():
+                    if col not in RGB and col not in expected_cols and measured_so_far:
+                        continue
+                    expected_cols[col].extend([val] * count)
+                measured_so_far += count
+        if not expected_rgb or not np.array_equal(data[list(RGB)].to_numpy(), expected_rgb):
+            raise CalibrationStop(f"RGB readback disagrees with planned spectrum in {spec['raw']}")
+        for col, values in expected_cols.items():
+            if col in RGB or len(values) != len(data):
+                continue
+            if col not in data or not pd.api.types.is_numeric_dtype(data[col]):
+                raise CalibrationStop(f"Missing or non-numeric command readback column {col} in {spec['raw']}")
+            actual = data[col].to_numpy(dtype=float)
+            target = np.asarray(values, dtype=float)
+            diff = float(np.max(np.abs(actual - target))) if len(actual) else 0.0
+            if col in POLARIZER_COMMANDS:
+                self.max_abs_pol_readback_diff_deg[col] = max(self.max_abs_pol_readback_diff_deg[col], diff)
+                matched = np.allclose(actual, target, rtol=0., atol=POL_READBACK_ATOL_DEG)
+            else:
+                self.max_abs_discrete_readback_diff = max(self.max_abs_discrete_readback_diff, diff)
+                matched = np.array_equal(actual, target)
+            if not matched:
+                raise CalibrationStop(f"Command readback disagrees with planned cell for {col} in {spec['raw']}")
+        self.commanded_settings = tracked
+        if data.timestamp.iloc[0] <= self.last_device_time:
+            raise CalibrationStop(f"Device time reversed before {spec['raw']}")
+        self.last_device_time = float(data.timestamp.iloc[-1])
+        self.last_wall = float(spec["elapsed_s"])
+        _, self.positions = self._estimate(instructions)
+        self._observe_latency(instructions, data)
+        self.block_submissions.append(
+            _submission_timing_record(label, data, float(spec["estimate_s"]), self.last_wall, "standard")
+        )
+        clean_df = data.reset_index(drop=True)
+        self.consumed_frames.append((label, clean_df))
+        return clean_df, excluded
+
+
+def certify_l2_from_sealed(
+    c3_v2_dir: Path | str,
+    *,
+    c3_v1_dir: Path | str | None = None,
+    l1_certificate: Path | str | dict | None = None,
+    global_budget_file: Path | str | None = None,
+    expected_session_id: str | None = None,
+    ignore_generations: tuple[str, ...] | set[str] = (),
+    seed: int = 20261218,
+) -> dict:
+    """Deterministically certify sealed C3-v2 L2 evidence while preserving its original failed gate."""
+    c3_v2_root = Path(c3_v2_dir).resolve()
+    if not c3_v2_root.is_dir() or c3_v2_root.is_symlink():
+        raise ValueError("Invalid sealed C3-v2 directory")
+    state_path = c3_v2_root / BUDGET_FILE
+    if not state_path.is_file() or state_path.is_symlink():
+        raise ValueError("Missing sealed C3-v2 pilot_budget_state.json")
+    state_bytes = state_path.read_bytes()
+    state_sha256 = _sha(state_bytes)
+    state = json.loads(state_bytes)
+    if (state.get("protocol") != PROTOCOL_ID
+            or state.get("calibration_revision") != C3_L2_REVISION
+            or state.get("wallet_reconciled") is not True
+            or state.get("l1_entry_ready") is not True
+            or state.get("l1_certified") is not True
+            or state.get("l2_ready") is not False
+            or not state.get("calibration")):
+        raise ValueError("Sealed C3-v2 budget state failed reconciliation, revision or non-qualification check")
+    checkpoint = _checkpoint_path(c3_v2_root, state["calibration"])
+    manifest_sha256, seal, calibration = _verified_custody(checkpoint, state, state["mode"])
+    expected_custody_files = {
+        *(raw for _, raw, _ in C3_V2_L2_SUBMISSION_SPECS),
+        "pilot_calibration.json", "pilot_report.md", "events.jsonl",
+    }
+    gross, net = state.get("reserved_credits"), state.get("wallet_delta")
+    if (state.get("calibration_sha256") != seal["sha256"]["pilot_calibration.json"]
+            or set(seal["sha256"]) != expected_custody_files
+            or seal.get("raw_frames") != 3
+            or state.get("by_block") != {"L2": gross}
+            or calibration.get("calibration_revision") != C3_L2_REVISION
+            or calibration.get("wallet_reconciled") is not True
+            or calibration.get("l2_ready") is not False
+            or calibration.get("L2", {}).get("qualified_reference") is not None
+            or calibration.get("cumulative_reserved_credits") != gross
+            or calibration.get("cumulative_wallet_delta") != net
+            or type(gross) is not int or type(net) is not int
+            or not 0 <= net <= gross <= C3_L2_CAP):
+        raise ValueError("Sealed C3-v2 custody manifest, budget state or original failed gate check failed")
+    if type(seed) is not int or seed < 0 or calibration.get("seed_commitment") != _sha(str(seed).encode()):
+        raise ValueError("Seed disagrees with sealed C3-v2 seed_commitment")
+
+    mode = state["mode"]
+    if mode == "live":
+        if (state.get("light") != "lt-aeon-dlpv"
+                or manifest_sha256 != C3_V2_MANIFEST_SHA256
+                or state_sha256 != C3_V2_STATE_SHA256
+                or seal.get("status") != "partial"
+                or calibration.get("status") != "partial"
+                or gross != 145 or net != 113
+                or state.get("global_gross_reserved") != 635
+                or state.get("global_net_spent") != 343
+                or state.get("provider_reset_refunded_credits") != 120
+                or state.get("effective_gross_reserved") != 515):
+            raise ValueError("Live C3-v2 custody hashes or ledger totals disagree with Turn-10 specification")
+    contract = calibration.get("operating_contract", {})
+    if (calibration.get("recipes") != list(DC_CANDIDATES)
+            or calibration.get("frames_per_observation") != 1
+            or calibration.get("full_detector_grid") is not False
+            or calibration.get("queue") is not False
+            or contract.get("version") != C3_V2_CONTRACT_VERSION
+            or contract.get("frames_per_observation") != 1
+            or contract.get("discard_frames_per_change") != 0
+            or contract.get("settling_wait_ms") != 0
+            or contract.get("requested_probe_angle_deg") != C3_L2_PROBE_ANGLE_DEG
+            or contract.get("quantized_probe_angle_deg") != _motor_angle(C3_L2_PROBE_ANGLE_DEG)
+            or contract.get("public_observable") != "vis_3"
+            or contract.get("reference_strategy") != "ir_3_branch_aware"):
+        raise ValueError("Sealed C3-v2 observation contract disagrees with Turn-8/Turn-10 specification")
+
+    c3_v1_dir_str = str(c3_v1_dir) if c3_v1_dir is not None else state.get("parent_dir")
+    if not c3_v1_dir_str or Path(c3_v1_dir_str).resolve() != Path(calibration.get("parent_dir", "")).resolve():
+        raise ValueError("Sealed C3-v2 is missing consistent C3-v1 parent_dir")
+    c3_v1_root = Path(c3_v1_dir_str).resolve()
+    budget_target = (Path(global_budget_file).resolve() if global_budget_file is not None
+                     else Path(state["global_budget_file"]).resolve())
+    if not budget_target.is_file() or budget_target.is_symlink():
+        raise ValueError("Missing global budget registry for L2 certification")
+    l1_cert_target = l1_certificate if l1_certificate is not None else state.get("l1_certificate_file")
+    if l1_cert_target is None:
+        raise ValueError("Missing L1 certificate for L2 certification")
+    verified_l1 = verify_l1_certificate(
+        l1_cert_target,
+        c3_v1_root,
+        global_budget_file=budget_target,
+        ignore_generations=ignore_generations,
+        mode=mode,
+    )
+    if (state.get("l1_certificate_sha256") != verified_l1["certificate_sha256"]
+            or calibration.get("l1_certificate_sha256") != verified_l1["certificate_sha256"]
+            or state.get("parent_manifest_sha256") != verified_l1["source_c3_v1"]["manifest_sha256"]
+            or calibration.get("parent_manifest_sha256") != verified_l1["source_c3_v1"]["manifest_sha256"]
+            or state.get("parent_state_sha256") != verified_l1["source_c3_v1"]["state_sha256"]
+            or calibration.get("parent_state_sha256") != verified_l1["source_c3_v1"]["state_sha256"]
+            or verified_l1["chamber_id"] != state.get("light")):
+        raise ValueError("Sealed C3-v2 parent C3-v1 lineage or L1 certificate binding mismatch")
+
+    dc_root = Path(verified_l1["lineage"]["parent_l0_dc_v1_2"]["dir"]).resolve()
+    anc_root = Path(verified_l1["lineage"]["ancestor_l0_v2_1"]["dir"]).resolve()
+
+    raw_reg = json.loads(budget_target.read_bytes())
+    if raw_reg.get("protocol") != PROTOCOL_ID or raw_reg.get("mode") not in (mode, "dry-run"):
+        raise ValueError("Global budget registry protocol or mode mismatch")
+    all_entries = raw_reg.get("generations", {})
+    if (raw_reg.get("global_gross_reserved") != sum(e["reserved_credits"] for e in all_entries.values())
+            or raw_reg.get("global_net_spent") != sum(e["wallet_delta"] for e in all_entries.values())):
+        raise ValueError("Global budget totals disagree with registered generations")
+    ignored = {str(Path(p).resolve()) for p in ignore_generations}
+    if str(c3_v2_root) in ignored or str(c3_v2_root) not in all_entries:
+        raise ValueError("Sealed C3-v2 generation missing from global budget registry")
+
+    audit_guard = CreditGuard()
+    filtered_generations = {}
+    filtered_gross = filtered_net = 0
+    reached_c3_v2 = False
+    for gen_dir, entry in all_entries.items():
+        if str(Path(gen_dir).resolve()) in ignored:
+            continue
+        gen_path = Path(gen_dir) / BUDGET_FILE
+        gen_bytes = gen_path.read_bytes()
+        gen_state = json.loads(gen_bytes)
+        if (entry.get("state_sha256") != _sha(gen_bytes)
+                or entry.get("reserved_credits") != gen_state.get("reserved_credits")
+                or entry.get("wallet_delta") != gen_state.get("wallet_delta")
+                or not 0 <= gen_state["wallet_delta"] <= gen_state["reserved_credits"] <= GLOBAL_CEILING):
+            raise ValueError(f"Global budget disagrees with local checkpoint at {gen_dir}")
+        normalized_entry = dict(
+            reserved_credits=entry["reserved_credits"],
+            wallet_delta=entry["wallet_delta"],
+            state_sha256=entry["state_sha256"],
+        )
+        if "manifest_sha256" in entry:
+            gen_chk = _checkpoint_path(Path(gen_dir), gen_state["calibration"])
+            gen_man_sha, _, _ = _verified_custody(gen_chk, gen_state, gen_state["mode"])
+            if gen_man_sha != entry["manifest_sha256"]:
+                raise ValueError(f"Registered manifest hash mismatch at {gen_dir}")
+            normalized_entry["manifest_sha256"] = gen_man_sha
+        elif Path(gen_dir).resolve() == c3_v2_root:
+            normalized_entry["manifest_sha256"] = manifest_sha256
+        elif Path(gen_dir).resolve() == c3_v1_root:
+            normalized_entry["manifest_sha256"] = verified_l1["source_c3_v1"]["manifest_sha256"]
+        if not reached_c3_v2:
+            audit_guard._index_reservations(gen_dir, gen_state)
+            audit_guard._provider_reset_refund(gen_path.parent, entry, gen_state, gen_state["mode"])
+            filtered_generations[gen_dir] = normalized_entry
+            filtered_gross += gen_state["reserved_credits"]
+            filtered_net += gen_state["wallet_delta"]
+            if Path(gen_dir).resolve() == c3_v2_root:
+                reached_c3_v2 = True
+
+    if (filtered_generations[str(c3_v2_root)]["manifest_sha256"] != manifest_sha256
+            or filtered_generations[str(c3_v2_root)]["state_sha256"] != state_sha256
+            or str(c3_v1_root) not in filtered_generations
+            or filtered_generations[str(c3_v1_root)].get("manifest_sha256") != verified_l1["source_c3_v1"]["manifest_sha256"]
+            or filtered_generations[str(c3_v1_root)]["state_sha256"] != verified_l1["source_c3_v1"]["state_sha256"]
+            or str(dc_root) not in filtered_generations
+            or filtered_generations[str(dc_root)].get("manifest_sha256") != verified_l1["lineage"]["parent_l0_dc_v1_2"]["manifest_sha256"]
+            or filtered_generations[str(dc_root)]["state_sha256"] != verified_l1["lineage"]["parent_l0_dc_v1_2"]["state_sha256"]
+            or str(anc_root) not in filtered_generations
+            or filtered_generations[str(anc_root)].get("manifest_sha256") != verified_l1["lineage"]["ancestor_l0_v2_1"]["manifest_sha256"]
+            or filtered_generations[str(anc_root)]["state_sha256"] != verified_l1["lineage"]["ancestor_l0_v2_1"]["state_sha256"]):
+        raise ValueError("Global budget registry missing verified three-hop ancestor seals up to C3-v2")
+    reset_refunded = audit_guard.provider_reset_refunded_credits
+    effective_gross = filtered_gross - reset_refunded
+    if (filtered_gross != state.get("global_gross_reserved")
+            or filtered_net != state.get("global_net_spent")
+            or reset_refunded != state.get("provider_reset_refunded_credits", 0)
+            or effective_gross != state.get("effective_gross_reserved", filtered_gross)):
+        raise ValueError("Global budget totals up to C3-v2 disagree with sealed C3-v2 state")
+    if mode == "live" and (
+            filtered_gross != 635 or filtered_net != 343 or reset_refunded != 120 or effective_gross != 515
+            or audit_guard.revision_blocks.get(C3_L2_REVISION) != {"L2": {str(c3_v2_root): 145}}
+            or audit_guard.revision_blocks.get(C3_REVISION) != {"L1": {str(c3_v1_root): 110}}
+            or not all("L0" in audit_guard.revision_blocks.get(rev, {})
+                       for rev in (CALIBRATION_REVISION, *DC_REVISIONS))):
+        raise ValueError("Live global budget history disagrees with Turn-10 pre-L3 checkpoint")
+
+    event_rows = [json.loads(line) for line in (checkpoint.parent / "events.jsonl").read_bytes().splitlines()]
+    session_events = [e for e in event_rows if e.get("event") == "session"]
+    l2_attempts = calibration.get("blocks", {}).get("L2", {}).get("attempts", ())
+    if len(session_events) != 1 or len(l2_attempts) != 1:
+        raise ValueError("Expected exactly one L2 session in sealed C3-v2 custody")
+    session_ev = session_events[0]
+    attempt = l2_attempts[0]
+    target_session = expected_session_id or (C3_V2_SESSION_ID if mode == "live" else session_ev.get("session_id"))
+    if (not isinstance(target_session, str) or not target_session.strip()
+            or session_ev.get("session_id") != target_session
+            or attempt.get("session_id") != target_session
+            or session_ev.get("block") != "L2"
+            or session_ev.get("chamber_id") != state.get("light")
+            or attempt.get("chamber_id") != state.get("light")
+            or session_ev.get("config") != "standard"
+            or str(session_ev.get("config_version")) != "1.1"
+            or session_ev.get("model") != MODELS["standard"]):
+        raise ValueError("Sealed C3-v2 session identity or hardware metadata mismatch")
+    expected_stop_reason = "Branch-aware IR reference failed qualification under C3-v2"
+    if attempt.get("reason") != expected_stop_reason:
+        raise ValueError("Unexpected sealed C3-v2 partial stop reason")
+
+    dispatches = [e for e in event_rows if e.get("event") == "dispatch"]
+    receiveds = [e for e in event_rows if e.get("event") == "received"]
+    if len(dispatches) != 3 or len(receiveds) != 3:
+        raise ValueError("Expected exactly 3 L2 dispatch and 3 L2 received events")
+    sealed_batches = []
+    for (exp_label, exp_raw, exp_rows), disp, recv in zip(
+            C3_V2_L2_SUBMISSION_SPECS, dispatches, receiveds, strict=True):
+        if (disp.get("block") != "L2" or recv.get("block") != "L2"
+                or disp.get("session_id") != target_session or recv.get("session_id") != target_session
+                or disp.get("label") != exp_label or recv.get("label") != exp_label
+                or disp.get("retries") != 0
+                or recv.get("raw") != exp_raw or recv.get("rows") != exp_rows
+                or recv.get("sha256") != seal["sha256"].get(exp_raw)):
+            raise ValueError(f"Sealed event ledger mismatch for {exp_label} ({exp_raw})")
+        sealed_batches.append(dict(
+            label=exp_label,
+            raw=exp_raw,
+            rows=exp_rows,
+            sha256=recv["sha256"],
+            instructions=disp["instructions"],
+            estimate_s=disp["estimate_s"],
+            elapsed_s=recv["elapsed_s"],
+        ))
+    if sum(b["rows"] for b in sealed_batches) != 648:
+        raise ValueError("Sealed L2 row count total must equal 648")
+
+    replay_result = dict(
+        protocol=PROTOCOL_ID,
+        mode=mode,
+        calibration_revision=C3_L2_REVISION,
+        wallet_reconciled=True,
+        l1_entry_ready=True,
+        l1_certified=True,
+        recipes=list(DC_CANDIDATES),
+        frames_per_observation=1,
+        full_detector_grid=False,
+        reference_mode="auto",
+        operating_contract=json.loads(_encode(contract)),
+        provenance_inherited=json.loads(_encode(calibration["provenance_inherited"])),
+        l1_entry_qualification=json.loads(_encode(calibration["l1_entry_qualification"])),
+        l1_certificate_summary=json.loads(_encode(calibration["l1_certificate_summary"])),
+        L1=json.loads(_encode(verified_l1["L1"])),
+    )
+    replay_pilot = _SealedL2ReplayPilot(c3_v2_root, replay_result, sealed_batches, state["light"], seed=seed)
+    caught_reason = None
+    try:
+        optical_reference(replay_pilot)
+    except CalibrationStop as stop_exc:
+        caught_reason = str(stop_exc)
+    if caught_reason != expected_stop_reason:
+        raise CalibrationStop("Offline L2 replay did not reproduce original C3-v2 qualification stop")
+    if replay_pilot._pending_batches or len(replay_pilot.consumed_frames) != 3:
+        raise ValueError("Offline L2 replay did not consume all 3 sealed CSVs")
+
+    replay_attempt = dict(
+        attempt,
+        status="evidence_certified_offline",
+        submissions=list(replay_pilot.block_submissions),
+    )
+    _finalize_l2_timing_provenance(replay_pilot, replay_attempt)
+    l2_materialized = json.loads(_encode(replay_pilot.results["L2"]))
+    spectral_monitoring = _summarize_upstream_spectral_ratios(replay_pilot.consumed_frames, list(DC_CANDIDATES))
+    l2_materialized["upstream_spectral_monitoring"] = spectral_monitoring
+    max_settled_cond_bias = float(max(abs(c["settled_bias"]) for c in l2_materialized["conditional_bias"]))
+    l2_materialized["max_settled_conditional_bias"] = max_settled_cond_bias
+    replay_result["L2"] = l2_materialized
+
+    if _ready(replay_result, "L2"):
+        raise CalibrationStop("Offline L2 evidence replay must preserve _ready(..., 'L2') == False")
+
+    tp = l2_materialized.get("timing_provenance", {})
+    sealed_l2 = calibration.get("L2", {})
+    for exact_key in (
+        "qualified_reference", "f_cal_by_branch", "theta_0_ir_deg_by_level", "dark_floor",
+        "upper_knot_commands_deg", "upper_knot_branches", "held_out", "conditional_bias",
+        "signed_angle_residuals", "mode_bias", "cycle_bias_upper95", "max_conditional_bias",
+        "max_switch_transient", "max_first_obs_error", "max_prediction_error",
+        "near_extinction_floor_rows", "operational_low_clipped", "operational_vis_low_clipped",
+        "high_clipped", "clipped", "unsupported_reference_extrapolation", "fallback_skipped_reason",
+    ):
+        if l2_materialized.get(exact_key) != sealed_l2.get(exact_key):
+            raise CalibrationStop(f"Offline L2 replay disagreed with sealed calibration on {exact_key}")
+
+    exceeded_cond_cells = [
+        c for c in l2_materialized["conditional_bias"] if abs(c["first_obs_bias"]) >= EPSILON_L / 4
+    ]
+    exceeded_switch_cells = [
+        c for c in l2_materialized["conditional_bias"] if abs(c["switch_transient"]) >= EPSILON_L / 4
+    ]
+    censored_bound = float(l2_materialized["near_extinction_floor_rows"]["max_error_bound"])
+    if (l2_materialized.get("qualified_reference") is not None
+            or l2_materialized.get("clipped") is not False
+            or l2_materialized.get("operational_low_clipped") is not False
+            or l2_materialized.get("high_clipped") is not False
+            or l2_materialized.get("unsupported_reference_extrapolation") is not False
+            or l2_materialized.get("fallback_validated") is not False
+            or l2_materialized.get("fallback_skipped_reason") != "suppressed_c3_v2_ir_only"
+            or not (0.0 <= censored_bound < EPSILON_L)
+            or not (0.0 < l2_materialized["max_first_obs_error"] < EPSILON_L)
+            or not (0.0 < l2_materialized["max_prediction_error"] < EPSILON_L)
+            or not (0.0 <= max_settled_cond_bias < EPSILON_L / 4)
+            or max(l2_materialized["cycle_bias_upper95"].values()) >= EPSILON_L / 4
+            or not exceeded_cond_cells
+            or not exceeded_switch_cells
+            or tp.get("total_raw_frames") != 648
+            or [s["rows"] for s in tp.get("submissions", ())] != [216, 216, 216]
+            or tp.get("all_submissions_below_watchdog") is not True
+            or replay_pilot.max_abs_discrete_readback_diff != 0.0):
+        raise CalibrationStop("Offline L2 evidence replay failed integrity, error bound or exceedance reproduction")
+
+    if mode == "live":
+        if (len(exceeded_cond_cells) != 1
+                or (exceeded_cond_cells[0]["level"], exceeded_cond_cells[0]["angle"], exceeded_cond_cells[0]["mode"])
+                != ("B255", 30.0375, "A")
+                or len(exceeded_switch_cells) != 1
+                or (exceeded_switch_cells[0]["level"], exceeded_switch_cells[0]["angle"], exceeded_switch_cells[0]["mode"])
+                != ("C255", 30.0375, "B")):
+            raise CalibrationStop("Live C3-v2 exceedances disagree with Turn-10 forensic specification")
+
+    finished_events = [e for e in event_rows if e.get("event") == "finished"]
+    sealed_finished_utc = finished_events[-1]["utc"] if finished_events else session_ev.get("utc")
+    cert_payload = dict(
+        certificate_version=C3_L2_CERT_VERSION,
+        protocol=PROTOCOL_ID,
+        mode=mode,
+        source_calibration_revision=C3_L2_REVISION,
+        acquisition_complete=True,
+        original_gate_passed=False,
+        qualified_reference=None,
+        l2_ready=False,
+        candidate_reference="ir_3_branch_aware",
+        eligible_for_l3_transfer_check=True,
+        authorized_child_revision=C3_L3_REVISION,
+        authorized_child_blocks=["L3"],
+        chamber_id=state["light"],
+        session_id=target_session,
+        seed=seed,
+        seed_commitment=calibration["seed_commitment"],
+        sealed_finished_utc=sealed_finished_utc,
+        sealed_runner_sha256=calibration["software"]["runner_sha256"],
+        l1_certificate_version=verified_l1["certificate_version"],
+        l1_certificate_sha256=verified_l1["certificate_sha256"],
+        source_c3_v2=dict(
+            dir=str(c3_v2_root),
+            sealed_status=seal["status"],
+            manifest_sha256=manifest_sha256,
+            state_sha256=state_sha256,
+            calibration_sha256=seal["sha256"]["pilot_calibration.json"],
+            events_sha256=seal["sha256"]["events.jsonl"],
+            report_sha256=seal["sha256"]["pilot_report.md"],
+            raw_csv_sha256={raw: seal["sha256"][raw] for _, raw, _ in C3_V2_L2_SUBMISSION_SPECS},
+            raw_csv_rows={raw: rows for _, raw, rows in C3_V2_L2_SUBMISSION_SPECS},
+            total_raw_frames=648,
+            reserved_credits=gross,
+            wallet_delta=net,
+            wallet_reconciled=True,
+            sealed_global_budget_file=state.get("global_budget_file"),
+        ),
+        lineage=dict(
+            ancestor_l0_v2_1=verified_l1["lineage"]["ancestor_l0_v2_1"],
+            ancestor_l0_dc_v1_2=verified_l1["lineage"]["parent_l0_dc_v1_2"],
+            parent_c3_v1=dict(
+                verified_l1["lineage"]["c3_v1"],
+                l1_certificate_version=verified_l1["certificate_version"],
+                l1_certificate_sha256=verified_l1["certificate_sha256"],
+            ),
+            c3_v2=dict(
+                revision=C3_L2_REVISION,
+                dir=str(c3_v2_root),
+                manifest_sha256=manifest_sha256,
+                state_sha256=state_sha256,
+                session_id=target_session,
+            ),
+        ),
+        global_budget_snapshot=dict(
+            protocol=PROTOCOL_ID,
+            mode=mode,
+            generations=filtered_generations,
+            revision_blocks=audit_guard.revision_blocks,
+            global_gross_reserved=filtered_gross,
+            global_net_spent=filtered_net,
+            provider_reset_refunded_credits=reset_refunded,
+            effective_gross_reserved=effective_gross,
+        ),
+        readback_verification=dict(
+            polarizer_commands=list(POLARIZER_COMMANDS),
+            pol_readback_atol_deg=POL_READBACK_ATOL_DEG,
+            pol_readback_rtol=0.0,
+            discrete_exact_equality=True,
+            max_abs_discrete_readback_diff=replay_pilot.max_abs_discrete_readback_diff,
+            max_abs_pol_1_readback_diff_deg=replay_pilot.max_abs_pol_readback_diff_deg["pol_1"],
+            max_abs_pol_2_readback_diff_deg=replay_pilot.max_abs_pol_readback_diff_deg["pol_2"],
+            monotonic_timestamps_verified=True,
+            six_channel_headroom_and_floor_verified=True,
+        ),
+        gate_reproduction=dict(
+            original_gate_passed=False,
+            original_stop_reason=caught_reason,
+            epsilon_L=EPSILON_L,
+            cell_bias_threshold=EPSILON_L / 4,
+            max_conditional_bias=l2_materialized["max_conditional_bias"],
+            max_switch_transient=l2_materialized["max_switch_transient"],
+            max_settled_conditional_bias=max_settled_cond_bias,
+            max_first_obs_error=l2_materialized["max_first_obs_error"],
+            max_prediction_error=l2_materialized["max_prediction_error"],
+            censored_near_extinction_max_error_bound=censored_bound,
+            cycle_bias_upper95=l2_materialized["cycle_bias_upper95"],
+            mode_bias=l2_materialized["mode_bias"],
+            operational_low_clipped=False,
+            high_clipped=False,
+            unsupported_reference_extrapolation=False,
+            exceeded_conditional_bias_cells=exceeded_cond_cells,
+            exceeded_switch_transient_cells=exceeded_switch_cells,
+        ),
+        upstream_spectral_monitoring=spectral_monitoring,
+        l2_cadence_diagnostics=tp.get("observed_l2_cadence_diagnostics"),
+        boot_provenance=dict(
+            opening_duration_s=tp.get("opening_duration_s"),
+            pre_opening_s=tp.get("pre_opening_s"),
+            session_boot_s=tp.get("session_boot_s"),
+            block_elapsed_s=tp.get("block_elapsed_s"),
+        ),
+        f_cal_by_branch=l2_materialized["f_cal_by_branch"],
+        theta_0_ir_deg_by_level=l2_materialized["theta_0_ir_deg_by_level"],
+        dark_floor=l2_materialized["dark_floor"],
+        L2=l2_materialized,
+    )
+    cert_payload["certificate_sha256"] = _sha(_canonical_json_bytes(cert_payload))
+    return cert_payload
+
+
+def verify_l2_certificate(
+    certificate: Path | str | dict,
+    c3_v2_dir: Path | str,
+    *,
+    c3_v1_dir: Path | str | None = None,
+    l1_certificate: Path | str | dict | None = None,
+    global_budget_file: Path | str | None = None,
+    ignore_generations: tuple[str, ...] | set[str] = (),
+    mode: str | None = None,
+) -> dict:
+    """Verify L2 evidence certificate self-digest, restricted semantics AND deterministic replay."""
+    c3_v2_root = Path(c3_v2_dir).resolve()
+    c3_v1_root = Path(c3_v1_dir).resolve() if c3_v1_dir is not None else None
+    if isinstance(certificate, (str, Path)):
+        cert_path = Path(certificate).resolve()
+        if cert_path.is_symlink() or not cert_path.is_file():
+            raise ValueError("Missing or invalid L2 certificate file")
+        if cert_path.is_relative_to(c3_v2_root) or (c3_v1_root is not None and cert_path.is_relative_to(c3_v1_root)):
+            raise ValueError("L2 certificate must reside outside sealed C3-v1 and C3-v2 directories")
+        try:
+            cert = json.loads(cert_path.read_text(encoding="utf8"))
+        except Exception as exc:
+            raise ValueError("Malformed L2 certificate JSON") from exc
+    elif isinstance(certificate, dict):
+        cert = json.loads(_encode(certificate))
+    else:
+        raise ValueError("Expected an L2 certificate path or dictionary")
+
+    if (not isinstance(cert, dict)
+            or cert.get("certificate_version") != C3_L2_CERT_VERSION
+            or cert.get("protocol") != PROTOCOL_ID
+            or cert.get("source_calibration_revision") != C3_L2_REVISION
+            or cert.get("acquisition_complete") is not True
+            or cert.get("original_gate_passed") is not False
+            or cert.get("qualified_reference") is not None
+            or cert.get("l2_ready") is not False
+            or cert.get("candidate_reference") != "ir_3_branch_aware"
+            or cert.get("eligible_for_l3_transfer_check") is not True
+            or cert.get("authorized_child_revision") != C3_L3_REVISION
+            or cert.get("authorized_child_blocks") != ["L3"]
+            or not isinstance(cert.get("certificate_sha256"), str)):
+        raise ValueError("Invalid L2 certificate schema, non-null qualified_reference or unauthorized scope")
+    if mode == "live" and cert.get("mode") != "live":
+        raise ValueError("Live C3-v3 requires a live L2 certificate")
+    body = {k: v for k, v in cert.items() if k != "certificate_sha256"}
+    if _sha(_canonical_json_bytes(body)) != cert["certificate_sha256"]:
+        raise ValueError("L2 certificate self-integrity digest mismatch")
+    cert_seed = cert.get("seed", 20261218)
+    if type(cert_seed) is not int or cert_seed < 0:
+        raise ValueError("Invalid seed in L2 certificate")
+    recomputed = certify_l2_from_sealed(
+        c3_v2_root,
+        c3_v1_dir=c3_v1_root,
+        l1_certificate=l1_certificate,
+        global_budget_file=global_budget_file,
+        ignore_generations=ignore_generations,
+        seed=cert_seed,
+    )
+    if cert != recomputed:
+        raise ValueError("L2 certificate disagrees with sealed C3-v2 custody, lineage or replay")
+    return recomputed
+
+
 def _dc_empirical_cadence(parent_root, parent_calibration_rel):
     checkpoint = _checkpoint_path(parent_root, parent_calibration_rel)
     csv_paths = [checkpoint.parent / f"{i:04d}_L0.csv" for i in (1, 2)]
@@ -5479,6 +7082,240 @@ def _c3_v2_materialized_state(guard, previous):
     )
 
 
+def _c3_v3_operating_contract(parent_cal: dict, certified_l1: dict, *,
+                              m: int, discard: int, wait_ms: int,
+                              probe_angle_deg: float, paired_k_values: tuple[int, ...],
+                              l1_qualification: dict) -> dict:
+    if m != 1 or discard != 0 or wait_ms != 0:
+        raise ValueError("C3-v3 requires uniform frames_per_observation=1, discard_frames=0 and settling_wait_ms=0")
+    if float(probe_angle_deg) != C3_L3_PROBE_ANGLE_DEG:
+        raise ValueError(f"C3-v3 requires --probe-angle-deg {C3_L3_PROBE_ANGLE_DEG:g}")
+    parent_contract = parent_cal.get("operating_contract", {})
+    inherited_paired = parent_contract.get("paired_k_values", [1, 10, 12])
+    if list(paired_k_values) != list(inherited_paired):
+        raise ValueError(f"C3-v3 requires inherited paired_k_values={tuple(inherited_paired)}")
+    if (parent_contract.get("version") != C3_V2_CONTRACT_VERSION
+            or parent_contract.get("frames_per_observation") != 1
+            or parent_contract.get("discard_frames_per_change") != 0
+            or parent_contract.get("settling_wait_ms") != 0
+            or parent_contract.get("public_observable") != "vis_3"
+            or parent_contract.get("reference_strategy") != "ir_3_branch_aware"):
+        raise ValueError("Parent C3-v2 observation contract disagrees with C3-v3 requirements")
+    requested = float(probe_angle_deg)
+    quantized = _motor_angle(requested)
+    promotion = dict(l1_qualification["promotion"])
+    quantized_workload = [
+        list(task) for task in _workload_for_contract(
+            dict(version=C3_V3_CONTRACT_VERSION, quantized_probe_angle_deg=quantized)
+        )
+    ]
+    return dict(
+        version=C3_V3_CONTRACT_VERSION,
+        inherited_l1_contract_version=parent_contract.get("inherited_l1_contract_version", "optical-v1"),
+        inherited_l2_contract_version=parent_contract.get("version", C3_V2_CONTRACT_VERSION),
+        inherited_l1_probe_angle_deg=float(parent_contract.get("inherited_l1_probe_angle_deg", 35.0)),
+        probe_angle_amendment=(
+            "Turn-8 R25 & Turn-10 R33: 35.0 -> 30.0 deg (quantized 30.0375 deg) across L2 held-out, "
+            "both ordinary and active L3 diagnostic moves, and versioned C3-v3 workload while "
+            "preserving historical L2 training knots"
+        ),
+        workload_version=C3_V3_WORKLOAD_VERSION,
+        workload=quantized_workload,
+        dc_screen_discard_frames=2,
+        discard_frames_per_change=0,
+        frames_per_observation=1,
+        settling_wait_ms=0,
+        aggregation="mean of consecutive frames after each write group, including shams",
+        dark_correction="subtract detector-specific L1 dark means for transmission ratios",
+        reference_strategy="ir_3_branch_aware",
+        provisional_l3_reference=True,
+        probe_angle_deg=requested,
+        requested_probe_angle_deg=requested,
+        quantized_probe_angle_deg=quantized,
+        symmetric_imposed_deg=float(certified_l1["imposed_deg"]),
+        paired_k_values=list(paired_k_values),
+        recipe_promotion_contract=dict(
+            version=RECIPE_AMENDMENT_VERSION,
+            g255_vis_3_max_settled_cv=.02,
+            other_17_max_settled_cv=.015,
+            max_replicate_delta=.03,
+            historical_dc_rgb_v1_candidate=l1_qualification["parent_results_preserved"]["dc_rgb_v1_candidate"],
+            candidate=promotion,
+            live_authorized=True,
+            authorized_blocks=["L3"],
+        ),
+        public_observable="vis_3",
+    )
+
+
+def _c3_v3_provenance(guard, l1_cert: dict, l2_cert: dict) -> dict:
+    c3_v2_cal = guard.parent_calibration
+    ancestor_cal = guard.ancestor_calibration
+    l0 = ancestor_cal.get("L0", {})
+    inherited = c3_v2_cal.get("provenance_inherited", {})
+    fields = ("clock_valid", "cadence_s", "waits_s", "round_trip_s", "motion_overhead_s", "motion_s_per_deg")
+    if (l0.get("clock_valid") is not True
+            or inherited.get("clock_valid") is not True
+            or not all(k in l0 and inherited.get(k) == l0[k] for k in fields)):
+        raise ValueError("C3-v3 requires verified Run-2 clock and motor provenance through L0-DC-v1.2, C3-v1 and C3-v2")
+    l2_tp = l2_cert["L2"].get("timing_provenance", {})
+    l2_subs = l2_tp.get("submissions", ())
+    l2_overheads = [
+        float(s["wall_s"] - s["device_span_s"]) for s in l2_subs
+        if isinstance(s.get("wall_s"), (int, float)) and isinstance(s.get("device_span_s"), (int, float))
+    ]
+    l2_conservative_req = max(l2_overheads) if l2_overheads else 4.483492921030123
+    l2_boot = l2_tp.get("session_boot_s")
+    out = dict(
+        json.loads(_encode(inherited)),
+        c3_v2_parent_revision=C3_L2_REVISION,
+        c3_v2_parent_dir=str(guard.parent_root),
+        c3_v2_parent_manifest_sha256=guard.lineage["parent_manifest_sha256"],
+        c3_v2_parent_state_sha256=guard.lineage["parent_state_sha256"],
+        c3_v2_parent_session_id=l2_cert["session_id"],
+        c3_v2_session_boot_s=l2_boot,
+        c3_v2_pre_opening_s=l2_tp.get("pre_opening_s"),
+        l2_cadence_diagnostics=l2_tp.get("observed_l2_cadence_diagnostics"),
+        l2_conservative_request_overhead_s=l2_conservative_req,
+        l1_certificate_version=l1_cert["certificate_version"],
+        l1_certificate_sha256=l1_cert["certificate_sha256"],
+        l2_certificate_version=l2_cert["certificate_version"],
+        l2_certificate_sha256=l2_cert["certificate_sha256"],
+    )
+    if l2_boot is not None:
+        out["campaign_startup_estimate_s"] = l2_boot
+    return out
+
+
+def _c3_v3_materialized_state(guard, previous):
+    l1_cert = guard.certified_l1_bundle
+    l2_cert = guard.certified_l2_bundle
+    if l1_cert is None or l2_cert is None:
+        raise ValueError("C3-v3 requires verified L1 and L2 certificate bundles")
+    provenance = _c3_v3_provenance(guard, l1_cert, l2_cert)
+    promotion = promote_dc_recipes_v1_1(guard.dc_parent_calibration)
+    if promotion is None:
+        raise CalibrationStop("Ancestor L0-DC-v1.2 did not qualify under DC-RGB-v1.1")
+    historical_v1 = promote_dc_recipes(guard.dc_parent_calibration)
+    qualification = dict(
+        version=RECIPE_AMENDMENT_VERSION,
+        qualified=True,
+        source_revision=DC_RECOVERY_REVISION,
+        source_manifest_sha256=l1_cert["lineage"]["parent_l0_dc_v1_2"]["manifest_sha256"],
+        source_state_sha256=l1_cert["lineage"]["parent_l0_dc_v1_2"]["state_sha256"],
+        source_session_id=(l1_cert["lineage"]["parent_l0_dc_v1_2"]["session_ids"][-1]
+                           if l1_cert["lineage"]["parent_l0_dc_v1_2"]["session_ids"] else None),
+        ancestor_revision=CALIBRATION_REVISION,
+        ancestor_manifest_sha256=l1_cert["lineage"]["ancestor_l0_v2_1"]["manifest_sha256"],
+        ancestor_state_sha256=l1_cert["lineage"]["ancestor_l0_v2_1"]["state_sha256"],
+        parent_results_preserved=dict(
+            l0_v2_1_qualified=bool(guard.ancestor_calibration["L0"]["qualified"]),
+            l0_dc_v1_2_l0_ready=bool(guard.dc_parent_calibration.get("l0_ready", False)),
+            c3_v1_sealed_status=l1_cert["source_c3_v1"]["sealed_status"],
+            c3_v2_sealed_status=l2_cert["source_c3_v2"]["sealed_status"],
+            c3_v2_original_gate_passed=False,
+            c3_v2_qualified_reference=None,
+            c3_v2_l2_ready=False,
+            dc_rgb_v1_candidate=historical_v1,
+        ),
+        promotion=promotion,
+    )
+    certified_l1 = json.loads(_encode(l1_cert["L1"]))
+    certified_l2 = json.loads(_encode(l2_cert["L2"]))
+    if certified_l2.get("qualified_reference") is not None:
+        raise ValueError("C3-v3 requires certified L2 qualified_reference to remain None")
+    l1_cert_summary = dict(
+        version=l1_cert["certificate_version"],
+        certificate_sha256=l1_cert["certificate_sha256"],
+        certificate_file=str(guard.l1_certificate_path),
+        source_session_id=l1_cert["session_id"],
+        source_manifest_sha256=l1_cert["source_c3_v1"]["manifest_sha256"],
+        source_state_sha256=l1_cert["source_c3_v1"]["state_sha256"],
+        total_raw_frames=l1_cert["source_c3_v1"]["total_raw_frames"],
+        pol_readback_atol_deg=l1_cert["readback_verification"]["pol_readback_atol_deg"],
+        max_abs_pol_1_readback_diff_deg=l1_cert["readback_verification"]["max_abs_pol_1_readback_diff_deg"],
+        max_abs_pol_2_readback_diff_deg=l1_cert["readback_verification"]["max_abs_pol_2_readback_diff_deg"],
+        ready_L1=l1_cert["ready_L1"],
+    )
+    gate_rep = l2_cert["gate_reproduction"]
+    l2_cert_summary = dict(
+        version=l2_cert["certificate_version"],
+        certificate_sha256=l2_cert["certificate_sha256"],
+        certificate_file=str(guard.l2_certificate_path),
+        source_session_id=l2_cert["session_id"],
+        source_manifest_sha256=l2_cert["source_c3_v2"]["manifest_sha256"],
+        source_state_sha256=l2_cert["source_c3_v2"]["state_sha256"],
+        total_raw_frames=l2_cert["source_c3_v2"]["total_raw_frames"],
+        acquisition_complete=l2_cert["acquisition_complete"],
+        original_gate_passed=l2_cert["original_gate_passed"],
+        qualified_reference=l2_cert["qualified_reference"],
+        l2_ready=l2_cert["l2_ready"],
+        candidate_reference=l2_cert["candidate_reference"],
+        eligible_for_l3_transfer_check=l2_cert["eligible_for_l3_transfer_check"],
+        authorized_child_revision=l2_cert["authorized_child_revision"],
+        authorized_child_blocks=list(l2_cert["authorized_child_blocks"]),
+        max_conditional_bias=gate_rep["max_conditional_bias"],
+        max_switch_transient=gate_rep["max_switch_transient"],
+        max_settled_conditional_bias=gate_rep["max_settled_conditional_bias"],
+        max_first_obs_error=gate_rep["max_first_obs_error"],
+        max_prediction_error=gate_rep["max_prediction_error"],
+    )
+    default_paired = tuple(guard.parent_calibration.get("operating_contract", {}).get("paired_k_values", (1, 10, 12)))
+    versioned_contract = _c3_v3_operating_contract(
+        guard.parent_calibration, certified_l1, m=1, discard=0, wait_ms=0,
+        probe_angle_deg=C3_L3_PROBE_ANGLE_DEG, paired_k_values=default_paired,
+        l1_qualification=qualification,
+    )
+    guard.state.update(
+        l1_entry_ready=True,
+        l1_certified=True,
+        l2_evidence_certified=True,
+        l2_ready=False,
+        recipe_promotion_version=RECIPE_AMENDMENT_VERSION,
+        operating_contract_version=C3_V3_CONTRACT_VERSION,
+    )
+    if previous:
+        if (previous.get("calibration_revision") != C3_L3_REVISION
+                or previous.get("recipes") != list(DC_CANDIDATES)
+                or previous.get("l1_entry_ready") is not True
+                or previous.get("l1_certified") is not True
+                or previous.get("l2_evidence_certified") is not True
+                or previous.get("l2_ready") is not False
+                or previous.get("L2", {}).get("qualified_reference") is not None
+                or previous.get("l1_certificate_summary", {}).get("certificate_sha256") != l1_cert["certificate_sha256"]
+                or previous.get("l2_certificate_summary", {}).get("certificate_sha256") != l2_cert["certificate_sha256"]):
+            raise CalibrationStop("Resumed C3-v3 checkpoint lost L1/L2 certification or violated L2 non-qualification")
+        merged = dict(previous)
+        merged.setdefault("provenance_inherited", provenance)
+        merged.setdefault("l1_entry_qualification", qualification)
+        merged.setdefault("l1_certificate_summary", l1_cert_summary)
+        merged.setdefault("l2_certificate_summary", l2_cert_summary)
+        merged.setdefault("L1", certified_l1)
+        merged.setdefault("L2", certified_l2)
+        merged.setdefault("operating_contract", versioned_contract)
+        if "session_boot_s" not in merged and provenance.get("campaign_startup_estimate_s") is not None:
+            merged["session_boot_s"] = provenance["campaign_startup_estimate_s"]
+        return merged
+    materialized = dict(
+        calibration_revision=C3_L3_REVISION,
+        recipes=list(DC_CANDIDATES),
+        provenance_inherited=provenance,
+        l1_entry_qualification=qualification,
+        l1_certificate_summary=l1_cert_summary,
+        l2_certificate_summary=l2_cert_summary,
+        l1_entry_ready=True,
+        l1_certified=True,
+        l2_evidence_certified=True,
+        l2_ready=False,
+        L1=certified_l1,
+        L2=certified_l2,
+        operating_contract=versioned_contract,
+    )
+    if provenance.get("campaign_startup_estimate_s") is not None:
+        materialized["session_boot_s"] = provenance["campaign_startup_estimate_s"]
+    return materialized
+
+
 def _operating_contract(m, discard, wait_ms, probe, paired):
     if type(m) is not int or m not in (1, 4, 6, 9):
         raise ValueError("frames_per_observation must be 1, 4, 6 or 9")
@@ -5558,11 +7395,13 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
               full_detector_grid: bool = False, recipes=None, provider_recovery_note: str | None = None,
               discard_frames: int = 0, settling_wait_ms: int = 0, probe_angle_deg: float = 45.,
               paired_k_values: tuple[int, ...] = (1, 4), reference_mode: str = "auto",
-              l1_certificate: Path | str | None = None):
+              l1_certificate: Path | str | None = None,
+              l2_certificate: Path | str | None = None):
     """Run one capped pilot. A live account is accessed only after explicit opt-in."""
     guard = CreditGuard(max_credits, calibration_revision=calibration_revision,
                         provider_recovery_note=provider_recovery_note,
-                        l1_certificate=l1_certificate)
+                        l1_certificate=l1_certificate,
+                        l2_certificate=l2_certificate)
     contract = _operating_contract(frames_per_observation, discard_frames, settling_wait_ms,
                                    probe_angle_deg, paired_k_values)
     if reference_mode not in ("auto", "vis_fallback"):
@@ -5601,6 +7440,25 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
         if reference_mode != "auto":
             raise ValueError(f"{calibration_revision} requires --reference-mode auto (ir_3_branch_aware only)")
         recipes = list(DC_CANDIDATES)
+    elif guard.c3_l3_rev:
+        if (queue or wind_chamber_id is not None or full_detector_grid
+                or list(blocks or ()) != ["L3"]):
+            raise ValueError(
+                f"{calibration_revision} requires --blocks L3 only, without --queue, "
+                "--wind-chamber-id or --full-detector-grid"
+            )
+        if not isinstance(recipes, (list, tuple)) or tuple(recipes) != DC_CANDIDATES:
+            raise ValueError(f"{calibration_revision} requires exact ordered recipes ('G255', 'B255', 'C255')")
+        if frames_per_observation != 1 or discard_frames != 0 or settling_wait_ms != 0:
+            raise ValueError(
+                f"{calibration_revision} requires uniform frames_per_observation=1, "
+                "discard_frames=0 and settling_wait_ms=0"
+            )
+        if float(probe_angle_deg) != C3_L3_PROBE_ANGLE_DEG:
+            raise ValueError(f"{calibration_revision} requires --probe-angle-deg {C3_L3_PROBE_ANGLE_DEG:g}")
+        if reference_mode != "auto":
+            raise ValueError(f"{calibration_revision} requires --reference-mode auto (frozen ir_3_branch_aware only)")
+        recipes = list(DC_CANDIDATES)
     elif recipes is not None:
         # Current live L0 qualifies only the same-spectrum intensity grid.
         if (mode != "dry-run" or guard.dc or not isinstance(recipes, (list, tuple))
@@ -5618,12 +7476,13 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     live = mode == "live"
     if live and (confirm_live is not True or not light_chamber_id or adapter is not None):
         raise ValueError("Live execution requires confirmation and a light chamber ID")
-    if live and (guard.c3_rev or guard.c3_l2_rev) and light_chamber_id != "lt-aeon-dlpv":
+    if live and (guard.c3_rev or guard.c3_l2_rev or guard.c3_l3_rev) and light_chamber_id != "lt-aeon-dlpv":
         raise ValueError(f"Live {calibration_revision} requires light_chamber_id='lt-aeon-dlpv'")
     if not live and adapter is not None and not isinstance(adapter, MockChamberAdapter):
         raise ValueError("Dry-run requires an offline mock adapter")
     light = light_chamber_id or "mock-light-mk2"
-    wind = wind_chamber_id if live or guard.dc or guard.c3_rev or guard.c3_l2_rev else wind_chamber_id or "mock-wind-mk2"
+    wind = (wind_chamber_id if (live or guard.dc or guard.c3_rev or guard.c3_l2_rev or guard.c3_l3_rev)
+            else wind_chamber_id or "mock-wind-mk2")
     allowed = QUEUE_BLOCKS if queue else tuple(CAPS)
     if blocks is None:
         blocks = [b for b in allowed if wind or not b.startswith("W")]
@@ -5643,6 +7502,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             raise BudgetStop("L1 has already been reserved for this calibration revision")
         if guard.c3_l2_rev and "L2" in selected and guard.l2_reserved():
             raise BudgetStop("L2 has already been reserved for this calibration revision")
+        if guard.c3_l3_rev and "L3" in selected and guard.l3_reserved():
+            raise BudgetStop("L3 has already been reserved for this calibration revision")
         if guard.dc:
             provenance = _dc_provenance(guard, live, light)
         if guard.c3_rev:
@@ -5662,6 +7523,17 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             )
         if guard.c3_l2_rev:
             contract = _c3_v2_operating_contract(
+                guard.parent_calibration,
+                previous["L1"],
+                m=frames_per_observation,
+                discard=discard_frames,
+                wait_ms=settling_wait_ms,
+                probe_angle_deg=probe_angle_deg,
+                paired_k_values=paired_k_values,
+                l1_qualification=previous["l1_entry_qualification"],
+            )
+        if guard.c3_l3_rev:
+            contract = _c3_v3_operating_contract(
                 guard.parent_calibration,
                 previous["L1"],
                 m=frames_per_observation,
@@ -5699,7 +7571,19 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
         caps_map = ({"L0": DC_CAP} if guard.dc
                     else {"L1": C3_CAP} if guard.c3_rev
                     else {"L2": C3_L2_CAP} if guard.c3_l2_rev
+                    else {"L3": C3_L3_CAP} if guard.c3_l3_rev
                     else CAPS)
+        active_workload = _workload_for_contract(contract)
+        design_meta = dict(
+            workload=[list(task) for task in active_workload],
+            headroom=HEADROOM,
+            reference_bias=EPSILON_L/4,
+            washout_bias=EPSILON_L/4,
+            pressure_match_pa=_MATCH_PA,
+            cleanup_margin_s=guard.cleanup_margin,
+        )
+        if guard.c3_l3_rev:
+            design_meta["workload_version"] = C3_V3_WORKLOAD_VERSION
         result = dict(protocol=PROTOCOL_ID, mode=mode, status="interrupted", queue=queue, **guard.lineage,
                       output_dir=str(custody.root), selected=selected, max_credits=max_credits,
                       reserved_credits=0, credits_spent=None if live else 0, blocks={}, skipped={},
@@ -5708,10 +7592,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                       seed_commitment=_sha(str(seed).encode()), epsilon_L=EPSILON_L,
                       frames_per_observation=frames_per_observation, recipes=recipes, operating_contract=contract,
                       full_detector_grid=full_detector_grid, reference_mode=reference_mode,
-                      design=dict(workload=[list(task) for task in WORKLOAD],
-                                  headroom=HEADROOM, reference_bias=EPSILON_L/4,
-                                  washout_bias=EPSILON_L/4, pressure_match_pa=_MATCH_PA,
-                                  cleanup_margin_s=guard.cleanup_margin),
+                      design=design_meta,
                       software=dict(python=platform.python_version(), causalchamber=version("causalchamber"),
                                     numpy=np.__version__, pandas=pd.__version__, scipy=version("scipy"),
                                     runner_sha256=_sha(Path(__file__).read_bytes())))
@@ -5744,9 +7625,26 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             if "session_boot_s" in previous:
                 result["session_boot_s"] = previous["session_boot_s"]
             result["software"]["dc_screen_sha256"] = _sha(Path(__file__).with_name("dc_screen.py").read_bytes())
+        if guard.c3_l3_rev:
+            result.update(
+                provenance_inherited=previous["provenance_inherited"],
+                l1_entry_qualification=previous["l1_entry_qualification"],
+                l1_certificate_summary=previous["l1_certificate_summary"],
+                l2_certificate_summary=previous["l2_certificate_summary"],
+                l1_entry_ready=True,
+                l1_certified=True,
+                l2_evidence_certified=True,
+                l2_ready=False,
+                l0_ready=False,
+                automatic_retries=0,
+            )
+            if "session_boot_s" in previous:
+                result["session_boot_s"] = previous["session_boot_s"]
+            result["software"]["dc_screen_sha256"] = _sha(Path(__file__).with_name("dc_screen.py").read_bytes())
         if not live:
             if adapter is None:
-                adapter = MockChamberAdapter(seed=seed)
+                default_profile = "c3_lt_aeon_dlpv" if guard.c3_l3_rev else "default"
+                adapter = MockChamberAdapter(seed=seed, hardware_profile=default_profile)
             if parent_dir:
                 adapter.resume_wallet(guard.lineage["starting_wallet_credits"] - guard.totals()["global_net_spent"])
             result["mock"] = {k: getattr(adapter, k) for k in
@@ -5762,7 +7660,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             # budget and hardware. Never carry over accounting or attempt ledgers.
             result.update({b: previous[b] for b in ACTIONS if b in previous})
             for key in ("provenance_inherited", "l1_entry_qualification", "l1_certificate_summary",
-                        "l1_entry_ready", "l1_certified", "session_boot_s"):
+                        "l2_certificate_summary", "l1_entry_ready", "l1_certified",
+                        "l2_evidence_certified", "l2_ready", "session_boot_s"):
                 if key in previous and key not in result:
                     result[key] = previous[key]
             if "calibration" in guard.state:
@@ -5826,7 +7725,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                     result.setdefault("interruption", "WalletReconciliationFailed")
             promotable = result["status"] != "interrupted" and result.get("wallet_reconciled") is True
             result["l0_ready"] = promotable and _ready(result, "L0")
-            if guard.c3_rev or guard.c3_l2_rev:
+            if guard.c3_rev or guard.c3_l2_rev or guard.c3_l3_rev:
                 result["l1_entry_ready"] = promotable and _l1_entry_qualified(result)
                 guard.state["l1_entry_ready"] = result["l1_entry_ready"]
             if guard.c3_l2_rev:
@@ -5834,6 +7733,18 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                 guard.state["l1_certified"] = result["l1_certified"]
                 result["l2_ready"] = promotable and _ready(result, "L2")
                 guard.state["l2_ready"] = result["l2_ready"]
+            if guard.c3_l3_rev:
+                result["l1_certified"] = promotable and result["l1_entry_ready"] and _ready(result, "L1")
+                guard.state["l1_certified"] = result["l1_certified"]
+                result["l2_evidence_certified"] = (
+                    promotable
+                    and result["l1_certified"]
+                    and result.get("l2_certificate_summary", {}).get("version") == C3_L2_CERT_VERSION
+                    and result.get("L2", {}).get("qualified_reference") is None
+                )
+                guard.state["l2_evidence_certified"] = result["l2_evidence_certified"]
+                result["l2_ready"] = False
+                guard.state["l2_ready"] = False
             result["cumulative_wallet_delta"] = guard.wallet_delta
             result.update(guard.totals())
             guard.persist()
