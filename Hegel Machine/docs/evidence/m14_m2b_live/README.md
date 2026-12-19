@@ -1,6 +1,6 @@
 # M2-B live development pilot · custodian-verified public derivative
 
-**Development reporting only, G2 closed.** The primary paired difference (`G_11_formal` vs `G_11_demand_blind`) across the `N = 8` coupled-theory development families was +24 total (+3.0 per source family), with exact two-sided sign-flip `p = 0.625` (paired 95% `t`-CI `[-4.094, 10.094]`, bootstrap 95% CI `[-3.0, 7.5]`). All +24 of the net positive contrast arose on equality-lifted forks (`F2`, `F4`, `F6`; direct/direct forks contributed `0`). This package is strictly a sanitized reporting derivative and confers no authority to execute any live model call or unseal any holdout.
+**Development reporting only, G2 closed.** The primary paired difference (`G_11_formal` vs `G_11_demand_blind`) across the `N = 8` coupled-theory development families was +24 total (+3.0 per source family), with exact two-sided sign-flip `p = 0.625` (paired 95% `t`-CI `[-4.094, 10.094]`, bootstrap 95% CI `[-3.0, 7.5]`). Across eight development families, the formal arm gained 12 units each on F2, F4 and F6 and lost 12 on F8. The two lifted/lifted wins on F2 and F6 account for the net +24. The mixed pairs F4 and F8 cancel. The direct/direct families F1 and F3 both selected the same fork across controllers and contributed zero. This package is strictly a sanitized reporting derivative and confers no authority to execute any live model call or unseal any holdout.
 
 ## Provenance and Custodian Verification
 
