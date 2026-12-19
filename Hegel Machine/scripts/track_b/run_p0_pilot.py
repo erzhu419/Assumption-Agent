@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 
 DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1", "L0-DC-v1.2")
+C3_REVISION = "C3-v1"
+C3_RECIPES = ("G255", "B255", "C255")
+C3_CAP = 110
 PILOT_DIR = Path("workflow/02_p0_pilot")
 GLOBAL_BUDGET_FILE = "pilot_global_budget.json"
 
@@ -23,7 +26,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     """Validate launch arguments before constructing a chamber adapter."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
-    parser.add_argument("--calibration-revision", choices=("L0-v2.1", *DC_REVISIONS), default="L0-v2.1")
+    parser.add_argument("--calibration-revision", choices=("L0-v2.1", *DC_REVISIONS, C3_REVISION), default="L0-v2.1")
     parser.add_argument("--out-dir", type=Path, help="Defaults to workflow/02_p0_pilot/dry_run or live")
     parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
     parser.add_argument("--global-budget-file", type=Path,
@@ -95,10 +98,22 @@ def parse_args(argv=None) -> argparse.Namespace:
 
     revision = args.calibration_revision
     dc = revision in DC_REVISIONS
+    c3 = revision == C3_REVISION
     if dc and (blocks != ["L0"] or args.queue or args.wind_chamber_id is not None):
         parser.error(f"{revision} requires --blocks L0 only, without --queue or --wind-chamber-id")
+    if c3:
+        if blocks != ["L1"] or args.queue or args.wind_chamber_id is not None or args.full_detector_grid:
+            parser.error(f"{revision} requires --blocks L1 only, without --queue, --wind-chamber-id or --full-detector-grid")
+        if args.max_credits > C3_CAP:
+            parser.error(f"{revision} requires --max-credits <= {C3_CAP}")
+        if not args.parent_dir:
+            parser.error(f"{revision} requires --parent-dir for the sealed L0-DC-v1.2 generation")
+        if tuple(args.recipes or ()) != C3_RECIPES:
+            parser.error(f"{revision} requires --recipes G255 B255 C255 in exact order")
+        if args.frames_per_observation != 1 or args.discard_frames != 0 or args.settling_wait_ms != 0:
+            parser.error(f"{revision} requires uniform frames_per_observation=1, discard_frames=0 and settling_wait_ms=0")
     live = args.mode == "live"
-    if dc and not live and args.global_budget_file is None:
+    if (dc or c3) and not live and args.global_budget_file is None:
         parser.error(f"{revision} dry runs require an isolated --global-budget-file")
     if live:
         if revision == "L0-DC-v1.2" and not args.provider_recovery_note:
@@ -107,6 +122,8 @@ def parse_args(argv=None) -> argparse.Namespace:
             parser.error(f"Live {revision} requires --parent-dir for the registered L0-v2.1 generation")
         if not args.light_chamber_id:
             parser.error("Live mode requires --light-chamber-id")
+        if c3 and args.light_chamber_id != "lt-aeon-dlpv":
+            parser.error(f"Live {revision} requires --light-chamber-id lt-aeon-dlpv")
         # Locate the campaign even with an explicit registry or no output path.
         candidates = (PILOT_DIR, Path(__file__).resolve().parents[3] / PILOT_DIR)
         registered = next((d for d in candidates if (d / GLOBAL_BUDGET_FILE).is_file()), None)
@@ -117,14 +134,15 @@ def parse_args(argv=None) -> argparse.Namespace:
                 parser.error("Live output outside the pilot directory requires --global-budget-file")
             args.global_budget_file = directory / GLOBAL_BUDGET_FILE
         _pilot_module().require_live_budget(args.out_dir, args.light_chamber_id, args.global_budget_file)
+        live_recipes_allowed = c3 and tuple(args.recipes or ()) == C3_RECIPES
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
                 or args.mock_slowdown != 1 or args.mock_hardware_profile != "default"
-                or args.mock_cv != .012 or args.recipes):
+                or args.mock_cv != .012 or (args.recipes and not live_recipes_allowed)):
             parser.error("Mock controls require --mode dry-run")
         if not args.confirm_live:
             if not sys.stdin.isatty():
                 parser.error("Noninteractive live mode requires --confirm-live")
-            limit = min(60, args.max_credits) if dc else args.max_credits
+            limit = min(60, args.max_credits) if dc else min(C3_CAP, args.max_credits) if c3 else args.max_credits
             phrase = f"LIVE {limit}"
             print(f"Live pilot on {args.light_chamber_id} with wind chamber "
                   f"{args.wind_chamber_id or 'disabled'} may spend up to {limit} credits.")
@@ -137,6 +155,29 @@ def parse_args(argv=None) -> argparse.Namespace:
 
     args.blocks = blocks
     return args
+
+
+def _qualified_complete(pilot, result) -> bool:
+    if (result.get("status") != "complete"
+            or result.get("acquisition_status") != "complete"
+            or result.get("wallet_reconciled") is not True):
+        return False
+    if "L0_DC" in result:
+        return result["L0_DC"].get("screen_qualified") is True
+    for block in result.get("selected", ()):
+        if block in ("L0", "L1", "L2", "W0", "W1") and not pilot._ready(result, block):
+            return False
+        if block == "L3" and not result.get("L3", {}).get("cheapest_primitive"):
+            return False
+        if block == "L4":
+            l4 = result.get("L4", {})
+            if l4.get("s_0") is None or l4.get("gamma_star") is None:
+                return False
+        if block == "W2":
+            rounds = result.get("W2", {}).get("rounds", ())
+            if len(rounds) != 2 or not all(r.get("complete") for r in rounds):
+                return False
+    return True
 
 
 def main(argv=None) -> int:
@@ -176,7 +217,7 @@ def main(argv=None) -> int:
           f"Output in {result['output_dir']}.")
     if result["reserve"].get("status") == "skipped_not_needed":
         print("Reserve: skipped_not_needed (0 credits spent)")
-    return int(result["status"] == "interrupted")
+    return 0 if _qualified_complete(pilot, result) else 1
 
 
 if __name__ == "__main__":

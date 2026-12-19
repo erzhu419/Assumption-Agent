@@ -892,7 +892,7 @@ def pilot_from_calibration(data: dict, seed: int) -> Pilot:
     """
     if not isinstance(data, dict) or data.get("protocol", PROTOCOL_ID) != PROTOCOL_ID:
         raise ValueError("Pilot protocol mismatch")
-    timing, reference = data.get("L0", {}), data.get("L2", {})
+    timing, reference = (data.get("L0") or data.get("provenance_inherited", {})), data.get("L2", {})
     optics, probes, routine = data.get("L1"), data.get("L3"), data.get("L4")
     contract = data.get("operating_contract", {})
     if not all(isinstance(section, dict) for section in

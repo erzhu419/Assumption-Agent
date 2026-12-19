@@ -66,6 +66,21 @@ DC_RECOVERY_REASON = (
     "L0-DC-v1.2 requires confirmed provider recovery before live launch. A ready poll is insufficient.")
 DC_REASONS = {DC_REVISION: DC_REASON, DC_RETRY_REVISION: DC_RETRY_REASON,
               DC_RECOVERY_REVISION: DC_RECOVERY_REASON}
+C3_REVISION = "C3-v1"
+C3_CAP = 110
+C3_GROSS_CEILING = 490
+C3_NET_CEILING = 270
+C3_REASON = (
+    "Turn-6 pre-L1 promotion under DC-RGB-v1.1 from sealed L0-DC-v1.2 session "
+    "7eef644e-b293-4ab7-b0d7-2334e4d50044 (alpha_hw=0.4008, spread=0.0085 < 0.02, "
+    "ir_3 invariance <=0.41%, G255 vis_3 pooled CV 1.692% <= 2.0%, other 17 channels <= 1.5%, "
+    "uniform m=1, discard=0, wait=0). Authorizes L1 exclusively up to 110 gross credits."
+)
+DC_RECOVERY_SESSION_ID = "7eef644e-b293-4ab7-b0d7-2334e4d50044"
+DC_RECOVERY_MANIFEST_SHA256 = "c96560b5b02019e018e16835a7880f1aa2cf201730c0904e5984f9c799ed3554"
+DC_RECOVERY_STATE_SHA256 = "e3e281a84e05f839d8e6b35b58c4fb811a8e83271b748604866b73873f525e6c"
+DC_EMPIRICAL_CADENCE_NO_INTERVENTION_S = 0.11031
+DC_EMPIRICAL_CADENCE_INTERVENTION_S = 0.12801
 CAPS = {"L0": 110, "L1": 110, "L2": 130, "L3": 120, "L4": 160,
         "W0": 100, "W1": 100, "W2": 90, "Reserve": 100}
 QUEUE_BLOCKS = ("L0", "L1", "L2", "W0")
@@ -180,8 +195,9 @@ def _verified_custody(checkpoint, state, mode, expected_digest=None):
     return digest, seal, calibration
 
 
-def _parent_lineage(parent, mode, global_path, *, dc=False):
+def _parent_lineage(parent, mode, global_path, *, dc=False, c3=False):
     """Read the sealed evidence and cross-check the mutable parent checkpoint."""
+    extended = dc or c3
     state_bytes = (parent / BUDGET_FILE).read_bytes()
     state = json.loads(state_bytes)
     if state.get("wallet_reconciled") is False or not state.get("calibration"):
@@ -202,20 +218,25 @@ def _parent_lineage(parent, mode, global_path, *, dc=False):
         starting = next(row["credits"] for row in events if row["event"] == "preflight")
     if "global_budget_file" in calibration:
         original = Path(calibration["global_budget_file"])
-        if (not original.is_file() or (original != global_path and not (dc and mode == "dry-run"))
+        if (not original.is_file() or (original != global_path and not (extended and mode == "dry-run"))
                 or state.get("global_budget_file") != str(original)):
             raise ValueError("A registered parent requires its original global budget")
     sessions = [row["session_id"] for row in events if row["event"] == "session"]
     lineage = dict(parent_dir=str(parent), parent_manifest_sha256=digest,
                    parent_chamber_id=state["light"], parent_runner_sha256=calibration["software"]["runner_sha256"],
                    parent_session_ids=sessions, starting_wallet_credits=starting)
-    if dc:
+    if extended:
         for key in ("global_gross_reserved", "global_net_spent", "parent_dir", "parent_manifest_sha256",
                     "parent_session_ids", "calibration_revision"):
             if state.get(key) != calibration.get(key):
                 raise ValueError("Parent lineage disagrees with sealed calibration")
         attempts = [a["session_id"] for b in calibration["blocks"].values()
                     for a in b["attempts"] if a.get("session_id")]
+        if c3 and (not attempts or attempts != sessions):
+            raise ValueError("Parent session ledger disagrees with events")
+        if c3 and (mode == "live" or calibration.get("parent_manifest_sha256") == RUN2_MANIFEST_SHA256):
+            if attempts != [DC_RECOVERY_SESSION_ID]:
+                raise ValueError("Unexpected L0-DC-v1.2 parent session ID")
         ids = [*calibration.get("parent_session_ids", []), *attempts, *sessions]
         if RUN2_SESSION_ID in attempts and lineage["parent_manifest_sha256"] != RUN2_MANIFEST_SHA256:
             raise ValueError("Run-2 custody manifest digest mismatch")
@@ -325,12 +346,17 @@ class CreditGuard:
     provider_recovery_note: str | None = None
 
     def __post_init__(self):
-        if self.calibration_revision not in (CALIBRATION_REVISION, *DC_REVISIONS):
+        if self.calibration_revision not in (CALIBRATION_REVISION, *DC_REVISIONS, C3_REVISION):
             raise ValueError("Unknown calibration revision")
         self.dc = self.calibration_revision in DC_REVISIONS
+        self.c3_rev = self.calibration_revision == C3_REVISION
         self.parent_calibration = {}
+        self.ancestor_calibration = {}
+        self.parent_root = None
         if type(self.max_credits) is not int or not 1 <= self.max_credits <= 1000:
             raise ValueError("Credit limit must be an integer from 1 to 1000")
+        if self.c3_rev and self.max_credits > C3_CAP:
+            raise ValueError(f"{C3_REVISION} credit limit must be an integer from 1 to {C3_CAP}")
         if not math.isfinite(self.cleanup_margin) or self.cleanup_margin <= 0:
             raise ValueError("Invalid cleanup margin")
         self.committed = 0
@@ -350,6 +376,10 @@ class CreditGuard:
             self.lineage.update(amendment_reason=DC_REASONS[self.calibration_revision],
                                 dc_gross_ceiling=DC_GROSS_CEILINGS[self.calibration_revision],
                                 dc_net_ceiling=DC_NET_CEILING)
+        if self.c3_rev:
+            self.lineage.update(amendment_reason=C3_REASON,
+                                c3_gross_ceiling=C3_GROSS_CEILING,
+                                c3_net_ceiling=C3_NET_CEILING)
         if self.calibration_revision == DC_RECOVERY_REVISION and self.provider_recovery_note is not None:
             if not isinstance(self.provider_recovery_note, str) or not self.provider_recovery_note.strip():
                 raise ValueError("Expected a non-empty --provider-recovery-note")
@@ -361,6 +391,7 @@ class CreditGuard:
         self._queued_l0 = False
         root = Path(directory).resolve()
         parent = Path(parent_dir).resolve() if parent_dir is not None else None
+        self.parent_root = parent
         if self.dc and mode == "live":
             if self.calibration_revision != DC_RECOVERY_REVISION:
                 raise BudgetStop("Historical DC revisions are permanently locked")
@@ -368,7 +399,12 @@ class CreditGuard:
                 raise ValueError("Live L0-DC-v1.2 requires a non-empty --provider-recovery-note")
             if not parent or light != "lt-aeon-dlpv" or wind or self.cleanup_margin != 6.:
                 raise ValueError("Live L0-DC-v1.2 requires the registered Run-2 parent and lt-aeon-dlpv")
-        if self.dc and mode == "dry-run" and global_budget_file is None:
+        if self.c3_rev:
+            if not parent or wind or self.cleanup_margin != 6.:
+                raise ValueError("C3-v1 requires a sealed L0-DC-v1.2 --parent-dir without wind and a 6 s cleanup margin")
+            if mode == "live" and light != "lt-aeon-dlpv":
+                raise ValueError("Live C3-v1 requires lt-aeon-dlpv")
+        if (self.dc or self.c3_rev) and mode == "dry-run" and global_budget_file is None:
             raise ValueError(f"{self.calibration_revision} dry runs require an isolated --global-budget-file")
         if mode == "live":
             global_budget_file = require_live_budget(root, light, global_budget_file)
@@ -395,8 +431,28 @@ class CreditGuard:
             if self.global_path:
                 self.global_fd = locks.enter_context(_budget_lock(self.global_path.parent))
             if parent:
-                lineage, self.parent_calibration = _parent_lineage(parent, mode, self.global_path, dc=self.dc)
+                parent_opts = {"c3": True} if self.c3_rev else {}
+                lineage, self.parent_calibration = _parent_lineage(
+                    parent, mode, self.global_path, dc=self.dc, **parent_opts)
                 self.lineage.update(lineage)
+                if self.c3_rev:
+                    if (mode == "live" or (light and light != "mock-light-mk2")) and lineage["parent_chamber_id"] != light:
+                        raise ValueError("C3-v1 chamber disagrees with sealed L0-DC-v1.2 parent")
+                    if self.parent_calibration.get("calibration_revision") != DC_RECOVERY_REVISION:
+                        raise ValueError("C3-v1 requires a sealed L0-DC-v1.2 parent")
+                    ancestor_dir = self.parent_calibration.get("parent_dir")
+                    if not ancestor_dir:
+                        raise ValueError("C3-v1 parent is missing its L0-v2.1 ancestor lineage")
+                    ancestor_path = Path(ancestor_dir).resolve()
+                    if root.is_relative_to(ancestor_path) or self.global_path.is_relative_to(ancestor_path):
+                        raise ValueError("Ancestor evidence must remain read-only")
+                    ancestor_lineage, self.ancestor_calibration = _parent_lineage(
+                        ancestor_path, mode, self.global_path, dc=True)
+                    if (self.ancestor_calibration.get("calibration_revision") != CALIBRATION_REVISION
+                            or ancestor_lineage["parent_manifest_sha256"] != self.parent_calibration.get("parent_manifest_sha256")
+                            or ancestor_lineage["parent_state_sha256"] != self.parent_calibration.get("parent_state_sha256")
+                            or ancestor_lineage["parent_chamber_id"] != lineage["parent_chamber_id"]):
+                        raise ValueError("C3-v1 ancestor L0-v2.1 lineage mismatch")
             self.dir_fd = (self.global_fd if self.global_path and self.global_path.parent == root
                            else locks.enter_context(_budget_lock(root)))
             self.state = dict(protocol=PROTOCOL_ID, mode=mode, light=light, wind=wind, **self.lineage)
@@ -444,6 +500,12 @@ class CreditGuard:
                         source_net = source.get("global_net_spent", source["cumulative_wallet_delta"])
                         gross = max(self.other_gross, source_gross)
                         net = max(self.other_net, source_net)
+                    elif self.c3_rev:
+                        source = self.parent_calibration
+                        source_gross = source.get("global_gross_reserved", source["cumulative_reserved_credits"])
+                        source_net = source.get("global_net_spent", source["cumulative_wallet_delta"])
+                        gross = max(self.state.get("prior_reserved_credits", self.other_gross), source_gross)
+                        net = max(self.state.get("prior_wallet_spent", self.other_net), source_net)
                     else:
                         # Resumable generations retain their original starting totals.
                         gross = self.state.get("prior_reserved_credits", self.other_gross)
@@ -462,7 +524,26 @@ class CreditGuard:
                         or self.lineage.get("expected_wallet_before_generation") != 883
                         or not all("L0" in self.revision_blocks.get(rev, {}) for rev in DC_REVISIONS[:2])):
                     raise ValueError("Unverified L0-DC-v1.2 parent, prior reservations or wallet history")
-            yield self._previous()
+            if self.c3_rev and not self.l1_reserved():
+                if (self.other_gross + self.max_credits > C3_GROSS_CEILING
+                        or self.other_net + self.max_credits > C3_NET_CEILING):
+                    raise ValueError("Prior reservations or spending exceed C3-v1 global release ceilings")
+                if mode == "live":
+                    if (self.lineage.get("parent_manifest_sha256") != DC_RECOVERY_MANIFEST_SHA256
+                            or self.lineage.get("parent_state_sha256") != DC_RECOVERY_STATE_SHA256
+                            or self.parent_calibration.get("parent_manifest_sha256") != RUN2_MANIFEST_SHA256
+                            or DC_RECOVERY_SESSION_ID not in self.lineage.get("parent_session_ids", ())
+                            or RUN2_SESSION_ID not in self.lineage.get("parent_session_ids", ())
+                            or self.other_gross != 380 or self.other_net != 160
+                            or self.provider_reset_refunded_credits != 120
+                            or self.lineage.get("expected_wallet_before_generation") != 840
+                            or not all("L0" in self.revision_blocks.get(rev, {})
+                                       for rev in (CALIBRATION_REVISION, *DC_REVISIONS))):
+                        raise ValueError("Unverified C3-v1 parent, prior reservations or wallet history")
+            previous = self._previous()
+            if self.c3_rev:
+                previous = _c3_materialized_state(self, previous)
+            yield previous
 
     def _index_reservations(self, directory, state):
         # The original, unversioned Run 1 counts toward gross and net only.
@@ -473,8 +554,8 @@ class CreditGuard:
             if not reserved:
                 continue
             owners = self.revision_blocks.setdefault(revision, {}).setdefault(block, {})
-            if block == "L0" and owners and directory not in owners:
-                raise ValueError("Duplicate L0 reservations for one calibration revision")
+            if (block == "L0" or (revision == C3_REVISION and block == "L1")) and owners and directory not in owners:
+                raise ValueError(f"Duplicate {block} reservations for one calibration revision")
             owners[directory] = reserved
 
     def _provider_reset_refund(self, directory, entry, state, mode):
@@ -523,15 +604,16 @@ class CreditGuard:
         """Count each directory once, refusing missing or diverged checkpoints."""
         self.registry = dict(protocol=PROTOCOL_ID, mode=mode, generations={})
         original = self.parent_calibration.get("global_budget_file")
+        extended = self.dc or self.c3_rev
         if self.global_path.exists():
-            # A byte-for-byte copy of the parent's registry may seed a DC
+            # A byte-for-byte copy of the parent's registry may seed a DC/C3
             # rehearsal. Never change modes on the original or an alias.
-            if (self.dc and mode == "dry-run" and original and not self.global_path.samefile(original)
+            if (extended and mode == "dry-run" and original and not self.global_path.samefile(original)
                     and self.global_path.read_bytes() == Path(original).read_bytes()):
                 self.registry = dict(_read_registry(Path(original), self.parent_calibration["mode"]), mode=mode)
             else:
                 self.registry = _read_registry(self.global_path, mode)
-        if self.dc and original:
+        if extended and original:
             # Only an offline replay may use another registry. Import the full
             # digest-bound history once, then verify it on every invocation.
             if original != str(self.global_path):
@@ -549,6 +631,8 @@ class CreditGuard:
                 archived = self.registry["generations"].get(ancestor, {})
                 if archived.get("manifest_sha256") != self.parent_calibration["parent_manifest_sha256"]:
                     raise ValueError("Missing or changed ancestor manifest")
+                if self.c3_rev and archived.get("state_sha256") != self.parent_calibration.get("parent_state_sha256"):
+                    raise ValueError("Missing or changed ancestor state")
         generations = self.registry["generations"]
         if parent:
             data = (parent / BUDGET_FILE).read_bytes()
@@ -557,7 +641,7 @@ class CreditGuard:
                 reserved_credits=state["reserved_credits"], wallet_delta=state["wallet_delta"],
                 state_sha256=_sha(data)))
             entry = generations[str(parent)]
-            if self.dc and entry["state_sha256"] != self.lineage["parent_state_sha256"]:
+            if extended and entry["state_sha256"] != self.lineage["parent_state_sha256"]:
                 raise ValueError("Parent state digest mismatch")
             digest = self.lineage["parent_manifest_sha256"]
             if entry.setdefault("manifest_sha256", digest) != digest:
@@ -585,7 +669,7 @@ class CreditGuard:
                     raise ValueError("An archived generation cannot be resumed")
                 continue
             if "manifest_sha256" in entry and Path(directory) != parent:
-                archived, _ = _parent_lineage(Path(directory), mode, self.global_path, dc=self.dc)
+                archived, _ = _parent_lineage(Path(directory), mode, self.global_path, dc=extended)
                 if archived["parent_manifest_sha256"] != entry["manifest_sha256"]:
                     raise ValueError("Registered parent manifest has changed")
             self.other_gross += state["reserved_credits"]
@@ -623,6 +707,9 @@ class CreditGuard:
             raise BudgetStop("Wallet cannot fund the planned reservation")
         if self.dc and "expected_wallet_before_generation" in self.lineage:
             if balance != self.lineage["expected_wallet_before_generation"]:
+                raise BudgetStop(f"Unexpected wallet balance before {self.calibration_revision}")
+        elif self.c3_rev and "expected_wallet_before_generation" in self.lineage:
+            if balance != self.lineage["expected_wallet_before_generation"] - self.wallet_delta:
                 raise BudgetStop(f"Unexpected wallet balance before {self.calibration_revision}")
         elif self.state.get("mode") == "live" and "parent_dir" in self.lineage:
             if balance != self.lineage["starting_wallet_credits"] - self.totals()["global_net_spent"]:
@@ -669,6 +756,8 @@ class CreditGuard:
     def limit(self, block):
         if self.dc:
             return DC_CAP if block == "L0" else 0
+        if self.c3_rev:
+            return C3_CAP if block == "L1" else 0
         if self.redirect and block in ("W1", "W2"):
             return 0
         return CAPS[block] + (self.redirect if block == "Reserve" else 0)
@@ -676,6 +765,10 @@ class CreditGuard:
     def l0_reserved(self):
         revision = self.lineage["calibration_revision"]
         return bool(self.by_block.get("L0") or "L0" in self.revision_blocks.get(revision, {}))
+
+    def l1_reserved(self):
+        revision = self.lineage["calibration_revision"]
+        return bool(self.by_block.get("L1") or "L1" in self.revision_blocks.get(revision, {}))
 
     def available(self, block):
         if block == "L0" and self.l0_reserved() and not self._queued_l0:
@@ -687,6 +780,14 @@ class CreditGuard:
                     or totals["global_net_spent"] + DC_CAP > DC_NET_CEILING):
                 return 0
             return DC_CAP
+        if self.c3_rev:
+            if block != "L1" or self.l1_reserved():
+                return 0
+            totals = self.totals()
+            gross_rem = C3_GROSS_CEILING - totals["global_gross_reserved"]
+            net_rem = C3_NET_CEILING - totals["global_net_spent"]
+            return max(0, min(self.limit("L1") - self.by_block["L1"], self.max_credits - self.committed,
+                              gross_rem, net_rem, self._global_headroom()))
         return max(0, min(self.limit(block) - self.by_block[block], self.max_credits - self.committed,
                           self._global_headroom()))
 
@@ -694,6 +795,11 @@ class CreditGuard:
         # Queue quotes accrue within one invocation under the same lock.
         if self.dc and (queue or block != "L0" or amount != DC_CAP):
             raise BudgetStop(f"{self.calibration_revision} permits one interactive 60-credit L0 reservation")
+        if self.c3_rev:
+            if queue or block != "L1":
+                raise BudgetStop(f"{self.calibration_revision} permits one interactive L1 reservation up to {C3_CAP} credits")
+            if self.l1_reserved():
+                raise BudgetStop("L1 has already been reserved for this calibration revision")
         if block == "L0" and self.l0_reserved() and not (queue and self._queued_l0):
             raise BudgetStop("L0 has already been reserved for this calibration revision")
         if type(amount) is not int or not 0 < amount <= self.available(block):
@@ -1263,7 +1369,7 @@ class Pilot:
         self.settling_wait_ms = contract.get("settling_wait_ms", 0)
         self.probe_angle_deg = contract.get("probe_angle_deg", 45.)
         self.paired_k_values = tuple(contract.get("paired_k_values", (1, 4)))
-        self.c3 = self.probe_angle_deg != 45 or max(self.paired_k_values) >= 10
+        self.c3 = guard.c3_rev or self.probe_angle_deg != 45 or max(self.paired_k_values) >= 10
         self.branch_aware = contract.get("reference_strategy") == "ir_3_branch_aware"
         self.rng = np.random.default_rng(seed)
         self.queue = queue
@@ -1271,6 +1377,8 @@ class Pilot:
         self.chamber = None
         self.opening_duration = 0
         self.last_wall = 0.
+        self.commanded_settings = {}
+        self.block_submissions = []
         if isinstance(adapter, MockChamberAdapter):
             adapter.dc = guard.dc
         if guard.dc:
@@ -1298,9 +1406,19 @@ class Pilot:
                     positions[name] = value
         return seconds, positions
 
+    def _resolve_rgb(self, level):
+        if not isinstance(level, bool) and isinstance(level, (int, np.integer)) and int(level) == 0:
+            return (0, 0, 0)
+        if isinstance(level, str):
+            return _recipe_rgb(level)
+        spectrum = self.results.get("L0", {}).get("selected_spectrum")
+        if spectrum not in (*RGB, "white"):
+            raise CalibrationStop("Numeric illumination level requires a qualified L0 selected_spectrum")
+        return _recipe_rgb(level, spectrum)
+
     def illuminate(self, level):
         """Write a complete RGB triplet, in safe order even across submissions."""
-        rgb = _recipe_rgb(level, self.results["L0"]["selected_spectrum"])
+        rgb = self._resolve_rgb(level)
         changes = _rgb_transition(self.last_rgb, rgb)
         if self.last_rgb is not None:
             # Include unchanged settings for identical sham writes and readback.
@@ -1409,6 +1527,7 @@ class Pilot:
         """Log intent before dispatch and seal even malformed or partial replies."""
         if self.queue:
             self.last_rgb = None  # The next submission opens a fresh chamber.
+            self.commanded_settings = {}
         self.check_deadline()
         instructions, excluded = self._operational_plan(instructions)
         validate(self.config, instructions)
@@ -1471,6 +1590,11 @@ class Pilot:
             self._observe_latency(instructions, None)
             if not self.queue:
                 self.positions = positions
+                for op, *args in instructions:
+                    if op == "set":
+                        self.commanded_settings[args[0]] = args[1]
+            self.block_submissions.append(dict(label=label, rows=0, estimate_s=estimate,
+                                               wall_s=self.last_wall, device_span_s=0.))
             self.custody.log("acknowledged", **context, elapsed_s=self.last_wall)
             self.check_deadline()
             return None, []
@@ -1506,17 +1630,42 @@ class Pilot:
         if self.guard.dc:
             _check_dc_readback(data, self.dc_plan[label]["cells"])
         elif self.config == "standard":
-            # Validate the delivered spectrum against every planned cell,
-            # including changes inside one packed submission.
-            rgb = {}
+            # Validate delivered spectrum, detector settings, fixed reference
+            # settings and polarizer command readbacks against every planned cell.
+            tracked = dict(self.commanded_settings)
+            rgb = {c: tracked[c] for c in RGB if c in tracked}
             expected_rgb = []
+            expected_cols = defaultdict(list)
+            measured_so_far = 0
             for op, *args in instructions:
-                if op == "set" and args[0] in RGB:
-                    rgb[args[0]] = args[1]
-                if op == "measure" and len(rgb) == len(RGB):
-                    expected_rgb.extend([tuple(rgb[c] for c in RGB)] * args[0])
+                if op == "set":
+                    tracked[args[0]] = args[1]
+                    if args[0] in RGB:
+                        rgb[args[0]] = args[1]
+                elif op == "measure":
+                    count = args[0]
+                    if len(rgb) == len(RGB):
+                        expected_rgb.extend([tuple(rgb[c] for c in RGB)] * count)
+                    for col, val in tracked.items():
+                        if col not in RGB and col not in expected_cols and measured_so_far:
+                            continue
+                        expected_cols[col].extend([val] * count)
+                    measured_so_far += count
             if expected_rgb and not np.array_equal(data[list(RGB)].to_numpy(), expected_rgb):
                 raise CalibrationStop("RGB readback disagrees with the planned spectrum")
+            for col, values in expected_cols.items():
+                if col in RGB or len(values) != len(data):
+                    continue
+                if col not in data or not pd.api.types.is_numeric_dtype(data[col]):
+                    raise CalibrationStop(f"Missing or non-numeric command readback column {col}")
+                actual = data[col].to_numpy(dtype=float)
+                target = np.asarray(values, dtype=float)
+                matched = (np.allclose(actual, target, rtol=0., atol=1e-6)
+                           if col.startswith("pol_") else np.array_equal(actual, target))
+                if not matched:
+                    raise CalibrationStop(f"Command readback disagrees with planned cell for {col}")
+            if not self.queue:
+                self.commanded_settings = tracked
         if not self.queue:
             if data.timestamp.iloc[0] <= self.last_device_time:
                 raise CalibrationStop("Device time reversed between batches")
@@ -1524,6 +1673,7 @@ class Pilot:
         self._observe_latency(instructions, data)
         if not self.queue:
             self.positions = positions
+        self.block_submissions.append(_submission_timing_record(label, data, estimate, self.last_wall, self.config))
         return data.reset_index(drop=True), excluded
 
     def _start_block(self, block, chamber_id, config):
@@ -1533,6 +1683,8 @@ class Pilot:
         self.queue_delay = 0.
         self.positions = {"pol_1": 0., "pol_2": 0.}
         self.last_rgb = None
+        self.commanded_settings = {}
+        self.block_submissions = []
         self.t_request = 1.50
         timing = self.results.get("provenance_inherited", self.results.get("L0", {}))
         self.t_frame = .110 if config == "standard" else .100
@@ -1549,7 +1701,9 @@ class Pilot:
         """One fresh reservation. The SDK stops the chamber before wallet inspection."""
         if self.guard.dc and (block != "L0" or self.queue or action is not optical_dc):
             raise ValueError(f"{self.guard.calibration_revision} permits only the interactive L0 screen")
-        if block in ("L1", "L2", "L3", "L4") and not _ready(self.results, REQUIRES[block]):
+        if self.guard.c3_rev and (block != "L1" or self.queue or config != "standard" or action is not optical_grid):
+            raise ValueError(f"{self.guard.calibration_revision} permits only interactive standard L1 calibration")
+        if block in ("L1", "L2", "L3", "L4") and not _prereq_ready(self.results, block):
             raise CalibrationStop(f"Qualified {REQUIRES[block]} required before {block}")
         start = self.adapter.clock()
         self._start_block(block, chamber_id, config)
@@ -1581,13 +1735,16 @@ class Pilot:
                     raise BudgetStop("Fewer than 60 reservable seconds")
                 self.guard.commit(block, duration)
                 opening = self.adapter.clock()
+                attempt["pre_opening_s"] = opening - start
+                attempt["opening_duration_s"] = duration
                 self.custody.log("opening", block=block, duration=duration, **info)
                 self.check_deadline()
                 self.opening_duration = duration
                 with self.adapter.session(chamber_id, config, duration) as chamber:
                     self.opening_duration = 0
                     attempt["session_boot_s"] = self.adapter.clock() - opening
-                    if block == "L0":
+                    if (block == "L0" or (self.guard.c3_rev and block == "L1")
+                            or (config == "standard" and "session_boot_s" not in self.results)):
                         self.results["session_boot_s"] = attempt["session_boot_s"]
                     self.chamber = chamber
                     self.session_id = chamber.session_id
@@ -1621,10 +1778,13 @@ class Pilot:
                 raise
             finally:
                 attempt["elapsed_s"] = self.adapter.clock() - start
+                attempt["submissions"] = list(self.block_submissions)
                 if cap and self.adapter.clock() > self.adapter.cleanup_ts:
                     attempt.update(status="partial", reason="Block cap exceeded during acquisition or cleanup")
                 self.adapter.deadline_ts = self.adapter.cleanup_ts = math.inf
                 record.update(status=attempt["status"], reserved=attempt["reserved"])
+                if block == "L1" and "L1" in self.results:
+                    _finalize_l1_timing_provenance(self, attempt)
                 if self.guard.dc:
                     dc = self.results["L0_DC"]
                     dc["acquisition_status"] = attempt["status"]
@@ -1739,6 +1899,8 @@ def _spectrum(level, spectrum="red"):
 
 def _recipe_rgb(spec, spectrum=None):
     """Resolve an illumination ID without reducing different colors to one duty."""
+    if not isinstance(spec, bool) and isinstance(spec, (int, np.integer)) and int(spec) == 0:
+        return (0, 0, 0)
     if isinstance(spec, str):
         if spec in DC_RECIPES:
             return DC_RECIPES[spec]
@@ -1748,6 +1910,8 @@ def _recipe_rgb(spec, spectrum=None):
         spec = int(level)
     if isinstance(spec, bool) or not isinstance(spec, (int, np.integer)) or not 0 <= spec <= 255:
         raise ValueError("Expected an integer brightness in [0, 255]")
+    if int(spec) == 0:
+        return (0, 0, 0)
     values = _spectrum(int(spec), spectrum or "red")
     return tuple(values[channel] for channel in RGB)
 
@@ -1889,12 +2053,12 @@ def _constrained_malus_fit(angles, response):
                 contrast_ratio=None if boundary else peak / trough)
 
 
-def _valid_vis_modulation(sweep, aligned):
-    """Require identifiable encoder motion and a resolved VIS response at this level."""
-    fit = sweep["constrained_encoder_fit"]["vis_3"]
+def _valid_vis_modulation(sweep, aligned, *, basis="encoder"):
+    """Require identifiable polarizer motion and a resolved VIS response at this level."""
+    fit = sweep[f"constrained_{basis}_fit"]["vis_3"]
     peak, trough = fit["peak"], fit["trough"]
     k, rms = fit["k_hat"], fit["rms_over_peak"]
-    return (sweep["encoder_fit"]["vis_3"]["rank"] == 3
+    return (sweep[f"{basis}_fit"]["vis_3"]["rank"] == 3
             and all(v is not None and math.isfinite(v)
                     for v in (peak, trough, fit["theta_0_deg"], k, rms, aligned))
             and peak > 0 and trough >= 0 and peak - trough >= max(10., .5 * aligned)
@@ -2103,6 +2267,115 @@ def _motor_angle(angle):
     return round(angle / STEP_DEG) * STEP_DEG
 
 
+def _classify_optical_transition(prev_rgb, prev_mode, prev_pol, next_rgb, next_mode, next_pol, *,
+                                 approach_moved=False):
+    detector_changed = tuple(next_mode) != tuple(prev_mode)
+    rgb_changed = tuple(next_rgb) != tuple(prev_rgb)
+    mechanical_changed = bool(
+        approach_moved or any(not math.isclose(a, b, abs_tol=1e-9) for a, b in zip(next_pol, prev_pol))
+    )
+    if detector_changed and rgb_changed:
+        optical_transition = "combined"
+    elif detector_changed:
+        optical_transition = "detector_only"
+    elif rgb_changed:
+        optical_transition = "rgb_only"
+    else:
+        optical_transition = "sham"
+    transition_type = (
+        optical_transition if (detector_changed or rgb_changed or not mechanical_changed) else "mechanical_only"
+    )
+    return dict(transition_type=transition_type, optical_transition=optical_transition,
+                detector_changed=detector_changed, rgb_changed=rgb_changed,
+                mechanical_changed=mechanical_changed)
+
+
+def _summarize_four_frame_settling(entries):
+    valid = [e for e in entries if "settled_tail_2_3_net" in e]
+    if not valid:
+        return {}
+
+    def _agg(subset):
+        return dict(
+            cells=len(subset),
+            mean_row0_vs_tail_2_3_frac=statistics.mean(e["row0_vs_tail_2_3_frac"] for e in subset),
+            mean_row1_vs_tail_2_3_frac=statistics.mean(e["row1_vs_tail_2_3_frac"] for e in subset),
+            max_abs_row0_vs_tail_2_3_frac=max(abs(e["row0_vs_tail_2_3_frac"]) for e in subset),
+            max_abs_row1_vs_tail_2_3_frac=max(abs(e["row1_vs_tail_2_3_frac"]) for e in subset),
+            mean_row0_minus_tail_2_3_counts=statistics.mean(e["row0_minus_tail_2_3_counts"] for e in subset),
+            mean_row1_minus_tail_2_3_counts=statistics.mean(e["row1_minus_tail_2_3_counts"] for e in subset),
+        )
+
+    by_transition, by_recipe, by_mode, by_position = {}, {}, {}, {}
+    for key in sorted({e["optical_transition"] for e in valid}):
+        by_transition[key] = _agg([e for e in valid if e["optical_transition"] == key])
+    for key in sorted({str(e["level"]) for e in valid}):
+        by_recipe[key] = _agg([e for e in valid if str(e["level"]) == key])
+    for key in sorted({_key(e["mode"]) for e in valid}):
+        by_mode[key] = _agg([e for e in valid if _key(e["mode"]) == key])
+    for direction, offset in sorted({(e["direction"], e["offset"]) for e in valid}):
+        by_position[f"dir={direction}:offset={offset:g}"] = _agg(
+            [e for e in valid if e["direction"] == direction and e["offset"] == offset]
+        )
+    return dict(overall=_agg(valid), by_optical_transition=by_transition,
+                by_mechanical_changed={
+                    str(flag): _agg([e for e in valid if e["mechanical_changed"] is flag])
+                    for flag in (False, True) if any(e["mechanical_changed"] is flag for e in valid)
+                },
+                by_recipe=by_recipe, by_mode=by_mode, by_approach_and_position=by_position)
+
+
+def _adverse_branch_diagnostics(r, out, imposed):
+    levels = out["levels"]
+    dark_offset = out["dark_offsets"][_key(NOMINAL)]
+    dark_floor_vis = out["dark_floor"]["vis_3"]
+    candidates = []
+    for phi in dict.fromkeys((float(r.probe_angle_deg), 35., 32., 30.)):
+        adverse_deg = imposed + phi
+        by_level = {}
+        for level in levels:
+            phase_info = out["phase_by_level"][level]
+            vis_fit = phase_info["constrained_encoder_fit"]["vis_3"]
+            peak, trough = vis_fit["peak"], vis_fit["trough"]
+            span = max(0., peak - trough)
+            nominal_net = trough + span * math.cos(math.radians(min(90., adverse_deg))) ** 2
+            residuals = list(phase_info.get("approach_specific_residual_deg", {}).values()) or [0.]
+            worst_branch_deg = max(
+                min(90., abs(adverse_deg + s * res)) for res in residuals for s in (-1., 1.)
+            )
+            worst_net = trough + span * math.cos(math.radians(worst_branch_deg)) ** 2
+            by_level[str(level)] = dict(
+                predicted_net_vis_3_counts=nominal_net,
+                worst_residual_branch_deg=worst_branch_deg,
+                worst_predicted_net_vis_3_counts=worst_net,
+                predicted_raw_vis_3_counts=dark_offset + nominal_net,
+                worst_predicted_raw_vis_3_counts=dark_offset + worst_net,
+                margin_above_dark_floor_counts=(dark_offset + worst_net) - dark_floor_vis,
+                floor_risk_warning=bool(worst_net < 5. or (dark_offset + worst_net) <= dark_floor_vis + 3.),
+            )
+        candidates.append(dict(
+            probe_angle_deg=phi,
+            adverse_branch_deg=adverse_deg,
+            exceeds_legacy_85_deg_threshold=bool(adverse_deg >= 85.),
+            operational_probe_exempt_from_floor_guard=False,
+            by_recipe=by_level,
+        ))
+    crossed_90 = [
+        p["vis_3"] + dark_offset
+        for level in levels
+        for p in out["phase_by_level"][level]["points"]
+        if abs(p["pol_1"]) == 90
+    ]
+    return dict(
+        imposed_deg=imposed,
+        dark_offset_nominal_vis_3=dark_offset,
+        dark_floor_vis_3=dark_floor_vis,
+        observed_90_deg_raw_vis_3_min=min(crossed_90) if crossed_90 else None,
+        observed_90_deg_raw_vis_3_mean=statistics.mean(crossed_90) if crossed_90 else None,
+        probe_candidates=candidates,
+    )
+
+
 def _phase_sweep(r, out):
     """Fit x = encoder 2 minus encoder 1, separately for every illumination."""
     levels = r.levels
@@ -2144,17 +2417,46 @@ def _phase_sweep(r, out):
             for prefix, estimator in (("", _harmonic_fit), ("constrained_", _constrained_malus_fit)):
                 fit[prefix + source + "_fit"] = {
                     c: estimator(angles, [p[c] for p in samples]) for c in dark}
-        if not _valid_vis_modulation(fit, out["nominal_signal"][level]):
+        if (not _valid_vis_modulation(fit, out["nominal_signal"][level], basis="encoder")
+                or not _valid_vis_modulation(fit, out["nominal_signal"][level], basis="commanded")):
             raise CalibrationStop("L1 Malus modulation or polarizer motion failed")
         vis, ir = (fit["constrained_encoder_fit"][c] for c in dark)
-        fit.update(theta_0_vis_deg=vis["theta_0_deg"], theta_0_ir_deg=ir["theta_0_deg"],
-                   vis_ir_phase_diff_deg=vis["theta_0_deg"] - ir["theta_0_deg"])
+        vis_cmd = fit["constrained_commanded_fit"]["vis_3"]
+        enc_minus_cmd = statistics.mean(p["encoder_minus_command_deg"] for p in samples)
+        enc_minus_cmd_by_dir = {
+            str(d): statistics.mean(p["encoder_minus_command_deg"] for p in samples if p["direction"] == d)
+            for d in (-1, 1)
+        }
+        level_center_cmd = _motor_angle(-vis_cmd["theta_0_deg"])
+        predicted_realized_by_dir = {
+            d: -level_center_cmd + offset_deg for d, offset_deg in enc_minus_cmd_by_dir.items()
+        }
+        predicted_realized = statistics.mean(predicted_realized_by_dir.values())
+        fit.update(
+            theta_0_vis_deg=vis["theta_0_deg"],
+            theta_0_ir_deg=ir["theta_0_deg"],
+            vis_ir_phase_diff_deg=vis["theta_0_deg"] - ir["theta_0_deg"],
+            theta_vis_encoder_deg=vis["theta_0_deg"],
+            theta_vis_commanded_deg=vis_cmd["theta_0_deg"],
+            encoder_minus_command_deg=enc_minus_cmd,
+            encoder_minus_command_by_direction_deg=enc_minus_cmd_by_dir,
+            phase_encoder_minus_command_deg=vis["theta_0_deg"] - vis_cmd["theta_0_deg"],
+            center_commanded_deg=level_center_cmd,
+            center_realized_encoder_deg=predicted_realized,
+            approach_specific_residual_deg={
+                d: val - vis["theta_0_deg"] for d, val in predicted_realized_by_dir.items()
+            },
+        )
     mid = fits[levels[1]]
     vis = mid["constrained_encoder_fit"]["vis_3"]
-    # At pol_2=0, x increases when pol_1 decreases. Never add the VIS phase.
-    center = _motor_angle(-mid["theta_0_vis_deg"])
+    # Use the bidirectional command-coordinate fit for the motor command center
+    # so encoder-to-command zero-point offsets do not shift peak alignment.
+    # Private IR branch selection continues using encoder-coordinate theta_0_ir_deg.
+    center = mid["center_commanded_deg"]
     out.update(**{key: v for key, v in mid.items() if key != "points"},
-               pol_1_center_deg=center, angle_response=response,
+               pol_1_center_deg=center,
+               legacy_negated_encoder_center_deg=_motor_angle(-mid["theta_vis_encoder_deg"]),
+               angle_response=response,
                T_p=vis["peak"], T_c=vis["trough"], k=vis["k_hat"],
                analog_error_deg=analog, backlash_deg=abs(analog[1] - analog[-1]),
                encoder_error_deg=encoder, encoder_backlash_deg=abs(encoder[1] - encoder[-1]))
@@ -2162,35 +2464,91 @@ def _phase_sweep(r, out):
 
 def _verify_signed_faults(r, grid, mode, imposed):
     """Use fresh centered nominal and B observations on each mechanical approach."""
-    plan, cells = r.setup(r.levels[1]), []
-    # Preserve the historical acquisition lengths for settling diagnostics.
-    # Pilot.acquire applies the contracted wait and discards once per change.
+    plan, cells, cell_transitions = r.setup(r.levels[1]), [], []
+    # Extend C3 L1 at m=1 to 4 frames (Row 0 operational, Row 1 1-discard
+    # diagnostic, Rows 2-3 independent settled tail).
     n = max(2, r.m) + (0 if r.c3 else 2)
+    if r.c3 and r.m == 1:
+        n = 4
+    prev_rgb = r._resolve_rgb(r.levels[1])
+    prev_mode = NOMINAL
+    prev_pol = (r.center, 0.)
     for direction in (-1, 1):
         for offset in (-direction * imposed, 0., direction * imposed):
             p = r.center + offset
             plan += sets(pol_1=p - direction * 5) + sets(pol_1=p)
+            approach_moved = True
             for detector in ((NOMINAL, mode) if offset == 0 else (NOMINAL,)):
                 plan += _mode(detector)
                 for level in r.levels:
+                    next_rgb = r._resolve_rgb(level)
+                    next_pol = (p, 0.)
+                    trans = _classify_optical_transition(
+                        prev_rgb, prev_mode, prev_pol, next_rgb, detector, next_pol,
+                        approach_moved=approach_moved,
+                    )
                     cells.append((level, direction, offset, detector))
+                    cell_transitions.append((p, trans))
                     plan += r.illuminate(level) + [measure(n)]
+                    prev_rgb, prev_mode, prev_pol = next_rgb, detector, next_pol
+                    approach_moved = False
     rows = r.acquire("signed_fault_verification", plan)
     if _clipped(rows):
         raise CalibrationStop("Saturated signed fault verification")
     values, variances = {}, {}
+    centered_encoder = defaultdict(lambda: defaultdict(list))
     settling = grid["signed_settling"] = []
-    for i, cell in enumerate(cells):
+    for i, (cell, (pol_1_cmd, trans)) in enumerate(zip(cells, cell_transitions, strict=True)):
         level, direction, offset, detector = cell
-        sample = rows.vis_3.iloc[i*n:i*n+r.m]
+        cell_rows = rows.iloc[i*n:(i+1)*n]
+        sample = cell_rows.vis_3.iloc[:r.m]
         dark = grid["dark_offsets"][_key(detector)]
         values[cell] = float(sample.mean()) - dark
+        if offset == 0.:
+            rel_enc = float((cell_rows.angle_2_digital - cell_rows.angle_1_digital).mean())
+            centered_encoder[level][direction].append(rel_enc)
         if n > r.m:
-            tail = rows.vis_3.iloc[i*n+r.m:(i+1)*n]
-            settling.append(dict(level=level, direction=direction, offset=offset, mode=detector,
-                                 frames=len(tail), settled_mean=float(tail.mean()) - dark))
+            tail = cell_rows.vis_3.iloc[r.m:]
+            entry = dict(level=level, direction=direction, offset=offset, mode=detector,
+                         pol_1_deg=pol_1_cmd, frames=len(tail),
+                         settled_mean=float(tail.mean()) - dark, **trans)
+            if n >= 4 and r.m == 1:
+                row0_net = float(cell_rows.vis_3.iloc[0]) - dark
+                row1_net = float(cell_rows.vis_3.iloc[1]) - dark
+                tail_2_3 = cell_rows.vis_3.iloc[2:]
+                tail_2_3_net = float(tail_2_3.mean()) - dark
+                denom = max(tail_2_3_net, 1e-9)
+                entry.update(
+                    row0_net=row0_net,
+                    row1_net=row1_net,
+                    settled_tail_2_3_frames=len(tail_2_3),
+                    settled_tail_2_3_net=tail_2_3_net,
+                    row0_minus_tail_2_3_counts=row0_net - tail_2_3_net,
+                    row1_minus_tail_2_3_counts=row1_net - tail_2_3_net,
+                    row0_vs_tail_2_3_frac=(row0_net - tail_2_3_net) / denom,
+                    row1_vs_tail_2_3_frac=(row1_net - tail_2_3_net) / denom,
+                )
+            settling.append(entry)
         if r.m > 1:
             variances[cell] = max(float(sample.var()), 1 / 12)
+    grid["signed_settling_summary"] = _summarize_four_frame_settling(settling)
+    for level in r.levels:
+        if set(centered_encoder[level]) == {-1, 1}:
+            by_dir = {str(d): statistics.mean(centered_encoder[level][d]) for d in (-1, 1)}
+            realized = statistics.mean(by_dir.values())
+            theta_enc = grid["phase_by_level"][level]["theta_vis_encoder_deg"]
+            residuals_by_dir = {d: val - theta_enc for d, val in by_dir.items()}
+            grid["phase_by_level"][level].update(
+                center_realized_encoder_by_approach_deg=by_dir,
+                center_realized_encoder_deg=realized,
+                approach_specific_residual_deg=residuals_by_dir,
+                center_encoder_residual_deg=realized - theta_enc,
+            )
+    mid_phase = grid["phase_by_level"][r.levels[1]]
+    for key in ("center_realized_encoder_by_approach_deg", "center_realized_encoder_deg",
+                "approach_specific_residual_deg", "center_encoder_residual_deg"):
+        if key in mid_phase:
+            grid[key] = mid_phase[key]
     if r.m == 1:
         # Use the two first observations of each matched state to estimate
         # variance, with a one-count quantization floor. Exclude settled tails.
@@ -2251,8 +2609,18 @@ def _verify_signed_faults(r, grid, mode, imposed):
                  for s in a["signed"].values()]
     maximum = max(abs(s["r_signed"]) for s in residuals)
     standardized = max(s["standardized_magnitude"] for s in residuals)
+    common_slip_counts = {
+        str(level): (grid["alpha_hw"] - checks[level]["alpha_l"])
+        * statistics.mean(a["aligned"] for a in checks[level]["approaches"])
+        for level in r.levels
+    }
     grid["ambiguity_qualification"] = dict(
-        max_abs_same_cycle_residual=maximum, max_standardized_residual=standardized,
+        engineering_stop_threshold=.10,
+        passive_warning_residual_threshold=.02,
+        passive_warning_standardized_threshold=.50,
+        max_abs_same_cycle_residual=maximum,
+        max_standardized_residual=standardized,
+        cross_recipe_common_slip_vis_counts=common_slip_counts,
         passive_ambiguity_flag="clean" if maximum <= .02 and standardized < .50 else "warning")
     return checks
 
@@ -2265,12 +2633,19 @@ def optical_grid(r: Pilot):
         modes.extend((diode, t) for diode in (0, 1) for t in range(4) if (diode, t) not in ESSENTIAL_MODES)
     n = 2 + max(2, r.m)
     plan = r.setup(mid) + [measure(n)]
-    cells = []
+    cells, grid_transitions = [], []
+    prev_rgb = r._resolve_rgb(mid)
+    prev_mode = NOMINAL
+    prev_pol = (r.center, 0.)
     for i, level in enumerate([0, *levels]):
         order = modes[i:] + modes[:i]
         for mode in order[::-1] if i % 2 else order:
+            next_rgb = r._resolve_rgb(level)
+            trans = _classify_optical_transition(prev_rgb, prev_mode, prev_pol, next_rgb, mode, prev_pol)
             cells.append((mode, level))
+            grid_transitions.append(trans)
             plan += r.illuminate(level) + _mode(mode) + [measure(n)]
+            prev_rgb, prev_mode = next_rgb, mode
     plan += r.illuminate(mid) + _mode(NOMINAL) + [measure(n)]
     data = r.acquire("sensitivity_grid", plan)
     samples = {cell: data.iloc[i*n:(i+1)*n] for i, cell in enumerate(cells, 1)}
@@ -2279,6 +2654,27 @@ def optical_grid(r: Pilot):
     nominal = {level: means[NOMINAL, level] - dark[NOMINAL] for level in levels}
     dark_ir = float(data.iloc[n:n*(1+len(modes))].ir_3.mean())
     nominal_dark = samples[NOMINAL, 0].iloc[2:][OPTICAL_CHANNELS].mean().to_dict()
+    grid_settling = []
+    for (mode_cell, level_cell), trans in zip(cells, grid_transitions, strict=True):
+        if level_cell == 0:
+            continue
+        cell_rows = samples[mode_cell, level_cell]
+        dark_val = dark[mode_cell]
+        tail_2_3 = cell_rows.vis_3.iloc[2:]
+        tail_net = float(tail_2_3.mean()) - dark_val
+        row0_net = float(cell_rows.vis_3.iloc[0]) - dark_val
+        row1_net = float(cell_rows.vis_3.iloc[1]) - dark_val
+        denom = max(tail_net, 1e-9)
+        grid_settling.append(dict(
+            level=level_cell, mode=mode_cell, direction=0, offset=0.,
+            settled_tail_2_3_frames=len(tail_2_3), settled_tail_2_3_net=tail_net,
+            row0_net=row0_net, row1_net=row1_net,
+            row0_minus_tail_2_3_counts=row0_net - tail_net,
+            row1_minus_tail_2_3_counts=row1_net - tail_net,
+            row0_vs_tail_2_3_frac=(row0_net - tail_net) / denom,
+            row1_vs_tail_2_3_frac=(row1_net - tail_net) / denom,
+            **trans,
+        ))
     out = r.results["L1"] = dict(
         levels=levels, dark_offsets={_key(m): v for m, v in dark.items()},
         dark_floor=data.loc[data[list(RGB)].eq(0).all(axis=1), OPTICAL_CHANNELS].max().to_dict(),
@@ -2290,7 +2686,9 @@ def optical_grid(r: Pilot):
         nominal_ir={level: float(samples[NOMINAL, level].ir_3.iloc[2:].mean()) - dark_ir
                     for level in levels},
         nominal_settling={level: _settling(samples[NOMINAL, level], nominal_dark)
-                          for level in levels})
+                          for level in levels},
+        grid_settling_transitions=grid_settling,
+        grid_settling_summary=_summarize_four_frame_settling(grid_settling))
     if _clipped(data) or min(nominal.values()) <= 0:
         raise CalibrationStop("Unsafe detector grid")
     ratios = {_key(m): [(means[m, level] - dark[m]) / nominal[level] for level in levels]
@@ -2302,30 +2700,68 @@ def optical_grid(r: Pilot):
         for key, spread in out["gain_spread_by_mode"].items()}
     _phase_sweep(r, out)
     k = out["k"]
-    for mode in ESSENTIAL_MODES[1:]:
-        values = ratios[_key(mode)]
-        alpha = statistics.median(values)
-        spread = out["gain_spread_by_mode"][_key(mode)]
-        if k < alpha < 1 and spread < .05:
-            d = math.degrees(math.acos(math.sqrt((alpha - k) / (1 - k))))
-            imposed = _motor_angle(d)
-            bound = 90 - max(d, imposed) - abs(r.center)
-            if bound < 35:
-                continue
-            out.update(alpha_hw=alpha, sensitivity_alpha_by_level=dict(zip(levels, values, strict=True)),
-                       gain_spread=spread, **out["gain_checks_by_mode"][_key(mode)], d_match_deg=d,
-                       signed_offsets_deg=[-d, d], imposed_deg=imposed,
-                       d_max_deg=max(d, imposed), command_bound_deg=bound)
-            verification = out["signed_fault_verification"] = _verify_signed_faults(r, out, mode, imposed)
-            out["alpha_by_level"] = {level: verification[level]["alpha_l"] for level in levels}
-            if not verification["passed"]:
-                raise CalibrationStop("L1 signed fault verification failed")
-            out["centered_nominal_signal"] = {
-                level: statistics.mean(a["aligned"] for a in verification[level]["approaches"])
-                for level in levels}
-            out["b_mode"] = mode
-            return
-    raise CalibrationStop("No feasible one-step sensitivity match")
+    primary_mode, secondary_mode = ESSENTIAL_MODES[1], ESSENTIAL_MODES[2]
+    out["primary_b_mode"] = primary_mode
+    out["secondary_b_mode"] = secondary_mode
+    candidate_modes = out["candidate_modes"] = {}
+    for idx, candidate in enumerate(ESSENTIAL_MODES[1:]):
+        ckey = _key(candidate)
+        cvals = ratios[ckey]
+        calpha = statistics.median(cvals)
+        cspread = out["gain_spread_by_mode"][ckey]
+        gain_ok = bool(k < calpha < 1 and cspread < .05)
+        cd = cimposed = cbound = None
+        if k < calpha < 1:
+            cd = math.degrees(math.acos(math.sqrt((calpha - k) / (1 - k))))
+            cimposed = _motor_angle(cd)
+            cbound = 90 - max(cd, cimposed) - abs(r.center)
+        feasible = bool(gain_ok and cbound is not None and cbound >= 35)
+        candidate_modes[ckey] = dict(
+            mode=list(candidate),
+            role="primary" if idx == 0 else "secondary_alternative",
+            alpha_median=calpha,
+            alpha_by_level=dict(zip(levels, cvals, strict=True)),
+            gain_spread=cspread,
+            **out["gain_checks_by_mode"][ckey],
+            d_match_deg=cd,
+            imposed_deg=cimposed,
+            command_bound_deg=cbound,
+            feasible=feasible,
+        )
+    primary_info = candidate_modes[_key(primary_mode)]
+    secondary_info = candidate_modes[_key(secondary_mode)]
+    if not primary_info["feasible"]:
+        out["b_mode_review_required"] = True
+        out["alternative_b_mode_candidate"] = list(secondary_mode) if secondary_info["feasible"] else None
+        if secondary_info["feasible"]:
+            raise CalibrationStop(
+                "Primary detector mode (0, 3) failed feasibility; explicit review required before adopting (1, 2)"
+            )
+        raise CalibrationStop("No feasible one-step sensitivity match")
+    mode = primary_mode
+    values = ratios[_key(mode)]
+    alpha = primary_info["alpha_median"]
+    spread = primary_info["gain_spread"]
+    d = primary_info["d_match_deg"]
+    imposed = primary_info["imposed_deg"]
+    bound = primary_info["command_bound_deg"]
+    out.update(alpha_hw=alpha, sensitivity_alpha_by_level=dict(zip(levels, values, strict=True)),
+               gain_spread=spread, **out["gain_checks_by_mode"][_key(mode)], d_match_deg=d,
+               signed_offsets_deg=[-d, d], imposed_deg=imposed,
+               d_max_deg=max(d, imposed), command_bound_deg=bound,
+               b_mode_review_required=False,
+               alternative_b_mode_candidate=list(secondary_mode) if secondary_info["feasible"] else None)
+    verification = out["signed_fault_verification"] = _verify_signed_faults(r, out, mode, imposed)
+    out["adverse_branch_diagnostics"] = _adverse_branch_diagnostics(r, out, imposed)
+    out["alpha_by_level"] = {level: verification[level]["alpha_l"] for level in levels}
+    if not verification["passed"]:
+        out["b_mode_review_required"] = True
+        raise CalibrationStop("L1 signed fault verification failed")
+    out["centered_nominal_signal"] = {
+        level: statistics.mean(a["aligned"] for a in verification[level]["approaches"])
+        for level in levels}
+    out["b_mode"] = mode
+    return
 
 
 def _audit(mode, m=1):
@@ -2626,7 +3062,7 @@ def _check_raw_ir(r, rows, crossed, reference):
     scale = r.results["L1"]["centered_nominal_signal"][r.levels[-1]]
     supported = True
     for level in r.levels:
-        mask = rgb.eq(list(_recipe_rgb(level, r.results["L0"]["selected_spectrum"]))).all(axis=1)
+        mask = rgb.eq(list(r._resolve_rgb(level))).all(axis=1)
         if not mask.any():
             continue
         groups = [mask]
@@ -2646,22 +3082,51 @@ def _check_raw_ir(r, rows, crossed, reference):
     return supported
 
 
+def _dark_floor_source(r, label, rows, illuminated):
+    grid = r.results.get("L1", {})
+    fit = r.results.get("L2", {})
+    if label == "sensitivity_grid" and (~illuminated).any():
+        return rows.loc[~illuminated, OPTICAL_CHANNELS].max()
+    if r.block != "L1" and "dark_floor" in fit:
+        return fit["dark_floor"]
+    if "dark_floor" in grid:
+        return grid["dark_floor"]
+    l0 = r.results.get("L0", {})
+    if "dark" in l0:
+        return l0["dark"]
+    inherited = r.results.get("provenance_inherited", {})
+    if "dc_dark_floor" in inherited:
+        return inherited["dc_dark_floor"]
+    raise CalibrationStop(f"Missing dark floor reference in {label}")
+
+
 def _check_operational_rows(r, label, rows, excluded):
     """Validate the raw batch before any operational discards or projections."""
-    grid = r.results.get("L1", {})
     fit = r.results.get("L2", {})
     reference = label in ("reference_train", "reference_held_out", "randomized_switch_and_sham",
                           "reference_dark")
     ir = ("f_cal" in fit if reference else
           r.block != "L1" and fit.get("qualified_reference") in ("ir_3_fixed", "ir_3_branch_aware"))
     illuminated = rows[list(RGB)].ne(0).any(axis=1)
-    # The encoder geometry also covers L3 probes and L4 motions of pol_2.
-    crossed = (rows.angle_1_digital - rows.angle_2_digital - r.center).abs() >= 85
-    floor = grid.get("dark_floor", r.results["L0"]["dark"])
-    if label == "sensitivity_grid":
-        floor = rows.loc[~illuminated, OPTICAL_CHANNELS].max()
-    elif r.block != "L1":
-        floor = fit.get("dark_floor", floor)
+    # Only intentional +-90 deg extinction calibration cells (pol_2 == 0) and
+    # private evaluator-only opposite-sign crossed remedy cells in L3 (pol_2 == 0)
+    # are exempted from the operational floor check; active diagnostic probes
+    # (pol_2 != 0, including ~85.8 deg adverse branches) are never exempted.
+    cmd_center = 0. if label in ("malus_-1", "malus_1") else r.center
+    calibration_extinction = (
+        (label in ("malus_-1", "malus_1", "reference_train", "reference_held_out"))
+        & rows.pol_2.eq(0)
+        & ((rows.pol_1 - cmd_center).abs() >= 88)
+    )
+    remedy_crossed = (
+        label.startswith("diagnostics_")
+        & rows.pol_2.eq(0)
+        & ((rows.pol_1 - cmd_center).abs() >= 85)
+    )
+    crossed = (calibration_extinction | remedy_crossed) & (
+        (rows.angle_1_digital - rows.angle_2_digital - cmd_center).abs() >= 85
+    )
+    floor = _dark_floor_source(r, label, rows, illuminated)
     low = rows.loc[illuminated & ~crossed, OPTICAL_CHANNELS].le(pd.Series(floor)).any()
     high = _clipped(rows)
     unsupported = ir and not _check_raw_ir(r, rows, crossed, reference)
@@ -2701,23 +3166,63 @@ def _validate_branches(r, out, scale, nominal):
     # compare the first observation with a subset of itself.
     n = max(4, 2*r.m)
     first = int(r.rng.integers(2))
+    prev_vis_rgb = (0, 0, 0)
+    prev_vis_mode = NOMINAL
+    prev_vis_pol = (r.center + angles[-1], 0.)
+    vis_transitions = []
     for direction in (-1, 1):
         for i, angle in enumerate(sorted(angles, reverse=direction < 0)):
             p = r.center + angle
             plan += sets(pol_1=p - direction*2) + sets(pol_1=p)
+            approach_moved = True
             for j in r.rng.permutation(len(r.levels)).tolist():
                 level = r.levels[j]
                 order = ("AB", "BA")[(i+j+first+int(direction > 0)) % 2]
                 cycles.append(dict(level=level, angle=angle, approach=direction, order=order))
                 plan += r.illuminate(level)
+                next_rgb = r._resolve_rgb(level)
+                next_pol = (p, 0.)
                 for key in order:
-                    plan += _mode(NOMINAL if key == "A" else mode) + [measure(n)]
+                    det = NOMINAL if key == "A" else mode
+                    trans = _classify_optical_transition(
+                        prev_vis_rgb, prev_vis_mode, prev_vis_pol, next_rgb, det, next_pol,
+                        approach_moved=approach_moved,
+                    )
+                    vis_transitions.append((level, angle, direction, key, det, trans))
+                    plan += _mode(det) + [measure(n)]
+                    prev_vis_rgb, prev_vis_mode, prev_vis_pol = next_rgb, det, next_pol
+                    approach_moved = False
     rows = r.acquire("reference_held_out", plan)
     runs = {}
     for i, cell in enumerate(cycles):
         cycle = rows.iloc[2*i*n:2*(i+1)*n]
         for j, key in enumerate(cell["order"]):
             runs[cell["level"], cell["angle"], cell["approach"], key] = cycle.iloc[j*n:(j+1)*n]
+    vis_settling_cells = []
+    for idx, (level, angle, approach, key, det, trans) in enumerate(vis_transitions):
+        cell_rows = rows.iloc[idx*n:(idx+1)*n]
+        dark_val = grid["dark_offsets"][_key(det)]
+        tail_rows = cell_rows.vis_3.iloc[n//2:]
+        tail_net = float(tail_rows.mean()) - dark_val
+        row0_net = float(cell_rows.vis_3.iloc[0]) - dark_val
+        row1_net = float(cell_rows.vis_3.iloc[1]) - dark_val
+        denom = max(abs(tail_net), 1e-9)
+        vis_settling_cells.append(dict(
+            level=level, mode=det, state_key=key, direction=approach, offset=angle,
+            settled_tail_2_3_frames=len(tail_rows), settled_tail_2_3_net=tail_net,
+            row0_net=row0_net, row1_net=row1_net,
+            row0_minus_tail_2_3_counts=row0_net - tail_net,
+            row1_minus_tail_2_3_counts=row1_net - tail_net,
+            row0_vs_tail_2_3_frac=(row0_net - tail_net) / denom,
+            row1_vs_tail_2_3_frac=(row1_net - tail_net) / denom,
+            scaled_first_obs_vs_tail=(float(cell_rows.vis_3.iloc[:r.m].mean()) - float(tail_rows.mean())) / scale,
+            **trans,
+        ))
+    out["public_vis_settling"] = dict(
+        cells=vis_settling_cells,
+        summary=_summarize_four_frame_settling(vis_settling_cells),
+        max_abs_scaled_first_obs_vs_tail=max(abs(c["scaled_first_obs_vs_tail"]) for c in vis_settling_cells),
+    )
 
     checks = out["held_out"] = []
     conditional = defaultdict(list)
@@ -3468,6 +3973,32 @@ ACTIONS = dict(L0=optical_range, L1=optical_grid, L2=optical_reference,
 REQUIRES = {"L1": "L0", "L2": "L1", "L3": "L2", "L4": "L1", "W1": "W0", "W2": "W1"}
 
 
+def _l0_qualified(results):
+    l0 = results.get("L0", {})
+    return (l0.get("clock_valid") is True and l0.get("qualified") is True
+            and isinstance(l0.get("levels"), list) and len(l0["levels"]) == 3
+            and l0.get("selected_spectrum") in (*RGB, "white"))
+
+
+def _l1_entry_qualified(results):
+    if results.get("wallet_reconciled") is False:
+        return False
+    qual = results.get("l1_entry_qualification", {})
+    promo = qual.get("promotion", {})
+    inherited = results.get("provenance_inherited", {})
+    return (results.get("calibration_revision") == C3_REVISION
+            and results.get("l1_entry_ready") is True
+            and qual.get("version") == RECIPE_AMENDMENT_VERSION
+            and qual.get("qualified") is True
+            and qual.get("source_revision") == DC_RECOVERY_REVISION
+            and promo.get("version") == RECIPE_AMENDMENT_VERSION
+            and promo.get("recipes") == list(DC_CANDIDATES)
+            and results.get("recipes") == list(DC_CANDIDATES)
+            and inherited.get("clock_valid") is True
+            and isinstance(inherited.get("cadence_s"), (int, float))
+            and isinstance(inherited.get("motion_s_per_deg"), (int, float)))
+
+
 def _ready(results, block):
     if results.get("wallet_reconciled") is False:
         return False
@@ -3475,25 +4006,34 @@ def _ready(results, block):
         return True
     if results.get("calibration_revision") in DC_REVISIONS:
         return False
-    if block in ("L0", "L1", "L2"):
-        l0 = results.get("L0", {})
-        if not (l0.get("clock_valid") is True and l0.get("qualified") is True
-                and isinstance(l0.get("levels"), list) and len(l0["levels"]) == 3
-                and l0.get("selected_spectrum") in (*RGB, "white")):
+    if block == "L0":
+        return _l0_qualified(results)
+    if block in ("L1", "L2"):
+        if not (_l0_qualified(results) or _l1_entry_qualified(results)):
             return False
-        if block == "L0":
-            return True
         # Reject checkpoints that only recorded signed measurements without testing them.
         grid = results.get("L1", {})
         verified = grid.get("signed_fault_verification", {})
-        levels = results.get("recipes") or l0["levels"]
+        levels = results.get("recipes") or results.get("L0", {}).get("levels", ())
         if ("pol_1_center_deg" not in grid or not grid.get("b_mode")
+                or grid.get("b_mode_review_required") is True
+                or (results.get("calibration_revision") == C3_REVISION and tuple(grid["b_mode"]) != (0, 3))
                 or verified.get("passed") is not True
+                or not levels
                 or set(map(str, verified)) != {"passed", *map(str, levels)}):
             return False
     key = {"L1": "b_mode", "L2": "qualified_reference",
            "W0": "matched", "W1": "ready"}[block]
     return bool(results.get(block, {}).get(key))
+
+
+def _prereq_ready(results, block):
+    prereq = REQUIRES.get(block)
+    if prereq is None:
+        return _ready(results, None)
+    if block == "L1":
+        return _ready(results, "L0") or _l1_entry_qualified(results)
+    return _ready(results, prereq)
 
 
 def _optical_rescue(r):
@@ -3542,7 +4082,7 @@ def _run_blocks(r, light, wind, selected):
             _reserve(r, light, selected)
             continue
         prereq = REQUIRES.get(block)
-        if not _ready(result, prereq):
+        if not _prereq_ready(result, block):
             result["skipped"][block] = f"{prereq} did not qualify"
             r.custody.log("skipped", block=block, reason=result["skipped"][block])
             continue
@@ -3577,7 +4117,8 @@ def _report(result):
              f"Mode **{result['mode']}**. Run **{result['status']}**. "
              f"Acquisition **{result['acquisition_status']}**.",
              f"Wallet reconciled = {result.get('wallet_reconciled', 'unknown')}. "
-             f"L0 ready = {result['l0_ready']}.",
+             f"L0 ready = {result['l0_ready']}."
+             + (f" L1 entry ready = {result['l1_entry_ready']}." if "l1_entry_ready" in result else ""),
              f"Real credits spent **{result['credits_spent']}**. "
              f"Gross reservations this run {result['reserved_credits']}. "
              f"Cumulative reservations {result['cumulative_reserved_credits']} of {result['max_credits']}.",
@@ -3665,6 +4206,7 @@ def _report(result):
 
 DC_CANDIDATES = ("G255", "B255", "C255")
 RECIPE_VERSION = "DC-RGB-v1"
+RECIPE_AMENDMENT_VERSION = "DC-RGB-v1.1"
 
 
 def promote_dc_recipes(dc_calibration):
@@ -3696,6 +4238,271 @@ def promote_dc_recipes(dc_calibration):
     return dict(version=RECIPE_VERSION, source_revision=dc_calibration["calibration_revision"],
                 recipes=list(DC_CANDIDATES), rgb={k: list(DC_RECIPES[k]) for k in DC_CANDIDATES},
                 frames_per_observation=1, max_settled_cv=worst, live_authorized=False)
+
+
+def promote_dc_recipes_v1_1(dc_calibration, *, frames_per_observation=1, discard_frames=0, settling_wait_ms=0):
+    """Qualify sealed L0-DC-v1.2 under the Turn-6 DC-RGB-v1.1 L1-only amendment."""
+    if (frames_per_observation != 1 or discard_frames != 0 or settling_wait_ms != 0
+            or type(frames_per_observation) is not int
+            or type(discard_frames) is not int
+            or type(settling_wait_ms) is not int):
+        return None
+    dc = dc_calibration.get("L0_DC", {})
+    mode = dc.get("operating_mode", {}).get("all", {})
+    expected_frames = {k: sum(n for _, _, n in v) for k, v in DC_PLAN.items()}
+    if (dc_calibration.get("protocol") != PROTOCOL_ID
+            or dc_calibration.get("calibration_revision") != DC_RECOVERY_REVISION
+            or dc_calibration.get("status") != "complete"
+            or dc_calibration.get("acquisition_status") != "complete"
+            or dc_calibration.get("wallet_reconciled") is not True
+            or dc.get("acquisition_status") != "complete"
+            or dc.get("screen_qualified") is not True
+            or dc.get("validated_frames") != expected_frames
+            or dc.get("headroom_clipped") is not False
+            or dc.get("headroom_violations") != []
+            or dc.get("usable_signal") is not True
+            or dc.get("replicates_agree") is not True
+            or mode.get("replicates_agree") is not True
+            or mode.get("recommendation") not in ("single_frame_m1", "single_frame_stronger_L2")):
+        return None
+    samples = dc.get("nominal_replicates", {})
+    max_other_cv = 0.
+    max_delta = 0.
+    g255_vis3_cv = None
+    for recipe in DC_CANDIDATES:
+        for channel in OPTICAL_CHANNELS:
+            cell = samples.get(recipe, {}).get(channel, {})
+            delta = cell.get("relative_delta")
+            cv_val = cell.get("cv_pooled")
+            cv_limit = .02 if (recipe == "G255" and channel == "vis_3") else .015
+            if (type(delta) not in (int, float) or not (math.isfinite(delta) and 0 <= delta <= .03)
+                    or type(cv_val) not in (int, float) or not (math.isfinite(cv_val) and 0 <= cv_val <= cv_limit)):
+                return None
+            max_delta = max(max_delta, float(delta))
+            if recipe == "G255" and channel == "vis_3":
+                g255_vis3_cv = float(cv_val)
+            else:
+                max_other_cv = max(max_other_cv, float(cv_val))
+    worst = mode.get("max_settled_cv")
+    if g255_vis3_cv is None or type(worst) not in (int, float) or not (math.isfinite(worst) and 0 <= worst <= .02):
+        return None
+    gain = dc.get("detector_gain", {})
+    alpha_by_recipe = gain.get("alpha_by_recipe", {})
+    ir_by_recipe = gain.get("ir_3_by_recipe", {})
+    spread = gain.get("alpha_spread")
+    alpha_med = gain.get("alpha_median")
+    if (type(spread) not in (int, float) or not (math.isfinite(spread) and 0 <= spread < .02)
+            or gain.get("spread_lt_0_02") is not True
+            or type(alpha_med) not in (int, float) or not (math.isfinite(alpha_med) and 0 < alpha_med < 1)
+            or gain.get("ir_3_invariant") is not True):
+        return None
+    max_ir_dev = 0.
+    for recipe in DC_CANDIDATES:
+        a_val = alpha_by_recipe.get(recipe)
+        ir_val = ir_by_recipe.get(recipe)
+        if (type(a_val) not in (int, float) or not (math.isfinite(a_val) and 0 < a_val < 1)
+                or type(ir_val) not in (int, float) or not (math.isfinite(ir_val) and abs(ir_val - 1.) <= .03)):
+            return None
+        max_ir_dev = max(max_ir_dev, abs(float(ir_val) - 1.))
+    return dict(
+        version=RECIPE_AMENDMENT_VERSION,
+        source_revision=DC_RECOVERY_REVISION,
+        recipes=list(DC_CANDIDATES),
+        rgb={k: list(DC_RECIPES[k]) for k in DC_CANDIDATES},
+        frames_per_observation=1,
+        discard_frames_per_change=0,
+        settling_wait_ms=0,
+        max_settled_cv=float(worst),
+        g255_vis_3_cv_pooled=g255_vis3_cv,
+        max_other_17_cv_pooled=max_other_cv,
+        max_replicate_delta=max_delta,
+        alpha_hw_preliminary=float(alpha_med),
+        alpha_spread=float(spread),
+        max_ir_3_deviation=max_ir_dev,
+        promotion_status="eligible_for_L1_with_stronger_L2_validation",
+        live_authorized=True,
+        authorized_blocks=["L1"],
+    )
+
+
+def _submission_timing_record(label, data, estimate, wall_s, config):
+    span = _duration(data) if len(data) >= 2 else 0.
+    record = dict(label=label, rows=int(len(data)), estimate_s=float(estimate),
+                  wall_s=float(wall_s), device_span_s=span)
+    if config == "standard" and len(data) >= 2 and "intervention" in data:
+        diffs = np.diff(data.timestamp.to_numpy(dtype=float))
+        interventions = data.intervention.to_numpy(dtype=float)[1:]
+        no_int = diffs[interventions == 0]
+        pol_moved = np.zeros_like(diffs, dtype=bool)
+        if "pol_1" in data and "pol_2" in data:
+            pol_moved = (
+                (np.diff(data.pol_1.to_numpy(dtype=float)) != 0)
+                | (np.diff(data.pol_2.to_numpy(dtype=float)) != 0)
+            )
+        stat_int = diffs[(interventions != 0) & ~pol_moved]
+        record.update(
+            no_intervention_median_s=float(np.median(no_int)) if len(no_int) else None,
+            no_intervention_mean_s=float(np.mean(no_int)) if len(no_int) else None,
+            stationary_intervention_median_s=float(np.median(stat_int)) if len(stat_int) else None,
+            stationary_intervention_mean_s=float(np.mean(stat_int)) if len(stat_int) else None,
+        )
+    return record
+
+
+def _finalize_l1_timing_provenance(r: Pilot, attempt: dict):
+    timing_src = r.results.get("provenance_inherited", r.results.get("L0", {}))
+    submissions = list(attempt.get("submissions", ()))
+    no_int_medians = [s["no_intervention_median_s"] for s in submissions if s.get("no_intervention_median_s") is not None]
+    stat_int_medians = [
+        s["stationary_intervention_median_s"] for s in submissions
+        if s.get("stationary_intervention_median_s") is not None
+    ]
+    r.results["L1"]["timing_provenance"] = dict(
+        inherited_run2_cadence_s=timing_src.get("cadence_s"),
+        inherited_run2_motion_s_per_deg=timing_src.get("motion_s_per_deg"),
+        dc_cadence_diagnostics=r.results.get("provenance_inherited", {}).get(
+            "dc_cadence_diagnostics",
+            dict(
+                no_intervention_cadence_s=DC_EMPIRICAL_CADENCE_NO_INTERVENTION_S,
+                intervention_cadence_s=DC_EMPIRICAL_CADENCE_INTERVENTION_S,
+            ),
+        ),
+        opening_duration_s=attempt.get("opening_duration_s", attempt.get("reserved", 0)),
+        pre_opening_s=attempt.get("pre_opening_s"),
+        session_boot_s=attempt.get("session_boot_s"),
+        block_elapsed_s=attempt.get("elapsed_s"),
+        total_submission_wall_s=float(sum(s["wall_s"] for s in submissions)),
+        total_raw_frames=int(sum(s["rows"] for s in submissions)),
+        submissions=submissions,
+        observed_l1_cadence_diagnostics=dict(
+            no_intervention_median_s=statistics.median(no_int_medians) if no_int_medians else None,
+            stationary_intervention_median_s=statistics.median(stat_int_medians) if stat_int_medians else None,
+        ),
+        contracted_observation_unit=dict(
+            frames_per_observation=r.m,
+            discard_frames_per_change=r.discard,
+            settling_wait_ms=r.settling_wait_ms,
+            public_observable="vis_3",
+        ),
+    )
+
+
+def _dc_empirical_cadence(parent_root, parent_calibration_rel):
+    checkpoint = _checkpoint_path(parent_root, parent_calibration_rel)
+    csv_paths = [checkpoint.parent / f"{i:04d}_L0.csv" for i in (1, 2)]
+    if not all(p.is_file() and not p.is_symlink() for p in csv_paths):
+        raise ValueError("Missing sealed L0-DC-v1.2 raw CSV custody files")
+    dfs = [pd.read_csv(p) for p in csv_paths]
+    if [len(df) for df in dfs] != [46, 70]:
+        raise ValueError("L0-DC-v1.2 raw CSV row counts disagree with 46 + 70 plan")
+    dt0_a = np.diff(dfs[0].timestamp.to_numpy(dtype=float))[dfs[0].intervention.to_numpy(dtype=float)[1:] == 0]
+    dt0_all = np.concatenate([
+        np.diff(df.timestamp.to_numpy(dtype=float))[df.intervention.to_numpy(dtype=float)[1:] == 0]
+        for df in dfs
+    ])
+    dt1_all = np.concatenate([
+        np.diff(df.timestamp.to_numpy(dtype=float))[df.intervention.to_numpy(dtype=float)[1:] != 0]
+        for df in dfs
+    ])
+    return dict(
+        no_intervention_cadence_s=DC_EMPIRICAL_CADENCE_NO_INTERVENTION_S,
+        intervention_cadence_s=DC_EMPIRICAL_CADENCE_INTERVENTION_S,
+        measured_batch_a_no_intervention_mean_s=float(np.mean(dt0_a)),
+        measured_pooled_no_intervention_median_s=float(np.median(dt0_all)),
+        measured_pooled_intervention_median_s=float(np.median(dt1_all)),
+    )
+
+
+def _c3_provenance(guard):
+    parent_cal = guard.parent_calibration
+    ancestor_cal = guard.ancestor_calibration
+    l0 = ancestor_cal.get("L0", {})
+    inherited = parent_cal.get("provenance_inherited", {})
+    fields = ("clock_valid", "cadence_s", "waits_s", "round_trip_s", "motion_overhead_s", "motion_s_per_deg")
+    if (l0.get("clock_valid") is not True
+            or inherited.get("clock_valid") is not True
+            or not all(k in l0 and inherited.get(k) == l0[k] for k in fields)):
+        raise ValueError("C3-v1 requires verified Run-2 clock and motor provenance through L0-DC-v1.2")
+    parent_state = json.loads((guard.parent_root / BUDGET_FILE).read_bytes())
+    dc_cadence = _dc_empirical_cadence(guard.parent_root, parent_state["calibration"])
+    dc_dark = parent_cal.get("L0_DC", {}).get("dark_baselines", {})
+    dc_dark_floor = None
+    if "nominal" in dc_dark and "reduced" in dc_dark:
+        dc_dark_floor = {
+            ch: max(float(dc_dark["nominal"][ch]), float(dc_dark["reduced"][ch]))
+            for ch in OPTICAL_CHANNELS
+            if ch in dc_dark["nominal"] and ch in dc_dark["reduced"]
+        }
+    dc_attempts = parent_cal.get("blocks", {}).get("L0", {}).get("attempts", ())
+    dc_session = dc_attempts[-1].get("session_id") if dc_attempts else None
+    startup_est = parent_cal.get("session_boot_s", ancestor_cal.get("session_boot_s"))
+    out = dict(
+        calibration_revision=CALIBRATION_REVISION,
+        qualified=l0["qualified"],
+        ancestor_dir=parent_cal["parent_dir"],
+        ancestor_manifest_sha256=parent_cal["parent_manifest_sha256"],
+        ancestor_state_sha256=parent_cal["parent_state_sha256"],
+        dc_parent_revision=parent_cal["calibration_revision"],
+        dc_parent_l0_ready=parent_cal.get("l0_ready", False),
+        dc_parent_manifest_sha256=guard.lineage["parent_manifest_sha256"],
+        dc_parent_state_sha256=guard.lineage["parent_state_sha256"],
+        dc_parent_session_id=dc_session,
+        dc_parent_session_boot_s=parent_cal.get("session_boot_s"),
+        run2_session_boot_s=ancestor_cal.get("session_boot_s"),
+        campaign_startup_estimate_s=startup_est,
+        dc_cadence_diagnostics=dc_cadence,
+        **{k: l0[k] for k in fields},
+    )
+    if dc_dark_floor and len(dc_dark_floor) == len(OPTICAL_CHANNELS):
+        out["dc_dark_floor"] = dc_dark_floor
+    return out
+
+
+def _c3_materialized_state(guard, previous):
+    provenance = _c3_provenance(guard)
+    promotion = promote_dc_recipes_v1_1(guard.parent_calibration)
+    if promotion is None:
+        raise CalibrationStop("Parent L0-DC-v1.2 did not qualify under DC-RGB-v1.1")
+    historical_v1 = promote_dc_recipes(guard.parent_calibration)
+    qualification = dict(
+        version=RECIPE_AMENDMENT_VERSION,
+        qualified=True,
+        source_revision=DC_RECOVERY_REVISION,
+        source_manifest_sha256=guard.lineage["parent_manifest_sha256"],
+        source_state_sha256=guard.lineage["parent_state_sha256"],
+        source_session_id=provenance["dc_parent_session_id"],
+        ancestor_revision=CALIBRATION_REVISION,
+        ancestor_manifest_sha256=provenance["ancestor_manifest_sha256"],
+        ancestor_state_sha256=provenance["ancestor_state_sha256"],
+        parent_results_preserved=dict(
+            l0_v2_1_qualified=bool(guard.ancestor_calibration["L0"]["qualified"]),
+            l0_dc_v1_2_l0_ready=bool(guard.parent_calibration.get("l0_ready", False)),
+            dc_rgb_v1_candidate=historical_v1,
+        ),
+        promotion=promotion,
+    )
+    guard.state.update(l1_entry_ready=True, recipe_promotion_version=RECIPE_AMENDMENT_VERSION)
+    if previous:
+        if (previous.get("calibration_revision") != C3_REVISION
+                or previous.get("recipes") != list(DC_CANDIDATES)
+                or previous.get("l1_entry_ready") is not True):
+            raise CalibrationStop("Resumed C3-v1 checkpoint lost L1 entry qualification")
+        merged = dict(previous)
+        merged.setdefault("provenance_inherited", provenance)
+        merged.setdefault("l1_entry_qualification", qualification)
+        if "session_boot_s" not in merged and provenance["campaign_startup_estimate_s"] is not None:
+            merged["session_boot_s"] = provenance["campaign_startup_estimate_s"]
+        return merged
+    materialized = dict(
+        calibration_revision=C3_REVISION,
+        recipes=list(DC_CANDIDATES),
+        provenance_inherited=provenance,
+        l1_entry_qualification=qualification,
+        l1_entry_ready=True,
+    )
+    if provenance["campaign_startup_estimate_s"] is not None:
+        materialized["session_boot_s"] = provenance["campaign_startup_estimate_s"]
+    return materialized
 
 
 def _operating_contract(m, discard, wait_ms, probe, paired):
@@ -3784,7 +4591,22 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                                    probe_angle_deg, paired_k_values)
     if reference_mode not in ("auto", "vis_fallback"):
         raise ValueError("reference_mode must be auto or vis_fallback")
-    if recipes is not None:
+    if guard.c3_rev:
+        if (queue or wind_chamber_id is not None or full_detector_grid
+                or list(blocks or ()) != ["L1"]):
+            raise ValueError(
+                f"{calibration_revision} requires --blocks L1 only, without --queue, "
+                "--wind-chamber-id or --full-detector-grid"
+            )
+        if not isinstance(recipes, (list, tuple)) or tuple(recipes) != DC_CANDIDATES:
+            raise ValueError(f"{calibration_revision} requires exact ordered recipes ('G255', 'B255', 'C255')")
+        if frames_per_observation != 1 or discard_frames != 0 or settling_wait_ms != 0:
+            raise ValueError(
+                f"{calibration_revision} requires uniform frames_per_observation=1, "
+                "discard_frames=0 and settling_wait_ms=0"
+            )
+        recipes = list(DC_CANDIDATES)
+    elif recipes is not None:
         # Current live L0 qualifies only the same-spectrum intensity grid.
         if (mode != "dry-run" or guard.dc or not isinstance(recipes, (list, tuple))
                 or len(recipes) != 3 or not all(isinstance(key, str) for key in recipes)
@@ -3801,10 +4623,12 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     live = mode == "live"
     if live and (confirm_live is not True or not light_chamber_id or adapter is not None):
         raise ValueError("Live execution requires confirmation and a light chamber ID")
+    if live and guard.c3_rev and light_chamber_id != "lt-aeon-dlpv":
+        raise ValueError(f"Live {calibration_revision} requires light_chamber_id='lt-aeon-dlpv'")
     if not live and adapter is not None and not isinstance(adapter, MockChamberAdapter):
         raise ValueError("Dry-run requires an offline mock adapter")
     light = light_chamber_id or "mock-light-mk2"
-    wind = wind_chamber_id if live or guard.dc else wind_chamber_id or "mock-wind-mk2"
+    wind = wind_chamber_id if live or guard.dc or guard.c3_rev else wind_chamber_id or "mock-wind-mk2"
     allowed = QUEUE_BLOCKS if queue else tuple(CAPS)
     if blocks is None:
         blocks = [b for b in allowed if wind or not b.startswith("W")]
@@ -3820,8 +4644,25 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     with guard.locked(out_dir, mode, light, wind, parent_dir, global_budget_file) as previous:
         if "L0" in selected and guard.l0_reserved():
             raise BudgetStop("L0 has already been reserved for this calibration revision")
+        if guard.c3_rev and "L1" in selected and guard.l1_reserved():
+            raise BudgetStop("L1 has already been reserved for this calibration revision")
         if guard.dc:
             provenance = _dc_provenance(guard, live, light)
+        if guard.c3_rev:
+            promotion = previous["l1_entry_qualification"]["promotion"]
+            contract["public_observable"] = "vis_3"
+            contract["recipe_promotion_contract"] = dict(
+                version=RECIPE_AMENDMENT_VERSION,
+                g255_vis_3_max_settled_cv=.02,
+                other_17_max_settled_cv=.015,
+                max_replicate_delta=.03,
+                historical_dc_rgb_v1_candidate=previous["l1_entry_qualification"]["parent_results_preserved"][
+                    "dc_rgb_v1_candidate"
+                ],
+                candidate=promotion,
+                live_authorized=True,
+                authorized_blocks=["L1"],
+            )
         # A standalone VIS schedule may be chosen when L2 starts after a
         # separate L1 invocation. Carry the choice into all later blocks.
         if "L2" in previous or ("L1" in previous and "L2" not in selected):
@@ -3840,17 +4681,18 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             full_detector_grid = previous.get("full_detector_grid", False)
         for name in selected:
             if (name in ("L1", "L2", "L3", "L4") and "L0" not in selected
-                    and not _ready(previous, "L0")):
+                    and not (_ready(previous, "L0") or _l1_entry_qualified(previous))):
                 raise CalibrationStop(f"L0 did not qualify for {name}")
             prereq = REQUIRES.get(name)
-            if prereq and prereq not in selected and not _ready(previous, prereq):
+            if prereq and prereq not in selected and not _prereq_ready(previous, name):
                 raise ValueError(f"Missing qualified prerequisite {prereq} for {name}")
         prior_reserved, prior_delta = guard.committed, guard.wallet_delta
         custody = Custody(out_dir)
+        caps_map = {"L0": DC_CAP} if guard.dc else {"L1": C3_CAP} if guard.c3_rev else CAPS
         result = dict(protocol=PROTOCOL_ID, mode=mode, status="interrupted", queue=queue, **guard.lineage,
                       output_dir=str(custody.root), selected=selected, max_credits=max_credits,
                       reserved_credits=0, credits_spent=None if live else 0, blocks={}, skipped={},
-                      reserve={"redirected_wind_seconds": guard.redirect}, caps={"L0": DC_CAP} if guard.dc else CAPS,
+                      reserve={"redirected_wind_seconds": guard.redirect}, caps=caps_map,
                       wind_feasibility_screen=_wind_screen(), budget_ceiling_usd=budget_ceiling_usd,
                       seed_commitment=_sha(str(seed).encode()), epsilon_L=EPSILON_L,
                       frames_per_observation=frames_per_observation, recipes=recipes, operating_contract=contract,
@@ -3867,6 +4709,17 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                           L0_DC=dict(acquisition_status="interrupted", screen_qualified=False,
                                      headroom_clipped=False, headroom_violations=[]))
             result["software"]["dc_screen_sha256"] = _sha(Path(__file__).with_name("dc_screen.py").read_bytes())
+        if guard.c3_rev:
+            result.update(
+                provenance_inherited=previous["provenance_inherited"],
+                l1_entry_qualification=previous["l1_entry_qualification"],
+                l1_entry_ready=True,
+                l0_ready=False,
+                automatic_retries=0,
+            )
+            if "session_boot_s" in previous:
+                result["session_boot_s"] = previous["session_boot_s"]
+            result["software"]["dc_screen_sha256"] = _sha(Path(__file__).with_name("dc_screen.py").read_bytes())
         if not live:
             if adapter is None:
                 adapter = MockChamberAdapter(seed=seed)
@@ -3881,14 +4734,16 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                                "dc_255_noise_scale", "clip_on", "clip_recipe")}
         custody.log("plan", **result)
         if previous:
-            # Reuse only measurements from this same budget and hardware. Never
-            # carry over the previous run's accounting, status or attempt ledger.
+            # Reuse only measurements and materialized lineage from this same
+            # budget and hardware. Never carry over accounting or attempt ledgers.
             result.update({b: previous[b] for b in ACTIONS if b in previous})
-            if "session_boot_s" in previous:
-                result["session_boot_s"] = previous["session_boot_s"]
-            result["resumed_from"] = guard.state["calibration"]
-            custody.log("resume", calibration=result["resumed_from"],
-                        sha256=guard.state["calibration_sha256"], reserved=prior_reserved)
+            for key in ("provenance_inherited", "l1_entry_qualification", "l1_entry_ready", "session_boot_s"):
+                if key in previous and key not in result:
+                    result[key] = previous[key]
+            if "calibration" in guard.state:
+                result["resumed_from"] = guard.state["calibration"]
+                custody.log("resume", calibration=result["resumed_from"],
+                            sha256=guard.state["calibration_sha256"], reserved=prior_reserved)
         before = runner = None
         try:
             if live:
@@ -3946,6 +4801,9 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                     result.setdefault("interruption", "WalletReconciliationFailed")
             promotable = result["status"] != "interrupted" and result.get("wallet_reconciled") is True
             result["l0_ready"] = promotable and _ready(result, "L0")
+            if guard.c3_rev:
+                result["l1_entry_ready"] = promotable and _l1_entry_qualified(result)
+                guard.state["l1_entry_ready"] = result["l1_entry_ready"]
             result["cumulative_wallet_delta"] = guard.wallet_delta
             result.update(guard.totals())
             guard.persist()
