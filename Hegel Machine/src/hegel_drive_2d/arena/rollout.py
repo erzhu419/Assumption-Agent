@@ -26,6 +26,14 @@ class Contact:
 def _first_contact(a: Actor, b: Actor, dt: float) -> Contact | None:
     """Find first footprint contact including pass-through between discrete observations."""
     half_x, half_y = (a.length+b.length)/2, (a.width+b.width)/2
+    # A stop can only reduce the acceleration magnitude. Reject a pair only
+    # when even the maximum relative displacement cannot close one axis.
+    for gap, speed, acc in (
+        (abs(a.x-b.x) - half_x, a.vx-b.vx, abs(a.ax) + abs(b.ax)),
+        (abs(a.y-b.y) - half_y, a.vy-b.vy, abs(a.ay) + abs(b.ay)),
+    ):
+        if gap > (abs(speed) + .5 * acc * dt) * dt + 1e-9:
+            return None
     boundaries = {0., dt}
     for body in (a, b):
         for speed, acceleration in ((body.vx, body.ax), (body.vy, body.ay)):

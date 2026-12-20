@@ -87,11 +87,16 @@ class Rule:
                 or chain.sensor != predicate.sensor):
             return value, "ABSTAIN", {}
         # A different expression cannot borrow an existing version's certificate.
-        for contract in (predicate.compile_scalar_contract(), self.policy):
-            if contract is None:
-                continue
-            identity = type(contract), predicate.name, predicate.version
-            if graph.hybrid.contracts.get(identity) != contract:
+        decoder = predicate.compile_scalar_contract()
+        registry = graph.hybrid.contracts
+        if registry.get((type(decoder), predicate.name, predicate.version)) != decoder:
+            return value, "ABSTAIN", {}
+        if self.policy is not None:
+            policy_id = self.policy.policy_id
+            # A policy can be bound to the predicate or to this specific
+            # local decision. A sibling decision cannot lend its policy.
+            if ((policy_id != predicate.name and f"{policy_id}@{predicate.version}" != key)
+                    or registry.get((PolicyContract, policy_id, predicate.version)) != self.policy):
                 return value, "ABSTAIN", {}
         point = {d: z_hat[d] for d in self.guard.dimensions}
         if not self.risk(point, scene).may_deploy_passive:
@@ -203,7 +208,10 @@ class RuntimePolicy:
         return min(controls, key=lambda c: (self.shield.risk(c, scene), abs(c.acceleration)))
 
     def __call__(self, z_hat: Mapping[str, float], candidates: Sequence[Action],
-                 scene: Scene) -> Decision:
+                 scene: Scene, *, preferred: str | None = None) -> Decision:
+        """An unscoped comparator may nominate one primitive, never override a rule."""
+        if preferred is not None and (self.rules or self.regime not in {"A1", "A2"}):
+            raise ValueError("External ranking is restricted to rule-free A1/A2 policies")
         if not candidates or len({a.name for a in candidates}) != len(candidates):
             raise ValueError("Expected distinct named candidates")
         base = max(candidates, key=lambda a: a.score)
@@ -226,8 +234,9 @@ class RuntimePolicy:
         action, regime, reason, conflicts = base, "A0", "BASE", ()
         if self.regime == "A3":
             action, regime, reason = self._fallback(scene), "A3", "FALLBACK"
-        elif active:
-            allowed = frozenset.intersection(*(r.allowed for r in active))
+        elif active or preferred is not None:
+            allowed = (frozenset({preferred}) if preferred is not None else
+                       frozenset.intersection(*(r.allowed for r in active)))
             pool = list(candidates)
             if self.regime == "A2":
                 for spec in self.expansions:
@@ -237,6 +246,8 @@ class RuntimePolicy:
                     scores[expanded.name] = expanded.score + scores.get(expanded.name, 0.)
                     pool.append(expanded)
             scores = {a.name: scores[a.name] for a in pool}
+            if preferred is not None and preferred not in scores:
+                raise ValueError("Ranking must select a member of the shared library")
             if not all(map(isfinite, scores.values())):
                 raise ValueError("Nonfinite aggregate score")
             feasible = [a for a in pool if a.name in allowed and self.shield.allows(a, scene)]

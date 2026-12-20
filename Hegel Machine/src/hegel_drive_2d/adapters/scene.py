@@ -16,16 +16,37 @@ class Scene:
     rear_speed: float = 0.
     lateral_clearance: float = 3.
     time: float = 0.
+    occluder_gap: float = inf
+    occluder_lateral: float = inf
+    occluder_width: float = 0.
+    conflict_zone_gap: float = inf
+    cross_visible: float = 0.
+    cross_gap: float = inf
+    cross_lateral: float = inf
+    cross_speed: float = 0.
+    merge_gap: float = inf
+    merge_lateral: float = inf
+    merge_speed: float = 0.
 
     def __post_init__(self):
         for field in fields(self):
             value = getattr(self, field.name)
-            gap = field.name.endswith("_gap")
-            if gap and value is None:
+            distance = field.name.endswith(("_gap", "_lateral"))
+            if field.name in ("front_gap", "rear_gap") and value is None:
                 continue
             if (type(value) not in (float, int) or value < 0
-                    or not (isfinite(value) or (gap and value == inf))):
+                    or not (isfinite(value) or (distance and value == inf))):
                 raise ValueError(f"Invalid observation: {field.name}")
+        if self.cross_visible not in (0., 1.):
+            raise ValueError("Expected a binary crossing visibility indicator")
+        if not self.cross_visible:
+            # Raw records may retain a stale track after loss of line of sight.
+            object.__setattr__(self, "cross_gap", inf)
+            object.__setattr__(self, "cross_lateral", inf)
+            object.__setattr__(self, "cross_speed", 0.)
+        if self.merge_gap == inf:
+            object.__setattr__(self, "merge_lateral", inf)
+            object.__setattr__(self, "merge_speed", 0.)
 
     @classmethod
     def from_raw(cls, frame: Mapping) -> "Scene":
@@ -33,7 +54,16 @@ class Scene:
 
     def public_view(self) -> dict[str, float]:
         """No invented distances or velocities when a sensor has no return."""
-        view = dict(speed=self.speed, time=self.time, lateral_clearance=self.lateral_clearance)
+        # Presence bits let finite-only scalar contracts short-circuit missing distances.
+        view = dict(speed=self.speed, time=self.time, lateral_clearance=self.lateral_clearance,
+                    occluder_gap=self.occluder_gap, occluder_lateral=self.occluder_lateral,
+                    occluder_width=self.occluder_width, conflict_zone_gap=self.conflict_zone_gap,
+                    cross_visible=self.cross_visible, cross_gap=self.cross_gap,
+                    cross_lateral=self.cross_lateral, cross_speed=self.cross_speed,
+                    merge_gap=self.merge_gap, merge_lateral=self.merge_lateral,
+                    merge_speed=self.merge_speed, merge_visible=float(isfinite(self.merge_gap)),
+                    occluder_present=float(isfinite(self.occluder_gap)),
+                    conflict_zone_present=float(isfinite(self.conflict_zone_gap)))
         for direction in ("rear", "front"):
             gap = getattr(self, direction + "_gap")
             view[direction + "_known"] = float(gap is not None)
@@ -46,6 +76,7 @@ class Scene:
 
 PUBLIC_FIELDS = frozenset(f.name for f in fields(Scene)) | {
     "front_known", "front_empty", "rear_known", "rear_empty",
+    "occluder_present", "conflict_zone_present", "merge_visible",
 }
 
 

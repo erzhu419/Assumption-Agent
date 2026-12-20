@@ -151,6 +151,7 @@ class Snapshot:
     ego_plan: Action | None = None
     plan_at: float = 0.
     policy_memory: PolicyMemory | None = None
+    conflict_zones: tuple[float, ...] = ()  # Static map x coordinates, even on an empty road.
 
     def __post_init__(self):
         if (not self.world_id or type(self.tick) is not int or self.tick < 0 or
@@ -171,6 +172,10 @@ class Snapshot:
             raise ValueError("Invalid pending command")
         object.__setattr__(self, "pending", tuple(sorted(self.pending)))
         object.__setattr__(self, "occluders", tuple(self.occluders))
+        zones = tuple(sorted(self.conflict_zones))
+        if not all(map(isfinite, zones)):
+            raise ValueError("Expected finite map coordinates")
+        object.__setattr__(self, "conflict_zones", zones)
 
     @property
     def time(self):
@@ -188,15 +193,34 @@ class Snapshot:
 
 
 def public_scene(state: Snapshot) -> Scene:
-    """Expose only measured kinematics and coverage available at this tick."""
+    """Project visible tracks and static map geometry into ego-relative SI units.
+
+    Gaps measure footprint separation. The occluder offset is the distance
+    from the ego centerline to the nearest lateral edge of the obstruction.
+    """
     ego = state.actor("ego")
     front, rear, lateral = (inf, 0.), (inf, 0.), 3.
+    cross = merge = (inf, inf, 0.)
+    bumper = ego.x + ego.length / 2
+    zone = next((max(0., x - bumper) for x in state.conflict_zones if x >= ego.x), inf)
+    block = min(((max(0., b.x - b.length / 2 - bumper),
+                  max(0., abs(b.y - ego.y) - b.width / 2), b.width)
+                 for b in state.occluders if b.x + b.length / 2 >= ego.x),
+                default=(inf, inf, 0.))
     for actor in state.actors:
         if (actor == ego or (actor.x < ego.x and not state.rear_observed)
                 or not state.visible(ego, actor)):
             continue
         dy = abs(actor.y - ego.y) - (actor.width + ego.width) / 2
         gap = max(0., abs(actor.x - ego.x) - (actor.length + ego.length) / 2)
+        # Classify measured motion, without reading identity, mechanism or latent intent.
+        if abs(actor.vy) > actor.vx or (not actor.vx and actor.x in state.conflict_zones):
+            cross = min(cross, (gap, max(0., dy), abs(actor.vy)))
+        elif 0 < dy <= 4 and actor.x >= ego.x:
+            merge = min(merge, (gap, dy, actor.vx))
+            # Lateral motion of a visible lane neighbor is measurable even
+            # when its longitudinal gap makes the lane change harmless.
+            lateral = min(lateral, dy)
         if dy > 0:
             if gap < 10:
                 lateral = min(lateral, dy)
@@ -211,7 +235,11 @@ def public_scene(state: Snapshot) -> Scene:
             b.intersects_ray(ego.x, ego.y, -1., 0.) for b in state.occluders)):
         rear = (None, 0.)
     return Scene(speed=ego.vx, front_gap=front[0], rear_gap=rear[0], front_speed=front[1],
-                 rear_speed=rear[1], lateral_clearance=lateral, time=state.time)
+                 rear_speed=rear[1], lateral_clearance=lateral, time=state.time,
+                 occluder_gap=block[0], occluder_lateral=block[1], occluder_width=block[2],
+                 conflict_zone_gap=zone, cross_visible=float(isfinite(cross[0])),
+                 cross_gap=cross[0], cross_lateral=cross[1], cross_speed=cross[2],
+                 merge_gap=merge[0], merge_lateral=merge[1], merge_speed=merge[2])
 
 
 MECHANISMS = ("occluded_crossing", "occluded_intersection", "lateral_cut_in", "coupled_lead_rear")
@@ -271,7 +299,8 @@ def generate(mechanism: str, variant: str = "Positive", *, mode="B1", tau=.8, dt
         log = ((0., 0., 0.),)
     actors.append(opponent)
     root = Snapshot(tuple(actors), key, dt=dt, occluders=blocks, pending=queue,
-                    mechanism=mechanism, delta_rule=d)
+                    mechanism=mechanism, delta_rule=d,
+                    conflict_zones=(opponent.x,) if mechanism.startswith("occluded") else ())
     intent = Intent(opponent.actor_id, mode, tau, target, eligible_h(root, opponent), log)
     return replace(root, latent=(intent,), memory=(Controller(opponent.actor_id),))
 
