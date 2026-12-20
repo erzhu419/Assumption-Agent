@@ -339,13 +339,44 @@ def _session_identity(row):
             for key in ("session_id", "chamber_id", "chamber_config") if key in row}
 
 
+def _opening_identity(row):
+    identity = _session_identity(row)
+    for key in ("chamber_model", "config_version", "codebase_version"):
+        if key in row:
+            value = row[key]
+            valid = _clean_text(value, 128) or (key == "config_version" and finite(value))
+            identity[key] = value if valid else None
+    return identity
+
+
+def _session_timing(row):
+    return {key: row[key] if finite(row[key]) else None
+            for key in ("started_on", "expires_on", "duration_seconds") if key in row}
+
+
+def _valid_session_timing(timing):
+    duration = timing.get("duration_seconds", B1_GROSS_CAP)
+    return (type(duration) is int and duration == B1_GROSS_CAP
+            and all(finite(timing[k]) and timing[k] > 0 for k in ("started_on", "expires_on") if k in timing)
+            and ("started_on" not in timing or "expires_on" not in timing
+                 or timing["started_on"] < timing["expires_on"]))
+
+
+def _opening_agrees(identity, timing, session_id):
+    expected = dict(session_id=session_id, chamber_id=CHAMBER_ID, chamber_config=CONFIG,
+                    chamber_model=CHAMBER_MODEL, config_version=CONFIG_VERSION, codebase_version=CODEBASE_VERSION)
+    return (all(value is not None and expected.get(key) == (str(value) if key == "config_version" else value)
+                for key, value in identity.items())
+            and _valid_session_timing(timing))
+
+
 def _project_stop_response(raw):
     """Keep explicit invalid fields as null so they cannot look like omitted evidence."""
     if raw is None:
         return None
     require(type(raw) is dict, "invalid stop response")
-    result = _session_identity(raw)
-    for key in ("refund", "unused_seconds", "started_on", "expires_on", "duration_seconds"):
+    result = dict(_session_identity(raw), **_session_timing(raw))
+    for key in ("refund", "unused_seconds"):
         if key in raw:
             value = raw[key]
             result[key] = value if finite(value) else None
@@ -355,18 +386,17 @@ def _project_stop_response(raw):
 def _stop_agrees(stop, session_id, refund, opening_timing):
     if stop is None:
         return True
-    if type(stop) is not dict:
+    if type(stop) is not dict or not _valid_session_timing(stop):
         return False
     for key in ("started_on", "expires_on", "duration_seconds"):
-        if key in stop and (not finite(stop[key]) or stop[key] <= 0
-                            or (key in opening_timing and opening_timing[key] != stop[key])):
+        if key in stop and key in opening_timing and opening_timing[key] != stop[key]:
             return False
     unused = stop.get("unused_seconds", refund)
     return (stop.get("session_id", session_id) == session_id
             and stop.get("chamber_id", CHAMBER_ID) == CHAMBER_ID
             and stop.get("chamber_config", CONFIG) == CONFIG
             and type(stop.get("refund", refund)) is int and stop.get("refund", refund) == refund
-            and finite(unused) and unused >= 0 and math.floor(unused) == refund)
+            and finite(unused) and 0 <= unused <= B1_GROSS_CAP and math.floor(unused) == refund)
 
 
 def _recovery_agrees(observation, session_id, fresh):
@@ -391,13 +421,15 @@ def _recovery_agrees(observation, session_id, fresh):
         observed = _transactions(observation.get("fresh_transactions"))
     except ValueError:
         return False
-    return not observed or (observed == fresh[-len(observed):] and observed[0].get("balance_after") == wallet)
+    if not observed:
+        return wallet == EXPECTED_INITIAL_WALLET and not active
+    return observed == fresh[-len(observed):] and observed[0].get("balance_after") == wallet
 
 
 def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_after, session_id=None,
                               opening_refused=False, active_sessions=None, opening_uncertain=False,
                               active_experiments=None, stop_response=None, recovery_observation=None,
-                              opening_timing=None):
+                              opening_timing=None, opening_identity=None):
     """Financial reconciliation never releases the slot, even for a full refund."""
     before, cap = EXPECTED_INITIAL_WALLET, B1_GROSS_CAP
     after = wallet_after if type(wallet_after) is int else None
@@ -429,6 +461,7 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
     debit = before - after
     refund = cap - debit
     if (len(fresh) != (2 if refund > 0 else 1)
+            or not _opening_agrees(opening_identity or {}, opening_timing or {}, session_id)
             or not _stop_agrees(stop_response, session_id, refund, opening_timing or {})
             or not _recovery_agrees(recovery_observation, session_id, fresh)):
         return audit
@@ -477,8 +510,9 @@ def _position_evidence(grant, inspection):
 class _LiveSession:
     """Keep the underlying SDK session and its unbounded stop out of the runner."""
 
-    def __init__(self, adapter, session, opening_timing=None):
+    def __init__(self, adapter, session, opening_timing=None, opening_identity=None):
         self._adapter, self._session = adapter, session
+        self.opening_identity = opening_identity or {}
         self.opening_timing = opening_timing or {}
         if "expires_on" in self.opening_timing:
             self.expires_on = self.opening_timing["expires_on"]
@@ -504,6 +538,51 @@ class _ProviderFailure(Exception):
         fields = _transport_diagnostic(exc, 0.)
         super().__init__(fields["error_class"])
         self.fields = {key: fields[key] for key in ("error_class", "http_status", "private")}
+
+
+def _sdk_boundary(method):
+    """These methods defer the invocation timestamp to the SDK watchdog."""
+    method.sdk_boundary = True
+    return method
+
+
+class _SdkCsvReader:
+    """Preserve surplus field counts without changing pandas parsing or cell values."""
+
+    def __getattr__(self, name):
+        return getattr(pd, name)
+
+    @staticmethod
+    def read_csv(stream):
+        frame = pd.read_csv(stream)
+        # SDK 1.0.0 supplies a StringIO. pandas 3.1 can compress an
+        # inferred 0..n-1 index to the same RangeIndex as a clean CSV.
+        try:
+            rows = csv.reader(StringIO(stream.getvalue(), newline=""), strict=True)
+            header = next(rows, [])
+            surplus = max((len(row) - len(header) for row in rows), default=0)
+        except (csv.Error, AttributeError, ValueError):
+            surplus = None  # Retain the frame in quarantine if width cannot be verified.
+        if surplus != 0:
+            frame.attrs["b1_csv_surplus_fields"] = surplus
+        return frame
+
+
+@contextmanager
+def _sdk_csv_evidence():
+    from causalchamber.lab import chamber
+
+    original = chamber.pd
+    if isinstance(original, _SdkCsvReader):
+        yield
+        return
+    require(original is pd, "unexpected SDK CSV reader")
+    # Change only this SDK module's reader for the duration of parsing.
+    chamber.pd = _SdkCsvReader()
+    try:
+        yield
+    finally:
+        chamber.pd = original
 
 
 class LiveB1ChamberAdapter:
@@ -532,7 +611,7 @@ class LiveB1ChamberAdapter:
                 raise KeyboardInterrupt from None
             raise RuntimeError("B1 login failed") from None
 
-    def call(self, operation, *args, cleanup=False, retain_late=False, **kwargs):
+    def call(self, operation, *args, cleanup=False, retain_late=False, before_invoke=None, **kwargs):
         """One POSIX watchdog around the entire SDK operation, including streamed reads."""
         if threading.current_thread() is not threading.main_thread() or any(signal.getitimer(signal.ITIMER_REAL)):
             raise RuntimeError("B1 requires the main thread and an unused ITIMER_REAL")
@@ -545,6 +624,15 @@ class LiveB1ChamberAdapter:
             remaining = min(CLEANUP, remaining) if remaining > 0 else 1.
         if not remaining > 0:
             raise TimeoutError("B1 deadline reached")
+        mark_invoked = None
+        if before_invoke is not None:
+            # Refusals propagate outside the SDK failure wrapper. Mark entry
+            # only once the watchdog is armed, including for in-flight errors.
+            mark_invoked = before_invoke(started)
+            if not cleanup:
+                cutoff = self.deadline_ts
+                remaining = cutoff - started
+                require(remaining > 0, "B1 invocation window closed")
         limit = min(B1_REQUEST_HARD_CAP_S, remaining)
 
         def expired(*_):
@@ -557,6 +645,8 @@ class LiveB1ChamberAdapter:
             try:
                 try:
                     signal.setitimer(signal.ITIMER_REAL, limit)
+                    if mark_invoked is not None:
+                        mark_invoked()
                     result = operation(*args, **kwargs)
                 finally:
                     signal.setitimer(signal.ITIMER_REAL, 0)
@@ -599,6 +689,7 @@ class LiveB1ChamberAdapter:
             inspection["positions_verified"] = info["positions_verified"]
         return _check_device(inspection)
 
+    @_sdk_boundary
     def open_session(self, chamber_id, config, duration):
         require(type(duration) is int and (chamber_id, config, duration) == (CHAMBER_ID, CONFIG, B1_GROSS_CAP),
                 "only the exact B1 booking is permitted")
@@ -606,7 +697,7 @@ class LiveB1ChamberAdapter:
         self._opened = True
         api = self._lab._API
         original = api.make_request
-        timing = {}
+        timing, identity = {}, {}
         requested = False
 
         def capture(method, path, *args, **kwargs):
@@ -616,17 +707,17 @@ class LiveB1ChamberAdapter:
             response = original(method, path, *args, **kwargs)
             payload = response.json().get("session")
             if type(payload) is dict:
-                for key in ("expires_on", "started_on", "duration_seconds"):
-                    if key in payload:
-                        timing[key] = payload[key] if finite(payload[key]) else None
+                identity.update(_opening_identity(payload))
+                timing.update(_session_timing(payload))
             return response
 
         try:
             api.make_request = capture
-            session = self.call(self._lab.new_session, chamber_id, config, duration, verbose=False, retain_late=True)
+            session = self.call(self._lab.new_session, chamber_id, config, duration, verbose=False,
+                                retain_late=True, before_invoke=getattr(self, "_before_open_invoke", None))
         finally:
             api.make_request = original
-        return _LiveSession(self, session, timing)
+        return _LiveSession(self, session, timing, identity)
 
     def stop_session(self, session_id):
         require(self._opened and not self._cleanup_attempted and _identifier(session_id) and session_id != SESSION_ID,
@@ -634,11 +725,13 @@ class LiveB1ChamberAdapter:
         self._cleanup_attempted = True
         return _project_stop_response(self.call(self._lab.stop_session, session_id, verbose=False, cleanup=True))
 
+    @_sdk_boundary
     def submit_batch(self, batch):
         require(self._opened and not self._submitted and digest(batch.instructions) == B1_SINGLE_WIRE_SHA256,
                 "not the single B1 request")
         self._submitted = True
-        return self.call(batch.submit, retain_late=True)
+        with _sdk_csv_evidence():
+            return self.call(batch.submit, retain_late=True, before_invoke=getattr(self, "_before_submit_invoke", None))
 
 
 DISCRETE_INT_COLUMNS = frozenset({
@@ -740,6 +833,7 @@ def seal_and_convert_b1_response(response, *, seal=None):
         dtypes = list(map(str, frame.dtypes))
         duplicate = len(names) != len(set(names))
         index = frame.index
+        surplus = frame.attrs.get("b1_csv_surplus_fields", 0)
         schema = dict(shape=list(frame.shape), columns=columns, has_duplicate_columns=duplicate,
                       dtypes=dict(zip(names, dtypes, strict=True)), ordered_dtypes=dtypes,
                       unsupported_dtypes=sorted(set(dtypes) - _SUPPORTED_STD_DTYPES - {"object"}),
@@ -747,7 +841,8 @@ def seal_and_convert_b1_response(response, *, seal=None):
                       index_name=bridge_replay._snapshot(index.name),
                       index_names=bridge_replay._snapshot(list(index.names)),
                       index_range=[index.start, index.stop, index.step] if type(index) is pd.RangeIndex else None,
-                      has_default_range_index=_has_default_range_index(frame))
+                      csv_surplus_fields=surplus,
+                      has_default_range_index=_has_default_range_index(frame) and surplus == 0)
         raw = _frame_csv(response, schema, index=False)
         if raw is not None:
             schema["raw_csv_sha256"] = sha256(raw).hexdigest()
@@ -802,6 +897,10 @@ def _intent(grant, prior, when, authority_root):
 
 def _transition(previous, state):
     return dict(predecessor=digest(previous), state=state, sha256=digest(state))
+
+
+def _acknowledgment(payload, receipt_sha256):
+    return canonical(dict(transition_sha256=sha256(payload).hexdigest(), receipt_sha256=receipt_sha256))
 
 
 class B1AuthorityJournal:
@@ -869,7 +968,10 @@ class B1AuthorityJournal:
         require(self._fd is not None and final["frozen"] is True and final["attempts"] == 1
                 and _read_at(self._fd, "transition-0.json") == canonical(_transition(_GENESIS, intent)),
                 "missing or changed B1 intent")
-        _write_at(self._fd, "transition-1.json", canonical(_transition(intent, final)))
+        payload = canonical(_transition(intent, final))
+        _write_at(self._fd, "transition-1.json", payload)
+        # Publish the acknowledgment only after both the file and directory sync succeeded.
+        _write_at(self._fd, "transition-1.committed", _acknowledgment(payload, final["receipt_sha256"]))
 
 
 def _log(fd, event, **data):
@@ -892,13 +994,23 @@ def _preflight(adapter):
         raise PermissionError("B1 provider preflight failed") from None
 
 
+def _opening_bounds(timing):
+    bounds = {}
+    if "expires_on" in timing:
+        bounds["opening.expires_on"] = timing["expires_on"]
+    if "started_on" in timing and "duration_seconds" in timing:
+        bounds["opening.started_on+duration_seconds"] = timing["started_on"] + timing["duration_seconds"]
+    return bounds
+
+
 def _deadline_evidence(sources, observed_utc, opened):
     """Use one UTC sample for all bounds and retain the inputs for independent readback."""
     require(sources, "missing authoritative provider deadline")
     observed = _utc(observed_utc)
     deadlines = []
     for source, raw in sources.items():
-        require(source in ("opening.expires_on", "expires_on", "expires_at", "deadline_remaining_s"),
+        require(source in ("opening.expires_on", "opening.started_on+duration_seconds",
+                           "expires_on", "expires_at", "deadline_remaining_s"),
                 "unknown provider deadline")
         if source == "expires_at" and type(raw) is str:
             instant = _utc(raw)
@@ -916,8 +1028,7 @@ def _deadline_evidence(sources, observed_utc, opened):
 def _provider_deadline(session, adapter, opened):
     sources = {}
     if isinstance(session, _LiveSession):
-        if "expires_on" in session.opening_timing:
-            sources["opening.expires_on"] = session.opening_timing["expires_on"]
+        sources.update(_opening_bounds(session.opening_timing))
         session = session._session
     for field in ("deadline_remaining_s", "expires_at", "expires_on"):
         value = getattr(session, field, None)
@@ -942,12 +1053,28 @@ def _session_cutoffs(record):
     return cleanup, cleanup - CLEANUP, budget
 
 
+def _admit_open(timing, allowance):
+    require(timing["positions_verified"] is True, "unverified start positions")
+    boundary("B1", 0, elapsed=0., deadline_remaining=B1_GROSS_CAP - (timing["preopen_s"] - PREOPEN),
+             host_bound=allowance, boot_complete=False)
+
+
 def _admit_dispatch(timing, allowance, spent):
     model = STRESS.observe(boot=timing["boot_s"])
     elapsed = timing["preopen_s"] + model.boot + spent
     return boundary("B1", 0, elapsed=elapsed, deadline_remaining=timing["deadline_s"] - elapsed,
                     host_bound=allowance, host_spent=spent, observed=model, boot_complete=True,
                     positions_verified=timing["positions_verified"])
+
+
+def _admit_submission(record, allowance, started):
+    spent = started - record["t_open"]
+    require(0 <= spent <= host_allowance("B1") and started < record["deadline_ts"], "late B1 dispatch")
+    admission = _admit_dispatch(record["timing"], allowance, spent)
+    # The request cutoff already reserves cleanup. Use the full-precision
+    # frozen stress price plus any host allowance still outstanding.
+    require(record["deadline_ts"] - started >= admission["remaining_s"] - CLEANUP,
+            "insufficient B1 request window")
 
 
 def _event(exc, phase, elapsed):
@@ -966,21 +1093,23 @@ def _local_failure(record, phase, exc):
 
 
 @contextmanager
-def _defer_sigint(record):
+def _defer_sigint(cancel):
     """Defer ordinary Ctrl-C across handoffs where an exception could lose a returned object."""
     previous = signal.getsignal(signal.SIGINT)
     if threading.current_thread() is not threading.main_thread() or previous is not signal.default_int_handler:
         yield
         return
 
-    def cancel(*_):
-        record["deferred_interrupt"] = True
+    def interrupt(*_):
+        cancel["interrupted"] = True
 
-    signal.signal(signal.SIGINT, cancel)
+    signal.signal(signal.SIGINT, interrupt)
     try:
         yield
     finally:
         signal.signal(signal.SIGINT, previous)
+    if cancel["sealed"] and cancel["interrupted"]:
+        raise KeyboardInterrupt
 
 
 def _sample(adapter, record, phase, *, strict=False):
@@ -1023,7 +1152,7 @@ def _close(adapter, stop, record):
             record["interruption"] = failure
 
 
-def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, wire):
+def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, wire, cancel):
     """There is exactly one call site for opening, dispatch and normal release."""
     t0 = _sample(adapter, record, "before_open")
     preopen = t0 - record["t_start"]
@@ -1031,43 +1160,102 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
                   deadline_s=90., positions_verified=record["start_positions_evidence"]["effective_positions_verified"],
                   fresh=True, ambiguous=False, requests=[])
     record.update(timing=timing, t0=t0, t_open=None, t_send=None, t_recv=None, actual_preopen_s=preopen,
+                  t_open_invoke=None, t_dispatch_logged=None, t_submit_invoke=None,
+                  open_checked_utc=None, submit_checked_utc=None, opening_invoked=False, sdk_submitted=False,
                   t_close_start=None, t_close_end=None, actual_post_recv_gap_s=0., total_session_s=None,
                   actual_close_s=0., session_id=None, response_received=False, interruption=None,
-                  stop_response=None, recovery_observation=None, opening_timing={}, provider_deadline=None,
+                  stop_response=None, recovery_observation=None, opening_identity={}, opening_timing={},
+                  provider_deadline=None,
                   cleanup_ts=t0 + B1_GROSS_CAP, deadline_ts=t0 + B1_GROSS_CAP - CLEANUP,
                   close_interruption=None, breach=None, opening_refused=False, opening_uncertain=False)
     session = response = None
     phase, phase_start, step = "open", t0, "before_open"
     adapter.deadline_ts, adapter.cleanup_ts = record["deadline_ts"], record["cleanup_ts"]
+    allowance = grant["host_allowance_s"]
+    expiry = _utc(grant["expires_utc"])
+
+    def check_clock(started):
+        require(finite(started) and started >= record["last_clock"]
+                and finite(started - record["t_start"]), "invalid invocation clock")
+        record["last_clock"] = started
+
+    def mark_open():
+        nonlocal step
+        record["opening_invoked"] = True
+        step = "opening"
+
+    def before_open(started):
+        nonlocal phase_start
+        check_clock(started)
+        phase_start = record["t0"] = record["t_open_invoke"] = started
+        record["actual_preopen_s"] = started - record["t_start"]
+        timing["preopen_s"] = max(PREOPEN, record["actual_preopen_s"])
+        adapter.cleanup_ts = record["cleanup_ts"] = started + B1_GROSS_CAP
+        adapter.deadline_ts = record["deadline_ts"] = adapter.cleanup_ts - CLEANUP
+        _admit_open(timing, allowance)
+        checked = _utc(adapter.utc_now())
+        record["open_checked_utc"] = checked.isoformat()
+        require(expiry > checked, "expired before booking")
+        require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before booking")
+        return mark_open
+
+    def mark_submit():
+        nonlocal phase, phase_start, step
+        record.update(t_send=record["t_submit_invoke"], sdk_submitted=True)
+        phase, phase_start, step = "request", record["t_send"], "request"
+
+    def before_submit(started):
+        check_clock(started)
+        record["t_submit_invoke"] = started
+        require(adapter.deadline_ts == record["deadline_ts"] and adapter.cleanup_ts == record["cleanup_ts"],
+                "changed B1 deadline")
+        _admit_submission(record, allowance, started)
+        checked = _utc(adapter.utc_now())
+        record["submit_checked_utc"] = checked.isoformat()
+        require(expiry > checked, "expired before dispatch")
+        require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before dispatch")
+        return mark_submit
+
     try:
         # The intent fsync is itself part of the measured pre-opening cost.
         require(not record["clock_errors"] and finite(preopen) and preopen >= 0, "invalid preopening clock")
-        boundary("B1", 0, elapsed=0., deadline_remaining=90. - (timing["preopen_s"] - PREOPEN),
-                 host_bound=grant["host_allowance_s"], boot_complete=False)
-        require(_utc(grant["expires_utc"]) > _utc(adapter.utc_now()), "expired before booking")
-        require(not record["deferred_interrupt"], "cancelled before booking")
-        step = "opening"
-        session = adapter.open_session(CHAMBER_ID, CONFIG, B1_GROSS_CAP)
+        sdk_open = getattr(adapter.open_session, "sdk_boundary", False)
+        if sdk_open:
+            _admit_open(timing, allowance)
+            require(expiry > _utc(adapter.utc_now()) and not cancel["interrupted"], "booking refused")
+            adapter._before_open_invoke = before_open
+        else:
+            before_open(t0)
+            mark_open()
+        try:
+            session = adapter.open_session(CHAMBER_ID, CONFIG, B1_GROSS_CAP)
+        finally:
+            if sdk_open:
+                adapter._before_open_invoke = None
         require(session is not None, "missing session handle")
         opened = record["t_open"] = _sample(adapter, record, "open")
-        timing["boot_s"] = opened - t0
+        timing["boot_s"] = opened - record["t0"]
         if isinstance(session, _LiveSession):
+            record["opening_identity"] = session.opening_identity
             record["opening_timing"] = session.opening_timing
         step = "session_identity"
         identity = session.session_id
         if _identifier(identity):
             record["session_id"] = identity
-        require(not record["clock_errors"], "invalid opening clock")
+        require(record["opening_invoked"] and not record["clock_errors"], "invalid opening clock")
         require(_new_session_id(identity, prior), "unexpected B1 session")
+        require(_opening_agrees(record["opening_identity"], record["opening_timing"], identity),
+                "contradictory B1 opening response")
         metadata = dict(_DEVICE, codebase_version=CODEBASE_VERSION)
-        require(all(getattr(session, key) == value for key, value in metadata.items()), "changed B1 session")
+        require(all((str(getattr(session, key)) if key == "config_version" else getattr(session, key)) == value
+                    for key, value in metadata.items()), "changed B1 session")
         record["session"] = metadata
         step = "admission"
         timing["deadline_s"] = 0.
         record["provider_deadline"] = _provider_deadline(session, adapter, opened)
         adapter.cleanup_ts, adapter.deadline_ts, timing["deadline_s"] = _session_cutoffs(record)
         record.update(cleanup_ts=adapter.cleanup_ts, deadline_ts=adapter.deadline_ts)
-        admission = _admit_dispatch(timing, grant["host_allowance_s"], 0.)
+        admission = _admit_dispatch(timing, allowance, 0.)
         step = "wire"
         batch = session.new_batch()
         for op, key, value in steps:
@@ -1079,22 +1267,28 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         require(batch.instructions == wire and digest(batch.instructions) == B1_SINGLE_WIRE_SHA256,
                 "changed B1 batch")
         step = "dispatch"
+        record["t_dispatch_logged"] = _sample(adapter, record, "dispatch")
         _log(fd, "dispatch", session_id=identity, instructions=wire, request=0, admission=admission,
-             plan_digest=B1_SINGLE_WIRE_SHA256, retries=0, timestamp=_sample(adapter, record, "dispatch"))
-        require(_utc(grant["expires_utc"]) > _utc(adapter.utc_now()), "expired before dispatch")
-        _admit_dispatch(timing, grant["host_allowance_s"], _sample(adapter, record, "admission") - opened)
+             plan_digest=B1_SINGLE_WIRE_SHA256, retries=0, timestamp=record["t_dispatch_logged"])
+        require(expiry > _utc(adapter.utc_now()), "expired before dispatch")
+        _admit_dispatch(timing, allowance, _sample(adapter, record, "admission") - opened)
         sent = _sample(adapter, record, "send")
-        # The frozen replay's measured host limit still applies if admission
-        # reserved a larger host allowance.
-        require(not record["clock_errors"] and not record["deferred_interrupt"]
-                and 0 <= sent - opened <= host_allowance("B1") and sent < adapter.deadline_ts,
-                "late B1 dispatch")
-        record["t_send"] = sent
-        phase, phase_start, step = "request", sent, "request"
-        response = adapter.submit_batch(batch)
+        require(not record["clock_errors"] and not cancel["interrupted"], "dispatch refused")
+        sdk_submit = getattr(adapter.submit_batch, "sdk_boundary", False)
+        if sdk_submit:
+            _admit_submission(record, allowance, sent)
+            adapter._before_submit_invoke = before_submit
+        else:
+            before_submit(sent)
+            mark_submit()
+        try:
+            response = adapter.submit_batch(batch)
+        finally:
+            if sdk_submit:
+                adapter._before_submit_invoke = None
         record["response_received"] = True
         record["t_recv"] = _sample(adapter, record, "receive", strict=True)
-        if record["t_recv"] > min(adapter.deadline_ts, sent + B1_REQUEST_HARD_CAP_S):
+        if record["t_recv"] > min(adapter.deadline_ts, record["t_send"] + B1_REQUEST_HARD_CAP_S):
             record["breach"] = "receive_deadline"
     except BaseException as exc:
         elapsed = _sample(adapter, record, "interruption") - phase_start
@@ -1161,7 +1355,7 @@ def _failed_replay(record):
     """Reconstruct an interrupted processing receipt without rerunning the failed stage."""
     return dict(**_HOLDS, name="B1", passed=False, stopped=True, planned=1,
                 attempted=int(record["t_send"] is not None), received=int(record["response_received"]),
-                retries=0, conditioning_screen_passed=False,
+                retries=0, conditioning_screen_passed=False, loss_interval=[0., 1.],
                 private=dict(local_errors=record["local_errors"], rows_sha256=digest(record["rows"])))
 
 
@@ -1244,7 +1438,7 @@ def _billing(record):
         wallet_after=record["wallet_after"], session_id=record.get("cleanup_session_id", record["session_id"]),
         opening_refused=record["opening_refused"], opening_uncertain=record["opening_uncertain"],
         stop_response=record.get("stop_response"), recovery_observation=record.get("recovery_observation"),
-        opening_timing=record.get("opening_timing", {}),
+        opening_timing=record["opening_timing"], opening_identity=record["opening_identity"],
         active_sessions=[] if record["active_session_count"] == 0 else [{}],
         active_experiments=[] if record["active_experiment_count"] == 0 else [{}])
 
@@ -1253,7 +1447,8 @@ def _consistent_clock(record):
     timing = record["timing"]
     samples = [record[key] for key in (
         "t_start", "login_start", "login_end", "first_adapter_clock", "t0",
-        "t_open", "t_send", "t_recv", "t_close_start", "t_close_end",
+        "t_open_invoke", "t_open", "t_dispatch_logged", "t_submit_invoke", "t_send", "t_recv",
+        "t_close_start", "t_close_end",
         "t_capture_start", "t_capture_end", "last_clock") if record[key] is not None]
     preopen, close, gap = (record[key] for key in ("actual_preopen_s", "actual_close_s", "actual_post_recv_gap_s"))
     if not (all(map(finite, samples)) and samples == sorted(samples)
@@ -1332,12 +1527,22 @@ def _manifest(fd, raw_name, intent):
     return dict(**_HOLDS, block="B1", intent_sha256=digest(intent), sha256=hashes)
 
 
-def _seal(fd, intent, record, replayed):
+def _seal(fd, intent, record, replayed, cancel=None):
     billing = _billing(record)
-    screen, public = _reports(replayed, billing, record)
     _log(fd, "closed", interruption=record["interruption"], close_interruption=record["close_interruption"],
          reconciled=billing["matched"], frozen=True)
-    for filename, value in ((_PRIVATE, record), (_SCREEN, screen), (_PUBLIC, public), (_BILLING, billing)):
+    # Consume any pending signal before freezing the private bytes. A later
+    # signal remains pending through both journals and propagates on exit.
+    if cancel is not None:
+        if cancel["interrupted"]:
+            cancel["interrupted"] = False
+            _local_failure(record, "sigint", KeyboardInterrupt())
+        cancel["sealed"] = True
+    _write_at(fd, _PRIVATE, canonical(record))
+    if _processing_stopped(record):
+        replayed = _failed_replay(record)
+    screen, public = _reports(replayed, billing, record)
+    for filename, value in ((_SCREEN, screen), (_PUBLIC, public), (_BILLING, billing)):
         _write_at(fd, filename, canonical(value))
     manifest = _manifest(fd, record["raw_filename"], intent)
     _write_at(fd, _MANIFEST, canonical(manifest))
@@ -1366,19 +1571,45 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     require(record["stop_response"] == _project_stop_response(record["stop_response"])
             and (record["recovery_observation"] is not None) == (record["opening_uncertain"] and record["t_open"] is None),
             "unbound stop or recovery")
-    dispatch = record["t_send"] is not None
+    dispatch = record["t_dispatch_logged"] is not None
+    submitted = record["sdk_submitted"]
+    invoked = record["opening_invoked"]
+    breach = record["breach"]
+    expiry = _utc(grant["expires_utc"])
+    allowance = grant["host_allowance_s"]
+    identity, opening = record["opening_identity"], record["opening_timing"]
+    require(type(identity) is dict and identity == _opening_identity(identity)
+            and type(opening) is dict and opening == _session_timing(opening)
+            and (record["t_open"] is not None or not (identity or opening))
+            and (record["t_open_invoke"] is None or record["t_open_invoke"] == record["t0"])
+            and invoked is (breach != "before_open"), "unbound B1 opening")
+    if invoked:
+        _admit_open(timing, allowance)
+        require(record["t_open_invoke"] == record["t0"] and expiry > _utc(record["open_checked_utc"]),
+                "unauthorized B1 opening")
+    else:
+        require(record["t_open"] is None and record["opening_refused"] is True
+                and record["opening_uncertain"] is False, "unbound opening refusal")
+    if not _opening_agrees(identity, opening, record["session_id"]):
+        require(breach == "session_identity" and not dispatch and record["provider_deadline"] is None,
+                "contradictory B1 opening response")
+    require(submitted is (record["t_send"] is not None)
+            and dispatch == (submitted or breach == "dispatch")
+            and (not dispatch or (invoked and record["t_open"] is not None))
+            and (dispatch or record["t_submit_invoke"] is None)
+            and (not submitted or breach != "dispatch"), "unbound B1 invocation")
     evidence = record["provider_deadline"]
     if evidence is None:
         require(not dispatch and record["breach"] in ("before_open", "opening", "session_identity", "admission"),
                 "missing authoritative provider deadline")
     else:
         rebuilt = _deadline_evidence(evidence["sources"], evidence["observed_utc"], record["t_open"])
-        require(canonical(evidence) == canonical(rebuilt)
-                and evidence["sources"].get("opening.expires_on") == record["opening_timing"].get("expires_on")
+        bounds = {k: v for k, v in evidence["sources"].items() if k.startswith("opening.")}
+        require(canonical(evidence) == canonical(rebuilt) and bounds == _opening_bounds(opening)
                 and (record["cleanup_ts"], record["deadline_ts"], timing["deadline_s"]) == _session_cutoffs(record),
                 "unbound provider deadline")
     expected = ["intent"]
-    if dispatch or record["breach"] == "dispatch":
+    if dispatch:
         expected.append("dispatch")
     require([event["event"] for event in events] == [*expected, "raw_sealed", "closed"]
             and events[0]["grant_sha256"] == grant["grant_sha256"]
@@ -1388,7 +1619,9 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and events[-1]["interruption"] == record["interruption"]
             and events[-1]["close_interruption"] == record["close_interruption"], "invalid event sequence")
     if record["interruption"] is not None:
-        bridge_replay.validate_interruption("B1", record["interruption"])
+        event = bridge_replay.validate_interruption("B1", record["interruption"])
+        require(event.phase == ("close" if record["response_received"] else "request" if submitted else "open"),
+                "unbound interruption phase")
     if record["close_interruption"] is not None:
         require(bridge_replay.validate_interruption("B1", record["close_interruption"]).phase == "close",
                 "invalid close evidence")
@@ -1397,15 +1630,17 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
                 and _new_session_id(record["session_id"], record["preflight_transactions"])
                 and events[1]["session_id"] == record["session_id"] and events[1]["instructions"] == wire
                 and events[1]["plan_digest"] == B1_SINGLE_WIRE_SHA256
-                and finite(events[1]["timestamp"]) and record["t_open"] <= events[1]["timestamp"] <= record["t_send"]
-                and record["t_send"] - record["t_open"] <= host_allowance("B1")
+                and finite(events[1]["timestamp"]) and events[1]["timestamp"] == record["t_dispatch_logged"]
                 and finite(record["cleanup_ts"]) and record["deadline_ts"] == record["cleanup_ts"] - CLEANUP
-                and record["t_send"] < record["deadline_ts"]
-                and events[1]["admission"] == _admit_dispatch(timing, grant["host_allowance_s"], 0.),
+                and events[1]["admission"] == _admit_dispatch(timing, allowance, 0.),
                 "unbound dispatch")
+    if submitted:
+        require(record["t_send"] == record["t_submit_invoke"] and expiry > _utc(record["submit_checked_utc"]),
+                "unauthorized B1 submission")
+        _admit_submission(record, allowance, record["t_send"])
     if record["response_received"]:
         entry, = timing["requests"]
-        require(dispatch and entry["wall_s"] == record["t_recv"] - record["t_send"]
+        require(submitted and entry["wall_s"] == record["t_recv"] - record["t_send"]
                 and (entry["wall_s"] > 0 or "receive" in record["clock_errors"])
                 and entry["evaluation_s"] == record["t_capture_end"] - record["t_capture_start"]
                 and entry["release_to_dispatch_s"] == record["t_send"] - record["t_open"]
@@ -1418,7 +1653,8 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
 
 
 def _default_index_schema(schema):
-    return (schema["index_type"] == "RangeIndex" and schema["index_dtype"] == "int64"
+    return (schema["csv_surplus_fields"] == 0
+            and schema["index_type"] == "RangeIndex" and schema["index_dtype"] == "int64"
             and schema["index_name"] is None and schema["index_names"] == [None]
             and schema["index_range"] == [0, schema["shape"][0], 1])
 
@@ -1490,9 +1726,12 @@ def _csv_roundtrip_verified(raw, record):
 
 
 def _transition_pair(fd):
-    names = ("transition-0.json", "transition-1.json")
+    names = ("transition-0.json", "transition-1.json", "transition-1.committed")
     require({k for k in os.listdir(fd) if k.startswith("transition-")} == set(names), "unexpected B1 transitions")
-    return tuple(_read_at(fd, name) for name in names)
+    first, last, marker = (_read_at(fd, name) for name in names)
+    state = json.loads(last, object_pairs_hook=_unique)["state"]
+    require(marker == _acknowledgment(last, state["receipt_sha256"]), "unacknowledged B1 transition")
+    return first, last, marker
 
 
 def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=None, knots_loader=None):
@@ -1500,7 +1739,7 @@ def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=No
     output, root = Path(output_dir).absolute(), Path(campaign_dir).absolute()
     require(output.parent == root and _safe_segment(output.name), "wrong B1 campaign")
     with _directory(root) as campaign, _directory(output) as fd:
-        first, last = _transition_pair(campaign)
+        first, last, marker = _transition_pair(campaign)
         grant = json.loads(_read_at(fd, _GRANT), object_pairs_hook=_unique)
         state = json.loads(first, object_pairs_hook=_unique)["state"]
         when, authority = state["intent_utc"], Path(state["authority_root"])
@@ -1512,7 +1751,7 @@ def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=No
             with _directory(authority) as anchor:
                 require(str(authority.resolve(strict=True)) == state["authority_root"]
                         and not os.path.sameopenfile(anchor, campaign)
-                        and _transition_pair(anchor) == (first, last), "split B1 authority")
+                        and _transition_pair(anchor) == (first, last, marker), "split B1 authority")
         validate_b1_grant(grant, now_utc=when, expected_code_hashes=expected_code_hashes)
         require(grant["output_dir"] == output.name and canonical(grant) == _read_at(fd, _GRANT), "unbound grant")
         record = json.loads(_read_at(fd, _PRIVATE), object_pairs_hook=_unique)
@@ -1596,7 +1835,8 @@ def execute_b1_live(grant_path, *, campaign_dir=DEFAULT_CAMPAIGN_DIR, adapter_fa
         extra = max(0., checked - login_start - PREOPEN)
         boundary("B1", 0, elapsed=0., deadline_remaining=90. - extra,
                  host_bound=grant["host_allowance_s"], boot_complete=False)
-        with journal.output(grant["output_dir"]) as fd, _defer_sigint(record):
+        cancel = dict(interrupted=False, sealed=False)
+        with journal.output(grant["output_dir"]) as fd, _defer_sigint(cancel):
             _write_at(fd, "events.jsonl", b"")
             _log(fd, "intent", grant_sha256=grant["grant_sha256"], when=when.isoformat(), inspection=inspection)
             _write_at(fd, _GRANT, canonical(grant))
@@ -1605,10 +1845,11 @@ def execute_b1_live(grant_path, *, campaign_dir=DEFAULT_CAMPAIGN_DIR, adapter_fa
                 anchor.begin_b1(grant, prior, when.isoformat(), authority)
             intent = journal.begin_b1(grant, prior, when.isoformat(), authority)
             try:
-                record, response = _run_session(adapter, grant, prior, fd, record, steps, wire)
+                record, response = _run_session(adapter, grant, prior, fd, record, steps, wire, cancel)
                 _recover_opening(adapter, record, prior)
                 rows = _capture(adapter, fd, record, response, steps)
-                if not _processing_stopped(record):
+                replayed = None
+                if not cancel["interrupted"] and not _processing_stopped(record):
                     try:
                         replayed = _replay(record, rows, knots)
                     except (Exception, KeyboardInterrupt) as exc:
@@ -1616,14 +1857,7 @@ def execute_b1_live(grant_path, *, campaign_dir=DEFAULT_CAMPAIGN_DIR, adapter_fa
                         _local_failure(record, "replay", exc)
             finally:
                 _postflight(adapter, record)
-            # Freeze the observations before serializing any decision files.
-            record = record.copy()
-            if record["deferred_interrupt"] and not any(
-                    d["error_class"] == "KeyboardInterrupt" for d in record["local_errors"].values()):
-                _local_failure(record, "sigint", KeyboardInterrupt())
-            if _processing_stopped(record):
-                replayed = _failed_replay(record)
-            final = _seal(fd, intent, record, replayed)
+            final = _seal(fd, intent, record, replayed, cancel)
             if anchor is not None:
                 anchor.finish(intent, final)
             journal.finish(intent, final)
