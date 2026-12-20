@@ -1,11 +1,11 @@
 """Strictly offline M3 v2 acceptance checks on synthetic inputs only."""
-from collections import Counter, deque
+from collections import Counter, UserDict, deque
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import hmac
 from inspect import signature
-from itertools import combinations, product
+from itertools import chain, combinations, product, repeat
 import json
 from pathlib import Path
 import subprocess
@@ -504,6 +504,25 @@ def test_v2_reserves_reject_bounded_exclusions_before_simultaneous_losses():
     assert rng.counter("reserve_draw_v2:S1") == rng.counter("reserve_draw_v2:S2") == 0
 
 
+@pytest.mark.parametrize("container", [Counter, UserDict])
+@pytest.mark.parametrize("target", ["roster", "metadata"])
+def test_v2_reserves_require_plain_dicts_before_recording_losses(container, target):
+    q, maps, active, domains, metadata = _fixed_roster()
+    slot = next(iter(active))
+    domains[slot].append(_packing_config("reserve", tag="1a"))
+    if target == "roster":
+        active = container(active)
+    else:
+        metadata = container(metadata)
+    before = deepcopy((active, metadata))
+    prior, rng = [], sampler.M3PRNG(bytes(32))
+    with pytest.raises(ValueError, match="plain dictionaries"):
+        solver.replace_disqualified_slots_v2(
+            rng, *maps, active, prior, {slot: "RES_BUILD_ENV_FAIL"}, domains,
+            _packing_conflict, metadata, strata_quotas=q)
+    assert (active, metadata) == before and not prior and not rng.counter("reserve_draw_v2:S1")
+
+
 def test_v2_reserves_recheck_final_completion_before_commit(monkeypatch):
     q, maps, active, domains, metadata = _fixed_roster()
     lost = "S1:seq:1"
@@ -555,6 +574,7 @@ def test_v2_reserve_deadline_spans_trials_and_slots_without_partial_commit(monke
 
     def delayed_solve(*args, **kw):
         budgets.append(kw["timeout_sec"])
+        assert kw["_deadline_at"] == 5.0
         result = solve(*args, **kw)
         now[0] += 1.0 if len(budgets) <= 2 else 3.0
         return result
@@ -569,6 +589,44 @@ def test_v2_reserve_deadline_spans_trials_and_slots_without_partial_commit(monke
     assert (active, metadata) == before and excluded == [active[s] for s in lost]
 
 
+@pytest.mark.parametrize("method", ["bruteforce", "cpsat", "highs"])
+@pytest.mark.parametrize("after", [0.9, 1.1])
+def test_v2_reserve_exhaustion_respects_absolute_parent_deadline(monkeypatch, method, after):
+    q, maps, active, domains, metadata = _fixed_roster()
+    slot = next(iter(active))
+    before = deepcopy((active, metadata))
+    prior = []
+    ticks = chain([0., 0.], repeat(after))
+    monkeypatch.setattr(solver, "monotonic", lambda: next(ticks))
+    expected = ((solver.ExclusionError, "EXC_RESERVE_EXHAUSTED") if after < 1 else
+                (solver.SolverTimeoutError, "EXC_SOLVER_TIMEOUT_UNKNOWN"))
+    with pytest.raises(expected[0], match=expected[1]):
+        solver.replace_disqualified_slots_v2(
+            sampler.M3PRNG(bytes(32)), *maps, active, prior, {slot: "RES_BUILD_ENV_FAIL"},
+            domains, _packing_conflict, metadata, solver=method, strata_quotas=q, timeout_sec=1.)
+    assert (active, metadata) == before and prior == [active[slot]]
+
+
+def test_v2_expiration_during_exhaustion_propagation(monkeypatch):
+    q, maps, active, domains, metadata = _fixed_roster()
+    slot = next(iter(active))
+    prior, before = [], deepcopy((active, metadata))
+    now = [10.]
+
+    def exhaust(*args, **kw):
+        assert kw["_deadline_at"] == 11.
+        now[0] = 11.
+        raise solver.ExclusionError("EXC_RESERVE_EXHAUSTED")
+
+    monkeypatch.setattr(solver, "monotonic", lambda: now[0])
+    monkeypatch.setattr(solver, "two_stage_draw_slot_v2", exhaust)
+    with pytest.raises(solver.SolverTimeoutError, match="EXC_SOLVER_TIMEOUT_UNKNOWN"):
+        solver.replace_disqualified_slots_v2(
+            sampler.M3PRNG(bytes(32)), *maps, active, prior, {slot: "RES_BUILD_ENV_FAIL"},
+            domains, _packing_conflict, metadata, strata_quotas=q, timeout_sec=1.)
+    assert (active, metadata) == before and prior == [active[slot]]
+
+
 def test_v2_two_stage_uniform_over_distinct_completable_keys():
     q = _packing_quotas(2)
     maps = _packing_maps(q, ((2, 2), ("3a", "3b"), ("4a", "4b")))
@@ -581,7 +639,7 @@ def test_v2_two_stage_uniform_over_distinct_completable_keys():
     a = dict(old, focal_key="A", config_key="A.1")
     b = dict(old, focal_key="B", config_key="B.1")
     domains[slot] = [b, dict(a, config_key="A.2"), a, b,
-                     dict(old, focal_key="C", footprint=active["S1:prim:01"]["footprint"])]
+                     dict(old, focal_key="C", config_key="C.1", footprint=active["S1:prim:01"]["footprint"])]
     rng = sampler.M3PRNG(bytes(32))
     stream = "joint_draw_v2:S2"
     expected = sampler.M3PRNG(bytes(32))
@@ -2262,7 +2320,7 @@ def test_zero_protected_modifications_and_only_additive_v2_files():
         ["git", "diff", "--cached", "--name-only", "--diff-filter=a", base], cwd=root, timeout=10) == b""
 
 
-def test_v2_bound_cross_family_ancestry_survives_graph_mutation():
+def _disjoint_primary_records():
     a, b = _v2_record("a"), _v2_record("b")
     b["kappa_regime"] = "HD_EASIER"
     modules = lean.v1.GATE_A_MODULES
@@ -2273,6 +2331,11 @@ def test_v2_bound_cross_family_ancestry_survives_graph_mutation():
     for pair in b["config_key"][3]:
         for client in pair:
             client[0] = move[client[0]]
+    return a, b
+
+
+def test_v2_bound_cross_family_ancestry_survives_graph_mutation():
+    a, b = _disjoint_primary_records()
     edges = _frame_edges(a, b)
     edges["aF0"].add("bF0")
     maps = _frame_maps(edges)
@@ -2297,7 +2360,10 @@ def test_v2_bound_cross_family_ancestry_survives_graph_mutation():
     outsider = _packing_config("outside")
     assert not solver.configs_conflict_v2(left, outsider, {})
     assert solver.configs_conflict_v2(left, outsider, {"aF0": ("outside",)})
+    _assert_cross_family_infeasible(left, right)
 
+
+def _assert_cross_family_infeasible(left, right):
     q, maps, active, domains, _ = _fixed_roster()
     for slot, cfg in zip(("S1:prim:01", "S1:prim:02"), (left, right), strict=True):
         active[slot], domains[slot] = cfg, [cfg]
@@ -2309,6 +2375,87 @@ def test_v2_bound_cross_family_ancestry_survives_graph_mutation():
         assert result.status == "INFEASIBLE"
     for project in _PACKING_SOLVERS:
         assert project(active.values(), _packing_conflict, strata_quotas=q).status == "INFEASIBLE"
+
+
+def test_v2_mixed_paths_across_missing_direct_row():
+    a, b = _disjoint_primary_records()
+    edges = _frame_edges(a, b)
+    edges["aC3"].add("u")
+    edges.update(u={"v"}, v={"bF0"})
+    maps = _frame_maps(edges)
+    _assert_cross_family_infeasible(*_validate_synthetic_frame(a, b, **maps))
+    del edges["u"]
+    _assert_cross_family_infeasible(*_validate_synthetic_frame(a, b, **maps))
+    for name in ("aC3", "u"):
+        maps["ancestors_map"][name] -= {"bF0"}
+    with pytest.raises(ValueError, match="Transitive dependency absent from ancestry"):
+        _validate_synthetic_frame(a, b, **maps)
+
+    row = _v2_record(regime="2")
+    edges = _frame_edges(row)
+    edges["aC3"].add("u")
+    edges["u"] = {"aC5"}
+    maps = _frame_maps(edges)
+    del edges["u"]
+    for name in ("aC3", "u"):
+        maps["ancestors_map"][name] -= {"aF1"}
+    with pytest.raises(ValueError, match="Transitive dependency absent from ancestry"):
+        _validate_synthetic_frame(row, **maps)
+
+
+def test_v2_mixed_cycles_and_excess_ancestry_in_complete_graph():
+    for direct in ({}, {"v": {"u"}}):
+        ancestors = {"u": {"v"}} if direct else {"u": {"v"}, "v": {"u"}}
+        with pytest.raises(ValueError, match="Dependency cycle detected"):
+            solver._check_transitivity(ancestors, direct)
+    # An unreported intermediate can explain extra ancestry only in an open graph.
+    ancestors = {"u": {"v", "leaf"}}
+    direct = {"u": {"v"}, "leaf": set()}
+    solver._check_transitivity(ancestors, direct)
+    direct["v"] = set()
+    with pytest.raises(ValueError, match="Ancestry disagrees with complete direct graph"):
+        solver._check_transitivity(ancestors, direct)
+
+
+def test_v2_all_four_node_dependency_graphs_and_omissions():
+    nodes = "abcd"
+    edges = [(x, y) for x in nodes for y in nodes if x != y]
+    dags = cycles = omissions = 0
+    for bits in product((False, True), repeat=len(edges)):
+        direct = {name: set() for name in nodes}
+        for (x, y), present in zip(edges, bits, strict=True):
+            if present:
+                direct[x].add(y)
+        # Independent Warshall closure, retaining self-reachability for cycle detection.
+        reach = {name: deps.copy() for name, deps in direct.items()}
+        for mid in nodes:
+            for deps in reach.values():
+                if mid in deps:
+                    deps.update(reach[mid])
+        if any(name in reach[name] for name in nodes):
+            with pytest.raises(ValueError, match="Dependency cycle detected"):
+                solver._check_transitivity({}, direct)
+            cycles += 1
+            continue
+        solver._check_transitivity(reach, direct)
+        dags += 1
+        for name, deps in reach.items():
+            for dep in deps:
+                with pytest.raises(ValueError, match="Transitive dependency"):
+                    solver._check_transitivity({**reach, name: deps - {dep}}, direct)
+                omissions += 1
+    assert (dags, cycles, omissions) == (543, 3553, 2484)
+
+
+def test_v2_long_chain_and_cycle_are_iterative():
+    nodes = [str(i) for i in range(2501)]
+    direct = {x: {y} for x, y in zip(nodes[:-1], nodes[1:], strict=True)}
+    direct[nodes[-1]] = set()
+    ancestors = {nodes[0]: set(nodes[1:])}
+    solver._check_transitivity(ancestors, direct)
+    direct[nodes[-1]].add(nodes[0])
+    with pytest.raises(ValueError, match="Dependency cycle detected"):
+        solver._check_transitivity(ancestors, direct)
 
 
 @pytest.mark.parametrize("key", ["direct_deps_map", "ancestors_map"])
@@ -2374,6 +2521,113 @@ def test_v2_graph_checks_multi_hop_direct_edges_with_missing_ancestry():
     edges["v"].add("aC3")
     with pytest.raises(ValueError, match="Dependency cycle detected"):
         _validate_synthetic_frame(a, b, **maps)
+
+
+@pytest.mark.parametrize("method", ["bruteforce", "cpsat", "highs"])
+def test_v2_consecutive_reserves_revalidate_history_before_new_loss(method):
+    records = []
+    for i, (name, tag) in enumerate(zip("abcde", ("1a", "1a", "3b", "3b", "4b"), strict=True)):
+        row = _v2_record(name, tag)
+        module = lean.v1.GATE_A_MODULES[i]
+        row["footprint"] = [module]
+        for focal in row["config_key"][2]:
+            focal[1] = module
+        for pair in row["config_key"][3]:
+            for client in pair:
+                client[0] = module
+        records.append(row)
+    # Decode the same frame bytes with and without the only cross-family edge.
+    stale = _validate_synthetic_frame(*records)[0]
+    edges = _frame_edges(*records)
+    edges["aC3"].add("dF0")
+    a, b, c, d, e = _validate_synthetic_frame(*records, **_frame_maps(edges))
+    assert a["config_key"] == stale["config_key"]
+    assert solver.configs_conflict_v2(a, d) and not solver.configs_conflict_v2(stale, d)
+    q = dict(strata=("S1",), primary=0, min_harder=0, min_easier=0, seq_per_stratum=3,
+             total_m2=0, m3_counts={"3b": 1}, m4_counts={"4b": 1})
+    maps = ({"S1": 0}, {"S1": "3b"}, {"S1": "4b"})
+    slots = solver.slot_regime_requirements_v2(*maps, q)
+    x, y, z = slots
+    active, domains = {x: a, y: c, z: e}, {x: [a, b], y: [c, d], z: [e]}
+    metadata = {s: dict(gen=0, regime_tag=tag, ordinal=i) for s, (tag, i) in slots.items()}
+    rng, prior = sampler.M3PRNG(bytes(32)), []
+
+    def lose(slot, **kwargs):
+        return solver.replace_disqualified_slots_v2(
+            rng, *maps, active, prior, {slot: "RES_BUILD_ENV_FAIL"}, domains,
+            solver.configs_conflict_v2, metadata, solver=method, strata_quotas=q, **kwargs)
+
+    def verify(**kwargs):
+        return solver.verify_completion_v2(
+            *maps, active, prior, solver.configs_conflict_v2, candidates_by_slot=domains,
+            strata_quotas=q, **kwargs)
+
+    lose(x)
+    assert active[x] == b and metadata[x]["gen"] == 1 and prior == [a] and verify()
+    before = active.copy(), deepcopy(metadata), rng.counter("reserve_draw_v2:S1")
+    for bad in (stale, dict(a, ancestors_by_decl=stale["ancestors_by_decl"]),
+                dict(a, norm_stmts=frozenset({"stale"}))):
+        prior[:] = [bad]
+        assert not verify()
+        for timeout in (0, 30):
+            with pytest.raises(ValueError, match="stale historical exclusion"):
+                lose(y, timeout_sec=timeout)
+            assert prior == [bad] and (active, metadata, rng.counter("reserve_draw_v2:S1")) == before
+
+    # A filtered domain no longer contains the old row. Use the retained catalog.
+    domains[x] = [b]
+    prior[:] = [stale]
+    assert not verify(authoritative_catalog=[a])
+    with pytest.raises(ValueError, match="stale historical exclusion"):
+        lose(y, authoritative_catalog=iter([a]))
+    assert prior == [stale] and (active, metadata, rng.counter("reserve_draw_v2:S1")) == before
+    prior[:] = [a]
+    assert not verify(authoritative_catalog=[])
+    assert verify(authoritative_catalog=[a])
+    domains[x] = [a, b]
+    with pytest.raises(solver.ExclusionError, match="EXC_RESERVE_EXHAUSTED"):
+        lose(y)
+    assert prior == [a, c] and (active, metadata, rng.counter("reserve_draw_v2:S1")) == before
+
+
+@pytest.mark.parametrize("case", ["pools", "history", "authority", "stale", "missing_key", "non_row"])
+def test_v2_catalog_and_history_consistency_across_solver_entrypoints(case):
+    q, maps, active, domains, metadata = _fixed_roster()
+    first, second, *_ = active
+    original = _packing_config("old", tag="1a")
+    stale = dict(original, footprint=frozenset({"different"}))
+    prior, options = [original], {}
+    if case != "history":
+        domains[first].append(original)
+    if case == "pools":
+        domains[second].append(stale)
+    elif case == "history":
+        prior.append(stale)
+    elif case == "authority":
+        options["authoritative_catalog"] = [stale]
+    else:
+        prior[:] = [{"stale": stale, "missing_key": {}, "non_row": None}[case]]
+    before = deepcopy((active, metadata, prior))
+    rng = sampler.M3PRNG(bytes(32))
+    assert not solver.verify_completion_v2(
+        *maps, active, iter(prior), _packing_conflict, strata_quotas=q, candidates_by_slot=domains, **options)
+    with pytest.raises(ValueError):
+        solver.global_feasible_v2(*maps, {}, prior, tuple(active), domains, _packing_conflict,
+                                  strata_quotas=q, **options)
+    with pytest.raises(ValueError):
+        solver.two_stage_draw_slot_v2(
+            rng, "reserve_draw_v2:S1", first, *maps, {}, prior, tuple(active), domains,
+            _packing_conflict, strata_quotas=q, **options)
+    with pytest.raises(ValueError):
+        solver.replace_disqualified_slots_v2(
+            rng, *maps, active, prior, {first: "RES_BUILD_ENV_FAIL"}, domains,
+            _packing_conflict, metadata, strata_quotas=q, **options)
+    assert (active, metadata, prior) == before and rng.counter("reserve_draw_v2:S1") == 0
+    if case != "authority":
+        for project in _PACKING_SOLVERS:
+            with pytest.raises(ValueError):
+                project(chain.from_iterable(domains.values()), _packing_conflict,
+                        disqualified_exclusions=iter(prior), strata_quotas=q)
 
 
 @pytest.mark.parametrize("error", ["same_key", "other_key", "retained", "missing_catalog", "floor"])
@@ -2461,3 +2715,172 @@ def test_v2_witness_work_cap_cannot_be_relaxed(monkeypatch):
     for limit in (1_000_001, 2_097_152, 0, -1, True, 1.0, None):
         with pytest.raises(ValueError, match="max_eval_tuples exceeds frozen limit"):
             solver.build_witness_pool_v2(["Nat"] * 7, max_eval_tuples=limit)
+
+
+def _assert_op1_settlement(task, monkeypatch, proc, *, infra):
+    from test_m14_m3_settlement_and_receipts import Rule, _assert_rule, _rejected
+
+    monkeypatch.setattr(lean, "_run", lambda *_: proc)
+    result = _admit_v2(task)
+    assert not result["ok"] and result["infra_error"] is infra
+    assert len(result["operations"]) == 1 and result["actual_lean_checks"] == int(proc.spawned)
+    row = result["operations"][0]["receipt"]
+    assert (row["stdout"], row["stderr"], row["exit_code"]) == (proc.stdout, proc.stderr, proc.code)
+    assert row["process_timed_out"] is proc.timed_out
+    assert not row["ok"] and row["timed_out"] is (not infra)
+    assert row["reason"] == ("lean_infra_error" if infra else "timeout")
+    assert lean.v1.lean_infra_error(row) is row["infra_error"] is infra
+    action = _rejected(infra_error=infra, timed_out=row["timed_out"])
+    if infra:
+        _assert_rule(action, Rule.RULE_10_RESIDUAL_FAIL_CLOSED_HALT, None)
+    else:
+        _assert_rule(action, Rule.RULE_5_MEASURED_TIMEOUT_COMPLETED, 0)
+
+
+@pytest.mark.parametrize("code,timed,stdout,stderr,infra", [
+    *((code, True, "", "", False) for code in (-9, -1, 137, 124)),
+    *((code, True, "", "", True) for code in (-11, -6, -8, -4, -7)),
+    (-11, False, "", "", True),
+    (-1, True, "", "LLVM ERROR: out of memory", True),
+    (1, False, "", lean.v1._ABSENT + '{"nonce":"old"}\n', True),
+    (1, False, "", lean._DIGEST + "{malformed\n", True),
+    (1, False, "BPRR_M3V2_TARGET_DIGEST_JSON: {}\n", "", True),
+    (1, False, "", "BPRR_UNEXPECTED_JSON: {}\n", True),
+])
+def test_v2_op1_process_precedence(v2_task, monkeypatch, code, timed, stdout, stderr, infra):
+    if code == 1:
+        stdout = "<stdin>:25:3: error: tactic 'contradiction' failed\n" + stdout
+    proc = lean._RunResult(code, stdout, stderr, timed, spawned=code != -1)
+    _assert_op1_settlement(v2_task, monkeypatch, proc, infra=infra)
+
+
+def test_v2_op1_stale_tagged_target_digest(v2_task, v2_control, monkeypatch):
+    # Replay the native mathematical rejection with only M14Tagged's nonce changed.
+    row = v2_control["operations"][0]["receipt"]
+    assert row["reason"] == "lean_rejected" and "contradiction" in row["diagnostic"]
+    tagged = next(line for line in row["stderr"].splitlines() if line.startswith(lean._DIGEST))
+    payload = json.loads(tagged[len(lean._DIGEST):])
+    assert payload["name"] == "M14Tagged"
+    monkeypatch.setattr(lean.secrets, "token_hex", lambda _: payload["nonce"])
+    stale = row["stderr"].replace(tagged, tagged.replace(payload["nonce"], "old"), 1)
+    proc = lean._RunResult(1, row["stdout"], stale, False, spawned=True)
+    _assert_op1_settlement(v2_task, monkeypatch, proc, infra=True)
+
+
+def _public_nonclosure():
+    return dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                proof_start_line=4, exit_code=1, diagnostic="<stdin>:4:2: error: unsolved goals\n")
+
+
+@pytest.mark.parametrize("mode", ["scalar", "signed", "clamped"])
+@pytest.mark.parametrize("branch", ["public_cex", "universal", "implication"])
+@pytest.mark.parametrize("elapsed", [5., 5.125])
+def test_v2_action_clock_cutoff(public_task, monkeypatch, mode, branch, elapsed):
+    from hegel_machine.cognition.m14_m3_runner import M3ActionClock
+
+    now = [0.]
+    clock = M3ActionClock(timer=lambda: now[0])
+    clock.advance("preflight", 594.)
+    budget = {"scalar": 5., "signed": lambda: 5. - now[0],
+              "clamped": lambda: clock.remaining_budget_sec(600.)}[mode]
+
+    def probe(env, goal, body, seconds, **kw):
+        if kw["extra"] and branch != "public_cex":
+            if branch == "universal":
+                now[0] += 3.
+            return _public_nonclosure()
+        if branch != "implication" or not kw.get("boundary_src"):
+            now[0] = elapsed
+        return dict(ok=True, timed_out=False, is_prop=True)
+
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, "_positive", probe)
+    with clock.meter("transport"):
+        assert clock.exact_elapsed_action_sec == 595
+        result = _public_search(public_task, remaining_budget_sec=budget)
+        assert clock.exact_elapsed_action_sec == 595 + elapsed
+    assert result["launches"][-1]["branch"] == branch
+    timely = elapsed == 5.
+    if branch == "implication":
+        check, = result["implication_checks"]
+        assert check["implied"] is (True if timely else None)
+        assert result["choice_id"] == ("choice_2" if timely else "choice_1")
+    else:
+        outcome = "VIABLE" if branch == "universal" else "PRUNED_PUBLIC_CEX"
+        assert result["probes"]["choice_1"] == (outcome if timely else "TIMEOUT")
+        assert result["choice_id"] == ("choice_1" if timely and branch == "universal" else None)
+        assert result["enum_pub_cex_pruned_count"] == int(timely and branch == "public_cex")
+
+
+def test_v2_action_clock_honors_live_reduction(public_task, monkeypatch):
+    now, cutoff = [0.], [5.]
+
+    def probe(env, goal, body, seconds, **kw):
+        if kw["extra"]:
+            now[0], cutoff[0] = 1., 2.
+            return _public_nonclosure()
+        now[0] = 2.125
+        return dict(ok=True, timed_out=False, is_prop=True)
+
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, "_positive", probe)
+    result = _public_search(public_task, remaining_budget_sec=lambda: max(0., cutoff[0] - now[0]))
+    assert [row["timeout_sec"] for row in result["launches"]] == [5., 1.]
+    assert result["probes"]["choice_1"] == "TIMEOUT" and result["choice_id"] is None
+
+
+@pytest.mark.parametrize("branch", ["public_cex", "universal"])
+@pytest.mark.parametrize("case,via_launch", [
+    ("error", False),
+    *product(("heartbeat", "error_first", "heartbeat_first", "nonclosure", "before_proof",
+              "mismatch", "oom"), (False, True)),
+])
+def test_v2_public_heartbeat_precedence(public_task, monkeypatch, branch, case, via_launch):
+    positive = lean._positive
+    injected = []
+
+    def process(start):
+        error = f"<stdin>:{start}:2: error: unknown identifier 'bad'\n"
+        beat = (f"<stdin>:{start + 1}:2: error: (deterministic) timeout at 'whnf', "
+                "maximum number of heartbeats (200000) has been reached\n")
+        diagnostic = {
+            "error": error, "heartbeat": beat, "error_first": error + beat,
+            "heartbeat_first": beat + error,
+            "nonclosure": f"<stdin>:{start}:2: error: unsolved goals\n" + beat,
+            "before_proof": f"<stdin>:{start - 2}:2: error: unsolved goals\n" + beat,
+            "mismatch": beat + f"<stdin>:{start}:2: error: application type mismatch\n",
+            "oom": error + "LLVM ERROR: out of memory\n",
+        }[case]
+        injected.append(start)
+        return lean._RunResult(1, diagnostic, "", False, spawned=True)
+
+    def run(src, seconds):
+        start = next(i + 1 for i, line in enumerate(src.splitlines(), 1)
+                     if line.startswith("#bprrM3Prove M14Goal "))
+        return process(start)
+
+    def probe(env, goal, body, seconds, **kw):
+        if not injected and bool(kw["extra"]) == (branch == "public_cex"):
+            if via_launch:
+                row = positive(env, goal, body, seconds, **kw)
+                if row["timed_out"]:
+                    assert row["proof_start_line"] == injected[0]
+                return row
+            return dict(lean._process_evidence(process(14), "fixture"), proof_start_line=14,
+                        target_verified=True)
+        if kw["extra"] or not kw.get("boundary_src"):
+            return _public_nonclosure()
+        return dict(ok=True, timed_out=False, is_prop=True)
+
+    monkeypatch.setattr(lean, "_positive", probe)
+    monkeypatch.setattr(lean, "_run", run)
+    if case == "oom":
+        with pytest.raises(RuntimeError, match="infrastructure"):
+            _public_search(public_task)
+    elif case in ("heartbeat", "nonclosure"):
+        result = _public_search(public_task)
+        assert result["probes"]["choice_1"] == "TIMEOUT" and result["choice_id"] == "choice_2"
+    else:
+        with pytest.raises(ValueError, match="Public goal or tactic failed to elaborate"):
+            _public_search(public_task)
+    assert len(injected) == 1

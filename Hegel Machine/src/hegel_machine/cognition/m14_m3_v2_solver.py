@@ -7,7 +7,7 @@ reconstructs the ordered slots and verifies each integer completion.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterator, Mapping, MutableMapping
+from collections.abc import Collection, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
@@ -290,6 +290,37 @@ def _blocked(active, disqualified, conflict_fn):
     return blocked
 
 
+def _index_configuration(index, cfg):
+    if not isinstance(cfg, Mapping) or "config_key" not in cfg:
+        raise ValueError("Expected a configuration with config_key")
+    try:
+        previous = index.setdefault(cfg["config_key"], cfg)
+    except TypeError as exc:
+        raise ValueError("Invalid configuration key") from exc
+    if previous != cfg:
+        raise ValueError("Conflicting configuration copies share config_key")
+
+
+def _unique(candidates):
+    by_key = {}
+    for cfg in candidates:
+        _index_configuration(by_key, cfg)
+    return tuple(by_key.values())
+
+
+def _validate_exclusions(excluded, catalog_by_key, *, authoritative_catalog=None):
+    """Check full historical rows, including bindings absent from the selection key."""
+    index = catalog_by_key
+    if authoritative_catalog is not None:
+        index = dict(catalog_by_key)
+        for cfg in _unique(authoritative_catalog):
+            _index_configuration(index, cfg)
+    for row in _unique(excluded):
+        key = row["config_key"]
+        if (authoritative_catalog is not None or key in index) and index.get(key) != row:
+            raise ValueError("Invalid or stale historical exclusion")
+
+
 class _SlotDomains(dict):
     """Reusable per-slot tuples shared by a draw, its solves and their checks."""
 
@@ -300,21 +331,34 @@ class _SlotDomains(dict):
         # Several slots can share one pool, including the same one-shot iterator.
         snapshot = dict(domains)
         pools = {}
-        for cfgs in snapshot.values():
+        result = cls()
+        result.by_key = {}
+        for slot, cfgs in snapshot.items():
             if id(cfgs) not in pools:
-                pools[id(cfgs)] = _unique(cfgs)
-        return cls((slot, pools[id(cfgs)]) for slot, cfgs in snapshot.items())
+                pool = {}
+                for cfg in cfgs:
+                    _index_configuration(result.by_key, cfg)
+                    pool.setdefault(cfg["config_key"], cfg)
+                pools[id(cfgs)] = tuple(pool.values())
+            result[slot] = pools[id(cfgs)]
+        return result
 
 
 @_entrypoint
 def verify_completion_v2(m2_map, m3_map, m4_map, witness, disqualified_exclusions,
                          conflict_fn, *, strata_quotas=None, active_assignments=None,
-                         candidates_by_slot=None) -> bool:
+                         candidates_by_slot=None, authoritative_catalog=None) -> bool:
     """Independently check an ordered completion, including fixed and excluded roles."""
     q = _quotas(strata_quotas)
     required = slot_regime_requirements_v2(m2_map, m3_map, m4_map, q)
     active = active_assignments or {}
-    domains = None if candidates_by_slot is None else _SlotDomains.materialize(candidates_by_slot)
+    excluded = tuple(disqualified_exclusions)
+    try:
+        domains = None if candidates_by_slot is None else _SlotDomains.materialize(candidates_by_slot)
+        _validate_exclusions(excluded, {} if domains is None else domains.by_key,
+                             authoritative_catalog=authoritative_catalog)
+    except ValueError:
+        return False
     if witness.keys() != required.keys() or any(witness.get(k) != v for k, v in active.items()):
         return False
     floors = Counter()
@@ -328,7 +372,7 @@ def verify_completion_v2(m2_map, m3_map, m4_map, witness, disqualified_exclusion
             floors[cfg["stratum_id"], cfg["kappa_regime"]] += 1
     return (all(floors[s, "HD_HARDER"] >= q.harder[s] and floors[s, "HD_EASIER"] >= q.easier[s]
                 for s in q.strata)
-            and _blocked(witness, disqualified_exclusions, conflict_fn) is not None)
+            and _blocked(witness, excluded, conflict_fn) is not None)
 
 
 def _deadline(timeout_sec):
@@ -337,19 +381,11 @@ def _deadline(timeout_sec):
     return monotonic() + timeout_sec
 
 
-def _remaining(deadline):
-    left = max(0.0, deadline - monotonic())
-    if left <= 0:
+def _remaining(deadline, *, now=None):
+    left = deadline - (monotonic() if now is None else now)
+    if not isfinite(left) or left <= 0:
         raise SolverTimeoutError()
     return left
-
-
-def _unique(candidates):
-    by_key = {}
-    for cfg in candidates:
-        if by_key.setdefault(cfg["config_key"], cfg) != cfg:
-            raise ValueError("Ambiguous configuration key")
-    return tuple(by_key.values())
 
 
 def _edges(rows, conflict_fn, deadline):
@@ -571,6 +607,7 @@ def _optimize(project, candidates, conflict_fn, active_assignments, disqualified
         _remaining(deadline)
         catalog = _unique(candidates)
         by_key = {c["config_key"]: c for c in catalog}
+        _validate_exclusions(excluded, by_key)
         _remaining(deadline)
         if any(by_key.get(cfg["config_key"]) != cfg for cfg in active.values()):
             return empty
@@ -641,9 +678,10 @@ def solve_optimal_triples_highs(candidates, conflict_fn, active_assignments=None
 @_entrypoint
 def global_feasible_v2(m2_map, m3_map, m4_map, active_assignments, disqualified_exclusions,
                        pending_slots, candidates_by_slot, conflict_fn, *, solver="cpsat",
-                       timeout_sec=DEFAULT_SOLVE_TIMEOUT_SEC, strata_quotas=None):
+                       timeout_sec=DEFAULT_SOLVE_TIMEOUT_SEC, strata_quotas=None,
+                       authoritative_catalog=None, _deadline_at: float | None = None):
     """Test a fixed map against actual per-slot domains and return a checked completion."""
-    deadline = _deadline(timeout_sec)
+    deadline = _deadline(timeout_sec) if _deadline_at is None else _deadline_at
     _remaining(deadline)
     if solver not in ("cpsat", "highs", "bruteforce"):
         raise ValueError("Unknown solver")
@@ -654,6 +692,7 @@ def global_feasible_v2(m2_map, m3_map, m4_map, active_assignments, disqualified_
     excluded = tuple(disqualified_exclusions)
     active = dict(active_assignments)
     catalog = _SlotDomains.materialize(candidates_by_slot)
+    _validate_exclusions(excluded, catalog.by_key, authoritative_catalog=authoritative_catalog)
     blocked = _blocked(active, excluded, conflict_fn)
     _remaining(deadline)
     no = FeasibilityResult(SolverStatus.INFEASIBLE, False)
@@ -752,9 +791,10 @@ def draw_joint_subtype_triple_v2(prng, optimal_triples):
 def two_stage_draw_slot_v2(prng, stream_tag, slot_id, m2_map, m3_map, m4_map,
                            active_assignments, disqualified_exclusions, pending_slots,
                            candidates_by_slot, conflict_fn, *, solver="cpsat",
-                           timeout_sec=DEFAULT_DRAW_TIMEOUT_SEC, strata_quotas=None):
+                           timeout_sec=DEFAULT_DRAW_TIMEOUT_SEC, strata_quotas=None,
+                           authoritative_catalog=None, _deadline_at: float | None = None):
     """Commit one uniformly drawn completable focal and then a configuration of it."""
-    deadline = _deadline(timeout_sec)
+    deadline = _deadline(timeout_sec) if _deadline_at is None else _deadline_at
     _remaining(deadline)
     pending = tuple(pending_slots)
     maps = m2_map, m3_map, m4_map
@@ -772,17 +812,22 @@ def two_stage_draw_slot_v2(prng, stream_tag, slot_id, m2_map, m3_map, m4_map,
     if stream_tag != f"{phase}:{slot_id.partition(':')[0]}":
         raise ValueError("Invalid stream tag")
     catalog = _SlotDomains.materialize(candidates_by_slot)
+    _validate_exclusions(excluded, catalog.by_key, authoritative_catalog=authoritative_catalog)
     options = defaultdict(dict)
     for cfg in catalog.get(slot_id, ()):
         trial = dict(active_assignments)
         trial[slot_id] = cfg
-        budget = min(DEFAULT_SOLVE_TIMEOUT_SEC, _remaining(deadline))
+        now = monotonic()
+        solve_deadline = min(deadline, now + DEFAULT_SOLVE_TIMEOUT_SEC)
+        budget = _remaining(solve_deadline, now=now)
         if global_feasible_v2(*maps, trial, excluded, pending[1:], catalog, conflict_fn,
-                              solver=solver, timeout_sec=budget, strata_quotas=strata_quotas).feasible:
+                              solver=solver, timeout_sec=budget, strata_quotas=strata_quotas,
+                              _deadline_at=solve_deadline).feasible:
             options[cfg["focal_key"]][cfg["config_key"]] = cfg
-    _remaining(deadline)
     if not options:
+        _remaining(deadline)
         raise ExclusionError("EXC_RESERVE_EXHAUSTED" if excluded else "EXC_REGIME_ALLOC_UNFILLED")
+    _remaining(deadline)
     focal = sorted(options)[prng.unbiased_randbelow(stream_tag, len(options))]
     group = options[focal]
     chosen = group[sorted(group)[prng.unbiased_randbelow(stream_tag, len(group))]]
@@ -796,17 +841,19 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
                                  disqualified_exclusions, newly_disqualified_slots,
                                  candidates_by_slot, conflict_fn, slot_metadata, *,
                                  solver="cpsat", timeout_sec=DEFAULT_REPLACEMENT_TIMEOUT_SEC,
-                                 strata_quotas=None):
+                                 strata_quotas=None, authoritative_catalog=None):
     """Pre-freeze only. Block all losses before drawing the first replacement."""
     if type(disqualified_exclusions) is not list:
         raise ValueError("disqualified_exclusions must be an unbounded list")
+    if type(active_assignments) is not dict or type(slot_metadata) is not dict:
+        raise ValueError("Invalid reserve request: roster and metadata must be plain dictionaries")
     deadline = _deadline(timeout_sec)
     domains = _SlotDomains.materialize(candidates_by_slot)
+    _validate_exclusions(disqualified_exclusions, domains.by_key, authoritative_catalog=authoritative_catalog)
     maps = m2_map, m3_map, m4_map
     q = _quotas(strata_quotas)
     required = slot_regime_requirements_v2(*maps, q)
-    if (not isinstance(active_assignments, MutableMapping) or active_assignments.keys() != required.keys()
-            or not isinstance(slot_metadata, MutableMapping) or slot_metadata.keys() != required.keys()
+    if (active_assignments.keys() != required.keys() or slot_metadata.keys() != required.keys()
             or not isinstance(newly_disqualified_slots, Mapping)
             or not newly_disqualified_slots.keys() <= required.keys()
             or any(type(code) is not str or code not in sampler.RESERVE_CODES
@@ -836,11 +883,17 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
     staged_meta = dict(slot_metadata)
     log = []
     for index, slot in enumerate(pending):
-        chosen = two_stage_draw_slot_v2(
-            prng, "reserve_draw_v2:" + slot.partition(":")[0], slot, *maps, staged_active,
-            complete_excluded, pending[index:], domains, conflict_fn,
-            solver=solver, timeout_sec=min(DEFAULT_DRAW_TIMEOUT_SEC, _remaining(deadline)),
-            strata_quotas=q)
+        now = monotonic()
+        draw_deadline = min(deadline, now + DEFAULT_DRAW_TIMEOUT_SEC)
+        budget = _remaining(draw_deadline, now=now)
+        try:
+            chosen = two_stage_draw_slot_v2(
+                prng, "reserve_draw_v2:" + slot.partition(":")[0], slot, *maps, staged_active,
+                complete_excluded, pending[index:], domains, conflict_fn,
+                solver=solver, timeout_sec=budget, strata_quotas=q, _deadline_at=draw_deadline)
+        except ExclusionError:
+            _remaining(deadline)
+            raise
         meta = staged_meta[slot]
         staged_meta[slot] = {**meta, "gen": meta["gen"] + 1}
         log.append(dict(slot_id=slot, reason=newly_disqualified_slots[slot],
@@ -852,8 +905,9 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
     _remaining(deadline)
     if not valid:
         raise ValueError("Invalid post-replacement completion")
-    active_assignments.update(staged_active)
-    slot_metadata.update(staged_meta)
+    for slot in pending:
+        active_assignments[slot] = staged_active[slot]
+        slot_metadata[slot] = staged_meta[slot]
     return log
 
 
@@ -896,27 +950,45 @@ def _freeze_role_graph(graph, decls):
 
 
 def _check_transitivity(ancestors, direct):
-    """Follow direct paths even through intermediates with no supplied closure."""
-    # Cycles can lie entirely among nodes without ancestry rows.
+    """Follow all known paths, including switches between direct and ancestry rows."""
+    combined = {name: set(direct.get(name, ())) | set(ancestors.get(name, ()))
+                for name in direct.keys() | ancestors.keys()}
     try:
-        TopologicalSorter(direct).prepare()
+        order = tuple(TopologicalSorter(combined).static_order())
     except CycleError as exc:
         raise ValueError("Dependency cycle detected") from exc
 
-    for name, closure in ancestors.items():
-        edges = direct.get(name, ())
-        if not closure.issuperset(edges):
-            raise ValueError("Direct dependency absent from ancestry")
-        stack = list(edges)
-        visited = set()
-        while stack:
-            upstream = stack.pop()
-            if upstream in visited:
+    def transitive_closure(graph):
+        memo = {}
+        for name in order:
+            deps = graph.get(name, ())
+            if not deps:
+                memo[name] = set()
                 continue
-            visited.add(upstream)
-            if upstream not in closure or (upstream in ancestors and not ancestors[upstream] <= closure):
-                raise ValueError("Transitive dependency absent from ancestry")
-            stack.extend(direct.get(upstream, ()))
+            # A closure row may already list a whole chain. Cover the largest
+            # branch first to avoid merging every prefix of that chain again.
+            first = max(deps, key=lambda dep: len(memo[dep]))
+            reachable = memo[first].copy()
+            reachable.add(first)
+            for dep in deps:
+                if dep not in reachable:
+                    reachable.add(dep)
+                    reachable.update(memo[dep])
+            memo[name] = reachable
+        return memo
+
+    memo = transitive_closure(combined)
+    for name, closure in ancestors.items():
+        if not closure.issuperset(memo[name]):
+            raise ValueError("Transitive dependency absent from ancestry")
+
+    # The combined order also includes every target without a supplied row.
+    if direct.keys() == set(order):
+        del memo
+        direct_closure = transitive_closure(direct)
+        for name, closure in ancestors.items():
+            if closure != direct_closure[name]:
+                raise ValueError("Ancestry disagrees with complete direct graph")
 
 
 def _check_role_ancestry(config, ancestors_map, direct_deps_map):

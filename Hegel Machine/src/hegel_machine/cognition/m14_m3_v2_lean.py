@@ -48,6 +48,8 @@ _MUTATION = "BPRR_M3V2_MUTATION_JSON: "
 _BOUNDARY = "BPRR_BOUNDARY_JSON: "
 _CARRIER = "BPRR_M3V2_CARRIER_JSON: "
 _AXIOMS = "BPRR_M3V2_AXIOMS_JSON: "
+_TIMEOUT_CODES = frozenset({-9, -1, 137, 124})
+_PROTOCOL_RECORD = re.compile(r"\bBPRR_[A-Z0-9_]*_JSON:")
 _UNREPRESENTABLE = "EXC_PREDECESSOR_CUT_UNREPRESENTABLE"
 NARROW_GRAMMAR_MODULES = (*v1.NARROW_GRAMMAR_MODULES, "Mathlib.MeasureTheory.Integral.IntegrableOn")
 
@@ -250,10 +252,14 @@ def _process_evidence(result, nonce):
                 "BPRR_TARGET_JSON: ", "BPRR_REPLAY_JSON: ", _BOUNDARY,
                 _DIGEST, _CARRIER, _AXIOMS, _NORM, _MUTATION)
     errors = v1._strip_authenticated(result.stderr, prefixes, nonce)
+    crash_with_timeout = bool(result.timed_out and result.code is not None and result.code not in _TIMEOUT_CODES)
+    unauth_protocol = bool(_PROTOCOL_RECORD.search(result.stdout) or _PROTOCOL_RECORD.search(errors))
     evidence = dict(exit_code=result.code, stdout=result.stdout, stderr=result.stderr,
                     process_timed_out=result.timed_out, spawned=getattr(result, "spawned", True),
                     diagnostic="\n".join(filter(None, (result.stdout, errors))))
-    if not result.ok or v1._diagnostic_evidence(result.stdout, errors) == "lean_infra_error":
+    if crash_with_timeout or unauth_protocol:
+        evidence.update(ok=False, reason="lean_infra_error", timed_out=False, infra_error=True)
+    elif not result.ok or v1._diagnostic_evidence(result.stdout, errors) == "lean_infra_error":
         evidence.update(v1._process_failure(replace(result, stderr=errors), nonce))
     return evidence
 
@@ -978,8 +984,10 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
     src += f"#bprrM3CheckPosMulti M14Goal {decl} using [{', '.join(repairs)}]\n"
     result = _launch(env, src, nonce, end - monotonic())
     process = _process_evidence(result, nonce)
-    if process.get("infra_error") or process.get("timed_out"):
+    if process.get("infra_error"):
         return process
+    if process.get("timed_out"):
+        return dict(process, proof_start_line=start) if public_probe else process
     boundary = {}
     if boundary_src:
         # _launch retained the absence row. Authenticate the next three rows
@@ -1296,6 +1304,18 @@ _PUBLIC_NONCLOSURE = re.compile(
     r"|linarith failed to find a contradiction.*|aesop: failed to prove the goal.*")
 
 
+def _has_public_elaboration_error(row):
+    diagnostic = row["diagnostic"]
+    if re.search(r"unknown (?:identifier|constant|tactic)|unexpected token|BPRR_", diagnostic):
+        return True
+    for error in v1._ERROR.finditer(diagnostic):
+        if v1._HEARTBEAT_TIMEOUT.match(error[3].strip()):
+            continue
+        if int(error[1]) < row["proof_start_line"] - 1 or not _PUBLIC_NONCLOSURE.fullmatch(error[3]):
+            return True
+    return False
+
+
 def _menu_digest(telescope, x_pub, menu):
     return _sha([telescope.prefix, telescope.conclusion, x_pub, menu])
 
@@ -1371,6 +1391,36 @@ def run_nollm_enum_v2_public_search(
     receipt verification. A failed elaboration cannot count as a failed proof.
     """
     start = monotonic()
+    action_deadline = None
+    if callable(remaining_budget_sec):
+        def remaining(now=None):
+            nonlocal action_deadline
+            t = monotonic() if now is None else now
+            left = remaining_budget_sec()
+            if not isfinite(left):
+                raise ValueError("Invalid public action budget")
+            # A clamped zero cannot distinguish equality from a late receipt.
+            # Retain the earliest cutoff observed before the balance ran out.
+            if action_deadline is None:
+                action_deadline = t + left
+            elif left > 0:
+                action_deadline = min(action_deadline, t + left)
+            return left
+
+        remaining(start)
+        end = start + 120.0
+    else:
+        if not isfinite(remaining_budget_sec):
+            raise ValueError("Invalid public action budget")
+        end = start + min(120.0, remaining_budget_sec)
+
+        def remaining(now=None):
+            return end - (monotonic() if now is None else now)
+
+    def action_overrun(now):
+        left = remaining(now)
+        return left < 0 or (action_deadline is not None and now > action_deadline)
+
     _offline()
     p, menu = _public_inputs(public_carrier, telescope, x_pub, guard_menu)
     keys = tuple(menu)
@@ -1382,26 +1432,9 @@ def run_nollm_enum_v2_public_search(
     logical = 0
     probes, launches, implications = {}, [], []
 
-    if callable(remaining_budget_sec):
-        # This is a live clock. Setup has already reduced its reported balance.
-        def remaining():
-            left = remaining_budget_sec()
-            if not isfinite(left):
-                raise ValueError("Invalid public action budget")
-            return left
-
-        remaining()
-        end = start + 120.0
-    else:
-        if not isfinite(remaining_budget_sec):
-            raise ValueError("Invalid public action budget")
-        end = start + min(120.0, remaining_budget_sec)
-
-        def remaining():
-            return end - monotonic()
-
     def setup_batch(env, src, nonce):
-        seconds = min(25.0, remaining(), end - monotonic())
+        now = monotonic()
+        seconds = min(25.0, remaining(now), end - now)
         if seconds <= 0:
             raise TimeoutError("Public setup exhausted")
         result = _launch(env, src, nonce, seconds)
@@ -1410,17 +1443,19 @@ def run_nollm_enum_v2_public_search(
         return result
 
     commitments = _public_boundaries.get(public_carrier, {}).get(_menu_digest(telescope, x_pub, menu))
-    if public.role == "W_pub" and commitments is None and remaining() > 0 and monotonic() < end:
+    if public.role == "W_pub" and commitments is None:
         # Direct callers still need P's commitments before any W_pub proof can prune.
-        try:
-            commitments = _preflight(public_carrier, telescope, x_pub, menu, setup_batch)
-        except TimeoutError:
-            probes.update(dict.fromkeys(keys, "TIMEOUT"))
+        now = monotonic()
+        if remaining(now) > 0 and now < end:
+            try:
+                commitments = _preflight(public_carrier, telescope, x_pub, menu, setup_batch)
+            except TimeoutError:
+                probes.update(dict.fromkeys(keys, "TIMEOUT"))
 
     def begin():
         nonlocal logical
         now = monotonic()
-        if logical >= 12 or len(launches) >= 20 or now >= end or remaining() <= 0:
+        if logical >= 12 or len(launches) >= 20 or now >= end or remaining(now) <= 0:
             return None
         logical += 1
         return min(end, now + 10.0)
@@ -1431,7 +1466,8 @@ def run_nollm_enum_v2_public_search(
             proposed = telescope.prefix + f"({menu[key]}) → "
             boundary = dict(boundary_src=_boundary_source(telescope, proposed),
                             expected_boundary=commitments[key][0] if commitments else None)
-        seconds = min(remaining(), deadline - monotonic())
+        now = monotonic()
+        seconds = min(remaining(now), deadline - now)
         if seconds <= 0:
             return None
         if len(launches) >= 20:
@@ -1443,18 +1479,17 @@ def run_nollm_enum_v2_public_search(
         if v1.lean_infra_error(row):
             raise RuntimeError("Public Lean infrastructure failure")
         if row["timed_out"]:
+            if not row.get("process_timed_out", True) and _has_public_elaboration_error(row):
+                raise ValueError("Public goal or tactic failed to elaborate")
             return None
         if not row["ok"]:
-            errors = list(v1._ERROR.finditer(row["diagnostic"]))
             if (row.get("target_verified") is not True or row["reason"] != "lean_rejected"
-                    or not errors or any(int(e[1]) < row["proof_start_line"] - 1
-                                         or not _PUBLIC_NONCLOSURE.fullmatch(e[3]) for e in errors)
-                    or re.search(r"unknown (identifier|constant|tactic)|unexpected token|BPRR_", row["diagnostic"])):
+                    or not v1._ERROR.search(row["diagnostic"]) or _has_public_elaboration_error(row)):
                 raise ValueError("Public goal or tactic failed to elaborate")
         elif row.get("is_prop") is not True:
             raise ValueError("Non-propositional public goal")
         now = monotonic()
-        if now > deadline or now > end or remaining() < 0:
+        if now > deadline or now > end or action_overrun(now):
             return None
         return row["ok"]
 
