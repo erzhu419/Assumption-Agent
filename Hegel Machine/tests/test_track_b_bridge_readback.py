@@ -46,6 +46,19 @@ def test_no_response_and_one_empty_response_have_distinct_custody(envelopes):
     assert result["private"]["raw"] == [dict(request=0, rows=[], sha256=bridge.digest([]))] * len(envelopes)
 
 
+@pytest.mark.parametrize("key,cast", [
+    ("block", np.str_), ("label", np.str_), ("index", np.int64),
+    ("blue", np.int64), ("blue", float), ("diode_vis_3", bool),
+])
+def test_b1_identity_and_discrete_values_require_the_planned_scalar_type(knots, key, cast):
+    rows = bridge.simulate_rows("B1", knots)
+    original = rows[-1][key]
+    rows[-1][key] = cast(original)
+    assert rows[-1][key] == original and type(rows[-1][key]) is not type(original)
+    with pytest.raises(ValueError):
+        bridge.validate_request("B1", 0, rows)
+
+
 @pytest.mark.parametrize("column,invalid", [
     ("angle_1", math.nan), ("current_ls", math.inf), ("vis_3.1", -500),
     ("angle_2", -math.inf), ("angle_2", True), ("counter", False),
@@ -69,6 +82,7 @@ def test_p1_05_invalid_prefix_readback_is_sealed_and_stops_before_diagnostic(kno
     (np.float64("nan"), "nan"), (np.float64("inf"), "inf"), (np.float64("-inf"), "-inf"),
     (np.int64(42), 42), (np.float32(12.5), 12.5), (np.float64(2.), 2.), (np.bool_(True), True),
     (pd.NA, None), (np.ma.masked, None), (Decimal("12.500"), "12.500"),
+    (np.str_("123"), dict(text="123", raw_hex=np.str_("123").tobytes().hex())), (np.bytes_(b"123"), "313233"),
     (b"\x00\xff", "00ff"), (bytearray(b"\xff"), "ff"), (np.array([1., np.nan]), [1., "nan"]),
     ({1, 2}, "set"),
 ])
@@ -89,6 +103,29 @@ def test_p1_b_numpy_prefix_keeps_all_received_rows_without_repairing_input(knots
     sealed = json.loads(bridge.canonical(result["private"]["raw"]))
     restored = replay(name, [entry["rows"] for entry in sealed], knots)
     assert restored == result and bridge.digest(restored) == bridge.digest(result)
+
+
+def test_numpy_text_and_bytes_keep_trailing_nuls_and_bypass_conversion_hooks():
+    class Text(np.str_):
+        def __str__(self):
+            return "substitute"
+
+    class Bytes(np.bytes_):
+        def __bytes__(self):
+            return b"substitute"
+
+    for text in ("123", "123\x00"):
+        raw = text.encode()
+        for value, expected in ((Text(text), dict(text="123", raw_hex=np.str_(text).tobytes().hex())),
+                                (Bytes(raw), raw.hex())):
+            sealed = _snapshot(value)
+            assert sealed["value"] == expected
+            assert _snapshot(json.loads(bridge.canonical(sealed))) == sealed
+    assert _snapshot(np.str_("123")) != _snapshot(np.str_("123\x00"))
+    for empty, nul in ((Text(""), Text("\x00")), (Bytes(b""), Bytes(b"\x00"))):
+        assert _snapshot(empty)["value"] == (dict(text="", raw_hex="") if isinstance(empty, str) else "")
+        assert _snapshot(empty) != _snapshot(nul)
+        assert _snapshot(_snapshot(empty)) == _snapshot(empty)
 
 
 def test_malformed_payload_keeps_mixed_keys_and_does_not_stringify_objects():

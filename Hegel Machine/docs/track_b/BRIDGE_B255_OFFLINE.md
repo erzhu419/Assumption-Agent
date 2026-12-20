@@ -1,10 +1,10 @@
-# Turn 20 offline review
+# Turn 21 offline review
 
 `TRACKB-BRIDGE-B255-v1` is an engineering rehearsal. Its ledger authorizes zero credits. No result qualifies a reset, a reference population, a controller, or P1. P0 remains closed. The recorded balance of 484 is historical. No balance query, session, purchase, or live command is part of this tool.
 
 ## Reproduce the review
 
-Run from the worktree root with the local Track B environment, original Turn 18 and 19 attachments, and both sealed archive mirrors available. Live B1 and all successors remain on HOLD.
+Run from the worktree root with the local Track B environment, original Turn 18–20 attachments, and both sealed archive mirrors available. Live B1 and all successors remain on HOLD.
 
 ```bash
 export PYTHONDONTWRITEBYTECODE=1
@@ -14,10 +14,16 @@ PY=/home/erzhu419/.venvs/trackb/bin/python
 PILOT="$PWD/workflow/02_p0_pilot"
 REF="$PILOT/attachments_gpt_trackb_r18/TrackB_Turn18_Bridge_Contract_extracted"
 PROBES="$PILOT/attachments_gpt_trackb_r19/TrackB_Turn19_Probes.py"
+TURN20="$PILOT/attachments_gpt_trackb_r20/TrackB_Turn20_Probes.py"
+V5="$PILOT/live_lt_aeon_dlpv_c3_v5/pilot_calibration.json"
+V2="$PILOT/live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
 cd "Hegel Machine"
+"$PY" -W error "$TURN20"
+"$PY" -W error "$TURN20" --v5 "$V5"
+"$PY" -W error "$TURN20" --v5 "$V5" --v2 "$V2"
 "$PY" -W error "$PROBES"
-"$PY" -W error "$PROBES" --calibration "$PILOT/live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
-"$PY" -W error "$PROBES" --calibration "$PILOT/live_lt_aeon_dlpv_c3_v5/pilot_calibration.json"
+"$PY" -W error "$PROBES" --calibration "$V2"
+"$PY" -W error "$PROBES" --calibration "$V5"
 "$PY" -W error "$REF/selector_probes.py"
 "$PY" -W error "$REF/check_estimates.py"
 "$PY" -W error scripts/track_b/verify_bridge_b255_offline.py
@@ -49,6 +55,8 @@ Replay counts planned requests, attempts and received envelopes separately. It s
 
 Each received envelope must have a matching sealed record. Malformed readings such as finite NumPy scalars, arrays, decimals and missing-value sentinels carry a `__custody_type__` tag and a JSON value. A JSON round trip preserves their rejection and the screen digest. Nonfinite floating-point readings retain their string representation.
 
+Identity and discrete fields must match the planned scalar type and value. The seal retains rejected NumPy text verbatim and bytes in hexadecimal. Before recording a receipt, the journal repeats the decision from the JSON-sealed prefix and checks the full screen digest. An ambiguous fixture must reproduce its failure from the preserved unpartitioned payload.
+
 Reconciliation replays the received prefix with the recorded timing and any sanitized R56 `InterruptionEvent` for open, request or close. A request interruption excludes that envelope and its successors. After all expected envelopes arrive, a close interruption remains in the receipt even if the last response or its timing fails validation. Reconciliation verifies the full screen digest. A known charge, refund and balance can settle a failed attempt while progression stays frozen across restarts. Uncertain openings and unknown transactions remain unresolved.
 
 Before publication the verifier reloads all eight screen/private/public file sets, matches each full replay to its receipt and repeats the two-day evaluation. Synthetic debits stay in receipts and summary screens. Supply the journal's `records` as `receipts` to `evaluate_days`. The two-day flag requires a successful B1 and linked B2 and B3 receipts. Reduced day reports reject unknown fields and contradictory replay metadata.
@@ -66,11 +74,13 @@ The versioned B255 selector validates a single qualification record against ever
 
 The selector recomputes mode-specific cycle bounds, normalized remedy errors and minimum trial separation when the underlying measurements are supplied. Errors and censoring bounds must stay below 0.040, and conditional bias, switch transients and cycle bounds below 0.010. L3 separation must exceed its envelope and the chosen primitive must meet accuracy and signal-dependent gap limits. Nested certificates must preserve active B255 scope through lists and tuples. Historical parent illumination remains separate.
 
+The selector checks remedy row flags and keyed partners. It recomputes diagnostic accuracy and separation from two-pass trials and compares the recorded timings with the trial medians. Paired submissions must fit their wall times and evaluator totals. Simultaneous IR contributes zero evaluator device time.
+
 Each L4 arm must cover recorded submissions and mandatory time for remaining operations. Setup must exceed washout, each batch must exceed request overhead and restoration must take positive time. The selector apportions measured VIS device time exactly across deliveries and counts it once within service time. Equality with the combined minimum is permitted only for a fully recorded arm that exceeds the physical lower bound.
 
 Each stress must supply exact common-denominator joint, completion, calendar and admission counts, with full-data joint successes or both endpoints. A count summary carries `replicates` and `successes` or the simulator's `hits`. Duplicate counts, rates and intervals must agree. Raw endpoints use the full trial universe. Explicit `endpoint_basis="completed"` uses the completion count for the endpoint intersection. All five regenerated null cells and their reported maximum are mandatory.
 
-When full-data joint hits are implicit, raw endpoint hits L and U, completions C and joint successes J among N trials must satisfy `max(0, L + U + C - 2N) <= J <= min(L, U, C)`. Only calendars with initial losses can consume reserve slots, and each exhausted calendar consumes its full allocation. Broken bookings limit retained four-session blocks in adaptive designs. Locked designs count complete pairs within each booking, including the completed prefix of an interrupted booking. Nonzero retained effects require at least one feasible matched unit even if the unit count is omitted. Booking failure fractions must equal integer counts divided by total bookings. When every calendar fits, its 95th percentile duration cannot exceed the sum of booking caps. Resampling units and cluster counts follow the design and stress.
+When full-data joint hits are implicit, raw endpoint hits L and U, completions C and joint successes J among N trials must satisfy `max(0, L + U + C - 2N) <= J <= min(L, U, C)`. Only calendars with initial losses can consume reserve slots. Exhausted calendars consume their full allocation, and initial losses on other calendars require separate replacements. The counters must admit a common exhaustion count even when it is omitted. Broken bookings limit retained four-session blocks in adaptive designs. Locked designs count complete pairs within each booking, including the completed prefix of an interrupted booking. Nonzero retained effects require at least one feasible matched unit even if the unit count is omitted. Booking failure fractions must equal integer counts divided by total bookings. When no booking exceeds its cap, the 95th percentile calendar duration cannot exceed the sum of booking caps, even after a watchdog failure. Resampling units and cluster counts follow the design and stress.
 
 The production selector rejects denominators above one billion before evaluating quantiles. The one-sided 95% Clopper–Pearson limits must establish power of at least 0.80 and maximum null rejection probability of at most 0.055. Direct binomial upper- and lower-tail tests must agree with the corresponding limits. The selector rejects nonfinite results and reprices any supplied `cost`, `cost_model` or `budget` against the frozen design.
 

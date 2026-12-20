@@ -206,7 +206,7 @@ def _admit(name, timing, observations):
     for q, observation in enumerate(observations):
         entry = timing["requests"][q]
         require(type(entry["request"]) is int and entry["request"] == q
-                and entry["steps_sha256"] == digest(schedule[q])
+                and type(entry["steps_sha256"]) is str and entry["steps_sha256"] == digest(schedule[q])
                 and isinstance(entry["observed"], dict) and entry["observed"].keys() == asdict(BASE).keys(),
                 "unmatched request metadata")
         require(all(finite(entry[key]) and entry[key] >= 0 for key in (
@@ -267,6 +267,10 @@ def _snapshot(value, ancestors=frozenset()):
         return tagged(sorted(pairs, key=canonical))
     if issubclass(kind, list):
         return [_snapshot(v, ancestors) for v in list.__iter__(value)]
+    if issubclass(kind, (np.str_, np.bytes_)):
+        # item() strips trailing NULs and tobytes() pads empty scalars to one NUL.
+        raw_hex = np.generic.tobytes(value)[:np.generic.itemsize.__get__(value)].hex()
+        return tagged(dict(text=np.generic.item(value), raw_hex=raw_hex) if issubclass(kind, np.str_) else raw_hex)
     if value is np.ma.masked or kind.__name__ == "NAType":
         return tagged(None)
     if issubclass(kind, (np.integer, np.floating, np.bool_)):

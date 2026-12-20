@@ -289,10 +289,22 @@ class DryRunJournal:
             require(isinstance(timing, dict) and isinstance(screen, dict),
                     "missing screen or timing evidence")
             event = validate_interruption(plan_name, interruption) if interruption is not None else None
-            actual = replay(plan_name, rows, load_knots(_CALIBRATION), timing=timing, interruption=event)
+            knots = load_knots(_CALIBRATION)
+            actual = replay(plan_name, rows, knots, timing=timing, interruption=event)
             evidence = _screen_evidence(actual)
             require(actual["passed"] is passed and evidence["screen_sha256"] == digest(screen),
                     "screen does not match received evidence")
+            sealed = json.loads(canonical(actual))["private"]
+            if "unpartitioned_payload" in sealed:
+                # An ambiguous fixture must fail again with its original boundaries unknown.
+                require(not passed, "ambiguous response cannot pass")
+                sealed_rows = sealed["unpartitioned_payload"]
+            else:
+                sealed_rows = [part["rows"] for part in sealed["raw"]]
+            replayed = replay(plan_name, sealed_rows, knots, timing=sealed["timing"],
+                              interruption=sealed.get("interruption") if event is not None else None)
+            require(replayed["passed"] is passed and digest(replayed) == evidence["screen_sha256"],
+                    "screen does not reproduce from sealed evidence")
             if event is not None:
                 private = actual["private"]
                 require(not passed and "interruption" in private, "interruption was not reached")

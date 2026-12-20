@@ -287,7 +287,7 @@ def validate_request(name, request, rows, opening=None):
             if key in ("pol_1", "pol_2"):
                 require(_echo_matches(row[key], wanted), "motor echo")
             else:
-                require(row[key] == wanted, "identity, intervention or discrete readback")
+                require(type(row[key]) is type(wanted) and row[key] == wanted, "identity, intervention or discrete readback")
         require(type(row["counter"]) is int and (previous is None or
                 (row["counter"] == previous["counter"] + 1 and row["timestamp"] > previous["timestamp"])),
                 "duplicate or reordered observation")

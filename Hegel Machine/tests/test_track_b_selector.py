@@ -402,6 +402,62 @@ def test_c3_v5_measured_counts_override_passing_l3_matrix(eligible, design, bran
     assert not _reimport_and_select(eligible, design, L3=fields)
 
 
+@pytest.mark.parametrize("branch,field,invalid", [
+    ("nominal", "commands_matched", False), ("b_to_sham", "missing_partner", True),
+    ("nominal", "finite", False), ("nominal", "passed", False),
+    ("nominal", "key", "pass_0:A+:B"), ("b_to_sham", "key", "pass_0:sham:B"),
+])
+def test_c3_v5_remedy_rows_must_agree_with_acquisition(eligible, design, branch, field, invalid):
+    from hegel_machine.track_b.remote_pilot import _verify_c3_v4_remedies
+
+    archive = _archived_calibration("v5")
+    fields = {k: archive["L3"][k] for k in ("remedy_reference_consistency", "remedy_reference_scale_counts")}
+    _verify_c3_v4_remedies(archive)
+    assert _reimport_and_select(eligible, design, L3=fields)
+    original = plan.fingerprint(fields)
+    fields["remedy_reference_consistency"][branch + "_error_matrix"][0][field] = invalid
+    assert plan.fingerprint(fields) != original
+    with pytest.raises(ValueError):
+        _verify_c3_v4_remedies(archive)
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("branch", ["nominal", "b_to_sham"])
+def test_unscaled_remedy_errors_and_full_matrix_maximum_must_agree(eligible, design, branch):
+    audit = _archived_calibration("v5")["L3"]["remedy_reference_consistency"]
+    fields = dict(remedy_reference_consistency=audit)
+    assert _reimport_and_select(eligible, design, L3=fields)
+    row = audit[branch + "_error_matrix"][0]
+    row["abs_error"] = 0.
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    row["abs_error"] = abs(row["signed_error"])
+    # A complete matrix still fixes its maximum without a completeness flag or global bound.
+    del audit[branch + "_keys_complete_unique"], audit["max_remedy_abs_error"]
+    assert _reimport_and_select(eligible, design, L3=fields)
+    audit[f"max_{branch}_remedy_abs_error"] = .010 if branch == "b_to_sham" else .012
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("branch", ["nominal", "b_to_sham"])
+def test_remedy_keys_must_be_unique_and_complete_when_claimed(eligible, design, branch):
+    rows = _archived_calibration("v5")["L3"]["remedy_reference_consistency"][branch + "_error_matrix"]
+
+    def accepts(matrix, **flags):
+        audit = {branch + "_error_matrix": matrix, **flags}
+        return _reimport_and_select(eligible, design, L3=dict(remedy_reference_consistency=audit))
+
+    row = rows[0]
+    assert accepts(rows) and accepts([row]) and accepts([dict(abs_error=.01)])
+    assert not accepts([row, row])
+    assert not accepts(rows[:-1], **{branch + "_keys_complete_unique": True})
+    assert not accepts(rows[:-1] + [dict(passed=True)])
+    for change in ({"pass": False}, {"action_label": "A-"}, {"state": "invalid"},
+                   {"commands_matched": 1}, {"missing_partner": 0}, {"finite": 1}):
+        assert not accepts([row | change])
+    for field in ("key", "pass", "action_label"):
+        assert not accepts([{k: v for k, v in row.items() if k != field}])
+
+
 @pytest.mark.parametrize("pred,scale,bound,ok", [
     (1.04, 1., .039999, False), (1.039999, 1., .039999, True), (1.03, 1., .02, False),
     (1., 0., .01, False), (1., True, .01, False),
@@ -427,6 +483,9 @@ def test_l3_counts_and_losses_reject_decimal_equalities_despite_float_rounding(e
 def test_c3_v5_remedy_actions_and_minimum_trial_margin(eligible, design):
     source = _archived_calibration("v5")["L3"]
     fields = {key: source[key] for key in ("trials", "remedy_loss_separation", "remedy_error_envelope")}
+    # The synthetic 0.8/1.6 second timings disagree with the supplied trial medians.
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    fields["diagnostic_seconds"] = source["diagnostic_seconds"]
     assert _reimport_and_select(eligible, design, L3=fields)
     assert not _reimport_and_select(eligible, design, L3=dict(fields, remedy_loss_separation=.35))
     trial = fields["trials"][0]
@@ -435,6 +494,78 @@ def test_c3_v5_remedy_actions_and_minimum_trial_margin(eligible, design):
     assert not _reimport_and_select(eligible, design, L3=fields)
     trial["wrong_minus_correct"] = 0.
     assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+def test_c3_v5_selected_primitive_recomputed_with_stale_or_refreshed_metrics(eligible, design):
+    from hegel_machine.track_b.remote_pilot import _separation
+
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("trials", "metrics", "remedy_loss_separation", "remedy_error_envelope",
+                                           "diagnostic_seconds", "remedy_target_signal_counts")}
+    assert _reimport_and_select(eligible, design, L3=fields)
+    original = plan.fingerprint(fields)
+    trials = fields["trials"]
+    trials[0]["one_sided"] = trials[1]["one_sided"]
+    computed = _separation(trials, "one_sided")
+    assert (computed["min_gap"], computed["accuracy"]) == (0., .5)
+    assert plan.fingerprint(fields) != original
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    fields["metrics"]["one_sided"] = computed
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    del fields["metrics"]
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+def test_failed_c3_v5_diagnostic_cannot_be_hidden_by_an_invalid_pass(eligible, design):
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("trials", "metrics", "diagnostic_seconds")}
+    trials = fields["trials"]
+    trials[-1]["one_sided"] = trials[-2]["one_sided"]
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    del trials[-1]["pass"]
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    trials[-1]["pass"] = 2
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("trial", [
+    {"pass": True, "state": "B", "one_sided": [.2]}, {"pass": 1., "state": "B", "one_sided": [.2]},
+    {"pass": 0, "state": 1, "one_sided": [.2]}, {"pass": 0, "state": "B"},
+])
+def test_diagnostic_validates_all_rows_before_filtering_by_pass(trial):
+    first = [{"pass": 0, "state": "sham", "one_sided": [.1]}, {"pass": 0, "state": "B", "one_sided": [.2]}]
+    with pytest.raises(ValueError, match="Invalid L3 diagnostic trial"):
+        plan._diagnostic_metrics([*first, trial], "one_sided")
+
+
+@pytest.mark.parametrize("field", ["one_sided", "two_sided", "min_gap", "accuracy"])
+def test_c3_v5_trial_medians_and_metrics_match_to_absolute_tolerance(eligible, design, field):
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("trials", "metrics", "diagnostic_seconds")}
+    summary = fields["metrics"]["one_sided"] if field in ("min_gap", "accuracy") else fields["diagnostic_seconds"]
+    original = summary[field]
+    for delta, valid in ((5e-13, True), (2e-12, False)):
+        summary[field] = original - delta
+        assert _reimport_and_select(eligible, design, L3=fields) is valid
+
+
+@pytest.mark.parametrize("gap,noise,ok", [(.04, 0., False), (.0408, 3.4, False), (.040801, 3.4, True)])
+def test_two_pass_diagnostic_without_summary_requires_strict_gap_and_correct_predictions(eligible, design,
+                                                                                       gap, noise, ok):
+    trials = [{"pass": j, "state": state, "wrong_minus_correct": .1, "one_sided": [value]}
+              for j in (0, 1) for state, value in (("sham", 0.), ("B", gap))]
+    fields = dict(trials=trials, remedy_target_signal_counts=500.)
+    assert _reimport_and_select(eligible, design, L1=dict(noise_sd=noise), L3=fields) is ok
+    trials[-1]["one_sided"] = [0.]
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+def test_diagnostic_requires_distinct_centers_and_finite_distances(eligible, design):
+    trials = [{"pass": j, "state": state, "wrong_minus_correct": .1, "one_sided": [value]}
+              for j in (0, 1) for state, value in (("sham", -1e308), ("B", 1e308))]
+    metrics = dict(one_sided=dict(accuracy=1., min_gap=.1))
+    assert not _reimport_and_select(eligible, design, L3=dict(trials=trials, metrics=metrics))
+    assert not _reimport_and_select(eligible, design, L3=dict(trials=trials[1:], metrics=metrics))
 
 
 @pytest.mark.parametrize("trials,ok", [
@@ -519,6 +650,43 @@ def test_turn20_arm_submission_totals_are_separate(eligible, design, restore, ok
                    dict(label="paired_K1_0", wall_s=4.5), dict(label="paired_restore_1", wall_s=restore),
                    dict(label="paired_K12_0", wall_s=4.)]
     assert _reimport_and_select(eligible, design, L4=dict(submissions=submissions)) is ok
+
+
+@pytest.mark.parametrize("changes,ok", [
+    ({}, True), (dict(evaluator_device_s=.3), False), (dict(evaluator_device_s=.001), False),
+    (dict(evaluator_device_s=False), False), (dict(evaluator_compute_s=-.001), False),
+    (dict(evaluator_compute_s=True), False), (dict(request_overhead_s=.05), False),
+    (dict(request_overhead_s=None), False),
+])
+def test_paired_submission_components_with_simultaneous_ir(eligible, design, changes, ok):
+    submission = dict(label="paired_K1_0", wall_s=.2, request_overhead_s=.06,
+                      evaluator_device_s=0., evaluator_compute_s=0.)
+    routine = dict(request_overhead_s=.06, submissions=[submission | changes])
+    assert _reimport_and_select(eligible, design, L4=routine) is ok
+
+
+@pytest.mark.parametrize("device,overhead,ok", [
+    (.14, True, True), (.14000000000000004, True, False), (.2, False, True),
+    (.20000000000000004, False, False), (-.01, False, False),
+])
+def test_partial_vis_submission_fits_wall_with_supplied_overhead(eligible, design, device, overhead, ok):
+    submission = dict(label="paired_K1_0", wall_s=.2, evaluator_device_s=device)
+    if overhead:
+        submission["request_overhead_s"] = .06
+    routine = dict(request_overhead_s=.06, submissions=[submission], evaluator_timing=dict(device_s=1.2))
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    assert _reimport_and_select(eligible, design, L2=reference, L4=routine) is ok
+
+
+@pytest.mark.parametrize("device,compute,ok", [
+    (.6, .1, True), (.61, .1, False), (.6, .1000000000005, True), (.6, .100000000002, False),
+])
+def test_evaluator_totals_cover_paired_submissions_across_arms(eligible, design, device, compute, ok):
+    submissions = [dict(label="paired_setup_1", wall_s=4., evaluator_device_s=.6, evaluator_compute_s=.1),
+                   dict(label="paired_K12_0", wall_s=1., evaluator_device_s=device, evaluator_compute_s=compute)]
+    routine = dict(submissions=submissions, evaluator_timing=dict(device_s=1.2, compute_s=.2))
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    assert _reimport_and_select(eligible, design, L2=reference, L4=routine) is ok
 
 
 @pytest.mark.parametrize("setup,overhead,services,ok", [
@@ -1384,3 +1552,89 @@ def test_large_booking_denominator_preserves_integer_counts(eligible):
     for hits, valid in ((total // 2 + 3, True), (total // 2 + 3.5, False)):
         assert plan._accounting_matches({"fraction_watchdog_margin_failed": hits / total},
                                         layout, plan.MAX_PRODUCTION_REPLICATES, 0) is valid
+
+
+def _check_turn21_statistics(eligible, layout, valid, **changes):
+    evidence = _evidence(eligible, layout)
+    row = evidence["exogenous_5pct_failure"][str(layout.n)]
+    row.update(changes)
+    assert plan.validate_gate_statistics(row) is valid
+    assert plan.validate_gate_statistics(row, design=layout) is valid
+    assert _accepts(eligible, evidence, layout) is valid
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+@pytest.mark.parametrize("used", [5, 6, 7])
+def test_reserve_uses_cover_exhaustion_and_other_trials(eligible, expanded, used):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    assert layout.bookings == 12 and plan._funding_plan(layout)["extra_booking_count_p95"] == 6
+    missing = dict(initial_slot_losses=13, reserve_exhausted_trials=1,
+                   reserve_slots_used=used, completed_replacements=1)
+    if expanded:
+        missing.update(whole_slot_losses=13 + used - 1, reserve_slot_losses=used - 1, extra_booking_count_p95=6,
+                       matched_units_on_incomplete_calendars=0, incomplete_sessions=0,
+                       completed_paths_before_interruption=0, completed_paths=95904,
+                       retained_effect_sum=[0., 0.], automatic_retries=0)
+    _check_turn21_statistics(eligible, layout, used == 7, completion_rate=.999, missing=missing)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("used", [100, 600])
+def test_no_interruptions_force_exhaustion_even_when_count_omitted(eligible, explicit, used):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    missing = dict(initial_slot_losses=100, incomplete_sessions=0, reserve_slots_used=used,
+                   completed_replacements=0, reserve_slot_losses=used, extra_booking_count_p95=6)
+    if explicit:
+        missing["reserve_exhausted_trials"] = 100
+    _check_turn21_statistics(eligible, layout, used == 600, completion_rate=.90, missing=missing)
+
+
+@pytest.mark.parametrize("pairs,initial,sessions,minimum", [(4, 25, 4, 13), (8, 7, 3, 8)])
+def test_omitted_exhaustion_and_replacements_share_one_integer_solution(pairs, initial, sessions, minimum):
+    # Capacity is below the number of bookings for m=4 and above it for exploratory m=8.
+    layout = plan.P1Design(plan.LOCKED, pairs, risk_model=plan.PAIR_RISK)
+    for used in (minimum - 1, minimum):
+        missing = dict(initial_slot_losses=initial, incomplete_sessions=sessions, reserve_slots_used=used)
+        assert plan._missing_matches(missing, layout, 1000, 996) is (used == minimum)
+
+
+@pytest.mark.parametrize("rate,fields,invalid,valid", [
+    (.998, dict(completed_paths=95984, completed_replacements=0), 6, 12),
+    (.999, dict(completed_paths=95984, reserve_exhausted_trials=1, incomplete_sessions=0), 7, 6),
+    (.997, dict(completed_paths=95976, completed_replacements=0, completed_paths_before_interruption=0), 6, 12),
+])
+def test_missing_paths_constrain_reserve_exhaustion_and_replacements(eligible, rate, fields, invalid, valid):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    for used in (invalid, valid):
+        missing = dict(fields, initial_slot_losses=2, reserve_slots_used=used)
+        _check_turn21_statistics(eligible, layout, used == valid, completion_rate=rate, missing=missing)
+
+
+@pytest.mark.parametrize("paths,field,invalid,valid", [
+    (95974, "reserve_slots_used", 13, 12),  # At least two unrecovered, at most one replacement.
+    (95982, "reserve_slot_losses", 0, 4),  # At most two replacements, six uses required.
+])
+def test_path_intervals_bound_omitted_reserve_counts(eligible, paths, field, invalid, valid):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    for count in (invalid, valid):
+        missing = dict(initial_slot_losses=3, incomplete_sessions=2, completed_paths=paths,
+                       reserve_exhausted_trials=1, **{field: count})
+        _check_turn21_statistics(eligible, layout, count == valid, completion_rate=.999, missing=missing)
+
+
+@pytest.mark.parametrize("seconds", [3528., 3529.])
+def test_watchdog_only_rejection_preserves_full_calendar_cap(eligible, seconds):
+    layout = plan.P1Design(plan.LOCKED, 2)
+    accounting = dict(fraction_bookings_over_cap=0., fraction_watchdog_margin_failed=1 / 24000,
+                      p95_synthetic_full_calendar_s=seconds)
+    _check_turn21_statistics(eligible, layout, seconds == 3528., full_calendar_fits_fraction=.999,
+                             accounting=accounting)
+
+
+def test_retained_prefix_forces_a_session_when_uses_and_replacements_are_omitted(eligible):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    # Six missing paths plus the two retained paths account for exactly one interruption.
+    for lost in (5, 6):
+        missing = dict(initial_slot_losses=1, reserve_slot_losses=lost, completed_paths=95994,
+                       completed_paths_before_interruption=2)
+        _check_turn21_statistics(eligible, layout, lost == 5, completion_rate=.999, missing=missing)

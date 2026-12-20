@@ -12,7 +12,7 @@ from hashlib import sha256
 from itertools import combinations, permutations, product
 import json
 from math import ceil, isclose, isfinite, sqrt
-from statistics import mean, stdev
+from statistics import mean, median, stdev
 from typing import ClassVar
 
 import numpy as np
@@ -546,6 +546,102 @@ def _check_remedy_trials(probes):
         raise ValueError("L3 separation disagrees with the minimum trial margin")
 
 
+def _diagnostic_metrics(trials, feature):
+    """Reproduce remote_pilot._separation for the selected fixed-command diagnostic."""
+    if not any(feature in t for t in trials):
+        return None  # Sparse remedy-only evidence.
+    if any(type(t.get("pass")) is not int or t["pass"] not in (0, 1)
+           or not isinstance(t.get("state"), str) or feature not in t for t in trials):
+        raise ValueError("Invalid L3 diagnostic trial")
+    first = [t for t in trials if t["pass"] == 0]
+    second = [t for t in trials if t["pass"] == 1]
+    if not first or not second or len({t["state"] for t in trials}) < 2:
+        return None
+
+    def reading(trial):
+        value = trial[feature]
+        values = value if isinstance(value, (list, tuple)) else [value]
+        if not values or not all(map(_number, values)):
+            raise ValueError("Invalid L3 diagnostic reading")
+        return np.asarray(values, dtype=float)
+
+    def distance(a, b):
+        with np.errstate(over="ignore", invalid="ignore"):
+            value = float(np.linalg.norm(a - b))
+        if not isfinite(value):
+            raise ValueError("Nonfinite L3 diagnostic distance")
+        return value
+
+    centers = {t["state"]: reading(t) for t in first}
+    if len(centers) < 2:
+        raise ValueError("Insufficient first-pass L3 diagnostic centers")
+    predictions = {}
+    for trial in second:
+        observed = reading(trial)
+        predictions[trial["state"]] = min(centers, key=lambda s: distance(centers[s], observed))
+    gap = min(distance(a, b) for a, b in combinations(centers.values(), 2))
+    accuracy = sum(state == guess for state, guess in predictions.items()) / len(predictions)
+    return dict(accuracy=accuracy, min_gap=gap)
+
+
+def _check_diagnostic(probes, optics):
+    feature = probes["cheapest_primitive"]
+    trials = probes.get("trials", [])
+    measured = _diagnostic_metrics(trials, feature)
+    metrics = probes.get("metrics", {})
+    if "metrics" in probes and (not isinstance(metrics, dict) or not isinstance(metrics.get(feature), dict)
+                                or not _probability(metrics[feature].get("accuracy"))):
+        raise ValueError("Missing selected L3 diagnostic metrics")
+    reported = metrics.get(feature)
+    if measured is not None and reported is not None:
+        for key in ("accuracy", "min_gap"):
+            if abs(_measurement(measured[key]) - _measurement(reported.get(key))) > Decimal("1e-12"):
+                raise ValueError(f"L3 diagnostic {key} disagrees with trials")
+    result = measured if measured is not None else reported
+    if result is not None:
+        if _measurement(result.get("accuracy")) != 1:
+            raise ValueError("Unqualified L3 diagnostic primitive")
+        gap = _measurement(result.get("min_gap"))
+        if gap <= _EPSILON_L:
+            raise ValueError("Insufficient L3 diagnostic gap")
+        if "noise_sd" in optics and "remedy_target_signal_counts" in probes:
+            noise = _measurement(optics["noise_sd"])
+            signal = _measurement(probes["remedy_target_signal_counts"])
+            if noise < 0 or signal <= 0 or gap * signal <= 6 * noise:
+                raise ValueError("Invalid L3 signal or insufficient gap relative to noise")
+    if trials and all("macro_seconds" in t for t in trials):
+        timings = probes.get("diagnostic_seconds", probes.get("timings"))
+        for name in ("one_sided", "two_sided"):
+            spans = [t["macro_seconds"][name] for t in trials]
+            value = timings[name]
+            seconds = value["median_seconds"] if isinstance(value, dict) else value
+            if (not all(_number(s) and s > 0 for s in spans)
+                    or abs(_measurement(median(spans)) - _measurement(seconds)) > Decimal("1e-12")):
+                raise ValueError("L3 diagnostic duration disagrees with trials")
+
+
+def _check_remedy_partners(rows, branch, complete):
+    states = ("sham", "A+", "A-") if branch == "nominal" else ("B",)
+    expected = set(product((0, 1), states, ("A+", "A-", "B")))
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, dict) or not row or row.get("commands_matched", True) is not True
+                or row.get("missing_partner", False) is not False or row.get("finite", True) is not True
+                or row.get("passed", True) is not True):
+            raise ValueError("Failed L3 remedy comparison")
+        if not {"key", "pass", "action_label"} & row.keys():
+            continue
+        j, state, action = row.get("pass"), row.get("state", "B"), row.get("action_label")
+        identity = (j, state, action)
+        key = f"pass_{j}:" + (f"{state}:" if branch == "nominal" else "") + str(action)
+        if type(j) is not int or identity not in expected or identity in seen or row.get("key") != key:
+            raise ValueError("Invalid or duplicate L3 remedy partner")
+        seen.add(identity)
+    if (complete or len(rows) >= len(expected)) and (len(rows) != len(expected) or seen != expected):
+        raise ValueError("Incomplete L3 remedy matrix")
+    return seen == expected
+
+
 def _check_remedy_counts(row, partner, scale, bound):
     """Test the decimal count difference, then reproduce acquisition's rounded fields."""
     if "scale" in row:
@@ -695,7 +791,7 @@ class QualificationRecord:
             timing = routine.get("evaluator_timing", {})
             if "device_s" in timing:
                 per_delivery = Fraction(_measurement(timing["device_s"])) / deliveries
-        record._check_arm_times(arms, routine.get("submissions", []), per_delivery)
+        record._check_arm_times(arms, routine, per_delivery)
         if "carryover" in routine:
             # Earlier candidates may fail. The selected one must meet the
             # original L4 criterion (EPSILON_L / 4) for every history.
@@ -754,12 +850,31 @@ class QualificationRecord:
                         raise ValueError("Conflicting L3 diagnostic timings")
         return record
 
-    def _check_arm_times(self, arms, submissions, per_delivery):
+    def _check_arm_times(self, arms, routine, per_delivery):
+        submissions = routine.get("submissions", [])
         if (not isinstance(submissions, list)
                 or any(not isinstance(s, dict) or not isinstance(s.get("label"), str) for s in submissions)):
             raise ValueError("Invalid L4 submissions")
         washout = Fraction(_measurement(self.washout_s))
         overhead = Fraction(_measurement(self.request_overhead_s))
+        device_total = compute_total = Fraction(0)
+        for submission in submissions:
+            if not submission["label"].startswith("paired_"):
+                continue
+            device = Fraction(_measurement(submission.get("evaluator_device_s", 0)))
+            compute = Fraction(_measurement(submission.get("evaluator_compute_s", 0)))
+            request = Fraction(_measurement(submission.get("request_overhead_s", 0)))
+            if (device < 0 or compute < 0 or self.simultaneous_ir and device != 0
+                    or "request_overhead_s" in submission and request != overhead
+                    or device + request > Fraction(_measurement(submission.get("wall_s")))):
+                raise ValueError("Inconsistent paired submission timing")
+            device_total += device
+            compute_total += compute
+        # A partial list can account for at most the evaluator totals for all submissions.
+        timing = routine.get("evaluator_timing", {})
+        if ("device_s" in timing and device_total > _measurement(timing["device_s"])
+                or "compute_s" in timing and compute_total > _measurement(timing["compute_s"]) + Decimal("1e-12")):
+            raise ValueError("Paired submissions exceed recorded evaluator time")
         for k, arm in arms.items():
             setup, restore = f"paired_setup_{k}", f"paired_restore_{k}"
             recorded = {}
@@ -801,19 +916,7 @@ class QualificationRecord:
                 raise ValueError("Insufficient L3 remedy separation")
         if "trials" in probes:
             _check_remedy_trials(probes)
-        if "metrics" in probes:
-            metrics = probes["metrics"]
-            chosen = metrics.get(probes["cheapest_primitive"]) if isinstance(metrics, dict) else None
-            if not isinstance(chosen, dict) or _measurement(chosen.get("accuracy")) != 1:
-                raise ValueError("Unqualified L3 diagnostic primitive")
-            gap = _measurement(chosen.get("min_gap"))
-            if gap <= _EPSILON_L:
-                raise ValueError("Insufficient L3 diagnostic gap")
-            if "noise_sd" in optics and "remedy_target_signal_counts" in probes:
-                noise = _measurement(optics["noise_sd"])
-                signal = _measurement(probes["remedy_target_signal_counts"])
-                if noise < 0 or signal <= 0 or gap * signal <= 6 * noise:
-                    raise ValueError("Invalid L3 signal or insufficient gap relative to noise")
+        _check_diagnostic(probes, optics)
         for key in ("entry_check", "b255_entry_check"):
             entry = probes.get(key, {})
             checks = entry.get("gate_checks", {})
@@ -843,13 +946,17 @@ class QualificationRecord:
             rows = audit.get(f"{branch}_error_matrix", [])
             if bound > maximum or not isinstance(rows, list):
                 raise ValueError("Inconsistent L3 remedy error summary")
+            complete = _check_remedy_partners(rows, branch, audit.get(f"{branch}_keys_complete_unique", False))
             for row in rows:
-                if not isinstance(row, dict) or row.get("passed") is not True:
-                    raise ValueError("Failed L3 remedy comparison")
                 for field in ("abs_error", "error", "signed_error"):
                     if field in row and _error_magnitude(row[field], signed=field != "abs_error") > bound:
                         raise ValueError("L3 remedy error exceeds reported maximum")
+                if "signed_error" in row and "abs_error" in row and abs(row["signed_error"]) != row["abs_error"]:
+                    raise ValueError("Conflicting signed and absolute L3 remedy errors")
                 _check_remedy_counts(row, partner, scale, bound)
+            if (complete and key in audit and all("abs_error" in row for row in rows)
+                    and max(_measurement(row["abs_error"]) for row in rows) != bound):
+                raise ValueError("L3 remedy matrix disagrees with reported maximum")
 
 
 def _check_versioned_qualification(pilot) -> QualificationRecord | None:
@@ -1040,8 +1147,9 @@ def _loss_bounds(missing, stress, n, design, incomplete):
     lost = missing.get("reserve_slot_losses")
     replaced = missing.get("completed_replacements")
     exhausted = missing.get("reserve_exhausted_trials")
-    if (all(v is None for v in (used, lost, replaced, exhausted)) and "extra_booking_count_p95" not in missing
-            and stress not in ("exogenous_5pct_funded_reserve", "slow_tail_5pct_funded_reserve")):
+    reserve_supplied = ("extra_booking_count_p95" in missing
+                        or any(v is not None for v in (used, lost, replaced, exhausted)))
+    if not reserve_supplied and stress not in ("exogenous_5pct_funded_reserve", "slow_tail_5pct_funded_reserve"):
         used = 0
 
     # The reserve losses are shared by the two sums. Resolve this common
@@ -1096,6 +1204,70 @@ def _loss_bounds(missing, stress, n, design, incomplete):
             high = min(high, total - (recovered or 0))
             if recovered is not None:
                 low = max(low, total - recovered)
+    if not reserve_supplied:
+        return (low, high) if low <= high else None
+
+    sessions = missing.get("incomplete_sessions")
+    before = missing.get("completed_paths_before_interruption")
+    paths = missing.get("completed_paths")
+    per_booking = 1 if design.adaptive else 2 * design.pairs_per_booking
+    min_sessions = ((before or 0) + per_booking - 2) // (per_booking - 1) if per_booking > 1 else 0
+    if whole is not None:
+        low = max(low, whole - affected * capacity)
+    e_lo, e_hi = (0, incomplete) if exhausted is None else (exhausted, exhausted)
+    for _ in range(4):
+        previous = low, high, e_lo, e_hi
+        sessions_lo = max(sessions or 0, min_sessions, incomplete - e_hi)
+        sessions_hi = incomplete * bookings - low if sessions is None else sessions
+        if paths is not None:
+            # Each interruption removes 1..per_booking paths. Adding back a known
+            # retained prefix makes each interrupted booking count in full.
+            deficit = n * bookings * per_booking - paths + (before or 0)
+            minimum = 1 if before is None else per_booking
+            sessions_hi = min(sessions_hi, (deficit - low * per_booking) // minimum)
+            low = max(low, (deficit + per_booking - 1) // per_booking - sessions_hi)
+            high = min(high, (deficit - sessions_lo * minimum) // per_booking)
+        if sessions_lo > sessions_hi or low > high:
+            return None
+        if low == high and initial is not None:
+            replaced = initial - low
+            if not _slot_total_matches(used, lost, replaced):
+                return None
+            if lost is not None:
+                used = lost + replaced
+        # Every incomplete trial without an interruption must exhaust.
+        e_lo = max(e_lo, incomplete - sessions_hi, (low + bookings - 1) // bookings)
+        e_hi = min(e_hi, high)
+        if used is not None or whole is not None:
+            # Whole losses equal reserve uses plus unrecovered bookings.
+            used_lo = used if used is not None else max(min_used, whole - high)
+            used_hi = used if used is not None else whole - low
+            if used_lo > min(used_hi, affected * capacity):
+                return None
+            replaced_hi = initial - low if initial is not None else replaced
+            if replaced_hi is not None:
+                affected_lo = (used_lo + capacity - 1) // capacity
+                e_lo = max(e_lo, affected_lo - replaced_hi)
+                if lost is not None:
+                    # ceil((lost + R) / capacity) - R is smallest at the largest R.
+                    e_lo = max(e_lo, (lost + replaced_hi + capacity - 1) // capacity - replaced_hi)
+                if initial is not None:
+                    high = min(high, initial + e_hi - affected_lo)
+            # U >= f*e + max(0, I - B*e) is the intersection of two
+            # integer bounds: U >= f*e and U - I >= (f - B)*e.
+            e_hi = min(e_hi, used_hi // capacity)
+            if initial is not None:
+                if capacity < bookings:
+                    e_lo = max(e_lo, -((used_hi - initial) // (bookings - capacity)))
+                elif capacity > bookings:
+                    e_hi = min(e_hi, (used_hi - initial) // (capacity - bookings))
+                elif used_hi < initial:
+                    return None
+        if e_lo > e_hi:
+            return None
+        low, high = max(low, e_lo), min(high, e_hi * bookings)
+        if previous == (low, high, e_lo, e_hi):
+            break
     return (low, high) if low <= high else None
 
 
@@ -1217,7 +1389,8 @@ def _accounting_matches(accounting, design, n, admitted):
         return False
     bookings = design.bookings
     failed = n - admitted
-    if not failed and "p95_synthetic_full_calendar_s" in accounting:
+    if ((not failed or accounting.get("fraction_bookings_over_cap") == 0)
+            and "p95_synthetic_full_calendar_s" in accounting):
         price = _funding_plan(design)
         cap = design.n * sum(price["caps"]) if design.adaptive else bookings * price["illustrative_booking_cap"]
         if accounting["p95_synthetic_full_calendar_s"] > cap:
