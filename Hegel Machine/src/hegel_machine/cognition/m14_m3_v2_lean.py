@@ -40,7 +40,7 @@ W_ALLOWLIST_PATH = v1._INVENTORY.with_name("M14_M3_V2_W_ALLOWLIST.json")
 W_ALLOWLIST_SHA256 = "e31f44f7b735388a8377b4423de6751f0d08a68ca63a4525a12b9f1e0e9e754e"
 _HELPER = v1._M3.with_name("BprrM3V2.lean")
 _M3_SHA = "e17ecda68269e1a41c1be629d1bf21f8602a499b183e406c1ae5df831da50623"
-_HELPER_SHA = "357f439ca5026c7bd53446b0e8797ab0ef09a7ae1b1245d65108662c857070f7"
+_HELPER_SHA = "052aaf6de97361be2ca736907377e061bcf42bb8c32fe651ac1fde2d7005f29b"
 _NORM = "BPRR_M3V2_NORM_STMT_JSON: "
 _DIGEST = "BPRR_M3V2_TARGET_DIGEST_JSON: "
 _CARRIER = "BPRR_M3V2_CARRIER_JSON: "
@@ -215,14 +215,22 @@ def _compile(hashes):
     return out
 
 
+@dataclass(frozen=True)
+class _RunResult(kernel._Result):
+    spawned: bool
+
+
 def _run(source, seconds=25.0):
     end = monotonic() + seconds
     assert_zero_live_dispatch()
+    if seconds <= 0:
+        return _RunResult(-1, "", "", True, spawned=False)
     helper = _compile(_hashes())
     seconds = end - monotonic()
     if seconds <= 0:
-        return kernel._Result(-1, "", "", True)
-    return kernel._sandbox(LEAN_ENV, ["--stdin"], seconds, source=source, helper=helper)
+        return _RunResult(-1, "", "", True, spawned=False)
+    result = kernel._sandbox(LEAN_ENV, ["--stdin"], seconds, source=source, helper=helper)
+    return _RunResult(result.code, result.stdout, result.stderr, result.timed_out, spawned=True)
 
 
 def _env_digest(role, header, prelude_decls, options):
@@ -441,7 +449,8 @@ def target_digest_v2(header, prelude_decls, target_type, *, family_orig_names, o
 
 def verify_p_cut_target_roundtrip(
     header, prelude_decls, target_type, expected_type_digest, *, family_orig_names,
-    expected_env_digest, options="", mode=SYNTHETIC_V2, fixture_origin=SYNTHETIC_ORIGIN,
+    expected_env_digest, expected_level_params: Sequence[str] | None = None,
+    options="", mode=SYNTHETIC_V2, fixture_origin=SYNTHETIC_ORIGIN,
     allow_production_imports=False,
 ) -> PCutV2:
     _offline()
@@ -452,10 +461,15 @@ def verify_p_cut_target_roundtrip(
         raise ValueError(f"{_UNREPRESENTABLE} P environment mismatch")
     try:
         target, levels, caps = _snapshot(header, prelude_decls, target_type, originals, options, production)
+    except TimeoutError as exc:
+        raise TimeoutError(f"{_UNREPRESENTABLE} {exc}") from exc
     except ValueError as exc:
         raise ValueError(f"{_UNREPRESENTABLE} {exc}") from exc
     if target != expected_type_digest:
         raise ValueError(f"{_UNREPRESENTABLE} expected_type_digest mismatch")
+    if expected_level_params is not None and (isinstance(expected_level_params, (str, bytes))
+                                              or tuple(expected_level_params) != levels):
+        raise ValueError(f"{_UNREPRESENTABLE} level_params mismatch")
     p = PCutV2(header, prelude_decls, options, target_type, target, levels, digest, originals,
                caps, fixture_origin)
     _verified[id(p)] = p
@@ -507,6 +521,9 @@ def verify_w_environment_isolation(
     forbidden = frozenset(v1._names(family_forbidden_modules))
     if not forbidden:
         raise ValueError("Missing family sources")
+    p_roots = tuple(line.split()[1] for line in p.header.splitlines() if line.strip().startswith("import "))
+    if not forbidden.isdisjoint(_reachable(p_roots, _import_graph(p_roots))):
+        raise ValueError("Forbidden module in P header")
     data, direct = _allowlist(W_ALLOWLIST_PATH)
     probes = []
     chosen = None
@@ -598,6 +615,9 @@ class TelescopeV2:
                           or any(type(i) is not int or not 0 <= i <= len(self.variables) for i in positions)
                           or tuple(sorted(positions)) != positions):
             raise ValueError("Invalid premise order")
+        for pos, premise in zip(positions, self.premises):
+            if any(re.search(rf"\b{re.escape(name)}\b", premise) for name, _ in self.variables[pos:]):
+                raise ValueError("Interleaved premise captures later value binder")
 
     def _values(self):
         brackets = {"default": "()", "implicit": "{}", "strictImplicit": "⦃⦄"}
@@ -767,10 +787,10 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
     if receipt.get("target_verified"):
         target_row = kernel._authenticated(result.stderr, v1._TARGET, nonce)
         receipt["target_digest"] = kernel._target_digest(target_row)
-    receipt.update(proof_start_line=start, env_digest=env.digest,
+    receipt.update(spawned=result.spawned, proof_start_line=start, env_digest=env.digest,
                    absent_verified=env.p.originals if receipt["ok"] or receipt.get("target_verified") else ())
     if receipt["ok"] and not v1.l5_quarantine_verified(receipt, env.p.originals):
-        return kernel._rejected("BPRR_M3_LEAKED_ORIGINAL")
+        return dict(kernel._rejected("BPRR_M3_LEAKED_ORIGINAL"), spawned=result.spawned)
     return receipt
 
 
@@ -805,6 +825,7 @@ def _audit(env, src, seconds, *, boundary=False):
     if boundary:
         receipt["boundary_is_prop"] = rows[1].get("is_prop") is True and rows[2].get("is_prop") is True
         receipt["boundary_digest"] = kernel._target_digest(rows[2])
+        receipt["boundary_level_params"] = tuple(rows[2]["level_params"])
     return dict(receipt, absent_verified=env.p.originals)
 
 
@@ -911,6 +932,7 @@ def verify_m3_v2_16op_admission(
                + "#bprrCheckPos M14Goal M14Certificate\n")
     vac = run("L2.boundary", proof, lambda s: _audit(proof, vacuous, s, boundary=True))
     if (vac["reason"] != "lean_rejected" or vac.get("boundary_is_prop") is not True
+            or vac.get("boundary_level_params") != p.level_params
             or "contradiction" not in vac["diagnostic"]):
         return finish("invalid_boundary_or_vacuous")
     inhabit = "bprrInhabitTarget% M14Tagged"
@@ -924,7 +946,8 @@ def verify_m3_v2_16op_admission(
                  + "#bprrCheckPos M14Goal M14Certificate\n")
     env = concrete if task.inhabit_in_w else proof
     row = run("L2.inhabitance", env, lambda s: _audit(env, inhabited, s, boundary=True))
-    if (not row["ok"] or not row["boundary_is_prop"] or row["boundary_digest"] != vac["boundary_digest"]
+    if (not row["ok"] or row.get("boundary_level_params") != p.level_params
+            or not row["boundary_is_prop"] or row["boundary_digest"] != vac["boundary_digest"]
             or row["level_params"] != p.level_params):
         return finish("unproved_inhabitance")
 
@@ -1064,13 +1087,23 @@ def run_nollm_enum_v2_public_search(
     logical = 0
     probes, launches, implications = {}, [], []
 
-    def remaining():
-        left = remaining_budget_sec() if callable(remaining_budget_sec) else remaining_budget_sec
-        if not isfinite(left):
-            raise ValueError("Invalid public action budget")
-        return left
+    if callable(remaining_budget_sec):
+        # This is a live clock. Setup has already reduced its reported balance.
+        def remaining():
+            left = remaining_budget_sec()
+            if not isfinite(left):
+                raise ValueError("Invalid public action budget")
+            return left
 
-    end = start + min(120.0, remaining())
+        remaining()
+        end = start + 120.0
+    else:
+        if not isfinite(remaining_budget_sec):
+            raise ValueError("Invalid public action budget")
+        end = start + min(120.0, remaining_budget_sec)
+
+        def remaining():
+            return end - monotonic()
 
     def begin():
         nonlocal logical
@@ -1088,10 +1121,11 @@ def run_nollm_enum_v2_public_search(
             raise RuntimeError("Too many public Lean launches")
         row = _positive(env, goal, tactic, seconds, decl="m3_probe", extra=extra, preamble=preamble,
                         public_probe=True)
-        launches.append(dict(op=logical, branch=branch, role=env.role, timeout_sec=seconds))
+        if row.get("spawned", True):
+            launches.append(dict(op=logical, branch=branch, role=env.role, timeout_sec=seconds))
         if v1.lean_infra_error(row):
             raise RuntimeError("Public Lean infrastructure failure")
-        if row["timed_out"] or monotonic() >= deadline or remaining() <= 0:
+        if row["timed_out"]:
             return None
         if row["ok"]:
             if row.get("is_prop") is not True:
@@ -1100,7 +1134,7 @@ def run_nollm_enum_v2_public_search(
         errors = list(v1._ERROR.finditer(row["diagnostic"]))
         if (row.get("target_verified") is not True or row["reason"] != "lean_rejected"
                 or not errors or any(int(e[1]) < row["proof_start_line"] - 1 for e in errors)
-                or any(re.search(r"unknown (identifier|tactic)|unexpected token|BPRR_", e[3]) for e in errors)):
+                or re.search(r"unknown (identifier|tactic)|unexpected token|BPRR_", row["diagnostic"])):
             raise ValueError("Public goal or tactic failed to elaborate")
         return False
 

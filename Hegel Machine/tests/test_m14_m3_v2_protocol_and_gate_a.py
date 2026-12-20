@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import hmac
+from inspect import signature
 from itertools import combinations, product
 import json
 from pathlib import Path
@@ -199,6 +200,72 @@ def _packing_maps(q, triple):
     return tuple(dict(zip(q["strata"], t, strict=True)) for t in triple)
 
 
+def _fixed_roster():
+    q = _packing_quotas(2)
+    maps = _packing_maps(q, ((2, 2), ("3a", "3b"), ("4a", "4b")))
+    slots = solver.slot_regime_requirements_v2(*maps, q)
+    active = {s: _packing_config(s, s[:2], tag, "HD_EASIER" if s.endswith(":02") else "HD_HARDER")
+              for s, (tag, _) in slots.items()}
+    domains = {s: [cfg] for s, cfg in active.items()}
+    metadata = {s: dict(gen=0, regime_tag=tag) for s, (tag, _) in slots.items()}
+    return q, maps, active, domains, metadata
+
+
+@pytest.mark.parametrize("same_key", [False, True])
+def test_v2_active_must_match_entire_catalog_entry(same_key):
+    q, maps, active, domains, _ = _fixed_roster()
+    slot = "S1:seq:1"
+    pool = [rows[0] for rows in domains.values()]
+    assert solver.verify_completion_v2(*maps, active, (), _packing_conflict, strata_quotas=q,
+                                       candidates_by_slot=domains)
+    active[slot] = dict(active[slot], focal_key="invented",
+                        config_key=slot if same_key else "invented")
+    fixed = {slot: active[slot]}
+    assert not solver.verify_completion_v2(
+        *maps, active, (), _packing_conflict, strata_quotas=q, active_assignments=fixed,
+        candidates_by_slot=domains)
+    for method in _PACKING_SOLVERS:
+        result = method(iter(pool), _packing_conflict, fixed, strata_quotas=q)
+        assert result.status == "INFEASIBLE" and not result.optimal_triples
+    for method in ("cpsat", "highs", "bruteforce"):
+        result = solver.global_feasible_v2(
+            *maps, fixed, (), tuple(active)[1:], domains, _packing_conflict,
+            solver=method, strata_quotas=q)
+        assert result.status == "INFEASIBLE" and not result.feasible
+
+
+def test_v2_one_shot_slot_domains_survive_trials_and_verification():
+    q, maps, active, domains, metadata = _fixed_roster()
+    first, second, *rest = active
+    domains[first].insert(0, _packing_config("dead", tag="1a") | {"footprint": active[second]["footprint"]})
+
+    def once():
+        return {s: iter(rows) for s, rows in domains.items()}
+
+    kw = dict(solver="bruteforce", strata_quotas=q)
+    assert solver.verify_completion_v2(*maps, active, (), _packing_conflict,
+                                       strata_quotas=q, candidates_by_slot=once())
+    assert solver.global_feasible_v2(*maps, {}, (), active, once(), _packing_conflict, **kw).witness == active
+    shared = dict.fromkeys(active, iter(active.values()))
+    assert solver.verify_completion_v2(*maps, active, (), _packing_conflict,
+                                       strata_quotas=q, candidates_by_slot=shared)
+    rng = sampler.M3PRNG(bytes(32))
+    initial = {}
+    assert solver.two_stage_draw_slot_v2(
+        rng, "joint_draw_v2:S1", first, *maps, initial, (), active, once(),
+        _packing_conflict, **kw) == active[first]
+    # Non-contiguous losses must share a catalog through all look-ahead trials.
+    lost = (first, rest[-1])
+    for s in lost:
+        cfg = active[s]
+        domains[s].append(_packing_config("new." + s, s[:2], cfg["regime_tag"], cfg["kappa_regime"]))
+    excluded = []
+    solver.replace_disqualified_slots_v2(
+        rng, *maps, active, excluded, dict.fromkeys(lost, "RES_BUILD_ENV_FAIL"),
+        once(), _packing_conflict, metadata, **kw)
+    assert all(active[s] == domains[s][-1] and metadata[s]["gen"] == 1 for s in lost)
+
+
 @pytest.mark.parametrize("capacity,minimum,ties", [(3, 0, 9), (1, 2, 18), (0, 6, 9)])
 def test_v2_dual_exact_projection_and_checked_completions(capacity, minimum, ties):
     q = _packing_quotas(3)
@@ -337,13 +404,108 @@ def test_v2_fixed_map_feasibility_and_reserves(method):
     assert excluded == [old_a, old_b] and (active[first], active[second]) == (valid_a, valid_b)
     assert metadata == {s: dict(row, gen=3 if s in failures else 2) for s, row in before.items()}
     assert solver.verify_completion_v2(*maps, active, excluded, _packing_conflict, strata_quotas=q)
+    saved = deepcopy((active, metadata))
     with pytest.raises(solver.ExclusionError, match="EXC_RESERVE_EXHAUSTED"):
         solver.replace_disqualified_slots_v2(
             rng, *maps, active, excluded, failures, domains, _packing_conflict, metadata, **kw)
     assert excluded == [old_a, old_b, valid_a, valid_b]
-    assert first not in active and second not in active
+    assert (active, metadata) == saved
     assert not solver.global_feasible_v2(
-        *maps, active, excluded, failures, domains, _packing_conflict, **kw).feasible
+        *maps, active, excluded, (), domains, _packing_conflict, **kw).feasible
+
+
+@pytest.mark.parametrize("error", ["swapped", "metadata", "generation", "blocked", "collision"])
+def test_v2_reserves_validate_entire_original_roster_before_removal(error):
+    q, maps, active, domains, metadata = _fixed_roster()
+    a, b = "S1:seq:5", "S2:seq:5"
+    assert (active[a]["regime_tag"], active[b]["regime_tag"]) == ("3a", "3b")
+    failures = dict.fromkeys((a, b), "RES_BUILD_ENV_FAIL")
+    excluded = []
+    if error == "swapped":
+        maps = (maps[0], {"S1": "3b", "S2": "3a"}, maps[2])
+        for s in failures:
+            # Both swapped replacements exist. Only the original bindings disallow this draw.
+            metadata[s].pop("regime_tag")
+            domains[s].append(_packing_config("swap." + s, s[:2], maps[1][s[:2]]))
+    elif error == "metadata":
+        metadata["S1:seq:1"]["regime_tag"] = "2"
+    elif error == "generation":
+        metadata["S2:seq:1"]["gen"] = -1
+    elif error == "blocked":
+        excluded.append(active[a])
+    else:
+        active[a] = dict(active[a], footprint=active[b]["footprint"])
+    before = deepcopy((active, metadata, excluded))
+    with pytest.raises(ValueError, match="Invalid (reserve|pre-replacement)"):
+        solver.replace_disqualified_slots_v2(
+            sampler.M3PRNG(bytes(32)), *maps, active, excluded, failures, domains,
+            _packing_conflict, metadata, strata_quotas=q)
+    assert (active, metadata, excluded) == before
+
+
+def test_v2_reserves_recheck_final_completion_before_commit(monkeypatch):
+    q, maps, active, domains, metadata = _fixed_roster()
+    lost = "S1:seq:1"
+    excluded = []
+    before = deepcopy((active, metadata))
+
+    def invalid_draw(prng, stream, slot, m2, m3, m4, staged, *args, **kwargs):
+        staged[slot] = _packing_config("outside", tag="1a")
+        return staged[slot]
+
+    monkeypatch.setattr(solver, "two_stage_draw_slot_v2", invalid_draw)
+    with pytest.raises(ValueError, match="post-replacement"):
+        solver.replace_disqualified_slots_v2(
+            sampler.M3PRNG(bytes(32)), *maps, active, excluded, {lost: "RES_BUILD_ENV_FAIL"},
+            domains, _packing_conflict, metadata, strata_quotas=q)
+    assert (active, metadata) == before and excluded == [active[lost]]
+
+
+def test_v2_initial_draw_rejects_holes_in_active_prefix():
+    q, maps, active, domains, _ = _fixed_roster()
+    first, second, *tail = active
+    committed = {second: active[second]}
+    with pytest.raises(ValueError, match="canonical prefix"):
+        solver.two_stage_draw_slot_v2(
+            sampler.M3PRNG(bytes(32)), "joint_draw_v2:S1", first, *maps, committed, (),
+            [first, *tail], domains, _packing_conflict, strata_quotas=q)
+    assert committed == {second: active[second]}
+
+
+def test_v2_solver_budget_defaults():
+    assert solver.DEFAULT_SOLVE_TIMEOUT_SEC == 30.0
+    assert (solver.DEFAULT_PROJECTION_TIMEOUT_SEC == solver.DEFAULT_DRAW_TIMEOUT_SEC
+            == solver.DEFAULT_REPLACEMENT_TIMEOUT_SEC == 300.0)
+    for fn in (*_PACKING_SOLVERS, solver.global_feasible_v2, solver.two_stage_draw_slot_v2,
+               solver.replace_disqualified_slots_v2):
+        expected = 30.0 if fn is solver.global_feasible_v2 else 300.0
+        assert signature(fn).parameters["timeout_sec"].default == expected
+
+
+def test_v2_reserve_deadline_spans_trials_and_slots_without_partial_commit(monkeypatch):
+    q, maps, active, domains, metadata = _fixed_roster()
+    lost = ("S1:seq:5", "S2:seq:5")
+    for s in lost:
+        domains[s].append(_packing_config("new." + s, s[:2], active[s]["regime_tag"]))
+    before = deepcopy((active, metadata))
+    excluded, budgets = [], []
+    now = [0.0]
+    solve = solver.global_feasible_v2
+
+    def delayed_solve(*args, **kw):
+        budgets.append(kw["timeout_sec"])
+        result = solve(*args, **kw)
+        now[0] += 1.0 if len(budgets) <= 2 else 3.0
+        return result
+
+    monkeypatch.setattr(solver, "monotonic", lambda: now[0])
+    monkeypatch.setattr(solver, "global_feasible_v2", delayed_solve)
+    with pytest.raises(solver.SolverTimeoutError, match="EXC_SOLVER_TIMEOUT_UNKNOWN"):
+        solver.replace_disqualified_slots_v2(
+            sampler.M3PRNG(bytes(32)), *maps, active, excluded, dict.fromkeys(lost, "RES_BUILD_ENV_FAIL"),
+            domains, _packing_conflict, metadata, timeout_sec=5.0, solver="bruteforce", strata_quotas=q)
+    assert budgets == [5.0, 4.0, 3.0]
+    assert (active, metadata) == before and excluded == [active[s] for s in lost]
 
 
 def test_v2_two_stage_uniform_over_distinct_completable_keys():
@@ -396,6 +558,49 @@ def test_v2_golden_32768_equal_depth_witnesses():
     assert sha256(retained).hexdigest() == "eacfb42c430f42233a8dfd038b62af4e4d87a86ef97ad4d9c3a63b0993e32367"
 
 
+def test_v2_witness_depth_zero_stops_before_deeper_products(monkeypatch):
+    # The full product has 256 * 3**20 tuples, only 256 of which have depth zero.
+    examined = []
+    digest = solver._tuple_hash
+
+    def checked(witness):
+        assert all(solver._shape_v2(a)[1] == 0 for _, a in witness)
+        examined.append(digest(witness))
+        return examined[-1]
+
+    monkeypatch.setattr(solver, "_tuple_hash", checked)
+    pool = solver.build_witness_pool_v2(["Bool"] * 8 + ["List(Nat)"] * 20, max_eval_tuples=256)
+    assert len(examined) == len(pool) == 256
+    assert [digest(w) for w in pool] == sorted(examined)
+
+
+def test_v2_witness_oversized_layer_rejected_before_hashing(monkeypatch):
+    def unexpected(*args):
+        pytest.fail("Oversized equal-depth layer was enumerated")
+
+    monkeypatch.setattr(solver, "_witness_layer", unexpected)
+    with pytest.raises(solver.ExclusionError, match="EXC_BUILD_TIMEOUT"):
+        solver.build_witness_pool_v2(["Nat"] * 12)
+
+
+def test_v2_witness_work_cap_preserves_complete_depth_layers():
+    types = ["List(Nat)"] * 3
+    expected = solver.build_witness_pool_v2(types)
+    # Depths 0 and 1 cost 1 + 6 evaluations, even when only two tuples are retained.
+    assert solver.build_witness_pool_v2(types, max_tuples=2, max_eval_tuples=7) == expected[:2]
+    with pytest.raises(solver.ExclusionError, match="EXC_BUILD_TIMEOUT"):
+        solver.build_witness_pool_v2(types, max_tuples=2, max_eval_tuples=6)
+
+
+def test_v2_witness_layers_with_forced_nonzero_depth_match_full_sort():
+    types = ["Fn(Int,Nat)", "Bool", "List(Nat)", "Fn(Nat,Nat)"]
+    pools = [[(tag, atom) for atom in solver.build_atom_pool_v2(tag)] for tag in types]
+    expected = sorted(product(*pools), key=lambda w: (
+        sum(solver.gdepth_v2(atom) for _, atom in w), solver.canonical_tuple_sha256_v2(w)))
+    assert solver.build_witness_pool_v2(types) == expected
+    assert solver.build_witness_pool_v2(types, max_tuples=3) == expected[:3]
+
+
 def test_v2_eight_nat_literals_and_kernel_separated_reservation():
     pool = solver.build_witness_pool_v2(["Nat"])
     assert len(pool) == 8
@@ -422,7 +627,7 @@ def test_v2_eight_nat_literals_and_kernel_separated_reservation():
     assert value(negative) == 0
     positives = [w for w in pool if w != negative]
     a, b, c, d, e, *_ = positives
-    primary = solver.select_primary_positive_triple_v2(positives, (a, b), (a,), distinct)
+    primary = solver.select_primary_positive_triple_v2(positives, (a, b), (a,), distinct, x_pub=negative)
     seq = solver.select_sequential_positive_5tuple_v2(positives, (a, b), (a,), negative, distinct)
     assert primary == (b, a, c)
     assert seq == (*primary, d, e)
@@ -432,9 +637,23 @@ def test_v2_eight_nat_literals_and_kernel_separated_reservation():
     # forbids that completion, even though all six AST hashes are different.
     pairs.remove((0, value(e)))
     assert solver.select_sequential_positive_5tuple_v2(seq, (a, b), (a,), negative, distinct) is None
-    assert solver.select_primary_positive_triple_v2(primary, (a,), (b,), lambda *_: False) is None
+    assert solver.select_primary_positive_triple_v2(
+        primary, (a,), (b,), lambda *_: False, x_pub=negative) is None
     with pytest.raises(TypeError):
-        solver.select_primary_positive_triple_v2(primary, (a,), (b,), lambda *_: "unknown")
+        solver.select_primary_positive_triple_v2(primary, (a,), (b,), lambda *_: "unknown", x_pub=negative)
+
+
+def test_v2_primary_requires_public_counterexample_and_certified_inequalities():
+    a, b, c, public, *_ = solver.build_witness_pool_v2(["Nat"])
+    select = solver.select_primary_positive_triple_v2
+    args = (a, b, c), (a,), (b,)
+    with pytest.raises(TypeError, match="x_pub"):
+        select(*args, lambda *_: True)
+    with pytest.raises(ValueError, match="Missing public counterexample"):
+        select(*args, lambda *_: True, x_pub=None)
+    assert select(*args, lambda *_: True, x_pub=c) is None
+    assert select(*args, lambda w, x: (w, x) != (c, public), x_pub=public) is None
+    assert select(*args, lambda w, x: w != x, x_pub=public) == (a, b, c)
 
 
 def test_v2_literal_domains_aliases_and_depth():
@@ -525,9 +744,30 @@ def _v2_frame(*records):
     return json.dumps({"records": records}, sort_keys=True, separators=(",", ":")).encode("ascii")
 
 
-def _validate_synthetic_frame(*records, ancestors_map=None):
+def _frame_edges(*records):
+    edges = {}
+    for row in records:
+        _, regime, focals, pairs, clean, _ = row["config_key"]
+        for focal, pair in zip(focals, pairs, strict=True):
+            edges.setdefault(focal[2], set())
+            for c in pair:
+                edges.setdefault(c[1], set()).add(focal[2])
+        if regime == "2":
+            for c in pairs[1]:
+                edges[c[1]].add(focals[0][2])
+        if clean:
+            edges[clean[0][1]] = set()
+            edges[clean[1][1]] = {clean[0][1]}
+    return edges
+
+
+def _frame_maps(edges):
+    return dict(direct_deps_map=edges, ancestors_map=sampler.compute_ancestors(edges))
+
+
+def _validate_synthetic_frame(*records, **maps):
     return solver.validate_candidate_frame_v2(
-        _v2_frame(*records), allow_synthetic_gate_a_v2=True, ancestors_map=ancestors_map)
+        _v2_frame(*records), allow_synthetic_gate_a_v2=True, **(maps or _frame_maps(_frame_edges(*records))))
 
 
 def test_v2_frame_origin_canonical_order_and_registry_coverage():
@@ -535,19 +775,20 @@ def test_v2_frame_origin_canonical_order_and_registry_coverage():
     assert solver.SYNTHETIC_ORIGIN == "SYNTHETIC_GATE_A_V2_FROM_34_PUBLIC_ONLY"
     assert solver.REAL_ORIGIN == "REAL_GATE_B_V2_EXTRACTED"
     raw = _v2_frame(first, second)
+    maps = _frame_maps(_frame_edges(first, second))
     with pytest.raises(ValueError, match="fixture_origin"):
-        solver.validate_candidate_frame_v2(raw)
+        solver.validate_candidate_frame_v2(raw, **maps)
     mixed = dict(second, fixture_origin=solver.REAL_ORIGIN)
     with pytest.raises(ValueError, match="fixture_origin"):
         _validate_synthetic_frame(first, mixed)
     with pytest.raises(ValueError):
-        solver.validate_candidate_frame_v2(_v2_frame(mixed))  # Excluded owners in a real frame.
+        solver.validate_candidate_frame_v2(_v2_frame(mixed), **maps)  # Excluded owners in a real frame.
     for invalid in (raw + b"\n", _v2_frame(second, first), _v2_frame(first, first),
                     _v2_frame(dict(first, private_witness=5)), _v2_frame()):
         with pytest.raises(ValueError):
-            solver.validate_candidate_frame_v2(invalid, allow_synthetic_gate_a_v2=True)
+            solver.validate_candidate_frame_v2(invalid, allow_synthetic_gate_a_v2=True, **maps)
     for encoded in (raw, raw.decode(), json.loads(raw)):
-        a, b = solver.validate_candidate_frame_v2(encoded, allow_synthetic_gate_a_v2=True)
+        a, b = solver.validate_candidate_frame_v2(encoded, allow_synthetic_gate_a_v2=True, **maps)
         assert a["fixture_origin"] == b["fixture_origin"] == solver.SYNTHETIC_ORIGIN
         assert a["decls"] == frozenset(first["decls"])
         assert a["footprint"] == frozenset(first["footprint"])
@@ -580,6 +821,16 @@ def test_v2_frame_origin_canonical_order_and_registry_coverage():
         _validate_synthetic_frame(bad)
 
 
+@pytest.mark.parametrize("decl, source", [("aF0", "aC10"), ("aC4", "aC3"), ("aC9", "aC7")])
+def test_v2_frame_cross_declaration_type_substitution(decl, source):
+    row = _v2_record(regime="3a")
+    _, _, _, pairs, clean, _ = row["config_key"]
+    expected = {c[1]: c[2] for group in (*pairs, clean) for c in group}
+    row["norm_stmts"][decl] = expected[source]
+    with pytest.raises(ValueError, match="expected_type_digest"):
+        _validate_synthetic_frame(row)
+
+
 def test_v2_frame_ranking_and_one_bundle_per_mutation():
     row = _v2_record()
     pair = row["config_key"][3][0]
@@ -610,30 +861,75 @@ def test_v2_frame_ranking_and_one_bundle_per_mutation():
         _validate_synthetic_frame(first, second)
 
 
+@pytest.mark.parametrize("key", ["ancestors_map", "direct_deps_map"])
+def test_v2_frame_requires_complete_strict_dependency_maps(key):
+    row = _v2_record()
+    maps = _frame_maps(_frame_edges(row))
+    graph = maps.pop(key)
+    with pytest.raises(ValueError, match=key):
+        _validate_synthetic_frame(row, **maps)
+    for invalid in (None, [], "missing"):
+        with pytest.raises(ValueError, match=key):
+            _validate_synthetic_frame(row, **maps, **{key: invalid})
+    maps[key] = graph
+    del graph["aF0"]
+    with pytest.raises(ValueError, match="dependencies"):
+        _validate_synthetic_frame(row, **maps)
+    for invalid in ("aF1", b"aF1", {"aF0"}):
+        graph["aF0"] = invalid
+        with pytest.raises(ValueError, match="dependencies|self-loop"):
+            _validate_synthetic_frame(row, **maps)
+
+
+def test_v2_frame_graph_snapshot_and_non_role_edges():
+    first = _v2_record()
+    second = deepcopy(first)
+    second["config_key"][2][1][3] += 1
+    maps = _frame_maps(_frame_edges(first, second))
+    once = {key: {d: iter(edges) for d, edges in graph.items()} for key, graph in maps.items()}
+    assert len(_validate_synthetic_frame(first, second, **once)) == 2
+    maps["direct_deps_map"]["aF1"].add("external")
+    with pytest.raises(ValueError, match="absent from ancestry"):
+        _validate_synthetic_frame(first, **maps)
+
+
+@pytest.mark.parametrize("regime, client, upstream", [
+    ("primary", "aC3", "aF0"), ("2", "aC5", "aF0"), ("2", "aC6", "aF1"),
+    ("3a", "aC10", "aC9"),
+])
+def test_v2_frame_requires_direct_edges_even_with_unchanged_closure(regime, client, upstream):
+    row = _v2_record(regime=regime)
+    edges = _frame_edges(row)
+    edges[client].add("bridge")
+    edges["bridge"] = {upstream}
+    maps = _frame_maps(edges)
+    _validate_synthetic_frame(row, **maps)
+    edges[client].remove(upstream)
+    assert sampler.compute_ancestors(edges) == maps["ancestors_map"]
+    with pytest.raises(ValueError, match="direct focal support|clean route"):
+        _validate_synthetic_frame(row, **maps)
+
+
 @pytest.mark.parametrize("regime", ("primary", "2", "3a"))
 def test_v2_frame_sibling_ancestry_and_clean_isolation(regime):
     row = _v2_record(regime=regime)
-    _, _, focals, pairs, clean, _ = row["config_key"]
-    edges = {c[1]: {f[2]} for f, pair in zip(focals, pairs, strict=True) for c in pair}
+    edges = _frame_edges(row)
     if regime == "2":
         missing_c = deepcopy(row)
         missing_c["config_key"][2].pop()
         with pytest.raises(ValueError, match="arity"):
-            _validate_synthetic_frame(missing_c)
-        for c in pairs[1]:
-            edges[c[1]].add("aF0")
-    if clean:
-        edges["aC10"] = {"aC9"}
-    closure = sampler.compute_ancestors
-    _validate_synthetic_frame(row, ancestors_map=closure(edges))
-    for change in ({"aF0": {"aF1"}}, {"aC3": {"aF0", "bridge"}, "bridge": {"aF1"}},
-                   {"aC5": set()}):
-        with pytest.raises(ValueError):
-            _validate_synthetic_frame(row, ancestors_map=closure({**edges, **change}))
-    if clean:
-        for deps in (set(), {"aC9", "aF1"}):
+            _validate_synthetic_frame(missing_c, **_frame_maps(edges))
+    _validate_synthetic_frame(row, **_frame_maps(edges))
+    for change, error in (({"aF0": {"aF1"}}, "antichain"),
+                          ({"aC3": {"aF0", "bridge"}, "bridge": {"aF1"}}, "sibling ancestry"),
+                          ({"aC5": set()}, "direct focal support")):
+        with pytest.raises(ValueError, match=error):
+            _validate_synthetic_frame(row, **_frame_maps({**edges, **change}))
+    if regime == "3a":
+        for change in ({"aC10": set()}, {"aC10": {"aC9", "aF1"}}, {"aC9": {"aC3"}},
+                       {"aC3": {"aF0", "bridge"}, "bridge": {"aC10"}}, {"aF0": {"aC9"}}):
             with pytest.raises(ValueError, match="clean route"):
-                _validate_synthetic_frame(row, ancestors_map=closure({**edges, "aC10": deps}))
+                _validate_synthetic_frame(row, **_frame_maps({**edges, **change}))
 
 
 _CUT_ORIGINALS = ("OriginalFocal", "OriginalClient", "OriginalClean")
@@ -665,6 +961,39 @@ def test_ordered_predecessor_roundtrip_is_stronger_than_direct_imports_only():
                 expected_env_digest=lean.m3_v2_env_digest("P", header, bad_cut))
 
 
+def test_p_roundtrip_preserves_snapshot_timeout(monkeypatch):
+    timeout = TimeoutError("Lean receipt timed out")
+
+    def expired(*args):
+        raise timeout
+
+    monkeypatch.setattr(lean, "_snapshot", expired)
+    with pytest.raises(TimeoutError, match="EXC_PREDECESSOR_CUT_UNREPRESENTABLE Lean receipt timed out") as exc:
+        lean.verify_p_cut_target_roundtrip(
+            "", "", "True", "", family_orig_names=_CUT_ORIGINALS,
+            expected_env_digest=lean.m3_v2_env_digest("P", "", ""))
+    assert exc.value.__cause__ is timeout
+
+
+def test_p_roundtrip_checks_expected_level_params():
+    header, target = "universe u", "∀ (α : Type u), α = α"
+    digest = lean.target_digest_v2(header, "", target, family_orig_names=_CUT_ORIGINALS)
+    kwargs = dict(family_orig_names=_CUT_ORIGINALS, expected_env_digest=lean.m3_v2_env_digest("P", header, ""))
+    cut = lean.verify_p_cut_target_roundtrip(header, "", target, digest, expected_level_params=["u"], **kwargs)
+    assert cut.level_params == ("u",)
+    for levels in ((), ("v",)):
+        with pytest.raises(ValueError, match="EXC_PREDECESSOR_CUT_UNREPRESENTABLE level_params mismatch"):
+            lean.verify_p_cut_target_roundtrip(header, "", target, digest, expected_level_params=levels, **kwargs)
+
+
+def test_interleaved_premise_cannot_capture_a_later_value_binder():
+    variables = (("x", "Nat"), ("y", "Nat"))
+    with pytest.raises(ValueError, match="Interleaved premise captures later value binder"):
+        lean.TelescopeV2(variables, ("x = y",), "y ≠ 0", premise_positions=(1,))
+    t = lean.TelescopeV2(variables, ("x = 0",), "y = 0", premise_positions=(1,))
+    assert t.prefix == "∀ (x : Nat), (x = 0) → ∀ (y : Nat), "
+
+
 def test_implicit_and_interleaved_telescope_must_roundtrip():
     t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = x", "y = y"), "x = y",
                          binder_kinds=("implicit", "strictImplicit"), premise_positions=(1, 2))
@@ -676,6 +1005,25 @@ def test_implicit_and_interleaved_telescope_must_roundtrip():
             lean.verify_p_cut_target_roundtrip(
                 "", "", altered.prefix + altered.conclusion, p.expected_type_digest,
                 family_orig_names=p.originals, expected_env_digest=p.env_digest)
+
+
+@pytest.mark.parametrize("target,error", [
+    ("∀ (x : Nat), x = x → ∀ {β : Type}, True", "BPRR_M3V2_INTERLEAVED_TYPE_OR_INST_BINDER"),
+    ("∀ (x : Nat), x = x → ∀ [Inhabited Nat], True", "BPRR_M3V2_INTERLEAVED_TYPE_OR_INST_BINDER"),
+    ("∀ (α : Type 1), True", "BPRR_M3V2_UNSUPPORTED_SORT"),
+])
+def test_carrier_rejects_late_type_or_instance_and_unsupported_sort(target, error):
+    p = _certify_public_p("", "", target)
+    with pytest.raises(ValueError, match=error):
+        lean.verify_w_environment_isolation(p, carrier_count=0, family_forbidden_modules=_CUT_FORBIDDEN)
+
+
+def test_w_rejects_forbidden_p_header_even_for_w0():
+    p = _certify_public_p("  import Mathlib.Data.Nat.Defs", "", "True")
+    # Nat.Defs imports Logic.Function.Basic, which in turn imports Logic.Basic.
+    for forbidden in ("Mathlib.Data.Nat.Defs", "Mathlib.Logic.Basic"):
+        with pytest.raises(ValueError, match="Forbidden module in P header"):
+            lean.verify_w_environment_isolation(p, carrier_count=0, family_forbidden_modules={forbidden})
 
 
 def test_role_digests_are_distinct_even_when_w0_wins():
@@ -915,6 +1263,7 @@ def test_v2_admission(v2_task):
     assert result["replacement"].decl_version == "repaired-v1"
     ops = result["operations"]
     assert [o["op"] for o in ops] == list(range(1, 17))
+    assert all(op["receipt"]["boundary_level_params"] == w.p.level_params for op in ops[:2])
     witness = "W" if task.inhabit_in_w else "P"
     assert [o["role"] for o in ops] == [
         "P", witness, witness, "P", "P", witness, "P", witness, witness, witness, *(["L"] * 6)]
@@ -951,6 +1300,25 @@ def test_v2_admission(v2_task):
             assert ctrl["receipt"]["env_digest"] == live["env_digest"]
             assert ctrl["receipt"]["receipt"]["target_digest"] == live["target_digest"]
             assert ctrl["receipt"]["expected_site_tokens"] == ("viaRepair",)
+
+
+@pytest.mark.parametrize("op,reason", [(1, "invalid_boundary_or_vacuous"), (2, "unproved_inhabitance")])
+def test_v2_admission_rejects_changed_boundary_level_params(v2_task, monkeypatch, op, reason):
+    audit = lean._audit
+    calls = []
+
+    def change_boundary(*args, **kwargs):
+        row = audit(*args, **kwargs)
+        calls.append(row)
+        if len(calls) == op:
+            assert kwargs["boundary"] and row["boundary_level_params"] == v2_task.witness_cut.p.level_params
+            row["boundary_level_params"] = ("unexpected",)
+        return row
+
+    monkeypatch.setattr(lean, "_audit", change_boundary)
+    result = _admit_v2(v2_task)
+    assert not result["ok"] and result["reason"] == reason
+    assert len(result["operations"]) == op
 
 
 def test_v2_cross_environment_and_universe_controls(v2_task):
@@ -1075,8 +1443,12 @@ def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
     calls.clear()
     small = _public_search(v2_task, remaining_budget_sec=4.5)
     assert [s for _, _, s in calls] == [4.5, 1.5]
-    assert small["logical_public_ops_used"] == 1 and small["choice_id"] is None
+    # The universal proof returned successfully at the exact deadline.
+    assert small["logical_public_ops_used"] == 1 and small["choice_id"] == "choice_1"
     assert _public_search(v2_task, remaining_budget_sec=0)["physical_lean_launches"] == 0
+    for invalid in (float("inf"), lambda: float("nan")):
+        with pytest.raises(ValueError, match="Invalid public action budget"):
+            _public_search(v2_task, remaining_budget_sec=invalid)
     with monkeypatch.context() as delayed:
         # Even with a longer action clock, setup time is part of the 120 seconds.
         setup = lean._allowlist
@@ -1101,9 +1473,65 @@ def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
     assert exhausted["physical_lean_launches"] == 8
     assert set(exhausted["probes"].values()) == {"TIMEOUT"}
     monkeypatch.setattr(lean, "_positive", lambda *a, **kw: dict(
-        ok=False, timed_out=False, reason="lean_infra_error", infra_error=True))
+        ok=False, timed_out=True, reason="lean_infra_error", infra_error=True))
     with pytest.raises(RuntimeError, match="infrastructure"):
         _public_search(v2_task)
+
+
+def test_v2_public_callable_clock_charges_setup_once(v2_task, monkeypatch):
+    now = [0.0]
+    setup = lean._allowlist
+
+    def delayed_setup(path):
+        now[0] += 3.0
+        return setup(path)
+
+    def exhaust(env, goal, body, seconds, **kw):
+        now[0] += seconds
+        return dict(ok=False, timed_out=True, reason="timeout")
+
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, "_allowlist", delayed_setup)
+    monkeypatch.setattr(lean, "_positive", exhaust)
+    result = _public_search(v2_task, remaining_budget_sec=lambda: 5.0 - now[0])
+    assert [row["timeout_sec"] for row in result["launches"]] == [2.0]
+    assert result["logical_public_ops_used"] == result["physical_lean_launches"] == 1
+    assert result["probes"]["choice_1"] == "TIMEOUT" and now[0] == 5.0
+
+
+@pytest.mark.parametrize("phase", ["_start", "_compile"])
+def test_v2_public_prelaunch_timeout_does_not_count_as_spawn(v2_task, monkeypatch, phase):
+    now = [0.0]
+    prepare = getattr(lean, phase)
+
+    def delayed(*args):
+        now[0] += 2.0
+        return prepare(*args)
+
+    def unexpected_spawn(*args, **kwargs):
+        pytest.fail("Lean launched after timeout")
+
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, phase, delayed)
+    monkeypatch.setattr(lean.kernel, "_sandbox", unexpected_spawn)
+    result = _public_search(v2_task, remaining_budget_sec=1.0)
+    assert result["logical_public_ops_used"] == 1 and result["probes"]["choice_1"] == "TIMEOUT"
+    assert result["physical_lean_launches"] == 0 and result["launches"] == []
+
+
+def test_v2_public_elaboration_failure_at_deadline_is_fatal(v2_task, monkeypatch):
+    now = [0.0]
+
+    def unknown_tactic(env, goal, body, seconds, **kw):
+        now[0] += seconds
+        return dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                    proof_start_line=4, exit_code=1, diagnostic="<stdin>:4:2: error: unknown tactic\n")
+
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, "_positive", unknown_tactic)
+    with pytest.raises(ValueError, match="Public goal or tactic failed to elaborate"):
+        _public_search(v2_task, remaining_budget_sec=1.0)
+    assert now[0] == 1.0
 
 
 @pytest.mark.parametrize("key,bad", [
@@ -1117,8 +1545,35 @@ def test_v2_offline_guard(key, bad, monkeypatch):
             fn()
 
 
-def test_zero_tracked_modifications():
+_PREREGISTRATION = "docs/architecture/M14_M3_PREREGISTRATION_V2.md"
+_COMPANIONS = {
+    "docs/architecture/M14_M3_V2_W_ALLOWLIST.json",
+    "src/hegel_machine/cognition/lean/BprrM3V2.lean",
+    "src/hegel_machine/cognition/m14_m3_v2_lean.py",
+    "src/hegel_machine/cognition/m14_m3_v2_solver.py",
+    "tests/test_m14_m3_v2_protocol_and_gate_a.py",
+}
+
+
+def test_v2_preregistration_companion_pins_and_import_closures():
+    root = Path(__file__).resolve().parents[1]
+    doc = (root / _PREREGISTRATION).read_text(encoding="utf-8")
+    for path in _COMPANIONS:
+        digest = sha256((root / path).read_bytes()).hexdigest()
+        assert f"`Hegel Machine/{path}`: `{digest}`" in doc
+    for tier in lean.load_w_allowlist_v2()["tiers"]:
+        line, = [s for s in doc.splitlines() if s.startswith(f"| `{tier['name']}` |")]
+        assert f"`{tier['closure_sha256']}`" in line
+
+
+def test_zero_protected_modifications_and_only_additive_v2_files():
     root = Path(__file__).resolve().parents[2]
-    for args in ([], ["--cached"]):
-        assert subprocess.check_output(
-            ["git", "diff", *args, "--name-only"], cwd=root, timeout=10) == b""
+    base = "4485e160fe7bc7f428afaeb28eeb3f728fa6dd63"
+    additions = _COMPANIONS | {_PREREGISTRATION}
+    diff = subprocess.check_output(
+        ["git", "diff", "--name-status", "--no-renames", base], cwd=root, timeout=10, text=True)
+    assert set(diff.splitlines()) == {"A\tHegel Machine/" + path for path in additions}
+    assert sha256(lean.W_ALLOWLIST_PATH.read_bytes()).hexdigest() == (
+        "e31f44f7b735388a8377b4423de6751f0d08a68ca63a4525a12b9f1e0e9e754e")
+    assert subprocess.check_output(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=a", base], cwd=root, timeout=10) == b""

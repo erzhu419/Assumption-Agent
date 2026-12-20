@@ -165,6 +165,15 @@ private structure Recipe where
   types : Array String := #[]
   instances : Array (String × Expr × Expr) := #[]
 
+-- Only a leading block of type and instance binders can be specialized.
+private def checkNoLateTypeOrInst : Expr → MetaM Unit
+  | .mdata _ e => checkNoLateTypeOrInst e
+  | .forallE _ d b bi => do
+    if bi == .instImplicit || d.consumeMData.isType then
+      throwError "BPRR_M3V2_INTERLEAVED_TYPE_OR_INST_BINDER"
+    checkNoLateTypeOrInst b
+  | _ => pure ()
+
 -- Count before searching so a failed earlier class cannot mask a malformed request.
 private def carrierCount : Expr → MetaM Nat
   | .mdata _ e => carrierCount e
@@ -172,6 +181,7 @@ private def carrierCount : Expr → MetaM Nat
     if bi == .instImplicit then return ← carrierCount b
     if d.consumeMData.isType0 then return 1 + (← carrierCount b)
     if d.consumeMData.isType then throwError "BPRR_M3V2_UNSUPPORTED_SORT"
+    checkNoLateTypeOrInst b
     return 0
   | _ => return 0
 
@@ -193,7 +203,10 @@ private def choose (r : Recipe) : Expr → MetaM (Option Recipe)
       return ← choose { r with
         values := r.values.push value, arguments := r.arguments.push id
         instances := r.instances.push (id, type, value) } b
-    if !d.consumeMData.isType0 then return some r
+    if !d.consumeMData.isType0 then
+      if d.consumeMData.isType then throwError "BPRR_M3V2_UNSUPPORTED_SORT"
+      checkNoLateTypeOrInst b
+      return some r
     for c in carriers do
       unless (← getEnv).contains c.toName do continue
       let value := mkConst c.toName
