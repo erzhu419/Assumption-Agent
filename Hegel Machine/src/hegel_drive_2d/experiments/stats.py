@@ -6,6 +6,7 @@ L2 uses marginal, one-sided paired Student intervals (approximate for binary
 outcomes) on each anchor's safe roots and checks safety on all roots. L5
 separately reports exact binomial limits for new failures.
 """
+from __future__ import annotations
 
 from dataclasses import dataclass
 from math import expm1, fsum, hypot, log, sqrt

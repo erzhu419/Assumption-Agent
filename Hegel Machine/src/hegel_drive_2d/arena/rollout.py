@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from itertools import combinations
 from math import hypot, isclose, isfinite, sqrt
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Union
 
 from ..adapters.execution import Action
 from ..adapters.scene import Scene
@@ -12,7 +12,7 @@ from ..adapters.simulator import ArenaController
 from .behaviors import opponent_step
 from .world import Actor, Snapshot, indexed_rng, public_scene
 
-Command = float | Action | ArenaController | None
+Command = Union[float, Action, ArenaController, None]
 Policy = Callable[[Scene], Command]
 
 

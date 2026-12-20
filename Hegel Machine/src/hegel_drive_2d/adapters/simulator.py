@@ -1,4 +1,5 @@
 """Layer-specific candidate sources. Both call the same online executor."""
+from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, Mapping, Sequence

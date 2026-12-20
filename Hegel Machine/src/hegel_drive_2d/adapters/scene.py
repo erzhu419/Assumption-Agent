@@ -1,4 +1,5 @@
 """Whitelist the observation fields available at a single decision time."""
+from __future__ import annotations
 
 from dataclasses import dataclass, fields
 from math import inf, isfinite
