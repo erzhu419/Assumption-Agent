@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 
 class AdmissionCode(str, Enum):
@@ -37,8 +38,18 @@ def _code(value: str) -> AdmissionCode | str:
     return AdmissionCode(value)
 
 
+class _IssuedReceipt:
+    # Python 3.10 slotted dataclasses need a weak-reference slot on a base class.
+    __slots__ = ("__weakref__",)
+
+
+# Keep issuance independent of caller-controlled record fields. Entries expire
+# with the receipt. A fresh interpreter can still replay the durable log.
+_ISSUED_RECEIPTS = WeakValueDictionary()
+
+
 @dataclass(frozen=True, slots=True)
-class AdmissionRecord:
+class AdmissionRecord(_IssuedReceipt):
     source: str
     url: str
     tag: str
@@ -47,6 +58,17 @@ class AdmissionRecord:
     code: AdmissionCode | str
     timestamp: str
     detail: str
+
+    def _identity(self):
+        return id(self), self.source, self.url, self.tag, self.sha256, self.bytes, self.code
+
+    @property
+    def logged(self) -> bool:
+        """Only append binds a receipt, after the record reaches durable storage."""
+        try:
+            return _ISSUED_RECEIPTS.get(self._identity()) is self
+        except TypeError:  # Malformed, unhashable fields in a fabricated record.
+            return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +99,7 @@ class AppendOnlyAdmissionLog:
             log.write(json.dumps(asdict(row), ensure_ascii=False, sort_keys=True) + "\n")
             log.flush()
             os.fsync(log.fileno())
+            _ISSUED_RECEIPTS[row._identity()] = row
         return row
 
 
@@ -343,10 +366,13 @@ class Screening:
 def _matches_attempt(source, code, records):
     if isinstance(source, ArenaASource):
         name, tag = source.name, source.version
-    else:
+    elif isinstance(source, ArenaBCandidate):
         name, tag = source.module, source.tag
-    return bool(records) and all(type(r) is AdmissionRecord and r.source == name
-                                 and r.tag == tag and r.code == code for r in records)
+    else:
+        return False
+    return type(records) is tuple and bool(records) and all(
+        type(r) is AdmissionRecord and r.source == name and r.tag == tag and r.code == code and r.logged
+        for r in records)
 
 
 def _screened(source, records, **kwargs):
@@ -372,11 +398,17 @@ class RosterDecision:
 
     @property
     def verified(self) -> bool:
-        return (self.status == "PASS" and bool(self.receipts)
-                and len(self.receipts) == len(self.attempts)
-                and all(_matches_attempt(source, code, group)
-                        for (source, code), group in zip(self.attempts, self.receipts, strict=True))
-                and self.selected == tuple(s for s, c in self.attempts if c == AdmissionCode.ELIG_PASS))
+        if (self.status != "PASS" or type(self.receipts) is not tuple or not self.receipts
+                or len(self.receipts) != len(self.selected)
+                or self.selected != tuple(s for s, c in self.attempts if c == AdmissionCode.ELIG_PASS)):
+            return False
+        for source, group in zip(self.selected, self.receipts, strict=True):
+            if not _matches_attempt(source, AdmissionCode.ELIG_PASS, group):
+                return False
+            if any(type(r.sha256) is not str or not re.fullmatch("[0-9a-f]{64}", r.sha256)
+                   or type(r.bytes) is not int or r.bytes <= 0 for r in group):
+                return False
+        return True
 
 
 def _attempt(source, result, receipts):
@@ -394,7 +426,11 @@ def _attempt(source, result, receipts):
 def _decision(code, selected, attempts, receipts):
     decision = RosterDecision(code, tuple(selected), tuple(attempts))
     if len(attempts) == len(receipts):
-        object.__setattr__(decision, "receipts", tuple(receipts))
+        # Require a real screen for every attempt, including rejected primaries.
+        # Only successful records can authorize the selected sources for folds.
+        passed = tuple(group for (_, result), group in zip(attempts, receipts, strict=True)
+                       if result == AdmissionCode.ELIG_PASS)
+        object.__setattr__(decision, "receipts", passed)
     return decision
 
 

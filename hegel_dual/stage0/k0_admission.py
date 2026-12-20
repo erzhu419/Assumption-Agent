@@ -17,7 +17,7 @@ import time
 import zipfile
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -25,6 +25,7 @@ from hashlib import sha256
 from http.client import HTTPException
 from math import isfinite
 from pathlib import Path
+from statistics import median
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -32,9 +33,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from ..adapters import lean435_verifier as lean
 from ..core.betting import alpha_spend
 from ..core.schema import canonical_semantic_hash, exact
-from . import CostPlan
+from . import CostPlan, _exact_loss
 from .k0_catalog import (
-    ARENA_A_SOURCES, ARENA_B_CLASSES, DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL,
+    ARENA_A_SOURCES, ARENA_B_CLASSES, DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL, MATHLIB_REPO,
     AdmissionCode, AdmissionRecord, AppendOnlyAdmissionLog, ArenaASource, ArenaBCandidate,
     FamilyLineage, RosterDecision, Screening, _screened, lineage_conflicts,
 )
@@ -92,16 +93,18 @@ def prospective_crossing_power(
         raise ValueError("supply one predeclared alternative")
     is_exact = mean_lower_bound is None
     if not is_exact:
-        if cut is None or not 0 < exact(cut) < exact(mean_lower_bound) <= 1:
+        if cut is None:
+            raise ValueError("a loss cut is required")
+        cut, floor = _exact_loss(cut), _exact_loss(mean_lower_bound)
+        if not 0 < cut < floor <= 1:
             raise ValueError("expected 0 < cut < conditional mean floor <= 1")
-        cut = exact(cut)
-        prob = (exact(mean_lower_bound) - cut) / (1 - cut)
+        prob = (floor - cut) / (1 - cut)
         distribution = {cut: prob, 0: 1 - prob}
     finite = population is not None
     law = population if finite else distribution
     if finite and any(type(v) is not int or v <= 0 for v in law.values()):
         raise ValueError("positive eligible population counts required")
-    losses = tuple(exact(z) for z in law)
+    losses = tuple(_exact_loss(z) for z in law)
     weights = tuple(exact(v) for v in law.values())
     if (not losses or len(set(losses)) != len(losses) or any(not 0 <= z <= 1 for z in losses)
             or min(weights) < 0 or not finite and sum(weights) != 1):
@@ -302,18 +305,19 @@ class AssetHashes:
 
 
 def _verified_fetch(log, url, digest, size, verified_receipts):
-    """Require a durable fetch or an independently pinned URL-to-digest binding."""
+    """Authenticate the exact bytes via a logged fetch or its issued receipt."""
     if isinstance(verified_receipts, Mapping):
-        receipt = verified_receipts.get(url)
-        if receipt == digest:
-            return True
-        verified_receipts = (receipt,)
+        verified_receipts = (verified_receipts.get(url),)
     elif isinstance(verified_receipts, (AdmissionRecord, DownloadResult)):
         verified_receipts = (verified_receipts,)
     for row in verified_receipts:
-        if (isinstance(row, (AdmissionRecord, DownloadResult)) and row.url == url
-                and row.sha256 == digest and row.code == AdmissionCode.FETCH_OK
-                and (row.bytes if isinstance(row, AdmissionRecord) else row.byte_count) == size):
+        if type(row) is DownloadResult:
+            if (row.code != AdmissionCode.FETCH_OK or row.url != url
+                    or row.sha256 != digest or type(row.byte_count) is not int or row.byte_count != size):
+                continue
+            row = row._record
+        if (type(row) is AdmissionRecord and row.logged and row.code == AdmissionCode.FETCH_OK
+                and row.url == url and row.sha256 == digest and type(row.bytes) is int and row.bytes == size):
             return True
     try:
         with Path(log.path).open(encoding="utf-8") as stream:
@@ -321,7 +325,7 @@ def _verified_fetch(log, url, digest, size, verified_receipts):
             for line in stream:
                 row = json.loads(line)
                 if (row["code"] == AdmissionCode.FETCH_OK and row["url"] == url
-                        and row["sha256"] == digest and row["bytes"] == size):
+                        and row["sha256"] == digest and type(row["bytes"]) is int and row["bytes"] == size):
                     return True
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -442,8 +446,60 @@ def _row_metadata(rank, values, group):
         challenge = _number(values["pctid"]) >= 75
     elif rank == "R2":
         challenge = _number(values["floor"]) >= 3
-    # The first two projects use calibration medians from the frozen parser.
+    # The first two projects need the final Cal split to check their flags.
     return parent, physical, period, challenge
+
+
+def _calibration_flags_match(rank, measurements, splits):
+    calibration = ((module, value) for parent, module, value, _ in measurements
+                   if splits[parent] == "Cal")
+    if rank == "1":
+        maxima = {}
+        for module, voltage in calibration:
+            maxima[module] = max(maxima.get(module, voltage), voltage)
+        threshold = Fraction(3, 4) * median(maxima.values())
+    else:
+        threshold = median(value for _, value in calibration)
+    return all(flag == (value > threshold) for _, _, value, flag in measurements)
+
+
+def _recipe_overlap(recipes):
+    # Checking each edge enforces one group throughout a connected component.
+    # Sweep the first ingredient, comparing the other six only inside its window.
+    tolerance = Fraction(1, 1_000_000)
+    ordered = sorted(recipes)
+    start = 0
+    for i, recipe in enumerate(ordered):
+        while recipe[0] - ordered[start][0] > tolerance:
+            start += 1
+        for j in range(start, i):
+            other = ordered[j]
+            if recipes[recipe] != recipes[other] and all(
+                    abs(recipe[k] - other[k]) <= tolerance for k in range(1, len(recipe))):
+                return True
+    return False
+
+
+def _beijing_groups(stations, panel):
+    # Cluster labels may be arbitrary, but must name precisely the frozen
+    # lexicographic partition. Each calendar year starts a new set of parents.
+    clusters = {station: i // 4 for i, station in enumerate(sorted(stations))}
+    groups, periods = {}, {}
+    labels, indices, parents, parent_clusters = {}, {}, {}, {}
+    for station, year, group, label, parent in panel:
+        index = clusters[station]
+        if label is not None and (labels.setdefault(index, label) != label
+                                  or indices.setdefault(label, index) != index):
+            raise ValueError("inconsistent station cluster")
+        block = f"{index}:{year}"
+        # A parser may repeat a cluster label in later calendar years.
+        if parent is not None and (parents.setdefault(block, parent) != parent
+                                   or parent_clusters.setdefault(parent, index) != index):
+            raise ValueError("inconsistent cluster-year parent")
+        if groups.setdefault(group, block) != block:
+            raise ValueError("group spans cluster-year blocks")
+        periods[block] = (year, year)
+    return groups, periods
 
 
 def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_id: str,
@@ -459,6 +515,7 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
     raw, sizes = {}, {}
     groups, units, regions = {}, {}, set()
     entities, physical, periods = {}, {}, {}
+    measurements, recipes, panel = [], {}, set()
     overlap = region_mismatch = False
 
     def finish(code, bundles=()):
@@ -504,7 +561,21 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
         values = {role: row.fields[key] for role, key in columns.items()}
         entity, item, time_block, challenge = _row_metadata(source.rank, values, group)
         region_mismatch |= challenge is not None and row.challenge != challenge
-        parent = entity if row.parent_group_id is None else _canonical_id(row.parent_group_id)
+        regions.add(row.challenge)
+        parent = None if row.parent_group_id is None else _canonical_id(row.parent_group_id)
+        if source.rank == "7":
+            label = entity if "cluster" in values else None
+            panel.add((item[0], time_block, group, label, parent))
+            overlap |= units.setdefault((unit, time_block), group) != group
+            return
+        if parent is None:
+            parent = entity
+        if source.rank in ("1", "2"):
+            field = "voltage" if source.rank == "1" else "cycle_index"
+            measurements.append((parent, item, Fraction(_number(values[field])), row.challenge))
+        elif source.rank == "3":
+            recipe = tuple(Fraction(_number(value)) for value in item)
+            overlap |= recipes.setdefault(recipe, group) != group
         overlap |= groups.setdefault(group, parent) != parent
         overlap |= units.setdefault(unit, group) != group
         overlap |= entities.setdefault(entity, parent) != parent
@@ -513,7 +584,6 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
         if time_block is not None:
             start, end = periods.get(parent, (time_block, time_block))
             periods[parent] = (min(start, time_block), max(end, time_block))
-        regions.add(row.challenge)
 
     try:
         hashes = []
@@ -526,19 +596,32 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
         return finish(AdmissionCode.REJ_SCHEMA_MISSING)
     if tuple(sorted(hashes)) != expected.tables:
         return finish(AdmissionCode.REJ_HASH_MISMATCH)
+    if source.rank == "7":
+        stations = {station for station, *_ in panel}
+        years = {year for _, year, *_ in panel}
+        if len(stations) < 12 or len(stations) % 4 or len(years) < 4:
+            return finish(AdmissionCode.REJ_INSUFFICIENT_GROUPS)
+        try:
+            groups, periods = _beijing_groups(stations, panel)
+        except ValueError:
+            return finish(AdmissionCode.REJ_DEPENDENCY_OVERLAP)
+    if source.rank == "3" and (overlap or _recipe_overlap(recipes)):
+        return finish(AdmissionCode.REJ_DEPENDENCY_OVERLAP)
     parents = set(groups.values())
     if len(groups) < 8 or len(parents) < 8:
         return finish(AdmissionCode.REJ_INSUFFICIENT_GROUPS)
     if overlap:
         return finish(AdmissionCode.REJ_DEPENDENCY_OVERLAP)
-    if len(regions) != 2:
-        return finish(AdmissionCode.REJ_EMPTY_REGION)
-    if region_mismatch:
-        return finish(AdmissionCode.REJ_SCHEMA_MISSING)
     try:
         splits = dict(assign_bundles(source.rank, parents, periods=periods))
     except ValueError:
         return finish(AdmissionCode.REJ_DEPENDENCY_OVERLAP)
+    if measurements and not _calibration_flags_match(source.rank, measurements, splits):
+        return finish(AdmissionCode.REJ_SCHEMA_MISSING)
+    if len(regions) != 2:
+        return finish(AdmissionCode.REJ_EMPTY_REGION)
+    if region_mismatch:
+        return finish(AdmissionCode.REJ_SCHEMA_MISSING)
     bundles = tuple((group, splits[groups[group]]) for group in sorted(groups, key=_numeric_key))
     return finish(AdmissionCode.ELIG_PASS, bundles)
 
@@ -586,8 +669,18 @@ def _exposed_m0_targets():
 # supplied proposition dictionary, determines the entire ordered selection.
 _AUDIT = """import Lean.Environment
 import Lean.DeclarationRange
+import Lean.Util.CollectLevelParams
 import Lean.Util.FoldConsts
 open Lean
+
+-- Proof-only universes do not distinguish propositions. Rename the universes
+-- used in each expression in deterministic order of first occurrence.
+def canonicalType (params : List Name) (ty : Expr) : Nat × Expr :=
+  let used := (collectLevelParams {} ty).params
+  let levels := params.map fun p =>
+    let i := used.idxOf p
+    if i < used.size then Level.param (Name.mkSimple s!"_k0u{i}") else Level.zero
+  (used.size, ty.instantiateLevelParams params levels)
 
 def equivalent (env : Environment) (a b : Expr) : IO Bool := do
   let .ok equal := Kernel.isDefEq env {} a b | throw (IO.userError "defeq failed")
@@ -596,25 +689,26 @@ def equivalent (env : Environment) (a b : Expr) : IO Bool := do
 -- Index by kernel weak head normal form so reducible aliases share a bucket.
 -- Only inspect closed expressions outside binders.
 abbrev TypeKey := Nat × Bool × Option Name
-abbrev TypeIndex := Std.HashMap TypeKey (List ConstantInfo)
+abbrev TypeIndex := Std.HashMap TypeKey (List Expr)
 
 def whnf (env : Environment) (ty : Expr) : IO Expr := do
   let .ok e := Kernel.whnf env {} ty | throw (IO.userError "normalization failed")
   return e
 
-def typeKey (env : Environment) (ci : ConstantInfo) : IO TypeKey := do
-  let ty ← whnf env ci.type
+def indexedType (env : Environment) (ci : ConstantInfo) : IO (TypeKey × Expr) := do
+  let (arity, expr) := canonicalType ci.levelParams ci.type
+  let ty ← whnf env expr
   let head ← if ty.isForall then whnf env ty.bindingDomain! else pure ty
-  return (ci.levelParams.length, ty.isForall, head.getAppFn.constName?)
+  return ((arity, ty.isForall, head.getAppFn.constName?), expr)
 
 def indexType (env : Environment) (types : TypeIndex) (ci : ConstantInfo) : IO TypeIndex := do
-  let key ← typeKey env ci
-  return types.insert key (ci :: types.getD key [])
+  let (key, ty) ← indexedType env ci
+  return types.insert key (ty :: types.getD key [])
 
 def matchesType (env : Environment) (types : TypeIndex) (ci : ConstantInfo) : IO Bool := do
-  for other in types.getD (← typeKey env ci) [] do
-    let ty := other.instantiateTypeLevelParams (ci.levelParams.map Level.param)
-    if ← equivalent env ci.type ty then return true
+  let (key, ty) ← indexedType env ci
+  for other in types.getD key [] do
+    if ← equivalent env ty other then return true
   return false
 
 -- Reject any dependency, including a non-theorem definition or an opaque
@@ -696,10 +790,11 @@ def sourceOrder (env : Environment) (idx : ModuleIdx) : Array (Nat × Nat × Str
         let some goal := background.find? (Name.mkSimple ("K0Goal" ++ toString i))
           | throw (IO.userError "missing challenge")
         let some expr := goal.value? | throw (IO.userError "missing proposition")
-        unless ci.levelParams.length == goal.levelParams.length do
+        let (arity, ty) := canonicalType ci.levelParams ci.type
+        let (goalArity, prop) := canonicalType goal.levelParams expr
+        unless arity == goalArity do
           return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
-        let ty := ci.instantiateTypeLevelParams (goal.levelParams.map Level.param)
-        unless ← equivalent env ty expr do return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+        unless ← equivalent env ty prop do return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
   if !supplied.isEmpty && accepted.size != supplied.size then
     return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
   let mut deps := #[]
@@ -756,10 +851,8 @@ def _checkout(candidate, archive, root, extra_package_archives: Mapping[str, tup
             return AdmissionCode.REJ_LICENSE
         if release.read(prefix + "lean-toolchain").decode().strip() != "leanprover/lean4:" + candidate.tag:
             return AdmissionCode.REJ_ELAB_FAIL
-        if code := _stage_sources(release, prefix, namespace, root):
-            return code
         packages = None
-        if namespace == "Mathlib" and prefix + "lake-manifest.json" in release.namelist():
+        if candidate.repository == MATHLIB_REPO:
             try:
                 manifest = json.loads(release.read(prefix + "lake-manifest.json"))
                 packages = {p["name"]: p["rev"] for p in manifest["packages"]}
@@ -768,6 +861,8 @@ def _checkout(candidate, archive, root, extra_package_archives: Mapping[str, tup
             if (len(packages) != len(manifest["packages"]) or packages.keys() != extras.keys()
                     or any(not isinstance(rev, str) or not rev for rev in packages.values())):
                 return AdmissionCode.REJ_UNAVAILABLE
+        if code := _stage_sources(release, prefix, namespace, root):
+            return code
 
     for name, (path, digest) in extras.items():
         # Lake package names may use lower camel case (importGraph, proofwidgets).
@@ -842,9 +937,10 @@ def screen_arena_b(candidate: ArenaBCandidate, archive: Path, *, expected_sha256
     """
     if candidate not in tuple(c for family in ARENA_B_CLASSES for c in family.candidates):
         raise ValueError("outside the external catalog")
+    if type(background) is not tuple or background != ("Init",) or type(background[0]) is not str:
+        raise ValueError("Arena B background is fixed to Init")
     url = f"https://github.com/{candidate.repository}/archive/refs/tags/{candidate.tag}.zip"
     size = digest = family = None
-    background = tuple(dict.fromkeys(("Init", *background)))
     packages = dict(extra_package_archives)
     detail = ""
     try:
@@ -925,6 +1021,7 @@ class DownloadResult:
     byte_count: int | None
     sha256: str | None
     url: str
+    _record: AdmissionRecord | None = field(default=None, init=False, repr=False, compare=False)
 
 
 class _TooLarge(Exception):
@@ -1025,8 +1122,7 @@ def download(url: str, destination: Path, *, source: str, expected_sha256: str |
                     length = _length(head)
                     target = _https(final)
             if limit is not None and length is not None and length > limit:
-                code = DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL
-                break
+                raise _TooLarge(length)
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.is_symlink() or part.is_symlink():
                 raise ValueError("unexpected symlink")
@@ -1066,8 +1162,10 @@ def download(url: str, destination: Path, *, source: str, expected_sha256: str |
                 detail += f", {type(exc).__name__}"
                 break
             sleep(2 ** attempt)
-    log.append(source, url, digest, length, code, tag=tag, detail=detail)
-    return DownloadResult(code, length, digest, url)
+    record = log.append(source, url, digest, length, code, tag=tag, detail=detail)
+    result = DownloadResult(code, length, digest, url)
+    object.__setattr__(result, "_record", record)
+    return result
 
 
 def main(argv=None) -> int:

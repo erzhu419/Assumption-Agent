@@ -75,6 +75,9 @@ class ArenaAClaim:
     def in_scope(self, x):
         return self.guard is None or self.guard[0] <= x <= self.guard[1]
 
+    def effective_domain(self):
+        return tuple(x for x in self.domain if self.in_scope(x))
+
     def valid(self):
         return (
             type(self.input_field) is str and self.input_field in _INPUTS
@@ -104,15 +107,16 @@ class ArenaAMap:
                 or not a.valid() or not b.valid() or a.input_field != b.input_field
                 or a.normalized() != b.normalized()):
             return False
-        if self.kind == "DOMAIN_INCLUSION":
-            return a.unit == b.unit and a.guard == b.guard and set(a.domain) <= set(b.domain)
-        if set(a.domain) != set(b.domain):
+        source, target = a.effective_domain(), b.effective_domain()
+        if not set(source) <= set(target):
             return False
+        if self.kind == "DOMAIN_INCLUSION":
+            return a.unit == b.unit and a.guard == b.guard
         if self.kind == "SCOPE_RESTRICTION":
             # The source guard must entail the target guard for arbitrary x.
             return a.unit == b.unit and (b.guard is None or (
                 a.guard is not None and b.guard[0] <= a.guard[0] <= a.guard[1] <= b.guard[1]))
-        return self.kind == "DIMENSIONAL_UNIT_IDENTITY" and a.guard == b.guard
+        return self.kind == "DIMENSIONAL_UNIT_IDENTITY" and a.guard == b.guard and source == target
 
 
 # Positive Nat propositions and a closed proof spine. In particular neither
@@ -174,6 +178,8 @@ class ArenaBMap:
 
 def claim_id(statement: ArenaAClaim | str) -> str:
     """Bind the Core claim to the exact statement used in both checks."""
+    if type(statement) is ArenaAClaim:
+        statement = (statement.input_field, statement.effective_domain(), statement.normalized())
     return canonical_semantic_hash(("stage0", statement))
 
 

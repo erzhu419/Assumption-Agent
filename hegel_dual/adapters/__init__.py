@@ -55,24 +55,46 @@ class PairedExecution:
             if type(initial.allocation) is not TestAllocationRegistry or cost_plan is None:
                 raise PermissionError("Stage-0 requires its writer and cost plan")
             initial.allocation._check_access()
-            spent = min(cost_plan.fixed_cost, cost_plan.budget)
-            initial = replace(initial, budget=_ProbeBudget(spent, cost_plan.budget), prior_offered=True)
+            initial = replace(initial, budget=_ProbeBudget(cost_plan.fixed_cost, cost_plan.budget),
+                              prior_offered=True)
         elif cost_plan is not None:
             raise ValueError("custom costs require Stage-0")
         self._cost_plan = cost_plan
-        self.state = initial
-        self.flat = FlatState({c.claim_id: c for c in initial.claims},
-                              {c.context_id: c for c in initial.contexts},
-                              budgets_tbl={"episode": initial.budget.spent},
-                              prior_offered=initial.prior_offered,
-                              versions_tbl=dict(initial.external_versions),
-                              allocation=reference_ledger(initial.allocation),
-                              alloc_experiment_id=initial.experiment_id, alloc_token=initial.allocation_token,
-                              tests_tbl={row.process.j: row for row in initial.registered_tests})
+        flat = FlatState({c.claim_id: c for c in initial.claims},
+                         {c.context_id: c for c in initial.contexts},
+                         budgets_tbl={"episode": initial.budget.spent},
+                         prior_offered=initial.prior_offered,
+                         versions_tbl=dict(initial.external_versions),
+                         allocation=reference_ledger(initial.allocation),
+                         alloc_experiment_id=initial.experiment_id, alloc_token=initial.allocation_token,
+                         tests_tbl={row.process.j: row for row in initial.registered_tests})
+        self._pair = (initial, flat)
         self.compare()
 
+    @property
+    def state(self) -> CoreState:
+        return self._pair[0]
+
+    @property
+    def flat(self) -> FlatState:
+        return self._pair[1]
+
+    # M0 diagnostics independently inject changes into the two projections.
+    @state.setter
+    def state(self, value: CoreState) -> None:
+        if self._cost_plan is not None:
+            raise PermissionError("Stage-0 requires paired publication")
+        self._pair = (value, self.flat)
+
+    @flat.setter
+    def flat(self, value: FlatState) -> None:
+        if self._cost_plan is not None:
+            raise PermissionError("Stage-0 requires paired publication")
+        self._pair = (self.state, value)
+
     def compare(self, state=None, flat=None) -> None:
-        compare_canonical_parity(self.state if state is None else state, self.flat if flat is None else flat)
+        current, tables = self._pair
+        compare_canonical_parity(current if state is None else state, tables if flat is None else flat)
 
     def _core_step(self, action, obs, token, registry):
         plan = self._cost_plan
@@ -112,20 +134,20 @@ class PairedExecution:
                 if paired:
                     pending = guards.enter_context(bound._stage_admission())
                     flat_pending = guards.enter_context(self.flat.allocation._stage_admission(tape))
-                state, event = self._core_step(action, obs, token, registry)
+                next_state, event = self._core_step(action, obs, token, registry)
                 tables = self.flat
                 if self._cost_plan is not None:
                     # The row values are frozen, but the relation indexes are mutable.
                     tables = replace(tables, **{k: v.copy() for k, v in vars(tables).items()
                                                 if isinstance(v, dict)})
-                flat, reference = flat_step(tables, action, obs, token, tape=tape, cost_plan=self._cost_plan)
+                next_flat, reference = flat_step(tables, action, obs, token, tape=tape, cost_plan=self._cost_plan)
                 compare_canonical_parity(event, reference)
-                self.compare(state, flat)
+                self.compare(next_state, next_flat)
                 if paired:
-                    _compare_allocation(bound, flat.allocation, pending, flat_pending)
+                    _compare_allocation(bound, next_flat.allocation, pending, flat_pending)
                 if self._cost_plan is not None:
                     bound._check_access()
                     if obs.bet is not None and event.verdict != obs.bet.status:
                         raise AssertionError("Stage-0 admission failed")
-            self.state, self.flat = state, flat
+            self._pair = (next_state, next_flat)
             return event

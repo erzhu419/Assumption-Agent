@@ -6,6 +6,7 @@ Only isolated tests may opt into a separate directory.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
-from threading import get_ident
+from threading import Lock, get_ident
 from uuid import uuid4
 from weakref import finalize
 
@@ -27,15 +28,21 @@ from ..core.schema import (
     ActionTuple, CoreState, ObservationRecord, StatisticalTestDescriptor, TraceEvent,
     canonical_json, canonical_semantic_hash, exact,
 )
-from . import CostPlan
+from . import CostPlan, _Loss, _exact_loss
 
 
 DEFAULT_STAGE0_LOCK_ROOT = Path(__file__).resolve().parents[2] / "workflow/stage0_k0/locks"
+_CLAIMED_EXPERIMENT_IDS: set[str] = set()
+_CLAIM_LOCK = Lock()
 
 
-def _committed_loss(value) -> Fraction:
-    # A fixed loss table must distinguish even values beyond M0's float precision.
-    return Fraction(str(value)) if type(value) is float else exact(value)
+def _close_record(fd):
+    try:
+        os.close(fd)
+    except OSError as exc:
+        # A lost descriptor may itself have triggered retirement.
+        if exc.errno != errno.EBADF:
+            raise
 
 
 class SingleWriterOwnershipError(RuntimeError):
@@ -59,7 +66,7 @@ class CoherentFinitePopulationDesign:
     rng_tape: str
     null_p: Fraction
     unavailable_blocks: tuple[str, ...] = ()
-    committed_losses: Mapping[str, Fraction] | tuple[tuple[str, Fraction], ...] | None = None
+    committed_losses: Mapping[str, _Loss] | tuple[tuple[str, Fraction], ...] = field(kw_only=True)
     eligible_blocks: tuple[str, ...] = field(init=False)
     reveal_order: tuple[str, ...] = field(init=False)
 
@@ -83,13 +90,15 @@ class CoherentFinitePopulationDesign:
             raise ValueError("empty eligible population or unknown unavailable block")
         object.__setattr__(self, "eligible_blocks", eligible)
         losses = self.committed_losses
-        if losses is not None:
-            rows = tuple(losses.items() if isinstance(losses, Mapping) else losses)
-            table = {key: _committed_loss(loss) for key, loss in rows}
-            if (len(rows) != len(table) or set(table) != set(eligible)
-                    or any(not 0 <= loss <= 1 for loss in table.values())):
-                raise ValueError("commit one bounded loss per eligible block")
-            object.__setattr__(self, "committed_losses", tuple((key, table[key]) for key in eligible))
+        # dataclasses.replace revalidates the immutable table when allocating.
+        if not isinstance(losses, Mapping) and type(losses) is not tuple:
+            raise ValueError("committed losses required")
+        rows = tuple(losses.items()) if isinstance(losses, Mapping) else losses
+        table = {key: _exact_loss(loss) for key, loss in rows}
+        if (len(rows) != len(table) or set(table) != set(eligible)
+                or any(type(key) is not str or not 0 <= loss <= 1 for key, loss in table.items())):
+            raise ValueError("commit one bounded loss per eligible block")
+        object.__setattr__(self, "committed_losses", tuple(sorted(table.items())))
         order = list(eligible)
         random.Random(self.rng_tape).shuffle(order)
         object.__setattr__(self, "reveal_order", tuple(order))
@@ -99,7 +108,7 @@ class CoherentFinitePopulationDesign:
         return len(self.eligible_blocks)
 
     def next_bound(self, previous_losses=()) -> Fraction:
-        losses = tuple(map(exact, previous_losses))
+        losses = tuple(map(_exact_loss, previous_losses))
         n = self.N_eligible
         if len(losses) >= n or any(not 0 <= z <= 1 for z in losses):
             raise ValueError("exhausted population or invalid prefix")
@@ -126,15 +135,18 @@ class SingleWriterStage0Authority:
         if initial is not None and type(initial) is not CoreState:
             raise ValueError("expected an initial CoreState")
         directory = DEFAULT_STAGE0_LOCK_ROOT if lock_dir is None else Path(lock_dir).absolute()
-        if directory != DEFAULT_STAGE0_LOCK_ROOT and allow_test_lock_dir is not True:
+        if directory != DEFAULT_STAGE0_LOCK_ROOT and not (
+                allow_test_lock_dir is True and "PYTEST_CURRENT_TEST" in os.environ):
             raise ValueError("custom lock roots are for isolated tests only")
         self._cost_plan = replace(cost_plan)
         self._plan_digest = canonical_semantic_hash(self._cost_plan)
         self._pid = os.getpid()
         self._active_thread = None
         self._identity = dict(experiment_id=experiment_id, owner_pid=self._pid, created_token=uuid4().hex)
+        self._lock_root = directory
         self._path = directory / f"{sha256(experiment_id.encode()).hexdigest()}.lock"
-        self._journal = directory / "_tombstones.jsonl"
+        self._tomb_path = directory / "_tombstones.jsonl"
+        self._tomb_min_size = 0
         self._anchor = directory / "_tombstones.inode"
         self._episodes: dict[str, PairedExecution] = {}
         self._tests: dict[int, PairedExecution] = {}
@@ -145,7 +157,7 @@ class SingleWriterStage0Authority:
         handles = ExitStack()
         self._close_fd = finalize(self, handles.close)
         try:
-            self._claim(directory, handles)
+            self._claim(handles)
             self._registry = _new_stage0_registry(self)
         except (OSError, ValueError) as exc:
             self._close_fd()
@@ -168,15 +180,15 @@ class SingleWriterStage0Authority:
     def cost_plan(self) -> CostPlan:
         return replace(self._cost_plan)
 
-    def _claim(self, directory, handles):
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        handles.callback(os.close, root)
-        flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    def _claim(self, handles):
+        self._lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = self._dir_fd = os.open(self._lock_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        handles.callback(_close_record, root)
+        append = os.O_RDWR | os.O_APPEND
 
-        def open_record(path, extra_flags=0):
-            fd = os.open(path.name, flags | extra_flags, 0o600, dir_fd=root)
-            handles.callback(os.close, fd)
+        def open_record(path, flags):
+            fd = os.open(path.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=root)
+            handles.callback(_close_record, fd)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise SingleWriterOwnershipError("invalid ownership record", "HOLD")
             return fd
@@ -186,12 +198,13 @@ class SingleWriterStage0Authority:
         fcntl.flock(root, fcntl.LOCK_EX)
         try:
             if os.path.lexists(self._anchor):
-                self._journal_fd = open_record(self._journal)
+                self._journal_fd = open_record(self._tomb_path, append)
             else:
-                self._journal_fd = open_record(self._journal, os.O_CREAT | os.O_EXCL)
-                os.link(self._journal.name, self._anchor.name, src_dir_fd=root, dst_dir_fd=root,
+                self._journal_fd = open_record(self._tomb_path, append | os.O_CREAT | os.O_EXCL)
+                os.link(self._tomb_path.name, self._anchor.name, src_dir_fd=root, dst_dir_fd=root,
                         follow_symlinks=False)
                 os.fsync(root)
+            self._tomb_fd = open_record(self._tomb_path, os.O_RDONLY)
         finally:
             fcntl.flock(root, fcntl.LOCK_UN)
 
@@ -199,29 +212,42 @@ class SingleWriterStage0Authority:
             prior = self._entry()
             if prior and not os.path.lexists(self._path):
                 raise SingleWriterOwnershipError("lock missing", "HOLD")
-            self._fd = open_record(self._path, os.O_CREAT)
+            self._fd = open_record(self._path, append | os.O_CREAT)
             try:
                 fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise SingleWriterOwnershipError("experiment already locked") from exc
             if prior or os.fstat(self._fd).st_size:
                 raise SingleWriterOwnershipError("retired or lost experiment", "HOLD")
+            # Independent roots have independent file locks. Reserve the ID once
+            # per process, even if every persistent ownership record disappears.
+            with _CLAIM_LOCK:
+                if self.experiment_id in _CLAIMED_EXPERIMENT_IDS:
+                    raise SingleWriterOwnershipError("experiment already claimed", "HOLD")
+                _CLAIMED_EXPERIMENT_IDS.add(self.experiment_id)
             self._append_marker(active=True)
+            self._tomb_min_size = os.fstat(self._tomb_fd).st_size
             os.fsync(root)
 
     @contextmanager
     def _journal_lock(self):
         fcntl.flock(self._journal_fd, fcntl.LOCK_EX)
         try:
-            info = os.fstat(self._journal_fd)
-            if not all(os.path.samestat(info, os.lstat(p)) for p in (self._journal, self._anchor)):
+            if not os.path.samestat(os.fstat(self._dir_fd), os.lstat(self._lock_root)):
+                raise SingleWriterOwnershipError("lock root replaced", "HOLD")
+            info = os.fstat(self._tomb_fd)
+            if (not os.path.samestat(info, os.fstat(self._journal_fd))
+                    or not os.path.samestat(info, os.lstat(self._tomb_path))
+                    or not os.path.samestat(info, os.lstat(self._anchor))):
                 raise SingleWriterOwnershipError("journal replaced", "HOLD")
+            if info.st_size < self._tomb_min_size:
+                raise SingleWriterOwnershipError("journal truncated", "HOLD")
             yield
         finally:
             fcntl.flock(self._journal_fd, fcntl.LOCK_UN)
 
     def _entry(self):
-        data = os.pread(self._journal_fd, os.fstat(self._journal_fd).st_size, 0)
+        data = os.pread(self._tomb_fd, os.fstat(self._tomb_fd).st_size, 0)
         if data and not data.endswith(b"\n"):
             raise SingleWriterOwnershipError("incomplete journal", "HOLD")
         entry = None
@@ -406,7 +432,7 @@ class SingleWriterStage0Authority:
                 self._registry.declare_unavailable(j, block_id)
 
     def submit_statistical_observation(
-        self, descriptor: StatisticalTestDescriptor, block_id: str, z: Fraction, *,
+        self, descriptor: StatisticalTestDescriptor, block_id: str, z: _Loss, *,
         predictor_digest: str | None = None, raw_block_id: str | None = None,
         claim_id: str | None = None,
     ) -> TraceEvent:
@@ -424,26 +450,26 @@ class SingleWriterStage0Authority:
             if (not pair or pair.state.terminal or descriptor != registry.descriptors[j]
                     or claim != descriptor.claim_id or type(block_id) is not str
                     or raw_block_id is not None and raw_block_id != block_id
-                    or block_id in registry.consumed_blocks or type(z) not in (Fraction, int, float)):
+                    or block_id in registry.consumed_blocks):
                 return denied
             descriptor = registry.descriptors[j]
             head = registry.current(j)
             order = tuple(b for b in descriptor.reveal_order if b not in registry.unavailable)
             if head.n >= len(order) or order[head.n] != block_id:
                 return denied
+            try:
+                value = _exact_loss(z)
+            except (TypeError, ValueError):
+                return denied
+            if not 0 <= value <= 1:
+                return denied
             design = self._designs.get(j)
             if design is not None:
-                if predictor_digest != design.predictor_digest:
+                if (predictor_digest != design.predictor_digest
+                        or value != dict(design.committed_losses)[block_id]):
                     return denied
                 if head.next_bound != design.next_bound(loss for _, loss in head.history):
                     raise SingleWriterOwnershipError("inconsistent population bound", "HOLD")
-            losses = design.committed_losses if design is not None else None
-            try:
-                value = exact(z) if losses is None else _committed_loss(z)
-            except ValueError:
-                return denied
-            if not 0 <= value <= 1 or losses is not None and dict(losses)[block_id] != value:
-                return denied
             token = canonical_semantic_hash((descriptor.descriptor_digest, design, block_id))
             with self._transition():
                 if pair.state.budget.remaining < self._cost_plan.probe_cost:
