@@ -241,7 +241,8 @@ _FATAL_PHRASES = (
     r"internal panic|out of memory|out of stack|stack overflow|memory exhausted|"
     r"cannot allocate memory|segmentation fault|floating point exception|illegal instruction|"
     r"cpu time limit exceeded|file size limit exceeded|stack smashing detected|"
-    r"terminate called|pure virtual method called|double free or corruption")
+    r"terminate called|pure virtual method called|double free or corruption|"
+    r"corrupted (?:size vs\. prev_size|double-linked list|top size)")
 _RUNTIME_FAILURE = (
     rf"{_FATAL_PHRASES}|oom|fatal error|(?:std::)?bad_alloc|core dumped|bus error")
 _PROTOCOL_LABEL = (
@@ -249,8 +250,7 @@ _PROTOCOL_LABEL = (
 _RUNTIME_LABEL = (
     rf"{_PROTOCOL_LABEL}|bwrap:|llvm error:|libc\+\+abi:|gnu mp:|what\(\):|"
     r"addresssanitizer:|undefinedbehaviorsanitizer:|"
-    r"(?:m|c|re)alloc(?:_consolidate)?\(\):|free\(\):|munmap_chunk\(\):|"
-    r"corrupted (?:size vs\. prev_size|double-linked list|top size)")
+    r"(?:m|c|re)alloc(?:_consolidate)?\(\):|free\(\):|munmap_chunk\(\):")
 _PROCESS_REPORT = (
     rf"{_RUNTIME_LABEL}|(?:{_RUNTIME_FAILURE}|{_SIGNALS})\b|(?-i:PANIC)\b|"
     r"(?:panic|sandbox|killed|interrupted|aborted)(?=$|:| (?:at|by|error|failure|process)\b| \(core dumped\))")
@@ -261,20 +261,20 @@ _INFRA_HEADER = re.compile(
 _PROCESS_LINE = re.compile(
     rf"^(?:(?:stderr|lean|error):\s*)?(?:{_PROCESS_REPORT})", re.IGNORECASE)
 _RUNTIME_SEARCH = re.compile(rf"(?:^|\b)(?:{_PROCESS_REPORT})", re.IGNORECASE)
-# Only distinctive process syntax overrides a Lean binder or interior term.
-# Plain phrases such as "stack overflow" can also name two locals.
 _CORE_DUMPED_REPORT = (
     rf"\b(?:aborted|bus error|segmentation fault|floating point exception|"
     rf"illegal instruction|killed|quit|trace/breakpoint trap|bad system call|"
     rf"cpu time limit exceeded|file size limit exceeded|{_SIGNALS})\s+\(core dumped\)")
+# Only colon-punctuated process labels override Lean goals and expressions.
+# Even "aborted (core dumped)" can be a nested application of local functions.
 _HARD_RUNTIME = re.compile(
-    rf"\b(?:{_RUNTIME_LABEL}|fatal error:|std::bad_alloc\b)|{_CORE_DUMPED_REPORT}|"
-    rf"\b(?:stderr|lean|error):\s*(?:{_RUNTIME_FAILURE}|{_SIGNALS}|panic|sandbox|killed|interrupted|aborted)\b|"
-    r"\b(?-i:PANIC)(?::|\s+(?:at|in)\b)",
+    rf"\b(?:{_RUNTIME_LABEL}|fatal error:|std::bad_alloc\b|(?-i:PANIC):)|"
+    rf"\b(?:stderr|lean|error):\s*(?:{_RUNTIME_FAILURE}|{_SIGNALS}|panic|sandbox|killed|interrupted|aborted)\b",
     re.IGNORECASE)
 _SOFT_RUNTIME = re.compile(
-    rf"^(?:(?:{_FATAL_PHRASES}|bus error|core dumped)\b|(?-i:PANIC)\b|"
+    rf"^(?:{_CORE_DUMPED_REPORT}(?=$|:|\s)|"
     r"\(core dumped\)(?=$|:|\s)|"
+    rf"(?:{_FATAL_PHRASES}|bus error|core dumped)\b|(?-i:PANIC)\b|"
     rf"(?-i:{_SIGNALS.upper()})(?=$|:| \((?:core dumped|signal \d+)\)| (?:at|by|received|caught|signal)\b)|"
     r"(?:killed|aborted|interrupted|sandbox)(?=$|:| (?:at|by|error|failure|process)\b))",
     re.IGNORECASE)
@@ -600,7 +600,7 @@ _UNRELATED = re.compile(
     rf"heartbeat|{_RUNTIME_LABEL}|{_FATAL_PHRASES}|"
     rf"^[ \t]*(?:{_SIGNALS})(?=$|:| \((?:core dumped|signal \d+)\)| (?:at|by|received|caught|signal)\b)|"
     r"\boom\b|std::bad_alloc|fatal error|bus error|"
-    rf"(?:{_CORE_DUMPED_REPORT}|^[ \t]*(?:core dumped\b|\(core dumped\)))|"
+    rf"^[ \t]*(?:{_CORE_DUMPED_REPORT}|core dumped\b|\(core dumped\))|"
     r"\(kernel\) (?:deterministic timeout|excessive memory|interrupted)|"
     r"sandbox|panic|killed|interrupted|unexpected (?:token|identifier|end)|"
     r"expected command|syntax error|unknown module|unknown package|import error|"

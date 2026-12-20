@@ -606,6 +606,14 @@ class TestLeanReplay:
 
 
 _NESTED_APPLICATIONS = (("core", "dumped"), ("f", "dumped"), ("core", "y"))
+_OUTER_NAMES = ("f", "myquit", "unskilled", "mySigTerm", "abortedX", "aborted", "killed", "SIGTERM")
+_ABORTED_MISMATCH = ("type mismatch\n  aborted (core dumped)\nhas type\n  Nat : Type\n"
+                     "but is expected to have type\n  0 < dumped : Prop")
+
+
+def _composed_goal(outer):
+    return (f"unsolved goals\n{outer} core : Nat → Nat\ndumped : Nat\n"
+            f"⊢ {outer} (core dumped) = dumped")
 
 
 class TestRealLean:
@@ -627,6 +635,8 @@ class TestRealLean:
         *(("", "0 < y", f"intro x {var} h hx\nlet {fn} (n : Nat) := n\nexact {fn} ({fn} {var})",
            f"type mismatch\n  {fn} ({fn} {var})\nhas type")
           for fn, var in _NESTED_APPLICATIONS),
+        ("", "0 < y", "intro x dumped h hx\nlet aborted (n : Nat) := n\nlet core (n : Nat) := n\n"
+         "exact aborted (core dumped)", _ABORTED_MISMATCH),
         ("", "0 < y", "intro x bad_alloc h hx\nchange True",
          "'change' tactic failed, pattern\n  True\nis not definitionally equal to target\n  0 < bad_alloc"),
         ("", "0 < y", "intro x bad_alloc h hx\nexact h 0",
@@ -659,6 +669,15 @@ class TestRealLean:
         assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
         expected = f"unsolved goals\n{fn} : Nat → Nat\n{var} : Nat\n⊢ {fn} ({fn} {var}) = {var}"
         assert expected in receipt["diagnostic"]
+        _assert_l3_receipt("lean_rejected", receipt)
+
+    @pytest.mark.parametrize("outer", _OUTER_NAMES)
+    def test_composed_application_goal(self, outer):
+        target = "∀ (f g : Nat → Nat) (x : Nat), f (g x) = x"
+        ok, artifact, receipt = m3.verify_m3_positive_multi("", target, f"intro {outer} core dumped")
+        assert ok is False and artifact is None
+        assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
+        assert _composed_goal(outer) in receipt["diagnostic"]
         _assert_l3_receipt("lean_rejected", receipt)
 
     @pytest.mark.parametrize("proof,expected", [
@@ -1235,6 +1254,9 @@ class TestPass7Diagnostics:
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
 class TestMultiTacticDiagnostics:
+    def test_composed_application_mismatch(self, stream):
+        _assert_l3_replay("lean_rejected", **{stream: _LOC + _ABORTED_MISMATCH})
+
     @pytest.mark.parametrize("fn,var", _NESTED_APPLICATIONS)
     def test_nested_application(self, stream, fn, var):
         term = f"{fn} ({fn} {var})"
@@ -1312,16 +1334,20 @@ class TestMultiTacticDiagnostics:
         _assert_l3_replay(reason, **{stream: message})
 
 
+_CORE_DUMP_REPORTS = (
+    "Aborted (core dumped)", "Bus error (core dumped)", "Segmentation fault (core dumped)",
+    "SIGSEGV (core dumped)", "Quit (core dumped)", "(core dumped)",
+)
 _CRASH_REPORTS = (
     "what():  std::bad_alloc", "lean: fatal error: failed to allocate memory",
     "stderr: stack overflow", "error: bwrap: execvp failed", "SIGBUS", "SIGTERM", "SIGSEGV",
     "Killed", "GNU MP: Cannot allocate memory (size=4096)",
-    "terminate called after throwing an instance of 'std::bad_alloc'", "Aborted (core dumped)",
-    "Bus error (core dumped)", "Segmentation fault", "LLVM ERROR: out of memory",
+    "terminate called after throwing an instance of 'std::bad_alloc'", *_CORE_DUMP_REPORTS,
+    "Segmentation fault", "LLVM ERROR: out of memory",
     "libc++abi: terminating due to std::bad_alloc", "PANIC at Lean.Meta", "out of memory", "out of stack",
     "realloc(): invalid pointer", "malloc_consolidate(): invalid chunk size", "corrupted size vs. prev_size",
     "Interrupted", "sandbox failure", "Aborted\nnote: diagnostics were suppressed",
-    "stack overflow", "memory exhausted", "Aborted", "Bus error", "SIGKILL: 9", "SIGSEGV (core dumped)",
+    "stack overflow", "memory exhausted", "Aborted", "Bus error", "SIGKILL: 9",
 )
 _ATTRIBUTABLE_ERRORS = (
     pytest.param(_SITE, id="identifier"),
@@ -1334,32 +1360,60 @@ _ATTRIBUTABLE_ERRORS = (
 )
 
 
-_CORE_DUMP_REPORTS = (
-    "Aborted (core dumped)", "Bus error (core dumped)", "SIGSEGV (core dumped)", "Segmentation fault (core dumped)",
+_APPLICATION_GOALS = (
+    *(pytest.param(_composed_goal(outer), id=outer) for outer in (*_OUTER_NAMES, "Quit")),
+    pytest.param("unsolved goals\nPANIC : Nat → Nat\nat : Nat\n⊢ PANIC at = at", id="panic"),
+    pytest.param("unsolved goals\ncorrupted : Nat → Nat → Nat\ntop size : Nat\n⊢ corrupted top size = size",
+                 id="corrupted"),
 )
 
 
 class TestProcessReports:
-    @pytest.mark.parametrize("report", ["(core dumped)", *_CORE_DUMP_REPORTS])
-    def test_core_dump_after_goal(self, report):
-        goal = _LOC + "unsolved goals\nx : Nat\n⊢ 0 < x\n"
-        mixed = goal + "  " + report
-        _assert_l3_replay("lean_infra_error", stdout=mixed)
-        _assert_l3_replay("lean_infra_error", stderr=mixed)
+    @pytest.mark.parametrize("diagnostic", _APPLICATION_GOALS)
+    def test_application_goal(self, diagnostic):
+        _assert_l3_replay("lean_rejected", stdout=_LOC + diagnostic)
+        _assert_l3_replay("lean_rejected", stderr=_LOC + diagnostic)
+
+    @pytest.mark.parametrize("diagnostic", [
+        pytest.param("unsolved goals\nx : Nat\n⊢ 0 < x", id="plain"), *_APPLICATION_GOALS,
+    ])
+    @pytest.mark.parametrize("report", _CORE_DUMP_REPORTS)
+    def test_core_dump_after_goal(self, diagnostic, report):
+        goal = _LOC + diagnostic + "\n"
+        for padding in ("", "  "):
+            mixed = goal + padding + report
+            _assert_l3_replay("lean_infra_error", stdout=mixed)
+            _assert_l3_replay("lean_infra_error", stderr=mixed)
         _assert_l3_replay("lean_infra_error", stdout=goal, stderr=report)
 
     @pytest.mark.parametrize("report", [
-        *_CORE_DUMP_REPORTS,
+        "", *_CORE_DUMP_REPORTS, "PANIC at Lean.Meta", "corrupted size vs. prev_size",
+    ])
+    def test_disabled_control_with_composed_expected_type(self, report):
+        mismatch = ("<stdin>:7:2: error: type mismatch\n  viaRepair\nhas type\n  True : Prop\n"
+                    "but is expected to have type\n  0 < aborted (core dumped) : Prop")
+        diagnostic = mismatch + ("\n  " + report if report else "")
+        receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                       exit_code=1, diagnostic=diagnostic, proof_start_line=7)
+        assert bool(m3._UNRELATED.search(diagnostic)) is bool(report)
+        assert m3.lean_infra_error(receipt) is bool(report)
+        assert m3._attributed(receipt, "exact viaRepair", (1, 1, 2, 17), ("viaRepair",)) is (not report)
+
+    @pytest.mark.parametrize("report", [
         "AddressSanitizer:", "UndefinedBehaviorSanitizer:", "malloc():", "free():", "munmap_chunk():",
-        "calloc():", "realloc():", "malloc_consolidate():", "corrupted size vs. prev_size",
-        "corrupted double-linked list", "corrupted top size", "std::bad_alloc", "what():  std::bad_alloc",
-        "stderr: stack overflow", "error: SIGPIPE", "PANIC in Lean", "BPRR_M3_TARGET_JSON:",
+        "calloc():", "realloc():", "malloc_consolidate():", "std::bad_alloc", "what():  std::bad_alloc",
+        "stderr: stack overflow", "error: SIGPIPE", "PANIC: Lean", "fatal error:", "BPRR_M3_TARGET_JSON:",
     ])
     def test_embedded_crash_overrides_expression_and_binder(self, report):
         term = f"type mismatch\n  x {report}\nhas type\n  Nat"
         goal = f"unsolved goals\nx {report} : Nat\n⊢ True"
         for diagnostic in (term, goal):
             _assert_l3_replay("lean_infra_error", _LOC + diagnostic)
+
+    @pytest.mark.parametrize("term", [*_CORE_DUMP_REPORTS, "corrupted double-linked list"])
+    def test_expression_with_punctuation_is_not_a_binder(self, term):
+        _assert_l3_replay("lean_rejected", _LOC + f"type mismatch\n  x {term}\nhas type\n  Nat")
+        _assert_l3_replay("lean_infra_error", _LOC + f"unsolved goals\nx {term} : Nat\n⊢ True")
 
     @pytest.mark.parametrize("term", [
         "SIGKILL", "SIGSEGV", "SIGABRT", "SIGTERM", "SIGBUS", "SIGFPE", "SIGILL", "SIGSYS",
@@ -1368,6 +1422,7 @@ class TestProcessReports:
         "memory exhausted", "cannot allocate memory", "floating point exception", "illegal instruction",
         "cpu time limit exceeded", "file size limit exceeded", "stack smashing detected",
         "pure virtual method called", "double free or corruption",
+        "corrupted size vs. prev_size", "corrupted top size", "PANIC in Lean",
     ])
     def test_ambiguous_report_only_as_interior_term(self, term):
         message = _LOC + f"type mismatch\n  {term}"
