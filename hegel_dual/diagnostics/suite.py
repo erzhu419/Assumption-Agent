@@ -3,6 +3,7 @@
 from dataclasses import asdict, replace
 from fractions import Fraction
 from itertools import product
+from uuid import uuid4
 
 from ..adapters import PairedExecution
 from ..controls import flat_exact
@@ -108,7 +109,7 @@ def _contract(registry, j, blocks, stake=10):
 
 def allocation_checks():
     """Replay both audit counterexamples without feeding them into training."""
-    authority = TestAllocationRegistry("allocation-control")
+    authority = TestAllocationRegistry(f"diag:allocation-control:{uuid4()}")
     pair = _fixture(authority)
     action = ActionTuple("ATTEMPT_CANDIDATE", "q")
     authority.allocate(_contract(authority, 1, ("a", "b")))
@@ -149,7 +150,7 @@ def _d02():
     for name, counts in (("concentrated", [0, 0, 0, 2, 14, 14]),
                          ("uniform", [5] * 6), ("falling", [5] * 5 + [0])):
         # Each diagnostic path is a separate experiment starting at test index one.
-        registry = TestAllocationRegistry(name)
+        registry = TestAllocationRegistry(f"diag:d02:{name}:{uuid4()}")
         pair = _fixture(registry)
         blocks = ("unavailable", *(f"block-{i}" for i in range(len(counts))))
         bet = registry.allocate(_contract(registry, 1, blocks, Fraction(40, 9)))
