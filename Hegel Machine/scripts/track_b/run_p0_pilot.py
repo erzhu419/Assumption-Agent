@@ -10,6 +10,8 @@ C3_REVISION = "C3-v1"
 C3_L2_REVISION = "C3-v2"
 C3_L3_REVISION = "C3-v3"
 C3_V4_REVISION = "C3-v4"
+C3_V5_REVISION = "C3-v5"
+C3_V5_CAP = 130
 C3_RECIPES = ("G255", "B255", "C255")
 C3_CAP = 110
 C3_L2_CAP = 145
@@ -37,17 +39,17 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
     parser.add_argument(
         "--calibration-revision",
-        choices=("L0-v2.1", *DC_REVISIONS, C3_REVISION, C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION),
+        choices=("L0-v2.1", *DC_REVISIONS, C3_REVISION, C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION, C3_V5_REVISION),
         default="L0-v2.1",
     )
     parser.add_argument("--out-dir", type=Path, help="Defaults to workflow/02_p0_pilot/dry_run or live")
     parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
     parser.add_argument("--l1-certificate", type=Path,
-                        help="Immutable offline L1 certificate JSON required for C3-v2, C3-v3 and C3-v4")
+                        help="Immutable offline L1 certificate JSON required for C3-v2, C3-v3, C3-v4 and C3-v5")
     parser.add_argument("--l2-certificate", type=Path,
-                        help="Immutable offline L2 evidence certificate JSON required for C3-v3 and C3-v4")
+                        help="Immutable offline L2 evidence certificate JSON required for C3-v3, C3-v4 and C3-v5")
     parser.add_argument("--transfer-certificate", type=Path,
-                        help="Immutable offline two-session L2 transfer certificate JSON required for C3-v4")
+                        help="Immutable offline two-session L2 transfer certificate JSON required for C3-v4 and C3-v5")
     parser.add_argument("--global-budget-file", type=Path,
                         help="Shared budget, defaults to pilot_global_budget.json beside --out-dir "
                              "for live runs or when --parent-dir is set. Required for live output "
@@ -123,12 +125,30 @@ def parse_args(argv=None) -> argparse.Namespace:
     c3_l2 = revision == C3_L2_REVISION
     c3_l3 = revision == C3_L3_REVISION
     c3_v4 = revision == C3_V4_REVISION
-    if args.l1_certificate is not None and not (c3_l2 or c3_l3 or c3_v4):
-        parser.error("--l1-certificate is supported only for C3-v2, C3-v3 and C3-v4")
-    if args.l2_certificate is not None and not (c3_l3 or c3_v4):
-        parser.error("--l2-certificate is supported only for C3-v3 and C3-v4")
-    if args.transfer_certificate is not None and not c3_v4:
-        parser.error("--transfer-certificate is supported only for C3-v4")
+    c3_v5 = revision == C3_V5_REVISION
+    if not c3_v5 and "L4A" in (blocks or ()):
+        parser.error("L4A requires C3-v5")
+    if c3_v5:
+        if (blocks != ["L4A"] or args.queue or args.wind_chamber_id is not None
+                or args.provider_recovery_note is not None or args.full_detector_grid):
+            parser.error("C3-v5 permits only interactive --blocks L4A without recovery or wind")
+        if (args.light_chamber_id != "lt-aeon-dlpv" or not args.parent_dir or not args.out_dir
+                or not args.global_budget_file or not args.l1_certificate
+                or not args.l2_certificate or not args.transfer_certificate):
+            parser.error("C3-v5 requires lt-aeon-dlpv, parent, fresh output, registry and all three certificates")
+        if args.max_credits != C3_V5_CAP:
+            parser.error("C3-v5 requires exactly 130 credits")
+        if (tuple(args.recipes or ()) != C3_RECIPES or args.frames_per_observation != 1
+                or args.discard_frames or args.settling_wait_ms or args.probe_angle_deg != 30
+                or args.reference_mode != "auto" or args.paired_k_values != (1, 10, 12)
+                or args.seed != 20261218):
+            parser.error("C3-v5 requires the frozen nominal L4A settings and seed")
+    if args.l1_certificate is not None and not (c3_l2 or c3_l3 or c3_v4 or c3_v5):
+        parser.error("--l1-certificate is supported only for C3-v2, C3-v3, C3-v4 and C3-v5")
+    if args.l2_certificate is not None and not (c3_l3 or c3_v4 or c3_v5):
+        parser.error("--l2-certificate is supported only for C3-v3, C3-v4 and C3-v5")
+    if args.transfer_certificate is not None and not (c3_v4 or c3_v5):
+        parser.error("--transfer-certificate is supported only for C3-v4 and C3-v5")
     if dc and (blocks != ["L0"] or args.queue or args.wind_chamber_id is not None):
         parser.error(f"{revision} requires --blocks L0 only, without --queue or --wind-chamber-id")
     if c3:
@@ -224,8 +244,9 @@ def parse_args(argv=None) -> argparse.Namespace:
             if registered is not None and directory != registered.resolve():
                 parser.error("Live output outside the pilot directory requires --global-budget-file")
             args.global_budget_file = directory / GLOBAL_BUDGET_FILE
-        _pilot_module().require_live_budget(args.out_dir, args.light_chamber_id, args.global_budget_file)
-        live_recipes_allowed = (c3 or c3_l2 or c3_l3 or c3_v4) and tuple(args.recipes or ()) == C3_RECIPES
+        if not c3_v5:  # C3-v5 pins its exact campaign and full registry under the directory lock.
+            _pilot_module().require_live_budget(args.out_dir, args.light_chamber_id, args.global_budget_file)
+        live_recipes_allowed = (c3 or c3_l2 or c3_l3 or c3_v4 or c3_v5) and tuple(args.recipes or ()) == C3_RECIPES
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
                 or args.mock_slowdown != 1 or args.mock_hardware_profile not in (None, "default")
                 or args.mock_cv != .012 or (args.recipes and not live_recipes_allowed)):
@@ -250,7 +271,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                 parser.error("Live pilot canceled before login")
 
     if args.mock_hardware_profile is None:
-        args.mock_hardware_profile = "c3_lt_aeon_dlpv" if ((c3_l3 or c3_v4) and not live) else "default"
+        args.mock_hardware_profile = "c3_lt_aeon_dlpv" if ((c3_l3 or c3_v4 or c3_v5) and not live) else "default"
     args.blocks = blocks
     return args
 
@@ -260,6 +281,8 @@ def _qualified_complete(pilot, result) -> bool:
             or result.get("acquisition_status") != "complete"
             or result.get("wallet_reconciled") is not True):
         return False
+    if result.get("calibration_revision") == C3_V5_REVISION or "L4A" in result.get("selected", ()):
+        return pilot._l4a_complete(result)
     if "L0_DC" in result:
         return result["L0_DC"].get("screen_qualified") is True
     if result.get("calibration_revision") == C3_L2_REVISION and (

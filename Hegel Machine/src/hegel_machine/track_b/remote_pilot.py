@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import fcntl
 import hashlib
 import io
@@ -11,6 +12,7 @@ import math
 import os
 import platform
 import signal
+import shutil
 import statistics
 import sys
 import tempfile
@@ -152,6 +154,22 @@ C3_V4_EXPECTED_WALLET_BEFORE = 620
 C3_V4_PROBE_ANGLE_DEG = 30.0
 C3_V4_CONTRACT_VERSION = "optical-v1.1-c3-v4"
 C3_V4_WORKLOAD_VERSION = "workload-v1.1-c3-v4"
+C3_V5_REVISION = "C3-v5"
+C3_V5_CONTRACT_VERSION = "optical-v1.1-c3-v5"
+C3_V5_WORKLOAD_VERSION = "workload-v1.1-c3-v5"
+C3_V5_CAP = 130
+C3_V5_GROSS_CEILING = 1000
+C3_V5_NET_CEILING = 592
+C3_V5_MIN_WALLET_AFTER = 408
+C3_V5_EXPECTED_WALLET_BEFORE = 538
+C3_V5_PROBE_ANGLE_DEG = 30.0
+C3_V5_CAMPAIGN_DIR = Path(__file__).resolve().parents[4] / "workflow/02_p0_pilot"
+C3_V5_PRE_OPENING_S = 2.7091904080007225
+C3_V5_BOOT_S = 26.07837218901841
+C3_V5_REQUEST_S = 4.48349292103012
+C3_V5_FRAME_S = 0.11100581249957031
+C3_V5_INTERVENTION_S = 0.1380123029994138
+C3_V5_MOTION_S_PER_DEG = 0.009853960278754433
 C3_V4_REASON = (
     "Turn-13 post-result engineering amendment from two-session offline transfer certificate "
     "(sealed C3-v2 session ba5f554e-b861-4407-9020-33c3145d7f81 648/648 frames and sealed C3-v3 "
@@ -421,12 +439,36 @@ def _budget_lock(directory):
         os.close(fd)
 
 
-def _write_budget(path, directory_fd, data):
+class _CheckpointChanged(ValueError):
+    """An external write invalidated the locked C3-v5 reservation."""
+
+
+def _check_l4a_checkpoints(digests):
+    for path, expected in digests.items():
+        try:
+            if expected is None:
+                if os.path.lexists(path):
+                    raise ValueError("Unexpected child checkpoint")
+            else:
+                _pinned_history_bytes(path, expected)
+        except (OSError, ValueError) as exc:
+            raise _CheckpointChanged(f"C3-v5 checkpoint changed: {path.name}") from exc
+
+
+def _write_budget(path, directory_fd, data, *, checkpoints=None):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-    os.replace(stream.name, path)
+    try:
+        if checkpoints is not None:
+            _check_l4a_checkpoints(checkpoints)
+        os.replace(stream.name, path)
+    except BaseException:
+        Path(stream.name).unlink(missing_ok=True)
+        raise
+    if checkpoints is not None:
+        checkpoints[path] = _sha(data)
     os.fsync(directory_fd)
 
 
@@ -445,13 +487,20 @@ class CreditGuard:
     def __post_init__(self):
         if self.calibration_revision not in (
                 CALIBRATION_REVISION, *DC_REVISIONS,
-                C3_REVISION, C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION):
+                C3_REVISION, C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION, C3_V5_REVISION):
             raise ValueError("Unknown calibration revision")
         self.dc = self.calibration_revision in DC_REVISIONS
         self.c3_rev = self.calibration_revision == C3_REVISION
         self.c3_l2_rev = self.calibration_revision == C3_L2_REVISION
         self.c3_l3_rev = self.calibration_revision == C3_L3_REVISION
         self.c3_v4_rev = self.calibration_revision == C3_V4_REVISION
+        self.c3_v5_rev = self.calibration_revision == C3_V5_REVISION
+        if self.c3_v5_rev:
+            if self.provider_recovery_note is not None or self.cleanup_margin != 6.:
+                raise ValueError("C3-v5 requires 6 s cleanup and forbids recovery")
+            for source in (self.l1_certificate, self.l2_certificate, self.transfer_certificate):
+                if source and Path(source).is_symlink():
+                    raise ValueError("C3-v5 rejects certificate aliases")
         self.parent_calibration = {}
         self.c3_v2_parent_calibration = {}
         self.c3_v1_parent_calibration = {}
@@ -463,19 +512,19 @@ class CreditGuard:
         self.certified_l1_bundle = None
         self.certified_l2_bundle = None
         self.certified_transfer_bundle = None
-        if not (self.c3_l2_rev or self.c3_l3_rev or self.c3_v4_rev) and self.l1_certificate is not None:
-            raise ValueError("--l1-certificate is supported only for C3-v2, C3-v3 and C3-v4")
-        if not (self.c3_l3_rev or self.c3_v4_rev) and self.l2_certificate is not None:
-            raise ValueError("--l2-certificate is supported only for C3-v3 and C3-v4")
-        if not self.c3_v4_rev and self.transfer_certificate is not None:
-            raise ValueError("--transfer-certificate is supported only for C3-v4")
-        if self.c3_l2_rev or self.c3_l3_rev or self.c3_v4_rev:
+        if not (self.c3_l2_rev or self.c3_l3_rev or self.c3_v4_rev or self.c3_v5_rev) and self.l1_certificate is not None:
+            raise ValueError("--l1-certificate is supported only for C3-v2, C3-v3, C3-v4 and C3-v5")
+        if not (self.c3_l3_rev or self.c3_v4_rev or self.c3_v5_rev) and self.l2_certificate is not None:
+            raise ValueError("--l2-certificate is supported only for C3-v3, C3-v4 and C3-v5")
+        if not (self.c3_v4_rev or self.c3_v5_rev) and self.transfer_certificate is not None:
+            raise ValueError("--transfer-certificate is supported only for C3-v4 and C3-v5")
+        if self.c3_l2_rev or self.c3_l3_rev or self.c3_v4_rev or self.c3_v5_rev:
             if self.l1_certificate is None or not str(self.l1_certificate).strip():
                 raise ValueError(f"{self.calibration_revision} requires --l1-certificate")
             self.l1_certificate_path = Path(self.l1_certificate).resolve()
         else:
             self.l1_certificate_path = None
-        if self.c3_l3_rev or self.c3_v4_rev:
+        if self.c3_l3_rev or self.c3_v4_rev or self.c3_v5_rev:
             if self.l2_certificate is None or not str(self.l2_certificate).strip():
                 raise ValueError(f"{self.calibration_revision} requires --l2-certificate")
             self.l2_certificate_path = Path(self.l2_certificate).resolve()
@@ -483,9 +532,9 @@ class CreditGuard:
                 raise ValueError("--l1-certificate and --l2-certificate must point to distinct certificate files")
         else:
             self.l2_certificate_path = None
-        if self.c3_v4_rev:
+        if self.c3_v4_rev or self.c3_v5_rev:
             if self.transfer_certificate is None or not str(self.transfer_certificate).strip():
-                raise ValueError(f"{C3_V4_REVISION} requires --transfer-certificate")
+                raise ValueError(f"{self.calibration_revision} requires --transfer-certificate")
             self.transfer_certificate_path = Path(self.transfer_certificate).resolve()
             if self.transfer_certificate_path in (self.l1_certificate_path, self.l2_certificate_path):
                 raise ValueError(
@@ -503,6 +552,8 @@ class CreditGuard:
             raise ValueError(f"{C3_L3_REVISION} credit limit must be an integer from 1 to {C3_L3_CAP}")
         if self.c3_v4_rev and self.max_credits > C3_V4_CAP:
             raise ValueError(f"{C3_V4_REVISION} credit limit must be an integer from 1 to {C3_V4_CAP}")
+        if self.c3_v5_rev and self.max_credits > C3_V5_CAP:
+            raise ValueError("C3-v5 credit limit exceeds 130")
         if not math.isfinite(self.cleanup_margin) or self.cleanup_margin <= 0:
             raise ValueError("Invalid cleanup margin")
         self.committed = 0
@@ -547,6 +598,14 @@ class CreditGuard:
                                 l1_certificate_file=str(self.l1_certificate_path),
                                 l2_certificate_file=str(self.l2_certificate_path),
                                 transfer_certificate_file=str(self.transfer_certificate_path))
+        if self.c3_v5_rev:
+            self.lineage.update(
+                amendment_reason="Turn 15 nominal routine timing and packed one-second screen only.",
+                c3_v5_gross_ceiling=C3_V5_GROSS_CEILING, c3_v5_net_ceiling=C3_V5_NET_CEILING,
+                c3_v5_min_wallet_credits=C3_V5_MIN_WALLET_AFTER,
+                l1_certificate_file=str(self.l1_certificate_path),
+                l2_certificate_file=str(self.l2_certificate_path),
+                transfer_certificate_file=str(self.transfer_certificate_path))
         if self.calibration_revision == DC_RECOVERY_REVISION and self.provider_recovery_note is not None:
             if not isinstance(self.provider_recovery_note, str) or not self.provider_recovery_note.strip():
                 raise ValueError("Expected a non-empty --provider-recovery-note")
@@ -559,6 +618,15 @@ class CreditGuard:
         root = Path(directory).resolve()
         parent = Path(parent_dir).resolve() if parent_dir is not None else None
         self.parent_root = parent
+        if self.c3_v5_rev:
+            if (mode not in ("live", "dry-run") or not parent or not global_budget_file or light != "lt-aeon-dlpv" or wind is not None
+                    or root != parent.parent / "live_lt_aeon_dlpv_c3_v5"
+                    or parent.name != "live_lt_aeon_dlpv_c3_v4"
+                    or Path(global_budget_file).resolve() != parent.parent / GLOBAL_BUDGET_FILE
+                    or any(Path(p).is_symlink() for p in (parent_dir, directory, global_budget_file))):
+                raise ValueError("C3-v5 requires its canonical sibling, registry, parent and chamber")
+            if (mode == "live") != (parent.parent == C3_V5_CAMPAIGN_DIR):
+                raise ValueError("C3-v5 requires the registered live campaign or an isolated offline copy")
         if self.dc and mode == "live":
             if self.calibration_revision != DC_RECOVERY_REVISION:
                 raise BudgetStop("Historical DC revisions are permanently locked")
@@ -588,7 +656,7 @@ class CreditGuard:
                 raise ValueError("Live C3-v4 requires lt-aeon-dlpv")
         if (self.dc or self.c3_rev or self.c3_l2_rev or self.c3_l3_rev or self.c3_v4_rev) and mode == "dry-run" and global_budget_file is None:
             raise ValueError(f"{self.calibration_revision} dry runs require an isolated --global-budget-file")
-        if mode == "live":
+        if mode == "live" and not self.c3_v5_rev:
             global_budget_file = require_live_budget(root, light, global_budget_file)
         elif global_budget_file is None and parent is not None:
             global_budget_file = root.parent / GLOBAL_BUDGET_FILE
@@ -635,7 +703,11 @@ class CreditGuard:
         with ExitStack() as locks:
             if self.global_path:
                 self.global_fd = locks.enter_context(_budget_lock(self.global_path.parent))
-            if parent:
+            if self.c3_v5_rev:
+                self._check_l4a_siblings()
+                _bind_c3_v5_parent(self, parent)
+                self._l4a_checkpoints = {self.global_path: C3_V5_REGISTRY_SHA256, self.path: None}
+            elif parent:
                 parent_opts = ({"c3": True} if self.c3_rev
                                else {"c3_l2": True} if self.c3_l2_rev
                                else {"c3_l3": True} if self.c3_l3_rev
@@ -882,6 +954,8 @@ class CreditGuard:
                     )
             self.dir_fd = (self.global_fd if self.global_path and self.global_path.parent == root
                            else locks.enter_context(_budget_lock(root)))
+            if self.c3_v5_rev and any(root.iterdir()):
+                raise BudgetStop("C3-v5 requires fresh output and forbids resume")
             self.state = dict(protocol=PROTOCOL_ID, mode=mode, light=light, wind=wind, **self.lineage)
             if self.path.exists():
                 state = json.loads(self.path.read_text(encoding="utf8"))
@@ -1055,7 +1129,20 @@ class CreditGuard:
                 previous = _c3_v3_materialized_state(self, previous)
             elif self.c3_v4_rev:
                 previous = _c3_v4_materialized_state(self, previous)
+            elif self.c3_v5_rev:
+                if (not self.available("L4A")
+                        or self.lineage["expected_wallet_before_generation"] != C3_V5_EXPECTED_WALLET_BEFORE):
+                    raise BudgetStop("C3-v5 requires an unused 130-credit slot and the 870/462 ledger")
+                previous = _c3_v5_materialized_state(self, previous)
             yield previous
+
+    def _check_l4a_siblings(self):
+        """Check even unregistered siblings under the campaign lock."""
+        if self.global_path.parent == C3_V5_CAMPAIGN_DIR and _l4a_mirror_destination().exists():
+            raise BudgetStop("C3-v5 already has an archived reservation")
+        for checkpoint in self.global_path.parent.glob(f"*/{BUDGET_FILE}"):
+            if json.loads(checkpoint.read_bytes()).get("calibration_revision") == C3_V5_REVISION:
+                raise BudgetStop("C3-v5 has already been reserved in this campaign")
 
     def _index_reservations(self, directory, state):
         # The original, unversioned Run 1 counts toward gross and net only.
@@ -1070,7 +1157,8 @@ class CreditGuard:
                  or (revision == C3_REVISION and block == "L1")
                  or (revision == C3_L2_REVISION and block == "L2")
                  or (revision == C3_L3_REVISION and block == "L3")
-                 or (revision == C3_V4_REVISION and block == "L3"))
+                 or (revision == C3_V4_REVISION and block == "L3")
+                 or (revision == C3_V5_REVISION and block == "L4A"))
                     and owners and directory not in owners):
                 raise ValueError(f"Duplicate {block} reservations for one calibration revision")
             owners[directory] = reserved
@@ -1122,7 +1210,12 @@ class CreditGuard:
         self.registry = dict(protocol=PROTOCOL_ID, mode=mode, generations={})
         original = self.parent_calibration.get("global_budget_file")
         extended = self.dc or self.c3_rev or self.c3_l2_rev or self.c3_l3_rev or self.c3_v4_rev
-        if self.global_path.exists():
+        if self.c3_v5_rev:
+            # The pinned registry contains absolute historical keys. Read the
+            # sibling files just verified against the mirror, including on replay.
+            self.registry = _read_registry(self.global_path, "live")
+            self.registry["mode"] = mode
+        elif self.global_path.exists():
             # A byte-for-byte copy of the parent's registry may seed a DC/C3
             # rehearsal. Never change modes on the original or an alias.
             if (extended and mode == "dry-run" and original and not self.global_path.samefile(original)
@@ -1184,7 +1277,10 @@ class CreditGuard:
                         or archived_grand.get("state_sha256") != self.dc_parent_calibration.get("parent_state_sha256")):
                     raise ValueError("Missing or changed L0-v2.1 ancestor in global budget")
         generations = self.registry["generations"]
-        if parent:
+        if self.c3_v5_rev:
+            entry = next(e for key, e in generations.items() if Path(key).name == parent.name)
+            entry["manifest_sha256"] = self.lineage["parent_manifest_sha256"]
+        elif parent:
             data = (parent / BUDGET_FILE).read_bytes()
             state = json.loads(data)
             generations.setdefault(str(parent), dict(
@@ -1204,7 +1300,8 @@ class CreditGuard:
         self.other_gross = self.other_net = 0
         self._reset_refunds.clear()
         for directory, entry in generations.items():
-            path = Path(directory) / BUDGET_FILE
+            generation = self.global_path.parent / Path(directory).name if self.c3_v5_rev else Path(directory)
+            path = generation / BUDGET_FILE
             data = path.read_bytes()
             state = json.loads(data)
             if (entry["state_sha256"] != _sha(data)
@@ -1218,7 +1315,7 @@ class CreditGuard:
                 if "manifest_sha256" in entry:
                     raise ValueError("An archived generation cannot be resumed")
                 continue
-            if "manifest_sha256" in entry and Path(directory) != parent:
+            if not self.c3_v5_rev and "manifest_sha256" in entry and Path(directory) != parent:
                 archived, _ = _parent_lineage(Path(directory), mode, self.global_path, dc=extended)
                 if archived["parent_manifest_sha256"] != entry["manifest_sha256"]:
                     raise ValueError("Registered parent manifest has changed")
@@ -1253,6 +1350,13 @@ class CreditGuard:
                     effective_gross_reserved=self.effective_gross_reserved)
 
     def check_wallet(self, balance, duration):
+        if self.c3_v5_rev:
+            if (type(balance) is not int or balance != C3_V5_EXPECTED_WALLET_BEFORE
+                    or duration != C3_V5_CAP or balance - duration < C3_V5_MIN_WALLET_AFTER
+                    or self.committed or self.wallet_delta):
+                raise BudgetStop("C3-v5 requires exactly 538 credits before its single reservation")
+            self._l4a_wallet_checked = True
+            return
         if balance < duration:
             raise BudgetStop("Wallet cannot fund the planned reservation")
         if self.dc and "expected_wallet_before_generation" in self.lineage:
@@ -1303,7 +1407,7 @@ class CreditGuard:
         return previous
 
     def persist(self):
-        if self.path is None:
+        if self.path is None or (self.c3_v5_rev and not self.committed):
             return
         self.state.update(reserved_credits=self.committed, wallet_delta=self.wallet_delta,
                           by_block=dict(self.by_block), redirected_wind_seconds=self.redirect,
@@ -1317,8 +1421,10 @@ class CreditGuard:
             self.registry.update(global_gross_reserved=self.state["global_gross_reserved"],
                                  global_net_spent=self.state["global_net_spent"],
                                  global_gross_ceiling=GLOBAL_CEILING, global_net_ceiling=GLOBAL_CEILING)
-            _write_budget(self.global_path, self.global_fd, _encode(self.registry, 2).encode())
-        _write_budget(self.path, self.dir_fd, data)
+            _write_budget(self.global_path, self.global_fd, _encode(self.registry, 2).encode(),
+                          checkpoints=self._l4a_checkpoints if self.c3_v5_rev else None)
+        _write_budget(self.path, self.dir_fd, data,
+                      checkpoints=self._l4a_checkpoints if self.c3_v5_rev else None)
 
     def limit(self, block):
         if self.dc:
@@ -1331,6 +1437,10 @@ class CreditGuard:
             return C3_L3_CAP if block == "L3" else 0
         if self.c3_v4_rev:
             return C3_V4_CAP if block == "L3" else 0
+        if self.c3_v5_rev:
+            return C3_V5_CAP if block == "L4A" else 0
+        if block == "L4A":
+            return 0
         if self.redirect and block in ("W1", "W2"):
             return 0
         return CAPS[block] + (self.redirect if block == "Reserve" else 0)
@@ -1352,6 +1462,15 @@ class CreditGuard:
         return bool(self.by_block.get("L3") or "L3" in self.revision_blocks.get(revision, {}))
 
     def available(self, block):
+        if self.c3_v5_rev:
+            if (block != "L4A" or self.max_credits != C3_V5_CAP or self.committed or self.wallet_delta
+                    or self.by_block.get("L4A") or self.revision_blocks.get(C3_V5_REVISION)
+                    or self.other_gross != 870 or self.other_net != 462
+                    or self.provider_reset_refunded_credits != 120
+                    or self.other_gross + C3_V5_CAP > C3_V5_GROSS_CEILING
+                    or self.other_net + C3_V5_CAP > C3_V5_NET_CEILING):
+                return 0
+            return C3_V5_CAP
         if block == "L0" and self.l0_reserved() and not self._queued_l0:
             return 0
         if self.dc:
@@ -1397,6 +1516,11 @@ class CreditGuard:
                           self._global_headroom()))
 
     def commit(self, block, amount, *, queue=False):
+        if self.c3_v5_rev and (
+                queue or block != "L4A" or amount != C3_V5_CAP or self.path is None
+                or not getattr(self, "_l4a_wallet_checked", False)
+                or not getattr(self, "_l4a_admitted", False)):
+            raise BudgetStop("C3-v5 requires one admitted interactive L4A reservation")
         # Queue quotes accrue within one invocation under the same lock.
         if self.dc and (queue or block != "L0" or amount != DC_CAP):
             raise BudgetStop(f"{self.calibration_revision} permits one interactive 60-credit L0 reservation")
@@ -1516,7 +1640,8 @@ class LiveChamberAdapter:
             raise CalibrationStop("Chamber, availability, configuration or mode mismatch")
         return {"chamber_id": chamber_id, "model": data["chamber_model"], "mode": mode,
                 "config": config, "config_version": "1.1",
-                "codebase_version": data.get("codebase_version")}
+                "codebase_version": data.get("codebase_version"), "chamber_state": data["chamber_state"],
+                "idle": "session" in data and data["session"] is None}
 
     @contextmanager
     def session(self, chamber_id, config, duration):
@@ -1727,7 +1852,7 @@ class MockChamberAdapter:
             if self.dc:
                 self.now = min(self.now, self.deadline_ts)
         return dict(chamber_id=chamber_id, model=MODELS[config], config=config,
-                    config_version="1.1", codebase_version="offline-mk2",
+                    config_version="1.1", codebase_version="offline-mk2", chamber_state="ready", idle=True,
                     mode="queue" if queue else "interactive")
 
     @contextmanager
@@ -1775,8 +1900,13 @@ class _MockSession(lab.Chamber):
         self.owner.now = max(self.owner.now, min(self.end, self.owner.now + .1))
         refund = max(0, math.floor(self.end - self.owner.now))
         self.owner.balance += refund
-        self.owner.history.append(dict(session_id=self.session_id,
-                                       amount=-round(self.end - self.start) + refund))
+        reserved = round(self.end - self.start)
+        if getattr(self.owner, "l4a", False):
+            self.owner.history.extend([
+                dict(session_id=self.session_id, kind="charge", amount=-reserved),
+                dict(session_id=self.session_id, kind="reconciliation", amount=refund)])
+        else:
+            self.owner.history.append(dict(session_id=self.session_id, amount=-reserved + refund))
 
     def _advance(self, seconds):
         if self.owner.now + seconds > self.deadline:
@@ -1904,6 +2034,9 @@ class _MockSession(lab.Chamber):
             inp[f"diode_ir_{i}"], inp[f"diode_vis_{i}"] = 2, 1
             inp[f"t_ir_{i}"] = inp[f"t_vis_{i}"] = 3
             inp[f"pol_{i}"] += .09 * frame.pop(f"dir{i}")
+        if self.owner.c3_profile and any(self.owner.current_label == label for label, _ in _L4A_STREAMS):
+            for name in _L4A_UPSTREAM:
+                frame[name] = inp[name]
         inp["v_c"] = inp["v_angle_1"] = inp["v_angle_2"] = 5
         sim = self.owner.optics
         raw = dict(zip(sim.outputs_names, sim.simulate_from_inputs(inp), strict=True))
@@ -2034,6 +2167,7 @@ class Pilot:
         self.c3 = (guard.c3_rev or guard.c3_l2_rev or getattr(guard, "c3_l3_rev", False)
                    or getattr(guard, "c3_v4_rev", False)
                    or self.probe_angle_deg != 45 or max(self.paired_k_values) >= 10)
+        self.c3_v5 = getattr(guard, "c3_v5_rev", False)
         self.branch_aware = contract.get("reference_strategy") == "ir_3_branch_aware"
         self.rng = np.random.default_rng(seed)
         self.queue = queue
@@ -2051,6 +2185,7 @@ class Pilot:
         self._pending_l3_tail_estimate_s = 0.0
         if isinstance(adapter, MockChamberAdapter):
             adapter.dc = guard.dc
+            adapter.l4a = self.c3_v5
         if guard.dc:
             self.dc_plan = _dc_plan()
             self.dc_frames = {}
@@ -2058,8 +2193,9 @@ class Pilot:
 
     def _estimate(self, instructions, *, initial_positions=None):
         positions = (self.positions if initial_positions is None else initial_positions).copy()
-        is_c3_l3_or_v4 = getattr(self.guard, "c3_l3_rev", False) or getattr(self.guard, "c3_v4_rev", False)
-        seconds = self.t_request + (0. if is_c3_l3_or_v4 else .05)
+        calibrated_request = (getattr(self.guard, "c3_l3_rev", False)
+                              or getattr(self.guard, "c3_v4_rev", False) or self.c3_v5)
+        seconds = self.t_request + (0. if calibrated_request else .05)
         if self.guard.dc:
             # No motion or waits. Allow 0.50 s for settings across both submissions.
             frames = sum(op[1] for op in instructions if op[0] == "measure")
@@ -2144,9 +2280,112 @@ class Pilot:
             plan.append(command)
         return plan, excluded
 
+    def _admit_l4a(self, stage):
+        """Price the complete pending suffix with the same cursors used by dispatch."""
+        if len(self.l4a_plans) != 4 or not 0 <= self.l4a_next < 4:
+            raise CalibrationStop("C3-v5 requires exactly four submissions")
+        positions = self.positions.copy()
+        prices = {}
+        for i in range(self.l4a_next, 4):
+            label, plan = self.l4a_plans[i]
+            _validate_l4a_plan(i, label, plan)
+            estimate, positions = self._estimate(plan, initial_positions=positions)
+            prices[label] = estimate if math.isfinite(estimate) else None
+            if i == self.l4a_next:
+                current = (estimate, positions.copy())
+        # At commit and opening, elapsed preflight is already on the clock.
+        opening = (C3_V5_PRE_OPENING_S + C3_V5_BOOT_S if stage == "preflight"
+                   else C3_V5_BOOT_S if stage in ("commit", "opening") else 0.)
+        valid = all(p is not None and 0 < p < HTTP_TIMEOUT_S for p in prices.values())
+        required = sum(prices.values()) + opening + self.guard.cleanup_margin if valid else None
+        record = dict(stage=stage, next_request=self.l4a_next, estimates_s=prices,
+                      initial_positions=self.positions.copy(), opening_s=opening, required_s=required)
+        self.results["L4A"].setdefault("admission", []).append(record)
+        self._check_l4a_remaining()
+        return current
+
+    def _check_l4a_remaining(self):
+        """Use the latest clock and the entire priced suffix, including cleanup."""
+        record = self.results["L4A"]["admission"][-1]
+        required = record["required_s"]
+        now = self.adapter.clock()
+        remaining = self.adapter.cleanup_ts - now
+        margin = remaining - required if required is not None and math.isfinite(remaining) else None
+        admitted = margin is not None and margin >= 0 and remaining <= C3_V5_CAP
+        record.update(remaining_s=remaining if math.isfinite(remaining) else None, margin_s=margin,
+                      admitted=admitted)
+        if not admitted:
+            record["reason"] = "request watchdog" if required is None else "remaining time including cleanup"
+            raise BudgetStop(f"L4A {record['stage']} refused by {record['reason']}")
+        return now
+
+    def _observe_l4a_latency(self, instructions, data):
+        """Account for both axes between reads, including intermediate reversals."""
+        pos = self.positions.copy()
+        frames = []
+        travel = waits = 0.
+        writes = motors = 0
+        for op, *args in instructions:
+            if op == "set":
+                name, value = args
+                writes += 1
+                if name in pos:
+                    motors += 1
+                    travel += abs(value - pos[name])
+                    pos[name] = value
+            elif op == "wait":
+                waits += args[0] / 1000
+            else:
+                frames.append((travel, waits, .005 * writes + .05 * motors, bool(writes)))
+                frames.extend([(0., 0., 0., False)] * (args[0] - 1))
+                writes = motors = 0
+                travel = waits = 0.
+        if len(frames) != len(data) or not frames:
+            raise CalibrationStop("Invalid L4A latency inputs")
+        raw = self.last_wall - _duration(data)
+        first_travel, first_wait, setup, changed = frames[0]
+        unseen = (setup + first_wait + first_travel * self.t_motion_per_deg
+                  + (self.t_intervention_frame if changed else self.t_frame))
+        corrected = max(0., raw - unseen)
+        self.t_request = max(self.t_request_floor, self.t_request, raw - first_wait)
+        no_int, stationary, moving = [], [], []
+        for dt, (distance, delay, overhead, changed) in zip(np.diff(data.timestamp), frames[1:]):
+            if delay:
+                continue
+            if distance:
+                moving.append((distance, dt - overhead))
+            elif changed:
+                stationary.append(float(dt))
+            else:
+                no_int.append(float(dt))
+        if no_int:
+            self.t_frame = max(self.t_frame_floor, self.t_frame, statistics.median(no_int))
+        if stationary:
+            self.t_intervention_frame = max(self.t_intervention_frame_floor, self.t_intervention_frame,
+                                            statistics.median(stationary))
+        motion = None
+        if moving:
+            motion = float(sum(max(0., dt - self.t_intervention_frame) for _, dt in moving)
+                           / sum(distance for distance, _ in moving))
+            self.t_motion_per_deg = max(self.t_motion_per_deg_floor, self.t_motion_per_deg, motion)
+        self.last_request_overhead_s = corrected
+        self.l4a_latency = dict(
+            travel_deg=sum(x[0] for x in frames), travel_before_row_deg=[x[0] for x in frames],
+            programmed_wait_s=sum(x[1] for x in frames), operations=len(instructions),
+            wall_minus_span_s=raw, corrected_request_overhead_s=corrected,
+            admission_request_s=self.t_request, motion_s_per_deg=motion,
+            admission_motion_s_per_deg=self.t_motion_per_deg,
+            admission_frame_s=self.t_frame, admission_intervention_frame_s=self.t_intervention_frame)
+        for name, samples in (("no_intervention", no_int), ("stationary_intervention", stationary)):
+            self.l4a_latency[name + "_median_s"] = statistics.median(samples) if samples else None
+            self.l4a_latency[name + "_mean_s"] = statistics.mean(samples) if samples else None
+
     def _observe_latency(self, instructions, data):
         """Update request and frame costs independently of programmed waits."""
         if self.queue:
+            return
+        if self.c3_v5:
+            self._observe_l4a_latency(instructions, data)
             return
         span = _duration(data) if data is not None else 0.
         # A wait before the first read or after the last read is invisible
@@ -2260,7 +2499,7 @@ class Pilot:
 
     def acquire(self, label, instructions):
         data, excluded = self._acquire_raw(label, instructions)
-        if data is not None and self.config == "standard" and self.block != "L0":
+        if not self.c3_v5 and data is not None and self.config == "standard" and self.block != "L0":
             _check_operational_rows(self, label, data, excluded)
         if excluded:
             return data.drop(index=excluded).reset_index(drop=True)
@@ -2271,16 +2510,23 @@ class Pilot:
         if self.queue:
             self.last_rgb = None  # The next submission opens a fresh chamber.
             self.commanded_settings = {}
-        self.check_deadline()
+        if not self.c3_v5:  # L4A records the entire pending suffix even on a late opening.
+            self.check_deadline()
         instructions, excluded = self._operational_plan(instructions)
         validate(self.config, instructions)
         if getattr(self.guard, "c3_v4_rev", False):
             _assert_c3_v4_b255_only_instructions(label, instructions, self.commanded_settings)
-        estimate, positions = self._estimate(instructions)
+        if self.c3_v5:
+            if self.queue or self.block != "L4A" or excluded or not _prereq_ready(self.results, self.block):
+                raise CalibrationStop("Invalid C3-v5 dispatch scope")
+            _validate_l4a_plan(self.l4a_next, label, instructions)
+            estimate, positions = self._admit_l4a("dispatch")
+        else:
+            estimate, positions = self._estimate(instructions)
         if getattr(self.guard, "c3_v4_rev", False) and estimate >= HTTP_TIMEOUT_S:
             raise BudgetStop(f"Planned submission {label} exceeds 60 s SDK watchdog")
         tail_est = getattr(self, "_pending_l3_tail_estimate_s", 0.0) if getattr(self.guard, "c3_v4_rev", False) else 0.0
-        if not self.guard.fits(self.remaining(), estimate + tail_est):
+        if not self.c3_v5 and not self.guard.fits(self.remaining(), estimate + tail_est):
             raise BudgetStop(f"Insufficient time for {label} plus cleanup")
         batch = (self.adapter.protocol(self.chamber_id, self.config) if self.queue
                  else self.chamber.new_batch())
@@ -2304,10 +2550,15 @@ class Pilot:
             context["discarded_rows"] = excluded
         self.custody.log("dispatch", **context, instructions=batch.instructions,
                          retries=0, quote=quote, estimate_s=estimate, remaining_s=self.remaining())
-        start = self.adapter.clock()
+        if self.c3_v5:
+            if batch.instructions != _l4a_wire_instructions(instructions):
+                raise CalibrationStop("L4A SDK batch disagrees with admitted commands")
+            estimate, positions = self._admit_l4a("after_logging")
+        else:
+            start = self.adapter.clock()
+            if not self.guard.fits(self.remaining(), max(estimate + tail_est, quote or 0)):
+                raise BudgetStop("Cleanup margin reached during logging")
         metadata = {}
-        if not self.guard.fits(self.remaining(), max(estimate + tail_est, quote or 0)):
-            raise BudgetStop("Cleanup margin reached during logging")
         self._pending_l3_tail_estimate_s = 0.0
         if isinstance(self.adapter, MockChamberAdapter):
             self.adapter.current_label = label
@@ -2318,6 +2569,10 @@ class Pilot:
             context["experiment_id"] = job_id
             self.custody.log("queued", **context)
             data, metadata = self.adapter.download(job_id)
+        elif self.c3_v5:
+            start = self._check_l4a_remaining()
+            self.l4a_next += 1
+            data = self.adapter.call(batch.submit)
         elif len(instructions) == 1 and instructions[0][0] == "measure":
             data = self.adapter.call(self.chamber.measure, instructions[0][1], delay=0)
         elif len(instructions) == 1 and instructions[0][0] == "set":
@@ -2348,6 +2603,9 @@ class Pilot:
             self.check_deadline()
             return None, []
         if isinstance(data, tuple) and data:
+            if self.c3_v5 and len(data) > 1 and isinstance(data[1], dict):
+                metadata = {k: data[1][k] for k in ("chamber_id", "chamber_config", "config_version",
+                                                    "session_id", "model") if k in data[1]}
             data = data[0]
         if not isinstance(data, pd.DataFrame):
             raise CalibrationStop("Invalid measurement reply")
@@ -2356,6 +2614,14 @@ class Pilot:
         self.custody.count += 1
         self.custody.log("received", **context, raw=name, sha256=self.custody.files[name],
                          rows=len(data), elapsed_s=self.last_wall, metadata=metadata)
+        if self.c3_v5:
+            out = self.results["L4A"]
+            out.setdefault("received_rows", []).append(len(data))
+            if (metadata.get("session_id", self.session_id) != self.session_id
+                    or metadata.get("model", MODELS["standard"]) != MODELS["standard"]):
+                raise CalibrationStop("L4A response metadata mismatch")
+            if not 0 < self.last_wall < HTTP_TIMEOUT_S:
+                raise BudgetStop("L4A invalid request wall time or watchdog timeout")
         if self.guard.dc:
             _dc_headroom(self, label, data)
         self.check_deadline()
@@ -2363,6 +2629,8 @@ class Pilot:
                 or metadata.get("chamber_config", self.config) != self.config
                 or str(metadata.get("config_version", "1.1")) != "1.1"):
             raise CalibrationStop("Queue hardware metadata mismatch")
+        if self.c3_v5:
+            _check_l4a_readback(self, label, instructions, data, raw_csv=self.custody.root / name)
         required = ([*OPTICAL_CHANNELS, "angle_1", "angle_1_digital", "angle_2_digital",
                      *RGB, "current_ls"]
                     if self.config == "standard" else ["pressure_ambient", "pressure_downwind"])
@@ -2380,7 +2648,7 @@ class Pilot:
                 _assert_c3_v4_b255_only_dataframe(label, data)
         if self.guard.dc:
             _check_dc_readback(data, self.dc_plan[label]["cells"])
-        elif self.config == "standard":
+        elif self.config == "standard" and not self.c3_v5:
             # Validate delivered spectrum, detector settings, fixed reference
             # settings and polarizer command readbacks against every planned cell.
             tracked = dict(self.commanded_settings)
@@ -2424,7 +2692,12 @@ class Pilot:
         self._observe_latency(instructions, data)
         if not self.queue:
             self.positions = positions
-        self.block_submissions.append(_submission_timing_record(label, data, estimate, self.last_wall, self.config))
+        if self.c3_v5:
+            record = dict(label=label, rows=len(data), estimate_s=estimate, wall_s=self.last_wall,
+                          device_span_s=_duration(data), timestamps=data.timestamp.tolist(), **self.l4a_latency)
+        else:
+            record = _submission_timing_record(label, data, estimate, self.last_wall, self.config)
+        self.block_submissions.append(record)
         return data.reset_index(drop=True), excluded
 
     def _start_block(self, block, chamber_id, config):
@@ -2462,11 +2735,29 @@ class Pilot:
                 float(self.t_intervention_frame) if self.t_intervention_frame is not None else None
             )
             self.t_motion_per_deg_floor = float(self.t_motion_per_deg)
+        if self.c3_v5:
+            if block != "L4A" or config != "standard":
+                raise CalibrationStop("C3-v5 timing is limited to L4A")
+            self.t_request = self.t_request_floor = C3_V5_REQUEST_S
+            self.t_frame = self.t_frame_floor = C3_V5_FRAME_S
+            self.t_intervention_frame = self.t_intervention_frame_floor = C3_V5_INTERVENTION_S
+            self.t_motion_per_deg = self.t_motion_per_deg_floor = C3_V5_MOTION_S_PER_DEG
+            self.l4a_next = 0
+            self.l4a_plans = _build_l4a_plans(self.results["operating_contract"])
+            self.results["L4A"]["planning_floors"] = dict(
+                request_s=self.t_request, frame_s=self.t_frame, intervention_frame_s=self.t_intervention_frame,
+                motion_s_per_degree=self.t_motion_per_deg, cleanup_s=self.guard.cleanup_margin,
+                pre_opening_s=C3_V5_PRE_OPENING_S, boot_s=C3_V5_BOOT_S)
         self.last_device_time = -math.inf
         self.session_id = None
 
     def execute(self, block, chamber_id, config, action):
         """One fresh reservation. The SDK stops the chamber before wallet inspection."""
+        if self.c3_v5 or block == "L4A" or action is optical_l4a:
+            if (not self.c3_v5 or block != "L4A" or self.queue or config != "standard"
+                    or chamber_id != "lt-aeon-dlpv" or action is not optical_l4a
+                    or not _prereq_ready(self.results, block) or self.results.get("blocks")):
+                raise ValueError("C3-v5 requires a single interactive standard L4A action")
         if self.guard.dc and (block != "L0" or self.queue or action is not optical_dc):
             raise ValueError(f"{self.guard.calibration_revision} permits only the interactive L0 screen")
         if self.guard.c3_rev and (block != "L1" or self.queue or config != "standard" or action is not optical_grid):
@@ -2486,6 +2777,8 @@ class Pilot:
         if block in ("L1", "L2", "L3", "L4") and not _prereq_ready(self.results, block):
             raise CalibrationStop(f"Qualified {REQUIRES[block]} required before {block}")
         start = self.adapter.clock()
+        if self.c3_v5:
+            start = getattr(self, "preflight_start", start)
         self._start_block(block, chamber_id, config)
         record = self.results["blocks"].setdefault(block, {"attempts": []})
         attempt = {"action": action.__name__, "chamber_id": chamber_id, "status": "interrupted"}
@@ -2499,12 +2792,22 @@ class Pilot:
         try:
             if cap <= self.guard.cleanup_margin:
                 raise BudgetStop("No remaining block or pilot budget for acquisition and cleanup")
-            self.check_deadline()
-            before = self.adapter.wallet()
+            if self.c3_v5:
+                self._admit_l4a("preflight")
             duration = cap
-            self.guard.check_wallet(before, duration)
+            if not self.c3_v5:
+                self.check_deadline()
+                before = self.adapter.wallet()
+                self.guard.check_wallet(before, duration)
             self.check_deadline()
-            info = self.adapter.inspect(chamber_id, config, self.queue)
+            try:
+                info = self.adapter.inspect(chamber_id, config, self.queue)
+            except (Exception, KeyboardInterrupt) as exc:
+                if self.c3_v5:
+                    attempt["inspection_error"] = type(exc).__name__
+                    self.custody.log("inspection_failed", block=block, chamber_id=chamber_id,
+                                     config=config, reason=attempt["inspection_error"])
+                raise
             self.custody.log("inspection", block=block, **info)
             self.check_deadline()
             if self.queue:
@@ -2513,17 +2816,42 @@ class Pilot:
             else:
                 if duration < 60:
                     raise BudgetStop("Fewer than 60 reservable seconds")
+                if self.c3_v5:
+                    expected = dict(chamber_id=chamber_id, config=config, config_version="1.1",
+                                    model=MODELS[config], mode="interactive", chamber_state="ready", idle=True)
+                    if any(info.get(key) != value for key, value in expected.items()):
+                        raise CalibrationStop("L4A requires a ready, idle standard v1.1 chamber")
+                    before = self.adapter.wallet()
+                    self.guard.check_wallet(before, duration)
+                    self.guard._check_l4a_siblings()
+                    _verify_c3_v5_history(self.guard)
+                    if not _prereq_ready(self.results, block):
+                        raise CalibrationStop("L4A inherited scope changed during preflight")
+                    self._admit_l4a("commit")
+                    self.guard._l4a_admitted = True
                 self.guard.commit(block, duration)
-                opening = self.adapter.clock()
-                attempt["pre_opening_s"] = opening - start
                 attempt["opening_duration_s"] = duration
+                if not self.c3_v5:
+                    opening = self.adapter.clock()
+                    attempt["pre_opening_s"] = opening - start
                 self.custody.log("opening", block=block, duration=duration, **info)
-                self.check_deadline()
+                if self.c3_v5:
+                    _verify_c3_v5_history(self.guard, after_reservation=True)
+                    try:
+                        self._admit_l4a("opening")
+                        _check_l4a_checkpoints(self.guard._l4a_checkpoints)
+                        opening = self._check_l4a_remaining()
+                    except BudgetStop:
+                        attempt["opening_refused"] = True
+                        raise
+                    attempt["pre_opening_s"] = opening - start
+                else:
+                    self.check_deadline()
                 self.opening_duration = duration
                 with self.adapter.session(chamber_id, config, duration) as chamber:
                     self.opening_duration = 0
                     attempt["session_boot_s"] = self.adapter.clock() - opening
-                    if (block == "L0" or (self.guard.c3_rev and block == "L1")
+                    if (self.c3_v5 or block == "L0" or (self.guard.c3_rev and block == "L1")
                             or (self.guard.c3_l2_rev and block == "L2")
                             or ((getattr(self.guard, "c3_l3_rev", False) or getattr(self.guard, "c3_v4_rev", False)) and block == "L3")
                             or (config == "standard" and "session_boot_s" not in self.results)):
@@ -2538,12 +2866,20 @@ class Pilot:
                     if (chamber.config != config or chamber.chamber_id != chamber_id
                             or str(chamber.config_version) != "1.1" or chamber.model != MODELS[config]):
                         raise CalibrationStop("Session metadata mismatch")
-                    if not self.guard.dc:  # DC first records admission even if A cannot fit.
+                    if self.c3_v5 and (not self.session_id or self.session_id in self.results["parent_session_ids"]):
+                        raise CalibrationStop("Missing or reused L4A session")
+                    if not self.guard.dc and not self.c3_v5:  # DC and L4A record admission first.
                         self.check_deadline()
-                    action(self)
-                    self.check_deadline()
+                    try:
+                        action(self)
+                        self.check_deadline()
+                    finally:
+                        if self.c3_v5:
+                            attempt["release_started_s"] = self.adapter.clock() - start
             attempt["status"] = "complete"
         except (BudgetStop, CalibrationStop) as exc:
+            if "inspection_error" in attempt:
+                raise
             attempt.update(status="partial", reason=str(exc))
             if block == "L0" and isinstance(exc, BudgetStop) and "L0" in self.results:
                 self.results["L0"]["optional_probes"].setdefault("blue_192", {"status": "skipped_time_budget"})
@@ -2555,11 +2891,17 @@ class Pilot:
             self.adapter.deadline_ts = self.adapter.cleanup_ts
             try:
                 delta = before - self.adapter.wallet() if before is not None else 0
-            except Exception:
+            except BaseException as exc:
+                if not self.c3_v5 and not isinstance(exc, Exception):
+                    raise
+                if self.c3_v5:
+                    self.results["L4A"]["release_wallet_unavailable"] = True
                 attempt.update(status="interrupted", reason="Wallet reconciliation failed")
                 raise
             finally:
                 attempt["elapsed_s"] = self.adapter.clock() - start
+                if self.c3_v5 and "release_started_s" in attempt:
+                    attempt["cleanup_s"] = attempt["elapsed_s"] - attempt["release_started_s"]
                 attempt["submissions"] = list(self.block_submissions)
                 if cap and self.adapter.clock() > self.adapter.cleanup_ts:
                     attempt.update(status="partial", reason="Block cap exceeded during acquisition or cleanup")
@@ -4068,6 +4410,8 @@ def _active_l3_provisional_reference(results: dict, *, stage: str | None = None)
 
 def _effective_reference(results: dict, *, block: str | None = None, stage: str | None = None) -> str | None:
     """Resolve either a qualified L2 reference or C3-v3/C3-v4's L3-only provisional IR reference."""
+    if results.get("calibration_revision") == C3_V5_REVISION:
+        return None
     fit = results.get("L2", {})
     qualified = fit.get("qualified_reference")
     rev = results.get("calibration_revision")
@@ -5971,17 +6315,228 @@ WORKLOAD = ((0, 1), (35, 2), (0, 0), (-35, 1),
 
 
 def _workload_for_contract(contract: dict | None = None):
-    if isinstance(contract, dict) and contract.get("version") in (C3_V3_CONTRACT_VERSION, C3_V4_CONTRACT_VERSION):
-        default_probe = (
-            C3_V4_PROBE_ANGLE_DEG if contract.get("version") == C3_V4_CONTRACT_VERSION else C3_L3_PROBE_ANGLE_DEG
-        )
+    version = contract.get("version") if isinstance(contract, dict) else None
+    if version == C3_V5_CONTRACT_VERSION:
+        phi = contract.get("quantized_probe_angle_deg", 30.0375)
+        if phi != 30.0375 or contract.get("probe_angle_deg", 30.) != C3_V5_PROBE_ANGLE_DEG:
+            raise CalibrationStop("L4A requires the quantized 30.0375 degree workload")
+    elif version in (C3_V3_CONTRACT_VERSION, C3_V4_CONTRACT_VERSION):
+        default_probe = C3_V4_PROBE_ANGLE_DEG if version == C3_V4_CONTRACT_VERSION else C3_L3_PROBE_ANGLE_DEG
         phi = float(contract.get("quantized_probe_angle_deg",
                                  _motor_angle(contract.get("probe_angle_deg", default_probe))))
-        return tuple(
-            (0 if theta == 0 else (phi if theta > 0 else -phi), level)
-            for theta, level in WORKLOAD
-        )
-    return WORKLOAD
+    else:
+        return WORKLOAD
+    return tuple((0 if theta == 0 else (phi if theta > 0 else -phi), level)
+                 for theta, level in WORKLOAD)
+
+
+# Turn 15 pins the complete internal streams, including redundant writes and
+# the RGB cursor carried from the previous submission.
+_L4A_STREAMS = (
+    ("routine_0", "3f2fef69f91f974445c3629869346d7b7352d20f720542d4f548b81a5be4e2f2"),
+    ("routine_1", "0c826abb717adcc9c9900d53f8828c362bbd21fd7f68941de9521ae90036b097"),
+    ("routine_2", "616e2f24469e2c78d2c4f25bb3c7b4c00e27562bcbdbe80e1caebf5a34b4ca13"),
+    ("carryover_1s_packed", "ba95d665e1331700934d7b333d8aa284817ae17ddd0e7e61b6333c0dda6e7a5a"),
+)
+_L4A_WINDOWS = (("hot", 0, 8), ("probe_-1", 8, 19), ("motion_-1", 19, 27),
+                ("probe_1", 27, 38), ("motion_1", 38, 46))
+_L4A_UPSTREAM = {f"{name}_{i}": value for i in (1, 2)
+                 for name, value in (("diode_ir", 2), ("diode_vis", 1), ("t_ir", 3), ("t_vis", 3))}
+
+
+def _validate_l4a_plan(index, label, instructions):
+    try:
+        digest = _sha(_canonical_json_bytes(instructions))
+    except (ValueError, TypeError) as exc:
+        raise CalibrationStop(f"Invalid L4A command in {label}") from exc
+    if type(index) is not int or not 0 <= index < len(_L4A_STREAMS) or (label, digest) != _L4A_STREAMS[index]:
+        raise CalibrationStop(f"Unexpected L4A command stream or submission order for {label}")
+    validate("standard", instructions)
+    return digest
+
+
+def _build_l4a_plans(contract):
+    """Build all four submissions without changing the live RGB or motor cursors."""
+    if contract.get("version") != C3_V5_CONTRACT_VERSION:
+        raise CalibrationStop("L4A requires the C3-v5 operating contract")
+    workload = _workload_for_contract(contract)
+    phi = workload[1][0]
+    center, rgb = -1.9125, None
+    recipes = ("G255", "B255", "C255")
+    plans = []
+    for i, (recipe, approach) in enumerate((("G255", -5), ("C255", 5), ("G255", -5))):
+        plan, rgb = _plan_setup(center, rgb, recipe, approach)
+        plan += sets(pol_1=center) + [measure()]
+        for theta, level in workload:
+            writes, rgb = _plan_illuminate(rgb, recipes[level])
+            plan += writes + sets(pol_1=center + theta, pol_2=theta) + [measure()]
+        plans.append((f"routine_{i}", plan))
+
+    packed = []
+    for history, _, _ in _L4A_WINDOWS:
+        setup, rgb = _plan_setup(center, rgb, "B255", -5)
+        packed += setup + sets(pol_1=center) + [measure(4)]
+        if history == "hot":
+            writes, rgb = _plan_illuminate(rgb, "C255")
+            packed += writes + [wait(500), measure()]
+        elif history.startswith("probe_"):
+            angle = -phi if history == "probe_-1" else phi
+            for theta in (angle, -angle, angle, -angle):
+                packed += sets(pol_2=theta) + [measure()]
+            packed += sets(pol_2=0)
+        else:
+            excursion = -45 if history == "motion_-1" else 45
+            packed += sets(pol_1=center + excursion) + [measure()]
+        writes, rgb = _plan_illuminate(rgb, "B255")
+        packed += sets(pol_1=center - 5) + sets(pol_1=center) + writes + [wait(1000), measure(3)]
+    plans.append(("carryover_1s_packed", packed))
+    for i, (label, plan) in enumerate(plans):
+        _validate_l4a_plan(i, label, plan)
+    return plans
+
+
+def _l4a_device_clock(data):
+    stamps = data.timestamp.to_numpy(dtype=float).tolist()
+    differences = [b - a for a, b in zip(stamps, stamps[1:])]
+    if (len(stamps) < 2 or not math.isfinite(stamps[-1] - stamps[0])
+            or not all(math.isfinite(dt) and dt > 0 for dt in differences)):
+        raise CalibrationStop("Invalid L4A device timestamps")
+    return stamps, differences
+
+
+# The offline chamber emits the measured fields. Standard v1.1 also emits
+# the auxiliary hardware fields present in the sealed C3-v4 CSVs.
+_L4A_MEASURED_COLUMNS = {
+    *LIGHT_BASE, *RGB, *POLARIZER_COMMANDS, *OPTICAL_CHANNELS, *_L4A_UPSTREAM, "diode_vis_3", "t_vis_3",
+    "timestamp", "current_ls", "counter", "intervention", "angle_1", "angle_2", "angle_1_digital", "angle_2_digital",
+}
+_L4A_STANDARD_COLUMNS = _L4A_MEASURED_COLUMNS | {
+    "flag", "current_supply", "current_supply_raw", "pot_1_volts", "pot_2_volts",
+    *(f"mot_{i}_{field}" for i in (1, 2) for field in ("steps", "enabled", "max")),
+    *(field.format(name) for name in ("current_ls", "angle_1", "angle_2", "current_mot_1", "current_mot_2",
+                                      *(f"current_{led}" for led in LED_OFF))
+      for field in ("{}", "{}_raw", "offset_{}", "sps_{}", "res_{}")),
+}
+
+
+def _check_l4a_readback(r, label, instructions, data, *, raw_csv=None):
+    """Verify each read against its commands. Encoder residuals remain evaluator-only."""
+    checks = r.results["L4A"].setdefault("batch_checks", [])
+    digest = _validate_l4a_plan(len(checks), label, instructions)
+    settings, expected, waits = {}, [], []
+    for op, *args in instructions:
+        if op == "set":
+            settings[args[0]] = args[1]
+        elif op == "wait":
+            waits.append([len(expected), args[0]])
+        else:
+            expected.extend(dict(settings, intervention=int(i == 0)) for i in range(args[0]))
+    check = dict(label=label, command=dict(operations_sha256=digest, rows=len(expected),
+                                         waits_before_row_ms=waits, passed=True),
+                 readback=dict(rows=len(data), passed=False), private_encoder=None)
+    checks.append(check)
+    # The SDK discards the multipart header and pandas can turn a duplicate
+    # into a unique alias such as vis_3.1. Check both the schema and saved header.
+    columns = data.columns.tolist()
+    if raw_csv is not None:
+        with raw_csv.open(encoding="utf8", newline="") as stream:
+            if next(csv.reader(stream), None) != columns:
+                raise CalibrationStop(f"L4A CSV header disagrees with the SDK response in {label}")
+    if not data.columns.is_unique or set(columns) not in (_L4A_MEASURED_COLUMNS, _L4A_STANDARD_COLUMNS):
+        raise CalibrationStop(f"Duplicate or unexpected L4A measurement columns in {label}")
+    if (len(data) != len(expected)
+            or not all(t.kind in "iuf" for t in data.dtypes)
+            or not np.isfinite(data.to_numpy(dtype=float, na_value=np.nan)).all()):
+        raise CalibrationStop(f"Incomplete or invalid L4A measurement frame in {label}")
+    _, dt = _l4a_device_clock(data)
+    counters = data.counter.tolist()
+    if (any(b - a != 1 for a, b in zip(counters, counters[1:]))
+            or any(dt[i - 1] < ms / 1000 for i, ms in waits)):
+        raise CalibrationStop(f"Invalid L4A clock, row counter or programmed wait in {label}")
+    targets = pd.DataFrame(expected).assign(**_L4A_UPSTREAM)
+    discrete = targets.columns.difference(POLARIZER_COMMANDS)
+    if not np.array_equal(data[discrete].to_numpy(), targets[discrete].to_numpy()):
+        raise CalibrationStop(f"L4A discrete readback mismatch in {label}")
+    for name in POLARIZER_COMMANDS:
+        actual, target = data[name].to_numpy(dtype=float), targets[name].to_numpy(dtype=float)
+        check["readback"][f"max_abs_{name}_error_deg"] = float(np.max(np.abs(actual - target)))
+        if not np.allclose(actual, target, atol=POL_READBACK_ATOL_DEG, rtol=0.):
+            raise CalibrationStop(f"L4A polarizer readback mismatch for {name}")
+    check["private_encoder"] = dict(
+        evaluator_only=True,
+        max_abs_residual_deg={
+            name: float(np.max(np.abs(data[f"angle_{i}_digital"].to_numpy() - targets[name].to_numpy())))
+            for i, name in enumerate(POLARIZER_COMMANDS, start=1)
+        },
+    )
+    floors = r.results["L2"]["dark_floor"]
+    for channel in OPTICAL_CHANNELS:
+        low, high = data[channel].min(), data[channel].max()
+        floor = floors.get(channel)
+        if not 0 <= low <= high <= 65535 or high >= HEADROOM:
+            raise CalibrationStop(f"L4A ADC or headroom violation for {channel}")
+        if floor is None or not math.isfinite(floor) or low <= floor:
+            raise CalibrationStop(f"L4A operational floor reached for {channel}")
+    check["readback"]["passed"] = True
+    r.commanded_settings = settings
+
+
+def _score_l4a_carryover(data, scale):
+    """Only the first return enters the gate. Compare decimal ADC values before rounding."""
+    from decimal import Decimal
+
+    if scale != 470.5 or len(data) != 46:
+        raise CalibrationStop("L4A requires the certified B255 nominal signal and all 46 rows")
+    values = data.vis_3.to_numpy(dtype=float)
+    stamps, _ = _l4a_device_clock(data)
+    if not np.isfinite(values).all():
+        raise CalibrationStop("Invalid L4A carryover data")
+    histories = []
+    for name, a, b in _L4A_WINDOWS:
+        baseline = values[a+1:a+4].tolist()
+        returns = values[b-3:b].tolist()
+        # Cancellation in (e.g.) 104.705 - 100 can otherwise admit the exact boundary.
+        total = sum(Decimal(str(x)) for x in baseline)
+        difference3 = 3 * Decimal(str(returns[0])) - total
+        denominator = 3 * Decimal(str(scale))
+        bias = float(difference3 / denominator)
+        histories.append(dict(
+            history=name, slice=[a, b], baseline_rows=list(range(a+1, a+4)), history_rows=list(range(a+4, b-3)),
+            first_return_row=b-3, descriptive_extra_rows=[b-2, b-1], baseline=baseline, anchor=float(total / 3),
+            returns=returns, first=returns[0], signed_raw_difference=float(difference3 / 3),
+            bias=bias, abs_bias=abs(bias), passed=abs(difference3) < Decimal("0.010") * denominator,
+            challenge_to_return_s=float(stamps[b-3] - stamps[b-4]),
+            first_minus_tail=returns[0] - statistics.mean(returns[1:]),
+        ))
+    if len(histories) != 5 or len({h["history"] for h in histories}) != 5:
+        raise CalibrationStop("Incomplete or duplicate L4A histories")
+    worst = max(histories, key=lambda h: h["abs_bias"])
+    return dict(histories=histories, nominal_signal_b255=scale, worst_history=worst["history"],
+                max_abs_bias=worst["abs_bias"], screen_passed=all(h["passed"] for h in histories))
+
+
+def _record_l4a_batch(result, label, data):
+    """Freeze the device rate on the third valid trace, independently of the screen."""
+    out = result["L4A"]
+    routines = out.setdefault("routine", [])
+    i = len(routines)
+    if (i > 3 or label != _L4A_STREAMS[i][0] or out.get("histories")
+            or [row["label"] for row in routines] != [name for name, _ in _L4A_STREAMS[:i]]):
+        raise CalibrationStop(f"Unexpected or duplicate L4A trace {label}")
+    if i == 3:
+        out.update(_score_l4a_carryover(data, result["L1"]["nominal_signal"]["B255"]))
+        return
+    stamps, differences = _l4a_device_clock(data)
+    duration = stamps[-1] - stamps[0]
+    if (len(data) != 17 or not math.isfinite(16 / duration)
+            or not np.isfinite(data.vis_3.to_numpy(dtype=float)).all()):
+        raise CalibrationStop(f"Invalid L4A routine {label}")
+    routines.append(dict(label=label, timestamps=stamps, differences_s=differences,
+                         services=_projection(data.iloc[1:]), duration_s=duration))
+    out["routine_seconds"] = [row["duration_s"] for row in routines]
+    if len(routines) == 3:
+        out["s_0"] = statistics.median(out["routine_seconds"]) / 16
+        out["gamma_star"] = 1 / out["s_0"]
 
 
 def _service(r, task):
@@ -6002,6 +6557,8 @@ def _timed_acquire(r, label, plan):
 
 
 def routine(r: Pilot):
+    if r.results.get("calibration_revision") == C3_V5_REVISION:
+        raise CalibrationStop("C3-v5 requires the frozen L4A routine plans")
     active_workload = _workload_for_contract(r.results.get("operating_contract"))
     out = r.results.setdefault("L4", dict(workload=active_workload, routine_seconds=[], q_0=1.,
                                           s_0=None, gamma_star=None, washout_s=None))
@@ -6029,6 +6586,8 @@ def carryover_channel(results: dict, *, block: str = "L4") -> str:
 
 
 def carryover(r: Pilot):
+    if r.results.get("calibration_revision") == C3_V5_REVISION:
+        raise CalibrationStop("C3-v5 forbids adaptive carryover")
     out = r.results["L4"]
     mid, m = r.levels[1], r.m
     challenges = out.setdefault("carryover", {})
@@ -6081,6 +6640,8 @@ def carryover(r: Pilot):
 
 def paired_timing(r: Pilot):
     """Replay the same workload with one actual submission per feedback boundary."""
+    if r.results.get("calibration_revision") == C3_V5_REVISION:
+        raise CalibrationStop("C3-v5 forbids paired execution")
     levels, m = r.levels, r.m
     fit, out = r.results["L2"], r.results["L4"]
     eff_ref = _effective_reference(r.results, block=r.block)
@@ -6132,10 +6693,206 @@ def paired_timing(r: Pilot):
 
 
 def optical_timing(r: Pilot):
+    if r.results.get("calibration_revision") == C3_V5_REVISION:
+        raise CalibrationStop("C3-v5 forbids full L4")
     routine(r)
     carryover(r)
     if _effective_reference(r.results, block="L4"):
         paired_timing(r)
+
+
+L4A_PREVIEW_VERSION = "C3-v5-L4A-Lambda-v1"
+
+
+def _l4a_curve(delta_ell, tau_s, s_0):
+    """Evaluate the scalar 16-delivery prediction without constructing executable tasks."""
+    if not all(math.isfinite(x) and x > 0 for x in (s_0, tau_s)) or not math.isfinite(delta_ell):
+        raise ValueError("Invalid crossover inputs")
+    gamma = 1. / s_0
+    price = gamma * tau_s
+    crossing = price / delta_ell if delta_ell > 0 else None
+    first = math.floor(crossing) + 1 if crossing is not None else None
+    grid = []
+    for k in range(1, 13):
+        benefit = k * delta_ell
+        ratio = benefit / price
+        tag = ("forced_design_candidate" if k in (1, 4, 12) else
+               "operating_horizon" if k == 10 else "analytic_grid")
+        grid.append(dict(K=k, tag=tag, Lambda=ratio, predicted_A_16=(benefit - price) / 16,
+                         status="neutral" if ratio == 1 else "positive" if ratio > 1 else "negative"))
+    return dict(delta_ell=delta_ell, tau_s=tau_s, s_0=s_0, gamma_star=gamma,
+                probe_price=price, K_star=crossing, first_strictly_positive_integer=first,
+                crossing_out_of_range=crossing is None or not 1 <= crossing <= 12,
+                first_positive_out_of_range=first is None or first > 12, grid=grid)
+
+
+def _l4a_benchmarks(l1, l3):
+    """Compare perfect diagnosis to the common B action, with zero weight on sham."""
+    d, b, k = l1["imposed_deg"], l1["command_bound_deg"], l1["k"]
+    physical = .5 * (1 - k) * (math.sin(math.radians(d)) ** 2
+                                - math.sin(math.radians(max(0., d - b))) ** 2)
+    prior = {"A+": .25, "A-": .25, "B": .5}
+    losses = {(t["pass"], t["state"]): t["remedy_losses"] for t in l3["trials"]}
+    savings = [{z: losses[j, z]["B"] - losses[j, z][z] for z in prior} for j in (0, 1)]
+    observed = [sum(prior[z] * trial[z] for z in prior) for trial in savings]
+    return dict(delta_ell_phys=physical, delta_ell_observed=statistics.mean(observed),
+                geometry=dict(imposed_deg=d, command_bound_deg=b, k=k), prior=prior,
+                loss_saved_by_pass_and_state=savings, delta_ell_observed_by_pass=observed)
+
+
+def _l4a_upstream_summary(rows):
+    """Summarize only like spectra, retaining counts for every excluded ratio."""
+    recipes = {row["recipe"] for row in rows}
+    if len(recipes) != 1:
+        raise ValueError("Expected one spectrum per upstream comparison")
+    summary = dict(recipe=recipes.pop(), rows=len(rows))
+    for channel in ("vis_1", "ir_1", "vis_1_over_ir_1"):
+        values = [row[channel] for row in rows if row[channel] is not None]
+        summary[channel] = dict(count=len(values), mean=statistics.mean(values) if values else None,
+                                last_minus_first=values[-1] - values[0] if len(values) >= 2 else None)
+    return summary
+
+
+def _l4a_approaches(positions, directions, operations):
+    """Last nonzero approach on each axis, including backoffs between reads."""
+    for op in operations:
+        if op[0] == "set" and op[1] in positions:
+            _, axis, target = op
+            if positions[axis] != target:
+                directions[axis] = 1 if target > positions[axis] else -1
+                positions[axis] = target
+        elif op[0] == "measure":
+            for _ in range(op[1]):
+                yield directions.copy()
+
+
+def _l4a_upstream_monitoring(result, directory):
+    """Read only validated batches after release, binding diagnostics to saved CSV bytes."""
+    out = result["L4A"]
+    floors = result["L2"]["dark_floor"]
+    recipes = {_recipe_rgb(level): level for level in result["L1"]["levels"]}
+    plans = _build_l4a_plans(result["operating_contract"])
+    positions = dict.fromkeys(POLARIZER_COMMANDS, 0.)
+    directions = dict.fromkeys(POLARIZER_COMMANDS, 0)
+    batches = []
+    by_recipe = defaultdict(list)
+    by_approach = defaultdict(list)
+    for i, (label, operations) in enumerate(plans):
+        if i == 3 and not out.get("histories"):
+            break  # A lost or rejected fourth response cannot invalidate the three rates.
+        name = f"{i+1:04d}_L4A.csv"
+        raw = (Path(directory) / name).read_bytes()
+        if _sha(raw) != out["input_digests"][name]:
+            raise ValueError("L4A raw digest mismatch")
+        frame = pd.read_csv(io.BytesIO(raw), converters={"timestamp": float})
+        if i < 3:
+            trace = out["routine"][i]
+            if trace["label"] != label or frame.timestamp.tolist() != trace["timestamps"]:
+                raise ValueError("Routine trace disagrees with raw timestamps")
+        batch = []
+        approaches = _l4a_approaches(positions, directions, operations)
+        for index, (row, direction) in enumerate(zip(frame.itertuples(), approaches, strict=True)):
+            recipe = recipes[row.red, row.green, row.blue]
+            ratio = row.vis_1 / row.ir_1 if row.ir_1 > 0 else None
+            reason = None
+            if ratio is None or not math.isfinite(ratio):
+                reason = "nonpositive_ir_1" if row.ir_1 <= 0 else "nonfinite_ratio"
+                ratio = None
+            observation = dict(
+                label=label, row=index, timestamp=row.timestamp, recipe=recipe,
+                vis_1=row.vis_1, ir_1=row.ir_1, vis_1_over_ir_1=ratio, ratio_exclusion_reason=reason,
+                approach_direction=direction,
+                encoder_minus_command_deg=dict(pol_1=row.angle_1_digital - row.pol_1,
+                                               pol_2=row.angle_2_digital - row.pol_2),
+                relative_encoder_deg=row.angle_2_digital - row.angle_1_digital,
+                above_dark_floor={c: getattr(row, c) - floors[c] for c in OPTICAL_CHANNELS},
+                headroom={c: HEADROOM - getattr(row, c) for c in OPTICAL_CHANNELS},
+            )
+            batch.append(observation)
+            by_recipe[recipe].append(observation)
+            by_approach[recipe, direction["pol_1"], direction["pol_2"]].append(observation)
+        batches.append(batch)
+    matched = [dict(delivery=i, **_l4a_upstream_summary([batch[i] for batch in batches[:3]]))
+               for i in range(1, 17)]
+    contrasts = {}
+    for history in out.get("histories", []):
+        a, b = history["slice"]
+        baseline = _l4a_upstream_summary(batches[3][a+1:a+4])
+        first = batches[3][b-3]
+        delta = {}
+        for c in ("vis_1", "ir_1", "vis_1_over_ir_1"):
+            anchor = baseline[c]["mean"]
+            delta[c] = first[c] - anchor if first[c] is not None and anchor is not None else None
+        contrasts[history["history"]] = dict(
+            baseline=baseline, first_return_row=b-3, first_return={c: first[c] for c in delta},
+            first_minus_baseline=delta)
+    return dict(evaluator_only=True, used_in_estimator=False, used_in_controller=False,
+                dark_floor=floors, saturation_threshold=HEADROOM,
+                by_recipe={recipe: _l4a_upstream_summary(rows) for recipe, rows in by_recipe.items()},
+                by_recipe_and_approach=[dict(approach_direction=rows[0]["approach_direction"],
+                                             **_l4a_upstream_summary(rows)) for rows in by_approach.values()],
+                matched_deliveries=matched, carryover=contrasts,
+                chronological_rows=[row for batch in batches for row in batch])
+
+
+def _finalize_l4a_preview(result, directory):
+    """Export an evaluator-only prediction after release without changing the measured rate."""
+    out = result["L4A"]
+    out.update(lambda_preview=None, lambda_preview_formula_version=L4A_PREVIEW_VERSION,
+               lambda_preview_unavailable_reason=None, paired_feedback_pricing_available=False)
+    traces = out.get("routine", [])
+    if len(traces) != 3 or out.get("s_0") is None or out.get("gamma_star") is None:
+        out["lambda_preview_unavailable_reason"] = "requires_three_valid_routine_traces"
+        return
+    try:
+        spans = []
+        for trace in traces:
+            stamps = trace["timestamps"]
+            if (len(stamps) != 17 or not all(math.isfinite(t) for t in stamps)
+                    or any(a >= b for a, b in zip(stamps, stamps[1:]))
+                    or stamps[-1] - stamps[0] != trace["duration_s"]):
+                raise ValueError("Invalid routine span")
+            spans.append(trace["duration_s"])
+        rates = [span / 16 for span in spans]
+        s0 = statistics.median(rates)
+        if out["s_0"] != s0 or out["gamma_star"] != 1 / s0:
+            raise ValueError("Inconsistent routine rate")
+        durations = _verified_l3_probe_medians(result["L3"])
+        benchmarks = _l4a_benchmarks(result["L1"], result["L3"])
+        curves = {}
+        for primitive, tau in durations.items():
+            curves[primitive] = {}
+            for key in ("delta_ell_phys", "delta_ell_observed"):
+                median = _l4a_curve(benchmarks[key], tau, s0)
+                individual = [_l4a_curve(benchmarks[key], tau, rate) for rate in rates]
+                for index, point in enumerate(median["grid"]):
+                    point["sign_disagreement"] = any(
+                        curve["grid"][index]["status"] != point["status"] for curve in individual)
+                median.update(per_trace=individual, sign_disagreement=any(
+                    point["sign_disagreement"] for point in median["grid"]))
+                curves[primitive][key] = median
+        travel = 2 * 15 * result["L3"]["quantized_probe_angle_deg"] / 16
+        coefficient = result["provenance_inherited"]["motion_s_per_deg"]
+        motion = travel * coefficient
+        preview = dict(
+            formula_version=L4A_PREVIEW_VERSION, input_digests=out["input_digests"].copy(),
+            exploratory_only=True, evaluator_only=True, qualified_for_p1=False,
+            paired_feedback_pricing_available=False, washout_unresolved=out.get("washout_s") != 1,
+            wallet_reconciled=result.get("wallet_reconciled") is True,
+            focal_benchmark="delta_ell_phys", focal_primitive="one_sided",
+            routine_seconds=spans, s_0_i=rates, gamma_star_i=[1 / rate for rate in rates],
+            s_0=s0, gamma_star=1 / s0, diagnostic_seconds=durations, curves=curves, **benchmarks,
+            service_time_consistency=dict(mean_travel_deg=travel, inherited_motion_s_per_deg=coefficient,
+                                          motion_time_s=motion, s_base=s0 - motion,
+                                          s_base_i=[rate - motion for rate in rates],
+                                          model_mismatch=s0 <= motion),
+            upstream_spectral_monitoring=_l4a_upstream_monitoring(result, directory))
+        _encode(preview)  # Never place a nonfinite derived value in the seal.
+    except (ArithmeticError, AttributeError, CalibrationStop, LookupError, OSError, TypeError, ValueError) as exc:
+        out["lambda_preview_unavailable_reason"] = f"invalid_preview_inputs: {type(exc).__name__}"
+        return
+    out["lambda_preview"] = preview
+
 
 # Wind calibration
 
@@ -6458,14 +7215,14 @@ def _l1_entry_qualified(results):
     if results.get("wallet_reconciled") is False:
         return False
     rev = results.get("calibration_revision")
-    if rev not in (C3_REVISION, C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION):
+    if rev not in (C3_REVISION, C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION, C3_V5_REVISION):
         return False
-    if rev in (C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION) and (
+    if rev in (C3_L2_REVISION, C3_L3_REVISION, C3_V4_REVISION, C3_V5_REVISION) and (
             results.get("l1_certified") is not True
             or results.get("l1_certificate_summary", {}).get("version") != C3_L1_CERT_VERSION
             or results.get("l1_certificate_summary", {}).get("ready_L1") is not True):
         return False
-    if rev == C3_V4_REVISION and (
+    if rev in (C3_V4_REVISION, C3_V5_REVISION) and (
             results.get("l2_evidence_certified") is not True
             or results.get("l2_transfer_certified") is not True
             or results.get("l2_ready") is not False
@@ -6491,6 +7248,10 @@ def _ready(results, block):
         return False
     if block is None:
         return True
+    if block == "L4A":
+        return _l4a_complete(results)
+    if results.get("calibration_revision") == C3_V5_REVISION and block != "L1":
+        return False
     if results.get("calibration_revision") in DC_REVISIONS:
         return False
     if block == "L0":
@@ -6520,6 +7281,28 @@ def _ready(results, block):
 
 
 def _prereq_ready(results, block):
+    if results.get("calibration_revision") == C3_V5_REVISION:
+        contract = results.get("operating_contract", {})
+        l3 = results.get("L3", {})
+        return (block == "L4A" and _ready(results, "L1")
+                and results.get("l4_scope") == "L4A_nominal_routine_and_1s_carryover"
+                and "L4" not in results and results.get("L4A", {}).get("carryover_channel") == "nominal_vis_3"
+                and results.get("calibration_status") == "engineering_only"
+                and results.get("l3_b255_calibration_status") == "qualified"
+                and all(results.get(k) is False for k in ("l2_ready", "c3_v3_entry_check_passed",
+                    "paired_k_execution_authorized", "paired_timing_acquired", "l4_full_complete", "qualified_for_p1"))
+                and all(results.get(k) is True for k in ("l1_certified", "l2_evidence_certified", "l2_transfer_certified"))
+                and tuple(results["L1"]["b_mode"]) == (0, 3)
+                and results["L1"].get("nominal_signal", {}).get("B255") == 470.5
+                and results.get("L2", {}).get("qualified_reference", False) is None
+                and l3.get("b255_entry_passed") is True and l3.get("remedy_ordering_robust") is True
+                and l3.get("diagnostic_acquisition_status") == "complete"
+                and contract.get("version") == C3_V5_CONTRACT_VERSION
+                and contract.get("reference_strategy") == "nominal_vis_3"
+                and contract.get("paired_k_execution_authorized") is False
+                and results.get("reference_mode", "auto") == "auto")
+    if block == "L4A":
+        return False
     if results.get("calibration_revision") == C3_L3_REVISION:
         return (block == "L3"
                 and _ready(results, "L1")
@@ -6577,8 +7360,24 @@ def _reserve(r, light, selected):
         r.custody.log("skipped", block="Reserve", reason=reserve["status"], credits_spent=0)
 
 
+def optical_l4a(r: Pilot):
+    """Acquire only the three routine traces and one packed nominal screen."""
+    if (not r.c3_v5 or r.block != "L4A" or r.queue or r.l4a_next or r.guard.committed != C3_V5_CAP
+            or not _prereq_ready(r.results, r.block)):
+        raise CalibrationStop("Invalid L4A execution scope")
+    for label, instructions in r.l4a_plans:
+        data = r.acquire(label, instructions)
+        _record_l4a_batch(r.results, label, data)
+
+
 def _run_blocks(r, light, wind, selected):
     result = r.results
+    if r.guard.c3_v5_rev:
+        if selected != ["L4A"] or wind is not None:
+            raise CalibrationStop("C3-v5 forbids other blocks")
+        r.execute("L4A", light, "standard", optical_l4a)
+        result["status"] = result["blocks"]["L4A"]["status"]
+        return
     for block in selected:
         if block == "Reserve":
             _reserve(r, light, selected)
@@ -6649,6 +7448,20 @@ def _report(result):
                          f"{item.get('wallet_delta', 'unknown')} | {item.get('elapsed_s', 0):.3f} |")
     for block, reason in result["skipped"].items():
         lines.append(f"| {block} | Skipped because {reason} | 0 | 0 | 0 |")
+    if result.get("calibration_revision") == C3_V5_REVISION:
+        out = result["L4A"]
+        lines += ["", "## L4A nominal one-second screen", "",
+                  f"- Inherited B255 calibration = {result['l3_b255_calibration_status']}.",
+                  f"- Screen = {result['l4a_status']}. Nominal washout in seconds = {out['washout_s']}.",
+                  f"- Routine seconds per delivery = {out['s_0']}. Focal rate = {out['gamma_star']}.",
+                  f"- Worst history = {out.get('worst_history')}. Maximum absolute bias = {out.get('max_abs_bias')}.",
+                  "- The 3 s and 6 s washouts remain untested. Reset design awaits review.",
+                  "- Paired timing was neither authorized nor acquired. Full L4 and P1 remain held."]
+        preview = out.get("lambda_preview")
+        if preview:
+            lines.append(f"- Exploratory benefits from geometry and observed remedies are "
+                         f"{preview['delta_ell_phys']:.8f} and {preview['delta_ell_observed']:.8f}.")
+        return "\n".join(lines) + "\n"
     if "L0_DC" in result:
         lines += ["", result["amendment_reason"], ""]
         if result.get("interruption"):
@@ -9944,6 +10757,401 @@ def _c3_v4_materialized_state(guard, previous):
     return materialized
 
 
+# The v4 software record contains source digests, not the Git revision. These
+# are the two source blobs at this commit, independent of the child checkout.
+C3_V4_COMMIT = "d901868eddb16de6e28685817774c50b91ef6b12"
+C3_V4_RUNNER_SHA256 = "d35da08cdd1fad1f68037d25c2d887978eef0d5bafcef287c968816c6db68e7e"
+C3_V4_DC_SCREEN_SHA256 = "d10681638cd5c390ec471cc9f186b4e8f626a0106bdf8b0cb3e709cacc5fe4ca"
+C3_V4_SESSION_ID = "ef037c92-a2b4-49d6-98ef-4dd89943949b"
+C3_V4_DIRECTORY = "live_lt_aeon_dlpv_c3_v4"
+C3_V4_MANIFEST_SHA256 = "ab1c3038885dfb0f011335d56015f5dd33ccab003aa8d7dd3daf4eebe95f61ad"
+C3_V4_STATE_SHA256 = "0e012a00b24802b902b9bbbf8847005f129f53994091833cc5eb5a7d066a30b7"
+C3_V4_CALIBRATION_SHA256 = "cd9251944e7ae8588ff256dd4569ecaa074e75c0bf6eb249ff98a7f49e26f61f"
+C3_V4_FILE_SHA256 = {
+    "pilot_custody_manifest.json": C3_V4_MANIFEST_SHA256,
+    BUDGET_FILE: C3_V4_STATE_SHA256,
+    "pilot_calibration.json": C3_V4_CALIBRATION_SHA256,
+    "pilot_report.md": "49c8b9d760cc1f0385457d6f9256318c9d4941f48acadb4eb674aebfc8a4506b",
+    "events.jsonl": "f983fd538b317f8b3234885021ed25954657da6b160c739e9938a2c54d7defbd",
+    "0001_L3.csv": "89ab749723a1e39726706e726af73d389289453f8628423241558d6656870433",
+    "0002_L3.csv": "61d894d53fde4f47b0a73801070d92f46a6895d406aef4e993eee51334e27bf0",
+    "0003_L3.csv": "c2d24c8aeddfb6dd852627d283f35be11f62df7abe9773309c179930be39ec2a",
+}
+C3_V5_REGISTRY_SHA256 = "0807f00b43d34e536fca15a0dcc62e414e22a0cafc91490f8545f34a40c12e23"
+C3_V5_CERTIFICATES = {
+    "l1": ("c3_v1_l1_cert_v1.json", "cd429480da778ace309574f0ab75c90f0d7836a25e8ba209b2c674ce79e83503"),
+    "l2": ("c3_v2_l2_cert_v1.json", "31cfda14285f779ce698f9ab12338dc8ed94ed65e47068b2742ff6e2c1a479ce"),
+    "transfer": ("c3_v3_l2_transfer_cert_v1.json", "73bd4d91c3ecaa2cc42938fc72c8d1abec9833014a4e051a6926a2ae8dc3330c"),
+}
+_WORKTREE = Path(__file__).resolve().parents[4]
+C3_V5_ARCHIVE_DIR = (
+    _WORKTREE.parent.parent if _WORKTREE.parent.name == ".worktrees" else _WORKTREE
+) / "data/track_b_live_archive"
+
+
+def _pinned_history_bytes(path, expected):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Missing or invalid C3-v5 evidence file {path.name}")
+    data = path.read_bytes()
+    if _sha(data) != expected:
+        raise ValueError(f"C3-v5 history SHA-256 mismatch for {path.name}")
+    return data
+
+
+def _verify_c3_v5_reservation(budget, snapshot):
+    """Allow one new slot, one state digest and the corresponding aggregate debit."""
+    current = json.loads(budget.read_bytes())
+    entries = current["generations"]
+    child = budget.parent / "live_lt_aeon_dlpv_c3_v5"
+    blocks = {**snapshot["revision_blocks"], C3_V5_REVISION: {"L4A": {str(child): C3_V5_CAP}}}
+    if (current["mode"] not in ("live", "dry-run") or current["protocol"] != PROTOCOL_ID
+            or current["global_gross_ceiling"] != GLOBAL_CEILING or current["global_net_ceiling"] != GLOBAL_CEILING
+            or set(entries) != {*snapshot["generations"], str(child)} or current["revision_blocks"] != blocks
+            or child.is_symlink() or not child.is_dir()):
+        raise ValueError("Unexpected C3-v5 reservation or changed historical slots")
+    for key, entry in snapshot["generations"].items():
+        # The ledger adds the parent's manifest when its first child commits.
+        expected = dict(entry, manifest_sha256=C3_V4_MANIFEST_SHA256) if Path(key).name == C3_V4_DIRECTORY else entry
+        if entries[key] != expected:
+            raise ValueError("A historical generation changed after C3-v5 reservation")
+    entry = entries[str(child)]
+    state = json.loads(_pinned_history_bytes(child / BUDGET_FILE, entry["state_sha256"]))
+    delta = entry["wallet_delta"]
+    resets = 120
+    if "provider_reset_evidence" in state:
+        evidence = state["provider_reset_evidence"]
+        if (delta != 0 or state.get("wallet_reconciled") is not True
+                or _reset_pair((), [evidence["charge"], evidence["refund"]], C3_V5_CAP) != evidence):
+            raise ValueError("Unverified C3-v5 reset refund")
+        resets += C3_V5_CAP
+    if (state["mode"] != current["mode"] or state["protocol"] != PROTOCOL_ID
+            or state["calibration_revision"] != C3_V5_REVISION or state["light"] != "lt-aeon-dlpv"
+            or state["parent_manifest_sha256"] != C3_V4_MANIFEST_SHA256
+            or state["parent_state_sha256"] != C3_V4_STATE_SHA256
+            or state["global_budget_file"] != str(budget) or state["by_block"] != {"L4A": C3_V5_CAP}
+            or entry["reserved_credits"] != C3_V5_CAP or state["reserved_credits"] != C3_V5_CAP
+            or type(delta) is not int or not 0 <= delta <= C3_V5_CAP or state["wallet_delta"] != delta
+            or current["global_gross_reserved"] != C3_V5_GROSS_CEILING
+            or state["global_gross_reserved"] != C3_V5_GROSS_CEILING
+            or current["global_net_spent"] != 462 + delta or state["global_net_spent"] != 462 + delta
+            or state["provider_reset_refunded_credits"] != resets
+            or state["effective_gross_reserved"] != C3_V5_GROSS_CEILING - resets):
+        raise ValueError("C3-v5 child state and campaign ledger disagree")
+
+
+def verify_nine_generation_archive_mirror(
+    global_budget_file: Path | str, archive_dir: Path | str, *,
+    l1_certificate=None, l2_certificate=None, transfer_certificate=None, after_reservation=False,
+) -> dict:
+    """Verify the current nine seals separately from the historical certificate replay."""
+    budget, archive = Path(global_budget_file).absolute(), Path(archive_dir).absolute()
+    tree = budget.parent
+    if (tree.resolve() != tree or archive.resolve() != archive or archive.is_relative_to(tree)
+            or tree.is_relative_to(archive) or budget.name != GLOBAL_BUDGET_FILE):
+        raise ValueError("C3-v5 requires a distinct off-worktree archive and campaign registry")
+    original = archive / GLOBAL_BUDGET_FILE
+    snapshot = json.loads(_pinned_history_bytes(original, C3_V5_REGISTRY_SHA256))
+    if budget.is_symlink() or not budget.is_file() or budget.samefile(original):
+        raise ValueError("Missing C3-v5 registry or alias of the archived snapshot")
+    generations = snapshot["generations"]
+    if not after_reservation:
+        _pinned_history_bytes(budget, C3_V5_REGISTRY_SHA256)
+    else:
+        _verify_c3_v5_reservation(budget, snapshot)
+
+    count = 0
+    for key, entry in generations.items():
+        # A byte-for-byte rehearsal contains the original absolute registry
+        # keys. Read only the equivalent sibling files in the copied tree.
+        name = Path(key).name
+        local, mirrored = tree / name, archive / name
+        if any(folder.is_symlink() or not folder.is_dir() for folder in (local, mirrored)):
+            raise ValueError(f"Missing C3-v5 history directory {name}")
+        state_hash = entry["state_sha256"]
+        manifest_hash = entry.get("manifest_sha256")
+        if name == C3_V4_DIRECTORY:
+            manifest_hash = C3_V4_MANIFEST_SHA256
+        elif state_hash in LEGACY_INTERRUPTION_SEALS:
+            manifest_hash = LEGACY_INTERRUPTION_SEALS[state_hash][0]
+        if not manifest_hash:
+            raise ValueError(f"Unbound custody manifest for {name}")
+        seal = json.loads(_pinned_history_bytes(local / "pilot_custody_manifest.json", manifest_hash))
+        files = {**seal["sha256"], BUDGET_FILE: state_hash, "pilot_custody_manifest.json": manifest_hash}
+        if (name == C3_V4_DIRECTORY and files != C3_V4_FILE_SHA256
+                or any({p.name for p in folder.iterdir()} != files.keys() for folder in (local, mirrored))):
+            raise ValueError(f"C3-v5 custody inventory mismatch for {name}")
+        for filename, digest in files.items():
+            _pinned_history_bytes(local / filename, digest)
+            _pinned_history_bytes(mirrored / filename, digest)
+            if (local / filename).samefile(mirrored / filename):
+                raise ValueError(f"Archive aliases campaign evidence for {name}/{filename}")
+        count += len(seal["sha256"])
+    if len(generations) != 9 or count != 62:
+        raise ValueError("Expected nine registered generations and 62 custody files")
+
+    hashes = {}
+    supplied = dict(l1=l1_certificate, l2=l2_certificate, transfer=transfer_certificate)
+    for label, (filename, digest) in C3_V5_CERTIFICATES.items():
+        source, backup = tree / "certificates" / filename, archive / "certificates" / filename
+        if ((supplied[label] is not None and Path(supplied[label]).absolute() != source)
+                or source.parent.is_symlink() or backup.parent.is_symlink()):
+            raise ValueError(f"Invalid C3-v5 {label} certificate path")
+        _pinned_history_bytes(source, digest)
+        _pinned_history_bytes(backup, digest)
+        if source.samefile(backup):
+            raise ValueError("Certificate archive aliases campaign evidence")
+        hashes[label] = digest
+    return dict(verified=True, generations_verified=len(generations), custody_files_verified=count,
+                global_budget_sha256=C3_V5_REGISTRY_SHA256, certificate_file_sha256=hashes)
+
+
+def _verify_c3_v5_history(guard, *, after_reservation=False):
+    if after_reservation:
+        _check_l4a_checkpoints(guard._l4a_checkpoints)
+    if after_reservation and (guard.global_path.read_bytes() != _encode(guard.registry, 2).encode()
+                              or guard.path.read_bytes() != _encode(guard.state, 2).encode()):
+        raise ValueError("C3-v5 ledger changed outside the campaign lock")
+    return verify_nine_generation_archive_mirror(
+        guard.global_path, C3_V5_ARCHIVE_DIR, l1_certificate=guard.l1_certificate_path,
+        l2_certificate=guard.l2_certificate_path, transfer_certificate=guard.transfer_certificate_path,
+        after_reservation=after_reservation,
+    )
+
+
+def _verified_l3_probe_medians(l3):
+    trials = l3["trials"]
+    pairs = {(j, z) for j in (0, 1) for z in ("sham", "B", "A+", "A-")}
+    if len(trials) != len(pairs) or {(t["pass"], t["state"]) for t in trials} != pairs:
+        raise ValueError("C3-v4 requires eight unique diagnostic trials")
+    durations = {}
+    for name in ("one_sided", "two_sided"):
+        spans = [t["macro_seconds"][name] for t in trials]
+        if (not all(type(s) in (float, int) and math.isfinite(s) and s > 0 for s in spans)
+                or statistics.median(spans) != l3["diagnostic_seconds"][name]):
+            raise ValueError(f"C3-v4 {name} probe duration disagrees with the eight trials")
+        durations[name] = l3["diagnostic_seconds"][name]
+    return durations
+
+
+def _verify_c3_v4_remedies(cal):
+    l3 = cal["L3"]
+    check = l3["remedy_reference_consistency"]
+    actions = {"A+", "A-", "B"}
+    scale, signal = cal["L1"]["centered_nominal_signal"]["C255"], cal["L1"]["T_p"]
+    if (l3["remedy_reference_consistent"] is not True or check["consistent"] is not True
+            or check["missing_b_to_sham_pairs"] or check["duplicate_sham_keys"]
+            or check["total_remedies_checked"] != 24 or check["epsilon_L"] != EPSILON_L):
+        raise ValueError("C3-v4 remedy consistency failed")
+    for kind, states in (("nominal", ("sham", "A+", "A-")), ("b_to_sham", ("B",))):
+        matrix = check[kind + "_error_matrix"]
+        expected = {(j, z, a) for j in (0, 1) for z in states for a in actions}
+        keys = {(r["pass"], r.get("state", "B"), r["action_label"]) for r in matrix}
+        if (len(matrix) != len(expected) or keys != expected
+                or check[kind + "_keys_complete_unique"] is not True
+                or check[kind + "_passed"] is not True
+                or max(r["abs_error"] for r in matrix) != check[f"max_{kind}_remedy_abs_error"]):
+            raise ValueError(f"C3-v4 {kind} keyed remedy matrix incomplete or inconsistent")
+        for row in matrix:
+            partner = row["nominal_vis" if kind == "nominal" else "sham_vis"]
+            key = f"pass_{row['pass']}:" + (row["state"] + ":" if kind == "nominal" else "") + row["action_label"]
+            if (row["key"] != key or row.get("missing_partner") or row["commands_matched"] is not True
+                    or row["passed"] is not True or row["finite"] is not True
+                    or row["signed_error"] != (row["ir_pred"] - partner) / scale
+                    or not abs(row["signed_error"]) == row["abs_error"] < EPSILON_L):
+                raise ValueError(f"C3-v4 invalid remedy comparison {key}")
+    censor = l3["crossed_remedy_censoring"]
+    floor = cal["L2"]["dark_floor"]["vis_3"]
+    censored = [r for r in check["nominal_error_matrix"] if r["crossed_censored"]]
+    bound = max((max(abs(floor - r["ir_pred"]), abs(r["nominal_vis"] - r["ir_pred"])) / scale
+                 for r in censored), default=0.)
+    if (censor["crossed_remedy_rows"] != 4 or censor["censored_floor_rows"] != len(censored)
+            or censor["within_epsilon_L"] is not True or not bound == censor["max_censored_error_bound"] < EPSILON_L):
+        raise ValueError("C3-v4 crossed-remedy censor bound failed")
+    envelope = 2 * EPSILON_L * scale / signal
+    for trial in l3["trials"]:
+        losses = trial["remedy_losses"]
+        correct = "B" if trial["state"] == "sham" else trial["state"]
+        if (set(losses) != actions or not all(math.isfinite(x) and x >= 0 for x in losses.values())
+                or min(losses[a] for a in actions - {correct}) - losses[correct] != trial["wrong_minus_correct"]):
+            raise ValueError("C3-v4 remedy loss table disagrees with reported margin")
+    minimum = min(t["wrong_minus_correct"] for t in l3["trials"])
+    if (l3["remedy_ordering_robust"] is not True or l3["remedy_loss_separation"] != minimum
+            or l3["remedy_error_envelope"] != envelope or not minimum > envelope):
+        raise ValueError("C3-v4 remedy ordering is not strictly robust")
+
+
+def _verify_c3_v4_acquisition(parent, state, cal):
+    if (state["protocol"] != PROTOCOL_ID or cal["protocol"] != PROTOCOL_ID or state["mode"] != "live"
+            or cal["mode"] != "live" or cal["queue"] is not False or cal["automatic_retries"] != 0
+            or state["light"] != "lt-aeon-dlpv" or state["by_block"] != {"L3": 115}
+            or state["calibration_sha256"] != C3_V4_CALIBRATION_SHA256
+            or cal["software"]["runner_sha256"] != C3_V4_RUNNER_SHA256
+            or cal["software"]["dc_screen_sha256"] != C3_V4_DC_SCREEN_SHA256
+            or cal["status"] != "complete" or cal["acquisition_status"] != "complete"
+            or cal["L2"]["qualified_reference"] is not None
+            or cal["selected"] != ["L3"] or set(cal["blocks"]) != {"L3"}
+            or cal["provenance_inherited"]["clock_valid"] is not True):
+        raise ValueError("C3-v4 parent protocol, software, clock or status mismatch")
+    for record in (state, cal):
+        if (record["calibration_revision"] != C3_V4_REVISION or record["reserved_credits"] != 115
+                or record["wallet_delta"] != 82 or record["wallet_reconciled"] is not True
+                or record["global_gross_reserved"] != 870 or record["global_net_spent"] != 462
+                or record["provider_reset_refunded_credits"] != 120 or record["effective_gross_reserved"] != 750
+                or record["b255_entry_passed"] is not True or record["calibration_status"] != "qualified"
+                or record["diagnostic_acquisition_status"] != "complete"
+                or record["l2_ready"] is not False or record["c3_v3_entry_check_passed"] is not False):
+            raise ValueError("C3-v4 qualification or budget mismatch")
+    l3 = cal["L3"]
+    entry = l3["b255_entry_check"]
+    if (l3["calibration_status"] != "qualified" or l3["l3_qualified"] is not True
+            or l3["b255_entry_passed"] is not True or entry["passed"] is not True
+            or entry["failed_checks"] or len(entry["gate_checks"]) != 7
+            or not all(v is True for v in entry["gate_checks"].values())
+            or l3["diagnostic_passes_acquired"] != 2 or l3["quantized_probe_angle_deg"] != 30.0375):
+        raise ValueError("C3-v4 B255 entry or diagnostic qualification failed")
+    _verified_l3_probe_medians(l3)
+    _verify_c3_v4_remedies(cal)
+    events = defaultdict(list)
+    for line in _pinned_history_bytes(parent / "events.jsonl", C3_V4_FILE_SHA256["events.jsonl"]).splitlines():
+        row = json.loads(line)
+        events[row["event"]].append(row)
+    attempt, = cal["blocks"]["L3"]["attempts"]
+    session, = events["session"]
+    reconciled, = events["reconciled"]
+    if (session["session_id"] != C3_V4_SESSION_ID or session["block"] != "L3"
+            or session["config"] != "standard" or session["config_version"] != "1.1"
+            or session["model"] != MODELS["standard"] or session["chamber_id"] != state["light"]
+            or attempt["session_id"] != C3_V4_SESSION_ID or attempt["chamber_id"] != state["light"]
+            or attempt["status"] != "complete" or attempt["action"] != "optical_diagnostics"
+            or attempt["reserved"] != 115 or attempt["wallet_delta"] != 82
+            or reconciled["matched"] is not True or reconciled["delta"] != 82):
+        raise ValueError("C3-v4 L3 session, chamber or wallet mismatch")
+    previous = -math.inf
+    batches = (("l3_b255_entry_check", 44), ("diagnostics_0", 64), ("diagnostics_1", 64))
+    for i, ((label, n), receipt, sub) in enumerate(zip(batches, events["received"], attempt["submissions"], strict=True)):
+        name = f"{i + 1:04d}_L3.csv"
+        raw = _pinned_history_bytes(parent / name, C3_V4_FILE_SHA256[name])
+        stamps = pd.read_csv(io.BytesIO(raw), usecols=["timestamp"], dtype=str).timestamp.to_numpy(dtype=float)
+        if (receipt["session_id"] != C3_V4_SESSION_ID or receipt["raw"] != name or receipt["sha256"] != _sha(raw)
+                or receipt["label"] != label or sub["label"] != label or receipt["rows"] != n or sub["rows"] != n
+                or len(stamps) != n or not np.isfinite(stamps).all() or not np.all(np.diff(stamps) > 0)
+                or stamps[0] <= previous or stamps[-1] - stamps[0] != sub["device_span_s"]):
+            raise ValueError(f"C3-v4 {label} receipt, count or clock mismatch")
+        previous = stamps[-1]
+        if i:
+            for trial, ts in zip(l3["trials"][(i - 1) * 4:i * 4], stamps.reshape(4, 16), strict=True):
+                if (trial["pass"] != i - 1 or trial["macro_seconds"] !=
+                        dict(one_sided=ts[8] - ts[6], two_sided=ts[12] - ts[9])):
+                    raise ValueError("C3-v4 trial spans disagree with raw timestamps")
+
+
+def _bind_c3_v5_parent(guard, parent):
+    """Load only the exact v4 evidence and three historical certificate preimages."""
+    if parent != guard.global_path.parent / C3_V4_DIRECTORY:
+        raise ValueError("C3-v5 requires the registered C3-v4 sibling")
+    guard.archive_verification = _verify_c3_v5_history(guard)
+    state = json.loads(_pinned_history_bytes(parent / BUDGET_FILE, C3_V4_STATE_SHA256))
+    cal = json.loads(_pinned_history_bytes(parent / "pilot_calibration.json", C3_V4_CALIBRATION_SHA256))
+    _verify_c3_v4_acquisition(parent, state, cal)
+    certs = {}
+    for label, (_, digest) in C3_V5_CERTIFICATES.items():
+        path = getattr(guard, f"{label}_certificate_path")
+        cert = json.loads(_pinned_history_bytes(path, digest))
+        body = {k: v for k, v in cert.items() if k != "certificate_sha256"}
+        if (_sha(_canonical_json_bytes(body)) != cert["certificate_sha256"]
+                or cert["certificate_sha256"] != cal[f"{label}_certificate_sha256"]
+                or cert["certificate_version"] != cal[f"{label}_certificate_version"]
+                or cert["protocol"] != PROTOCOL_ID or cert["mode"] != "live"
+                or cert["chamber_id"] != state["light"] or cert["authorized_child_revision"] == C3_V5_REVISION):
+            raise ValueError(f"C3-v4 parent disagrees with {label} certificate")
+        certs[label] = cert
+        for key in ("certificate_sha256", "certificate_version"):
+            guard.lineage[f"{label}_{key}"] = cert[key]
+    if (cal["L1"] != certs["l1"]["L1"] or certs["l1"]["ready_L1"] is not True
+            or cal["L1"]["pol_1_center_deg"] != -1.9125 or cal["L1"]["nominal_signal"]["B255"] != 470.5
+            or cal["L2"] != certs["l2"]["L2"] or cal["L2"]["qualified_reference"] is not None
+            or any(certs[k]["l2_ready"] is not False or certs[k]["qualified_reference"] is not None
+                   for k in ("l2", "transfer"))
+            or certs["transfer"]["c3_v3_entry_check_passed"] is not False):
+        raise ValueError("C3-v4 inherited L1 or unqualified L2 evidence mismatch")
+    guard.parent_root = parent
+    guard.parent_calibration = cal
+    guard.certified_l1_bundle = certs["l1"]
+    guard.certified_l2_bundle = certs["l2"]
+    guard.certified_transfer_bundle = certs["transfer"]
+    guard.lineage.update(
+        parent_dir=str(parent), parent_commit=C3_V4_COMMIT, parent_manifest_sha256=C3_V4_MANIFEST_SHA256,
+        parent_state_sha256=C3_V4_STATE_SHA256, parent_calibration_sha256=C3_V4_CALIBRATION_SHA256,
+        parent_chamber_id=state["light"], parent_runner_sha256=C3_V4_RUNNER_SHA256,
+        parent_session_ids=[*cal["parent_session_ids"], C3_V4_SESSION_ID],
+        starting_wallet_credits=state["starting_wallet_credits"],
+    )
+
+
+def _c3_v5_operating_contract(parent_cal):
+    inherited = parent_cal["operating_contract"]
+    phi = _motor_angle(C3_V5_PROBE_ANGLE_DEG)
+    if (inherited["version"] != C3_V4_CONTRACT_VERSION or inherited["quantized_probe_angle_deg"] != phi
+            or inherited["paired_k_values"] != [1, 10, 12] or inherited["paired_k_execution_authorized"] is not False):
+        raise ValueError("C3-v4 workload disagrees with the nominal C3-v5 schedule")
+    return dict(
+        version=C3_V5_CONTRACT_VERSION, workload_version=C3_V5_WORKLOAD_VERSION,
+        inherited_c3_v4_contract_version=C3_V4_CONTRACT_VERSION,
+        frames_per_observation=1, discard_frames_per_change=0, settling_wait_ms=0,
+        public_observable="vis_3", reference_strategy="nominal_vis_3", reference_qualification_status="unqualified",
+        nominal_vis_settings=list(NOMINAL), fixed_ir_settings=[2, 3], fault_injection=False,
+        probe_angle_deg=C3_V5_PROBE_ANGLE_DEG, requested_probe_angle_deg=C3_V5_PROBE_ANGLE_DEG,
+        quantized_probe_angle_deg=phi, paired_k_values=[1, 10, 12], paired_k_execution_authorized=False,
+        total_planned_frames=97, submission_frames=[17, 17, 17, 46],
+        recipe_promotion_contract=dict(copy.deepcopy(inherited["recipe_promotion_contract"]),
+                                       authorized_blocks=["L4A"], authorized_illumination=list(DC_CANDIDATES)),
+    )
+
+
+def _c3_v5_materialized_state(guard, previous):
+    if previous or guard.committed or guard.wallet_delta or {"calibration", "interrupted_calibration"} & guard.state.keys():
+        raise BudgetStop("C3-v5 does not permit reservation reuse or resume")
+    parent = guard.parent_calibration
+    if (parent["status"] != "complete" or parent["l2_ready"] is not False
+            or parent["L2"]["qualified_reference"] is not None or parent["c3_v3_entry_check_passed"] is not False
+            or _sha(_encode(parent, 2).encode()) != C3_V4_CALIBRATION_SHA256):
+        raise ValueError("Contradictory C3-v4 parent qualification")
+    provenance = dict(
+        copy.deepcopy(parent["provenance_inherited"]),
+        c3_v4_parent_revision=C3_V4_REVISION, c3_v4_parent_dir=str(guard.parent_root),
+        c3_v4_parent_session_id=C3_V4_SESSION_ID, c3_v4_parent_manifest_sha256=C3_V4_MANIFEST_SHA256,
+        c3_v4_parent_state_sha256=C3_V4_STATE_SHA256, c3_v4_parent_calibration_sha256=C3_V4_CALIBRATION_SHA256,
+        c3_v4_session_boot_s=parent["session_boot_s"], c3_v4_pre_opening_s=parent["L3"]["timing_provenance"]["pre_opening_s"],
+        c3_v4_calibration_status=parent["calibration_status"], archive_verification=guard.archive_verification,
+    )
+    digests = {
+        GLOBAL_BUDGET_FILE: C3_V5_REGISTRY_SHA256,
+        **{f"{C3_V4_DIRECTORY}/{k}": v for k, v in C3_V4_FILE_SHA256.items()},
+        **{f"certificates/{k}": v for k, v in C3_V5_CERTIFICATES.values()},
+    }
+    scope = dict(
+        l4_scope="L4A_nominal_routine_and_1s_carryover", paired_k_execution_authorized=False,
+        paired_timing_acquired=False, l4_full_complete=False, qualified_for_p1=False,
+        l3_b255_calibration_status="qualified", calibration_status="engineering_only",
+        l1_entry_ready=True, l1_certified=True, l2_evidence_certified=True, l2_transfer_certified=True,
+        l2_ready=False, c3_v3_entry_check_passed=False, l4a_status="incomplete",
+        reset_design="pending_review", untested_washouts_s=[3, 6],
+    )
+    guard.state.update(scope, recipe_promotion_version=RECIPE_AMENDMENT_VERSION,
+                       operating_contract_version=C3_V5_CONTRACT_VERSION)
+    evidence = {key: copy.deepcopy(parent[key]) for key in (
+        "L1", "L2", "L3", "l1_entry_qualification", "l1_certificate_summary",
+        "l2_certificate_summary", "transfer_certificate_summary",
+    )}
+    return dict(
+        **scope, **evidence, calibration_revision=C3_V5_REVISION, recipes=list(DC_CANDIDATES),
+        provenance_inherited=provenance, operating_contract=_c3_v5_operating_contract(parent),
+        automatic_retries=0, l0_ready=False,
+        L4A=dict(carryover_channel="nominal_vis_3", washout_s=None, s_0=None, gamma_star=None,
+                 reset_design="pending_review", untested_washouts_s=[3, 6], input_digests=digests),
+    )
+
+
 def _operating_contract(m, discard, wait_ms, probe, paired):
     if type(m) is not int or m not in (1, 4, 6, 9):
         raise ValueError("frames_per_observation must be 1, 4, 6 or 9")
@@ -10013,6 +11221,441 @@ def _dc_provenance(guard, live, light):
                 parent_manifest_sha256=guard.lineage["parent_manifest_sha256"],
                 parent_state_sha256=guard.lineage["parent_state_sha256"],
                 **{k: l0[k] for k in fields})
+
+
+def _reconcile_l4a(result, before, after, prior, transactions):
+    """Bind one session's debit to its fresh provider rows. Never retain account notes."""
+    debit = before - after
+    audit = dict(wallet_before=before, wallet_after=after, debit=debit, matched=False,
+                 preflight_count=len(prior), transaction_count=len(transactions))
+    result["L4A"]["billing"] = audit
+    if (type(before) is not int or type(after) is not int or before != C3_V5_EXPECTED_WALLET_BEFORE
+            or not 0 <= debit <= C3_V5_CAP or after < C3_V5_MIN_WALLET_AFTER
+            or 462 + debit > C3_V5_NET_CEILING):
+        return False
+    fresh = [row for row in transactions if row not in prior]
+    ids = [row["transaction_id"] for row in fresh if "transaction_id" in row]
+    if (any(type(value) not in (str, int) or not str(value).strip() for value in ids)
+            or len(set(ids)) != len(ids) or any(row.get("transaction_id") in ids for row in prior)):
+        return False
+    attempts = result.get("blocks", {}).get("L4A", {}).get("attempts", [])
+    if not result["reserved_credits"] or (len(attempts) == 1 and attempts[0].get("opening_refused") is True):
+        audit["matched"] = not fresh and debit == 0
+        return audit["matched"]
+    attempt, = attempts
+    session = attempt.get("session_id") or result.get("provider_reset_evidence", {}).get("session_id")
+    if (not session or any(row.get("session_id") == session for row in prior)
+            or len(transactions) < len(prior)
+            or any(row.get("session_id") != session or type(row.get("amount")) is not int for row in fresh)):
+        return False
+    charge = [r for r in fresh if r.get("kind") == "charge"]
+    credit = [r for r in fresh if r.get("kind") in ("refund", "reconciliation")]
+    refund = C3_V5_CAP - debit
+    if (len(charge) != 1 or charge[0]["amount"] != -C3_V5_CAP
+            or charge[0].get("balance_after", C3_V5_MIN_WALLET_AFTER) != C3_V5_MIN_WALLET_AFTER
+            or len(fresh) != 1 + len(credit) or len(credit) > 1
+            or sum(row["amount"] for row in credit) != refund
+            or any(row.get("balance_after", after) != after for row in credit)):
+        return False
+    audit.update(matched=True, session_id=session, charge=C3_V5_CAP, refund=refund,
+                 transactions=[dict(kind=r["kind"], amount=r["amount"]) for r in fresh])
+    return True
+
+
+def _l4a_complete(result):
+    out = result.get("L4A", {})
+    return (result.get("calibration_revision") == C3_V5_REVISION and result.get("selected") == ["L4A"]
+            and _prereq_ready(result, "L4A") and result.get("wallet_reconciled") is True
+            and result.get("acquisition_status") == result.get("status") == "complete"
+            and result.get("l4a_status") == "passed" and out.get("washout_s") == 1
+            and out.get("validation_status") == "complete" and out.get("screen_passed") is True
+            and out.get("billing", {}).get("matched") is True and out.get("history_verified") is True
+            and out.get("s_0") is not None and out.get("gamma_star") is not None)
+
+
+def _l4a_wire_instructions(instructions):
+    return [f"SET,{cmd[1]},{float(cmd[2])}" if cmd[0] == "set"
+            else f"MSR,{cmd[1]},0" if cmd[0] == "measure" else f"WAIT,{cmd[1]}"
+            for cmd in instructions]
+
+
+def _verify_l4a_receipts(result, custody, *, finished=False):
+    """Replay the single attempt in order, including a possible final unanswered dispatch."""
+    for name, digest in custody.files.items():
+        _pinned_history_bytes(custody.root / name, digest)
+    events = iter(custody.events.read_bytes().splitlines())
+    last = -math.inf
+
+    def take(kind, *, extra=(), **fields):
+        nonlocal last
+        line = next(events, b"null")
+        row = json.loads(line)
+        if not isinstance(row, dict) or _encode(row).encode() != line + b"\n" or row.pop("event") != kind:
+            raise ValueError(f"Missing or out-of-order L4A {kind} event")
+        stamp = row.pop("monotonic")
+        if not math.isfinite(stamp) or stamp < last or datetime.fromisoformat(row.pop("utc")).tzinfo is None:
+            raise ValueError("Invalid L4A event clock")
+        last = stamp
+        if (_canonical_json_bytes({k: row.pop(k) for k in fields}) != _canonical_json_bytes(fields)
+                or extra is not None and set(row) != set(extra)):
+            raise ValueError(f"L4A {kind} event disagrees with the attempt")
+        return row
+
+    out = result["L4A"]
+    reserved = result["reserved_credits"]
+    plan = take("plan", extra=None)
+    if (_sha(_encode(plan).encode()) != out["plan_event_sha256"]
+            or plan["operating_contract"] != result["operating_contract"]):
+        raise ValueError("L4A plan event disagrees with the admitted configuration")
+    record = result["blocks"].get("L4A")
+    billing = out.get("billing", {})
+    reason = out.get("acquisition_interruption") if out.get("wallet_unavailable") else result.get("interruption")
+    if record:
+        attempt, = record["attempts"]
+        if (attempt["status"] != record["status"] or attempt["reserved"] != record["reserved"]
+                or reserved != attempt["reserved"] or reserved != result["cumulative_reserved_credits"]
+                or result["global_gross_reserved"] != 870 + reserved or reserved not in (0, C3_V5_CAP)):
+            raise ValueError("L4A attempt disagrees with the reservation")
+        before = take("preflight", extra=("recent_transactions",), credits=C3_V5_EXPECTED_WALLET_BEFORE)
+        if billing and before["recent_transactions"] != billing["preflight_count"]:
+            raise ValueError("L4A preflight transaction count disagrees with billing")
+        take("attempt", block="L4A", action="optical_l4a", chamber_id="lt-aeon-dlpv", status="interrupted")
+        if "inspection_error" in attempt:
+            admissions = out["admission"]
+            if (reserved or not reason or attempt["inspection_error"] != reason or len(admissions) != 1
+                    or admissions[0]["stage"] != "preflight" or not admissions[0]["admitted"]):
+                raise ValueError("L4A failed inspection disagrees with the attempted opening")
+            take("inspection_failed", block="L4A", chamber_id=attempt["chamber_id"], config="standard", reason=reason)
+        elif reserved:
+            config = dict(block="L4A", chamber_id="lt-aeon-dlpv", config="standard",
+                          config_version="1.1", model=MODELS["standard"])
+            inspected = take("inspection", extra=("codebase_version",), **config,
+                             mode="interactive", chamber_state="ready", idle=True)
+            take("opening", **config, **inspected, mode="interactive", chamber_state="ready", idle=True,
+                 duration=C3_V5_CAP)
+        elif any(a["stage"] == "preflight" and a["admitted"] for a in out.get("admission", [])):
+            take("inspection", extra=None, block="L4A", chamber_id=attempt["chamber_id"])
+        session = attempt.get("session_id")
+        if session:
+            if (not reserved or session in result["parent_session_ids"]
+                    or result["session_boot_s"] != attempt["session_boot_s"]):
+                raise ValueError("Unexpected L4A session")
+            take("session", extra=("codebase_version",), **config, session_id=session,
+                 session_boot_s=attempt["session_boot_s"])
+        _verify_l4a_batches(result, custody, attempt, take)
+        # The wallet delta is added to the attempt only after the chamber is closed.
+        closure = {k: v for k, v in attempt.items() if k != "wallet_delta"}
+        take("closed", block="L4A", **closure)
+        if "wallet_delta" in attempt:
+            take("wallet", block="L4A", delta=attempt["wallet_delta"])
+    elif reserved or custody.count:
+        raise ValueError("Missing L4A attempt")
+
+    if reason and reason != "WalletReconciliationFailed":
+        take("interrupted", reason=reason)
+    if out.get("wallet_unavailable"):
+        take("wallet_unavailable")
+        if result["wallet_reconciled"]:
+            raise ValueError("Missing L4A wallet reconciliation")
+    elif billing or record:
+        delta = result["wallet_delta"]
+        matched = result["wallet_reconciled"]
+        take("reconciled", delta=delta, matched=matched, recent_transactions=billing["transaction_count"])
+        if record and (billing["debit"] != delta or billing["wallet_before"] != C3_V5_EXPECTED_WALLET_BEFORE
+                       or billing["wallet_after"] != billing["wallet_before"] - delta
+                       or "wallet_delta" in attempt and attempt["wallet_delta"] != delta):
+            raise ValueError("L4A billing events disagree with the wallet")
+        if record and matched and (not billing["matched"] or attempt["wallet_delta"] != delta
+                                   or result["cumulative_wallet_delta"] != delta
+                                   or result["global_net_spent"] != 462 + delta
+                                   or session and billing["session_id"] != session):
+            raise ValueError("L4A wallet reconciliation disagrees with the ledger or session")
+    if finished:
+        take("finished", status=result["status"], reserved=reserved)
+    if next(events, None) is not None:
+        raise ValueError("Unexpected extra L4A events")
+
+
+def _verify_l4a_batches(result, custody, attempt, take):
+    """Require an ordered, digest-bound prefix even when acquisition stopped early."""
+    out = result["L4A"]
+    timeline = out.get("admission", [])
+    admissions = [(j, a) for j, a in enumerate(timeline) if a["stage"] == "dispatch" and a["admitted"]]
+    rows, checks, submissions = out.get("received_rows", []), out.get("batch_checks", []), attempt["submissions"]
+    if (not len(submissions) <= len(checks) <= len(rows) == custody.count <= len(admissions) <= 4
+            or len(admissions) > len(submissions) + 1 or admissions and not attempt.get("session_id")
+            or attempt["status"] == "complete" and len(submissions) != 4):
+        raise ValueError("Inconsistent L4A dispatch, receipt or validation counts")
+    plans = _build_l4a_plans(result["operating_contract"])
+    for i, (j, admission) in enumerate(admissions):
+        label, instructions = plans[i]
+        context = dict(block="L4A", label=label, session_id=attempt["session_id"])
+        price = admission["estimates_s"][label]
+        intent = take("dispatch", extra=("remaining_s",), **context,
+                      instructions=_l4a_wire_instructions(instructions), retries=0, quote=None, estimate_s=price)
+        remaining = intent["remaining_s"]
+        after = timeline[j + 1] if j + 1 < len(timeline) else None
+        if (type(remaining) not in (int, float) or not math.isfinite(remaining)
+                or admission["next_request"] != i or remaining > admission["remaining_s"]
+                or after is not None and (after["stage"] != "after_logging" or after["next_request"] != i
+                                          or remaining < after["remaining_s"])
+                or i < len(rows) and (remaining < 0 or after is None or not after["admitted"])):
+            raise ValueError("Invalid L4A dispatch clock")
+        if i >= len(rows):
+            break
+        name = f"{i+1:04d}_L4A.csv"
+        receipt = take("received", extra=("elapsed_s", "metadata"), **context,
+                       rows=rows[i], raw=name, sha256=custody.files[name])
+        expected = dict(chamber_id=attempt["chamber_id"], chamber_config="standard", config_version="1.1",
+                        session_id=attempt["session_id"], model=MODELS["standard"])
+        metadata = receipt["metadata"]
+        if not isinstance(metadata, dict) or any(expected[k] != v for k, v in metadata.items()):
+            raise ValueError("L4A receipt metadata disagrees with the session")
+        if i < len(checks):
+            check = checks[i]
+            if (check["label"] != label or check["command"]["operations_sha256"] != _L4A_STREAMS[i][1]
+                    or check["readback"]["rows"] != rows[i]):
+                raise ValueError("L4A receipt disagrees with the command or readback")
+        if i < len(submissions):
+            sub = submissions[i]
+            if (sub["label"] != label or sub["rows"] != rows[i] or sub["wall_s"] != receipt["elapsed_s"]
+                    or sub["estimate_s"] != price or checks[i]["readback"]["passed"] is not True
+                    or checks[i]["command"]["rows"] != rows[i]):
+                raise ValueError("L4A receipt disagrees with the validated submission")
+
+
+def _finalize_l4a(result, guard, custody):
+    """Resolve the screen only after release, wallet checks and full raw custody."""
+    out = result["L4A"]
+    out["input_digests"].update({name: sha for name, sha in custody.files.items() if name.endswith(".csv")})
+    attempts = result["blocks"].get("L4A", {}).get("attempts", [])
+    submissions = attempts[0].get("submissions", []) if attempts else []
+    out.update(validated_requests=len(submissions), validated_frames=sum(s["rows"] for s in submissions),
+               command_travel_deg=sum(s["travel_deg"] for s in submissions),
+               operations=sum(s["operations"] for s in submissions), history_verified=False)
+    try:
+        _verify_c3_v5_history(guard, after_reservation=bool(guard.committed))
+        _verify_l4a_receipts(result, custody)
+        out["history_verified"] = True
+    except (OSError, ValueError, KeyError, TypeError):
+        result.update(status="interrupted", interruption="HistoryVerificationFailed")
+    valid = (result["status"] == result["acquisition_status"] == out["validation_status"] == "complete"
+             and out["validated_requests"] == 4 and out["validated_frames"] == 97 and out["operations"] == 486
+             and result["wallet_reconciled"] is True and _prereq_ready(result, "L4A")
+             and result["reserved_credits"] == C3_V5_CAP and result["global_gross_reserved"] == C3_V5_GROSS_CEILING
+             and result["global_net_spent"] == 462 + result["wallet_delta"]
+             and out.get("s_0") is not None and out.get("gamma_star") is not None)
+    out["washout_s"] = None
+    if valid and out.get("screen_passed") is True:
+        result["l4a_status"] = "passed"
+        out["washout_s"] = 1
+    else:
+        if result["status"] != "interrupted":
+            result["status"] = "partial"
+        if out.get("wallet_unavailable") or out.get("release_wallet_unavailable"):
+            result["l4a_status"] = "interrupted_unreconciled"
+        else:
+            result["l4a_status"] = "washout_unresolved" if valid else "incomplete"
+    out["engineering_data_eligible"] = bool(result["wallet_reconciled"] and out["history_verified"]
+                                           and out.get("s_0") is not None)
+    _finalize_l4a_preview(result, custody.root)
+
+
+def _l4a_mirror_destination():
+    return C3_V5_ARCHIVE_DIR.with_name(C3_V5_ARCHIVE_DIR.name + "_c3_v5")
+
+
+def _l4a_checkpoint(guard, custody, result):
+    state = dict(guard.state, status=result["status"], acquisition_status=result["acquisition_status"],
+                 l4a_status=result["l4a_status"], washout_s=result["L4A"]["washout_s"])
+    name = "pilot_calibration.json"
+    if _l4a_complete(result):
+        state.update(calibration=name, calibration_sha256=custody.files[name])
+    else:
+        state.update(interrupted_calibration=name,
+                     interrupted_manifest_sha256=custody.files["pilot_custody_manifest.json"])
+    return state
+
+
+_L4A_PROMOTION_FILES = ("pilot_calibration.json", BUDGET_FILE)
+
+
+def _l4a_archive_ledger(guard, digests):
+    registry = copy.deepcopy(guard.registry)
+    registry["generations"][str(guard.path.parent)]["state_sha256"] = digests[BUDGET_FILE]
+    return _encode(registry, 2).encode()
+
+
+def _verify_l4a_files(root, digests):
+    if root.is_symlink() or set(p.name for p in root.iterdir()) != set(digests):
+        raise ValueError("Unexpected L4A custody contents")
+    for name, digest in digests.items():
+        _pinned_history_bytes(root / name, digest)
+
+
+def _verify_l4a_archive(archive, child_name, digests, ledger, *, pending):
+    if archive.is_symlink() or set(p.name for p in archive.iterdir()) != {GLOBAL_BUDGET_FILE, child_name}:
+        raise ValueError("Unexpected L4A archive contents")
+    _pinned_history_bytes(archive / GLOBAL_BUDGET_FILE, _sha(ledger))
+    files = digests.copy()
+    if pending:
+        for name in _L4A_PROMOTION_FILES:
+            files[f".{name}.pending"] = files.pop(name)
+    _verify_l4a_files(archive / child_name, files)
+
+
+def _mirror_l4a(guard, custody):
+    """Publish all bytes for readback, withholding the calibration and checkpoint names."""
+    destination = _l4a_mirror_destination()
+    ledger = _l4a_archive_ledger(guard, custody.files)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".l4a-") as staging:
+        archive = Path(staging) / "archive"
+        child = archive / guard.path.parent.name
+        with _budget_lock(archive) as archive_fd:
+            shutil.copytree(custody.root, child, symlinks=True)
+            for name in _L4A_PROMOTION_FILES:
+                (child / name).rename(child / f".{name}.pending")
+            _write_budget(archive / GLOBAL_BUDGET_FILE, archive_fd, ledger)
+        _verify_l4a_archive(archive, child.name, custody.files, ledger, pending=True)
+        _check_l4a_checkpoints(guard._l4a_checkpoints)
+        if os.path.lexists(destination):
+            raise FileExistsError("C3-v5 archive already exists")
+        custody.mirror_identity = archive.stat()
+        archive.rename(destination)
+
+
+def _quarantine_l4a_archive(result, candidate):
+    """Retain even a damaged copy, moving only the directory published by this attempt."""
+    archive = _l4a_mirror_destination()
+    identity = getattr(candidate, "mirror_identity", None)
+    if identity is not None and archive.exists() and os.path.samestat(identity, archive.lstat()):
+        failed = tempfile.mkdtemp(dir=archive.parent, prefix=".l4a-failed-")
+        archive.rename(failed)
+        result["archive_quarantine_dir"] = failed
+
+
+def _withdraw_l4a_link(path, digest):
+    if not os.path.lexists(path):
+        return
+    if not path.is_symlink() and path.is_file() and _sha(path.read_bytes()) == digest:
+        path.unlink()
+    else:
+        # Keep changed evidence separate from the failure report that replaces it.
+        path.rename(path.with_suffix(path.suffix + ".conflict"))
+
+
+def _restore_l4a_events(original, events, finished_digest):
+    # A contradictory event must survive even if it arrived during the final write.
+    if not events.is_symlink() and events.is_file() and _sha(events.read_bytes()) == finished_digest:
+        original.replace(events)
+
+
+def _stage_l4a(result, guard, custody, staging):
+    """Seal privately and bind the original event prefix before local publication."""
+    candidate = Custody(staging / "child")
+    candidate.count = custody.count
+    candidate.files = custody.files.copy()
+    shutil.copyfile(custody.events, candidate.events)
+    prefix = _sha(candidate.events.read_bytes())
+    for name in custody.files:
+        shutil.copy(custody.root / name, candidate.root / name)
+    candidate.log("finished", status=result["status"], reserved=guard.committed)
+    candidate.seal(result, _report(result))
+    _verify_l4a_receipts(result, candidate, finished=True)
+    _verify_c3_v5_history(guard, after_reservation=True)
+    _pinned_history_bytes(custody.events, prefix)
+    for name, digest in custody.files.items():
+        _pinned_history_bytes(custody.root / name, digest)
+    state = _l4a_checkpoint(guard, candidate, result)
+    candidate.save(BUDGET_FILE, _encode(state, 2))
+    return candidate, state, prefix
+
+
+def _publish_l4a(result, guard, custody, staging):
+    candidate, state, prefix = _stage_l4a(result, guard, custody, staging)
+    digests = candidate.files.copy()
+    ledger = _l4a_archive_ledger(guard, digests)
+    archive = _l4a_mirror_destination()
+    live = result["mode"] == "live"
+    with ExitStack() as rollback:
+        def install(name):
+            target = custody.root / name
+            os.link(candidate.root / name, target)
+            rollback.callback(_withdraw_l4a_link, target, digests[name])
+
+        install("pilot_report.md")
+        install("pilot_custody_manifest.json")
+        if live:
+            rollback.callback(_quarantine_l4a_archive, result, candidate)
+            _mirror_l4a(guard, candidate)
+            _verify_l4a_archive(archive, custody.root.name, digests, ledger, pending=True)
+        # Re-read both sources after copying. The primary still has its original event prefix.
+        _verify_l4a_files(candidate.root, digests)
+        _check_l4a_checkpoints(guard._l4a_checkpoints)
+        for name in (*custody.files, "pilot_report.md", "pilot_custody_manifest.json"):
+            _pinned_history_bytes(custody.root / name, digests[name])
+        original = staging / "original.jsonl"
+        os.link(custody.events, original)
+        _pinned_history_bytes(custody.events, prefix)
+        candidate.events.replace(custody.events)
+        rollback.callback(_restore_l4a_events, original, custody.events, digests[custody.events.name])
+        install("pilot_calibration.json")
+        rollback.callback(setattr, guard, "state", guard.state)
+        guard.state = state
+        guard.persist()
+        _verify_l4a_files(custody.root, digests)
+        _pinned_history_bytes(guard.global_path, _sha(ledger))
+        if live:
+            child = archive / custody.root.name
+            _verify_l4a_archive(archive, child.name, digests, ledger, pending=True)
+            for name in _L4A_PROMOTION_FILES:
+                (child / f".{name}.pending").rename(child / name)
+            _verify_l4a_archive(archive, child.name, digests, ledger, pending=False)
+        rollback.pop_all()
+        digests.pop(BUDGET_FILE)
+        custody.files = digests
+
+
+def _seal_l4a(result, guard, custody):
+    """Keep the single-use debit even when closure, custody or publication fails."""
+    guard.state.update(status="pending_archive", l4a_status="pending_archive", washout_s=None,
+                       acquisition_status=result["acquisition_status"])
+    try:
+        guard.persist()
+    except _CheckpointChanged:
+        result.update(status="interrupted", interruption="CheckpointChanged")
+    _finalize_l4a(result, guard, custody)
+    out = result["L4A"]
+    if guard.committed and out["history_verified"]:
+        try:
+            with tempfile.TemporaryDirectory(dir=custody.root.parent, prefix=".l4a-") as staging:
+                _publish_l4a(result, guard, custody, Path(staging))
+            return
+        except (Exception, KeyboardInterrupt) as exc:
+            result.update(archive_status="failed", archive_error=type(exc).__name__)
+            if result["status"] != "interrupted":
+                result["status"] = "partial"
+            if result["l4a_status"] != "interrupted_unreconciled":
+                result["l4a_status"] = "archive_failed"
+            out.update(washout_s=None, history_verified=False, engineering_data_eligible=False)
+            if out.get("lambda_preview"):
+                out["lambda_preview"]["washout_unresolved"] = True
+            # Receipts retain the acquisition digests. Seal the bytes actually left on disk.
+            for name, expected in custody.files.items():
+                path = custody.root / name
+                if not path.is_symlink() and path.is_file():
+                    observed = _sha(path.read_bytes())
+                    if observed != expected:
+                        out.setdefault("publication_conflicts", {})[name] = dict(expected=expected, observed=observed)
+                        custody.files[name] = observed
+    custody.log("finished", status=result["status"], reserved=guard.committed)
+    custody.seal(result, _report(result))
+    guard.state = _l4a_checkpoint(guard, custody, result)
+    try:
+        guard.persist()
+    except _CheckpointChanged:
+        # Preserve both on-disk files for inspection. Never reconstruct a damaged ledger.
+        pass
 
 
 def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id=None,
@@ -10110,6 +11753,17 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                 f"{calibration_revision} requires --reference-mode auto (B255-only ir_3_branch_aware only)"
             )
         recipes = list(DC_CANDIDATES)
+    elif guard.c3_v5_rev:
+        if (list(blocks or ()) != ["L4A"] or queue or wind_chamber_id is not None or full_detector_grid
+                or light_chamber_id != "lt-aeon-dlpv" or max_credits != C3_V5_CAP
+                or not parent_dir or not global_budget_file or Path(out_dir).is_symlink()):
+            raise ValueError("C3-v5 requires a fresh interactive 130-credit L4A generation on lt-aeon-dlpv")
+        if (not isinstance(recipes, (list, tuple)) or tuple(recipes) != DC_CANDIDATES
+                or frames_per_observation != 1 or discard_frames or settling_wait_ms
+                or probe_angle_deg != C3_V5_PROBE_ANGLE_DEG or tuple(paired_k_values) != (1, 10, 12)
+                or reference_mode != "auto" or seed != 20261218):
+            raise ValueError("C3-v5 requires the frozen nominal L4A settings and seed")
+        recipes = list(recipes)
     elif recipes is not None:
         # Current live L0 qualifies only the same-spectrum intensity grid.
         if (mode != "dry-run" or guard.dc or not isinstance(recipes, (list, tuple))
@@ -10134,10 +11788,10 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     light = light_chamber_id or "mock-light-mk2"
     wind = (
         wind_chamber_id
-        if (live or guard.dc or guard.c3_rev or guard.c3_l2_rev or guard.c3_l3_rev or guard.c3_v4_rev)
+        if (live or guard.dc or guard.c3_rev or guard.c3_l2_rev or guard.c3_l3_rev or guard.c3_v4_rev or guard.c3_v5_rev)
         else wind_chamber_id or "mock-wind-mk2"
     )
-    allowed = QUEUE_BLOCKS if queue else tuple(CAPS)
+    allowed = ("L4A",) if guard.c3_v5_rev else QUEUE_BLOCKS if queue else tuple(CAPS)
     if blocks is None:
         blocks = [b for b in allowed if wind or not b.startswith("W")]
     if (not blocks or len(set(blocks)) != len(blocks) or set(blocks) - set(allowed)
@@ -10210,6 +11864,10 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                 paired_k_values=paired_k_values,
                 l1_qualification=previous["l1_entry_qualification"],
             )
+        if guard.c3_v5_rev:
+            contract = previous["operating_contract"]
+            if not _prereq_ready(previous, "L4A"):
+                raise CalibrationStop("Invalid L4A inherited qualification")
         # A standalone VIS schedule may be chosen when L2 starts after a
         # separate L1 invocation. Carry the choice into all later blocks.
         if "L2" in previous or ("L1" in previous and "L2" not in selected):
@@ -10240,6 +11898,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                     else {"L2": C3_L2_CAP} if guard.c3_l2_rev
                     else {"L3": C3_L3_CAP} if guard.c3_l3_rev
                     else {"L3": C3_V4_CAP} if guard.c3_v4_rev
+                    else {"L4A": C3_V5_CAP} if guard.c3_v5_rev
                     else CAPS)
         active_workload = _workload_for_contract(contract)
         design_meta = dict(
@@ -10254,6 +11913,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             design_meta["workload_version"] = C3_V3_WORKLOAD_VERSION
         elif guard.c3_v4_rev:
             design_meta["workload_version"] = C3_V4_WORKLOAD_VERSION
+        elif guard.c3_v5_rev:
+            design_meta["workload_version"] = C3_V5_WORKLOAD_VERSION
         result = dict(protocol=PROTOCOL_ID, mode=mode, status="interrupted", queue=queue, **guard.lineage,
                       output_dir=str(custody.root), selected=selected, max_credits=max_credits,
                       reserved_credits=0, credits_spent=None if live else 0, blocks={}, skipped={},
@@ -10332,9 +11993,12 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             if "session_boot_s" in previous:
                 result["session_boot_s"] = previous["session_boot_s"]
             result["software"]["dc_screen_sha256"] = _sha(Path(__file__).with_name("dc_screen.py").read_bytes())
+        if guard.c3_v5_rev:
+            result.update(previous)
+            result["session_boot_s"] = None
         if not live:
             if adapter is None:
-                default_profile = "c3_lt_aeon_dlpv" if (guard.c3_l3_rev or guard.c3_v4_rev) else "default"
+                default_profile = "c3_lt_aeon_dlpv" if (guard.c3_l3_rev or guard.c3_v4_rev or guard.c3_v5_rev) else "default"
                 adapter = MockChamberAdapter(seed=seed, hardware_profile=default_profile)
             if parent_dir:
                 adapter.resume_wallet(guard.lineage["starting_wallet_credits"] - guard.totals()["global_net_spent"])
@@ -10345,7 +12009,11 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                                "motor_s_per_deg", "led_deadband", "first_row_deficit",
                                "clip_channel", "clip_threshold_u", "clip_spectrum", "incomplete_reply_on",
                                "dc_255_noise_scale", "clip_on", "clip_recipe")}
+        if guard.c3_v5_rev:
+            plan_digest = _sha(_encode(result).encode())
         custody.log("plan", **result)
+        if guard.c3_v5_rev:
+            result["L4A"]["plan_event_sha256"] = plan_digest
         if previous:
             # Reuse only measurements and materialized lineage from this same
             # budget and hardware. Never carry over accounting or attempt ledgers.
@@ -10361,9 +12029,12 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                 custody.log("resume", calibration=result["resumed_from"],
                             sha256=guard.state["calibration_sha256"], reserved=prior_reserved)
         before = runner = None
+        preflight = ()
         try:
             if live:
                 adapter = LiveChamberAdapter(credentials_file)
+            if guard.c3_v5_rev:
+                preflight_start = adapter.clock()
             before = adapter.wallet()
             # If this directory later becomes a parent, a resumed preflight
             # already reflects prior debits. Retain the original balance.
@@ -10372,20 +12043,36 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             preflight = tuple(adapter.transactions())
             custody.log("preflight", credits=before, recent_transactions=len(preflight))
             runner = Pilot(adapter, guard, custody, result, seed, queue, budget_ceiling_usd)
+            if guard.c3_v5_rev:
+                runner.preflight_start = preflight_start
             _run_blocks(runner, light, wind, selected)
-        except (Exception, KeyboardInterrupt) as exc:
+        except BaseException as exc:
+            if not isinstance(exc, (Exception, KeyboardInterrupt)) and not (
+                    guard.c3_v5_rev and result["L4A"].get("release_wallet_unavailable")):
+                raise
             # Raw provider exceptions may contain authentication or download data.
             result.update(status="interrupted", interruption=type(exc).__name__)
             custody.log("interrupted", reason=result["interruption"])
-            if not live and not isinstance(exc, KeyboardInterrupt):
+            if not live and not guard.c3_v5_rev and not isinstance(exc, KeyboardInterrupt):
                 raise
         finally:
-            result["acquisition_status"] = result["status"]
+            if guard.c3_v5_rev:
+                out = result["L4A"]
+                result["acquisition_status"] = ("complete" if out.get("received_rows") == [17, 17, 17, 46]
+                                                else "partial" if custody.count else "not_acquired")
+                out["validation_status"] = ("complete" if len(out.get("routine", [])) == 3
+                                            and len(out.get("histories", [])) == 5 else "incomplete")
+                result["wallet_reconciled"] = False
+            else:
+                result["acquisition_status"] = result["status"]
             result["reserved_credits"] = guard.committed - prior_reserved
             result["cumulative_reserved_credits"] = guard.committed
             if before is not None:
                 try:
-                    delta = before - adapter.wallet()
+                    after = adapter.wallet()
+                    if guard.c3_v5_rev and (type(before) is not int or type(after) is not int):
+                        raise ValueError("Invalid wallet data")
+                    delta = before - after
                     result["wallet_delta"] = delta
                     valid_delta = 0 <= delta <= result["reserved_credits"]
                     if valid_delta:
@@ -10402,9 +12089,19 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                         pair = _reset_pair(preflight, transactions, runner.opening_duration)
                         if pair:
                             result["provider_reset_evidence"] = pair
+                    if guard.c3_v5_rev:
+                        matched = _reconcile_l4a(result, before, after, preflight, transactions)
+                        result["wallet_reconciled"] = (result["wallet_reconciled"] and matched
+                                                       and not out.get("release_wallet_unavailable"))
                     custody.log("reconciled", delta=delta, matched=result["wallet_reconciled"],
                                 recent_transactions=len(transactions))
-                except Exception:
+                except BaseException as exc:
+                    if not guard.c3_v5_rev and not isinstance(exc, Exception):
+                        raise
+                    if guard.c3_v5_rev:
+                        out["wallet_unavailable"] = True
+                        out["acquisition_interruption"] = result.get("interruption")
+                        result.update(status="interrupted", interruption=type(exc).__name__)
                     result["wallet_reconciled"] = False
                     custody.log("wallet_unavailable")
                 # Keep the last good checkpoint for audit, but prevent its reuse
@@ -10412,6 +12109,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                 guard.state["wallet_reconciled"] = result["wallet_reconciled"]
                 if result["wallet_reconciled"] and "provider_reset_evidence" in result:
                     guard.record_provider_reset(result["provider_reset_evidence"])
+                    if guard.c3_v5_rev:
+                        guard.state["provider_reset_evidence"] = result["provider_reset_evidence"]
                 if not result["wallet_reconciled"]:
                     result["status"] = "interrupted"
                     result.setdefault("interruption", "WalletReconciliationFailed")
@@ -10478,22 +12177,25 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                 guard.state["calibration_status"] = result["calibration_status"]
             result["cumulative_wallet_delta"] = guard.wallet_delta
             result.update(guard.totals())
-            guard.persist()
-            if guard.dc:
-                report, promotable = _finalize_dc(result, runner.dc_frames if runner else {}, promotable)
+            if guard.c3_v5_rev:
+                _seal_l4a(result, guard, custody)
             else:
-                report = _report(result)
-            custody.log("finished", status=result["status"], reserved=guard.committed)
-            custody.seal(result, report)
-            if promotable:
-                guard.state.update(calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
-                                   calibration_sha256=custody.files["pilot_calibration.json"])
                 guard.persist()
-            elif result["status"] == "interrupted" and guard.global_path:
-                # Bind the interruption to the digest-verified ledger without
-                # promoting it to a resumable checkpoint.
-                guard.state.update(
-                    interrupted_calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
-                    interrupted_manifest_sha256=custody.files["pilot_custody_manifest.json"])
-                guard.persist()
+                if guard.dc:
+                    report, promotable = _finalize_dc(result, runner.dc_frames if runner else {}, promotable)
+                else:
+                    report = _report(result)
+                custody.log("finished", status=result["status"], reserved=guard.committed)
+                custody.seal(result, report)
+                if promotable:
+                    guard.state.update(calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
+                                       calibration_sha256=custody.files["pilot_calibration.json"])
+                    guard.persist()
+                elif result["status"] == "interrupted" and guard.global_path:
+                    # Bind the interruption to the digest-verified ledger without
+                    # promoting it to a resumable checkpoint.
+                    guard.state.update(
+                        interrupted_calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
+                        interrupted_manifest_sha256=custody.files["pilot_custody_manifest.json"])
+                    guard.persist()
         return result

@@ -3501,6 +3501,7 @@ DC_COMPLETED = RUN1.with_name("live_lt_aeon_dlpv_dc_v1_2")
 C3_V1_SEALED = RUN1.with_name("live_lt_aeon_dlpv_c3_v1")
 C3_V2_SEALED = RUN1.with_name("live_lt_aeon_dlpv_c3_v2")
 C3_V3_SEALED = RUN1.with_name("live_lt_aeon_dlpv_c3_v3")
+C3_V4_SEALED = RUN1.with_name("live_lt_aeon_dlpv_c3_v4")
 L1_CERT_FILE = RUN1.parent / "certificates/c3_v1_l1_cert_v1.json"
 L2_CERT_FILE = RUN1.parent / "certificates/c3_v2_l2_cert_v1.json"
 TRANSFER_CERT_FILE = RUN1.parent / "certificates/c3_v3_l2_transfer_cert_v1.json"
@@ -3516,7 +3517,7 @@ def _live_campaign_hashes():
     sealed_roots = [
         root for root in (
             RUN1, RUN2, DC_INTERRUPTED, DC_RETRY_INTERRUPTED, DC_COMPLETED,
-            C3_V1_SEALED, C3_V2_SEALED, C3_V3_SEALED,
+            C3_V1_SEALED, C3_V2_SEALED, C3_V3_SEALED, C3_V4_SEALED,
         )
         if root.is_dir()
     ]
@@ -6179,14 +6180,38 @@ def test_turn11_r39_r40_permuted_trial_and_action_order_pairs_by_pass_and_action
 import certify_l2_transfer_offline as transfer_cert_cli
 
 
+def _pre_c3_v4_registry(monkeypatch, target, *, mode="dry-run"):
+    """Reproduce the signed-off Turn-13 755/380 ledger in an isolated replay."""
+    source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
+    read_registry = getattr(pilot._read_registry, "_orig_fn", pilot._read_registry)
+    snapshot = read_registry(source, "live")
+    # V4 added both its own slot and the then-new digest for its immediate parent.
+    snapshot["generations"].pop(str(C3_V4_SEALED))
+    snapshot["generations"][str(C3_V3_SEALED)].pop("manifest_sha256")
+    snapshot["revision_blocks"].pop(C3_V4_REVISION)
+    snapshot.update(global_gross_reserved=755, global_net_spent=380)
+    historical = pilot._encode(snapshot, 2).encode()
+    assert hashlib.sha256(historical).hexdigest() == "08b320d0e4f58903537c3cafe12be6236bd2c7b104652b45c4381e51fff70061"
+
+    def read_snapshot(path, req_mode):
+        if Path(path).resolve() == source and req_mode == "live":
+            return json.loads(historical)
+        return read_registry(path, req_mode)
+
+    read_snapshot._orig_fn = read_registry
+    monkeypatch.setattr(pilot, "_read_registry", read_snapshot)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(pilot._encode(dict(snapshot, mode=mode), 2))
+    return snapshot
+
+
 def _isolated_c3_v4_live_env(
     tmp_path, monkeypatch, *, balance=620, cv=.003, startup_s=26.078372, request_latency_s=1.5
 ):
     """Stub live transport against an isolated tmp_path copy of the 755-credit 8-generation pre-C3-v4 budget."""
     source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
-    registry.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, registry)
+    _pre_c3_v4_registry(monkeypatch, registry, mode="live")
     lineage_fn = getattr(pilot._parent_lineage, "_orig_fn", pilot._parent_lineage)
 
     def local_parent(parent, mode, path, *, dc=False, **kwargs):
@@ -6231,11 +6256,18 @@ def _c3_v4_cli_args(out_dir: Path, registry: Path, *, max_credits: int = 115, mo
     return args
 
 
-def test_turn13_r41_offline_transfer_certificate_determinism_hashes_and_tamper_rejections(tmp_path):
+def test_turn13_r41_offline_transfer_certificate_determinism_hashes_and_tamper_rejections(tmp_path, monkeypatch):
     before = _live_campaign_hashes()
     assert L1_CERT_FILE.is_file() and L2_CERT_FILE.is_file() and TRANSFER_CERT_FILE.is_file()
-    source_budget = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
-    archive_root = Path("/home/erzhu419/mine_code/Asumption Agent/data/track_b_live_archive")
+    source_budget = tmp_path / "historical" / pilot.GLOBAL_BUDGET_FILE
+    historical = _pre_c3_v4_registry(monkeypatch, source_budget, mode="live")
+    archive_root = tmp_path / "historical_archive"
+    archive = Path("/home/erzhu419/mine_code/Asumption Agent/data/track_b_live_archive")
+    if archive.is_dir():
+        assert (archive / pilot.GLOBAL_BUDGET_FILE).read_bytes() == (RUN2.parent / pilot.GLOBAL_BUDGET_FILE).read_bytes()
+        for name in [*(Path(k).name for k in historical["generations"]), "certificates"]:
+            shutil.copytree(archive / name, archive_root / name)
+        shutil.copyfile(source_budget, archive_root / source_budget.name)
 
     # 1. Verify prior L1 and L2 certificates reproduce byte-for-byte (old L2 child remains C3-v3).
     l1_recheck = tmp_path / "certs" / "l1_recheck.json"
@@ -6530,7 +6562,6 @@ def test_turn13_r42_isolation_wallets_duplicates_interrupted_overflow_obsolete_a
     tmp_path, monkeypatch
 ):
     before = _live_campaign_hashes()
-    source_budget = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
 
     # 1. Wrong starting wallets (specifically 619 and 621, plus 504, 657, 114) rejected before opening.
     for bad_wallet in (619, 621, 504, 657, 114):
@@ -6563,7 +6594,7 @@ def test_turn13_r42_isolation_wallets_duplicates_interrupted_overflow_obsolete_a
         case_root = tmp_path / f"dup_{outcome}"
         reg_dup = case_root / pilot.GLOBAL_BUDGET_FILE
         reg_dup.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source_budget, reg_dup)
+        _pre_c3_v4_registry(monkeypatch, reg_dup)
         first = case_root / "c3_v4_first"
         adapter = pilot.MockChamberAdapter(
             hardware_profile=C3_PROFILE,
@@ -6605,9 +6636,9 @@ def test_turn13_r42_isolation_wallets_duplicates_interrupted_overflow_obsolete_a
         assert fresh_adapter.counter == 0
         assert reg_dup.read_bytes() == reg_after
 
-    # 4. Obsolete revisions rejected against the real 8-generation 755/380 registry, plus unknown revisions.
+    # 4. Obsolete revisions rejected against the historical 8-generation 755/380 registry, plus unknown revisions.
     reg_obs = tmp_path / "reg_obs.json"
-    shutil.copyfile(source_budget, reg_obs)
+    _pre_c3_v4_registry(monkeypatch, reg_obs)
     with pytest.raises(pilot.BudgetStop, match="already been reserved"):
         pilot.run_pilot(
             tmp_path / "obs_c3v3",
@@ -6647,7 +6678,7 @@ def test_turn13_r42_isolation_wallets_duplicates_interrupted_overflow_obsolete_a
             probe_angle_deg=35.0,
             paired_k_values=(1, 10, 12),
         )
-    for unknown_rev in ("C3-v0", "C3-v5", "L4A", "L4A-v1"):
+    for unknown_rev in ("C3-v0", "C3-v6", "L4A", "L4A-v1"):
         with pytest.raises(ValueError, match="Unknown calibration revision"):
             pilot.CreditGuard(115, calibration_revision=unknown_rev)
 
@@ -6834,8 +6865,7 @@ def test_turn13_r43_r44_r45_exact_c3_v4_cli_replay_wire_plans_b255_only_and_pric
 
     # 2. Execute isolated dry-run first, then stubbed verbatim live-argument CLI replay (balance=620).
     dry_reg = tmp_path / "dry" / pilot.GLOBAL_BUDGET_FILE
-    dry_reg.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, dry_reg)
+    _pre_c3_v4_registry(monkeypatch, dry_reg)
     dry_out = tmp_path / "dry" / "c3_v4_dry"
     assert cli.main(_c3_v4_cli_args(dry_out, dry_reg, mode="dry-run") + ["--mock-cv", "0.003"]) == 0
     dry_res = read(dry_out)
@@ -7331,7 +7361,6 @@ def test_turn13_r44_r46_nominal_censored_permuted_incomplete_pairs_missing_primi
     tmp_path, monkeypatch
 ):
     before = _live_campaign_hashes()
-    source_budget = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
     l2_cert = json.loads(L2_CERT_FILE.read_text(encoding="utf8"))["L2"]
     b255_phase = l2_cert["theta_0_ir_deg_by_level"]["B255"]
     b255_branches = l2_cert["f_cal_by_branch"]["B255"]
@@ -7388,8 +7417,7 @@ def test_turn13_r44_r46_nominal_censored_permuted_incomplete_pairs_missing_primi
     # 3. Permuted trial & action order under C3-v4 (seed=7).
     with pytest.MonkeyPatch.context() as mp:
         reg_perm = tmp_path / "perm_c4" / pilot.GLOBAL_BUDGET_FILE
-        reg_perm.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source_budget, reg_perm)
+        _pre_c3_v4_registry(mp, reg_perm)
 
         def distinct_aplus_aminus(self, frame):
             orig_light(self, frame)
@@ -7520,3 +7548,1403 @@ def test_turn13_r44_r46_nominal_censored_permuted_incomplete_pairs_missing_primi
         assert res_uw["status"] == "interrupted"
 
     assert _live_campaign_hashes() == before
+
+
+# Turn 15 C3-v5 nominal L4A timing and carryover (R47–R54)
+
+@pytest.mark.parametrize("log_delay", [1., 20.])
+def test_l4a_p1_1_recheck_boot_after_opening_log(l4a_campaign, monkeypatch, log_delay):
+    case = l4a_campaign
+    case.adapter.pre_opening_s = pilot.C3_V5_PRE_OPENING_S
+    case.adapter.startup_s = pilot.C3_V5_BOOT_S
+    original = pilot.Custody.log
+
+    def delayed(self, kind, **fields):
+        original(self, kind, **fields)
+        if kind == "opening":
+            case.adapter.now += log_delay
+
+    monkeypatch.setattr(pilot.Custody, "log", delayed)
+    rc = cli.main(TURN15_CLI)
+    result = read(case.out)
+    attempt, = result["blocks"]["L4A"]["attempts"]
+    opening = result["L4A"]["admission"][2]
+    assert opening["stage"] == "opening"
+    assert opening["opening_s"] == pilot.C3_V5_BOOT_S
+    assert opening["required_s"] == pytest.approx(113.39156235124354)
+    assert opening["remaining_s"] == pytest.approx(130 - pilot.C3_V5_PRE_OPENING_S - log_delay)
+    assert result["reserved_credits"] == 130 and result["global_gross_reserved"] == 1000
+    if log_delay == 20.:
+        assert rc == 1 and not opening["admitted"] and attempt["opening_refused"]
+        assert case.adapter.counter == 0 and case.adapter.balance == 538
+        assert result["session_boot_s"] is None and result["wallet_delta"] == 0
+        assert not any(e["event"] in ("session", "dispatch") for e in events(case.out))
+        assert read(case.out, pilot.BUDGET_FILE)["by_block"] == {"L4A": 130}
+        assert cli.main(TURN15_CLI) == 1 and case.adapter.counter == 0
+    else:
+        assert opening["admitted"] and case.adapter.counter == 1
+        assert attempt["pre_opening_s"] == pytest.approx(pilot.C3_V5_PRE_OPENING_S + log_delay)
+        assert attempt["session_boot_s"] == result["session_boot_s"] == pytest.approx(pilot.C3_V5_BOOT_S)
+        assert result["acquisition_status"] == "complete"
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_l4a_p1_2_final_clock_covers_whole_suffix(l4a_campaign, monkeypatch, index):
+    case = l4a_campaign
+    case.adapter.pre_opening_s = pilot.C3_V5_PRE_OPENING_S
+    case.adapter.startup_s = pilot.C3_V5_BOOT_S
+    original = pilot.Pilot._admit_l4a
+    submit = pilot._MockSession._submit_instructions
+    submitted = []
+    runners = []
+
+    def delay_after_pricing(self, stage):
+        priced = original(self, stage)
+        if stage == "after_logging" and self.l4a_next == index:
+            runners.append(self)
+            latest = self.results["L4A"]["admission"][-1]
+            case.adapter.now += 20. if index == 0 else latest["margin_s"] + .001
+        return priced
+
+    def track_submission(self, instructions):
+        submitted.append(self.owner.current_label)
+        return submit(self, instructions)
+
+    monkeypatch.setattr(pilot.Pilot, "_admit_l4a", delay_after_pricing)
+    monkeypatch.setattr(pilot._MockSession, "_submit_instructions", track_submission)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    runner, = runners
+    refusal = result["L4A"]["admission"][-1]
+    assert not refusal["admitted"] and refusal["stage"] == "after_logging"
+    assert refusal["next_request"] == runner.l4a_next == len(submitted) == index
+    assert refusal["required_s"] == pytest.approx(sum(refusal["estimates_s"].values()) + 6.)
+    assert refusal["remaining_s"] < refusal["required_s"] and refusal["reason"]
+    if index == 0:
+        assert refusal["remaining_s"] == pytest.approx(81.21243740298087)
+        assert refusal["required_s"] == pytest.approx(87.31319016222513)
+    else:
+        assert refusal["margin_s"] == pytest.approx(-.001)
+    assert result["L4A"]["washout_s"] is None and result["reserved_credits"] == 130
+
+
+@pytest.fixture
+def turn15_parent():
+    """Read the sealed parent once per case and mutate only the in-memory copy."""
+    if not C3_V4_SEALED.is_dir():
+        pytest.skip("Local sealed C3-v4 custody is unavailable")
+    return read(C3_V4_SEALED, pilot.BUDGET_FILE), read(C3_V4_SEALED)
+
+
+def test_turn15_r47_parent_source_digests_and_probe_spans(turn15_parent):
+    state, cal = turn15_parent
+    assert pilot.C3_V4_COMMIT == "d901868eddb16de6e28685817774c50b91ef6b12"
+    assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in C3_V4_SEALED.iterdir()} == pilot.C3_V4_FILE_SHA256
+    pilot._verify_c3_v4_acquisition(C3_V4_SEALED, state, cal)
+    assert pilot._verified_l3_probe_medians(cal["L3"]) == {
+        "one_sided": 0.8439178155022091, "two_sided": 1.563023772501765,
+    }
+
+
+@pytest.mark.parametrize("path,value", [
+    (("status",), "partial"),
+    (("wallet_reconciled",), False),
+    (("software", "runner_sha256"), "0" * 64),
+    (("blocks", "L3", "attempts", 0, "session_id"), "substituted"),
+    (("blocks", "L3", "attempts", 0, "submissions", 1, "rows"), 63),
+    (("provenance_inherited", "clock_valid"), False),
+    (("L2", "qualified_reference"), "ir_3_branch_aware"),
+    (("L3", "b255_entry_passed"), False),
+    (("L3", "b255_entry_check", "gate_checks", "all_rows_ir_supported"), False),
+    (("L3", "trials", 0, "state"), "B"),
+    (("L3", "trials", 0, "macro_seconds", "one_sided"), 0.9),
+    (("L3", "diagnostic_seconds", "two_sided"), 1.563),
+    (("L3", "diagnostic_seconds", "one_sided"), math.nan),
+    (("L3", "trials", 1, "macro_seconds", "two_sided"), 0.0),
+    (("L3", "crossed_remedy_censoring", "max_censored_error_bound"), 0.040),
+    (("L3", "remedy_ordering_robust"), False),
+    (("L3", "remedy_error_envelope"), 0.3548364744260557),
+    (("L3", "trials", 0, "remedy_losses", "B"), 1.0),
+])
+def test_turn15_r47_rejects_contradictory_parent_evidence(turn15_parent, path, value):
+    state, cal = turn15_parent
+    record = cal
+    for key in path[:-1]:
+        record = record[key]
+    record[path[-1]] = value
+    with pytest.raises(ValueError, match="C3-v4"):
+        pilot._verify_c3_v4_acquisition(C3_V4_SEALED, state, cal)
+
+
+@pytest.mark.parametrize("kind,n", [("nominal", 18), ("b_to_sham", 6)])
+def test_turn15_r47_requires_complete_unique_remedy_keys(turn15_parent, kind, n):
+    state, cal = turn15_parent
+    matrix = cal["L3"]["remedy_reference_consistency"][kind + "_error_matrix"]
+    assert len(matrix) == n
+    matrix[-1] = matrix[0]
+    with pytest.raises(ValueError, match="keyed remedy matrix"):
+        pilot._verify_c3_v4_acquisition(C3_V4_SEALED, state, cal)
+    matrix.pop()
+    with pytest.raises(ValueError, match="keyed remedy matrix"):
+        pilot._verify_c3_v4_acquisition(C3_V4_SEALED, state, cal)
+
+
+@pytest.fixture
+def turn15_commands():
+    raw = Path(__file__).with_name("test_track_b_l4a_fixture.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == "274f42fe942e746608ec82831b30273aacbbdbaf02b48eda98a502c3913bb763"
+    return json.loads(raw)
+
+
+def test_turn15_r49_exact_streams_and_offline_sdk_serialization(turn15_commands):
+    contract = dict(version=pilot.C3_V5_CONTRACT_VERSION, probe_angle_deg=30., quantized_probe_angle_deg=30.0375)
+    workload = pilot._workload_for_contract(contract)
+    assert [[angle, COLOR_RECIPES[level]] for angle, level in workload] == (
+        turn15_commands["workload_theta_deg_and_recipe"])
+    with pytest.raises(pilot.CalibrationStop):
+        pilot._build_l4a_plans(dict(contract, quantized_probe_angle_deg=35.))
+    plans = pilot._build_l4a_plans(contract)
+    assert plans == pilot._build_l4a_plans(contract) and len(plans) == 4
+    assert sum(len(ops) for _, ops in plans) == 486
+
+    # Use the SDK's actual interactive batch and request builder up to a stub transport.
+    chamber = object.__new__(lab.Chamber)
+    chamber._session_id = "offline"
+    chamber._API = Mock()
+    chamber._API.make_request.return_value = SimpleNamespace(headers={}, text="")
+    positions = dict(pol_1=0., pol_2=0.)
+    rgb = {}
+    counts = dict.fromkeys(COLOR_RECIPES, 0)
+    payload_sizes = []
+    for i, ((label, ops), spec) in enumerate(zip(plans, turn15_commands["plans"], strict=True)):
+        assert label == spec["label"] and len(ops) == spec["number_of_operations"]
+        serialized = json.dumps(ops, separators=(",", ":"), allow_nan=False).encode()
+        assert json.loads(serialized) == spec["operations"]
+        assert hashlib.sha256(serialized).hexdigest() == spec["operations_sha256"]
+        assert positions == spec["initial_motor_positions"]
+        batch = chamber.new_batch()
+        wire, waits = [], []
+        frames = sets = moves = travel = 0
+        for op, *args in ops:
+            if op == "set":
+                name, value = args
+                batch.set(name, value)
+                wire.append(f"SET,{name},{float(value)}")
+                sets += 1
+                if name in positions:
+                    moves += 1
+                    travel += abs(value - positions[name])
+                    positions[name] = value
+                if name in pilot.RGB:
+                    rgb[name] = value
+                    assert rgb.get("red", 0) == 0
+            elif op == "wait":
+                batch.wait(args[0])
+                wire.append(f"WAIT,{args[0]}")
+                waits.append([frames, args[0]])
+            else:
+                batch.measure(args[0], delay=0)
+                wire.append(f"MSR,{args[0]},0")
+                frames += args[0]
+                color = tuple(rgb[name] for name in pilot.RGB)
+                counts[{(0, 255, 0): "G255", (0, 0, 255): "B255", (0, 255, 255): "C255"}[color]] += args[0]
+        assert (frames, sets, moves) == (spec["frames"], spec["set_count"], spec["polarizer_set_count"])
+        assert waits == spec["waits_before_row_ms"]
+        assert travel == pytest.approx(spec["travel_deg"], abs=1e-10)
+        assert positions == spec["final_motor_positions"]
+        assert isinstance(batch, Batch) and batch.instructions == wire
+        batch.submit()
+        chamber._API.make_request.assert_called_with("POST", "sessions/offline/instructions", {"instructions": wire})
+        payload_sizes.append(len(json.dumps(chamber._API.make_request.call_args.args[2]).encode()))
+        for modified in ([ops[1], ops[0], *ops[2:]], ops[1:], [ops[0], *ops],
+                         [*ops[:-1], ops[-2]], [*ops, ("wait", 1)]):
+            with pytest.raises(pilot.CalibrationStop):
+                pilot._validate_l4a_plan(i, label, modified)
+        with pytest.raises(pilot.CalibrationStop):
+            pilot._validate_l4a_plan(i + 1, label, ops)
+    assert payload_sizes == [2012, 2013, 2012, 2642]
+    assert counts == turn15_commands["frames_per_recipe"] == {"G255": 14, "B255": 69, "C255": 14}
+    assert sum(ms for _, ms in waits) == 5500
+    assert sum(cmd.startswith("MSR,") for cmd in wire) == 21
+
+
+def test_turn15_r50_routine_rate_needs_exactly_three_valid_traces():
+    timing = dict(s_0=None, gamma_star=None)
+    result = {"L4A": timing}
+    for i, span in enumerate([16., 8., 24.]):
+        values = np.arange(17)
+        stamps = values * (span / 16) + i * 100
+        frame = pd.DataFrame(dict(timestamp=stamps, vis_3=values))
+        assert timing["s_0"] is timing["gamma_star"] is None
+        overflow = frame.assign(timestamp=np.arange(-8., 9.) * 2e307)
+        tiny = frame.assign(timestamp=values * 1e-310)
+        for broken in (frame.iloc[:-1], frame.assign(timestamp=1.), frame.assign(vis_3=np.nan), overflow, tiny):
+            with pytest.raises(pilot.CalibrationStop):
+                pilot._record_l4a_batch(result, f"routine_{i}", broken)
+        pilot._record_l4a_batch(result, f"routine_{i}", frame)
+        with pytest.raises(pilot.CalibrationStop):
+            pilot._record_l4a_batch(result, f"routine_{i}", frame)
+        trace = timing["routine"][i]
+        assert trace["timestamps"] == stamps.tolist()
+        assert trace["differences_s"] == [span / 16] * 16
+        assert trace["services"] == list(range(1, 17))
+        assert trace["duration_s"] == span
+    assert timing["s_0"] == timing["gamma_star"] == 1.
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_turn15_r51_local_baselines_and_first_return_only(turn15_commands, index):
+    spec = turn15_commands["carryover_windows"][index]
+    a, b = spec["start_inclusive"], spec["end_exclusive"]
+    first = spec["first_return_row"]
+    frame = pd.DataFrame(dict(timestamp=np.arange(46.), vis_3=np.full(46, 100.)))
+    # The first conditioning read and the challenge never enter the anchor.
+    frame.loc[[a, *spec["history_rows"]], "vis_3"] = 900.
+    score = pilot._score_l4a_carryover(frame, 470.5)
+    assert score["screen_passed"] and score["max_abs_bias"] == 0.
+    for row in spec["baseline_rows"] + [first]:
+        bad = frame.copy()
+        bad.loc[row, "vis_3"] += 15 if row != first else 5
+        scores = pilot._score_l4a_carryover(bad, 470.5)
+        assert not scores["screen_passed"] and scores["worst_history"] == spec["history"]
+        assert sum(h["passed"] for h in scores["histories"]) == 4
+        history = scores["histories"][index]
+        assert history["history"] == spec["history"] and history["slice"] == [a, b]
+        for key in ("baseline_rows", "history_rows", "first_return_row", "descriptive_extra_rows"):
+            assert history[key] == spec[key]
+        assert history["anchor"] == (105 if row != first else 100)
+        assert history["returns"] == [bad.loc[first, "vis_3"], 100, 100]
+        assert history["first_minus_tail"] == (5 if row == first else 0)
+        assert history["signed_raw_difference"] == (-5 if row != first else 5)
+        assert history["bias"] == history["signed_raw_difference"] / 470.5
+        assert history["challenge_to_return_s"] == 1.
+    for boundary in (95.295, 104.705):
+        frame.loc[first, "vis_3"] = boundary
+        scores = pilot._score_l4a_carryover(frame, 470.5)
+        assert not scores["screen_passed"] and scores["max_abs_bias"] == .010
+        frame.loc[first, "vis_3"] = math.nextafter(boundary, 100.)
+        assert pilot._score_l4a_carryover(frame, 470.5)["screen_passed"]
+    for row in [*spec["baseline_rows"], first, *spec["descriptive_extra_rows"]]:
+        invalid = frame.copy()
+        invalid.loc[row, "vis_3"] = np.nan
+        with pytest.raises(pilot.CalibrationStop):
+            pilot._score_l4a_carryover(invalid, 470.5)
+
+
+def test_turn15_r51_rejects_missing_duplicate_and_wrong_denominator(monkeypatch):
+    rows = pd.DataFrame(dict(timestamp=np.arange(46.), vis_3=np.full(46, 470.)))
+    for wrong in (464., 469.2, 719.5, np.nan):
+        with pytest.raises(pilot.CalibrationStop):
+            pilot._score_l4a_carryover(rows, wrong)
+    windows = pilot._L4A_WINDOWS
+    for altered in (windows[:-1], (*windows[:-1], windows[0]), (*windows, windows[0])):
+        monkeypatch.setattr(pilot, "_L4A_WINDOWS", altered)
+        with pytest.raises(pilot.CalibrationStop, match="histories"):
+            pilot._score_l4a_carryover(rows, 470.5)
+
+
+def test_turn15_r52_readbacks_waits_floors_and_adc_domain(turn15_commands):
+    adapter = pilot.MockChamberAdapter(hardware_profile=C3_PROFILE, cv=0.)
+    floors = dict(ir_1=11., vis_1=0., ir_2=2., vis_2=2., ir_3=5., vis_3=0.)
+    state = SimpleNamespace(results={"L2": {"dark_floor": floors}, "L4A": {}})
+    with adapter.session("offline", "standard", 130) as chamber:
+        for spec in turn15_commands["plans"]:
+            label, ops = spec["label"], spec["operations"]
+            adapter.current_label = label
+            batch = chamber.new_batch()
+            for op, *args in ops:
+                getattr(batch, op)(*args)
+            frame = batch.submit().astype(float)
+            assert frame.columns.is_unique
+            pilot._check_l4a_readback(state, label, ops, frame)
+    checks = state.results["L4A"]["batch_checks"]
+    assert all(c["command"]["passed"] and c["readback"]["passed"] for c in checks)
+    assert all(c["private_encoder"]["evaluator_only"] for c in checks)
+
+    def verify(data):
+        state.results["L4A"]["batch_checks"] = checks[:3]
+        pilot._check_l4a_readback(state, label, ops, data)
+
+    for bad in (frame.iloc[:-1], pd.concat([frame, frame.iloc[-1:]]),
+                pd.concat([frame, frame[["vis_3"]]], axis=1), frame.drop(columns="t_ir_3"),
+                frame.drop(columns="diode_vis_1"),
+                frame.iloc[[1, 0, *range(2, 46)]], frame.iloc[[0, 0, *range(2, 46)]]):
+        with pytest.raises(pilot.CalibrationStop):
+            verify(bad)
+    for row, ms in spec["waits_before_row_ms"]:
+        bad = frame.copy()
+        bad.loc[row, "timestamp"] = bad.loc[row-1, "timestamp"] + ms / 1000 - .001
+        with pytest.raises(pilot.CalibrationStop, match="wait"):
+            verify(bad)
+    for channel, floor in floors.items():
+        for invalid in (-1., floor, 62258.25, 65535., 65536., np.nan, np.inf):
+            bad = frame.copy()
+            bad.loc[23, channel] = invalid
+            with pytest.raises(pilot.CalibrationStop):
+                verify(bad)
+    for column in (*pilot.RGB, *pilot.LIGHT_BASE, *pilot._L4A_UPSTREAM, "diode_vis_3", "t_vis_3", "intervention",
+                   "angle_1_digital", "angle_2_digital", "counter", "timestamp"):
+        bad = frame.copy()
+        if column.startswith("angle_") or column == "timestamp":
+            bad.loc[4, column] = np.nan
+        else:
+            bad.loc[4, column] += 1e-6
+        with pytest.raises(pilot.CalibrationStop):
+            verify(bad)
+    for axis, row in (("pol_1", 23), ("pol_2", 12)):
+        valid = frame.copy()
+        valid.loc[row, axis] += 9.5e-5
+        verify(valid)
+        valid.loc[row, axis] += 1.e-5
+        with pytest.raises(pilot.CalibrationStop, match="polarizer"):
+            verify(valid)
+
+
+def test_turn15_p1_3_sdk_duplicate_header(l4a_campaign, monkeypatch):
+    from causalchamber.lab.chamber import _parse_multipart_response
+
+    submit = pilot._MockSession._submit_instructions
+
+    def duplicate(self, instructions):
+        frame = submit(self, instructions)
+        if self.owner.current_label != "carryover_1s_packed":
+            return frame
+        frame["vis_3"] = 470
+        frame.insert(len(frame.columns), "vis_3", 470, allow_duplicates=True)
+        frame.iloc[5, -1] = 65535
+        body = "--l4a\r\nContent-Type: text/csv\r\n\r\n" + frame.to_csv(index=False) + "\r\n--l4a--\r\n"
+        parsed, images = _parse_multipart_response(body, "multipart/mixed; boundary=l4a")
+        assert not images and parsed.columns.is_unique
+        assert parsed.loc[5, ["vis_3", "vis_3.1"]].tolist() == [470, 65535]
+        return parsed
+
+    monkeypatch.setattr(pilot._MockSession, "_submit_instructions", duplicate)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(l4a_campaign.out)
+    assert "Duplicate or unexpected" in result["blocks"]["L4A"]["attempts"][0]["reason"]
+    assert result["L4A"]["washout_s"] is None and not result["L4A"]["batch_checks"][-1]["readback"]["passed"]
+    assert "calibration" not in read(l4a_campaign.out, pilot.BUDGET_FILE)
+    assert pd.read_csv(l4a_campaign.out / "0004_L4A.csv").loc[5, "vis_3.1"] == 65535
+
+
+def test_turn15_p1_3_raw_header_and_schema(turn15_commands, tmp_path):
+    spec = turn15_commands["plans"][0]
+    state = SimpleNamespace(results={"L4A": {}})
+    frame = pd.DataFrame(columns=sorted(pilot._L4A_MEASURED_COLUMNS))
+    raw = tmp_path / "duplicate.csv"
+    frame.rename(columns={"ir_3": "vis_3"}).to_csv(raw, index=False)
+    with pytest.raises(pilot.CalibrationStop, match="CSV header"):
+        pilot._check_l4a_readback(state, spec["label"], spec["operations"], frame, raw_csv=raw)
+    for alias in ("vis_3.2", "unexpected"):
+        state.results["L4A"] = {}
+        with pytest.raises(pilot.CalibrationStop, match="unexpected"):
+            pilot._check_l4a_readback(state, spec["label"], spec["operations"], frame.assign(**{alias: 1}))
+    if C3_V4_SEALED.is_dir():
+        assert set(pd.read_csv(C3_V4_SEALED / "0001_L3.csv", nrows=0)) == pilot._L4A_STANDARD_COLUMNS
+
+
+@pytest.mark.parametrize("charge_id,credit_id,valid", [
+    ("same", "same", False), ("prior", "credit", False), ("charge", "prior", False), ("charge", "credit", True),
+])
+def test_turn15_p2_1_transaction_id_freshness(l4a_campaign, monkeypatch, charge_id, credit_id, valid):
+    adapter = l4a_campaign.adapter
+
+    def transactions():
+        prior = [dict(session_id="previous", amount=-1, kind="charge", transaction_id="prior")]
+        if not adapter.history:
+            return prior
+        return prior + [dict(row, transaction_id=tid)
+                        for row, tid in zip(adapter.history, (charge_id, credit_id), strict=True)]
+
+    monkeypatch.setattr(adapter, "transactions", transactions)
+    assert cli.main(TURN15_CLI) == int(not valid)
+    result = read(l4a_campaign.out)
+    assert result["acquisition_status"] == "complete"
+    assert result["wallet_reconciled"] is result["L4A"]["billing"]["matched"] is valid
+    assert ("calibration" in read(l4a_campaign.out, pilot.BUDGET_FILE)) is valid
+
+
+def test_turn15_r53_crossover_boundaries_and_unclamped_grid():
+    curve = pilot._l4a_curve(.25, 1., 1.)
+    assert curve["K_star"] == 4 and curve["first_strictly_positive_integer"] == 5
+    assert curve["grid"][3] == dict(K=4, tag="forced_design_candidate", Lambda=1.,
+                                    predicted_A_16=0., status="neutral")
+    assert [point["K"] for point in curve["grid"]] == list(range(1, 13))
+    assert [point["K"] for point in curve["grid"] if point["tag"] == "forced_design_candidate"] == [1, 4, 12]
+    assert curve["grid"][9]["tag"] == "operating_horizon"
+    assert sum(point["tag"] == "analytic_grid" for point in curve["grid"]) == 8
+    for tau in (.125, 4.):
+        outside = pilot._l4a_curve(.25, tau, 1.)
+        assert outside["crossing_out_of_range"] and outside["K_star"] == tau * 4
+    for benefit in (0., -.25):
+        none = pilot._l4a_curve(benefit, 1., 1.)
+        assert none["K_star"] is None and none["first_strictly_positive_integer"] is None
+        assert all(point["status"] == "negative" for point in none["grid"])
+    for args in ((.25, 0., 1.), (.25, 1., -1.), (math.nan, 1., 1.), (.25, math.inf, 1.)):
+        with pytest.raises(ValueError):
+            pilot._l4a_curve(*args)
+
+
+def test_turn15_r53_offline_preview_full_precision_and_interrupted_fourth(tmp_path):
+    """Use synthetic keyed remedies and three unequal spans, independent of historical files."""
+    trials = []
+    for j in (0, 1):
+        for state in ("B", "sham", "A-", "A+"):
+            trials.append({
+                "pass": j, "state": state, "wrong_minus_correct": .99,
+                "macro_seconds": dict(one_sided=.875 + j / 4, two_sided=1.875 + j / 4),
+                "remedy_losses": {"A+": .125, "A-": .125,
+                                  "B": (.375 if state == "A+" else .625) + j / 4},
+            })
+    fixture = read(Path(__file__).parent, "test_track_b_l4a_fixture.json")
+    out = dict(input_digests={"L1": "1" * 64, "L3": "2" * 64}, routine=[], histories=[],
+               s_0=.5, gamma_star=2., washout_s=None)
+    result = dict(
+        L4A=out, wallet_reconciled=True,
+        L1=dict(imposed_deg=50.737500000000004, command_bound_deg=37.349999999999994,
+                k=1.4392198856970999e-21, levels=["G255", "B255", "C255"]),
+        L2=dict(dark_floor=dict.fromkeys(pilot.OPTICAL_CHANNELS, 1.)),
+        L3=dict(trials=trials[::-1], diagnostic_seconds=dict(one_sided=1., two_sided=2.),
+                quantized_probe_angle_deg=30.0375),
+        operating_contract=dict(version=pilot.C3_V5_CONTRACT_VERSION, quantized_probe_angle_deg=30.0375),
+        provenance_inherited=dict(motion_s_per_deg=fixture["timing"]["motion_s_per_degree"]))
+    for index, plan in enumerate(fixture["plans"][:3]):
+        dt = (index + 1) / 4
+        rows, settings = [], {}
+        for op, *args in plan["operations"]:
+            if op == "set":
+                settings[args[0]] = args[1]
+            else:
+                assert op == "measure" and args == [1]
+                row = dict(settings, **dict.fromkeys(pilot.OPTICAL_CHANNELS, 500))
+                row.update(timestamp=index * 20 + len(rows) * dt, vis_1=1000 + index,
+                           angle_1_digital=row["pol_1"] + .125, angle_2_digital=row["pol_2"])
+                if not rows and index == 0:
+                    row["ir_1"] = 0  # Exercise exclusion directly, bypassing acquisition guards.
+                rows.append(row)
+        frame = pd.DataFrame(rows)
+        name = f"{index+1:04d}_L4A.csv"
+        frame.to_csv(tmp_path / name, index=False)
+        out["input_digests"][name] = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+        out["routine"].append(dict(label=plan["label"], duration_s=dt * 16,
+                                   timestamps=frame.timestamp.tolist(), services=[500.] * 16))
+    pilot._finalize_l4a_preview(result, tmp_path)
+    preview = out["lambda_preview"]
+    assert preview["input_digests"] == out["input_digests"]
+    assert preview["washout_unresolved"] and preview["exploratory_only"] and preview["evaluator_only"]
+    assert not preview["qualified_for_p1"] and not preview["paired_feedback_pricing_available"]
+    assert preview["routine_seconds"] == [4., 8., 12.] and preview["s_0_i"] == [.25, .5, .75]
+    assert preview["delta_ell_phys"] == pytest.approx(.2729307021, abs=1e-10)
+    assert preview["delta_ell_observed_by_pass"] == [.1875, .3125]
+    assert preview["delta_ell_observed"] == .25
+    assert list(preview["curves"]) == ["one_sided", "two_sided"]
+    for primitive, tau in result["L3"]["diagnostic_seconds"].items():
+        for benchmark in ("delta_ell_phys", "delta_ell_observed"):
+            curve = preview["curves"][primitive][benchmark]
+            assert len(curve["per_trace"]) == 3
+            for estimate in [curve, *curve["per_trace"]]:
+                price = tau / estimate["s_0"]
+                assert estimate["probe_price"] == price
+                for point in estimate["grid"]:
+                    saved = point["K"] * preview[benchmark]
+                    assert point["Lambda"] == saved / price
+                    assert point["predicted_A_16"] == (saved - price) / 16
+    assert preview["curves"]["one_sided"]["delta_ell_observed"]["grid"][7]["sign_disagreement"]
+    check = preview["service_time_consistency"]
+    assert check["mean_travel_deg"] == pytest.approx(56.3203125)
+    assert check["motion_time_s"] == pytest.approx(.5549781223, abs=1e-10)
+    assert check["model_mismatch"] and check["s_base"] < 0 and out["s_0"] == .5
+    monitor = preview["upstream_spectral_monitoring"]
+    assert monitor["chronological_rows"][0]["ratio_exclusion_reason"] == "nonpositive_ir_1"
+    assert monitor["chronological_rows"][0]["approach_direction"]["pol_1"] == 1
+    assert monitor["chronological_rows"][17]["approach_direction"]["pol_1"] == -1
+    assert monitor["by_recipe"]["G255"]["vis_1_over_ir_1"]["count"] == 13
+    assert sum(group["rows"] for group in monitor["by_recipe_and_approach"]) == 51
+    assert len(monitor["matched_deliveries"]) == 16
+    assert monitor["matched_deliveries"][0]["vis_1"]["last_minus_first"] == 2
+    json.dumps(preview, allow_nan=False)
+    out["input_digests"][name] = "0" * 64
+    pilot._finalize_l4a_preview(result, tmp_path)
+    assert out["lambda_preview"] is None and "invalid_preview_inputs" in out["lambda_preview_unavailable_reason"]
+    out["routine"].pop()
+    pilot._finalize_l4a_preview(result, tmp_path)
+    assert out["lambda_preview"] is None and out["lambda_preview_unavailable_reason"]
+
+
+@pytest.mark.parametrize("fault", [
+    "closed_reserved", "closed_status", "closed_session", "closed_submissions", "wire_red",
+    "receipt_session", "receipt_digest", "duplicate", "missing", "reordered", "transaction_count", "finished", "plan",
+])
+def test_turn15_p1_4_child_event_integrity(l4a_campaign, monkeypatch, fault):
+    case = l4a_campaign
+    log = pilot.Custody.log
+    delayed = []
+
+    def corrupt(self, kind, **fields):
+        if kind == "plan" and fault == "plan":
+            fields["paired_k_execution_authorized"] = True
+        if kind == "closed":
+            if fault == "closed_reserved":
+                fields["reserved"] = 131
+            elif fault == "closed_status":
+                fields["status"] = "interrupted"
+            elif fault == "closed_session":
+                fields["session_id"] = "another-session"
+            elif fault == "closed_submissions":
+                fields["submissions"] = fields["submissions"][:-1]
+            elif fault == "duplicate":
+                log(self, kind, **fields)
+            elif fault == "missing":
+                return
+        if kind == "dispatch" and fields["label"] == "routine_0":
+            if fault == "wire_red":
+                fields["instructions"] = ["SET,red,255.0"]
+            if fault == "reordered":
+                delayed.append(fields)
+                return
+        if kind == "received" and fields["label"] == "routine_0":
+            if fault == "receipt_session":
+                fields["session_id"] = "another-session"
+            if fault == "receipt_digest":
+                fields["sha256"] = "0" * 64
+        if kind == "reconciled" and fault == "transaction_count":
+            fields["recent_transactions"] += 1
+        if kind == "finished" and fault == "finished":
+            fields["status"] = "contradictory"
+        log(self, kind, **fields)
+        if kind == "received" and delayed:
+            log(self, "dispatch", **delayed.pop())
+
+    monkeypatch.setattr(pilot.Custody, "log", corrupt)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    assert result["acquisition_status"] == "complete"
+    if fault == "finished":
+        assert result["status"] == "partial" and result["l4a_status"] == "archive_failed"
+    else:
+        assert result["status"] == "interrupted" and result["interruption"] == "HistoryVerificationFailed"
+    assert result["L4A"]["history_verified"] is result["L4A"]["engineering_data_eligible"] is False
+    assert result["L4A"]["washout_s"] is None and "calibration" not in read(case.out, pilot.BUDGET_FILE)
+
+
+@pytest.mark.parametrize("fourth", ["incomplete", "interrupted"])
+@pytest.mark.parametrize("fault", [None, "receipt", "wallet", "both"])
+def test_turn15_p1_4_retained_routine_custody(l4a_campaign, monkeypatch, fourth, fault):
+    case = l4a_campaign
+    submit = pilot._MockSession._submit_instructions
+    log = pilot.Custody.log
+
+    def lose_screen(self, instructions):
+        if self.owner.current_label == "carryover_1s_packed":
+            raise TimeoutError
+        return submit(self, instructions)
+
+    def corrupt(self, kind, **fields):
+        if fault in ("receipt", "both") and kind == "received" and fields["label"] == "routine_1":
+            fields["sha256"] = "0" * 64
+        if fault in ("wallet", "both") and kind == "wallet":
+            fields["delta"] += 1
+        log(self, kind, **fields)
+
+    if fourth == "incomplete":
+        case.adapter.incomplete_reply_on = "carryover_1s_packed"
+    else:
+        monkeypatch.setattr(pilot._MockSession, "_submit_instructions", lose_screen)
+    monkeypatch.setattr(pilot.Custody, "log", corrupt)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    out = result["L4A"]
+    assert result["acquisition_status"] == "partial" and result["wallet_reconciled"] is True
+    assert out["validated_requests"] == 3 and out["s_0"] > 0 and out["washout_s"] is None
+    assert out["history_verified"] is out["engineering_data_eligible"] is (fault is None)
+    assert "calibration" not in read(case.out, pilot.BUDGET_FILE)
+
+
+def test_turn15_p1_4_interrupted_screen_and_reconciliation(l4a_campaign, monkeypatch):
+    case = l4a_campaign
+    submit = pilot._MockSession._submit_instructions
+
+    def lose_screen(self, instructions):
+        if self.owner.current_label == "carryover_1s_packed":
+            raise TimeoutError
+        return submit(self, instructions)
+
+    def interrupt_reconciliation():
+        if case.adapter.history:
+            raise KeyboardInterrupt
+        return []
+
+    monkeypatch.setattr(pilot._MockSession, "_submit_instructions", lose_screen)
+    monkeypatch.setattr(case.adapter, "transactions", interrupt_reconciliation)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    out = result["L4A"]
+    assert out["acquisition_interruption"] == "TimeoutError" and result["interruption"] == "KeyboardInterrupt"
+    assert out["history_verified"] and not out["engineering_data_eligible"] and not result["wallet_reconciled"]
+    assert [e["event"] for e in events(case.out)[-3:]] == ["interrupted", "wallet_unavailable", "finished"]
+    assert "calibration" not in read(case.out, pilot.BUDGET_FILE)
+
+
+TURN15_CLI = """
+--mode live
+--calibration-revision C3-v5
+--light-chamber-id lt-aeon-dlpv
+--parent-dir workflow/02_p0_pilot/live_lt_aeon_dlpv_c3_v4
+--l1-certificate workflow/02_p0_pilot/certificates/c3_v1_l1_cert_v1.json
+--l2-certificate workflow/02_p0_pilot/certificates/c3_v2_l2_cert_v1.json
+--transfer-certificate workflow/02_p0_pilot/certificates/c3_v3_l2_transfer_cert_v1.json
+--out-dir workflow/02_p0_pilot/live_lt_aeon_dlpv_c3_v5
+--global-budget-file workflow/02_p0_pilot/pilot_global_budget.json
+--blocks L4A
+--max-credits 130
+--recipes G255 B255 C255
+--frames-per-observation 1
+--discard-frames 0
+--settling-wait-ms 0
+--probe-angle-deg 30
+--paired-k-values 1,10,12
+--reference-mode auto
+--seed 20261218
+--confirm-live
+""".split()
+
+
+@pytest.fixture
+def l4a_campaign(tmp_path, monkeypatch):
+    """Run the exact launch arguments with no network and two disjoint temporary copies."""
+    import socket
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("L4A attempted network, paired timing, controller or reference access")
+
+    for target, methods in ((socket, ("create_connection", "getaddrinfo")),
+                            (socket.socket, ("connect", "connect_ex")),
+                            (pilot, ("paired_timing", "optical_timing", "optical_reference",
+                                     "optical_diagnostics", "carryover", "routine", "_reference",
+                                     "_active_l3_provisional_reference", "_optical_rescue", "_reserve"))):
+        for method in methods:
+            monkeypatch.setattr(target, method, forbidden)
+    if not C3_V4_SEALED.is_dir():
+        pytest.skip("Replaying the exact campaign requires local sealed evidence")
+    original = _live_campaign_hashes()
+    campaign = tmp_path / cli.PILOT_DIR
+    mirror = tmp_path / "mirror"
+    for target in (campaign, mirror):
+        target.mkdir(parents=True)
+        shutil.copyfile(RUN1.parent / pilot.GLOBAL_BUDGET_FILE, target / pilot.GLOBAL_BUDGET_FILE)
+        for generation in read(target, pilot.GLOBAL_BUDGET_FILE)["generations"]:
+            source = RUN1.parent / Path(generation).name
+            shutil.copytree(source, target / source.name)
+        shutil.copytree(RUN1.parent / "certificates", target / "certificates")
+    monkeypatch.setattr(pilot, "C3_V5_CAMPAIGN_DIR", campaign)
+    monkeypatch.setattr(pilot, "C3_V5_ARCHIVE_DIR", mirror)
+    monkeypatch.chdir(tmp_path)
+    adapter = pilot.MockChamberAdapter(hardware_profile=C3_PROFILE, cv=0., startup_s=23.5)
+    adapter.balance = 538
+    monkeypatch.setattr(pilot, "LiveChamberAdapter", lambda _: adapter)
+    yield SimpleNamespace(adapter=adapter, campaign=campaign, mirror=mirror,
+                          registry=campaign / pilot.GLOBAL_BUDGET_FILE, out=campaign / "live_lt_aeon_dlpv_c3_v5")
+    assert _live_campaign_hashes() == original
+
+
+def _assert_l4a_scope(result):
+    assert result["l4_scope"] == "L4A_nominal_routine_and_1s_carryover" and "L4" not in result
+    assert result["automatic_retries"] == 0 and result["selected"] == ["L4A"]
+    assert result["L4A"]["carryover_channel"] == "nominal_vis_3"
+    assert result["calibration_status"] == "engineering_only"
+    assert result["l3_b255_calibration_status"] == "qualified"
+    assert result["l2_ready"] is result["c3_v3_entry_check_passed"] is result["qualified_for_p1"] is False
+    assert result["paired_k_execution_authorized"] is result["paired_timing_acquired"] is False
+    assert result["l4_full_complete"] is False and result["L2"]["qualified_reference"] is None
+    assert result["reset_design"] == "pending_review" and result["untested_washouts_s"] == [3, 6]
+    assert result["L4A"]["paired_feedback_pricing_available"] is False
+    assert result["operating_contract"]["version"] == pilot.C3_V5_CONTRACT_VERSION
+    assert result["design"]["workload_version"] == pilot.C3_V5_WORKLOAD_VERSION
+    assert result["design"]["workload"][1][0] == 30.0375
+
+
+@pytest.mark.parametrize("fail_screen", [False, True])
+def test_turn15_r54_verbatim_isolated_cli(l4a_campaign, monkeypatch, turn15_commands, fail_screen):
+    case = l4a_campaign
+    original = pilot._MockSession._light
+
+    def deterministic(self, frame):
+        original(self, frame)
+        if self.owner.current_label == "carryover_1s_packed":
+            frame["vis_3"] = 470.
+            if fail_screen:
+                frame.loc[5, "vis_3"] += 5.
+
+    monkeypatch.setattr(pilot._MockSession, "_light", deterministic)
+    preview = pilot._finalize_l4a_preview
+
+    def after_release(result, directory):
+        assert case.adapter.balance > 408 and len(case.adapter.history) == 2
+        preview(result, directory)
+
+    monkeypatch.setattr(pilot, "_finalize_l4a_preview", after_release)
+    assert cli.main(TURN15_CLI) == int(fail_screen)
+    result = read(case.out)
+    _assert_l4a_scope(result)
+    out = result["L4A"]
+    assert result["status"] == ("partial" if fail_screen else "complete")
+    assert result["acquisition_status"] == out["validation_status"] == "complete"
+    assert result["l4a_status"] == ("washout_unresolved" if fail_screen else "passed")
+    assert out["washout_s"] == (None if fail_screen else 1)
+    assert out["history_verified"] and out["received_rows"] == [17, 17, 17, 46]
+    assert (out["validated_requests"], out["validated_frames"], out["operations"]) == (4, 97, 486)
+    assert out["command_travel_deg"] == pytest.approx(3656.1125)
+    assert pilot._ready(result, "L4A") is not fail_screen
+    assert result["session_boot_s"] == 23.5 != result["provenance_inherited"]["c3_v4_session_boot_s"]
+    assert result["wallet_reconciled"] and result["reserved_credits"] == 130 and case.adapter.counter == 1
+    assert result["global_gross_reserved"] == 1000 and result["effective_gross_reserved"] == 880
+    assert result["global_net_spent"] == 462 + result["wallet_delta"] <= 592
+    assert out["billing"]["refund"] == 130 - result["wallet_delta"] and case.adapter.balance >= 408
+    assert len(out["histories"]) == 5 and out["histories"][0]["bias"] == (5. / 470.5 if fail_screen else 0.)
+    assert len(out["routine"]) == 3
+    assert out["s_0"] == statistics.median(t["duration_s"] for t in out["routine"]) / 16
+    assert out["gamma_star"] == 1 / out["s_0"]
+    model = out["lambda_preview"]
+    assert model["washout_unresolved"] is fail_screen
+    assert model["delta_ell_observed"] == pytest.approx(.2764989310480681, abs=1e-15)
+    assert model["delta_ell_phys"] == pytest.approx(.2729307021394084, abs=1e-15)
+    assert model["s_0"] == out["s_0"] and model["gamma_star"] == out["gamma_star"]
+    assert model["exploratory_only"] and not model["qualified_for_p1"]
+    assert len(model["upstream_spectral_monitoring"]["chronological_rows"]) == 97
+    assert all(model["input_digests"]["certificates/" + k] == v
+               for k, v in turn15_commands["file_sha256"].items())
+    state = read(case.out, pilot.BUDGET_FILE)
+    assert ("calibration" in state) is not fail_screen
+    assert state["l4a_status"] == result["l4a_status"] and state["by_block"] == {"L4A": 130}
+    ledger = read(case.campaign, pilot.GLOBAL_BUDGET_FILE)
+    assert ledger["revision_blocks"]["C3-v5"] == {"L4A": {str(case.out): 130}}
+    assert len(ledger["generations"]) == 10
+    assert ledger["global_gross_reserved"] == 1000 and ledger["global_net_spent"] == result["global_net_spent"]
+    assert (case.mirror / pilot.GLOBAL_BUDGET_FILE).read_bytes() == (RUN1.parent / pilot.GLOBAL_BUDGET_FILE).read_bytes()
+    backup = case.mirror.with_name("mirror_c3_v5")
+    assert (backup / pilot.GLOBAL_BUDGET_FILE).read_bytes() == case.registry.read_bytes()
+    for path in case.out.iterdir():
+        assert (backup / case.out.name / path.name).read_bytes() == path.read_bytes()
+    dispatches = [e for e in events(case.out) if e["event"] == "dispatch"]
+    assert len(dispatches) == 4 and sum(len(d["instructions"]) for d in dispatches) == 486
+    for event, plan in zip(dispatches, turn15_commands["plans"], strict=True):
+        assert event["retries"] == 0 and event["label"] == plan["label"]
+        assert event["instructions"] == [
+            f"SET,{op[1]},{float(op[2])}" if op[0] == "set"
+            else f"MSR,{op[1]},0" if op[0] == "measure" else f"WAIT,{op[1]}"
+            for op in plan["operations"]]
+    submission = result["blocks"]["L4A"]["attempts"][0]["submissions"]
+    assert [s["travel_deg"] for s in submission] == pytest.approx([913.0375, 961.2, 971.2, 810.675])
+    assert submission[-1]["programmed_wait_s"] == 5.5 and submission[-1]["travel_before_row_deg"][5] == 10
+    assert submission[-1]["stationary_intervention_median_s"] is None
+    assert all(s["no_intervention_median_s"] is None for s in submission[:3])
+    assert all(s["admission_request_s"] >= pilot.C3_V5_REQUEST_S for s in submission)
+    assert [x["stage"] for x in out["admission"]] == ["preflight", "commit", "opening"] + ["dispatch", "after_logging"] * 4
+    for revision in ("ir_3_fixed", "ir_3_branch_aware", "vis_3_symmetric_fallback", None):
+        injected = dict(result, L2=dict(result["L2"], qualified_reference=revision))
+        for block in [*pilot.CAPS, "L4A", None]:
+            for stage in [None, "preflight", "l3_entry_check", "l3_b255_entry_check", "diagnostics_0",
+                          "diagnostics_1", "carryover_1s_packed", "paired_timing", "routine_0"]:
+                assert pilot._effective_reference(injected, block=block, stage=stage) is None
+            assert pilot._prereq_ready(injected, block) is (block == "L4A" and revision is None)
+        assert not pilot._ready(injected, "L2")
+    before = case.registry.read_bytes()
+    assert cli.main(TURN15_CLI) == 1
+    assert case.registry.read_bytes() == before and case.adapter.counter == 1
+
+
+@pytest.mark.parametrize("fault", [
+    "wallet_537", "wallet_539", "registry", "certificate", "mirror", "sibling", "occupied", "session_busy",
+    "preflight_stall", "changed_during_inspect", "stale_parent", "spent_slot", "altered_certificate",
+    "changed_wallet", "mirror_already_exists",
+])
+def test_turn15_r54_refuse_before_spending(l4a_campaign, monkeypatch, fault):
+    case = l4a_campaign
+    if fault.startswith("wallet_"):
+        case.adapter.balance = int(fault.split("_")[1])
+    elif fault == "registry":
+        case.registry.write_bytes(case.registry.read_bytes() + b" ")
+    elif fault == "certificate":
+        (case.campaign / "certificates" / L1_CERT_FILE.name).write_bytes(L2_CERT_FILE.read_bytes())
+    elif fault == "mirror":
+        (case.mirror / C3_V4_SEALED.name / "0003_L3.csv").write_bytes(b"bad")
+    elif fault == "sibling":
+        sibling = case.campaign / "another-child"
+        sibling.mkdir()
+        (sibling / pilot.BUDGET_FILE).write_text('{"calibration_revision":"C3-v5","by_block":{"L4A":130}}')
+    elif fault == "occupied":
+        case.out.mkdir()
+        (case.out / "existing").touch()
+    elif fault == "preflight_stall":
+        case.adapter.pre_opening_s = 17.
+    elif fault == "mirror_already_exists":
+        case.mirror.with_name("mirror_c3_v5").mkdir()
+    elif fault == "stale_parent":
+        parent = case.campaign / C3_V4_SEALED.name
+        (parent / "pilot_calibration.json").write_text(json.dumps(dict(read(parent), status="partial")))
+    elif fault == "spent_slot":
+        reg = json.loads(case.registry.read_bytes())
+        reg["revision_blocks"]["C3-v5"] = {"L4A": {str(case.out): 130}}
+        case.registry.write_text(json.dumps(reg))
+    elif fault == "altered_certificate":
+        for root in (case.mirror, case.campaign):
+            (root / "certificates" / TRANSFER_CERT_FILE.name).write_bytes(TRANSFER_CERT_FILE.read_bytes() + b" ")
+    else:
+        inspect_chamber = case.adapter.inspect
+
+        def altered(*args):
+            info = inspect_chamber(*args)
+            if fault == "session_busy":
+                info["idle"] = False
+            elif fault == "changed_wallet":
+                case.adapter.balance = 539
+            else:
+                (case.campaign / "certificates" / L2_CERT_FILE.name).write_bytes(b"changed")
+            return info
+
+        monkeypatch.setattr(case.adapter, "inspect", altered)
+    before = case.registry.read_bytes()
+    assert cli.main(TURN15_CLI) == 1
+    assert case.registry.read_bytes() == before and case.adapter.counter == 0
+    if (case.out / "pilot_calibration.json").exists():
+        result = read(case.out)
+        _assert_l4a_scope(result)
+        assert result["reserved_credits"] == 0 and result["L4A"]["washout_s"] is None
+        assert not (case.out / pilot.BUDGET_FILE).exists()
+
+
+def _l4a_timing_pilot():
+    guard = pilot.CreditGuard(130, calibration_revision="C3-v5", l1_certificate="one",
+                              l2_certificate="two", transfer_certificate="three")
+    adapter = pilot.MockChamberAdapter(hardware_profile=C3_PROFILE, cv=0.)
+    result = dict(L4A={}, operating_contract=dict(version=pilot.C3_V5_CONTRACT_VERSION, probe_angle_deg=30.))
+    runner = pilot.Pilot(adapter, guard, None, result, 20261218, False)
+    runner._start_block("L4A", "lt-aeon-dlpv", "standard")
+    adapter.cleanup_ts = adapter.now + 130.
+    return runner
+
+
+@pytest.mark.parametrize("stress", [False, True])
+def test_turn15_r52_static_and_dynamic_suffix_prices(turn15_commands, stress):
+    r = _l4a_timing_pilot()
+    assert r.guard.c3_v5_rev and not r.guard.c3_v4_rev and r.last_rgb is None
+    timing = turn15_commands["timing"]
+    assert (r.t_frame, r.t_intervention_frame, r.t_request, r.t_motion_per_deg) == (
+        timing["frame_s"], timing["intervention_frame_s"], timing["request_s"], timing["motion_s_per_degree"])
+    if stress:
+        r.t_request = timing["stress_request_s"]
+        r.t_motion_per_deg *= timing["stress_motion_factor"]
+    prefix = "stress_" if stress else ""
+    records = r.results["L4A"]
+    r._admit_l4a("preflight")
+    initial = records["admission"][0]
+    assert initial["required_s"] == pytest.approx(timing[f"total_{prefix}estimate_s"], abs=1e-11)
+    assert initial["margin_s"] == pytest.approx(timing[f"slack_{prefix}estimate_s"], abs=1e-11)
+    r.adapter.now += timing["pre_opening_s"]
+    r._admit_l4a("commit")
+    assert records["admission"][-1]["margin_s"] == pytest.approx(initial["margin_s"], abs=1e-11)
+    r.adapter.now += timing["boot_s"]
+    for i, plan in enumerate(turn15_commands["plans"]):
+        r.l4a_next = i
+        assert r.positions == plan["initial_motor_positions"]
+        estimate, positions = r._admit_l4a("dispatch")
+        record = records["admission"][-1]
+        assert record["opening_s"] == 0 and len(record["estimates_s"]) == 4 - i
+        assert record["required_s"] == pytest.approx(
+            timing[f"min_remaining_including_cleanup_before_each_{prefix}estimate_s"][i], abs=1e-11)
+        assert estimate == pytest.approx(plan[prefix + "estimate_s"], abs=1e-11)
+        assert r.last_rgb is None and r.positions == plan["initial_motor_positions"]
+        assert positions == plan["final_motor_positions"]
+        r.positions = positions
+        r.adapter.now += estimate
+
+
+def test_turn15_r52_cumulative_travel_waits_and_non_eroding_floors():
+    r = _l4a_timing_pilot()
+    r.last_wall = 4.
+    ops = [pilot.measure(), *pilot.sets(pol_1=5, pol_2=-3), *pilot.sets(pol_2=0, pol_1=0), pilot.measure(),
+           *pilot.sets(pol_2=10), pilot.wait(1000), pilot.measure(), *pilot.sets(blue=255), pilot.wait(500),
+           pilot.measure(2)]
+    data = pd.DataFrame(dict(timestamp=[0., .45, 2.45, 3.2, 3.22], intervention=[0, 1, 1, 1, 0],
+                             pol_1=[0]*5, pol_2=[0, 0, 10, 10, 10]))
+    r._observe_latency(ops, data)
+    stats = r.l4a_latency
+    assert stats["travel_before_row_deg"] == [0, 16, 10, 0, 0] and stats["programmed_wait_s"] == 1.5
+    assert stats["stationary_intervention_median_s"] is None
+    assert stats["no_intervention_median_s"] == pytest.approx(.02)
+    assert stats["motion_s_per_deg"] == pytest.approx((.45 - .22 - r.t_intervention_frame) / 16)
+    assert stats["corrected_request_overhead_s"] < stats["wall_minus_span_s"] < stats["admission_request_s"]
+    floors = (r.t_request_floor, r.t_frame_floor, r.t_intervention_frame_floor, r.t_motion_per_deg_floor)
+    assert (r.t_request, r.t_frame, r.t_intervention_frame, r.t_motion_per_deg) == floors
+    r.last_wall = 12.
+    r._observe_latency(ops, data)
+    r.last_wall = 3.5
+    r._observe_latency(ops, data)
+    assert r.t_request == pytest.approx(12 - 3.22)
+
+
+@pytest.mark.parametrize("fault,dispatched", [
+    ("late_open", 0), ("late_logging", 0), ("sum_short", 0), ("watchdog", 0),
+    ("nan_estimate", 0), ("slow", 1), ("interrupt", 1), ("missing_trace", 2),
+    ("bad_metadata", 2), ("cross_batch_clock", 2), ("bad_receipt", 4),
+    ("missing_screen", 4), ("lost_screen", 4), ("wallet", 4), ("transactions", 4),
+])
+def test_turn15_r54_stop_seal_and_never_resume(l4a_campaign, monkeypatch, fault, dispatched):
+    case = l4a_campaign
+    submit = pilot._MockSession._submit_instructions
+    calls = []
+
+    def response(self, instructions):
+        calls.append(self.owner.current_label)
+        if fault == "interrupt" or (fault == "lost_screen" and len(calls) == 4):
+            raise TimeoutError("lost response")
+        data = submit(self, instructions)
+        if fault == "cross_batch_clock" and len(calls) == 2:
+            data["timestamp"] -= 100.
+        if fault == "bad_metadata" and len(calls) == 2:
+            return data, {"chamber_id": "other"}
+        if fault == "bad_receipt" and len(calls) == 4:
+            data["vis_3"] = data["vis_3"].astype(float)
+            data.loc[1, "vis_3"] = pilot.HEADROOM
+        return data
+
+    monkeypatch.setattr(pilot._MockSession, "_submit_instructions", response)
+    if fault == "late_open":
+        case.adapter.startup_s = 45.
+    if fault == "late_logging":
+        log = pilot.Custody.log
+
+        def delayed(self, kind, **fields):
+            log(self, kind, **fields)
+            if kind == "dispatch":
+                case.adapter.now += 20.
+
+        monkeypatch.setattr(pilot.Custody, "log", delayed)
+    if fault in ("watchdog", "sum_short", "nan_estimate"):
+        estimate = pilot.Pilot._estimate
+
+        def expensive(self, instructions, **kwargs):
+            seconds, positions = estimate(self, instructions, **kwargs)
+            if self.chamber and len(instructions) == 147:
+                if fault == "sum_short":
+                    seconds += self.remaining() - 87.31319016222513 + .001
+                else:
+                    seconds = 60. if fault == "watchdog" else math.nan
+            return seconds, positions
+
+        monkeypatch.setattr(pilot.Pilot, "_estimate", expensive)
+    if fault == "slow":
+        case.adapter.request_latency_s = 12.
+    if fault in ("missing_trace", "missing_screen"):
+        case.adapter.incomplete_reply_on = "routine_1" if fault == "missing_trace" else "carryover_1s_packed"
+    if fault == "wallet":
+        real_wallet = case.adapter.wallet
+        monkeypatch.setattr(case.adapter, "wallet", lambda: 407 if case.adapter.history else real_wallet())
+    if fault == "transactions":
+        monkeypatch.setattr(case.adapter, "transactions", lambda: [])
+    assert cli.main(TURN15_CLI) == 1
+    assert len(calls) == dispatched and case.adapter.counter == 1
+    result = read(case.out)
+    _assert_l4a_scope(result)
+    out = result["L4A"]
+    assert result["status"] != "complete" and result["l4a_status"] == "incomplete"
+    assert out["washout_s"] is None and "calibration" not in read(case.out, pilot.BUDGET_FILE)
+    assert result["reserved_credits"] == 130 and result["global_gross_reserved"] == 1000
+    assert not cli._qualified_complete(pilot, result)
+    if fault in ("wallet", "transactions"):
+        assert result["wallet_reconciled"] is False and out["engineering_data_eligible"] is False
+        assert result["acquisition_status"] == "complete"
+    if fault in ("late_open", "late_logging", "sum_short", "watchdog", "slow", "nan_estimate"):
+        refusal = out["admission"][-1]
+        assert not refusal["admitted"]
+        if fault == "late_logging":
+            assert refusal["stage"] == "after_logging"
+        if fault == "sum_short":
+            assert refusal["margin_s"] == pytest.approx(-.001)
+    if dispatched == 4:
+        assert out["gamma_star"] == 1 / out["s_0"] and out["lambda_preview"]["washout_unresolved"]
+    else:
+        assert out["gamma_star"] is out["s_0"] is out["lambda_preview"] is None
+        assert out["lambda_preview_unavailable_reason"] == "requires_three_valid_routine_traces"
+    count = dispatched - int(fault in ("interrupt", "lost_screen"))
+    assert len(list(case.out.glob("*.csv"))) == count
+    assert read(case.out, "pilot_custody_manifest.json")["raw_frames"] == count
+    before = case.registry.read_bytes()
+    assert cli.main(TURN15_CLI) == 1 and case.adapter.counter == 1 and before == case.registry.read_bytes()
+
+
+def test_turn15_r48_lexical_guards_and_no_other_actions(l4a_campaign):
+    case = l4a_campaign
+    for option, bad in (("--blocks", "L3"), ("--blocks", "L4"), ("--blocks", "L4A,Reserve"),
+                        ("--blocks", "L4A,W0"), ("--blocks", "L4A,L4A"), ("--light-chamber-id", "other"),
+                        ("--reference-mode", "vis_fallback"), ("--probe-angle-deg", "35"),
+                        ("--max-credits", "131"), ("--max-credits", "129"), ("--paired-k-values", "1,4"),
+                        ("--frames-per-observation", "4"), ("--settling-wait-ms", "1"), ("--discard-frames", "1"),
+                        ("--calibration-revision", "C3-v4")):
+        bad_cli = TURN15_CLI.copy()
+        bad_cli[bad_cli.index(option)+1] = bad
+        with pytest.raises(SystemExit):
+            cli.parse_args(bad_cli)
+    for extra in (["--queue"], ["--provider-recovery-note", "retry"], ["--wind-chamber-id", "wind"],
+                  ["--full-detector-grid"]):
+        with pytest.raises(SystemExit):
+            cli.parse_args([*TURN15_CLI, *extra])
+    args = vars(cli.parse_args(TURN15_CLI))
+    params = {k: v for k, v in args.items() if k in inspect.signature(pilot.run_pilot).parameters}
+    for change in (dict(blocks=["L4"]), dict(blocks=["L4A", "W0"]), dict(blocks=None),
+                   dict(queue=True), dict(wind_chamber_id="wind"), dict(reference_mode="vis_fallback"),
+                   dict(light_chamber_id="other"), dict(provider_recovery_note="resume"),
+                   dict(out_dir=case.out.with_name("sibling")), dict(l2_certificate=params["l1_certificate"])):
+        with pytest.raises(ValueError):
+            pilot.run_pilot(**dict(params, **change))
+    assert "L4A" not in pilot.CAPS and "L4A" not in pilot.ACTIONS
+    guard = pilot.CreditGuard(**{k: v for k, v in args.items() if k in inspect.signature(pilot.CreditGuard).parameters})
+    with guard.locked(case.out, "live", "lt-aeon-dlpv", None, params["parent_dir"], case.registry) as previous:
+        assert guard.available("L4A") == 130
+        assert all(guard.available(block) == 0 for block in pilot.CAPS)
+        assert not guard.c3_v4_rev
+        r = pilot.Pilot(case.adapter, guard, None, previous, 20261218, False)
+        for action in (pilot.optical_timing, pilot.paired_timing, pilot.optical_diagnostics, pilot.optical_reference):
+            with pytest.raises(ValueError):
+                r.execute("L4A", "lt-aeon-dlpv", "standard", action)
+        for block in ("L3", "L4", "W0", "Reserve"):
+            with pytest.raises(ValueError):
+                r.execute(block, "lt-aeon-dlpv", "standard", pilot.optical_l4a)
+        for block, amount, queue in (("L4A", 130, True), ("L4A", 129, False), ("L4", 130, False)):
+            with pytest.raises(pilot.BudgetStop):
+                guard.commit(block, amount, queue=queue)
+    assert case.adapter.counter == 0 and not any(case.out.iterdir())
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_turn15_r48_lost_opening_or_verified_reset_does_not_reopen_slot(l4a_campaign, monkeypatch, reset):
+    case = l4a_campaign
+
+    class LabError(Exception):
+        pass
+
+    def lost_opening(chamber, config, duration):
+        reg = read(case.campaign, pilot.GLOBAL_BUDGET_FILE)
+        assert reg["revision_blocks"]["C3-v5"] == {"L4A": {str(case.out): duration}}
+        assert read(case.out, pilot.BUDGET_FILE)["reserved_credits"] == duration == 130
+        if reset:
+            case.adapter.history.extend([
+                dict(kind="charge", session_id="reset", amount=-130),
+                dict(kind="refund", session_id="reset", amount=130, note="provider reset")])
+            raise LabError
+        raise TimeoutError
+
+    monkeypatch.setattr(case.adapter, "session", lost_opening)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    _assert_l4a_scope(result)
+    assert result["wallet_reconciled"] is reset and result["wallet_delta"] == 0
+    assert result["provider_reset_refunded_credits"] == (250 if reset else 120)
+    assert result["global_gross_reserved"] == 1000
+    assert result["status"] == "interrupted" and result["acquisition_status"] == "not_acquired"
+    assert result["L4A"]["washout_s"] is None and result["L4A"]["lambda_preview"] is None
+    assert read(case.out, "pilot_custody_manifest.json")["raw_frames"] == 0
+    before = case.registry.read_bytes()
+    assert cli.main(TURN15_CLI) == 1 and case.registry.read_bytes() == before
+
+
+@pytest.mark.parametrize("file", ["events.jsonl", "0002_L4A.csv"])
+def test_turn15_r52_raw_custody_and_wallet_event_agreement(l4a_campaign, monkeypatch, file):
+    case = l4a_campaign
+    log = pilot.Custody.log
+
+    def inject(self, kind, **fields):
+        if file == "events.jsonl" and kind == "wallet":
+            fields["delta"] += 1
+        if file.endswith(".csv") and kind == "reconciled":
+            with (self.root / file).open("ab") as handle:
+                handle.write(b"changed")
+        log(self, kind, **fields)
+
+    monkeypatch.setattr(pilot.Custody, "log", inject)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    assert result["acquisition_status"] == "complete" and result["status"] == "interrupted"
+    assert result["L4A"]["washout_s"] is None and not result["L4A"]["history_verified"]
+    assert "calibration" not in read(case.out, pilot.BUDGET_FILE)
+
+
+@pytest.mark.parametrize("target", ["registry", "child"])
+@pytest.mark.parametrize("phase", ["opening", "wallet", "reconciled"])
+def test_l4a_p1_5_preserve_changed_checkpoint(l4a_campaign, monkeypatch, target, phase):
+    case = l4a_campaign
+    checkpoint = case.registry if target == "registry" else case.out / pilot.BUDGET_FILE
+    other = case.out / pilot.BUDGET_FILE if target == "registry" else case.registry
+    log = pilot.Custody.log
+    originals = []
+
+    def tamper(self, kind, **fields):
+        log(self, kind, **fields)
+        if kind == phase:
+            originals.append(other.read_bytes())
+            checkpoint.write_bytes(b"{}")
+
+    monkeypatch.setattr(pilot.Custody, "log", tamper)
+    assert cli.main(TURN15_CLI) == 1
+    assert case.adapter.counter == int(phase != "opening")
+    assert checkpoint.read_bytes() == b"{}" and originals == [other.read_bytes()]
+    result = read(case.out)
+    assert result["status"] == "interrupted" and result["reserved_credits"] == 130
+    assert not result["L4A"]["history_verified"] and result["L4A"]["washout_s"] is None
+    assert not pilot._l4a_mirror_destination().exists()
+    if phase == "opening":
+        assert case.adapter.balance == 538 and not list(case.out.glob("*.csv"))
+
+
+@pytest.mark.parametrize("method, after_calls, error", [
+    ("transactions", 1, KeyboardInterrupt), ("transactions", 1, BaseException),
+    ("wallet", 2, KeyboardInterrupt), ("wallet", 1, KeyboardInterrupt),
+])
+def test_l4a_p1_6_seal_interrupted_reconciliation(l4a_campaign, monkeypatch, method, after_calls, error):
+    case = l4a_campaign
+    original = getattr(case.adapter, method)
+    calls = 0
+
+    def interrupt():
+        nonlocal calls
+        if case.adapter.history:
+            calls += 1
+            if calls == after_calls:
+                raise error()
+        return original()
+
+    monkeypatch.setattr(case.adapter, method, interrupt)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    assert result["status"] == "interrupted" and result["acquisition_status"] == "complete"
+    assert result["l4a_status"] == "interrupted_unreconciled" and not result["wallet_reconciled"]
+    assert result["interruption"] == error.__name__
+    assert result["L4A"]["washout_s"] is None and not result["L4A"]["engineering_data_eligible"]
+    state = read(case.out, pilot.BUDGET_FILE)
+    assert state["status"] == "interrupted" and state["wallet_reconciled"] is False
+    assert state["reserved_credits"] == 130 and "calibration" not in state
+    manifest = read(case.out, "pilot_custody_manifest.json")
+    assert manifest["raw_frames"] == 4 and manifest["status"] == "interrupted"
+    assert {"pilot_calibration.json", "pilot_report.md", "events.jsonl"} <= manifest["sha256"].keys()
+    for name, digest in manifest["sha256"].items():
+        assert hashlib.sha256((case.out / name).read_bytes()).hexdigest() == digest
+    archive = pilot._l4a_mirror_destination()
+    assert (archive / pilot.GLOBAL_BUDGET_FILE).read_bytes() == case.registry.read_bytes()
+    for path in case.out.iterdir():
+        assert (archive / case.out.name / path.name).read_bytes() == path.read_bytes()
+    before = case.registry.read_bytes()
+    assert cli.main(TURN15_CLI) == 1 and case.adapter.counter == 1 and case.registry.read_bytes() == before
+
+
+def _assert_l4a_publication_failure(case):
+    result = read(case.out)
+    state = read(case.out, pilot.BUDGET_FILE)
+    assert result["acquisition_status"] == "complete" and result["archive_status"] == "failed"
+    assert result["status"] == state["status"] == "partial"
+    assert result["l4a_status"] == state["l4a_status"] == "archive_failed"
+    assert result["L4A"]["washout_s"] is state["washout_s"] is None
+    assert not result["L4A"]["history_verified"] and not result["L4A"]["engineering_data_eligible"]
+    assert "calibration" not in state and "calibration_sha256" not in state
+    assert state["reserved_credits"] == 130 and state["global_gross_reserved"] == 1000
+    manifest = read(case.out, "pilot_custody_manifest.json")
+    assert manifest["status"] == "partial" and manifest["raw_frames"] == 4
+    for name, digest in manifest["sha256"].items():
+        assert hashlib.sha256((case.out / name).read_bytes()).hexdigest() == digest
+    finished = [e["status"] for e in events(case.out) if e.get("event") == "finished"]
+    assert finished == ["partial"]
+    assert not pilot._l4a_mirror_destination().exists()
+    before = case.registry.read_bytes()
+    entry = json.loads(before)["generations"][str(case.out)]
+    assert entry["state_sha256"] == hashlib.sha256((case.out / pilot.BUDGET_FILE).read_bytes()).hexdigest()
+    assert cli.main(TURN15_CLI) == 1 and case.adapter.counter == 1 and case.registry.read_bytes() == before
+
+
+@pytest.mark.parametrize("target,name", [
+    ("primary", "0002_L4A.csv"), ("primary", "events.jsonl"),
+    ("archive", "0002_L4A.csv"), ("archive", "pilot_report.md"),
+    ("archive", "pilot_custody_manifest.json"), ("archive", pilot.GLOBAL_BUDGET_FILE),
+    ("archive", "events.jsonl"), ("archive", ".pilot_calibration.json.pending"),
+    ("archive", f".{pilot.BUDGET_FILE}.pending"),
+])
+def test_l4a_p1_a_recheck_published_evidence(l4a_campaign, monkeypatch, target, name):
+    case = l4a_campaign
+    mirror = pilot._mirror_l4a
+    relative = Path(name) if name == pilot.GLOBAL_BUDGET_FILE else Path(case.out.name) / name
+    changed = []
+
+    def inject(guard, custody):
+        if target == "archive":
+            mirror(guard, custody)
+            path = pilot._l4a_mirror_destination() / relative
+        else:
+            path = case.out / name
+        with path.open("ab") as stream:
+            stream.write(b"{}\n" if name == "events.jsonl" else b"x")
+        changed.append(path.read_bytes())
+        if target == "primary":
+            mirror(guard, custody)
+
+    monkeypatch.setattr(pilot, "_mirror_l4a", inject)
+    assert cli.main(TURN15_CLI) == 1
+    damaged, = changed
+    _assert_l4a_publication_failure(case)
+    if target == "archive":
+        quarantine = Path(read(case.out)["archive_quarantine_dir"])
+        assert quarantine.parent == case.mirror.parent
+        assert (quarantine / relative).read_bytes() == damaged
+    else:
+        assert (case.out / name).read_bytes().startswith(damaged)
+
+
+@pytest.mark.parametrize("fault", [
+    "pilot_report.md", "pilot_custody_manifest.json", "events.jsonl", "pilot_calibration.json",
+    "final_persist", "after_persist",
+])
+def test_l4a_p1_b_protect_primary_publication(l4a_campaign, monkeypatch, fault):
+    case = l4a_campaign
+    link = pilot.os.link
+    replace = pilot.os.replace
+    persist = pilot.CreditGuard.persist
+    mirror_visible = []
+
+    def fail_install(source, destination, *args, **kwargs):
+        if Path(destination) == case.out / fault:
+            mirror_visible.append(pilot._l4a_mirror_destination().exists())
+            raise OSError("Primary installation failed")
+        install = replace if fault == "events.jsonl" else link
+        return install(source, destination, *args, **kwargs)
+
+    def fail_persist(self):
+        if not mirror_visible and "calibration" in self.state:
+            archive = pilot._l4a_mirror_destination() / case.out.name
+            mirror_visible.append((archive / pilot.BUDGET_FILE).exists())
+            if fault == "after_persist":
+                persist(self)
+            raise OSError("Final checkpoint write failed")
+        return persist(self)
+
+    if fault in ("final_persist", "after_persist"):
+        monkeypatch.setattr(pilot.CreditGuard, "persist", fail_persist)
+    else:
+        monkeypatch.setattr(pilot.os, "replace" if fault == "events.jsonl" else "link", fail_install)
+    assert cli.main(TURN15_CLI) == 1 and len(mirror_visible) == 1
+    if fault not in ("events.jsonl", "pilot_calibration.json"):
+        assert not mirror_visible[0]
+    _assert_l4a_publication_failure(case)
+
+
+@pytest.mark.parametrize("fault", ["mirror", "history", "copy", "checkpoint_copy"])
+def test_l4a_p1_7_defer_promotion_until_publication(l4a_campaign, monkeypatch, fault):
+    case = l4a_campaign
+    log = pilot.Custody.log
+    mirror = pilot._mirror_l4a
+    checked = []
+
+    def assert_pending():
+        state = read(case.out, pilot.BUDGET_FILE)
+        assert state["status"] == state["l4a_status"] == "pending_archive"
+        assert state["washout_s"] is None and "calibration" not in state
+        assert not (case.out / "pilot_calibration.json").exists()
+        checked.append(True)
+
+    def corrupt_history(self, kind, **fields):
+        log(self, kind, **fields)
+        if kind == "finished" and not checked:
+            assert_pending()
+            (case.mirror / pilot.C3_V4_DIRECTORY / "events.jsonl").write_bytes(b"changed")
+
+    def fail_publication(guard, custody):
+        assert_pending()
+        if fault == "mirror":
+            raise OSError("Archive unavailable")
+        name = pilot.BUDGET_FILE if fault == "checkpoint_copy" else "pilot_report.md"
+        (custody.root / name).write_bytes(b"changed")
+        mirror(guard, custody)
+
+    if fault == "history":
+        monkeypatch.setattr(pilot.Custody, "log", corrupt_history)
+    else:
+        monkeypatch.setattr(pilot, "_mirror_l4a", fail_publication)
+    assert cli.main(TURN15_CLI) == 1 and checked == [True]
+    result, state = read(case.out), read(case.out, pilot.BUDGET_FILE)
+    assert result["status"] == state["status"] == "partial" and result["archive_status"] == "failed"
+    assert result["l4a_status"] == state["l4a_status"] == "archive_failed"
+    assert result["L4A"]["washout_s"] is state["washout_s"] is None
+    assert not result["L4A"]["engineering_data_eligible"] and not pilot._l4a_complete(result)
+    assert "calibration" not in state and "calibration_sha256" not in state
+    assert result["L4A"]["lambda_preview"]["washout_unresolved"]
+    assert read(case.out, "pilot_custody_manifest.json")["status"] == "partial"
+    assert events(case.out)[-1]["status"] == "partial" and not pilot._l4a_mirror_destination().exists()
+    assert read(case.campaign, pilot.GLOBAL_BUDGET_FILE)["global_gross_reserved"] == 1000
+    before = case.registry.read_bytes()
+    assert cli.main(TURN15_CLI) == 1 and case.adapter.counter == 1 and case.registry.read_bytes() == before
+
+
+@pytest.mark.parametrize("index, timing", [(0, "negative"), (1, "below"), (2, "above"), (3, "between")])
+def test_l4a_p2_a_dispatch_clock_bounds(l4a_campaign, monkeypatch, index, timing):
+    case = l4a_campaign
+    log = pilot.Custody.log
+
+    def change_clock(self, kind, **fields):
+        if kind == "dispatch" and fields["label"] == pilot._L4A_STREAMS[index][0]:
+            if timing == "negative":
+                fields["remaining_s"] = -1.
+            elif timing == "between":
+                fields["remaining_s"] -= .1
+                case.adapter.now += .2
+            else:
+                fields["remaining_s"] += .1 if timing == "above" else -.1
+        log(self, kind, **fields)
+
+    monkeypatch.setattr(pilot.Custody, "log", change_clock)
+    valid = timing == "between"
+    assert cli.main(TURN15_CLI) == int(not valid)
+    result = read(case.out)
+    assert result["acquisition_status"] == "complete"
+    assert result["L4A"]["history_verified"] is result["L4A"]["engineering_data_eligible"] is valid
+    assert ("calibration" in read(case.out, pilot.BUDGET_FILE)) is valid
+    if not valid:
+        assert result["interruption"] == "HistoryVerificationFailed" and result["L4A"]["washout_s"] is None
+
+
+@pytest.mark.parametrize("error", [TimeoutError, pilot.CalibrationStop, pilot.BudgetStop])
+def test_l4a_p2_b_inspection_failure_preserves_reason(l4a_campaign, monkeypatch, error):
+    case = l4a_campaign
+    original = case.registry.read_bytes()
+
+    def fail_inspection(*args):
+        raise error("Private provider detail")
+
+    monkeypatch.setattr(case.adapter, "inspect", fail_inspection)
+    assert cli.main(TURN15_CLI) == 1
+    result = read(case.out)
+    ledger = events(case.out)
+    assert [row["event"] for row in ledger] == [
+        "plan", "preflight", "attempt", "inspection_failed", "closed", "wallet", "interrupted",
+        "reconciled", "finished",
+    ]
+    assert result["status"] == "interrupted" and result["acquisition_status"] == "not_acquired"
+    assert result["interruption"] == ledger[3]["reason"] == ledger[6]["reason"] == error.__name__
+    assert "Private provider detail" not in json.dumps([ledger, result])
+    assert result["L4A"]["history_verified"] and not result["L4A"]["engineering_data_eligible"]
+    assert result["reserved_credits"] == result["wallet_delta"] == case.adapter.counter == 0
+    assert result["wallet_reconciled"] and case.adapter.balance == 538
+    assert original == case.registry.read_bytes() and not (case.out / pilot.BUDGET_FILE).exists()
+
+
+def test_turn15_r48_private_scope_no_legacy_execution_or_imports():
+    import ast
+
+    for module in (cli, pilot):
+        nodes = ast.walk(ast.parse(Path(module.__file__).read_text()))
+        for node in nodes:
+            if isinstance(node, ast.ImportFrom):
+                assert (node.module or "").split(".")[-1] not in ("controllers", "simulator", "power_sim")
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                assert not any(a.name.split(".")[-1] in ("controllers", "simulator", "power_sim") for a in node.names)
+    runner = SimpleNamespace(results={"calibration_revision": "C3-v5"})
+    for action in (pilot.routine, pilot.carryover, pilot.paired_timing, pilot.optical_timing):
+        with pytest.raises(pilot.CalibrationStop):
+            action(runner)
+        assert "L4" not in runner.results
