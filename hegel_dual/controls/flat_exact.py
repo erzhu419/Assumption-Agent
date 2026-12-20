@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from itertools import combinations, product
 from threading import RLock
 from types import MappingProxyType
 
-from ..core.betting import AllocationTape, BettingProcess, RegisteredTest
+from ..core.betting import AllocationTape, BettingProcess, RegisteredTest, check_tape_owner
 from ..core.schema import (
     ActionTuple, CheckedLink, ClaimRecord, ContextRecord, Episode, EvidenceRecord,
     EvidenceStatus as S, ObservationRecord, StatisticalTestDescriptor, TraceEvent, UpdaterResult, VerifierReceipt,
@@ -30,14 +31,17 @@ class FlatAllocationLedger:
 
     @classmethod
     def for_experiment(cls, tape: AllocationTape):
+        check_tape_owner(tape)
         with _ledgers_lock:
             return _ledgers.get(tape.experiment_id) or cls(tape)
 
     def __init__(self, tape: AllocationTape, recovered_cursors=()):
+        check_tape_owner(tape)
         self.alloc_experiment_id = tape.experiment_id
         self._origin = tape.origin
         self._lock = RLock()
         self._admissions = {}
+        self._pending = None
         self.alloc_admitted_tbl = MappingProxyType(self._admissions)
         self._inputs = AllocationTape(tape.token, tape.experiment_id)
         if not self.sync(tape):
@@ -53,8 +57,26 @@ class FlatAllocationLedger:
 
     def sync(self, tape: AllocationTape) -> bool:
         """Rebuild the observation relations before publishing any changed rows."""
+        if tape.experiment_id != self.alloc_experiment_id:
+            return False
+        check_tape_owner(tape, projecting=True)
         with self._lock:
             return self._project(tape)
+
+    @contextmanager
+    def _stage_admission(self, tape):
+        """Project a paired submission without moving the published cursor."""
+        with self._lock:
+            if self._pending is not None:
+                raise RuntimeError("nested admission")
+            self._pending = {}
+            try:
+                yield self._pending
+                if self._pending:
+                    self._inputs = tape
+                    self._admissions.update(self._pending)
+            finally:
+                self._pending = None
 
     def _accepts(self, tape: AllocationTape | None) -> bool:
         """Switch writers only at the cursors independently reached by these relations."""
@@ -286,13 +308,26 @@ def _test_join(t: FlatState, action: ActionTuple, bet: BettingProcess,
             or any(stake != d.stake_rule or ledger.alloc_consumed_blocks_tbl.get(k) != (bet.j, z)
                    for k, (stake, z) in zip(bet.block_ids, bet.history, strict=True))):
         return None
-    ledger._inputs = tape
-    ledger._admissions[bet.j] = bet.n
+    if ledger._pending is None:
+        ledger._inputs = tape
+        ledger._admissions[bet.j] = bet.n
+    else:
+        ledger._pending[bet.j] = bet.n
     return RegisteredTest(bet, bet.block_ids)
 
 
 def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
-              rng_token: str, *, tape: AllocationTape | None = None) -> tuple[FlatState, TraceEvent]:
+              rng_token: str, *, tape: AllocationTape | None = None,
+              cost_plan=None) -> tuple[FlatState, TraceEvent]:
+    if tape is not None:
+        check_tape_owner(tape)
+    if ((t.alloc_experiment_id or "").startswith("stage0:")
+            or t.allocation is not None and t.allocation.alloc_experiment_id.startswith("stage0:")):
+        if (tape is None or tape.experiment_id != t.alloc_experiment_id or t.allocation is None
+                or t.allocation.alloc_experiment_id != tape.experiment_id or cost_plan is None):
+            raise PermissionError("live Stage-0 tape and cost plan required")
+    elif cost_plan is not None:
+        raise ValueError("custom costs require Stage-0")
     if t.terminal:
         raise ValueError("closed episode")
     op = action.op
@@ -317,8 +352,10 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
                 cache = proof
                 break
     price = 1 if cache else _COST[op]
+    if cost_plan is not None and op == "REQUEST_PROBE":
+        price = cost_plan.probe_cost
     spent = t.budgets_tbl["episode"]
-    blocked = spent + price > 16
+    blocked = spent + price > (16 if cost_plan is None else cost_plan.budget)
     debit = 0 if blocked else price
     t = replace(t, budgets_tbl={"episode": spent + debit})
     seq = len(t.log_tbl)

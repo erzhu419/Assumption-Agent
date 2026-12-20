@@ -1,28 +1,41 @@
 """Process ownership and prospective, serialized Stage-0 statistical admission.
 
-All participants must use the same persistent lock directory. A nonempty file
-is a permanent tombstone, even when the last writer died before retiring.
+One trusted directory records every claimed ID, including crashed runs.
+Only isolated tests may opt into a separate directory.
 """
 
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import random
-from contextlib import contextmanager
+import stat
+from collections.abc import Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
+from threading import get_ident
 from uuid import uuid4
 from weakref import finalize
 
 from ..adapters import PairedExecution
-from ..core.betting import TestAllocationRegistry
+from ..core.betting import _new_stage0_registry
 from ..core.schema import (
     ActionTuple, CoreState, ObservationRecord, StatisticalTestDescriptor, TraceEvent,
     canonical_json, canonical_semantic_hash, exact,
 )
+from . import CostPlan
+
+
+DEFAULT_STAGE0_LOCK_ROOT = Path(__file__).resolve().parents[2] / "workflow/stage0_k0/locks"
+
+
+def _committed_loss(value) -> Fraction:
+    # A fixed loss table must distinguish even values beyond M0's float precision.
+    return Fraction(str(value)) if type(value) is float else exact(value)
 
 
 class SingleWriterOwnershipError(RuntimeError):
@@ -46,6 +59,7 @@ class CoherentFinitePopulationDesign:
     rng_tape: str
     null_p: Fraction
     unavailable_blocks: tuple[str, ...] = ()
+    committed_losses: Mapping[str, Fraction] | tuple[tuple[str, Fraction], ...] | None = None
     eligible_blocks: tuple[str, ...] = field(init=False)
     reveal_order: tuple[str, ...] = field(init=False)
 
@@ -68,6 +82,14 @@ class CoherentFinitePopulationDesign:
         if not eligible or len(eligible) + len(missing) != len(self.raw_blocks):
             raise ValueError("empty eligible population or unknown unavailable block")
         object.__setattr__(self, "eligible_blocks", eligible)
+        losses = self.committed_losses
+        if losses is not None:
+            rows = tuple(losses.items() if isinstance(losses, Mapping) else losses)
+            table = {key: _committed_loss(loss) for key, loss in rows}
+            if (len(rows) != len(table) or set(table) != set(eligible)
+                    or any(not 0 <= loss <= 1 for loss in table.values())):
+                raise ValueError("commit one bounded loss per eligible block")
+            object.__setattr__(self, "committed_losses", tuple((key, table[key]) for key in eligible))
         order = list(eligible)
         random.Random(self.rng_tape).shuffle(order)
         object.__setattr__(self, "reveal_order", tuple(order))
@@ -93,57 +115,155 @@ class SingleWriterStage0Authority:
     evidence status, checkpoint, or replacement ledger.
     """
 
-    def __init__(self, experiment_id: str, lock_dir: Path, initial: CoreState | None = None):
-        if type(experiment_id) is not str or not experiment_id.strip():
-            raise ValueError("experiment ID required")
-        directory = Path(lock_dir).resolve()
-        directory.mkdir(parents=True, exist_ok=True)
-        self._path = directory / f"{sha256(experiment_id.encode()).hexdigest()}.lock"
+    def __init__(self, experiment_id: str, initial: CoreState | None = None, *,
+                 cost_plan: CostPlan = CostPlan(), lock_dir: Path | None = None,
+                 allow_test_lock_dir: bool = False):
+        if (type(experiment_id) is not str or not experiment_id.startswith("stage0:")
+                or not experiment_id.removeprefix("stage0:").strip()):
+            raise ValueError("a stage0: experiment ID is required")
+        if type(cost_plan) is not CostPlan:
+            raise ValueError("expected a frozen cost plan")
+        if initial is not None and type(initial) is not CoreState:
+            raise ValueError("expected an initial CoreState")
+        directory = DEFAULT_STAGE0_LOCK_ROOT if lock_dir is None else Path(lock_dir).absolute()
+        if directory != DEFAULT_STAGE0_LOCK_ROOT and allow_test_lock_dir is not True:
+            raise ValueError("custom lock roots are for isolated tests only")
+        self._cost_plan = replace(cost_plan)
+        self._plan_digest = canonical_semantic_hash(self._cost_plan)
         self._pid = os.getpid()
-        self._identity = dict(experiment_id=experiment_id, owner_pid=self._pid,
-                              created_token=uuid4().hex)
-        self._fd = os.open(self._path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-        self._close_fd = finalize(self, os.close, self._fd)
+        self._active_thread = None
+        self._identity = dict(experiment_id=experiment_id, owner_pid=self._pid, created_token=uuid4().hex)
+        self._path = directory / f"{sha256(experiment_id.encode()).hexdigest()}.lock"
+        self._journal = directory / "_tombstones.jsonl"
+        self._anchor = directory / "_tombstones.inode"
+        self._episodes: dict[str, PairedExecution] = {}
+        self._tests: dict[int, PairedExecution] = {}
+        self._designs: dict[int, CoherentFinitePopulationDesign] = {}
+        self._descriptor_digests: dict[int, str] = {}
+        self._descriptor_snapshots: dict[int, str] = {}
+        self._design_snapshots: dict[int, tuple[str, str]] = {}
+        handles = ExitStack()
+        self._close_fd = finalize(self, handles.close)
         try:
+            self._claim(directory, handles)
+            self._registry = _new_stage0_registry(self)
+        except (OSError, ValueError) as exc:
+            self._close_fd()
+            raise SingleWriterOwnershipError("cannot establish exclusive ownership", "HOLD") from exc
+        except BaseException:
+            self._close_fd()
+            raise
+        if initial is not None:
+            try:
+                self.register_episode("default", initial)
+            except BaseException:
+                self.close()
+                raise
+
+    @property
+    def experiment_id(self) -> str:
+        return self._identity["experiment_id"]
+
+    @property
+    def cost_plan(self) -> CostPlan:
+        return replace(self._cost_plan)
+
+    def _claim(self, directory, handles):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        handles.callback(os.close, root)
+        flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+
+        def open_record(path, extra_flags=0):
+            fd = os.open(path.name, flags | extra_flags, 0o600, dir_fd=root)
+            handles.callback(os.close, fd)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise SingleWriterOwnershipError("invalid ownership record", "HOLD")
+            return fd
+
+        # A second hard link pins the journal inode across fresh interpreters
+        # even if the journal pathname alone is rotated.
+        fcntl.flock(root, fcntl.LOCK_EX)
+        try:
+            if os.path.lexists(self._anchor):
+                self._journal_fd = open_record(self._journal)
+            else:
+                self._journal_fd = open_record(self._journal, os.O_CREAT | os.O_EXCL)
+                os.link(self._journal.name, self._anchor.name, src_dir_fd=root, dst_dir_fd=root,
+                        follow_symlinks=False)
+                os.fsync(root)
+        finally:
+            fcntl.flock(root, fcntl.LOCK_UN)
+
+        with self._journal_lock():
+            prior = self._entry()
+            if prior and not os.path.lexists(self._path):
+                raise SingleWriterOwnershipError("lock missing", "HOLD")
+            self._fd = open_record(self._path, os.O_CREAT)
             try:
                 fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise SingleWriterOwnershipError("experiment already locked") from exc
-            if os.fstat(self._fd).st_size:
+            if prior or os.fstat(self._fd).st_size:
                 raise SingleWriterOwnershipError("retired or lost experiment", "HOLD")
-            self._registry = TestAllocationRegistry(experiment_id)
-            if self._registry.authority is not self._registry:
-                raise SingleWriterOwnershipError("experiment already registered")
             self._append_marker(active=True)
-            # Persist the directory entry as well as the marker before any allocation.
-            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-            self._episodes: dict[str, PairedExecution] = {}
-            self._tests: dict[int, PairedExecution] = {}
-            self._designs: dict[int, CoherentFinitePopulationDesign] = {}
-            if initial is not None:
-                self.register_episode("default", initial)
-        except BaseException:
-            self._close_fd()
-            raise
+            os.fsync(root)
 
-    @property
-    def experiment_id(self) -> str:
-        return self._registry.experiment_id
+    @contextmanager
+    def _journal_lock(self):
+        fcntl.flock(self._journal_fd, fcntl.LOCK_EX)
+        try:
+            info = os.fstat(self._journal_fd)
+            if not all(os.path.samestat(info, os.lstat(p)) for p in (self._journal, self._anchor)):
+                raise SingleWriterOwnershipError("journal replaced", "HOLD")
+            yield
+        finally:
+            fcntl.flock(self._journal_fd, fcntl.LOCK_UN)
+
+    def _entry(self):
+        data = os.pread(self._journal_fd, os.fstat(self._journal_fd).st_size, 0)
+        if data and not data.endswith(b"\n"):
+            raise SingleWriterOwnershipError("incomplete journal", "HOLD")
+        entry = None
+        for line in data.splitlines():
+            row = json.loads(line)
+            if not isinstance(row, dict) or not isinstance(row.get("experiment_id"), str):
+                raise SingleWriterOwnershipError("invalid journal", "HOLD")
+            if row["experiment_id"] == self.experiment_id:
+                entry = row
+        return entry
 
     def _append_marker(self, *, active: bool) -> None:
         line = (canonical_json(dict(self._identity, active=active)) + "\n").encode()
-        if os.write(self._fd, line) != len(line):
-            raise SingleWriterOwnershipError("incomplete ownership marker", "HOLD")
-        os.fsync(self._fd)
+        for fd in (self._journal_fd, self._fd):
+            if os.write(fd, line) != len(line):
+                raise SingleWriterOwnershipError("incomplete ownership marker", "HOLD")
+            os.fsync(fd)
 
     def _check_pid(self):
-        # Check before touching a lock possibly inherited from another thread.
         if os.getpid() != self._pid:
             raise SingleWriterOwnershipError("forked handle")
+
+    def _check_access(self, registry):
+        # Even a live registry cannot be driven directly by another worker.
+        if (os.getpid() != self._pid or not self._close_fd.alive
+                or registry is not self._registry or get_ident() != self._active_thread):
+            raise PermissionError("the active Stage-0 coordinator is required")
+
+    def _verify_ownership(self):
+        try:
+            with self._journal_lock():
+                if not os.path.samestat(os.fstat(self._fd), os.lstat(self._path)):
+                    raise SingleWriterOwnershipError("lock replaced", "HOLD")
+                active = dict(self._identity, active=True)
+                marker = os.pread(self._fd, os.fstat(self._fd).st_size, 0)
+                if (self._registry.authority is not self._registry or self._entry() != active
+                        or marker != (canonical_json(active) + "\n").encode()):
+                    raise SingleWriterOwnershipError("ownership lost", "HOLD")
+        except FileNotFoundError as exc:
+            raise SingleWriterOwnershipError("lock missing", "HOLD") from exc
+        except (OSError, ValueError) as exc:
+            raise SingleWriterOwnershipError("invalid ownership record", "HOLD") from exc
 
     @contextmanager
     def _locked(self):
@@ -151,10 +271,45 @@ class SingleWriterStage0Authority:
         with self._registry.lock:
             if not self._close_fd.alive:
                 raise SingleWriterOwnershipError("writer closed", "HOLD")
-            if (self._registry.authority is not self._registry
-                    or not os.path.samestat(os.fstat(self._fd), self._path.stat(follow_symlinks=False))):
-                raise SingleWriterOwnershipError("ownership lost", "HOLD")
+            if self._active_thread is not None:
+                raise SingleWriterOwnershipError("reentrant writer")
+            try:
+                self._verify_ownership()
+                self._verify_commitments()
+                yield
+            except SingleWriterOwnershipError as exc:
+                if exc.status == "HOLD":
+                    self._close_fd()
+                raise
+
+    @contextmanager
+    def _transition(self):
+        """After mutation begins, an unexpected error permanently retires the run."""
+        self._active_thread = get_ident()
+        try:
             yield
+        except BaseException as exc:
+            self._close_fd()
+            raise SingleWriterOwnershipError("failed paired transition", "HOLD") from exc
+        finally:
+            self._active_thread = None
+
+    def _verify_commitments(self):
+        try:
+            if (self._plan_digest != canonical_semantic_hash(self._cost_plan)
+                    or self._registry.descriptors.keys() != self._tests.keys()):
+                raise ValueError
+            for j, d in self._registry.descriptors.items():
+                snapshot = canonical_json(d)
+                if (self._descriptor_snapshots[j] != snapshot
+                        or self._descriptor_digests[j] != sha256(snapshot.encode()).hexdigest()
+                        or self._registry.current(j).descriptor != d):
+                    raise ValueError
+                design = canonical_json(self._designs.get(j))
+                if self._design_snapshots[j] != (design, sha256(design.encode()).hexdigest()):
+                    raise ValueError
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
+            raise SingleWriterOwnershipError("tampered contract commitment", "HOLD") from exc
 
     @classmethod
     def recover(cls, *args, **kwargs):
@@ -172,8 +327,9 @@ class SingleWriterStage0Authority:
         with self._registry.lock:
             if self._close_fd.alive:
                 try:
-                    self._append_marker(active=False)
-                    fcntl.flock(self._fd, fcntl.LOCK_UN)
+                    self._verify_ownership()
+                    with self._journal_lock():
+                        self._append_marker(active=False)
                 finally:
                     self._close_fd()
 
@@ -195,7 +351,9 @@ class SingleWriterStage0Authority:
                     or initial.allocation is not None or initial.allocation_token is not None
                     or initial.experiment_id not in (None, self.experiment_id)):
                 raise ValueError("expected a fresh, unbound prospective episode")
-            self._episodes[episode_id] = PairedExecution(replace(initial, allocation=self._registry))
+            with self._transition():
+                self._episodes[episode_id] = PairedExecution(
+                    replace(initial, allocation=self._registry), cost_plan=self._cost_plan)
 
     def allocate(self, descriptor: StatisticalTestDescriptor, *, episode_id: str = "default",
                  design: CoherentFinitePopulationDesign | None = None) -> None:
@@ -206,7 +364,9 @@ class SingleWriterStage0Authority:
             pair = self._episodes[episode_id]
             claim = pair.flat.claims_tbl.get(d.claim_id)
             context = claim and pair.flat.contexts_tbl.get(claim.context_id)
-            if (d != descriptor or not context or (claim.claim_version, claim.param_scope, context.digest)
+            if (d != descriptor or d.experiment_id != self.experiment_id
+                    or d.test_index in self._tests or self._registry.consumed_blocks
+                    or not context or (claim.claim_version, claim.param_scope, context.digest)
                     != (d.claim_version, d.param_scope, d.context_digest)):
                 raise ValueError("invalid active claim, scope, context or descriptor")
             if any(set(d.block_universe).intersection(plan.unavailable_blocks)
@@ -221,17 +381,29 @@ class SingleWriterStage0Authority:
                         or any(set(design.unavailable_blocks).intersection(old.block_universe)
                                for old in self._registry.descriptors.values())):
                     raise ValueError("descriptor must bind the coherent eligible population")
+                design = replace(design)
                 size = design.N_eligible
-            self._registry.allocate(d, archive_size=size)
-            self._tests[d.test_index] = pair
-            if design is not None:
-                self._designs[d.test_index] = design
+            j = d.test_index
+            snapshot, finite = canonical_json(d), canonical_json(design)
+            with self._transition():
+                self._registry.allocate(d, archive_size=size)
+                self._tests[j] = pair
+                self._descriptor_snapshots[j] = snapshot
+                self._descriptor_digests[j] = sha256(snapshot.encode()).hexdigest()
+                self._design_snapshots[j] = (finite, sha256(finite.encode()).hexdigest())
+                if design is not None:
+                    self._designs[j] = design
+                self._verify_commitments()
 
     def declare_unavailable(self, j: int, block_id: str) -> None:
         with self._locked():
             if any(block_id in plan.eligible_blocks for plan in self._designs.values()):
                 raise ValueError("finite population already frozen before randomization")
-            self._registry.declare_unavailable(j, block_id)
+            if (self._registry.consumed_blocks or block_id in self._registry.unavailable
+                    or block_id not in self._registry.current(j).descriptor.block_universe):
+                raise ValueError("expected an available prospective block")
+            with self._transition():
+                self._registry.declare_unavailable(j, block_id)
 
     def submit_statistical_observation(
         self, descriptor: StatisticalTestDescriptor, block_id: str, z: Fraction, *,
@@ -254,6 +426,7 @@ class SingleWriterStage0Authority:
                     or raw_block_id is not None and raw_block_id != block_id
                     or block_id in registry.consumed_blocks or type(z) not in (Fraction, int, float)):
                 return denied
+            descriptor = registry.descriptors[j]
             head = registry.current(j)
             order = tuple(b for b in descriptor.reveal_order if b not in registry.unavailable)
             if head.n >= len(order) or order[head.n] != block_id:
@@ -264,21 +437,24 @@ class SingleWriterStage0Authority:
                     return denied
                 if head.next_bound != design.next_bound(loss for _, loss in head.history):
                     raise SingleWriterOwnershipError("inconsistent population bound", "HOLD")
-            value = exact(z)
-            if not 0 <= value <= 1:
+            losses = design.committed_losses if design is not None else None
+            try:
+                value = exact(z) if losses is None else _committed_loss(z)
+            except ValueError:
+                return denied
+            if not 0 <= value <= 1 or losses is not None and dict(losses)[block_id] != value:
                 return denied
             token = canonical_semantic_hash((descriptor.descriptor_digest, design, block_id))
-            if pair.state.budget.remaining < 2:
-                # Let both engines record exhaustion without revealing or consuming a block.
-                return pair.commit(action, ObservationRecord(), token)
-            try:
+            with self._transition():
+                if pair.state.budget.remaining < self._cost_plan.probe_cost:
+                    event = pair.commit(action, ObservationRecord(), token)
+                    return replace(event, action=replace(event.action))
                 bet = registry.observe(j, block_id, value, raw_block_id=raw_block_id)
+                # Input listeners run inside observe. Recheck their effects before admission.
+                self._verify_ownership()
+                self._verify_commitments()
                 event = pair.commit(action, ObservationRecord(probe_slot=block_id, bet=bet),
                                     token, registry=registry)
-                if event.verdict != bet.status:
-                    raise SingleWriterOwnershipError("observation failed admission", "HOLD")
-                return event
-            except BaseException:
-                # An unexpected replay failure after an irrevocable reveal kills the run.
-                self.close()
-                raise
+                detached = replace(bet, descriptor=replace(bet.descriptor))
+                return replace(event, action=replace(event.action),
+                               observation=replace(event.observation, bet=detached))

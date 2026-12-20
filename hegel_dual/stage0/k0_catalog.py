@@ -1,17 +1,18 @@
-"""Prospective K0 catalog and fixed-order selection (§1.5A, v1.1)."""
+"""Prospective K0 catalog and fixed-order selection (§1.5A, amended by §1.5E)."""
 
 import fcntl
 import json
 import os
 import re
-from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
 
 class AdmissionCode(str, Enum):
+    FETCH_OK = "FETCH_OK"
     ELIG_PASS = "ELIG_PASS"
     REJ_LICENSE = "REJ_LICENSE"
     REJ_UNAVAILABLE = "REJ_UNAVAILABLE"
@@ -63,8 +64,8 @@ class AppendOnlyAdmissionLog:
             raise ValueError("invalid SHA-256")
         if byte_count is not None and (type(byte_count) is not int or byte_count < 0):
             raise ValueError("invalid byte count")
-        if code == AdmissionCode.ELIG_PASS and (sha256 is None or byte_count is None):
-            raise ValueError("eligible sources require a digest and byte count")
+        if code in (AdmissionCode.FETCH_OK, AdmissionCode.ELIG_PASS) and (sha256 is None or byte_count is None):
+            raise ValueError("successful attempts require a digest and byte count")
         if code == DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL and byte_count is None:
             raise ValueError("deferred assets require a byte count")
         path = Path(self.path)
@@ -176,7 +177,7 @@ ARENA_A_PRIMARY = (
         "non-overlapping forward calendar year blocks",
         "Winter haze season (month in {11, 12, 1, 2})",
         ("Contemporaneous PM10/SO2/NO2/CO/O3", "future weather", "cross-station imputation"),
-        (("station", ("Station", "Station_ID")), ("year", ("Year",)), ("month", ("Month",)),
+        (("station", ("Station", "Station_ID", "Station_Cluster")), ("year", ("Year",)), ("month", ("Month",)),
          ("day", ("Day",)), ("hour", ("Hour",)), ("pm2_5", ("PM2.5", "PM25"))),
     ),
     ArenaASource(
@@ -190,7 +191,7 @@ ARENA_A_PRIMARY = (
         ("Modeled discharge (simulated_*)", "full-period target-derived hydrology signatures "
          "(q_mean, q95, baseflow_index)"),
         (("catchment_id", ("Catchment_ID", "Gauge_ID")), ("date", ("Date", "Timestamp")),
-         ("region", ("Hydrometric_Drainage_Region", "Drainage_Region", "Nested_Basin_Cluster")),
+         ("region", ("Hydrometric_Drainage_Region", "Drainage_Region", "Nested_Basin_Cluster", "Region")),
          ("discharge_spec", ("discharge_spec", "Discharge_Spec_mm_day"))),
     ),
 )
@@ -256,21 +257,106 @@ class ArenaBClass:
 
 ARENA_B_CLASSES = (
     ArenaBClass(1, "Sequence indexing & bounds",
-                ("Batteries.Data.Array.Lemmas", "Batteries.Data.Vector.Lemmas", "Batteries.Data.List.Lemmas"),
+                ("Batteries.Data.Vector.Lemmas", "Batteries.Data.List.Lemmas", "Batteries.Data.Array.Scan"),
                 "Mathlib.Data.List.GetD"),
-    ArenaBClass(2, "Finite-map updates & lookup",
-                ("Batteries.Data.RBMap.Lemmas", "Batteries.Data.AssocList", "Batteries.Data.HashMap"),
+    ArenaBClass(2, "Associative & tree-container updates/lookup",
+                ("Batteries.Data.AssocList.Lemmas", "Batteries.Recycling.RBTree.Lemmas",
+                 "Batteries.Data.BinaryHeap.Lemmas"),
                 "Mathlib.Data.Finmap"),
-    ArenaBClass(3, "Integer division & remainder",
-                ("Batteries.Data.Int.Lemmas", "Batteries.Data.Nat.Gcd", "Batteries.Data.Rat.Lemmas"),
+    ArenaBClass(3, "Natural/integer arithmetic & bitwise reasoning",
+                ("Batteries.Data.Nat.Lemmas", "Batteries.Data.Nat.Bitwise.Lemmas", "Batteries.Data.Nat.Bisect"),
                 "Mathlib.Data.Int.ModEq"),
-    ArenaBClass(4, "Fixed-width shifts & conversions",
+    ArenaBClass(4, "Fixed-width shifts, bytes & conversions",
                 ("Batteries.Data.BitVec.Lemmas", "Batteries.Data.UInt", "Batteries.Data.ByteArray"),
                 "Mathlib.Data.ZMod.Defs"),
-    ArenaBClass(5, "Interval & order reasoning",
-                ("Batteries.Data.Fin.Lemmas", "Batteries.Data.Range.Lemmas", "Batteries.Data.Ord.Basic"),
+    ArenaBClass(5, "Interval, Fin & order reasoning",
+                ("Batteries.Data.Fin.Lemmas", "Batteries.Classes.Order", "Batteries.Data.Fin.Fold"),
                 "Mathlib.Order.Interval.Finset.Nat"),
 )
+
+
+def _infrastructure(module: str) -> bool:
+    return (module in ("Batteries.Logic", "Batteries.WF")
+            or module.startswith(("Batteries.Tactic.", "Batteries.Util.", "Batteries.Control.")))
+
+
+@dataclass(frozen=True, slots=True)
+class FamilyLineage:
+    module: str
+    module_imports: frozenset[str] = frozenset()
+    selected_decls: frozenset[str] = frozenset()
+    transitive_used_consts: frozenset[str] = frozenset()
+
+    @property
+    def family_root(self):
+        parts = self.module.split(".")
+        return parts[2] if len(parts) >= 3 and parts[1] in {"Data", "Recycling", "Classes"} else parts[1]
+
+    @property
+    def data_imports(self):
+        return frozenset(m for m in self.module_imports if not _infrastructure(m))
+
+
+def lineage_conflicts(current: FamilyLineage, claimed) -> bool:
+    """Only edges between selected families matter. Shared imports alone are fine."""
+    for prior in claimed:
+        if isinstance(prior, str):
+            if _infrastructure(prior):
+                continue
+            prior = FamilyLineage(prior)
+        if (current.module in prior.data_imports or prior.module in current.data_imports
+                or current.family_root == prior.family_root
+                or current.selected_decls & prior.transitive_used_consts
+                or prior.selected_decls & current.transitive_used_consts):
+            return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class Screening:
+    code: AdmissionCode
+    bundles: tuple[tuple[str, str], ...] = ()
+    challenge_receipts: tuple[tuple[str, str], ...] = ()
+    family: FamilyLineage | None = None
+    # Only full screening binds the decision to its source and durable log rows.
+    # Constructing or replacing a result by hand does not carry these bindings.
+    _source: ArenaASource | ArenaBCandidate | None = field(default=None, init=False, repr=False)
+    _records: tuple[AdmissionRecord, ...] = field(default=(), init=False, repr=False)
+
+    @property
+    def lineage(self):
+        return tuple(sorted({self.family.module, *self.family.data_imports})) if self.family else ()
+
+    @property
+    def module_imports(self):
+        return self.family.module_imports if self.family else frozenset()
+
+    @property
+    def selected_decls(self):
+        return self.family.selected_decls if self.family else frozenset()
+
+    @property
+    def transitive_used_consts(self):
+        return self.family.transitive_used_consts if self.family else frozenset()
+
+
+def _matches_attempt(source, code, records):
+    if isinstance(source, ArenaASource):
+        name, tag = source.name, source.version
+    else:
+        name, tag = source.module, source.tag
+    return bool(records) and all(type(r) is AdmissionRecord and r.source == name
+                                 and r.tag == tag and r.code == code for r in records)
+
+
+def _screened(source, records, **kwargs):
+    result = Screening(**kwargs)
+    records = tuple(records)
+    if not _matches_attempt(source, result.code, records):
+        raise ValueError("unbound screening record")
+    object.__setattr__(result, "_source", source)
+    object.__setattr__(result, "_records", records)
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,51 +364,86 @@ class RosterDecision:
     code: AdmissionCode | str
     selected: tuple[ArenaASource | ArenaBCandidate, ...]
     attempts: tuple[tuple[ArenaASource | ArenaBCandidate, AdmissionCode | str], ...]
+    receipts: tuple[tuple[AdmissionRecord, ...], ...] = field(default=(), init=False, repr=False)
 
     @property
     def status(self) -> str:
         return "PASS" if self.code == AdmissionCode.ELIG_PASS else "HOLD"
 
+    @property
+    def verified(self) -> bool:
+        return (self.status == "PASS" and bool(self.receipts)
+                and len(self.receipts) == len(self.attempts)
+                and all(_matches_attempt(source, code, group)
+                        for (source, code), group in zip(self.attempts, self.receipts, strict=True))
+                and self.selected == tuple(s for s, c in self.attempts if c == AdmissionCode.ELIG_PASS))
 
-def select_arena_a(screen: Callable[[ArenaASource], AdmissionCode | str]) -> RosterDecision:
-    """The screener logs each attempt. Stop at eight or at the first deferral."""
-    selected, attempts = [], []
+
+def _attempt(source, result, receipts):
+    if type(result) is Screening:
+        if result._source != source or not _matches_attempt(source, result.code, result._records):
+            raise ValueError("screening receipt belongs to another source")
+        receipts.append(result._records)
+        result = result.code
+    code = _code(result)
+    if code == AdmissionCode.FETCH_OK:
+        raise ValueError("acquisition alone cannot select or disqualify a candidate")
+    return code
+
+
+def _decision(code, selected, attempts, receipts):
+    decision = RosterDecision(code, tuple(selected), tuple(attempts))
+    if len(attempts) == len(receipts):
+        object.__setattr__(decision, "receipts", tuple(receipts))
+    return decision
+
+
+def select_arena_a(screen: Callable[[ArenaASource], Screening | AdmissionCode | str]) -> RosterDecision:
+    """Take eight in rank order. Bare codes support dry runs only."""
+    selected, attempts, receipts = [], [], []
     for source in ARENA_A_SOURCES:
-        code = _code(screen(source))
+        code = _attempt(source, screen(source), receipts)
         attempts.append((source, code))
         if code in (DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL, AdmissionCode.REJ_EXHAUSTED_ROSTER_HOLD):
-            return RosterDecision(code, tuple(selected), tuple(attempts))
+            return _decision(code, selected, attempts, receipts)
         if code == AdmissionCode.ELIG_PASS:
             selected.append(source)
             if len(selected) == len(ARENA_A_PRIMARY):
-                return RosterDecision(code, tuple(selected), tuple(attempts))
-    return RosterDecision(AdmissionCode.REJ_EXHAUSTED_ROSTER_HOLD, tuple(selected), tuple(attempts))
+                return _decision(code, selected, attempts, receipts)
+    return _decision(AdmissionCode.REJ_EXHAUSTED_ROSTER_HOLD, selected, attempts, receipts)
 
 
-def select_arena_b(
-    screen: Callable[[ArenaBCandidate, frozenset[str]], tuple[AdmissionCode | str, Iterable[str]]],
-) -> RosterDecision:
-    """Take the first independent external module closure per class.
-
-    The screener receives all previously claimed modules for its admission log.
-    A module and its external imports consume their lineage together.
-    """
-    selected, attempts = [], []
-    claimed = frozenset()
+def select_arena_b(screen: Callable) -> RosterDecision:
+    """Pass prior module and proof closures to each screen in frozen rank order."""
+    selected, attempts, receipts = [], [], []
+    claimed = ()
     for family in ARENA_B_CLASSES:
         for candidate in family.candidates:
-            result, imports = screen(candidate, claimed)
-            code = _code(result)
-            lineage = frozenset((candidate.module, *imports))
-            if code == AdmissionCode.ELIG_PASS and claimed.intersection(lineage):
-                code = AdmissionCode.REJ_DEPENDENCY_OVERLAP
+            result = screen(candidate, claimed)
+            if isinstance(result, Screening):
+                lineage = result.family
+            else:
+                # Metadata simulations yield an unverified roster, unusable for folds.
+                result, imports = result
+                if isinstance(result, Screening):
+                    raise ValueError("return the full screening with its original lineage")
+                lineage = (imports if isinstance(imports, FamilyLineage)
+                           else FamilyLineage(candidate.module, frozenset(imports)))
+            code = _attempt(candidate, result, receipts)
+            if code == AdmissionCode.ELIG_PASS:
+                if lineage is None or lineage.module != candidate.module:
+                    raise ValueError("missing candidate lineage")
+                if lineage_conflicts(lineage, claimed):
+                    code = AdmissionCode.REJ_DEPENDENCY_OVERLAP
+                    if isinstance(result, Screening):
+                        raise ValueError("screen must include the previously claimed families")
             attempts.append((candidate, code))
             if code in (DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL, AdmissionCode.REJ_EXHAUSTED_ROSTER_HOLD):
-                return RosterDecision(code, tuple(selected), tuple(attempts))
+                return _decision(code, selected, attempts, receipts)
             if code == AdmissionCode.ELIG_PASS:
                 selected.append(candidate)
-                claimed |= lineage
+                claimed += (lineage,)
                 break
         else:
-            return RosterDecision(AdmissionCode.REJ_EXHAUSTED_ROSTER_HOLD, tuple(selected), tuple(attempts))
-    return RosterDecision(AdmissionCode.ELIG_PASS, tuple(selected), tuple(attempts))
+            return _decision(AdmissionCode.REJ_EXHAUSTED_ROSTER_HOLD, selected, attempts, receipts)
+    return _decision(AdmissionCode.ELIG_PASS, selected, attempts, receipts)

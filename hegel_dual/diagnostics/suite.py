@@ -1,5 +1,6 @@
 """Strengthened D01–D11. Diagnostic histories never enter the policy update."""
 
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
 from fractions import Fraction
 from itertools import product
@@ -7,7 +8,7 @@ from uuid import uuid4
 
 from ..adapters import PairedExecution
 from ..controls import flat_exact
-from ..core.betting import StatisticalTestDescriptor, TestAllocationRegistry
+from ..core.betting import StatisticalTestDescriptor, TestAllocationRegistry, _experiments, _experiments_lock
 from ..core.engine import revoke_dependency, update_context
 from ..core.schema import (
     ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
@@ -107,9 +108,33 @@ def _contract(registry, j, blocks, stake=10):
         "mean loss", 1, "fraction", Fraction(1, 10), stake, blocks, blocks, "predeclared")
 
 
+def unregister_diagnostic_experiment(exp_id: str) -> None:
+    """Release only a completed diagnostic's two process-local entries."""
+    if type(exp_id) is not str or not exp_id.startswith("diag:"):
+        raise ValueError("diagnostic experiment ID required")
+    with _experiments_lock, flat_exact._ledgers_lock:
+        _experiments.pop(exp_id, None)
+        flat_exact._ledgers.pop(exp_id, None)
+
+
+@contextmanager
+def _diagnostic_registry(name):
+    registry = TestAllocationRegistry(f"diag:{name}:{uuid4()}")
+    if registry.authority is not registry:
+        raise ValueError("diagnostic ID collision")
+    try:
+        yield registry
+    finally:
+        unregister_diagnostic_experiment(registry.experiment_id)
+
+
 def allocation_checks():
     """Replay both audit counterexamples without feeding them into training."""
-    authority = TestAllocationRegistry(f"diag:allocation-control:{uuid4()}")
+    with _diagnostic_registry("allocation-control") as authority:
+        return _allocation_checks(authority)
+
+
+def _allocation_checks(authority):
     pair = _fixture(authority)
     action = ActionTuple("ATTEMPT_CANDIDATE", "q")
     authority.allocate(_contract(authority, 1, ("a", "b")))
@@ -145,12 +170,17 @@ def allocation_checks():
 
 
 def _d02():
+    with ExitStack() as experiments:
+        return _d02_paths(experiments)
+
+
+def _d02_paths(experiments):
     paths = {}
     writes = 0
     for name, counts in (("concentrated", [0, 0, 0, 2, 14, 14]),
                          ("uniform", [5] * 6), ("falling", [5] * 5 + [0])):
         # Each diagnostic path is a separate experiment starting at test index one.
-        registry = TestAllocationRegistry(f"diag:d02:{name}:{uuid4()}")
+        registry = experiments.enter_context(_diagnostic_registry(f"d02:{name}"))
         pair = _fixture(registry)
         blocks = ("unavailable", *(f"block-{i}" for i in range(len(counts))))
         bet = registry.allocate(_contract(registry, 1, blocks, Fraction(40, 9)))

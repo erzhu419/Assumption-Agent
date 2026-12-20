@@ -57,6 +57,21 @@ class ArenaAClaim:
     lower: Fraction = Fraction(0)
     guard: tuple[Fraction, Fraction] | None = None
 
+    def __post_init__(self):
+        def rational(value):
+            if not _rational(value):
+                raise ValueError("an exact rational is required")
+            return Fraction(value)
+
+        domain = tuple(sorted(map(rational, self.domain)))
+        if len(set(domain)) != len(domain):
+            raise ValueError("duplicate domain point")
+        object.__setattr__(self, "domain", domain)
+        for name in ("slope", "intercept", "lower"):
+            object.__setattr__(self, name, rational(getattr(self, name)))
+        if self.guard is not None:
+            object.__setattr__(self, "guard", tuple(map(rational, self.guard)))
+
     def in_scope(self, x):
         return self.guard is None or self.guard[0] <= x <= self.guard[1]
 

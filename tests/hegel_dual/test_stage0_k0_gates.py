@@ -29,7 +29,7 @@ from hegel_dual.core.schema import (
 from hegel_dual.diagnostics import suite
 from hegel_dual.stage0 import k0_admission as admission, k0_catalog as catalog
 from hegel_dual.stage0.authority import (
-    CoherentFinitePopulationDesign, SingleWriterOwnershipError, SingleWriterStage0Authority,
+    CoherentFinitePopulationDesign, CostPlan, SingleWriterOwnershipError, SingleWriterStage0Authority,
 )
 from hegel_dual.stage0.structural_maps import (
     ArenaAClaim, ArenaAMap, ArenaBMap, claim_id, source_refutation, target_exclusion,
@@ -41,6 +41,11 @@ def _stage0_state():
         claims=(ClaimRecord("q", "src"), ClaimRecord("wrapper", "dst", claim_version="v2")),
         contexts=(ContextRecord("src", "d0"), ContextRecord("dst", "d1")),
     )
+
+
+def _writer(d, root, **kwargs):
+    return SingleWriterStage0Authority(d.experiment_id, _stage0_state(), lock_dir=root,
+                                       allow_test_lock_dir=True, **kwargs)
 
 
 def _stage0_contract(experiment_id, blocks=("a", "b"), j=1):
@@ -75,7 +80,7 @@ def wait_for(condition):
 (root / f"ready-{os.getpid()}").touch()
 wait_for(lambda: len(list(root.glob("ready-*"))) == 2)
 try:
-    writer = SingleWriterStage0Authority(experiment, root, initial)
+    writer = SingleWriterStage0Authority(experiment, initial, lock_dir=root, allow_test_lock_dir=True)
 except SingleWriterOwnershipError as error:
     assert experiment not in _experiments and experiment not in _ledgers
     (root / "denied").touch()
@@ -94,7 +99,7 @@ else:
 
 @pytest.mark.parametrize("crash", [False, True], ids=["retired", "crashed"])
 def test_stage0_two_interpreters_no_cold_restart(tmp_path, crash):
-    experiment = str(uuid4())
+    experiment = "stage0:" + str(uuid4())
 
     def race(_):
         completed = subprocess.run(
@@ -117,13 +122,13 @@ def test_stage0_two_interpreters_no_cold_restart(tmp_path, crash):
     with pytest.raises(SingleWriterOwnershipError, match="PROMOTION_DENIED"):
         SingleWriterStage0Authority.recover(b"", expected_sha256=sha256(b"").hexdigest())
     with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
-        SingleWriterStage0Authority(experiment, tmp_path)
+        SingleWriterStage0Authority(experiment, lock_dir=tmp_path, allow_test_lock_dir=True)
     assert marker.read_bytes() == before
 
 
 def test_stage0_fork_cannot_inherit_writer(tmp_path):
-    d = _stage0_contract(str(uuid4()))
-    with SingleWriterStage0Authority(d.experiment_id, tmp_path, _stage0_state()) as writer:
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    with _writer(d, tmp_path) as writer:
         writer.allocate(d)
         worker = os.fork()
         if worker == 0:
@@ -139,8 +144,8 @@ def test_stage0_fork_cannot_inherit_writer(tmp_path):
 def test_stage0_concurrent_workers_100_of_100(tmp_path):
     with ThreadPoolExecutor(max_workers=2) as pool:
         for _ in range(100):
-            d = _stage0_contract(str(uuid4()))
-            with SingleWriterStage0Authority(d.experiment_id, tmp_path, _stage0_state()) as writer:
+            d = _stage0_contract("stage0:" + str(uuid4()))
+            with _writer(d, tmp_path) as writer:
                 writer.allocate(d)
                 assert writer.submit_statistical_observation(d, "a", 1).verdict == "UNKNOWN"
                 ready = Barrier(2)
@@ -154,13 +159,13 @@ def test_stage0_concurrent_workers_100_of_100(tmp_path):
 
 
 def test_stage0_t2_04a_and_04b_immutable_binding(tmp_path):
-    d = _stage0_contract(str(uuid4()))
+    d = _stage0_contract("stage0:" + str(uuid4()))
     second = _stage0_contract(d.experiment_id, ("lost", "x", "y", "z"), j=2)
-    with SingleWriterStage0Authority(d.experiment_id, tmp_path, _stage0_state()) as writer:
+    with _writer(d, tmp_path) as writer:
         writer.allocate(d)
         writer.allocate(second)
         with pytest.raises(SingleWriterOwnershipError, match="PROMOTION_DENIED"):
-            SingleWriterStage0Authority(d.experiment_id, tmp_path)
+            _writer(d, tmp_path)
         submit = writer.submit_statistical_observation
         for key, value in dict(
             experiment_id="other", test_index=2, variant_id="other", family_size=2,
@@ -174,10 +179,9 @@ def test_stage0_t2_04a_and_04b_immutable_binding(tmp_path):
         assert submit(d, "a", 1).verdict == "UNKNOWN"
         assert submit(d, "b", 1, claim_id="wrapper").verdict == "PROMOTION_DENIED"
         assert submit(second, "lost", 0).verdict == "UNKNOWN"
-        other = TestAllocationRegistry(d.experiment_id)
-        other.allocate(second)
+        substituted = BettingProcess(second.null_p, second.stake_rule, j=2, descriptor=second)
         for block in second.reveal_order:
-            substituted = other.observe(2, block, 1)
+            substituted = substituted.observe(1, block_id=block)
         assert substituted.alarm_triggered
         assert submit(second, "x", substituted).verdict == "PROMOTION_DENIED"
         assert submit(second, "lost", 1).verdict == "PROMOTION_DENIED"
@@ -190,14 +194,14 @@ def test_stage0_t2_04a_and_04b_immutable_binding(tmp_path):
 
 
 def test_stage0_episode_budgets_share_one_precommitted_ledger(tmp_path):
-    d = _stage0_contract(str(uuid4()), tuple(str(i) for i in range(9)))
+    d = _stage0_contract("stage0:" + str(uuid4()), tuple(str(i) for i in range(9)))
     other = _stage0_contract(d.experiment_id, ("0",), j=2)
-    with SingleWriterStage0Authority(d.experiment_id, tmp_path, _stage0_state()) as writer:
+    with _writer(d, tmp_path) as writer:
         writer.register_episode("fold2", _stage0_state())
         writer.allocate(d)
         writer.allocate(other, episode_id="fold2")
         submit = writer.submit_statistical_observation
-        assert submit(d, "0", 1).spent == 2
+        assert submit(d, "0", 1).spent == 3
         assert submit(other, "0", 1).verdict == "PROMOTION_DENIED"
         with pytest.raises(ValueError):
             writer.register_episode("fold3", _stage0_state())
@@ -205,10 +209,10 @@ def test_stage0_episode_budgets_share_one_precommitted_ledger(tmp_path):
             writer.allocate(replace(other, test_index=3))
         with pytest.raises(ValueError):
             writer.declare_unavailable(1, "8")
-        for block in d.reveal_order[1:8]:
+        for block in d.reveal_order[1:7]:
             assert submit(d, block, 1).verdict == "S_MINUS_STAT"
-        assert submit(d, "8", 1).verdict == "BUDGET_EXHAUSTED"
-        assert writer.core_writes == writer.flat_writes == 7
+        assert submit(d, "7", 1).verdict == "BUDGET_EXHAUSTED"
+        assert writer.core_writes == writer.flat_writes == 6
 
 
 def test_stage0_without_replacement_coherent_population(tmp_path):
@@ -227,9 +231,9 @@ def test_stage0_without_replacement_coherent_population(tmp_path):
     for missing in (plan.raw_blocks, ("x",), ("a", "a")):
         with pytest.raises(ValueError):
             replace(plan, unavailable_blocks=missing)
-    d = replace(_stage0_contract(str(uuid4()), plan.eligible_blocks),
+    d = replace(_stage0_contract("stage0:" + str(uuid4()), plan.eligible_blocks),
                 reveal_order=plan.reveal_order, null_p=plan.null_p, stake_rule=2)
-    with SingleWriterStage0Authority(d.experiment_id, tmp_path, _stage0_state()) as writer:
+    with _writer(d, tmp_path) as writer:
         with pytest.raises(ValueError):
             writer.allocate(replace(d, block_universe=plan.raw_blocks, reveal_order=plan.raw_blocks),
                             design=plan)
@@ -247,6 +251,286 @@ def test_stage0_without_replacement_coherent_population(tmp_path):
         assert bet.next_bound == Fraction(1, 4) and bet.wealth == Fraction(8, 3)
 
 
+@pytest.mark.parametrize("target", ["missing", "replaced", "symlink", "journal", "truncated"])
+def test_p0_02_lock_and_tombstone_survive_rotation(tmp_path, monkeypatch, target):
+    from hegel_dual.stage0 import authority
+
+    root = tmp_path / "trusted"
+    monkeypatch.setattr(authority, "DEFAULT_STAGE0_LOCK_ROOT", root)
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    with pytest.raises(ValueError, match="isolated tests"):
+        SingleWriterStage0Authority(d.experiment_id, lock_dir=tmp_path / "untrusted")
+    with SingleWriterStage0Authority(d.experiment_id, _stage0_state()) as writer:
+        writer.allocate(d)
+        pair = writer._episodes["default"]
+        marker = writer._path
+        journal = root / "_tombstones.jsonl"
+        assert marker.parent == root
+        assert json.loads(journal.read_bytes())["experiment_id"] == d.experiment_id
+        if target == "truncated":
+            journal.write_bytes(b"")
+        elif target == "missing":
+            marker.unlink()
+        else:
+            path = journal if target == "journal" else marker
+            old = path.rename(tmp_path / "rotated")
+            if target == "symlink":
+                path.symlink_to(old)
+            else:
+                path.write_bytes(old.read_bytes() if path == journal else b"")
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD") as error:
+            writer.submit_statistical_observation(d, "a", 1)
+        if target == "missing":
+            assert "lock missing" in str(error.value)
+        assert not pair.state.evidence and not pair.flat.evidence_tbl and not writer._registry.consumed_blocks
+    # Use a fresh interpreter so the permanent registration is the only barrier.
+    probe = """
+import sys
+from pathlib import Path
+from hegel_dual.stage0.authority import SingleWriterOwnershipError, SingleWriterStage0Authority
+try:
+    SingleWriterStage0Authority(sys.argv[1], lock_dir=Path(sys.argv[2]), allow_test_lock_dir=True)
+except SingleWriterOwnershipError as exc:
+    assert exc.status == "HOLD"
+else:
+    raise AssertionError("reopened damaged lock")
+"""
+    subprocess.run([sys.executable, "-B", "-W", "error", "-c", probe, d.experiment_id, str(root)],
+                   check=True, timeout=10)
+
+
+def test_p0_02_retired_tombstone_survives_unlink_and_other_ids(tmp_path):
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    other = replace(d, experiment_id="stage0:" + str(uuid4()))
+    with _writer(d, tmp_path) as writer, _writer(other, tmp_path) as second:
+        second.allocate(other)
+        writer.allocate(d)
+    writer._path.unlink()
+    with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
+        _writer(d, tmp_path)
+    entries = [json.loads(r) for r in (tmp_path / "_tombstones.jsonl").read_text().splitlines()]
+    assert [r["active"] for r in entries if r["experiment_id"] == d.experiment_id] == [True, False]
+
+
+def _finite_contract():
+    blocks = ("a", "b", "c")
+    plan = CoherentFinitePopulationDesign(blocks, "frozen", "tape", Fraction(1, 10),
+                                         committed_losses={k: Fraction(1, 5) for k in blocks})
+    d = replace(_stage0_contract("stage0:" + str(uuid4()), blocks), reveal_order=plan.reveal_order)
+    return d, plan
+
+
+def test_p0_03_detached_events_and_frozen_loss_table(tmp_path):
+    d, design = _finite_contract()
+    with pytest.raises(ValueError):
+        replace(design, committed_losses={"a": 1})
+    with _writer(d, tmp_path) as writer:
+        writer.allocate(d, design=design)
+        first, second, third = d.reveal_order
+        submit = writer.submit_statistical_observation
+        assert submit(d, first, 1, predictor_digest="frozen").verdict == "PROMOTION_DENIED"
+        almost = submit(d, first, 0.2000000000004, predictor_digest="frozen")
+        assert almost.verdict == "PROMOTION_DENIED"
+        assert not writer._registry.consumed_blocks
+        value = Fraction(1, 5)
+        event = submit(d, first, value, predictor_digest="frozen")
+        live = writer._tests[1].state.audit[-1]
+        assert event == live and event is not live
+        assert event.observation is not live.observation and event.observation.bet is not live.observation.bet
+        detached = event.observation.bet.descriptor
+        assert detached is not writer._registry.descriptors[1]
+        altered = replace(d, reveal_order=(first, third, second))
+        for name in ("reveal_order", "descriptor_digest"):
+            object.__setattr__(detached, name, getattr(altered, name))
+        object.__setattr__(design, "predictor_digest", "other")
+        assert submit(detached, third, value, predictor_digest="frozen").verdict == "PROMOTION_DENIED"
+        assert submit(d, second, value, predictor_digest="other").verdict == "PROMOTION_DENIED"
+        assert submit(d, second, value, predictor_digest="frozen").observation.bet.n == 2
+
+
+@pytest.mark.parametrize("tamper", ["descriptor", "design"])
+def test_p0_03_commitment_tampering_retires_without_writes(tmp_path, tamper):
+    d, design = _finite_contract()
+    with _writer(d, tmp_path) as writer:
+        writer.allocate(d, design=design)
+        pair = writer._tests[1]
+        if tamper == "descriptor":
+            changed = replace(d, variant_id="different")
+            for field in ("variant_id", "descriptor_digest"):
+                object.__setattr__(writer._registry.descriptors[1], field, getattr(changed, field))
+        else:
+            object.__setattr__(writer._designs[1], "predictor_digest", "other")
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD: tampered contract commitment"):
+            writer.submit_statistical_observation(d, d.reveal_order[0], 1)
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
+            writer.allocate(replace(d, test_index=2))
+        assert not pair.state.evidence and not pair.flat.evidence_tbl and not writer._registry.consumed_blocks
+
+
+@pytest.mark.parametrize("plan", [CostPlan(), CostPlan(25), CostPlan(21, 3, 3), CostPlan(0)])
+def test_p0_04_runtime_matches_exact_prospective_horizon(tmp_path, plan):
+    z = Fraction(4, 25)
+    power = admission.prospective_crossing_power({z: 1}, p=Fraction(1, 10), stake=10, j=1,
+                                                budget=plan.budget, fixed_cost=plan.fixed_cost,
+                                                probe_cost=plan.probe_cost)
+    assert power.n == plan.max_probes
+    assert power.power == int(plan.max_probes >= 8)
+    blocks = tuple(map(str, range(power.n + 1)))
+    d = _stage0_contract("stage0:" + str(uuid4()), blocks)
+    with _writer(d, tmp_path, cost_plan=plan) as writer:
+        writer.allocate(d)
+        pair = writer._tests[1]
+        assert pair.state.budget.remaining == max(0, plan.budget - plan.fixed_cost)
+        assert pair.state.budget.spent == pair.flat.budgets_tbl["episode"]
+        for i, block in enumerate(blocks[:-1], 1):
+            event = writer.submit_statistical_observation(d, block, z)
+            assert event.spent == plan.fixed_cost + i * plan.probe_cost
+            assert event.verdict == ("UNKNOWN" if i < 8 else "S_MINUS_STAT")
+            assert event.observation.bet.wealth == Fraction(8, 5) ** i
+        before = writer._registry.checkpoint()
+        exhausted = writer.submit_statistical_observation(d, blocks[-1], z)
+        assert exhausted.verdict == "BUDGET_EXHAUSTED" and not exhausted.charged
+        assert writer._registry.checkpoint() == before
+        assert writer.core_writes == writer.flat_writes == max(0, power.n - 7)
+        if plan == CostPlan():
+            assert power.n == 7 and power.status == "HOLD" and not writer.core_writes
+
+
+def test_p0_01_fresh_interpreter_cannot_create_or_recover_stage0(tmp_path):
+    from hegel_dual.controls.flat_exact import _ledgers
+    from hegel_dual.core.betting import _experiments
+
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    with pytest.raises(ValueError):
+        SingleWriterStage0Authority(str(uuid4()), lock_dir=tmp_path, allow_test_lock_dir=True)
+    with pytest.raises(PermissionError):
+        TestAllocationRegistry(d.experiment_id)
+    assert d.experiment_id not in _experiments and d.experiment_id not in _ledgers
+    probe = """
+import sys
+from hashlib import sha256
+from hegel_dual.controls.flat_exact import FlatAllocationLedger, _ledgers
+from hegel_dual.core.betting import AllocationTape, TestAllocationRegistry, _experiments
+experiment, checkpoint = sys.argv[1], sys.stdin.buffer.read()
+for attempt in (
+    lambda: TestAllocationRegistry(experiment),
+    lambda: TestAllocationRegistry.recover(checkpoint, expected_sha256=sha256(checkpoint).hexdigest()),
+    lambda: FlatAllocationLedger(AllocationTape(object(), experiment)),
+):
+    try:
+        attempt()
+    except (PermissionError, ValueError):
+        assert experiment not in _experiments and experiment not in _ledgers
+    else:
+        raise AssertionError("admitted without a writer")
+"""
+    with _writer(d, tmp_path) as writer:
+        writer.allocate(d)
+        writer.submit_statistical_observation(d, "a", 1)
+        checkpoint = writer._registry.checkpoint()
+        cmd = [sys.executable, "-B", "-W", "error", "-c", probe, d.experiment_id]
+        subprocess.run(cmd, input=checkpoint, check=True, timeout=10)
+        with pytest.raises(PermissionError):
+            TestAllocationRegistry.recover(checkpoint, expected_sha256=sha256(checkpoint).hexdigest())
+        assert writer.submit_statistical_observation(d, "b", 1).verdict == "S_MINUS_STAT"
+        assert writer.core_writes == writer.flat_writes == 1
+    subprocess.run(cmd, input=checkpoint, check=True, timeout=10)
+
+
+def test_p0_01_live_forked_and_closed_handles_cannot_bypass_writer(tmp_path):
+    from hegel_dual.controls.flat_exact import FlatAllocationLedger, flat_step
+
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    with _writer(d, tmp_path) as writer:
+        writer.allocate(d)
+        registry, pair = writer._registry, writer._episodes["default"]
+        action = ActionTuple("REQUEST_PROBE", "q", probe_slot="a")
+        obs = ObservationRecord(probe_slot="a", bet=registry.current(1).observe(1, block_id="a"))
+        before = registry.checkpoint()
+
+        def check_denied():
+            for attempt in (
+                lambda: TestAllocationRegistry(d.experiment_id),
+                lambda: registry.allocate(replace(d, test_index=2)),
+                lambda: registry.declare_unavailable(1, "a"),
+                lambda: registry.observe(1, "a", 1),
+                lambda: registry._admit(obs.bet),
+                lambda: FlatAllocationLedger.for_experiment(replace(registry.tape)),
+                lambda: pair.flat.allocation.sync(registry.tape),
+                lambda: flat_step(pair.flat, action, obs, "direct", tape=registry.tape, cost_plan=writer.cost_plan),
+                lambda: PairedExecution(pair.state, cost_plan=writer.cost_plan),
+                lambda: pair.commit(action, obs, "direct", registry=registry),
+            ):
+                with pytest.raises(PermissionError):
+                    attempt()
+            assert registry.checkpoint() == before
+            assert not pair.state.evidence and not pair.flat.evidence_tbl
+
+        check_denied()
+        # Fork inside the authorized interval to inherit even the active thread ID.
+        with writer._locked(), writer._transition():
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    check_denied()
+                except BaseException:
+                    os._exit(1)
+                os._exit(0)
+            assert os.waitpid(pid, 0) == (pid, 0)
+    check_denied()
+
+
+def test_p1_01_allocation_listener_failure_retires_writer(tmp_path):
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    with _writer(d, tmp_path) as writer:
+        writer.allocate(d)
+        pair = writer._episodes["default"]
+        original = writer._registry.checkpoint()
+        for invalid in (d, replace(d, test_index=2, claim_version="foreign")):
+            with pytest.raises(ValueError):
+                writer.allocate(invalid)
+            assert writer._registry.checkpoint() == original
+        writer._registry.subscribe(lambda tape: False)
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
+            writer.allocate(replace(d, test_index=2))
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
+            writer.submit_statistical_observation(d, "a", 1)
+        assert not pair.state.evidence and not pair.flat.evidence_tbl
+    with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
+        SingleWriterStage0Authority(d.experiment_id, lock_dir=tmp_path, allow_test_lock_dir=True)
+
+
+@pytest.mark.parametrize("fault", ["step", "flat_step", "parity"])
+def test_p1_01_crossing_failure_publishes_neither_transition(tmp_path, monkeypatch, fault):
+    from hegel_dual import adapters
+
+    d = _stage0_contract("stage0:" + str(uuid4()))
+    with _writer(d, tmp_path) as writer:
+        writer.allocate(d)
+        assert writer.submit_statistical_observation(d, "a", 1).verdict == "UNKNOWN"
+        pair = writer._episodes["default"]
+        state, flat = pair.state, pair.flat
+        target = "step" if fault == "step" else "flat_step"
+        transition = getattr(adapters, target)
+
+        def inject(*args, **kwargs):
+            candidate, event = transition(*args, **kwargs)
+            assert event.verdict == "S_MINUS_STAT"
+            if fault == "parity":
+                return replace(candidate, evidence_tbl={}), event
+            raise RuntimeError("failure after candidate crossing")
+
+        monkeypatch.setattr(adapters, target, inject)
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD") as error:
+            writer.submit_statistical_observation(d, "b", 1)
+        assert isinstance(error.value.__cause__, AssertionError if fault == "parity" else RuntimeError)
+        assert pair.state is state and pair.flat is flat
+        assert not state.evidence and not flat.evidence_tbl
+        assert writer._registry.admitted[1].process.n == flat.allocation.alloc_admitted_tbl[1] == 1
+        with pytest.raises(SingleWriterOwnershipError, match="HOLD"):
+            writer.submit_statistical_observation(d, "b", 1)
+
+
 def _check_transport(mapping, witness, invalid):
     claims = tuple(ClaimRecord(claim_id(s), "ctx") for s in (mapping.source, mapping.target))
     pair = PairedExecution(CoreState(claims, (ContextRecord("ctx", "v1"),)))
@@ -262,6 +546,17 @@ def _check_transport(mapping, witness, invalid):
     assert exclusion and exclusion.dependencies == ((eid, pair.state.evidence[0].version),)
     action = ActionTuple("REUSE_WITNESS", claims[1].claim_id, eid, exclusion.receipt_id)
     assert pair.commit(action, ObservationRecord(receipt=exclusion), "transport").verdict == S.T_MINUS_C0
+
+
+def test_p2_01_equivalent_claims_share_one_identity():
+    a = ArenaAClaim("voltage", (1, 2, 3), "Hz", -2, 3, 1, (1, 3))
+    b = replace(a, domain=(Fraction(3), Fraction(2), Fraction(1)),
+                slope=Fraction(-2), intercept=Fraction(3), lower=Fraction(1),
+                guard=(Fraction(1), Fraction(3)))
+    assert a == b and claim_id(a) == claim_id(b)
+    assert all(type(v) is Fraction for v in (*a.domain, *a.guard, a.slope, a.intercept, a.lower))
+    with pytest.raises(ValueError, match="duplicate"):
+        replace(a, domain=(1, Fraction(1), 3))
 
 
 def test_positive_arena_a_structure_and_live_source():
@@ -288,7 +583,8 @@ def test_positive_arena_a_structure_and_live_source():
     assert conversion.verify()
     assert not replace(conversion, target=replace(scaled, unit="kW")).verify()
     assert not replace(conversion, target=replace(scaled, lower=1)).verify()
-    assert not replace(conversion, target=replace(scaled, intercept=1.5)).verify()
+    with pytest.raises(ValueError, match="exact rational"):
+        replace(scaled, intercept=1.5)
     _check_transport(inclusion, 2, 1)
 
 
@@ -367,18 +663,22 @@ def test_k0_arena_a_first_eligible_replacement_or_hold():
         catalog.select_arena_a(lambda s: "UNDERPOWERED")
 
 
-def test_k0_external_catalog_and_disjoint_selection():
+def test_p1_02_frozen_external_catalog_and_fixed_reserves():
     code = catalog.AdmissionCode
     frozen = (
-        ("Array.Lemmas", "Vector.Lemmas", "List.Lemmas", "Mathlib.Data.List.GetD"),
-        ("RBMap.Lemmas", "AssocList", "HashMap", "Mathlib.Data.Finmap"),
-        ("Int.Lemmas", "Nat.Gcd", "Rat.Lemmas", "Mathlib.Data.Int.ModEq"),
-        ("BitVec.Lemmas", "UInt", "ByteArray", "Mathlib.Data.ZMod.Defs"),
-        ("Fin.Lemmas", "Range.Lemmas", "Ord.Basic", "Mathlib.Order.Interval.Finset.Nat"),
+        ("Batteries.Data.Vector.Lemmas", "Batteries.Data.List.Lemmas", "Batteries.Data.Array.Scan",
+         "Mathlib.Data.List.GetD"),
+        ("Batteries.Data.AssocList.Lemmas", "Batteries.Recycling.RBTree.Lemmas",
+         "Batteries.Data.BinaryHeap.Lemmas", "Mathlib.Data.Finmap"),
+        ("Batteries.Data.Nat.Lemmas", "Batteries.Data.Nat.Bitwise.Lemmas",
+         "Batteries.Data.Nat.Bisect", "Mathlib.Data.Int.ModEq"),
+        ("Batteries.Data.BitVec.Lemmas", "Batteries.Data.UInt", "Batteries.Data.ByteArray",
+         "Mathlib.Data.ZMod.Defs"),
+        ("Batteries.Data.Fin.Lemmas", "Batteries.Classes.Order", "Batteries.Data.Fin.Fold",
+         "Mathlib.Order.Interval.Finset.Nat"),
     )
     for family, names in zip(catalog.ARENA_B_CLASSES, frozen, strict=True):
-        assert family.primary_modules == tuple("Batteries.Data." + name for name in names[:3])
-        assert family.reserve_module == names[-1]
+        assert family.primary_modules == names[:3] and family.reserve_module == names[-1]
         assert [c.rank for c in family.candidates] == [1, 2, 3, 4]
         for candidate in family.candidates:
             assert candidate.tag == "v4.35.0" and candidate.license == "Apache-2.0"
@@ -386,26 +686,50 @@ def test_k0_external_catalog_and_disjoint_selection():
             assert candidate.repository == "leanprover-community/" + repo
 
     def screen(candidate, claimed):
-        if candidate.class_rank == 1 or (candidate.class_rank, candidate.rank) == (2, 1):
-            return code.ELIG_PASS, ("Batteries.Shared",)
-        assert "Batteries.Shared" in claimed
         if candidate.class_rank == 3 and candidate.rank < 4:
             return code.REJ_ELAB_FAIL, ()
-        return code.ELIG_PASS, ()
+        return code.ELIG_PASS, ("Batteries.Tactic.Helper", "Batteries.Data.Shared")
 
     roster = catalog.select_arena_b(screen)
-    assert roster.status == "PASS"
-    assert [c.rank for c in roster.selected] == [1, 2, 4, 1, 1]
-    assert roster.attempts[1][1] == code.REJ_DEPENDENCY_OVERLAP
+    assert roster.status == "PASS" and not roster.verified
+    assert [c.rank for c in roster.selected] == [1, 1, 4, 1, 1]
     exhausted = catalog.select_arena_b(lambda c, claimed: (code.REJ_UNAVAILABLE, ()))
     assert exhausted.status == "HOLD" and exhausted.code == code.REJ_EXHAUSTED_ROSTER_HOLD
     assert len(exhausted.attempts) == 4
 
 
+def test_p1_03_mutual_import_family_root_and_bidirectional_proof_independence():
+    lineage = catalog.FamilyLineage
+    first = catalog.ARENA_B_CLASSES[0].candidates[0].module
+    second = catalog.ARENA_B_CLASSES[1].candidates[0].module
+    shared = frozenset({"Batteries.Tactic.Helper", "Batteries.Util.B", "Batteries.WF",
+                        "Batteries.Logic", "Batteries.Control.C", "Batteries.Data.Other"})
+    a = lineage(first, shared, frozenset({"A.test"}), frozenset({"A.dependency"}))
+    b = lineage(second, shared, frozenset({"B.test"}), frozenset({"B.dependency"}))
+    assert not catalog.lineage_conflicts(a, (b,))
+    assert a.data_imports == {"Batteries.Data.Other"}
+    conflicts = (
+        (a, replace(b, module_imports=shared | {first})),
+        (replace(a, module_imports=shared | {second}), b),
+        (a, replace(b, transitive_used_consts=frozenset({"A.test"}))),
+        (replace(a, transitive_used_consts=frozenset({"B.test"})), b),
+    )
+    assert catalog.lineage_conflicts(lineage("Mathlib.Data.Vector.Basic"), (a,))
+    for earlier, later in conflicts:
+        def screen(candidate, claimed):
+            family = {first: earlier, second: later}.get(candidate.module, lineage(candidate.module))
+            return catalog.AdmissionCode.ELIG_PASS, family
+
+        roster = catalog.select_arena_b(screen)
+        assert roster.attempts[1][1] == catalog.AdmissionCode.REJ_DEPENDENCY_OVERLAP
+        assert roster.selected[1].rank == 2
+        assert catalog.lineage_conflicts(earlier, (later,))
+
+
 def test_k0_append_only_admission_log(tmp_path):
     code = catalog.AdmissionCode
     assert {c.value for c in code} == {
-        "ELIG_PASS", "REJ_LICENSE", "REJ_UNAVAILABLE", "REJ_HASH_MISMATCH", "REJ_NON_MEASURED",
+        "FETCH_OK", "ELIG_PASS", "REJ_LICENSE", "REJ_UNAVAILABLE", "REJ_HASH_MISMATCH", "REJ_NON_MEASURED",
         "REJ_SCHEMA_MISSING", "REJ_INSUFFICIENT_GROUPS", "REJ_EMPTY_REGION", "REJ_DEPENDENCY_OVERLAP",
         "REJ_ELAB_FAIL", "REJ_CHALLENGE_TYPE_MISMATCH", "REJ_EXHAUSTED_ROSTER_HOLD",
     }
@@ -446,7 +770,7 @@ def _mock_download(tmp_path, responses, **options):
 
     receipt = admission.download(
         "https://example.invalid/artifact.zip", tmp_path / "artifact.zip", source="1", tag="v1",
-        expected_sha256=sha256(b"abcdef").hexdigest(),
+        expected_sha256=options.pop("expected_sha256", sha256(b"abcdef").hexdigest()),
         log=catalog.AppendOnlyAdmissionLog(tmp_path / "log.jsonl"), opener=opener,
         sleep=pauses.append, timeout=7, **options)
     row = json.loads((tmp_path / "log.jsonl").read_text().splitlines()[-1])
@@ -462,11 +786,11 @@ def test_k0_head_guard_and_explicit_override(tmp_path):
     row = json.loads((tmp_path / "log.jsonl").read_text())
     assert row["url"] == "https://example.invalid/artifact.zip" and row["bytes"] == size
     assert not list(tmp_path.glob("artifact*"))
-    unknown, calls, _ = _mock_download(tmp_path, [_HTTPBody()])
-    assert unknown.code == catalog.AdmissionCode.REJ_UNAVAILABLE and len(calls) == 1
+    unknown, calls, _ = _mock_download(tmp_path, [_HTTPBody(), _HTTPBody(b"abcdef")])
+    assert unknown.code == catalog.AdmissionCode.FETCH_OK and len(calls) == 2
     ok, _, _ = _mock_download(tmp_path, [_HTTPBody(**{"Content-Length": "6"}), _HTTPBody(b"abcdef")],
                               max_local_bytes=5, allow_large_local=True)
-    assert ok.code == catalog.AdmissionCode.ELIG_PASS
+    assert ok.code == catalog.AdmissionCode.FETCH_OK
 
 
 def test_k0_resume_and_shared_retry_budget(tmp_path):
@@ -475,7 +799,7 @@ def test_k0_resume_and_shared_retry_budget(tmp_path):
         _HTTPBody(b"def", status=206, **{"Content-Range": "bytes 3-5/6", "Content-Length": "3"}),
     ]
     receipt, calls, pauses = _mock_download(tmp_path, responses)
-    assert receipt.code == catalog.AdmissionCode.ELIG_PASS and receipt.byte_count == 6
+    assert receipt.code == catalog.AdmissionCode.FETCH_OK and receipt.byte_count == 6
     assert pauses == [1, 2, 4]
     assert calls == [("HEAD", None, 7)] * 2 + [("GET", None, 7)] + [("GET", "bytes=3-", 7)] * 2
     assert (tmp_path / "artifact.zip").read_bytes() == b"abcdef"
@@ -492,7 +816,7 @@ def test_k0_invalid_range_refused_and_full_body_restarts(tmp_path):
     receipt, _, _ = _mock_download(tmp_path, [_HTTPBody(**{"Content-Length": "6"}), bad])
     assert receipt.code == catalog.AdmissionCode.REJ_UNAVAILABLE and part.read_bytes() == b"xyz"
     receipt, calls, _ = _mock_download(tmp_path, [_HTTPBody(**{"Content-Length": "6"}), _HTTPBody(b"abcdef")])
-    assert calls[-1] == ("GET", "bytes=3-", 7) and receipt.code == catalog.AdmissionCode.ELIG_PASS
+    assert calls[-1] == ("GET", "bytes=3-", 7) and receipt.code == catalog.AdmissionCode.FETCH_OK
     assert (tmp_path / "artifact.zip").read_bytes() == b"abcdef"
 
 
@@ -504,20 +828,77 @@ def test_k0_no_publication_on_invalid_payload(tmp_path, body, code):
         assert receipt.sha256 == sha256(body).hexdigest()
 
 
-def test_k0_redirects_preserve_head_and_never_redirect_get():
+def test_p1_05_https_redirects_preserve_head_and_get():
     redirect = admission._HeadRedirect()
     url = "https://example.invalid/source"
-    new_url = url + ".zip"
+    new_url = "https://other.invalid/archive.zip"
     for method in ("GET", "HEAD"):
         request = admission.Request(url, method=method)
         follow = redirect.redirect_request(request, None, 302, "", {}, new_url)
-        if method == "HEAD":
-            assert follow.full_url == new_url and follow.get_method() == "HEAD"
-        else:
-            assert follow is None
+        assert follow.full_url == new_url and follow.get_method() == method
+        with pytest.raises(ValueError, match="HTTPS"):
+            redirect.redirect_request(request, None, 302, "", {}, "http://example.invalid")
 
 
-def test_diag_repeat_preserves_live_production_allocation():
+def test_p1_05_both_methods_follow_redirects_without_reading_redirect_bodies(tmp_path):
+    class Redirect(_HTTPBody):
+        def read(self, *args):
+            raise AssertionError("unexpected redirect body read")
+
+    heads = Redirect(status=302, Location="https://cdn.invalid/final")
+    gets = Redirect(status=307, Location="/next")
+    responses = iter((heads, _HTTPBody(), gets, _HTTPBody(b"abcdef")))
+    requested = []
+
+    def opener(request, *, timeout):
+        requested.append((request.get_method(), request.full_url))
+        return next(responses)
+
+    original = "https://example.invalid/artifact"
+    log = catalog.AppendOnlyAdmissionLog(tmp_path / "attempts.jsonl")
+    receipt = admission.download(original, tmp_path / "archive", source="A", log=log, opener=opener)
+    assert receipt.code == "FETCH_OK" and heads.closed and gets.closed
+    assert requested == [("HEAD", original), ("HEAD", "https://cdn.invalid/final"),
+                         ("GET", "https://cdn.invalid/final"), ("GET", "https://cdn.invalid/next")]
+    assert admission._verified_fetch(log, original, receipt.sha256, 6, ())
+    assert not admission._verified_fetch(log, "https://cdn.invalid/next", receipt.sha256, 6, ())
+
+
+def test_p1_05_capture_and_bound_chunked_payload_without_content_length(tmp_path):
+    class CountedBody(_HTTPBody):
+        received = 0
+
+        def read(self, count):
+            chunk = super().read(min(count, 2))
+            self.received += len(chunk)
+            return chunk
+
+    body = CountedBody(b"abcdefg" * 100)
+    deferred, calls, _ = _mock_download(tmp_path, [_HTTPBody(), body], max_local_bytes=5)
+    assert deferred.code == catalog.DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL
+    assert body.received == deferred.byte_count == 6
+    assert not list(tmp_path.glob("artifact*"))
+    assert calls == [("HEAD", None, 7), ("GET", None, 7)]
+    part = tmp_path / "artifact.zip.part"
+    part.write_bytes(b"forged")
+    captured, _, _ = _mock_download(tmp_path, [_HTTPBody(), _HTTPBody(b"abcdef")],
+                                    max_local_bytes=6, expected_sha256=None)
+    assert captured.code == "FETCH_OK" and captured.sha256 == sha256(b"abcdef").hexdigest()
+    assert captured.url == "https://example.invalid/artifact.zip" and captured.byte_count == 6
+    assert not part.exists() and (tmp_path / "artifact.zip").read_bytes() == b"abcdef"
+    assert "ELIG_PASS" not in (tmp_path / "log.jsonl").read_text()
+    for index in (0, 1):
+        responses = [_HTTPBody(), _HTTPBody(b"abcdef")]
+        responses[index].url = "http://example.invalid/redirect"
+        bad, calls, _ = _mock_download(tmp_path, responses)
+        assert bad.code == "REJ_UNAVAILABLE" and len(calls) == index + 1
+
+
+def test_p2_03_diag_repeat_preserves_live_production_allocation():
+    from hegel_dual.core.betting import _experiments
+    from hegel_dual.controls.flat_exact import _ledgers
+
+
     d = _stage0_contract(str(uuid4()))
     production = TestAllocationRegistry(d.experiment_id)
     pair = PairedExecution(replace(_stage0_state(), allocation=production))
@@ -526,11 +907,16 @@ def test_diag_repeat_preserves_live_production_allocation():
     action = ActionTuple("ATTEMPT_CANDIDATE", "q")
     pair.commit(action, ObservationRecord(bet=first), "prefix", registry=production)
     initial = production.checkpoint()
+    counts = len(_experiments), len(_ledgers)
+    with pytest.raises(ValueError):
+        suite.unregister_diagnostic_experiment(d.experiment_id)
     for _ in range(4):
         checks = suite.allocation_checks()
         assert set(checks) == {"T2-04A", "T2-04B"}
         assert all(r["passed"] and not r["evidence_writes"] for r in checks.values())
+        assert (len(_experiments), len(_ledgers)) == counts
         assert suite._d02()["passed"]
+        assert (len(_experiments), len(_ledgers)) == counts
         assert TestAllocationRegistry(d.experiment_id).authority is production
         assert production.checkpoint() == initial and production.current(1) is first
         assert pair.flat.allocation.alloc_admitted_tbl == {1: 1}
@@ -613,13 +999,46 @@ def test_ordered_aliases_and_prospective_folds():
     for spec in catalog.ARENA_A_SOURCES:
         headers = [aliases[0] for _, aliases in spec.field_aliases]
         assert tuple(resolve(spec, reversed(headers))) == tuple(dict(spec.field_aliases))
-    for roster in (catalog.select_arena_a(lambda _: "ELIG_PASS"),
-                   catalog.select_arena_b(lambda *_: ("ELIG_PASS", ()))):
-        folds = admission.assign_outer_folds(roster)
-        assert len(set(folds)) == len(roster.selected)
-        assert folds == admission.assign_outer_folds(replace(roster, selected=roster.selected[::-1]))
     with pytest.raises(ValueError):
         admission.assign_outer_folds(catalog.select_arena_a(lambda _: "REJ_LICENSE"))
+
+
+def test_p2_02_outer_folds_require_authenticated_catalog_rosters(tmp_path):
+    code = catalog.AdmissionCode.ELIG_PASS
+    first, second, *_ = catalog.ARENA_B_CLASSES
+    wrong_classes = (*first.candidates, second.candidates[0])
+    foreign = replace(catalog.ARENA_A_PRIMARY[0], name="other")
+    for rows in (wrong_classes, (foreign, *catalog.ARENA_A_PRIMARY[1:]),
+                 (catalog.ARENA_A_PRIMARY[1], *catalog.ARENA_A_PRIMARY[1:])):
+        with pytest.raises(ValueError):
+            admission.assign_outer_folds(catalog.RosterDecision(code, rows, ()))
+    for roster in (catalog.select_arena_a(lambda _: code),
+                   catalog.select_arena_b(lambda *_: (code, ()))):
+        with pytest.raises(ValueError, match="unverified"):
+            admission.assign_outer_folds(roster)
+        object.__setattr__(roster, "receipts", ((),) * len(roster.attempts))
+        assert not roster.verified
+    with pytest.raises(ValueError):
+        catalog.select_arena_a(lambda _: catalog.AdmissionCode.FETCH_OK)
+    real_a = catalog.select_arena_a(lambda s: _screen_rows(tmp_path, s, _arena_a_rows(s)))
+
+    def screen(candidate, claimed):
+        # Five independent synthetic source modules use the same infrastructure.
+        archive = tmp_path / f"module-{candidate.class_rank}.zip"
+        _, module = _upstream_examples()
+        module = module.replace("Sample.p", f"F{candidate.class_rank}.p")
+        digest = _synthetic_checkout(archive, module, candidate=candidate)
+        return _verified_formal(candidate, archive, digest, catalog.AppendOnlyAdmissionLog(
+            tmp_path / "formal.jsonl"), claimed=claimed)
+
+    real_b = catalog.select_arena_b(screen)
+    for roster in (real_a, real_b):
+        assert roster.verified and len(roster.receipts) == len(roster.attempts)
+        folds = admission.assign_outer_folds(roster)
+        assert len(set(folds)) == len(roster.selected)
+        assert folds == admission.assign_outer_folds(roster)
+        with pytest.raises(ValueError):
+            admission.assign_outer_folds(replace(roster, selected=roster.selected[::-1]))
 
 
 def test_offline_arena_a_independent_hash_replay_and_group_support(tmp_path):
@@ -631,7 +1050,7 @@ def test_offline_arena_a_independent_hash_replay_and_group_support(tmp_path):
         output.writestr("batch.dat", payload)
     url = "https://example.invalid/drift.zip"
     files = {url: archive}
-    rows = tuple(admission.ParsedRow({"Batch": i, "S1_f1": "opaque"}, str(i), f"id{i}", i >= 7)
+    rows = tuple(admission.ParsedRow({"Batch": i, "S1_f1": "1.25"}, str(i), f"id{i}", i >= 7)
                  for i in range(1, 11))
     log = catalog.AppendOnlyAdmissionLog(tmp_path / "attempts.jsonl")
     frozen = admission.asset_hashes(files, {"measurements": rows})
@@ -648,6 +1067,13 @@ def test_offline_arena_a_independent_hash_replay_and_group_support(tmp_path):
         assert (last["url"], last["code"]) == (url, result.code)
         return result
 
+    # P1-06. Self-hashing, an unrelated fetch, and a wrong digest cannot admit this asset.
+    assert screen().code == code.REJ_HASH_MISMATCH
+    digest, size = frozen.raw[0][1], archive.stat().st_size
+    log.append(source.name, url + ".other", digest, size, code.FETCH_OK)
+    log.append(source.name, url, "0" * 64, size, code.FETCH_OK)
+    assert screen().code == code.REJ_HASH_MISMATCH
+    log.append(source.name, url, digest, size, code.FETCH_OK, tag=source.version)
     panel = screen(expected=frozen)
     assert panel.code == code.ELIG_PASS
     assert set(dict(panel.bundles)) == {r.group_id for r in rows}
@@ -662,19 +1088,147 @@ def test_offline_arena_a_independent_hash_replay_and_group_support(tmp_path):
     assert screen(measured=False).code == code.REJ_NON_MEASURED
     assert screen([replace(r, fields={"Batch": 1}) for r in rows]).code == code.REJ_SCHEMA_MISSING
     assert screen([replace(r, challenge=False) for r in rows]).code == code.REJ_EMPTY_REGION
+    assert screen([replace(rows[0], challenge=True), *rows[1:]]).code == code.REJ_SCHEMA_MISSING
     assert screen([replace(r, unit_id="same") for r in rows]).code == code.REJ_DEPENDENCY_OVERLAP
     assert screen([replace(r, available=i < 7) for i, r in enumerate(rows)]).code == code.REJ_INSUFFICIENT_GROUPS
     eligible = screen([replace(r, available=i < 8) for i, r in enumerate(rows)])
     assert eligible.code == code.ELIG_PASS and set(dict(eligible.bundles)) == set("12345678")
 
+    # P0-06. Numeric aliases of both the group and the underlying physical unit.
+    aliases = ("1", "01", "1.0", " 1 ", "+1", "1e0", "1.", ".1e1")
+    assert screen([replace(r, group_id=a, fields={"Batch": 1, "S1_f1": 2})
+                   for r, a in zip(rows, aliases)]).code == code.REJ_INSUFFICIENT_GROUPS
+    assert screen([replace(r, unit_id=a) for r, a in zip(rows, aliases)]).code == code.REJ_DEPENDENCY_OVERLAP
+    assert screen([replace(r, group_id=" 0" + r.group_id + ".00 ") for r in rows]).bundles == panel.bundles
+    with pytest.raises(ValueError):
+        admission.assign_bundles("5", aliases)
+    for bad in (None, "", " ", "opaque", "NaN", "Inf", "-Infinity", float("nan"), float("inf")):
+        invalid = replace(rows[0], fields={"Batch": 1, "S1_f1": bad})
+        assert screen((invalid, *rows[1:])).code == code.REJ_SCHEMA_MISSING
+    assert screen((replace(rows[0], available=False, fields={"Batch": 1, "S1_f1": float("nan")}),
+                   *rows[1:])).code == code.ELIG_PASS
 
-def _synthetic_checkout(path, module, *, toolchain="v4.35.0", license_text=None):
+
+def _screen_rows(tmp_path, source, rows):
+    url = f"https://example.invalid/{source.rank}"
+    path = tmp_path / f"raw-{source.rank}.csv"
+    path.write_bytes(b"synthetic")
+    assets, tables = {url: path}, {"measurements": rows}
+    return admission.screen_arena_a(
+        source, assets, license_id=source.license, measured=True, parse=lambda _: tables,
+        expected=admission.asset_hashes(assets, tables),
+        verified_receipts={url: sha256(path.read_bytes()).hexdigest()},
+        log=catalog.AppendOnlyAdmissionLog(tmp_path / "admission.jsonl"))
+
+
+def _arena_a_rows(source):
+    """Synthetic joined measurements with eight genuinely different parent units."""
+    result = []
+    for i in range(1, 9):
+        values = {role: i for role, _ in source.field_aliases}
+        values.update(age_days=i * 7, cooler=100, valve=100, pump_leak=0, accumulator=125 + i,
+                      pctid=60 + i * 3, year=2000 + i, month=i, date=f"200{i}-{i:02d}-01",
+                      timestamp=f"200{i}-{i:02d}-01 00:00:00", floor=i, rssi=-60)
+        fields = {aliases[0]: values[role] for role, aliases in source.field_aliases}
+        challenge = {"4": i < 5, "5": i >= 7, "7": i <= 2, "8": i <= 3,
+                     "R1": i in (1, 2, 6, 7, 8), "R2": i >= 3}.get(source.rank, i > 4)
+        result.append(admission.ParsedRow(fields, str(i), f"id{i}", challenge))
+    return result
+
+
+@pytest.mark.parametrize("source", catalog.ARENA_A_SOURCES, ids=lambda s: s.rank)
+def test_p0_06_primary_responses_and_source_grouping(tmp_path, source):
+    code = catalog.AdmissionCode
+    rows = _arena_a_rows(source)
+    assert _screen_rows(tmp_path, source, rows).code == code.ELIG_PASS
+    fields = rows[0].fields
+    response = source.field_aliases[-1][1][0]
+    bad = replace(rows[0], fields={**fields, response: "opaque"})
+    assert _screen_rows(tmp_path, source, [bad, *rows[1:]]).code == code.REJ_SCHEMA_MISSING
+    # Spoof eight groups while copying one source entity's fields.
+    duplicated = [replace(row, fields=fields) for row in rows]
+    assert _screen_rows(tmp_path, source, duplicated).code in (
+        code.REJ_INSUFFICIENT_GROUPS, code.REJ_DEPENDENCY_OVERLAP)
+
+
+def test_p0_06_hold_out_conditions_and_keep_cells_together(tmp_path):
+    source = catalog.ARENA_A_PRIMARY[1]
+    code = catalog.AdmissionCode
+    rows = [admission.ParsedRow(
+        {"Condition_ID": f"0{i}" if j else i, "Cell_ID": f"{i}-{j}", "Cycle": j, "Q_Rem": 3},
+        f"condition-{i}-cell-{j}", f"unit-{i}-{j}", bool(j))
+        for i in range(1, 9) for j in range(2)]
+    assert _screen_rows(tmp_path, source, rows[:8]).code == code.REJ_INSUFFICIENT_GROUPS
+    result = _screen_rows(tmp_path, source, rows)
+    assert result.code == code.ELIG_PASS
+    splits = dict(result.bundles)
+    assert all(splits[a.group_id] == splits[b.group_id] for a, b in zip(rows[::2], rows[1::2]))
+    forged = [replace(r, parent_group_id=r.group_id) for r in rows]
+    assert _screen_rows(tmp_path, source, forged).code == code.REJ_DEPENDENCY_OVERLAP
+    rows[-1] = replace(rows[-1], fields={**rows[-1].fields, "Cell_ID": "1-0"})
+    assert _screen_rows(tmp_path, source, rows).code == code.REJ_DEPENDENCY_OVERLAP
+
+
+@pytest.mark.parametrize("rank", ["5", "7", "8", "R1"])
+def test_p0_06_forward_time_splits_derive_periods_from_source_fields(tmp_path, rank):
+    source = next(s for s in catalog.ARENA_A_SOURCES if s.rank == rank)
+    rows = []
+    for i in range(8):
+        year, month = 2010 + i // 2, 1 if i % 2 else 5
+        fields = {
+            "5": {"Batch": i + 1, "S1_f1": "5e-3"},
+            "7": {"Station": i, "Year": year, "Month": month, "Day": 1, "Hour": 0, "PM2.5": 15},
+            # October and February of the following calendar year share one water year.
+            "8": {"Gauge_ID": i, "Drainage_Region": i, "Discharge_Spec": 1,
+                  "Date": f"{year + 1}-02-01" if i % 2 else f"{year}-10-01"},
+            "R1": {"Client": i, "Load": 2,
+                   "Timestamp": f"2025-{1 + 3 * (i // 2) + 2 * (i % 2):02d}-01 02:00:00"},
+        }[rank]
+        challenge = {"5": i >= 6, "7": i % 2 == 1, "8": i % 2 == 1, "R1": i in (0, 3, 4, 7)}[rank]
+        rows.append(admission.ParsedRow(fields, str(8 - i), str(i), challenge))
+    result = _screen_rows(tmp_path, source, rows[::-1])
+    assert result.code == catalog.AdmissionCode.ELIG_PASS
+    splits = dict(result.bundles)
+    assert [splits[row.group_id] for row in rows] == ["Cal", "Cal", "D1", "D1", "D2", "D2", "Eval", "Eval"]
+    if rank in ("7", "R1"):
+        name = "Station Cluster" if rank == "7" else "Client_Cluster"
+        clustered = [replace(r, fields={**r.fields, name: i // 2}) for i, r in enumerate(rows)]
+        assert _screen_rows(tmp_path, source, clustered).code == catalog.AdmissionCode.REJ_INSUFFICIENT_GROUPS
+    # An additional row from the first entity spans every split boundary.
+    if rank != "5":
+        key = {"7": "Station", "8": "Drainage_Region", "R1": "Client"}[rank]
+        spanning = replace(rows[-1], fields={**rows[-1].fields, key: 0}, group_id="9", unit_id="9")
+        invalid = _screen_rows(tmp_path, source, rows + [spanning])
+        assert invalid.code == catalog.AdmissionCode.REJ_DEPENDENCY_OVERLAP
+
+
+def _synthetic_checkout(path, module, *, toolchain="v4.35.0", license_text=None,
+                        candidate=catalog.ARENA_B_CLASSES[0].candidates[0], manifest=None):
+    package = candidate.repository.split("/")[-1]
+    root = package + "-4.35.0/"
     with zipfile.ZipFile(path, "w") as release:
-        release.writestr("batteries-4.35.0/LICENSE", license_text or "Apache License Version 2.0, January 2004")
-        release.writestr("batteries-4.35.0/lean-toolchain", "leanprover/lean4:" + toolchain)
-        release.writestr("batteries-4.35.0/Batteries/Sample.lean", "import Init\n")
-        release.writestr("batteries-4.35.0/Batteries/Data/Array/Lemmas.lean", module)
+        release.writestr(root + "LICENSE", license_text or "Apache License Version 2.0, January 2004")
+        release.writestr(root + "lean-toolchain", "leanprover/lean4:" + toolchain)
+        if package == "batteries":
+            release.writestr(root + "Batteries/Sample.lean", "import Init\n")
+            release.writestr(root + "Batteries/Tactic/Helper.lean", "import Init\n")
+        if manifest is not None:
+            release.writestr(root + "lake-manifest.json", json.dumps(manifest))
+        release.writestr(root + candidate.module.replace(".", "/") + ".lean", module)
     return sha256(path.read_bytes()).hexdigest()
+
+
+def _upstream_examples(n=16):
+    goals = {f"Sample.p{i}": f"∀ n : Nat, n ≤ n + {i}" for i in range(2, n + 2)}
+    module = "import Batteries.Sample\n" + "".join(
+        f"theorem {name} : {q} := fun n => Nat.le_add_right n _\n" for name, q in goals.items())
+    return goals, module
+
+
+def _verified_formal(candidate, archive, digest, log, **kwargs):
+    url = f"https://github.com/{candidate.repository}/archive/refs/tags/{candidate.tag}.zip"
+    return admission.screen_arena_b(candidate, archive, log=log, expected_sha256=digest,
+                                    verified_receipts={url: digest}, **kwargs)
 
 
 def test_offline_batteries_checkout_kernel_receipts_and_lineage(tmp_path):
@@ -682,18 +1236,17 @@ def test_offline_batteries_checkout_kernel_receipts_and_lineage(tmp_path):
     candidate = catalog.ARENA_B_CLASSES[0].candidates[0]
     archive = tmp_path / "synthetic.zip"
     log = catalog.AppendOnlyAdmissionLog(tmp_path / "log.jsonl")
-    challenges = {f"Sample.p{i}": f"∀ n : Nat, n ≤ n + {i}" for i in range(2, 18)}
-    module = "import Batteries.Sample\n" + "".join(
-        f"theorem {name} : {q} := fun n => Nat.le_add_right n _\n" for name, q in challenges.items())
+    challenges, module = _upstream_examples()
     digest = _synthetic_checkout(archive, module)
 
-    def screen(goals=challenges, expected=digest, claimed=()):
-        return admission.screen_arena_b(candidate, archive, challenges=goals, log=log,
-                                        expected_sha256=expected, claimed=claimed)
+    def screen(goals=challenges, expected=digest, claimed=(), **kwargs):
+        return _verified_formal(candidate, archive, expected, log, challenges=goals, claimed=claimed, **kwargs)
 
     result = screen(dict(reversed(tuple(challenges.items()))))
     assert result.code == code.ELIG_PASS, log.path.read_text()
-    assert result.lineage == ("Batteries.Data.Array.Lemmas", "Batteries.Sample")
+    assert result.lineage == (candidate.module, "Batteries.Sample")
+    assert result.module_imports == {"Batteries.Sample"} and result.selected_decls == challenges.keys()
+    assert "Nat.le_add_right" in result.transitive_used_consts
     assert tuple(dict(result.challenge_receipts)) == tuple(challenges)
     assert len(set(dict(result.challenge_receipts).values())) == 16
     assert all(len(digest) == 64 for _, digest in result.challenge_receipts)
@@ -711,10 +1264,8 @@ def test_offline_batteries_checkout_kernel_receipts_and_lineage(tmp_path):
     assert screen(expected=_synthetic_checkout(archive, dependent)).code == code.REJ_DEPENDENCY_OVERLAP
     _synthetic_checkout(archive, module)
     with zipfile.ZipFile(archive, "a") as release:
-        release.writestr("batteries-4.35.0/Batteries/Leak.lean", "import Batteries.Data.Array.Lemmas\n")
-    leaked = admission.screen_arena_b(
-        candidate, archive, challenges=challenges, log=log, background=("Batteries.Leak",),
-        expected_sha256=sha256(archive.read_bytes()).hexdigest())
+        release.writestr("batteries-4.35.0/Batteries/Leak.lean", "import Batteries.Data.Vector.Lemmas\n")
+    leaked = screen(expected=sha256(archive.read_bytes()).hexdigest(), background=("Batteries.Leak",))
     assert leaked.code == code.REJ_DEPENDENCY_OVERLAP and not leaked.challenge_receipts
     collision = module + "theorem Sample.alias : ∀ n : Nat, min n 0 = 0 := Nat.min_zero\n"
     assert screen({**challenges, "Sample.alias": "∀ n : Nat, min n 0 = 0"},
@@ -722,6 +1273,122 @@ def test_offline_batteries_checkout_kernel_receipts_and_lineage(tmp_path):
     first = json.loads(log.path.read_text().splitlines()[0])
     assert first["tag"] == "v4.35.0" and first["sha256"] == digest
     assert first["url"] == "https://github.com/leanprover-community/batteries/archive/refs/tags/v4.35.0.zip"
+
+
+def test_p0_05_full_inventory_transitive_alias_and_background_quarantine(tmp_path):
+    targets = admission._exposed_m0_targets()
+    assert len(targets) == 40 and {"Nat.max_zero", "Char.toNat_val"} <= targets
+    candidate = catalog.ARENA_B_CLASSES[0].candidates[0]
+    archive = tmp_path / "synthetic.zip"
+    log = catalog.AppendOnlyAdmissionLog(tmp_path / "log.jsonl")
+    goals, module = _upstream_examples()
+    # Local.add is an ordinary definition of the exposed Nat.zero_max type.
+    # Sample.transitive references only a wrapper, never the exposed name.
+    module += """
+theorem Sample.max : ∀ n : Nat, max n 0 = n := Nat.max_zero
+theorem Sample.solved : ∀ n : Nat, n ≤ n := Nat.le_refl
+def Local.add : ∀ n : Nat, n + 0 = n := fun _ => rfl
+def Local.wrapper (n : Nat) : n ≤ n + 100 := by
+  have h := Local.add n
+  exact Nat.le_trans (Nat.le_of_eq h.symm) (Nat.le_add_right n _)
+theorem Sample.transitive : ∀ n : Nat, n ≤ n + 101 :=
+  fun n => Nat.le_trans (Local.wrapper n) (Nat.le_succ _)
+theorem Sample.direct : ∀ n : Nat, n ≤ n + 102 :=
+  fun n => Nat.le_trans (Nat.le_of_eq (Nat.add_zero n).symm) (Nat.le_add_right n _)
+theorem Sample.duplicate : ∀ n : Nat, n ≤ n + 2 := fun n => Nat.le_add_right n _
+theorem Sample.depends : ∀ n : Nat, n ≤ n + 18 :=
+  fun n => Nat.le_trans (Sample.p17 n) (Nat.le_succ _)
+axiom foreignAxiom : ∀ n : Nat, n ≤ n + 200
+theorem Sample.unclean : ∀ n : Nat, n ≤ n + 200 := foreignAxiom
+"""
+    digest = _synthetic_checkout(archive, module)
+    auto = _verified_formal(candidate, archive, digest, log)
+    assert auto.code == catalog.AdmissionCode.ELIG_PASS, log.path.read_text()
+    assert tuple(dict(auto.challenge_receipts)) == tuple(goals)
+    assert "Local.add" not in auto.transitive_used_consts
+    for name, proposition in (("max", "max n 0 = n"), ("solved", "n ≤ n"), ("transitive", "n ≤ n + 101")):
+        supplied = {**goals, f"Sample.{name}": f"∀ n : Nat, {proposition}"}
+        denied = _verified_formal(candidate, archive, digest, log, challenges=supplied)
+        assert denied.code == catalog.AdmissionCode.REJ_DEPENDENCY_OVERLAP
+
+
+def test_p1_03_compiled_imports_exclude_challenge_background(tmp_path):
+    candidate = catalog.ARENA_B_CLASSES[0].candidates[0]
+    archive = tmp_path / "synthetic.zip"
+    log = catalog.AppendOnlyAdmissionLog(tmp_path / "log.jsonl")
+    _, module = _upstream_examples()
+    digest = _synthetic_checkout(archive, module)
+    prior = catalog.FamilyLineage("Batteries.Data.List.Lemmas", frozenset({"Batteries.Tactic.Helper"}))
+    result = _verified_formal(candidate, archive, digest, log, claimed=(prior,),
+                              background=("Batteries.Tactic.Helper",))
+    assert result.code == catalog.AdmissionCode.ELIG_PASS
+    assert result.module_imports == {"Batteries.Sample"}
+    with pytest.raises(ValueError, match="original lineage"):
+        catalog.select_arena_b(lambda *_: (result, ()))
+    with_dependency = replace(prior, selected_decls=frozenset({"Nat.le_add_right"}))
+    result = _verified_formal(candidate, archive, digest, log, claimed=(with_dependency,))
+    assert result.code == catalog.AdmissionCode.REJ_DEPENDENCY_OVERLAP
+
+
+def test_p1_04_mathlib_must_stage_verified_manifest_packages(tmp_path):
+    candidate = catalog.ARENA_B_CLASSES[0].candidates[3]
+    archive = tmp_path / "reserve.zip"
+    log = catalog.AppendOnlyAdmissionLog(tmp_path / "log.jsonl")
+    _, module = _upstream_examples()
+    # Even a missing transitive import in a source-only fixture is an
+    # acquisition problem. No elaboration failure is charged to the reserve.
+    code = catalog.AdmissionCode
+    incomplete = _synthetic_checkout(archive, module, candidate=candidate)
+    assert _verified_formal(candidate, archive, incomplete, log).code == code.REJ_UNAVAILABLE
+    rev = "a" * 40
+    manifest = {"packages": [{"name": "batteries", "rev": rev}]}
+    digest = _synthetic_checkout(archive, module, candidate=candidate, manifest=manifest)
+    assert _verified_formal(candidate, archive, digest, log).code == code.REJ_UNAVAILABLE
+    dependency = tmp_path / "batteries.zip"
+    with zipfile.ZipFile(dependency, "w") as release:
+        release.writestr(f"batteries-{rev}/Batteries/Sample.lean", "import Init\n")
+
+    def screen(pin):
+        return _verified_formal(candidate, archive, digest, log,
+                                extra_package_archives={"batteries": (dependency, pin)})
+
+    assert screen("0" * 64).code == code.REJ_HASH_MISMATCH
+    pin = sha256(dependency.read_bytes()).hexdigest()
+    result = screen(pin)
+    assert result.code == code.ELIG_PASS, log.path.read_text()
+    assert result.module_imports == {"Batteries.Sample"}
+    assert pin in log.path.read_text()
+    manifest["packages"][0]["rev"] = "b" * 40
+    digest = _synthetic_checkout(archive, module, candidate=candidate, manifest=manifest)
+    assert screen(pin).code == code.REJ_HASH_MISMATCH
+
+
+def test_p1_06_no_self_hash_caller_subset_or_reordering(tmp_path):
+    candidate = catalog.ARENA_B_CLASSES[0].candidates[0]
+    archive = tmp_path / "synthetic.zip"
+    log = catalog.AppendOnlyAdmissionLog(tmp_path / "log.jsonl")
+    goals, module = _upstream_examples(17)
+    digest = _synthetic_checkout(archive, module)
+    code = catalog.AdmissionCode
+    unbound = admission.screen_arena_b(candidate, archive, log=log, expected_sha256=digest)
+    assert unbound.code == code.REJ_HASH_MISMATCH
+    automatic = _verified_formal(candidate, archive, digest, log)
+    assert automatic.code == code.ELIG_PASS and tuple(dict(automatic.challenge_receipts)) == tuple(goals)
+    replay = _verified_formal(candidate, archive, digest, log, challenges=dict(reversed(tuple(goals.items()))))
+    assert replay.family == automatic.family and replay.bundles == automatic.bundles
+    assert replay.challenge_receipts == automatic.challenge_receipts
+    for omitted in ("Sample.p2", "Sample.p18"):
+        subset = {k: v for k, v in goals.items() if k != omitted}
+        result = _verified_formal(candidate, archive, digest, log, challenges=subset)
+        assert result.code == code.REJ_CHALLENGE_TYPE_MISMATCH and not result.bundles
+    goals, module = _upstream_examples(33)
+    digest = _synthetic_checkout(archive, module)
+    capped = _verified_formal(candidate, archive, digest, log)
+    assert tuple(dict(capped.challenge_receipts)) == tuple(goals)[:32]
+    assert Counter(dict(capped.bundles).values()) == {"Cal": 4, "D1": 8, "D2": 8, "Eval": 8, "Regression": 4}
+    _, module = _upstream_examples(15)
+    digest = _synthetic_checkout(archive, module)
+    assert _verified_formal(candidate, archive, digest, log).code == code.REJ_INSUFFICIENT_GROUPS
 
 
 def test_stage0_has_no_sealed_catalog_reference():

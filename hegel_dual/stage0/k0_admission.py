@@ -7,6 +7,7 @@ performance or power. A download receipt alone confers no eligibility.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import gzip
 import json
 import os
@@ -17,20 +18,25 @@ import zipfile
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from hashlib import sha256
 from http.client import HTTPException
+from math import isfinite
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from ..adapters import lean435_verifier as lean
 from ..core.betting import alpha_spend
 from ..core.schema import canonical_semantic_hash, exact
+from . import CostPlan
 from .k0_catalog import (
     ARENA_A_SOURCES, ARENA_B_CLASSES, DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL,
-    AdmissionCode, AppendOnlyAdmissionLog, ArenaASource, ArenaBCandidate,
+    AdmissionCode, AdmissionRecord, AppendOnlyAdmissionLog, ArenaASource, ArenaBCandidate,
+    FamilyLineage, RosterDecision, Screening, _screened, lineage_conflicts,
 )
 
 MAX_LOCAL_BYTES = 1_073_741_824
@@ -74,13 +80,12 @@ def prospective_crossing_power(
         raise ValueError("invalid prospective null or stake")
     if n is None and budget is None:
         budget = 16
-    costs = (fixed_cost, probe_cost, unavailable, max_states)
-    if (any(type(i) is not int or i < 0 for i in costs)
-            or any(type(i) is not int or i < 0 for i in (n, budget) if i is not None)
-            or not probe_cost or not max_states):
+    plan = CostPlan(budget if budget is not None else 16, fixed_cost, probe_cost)
+    if (any(type(i) is not int or i < 0 for i in (unavailable, max_states))
+            or n is not None and (type(n) is not int or n < 0) or not max_states):
         raise ValueError("invalid schedule")
     if budget is not None:
-        slots = max(0, budget - fixed_cost) // probe_cost
+        slots = plan.max_probes
         n = slots if n is None else min(n, slots)
     n = max(0, n - unavailable)
     if sum(x is not None for x in (distribution, population, mean_lower_bound)) != 1:
@@ -175,37 +180,95 @@ def resolve_fields(source: ArenaASource, headers: Iterable[str]) -> dict[str, st
     return chosen
 
 
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_TEMPORAL = {"5", "7", "8", "R1"}
+
+
+def _number(value):
+    text = str(value).strip()
+    if not _NUMBER.fullmatch(text):
+        raise ValueError("expected a finite numeric measurement")
+    try:
+        return Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError("invalid decimal") from exc
+
+
+def _canonical_id(value):
+    if type(value) not in (str, int, float, Decimal):
+        raise ValueError("missing identity")
+    text = str(value).strip()
+    if not text or re.fullmatch(r"[+-]?(?:s?nan|inf(?:inity)?)", text, re.I):
+        raise ValueError("invalid identity")
+    if not _NUMBER.fullmatch(text):
+        return text
+    number = _number(text)
+    if not number:
+        return "0"
+    # Fixed point avoids rounding distinct long IDs to Decimal's default precision.
+    if abs(number.adjusted()) > 4096:
+        raise ValueError("oversized numeric identity")
+    digits = format(number, "f")
+    return digits.rstrip("0").rstrip(".") if "." in digits else digits
+
+
 def _numeric_key(value):
-    if re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", value):
-        return (0, Decimal(value), value)
-    return (1, value)
+    return (0, Decimal(value)) if _NUMBER.fullmatch(value) else (1, value)
 
 
-def assign_bundles(source_id: str, ids: Iterable[str], *, formal=False):
-    """Rotate canonical order by an immutable ID, never by an outcome."""
-    keys = tuple(ids)
+def assign_bundles(source_id: str, ids: Iterable[str], *, formal=False, periods=None):
+    """Split independent parents. Temporal spans may never cross a split boundary."""
+    keys = tuple(map(_canonical_id, ids))
     if len(set(keys)) != len(keys) or len(keys) < (16 if formal else 8):
         raise ValueError("insufficient independent units")
     labels = ("Cal", "D1", "D2", "Eval")
-    if formal:
-        labels = ("Cal",) * 2 + ("D1",) * 4 + ("D2",) * 4 + ("Eval",) * 4 + ("Regression",) * 2
     ordered = sorted(keys, key=_numeric_key)
+    if not formal and source_id in _TEMPORAL:
+        if periods is None:
+            periods = {key: (i, i) for i, key in enumerate(ordered)}
+        # Treat overlapping parent ranges (including ties) as inseparable.
+        windows, last = [], None
+        for key in sorted(ordered, key=periods.__getitem__):
+            start, end = periods[key]
+            if last is None or start > last:
+                windows.append([])
+            last = max(last, end) if last is not None else end
+            windows[-1].append(key)
+        if len(windows) < len(labels):
+            raise ValueError("insufficient disjoint forward windows")
+        return tuple((key, labels[i * len(labels) // len(windows)])
+                     for i, window in enumerate(windows) for key in window)
     offset = int.from_bytes(sha256(source_id.encode()).digest(), "big") % len(keys)
     ordered = ordered[offset:] + ordered[:offset]
+    if formal:
+        # Largest remainders preserve 2:4:4:4:2 even between full 16-item panels.
+        weights = (2, 4, 4, 4, 2)
+        counts = [w * len(keys) // 16 for w in weights]
+        by_remainder = sorted(range(5), key=lambda i: weights[i] * len(keys) % 16, reverse=True)
+        for i in by_remainder[:len(keys) - sum(counts)]:
+            counts[i] += 1
+        labels = tuple(label for label, count in zip((*labels, "Regression"), counts, strict=True)
+                       for _ in range(count))
     return tuple((key, labels[i % len(labels)]) for i, key in enumerate(ordered))
 
 
 def assign_outer_folds(roster):
     """One held-out project or lineage per fold, even on a hash collision."""
-    if roster.status != "PASS":
+    if type(roster) is not RosterDecision or roster.status != "PASS":
         raise ValueError("incomplete roster")
     sources = roster.selected
     formal = all(isinstance(s, ArenaBCandidate) for s in sources)
-    if len(sources) != (5 if formal else 8):
-        raise ValueError("wrong roster size")
+    if formal:
+        catalog = {c for group in ARENA_B_CLASSES for c in group.candidates}
+        if not set(sources) <= catalog or sorted(s.class_rank for s in sources) != [1, 2, 3, 4, 5]:
+            raise ValueError("expected one catalog module per class")
+    elif len(sources) != 8 or any(s not in ARENA_A_SOURCES for s in sources):
+        raise ValueError("expected eight catalog projects")
     ids = tuple(s.module if formal else s.rank for s in sources)
     if len(set(ids)) != len(ids):
         raise ValueError("repeated source")
+    if not roster.verified:
+        raise ValueError("unverified screening roster")
     folds = {}
     for key in sorted(ids, key=_numeric_key):
         slot = int.from_bytes(sha256(key.encode()).digest(), "big") % len(ids)
@@ -220,13 +283,15 @@ class ParsedRow:
     """Frozen project parsers supply pre-outcome split metadata.
 
     unit_id identifies the smallest physical dependency to keep together.
-    Fields are used for identity and schema checks only.
+    parent_group_id can merge source entities, e.g. stations into a cluster.
+    It cannot split an entity identified by the source's own fields.
     """
     fields: Mapping[str, object]
     group_id: str
     unit_id: str
     challenge: bool
     available: bool = True
+    parent_group_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -236,12 +301,31 @@ class AssetHashes:
     tables: tuple[tuple[str, str], ...]
 
 
-@dataclass(frozen=True)
-class Screening:
-    code: AdmissionCode
-    bundles: tuple[tuple[str, str], ...] = ()
-    lineage: tuple[str, ...] = ()
-    challenge_receipts: tuple[tuple[str, str], ...] = ()
+def _verified_fetch(log, url, digest, size, verified_receipts):
+    """Require a durable fetch or an independently pinned URL-to-digest binding."""
+    if isinstance(verified_receipts, Mapping):
+        receipt = verified_receipts.get(url)
+        if receipt == digest:
+            return True
+        verified_receipts = (receipt,)
+    elif isinstance(verified_receipts, (AdmissionRecord, DownloadResult)):
+        verified_receipts = (verified_receipts,)
+    for row in verified_receipts:
+        if (isinstance(row, (AdmissionRecord, DownloadResult)) and row.url == url
+                and row.sha256 == digest and row.code == AdmissionCode.FETCH_OK
+                and (row.bytes if isinstance(row, AdmissionRecord) else row.byte_count) == size):
+            return True
+    try:
+        with Path(log.path).open(encoding="utf-8") as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH)
+            for line in stream:
+                row = json.loads(line)
+                if (row["code"] == AdmissionCode.FETCH_OK and row["url"] == url
+                        and row["sha256"] == digest and row["bytes"] == size):
+                    return True
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return False
 
 
 def _members(path):
@@ -269,11 +353,19 @@ def _members(path):
 
 def _table_hash(rows, visit=None):
     """Canonical JSON lines in parser order. Preserve every column, even time."""
+    def cell(value):
+        # Record exact decimals and numeric missing-value sentinels as tagged
+        # values, keeping this digest computable even for a rejected table.
+        if isinstance(value, Decimal) or isinstance(value, float) and not isfinite(value):
+            return {type(value).__name__: str(value)}
+        return value
+
     h = sha256()
     for row in rows:
         if visit is not None:
             visit(row)
-        record = [row.group_id, row.unit_id, row.challenge, row.available, dict(row.fields)]
+        record = [cell(row.group_id), cell(row.unit_id), cell(row.parent_group_id), row.challenge,
+                  row.available, {key: cell(value) for key, value in row.fields.items()}]
         h.update(json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                             allow_nan=False).encode() + b"\n")
     return h.hexdigest()
@@ -288,8 +380,75 @@ def asset_hashes(assets: Mapping[str, Path], tables: Mapping[str, Iterable[Parse
     )
 
 
+# RMS is computed from all three measured components of a complete fan run.
+_RESPONSES = {
+    "1": ("current",), "2": ("q_rem",), "3": ("strength",), "4": ("ts1",),
+    "5": ("s1_f1",), "6": ("x", "y", "z"), "7": ("pm2_5",),
+    "8": ("discharge_spec",), "R1": ("load",), "R2": ("rssi",),
+}
+_PARENTS = {
+    "1": ("model",), "2": ("condition_id",), "3": (),
+    "4": ("cooler", "valve", "pump_leak", "accumulator"), "5": ("batch",),
+    "6": ("wconfid", "pctid"), "7": ("station",), "8": ("region",),
+    "R1": ("client_id",), "R2": ("building_id", "floor", "space_id", "phone_id"),
+}
+_PHYSICAL = {
+    "1": ("module_id",), "2": ("cell_id",),
+    "3": ("cement", "slag", "fly_ash", "water", "superplasticizer", "coarse_aggregate", "fine_aggregate"),
+    "7": ("station",), "8": ("catchment_id",), "R1": ("client_id",),
+}
+
+
+def _row_metadata(rank, values, group):
+    for field in _RESPONSES[rank]:
+        response = _number(values[field])
+        if rank == "R2" and response == 100:
+            raise ValueError("non-detection sentinel")
+    parent_keys = ("cluster",) if "cluster" in values else _PARENTS[rank]
+    keys = tuple(_canonical_id(values[key]) for key in parent_keys)
+    # Concrete's recipe cluster is a frozen parser output. Also check every
+    # ingredient tuple independently of the supplied cluster and unit IDs.
+    parent = group
+    if keys:
+        parent = keys[0] if len(keys) == 1 else json.dumps(keys)
+    physical = tuple(_canonical_id(values[key]) for key in _PHYSICAL.get(rank, ()))
+    period = challenge = None
+    if rank in ("5", "7"):
+        value = _number(values["batch" if rank == "5" else "year"])
+        if not 1 <= value <= (10 if rank == "5" else 9999) or value != int(value):
+            raise ValueError("invalid batch or year")
+        period = int(value)
+        if rank == "5":
+            challenge = period >= 7
+        else:
+            month = _number(values["month"])
+            if month not in range(1, 13):
+                raise ValueError("invalid calendar month")
+            challenge = month in (11, 12, 1, 2)
+    elif rank == "8":
+        date = datetime.fromisoformat(str(values["date"]).strip())
+        period = date.year + (date.month >= 10)
+        challenge = date.month in (11, 12, 1, 2, 3)
+    elif rank == "R1":
+        date = datetime.fromisoformat(str(values["timestamp"]).strip())
+        period = date.year * 4 + (date.month - 1) // 3
+        challenge = date.month in (6, 7, 8, 12, 1, 2)
+    elif rank == "3":
+        challenge = _number(values["age_days"]) > 28
+    elif rank == "4":
+        cooler, valve, leak, accumulator = map(_number, keys)
+        challenge = cooler < 100 or valve < 100 or leak > 0 or accumulator < 130
+    elif rank == "6":
+        challenge = _number(values["pctid"]) >= 75
+    elif rank == "R2":
+        challenge = _number(values["floor"]) >= 3
+    # The first two projects use calibration medians from the frozen parser.
+    return parent, physical, period, challenge
+
+
 def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_id: str,
-                   measured: bool, expected: AssetHashes, parse, log: AppendOnlyAdmissionLog) -> Screening:
+                   measured: bool, expected: AssetHashes, parse, log: AppendOnlyAdmissionLog,
+                   verified_receipts=()) -> Screening:
     """Replay the project parser on URL -> local component paths, including reserves.
 
     parse(assets) returns named iterables of ParsedRow. A chronological batch
@@ -298,13 +457,14 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
     if source not in ARENA_A_SOURCES or not assets:
         raise ValueError("catalog source and component URLs required")
     raw, sizes = {}, {}
-    groups, units, regions = set(), {}, set()
-    overlap = False
+    groups, units, regions = {}, {}, set()
+    entities, physical, periods = {}, {}, {}
+    overlap = region_mismatch = False
 
-    def finish(code):
-        for url in sorted(assets):
-            log.append(source.name, url, raw.get(url), sizes.get(url), code, tag=source.version)
-        return Screening(code, assign_bundles(source.rank, groups) if code == AdmissionCode.ELIG_PASS else ())
+    def finish(code, bundles=()):
+        records = tuple(log.append(source.name, url, raw.get(url), sizes.get(url), code,
+                                   tag=source.version) for url in sorted(assets))
+        return _screened(source, records, code=code, bundles=bundles)
 
     try:
         for url, path in assets.items():
@@ -316,6 +476,8 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
             return finish(AdmissionCode.REJ_NON_MEASURED)
         if tuple(sorted(raw.items())) != expected.raw:
             return finish(AdmissionCode.REJ_HASH_MISMATCH)
+        if not all(_verified_fetch(log, url, raw[url], sizes[url], verified_receipts) for url in assets):
+            return finish(AdmissionCode.REJ_HASH_MISMATCH)
         members = tuple(sorted((url, name, h) for url, p in assets.items() for name, h in _members(p)))
         if members != expected.members:
             return finish(AdmissionCode.REJ_HASH_MISMATCH)
@@ -325,22 +487,38 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
         return finish(AdmissionCode.REJ_UNAVAILABLE)
 
     def support(row):
-        nonlocal overlap, headers
+        nonlocal overlap, region_mismatch, headers, columns
         if headers is None:
-            resolve_fields(source, row.fields)
+            columns = resolve_fields(source, row.fields)
             headers = frozenset(row.fields)
+            cluster = {"7": "station_cluster", "R1": "client_cluster"}.get(source.rank)
+            for name in headers:
+                if _normalized(name) == cluster:
+                    columns["cluster"] = name
         if (headers != row.fields.keys() or type(row.available) is not bool
-                or type(row.challenge) is not bool or not row.group_id.strip() or not row.unit_id.strip()):
+                or type(row.challenge) is not bool):
             raise ValueError("inconsistent row metadata")
-        if row.available:
-            groups.add(row.group_id)
-            regions.add(row.challenge)
-            overlap |= units.setdefault(row.unit_id, row.group_id) != row.group_id
+        group, unit = _canonical_id(row.group_id), _canonical_id(row.unit_id)
+        if not row.available:
+            return
+        values = {role: row.fields[key] for role, key in columns.items()}
+        entity, item, time_block, challenge = _row_metadata(source.rank, values, group)
+        region_mismatch |= challenge is not None and row.challenge != challenge
+        parent = entity if row.parent_group_id is None else _canonical_id(row.parent_group_id)
+        overlap |= groups.setdefault(group, parent) != parent
+        overlap |= units.setdefault(unit, group) != group
+        overlap |= entities.setdefault(entity, parent) != parent
+        if item:
+            overlap |= physical.setdefault(item, parent) != parent
+        if time_block is not None:
+            start, end = periods.get(parent, (time_block, time_block))
+            periods[parent] = (min(start, time_block), max(end, time_block))
+        regions.add(row.challenge)
 
     try:
         hashes = []
         for name, rows in parse(assets).items():
-            headers = None
+            headers = columns = None
             hashes.append((name, _table_hash(rows, support)))
             if headers is None:
                 return finish(AdmissionCode.REJ_SCHEMA_MISSING)
@@ -348,13 +526,21 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
         return finish(AdmissionCode.REJ_SCHEMA_MISSING)
     if tuple(sorted(hashes)) != expected.tables:
         return finish(AdmissionCode.REJ_HASH_MISMATCH)
+    parents = set(groups.values())
+    if len(groups) < 8 or len(parents) < 8:
+        return finish(AdmissionCode.REJ_INSUFFICIENT_GROUPS)
     if overlap:
         return finish(AdmissionCode.REJ_DEPENDENCY_OVERLAP)
-    if len(groups) < 8:
-        return finish(AdmissionCode.REJ_INSUFFICIENT_GROUPS)
     if len(regions) != 2:
         return finish(AdmissionCode.REJ_EMPTY_REGION)
-    return finish(AdmissionCode.ELIG_PASS)
+    if region_mismatch:
+        return finish(AdmissionCode.REJ_SCHEMA_MISSING)
+    try:
+        splits = dict(assign_bundles(source.rank, parents, periods=periods))
+    except ValueError:
+        return finish(AdmissionCode.REJ_DEPENDENCY_OVERLAP)
+    bundles = tuple((group, splits[groups[group]]) for group in sorted(groups, key=_numeric_key))
+    return finish(AdmissionCode.ELIG_PASS, bundles)
 
 
 # Build only the requested module and its local dependency closure. The
@@ -364,7 +550,8 @@ _BUILD = """
 cp -R /src/. .
 build() {
     test ! -f "${1%.lean}.olean" || return 0
-    test -f "$1" && test ! -f "$1.busy" || exit 1
+    test -f "$1" || exit 66
+    test ! -f "$1.busy" || exit 1
     touch "$1.busy"
     deps=$(lean --deps "$1")
     for dep in $deps; do
@@ -381,8 +568,22 @@ build K0Challenges.lean
 lean -j1 Audit.lean
 """
 
-# This auditor alone sees the upstream proofs. Check the unapplied type
-# of each theorem, reject aliases, and traverse both types and bodies.
+
+def _exposed_m0_targets():
+    path = Path(__file__).resolve().parents[1] / "data" / "exposed_dev_v2_m0_streams.json"
+    data = path.read_bytes()
+    if sha256(data).hexdigest() != "b5246416c6a5d64ddc3d53d68335d9669077fd8b4fbc481ae7569224682c2a35":
+        raise ValueError("unexpected exposed M0 inventory")
+    manifest = json.loads(data)
+    targets = frozenset(t["fq_name"] for m in manifest["modules"] for t in m["targets"])
+    if (len(targets) != 40 or manifest["source_manifest_sha256"] !=
+            "40b4f6ae9ed375995cbd17b92021acb3e323a766d1ff73232f82fd2089870d07"):
+        raise ValueError("incomplete exposed M0 inventory")
+    return targets
+
+
+# Only this auditor sees upstream proofs. The compiled module, never the
+# supplied proposition dictionary, determines the entire ordered selection.
 _AUDIT = """import Lean.Environment
 import Lean.DeclarationRange
 import Lean.Util.FoldConsts
@@ -392,6 +593,64 @@ def equivalent (env : Environment) (a b : Expr) : IO Bool := do
   let .ok equal := Kernel.isDefEq env {} a b | throw (IO.userError "defeq failed")
   return equal
 
+-- Index by kernel weak head normal form so reducible aliases share a bucket.
+-- Only inspect closed expressions outside binders.
+abbrev TypeKey := Nat × Bool × Option Name
+abbrev TypeIndex := Std.HashMap TypeKey (List ConstantInfo)
+
+def whnf (env : Environment) (ty : Expr) : IO Expr := do
+  let .ok e := Kernel.whnf env {} ty | throw (IO.userError "normalization failed")
+  return e
+
+def typeKey (env : Environment) (ci : ConstantInfo) : IO TypeKey := do
+  let ty ← whnf env ci.type
+  let head ← if ty.isForall then whnf env ty.bindingDomain! else pure ty
+  return (ci.levelParams.length, ty.isForall, head.getAppFn.constName?)
+
+def indexType (env : Environment) (types : TypeIndex) (ci : ConstantInfo) : IO TypeIndex := do
+  let key ← typeKey env ci
+  return types.insert key (ci :: types.getD key [])
+
+def matchesType (env : Environment) (types : TypeIndex) (ci : ConstantInfo) : IO Bool := do
+  for other in types.getD (← typeKey env ci) [] do
+    let ty := other.instantiateTypeLevelParams (ci.levelParams.map Level.param)
+    if ← equivalent env ci.type ty then return true
+  return false
+
+-- Reject any dependency, including a non-theorem definition or an opaque
+-- value, with the type of a quarantined proposition.
+def closure (env : Environment) (banned : NameSet) (excluded : TypeIndex)
+    (prior : NameSet) (name : Name) : IO (Except String NameSet) := do
+  let mut seen : NameSet := {}
+  let mut todo := [name]
+  while !todo.isEmpty do
+    let key := todo.head!
+    todo := todo.tail!
+    if seen.contains key then continue
+    seen := seen.insert key
+    let some entry := env.find? key | throw (IO.userError "incomplete proof closure")
+    if prior.contains key || banned.contains key || (← matchesType env excluded entry) then
+      return .error "REJ_DEPENDENCY_OVERLAP"
+    if entry.isAxiom && ![TRUST].contains key then
+      return .error "REJ_ELAB_FAIL"
+    todo := entry.type.getUsedConstants.toList ++ todo
+    if let some body := entry.value? (allowOpaque := true) then
+      todo := body.getUsedConstants.toList ++ todo
+  return .ok seen
+
+def sourceOrder (env : Environment) (idx : ModuleIdx) : Array (Nat × Nat × String × Name) := Id.run do
+  let mut positions := #[]
+  for ci in env.header.moduleData[idx.toNat]!.constants do
+    let name := ci.name
+    unless ci.isTheorem && env.getModuleIdxFor? name == some idx do continue
+    -- Compiler-generated helpers without source ranges aren't declarations
+    -- in the source. They still participate in every proof-closure check.
+    let some loc := declRangeExt.find? (level := .exported) env name <|>
+                    declRangeExt.find? (level := .server) env name | continue
+    positions := positions.push (loc.range.pos.line, loc.range.pos.column, name.toString, name)
+  return positions.qsort fun (l,c,n,_) (l',c',n',_) =>
+    l < l' || (l == l' && (c < c' || (c == c' && n < n')))
+
 #eval do
   let mod := `MODULE
   let background ← importModules #[{module := `K0Challenges}] {}
@@ -400,59 +659,96 @@ def equivalent (env : Environment) (a b : Expr) : IO Bool := do
   let env ← importModules #[{module := mod}, {module := `K0Challenges},
     {module := `Init.Data.Nat.MinMax}, {module := `Init.Data.Char.Lemmas}] {}
   let some idx := env.getModuleIdx? mod | throw (IO.userError "missing module")
-  let names : Array Name := #[NAMES]
-  let banned : List Name := [BANNED]
-  let mut prior := #[]
-  let mut positions := #[]
-  for name in names, i in [0:names.size] do
+  let supplied : Array Name := #[NAMES]
+  let banned := NameSet.ofList [BANNED]
+  let mut excluded : TypeIndex := {}
+  for name in banned do
+    let some ci := env.find? name | throw (IO.userError s!"missing exclusion {name}")
+    excluded ← indexType env excluded ci
+  let mut solved : TypeIndex := {}
+  for (_, ci) in background.constants.toList do
+    if ci.isTheorem || ci.isAxiom then solved ← indexType env solved ci
+  let mut prior : NameSet := {}
+  let mut used : NameSet := {}
+  let mut accepted := #[]
+  for (line, column, text, name) in sourceOrder env idx do
     let some ci := env.find? name | throw (IO.userError "missing theorem")
-    unless ci.isTheorem && env.getModuleIdxFor? name == some idx do
-      return ← IO.println "REJ_DEPENDENCY_OVERLAP"
-    let some loc := declRangeExt.find? (level := .exported) env name <|>
-                    declRangeExt.find? (level := .server) env name
-      | throw (IO.userError "missing theorem source index")
-    positions := positions.push (loc.range.pos.line, loc.range.pos.column, name.toString)
-    let some goal := env.find? (Name.mkSimple ("K0Goal" ++ toString i))
-      | throw (IO.userError "missing challenge")
-    let some expr := goal.value? | throw (IO.userError "missing proposition")
-    let ty := ci.type.instantiateLevelParams ci.levelParams (goal.levelParams.map Level.param)
-    unless ci.levelParams.length == goal.levelParams.length && (← equivalent env ty expr) do
-      return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
-    for old in banned ++ prior.toList do
-      let some other := env.find? old | throw (IO.userError s!"missing exclusion {old}")
-      let oldTy := other.type.instantiateLevelParams other.levelParams (goal.levelParams.map Level.param)
-      if other.levelParams.length == goal.levelParams.length && (← equivalent env oldTy expr) then
-        return ← IO.println "REJ_DEPENDENCY_OVERLAP"
-    prior := prior.push name
-    let mut seen : NameSet := {}
-    let mut todo := [name]
-    while !todo.isEmpty do
-      let key := todo.head!
-      todo := todo.tail!
-      if seen.contains key then continue
-      seen := seen.insert key
-      if banned.contains key || (key != name && names.contains key) then
-        return ← IO.println "REJ_DEPENDENCY_OVERLAP"
-      let some entry := env.find? key | throw (IO.userError "incomplete proof closure")
-      if entry.isAxiom && ![TRUST].contains key then
-        return ← IO.println "REJ_ELAB_FAIL"
-      todo := entry.type.getUsedConstants.toList ++ todo
-      if let some body := entry.value? (allowOpaque := true) then
-        todo := body.getUsedConstants.toList ++ todo
-  IO.println (toJson (env.header.moduleNames.map Name.toString, positions)).compress
+    if ← matchesType env solved ci then
+      if supplied.contains name then return ← IO.println "REJ_DEPENDENCY_OVERLAP"
+      continue
+    match ← closure env banned excluded prior name with
+    | .error reason =>
+      if supplied.contains name then return ← IO.println reason
+    | .ok deps =>
+      prior := prior.insert name
+      solved ← indexType env solved ci
+      if accepted.size >= 32 then continue
+      used := used.append deps
+      accepted := accepted.push (line, column, text, toString ci.type)
+      if supplied.isEmpty then
+        -- Replay the compiled type as a proposition in the separate
+        -- challenge environment, with no import of the upstream solutions.
+        let .ok sort := Kernel.check background {} ci.type | return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+        unless sort.isProp do return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+      else
+        let i := supplied.idxOf name
+        if i == supplied.size then return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+        let some goal := background.find? (Name.mkSimple ("K0Goal" ++ toString i))
+          | throw (IO.userError "missing challenge")
+        let some expr := goal.value? | throw (IO.userError "missing proposition")
+        unless ci.levelParams.length == goal.levelParams.length do
+          return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+        let ty := ci.instantiateTypeLevelParams (goal.levelParams.map Level.param)
+        unless ← equivalent env ty expr do return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+  if !supplied.isEmpty && accepted.size != supplied.size then
+    return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
+  let mut deps := #[]
+  for name in used do deps := deps.push name.toString
+  -- Walk only the candidate's DAG, never the challenge-only imports.
+  let mut modules : NameSet := {}
+  let mut todo := [mod]
+  while !todo.isEmpty do
+    let key := todo.head!
+    todo := todo.tail!
+    if modules.contains key then continue
+    modules := modules.insert key
+    let some i := env.getModuleIdx? key | throw (IO.userError "missing import")
+    for dep in env.header.moduleData[i.toNat]!.imports do todo := dep.module :: todo
+  let mut imports := #[]
+  for name in modules do imports := imports.push name.toString
+  IO.println (toJson (imports, accepted, deps)).compress
 """
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*")
 
 
-def _checkout(candidate, archive, root):
-    """Materialize a fresh source-only checkout of a hash-pinned release ZIP."""
+def _stage_sources(release, prefix, namespace, root):
+    """Copy only this package's Lean sources. Never run a Lake build hook."""
+    if len(set(release.namelist())) != len(release.namelist()):
+        return AdmissionCode.REJ_HASH_MISMATCH
+    copied = False
+    for item in release.infolist():
+        relative = item.filename.removeprefix(prefix)
+        if (not item.filename.startswith(prefix) or not relative.endswith(".lean")
+                or not (relative.startswith(namespace + "/") or relative == namespace + ".lean")):
+            continue
+        if not all(s.replace("'", "_").isidentifier() for s in relative[:-5].split("/")):
+            continue
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as out:
+            out.write(release.read(item))
+        copied = True
+    return None if copied else AdmissionCode.REJ_UNAVAILABLE
+
+
+def _checkout(candidate, archive, root, extra_package_archives: Mapping[str, tuple[Path, str]] = ()):
+    """Stage a hash-pinned release and its pinned Lake package graph."""
+    extras = dict(extra_package_archives)
     package = candidate.repository.split("/")[-1]
     prefix = f"{package}-{candidate.tag.removeprefix('v')}/"
     namespace = candidate.module.split(".")[0]
     with zipfile.ZipFile(archive) as release:
-        if len(set(release.namelist())) != len(release.namelist()):
-            return AdmissionCode.REJ_HASH_MISMATCH
         if prefix + "LICENSE" not in release.namelist():
             return AdmissionCode.REJ_LICENSE
         license_text = " ".join(release.read(prefix + "LICENSE").decode().split())
@@ -460,24 +756,42 @@ def _checkout(candidate, archive, root):
             return AdmissionCode.REJ_LICENSE
         if release.read(prefix + "lean-toolchain").decode().strip() != "leanprover/lean4:" + candidate.tag:
             return AdmissionCode.REJ_ELAB_FAIL
-        for item in release.infolist():
-            if not item.filename.startswith(prefix + namespace + "/") or not item.filename.endswith(".lean"):
-                continue
-            relative = item.filename[len(prefix):]
-            if not all(_NAME.fullmatch(s) and "." not in s for s in relative[:-5].split("/")):
-                continue
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(release.read(item))
+        if code := _stage_sources(release, prefix, namespace, root):
+            return code
+        packages = None
+        if namespace == "Mathlib" and prefix + "lake-manifest.json" in release.namelist():
+            try:
+                manifest = json.loads(release.read(prefix + "lake-manifest.json"))
+                packages = {p["name"]: p["rev"] for p in manifest["packages"]}
+            except (ValueError, TypeError, KeyError):
+                return AdmissionCode.REJ_UNAVAILABLE
+            if (len(packages) != len(manifest["packages"]) or packages.keys() != extras.keys()
+                    or any(not isinstance(rev, str) or not rev for rev in packages.values())):
+                return AdmissionCode.REJ_UNAVAILABLE
+
+    for name, (path, digest) in extras.items():
+        # Lake package names may use lower camel case (importGraph, proofwidgets).
+        ns = "ProofWidgets" if name == "proofwidgets" else name[:1].upper() + name[1:]
+        if not ns.isidentifier() or ns in {namespace, "Lean", "Init", "Std", "Audit", "K0Challenges"}:
+            return AdmissionCode.REJ_UNAVAILABLE
+        if _file_digest(path) != digest:
+            return AdmissionCode.REJ_HASH_MISMATCH
+        with zipfile.ZipFile(path) as dependency:
+            dirs = {p.split("/")[0] for p in dependency.namelist()}
+            if len(dirs) != 1:
+                return AdmissionCode.REJ_UNAVAILABLE
+            directory = dirs.pop()
+            if packages is not None and not directory.endswith("-" + packages[name]):
+                return AdmissionCode.REJ_HASH_MISMATCH
+            if code := _stage_sources(dependency, directory + "/", ns, root):
+                return code
     return None
 
 
 def _audit_lean(candidate, root, challenges, background):
-    from ..adapters.arena_b import STATEMENTS
-
     if (not all(_NAME.fullmatch(n) and lean._term(q) for n, q in challenges.items())
             or any(not _NAME.fullmatch(m) or m == candidate.module for m in background)):
-        return AdmissionCode.REJ_SCHEMA_MISSING, (), ()
+        return AdmissionCode.REJ_SCHEMA_MISSING, None, ()
     lean._check_pins()
     if not lean._isolation()["passed"]:
         raise ValueError("unqualified Lean or bubblewrap")
@@ -489,57 +803,66 @@ def _audit_lean(candidate, root, challenges, background):
     def constants(keys):
         return ", ".join("`" + key for key in sorted(keys))
 
-    audit = (_AUDIT.replace("MODULE", candidate.module).replace("NAMES", constants(names))
-             .replace("BANNED", constants(STATEMENTS)).replace("TRUST", constants(lean.ALLOWED_TRUST_AXIOMS)))
+    audit = (_AUDIT.replace("MODULE", candidate.module)
+             .replace("BANNED", constants(_exposed_m0_targets()))
+             .replace("TRUST", constants(lean.ALLOWED_TRUST_AXIOMS)).replace("NAMES", constants(names)))
     (root / "Audit.lean").write_text(audit, encoding="utf-8")
     module_file = candidate.module.replace(".", "/") + ".lean"
     if not (root / module_file).is_file():
-        return AdmissionCode.REJ_UNAVAILABLE, (), ()
+        return AdmissionCode.REJ_UNAVAILABLE, None, ()
     result = lean._run(("/bin/sh", "-ec", _BUILD, "audit", module_file),
                        mounts=lean._TOOLS + ("--ro-bind", str(root), "/src"), timeout=120)
+    if result.code == 66 or (result.code and "unknown module prefix" in result.err):
+        return AdmissionCode.REJ_UNAVAILABLE, None, ()
     output = result.require().strip()
     if output.startswith("REJ_"):
-        return AdmissionCode(output), (), ()
-    modules, positions = json.loads(output)
-    ordered = [name for _, (_, name) in sorted(positions)]
-    lineage = tuple(sorted(m for m in modules if m.startswith(("Batteries.", "Mathlib."))))
-    if candidate.module not in lineage or sorted(ordered) != names:
+        return AdmissionCode(output), None, ()
+    modules, (positions, used) = json.loads(output)
+    ordered = tuple((line, col, name, ty) for line, (col, (name, ty)) in positions)
+    selected = frozenset(row[2] for row in ordered)
+    if (candidate.module not in modules or len(selected) != len(ordered) or len(ordered) > 32
+            or sorted(ordered) != list(ordered) or names and selected != frozenset(names)):
         raise ValueError("missing compiled module provenance")
-    return AdmissionCode.ELIG_PASS, lineage, ordered
+    if len(ordered) < 16:
+        return AdmissionCode.REJ_INSUFFICIENT_GROUPS, None, ()
+    imports = frozenset(m for m in modules if m.startswith(("Batteries.", "Mathlib."))
+                        and m != candidate.module)
+    family = FamilyLineage(candidate.module, imports, selected, frozenset(used))
+    return AdmissionCode.ELIG_PASS, family, ordered
 
 
 def screen_arena_b(candidate: ArenaBCandidate, archive: Path, *, expected_sha256: str,
-                   challenges: Mapping[str, str], log: AppendOnlyAdmissionLog,
-                   claimed=(), background=("Init",)) -> Screening:
-    """Offline elaboration against a pinned GitHub tag checkout.
+                   log: AppendOnlyAdmissionLog, challenges: Mapping[str, str] | None = None,
+                   claimed=(), background=("Init",), verified_receipts=(),
+                   extra_package_archives: Mapping[str, tuple[Path, str]] = ()) -> Screening:
+    """Enumerate the first eligible upstream theorems in compiled source order.
 
-    challenges maps source declaration names to independently supplied
-    propositions. Compile their definitions without importing the solutions.
+    If supplied, challenges must verify the entire selected set, never a subset.
+    Extra packages map Lake names to independently pinned ZIPs and SHA-256s.
     """
     if candidate not in tuple(c for family in ARENA_B_CLASSES for c in family.candidates):
         raise ValueError("outside the external catalog")
     url = f"https://github.com/{candidate.repository}/archive/refs/tags/{candidate.tag}.zip"
-    size = digest = None
-    challenges, background = dict(challenges), tuple(background)
-    lineage = ()
+    size = digest = family = None
+    background = tuple(dict.fromkeys(("Init", *background)))
+    packages = dict(extra_package_archives)
     detail = ""
     try:
         size = archive.stat().st_size
         digest = _file_digest(archive)
-        if digest != expected_sha256:
+        if digest != expected_sha256 or not _verified_fetch(log, url, digest, size, verified_receipts):
             code = AdmissionCode.REJ_HASH_MISMATCH
-        elif len(challenges) < 16:
+        elif challenges is not None and len(challenges) < 16:
             code = AdmissionCode.REJ_INSUFFICIENT_GROUPS
-        elif candidate.module in claimed:
-            code = AdmissionCode.REJ_DEPENDENCY_OVERLAP
         else:
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                code = _checkout(candidate, archive, root)
+                code = _checkout(candidate, archive, root, packages)
                 if code is None:
-                    code, lineage, ordered = _audit_lean(candidate, root, challenges, background)
-                    if set(claimed).intersection(lineage):
+                    code, family, ordered = _audit_lean(candidate, root, dict(challenges or {}), background)
+                    if family and lineage_conflicts(family, claimed):
                         code = AdmissionCode.REJ_DEPENDENCY_OVERLAP
+                        family = None
     except (OSError, KeyError, zipfile.BadZipFile):
         code = AdmissionCode.REJ_UNAVAILABLE
     except (ValueError, RuntimeError) as exc:
@@ -547,25 +870,53 @@ def screen_arena_b(candidate: ArenaBCandidate, archive: Path, *, expected_sha256
         detail = str(exc)[:600]
     bundles = receipts = ()
     if code == AdmissionCode.ELIG_PASS:
-        # Sort and hash by the compiled upstream declaration index. Client
-        # names and the order of the supplied dictionary cannot choose a split.
         indices = assign_bundles(candidate.module, map(str, range(len(ordered))), formal=True)
-        bundles = tuple((ordered[int(i)], split) for i, split in indices)
-        receipts = tuple((name, canonical_semantic_hash(
-            (candidate, digest, lean.COMMIT, background, name, challenges[name]))) for name in ordered)
-        detail = json.dumps(dict(lineage=lineage, challenge_receipts=receipts))
-    log.append(candidate.module, url, digest, size, code, tag=candidate.tag, detail=detail)
-    return Screening(code, bundles, lineage, receipts)
+        bundles = tuple((ordered[int(i)][2], split) for i, split in indices)
+        pins = tuple(sorted((key, pin) for key, (_, pin) in packages.items()))
+        receipts = tuple((row[2], canonical_semantic_hash(
+            (candidate, digest, pins, lean.COMMIT, background, row))) for row in ordered)
+        detail = json.dumps(dict(module_imports=sorted(family.module_imports), packages=pins,
+                                 transitive_used_consts=sorted(family.transitive_used_consts),
+                                 challenge_receipts=receipts))
+    record = log.append(candidate.module, url, digest, size, code, tag=candidate.tag, detail=detail)
+    return _screened(candidate, (record,), code=code, bundles=bundles, challenge_receipts=receipts, family=family)
+
+
+def _https(url):
+    parts = urlsplit(url)
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+            or any(c.isspace() for c in url) or "\\" in url):
+        raise ValueError("HTTPS URL required")
+    return url
 
 
 class _HeadRedirect(HTTPRedirectHandler):
-    """urllib's default redirect can silently turn a HEAD into a GET."""
+    """Preserve method and range. urllib otherwise turns HEAD into GET."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Return the response to open_https. urllib's default handler consumes
+        # the entire redirect body before following Location.
+        return fp
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if req.get_method() == "HEAD" and re.match(r"https?://", newurl):
-            return Request(newurl, method="HEAD", headers=req.headers)
-        # The GET may only fetch the URL whose HEAD passed the guard.
-        return None
+        if req.get_method() not in ("GET", "HEAD"):
+            return None
+        return Request(_https(newurl), method=req.get_method(), headers=req.headers)
+
+    def open_https(self, opener, request, timeout):
+        for _ in range(self.max_redirections + 1):
+            response = opener(request, timeout=timeout)
+            if response.status not in (301, 302, 303, 307, 308):
+                return response, getattr(response, "url", request.full_url)
+            with response:
+                location = response.headers.get("Location") or response.headers.get("location")
+                if not location:
+                    raise ValueError("missing redirect destination")
+                target = urljoin(request.full_url, location)
+                request = self.redirect_request(request, response, response.status, "", response.headers, target)
+        raise ValueError("too many redirects")
 
 
 @dataclass(frozen=True)
@@ -573,91 +924,137 @@ class DownloadResult:
     code: AdmissionCode | str
     byte_count: int | None
     sha256: str | None
+    url: str
 
 
-def _receive(response, part: Path, offset: int, length: int) -> None:
-    """Range responses must continue the exact prefix. Full responses replace it."""
+class _TooLarge(Exception):
+    def __init__(self, size):
+        self.size = size
+
+
+def _length(response):
+    value = response.headers.get("Content-Length")
+    if value is None:
+        return None
+    if not re.fullmatch("[0-9]+", value):
+        raise ValueError("invalid Content-Length")
+    return int(value)
+
+
+def _receive(response, part, offset, length, limit):
+    """Count actual bytes, reading at most one byte beyond the allowed ceiling."""
     if response.status == 200:
         offset = 0
-    elif (response.status != 206 or not offset or
-          response.headers.get("Content-Range") != f"bytes {offset}-{length - 1}/{length}"):
-        raise ValueError("invalid range response")
-    remaining = length - offset
-    if (response.headers.get("Content-Length", str(remaining)) != str(remaining)
-            or response.headers.get("Content-Encoding", "identity") != "identity"):
-        raise ValueError("GET disagrees with HEAD")
+    elif response.status == 206 and offset:
+        span = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+        if not span:
+            raise ValueError("missing range")
+        start, end, total = map(int, span.groups())
+        if start != offset or end < start or end + 1 != total or length not in (None, total):
+            raise ValueError("inconsistent range")
+        length = total
+    else:
+        raise ValueError("invalid GET response")
+    declared = _length(response)
+    if declared is not None:
+        if length is not None and offset + declared != length:
+            raise ValueError("GET disagrees with HEAD")
+        length = offset + declared
+    if response.headers.get("Content-Encoding", "identity") != "identity":
+        raise ValueError("unexpected transfer encoding")
+    if length is not None and limit is not None and length > limit:
+        raise _TooLarge(length)
+    total = offset
     with part.open("ab" if offset else "wb") as stream:
         while True:
-            chunk = response.read(min(_CHUNK, remaining + 1))
-            if len(chunk) > remaining:
-                raise ValueError("body exceeds HEAD length")
+            count = _CHUNK
+            if limit is not None:
+                count = min(count, limit - total + 1)
+            if length is not None:
+                count = min(count, length - total + 1)
+            chunk = response.read(count)
             if not chunk:
-                if remaining:
+                if length is not None and total != length:
                     raise OSError("truncated body")
                 break
+            total += len(chunk)
+            if limit is not None and total > limit:
+                raise _TooLarge(total)
+            if length is not None and total > length:
+                raise ValueError("body exceeds declared length")
             stream.write(chunk)
-            remaining -= len(chunk)
         stream.flush()
         os.fsync(stream.fileno())
+    return total
 
 
-def download(url: str, destination: Path, *, source: str, expected_sha256: str,
+def download(url: str, destination: Path, *, source: str, expected_sha256: str | None = None,
              log: AppendOnlyAdmissionLog, tag: str = "", max_local_bytes: int = MAX_LOCAL_BYTES,
              allow_large_local: bool = False, max_retries: int = 3, timeout: float = 30,
              opener=urlopen, sleep=time.sleep) -> DownloadResult:
-    """Check size before creating any asset and publish only a digest-matched file.
+    """Capture a fresh HTTPS digest or replay an independently supplied pin.
 
-    The retry budget is shared across HEAD and GET. Receipt bytes denote the
-    advertised archive size, or null when it could not be established.
+    HEAD and GET share the retry budget. Capture never trusts preexisting
+    local bytes. Only a hash-pinned replay may resume a prior partial file.
     """
+    _https(url)
     if (type(max_retries) is not int or not 0 <= max_retries <= 3
             or type(max_local_bytes) is not int or max_local_bytes < 0
             or type(allow_large_local) is not bool or not 0 < timeout < float("inf")
-            or not re.fullmatch("[0-9a-f]{64}", expected_sha256) or not source.strip()
-            or not re.match(r"https?://", url)):
+            or expected_sha256 is not None and not re.fullmatch("[0-9a-f]{64}", expected_sha256)
+            or not source.strip()):
         raise ValueError("invalid acquisition parameters")
+    redirect = _HeadRedirect()
     if opener is urlopen:
-        opener = build_opener(_HeadRedirect()).open
+        opener = build_opener(redirect).open
     destination = Path(destination)
     part = destination.with_name(destination.name + ".part")
     headers = {"Accept-Encoding": "identity"}
-    length = digest = None
+    limit = None if allow_large_local else max_local_bytes
+    length = digest = target = None
     code = AdmissionCode.REJ_UNAVAILABLE
     detail = "download only"
     for attempt in range(max_retries + 1):
         try:
-            if length is None:
-                with opener(Request(url, headers=headers, method="HEAD"), timeout=timeout) as head:
-                    size = head.headers.get("Content-Length")
-                    if head.status != 200 or not size or not re.fullmatch("[0-9]+", size):
-                        raise ValueError("missing or invalid HEAD Content-Length")
-                    target = getattr(head, "url", url)
-                    length = int(size)
-            if length > max_local_bytes and not allow_large_local:
+            if target is None:
+                request = Request(url, headers=headers, method="HEAD")
+                head, final = redirect.open_https(opener, request, timeout)
+                with head:
+                    if head.status != 200:
+                        raise ValueError("invalid HEAD response")
+                    length = _length(head)
+                    target = _https(final)
+            if limit is not None and length is not None and length > limit:
                 code = DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL
                 break
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.is_symlink() or part.is_symlink():
                 raise ValueError("unexpected symlink")
-            existing = destination.exists()
-            if not existing:
-                offset = part.stat().st_size if part.exists() else 0
-                if offset > length:
-                    raise ValueError("oversized partial file")
-                if offset < length or not part.exists():
-                    request = Request(target, headers=headers, method="GET")
-                    if offset:
-                        request.add_header("Range", f"bytes={offset}-")
-                    with opener(request, timeout=timeout) as response:
-                        _receive(response, part, offset, length)
-            path = destination if existing else part
-            digest = _file_digest(path)
-            if path.stat().st_size != length or digest != expected_sha256:
+            offset = part.stat().st_size if expected_sha256 and part.exists() else 0
+            if length is not None and offset >= length:
+                offset = 0
+            if limit is not None and offset > limit:
+                raise _TooLarge(offset)
+            request = Request(target, headers=headers, method="GET")
+            if offset:
+                request.add_header("Range", f"bytes={offset}-")
+            response, final = redirect.open_https(opener, request, timeout)
+            with response:
+                _https(final)
+                length = _receive(response, part, offset, length, limit)
+            digest = _file_digest(part)
+            if (expected_sha256 is not None and digest != expected_sha256
+                    or destination.exists() and digest != _file_digest(destination)):
                 code = AdmissionCode.REJ_HASH_MISMATCH
+                part.unlink()
                 break
-            if not existing:
-                part.replace(destination)
-            code = AdmissionCode.ELIG_PASS
+            part.replace(destination)
+            code = AdmissionCode.FETCH_OK
+            break
+        except _TooLarge as exc:
+            part.unlink(missing_ok=True)
+            length = exc.size
+            code = DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL
             break
         except ValueError as exc:
             detail += f", {exc}"
@@ -670,7 +1067,7 @@ def download(url: str, destination: Path, *, source: str, expected_sha256: str,
                 break
             sleep(2 ** attempt)
     log.append(source, url, digest, length, code, tag=tag, detail=detail)
-    return DownloadResult(code, length, digest)
+    return DownloadResult(code, length, digest, url)
 
 
 def main(argv=None) -> int:
@@ -678,7 +1075,7 @@ def main(argv=None) -> int:
     parser.add_argument("url")
     parser.add_argument("destination", type=Path)
     parser.add_argument("--source", required=True)
-    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--sha256")
     parser.add_argument("--tag", default="")
     parser.add_argument("--log", type=Path, default=AppendOnlyAdmissionLog().path)
     parser.add_argument("--max-local-bytes", type=int, default=MAX_LOCAL_BYTES)
@@ -688,7 +1085,7 @@ def main(argv=None) -> int:
                        log=AppendOnlyAdmissionLog(args.log), tag=args.tag,
                        max_local_bytes=args.max_local_bytes, allow_large_local=args.allow_large_local)
     print(json.dumps({"code": receipt.code, "bytes": receipt.byte_count, "sha256": receipt.sha256}))
-    return 0 if receipt.code == AdmissionCode.ELIG_PASS else 1
+    return 0 if receipt.code == AdmissionCode.FETCH_OK else 1
 
 
 if __name__ == "__main__":
