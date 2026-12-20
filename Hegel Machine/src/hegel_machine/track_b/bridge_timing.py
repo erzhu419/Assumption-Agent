@@ -188,7 +188,7 @@ def boundary(name, completed, *, elapsed, deadline_remaining, host_spent=0., hos
     schedules = plans()
     require(name in schedules and type(completed) is int and 0 <= completed <= len(schedules[name]),
             "unknown schedule boundary")
-    require((boot_complete and elapsed >= PREOPEN + 27.) or
+    require((boot_complete and elapsed >= PREOPEN + model.boot) or
             (not boot_complete and completed == elapsed == 0), "invalid opening")
     chosen = schedules[name]
     remaining = []

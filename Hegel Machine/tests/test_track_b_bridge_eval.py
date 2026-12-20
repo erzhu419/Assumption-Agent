@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from hegel_machine.track_b import bridge_b255 as bridge, bridge_eval as ev
+from hegel_machine.track_b import bridge_b255 as bridge, bridge_eval as ev, bridge_replay as rr
 from hegel_machine.track_b.p0_closure import PILOT_DIR
 
 
@@ -295,6 +295,69 @@ def test_objective_equality_fails_with_all_count_errors_below_limits(knots, rows
     assert all("A+: objective error" in f for f in result["failures"])
     for pair in result["D_lock"]["12"]["states"]["A+"]["-332"]["shared"].values():
         assert pair["worst"] == pytest.approx(.010)
+    assert ev.evaluate_sweep("B2", rows[:176], knots)["failures"] == ["K=12/+1/A+: objective error"]
+
+
+@pytest.mark.parametrize("block,first", [("B2", 1), ("B3", -1)])
+def test_single_sweep_matches_one_required_combination_without_issuing_a_day_pass(knots, block, first):
+    rows = bridge.simulate_rows(block, knots)
+    full = ev.evaluate_day(block, rows, knots)
+    assert full["passed"] and "D_lock_partial" not in full
+    for sweep, part in zip((first, -first), rr.request_envelopes(block, rows), strict=True):
+        guard = ev.evaluate_sweep(block, part, knots)
+        assert guard["passed"] and not guard["complete"] and "D_lock" not in guard
+        assert guard["missing_sweeps"] == [f"{-sweep:+d}"]
+        assert not ev.evaluate_days(guard, guard)["passed"]
+        for k in ("1", "12"):
+            partial = guard["D_lock_partial"][k]
+            assert partial["sweep"] == sweep
+            weighted = []
+            for state, remedy, weight in (("A+", "-332", .25), ("A-", "332", .25), ("B", "0", .5)):
+                combos = full["D_lock"][k]["states"][state][remedy]["combinations"]
+                choice, = [c for c in combos if all(c[key] == sweep for key in
+                           ("prefix_align", "prefix_probe", "service_align", "service_probe"))]
+                interval = choice["error_interval"]
+                worst = max(map(abs, interval))
+                assert partial["states"][state] == dict(error_interval=interval, worst=worst)
+                weighted.append(weight * worst)
+            assert partial["weighted_worst"] == math.fsum(weighted)
+
+
+@pytest.mark.parametrize("block,sweep", [("B2", 1), ("B3", -1)])
+@pytest.mark.parametrize("sign", ["+", "-"])
+@pytest.mark.parametrize("k,delta", [(1, 40), (12, 6)])
+def test_first_sweep_irreversible_objective_breach_stops_before_next_request(knots, block, sweep, sign, k, delta):
+    parts = rr.request_envelopes(block, bridge.simulate_rows(block, knots))
+    for row in parts[0]:
+        if row["local"] < k:
+            if row["label"].endswith(f"/{sign}50.7375/N/cell"):
+                row["vis_3"] += delta
+            elif row["label"].endswith(f"/{sign}13.3875/N/cell"):
+                row["vis_3"] -= delta
+    guard = ev.evaluate_sweep(block, parts[0], knots)
+    failure = f"K={k}/{sweep:+d}/A{sign}: objective error"
+    assert failure in guard["failures"] and not guard["passed"]
+    assert guard["D_lock_partial"][str(k)]["states"]["A"+sign]["worst"] > .010
+    if k == 12:
+        # Six counts per service breaches only the objective, with all cell guards passing.
+        assert guard["failures"] == [failure]
+    result = rr.replay(block, parts, knots)
+    assert result["stopped"] and not result["passed"] and result["failed_sweep"] == guard
+    assert result["missing_sweeps"] == [f"{-sweep:+d}"]
+    assert result["attempted"] == result["received"] == 1 and result["planned"] == 2
+    sealed, = result["private"]["raw"]
+    assert len(sealed["rows"]) == 176 and sealed["sha256"] == bridge.digest(parts[0])
+
+
+def test_first_sweep_weighted_gate_uses_sum_of_magnitudes(knots, rows):
+    for r in rows[:176]:
+        if r["label"].endswith(("/+50.7375/N/cell", "/-13.3875/N/cell")):
+            r["vis_3"] += 7
+        if r["label"].endswith(("/-50.7375/N/cell", "/+13.3875/N/cell")):
+            r["vis_3"] -= 7
+    guard = ev.evaluate_sweep("B2", rows[:176], knots)
+    assert "K=12/+1: weighted objective error" in guard["failures"]
+    assert guard["D_lock_partial"]["12"]["weighted_worst"] > .010
 
 
 def test_unshared_B_weighted_bound_cannot_hide_behind_shared_proxy(knots, rows):

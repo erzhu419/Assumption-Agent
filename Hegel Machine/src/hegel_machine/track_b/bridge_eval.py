@@ -21,6 +21,8 @@ _SUPPORT = {"pos": (0.0, 718.2446712001276), "neg": (3.0, 716.1279864099595)}
 # State -> starting position, readout mode, intended action and population weight.
 _STATES = {"A+": (D, "N", -B, .25), "A-": (-D, "N", B, .25), "B": (0, "R", 0, .5)}
 _SWEEPS = (1, -1)
+DAY_FIELDS = frozenset((*HOLDS, "block", "complete", "passed", "failures", "rows", "cells", "roles",
+                        "D_lock", "raw_sha256", "plan_sha256"))
 
 
 @dataclass(frozen=True)
@@ -216,17 +218,21 @@ def _bounds(combinations):
     return dict(**bounds, worst=max(map(abs, bounds["error_interval"])))
 
 
-def _decision(cells, x, mode, p, k):
+def _contrast(cells, x, mode, p, k, pa, pp, sa, sp, field):
     def service(a, ticks):
         return cells[f"{a:+d}/{deg(ticks):+.4f}/{mode}/cell"]
 
+    align = _path(service(pa, x)[0], service(sa, x), k, field)
+    probe = _path(service(pp, x)[0], service(sp, x+p), k, field)
+    return _difference(align, probe)
+
+
+def _decision(cells, x, mode, p, k):
     combinations = []
     for pa, pp, sa, sp in product(_SWEEPS, repeat=4):
         entry = dict(prefix_align=pa, prefix_probe=pp, service_align=sa, service_probe=sp)
         for field in ("error_interval", "loss_interval", "nominal_loss_interval"):
-            align = _path(service(pa, x)[0], service(sa, x), k, field)
-            probe = _path(service(pp, x)[0], service(sp, x+p), k, field)
-            entry[field] = _difference(align, probe)
+            entry[field] = _contrast(cells, x, mode, p, k, pa, pp, sa, sp, field)
         combinations.append(entry)
     shared = {f"{a:+d}": _bounds([c for c in combinations if c["service_align"] == c["service_probe"] == a])
               for a in _SWEEPS}
@@ -261,6 +267,23 @@ def _objective(groups, k, failures):
     return dict(states=states, weighted=totals)
 
 
+def _partial_objective(groups, sweep, k, failures):
+    """This same-sweep combination remains mandatory in every completed day."""
+    cells = {label: values for (_, label), values in groups.items() if label.endswith("/cell")}
+    states, weighted = {}, []
+    for state, (x, mode, remedy, weight) in _STATES.items():
+        interval = _contrast(cells, x, mode, remedy, k, sweep, sweep, sweep, sweep, "error_interval")
+        worst = max(map(abs, interval))
+        states[state] = dict(error_interval=interval, worst=worst)
+        weighted.append(weight * worst)
+        if not strictly_below(worst, .010):
+            failures.append(f"K={k}/{sweep:+d}/{state}: objective error")
+    weighted_worst = math.fsum(weighted)
+    if not strictly_below(weighted_worst, .010):
+        failures.append(f"K={k}/{sweep:+d}: weighted objective error")
+    return dict(sweep=sweep, states=states, weighted_worst=weighted_worst)
+
+
 def _evaluate(block, rows, knots, complete, opening=None):
     if block not in ("B2", "B3"):
         raise ValueError("Held-out B255 day required")
@@ -288,12 +311,16 @@ def _evaluate(block, rows, knots, complete, opening=None):
     report["cells"], report["roles"] = _screen_groups(block, groups, failures, complete)
     if complete:
         report["D_lock"] = {str(k): _objective(groups, k, failures) for k in (1, 12)}
+    else:
+        sweep = (1 if block == "B2" else -1) * (1 if requests[0] == 0 else -1)
+        report["D_lock_partial"] = {str(k): _partial_objective(groups, sweep, k, failures) for k in (1, 12)}
+        report["missing_sweeps"] = [f"{-sweep:+d}"]
     report["passed"] = not failures
     return report
 
 
 def evaluate_sweep(block: str, rows: list[dict], knots, *, opening=None) -> dict:
-    """Request guard. Day contrasts cannot be tested at this boundary."""
+    """A passing request permits continuation only. Cross-sweep checks remain open."""
     return _evaluate(block, rows, knots, False, opening)
 
 
@@ -306,9 +333,7 @@ def evaluate_day(block: str, rows: list[dict], knots) -> dict:
 
 def day_digest(report):
     """Bind the evaluator output independently of any additional replay diagnostics."""
-    keys = (*HOLDS, "block", "complete", "passed", "failures", "rows", "cells", "roles",
-            "D_lock", "raw_sha256", "plan_sha256")
-    return digest({key: report[key] for key in keys})
+    return digest({key: report[key] for key in DAY_FIELDS})
 
 
 def _day_changes(b2, b3):

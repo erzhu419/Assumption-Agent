@@ -295,20 +295,143 @@ def test_first_available_deadline_and_metadata_stop(knots):
     assert rr.replay(name, rows, knots, timing=clock)["received"] == 0
 
 
+@pytest.mark.parametrize("name", ["B1", "B2", "B3", b.pair_name(True, b.B)])
+@pytest.mark.parametrize("boot,nested", [(27., 28.), (27., 40.), (40., 27.), (28., 27.), (28., 28.)])
+def test_boot_observation_at_its_first_available_boundary(knots, name, boot, nested):
+    parts = rr.request_envelopes(name, b.simulate_rows(name, knots))
+    clock = rr.fixture_timing(name)
+    clock["boot_s"] = boot
+    clock["requests"][0]["observed"]["boot"] = nested
+    result = rr.replay(name, parts, knots, timing=clock)
+    if boot == 40. or (boot == 28. and name in ("B2", "B3")):
+        count = 0
+    elif nested > boot:
+        count = 1
+    else:
+        count = len(parts)
+        for actual, base in zip(result["private"]["boundaries"],
+                                rr.replay(name, parts, knots)["private"]["boundaries"], strict=True):
+            assert actual["floors"]["boot"] == 28.
+            assert actual["margin_s"] == pytest.approx(base["margin_s"] - 1.)
+    assert result["planned"] == len(parts)
+    assert result["attempted"] == result["received"] == count
+    assert [r["rows"] for r in result["private"]["raw"]] == parts[:count]
+    assert result["passed"] is (count == len(parts) and nested <= boot)
+
+
+@pytest.mark.parametrize("field,invalid", [
+    ("preopen_s", 4.999), ("preopen_s", math.inf), ("boot_s", -1.), ("boot_s", True),
+    ("boot_s", math.nan), ("close_s", 5.999), ("deadline_s", math.inf),
+    ("fresh", False), ("positions_verified", False), ("ambiguous", True),
+])
+def test_opening_failure_never_enters_preloaded_request(knots, field, invalid):
+    clock = rr.fixture_timing("B1")
+    clock[field] = invalid
+    result = rr.replay("B1", [b.simulate_rows("B1", knots)], knots, timing=clock)
+    assert result["stopped"] and not result["passed"]
+    assert result["attempted"] == result["received"] == 0
+    assert result["private"]["raw"] == []
+
+
+@pytest.mark.parametrize("value", [True, math.nan, math.inf, -1.])
+def test_invalid_nested_boot_cannot_discard_returned_response(knots, value):
+    clock = rr.fixture_timing("B1")
+    clock["requests"][0]["observed"]["boot"] = value
+    rows = b.simulate_rows("B1", knots)
+    result = rr.replay("B1", [rows], knots, timing=clock)
+    assert result["stopped"] and not result["passed"]
+    assert result["private"]["raw"][0]["rows"] == rows
+
+
 def test_interruption_sanitized_and_prior_seals_preserved(knots):
     name = b.pair_name(True, 332)
     rows = b.simulate_rows(name, knots)
     canary = "NeverPersistTransportCanary"
     error = type(canary, (Exception,), {})(canary)
     error.code, error.request_id, error.scheduler_id = 409, "safe-1", "/" + canary
-    outcome = rr.replay(name, rows, knots, interruption=(2, error))
-    assert outcome["received"] == 2 and outcome["retries"] == 0 and outcome["stopped"]
+    clock = rr.fixture_timing(name)
+    clock["requests"] = clock["requests"][:3]
+    parts = rr.request_envelopes(name, rows)
+    outcome = rr.replay(name, parts[:2], knots, timing=clock, interruption=(2, error))
+    event = rr.interruption_event(name, error, request=2)
+    assert outcome == rr.replay(name, parts, knots, timing=clock, interruption=event)
+    assert outcome["private"]["interruption"] == asdict(event)
+    assert (outcome["planned"], outcome["attempted"], outcome["received"]) == (5, 3, 2)
+    assert not outcome["passed"] and outcome["retries"] == 0 and outcome["stopped"]
+    assert [len(record["rows"]) for record in outcome["private"]["raw"]] == [6, 3]
     diagnostic = outcome["private"]["transport_diagnostic"]
     assert diagnostic["error_class"] == "UnexpectedError" and diagnostic["http_status"] == 409
     assert diagnostic["private"] == dict(request_id="safe-1", scheduler_id=None)
     assert canary not in json.dumps(outcome)
     assert diagnostic["plan_digest"] == b.digest(timing.serialize(b.plans()[name][2]))
     assert all(b.digest(part["rows"]) == part["sha256"] for part in outcome["private"]["raw"])
+
+
+@pytest.mark.parametrize("q,bad_index", [(0, 1), (1, 1), (1, 2), (2, 3)])
+def test_malformed_future_envelope_cannot_preempt_a_request_interruption(knots, q, bad_index):
+    name = b.pair_name(True, b.B)
+    parts = rr.request_envelopes(name, b.simulate_rows(name, knots))
+    error = TimeoutError()
+    outcome = rr.replay(name, parts[:bad_index] + ["bad_future"], knots, interruption=(q, error))
+    event = rr.interruption_event(name, error, request=q)
+    assert outcome == rr.replay(name, parts[:q], knots, interruption=event)
+    assert outcome["stopped"] and not outcome["passed"]
+    assert outcome["attempted"] == q + 1 and outcome["received"] == q
+    private = outcome["private"]
+    assert private["interruption"] == asdict(event) and private["transport_diagnostic"] == event.diagnostic
+    assert "unpartitioned_payload" not in private
+    assert [record["rows"] for record in private["raw"]] == parts[:q]
+
+
+@pytest.mark.parametrize("phase,request_index,attempted,received", [
+    ("open", None, 0, 0), ("request", 0, 1, 0), ("close", None, 1, 1),
+])
+def test_sanitized_interrupted_session_never_passes(knots, phase, request_index, attempted, received):
+    error = TimeoutError("sensitive provider text")
+    error.status_code, error.request_id, error.scheduler_id = 503, "a_0.test:1", "x"*128
+    event = rr.interruption_event("B1", error, phase=phase, request=request_index, elapsed_s=1.25)
+    restored = rr.validate_interruption("B1", json.loads(json.dumps(asdict(event))))
+    assert restored == event
+    steps = b.plans()["B1"][0] if phase == "request" else []
+    assert event.diagnostic == dict(
+        error_class="TimeoutError", http_status=503, local_elapsed_s=1.25,
+        operation_count=len(steps), planned_frames=228 if steps else 0,
+        plan_digest=b.digest(timing.serialize(steps)), private=dict(request_id="a_0.test:1", scheduler_id="x"*128),
+    )
+    result = rr.replay("B1", [b.simulate_rows("B1", knots)], knots, interruption=restored)
+    assert result["stopped"] and not result["passed"] and not result.get("conditioning_screen_passed")
+    assert result["loss_interval"] == [0., 1.]
+    assert (result["planned"], result["attempted"], result["received"]) == (1, attempted, received)
+    assert len(result["private"]["raw"]) == received
+    assert result["private"]["interruption"] == asdict(event)
+    assert result["private"]["transport_diagnostic"] == event.diagnostic
+    assert "sensitive provider text" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("patch", [
+    {"phase": "unknown"}, {"phase": "open"}, {"phase": "close"}, {"request": None},
+    {"request": -1}, {"request": 1}, {"request": False}, {"body": "untrusted"},
+])
+def test_interruption_requires_exact_phase_and_scheduled_request(patch):
+    event = rr.interruption_event("B1", TimeoutError(), request=0)
+    with pytest.raises(ValueError):
+        rr.validate_interruption("B1", asdict(event) | patch)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("error_class", "provider detail"), ("http_status", 399), ("http_status", 600), ("http_status", 400.),
+    ("local_elapsed_s", True), ("local_elapsed_s", -1.), ("local_elapsed_s", math.nan),
+    ("operation_count", 161), ("operation_count", 162.), ("planned_frames", True), ("planned_frames", 229),
+    ("plan_digest", "a"*64), ("headers", {}), ("private", {}), ("private", {"request_id": None}),
+    ("private", dict(request_id=None, scheduler_id=None, url="untrusted")),
+    ("private", dict(request_id="x"*129, scheduler_id=None)),
+    ("private", dict(request_id=None, scheduler_id="https://invalid")),
+])
+def test_sanitized_diagnostic_rejects_untrusted_fields_and_mismatched_plan(field, value):
+    event = rr.interruption_event("B1", TimeoutError(), request=0)
+    event.diagnostic[field] = value
+    with pytest.raises(ValueError):
+        rr.validate_interruption("B1", event)
 
 
 def test_cli_rejects_live_and_verifies_synthetic_custody(knots, monkeypatch):
@@ -328,6 +451,26 @@ def test_cli_rejects_live_and_verifies_synthetic_custody(knots, monkeypatch):
             assert sha256((cli.OUTPUT / name).read_bytes()).hexdigest() == expected
         for block, run in summary["negative"].items():
             assert run["journal"]["frozen"] and not run["screens"][block]["passed"]
+        assert summary["round_trip_verified"]
+        published = json.loads((cli.OUTPUT / "rehearsal_summary.json").read_bytes())
+        assert published == summary
+        days = {}
+        for block in b.CAPS:
+            for prefix, run in ((block, published["positive"]), (f"failure_{block}", published["negative"][block])):
+                receipt = run["journal"]["records"][block]
+                screen, private, public = (json.loads((cli.OUTPUT / f"{prefix}_{key}.json").read_bytes())
+                                           for key in ("screen", "private", "public"))
+                assert "synthetic_wallet_debit" not in private
+                assert run["screens"][block]["synthetic_wallet_debit"] == receipt["net_debit"]
+                full = dict(screen, private=private, public=public)
+                assert b.digest(full) == receipt["screen_sha256"]
+                if prefix in ("B2", "B3"):
+                    days[block] = full
+        records = published["positive"]["journal"]["records"]
+        assert cli.evaluate_days(days["B2"], days["B3"], receipts=records)["b255_evaluator_screen_passed"]
+        (cli.OUTPUT / "failure_B4_private.json").write_bytes(b"{}")
+        with pytest.raises(ValueError, match="failure_B4"):
+            cli._verify_exports(cli.OUTPUT, published["positive"], published["negative"])
 
 
 @pytest.mark.parametrize("error", ("duplicate", "span", "metadata", "order", "digest", "overrun", "wall",

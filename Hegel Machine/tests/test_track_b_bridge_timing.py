@@ -18,6 +18,30 @@ def _clock(name, q, increments):
     return rows, float(elapsed + Decimal("7.1"))
 
 
+def test_elapsed_must_cover_measured_boot_and_remaining_work_never_bills_it_again():
+    model = timing.STRESS.observe(boot=28.)
+    elapsed = timing.PREOPEN + model.boot
+    before = timing.boundary("B1", 0, observed=model, elapsed=0., deadline_remaining=90., boot_complete=False)
+    with pytest.raises(ValueError, match="invalid opening"):
+        timing.boundary("B1", 0, observed=model, elapsed=elapsed-.001, deadline_remaining=90.)
+    after = timing.boundary("B1", 0, observed=model, elapsed=elapsed, deadline_remaining=90.-elapsed)
+    assert after["margin_s"] == pytest.approx(1.915455, abs=1e-6)
+    assert after["margin_s"] == pytest.approx(before["margin_s"])
+    assert after["remaining_s"] == pytest.approx(before["remaining_s"] - elapsed)
+
+
+def test_elapsed_reserves_extra_boot_preopen_host_and_cleanup_against_both_clocks():
+    clock = replay.fixture_timing("B1")
+    baseline = replay._admit("B1", clock, [{}])
+    clock.update(preopen_s=6., close_s=7.)
+    raised = replay._admit("B1", clock, [{"boot": 28.}])
+    assert raised["margin_s"] == pytest.approx(baseline["margin_s"] - 3.)
+    for deadline, close in ((86., 7.), (120., 11.)):
+        clock.update(deadline_s=deadline, close_s=close)
+        with pytest.raises(ValueError, match="cap or deadline"):
+            replay._admit("B1", clock, [{"boot": 28.}])
+
+
 def test_measured_intervention_motion_and_corrected_request_overhead():
     name = bridge.pair_name(True, 332)
     # Request 3 starts after the +332 remedy at -15.3 degrees. Its reset

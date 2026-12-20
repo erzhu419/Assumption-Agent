@@ -1,4 +1,4 @@
-"""Finite offline replay of complete, already recorded B255 request streams.
+"""Finite offline replay of complete or interrupted B255 request streams.
 
 Only the explicit public projection enters the controller. Device costs come
 from timestamps. The synthetic wall trace is separate from measured host work.
@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 import math
+import re
+from typing import Literal
 
 import numpy as np
 
@@ -19,6 +21,83 @@ from .bridge_eval import evaluate_day, evaluate_sweep, predict
 from .bridge_timing import (
     BASE, CLEANUP, PREOPEN, STRESS, Profile, _price, boundary, derive_timing, host_allowance, serialize,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class InterruptionEvent:
+    phase: Literal["open", "request", "close"]
+    request: int | None
+    diagnostic: dict
+
+
+# R56 _transport_error_class also maps every unrecognized name to UnexpectedError.
+_ERROR_CLASSES = frozenset({
+    "UserError", "LabError", "KeyboardInterrupt", "TimeoutError", "Timeout",
+    "ReadTimeout", "ConnectTimeout", "ConnectionError", "ConnectionResetError",
+    "ConnectionAbortedError", "ConnectionRefusedError", "HTTPError", "RequestException",
+    "OSError", "RuntimeError", "ValueError", "TypeError", "BaseException", "Exception",
+    "CalibrationStop", "BudgetStop", "UnexpectedError",
+})
+
+
+def _interrupted_wire(name, phase, request):
+    schedules = plans()
+    require(type(name) is str and name in schedules and "q4" not in name, "unknown interruption schedule")
+    require(type(phase) is str and phase in ("open", "request", "close"), "invalid interruption phase")
+    if phase != "request":
+        require(request is None, "unexpected interruption request")
+        return [], 0
+    require(type(request) is int and 0 <= request < len(schedules[name]), "invalid interruption request")
+    steps = schedules[name][request]
+    return serialize(steps), sum(n for op, n, _ in steps if op == "MSR")
+
+
+def interruption_event(name, exc, *, request=None, phase="request", elapsed_s=0.) -> InterruptionEvent:
+    """Discard provider text at capture. Only the R56 diagnostic can enter custody."""
+    from .remote_pilot import _transport_diagnostic
+
+    require(isinstance(exc, BaseException), "expected transport exception")
+    require(elapsed_s is None or type(elapsed_s) in (int, float), "invalid interruption clock")
+    wire, frames = _interrupted_wire(name, phase, request)
+    diagnostic = _transport_diagnostic(exc, -1. if elapsed_s is None else elapsed_s, wire, frames)
+    return InterruptionEvent(phase, request, diagnostic)
+
+
+def validate_interruption(name, interruption: InterruptionEvent | dict) -> InterruptionEvent:
+    """Rebind a sanitized event to the exact interrupted operation before replay."""
+    if type(interruption) is dict:
+        require(interruption.keys() == {"phase", "request", "diagnostic"}, "invalid interruption fields")
+        interruption = InterruptionEvent(**interruption)
+    require(type(interruption) is InterruptionEvent, "expected sanitized interruption")
+    wire, frames = _interrupted_wire(name, interruption.phase, interruption.request)
+    d = interruption.diagnostic
+    require(type(d) is dict and d.keys() == {
+        "error_class", "http_status", "operation_count", "planned_frames",
+        "local_elapsed_s", "plan_digest", "private",
+    }, "invalid diagnostic fields")
+    status, elapsed, ids = d["http_status"], d["local_elapsed_s"], d["private"]
+    require(type(d["error_class"]) is str and d["error_class"] in _ERROR_CLASSES
+            and (status is None or type(status) is int and 400 <= status <= 599)
+            and (elapsed is None or finite(elapsed) and elapsed >= 0), "invalid diagnostic values")
+    require(type(d["operation_count"]) is int and d["operation_count"] == len(wire)
+            and type(d["planned_frames"]) is int and d["planned_frames"] == frames
+            and type(d["plan_digest"]) is str and d["plan_digest"] == digest(wire), "wrong interrupted plan")
+    require(type(ids) is dict and ids.keys() == {"request_id", "scheduler_id"}
+            and all(v is None or type(v) is str and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", v)
+                    for v in ids.values()), "invalid diagnostic identifiers")
+    return InterruptionEvent(interruption.phase, interruption.request, dict(d, private=ids.copy()))
+
+
+def _stop(result, event=None):
+    """Keep both the validation failure and any interruption reached in this replay."""
+    result.update(passed=False, stopped=True, loss_interval=[0., 1.])
+    if event is not None:
+        private = result["private"]
+        private["interruption"] = asdict(event)
+        private["transport_diagnostic"] = private["interruption"]["diagnostic"]
+        if result["name"] == "B1" and event.phase == "close":
+            result["conditioning_screen_passed"] = False
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,24 +196,31 @@ def fixture_timing(name):
 def _admit(name, timing, observations):
     schedule = plans()[name]
     done = len(observations)
-    require(type(timing["requests"]) is list and len(timing["requests"]) == len(schedule),
-            "unmatched request metadata")
+    preopen = timing.get("preopen_s", PREOPEN)
+    require(finite(preopen) and preopen >= PREOPEN and finite(timing["boot_s"]) and timing["boot_s"] >= 0
+            and finite(timing["deadline_s"]) and timing["deadline_s"] >= 0, "invalid session clock")
+    require(finite(timing["close_s"]) and timing["close_s"] >= CLEANUP, "cleanup budget")
     model = STRESS.observe(boot=timing["boot_s"])
-    elapsed, host = PREOPEN + model.boot, 0.
-    for q, entry in enumerate(timing["requests"][:done]):
+    boot_charged = model.boot
+    elapsed, host = preopen + boot_charged, 0.
+    for q, observation in enumerate(observations):
+        entry = timing["requests"][q]
         require(type(entry["request"]) is int and entry["request"] == q
                 and entry["steps_sha256"] == digest(schedule[q])
-                and entry["observed"].keys() == asdict(BASE).keys(), "unmatched request metadata")
+                and isinstance(entry["observed"], dict) and entry["observed"].keys() == asdict(BASE).keys(),
+                "unmatched request metadata")
         require(all(finite(entry[key]) and entry[key] >= 0 for key in (
             "wall_s", "host_s", "evaluation_s", "policy_cpu_s", "release_to_dispatch_s"))
             and 0 < entry["wall_s"] < 54. and
             entry["evaluation_s"] + entry["policy_cpu_s"] + entry["release_to_dispatch_s"] <= entry["host_s"],
             "invalid request clock")
-        model = model.observe(**entry["observed"]).observe(**observations[q])
+        model = model.observe(**entry["observed"]).observe(**observation)
+        require(entry["observed"]["boot"] <= timing["boot_s"], "conflicting boot measurement")
+        elapsed += model.boot - boot_charged
+        boot_charged = model.boot
         elapsed += entry["wall_s"] + entry["host_s"]
         host += entry["host_s"]
     require(host <= host_allowance(name), "host budget exceeded")
-    require(finite(timing["close_s"]) and timing["close_s"] >= CLEANUP, "cleanup budget")
     # Reserve any extra close cost exactly once.
     extra = timing["close_s"] - CLEANUP
     return boundary(name, done, elapsed=elapsed + extra, deadline_remaining=timing["deadline_s"] - elapsed - extra,
@@ -156,17 +242,49 @@ def _release(name, received, trace):
                     "locked action disagrees with trace")
 
 
-def _snapshot(value):
-    """Keep invalid readings in custody without using them as repaired inputs."""
-    if isinstance(value, dict):
-        return {k: _snapshot(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_snapshot(v) for v in value]
-    if isinstance(value, (np.integer, np.bool_)):
-        return value.item()
-    if isinstance(value, np.floating):
-        value = float(value)
-    return str(value) if isinstance(value, float) and not math.isfinite(value) else value
+def _snapshot(value, ancestors=frozenset()):
+    """Seal malformed readings as JSON without turning rejected types into usable numbers."""
+    kind = type(value)
+    if value is None or kind in (bool, int, str):
+        return value
+    if kind is float:
+        return value if math.isfinite(value) else str(value)
+
+    def tagged(payload):
+        return {"__custody_type__": f"{kind.__module__}.{kind.__qualname__}", "value": payload}
+
+    if id(value) in ancestors:
+        return tagged("<cycle>")
+    ancestors = ancestors | {id(value)}
+    # Inspect the concrete type and built-in data, bypassing hooks on opaque objects.
+    if issubclass(kind, dict):
+        # This also preserves previously sealed tags verbatim on JSON readback.
+        items = dict.items(value)
+        if all(type(k) is str for k in dict.keys(value)):
+            return {k: _snapshot(v, ancestors) for k, v in items}
+        # A string conversion would collapse distinct keys such as 1 and "1".
+        pairs = [[_snapshot(k, ancestors), _snapshot(v, ancestors)] for k, v in items]
+        return tagged(sorted(pairs, key=canonical))
+    if issubclass(kind, list):
+        return [_snapshot(v, ancestors) for v in list.__iter__(value)]
+    if value is np.ma.masked or kind.__name__ == "NAType":
+        return tagged(None)
+    if issubclass(kind, (np.integer, np.floating, np.bool_)):
+        item = np.generic.item(value)
+        if issubclass(kind, np.floating) and not np.isfinite(item):
+            return str(float(item))
+        # NumPy extended precision has no native JSON number equivalent.
+        return tagged(str(item) if isinstance(item, np.floating) else _snapshot(item, ancestors))
+    if issubclass(kind, np.ndarray):
+        return tagged(_snapshot(np.ndarray.tolist(value), ancestors))
+    if kind is Decimal:
+        return tagged(str(value))
+    if kind in (bytes, bytearray):
+        return tagged(value.hex())
+    if kind is tuple:
+        return tagged([_snapshot(v, ancestors) for v in value])
+    # Never invoke arbitrary repr or str on unrecognized objects.
+    return tagged(kind.__qualname__)
 
 
 def _raw_record(q, part):
@@ -186,13 +304,19 @@ def request_envelopes(name, rows):
     return parts
 
 
-def _responses(name, rows, private):
+def _responses(name, rows, private, stop_at=None):
     """Recorded responses carry outer boundaries independent of their embedded IDs.
 
     The old flat fixture API has no trustworthy boundary for a length mismatch.
     Quarantine the entire stream and attribute surplus to the earliest possible
     response. Never advance from that ambiguous prefix.
     """
+    require(isinstance(rows, list), "expected response list")
+    if not rows:
+        return []
+    # A request interruption excludes that envelope and all preloaded successors.
+    if stop_at is not None and isinstance(rows[0], list):
+        rows = rows[:stop_at]
     schedule = plans()[name]
     if any(isinstance(part, list) for part in rows):
         if len(rows) <= len(schedule) and all(isinstance(part, list) for part in rows):
@@ -227,29 +351,35 @@ def _private_pair_log(received, timing):
 
 def _replay(name, rows, knots, timing, interruption=None):
     requests = plans()[name]
-    result = dict(**HOLDS, name=name, passed=False, received=0, diagnostic_reached=False, retries=0,
+    result = dict(**HOLDS, name=name, passed=False, planned=len(requests), attempted=0, received=0,
+                  diagnostic_reached=False, retries=0,
                   prefix_decision_required=name.startswith("B4"), public={}, private=dict(boundaries=[], raw=[]))
     private = result["private"]
     received = []
     opening = None
     private.update(timing=_snapshot(timing), observations=[])
+    closing = interruption is not None and interruption.phase == "close"
     try:
-        responses = _responses(name, rows, private)
+        if interruption is not None and interruption.phase == "open":
+            return _stop(result, interruption)
         private["boundaries"].append(_admit(name, timing, private["observations"]))
+        stop_at = interruption.request if interruption is not None else None
+        responses = [] if stop_at == 0 else _responses(name, rows, private, stop_at)
         for q, steps in enumerate(requests):
-            n = sum(count for op, count, _ in steps if op == "MSR")
-            if interruption is not None and q == interruption[0]:
-                from .remote_pilot import _transport_diagnostic
-                private["transport_diagnostic"] = _transport_diagnostic(interruption[1], 0., serialize(steps), n)
-                raise ValueError("interrupted request")
+            result["attempted"] = q + 1
+            if stop_at == q:
+                return _stop(result, interruption)
             require(q < len(responses), "missing request envelope")
             part = responses[q]
+            # Custody precedes validation, including any per-request timing lookup.
+            record = _raw_record(q, part)
+            private["raw"].append(record)
             result["received"] += 1
             result["diagnostic_reached"] |= any(tag == "probe/diagnostic" for op, _, tag in steps if op == "MSR")
-            # Seal raw rows before attempting any projection or scoring.
-            private["raw"].append(_raw_record(q, part))
             require("unpartitioned_payload" not in private, "ambiguous flat fixture")
             opening = validate_request(name, q, part, opening)
+            require(isinstance(timing["requests"], list) and q < len(timing["requests"]) <= len(requests),
+                    "unmatched request metadata")
             wall = timing["requests"][q]["wall_s"]
             current = Profile(**private["boundaries"][-1]["floors"])
             private["observations"].append(derive_timing(name, q, part, wall, current))
@@ -260,6 +390,8 @@ def _replay(name, rows, knots, timing, interruption=None):
                 sweep = evaluate_sweep(name, part, knots, opening=opening)
                 if not sweep["passed"]:
                     result["failed_sweep"] = sweep
+                    if q == 0:
+                        result["missing_sweeps"] = sweep["missing_sweeps"]
                     raise ValueError("failed held-out sweep")
                 received.extend(part)
             else:
@@ -268,19 +400,27 @@ def _replay(name, rows, knots, timing, interruption=None):
                             for f, r in zip(estimates, part, strict=True)), "individual B4 error")
                 received.extend(dict(r, prediction=f) for r, f in zip(part, estimates, strict=True))
                 _release(name, received, result["public"])
+        if closing:
+            return _stop(result, interruption)
         if name in ("B2", "B3"):
             result.update(evaluate_day(name, received, knots))
         if name.startswith("B4"):
             private.update(_private_pair_log(received, timing))
             result.update(_pair_scores(received, timing, result["public"]))
     except (ValueError, KeyError, TypeError, IndexError, OverflowError, AttributeError):
-        result.update(passed=False, stopped=True, loss_interval=[0., 1.])
+        # Once the last envelope arrived, a failed validation can coincide with a failed close.
+        return _stop(result, interruption if closing and result["received"] == len(requests) else None)
     return result
 
 
 def replay(name, rows, knots, *, timing=None, interruption=None):
     """No dispatch interface. An interrupted or failed request terminates the stream."""
     require(name in plans() and "q4" not in name, "unknown or shadow-only schedule")
+    if isinstance(interruption, tuple):
+        require(len(interruption) == 2, "expected request and exception")
+        interruption = interruption_event(name, interruption[1], request=interruption[0])
+    elif interruption is not None:
+        interruption = validate_interruption(name, interruption)
     return _replay(name, rows, knots, fixture_timing(name) if timing is None else timing, interruption)
 
 

@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 import csv
 from dataclasses import asdict, dataclass
+from decimal import Decimal
+from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations, permutations, product
 import json
-from math import ceil, isclose, isfinite
+from math import ceil, isclose, isfinite, sqrt
+from statistics import mean, stdev
 from typing import ClassVar
 
 import numpy as np
-from scipy.stats import nbinom
+from scipy.stats import nbinom, t
 
 from .controllers import Controller, forced_workload
 from .protocol import FAULT_PRIOR, P1_B255, PROTOCOL_ID, STATES, CalibratedModel
@@ -342,6 +346,231 @@ def b255_operating_contract():
                 quantized_probe_angle_deg=o.probe_angle_deg, probe_angle_deg=o.probe_angle_deg)
 
 
+# Mirror remote_pilot.EPSILON_L without loading the acquisition SDK for selection.
+_EPSILON_L = Decimal("0.040")
+_BIAS_LIMIT = _EPSILON_L / 4
+
+
+def _measurement(value):
+    """Keep strict acquisition comparisons in the decimal units recorded in JSON."""
+    if not _number(value):
+        raise ValueError("Expected a finite physical measurement")
+    return Decimal(str(value))
+
+
+def _error_magnitude(value, *, signed=False, limit=_EPSILON_L):
+    measured = _measurement(value)
+    magnitude = abs(measured) if signed else measured
+    if not 0 <= magnitude < limit:
+        raise ValueError("Acquisition error outside qualification limits")
+    return magnitude
+
+
+def _check_held_out(checks, first_row_limit, observation, bias, switch):
+    """The archive stores individual approaches. Acquisition averages within each cell."""
+    cells = defaultdict(list)
+    for check in checks:
+        maximum = _error_magnitude(check.get("max_error"))
+        first = _measurement(check.get("first_obs_error"))
+        transient = _measurement(check.get("switch_transient"))
+        if check.get("supported", True) is not True or not abs(first) <= maximum <= observation:
+            raise ValueError("Invalid held-out L2 check")
+        errors = check.get("first_row_errors", [])
+        if not isinstance(errors, list) or any(_error_magnitude(v, signed=True) > first_row_limit for v in errors):
+            raise ValueError("Invalid held-out L2 first row")
+        cells[check["level"], check["angle"], check["mode"]].append((first, transient))
+    for group in cells.values():
+        first_errors, transients = zip(*group, strict=True)
+        for values, bound in ((first_errors, bias), (transients, switch)):
+            total = abs(sum(values))
+            if total >= len(group) * _BIAS_LIMIT or total > len(group) * bound:
+                raise ValueError("Held-out L2 cell exceeds conditional limits")
+
+
+def _check_cycle_bounds(rows, reported):
+    """Mirror remote_pilot._mean_bound on each mode with supplied cycle biases."""
+    if not any("bias" in row for row in rows):
+        return
+    modes = defaultdict(list)
+    for row in rows:
+        bias = _measurement(row.get("bias"))
+        if (row.get("mode") not in ("A", "B") or abs(bias) > _measurement(row.get("max_error"))
+                or row.get("first_obs_error", row["bias"]) != row["bias"]):
+            raise ValueError("Inconsistent cycle bias")
+        modes[row["mode"]].append(row["bias"])
+    for mode, values in modes.items():
+        n = len(values)
+        if n < 2:
+            raise ValueError("Insufficient cycles to estimate mode bias")
+        upper = float(abs(mean(values)) + t.ppf(.975, n - 1) * stdev(values) / sqrt(n))
+        if (_measurement(upper) >= _BIAS_LIMIT
+                or reported and (mode not in reported or upper > reported[mode])):
+            raise ValueError("L2 cycle bias exceeds qualification or reported bound")
+
+
+def _check_ir_measurements(ref):
+    floor = ref.get("near_extinction_floor_rows", {})
+    if not isinstance(floor, dict):
+        raise ValueError("Invalid reference floor evidence")
+    errors = {k: _error_magnitude(ref[k]) for k in ("max_prediction_error", "max_observation_error",
+                                                   "max_first_obs_error", "max_first_row_error") if k in ref}
+    prediction = errors.get("max_prediction_error", _EPSILON_L)
+    if (prediction < _error_magnitude(floor.get("max_error_bound", 0))
+            or any(v > prediction for v in errors.values())):
+        raise ValueError("Invalid L2 prediction bound")
+    # Both fields are assigned from the same maximum in the acquisition routine.
+    observation = errors.get("max_observation_error", errors.get("max_first_obs_error", prediction))
+    if errors.get("max_first_obs_error", observation) != observation:
+        raise ValueError("Conflicting L2 observation maxima")
+    biases = {k: _error_magnitude(ref[k], signed=True, limit=_BIAS_LIMIT)
+              for k in ("max_conditional_bias", "max_first_obs_conditional_bias", "max_switch_transient") if k in ref}
+    bias = min(biases.get("max_conditional_bias", _BIAS_LIMIT),
+               biases.get("max_first_obs_conditional_bias", _BIAS_LIMIT))
+    switch = biases.get("max_switch_transient", _BIAS_LIMIT)
+    if "cycle_bias_upper95" in ref:
+        bounds = ref["cycle_bias_upper95"]
+        if not isinstance(bounds, dict) or not bounds:
+            raise ValueError("Invalid L2 cycle bias bounds")
+        for value in bounds.values():
+            _error_magnitude(value, limit=_BIAS_LIMIT)
+
+    # Enforce each reported maximum on every supplied component, even for a
+    # partial set of cells. A missing summary never waives the physical limit.
+    for key in ("conditional_bias", "checks", "held_out"):
+        if key not in ref:
+            continue
+        rows = ref[key]
+        if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+            raise ValueError(f"Invalid L2 {key}")
+        if key in ("checks", "held_out"):
+            _check_cycle_bounds(rows, ref.get("cycle_bias_upper95"))
+        if key == "held_out":
+            _check_held_out(rows, errors.get("max_first_row_error", prediction), observation, bias, switch)
+            continue
+        for row in rows:
+            if key == "checks":
+                if row.get("supported", True) is not True or "switch_transient" not in row:
+                    raise ValueError("Unsupported or incomplete L2 check")
+                error = _error_magnitude(row.get("max_error"))
+            else:
+                for field in ("first_obs_bias", "bias"):
+                    if field in row and _error_magnitude(row[field], signed=True, limit=_BIAS_LIMIT) > bias:
+                        raise ValueError("L2 cell exceeds conditional bias summary")
+                error = _error_magnitude(row.get("max_first_obs_error", 0))
+            transient = _error_magnitude(row.get("switch_transient", 0), signed=True, limit=_BIAS_LIMIT)
+            if error > observation or transient > switch:
+                raise ValueError("L2 measurement exceeds reported maximum")
+
+
+def _check_recipe_scope(contract):
+    from .dc_screen import DC_RECIPES
+
+    recipe = contract.get("recipe_promotion_contract", {})
+    if not isinstance(recipe, dict) or recipe.get("live_authorized", True) is not True:
+        raise ValueError("Invalid recipe promotion contract")
+    # Only explicit current assertions confer scope. Historical candidates,
+    # parent recipes and the promotion's list of recipes can include G255.
+    fields = ("authorized_illumination", "illumination", "active_illumination", "scope_illumination")
+
+    def illumination(scope):
+        if isinstance(scope, dict):
+            return [scope[k] for k in fields if k in scope]
+        return [scope]
+
+    active = [contract, recipe]
+    if isinstance(recipe.get("candidate"), dict):
+        active.append(recipe["candidate"])
+    parents = []
+    queue = deque([contract])
+    seen_ids = set()
+    while queue:
+        section = queue.popleft()
+        if id(section) in seen_ids:
+            continue
+        seen_ids.add(id(section))
+        # Search through wrappers without treating historical recipe fields
+        # as active claims. Every certificate contributes its own active scope.
+        children = section.values() if isinstance(section, dict) else section
+        queue.extend(v for v in children if isinstance(v, (dict, list, tuple)))
+        if not isinstance(section, dict):
+            continue
+        for key in ("parent_certificate", "scope_certificate"):
+            if key not in section:
+                continue
+            cert = section[key]
+            if not isinstance(cert, dict):
+                raise ValueError("Invalid illumination certificate")
+            scope = cert.get("scope", cert)
+            if not illumination(scope):
+                raise ValueError("Missing certificate scope")
+            claims = (cert, scope) if "scope" in cert else (cert,)
+            for claim in claims:
+                active.append(claim)
+                if isinstance(claim, dict) and "parent" in claim:
+                    parents.extend(illumination(claim["parent"]) or [None])
+    if any(color != P1_B255.illumination for s in active for color in illumination(s)):
+        raise ValueError("Conflicting active illumination")
+    parents.extend(s["parent_illumination"] for s in active if isinstance(s, dict) and "parent_illumination" in s)
+    if parents:
+        for key in ("parent_recipe", "historical_parent", "historical_dc_rgb_v1_candidate"):
+            if recipe.get(key) is not None:
+                parents.extend(illumination(recipe[key]))
+    if any(not isinstance(p, str) or p not in DC_RECIPES or p != parents[0] for p in parents):
+        raise ValueError("Conflicting parent illumination")
+
+
+def _check_remedy_trials(probes):
+    trials = probes["trials"]
+    if not isinstance(trials, list) or not trials or not all(isinstance(row, dict) for row in trials):
+        raise ValueError("Invalid L3 trials")
+    envelope = _measurement(probes.get("remedy_error_envelope", 0))
+    margins = []
+    for row in trials:
+        margin = _measurement(row.get("wrong_minus_correct"))
+        if margin <= envelope:
+            raise ValueError("L3 trial does not separate remedies")
+        margins.append(margin)
+        if "remedy_losses" not in row:
+            continue
+        losses = row["remedy_losses"]
+        correct = "B" if row.get("state") == "sham" else row.get("state")
+        if (not isinstance(losses, dict) or losses.keys() != {"B", "A+", "A-"}
+                or correct not in losses or any(_measurement(v) < 0 for v in losses.values())):
+            raise ValueError("Invalid L3 remedy losses")
+        wrong = min(v for action, v in losses.items() if action != correct)
+        exact = _measurement(wrong) - _measurement(losses[correct])
+        # Check the physical threshold before comparing with the recorded float subtraction.
+        if exact <= envelope or row["wrong_minus_correct"] not in (wrong - losses[correct], float(exact)):
+            raise ValueError("Inconsistent L3 remedy margin")
+    if "remedy_loss_separation" in probes and min(margins) != _measurement(probes["remedy_loss_separation"]):
+        raise ValueError("L3 separation disagrees with the minimum trial margin")
+
+
+def _check_remedy_counts(row, partner, scale, bound):
+    """Test the decimal count difference, then reproduce acquisition's rounded fields."""
+    if "scale" in row:
+        if _measurement(row["scale"]) <= 0 or scale is not None and scale != row["scale"]:
+            raise ValueError("Invalid remedy comparison scale")
+        scale = row["scale"]
+    if scale is None or "ir_pred" not in row:
+        return
+    for field in (partner, "vis_3", "reference_vis"):
+        if field not in row:
+            continue
+        predicted, reference = row["ir_pred"], row[field]
+        difference = Fraction(_measurement(predicted)) - Fraction(_measurement(reference))
+        exact = difference / Fraction(_measurement(scale))
+        if abs(exact) >= _EPSILON_L:
+            raise ValueError("L3 reference counts exceed the remedy error bound")
+        # All summaries must agree with the same result, using either the
+        # acquisition float operations or a single rounding of the exact ratio.
+        if not any(abs(error) <= float(bound) and row.get("signed_error", error) == error
+                   and row.get("abs_error", abs(error)) == abs(error)
+                   and abs(row.get("error", error)) == abs(error)
+                   for error in ((predicted - reference) / scale, float(exact))):
+            raise ValueError("L3 reference counts disagree with the reported error")
+
+
 @dataclass(frozen=True, slots=True)
 class QualificationRecord:
     """Required B255 acquisition evidence. Statistical selection confers no execution authority."""
@@ -431,16 +660,16 @@ class QualificationRecord:
         if (ref["qualified_reference"] == "vis_3_symmetric_fallback"
                 and ref.get("fallback_validated") is not True):
             raise ValueError("Missing independent symmetric VIS validation")
+        _check_recipe_scope(contract)
+        if ref["qualified_reference"] == "ir_3_branch_aware":
+            _check_ir_measurements(ref)
         # Check paired public batch sequences and actual reference counts.
         _validate_paired_trial(routine, contract)
         evaluator, method = _evaluator_overhead(ref, routine, upgraded=True)
         # Each horizon is a separate, sequentially timed arm. Integer keys
         # become strings on round trip through the acquisition JSON.
-        arms = {int(k): arm["wall_s"] for k, arm in routine["paired_trial"].items()}
-        durations = tuple(arms[k] for k in HORIZONS)
-        if (not all(_number(t) and t > 0 for t in durations)
-                or sum(durations) > routine["paired_wall_s"]):
-            raise ValueError("Invalid paired arm durations")
+        arms = {int(k): arm for k, arm in routine["paired_trial"].items()}
+        durations = tuple(arms[k]["wall_s"] for k in HORIZONS)
         passes = probes.get("diagnostic_passes_planned")
         acquired = probes.get("diagnostic_passes_acquired")
         if "diagnostic_passes_planned" in probes or "diagnostic_passes_acquired" in probes:
@@ -458,6 +687,15 @@ class QualificationRecord:
                 or record.s_0 != m.s0 or not isclose(record.gamma_star, m.gamma, rel_tol=1e-6)
                 or not _number(record.request_overhead_s) or record.request_overhead_s < 0):
             raise ValueError("Invalid physical timing")
+        deliveries = sum(len(arm["private_reference"]) for arm in arms.values())
+        # Keep the imported evaluator for provenance, but divide the original VIS
+        # duration exactly for strict comparisons at the arm boundary.
+        per_delivery = Fraction(_measurement(evaluator))
+        if not record.simultaneous_ir and "evaluator_overhead_s_per_delivery" not in routine:
+            timing = routine.get("evaluator_timing", {})
+            if "device_s" in timing:
+                per_delivery = Fraction(_measurement(timing["device_s"])) / deliveries
+        record._check_arm_times(arms, routine.get("submissions", []), per_delivery)
         if "carryover" in routine:
             # Earlier candidates may fail. The selected one must meet the
             # original L4 criterion (EPSILON_L / 4) for every history.
@@ -468,7 +706,7 @@ class QualificationRecord:
             selected = [v for k, v in history.items() if type(k) in (int, str) and str(k) == str(seconds)]
             challenges = {"hot", "probe_-1", "probe_1", "motion_-1", "motion_1"}
             if (len(selected) != 1 or not isinstance(selected[0], dict) or selected[0].keys() != challenges
-                    or not all(_number(bias) and abs(bias) < 0.010 for bias in selected[0].values())):
+                    or not all(abs(_measurement(bias)) < _BIAS_LIMIT for bias in selected[0].values())):
                 raise ValueError("Incomplete or failed carryover at selected washout")
         expected = dict(b255_operating_contract(), **asdict(record),
                         qualification_version=cls.VERSION, washout_seconds=record.washout_s,
@@ -485,8 +723,7 @@ class QualificationRecord:
             raise ValueError("Conflicting or partial L4 scope")
         if ref.get("high_clipped_channels", []) != []:
             raise ValueError("Clipped evaluator channels")
-        record._check_l3_details(probes)
-        deliveries = sum(len(arm["private_reference"]) for arm in routine["paired_trial"].values())
+        record._check_l3_details(probes, source["L1"])
         for section, _ in required:
             for key in expected.keys() & section.keys():
                 actual, wanted = section[key], expected[key]
@@ -517,8 +754,66 @@ class QualificationRecord:
                         raise ValueError("Conflicting L3 diagnostic timings")
         return record
 
-    def _check_l3_details(self, probes):
+    def _check_arm_times(self, arms, submissions, per_delivery):
+        if (not isinstance(submissions, list)
+                or any(not isinstance(s, dict) or not isinstance(s.get("label"), str) for s in submissions)):
+            raise ValueError("Invalid L4 submissions")
+        washout = Fraction(_measurement(self.washout_s))
+        overhead = Fraction(_measurement(self.request_overhead_s))
+        for k, arm in arms.items():
+            setup, restore = f"paired_setup_{k}", f"paired_restore_{k}"
+            recorded = {}
+            for submission in submissions:
+                label = submission["label"]
+                if label == setup:
+                    floor = washout
+                elif label.startswith(f"paired_K{k}_"):
+                    floor = overhead
+                elif label == restore:
+                    floor = 0
+                else:
+                    continue
+                elapsed = Fraction(_measurement(submission.get("wall_s")))
+                if label in recorded or elapsed <= floor:
+                    raise ValueError(f"Duplicate or insufficient time for {label}")
+                recorded[label] = elapsed
+            setup_s = recorded.pop(setup, washout)
+            restore_s = recorded.pop(restore, 0)
+            batches = len(arm["public_batches"])
+            missing = batches - len(recorded)
+            # Measured service submissions already include the fallback VIS audit.
+            service = max(sum(recorded.values()) + missing * overhead,
+                          batches * overhead + len(arm["private_reference"]) * per_delivery)
+            minimum = setup_s + service + restore_s
+            complete = setup_s > washout and missing == 0 and restore_s > 0
+            wall = Fraction(_measurement(arm["wall_s"]))
+            if missing < 0 or wall < minimum or (wall == minimum and not complete):
+                raise ValueError(f"Incompatible paired K={k} arm timing")
+        if sum(map(_measurement, self.paired_arm_wall_s)) > _measurement(self.paired_wall_s):
+            raise ValueError("Invalid paired arm durations")
+
+    def _check_l3_details(self, probes, optics):
         """Do not let a positive summary override explicit failed component checks."""
+        if "remedy_loss_separation" in probes or "remedy_error_envelope" in probes:
+            separation = _measurement(probes.get("remedy_loss_separation"))
+            envelope = _measurement(probes.get("remedy_error_envelope", 0))
+            if not separation > envelope >= 0:
+                raise ValueError("Insufficient L3 remedy separation")
+        if "trials" in probes:
+            _check_remedy_trials(probes)
+        if "metrics" in probes:
+            metrics = probes["metrics"]
+            chosen = metrics.get(probes["cheapest_primitive"]) if isinstance(metrics, dict) else None
+            if not isinstance(chosen, dict) or _measurement(chosen.get("accuracy")) != 1:
+                raise ValueError("Unqualified L3 diagnostic primitive")
+            gap = _measurement(chosen.get("min_gap"))
+            if gap <= _EPSILON_L:
+                raise ValueError("Insufficient L3 diagnostic gap")
+            if "noise_sd" in optics and "remedy_target_signal_counts" in probes:
+                noise = _measurement(optics["noise_sd"])
+                signal = _measurement(probes["remedy_target_signal_counts"])
+                if noise < 0 or signal <= 0 or gap * signal <= 6 * noise:
+                    raise ValueError("Invalid L3 signal or insufficient gap relative to noise")
         for key in ("entry_check", "b255_entry_check"):
             entry = probes.get(key, {})
             checks = entry.get("gate_checks", {})
@@ -526,13 +821,35 @@ class QualificationRecord:
                     or not all(value is True for value in checks.values())):
                 raise ValueError("Conflicting B255 entry evidence")
         audit = probes.get("remedy_reference_consistency", {})
+        censoring = probes.get("crossed_remedy_censoring", {})
         flags = ("consistent", "nominal_passed", "b_to_sham_passed", "nominal_keys_complete_unique",
                  "b_to_sham_keys_complete_unique", "nominal_commands_matched", "b_to_sham_commands_matched")
-        if (any(audit.get(k, True) is not True for k in flags)
+        if (not isinstance(audit, dict) or not isinstance(censoring, dict)
+                or any(audit.get(k, True) is not True for k in flags)
                 or audit.get("reference_source", self.qualified_reference) != self.qualified_reference
                 or audit.get("missing_b_to_sham_pairs", []) != [] or audit.get("duplicate_sham_keys", []) != []
-                or probes.get("crossed_remedy_censoring", {}).get("within_epsilon_L", True) is not True):
+                or censoring.get("within_epsilon_L", True) is not True):
             raise ValueError("Conflicting L3 remedy evidence")
+        if "max_censored_error_bound" in censoring:
+            _error_magnitude(censoring["max_censored_error_bound"])
+        scales = [s[key] for s in (probes, audit) for key in ("remedy_reference_scale_counts", "scale") if key in s]
+        if any(_measurement(v) <= 0 or v != scales[0] for v in scales):
+            raise ValueError("Invalid L3 reference scale")
+        scale = scales[0] if scales else None
+        maximum = _error_magnitude(audit["max_remedy_abs_error"]) if "max_remedy_abs_error" in audit else _EPSILON_L
+        for branch, partner in (("nominal", "nominal_vis"), ("b_to_sham", "sham_vis")):
+            key = f"max_{branch}_remedy_abs_error"
+            bound = _error_magnitude(audit[key]) if key in audit else maximum
+            rows = audit.get(f"{branch}_error_matrix", [])
+            if bound > maximum or not isinstance(rows, list):
+                raise ValueError("Inconsistent L3 remedy error summary")
+            for row in rows:
+                if not isinstance(row, dict) or row.get("passed") is not True:
+                    raise ValueError("Failed L3 remedy comparison")
+                for field in ("abs_error", "error", "signed_error"):
+                    if field in row and _error_magnitude(row[field], signed=field != "abs_error") > bound:
+                        raise ValueError("L3 remedy error exceeds reported maximum")
+                _check_remedy_counts(row, partner, scale, bound)
 
 
 def _check_versioned_qualification(pilot) -> QualificationRecord | None:
@@ -693,7 +1010,275 @@ def _intersection(joint, left, right, n):
         raise ValueError("Impossible event intersection")
 
 
-def _production_statistics(row):
+_MISSING_COUNTS = {
+    "initial_slot_losses", "whole_slot_losses", "incomplete_sessions", "completed_paths_before_interruption",
+    "matched_units_on_incomplete_calendars", "completed_paths", "automatic_retries", "reserve_slots_used",
+    "reserve_slot_losses", "completed_replacements", "reserve_exhausted_trials",
+}
+_FAILURE_FRACTIONS = {"fraction_bookings_over_cap", "fraction_watchdog_margin_failed"}
+_ACCOUNTING_FIELDS = _FAILURE_FRACTIONS | {
+    "mean_requests", "mean_device_s", "mean_diagnostic_s", "mean_floor_scores_per_trial",
+    "p95_synthetic_full_calendar_s",
+}
+
+
+def _slot_total_matches(total, first, second):
+    """A missing summand is nonnegative. Two supplied summands fix the total."""
+    if total is None:
+        return True
+    if first is None or second is None:
+        return total >= (first or 0) + (second or 0)
+    return total == first + second
+
+
+def _loss_bounds(missing, stress, n, design, incomplete):
+    """Bound unrecovered whole bookings even when reserve or path totals are omitted."""
+    bookings = design.bookings
+    initial = missing.get("initial_slot_losses")
+    whole = missing.get("whole_slot_losses")
+    used = missing.get("reserve_slots_used")
+    lost = missing.get("reserve_slot_losses")
+    replaced = missing.get("completed_replacements")
+    exhausted = missing.get("reserve_exhausted_trials")
+    if (all(v is None for v in (used, lost, replaced, exhausted)) and "extra_booking_count_p95" not in missing
+            and stress not in ("exogenous_5pct_funded_reserve", "slow_tail_5pct_funded_reserve")):
+        used = 0
+
+    # The reserve losses are shared by the two sums. Resolve this common
+    # term first so either sum can complete the other without guessing.
+    if lost is None:
+        if used == 0 or whole == 0:
+            lost = 0
+        elif used is not None and replaced is not None:
+            lost = used - replaced
+        elif whole is not None and initial is not None:
+            lost = whole - initial
+    if (lost is not None and lost < 0 or not _slot_total_matches(used, lost, replaced)
+            or not _slot_total_matches(whole, initial, lost)):
+        return None
+    if lost is not None:
+        if used is not None:
+            replaced = used - lost
+        elif replaced is not None:
+            used = lost + replaced
+        if whole is not None:
+            initial = whole - lost
+        elif initial is not None:
+            whole = initial + lost
+    # Only trials with a primary loss can use reserve slots. Every exhausted
+    # trial consumes its whole allocation, even when the price is omitted.
+    capacity = _funding_plan(design)["extra_booking_count_p95"]
+    affected = n if initial is None else min(n, initial)
+    if replaced is not None:
+        affected = min(affected, replaced + (incomplete if exhausted is None else exhausted))
+    min_used = max((exhausted or 0) * capacity, (lost or 0) + (replaced or 0))
+    if (max(initial or 0, replaced or 0) > n * bookings
+            or not min_used <= (used if used is not None else min_used) <= affected * capacity):
+        return None
+
+    # Both differences count the same unrecovered bookings. Otherwise
+    # at most 'used' slots could have replaced the initial losses.
+    low, high = 0, incomplete * bookings
+    if exhausted is not None:
+        if exhausted > incomplete:
+            return None
+        low, high = exhausted, exhausted * bookings
+    if initial is not None and used is not None:
+        low = max(low, initial - used)
+    # Reserve activity implies a primary loss. When no replacement succeeded
+    # that loss must still be outstanding, even if the initial count is absent.
+    if replaced == 0 and (used or lost or whole):
+        low = max(low, 1)
+    if whole is not None and replaced is not None:
+        high = min(high, whole - replaced)
+    for total, recovered in ((initial, replaced), (whole, used)):
+        if total is not None:
+            high = min(high, total - (recovered or 0))
+            if recovered is not None:
+                low = max(low, total - recovered)
+    return (low, high) if low <= high else None
+
+
+def _calendar_matches(missing, design, n, incomplete, losses):
+    """Reconstruct complete bookings and retained units on incomplete calendars."""
+    low_loss, high_loss = losses
+    slots = incomplete * design.bookings
+    per_booking = 1 if design.adaptive else 2 * design.pairs_per_booking
+    sessions = missing.get("incomplete_sessions")
+    before = missing.get("completed_paths_before_interruption")
+    if sessions == 0 or design.adaptive:
+        if before:
+            return False
+        before = 0
+    if before is not None and before > (sessions if sessions is not None else slots) * (per_booking - 1):
+        return False
+
+    # Every incomplete trial has at least one lost or interrupted booking.
+    min_sessions = sessions if sessions is not None else ceil((before or 0) / max(1, per_booking - 1))
+    exhausted = missing.get("reserve_exhausted_trials")
+    if exhausted is not None:
+        if sessions is not None and exhausted + sessions < incomplete:
+            return False
+        min_sessions = max(min_sessions, incomplete - exhausted)
+    min_broken = max(incomplete, low_loss + min_sessions)
+    max_broken = slots if sessions is None else min(slots, high_loss + sessions)
+    min_full, max_full = slots - max_broken, slots - min_broken
+    paths = missing.get("completed_paths")
+    partial = None
+    if paths is not None:
+        partial = paths - (n - incomplete) * design.bookings * per_booking
+        if not 0 <= partial <= slots * per_booking - incomplete:
+            return False
+        if before is not None:
+            full, remainder = divmod(partial - before, per_booking)
+            if remainder or not min_full <= full <= max_full:
+                return False
+            min_full = max_full = full
+        else:
+            # Even an interrupted booking can retain at most 2m-1 paths.
+            max_full = min(max_full, partial // per_booking)
+            if sessions is None:
+                min_full = max(min_full, partial - (slots - low_loss) * (per_booking - 1))
+            else:
+                min_full = max(min_full, ceil((partial - sessions * (per_booking - 1)) / per_booking))
+    if min_full > max_full:
+        return False
+
+    # A nonzero retained effect needs at least one complete unit even when
+    # the row omits the unit count. Bound that count from the same bookings.
+    m = design.pairs_per_booking
+    max_matched = incomplete * (design.n - 1)
+    if design.adaptive:
+        max_matched = min(max_matched, max_full // 4)
+    else:
+        interrupted = sessions if sessions is not None else slots - max_full - low_loss
+        pairs = interrupted * (m - 1)
+        if before is not None:
+            pairs = min(pairs, before // 2)
+        max_matched = min(max_matched, max_full * m + pairs)
+        if partial is not None:
+            max_matched = min(max_matched, partial // 2)
+    matched = missing.get("matched_units_on_incomplete_calendars")
+    if matched is None:
+        return max_matched > 0 or not any(missing.get("retained_effect_sum", []))
+    if matched > max_matched:
+        return False
+    if design.adaptive:
+        # A broken booking destroys one four-session unit at most.
+        return incomplete * design.n - (slots - min_full) <= matched
+
+    # Each complete booking contributes m pairs and an interrupted one at
+    # most m-1. If interruptions are unknown, at most slots-full-low_loss
+    # bookings can be interrupted. Keep the feasible booking counts integral.
+    max_full = min(max_full, matched // m)
+    if sessions is None:
+        min_full = max(min_full, matched - (slots - low_loss) * (m - 1))
+    else:
+        min_full = max(min_full, ceil((matched - sessions * (m - 1)) / m))
+    if before is not None:
+        min_full = max(min_full, ceil((matched - before // 2) / m))
+    if min_full > max_full:
+        return False
+    # Each interruption can retain at most one unpaired path. The smallest
+    # feasible full count minimizes that remainder and maximizes its capacity.
+    if before is not None:
+        partial = min_full * per_booking + before
+    max_sessions = sessions if sessions is not None else slots - min_full - low_loss
+    return partial is None or 0 <= partial - 2 * matched <= max_sessions
+
+
+def _missing_matches(missing, design, n, completed, stress=None):
+    """Check availability totals against the same complete and interrupted calendars."""
+    if not isinstance(missing, dict):
+        return False
+    for key in missing.keys() & _MISSING_COUNTS:
+        if type(missing[key]) is not int or missing[key] < 0:
+            return False
+    funding = missing.keys() - _MISSING_COUNTS - {"retained_effect_sum"}
+    if funding and not _funding_matches({"missing": missing}, design):
+        return False
+
+    incomplete = n - completed
+    if "retained_effect_sum" in missing:
+        effects = missing["retained_effect_sum"]
+        if (not isinstance(effects, list) or len(effects) != 2 or not all(map(_number, effects))
+                or missing.get("matched_units_on_incomplete_calendars") == 0 and any(effects)):
+            return False
+
+    losses = _loss_bounds(missing, stress, n, design, incomplete)
+    return (missing.get("automatic_retries", 0) == 0 and losses is not None
+            and _calendar_matches(missing, design, n, incomplete, losses))
+
+
+def _accounting_matches(accounting, design, n, admitted):
+    """Each rejected calendar contains at least one and at most B failing bookings."""
+    if (not isinstance(accounting, dict) or accounting.keys() - _ACCOUNTING_FIELDS
+            or any(not _number(v) or v < 0 for v in accounting.values())):
+        return False
+    bookings = design.bookings
+    failed = n - admitted
+    if not failed and "p95_synthetic_full_calendar_s" in accounting:
+        price = _funding_plan(design)
+        cap = design.n * sum(price["caps"]) if design.adaptive else bookings * price["illustrative_booking_cap"]
+        if accounting["p95_synthetic_full_calendar_s"] > cap:
+            return False
+    total = n * bookings
+    counts = []
+    for key in accounting.keys() & _FAILURE_FRACTIONS:
+        fraction = accounting[key]
+        if fraction > 1 or failed == 0 and fraction != 0:
+            return False
+        count = round(fraction * total)
+        if not 0 <= count <= failed * bookings or fraction != count / total:
+            return False
+        counts.append(count)
+    return len(counts) < 2 or failed <= sum(counts)
+
+
+def _days(design):
+    return 6 if design.adaptive else min(12, design.bookings // 2)
+
+
+def _candidate_layouts(row):
+    """Infer possible booking calendars for statistics supplied without a P1Design."""
+    contract = row.get("design_contract", {})
+    terms = row.get("missing", {}) | contract.get("cost_model", {})
+    overhead = terms.get("overhead_s_per_request", REQUEST_FLOOR_S)
+    requests = contract.get("requests_per_pair", terms.get("requests_per_pair", 5))
+    for estimand in (ADAPTIVE, LOCKED):
+        if row.get("estimand", estimand) != estimand or contract.get("estimand", estimand) != estimand:
+            continue
+        if estimand == ADAPTIVE:
+            yield P1Design(ADAPTIVE, overhead_s_per_request=overhead)
+            continue
+        for m, risk in product(PACKING, (SESSION_RISK, PAIR_RISK)):
+            if contract.get("pairs_per_booking", m) != m or terms.get("risk_model", risk) != risk:
+                continue
+            yield P1Design(LOCKED, m, requests, prefix_decision_required=requests == 5,
+                           risk_model=risk, overhead_s_per_request=overhead,
+                           device_assumption=terms.get("device_assumption", "original_allowance"),
+                           extra_wait_s_per_path=terms.get("extra_wait_s_per_path", 0))
+
+
+def _auxiliary_matches(row, design, stress, n, completed, admitted):
+    if design is None:
+        # Standalone statistics may omit the contract. All supplied counters
+        # must still be jointly possible under at least one supported calendar.
+        return any(_auxiliary_matches(row, d, stress, n, completed, admitted) for d in _candidate_layouts(row)
+                   if row.get("N_cross", d.n) == d.n)
+    if stress in ("day_effects", "combined"):
+        unit, clusters = "day", _days(design)
+    elif design.adaptive:
+        unit, clusters = "matched_four_session_block", design.n
+    else:
+        unit, clusters = "whole_booking", design.bookings
+    return (row.get("resampling_unit", unit) == unit
+            and row.get("independent_clusters", clusters) == clusters
+            and _missing_matches(row.get("missing", {}), design, n, completed, stress)
+            and _accounting_matches(row.get("accounting", {}), design, n, admitted))
+
+
+def _production_statistics(row, design=None, stress=None):
     """Reconstruct joint completion and admission events before applying either gate."""
     from .power_sim import versioned_binomial_gates
 
@@ -723,10 +1308,14 @@ def _production_statistics(row):
         elif basis == "raw":
             if full is not None:
                 _intersection(full, low, high, n)
-            if full is None or completed == n:
-                _intersection(joint, low, high, n)
+            elif not max(0, low + high + completed - 2 * n) <= joint <= min(low, high, completed):
+                raise ValueError("Impossible raw endpoint and completion intersection")
         else:
             raise ValueError("Unknown endpoint universe")
+    if stress is None:
+        stress = row.get("stress")
+    if row.get("stress", stress) != stress or not _auxiliary_matches(row, design, stress, n, completed, admitted):
+        raise ValueError("Inconsistent auxiliary evidence")
     boundary = row["boundary_type_i"]
     maximum = boundary["max_type_i"]
     worst_hits = max(_event_hits(boundary, n, key) for key in NULL_CELLS)
@@ -742,7 +1331,7 @@ def _production_statistics(row):
     return lower, size_passed
 
 
-def _gate_statistics(row, *, require_budget=False):
+def _gate_statistics(row, *, require_budget=False, design=None, stress=None):
     """Return validated power lower bound and size decision, or None for inconsistent evidence."""
     try:
         if any(type(row[k]) is not int or row[k] < 1
@@ -756,7 +1345,7 @@ def _gate_statistics(row, *, require_budget=False):
         if "classification_error" in row and not _probability(row["classification_error"]):
             return None
         if row.get("design_version") == P1_B255.design_version:
-            return _production_statistics(row)
+            return _production_statistics(row, design, stress)
         budget = row.get("budget", {})
         if (not isinstance(budget, dict) or (require_budget and "p95_usd_with_reserve" not in budget)
                 or not all(_number(v) and v >= 0 for v in budget.values())):
@@ -791,9 +1380,9 @@ def _gate_statistics(row, *, require_budget=False):
         return None
 
 
-def validate_gate_statistics(row, *, require_budget=False):
+def validate_gate_statistics(row, *, require_budget=False, design=None, stress=None):
     """Fail closed on malformed evidence, before ranking or applying either gate."""
-    return _gate_statistics(row, require_budget=require_budget) is not None
+    return _gate_statistics(row, require_budget=require_budget, design=design, stress=stress) is not None
 
 
 def _independent_manifests(rows):
@@ -824,19 +1413,26 @@ def _independent_manifests(rows):
         return False
 
 
+def _funding_plan(design):
+    """Use one frozen price for reserve capacity, admission and funding evidence."""
+    if design.adaptive:
+        return fresh_path_cost(blocks=design.n, overhead=design.overhead_s_per_request)
+    return packing_cost(design.pairs_per_booking, risk_model=design.risk_model,
+                        device_assumption=design.device_assumption, overhead_s_per_request=design.overhead_s_per_request,
+                        requests_per_pair=design.requests_per_pair, extra_wait_s_per_path=design.extra_wait_s_per_path)
+
+
 def _funding_matches(row, design):
     """Reprice optional funding evidence from the exact law in the frozen contract."""
-    price = (fresh_path_cost(blocks=design.n, overhead=design.overhead_s_per_request) if design.adaptive
-             else packing_cost(design.pairs_per_booking, risk_model=design.risk_model,
-                               device_assumption=design.device_assumption,
-                               overhead_s_per_request=design.overhead_s_per_request,
-                               requests_per_pair=design.requests_per_pair,
-                               extra_wait_s_per_path=design.extra_wait_s_per_path))
+    price = _funding_plan(design)
     success = booking_success_probability(design.pairs_per_booking, design.risk_model)
     expected = price | design.contract["cost_model"] | {"admission_rule": ADMISSION_RULE}
     for key in (None, "missing", "validation_manifest", "cost", "cost_model", "budget"):
         section = row if key is None else row.get(key, {})
         if not isinstance(section, dict):
+            return False
+        if key == "missing" and section.keys() - expected.keys() - _MISSING_COUNTS - {
+                "retained_effect_sum", "model_completion_probability"}:
             return False
         if key in ("cost", "cost_model", "budget") and key in row:
             if not section or section.keys() - expected.keys() - {"model_completion_probability"}:
@@ -889,7 +1485,7 @@ def select_versioned_design(pilot, design, evidence, calibration, stresses, expl
                                                             "batch_sizes", "execution_mode"))
                     or not contract_matches or not _funding_matches(row, design)):
                 return {**result, "evidence_design_mismatch": True, "reason": "evidence_design_mismatch"}
-            statistics = _gate_statistics(row)
+            statistics = _gate_statistics(row, design=design, stress=stress)
             if statistics is None:
                 return {**result, "reason": "Invalid statistical evidence"}
             gates.append(statistics)

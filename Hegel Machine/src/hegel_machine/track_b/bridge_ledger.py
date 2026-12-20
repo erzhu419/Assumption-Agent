@@ -12,15 +12,18 @@ from importlib.metadata import version
 import json
 import os
 from pathlib import Path
+import re
+from types import MappingProxyType
 from zoneinfo import ZoneInfo
 
 from .bridge_b255 import B, CAPS, HOLDS, PROTOCOL, canonical, digest, pair_name, plans, require
-from .bridge_eval import CALIBRATION_SHA256, day_digest, load_knots
+from .bridge_eval import CALIBRATION_SHA256, DAY_FIELDS, day_digest, load_knots
+from .bridge_replay import InterruptionEvent, replay, validate_interruption
 from .bridge_timing import FIXTURE, FIXTURE_SHA256
 from .p0_closure import PILOT_DIR, build_p0_closure, validate_inactive_p1_ledger
 
 
-_BASE = "0bcaa7c41de9f480e4ea59ece454966495176613"
+_PARENT_COMMIT = "0bcaa7c41de9f480e4ea59ece454966495176613"
 _CLOSURE_SHA256 = "67a156f1edb27abd9ee2c9b9dd0cd3342c6a32c12fbbe01d9df42e83e4d8eff3"
 _P1_SHA256 = "1f43a927236fcc50790456e94f8a501c989d09c67e0b4e6a783f0689ce1793d9"
 _CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
@@ -54,7 +57,7 @@ def build_ledger():
             "bridge schedules changed")
     sources = [*Path(__file__).parent.glob("bridge*.py"), *_ROOT.glob("tests/test_track_b_bridge*.py"),
                _ROOT / "scripts/track_b/verify_bridge_b255_offline.py"]
-    sources.extend(Path(__file__).parent / name for name in ("p0_closure.py", "remote_pilot.py"))
+    sources.extend(Path(__file__).parent / name for name in ("p0_closure.py", "remote_pilot.py", "p1_planning.py"))
     hashes = {str(p.relative_to(_ROOT)): sha256(_read(p)).hexdigest() for p in sorted(sources)}
     require(list(CAPS.items()) == [("B1", 90), ("B2", 110), ("B3", 110), ("B4", 90)],
             "changed block funding")
@@ -76,9 +79,23 @@ def build_ledger():
         parent_certificates=closure["certificates"], calibration_sha256=CALIBRATION_SHA256,
         chamber_id=closure["chamber_id"], config=closure["config"], config_version=closure["config_version"],
         sdk_version="1.0.0", codebase_version=closure["codebase_version"], interactive=True,
-        source_commit=_BASE, source_sha256=hashes, plan_fixture_sha256=FIXTURE_SHA256,
+        parent_commit=_PARENT_COMMIT, source_sha256=hashes, executable_bundle_sha256=digest(hashes),
+        reviewed_commit_bound_externally=True, plan_fixture_sha256=FIXTURE_SHA256,
         plan_sha256={name: digest(plan) for name, plan in schedules.items()},
     )
+
+
+def bind_executable_commit(ledger: dict, commit_sha: str) -> MappingProxyType:
+    """Snapshot an externally reviewed commit without changing the ledger it binds."""
+    require(type(commit_sha) is str and re.fullmatch(r"[0-9a-f]{40}", commit_sha), "invalid reviewed commit")
+    sources = ledger.get("source_sha256")
+    require(ledger.get("parent_commit") == _PARENT_COMMIT and ledger.get("reviewed_commit_bound_externally") is True
+            and isinstance(sources, dict) and sources
+            and all(type(v) is str and re.fullmatch(r"[0-9a-f]{64}", v) for v in sources.values())
+            and ledger.get("executable_bundle_sha256") == digest(sources), "invalid source binding")
+    return MappingProxyType(dict(ledger_sha256=digest(ledger), parent_commit=_PARENT_COMMIT,
+                                 executable_bundle_sha256=ledger["executable_bundle_sha256"],
+                                 source_sha256=MappingProxyType(dict(sources)), reviewed_commit=commit_sha))
 
 
 def refuse_live(ledger):
@@ -113,6 +130,7 @@ def _screen_evidence(screen):
     private = screen["private"]
     parts = private["raw"]
     require(isinstance(parts, list), "invalid raw request list")
+    require(type(screen["received"]) is int and len(parts) == screen["received"], "missing sealed request envelope")
     hashes = []
     rows = []
     for q, part in enumerate(parts):
@@ -121,10 +139,22 @@ def _screen_evidence(screen):
         hashes.append(digest(part["rows"]))
         require(hashes[-1] == part["sha256"], "changed request payload")
         rows.extend(part["rows"])
-    return dict(raw_sha256=digest(rows), row_count=len(rows),
+    return dict(raw_sha256=digest(rows), row_count=len(rows), planned=screen["planned"],
+                attempted=screen["attempted"], received=screen["received"],
                 request_counts=[len(part["rows"]) for part in parts], request_sha256=hashes,
                 timing=private["timing"], timing_sha256=digest(private["timing"]),
                 boundaries=private["boundaries"], screen_sha256=digest(screen))
+
+
+def _check_day_metadata(report, block, count):
+    """Day-only projections may carry only consistent, complete replay metadata."""
+    expected = dict(**HOLDS, name=block, stopped=False, planned=count, attempted=count, received=count,
+                    retries=0, missing_sweeps=[], diagnostic_reached=False, prefix_decision_required=False)
+    require(report.keys() <= DAY_FIELDS | expected.keys() | {"private", "public"}
+            and ("private" in report) == ("public" in report), "unknown or partial day evidence")
+    for key in report.keys() & expected.keys():
+        value = expected[key]
+        require(type(report[key]) is type(value) and report[key] == value, "contradictory day metadata")
 
 
 def verify_day_receipts(receipts, b2, b3):
@@ -138,6 +168,9 @@ def verify_day_receipts(receipts, b2, b3):
                 and receipt["block"] == receipt["plan_name"] == block
                 and receipt["plan_sha256"] == digest(plan)
                 and receipt["reconciled"] is receipt["passed"] is True
+                and all(type(receipt[k]) is int and receipt[k] == len(plan)
+                        for k in ("planned", "attempted", "received"))
+                and not {"interruption", "transport_diagnostic"} & receipt.keys()
                 and receipt["prior_receipt_sha256"] == (None if prior is None else prior["receipt_sha256"])
                 and receipt["request_counts"] == [sum(n for op, n, _ in req if op == "MSR") for req in plan]
                 and len(receipt["request_sha256"]) == len(plan)
@@ -147,12 +180,13 @@ def verify_day_receipts(receipts, b2, b3):
         if prior is None:
             require(receipt["conditioning_screen_passed"] is True, "missing B1 prerequisite")
         else:
+            _check_day_metadata(report, block, len(plan))
             require(_utc(receipt["when"]) > _utc(prior["when"])
                     and receipt["wallet_before"] == prior["wallet_after"]
                     and receipt["plan_sha256"] == report["plan_sha256"]
                     and receipt["raw_sha256"] == report["raw_sha256"]
                     and receipt["day_sha256"] == day_digest(report), "unbound day result")
-            if report.keys() & {"private", "public", "raw", "requests", "screen"}:
+            if "private" in report:
                 evidence = _screen_evidence(report)
                 require(all(receipt[key] == value for key, value in evidence.items()),
                         "unbound replay evidence")
@@ -238,14 +272,14 @@ class DryRunJournal:
             self._append(state, *commit)
             return previous[block]
 
-    def reconcile(self, block, *, wallet_after: int, charge: int, refund: int, passed: bool,
-                  rows: list, plan_name: str, timing=None, screen=None):
+    def reconcile(self, block, *, wallet_after: int | None = None, charge: int | None = None,
+                  refund: int | None = None, passed: bool, rows: list, plan_name: str, timing=None, screen=None,
+                  interruption: InterruptionEvent | dict | None = None, opening_uncertain: bool = False):
         """Recompute the submitted screen against the exact received envelopes and timing."""
-        from .bridge_replay import replay
-
         with self._locked() as (state, *commit):
             row = state["records"].get(block)
             require(row and not row["reconciled"] and state["frozen"], "missing or consumed intent")
+            require(opening_uncertain is False, "unresolved opening")
             require(type(passed) is bool and all(type(v) is int for v in (charge, refund, wallet_after))
                     and charge == row["cap"] and 0 <= refund <= charge
                     and wallet_after == row["wallet_before"] - charge + refund, "unreconciled transactions")
@@ -254,10 +288,15 @@ class DryRunJournal:
             require(plan_name in choices, "wrong order or shadow branch")
             require(isinstance(timing, dict) and isinstance(screen, dict),
                     "missing screen or timing evidence")
-            actual = replay(plan_name, rows, load_knots(_CALIBRATION), timing=timing)
+            event = validate_interruption(plan_name, interruption) if interruption is not None else None
+            actual = replay(plan_name, rows, load_knots(_CALIBRATION), timing=timing, interruption=event)
             evidence = _screen_evidence(actual)
             require(actual["passed"] is passed and evidence["screen_sha256"] == digest(screen),
                     "screen does not match received evidence")
+            if event is not None:
+                private = actual["private"]
+                require(not passed and "interruption" in private, "interruption was not reached")
+                row.update(interruption=private["interruption"], transport_diagnostic=private["transport_diagnostic"])
             prior = {"B2": "B1", "B3": "B2", "B4": "B3"}.get(block)
             row.update(reconciled=True, wallet_after=wallet_after, charge=charge, refund=refund,
                        net_debit=charge-refund, passed=passed, plan_name=plan_name,

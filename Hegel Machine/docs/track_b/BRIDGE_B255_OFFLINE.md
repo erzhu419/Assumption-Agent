@@ -1,21 +1,27 @@
-# Turn 19 offline review
+# Turn 20 offline review
 
 `TRACKB-BRIDGE-B255-v1` is an engineering rehearsal. Its ledger authorizes zero credits. No result qualifies a reset, a reference population, a controller, or P1. P0 remains closed. The recorded balance of 484 is historical. No balance query, session, purchase, or live command is part of this tool.
 
 ## Reproduce the review
 
-Run from the worktree root with the local Track B environment, original Turn 18 attachments, and both sealed archive mirrors available.
+Run from the worktree root with the local Track B environment, original Turn 18 and 19 attachments, and both sealed archive mirrors available. Live B1 and all successors remain on HOLD.
 
 ```bash
 export PYTHONDONTWRITEBYTECODE=1
-export PYTHONPATH="Hegel Machine/src:Hegel Machine/scripts"
+export PYTHONPATH="src:scripts:tests"
 export PYTEST_ADDOPTS="-p no:cacheprovider"
 PY=/home/erzhu419/.venvs/trackb/bin/python
-REF=workflow/02_p0_pilot/attachments_gpt_trackb_r18/TrackB_Turn18_Bridge_Contract_extracted
-PYTHONPATH="$PYTHONPATH:Hegel Machine/tests" "$PY" -W error "$REF/selector_probes.py"
+PILOT="$PWD/workflow/02_p0_pilot"
+REF="$PILOT/attachments_gpt_trackb_r18/TrackB_Turn18_Bridge_Contract_extracted"
+PROBES="$PILOT/attachments_gpt_trackb_r19/TrackB_Turn19_Probes.py"
+cd "Hegel Machine"
+"$PY" -W error "$PROBES"
+"$PY" -W error "$PROBES" --calibration "$PILOT/live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
+"$PY" -W error "$PROBES" --calibration "$PILOT/live_lt_aeon_dlpv_c3_v5/pilot_calibration.json"
+"$PY" -W error "$REF/selector_probes.py"
 "$PY" -W error "$REF/check_estimates.py"
-"$PY" -W error "Hegel Machine/scripts/track_b/verify_bridge_b255_offline.py"
-/home/erzhu419/.venvs/trackb/bin/pytest -W error -p no:cacheprovider "Hegel Machine/tests"/test_track_b*.py
+"$PY" -W error scripts/track_b/verify_bridge_b255_offline.py
+/home/erzhu419/.venvs/trackb/bin/pytest -W error tests/test_track_b*.py
 ```
 
 The verifier has no launch flags. It checks the P0 closure, P1 hold, certificates, 68 custody files, archive mirrors, and exact L2 calibration bytes before publishing to `workflow/02_p0_pilot/bridge_b255/`. It recomputes source pins at the end. A nonzero exit means the new rehearsal did not verify. The last published summary can still describe an earlier run.
@@ -35,16 +41,22 @@ The verifier has no launch flags. It checks the P0 closure, P1 hold, certificate
 
 The fixture digest covers the original indented JSON bytes. Wire and row digests use compact, key-sorted JSON with list order preserved. The summary is published last and hashes the other files. Repeating the command with identical source and evidence produces identical artifact bytes. A test edit changes the ledger and order commitment digests.
 
+The ledger identifies `0bcaa7c41de9f480e4ea59ece454966495176613` as `parent_commit`. Its `executable_bundle_sha256` hashes the source map, including `p1_planning.py`. After external review, `bind_executable_commit(ledger, commit_sha)` binds the reviewed SHA to the ledger, parent, bundle and a snapshot of the source map. The manifest and its nested map are read-only. Use `canonical(manifest)` for the JSON bytes. The verifier never infers a reviewed commit from the checkout.
+
 The dry journal charges full synthetic gross at intent and freezes until successful reconciliation. Each negative rehearsal starts a fresh counterfactual journal and stops at its designated block. No journal modifies the inactive ledger. The nominal 400 gross would need a 471 funded envelope. Neither the 71 contingency credits nor the 13 outside that envelope are available for another booking.
 
-The verifier groups observations into one list per response before injecting failures. Replay seals each complete response before checking embedded IDs, column identity, finite measurements, and clock order. A flat fixture of ambiguous length stops at the first boundary and retains the full input under `unpartitioned_payload`. Repricing uses the highest of the previous floor, supplied metadata, and rates inferred from device timestamps, ordered writes, motor travel, and request wall time.
+Replay counts planned requests, attempts and received envelopes separately. It seals each reached response before checking rows or request timing. `[]` means no response and `[[]]` means one empty response. An ambiguous nonempty flat fixture stops at the first boundary and retains the input under `unpartitioned_payload`. Admission charges preopening and boot once, rejects a higher duplicate boot observation and reserves remaining host work and cleanup against both deadlines. Repricing retains the highest supplied or inferred timing floors.
 
-Reconciliation requires both the exact timing record and the original replay result. It recomputes the screen and records the response lengths, digests and timing boundaries. Supply the journal's `records` as the `receipts` argument to `evaluate_days`. The two-day flag requires a successful B1 and separate, linked B2 and B3 receipts matching the evaluated rows and schedules.
+Each received envelope must have a matching sealed record. Malformed readings such as finite NumPy scalars, arrays, decimals and missing-value sentinels carry a `__custody_type__` tag and a JSON value. A JSON round trip preserves their rejection and the screen digest. Nonfinite floating-point readings retain their string representation.
+
+Reconciliation replays the received prefix with the recorded timing and any sanitized R56 `InterruptionEvent` for open, request or close. A request interruption excludes that envelope and its successors. After all expected envelopes arrive, a close interruption remains in the receipt even if the last response or its timing fails validation. Reconciliation verifies the full screen digest. A known charge, refund and balance can settle a failed attempt while progression stays frozen across restarts. Uncertain openings and unknown transactions remain unresolved.
+
+Before publication the verifier reloads all eight screen/private/public file sets, matches each full replay to its receipt and repeats the two-day evaluation. Synthetic debits stay in receipts and summary screens. Supply the journal's `records` as `receipts` to `evaluate_days`. The two-day flag requires a successful B1 and linked B2 and B3 receipts. Reduced day reports reject unknown fields and contradictory replay metadata.
 
 ## Interpret the screens
 
 * B1 uses all six signed, adjacent comparisons. A point-screen pass leaves washout unknown.
-* B2 and B3 use immutable B255 knots from the original failed L2 calibration. The synthetic fixture constructs consistent IR and VIS readings for a code check. This construction provides no independent evidence of predictive accuracy. The evaluator freezes predictions before matching nominal outcomes. Reported intervals retain crossed-floor uncertainty for mistaken decisions. Two-day comparisons require separate journal entries on distinct Zurich dates at least 24 hours apart.
+* B2 and B3 use immutable B255 knots from the original failed L2 calibration. The synthetic fixture provides no independent evidence of predictive accuracy. The evaluator freezes predictions before matching nominal outcomes. Each first sweep checks intended-action error by state and weight at K=1 and 12. A breach stops before request two and records `D_lock_partial` and the missing sweep. Only both sweeps can establish `D_lock`, including all cross-sweep checks. Two-day comparisons require separate journal entries on distinct Zurich dates at least 24 hours apart.
 * B4 uses a fixed A− stress and a deterministic rehearsal seed. Only the prefix and assigned diagnostic VIS readings enter the public projection. The policy commits once per arm. Each objective uses differences within a request. The wall sensitivity includes the full locked feedback request. The shadow audit demonstrates that merging the prefix and diagnostic can expose a failed path to the probe. Cost equality is unavailable if either path lacks measurements.
 * Device rows, wall timing metadata, dates and wallet receipts are synthetic. The verifier times local parsing, checking, policy decisions and custody writes. It records whether these fit the fixed host budgets. It omits variable runtime samples from reproducible files. Neither SDK serialization nor the 118 estimator comparisons establish server acceptance, latency or hardware safety.
 
@@ -52,7 +64,13 @@ Reconciliation requires both the exact timing record and the original replay res
 
 The versioned B255 selector validates a single qualification record against every supplied copy and requires affirmative evidence at its source. A fresh fingerprint cannot remove an acquisition hold. Historical 35° and 45° replay retains the original fingerprint format.
 
+The selector recomputes mode-specific cycle bounds, normalized remedy errors and minimum trial separation when the underlying measurements are supplied. Errors and censoring bounds must stay below 0.040, and conditional bias, switch transients and cycle bounds below 0.010. L3 separation must exceed its envelope and the chosen primitive must meet accuracy and signal-dependent gap limits. Nested certificates must preserve active B255 scope through lists and tuples. Historical parent illumination remains separate.
+
+Each L4 arm must cover recorded submissions and mandatory time for remaining operations. Setup must exceed washout, each batch must exceed request overhead and restoration must take positive time. The selector apportions measured VIS device time exactly across deliveries and counts it once within service time. Equality with the combined minimum is permitted only for a fully recorded arm that exceeds the physical lower bound.
+
 Each stress must supply exact common-denominator joint, completion, calendar and admission counts, with full-data joint successes or both endpoints. A count summary carries `replicates` and `successes` or the simulator's `hits`. Duplicate counts, rates and intervals must agree. Raw endpoints use the full trial universe. Explicit `endpoint_basis="completed"` uses the completion count for the endpoint intersection. All five regenerated null cells and their reported maximum are mandatory.
+
+When full-data joint hits are implicit, raw endpoint hits L and U, completions C and joint successes J among N trials must satisfy `max(0, L + U + C - 2N) <= J <= min(L, U, C)`. Only calendars with initial losses can consume reserve slots, and each exhausted calendar consumes its full allocation. Broken bookings limit retained four-session blocks in adaptive designs. Locked designs count complete pairs within each booking, including the completed prefix of an interrupted booking. Nonzero retained effects require at least one feasible matched unit even if the unit count is omitted. Booking failure fractions must equal integer counts divided by total bookings. When every calendar fits, its 95th percentile duration cannot exceed the sum of booking caps. Resampling units and cluster counts follow the design and stress.
 
 The production selector rejects denominators above one billion before evaluating quantiles. The one-sided 95% Clopper–Pearson limits must establish power of at least 0.80 and maximum null rejection probability of at most 0.055. Direct binomial upper- and lower-tail tests must agree with the corresponding limits. The selector rejects nonfinite results and reprices any supplied `cost`, `cost_model` or `budget` against the frozen design.
 

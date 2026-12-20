@@ -1,12 +1,15 @@
 """Turn 19 raw measurement custody, B1 clocks and crossed geometry."""
 
+from decimal import Decimal
+import json
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from hegel_machine.track_b import bridge_b255 as bridge, bridge_eval as evaluator
-from hegel_machine.track_b.bridge_replay import replay, request_envelopes
+from hegel_machine.track_b.bridge_replay import _snapshot, fixture_timing, replay, request_envelopes
 from hegel_machine.track_b.p0_closure import PILOT_DIR
 
 
@@ -16,6 +19,31 @@ def knots():
     if not path.is_file():
         pytest.skip("Requires sealed C3-v2 knots")
     return evaluator.load_knots(path)
+
+
+@pytest.mark.parametrize("metadata", [{}, {"requests": []}, {"requests": None}, {"requests": [{}]},
+                                        {"requests": [{}, {}]}])
+def test_b1_missing_or_malformed_request_timing_keeps_the_entire_response(knots, metadata):
+    clock = fixture_timing("B1")
+    del clock["requests"]
+    clock.update(metadata)
+    rows = bridge.simulate_rows("B1", knots)
+    result = replay("B1", [rows], knots, timing=clock)
+    assert result["stopped"] and not result["passed"]
+    assert result["planned"] == result["attempted"] == result["received"] == 1
+    record, = result["private"]["raw"]
+    assert len(record["rows"]) == 228
+    assert record == dict(request=0, rows=rows, sha256=bridge.digest(rows))
+
+
+@pytest.mark.parametrize("envelopes", [[], [[]]])
+def test_no_response_and_one_empty_response_have_distinct_custody(envelopes):
+    result = replay("B1", envelopes, {})
+    assert result["stopped"] and not result["passed"]
+    assert result["planned"] == result["attempted"] == 1
+    assert result["received"] == len(envelopes)
+    assert "unpartitioned_payload" not in result["private"]
+    assert result["private"]["raw"] == [dict(request=0, rows=[], sha256=bridge.digest([]))] * len(envelopes)
 
 
 @pytest.mark.parametrize("column,invalid", [
@@ -37,11 +65,14 @@ def test_p1_05_invalid_prefix_readback_is_sealed_and_stops_before_diagnostic(kno
     assert record["rows"][5][column] == (invalid if math.isfinite(invalid) else str(invalid))
 
 
-@pytest.mark.parametrize("invalid,stored", [
+@pytest.mark.parametrize("invalid,payload", [
     (np.float64("nan"), "nan"), (np.float64("inf"), "inf"), (np.float64("-inf"), "-inf"),
-    (np.int64(42), 42), (np.float32(12.5), 12.5), (np.bool_(True), True),
+    (np.int64(42), 42), (np.float32(12.5), 12.5), (np.float64(2.), 2.), (np.bool_(True), True),
+    (pd.NA, None), (np.ma.masked, None), (Decimal("12.500"), "12.500"),
+    (b"\x00\xff", "00ff"), (bytearray(b"\xff"), "ff"), (np.array([1., np.nan]), [1., "nan"]),
+    ({1, 2}, "set"),
 ])
-def test_p1_b_numpy_prefix_keeps_all_received_rows_without_repairing_input(knots, invalid, stored):
+def test_p1_b_numpy_prefix_keeps_all_received_rows_without_repairing_input(knots, invalid, payload):
     name = bridge.pair_name(True, 332)
     rows = bridge.simulate_rows(name, knots)
     rows[5]["angle_1"] = invalid
@@ -49,11 +80,37 @@ def test_p1_b_numpy_prefix_keeps_all_received_rows_without_repairing_input(knots
     assert result["received"] == 1 and result["diagnostic_reached"] is False
     assert result["passed"] is False and result["public"] == {}
     record, = result["private"]["raw"]
+    stored = payload if isinstance(invalid, np.floating) and not np.isfinite(invalid) else {
+        "__custody_type__": f"{type(invalid).__module__}.{type(invalid).__qualname__}", "value": payload,
+    }
     expected = rows[:5] + [dict(rows[5], angle_1=stored)]
     assert record == dict(request=0, rows=expected, sha256=bridge.digest(expected))
-    assert type(record["rows"][5]["angle_1"]) is type(stored)
     assert rows[5]["angle_1"] is invalid
-    bridge.canonical(result)
+    sealed = json.loads(bridge.canonical(result["private"]["raw"]))
+    restored = replay(name, [entry["rows"] for entry in sealed], knots)
+    assert restored == result and bridge.digest(restored) == bridge.digest(result)
+
+
+def test_malformed_payload_keeps_mixed_keys_and_does_not_stringify_objects():
+    class Opaque:
+        @property
+        def __class__(self):
+            raise TypeError("unexpected introspection")
+
+        def __repr__(self):
+            raise AssertionError("custody must never stringify arbitrary objects")
+
+        __str__ = __repr__
+
+    payload = {1: Opaque(), "1": np.int64(7)}
+    payload["loop"] = payload
+    sealed = _snapshot(payload)
+    assert sealed["__custody_type__"] == "builtins.dict"
+    entries = dict(sealed["value"])
+    assert entries[1]["value"] == Opaque.__qualname__
+    assert entries["1"] == {"__custody_type__": "numpy.int64", "value": 7}
+    assert entries["loop"] == {"__custody_type__": "builtins.dict", "value": "<cycle>"}
+    assert _snapshot(json.loads(bridge.canonical(sealed))) == sealed
 
 
 def test_p1_05_measured_and_standard_readbacks_share_pilot_schema(knots):

@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 from statistics import fmean, median
+from types import MappingProxyType
 
 PROTOCOL = "TRACKB-BRIDGE-B255-v1"
 C, D, B, F, H = -17, 451, 332, 267, 18
@@ -43,7 +44,8 @@ HOLDS = dict(washout_s=None, reset_qualified=False, qualified_for_p1=False,
 
 
 def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False,
+                      default=lambda v: dict(v) if type(v) is MappingProxyType else json.JSONEncoder().default(v)).encode()
 
 
 def digest(value):

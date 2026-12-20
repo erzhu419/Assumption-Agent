@@ -101,14 +101,13 @@ def _scenario(stage, ledger, order, knots, fail_at=None):
         if block == "B3" and trial["passed"]:
             screens["two_day"] = evaluate_days(days["B2"], days["B3"], receipts=journal.snapshot()["records"])
             require(screens["two_day"]["passed"], "failed two-day screen")
-        private = trial.pop("private")
-        public = trial.pop("public")
-        private["synthetic_wallet_debit"] = receipt["net_debit"]
         screens[block] = dict(passed=trial["passed"], name=name, requests=trial["received"],
+                              synthetic_wallet_debit=receipt["net_debit"],
                               raw_sha256=receipt["raw_sha256"], host_bound_s=host_allowance(name))
         if fail_at is None or fail_at == block:
             prefix = block if fail_at is None else f"failure_{block}"
-            for field, value in (("private", private), ("screen", trial), ("public", public)):
+            screen_out = {k: v for k, v in trial.items() if k not in ("private", "public")}
+            for field, value in (("private", trial["private"]), ("screen", screen_out), ("public", trial["public"])):
                 filename = f"{prefix}_{field}.json"
                 files[filename] = _write(stage / filename, value)
         # Persist the tested ceiling only. Runtime sampling noise cannot alter a successful manifest.
@@ -120,6 +119,24 @@ def _scenario(stage, ledger, order, knots, fail_at=None):
             and state["gross_reserved"] == ledger["blocks"][fail_at or "B4"]["cumulative_cap"],
             "rehearsal exceeded intended gross")
     return dict(screens=screens, journal=state, files=files)
+
+
+def _verify_exports(directory, success, failures):
+    """Reconstruct all eight sealed screens from the exact files about to be published."""
+    records = success["journal"]["records"]
+    days = {}
+    for block in CAPS:
+        failed = failures[block]["journal"]["records"][block]
+        for prefix, receipt in ((block, records[block]), (f"failure_{block}", failed)):
+            screen, private, public = (json.loads((directory / f"{prefix}_{part}.json").read_bytes())
+                                       for part in ("screen", "private", "public"))
+            full = dict(screen, private=private, public=public)
+            require(digest(full) == receipt["screen_sha256"], f"changed {prefix} export")
+            if prefix in ("B2", "B3"):
+                days[block] = full
+    combined = evaluate_days(days["B2"], days["B3"], receipts=records)
+    require(combined.get("b255_evaluator_screen_passed") is True
+            and combined == success["screens"]["two_day"], "published days failed receipt verification")
 
 
 def verify():
@@ -144,12 +161,13 @@ def verify():
             files[filename] = _write(stage / filename, value)
         success = _scenario(stage, ledger, order, knots)
         failures = {block: _scenario(stage, ledger, order, knots, block) for block in CAPS}
+        _verify_exports(stage, success, failures)
         for run in (success, *failures.values()):
             files.update(run.pop("files"))
         summary = dict(**HOLDS, bridge_protocol=PROTOCOL, synthetic=True, transport=False, spend=0,
                        order=order, prefix_decision_required=True, q4_accepted=False,
                        timing_comparisons=timing["comparisons"], positive=success, negative=failures,
-                       host_allowances_verified=True, rehearsal_passed=True, sha256=files)
+                       host_allowances_verified=True, round_trip_verified=True, rehearsal_passed=True, sha256=files)
         require(digest(ledger) == digest(build_ledger()), "preflight changed during rehearsal")
         _write(stage / "rehearsal_summary.json", summary)
         # Publish the summary last. A partial replacement cannot verify against its hashes.

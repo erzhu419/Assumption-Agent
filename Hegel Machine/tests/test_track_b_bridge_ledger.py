@@ -2,17 +2,20 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from hegel_machine.track_b import bridge_b255 as bridge, bridge_ledger as book
 from hegel_machine.track_b.bridge_eval import evaluate_day, evaluate_days, load_knots
-from hegel_machine.track_b.bridge_replay import fixture_timing, replay, request_envelopes
+from hegel_machine.track_b.bridge_replay import fixture_timing, interruption_event, replay, request_envelopes
 
 DAY = datetime(2026, 12, 20, 10, tzinfo=UTC)
 CAPS = (90, 110, 110, 90)
@@ -69,6 +72,52 @@ def test_ledger_pins_sources_and_preserves_all_holds(ledger):
     for value in (False, True, 1, None):
         with pytest.raises(PermissionError):
             book.refuse_live(dict(ledger, authorized=value))
+
+
+def test_executable_commit_is_a_separate_binding_to_the_actual_bundle(ledger):
+    assert ledger["parent_commit"] == "0bcaa7c41de9f480e4ea59ece454966495176613"
+    assert "source_commit" not in ledger and "reviewed_commit" not in ledger
+    assert ledger["reviewed_commit_bound_externally"] is True
+    sources = ledger["source_sha256"]
+    assert "src/hegel_machine/track_b/p1_planning.py" in sources
+    for relative, key in sources.items():
+        assert sha256((book._ROOT / relative).read_bytes()).hexdigest() == key
+    assert ledger["executable_bundle_sha256"] == bridge.digest(sources)
+    commit = "ab09" * 10
+    original = bridge.digest(ledger)
+    expected = dict(ledger_sha256=original, parent_commit=ledger["parent_commit"],
+                    executable_bundle_sha256=bridge.digest(sources), source_sha256=sources.copy(),
+                    reviewed_commit=commit)
+    manifest = book.bind_executable_commit(ledger, commit)
+    assert manifest == expected == book.bind_executable_commit(ledger, commit)
+    encoded = json.dumps(expected, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    assert bridge.canonical(manifest) == encoded
+    source_key = "src/hegel_machine/track_b/p1_planning.py"
+    for proxy, key, value in ((manifest, "reviewed_commit", "0" * 40), (manifest["source_sha256"], source_key, "0" * 64)):
+        assert type(proxy) is MappingProxyType
+        with pytest.raises(TypeError):
+            proxy[key] = value
+        with pytest.raises(TypeError):
+            dict.__setitem__(proxy, key, value)
+        with pytest.raises(AttributeError):
+            proxy.update({key: value})
+        with pytest.raises(AttributeError):
+            proxy.clear()
+    # On CPython 3.12 mappingproxy inherits object.__init__, which ignores these arguments.
+    manifest.__init__(reviewed_commit="b" * 40)
+    manifest["source_sha256"].__init__({source_key: "0" * 64})
+    assert bridge.canonical(manifest) == encoded
+    assert bridge.digest(manifest) == sha256(encoded).hexdigest()
+    with pytest.raises(TypeError):
+        bridge.canonical(MappingProxyType({"other": object()}))
+    assert bridge.digest(ledger) == original
+    for bad in (None, True, commit.upper(), commit[:-1], commit + "0", "g" * 40, commit + "\n"):
+        with pytest.raises(ValueError, match="commit"):
+            book.bind_executable_commit(ledger, bad)
+    sources.clear()
+    assert manifest == expected
+    with pytest.raises(ValueError, match="binding"):
+        book.bind_executable_commit(ledger, commit)
 
 
 def test_changed_funding_order_and_custody_refused(ledger, directory, monkeypatch):
@@ -158,6 +207,89 @@ def test_failed_or_unreconciled_intent_never_advances(journal):
     with pytest.raises(ValueError):
         journal.begin("B2", wallet=484, when=DAY + timedelta(days=1), fresh=True)
     assert journal.snapshot()["gross_reserved"] == 90
+
+
+@pytest.mark.parametrize("case,attempted,counts", [
+    ("no_response", 1, []), ("empty_response", 1, [0]), ("missing_clock", 1, [228]),
+    ("malformed_row", 1, [228]), ("boot_conflict", 1, [228]),
+    ("open", 0, []), ("request", 1, []), ("close", 1, [228]),
+])
+def test_failed_b1_reconciles_exact_seals_and_stays_frozen_after_restart(journal, case, attempted, counts):
+    knots = load_knots(book._CALIBRATION)
+    parts = request_envelopes("B1", bridge.simulate_rows("B1", knots))
+    timing = fixture_timing("B1")
+    event = None
+    if case == "empty_response":
+        parts = [[]]
+    elif case == "missing_clock":
+        timing["requests"] = []
+    elif case == "malformed_row":
+        del parts[0][17]["vis_3"]
+    elif case == "boot_conflict":
+        timing["requests"][0]["observed"]["boot"] = 40.
+    elif case in ("open", "request", "close"):
+        event = interruption_event("B1", TimeoutError("unsealed text"), phase=case,
+                                   request=0 if case == "request" else None, elapsed_s=1.25)
+    journal.begin("B1", wallet=484, when=DAY, fresh=True)
+    screen = replay("B1", [] if case == "no_response" else parts, knots, timing=timing, interruption=event)
+    assert not screen["passed"] and screen["stopped"] and screen["loss_interval"] == [0., 1.]
+    assert not screen.get("conditioning_screen_passed")
+    assert (screen["planned"], screen["attempted"], screen["received"]) == (1, attempted, len(counts))
+    assert [len(p["rows"]) for p in screen["private"]["raw"]] == counts
+    args = dict(wallet_after=394, charge=90, refund=0, rows=parts[:len(counts)], plan_name="B1",
+                timing=timing, screen=json.loads(bridge.canonical(screen)))
+    with pytest.raises(ValueError, match="screen"):
+        journal.reconcile("B1", **args, passed=True, interruption=event)
+    if event:
+        with pytest.raises(ValueError, match="screen"):
+            journal.reconcile("B1", **args, passed=False)
+    receipt = journal.reconcile("B1", **args, passed=False, interruption=event)
+    assert receipt["request_counts"] == counts and receipt["screen_sha256"] == bridge.digest(screen)
+    assert receipt["request_sha256"] == [bridge.digest(p) for p in args["rows"]]
+    assert receipt["reconciled"] and not receipt["passed"] and not receipt["conditioning_screen_passed"]
+    assert (receipt["charge"], receipt["refund"], receipt["wallet_after"]) == (90, 0, 394)
+    if event:
+        assert receipt["interruption"] == screen["private"]["interruption"]
+        assert receipt["transport_diagnostic"] == event.diagnostic
+        assert "unsealed text" not in json.dumps(receipt)
+    else:
+        assert "interruption" not in receipt and "transport_diagnostic" not in receipt
+    reopened = book.DryRunJournal(journal.directory, journal.ledger, journal.order)
+    state = reopened.snapshot()
+    assert state["frozen"] and state["wallet"] == 394 and state["records"] == {"B1": receipt}
+    assert state["gross_reserved"] == 90
+    with pytest.raises(ValueError):
+        reopened.begin("B2", wallet=394, when=DAY + timedelta(days=1), fresh=True)
+    with pytest.raises(ValueError):
+        reopened.reconcile("B1", **args, passed=False, interruption=event)
+
+
+def test_interrupted_reconciliation_refuses_unknown_transactions_and_unverified_events(journal):
+    knots = load_knots(book._CALIBRATION)
+    timing = fixture_timing("B1")
+    screen = replay("B1", [], knots, timing=timing, interruption=(0, TimeoutError()))
+    event = screen["private"]["interruption"]
+    args = dict(wallet_after=394, charge=90, refund=0, passed=False, rows=[], plan_name="B1",
+                timing=timing, screen=screen, interruption=event)
+    journal.begin("B1", wallet=484, when=DAY, fresh=True)
+    initial = journal.snapshot()
+    assert initial["frozen"] and not initial["records"]["B1"]["reconciled"]
+    altered = deepcopy(event)
+    altered["diagnostic"]["private"]["body"] = "unsealed"
+    for bad in (TimeoutError(), (0, TimeoutError()), altered, dict(event, request=1)):
+        with pytest.raises(ValueError):
+            journal.reconcile("B1", **dict(args, interruption=bad))
+    for key in ("charge", "refund", "wallet_after"):
+        for value in (None, False, float(args[key]), args[key]+1):
+            with pytest.raises(ValueError, match="transactions"):
+                journal.reconcile("B1", **dict(args, **{key: value}))
+        with pytest.raises(ValueError, match="transactions"):
+            journal.reconcile("B1", **{k: v for k, v in args.items() if k != key})
+    with pytest.raises(ValueError, match="opening"):
+        journal.reconcile("B1", **args, opening_uncertain=True)
+    assert book.DryRunJournal(journal.directory, journal.ledger, journal.order).snapshot() == initial
+    receipt = journal.reconcile("B1", **args)
+    assert receipt["interruption"] == event and receipt["transport_diagnostic"] == event["diagnostic"]
 
 
 def test_false_pass_cannot_release_a_successor(journal):
@@ -265,12 +397,11 @@ def test_p1_b_nonfinite_wall_time_reconciles_as_failed_without_losing_custody(jo
         journal.begin("B2", wallet=394, when=DAY + timedelta(days=1), fresh=True)
 
 
-@pytest.fixture
-def reconciled_days(journal):
+def _reconciled_prefix(journal, blocks):
     knots = load_knots(book._CALIBRATION)
     days, replays = [], []
     wallet = 484
-    for i, block in enumerate(("B1", "B2", "B3")):
+    for i, block in enumerate(blocks):
         journal.begin(block, wallet=wallet, when=DAY + timedelta(days=i), fresh=True)
         rows = bridge.simulate_rows(block, knots)
         envelopes = request_envelopes(block, rows)
@@ -283,6 +414,176 @@ def reconciled_days(journal):
             days.append(evaluate_day(block, rows, knots))
             replays.append(trial)
     return days, replays, journal.snapshot()["records"]
+
+
+@pytest.fixture
+def reconciled_days(journal):
+    return _reconciled_prefix(journal, ("B1", "B2", "B3"))
+
+
+@pytest.mark.parametrize("block,counts", [
+    ("B1", [228]), ("B2", [176, 160]), ("B3", [176, 160]), ("B4", [6, 3, 13, 6, 17]),
+])
+@pytest.mark.parametrize("fault", ["missing_final_timing", "malformed_final_row"])
+def test_close_interruption_and_final_validation_failure_reconcile_together(journal, block, counts, fault):
+    i = tuple(bridge.CAPS).index(block)
+    _, _, prior = _reconciled_prefix(journal, tuple(bridge.CAPS)[:i])
+    wallet = 484 - sum(CAPS[:i])
+    journal.begin(block, wallet=wallet, when=DAY + timedelta(days=i), fresh=True)
+    knots = load_knots(book._CALIBRATION)
+    name = bridge.pair_name(journal.order["probe_first"], bridge.B) if block == "B4" else block
+    parts = request_envelopes(name, bridge.simulate_rows(name, knots))
+    timing = fixture_timing(name)
+    if fault == "missing_final_timing":
+        timing["requests"].pop()
+    else:
+        del parts[-1][-1]["vis_3"]
+    validation = replay(name, parts, knots, timing=timing)
+    assert validation["stopped"] and not validation["passed"]
+    event = interruption_event(name, TimeoutError(), phase="close", elapsed_s=2.5)
+    screen = replay(name, parts, knots, timing=timing, interruption=event)
+    assert screen["stopped"] and not screen["passed"] and screen["loss_interval"] == [0., 1.]
+    assert screen["planned"] == screen["attempted"] == screen["received"] == len(counts)
+    private = screen["private"]
+    assert private["raw"] == validation["private"]["raw"]
+    assert [record["rows"] for record in private["raw"]] == parts
+    assert private["interruption"] == dict(phase="close", request=None, diagnostic=event.diagnostic)
+    assert private["transport_diagnostic"] == event.diagnostic
+    args = dict(wallet_after=wallet-CAPS[i], charge=CAPS[i], refund=0, passed=False, rows=parts,
+                plan_name=name, timing=timing, screen=json.loads(bridge.canonical(screen)))
+    with pytest.raises(ValueError, match="screen"):
+        journal.reconcile(block, **args)
+    receipt = journal.reconcile(block, **args, interruption=event)
+    assert receipt["reconciled"] and not receipt["passed"]
+    assert receipt["request_counts"] == counts and receipt["screen_sha256"] == bridge.digest(screen)
+    assert receipt["request_sha256"] == [bridge.digest(part) for part in parts]
+    assert receipt["interruption"] == private["interruption"] and receipt["transport_diagnostic"] == event.diagnostic
+    if block == "B1":
+        assert screen["conditioning_screen_passed"] is receipt["conditioning_screen_passed"] is False
+    assert (receipt["charge"], receipt["refund"], receipt["wallet_after"]) == (CAPS[i], 0, wallet-CAPS[i])
+    state = book.DryRunJournal(journal.directory, journal.ledger, journal.order).snapshot()
+    assert state["frozen"] and state["wallet"] == wallet-CAPS[i] and state["records"] == prior | {block: receipt}
+
+
+@pytest.mark.parametrize("block,seed,counts", [
+    ("B1", 1, [228]), ("B2", 1, [176, 160]), ("B3", 1, [176, 160]),
+    ("B4", 1, [6, 3, 13, 6, 17]), ("B4", 0, [6, 13, 6, 3, 17]),
+])
+@pytest.mark.parametrize("reading", [
+    np.int64(42), np.float32(12.5), pd.NA, np.ma.masked, Decimal("12.500"), b"\x00\xff", np.array([2, 3]),
+], ids=["int64", "float32", "NA", "masked", "decimal", "bytes", "array"])
+def test_malformed_final_reading_reconciles_from_sealed_json(directory, ledger, block, seed, counts, reading):
+    order = book.order_commitment(ledger, seed)
+    journal = book.DryRunJournal(directory, ledger, order)
+    i = tuple(bridge.CAPS).index(block)
+    _reconciled_prefix(journal, tuple(bridge.CAPS)[:i])
+    wallet = 484 - sum(CAPS[:i])
+    journal.begin(block, wallet=wallet, when=DAY + timedelta(days=i), fresh=True)
+    name = bridge.pair_name(order["probe_first"], bridge.B) if block == "B4" else block
+    knots = load_knots(book._CALIBRATION)
+    parts = request_envelopes(name, bridge.simulate_rows(name, knots))
+    parts[-1][-1]["angle_1"] = reading
+    event = interruption_event(name, TimeoutError(), phase="close")
+    timing = fixture_timing(name)
+    screen = replay(name, parts, knots, timing=timing, interruption=event)
+    assert screen["stopped"] and not screen["passed"]
+    assert screen["received"] == len(screen["private"]["raw"]) == len(counts)
+    assert screen["private"]["transport_diagnostic"] == event.diagnostic
+    stored = json.loads(bridge.canonical(screen))
+    sealed = [entry["rows"] for entry in stored["private"]["raw"]]
+    assert list(map(len, sealed)) == counts
+    restored = replay(name, sealed, knots, timing=timing, interruption=event)
+    assert restored == screen and bridge.digest(restored) == bridge.digest(screen)
+
+    args = dict(wallet_after=wallet-CAPS[i], charge=CAPS[i], refund=0, passed=False,
+                plan_name=name, timing=timing, screen=stored, interruption=event)
+    parts[-1][0]["vis_3"] = 123456
+    with pytest.raises(ValueError, match="screen does not match received evidence"):
+        journal.reconcile(block, **args, rows=parts)
+    assert not journal.snapshot()["records"][block]["reconciled"]
+    receipt = journal.reconcile(block, **args, rows=sealed)
+    assert receipt["screen_sha256"] == bridge.digest(screen)
+    assert receipt["request_counts"] == counts and receipt["row_count"] == sum(counts)
+    assert receipt["request_sha256"] == [bridge.digest(part) for part in sealed]
+    assert receipt["interruption"] == screen["private"]["interruption"]
+    state = book.DryRunJournal(directory, ledger, order).snapshot()
+    assert state["frozen"] and state["records"][block] == receipt
+
+
+def test_receipt_refuses_missing_sealed_envelope():
+    screen = replay("B1", [[]], {})
+    assert screen["received"] == 1
+    screen["private"]["raw"].clear()
+    with pytest.raises(ValueError, match="missing sealed request envelope"):
+        book._screen_evidence(screen)
+
+
+@pytest.mark.parametrize("opening_failure", [True, False])
+def test_close_event_unreached_after_a_failed_open_or_earlier_request(journal, opening_failure):
+    _reconciled_prefix(journal, ("B1",))
+    journal.begin("B2", wallet=394, when=DAY + timedelta(days=1), fresh=True)
+    knots = load_knots(book._CALIBRATION)
+    parts = request_envelopes("B2", bridge.simulate_rows("B2", knots))
+    timing = fixture_timing("B2")
+    if opening_failure:
+        timing["fresh"] = False
+    else:
+        del parts[0][-1]["vis_3"]
+    event = interruption_event("B2", TimeoutError(), phase="close")
+    screen = replay("B2", parts, knots, timing=timing, interruption=event)
+    assert screen["stopped"] and screen["received"] == (0 if opening_failure else 1)
+    assert not screen["private"].keys() & {"interruption", "transport_diagnostic"}
+    with pytest.raises(ValueError, match="interruption was not reached"):
+        journal.reconcile("B2", wallet_after=284, charge=110, refund=0, passed=False,
+                          rows=parts[:screen["received"]], plan_name="B2", timing=timing,
+                          screen=screen, interruption=event)
+    state = journal.snapshot()
+    assert state["frozen"] and not state["records"]["B2"]["reconciled"]
+
+
+def test_late_b4_interruption_reconciles_only_received_prefix_across_restart(journal, reconciled_days):
+    knots = load_knots(book._CALIBRATION)
+    name = bridge.pair_name(journal.order["probe_first"], bridge.B)
+    parts = request_envelopes(name, bridge.simulate_rows(name, knots))
+    timing = fixture_timing(name)
+    timing["requests"] = timing["requests"][:3]
+    journal.begin("B4", wallet=174, when=DAY + timedelta(days=3), fresh=True)
+    screen = replay(name, parts, knots, timing=timing, interruption=(2, TimeoutError()))
+    assert (screen["planned"], screen["attempted"], screen["received"]) == (5, 3, 2)
+    assert screen["stopped"] and not screen["passed"]
+    event = json.loads(bridge.canonical(screen["private"]["interruption"]))
+    reopened = book.DryRunJournal(journal.directory, journal.ledger, journal.order)
+    args = dict(wallet_after=87, charge=90, refund=3, passed=False, rows=parts[:2], plan_name=name,
+                timing=timing, screen=screen)
+    with pytest.raises(ValueError, match="screen"):
+        reopened.reconcile("B4", **args, interruption=interruption_event(name, TimeoutError(), request=1))
+    receipt = reopened.reconcile("B4", **args, interruption=event)
+    assert receipt["request_counts"] == [6, 3] and receipt["raw_sha256"] == bridge.digest(parts[0]+parts[1])
+    assert receipt["screen_sha256"] == bridge.digest(screen)
+    assert receipt["interruption"] == event and receipt["transport_diagnostic"] == event["diagnostic"]
+    state = book.DryRunJournal(journal.directory, journal.ledger, journal.order).snapshot()
+    assert state["wallet"] == 87 and state["gross_reserved"] == 400 and state["frozen"]
+    assert state["records"] == dict(reconciled_days[2], B4=receipt)
+
+
+def test_reduced_days_reject_partial_or_unknown_replay_metadata(reconciled_days):
+    days, replays, records = reconciled_days
+    for i, day in enumerate(days):
+        projected = {k: v for k, v in replays[i].items() if k not in ("private", "public")}
+        pair = list(days)
+        pair[i] = dict(projected, stopped=False, missing_sweeps=[])
+        assert evaluate_days(*pair, receipts=records)["b255_evaluator_screen_passed"]
+        changes = [dict(received=0, stopped=True), dict(stopped=True), dict(stopped=0), dict(received=1),
+                   dict(attempted=1), dict(planned=3), dict(retries=False), dict(retries=1), dict(name="B1"),
+                   dict(failed_sweep=None), dict(D_lock_partial={}), dict(loss_interval=[]),
+                   dict(missing_sweeps=["+1"]), dict(unknown=False), dict(diagnostic_reached=True),
+                   dict(prefix_decision_required=True), dict(private={}), dict(public={})]
+        changes.extend({key: 0} for key in bridge.HOLDS)
+        for changed in changes:
+            pair[i] = dict(day, **changed)
+            result = evaluate_days(*pair, receipts=records)
+            assert not result["passed"] and "provenance" in result["failures"], changed
+            assert "b255_evaluator_screen_passed" not in result
 
 
 @pytest.mark.parametrize("reading", [np.float64("nan"), np.float64("inf"), np.int64(42)])

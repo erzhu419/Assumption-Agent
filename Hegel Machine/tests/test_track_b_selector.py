@@ -1,15 +1,17 @@
-"""Audit P1-1 and P1-2. All calibration and gate evidence here is synthetic."""
+"""Audit P1-1 and P1-2 with synthetic evidence and sealed calibration controls."""
 
 from copy import deepcopy
 from dataclasses import replace
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from hegel_machine.track_b import p1_planning as plan, power_sim as ps
+from hegel_machine.track_b.p0_closure import PILOT_DIR
 from hegel_machine.track_b.protocol import CalibratedModel
 from hegel_machine.track_b.simulator import LightTunnel, Pilot, Reference, pilot_from_calibration
-from test_track_b_r55_r58 import _eligible_example, _selector_evidence
+from test_track_b_r55_r58 import _eligible_example, _selector_evidence, engineering
 
 
 DESIGN = plan.P1Design(plan.ADAPTIVE)
@@ -228,6 +230,389 @@ def test_turn18_evaluator_sources_and_timing_copies_agree(eligible, design):
     assert _accepts(fresh, _evidence(fresh, design), design)
     fresh.diagnostics["calibration"]["L4"]["evaluator_timing"]["device_s"] += .001
     assert not _accepts(fresh, _evidence(fresh, design), design)
+
+
+def _reimport_and_select(eligible, design, **changes):
+    source = deepcopy(eligible.diagnostics["calibration"])
+    for section, fields in changes.items():
+        source[section].update(fields)
+    fresh = pilot_from_calibration(source, seed=42)
+    assert ps.calibration_fingerprint(fresh) != ps.calibration_fingerprint(eligible)
+    return _accepts(fresh, _evidence(fresh, design), design)
+
+
+@pytest.mark.parametrize("fields,ok", [
+    (dict(max_prediction_error=.039999, max_observation_error=.039999,
+          near_extinction_floor_rows={"max_error_bound": .039999}, max_first_obs_error=.039999,
+          max_first_row_error=.039999, max_conditional_bias=-.009999,
+          max_first_obs_conditional_bias=.009999, max_switch_transient=-.009999,
+          cycle_bias_upper95={"A": .009999, "B": 0.}), True),
+    *[({key: .040}, False) for key in ("max_prediction_error", "max_observation_error",
+                                      "max_first_obs_error", "max_first_row_error")],
+    (dict(max_prediction_error=-.001), False),
+    (dict(near_extinction_floor_rows=[]), False),
+    (dict(near_extinction_floor_rows={"max_error_bound": .04}), False),
+    (dict(max_prediction_error=.02, max_observation_error=.021), False),
+    (dict(max_observation_error=.039999, max_first_obs_error=0.), False),
+    (dict(max_prediction_error=.020, max_observation_error=.020, max_first_obs_error=.039), False),
+    (dict(max_prediction_error=.020, max_first_obs_error=.021), False),
+    (dict(max_prediction_error=.020, max_first_row_error=.021), False),
+    (dict(max_prediction_error=.02, near_extinction_floor_rows={"max_error_bound": .021}), False),
+    (dict(max_conditional_bias=.010), False),
+    (dict(max_first_obs_conditional_bias=-.010), False),
+    (dict(max_switch_transient=-.010), False),
+    (dict(cycle_bias_upper95={}), False),
+    (dict(cycle_bias_upper95=[]), False),
+    (dict(cycle_bias_upper95={"A": .009, "B": .010}), False),
+])
+def test_turn20_ir_acquisition_bounds(eligible, design, fields, ok):
+    assert _reimport_and_select(eligible, design, L2=fields) is ok
+
+
+def _archived_calibration(revision):
+    path = PILOT_DIR / f"live_lt_aeon_dlpv_c3_{revision}/pilot_calibration.json"
+    if not path.is_file():
+        pytest.skip(f"Requires sealed C3-{revision} calibration")
+    return json.loads(path.read_bytes())
+
+
+def test_turn20_archived_conditional_bias_overrides_passing_summary(eligible, design):
+    archive = _archived_calibration("v2")["L2"]
+    cells = archive["conditional_bias"]
+    assert max(abs(c["first_obs_bias"]) for c in cells if c["level"] == "B255") == .01017403308363697
+    assert not _reimport_and_select(eligible, design, L2=dict(conditional_bias=cells, max_conditional_bias=.009,
+                                                              max_first_obs_conditional_bias=.009))
+    assert not _reimport_and_select(eligible, design, L2=dict(held_out=archive["held_out"]))
+
+
+@pytest.mark.parametrize("key", ["checks", "held_out"])
+def test_l2_cycle_bias_is_bounded_separately_by_mode(eligible, design, key):
+    from hegel_machine.track_b.remote_pilot import _mean_bound
+
+    rows = _archived_calibration("v2")["L2"]["held_out"]
+    assert len(rows) == 108
+    for row in rows:
+        first = .030 * row["approach"]
+        row.update(bias=first, first_obs_error=first, first_row_errors=[first], observation_errors=[first],
+                   max_error=.030, settled_bias=first, switch_transient=0.)
+    upper = {mode: _mean_bound([r["bias"] for r in rows if r["mode"] == mode]) for mode in "AB"}
+    assert _reimport_and_select(eligible, design, L2={key: rows, "cycle_bias_upper95": upper})
+    assert not _reimport_and_select(eligible, design, L2={key: rows, "cycle_bias_upper95": dict(upper, B=.001)})
+    for mode in "AB":
+        for row in rows:
+            if row["mode"] == mode:
+                first = .039 * row["approach"]
+                row.update(bias=first, first_obs_error=first, first_row_errors=[first], observation_errors=[first],
+                           max_error=.039, settled_bias=first)
+        assert _mean_bound([r["bias"] for r in rows if r["mode"] == mode]) == pytest.approx(.010744905641132793)
+        assert not _reimport_and_select(eligible, design, L2={key: rows, "cycle_bias_upper95": {"A": .009, "B": .009}})
+        assert not _reimport_and_select(eligible, design, L2={key: rows})
+
+
+def test_turn20_held_out_switch_and_bias_are_grouped_by_cell(eligible, design):
+    check = dict(level="B255", angle=0., mode="A", supported=True, max_error=.019,
+                 first_obs_error=.014, switch_transient=.012, first_row_errors=[.014])
+    rows = [check, dict(check, first_obs_error=-.004, switch_transient=-.004)]
+    fields = dict(held_out=rows, max_switch_transient=.004, max_conditional_bias=.005, max_prediction_error=.019)
+    assert _reimport_and_select(eligible, design, L2=fields)
+    for change in (dict(mode="B"), dict(angle=30.), dict(level="G255"), dict(first_obs_error=.020),
+                   dict(first_row_errors=[-.020]), dict(supported=False), dict(switch_transient=.009)):
+        assert not _reimport_and_select(eligible, design, L2=dict(fields, held_out=[check, rows[1] | change]))
+    # The binary mean of .009 and .011 is just below the strict decimal limit.
+    for field in ("first_obs_error", "switch_transient"):
+        pair = [dict(rows[1], **{field: value}) for value in (.009, .011)]
+        assert not _reimport_and_select(eligible, design, L2=dict(held_out=pair))
+
+
+@pytest.mark.parametrize("change", [
+    dict(conditional_bias=[]), dict(conditional_bias={}), dict(conditional_bias=[None]),
+    dict(conditional_bias=[{"first_obs_bias": -.010}]), dict(conditional_bias=[{"bias": .010}]),
+    dict(conditional_bias=[{"switch_transient": .010}]), dict(conditional_bias=[{"max_first_obs_error": .040}]),
+    dict(max_conditional_bias=.007), dict(max_first_obs_conditional_bias=.007), dict(max_switch_transient=.004),
+    dict(max_prediction_error=.018), dict(max_observation_error=.018), dict(max_first_obs_error=.018),
+    dict(checks=[]), dict(checks=[None]), dict(checks=[{"max_error": .01}]),
+    dict(checks=[{"max_error": .010, "switch_transient": .005, "supported": False}]),
+    dict(checks=[{"max_error": .010, "switch_transient": .010}]),
+    dict(checks=[{"max_error": .040, "switch_transient": .005}]),
+    dict(checks=[{"max_error": .021, "switch_transient": .005}]),
+    dict(checks=[{"max_error": .010, "switch_transient": -.006}]),
+])
+def test_turn20_ir_components_obey_physical_and_reported_maxima(eligible, design, change):
+    fields = dict(max_conditional_bias=.008, max_first_obs_conditional_bias=.008, max_switch_transient=.005,
+                  max_observation_error=.020, max_first_obs_error=.020, max_prediction_error=.020,
+                  conditional_bias=[dict(first_obs_bias=-.008, bias=-.008, switch_transient=.005,
+                                         max_first_obs_error=.020)],
+                  checks=[dict(max_error=.020, switch_transient=-.005, supported=True)])
+    assert _reimport_and_select(eligible, design, L2=fields)
+    assert not _reimport_and_select(eligible, design, L2=fields | change)
+
+
+@pytest.mark.parametrize("limit", ["max_prediction_error", "max_observation_error", "max_first_obs_error"])
+def test_turn20_ir_cell_and_check_error_cannot_exceed_the_only_supplied_summary(eligible, design, limit):
+    for detail in (dict(conditional_bias=[{"max_first_obs_error": .021}]),
+                   dict(checks=[{"max_error": .021, "switch_transient": .001}])):
+        assert not _reimport_and_select(eligible, design, L2={limit: .020, **detail})
+
+
+@pytest.mark.parametrize("fields,ok", [
+    (dict(remedy_loss_separation=.081, remedy_error_envelope=.080), True),
+    (dict(remedy_loss_separation=.080, remedy_error_envelope=.080), False),
+    (dict(remedy_loss_separation=.08, remedy_error_envelope=-.01), False),
+    (dict(remedy_error_envelope=.080), False),
+    (dict(remedy_loss_separation=.001), True),
+    (dict(remedy_loss_separation=0.), False),
+    (dict(metrics=[]), False),
+    (dict(metrics={"two_sided": {"accuracy": 1, "min_gap": .5}}), False),
+    (dict(metrics={"one_sided": {"accuracy": .99, "min_gap": .5}}), False),
+    (dict(metrics={"one_sided": {"accuracy": 1, "min_gap": .04}}), False),
+    (dict(metrics={"one_sided": {"accuracy": 1, "min_gap": .040001}}), True),
+    (dict(crossed_remedy_censoring=[]), False),
+    (dict(crossed_remedy_censoring=dict(within_epsilon_L=True, max_censored_error_bound=.040)), False),
+    (dict(crossed_remedy_censoring=dict(within_epsilon_L=True, max_censored_error_bound=.039999)), True),
+    (dict(remedy_reference_consistency=[]), False),
+    *[(dict(remedy_reference_consistency={field: .040}), False)
+      for field in ("max_nominal_remedy_abs_error", "max_b_to_sham_remedy_abs_error", "max_remedy_abs_error")],
+])
+def test_turn20_l3_measurements_override_robust_flag(eligible, design, fields, ok):
+    assert _reimport_and_select(eligible, design, L3=dict(remedy_ordering_robust=True, **fields)) is ok
+
+
+@pytest.mark.parametrize("branch", ["nominal", "b_to_sham"])
+@pytest.mark.parametrize("matrix,ok", [
+    ({}, False), ([None], False), ([{}], False), ([{"passed": False}], False), ([{"passed": 1}], False),
+    ([dict(passed=True, abs_error=.040)], False), ([dict(passed=True, error=-.040)], False),
+    ([dict(passed=True, abs_error=-.001)], False), ([dict(passed=True, signed_error=.031)], False),
+    ([dict(passed=True, abs_error=.030, error=-.030)], True),
+])
+def test_turn20_l3_remedy_comparisons_require_passing_measurements(eligible, design, branch, matrix, ok):
+    audit = {f"{branch}_error_matrix": matrix, f"max_{branch}_remedy_abs_error": .030, "max_remedy_abs_error": .031}
+    assert _reimport_and_select(eligible, design, L3=dict(remedy_reference_consistency=audit)) is ok
+
+
+@pytest.mark.parametrize("branch", ["nominal", "b_to_sham"])
+def test_c3_v5_measured_counts_override_passing_l3_matrix(eligible, design, branch):
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("remedy_reference_consistency", "remedy_reference_scale_counts")}
+    assert _reimport_and_select(eligible, design, L3=fields)
+    row = fields["remedy_reference_consistency"][branch + "_error_matrix"][0]
+    # A small edit still inside the physical limit must agree with the recorded error.
+    row["ir_pred"] += .1
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    row["ir_pred"] = 512.
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("pred,scale,bound,ok", [
+    (1.04, 1., .039999, False), (1.039999, 1., .039999, True), (1.03, 1., .02, False),
+    (1., 0., .01, False), (1., True, .01, False),
+])
+def test_l3_count_differences_require_exact_threshold_and_summary(eligible, design, pred, scale, bound, ok):
+    row = dict(passed=True, nominal_vis=1., ir_pred=pred)
+    audit = dict(nominal_error_matrix=[row], max_nominal_remedy_abs_error=bound)
+    assert _reimport_and_select(eligible, design, L3=dict(scale=scale, remedy_reference_consistency=audit)) is ok
+
+
+def test_l3_counts_and_losses_reject_decimal_equalities_despite_float_rounding(eligible, design):
+    row = dict(passed=True, ir_pred=1.4, sham_vis=1.36, scale=1.)
+    assert row["ir_pred"] - row["sham_vis"] < .04
+    audit = dict(b_to_sham_error_matrix=[row])
+    assert not _reimport_and_select(eligible, design, L3=dict(remedy_reference_consistency=audit))
+    margin = .28 - .2
+    assert margin > .08
+    trial = dict(state="B", remedy_losses={"A+": .28, "A-": .3, "B": .2}, wrong_minus_correct=margin)
+    fields = dict(trials=[trial], remedy_error_envelope=.08, remedy_loss_separation=margin)
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+def test_c3_v5_remedy_actions_and_minimum_trial_margin(eligible, design):
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("trials", "remedy_loss_separation", "remedy_error_envelope")}
+    assert _reimport_and_select(eligible, design, L3=fields)
+    assert not _reimport_and_select(eligible, design, L3=dict(fields, remedy_loss_separation=.35))
+    trial = fields["trials"][0]
+    assert trial["state"] == "sham"
+    trial["remedy_losses"]["A+"] = trial["remedy_losses"]["B"]
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    trial["wrong_minus_correct"] = 0.
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("trials,ok", [
+    ([], False), ([None], False), ([{}], False), ([dict(wrong_minus_correct=True)], False),
+    ([dict(wrong_minus_correct=.08)], False), ([dict(wrong_minus_correct=.1)], True),
+])
+def test_l3_trial_margin_must_exceed_envelope(eligible, design, trials, ok):
+    fields = dict(trials=trials, remedy_loss_separation=.1, remedy_error_envelope=.08)
+    assert _reimport_and_select(eligible, design, L3=fields) is ok
+
+
+@pytest.mark.parametrize("noise,signal,gap,ok", [
+    (1., 100., .060, False), (1., 100., .060001, True),
+    (3.4, 500., .0408, False), (3.4, 500., .040801, True),
+])
+def test_turn20_l3_primitive_must_exceed_six_sigma(eligible, design, noise, signal, gap, ok):
+    metrics = {"one_sided": {"accuracy": 1., "min_gap": gap}}
+    assert _reimport_and_select(eligible, design, L1=dict(noise_sd=noise),
+                                L3=dict(metrics=metrics, remedy_target_signal_counts=signal)) is ok
+
+
+@pytest.mark.parametrize("bad", [False, True, None, float("inf"), float("nan")])
+def test_turn20_acquisition_measurements_require_finite_numbers(eligible, bad):
+    for section, fields in (
+        ("L2", {"max_prediction_error": bad}),
+        ("L2", {"near_extinction_floor_rows": {"max_error_bound": bad}}),
+        ("L2", {"max_switch_transient": bad}),
+        ("L2", {"cycle_bias_upper95": {"A": bad}}),
+        ("L2", {"conditional_bias": [{"first_obs_bias": bad}]}),
+        ("L2", {"checks": [{"max_error": bad, "switch_transient": 0.}]}),
+        ("L2", {"checks": [{"max_error": 0., "switch_transient": bad}]}),
+        ("L3", {"remedy_loss_separation": bad}),
+        ("L3", {"remedy_loss_separation": 2., "remedy_error_envelope": bad}),
+        ("L3", {"metrics": {"one_sided": {"accuracy": bad, "min_gap": .1}}}),
+        ("L3", {"metrics": {"one_sided": {"accuracy": 1, "min_gap": bad}}}),
+        ("L3", {"crossed_remedy_censoring": {"max_censored_error_bound": bad}}),
+        ("L3", {"remedy_reference_consistency": {"max_nominal_remedy_abs_error": bad}}),
+        ("L3", {"remedy_reference_consistency": {"nominal_error_matrix": [dict(passed=True, abs_error=bad)]}}),
+        ("L4", {"submissions": [{"label": "paired_setup_1", "wall_s": bad}]}),
+    ):
+        candidate = deepcopy(eligible)
+        candidate.diagnostics["calibration"][section].update(fields)
+        assert not plan._eligible_b255(candidate), fields
+
+
+@pytest.mark.parametrize("key,wall,overhead,evaluator,ok", [
+    ("1", .1, 0., 0., False), ("1", 3., 0., 0., False), ("1", 3.000001, 0., 0., True),
+    ("1", 7.5, .25, .125, False), ("1", 7.500001, .25, .125, True),
+    ("1", 3.72, .06, 0., False), ("1", 3.720001, .06, 0., True),
+    ("1", 3.60, .03, .02, False), ("1", 3.600001, .03, .02, True),
+    ("12", 4.75, .25, .125, False), ("12", 4.750001, .25, .125, True),
+])
+def test_turn20_arm_encloses_washout_batches_and_deliveries(eligible, design, key, wall, overhead, evaluator, ok):
+    arms = deepcopy(eligible.diagnostics["calibration"]["L4"]["paired_trial"])
+    arms[key]["wall_s"] = wall
+    l4 = dict(paired_trial=arms, request_overhead_s=overhead)
+    l2 = {}
+    if evaluator:
+        l2.update(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True,
+                  max_prediction_error=.04)
+        l4.update(evaluator_timing={"device_s": 24 * evaluator})
+    assert _reimport_and_select(eligible, design, L2=l2, L4=l4) is ok
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("overhead,wall,ok", [
+    (.06, 4.32, False), (.06, 4.320001, True), (0., 3.599999, False), (0., 3.6, False), (0., 3.600001, True),
+])
+def test_vis_arm_bound_uses_exact_device_time(eligible, design, overhead, wall, explicit, ok):
+    arms = deepcopy(eligible.diagnostics["calibration"]["L4"]["paired_trial"])
+    arms["1"]["wall_s"] = wall
+    l2 = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    l4 = dict(paired_trial=arms, request_overhead_s=overhead, evaluator_timing=dict(device_s=1.2))
+    if explicit:
+        l4["evaluator_overhead_s_per_delivery"] = .05
+    assert _reimport_and_select(eligible, design, L2=l2, L4=l4) is ok
+
+
+@pytest.mark.parametrize("restore,ok", [(.999999, True), (1., False), (1.000001, False), (-.001, False)])
+def test_turn20_arm_submission_totals_are_separate(eligible, design, restore, ok):
+    submissions = [dict(label="routine_0", wall_s=15.), dict(label="paired_setup_1", wall_s=3.5),
+                   dict(label="paired_K1_0", wall_s=4.5), dict(label="paired_restore_1", wall_s=restore),
+                   dict(label="paired_K12_0", wall_s=4.)]
+    assert _reimport_and_select(eligible, design, L4=dict(submissions=submissions)) is ok
+
+
+@pytest.mark.parametrize("setup,overhead,services,ok", [
+    (8.99, .06, [], False), (9., 0., [], False), (8.28, .06, [], False), (8.279999, .06, [], True),
+    (7.84, .06, [.5], False), (7.839999, .06, [.5], True), (3.5, .06, [.1] * 13, False),
+])
+def test_measured_arm_submissions_must_leave_time_for_missing_operations(eligible, design, setup, overhead,
+                                                                        services, ok):
+    submissions = [dict(label="paired_setup_1", wall_s=setup)]
+    submissions.extend(dict(label=f"paired_K1_{i}", wall_s=t) for i, t in enumerate(services))
+    routine = dict(request_overhead_s=overhead, submissions=submissions)
+    assert _reimport_and_select(eligible, design, L4=routine) is ok
+
+
+@pytest.mark.parametrize("label,wall", [("paired_setup_1", 3.5), ("paired_restore_12", .1), ("paired_K1_0", .2)])
+def test_duplicate_arm_submissions_rejected(eligible, design, label, wall):
+    assert not _reimport_and_select(eligible, design, L4=dict(submissions=[dict(label=label, wall_s=wall)] * 2))
+
+
+@pytest.mark.parametrize("setup,complete,ok", [
+    (7.68, False, False), (7.679999, False, True), (5.6, True, True), (5.600001, True, False),
+])
+def test_recorded_batches_include_vis_evaluation(eligible, design, setup, complete, ok):
+    submissions = [dict(label="paired_setup_1", wall_s=setup)]
+    if complete:
+        submissions.extend(dict(label=f"paired_K1_{i}", wall_s=.2) for i in range(12))
+        submissions.append(dict(label="paired_restore_1", wall_s=1.))
+    l2 = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    l4 = dict(request_overhead_s=.06, evaluator_timing=dict(device_s=1.2), submissions=submissions)
+    assert _reimport_and_select(eligible, design, L2=l2, L4=l4) is ok
+
+
+@pytest.mark.parametrize("label,wall,overhead,ok", [
+    ("paired_setup_1", .1, 0., False), ("paired_setup_12", 3., 0., False),
+    ("paired_setup_1", 3.000001, 0., True), ("paired_K1_0", 0., 0., False),
+    ("paired_K12_0", .06, .06, False), ("paired_K1_11", .060001, .06, True),
+    ("paired_restore_12", 0., 0., False), ("paired_restore_1", .000001, 0., True),
+])
+def test_turn20_individual_submission_exceeds_mandatory_time(eligible, design, label, wall, overhead, ok):
+    routine = dict(request_overhead_s=overhead, submissions=[dict(label=label, wall_s=wall)])
+    assert _reimport_and_select(eligible, design, L4=routine) is ok
+
+
+@pytest.mark.parametrize("recipe,ok", [
+    (dict(authorized_illumination="B255", live_authorized=True, historical_dc_rgb_v1_candidate="G255",
+          parent_recipe={"illumination": "G255"}, parent_illumination="G255", historical_parent="G255",
+          candidate={"illumination": "B255", "recipes": ["G255", "B255", "C255"]}), True),
+    (dict(authorized_illumination="G255", historical_dc_rgb_v1_candidate="G255"), False),
+    (dict(illumination="G255"), False),
+    (dict(active_illumination="G255"), False),
+    (dict(candidate={"illumination": "G255"}), False),
+    (dict(candidate={"authorized_illumination": "G255"}), False),
+    (dict(live_authorized=False), False), (dict(live_authorized=1), False), (None, False),
+    (dict(parent_illumination="G255", parent_certificate={"scope": "B255", "parent": "G255"},
+          scope_certificate={"authorized_illumination": "B255", "parent_illumination": "G255"}), True),
+    (dict(parent_illumination="G255", parent_certificate={"scope": "B255", "parent": "C255"}), False),
+    (dict(historical_dc_rgb_v1_candidate="G255", scope_certificate={"scope": "B255", "parent": "G255"}), True),
+    (dict(scope_certificate={"scope": "B255", "parent_certificate": {"scope": "G255", "parent": "G255"}}), False),
+    (dict(parent_recipe={"illumination": "G255"},
+          scope_certificate={"scope": {"illumination": "B255", "parent_illumination": "C255"}}), False),
+    (dict(scope_certificate={"illumination": "B255", "parent": {}}), False),
+    (dict(scope_certificate={"scope": "B255", "parent": "unknown"}), False),
+    (dict(parent_illumination="G255", scope_certificate={"scope": {"illumination": "B255",
+                                                                     "parent": "C255"}}), False),
+    (dict(scope_certificate={"scope": {"illumination": "G255"}}), False),
+    (dict(parent_certificate={"authorized_illumination": "G255"}), False),
+    (dict(parent_certificate="G255"), False), (dict(scope_certificate={}), False),
+])
+def test_turn20_active_recipe_scope_distinct_from_historical_parent(eligible, design, recipe, ok):
+    contract = dict(authorized_illumination="B255", recipe_promotion_contract=recipe)
+    assert _reimport_and_select(eligible, design, operating_contract=contract) is ok
+
+
+@pytest.mark.parametrize("wrapper", [tuple, list])
+def test_recipe_certificate_sequence_preserves_active_scope(eligible, design, wrapper):
+    child = dict(scope="B255", parent="G255")
+    cert = dict(scope="B255", parent="G255", children=wrapper([{"parent_certificate": child}]))
+    contract = dict(recipe_promotion_contract=dict(scope_certificate=cert))
+    assert _reimport_and_select(eligible, design, operating_contract=contract)
+    child["scope"] = "G255"
+    assert not _reimport_and_select(eligible, design, operating_contract=contract)
+
+
+def test_turn20_nested_certificate_traversal_handles_shared_and_cyclic_claims():
+    cert = {"scope": "B255", "parent": "G255"}
+    contract = {"recipe_promotion_contract": {"scope_certificate": cert, "historical_dc_rgb_v1_candidate": "G255"}}
+    cert["parent_certificate"] = cert
+    claim = {"scope": "B255", "parent": "G255"}
+    cert["evidence"] = [claim, claim]
+    claim["scope_certificate"] = cert
+    plan._check_recipe_scope(contract)
+    claim["parent_certificate"] = {"scope": "G255"}
+    with pytest.raises(ValueError, match="illumination"):
+        plan._check_recipe_scope(contract)
 
 
 @pytest.mark.parametrize("fields", [
@@ -624,3 +1009,378 @@ def test_turn19_funding_sections_cannot_contradict_pair_risk(eligible, bad):
     assert _accepts(eligible, _evidence(eligible, design, **good), design)
     assert not _accepts(eligible, _evidence(eligible, design, **bad), design)
     assert not _accepts(eligible, _evidence(eligible, design, **(good | bad)), design)
+
+
+def test_turn20_perfect_raw_endpoints_allow_incomplete_calendars(eligible, design):
+    perfect = ps.binomial_summary(1000, 1000)
+    evidence = _evidence(eligible, design, completion_rate=.9, negative_K1=perfect,
+                         positive_K12=perfect, conditional_full_data_power=perfect)
+    assert _accepts(eligible, evidence, design)
+    for group in evidence.values():
+        del group[str(design.n)]["conditional_full_data_power"]
+    assert _accepts(eligible, evidence, design)
+
+
+@pytest.mark.parametrize("event,lo,hi", [("implicit", 870, 940), ("explicit", 880, 920), ("full", 910, 940)])
+@pytest.mark.parametrize("upper,offset", [(upper, delta) for upper in (False, True) for delta in (-1, 0, 1)])
+def test_turn20_raw_intersection_with_960_completions(eligible, design, event, lo, hi, upper, offset):
+    value = (hi if upper else lo) + offset
+    joint = ps.binomial_summary(905 if event == "full" else value, 1000)
+    evidence = _evidence(eligible, design, completed_trials=960, power=joint, admission_adjusted_power=joint,
+                         negative_K1=ps.binomial_summary(940, 1000), positive_K12=ps.binomial_summary(970, 1000),
+                         conditional_full_data_power=ps.binomial_summary(value if event == "full" else 920, 1000))
+    if event == "implicit":
+        for group in evidence.values():
+            del group[str(design.n)]["conditional_full_data_power"]
+    assert _accepts(eligible, evidence, design) is (lo <= value <= hi)
+
+
+@pytest.mark.parametrize("changes", [
+    dict(missing=None), dict(missing={"unknown": 0}), dict(missing={"completed_paths": 0}),
+    dict(missing={"reserve": False}), dict(missing={"risk_model": None}),
+    dict(missing={"overhead_s_per_request": float("nan")}),
+    dict(missing={"initial_slot_losses": False}), dict(missing={"incomplete_sessions": -1}),
+    dict(missing={"completed_paths": 96000.}), dict(missing={"automatic_retries": 1}),
+    dict(missing={"retained_effect_sum": [0]}), dict(missing={"retained_effect_sum": (0, 0)}),
+    dict(missing={"retained_effect_sum": [False, 0]}), dict(missing={"retained_effect_sum": [0, float("inf")]}),
+    dict(missing={"matched_units_on_incomplete_calendars": 0, "retained_effect_sum": [0., .1]}),
+    dict(missing={"reserve_slot_losses": 2, "reserve_slots_used": 1}),
+    dict(missing={"reserve_slots_used": 3, "reserve_slot_losses": 1, "completed_replacements": 1}),
+    dict(missing={"extra_booking_count_p95": 1, "reserve_slots_used": 1001}),
+    dict(missing={"whole_slot_losses": 1, "initial_slot_losses": 2}),
+    dict(missing={"whole_slot_losses": 4, "initial_slot_losses": 2, "reserve_slot_losses": 1}),
+    dict(accounting=None), dict(accounting={"unknown": 0}), dict(accounting={"mean_requests": False}),
+    dict(accounting={"mean_device_s": -1}), dict(accounting={"mean_diagnostic_s": float("nan")}),
+    dict(accounting={"fraction_bookings_over_cap": 1.}), dict(accounting={"fraction_watchdog_margin_failed": .1}),
+    dict(resampling_unit="row"), dict(independent_clusters=1), dict(independent_clusters=True),
+])
+def test_turn20_auxiliary_contradictions_fail_even_without_design(eligible, design, changes):
+    evidence = _evidence(eligible, design)
+    row = evidence["exogenous_5pct_failure"][str(design.n)]
+    row.update(changes)
+    assert not _accepts(eligible, evidence, design)
+    assert not plan.validate_gate_statistics(row, design=design)
+    for key in ("estimand", "N_cross", "design_contract"):
+        del row[key]
+    assert not plan.validate_gate_statistics(row)
+
+
+def test_turn20_one_incomplete_calendar_path_and_reserve_bounds(eligible, design):
+    evidence = _evidence(eligible, design, completed_trials=999)
+    row = evidence["exogenous_5pct_failure"][str(design.n)]
+    paths = 1 if design.adaptive else 2 * design.pairs_per_booking
+    retained = design.n - design.pairs_per_booking
+    base = 999 * 96
+    capacity = 9 if design.adaptive else 3
+    row["missing"] = dict(initial_slot_losses=3, completed_replacements=2, reserve_slots_used=capacity,
+                          reserve_slot_losses=capacity - 2, whole_slot_losses=capacity + 1, reserve_exhausted_trials=1,
+                          incomplete_sessions=0, completed_paths=96000 - paths,
+                          matched_units_on_incomplete_calendars=retained, retained_effect_sum=[.1, -.2])
+    assert _accepts(eligible, evidence, design)
+    invalid = [
+        dict(completed_paths=base - 1), dict(completed_paths=96000),
+        dict(matched_units_on_incomplete_calendars=design.n),
+        dict(completed_paths=base + 1, matched_units_on_incomplete_calendars=1),
+        dict(incomplete_sessions=design.bookings + 1),
+        dict(incomplete_sessions=0, completed_paths_before_interruption=1),
+        dict(incomplete_sessions=1, completed_paths_before_interruption=paths),
+        dict(completed_paths=base, completed_paths_before_interruption=1),
+        dict(reserve_exhausted_trials=2), dict(reserve_exhausted_trials=0, incomplete_sessions=0),
+        dict(incomplete_sessions=0, initial_slot_losses=1, completed_paths=base),
+        dict(incomplete_sessions=0, initial_slot_losses=1, completed_paths=96000 - paths,
+             reserve_slots_used=1, reserve_slot_losses=0),
+        dict(incomplete_sessions=0, initial_slot_losses=0, completed_paths=base),
+        dict(incomplete_sessions=0, initial_slot_losses=design.bookings + 1, completed_paths=base),
+    ]
+    if not design.adaptive:
+        invalid.append(dict(incomplete_sessions=0, completed_paths=base + 2, matched_units_on_incomplete_calendars=0))
+    for missing in invalid:
+        row["missing"] = missing
+        assert not _accepts(eligible, evidence, design), missing
+
+
+@pytest.mark.parametrize("field", ["fraction_bookings_over_cap", "fraction_watchdog_margin_failed"])
+def test_turn20_booking_failure_counts_and_union(eligible, design, field):
+    evidence = _evidence(eligible, design, admitted_calendars=998)
+    row = evidence["exogenous_5pct_failure"][str(design.n)]
+    accounting = row["accounting"] = dict(fraction_bookings_over_cap=0., fraction_watchdog_margin_failed=0.)
+    for count, valid in [(1, False), (2, True), (2.5, False), (2 * design.bookings, True),
+                         (2 * design.bookings + 1, False)]:
+        accounting[field] = count / (1000 * design.bookings)
+        assert _accepts(eligible, evidence, design) is valid
+    row.update(admitted_calendars=0, admission_adjusted_power=ps.binomial_summary(0, 1000))
+    accounting[field] = 1.
+    assert _accepts(eligible, evidence, design)
+    accounting[field] = 1.1
+    assert not _accepts(eligible, evidence, design)
+
+
+def test_turn20_real_whole_slot_losses_contradict_synthetic_power(eligible):
+    import numpy as np
+    from hegel_machine.track_b import p1_study as study
+
+    design = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    stress = "exogenous_5pct_failure"
+    completed, missing = study._availability(design, stress, np.random.default_rng([20261220, 4, 3]),
+                                             np.zeros((1000, 48, 2)))
+    assert (missing["completed_paths"], missing["matched_units_on_incomplete_calendars"], completed.sum()) == (
+        78048, 35232, 79)
+    evidence = _evidence(eligible, design)
+    assert _accepts(eligible, evidence, design)
+    evidence[stress]["48"]["missing"] = missing
+    assert not _accepts(eligible, evidence, design)
+
+
+def test_turn20_standalone_funding_reprices_supplied_contract(eligible):
+    design = plan.P1Design(plan.LOCKED, 4, 4, prefix_decision_required=False, risk_model=plan.PAIR_RISK,
+                           overhead_s_per_request=6., device_assumption="compact_allowance", extra_wait_s_per_path=1)
+    price = plan.packing_cost(4, risk_model=plan.PAIR_RISK, overhead_s_per_request=6.,
+                              device_assumption="compact_allowance", requests_per_pair=4, extra_wait_s_per_path=1)
+    row = _evidence(eligible, design, missing=price)["nominal"]["48"]
+    assert plan.validate_gate_statistics(row, design=design)
+    assert plan.validate_gate_statistics(row)
+    price["extra_booking_count_p95"] -= 1
+    assert not plan.validate_gate_statistics(row, design=design)
+    assert not plan.validate_gate_statistics(row)
+
+
+STUDY_LAYOUTS = (DESIGN, *(plan.P1Design(plan.LOCKED, m, risk_model=risk)
+                           for risk in (plan.SESSION_RISK, plan.PAIR_RISK) for m in plan.PACKING))
+
+
+@pytest.mark.parametrize("layout", STUDY_LAYOUTS)
+def test_turn20_genuine_comparison_auxiliary_evidence(engineering, layout):
+    from hegel_machine.track_b import p1_study as study
+
+    n = 128
+    result = study.run_comparison(engineering, layout, seed=20261220, replicates=n, draws=20, pool_blocks=24)
+    fitted = replace(layout, safeguards=result["guard"])
+    assert result["design_contract"] == fitted.contract
+    assert set(result["stresses"]) == set(study.STRESSES)
+    # The exploratory size flag uses a point estimate. Check the actual calendar
+    # evidence independently of the production confidence-bound decision.
+    for stress, row in result["stresses"].items():
+        completed = round(n * row["completion_rate"])
+        admitted = round(n * row["full_calendar_fits_fraction"])
+        assert plan._auxiliary_matches(row, fitted, stress, n, completed, admitted), stress
+
+
+@pytest.mark.parametrize("layout", STUDY_LAYOUTS)
+def test_turn20_study_summaries_all_stresses_and_funded_reserves(layout):
+    import numpy as np
+    from hegel_machine.track_b import p1_study as study
+
+    assert plan._days(layout) == study._days(layout)
+    n = 128
+    effects = np.broadcast_to([-.125, .25], (n, layout.n, 2))
+    units = layout.n if layout.adaptive else layout.bookings
+    wall = np.zeros((n, layout.bookings))
+    watchdog = np.zeros_like(wall)
+    # Overlapping booking failures in two trials and a separate watchdog failure.
+    wall[:2, :3] = 10000.
+    watchdog[1:3, :2] = 54.
+    samples = study.TrialSet(effects, np.resize([0, 1, 2, 2], layout.n), (np.arange(units),),
+                             wall, watchdog, *(np.zeros_like(wall) for _ in range(4)), {})
+    for stress in study.STRESSES:
+        row = study._summarize(layout, samples, stress, 20, np.random.default_rng(93))
+        row.update(design_version=layout.design_version, batch_sizes=[1, 12], replicates=n)
+        assert plan.validate_gate_statistics(row, design=layout, stress=stress), stress
+        assert plan.validate_gate_statistics(row), stress
+        if stress in study.FUNDED_LAWS:
+            del row["missing"]["completed_replacements"]
+            assert plan.validate_gate_statistics(row, design=layout), stress
+            assert plan.validate_gate_statistics(row), stress
+        wrong = "day" if row["resampling_unit"] != "day" else "whole_booking"
+        assert not plan.validate_gate_statistics(dict(row, resampling_unit=wrong), design=layout)
+        assert not plan.validate_gate_statistics(dict(row, independent_clusters=row["independent_clusters"] + 1),
+                                                 design=layout)
+
+
+def _check_calendar_evidence(eligible, layout, missing, valid, completed=999):
+    evidence = _evidence(eligible, layout, completed_trials=completed)
+    row = evidence["exogenous_5pct_failure"][str(layout.n)]
+    row["missing"] = missing
+    assert plan.validate_gate_statistics(row) is valid
+    assert plan.validate_gate_statistics(row, design=layout) is valid
+    assert _accepts(eligible, evidence, layout) is valid
+
+
+@pytest.mark.parametrize("used", [6, 7, 6000, 6001])
+@pytest.mark.parametrize("include_price", [False, True])
+def test_only_affected_trials_can_use_reserve_slots(eligible, used, include_price):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    missing = dict(initial_slot_losses=1, reserve_slots_used=used)
+    if include_price:
+        missing["extra_booking_count_p95"] = 6
+    _check_calendar_evidence(eligible, layout, missing, used == 6, completed=1000)
+    missing.update(whole_slot_losses=used, reserve_slot_losses=used - 1, completed_replacements=1,
+                   reserve_exhausted_trials=0, completed_paths=96000, incomplete_sessions=0)
+    _check_calendar_evidence(eligible, layout, missing, used == 6, completed=1000)
+    del missing["reserve_slots_used"]
+    _check_calendar_evidence(eligible, layout, missing, used == 6, completed=1000)
+
+
+@pytest.mark.parametrize("layout,used,valid", [
+    (DESIGN, 3, False), (DESIGN, 8, False), (DESIGN, 9, True),
+    (plan.P1Design(plan.LOCKED, 2), 2, False), (plan.P1Design(plan.LOCKED, 2), 3, True),
+])
+def test_exhausted_trial_must_consume_all_its_reserve(eligible, layout, used, valid):
+    missing = dict(initial_slot_losses=3, reserve_exhausted_trials=1, completed_replacements=2,
+                   reserve_slot_losses=used - 2, reserve_slots_used=used, whole_slot_losses=used + 1)
+    _check_calendar_evidence(eligible, layout, missing, valid)
+
+
+@pytest.mark.parametrize("layout,counts,valid", [
+    (plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK), dict(completed_paths=95904), False),
+    (plan.P1Design(plan.LOCKED, 4), dict(completed_paths=95905), False),
+    (plan.P1Design(plan.LOCKED, 4), dict(completed_paths=95906), True),
+    (plan.P1Design(plan.LOCKED, 2), dict(incomplete_sessions=24, completed_paths_before_interruption=1), False),
+    (plan.P1Design(plan.LOCKED, 2), dict(incomplete_sessions=24, completed_paths_before_interruption=2), True),
+    (plan.P1Design(plan.LOCKED, 1), dict(incomplete_sessions=48), False),
+    (DESIGN, dict(completed_paths=95907), False),
+    (DESIGN, dict(completed_paths=95908), True),
+    (DESIGN, dict(initial_slot_losses=93, incomplete_sessions=0), False),
+    (DESIGN, dict(initial_slot_losses=92, incomplete_sessions=0), True),
+])
+def test_omitted_matched_count_cannot_hide_effects_without_complete_units(eligible, layout, counts, valid):
+    _check_calendar_evidence(eligible, layout, dict(counts, retained_effect_sum=[0., 0.]), True)
+    _check_calendar_evidence(eligible, layout, dict(counts, retained_effect_sum=[.1, -.1]), valid)
+
+
+@pytest.mark.parametrize("layout,cap", [
+    (plan.P1Design(plan.LOCKED, 2), 3528),
+    (DESIGN, 24 * (126 + 131 + 77 + 81)),
+    (replace(DESIGN, overhead_s_per_request=6.), 24 * (150 + 156 + 84 + 90)),
+])
+def test_fully_admitted_calendar_cannot_exceed_frozen_cap(eligible, layout, cap):
+    evidence = _evidence(eligible, layout)
+    row = evidence["exogenous_5pct_failure"][str(layout.n)]
+    for duration, valid in ((cap, True), (cap + 1e-9, False), (cap + 1, False)):
+        row["accounting"] = dict(fraction_bookings_over_cap=0., fraction_watchdog_margin_failed=0.,
+                                 p95_synthetic_full_calendar_s=duration)
+        assert plan.validate_gate_statistics(row) is valid
+        assert plan.validate_gate_statistics(row, design=layout) is valid
+        assert _accepts(eligible, evidence, layout) is valid
+
+
+@pytest.mark.parametrize("missing", [
+    dict(initial_slot_losses=2244, completed_replacements=0),
+    dict(initial_slot_losses=2244, whole_slot_losses=2244, incomplete_sessions=0, completed_replacements=0,
+         reserve_slots_used=0, reserve_slot_losses=0),
+    dict(initial_slot_losses=2244, reserve_slots_used=0),
+    dict(initial_slot_losses=2244, reserve_slots_used=2243),
+    dict(whole_slot_losses=2245, reserve_slots_used=2244),
+    dict(whole_slot_losses=3, reserve_slot_losses=1, completed_replacements=1),
+    dict(whole_slot_losses=1, completed_replacements=2),
+    dict(reserve_slots_used=1, reserve_slot_losses=1),
+    dict(reserve_slots_used=1, completed_replacements=0),
+    dict(completed_replacements=12001),
+    dict(initial_slot_losses=0, reserve_slots_used=1, reserve_slot_losses=1),
+    dict(whole_slot_losses=1, reserve_slots_used=1, completed_replacements=0),
+    dict(initial_slot_losses=2, whole_slot_losses=3, reserve_slots_used=2, completed_replacements=2),
+    dict(initial_slot_losses=2, whole_slot_losses=3, reserve_slots_used=0),
+    dict(reserve_slots_used=1, completed_replacements=2),
+])
+def test_unrecovered_losses_reject_impossible_full_completion_without_paths(eligible, missing):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    _check_calendar_evidence(eligible, layout, missing, False, completed=1000)
+
+
+@pytest.mark.parametrize("missing,valid", [
+    (dict(initial_slot_losses=2, whole_slot_losses=3, reserve_slots_used=2), True),
+    (dict(initial_slot_losses=2, whole_slot_losses=3, completed_replacements=1), True),
+    (dict(whole_slot_losses=3, reserve_slots_used=2, reserve_slot_losses=1), True),
+    (dict(initial_slot_losses=1, reserve_slots_used=0, reserve_exhausted_trials=0), False),
+    (dict(initial_slot_losses=13, completed_replacements=0, reserve_exhausted_trials=1), False),
+    (dict(initial_slot_losses=12, completed_replacements=0, reserve_exhausted_trials=1), True),
+    (dict(initial_slot_losses=1, completed_replacements=0, reserve_exhausted_trials=2), False),
+    (dict(initial_slot_losses=1, completed_replacements=0, incomplete_sessions=0), False),
+    (dict(whole_slot_losses=3, reserve_slots_used=2, incomplete_sessions=1), True),
+    (dict(whole_slot_losses=3, reserve_slots_used=2, incomplete_sessions=24), False),
+    (dict(initial_slot_losses=0, reserve_exhausted_trials=1), False),
+])
+def test_missing_reserve_counters_resolve_transitively_across_two_incomplete_trials(eligible, missing, valid):
+    _check_calendar_evidence(eligible, plan.P1Design(plan.LOCKED, 4), missing, valid, completed=998)
+
+
+@pytest.mark.parametrize("missing", [
+    dict(whole_slot_losses=1, completed_replacements=1, incomplete_sessions=0),
+    dict(incomplete_sessions=0, matched_units_on_incomplete_calendars=45),
+    dict(incomplete_sessions=1, completed_paths_before_interruption=2, matched_units_on_incomplete_calendars=46),
+])
+def test_locked_omitted_paths_cannot_hide_inconsistent_replacements_or_pair_counts(eligible, missing):
+    _check_calendar_evidence(eligible, plan.P1Design(plan.LOCKED, 2), missing, False)
+
+
+@pytest.mark.parametrize("broken,matched,valid", [
+    (1, 0, False), (1, 23, True), (5, 18, False), (5, 19, True), (5, 22, True), (5, 23, False),
+])
+@pytest.mark.parametrize("with_paths", [False, True])
+def test_adaptive_broken_bookings_bound_matched_blocks(eligible, broken, matched, valid, with_paths):
+    missing = dict(whole_slot_losses=broken, matched_units_on_incomplete_calendars=matched)
+    if with_paths:
+        missing["completed_paths"] = 96000 - broken
+    else:
+        missing["incomplete_sessions"] = 0
+    _check_calendar_evidence(eligible, DESIGN, missing, valid)
+
+
+@pytest.mark.parametrize("counters,valid", [
+    (dict(incomplete_sessions=1, initial_slot_losses=1), False),
+    (dict(incomplete_sessions=0, initial_slot_losses=1), True),
+    (dict(incomplete_sessions=2), False),
+    (dict(initial_slot_losses=2), False),
+    (dict(completed_paths_before_interruption=1), False),
+])
+def test_adaptive_paths_identify_the_exact_number_of_broken_bookings(eligible, counters, valid):
+    _check_calendar_evidence(eligible, DESIGN, dict(counters, completed_paths=95999), valid)
+
+
+@pytest.mark.parametrize("paths,matched,valid", [
+    (95999, 0, False), (95999, 46, False), (95996, 0, False), (95996, 46, True),
+    (95992, 44, False), (None, 0, False), (None, 46, True),
+])
+def test_locked_interruption_at_the_first_path_keeps_only_full_bookings(eligible, paths, matched, valid):
+    missing = dict(whole_slot_losses=0, incomplete_sessions=1, completed_paths_before_interruption=0,
+                   matched_units_on_incomplete_calendars=matched)
+    if paths is not None:
+        missing["completed_paths"] = paths
+    _check_calendar_evidence(eligible, plan.P1Design(plan.LOCKED, 2), missing, valid)
+
+
+@pytest.mark.parametrize("before,lo,hi", [(None, 44, 46), (2, 44, 45), (3, 45, 45), (6, 46, 46)])
+def test_locked_retained_pairs_allow_one_odd_path_per_interrupted_booking(before, lo, hi):
+    layout = plan.P1Design(plan.LOCKED, 2)
+    missing = dict(initial_slot_losses=0, incomplete_sessions=2)
+    if before is not None:
+        missing.update(completed_paths_before_interruption=before, completed_paths=95992 + before)
+    for matched in range(lo - 1, hi + 2):
+        missing["matched_units_on_incomplete_calendars"] = matched
+        assert plan._missing_matches(missing, layout, 1000, 999) is (lo <= matched <= hi)
+
+
+def test_locked_whole_bookings_inferred_from_paths_without_complete_loss_counters():
+    layout = plan.P1Design(plan.LOCKED, 2)
+    missing = dict(completed_paths=95996, completed_paths_before_interruption=0)
+    assert plan._missing_matches(missing, layout, 1000, 999)
+    for changes in (dict(incomplete_sessions=2), dict(initial_slot_losses=2), dict(completed_paths=95997),
+                    dict(matched_units_on_incomplete_calendars=0)):
+        assert not plan._missing_matches(missing | changes, layout, 1000, 999)
+
+
+def test_large_booking_denominator_preserves_integer_counts(eligible):
+    layout = plan.P1Design(plan.LOCKED, 2)
+    n, admitted = 1_000_000, 1000
+    evidence = _evidence(eligible, layout, replicates=n, admitted_calendars=admitted,
+                         admission_adjusted_power=ps.binomial_summary(admitted, n))
+    row = evidence["nominal"]["48"]
+    for fraction, valid in [(12000006 / 24000000, True), (12000006.5 / 24000000, False),
+                            (.50000001, False), (.5000002500000041, False)]:
+        row["accounting"] = dict(fraction_bookings_over_cap=fraction, fraction_watchdog_margin_failed=0.)
+        assert plan.validate_gate_statistics(row) is valid
+        assert plan.validate_gate_statistics(row, design=layout) is valid
+        assert _accepts(eligible, evidence, layout) is valid
+    total = plan.MAX_PRODUCTION_REPLICATES * layout.bookings
+    for hits, valid in ((total // 2 + 3, True), (total // 2 + 3.5, False)):
+        assert plan._accounting_matches({"fraction_watchdog_margin_failed": hits / total},
+                                        layout, plan.MAX_PRODUCTION_REPLICATES, 0) is valid
