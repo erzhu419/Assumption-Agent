@@ -1374,7 +1374,10 @@ _CORE_DUMP_REPORTS = (
     "Aborted (core dumped)", "Bus error (core dumped)", "Segmentation fault (core dumped)",
     "SIGSEGV (core dumped)", "Quit (core dumped)", "(core dumped)",
 )
-_FINAL_TYPE_REPORTS = (*_CORE_DUMP_REPORTS, "PANIC at Lean.Meta", "corrupted size vs. prev_size")
+_FINAL_TYPE_REPORTS = (
+    *_CORE_DUMP_REPORTS, "PANIC at Lean.Meta", "corrupted size vs. prev_size",
+    "OOM: cannot allocate memory",
+)
 _CRASH_REPORTS = (
     "what():  std::bad_alloc", "lean: fatal error: failed to allocate memory",
     "stderr: stack overflow", "error: bwrap: execvp failed", "SIGBUS", "SIGTERM", "SIGSEGV",
@@ -1406,6 +1409,23 @@ _APPLICATION_GOALS = (
 
 
 class TestFinalExpression:
+    @pytest.mark.parametrize("fragment", [
+        "OOM: cannot allocate memory", "unexpected token 'end'", "failed to synthesize", "expected command",
+    ])
+    def test_report_in_place_of_stub_expected_type(self, fragment):
+        diagnostic = ("<stdin>:7:2: error: type mismatch\n  viaRepair\nhas type\n  True : Prop\n"
+                      f"but is expected to have type\n  {fragment}\n")
+        receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                       exit_code=1, diagnostic=diagnostic, proof_start_line=7)
+        assert not m3._attributed(receipt, "exact viaRepair", (1, 1, 2, 17), ("viaRepair",))
+        if fragment.startswith("OOM:"):
+            assert m3.lean_infra_error(receipt)
+
+    def test_oom_as_a_local_in_the_expected_type(self):
+        msg = _LOC + _DUMPED_MISMATCH + "  oom (core dumped) = dumped : Prop"
+        _assert_l3_replay("lean_rejected", stdout=msg)
+        _assert_l3_replay("lean_rejected", stderr=msg)
+
     @pytest.mark.parametrize("clause", [
         "but is expected to have type", "term has type", "argument has type", "but function has type",
         "is not definitionally equal to target", "is not definitionally equal to the right-hand side",

@@ -248,7 +248,7 @@ _RUNTIME_FAILURE = (
 _PROTOCOL_LABEL = (
     r"bprr_(?:m3_)?(?:target|absent|replay|boundary|imports|isprop|and_atoms)_json:")
 _RUNTIME_LABEL = (
-    rf"{_PROTOCOL_LABEL}|bwrap:|llvm error:|libc\+\+abi:|gnu mp:|what\(\):|"
+    rf"{_PROTOCOL_LABEL}|oom:|bwrap:|llvm error:|libc\+\+abi:|gnu mp:|what\(\):|"
     r"addresssanitizer:|undefinedbehaviorsanitizer:|"
     r"(?:m|c|re)alloc(?:_consolidate)?\(\):|free\(\):|munmap_chunk\(\):")
 _PROCESS_REPORT = (
@@ -399,6 +399,10 @@ def _scan_stream(stream: str) -> tuple[str | None, list[str]]:
                 # Preserve indentation when a wrapped annotation starts with ":".
                 if re.search(r"\s+:\s+\S", line):
                     expecting_final_expr = False
+                # A pending type is not evidence that the next line is math.
+                # Keep uncorroborated fragments available to L5's prose checks.
+                if not expecting_final_expr and not _is_final_typed_expr(lines, idx):
+                    non_math_lines.append(line)
             elif final_expr_indent is not None:
                 non_math_lines.append(line)
             elif mode == "goals" or lines[idx - 1][:1].isspace():
