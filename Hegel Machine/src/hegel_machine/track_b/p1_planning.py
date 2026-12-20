@@ -797,18 +797,6 @@ class QualificationRecord:
             if "device_s" in timing:
                 per_delivery = Fraction(_measurement(timing["device_s"])) / deliveries
         record._check_arm_times(arms, routine, per_delivery)
-        if "carryover" in routine:
-            # Earlier candidates may fail. The selected one must meet the
-            # original L4 criterion (EPSILON_L / 4) for every history.
-            history = routine["carryover"]
-            seconds = int(record.washout_s)
-            if not isinstance(history, dict) or seconds != record.washout_s:
-                raise ValueError("Invalid L4 carryover history")
-            selected = [v for k, v in history.items() if type(k) in (int, str) and str(k) == str(seconds)]
-            challenges = {"hot", "probe_-1", "probe_1", "motion_-1", "motion_1"}
-            if (len(selected) != 1 or not isinstance(selected[0], dict) or selected[0].keys() != challenges
-                    or not all(abs(_measurement(bias)) < _BIAS_LIMIT for bias in selected[0].values())):
-                raise ValueError("Incomplete or failed carryover at selected washout")
         expected = dict(b255_operating_contract(), **asdict(record),
                         qualification_version=cls.VERSION, washout_seconds=record.washout_s,
                         evaluator_overhead_s_per_delivery=evaluator,
@@ -855,96 +843,209 @@ class QualificationRecord:
                         raise ValueError("Conflicting L3 diagnostic timings")
         return record
 
+    @staticmethod
+    def _median_bounds(intervals, missing_slots, *, open_caps=(), arm_budgets=(), with_endpoint=False):
+        """Bound the median of closed intervals, unbounded slots and strictly capped requests.
+
+        Open caps start at zero. Each (count, budget) group has nonnegative
+        requests with sum strictly below budget. Optionally return whether
+        the upper bound is attained, including ties at the middle ranks.
+        All intermediate medians are feasible by continuity on this convex set.
+        """
+        zeros = missing_slots + len(open_caps) + sum(count for count, _ in arm_budgets)
+        n = len(intervals) + zeros
+        if n < 1 or missing_slots < 0:
+            raise ValueError("Invalid L4 request count")
+        lower = median([lo for lo, _ in intervals] + [Fraction(0)] * zeros)
+        # Among the largest n//2 + 1 values, take the minimum for odd n
+        # or the mean of the two smallest for even n. Use unbounded slots first.
+        unbounded = missing_slots + sum(hi is None for _, hi in intervals)
+        needed = n // 2 + 1 - unbounded
+        width = 1 if n % 2 else 2
+        upper, closed = None, False
+        if needed >= width:
+            caps = [(hi, True) for _, hi in intervals if hi is not None]
+            caps.extend((hi, False) for hi in open_caps)
+            caps.sort(reverse=True)  # Prefer a closed cap on a tie.
+            # Enumerate only the counts taken from each arm. Equalizing r
+            # selected requests cannot decrease their minimum or the sum of
+            # the two smallest values, so each can approach budget/r together.
+            # The other requests can be zero. Never spend one budget twice.
+            for counts in product(*(range(count + 1) for count, _ in arm_budgets)):
+                take = needed - sum(counts)
+                if not 0 <= take <= len(caps):
+                    continue
+                selected = caps[:take]
+                for r, (_, budget) in zip(counts, arm_budgets):
+                    if r:
+                        selected.extend([(budget / r, False)] * r)
+                middle = sorted(selected)[:width]  # Open ties limit attainment first.
+                value = sum(hi for hi, _ in middle) / width
+                attained = all(inclusive for _, inclusive in middle)
+                if upper is None or (value, attained) > (upper, closed):
+                    upper, closed = value, attained
+        return (lower, upper, closed) if with_endpoint else (lower, upper)
+
     def _check_arm_times(self, arms, routine, per_delivery):
         submissions = routine.get("submissions", [])
         if (not isinstance(submissions, list)
                 or any(not isinstance(s, dict) or not isinstance(s.get("label"), str) for s in submissions)):
             raise ValueError("Invalid L4 submissions")
-        washout = Fraction(_measurement(self.washout_s))
-        overhead = Fraction(_measurement(self.request_overhead_s))
+        seen = {s["label"] for s in submissions}
+        if len(seen) != len(submissions):
+            raise ValueError("Duplicate L4 submission label")
+
+        # paired_timing labels each service by the first task in its batch.
+        allowed_paired, service_labels = set(), {}
+        for k, arm in arms.items():
+            service_labels[k] = {f"paired_K{k}_{i}" for i in range(0, len(arm["private_reference"]), k)}
+            if len(service_labels[k]) != len(arm["public_batches"]):
+                raise ValueError("Inconsistent L4 service batch count")
+            allowed_paired.update((f"paired_setup_{k}", f"paired_restore_{k}"))
+            allowed_paired.update(service_labels[k])
+
         tolerance = Fraction(1, 10**12)
-        all_device_total = all_compute_total = paired_compute_total = Fraction(0)
+        routine_spans = {}
+        if "routine_seconds" in routine:
+            durations = routine["routine_seconds"]
+            if (not isinstance(durations, list) or len(durations) != 3
+                    or not all(_number(t) and t > 0 for t in durations)):
+                raise ValueError("Invalid L4 routine durations")
+            routine_spans = {f"routine_{i}": Fraction(_measurement(t)) for i, t in enumerate(durations)}
+            if "workload" in routine:
+                workload = routine["workload"]
+                if not isinstance(workload, list) or not workload:
+                    raise ValueError("Invalid L4 routine workload")
+                expected = median(routine_spans.values()) / len(workload)
+                if (median(durations) / len(workload) != self.s_0
+                        and abs(expected - Fraction(_measurement(self.s_0))) > tolerance):
+                    raise ValueError("Inconsistent L4 routine workload timing")
+
+        # The producer stops at the first passing washout. A sparse history
+        # may omit earlier candidates, but each supplied trial must be complete.
+        candidates = (1, 3, 6)
+        challenges = {"hot", "probe_-1", "probe_1", "motion_-1", "motion_1"}
+        untested = set(self.untested_washouts_s)
+        if (len(untested) != len(self.untested_washouts_s)
+                or any(t not in candidates or t <= self.washout_s for t in untested)):
+            raise ValueError("Invalid untested L4 carryover durations")
+        available = {str(t): t for t in candidates if t <= self.washout_s and t not in untested}
+        tested = set()
+        if "carryover" in routine:
+            history = routine["carryover"]
+            if not isinstance(history, dict):
+                raise ValueError("Invalid L4 carryover history")
+            for key, biases in history.items():
+                if type(key) not in (int, str) or str(key) not in available:
+                    raise ValueError("Invalid L4 carryover duration")
+                sec = available[str(key)]
+                if sec in tested:
+                    raise ValueError("Duplicate L4 carryover duration")
+                if (not isinstance(biases, dict) or biases.keys() != challenges
+                        or not all(_number(bias) for bias in biases.values())):
+                    raise ValueError("Invalid L4 carryover challenges")
+                passed = max(abs(_measurement(bias)) for bias in biases.values()) < _BIAS_LIMIT
+                if passed != (sec == self.washout_s):
+                    raise ValueError("Inconsistent L4 carryover selection")
+                tested.add(sec)
+            if self.washout_s not in tested:
+                raise ValueError("Missing selected L4 carryover duration")
+
+        fully_declared = "routine_seconds" in routine and "carryover" in routine
+        reset_times = tested if "carryover" in routine else available.values()
+        reset_spans = {f"reset_{sec}_{name}": sec for sec in reset_times for name in challenges}
+        earlier = set(routine_spans)
+        if "carryover" in routine:
+            earlier.update(reset_spans)
+        declared_slots = allowed_paired | earlier
+        for label in seen - declared_slots:
+            if (fully_declared or label.startswith("paired_")
+                    or "routine_seconds" in routine and label.startswith("routine_")
+                    or label.startswith("reset_") and label not in reset_spans):
+                raise ValueError(f"Undeclared L4 submission: {label}")
+
+        washout = Fraction(_measurement(self.washout_s))
+        spans = routine_spans | reset_spans | {f"paired_setup_{k}": washout for k in arms}
+        overhead = Fraction(_measurement(self.request_overhead_s))
+        all_device_total = all_compute_total = Fraction(0)
         # A median over individual requests is not a floor for an unobserved
         # request. Only logs without individual overheads use a uniform cost.
         request_floor = 0 if any("request_overhead_s" in s for s in submissions) else overhead
-        paired = {}
+        paired, intervals, open_caps = {}, [], []
         for submission in submissions:
             label = submission["label"]
             wall = Fraction(_measurement(submission.get("wall_s")))
             device = Fraction(_measurement(submission.get("evaluator_device_s", 0)))
             compute = Fraction(_measurement(submission.get("evaluator_compute_s", 0)))
-            request = Fraction(_measurement(submission.get("request_overhead_s", 0)))
+            known = "request_overhead_s" in submission
+            request = Fraction(_measurement(submission["request_overhead_s"])) if known else request_floor
+            span = spans.get(label, 0)
+            # These acquisitions also require time for the first exposure
+            # outside the measured span, programmed wait and VIS device time.
+            strict = label in allowed_paired or span > 0
+            cap = wall - device - span
             if (wall <= 0 or device < 0 or compute < 0 or request < 0
-                    or self.simultaneous_ir and device != 0 or device + request > wall):
+                    or self.simultaneous_ir and device != 0 or request > cap or strict and request == cap):
                 raise ValueError("Inconsistent L4 submission timing")
             all_device_total += device
             all_compute_total += compute
-            if label.startswith("paired_"):
-                if label in paired:
-                    raise ValueError("Duplicate paired submission")
-                paired[label] = wall, compute, request if "request_overhead_s" in submission else request_floor
-                paired_compute_total += compute
-        # A partial list can account for at most the evaluator totals for all submissions.
+            if known:
+                intervals.append((request, request))
+            elif strict:
+                open_caps.append(cap)
+            else:
+                intervals.append((Fraction(0), cap))
+            if label in allowed_paired:
+                paired[label] = wall, compute, request
+        # Only the complete generating list can pin the compute sum. Allow
+        # for the producer's floating-point sum in both aggregate comparisons.
         timing = routine.get("evaluator_timing", {})
-        compute_s = Fraction(_measurement(timing.get("compute_s", 0)))
-        if ("device_s" in timing and all_device_total > _measurement(timing["device_s"])
-                or "compute_s" in timing and all_compute_total > compute_s + tolerance):
-            raise ValueError("L4 submissions exceed recorded evaluator time")
-        mandatory = Fraction(0)
-        all_complete = True
+        if "compute_s" in timing:
+            compute_s = Fraction(_measurement(timing["compute_s"]))
+            complete = (fully_declared and seen == declared_slots
+                        and all("evaluator_compute_s" in s for s in submissions))
+            difference = compute_s - all_compute_total
+            if difference < -tolerance or complete and difference > tolerance:
+                raise ValueError("Inconsistent L4 evaluator compute time")
+        deliveries = sum(len(arm["private_reference"]) for arm in arms.values())
+        if ("device_s" in timing and all_device_total > Fraction(_measurement(timing["device_s"])) + tolerance
+                or "evaluator_overhead_s_per_delivery" in routine
+                and all_device_total > deliveries * per_delivery + tolerance):
+            raise ValueError("L4 submissions exceed recorded evaluator device time")
+
+        arm_budgets = []
         for k, arm in arms.items():
             setup, restore = f"paired_setup_{k}", f"paired_restore_{k}"
-            recorded = {}
-            arm_compute = service_overhead = Fraction(0)
-            for label, (elapsed, compute, request) in paired.items():
-                if label == setup:
-                    floor = washout
-                elif label.startswith(f"paired_K{k}_"):
-                    floor = request
-                    service_overhead += request
-                elif label == restore:
-                    floor = 0
-                else:
-                    continue
-                if elapsed <= floor:
-                    raise ValueError(f"Insufficient time for {label}")
-                recorded[label] = elapsed
-                arm_compute += compute
-            setup_s = recorded.pop(setup, washout)
-            restore_s = recorded.pop(restore, 0)
-            batches = len(arm["public_batches"])
-            missing = batches - len(recorded)
+            recorded = service_labels[k] & seen
+            missing_services = len(service_labels[k]) - len(recorded)
+            labels = service_labels[k] | {setup, restore}
+            missing = len(labels - seen)
+            setup_s = paired[setup][0] if setup in seen else washout
+            restore_s = paired[restore][0] if restore in seen else 0
+            arm_compute = sum(paired[label][1] for label in labels & seen)
             # Device time is inside the request. Evaluation runs after it,
-            # before the arm clock stops. Only missing batches need a proxy.
-            service = missing * request_floor + max(
-                sum(recorded.values()), service_overhead + len(arm["private_reference"]) * per_delivery)
-            mandatory += setup_s + service + restore_s
-            minimum = setup_s + service + restore_s + arm_compute
-            complete = setup_s > washout and missing == 0 and restore_s > 0
-            all_complete &= complete
-            wall = Fraction(_measurement(arm["wall_s"]))
-            if missing < 0 or wall < minimum or (wall == minimum and not complete):
+            # before the arm clock stops. Reserve an absent setup's wait once.
+            service_overhead = sum(paired[label][2] for label in recorded)
+            service = max(sum(paired[label][0] for label in recorded),
+                          service_overhead + len(arm["private_reference"]) * per_delivery)
+            residual = Fraction(_measurement(arm["wall_s"])) - setup_s - restore_s - service - arm_compute
+            if residual < 0 or missing and residual <= missing_services * request_floor:
                 raise ValueError(f"Incompatible paired K={k} arm timing")
-        # _timed_acquire takes the median over the entire generating list,
-        # including any routine and carryover requests before the paired arms.
-        earlier = set()
-        if isinstance(routine.get("routine_seconds"), list):
-            earlier.update(f"routine_{i}" for i in range(len(routine["routine_seconds"])))
-        if isinstance(routine.get("carryover"), dict):
-            for seconds, biases in routine["carryover"].items():
-                if isinstance(biases, dict):
-                    earlier.update(f"reset_{seconds}_{name}" for name in biases)
-        if (all_complete and earlier.issubset(s["label"] for s in submissions)
-                and all("request_overhead_s" in s for s in submissions)):
-            measured = median(Fraction(_measurement(s["request_overhead_s"])) for s in submissions)
-            if abs(measured - overhead) > tolerance:
+            if missing:
+                arm_budgets.append((missing, residual))
+
+        # _timed_acquire includes the earlier requests. Without both declarations
+        # use the observed count only when all known slots have been recorded.
+        if fully_declared or declared_slots <= seen:
+            lo_med, hi_med, closed = self._median_bounds(
+                intervals, len(earlier - seen), open_caps=open_caps, arm_budgets=arm_budgets, with_endpoint=True)
+            target = overhead - tolerance
+            if (overhead + tolerance < lo_med
+                    or hi_med is not None and (target > hi_med or target == hi_med and not closed)):
                 raise ValueError("Inconsistent L4 request overhead median")
-        # Routine and reset evaluation precede the paired clock. Even a log
-        # with both arms complete can omit those earlier submissions.
-        paired_minimum = mandatory + paired_compute_total
+        # Each arm already encloses its own submissions and post-request compute.
         paired_wall = Fraction(_measurement(self.paired_wall_s))
-        if (sum(Fraction(_measurement(t)) for t in self.paired_arm_wall_s) > paired_wall
-                or paired_minimum > paired_wall or not all_complete and paired_minimum == paired_wall):
+        if sum(Fraction(_measurement(t)) for t in self.paired_arm_wall_s) > paired_wall:
             raise ValueError("Invalid paired arm durations")
 
     def _check_l3_details(self, probes, optics):

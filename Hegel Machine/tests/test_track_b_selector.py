@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from fractions import Fraction
 from itertools import product
 import json
 from types import SimpleNamespace
@@ -791,7 +792,7 @@ def test_paired_only_subset_of_full_optical_timing_is_partial(eligible, design):
     for record in submissions[:8]:
         record["request_overhead_s"] = .04
     for i in range(3):
-        submissions.insert(0, dict(label=f"routine_{i}", wall_s=1., request_overhead_s=.03))
+        submissions.insert(0, dict(label=f"routine_{i}", wall_s=1.1, request_overhead_s=.03))
     for name in ("hot", "probe_-1", "probe_1", "motion_-1", "motion_1"):
         submissions.insert(3, dict(label=f"reset_3_{name}", wall_s=4., request_overhead_s=.03))
     assert not _reimport_and_select(eligible, design, L4=routine)
@@ -800,6 +801,328 @@ def test_paired_only_subset_of_full_optical_timing_is_partial(eligible, design):
     paired_only = deepcopy(routine)
     paired_only["submissions"] = [s for s in paired_only["submissions"] if s["label"].startswith("paired_")]
     assert _reimport_and_select(eligible, design, L4=paired_only)
+
+
+@pytest.fixture
+def declared_timings():
+    routine = _paired_timings(False, .1)
+    history = _carryover(int)
+    history[1] = dict.fromkeys(history[1], .015)
+    routine.update(routine_seconds=[16.] * 3, carryover=history)
+    prior = [(f"routine_{i}", 17.) for i in range(3)]
+    prior.extend((f"reset_{sec}_{name}", 6.) for sec, biases in history.items() for name in biases)
+    routine["submissions"][:0] = [
+        dict(label=label, wall_s=wall, request_overhead_s=.06, evaluator_device_s=0., evaluator_compute_s=0.)
+        for label, wall in prior
+    ]
+    assert len(routine["submissions"]) == 30
+    return routine
+
+
+def test_median_bounds_exact_middle_ranks():
+    bounds = plan.QualificationRecord._median_bounds
+    low, mid, high = Fraction(".04"), Fraction(".05"), Fraction(".06")
+    fixed = [(high, high), (low, low)]
+    assert bounds(fixed, 0) == (mid, mid)
+    assert bounds(fixed + [(low, low)], 0) == (low, low)
+    assert bounds(fixed, 1) == (low, high)
+    assert bounds(fixed, 2) == (low / 2, None)
+    assert bounds([], 30) == (0, None)
+    assert bounds(fixed + [(Fraction(0), None)], 0) == (low, high)
+    wall, device = Fraction(".07"), Fraction(".02")
+    assert bounds(fixed + [(Fraction(0), wall - device)], 0) == (low, mid)
+    assert bounds([(low, low)] * 8 + [(high, high)] * 9, 13) == (low, high)
+
+
+def test_shared_budget_median_bounds_and_attainment():
+    bounds = plan.QualificationRecord._median_bounds
+    x = Fraction(".08")
+    fixed = [(x, x)]
+    # Both middle ranks must share the same .16. Optimizing their
+    # individual ranks separately would give (.08 + .16) / 2.
+    assert bounds([], 0, arm_budgets=[(2, 2*x)], with_endpoint=True) == (0, x, False)
+    assert bounds([], 0, arm_budgets=[(2, 2*x), (2, x)], with_endpoint=True) == (0, x, False)
+    assert bounds([], 1, arm_budgets=[(2, x)], with_endpoint=True) == (0, x, False)
+    assert bounds(fixed, 0, open_caps=[x], with_endpoint=True) == (x/2, x, False)
+    assert bounds(fixed * 2, 0, open_caps=[x], with_endpoint=True) == (x, x, True)
+    # Here an equal split beats putting the entire budget into one request.
+    assert bounds([(0, 0), (2*x, 2*x)], 0, arm_budgets=[(2, 3*x)], with_endpoint=True) == (0, 3*x/2, False)
+
+
+@pytest.mark.parametrize("missing,wall,ceiling", [(1, 6.42, .07), (2, 6.54, .10)])
+def test_missing_service_median_respects_residual_and_compute(eligible, design, declared_timings,
+                                                              missing, wall, ceiling):
+    rows = declared_timings["submissions"]
+    del rows[15:15+missing]
+    rows[13]["wall_s"] = wall
+    for row in rows[16-missing:]:
+        row["request_overhead_s"] = .14
+    # With .08 left for one request the ceiling is open. With .16
+    # for two, one can reach .14 and the other can stay below .06.
+    declared_timings["request_overhead_s"] = ceiling
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+    declared_timings["request_overhead_s"] = .070000000001 if missing == 1 else .100000000001
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is (missing == 2)
+    declared_timings["request_overhead_s"] = .071 if missing == 1 else .14
+    assert not _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.mark.parametrize("missing,wall", [
+    ({"paired_setup_1", "paired_K1_1"}, 5.66),
+    ({"paired_restore_1", "paired_K1_1"}, 5.71),
+    ({"paired_K1_1", "paired_K1_2"}, 5.71),
+    ({"paired_setup_1", "paired_restore_1", "paired_K1_1"}, 5.54),
+])
+@pytest.mark.parametrize("sparse", [True, False])
+def test_odd_and_even_medians_share_setup_restore_and_service_budget(
+        eligible, design, declared_timings, missing, wall, sparse):
+    arms = deepcopy(eligible.diagnostics["calibration"]["L4"]["paired_trial"])
+    arms["1"]["wall_s"] = wall
+    declared_timings["paired_trial"] = arms
+    if sparse:
+        del declared_timings["carryover"][1]
+    rows = declared_timings["submissions"]
+    rows[:] = [r for r in rows if r["label"] not in missing and not (sparse and r["label"].startswith("reset_1_"))]
+    # 25 or 30 slots. Reaching .08 requires every missing request to
+    # consume .08, exactly exhausting the .16 or .24 residual.
+    low_count = 12 if sparse else 14
+    for i, row in enumerate(rows):
+        row["request_overhead_s"] = .01 if i < low_count else .14
+    declared_timings["request_overhead_s"] = .079
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+    declared_timings["request_overhead_s"] = .080000000001
+    assert not _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.mark.parametrize("label,wall", [("paired_K1_0", .06), ("paired_setup_1", 3.06), ("paired_restore_1", .06)])
+def test_missing_request_has_open_wall_endpoint(eligible, design, label, wall):
+    routine = _paired_timings(False, .1)
+    rows = routine["submissions"]
+    unknown = next(r for r in rows if r["label"] == label)
+    unknown["wall_s"] = wall
+    del unknown["request_overhead_s"]
+    for i, row in enumerate(r for r in rows if r is not unknown):
+        row["request_overhead_s"] = .04 if i < 8 else .08
+    assert _reimport_and_select(eligible, design, L4=routine)
+    routine["request_overhead_s"] = .060000000001
+    assert not _reimport_and_select(eligible, design, L4=routine)
+
+
+@pytest.mark.parametrize("mode", ["full", "missing_row", "missing_field", "paired_only", "missing_service"])
+@pytest.mark.parametrize("reported", [.01, .06, .09])
+def test_declared_overhead_median_fixed_by_observed_rows(eligible, design, declared_timings, mode, reported):
+    rows = declared_timings["submissions"]
+    if mode == "missing_row":
+        del rows[1]
+    elif mode == "missing_field":
+        del rows[1]["request_overhead_s"]
+    elif mode == "paired_only":
+        del rows[:13]
+    elif mode == "missing_service":
+        rows.remove(next(row for row in rows if row["label"] == "paired_K1_0"))
+    declared_timings["request_overhead_s"] = reported
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is (reported == .06)
+
+
+@pytest.mark.parametrize("reported,ok", [
+    (.039, False), (.04, True), (.05, True), (.06, True), (.061, False),
+    (.039999999999, True), (.060000000001, True),
+])
+def test_declared_partial_median_range(eligible, design, declared_timings, reported, ok):
+    rows = declared_timings["submissions"]
+    del rows[:13]
+    for row in rows[:8]:
+        row["request_overhead_s"] = .04
+    declared_timings["request_overhead_s"] = reported
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("reported", [0., .09])
+def test_declared_population_with_no_observations(eligible, design, declared_timings, reported):
+    declared_timings.update(submissions=[], request_overhead_s=reported)
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_missing_overhead_median_capped_by_wall_minus_device(eligible, design, declared_timings, declared):
+    declared_timings["routine_seconds"][0] = .01
+    if not declared:
+        del declared_timings["routine_seconds"], declared_timings["carryover"]
+    rows = declared_timings["submissions"]
+    # Fourteen .04 and fifteen .06 requests put the unknown at rank 15
+    # when it lies between them. Leave .05 after any recorded routine span.
+    for row in rows[1:15]:
+        row["request_overhead_s"] = .04
+    del rows[0]["request_overhead_s"]
+    rows[0]["wall_s"] = .06 if declared else .05
+    declared_timings["request_overhead_s"] = .055
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+    assert not _reimport_and_select(eligible, design, L4=dict(declared_timings, request_overhead_s=.056))
+    # With .01 spent on the device the middle two must be .04 and .06.
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    declared_timings["evaluator_timing"]["device_s"] = 1.2
+    rows[0]["evaluator_device_s"] = .01
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    declared_timings["request_overhead_s"] = .05
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+@pytest.mark.parametrize("omitted", ["routine_seconds", "carryover"])
+def test_partial_declarations_need_all_declared_rows_for_median(eligible, design, declared_timings, omitted):
+    del declared_timings[omitted]
+    declared_timings["request_overhead_s"] = .09
+    assert not _reimport_and_select(eligible, design, L4=declared_timings)
+    # The other stage is unknown and a declared request is missing.
+    del declared_timings["submissions"][3 if omitted == "routine_seconds" else 0]
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.mark.parametrize("label", ["paired_K1_0", "paired_K2_0"])
+def test_excess_wall_cannot_disappear_by_relabeling_arm(eligible, design, declared_timings, label):
+    row = next(s for s in declared_timings["submissions"] if s["label"] == "paired_K1_0")
+    row.update(label=label, wall_s=30.)
+    assert not _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.mark.parametrize("label", [
+    "paired_K2_0", "paired_K1_12", "paired_K12_1", "paired_K1_00",
+    "paired_setup_2", "paired_restore_2", "paired_foo",
+])
+def test_partial_paired_rows_require_exact_slots(eligible, design, label):
+    row = dict(label=label, wall_s=4., request_overhead_s=.06)
+    assert not _reimport_and_select(eligible, design, L4=dict(submissions=[row]))
+
+
+@pytest.mark.parametrize("label", ["paired_K1_0", "routine_0", "reset_3_hot", "other"])
+def test_submission_labels_are_unique_even_without_declarations(eligible, design, label):
+    row = dict(label=label, wall_s=4. if label == "reset_3_hot" else .2, request_overhead_s=.06)
+    assert _reimport_and_select(eligible, design, L4=dict(submissions=[row]))
+    assert not _reimport_and_select(eligible, design, L4=dict(submissions=[row, row.copy()]))
+
+
+@pytest.mark.parametrize("label,omitted", [
+    ("routine_3", "carryover"), ("reset_6_hot", "routine_seconds"),
+    ("routine_3", None), ("reset_6_hot", None), ("other", None),
+])
+def test_undeclared_prior_slots_rejected(eligible, design, declared_timings, label, omitted):
+    if omitted:
+        del declared_timings[omitted]
+    declared_timings["submissions"] = [dict(label=label, wall_s=4., request_overhead_s=.06)]
+    assert not _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.fixture
+def arm_timing_inputs(eligible):
+    paired = eligible.diagnostics["calibration"]["L4"]["paired_trial"]
+    return plan.QualificationRecord.validate(eligible), {int(k): deepcopy(arm) for k, arm in paired.items()}
+
+
+@pytest.mark.parametrize("durations", [
+    None, [], (1.,), [1.], [1.] * 2, [1.] * 4, [16.] * 20, (1.,) * 3,
+    [0] * 3, [-1] * 3, [True] * 3, ["1"] * 3, [float("inf")] * 3, [float("nan")] * 3,
+])
+def test_routine_slot_declaration_requires_positive_finite_list(arm_timing_inputs, durations):
+    record, arms = arm_timing_inputs
+    with pytest.raises(ValueError, match="routine"):
+        record._check_arm_times(arms, dict(routine_seconds=durations), Fraction(0))
+
+
+@pytest.mark.parametrize("workload,ok", [
+    ([], False), (None, False), (((0, 1),) * 16, False), ([(0, 1)] * 15, False), ([(0, 1)] * 16, True),
+])
+def test_explicit_workload_sets_routine_time_per_delivery(eligible, design, declared_timings, workload, ok):
+    declared_timings.update(workload=workload, routine_seconds=[.01, 16., 16.5])
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("label,minimum", [
+    ("routine_0", 16.07), ("reset_3_hot", 3.07), ("paired_setup_1", 3.07),
+    ("paired_restore_1", .07), ("paired_K1_0", .07),
+])
+def test_acquisition_needs_time_beyond_span_device_and_request(eligible, design, declared_timings, label, minimum):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    declared_timings["evaluator_timing"]["device_s"] = .01
+    row = next(r for r in declared_timings["submissions"] if r["label"] == label)
+    row.update(wall_s=minimum, evaluator_device_s=.01)
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    row["wall_s"] += .000001
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+@pytest.mark.parametrize("label,wall,ok", [
+    ("reset_1_hot", 1.061, True), ("reset_3_hot", .2, False), ("reset_3_hot", 3.06, False),
+    ("reset_6_hot", 7., False), ("reset_03_hot", 4., False), ("reset_3_pad", 4., False),
+])
+def test_reset_without_history_still_obeys_wait_and_untested_list(eligible, design, label, wall, ok):
+    row = dict(label=label, wall_s=wall, request_overhead_s=.06)
+    assert _reimport_and_select(eligible, design, L4=dict(submissions=[row])) is ok
+
+
+@pytest.mark.parametrize("history", [
+    None, [], {1: []}, {1: {}, "1": {}}, {6: {}}, {"6": {}}, {"6.0": {}}, {"bad": {}}, {"NaN": {}},
+])
+def test_reset_slot_declaration_requires_distinct_tested_durations(arm_timing_inputs, history):
+    record, arms = arm_timing_inputs
+    with pytest.raises(ValueError, match="carryover"):
+        record._check_arm_times(arms, dict(carryover=history), Fraction(0))
+
+
+@pytest.mark.parametrize("key", [True, 1., 3., "01", "1.0", "1.5", "0", "-1", "2", "4", "5", "6", "１"])
+def test_carryover_requires_canonical_candidate_keys(arm_timing_inputs, key):
+    record, arms = arm_timing_inputs
+    history = _carryover(int)
+    history[1]["hot"] = .01
+    history[key] = history.pop(3 if key == 3 else 1)
+    with pytest.raises(ValueError, match="carryover"):
+        record._check_arm_times(arms, dict(carryover=history), Fraction(0))
+
+
+@pytest.mark.parametrize("change", ["duplicate", "late", "padding", "missing", "early_pass", "no_selection"])
+def test_carryover_accepts_only_complete_challenges_through_first_pass(arm_timing_inputs, change):
+    record, arms = arm_timing_inputs
+    history = _carryover(int)
+    history[1]["hot"] = -.01
+    record._check_arm_times(arms, dict(carryover=history), Fraction(0))
+    if change == "duplicate":
+        history["1"] = history[1]
+    elif change == "late":
+        record = replace(record, untested_washouts_s=())
+        history[6] = history[1]
+    elif change == "padding":
+        history[1].update({f"pad_{i}": 0. for i in range(4)})
+    elif change == "missing":
+        del history[1]["probe_1"]
+    elif change == "early_pass":
+        history[1]["hot"] = -.009999
+    else:
+        del history[3]
+    with pytest.raises(ValueError, match="carryover"):
+        record._check_arm_times(arms, dict(carryover=history), Fraction(0))
+
+
+@pytest.mark.parametrize("bad", [None, "bad", False, float("inf"), float("nan")])
+def test_earlier_carryover_requires_finite_biases(arm_timing_inputs, bad):
+    record, arms = arm_timing_inputs
+    history = _carryover()
+    history["1"].update(hot=.02, probe_1=bad)
+    with pytest.raises(ValueError, match="carryover"):
+        record._check_arm_times(arms, dict(carryover=history), Fraction(0))
+
+
+def test_reset_duration_keys_must_be_candidates_even_for_large_integers(arm_timing_inputs):
+    record, arms = arm_timing_inputs
+    history = _carryover()
+    history["1"]["hot"] = .01
+    for seconds in (2**53, 2**53 + 1):
+        with pytest.raises(ValueError, match="carryover duration"):
+            record._check_arm_times(arms, dict(carryover=history | {str(seconds): history["1"]}), Fraction(0))
+
+
+def test_service_slot_count_must_match_public_batches(arm_timing_inputs):
+    record, arms = arm_timing_inputs
+    arms[1]["public_batches"].pop()
+    with pytest.raises(ValueError, match="batch count"):
+        record._check_arm_times(arms, {}, Fraction(0))
 
 
 @pytest.mark.parametrize("changes", [
@@ -826,6 +1149,43 @@ def test_nonpaired_vis_device_time_counts_toward_total_and_request_wall(eligible
     assert not _reimport_and_select(eligible, design, L2=reference, L4=routine)
 
 
+@pytest.mark.parametrize("omission,total,ok", [
+    (None, .100000000001, True), (None, .100000000002, False), (None, 100., False),
+    ("field", .15, True), ("row", .15, True), ("row", .099999999998, False),
+])
+def test_compute_total_is_exact_only_with_complete_evidence(eligible, design, declared_timings, omission, total, ok):
+    rows = declared_timings["submissions"]
+    if omission == "field":
+        del rows[0]["evaluator_compute_s"]
+    elif omission == "row":
+        del rows[4]
+    declared_timings["evaluator_timing"]["compute_s"] = total
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("cost,ok", [(0., False), (.01, False), (.0375, True), (.05, True)])
+def test_vis_per_delivery_bounds_observed_device_even_without_total(eligible, design, cost, ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    row = dict(label="paired_K12_0", wall_s=2., request_overhead_s=.06, evaluator_device_s=.9)
+    routine = dict(evaluator_timing={}, evaluator_overhead_s_per_delivery=cost, submissions=[row])
+    assert _reimport_and_select(eligible, design, L2=reference, L4=routine) is ok
+
+
+@pytest.mark.parametrize("total,ok", [(None, True), (2.8899999999999997, True), (2.89, True), (2.88, False)])
+def test_vis_device_total_accepts_producer_sum(eligible, design, declared_timings, total, ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = declared_timings["submissions"]
+    for row in rows:
+        if row["label"].startswith("paired_K1_"):
+            row["evaluator_device_s"] = .12
+        elif row["label"] == "paired_K12_0":
+            row["evaluator_device_s"] = 1.45
+    if total is None:
+        total = sum(row["evaluator_device_s"] for row in rows)
+    declared_timings["evaluator_timing"]["device_s"] = total
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
+
+
 def test_reset_compute_counts_toward_total_but_precedes_paired_clock(eligible, design):
     routine = _paired_timings(False, .1)
     submissions = routine["submissions"]
@@ -846,8 +1206,13 @@ def test_missing_variable_request_can_be_shorter_than_the_median(eligible, desig
     submissions = routine["submissions"]
     if median == .25:
         routine["request_overhead_s"] = median
+        # Leave time for the setup exposure without changing either arm total.
         for record in submissions:
             record.update(wall_s=max(.3, record["wall_s"]), request_overhead_s=median)
+            if record["label"].startswith("paired_setup_"):
+                record["wall_s"] = 3.26
+            elif record["label"].startswith("paired_restore_"):
+                record["wall_s"] = .29
     submissions[2].update(wall_s=wall, request_overhead_s=.01)
     assert _reimport_and_select(eligible, design, L4=routine)
     del submissions[2]
@@ -867,7 +1232,8 @@ def test_post_request_compute_leaves_time_for_unrecorded_operations(eligible, de
 
 
 @pytest.mark.parametrize("device,overhead,ok", [
-    (.14, True, True), (.14000000000000004, True, False), (.2, False, True),
+    (.13999999999999999, True, True), (.14, True, False), (.14000000000000004, True, False),
+    (.13999999999999999, False, True), (.14, False, False), (.2, False, False),
     (.20000000000000004, False, False), (-.01, False, False),
 ])
 def test_partial_vis_submission_fits_wall_with_supplied_overhead(eligible, design, device, overhead, ok):
