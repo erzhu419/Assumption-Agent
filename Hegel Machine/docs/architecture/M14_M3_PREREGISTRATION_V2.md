@@ -14,9 +14,9 @@
   - **Versioned Additive v2.0 Companion Assets (Bound by SHA-256 at Gate A-v2)**:
     - `Hegel Machine/docs/architecture/M14_M3_V2_W_ALLOWLIST.json`: `e31f44f7b735388a8377b4423de6751f0d08a68ca63a4525a12b9f1e0e9e754e`
     - `Hegel Machine/src/hegel_machine/cognition/lean/BprrM3V2.lean`: `2185cc61fece70fe695650b33053428a39fb059c9a1eb9c412d9a4659b0835d4`
-    - `Hegel Machine/src/hegel_machine/cognition/m14_m3_v2_solver.py`: `dbaa6b8212507231042373c37428e6a717d99a56b5e002cb83858312dd799d61`
-    - `Hegel Machine/src/hegel_machine/cognition/m14_m3_v2_lean.py`: `859b1665776203173d8a120292ca1efba4eef28a00838359b73262e0f9c880e5`
-    - `Hegel Machine/tests/test_m14_m3_v2_protocol_and_gate_a.py`: `232fb5c19d50ef74e5e3dab352e2dbafb3c6c9dfbdcc151b98b5e55030ddf9bd`
+    - `Hegel Machine/src/hegel_machine/cognition/m14_m3_v2_solver.py`: `3f6c782d7f018170bb282828d9444dc581af107a4fe62a5d2ea6ab926588e0cf`
+    - `Hegel Machine/src/hegel_machine/cognition/m14_m3_v2_lean.py`: `9b7b37cc337d3ea871c41fab80db03912b6fd0ad46d2df4dadc1ba4034b2001a`
+    - `Hegel Machine/tests/test_m14_m3_v2_protocol_and_gate_a.py`: `4131f2ba02323425ead03bd65c1c3e0c019980747f98cc7de82b79c3a8605ade`
 - **Hard Default Safety Switches (Unchanged)**:
   `M14_ALLOW_LIVE_LLM = 0`, `PYTHONDONTWRITEBYTECODE = 1`, `AUTHORIZED_LIVE_DISPATCHES = 0`, `CODEX_ROUTER_BACKUP_AUTO_REDEEM = 0` (**zero Codex Reset Vouchers or paid extra credits permitted under any circumstance**).
 - **Seal Status**:

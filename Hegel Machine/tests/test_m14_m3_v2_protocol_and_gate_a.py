@@ -1,5 +1,5 @@
 """Strictly offline M3 v2 acceptance checks on synthetic inputs only."""
-from collections import Counter
+from collections import Counter, deque
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
@@ -486,6 +486,22 @@ def test_v2_reserves_validate_entire_original_roster_before_removal(error):
             sampler.M3PRNG(bytes(32)), *maps, active, excluded, failures, domains,
             _packing_conflict, metadata, strata_quotas=q)
     assert (active, metadata, excluded) == before
+
+
+def test_v2_reserves_reject_bounded_exclusions_before_simultaneous_losses():
+    q, maps, active, domains, metadata = _fixed_roster()
+    failures = dict.fromkeys(("S1:seq:1", "S2:seq:1"), "RES_BUILD_ENV_FAIL")
+    for slot in failures:
+        domains[slot].append(_packing_config("reserve." + slot, slot[:2], "1a"))
+    excluded = deque(maxlen=1)
+    rng = sampler.M3PRNG(bytes(32))
+    before = deepcopy((active, metadata, excluded, domains))
+    with pytest.raises(ValueError, match="disqualified_exclusions must be an unbounded list"):
+        solver.replace_disqualified_slots_v2(
+            rng, *maps, active, excluded, failures, domains, _packing_conflict, metadata,
+            solver="bruteforce", strata_quotas=q)
+    assert (active, metadata, excluded, domains) == before
+    assert rng.counter("reserve_draw_v2:S1") == rng.counter("reserve_draw_v2:S2") == 0
 
 
 def test_v2_reserves_recheck_final_completion_before_commit(monkeypatch):
@@ -1556,6 +1572,42 @@ def test_v2_mutation_preserves_interleaved_scope_and_rejects_dependent_or_single
             assert check().mutation.full_type_digest == digest
 
 
+def test_v2_mutation_rejects_parameter_reclassified_as_variable():
+    a, x, y = ("a", "Nat"), ("x", "Nat"), ("y", "Nat")
+    cert = lean.TelescopeV2((x, y), ("a = y",), "y ≠ 0", parameters="(a : Nat)")
+    split = lean.TelescopeV2((a, x, y), ("a = y",), "y ≠ 0", parameters="")
+    assert cert.deleted_target == split.deleted_target
+    decl, world, originals = "m3_decl_P001_H", "split", ("origH", "origL")
+    guard, full = "a ≠ 0", "∀ (a x y : Nat), (a ≠ 0) → (a = y) → (y ≠ 0)"
+    refute = "intro h\nexact h 0 0 0 rfl rfl"
+    ok, ref, info = lean.kernel.verify_whole_refutation(
+        "", cert.deleted_target, refute, decl_name=decl, decl_version="deleted-v0", world_id=world)
+    assert ok, info
+    p = lean.verify_p_cut_target_roundtrip(
+        "", "", cert.deleted_target, ref.target_digest, family_orig_names=originals,
+        expected_env_digest=lean.m3_v2_env_digest("P", "", ""), telescope=cert,
+        full_target_type=full, expected_full_type_digest=lean.target_digest_v2(
+            "", "", full, family_orig_names=originals), original_guard=guard, deleted_hyp_index=0)
+    assert p.mutation.telescope == cert
+    assert p.mutation.deleted_premise_position == 2
+    assert split.reinsert(0, guard)._positions[0] == 3
+    with pytest.raises(ValueError, match="Missing authenticated mutation binding"):
+        split.domain_goal(guard, p.mutation)
+
+    w = lean.verify_w_environment_isolation(p, carrier_count=0, family_forbidden_modules=_CUT_FORBIDDEN)
+    clients = tuple(_client(p, f"client_{i}", f"({i} : Nat) ≠ 0", (f"{i} 0 {i} rfl (by decide)",))
+                    for i in (1, 2))
+    task = lean.M3AdmissionV2(
+        w, split, world, decl, guard, "exact ⟨1, 0, 1, rfl, by decide, trivial⟩",
+        "exact ⟨1, 0, 0, by decide, by decide⟩", ("0", "0", "0"),
+        tuple((str(i), "0", str(i)) for i in (1, 2, 3)), ref, refute, clients)
+    with pytest.raises(ValueError, match="Missing authenticated mutation binding"):
+        lean.verify_m3_v2_16op_admission(
+            task, family_orig_names=originals, guard=guard,
+            proof_body="intro a x y h ha\nexact fun hy => ha (h.trans hy)",
+            remaining_budget_sec=lambda: pytest.fail("Admission started with a different telescope"))
+
+
 def test_v2_mutation_domain_keeps_guard_outside_a_shadowing_binder():
     t = lean.TelescopeV2((("x", "Nat"), ("n", "Nat"), ("y", "Nat")), ("x = y",), "y ≠ 0")
     prelude = "noncomputable def n : Nat := 0"
@@ -2237,6 +2289,23 @@ def test_v2_graph_checks_transitivity_through_known_roles_and_intermediates():
         maps["ancestors_map"]["aC3"] -= {"aF1"}
         with pytest.raises(ValueError, match="Transitive dependency"):
             _validate_synthetic_frame(record, **maps)
+
+
+def test_v2_graph_checks_multi_hop_direct_edges_with_missing_ancestry():
+    a, b = _v2_record("a"), _v2_record("b")
+    edges = _frame_edges(a, b)
+    edges["aC3"].add("u")
+    edges.update(u={"v"}, v={"bF0"})
+    maps = _frame_maps(edges)
+    del maps["ancestors_map"]["u"]
+    _validate_synthetic_frame(a, b, **maps)
+    maps["ancestors_map"]["aC3"] -= {"bF0"}
+    with pytest.raises(ValueError, match="Transitive dependency absent from ancestry"):
+        _validate_synthetic_frame(a, b, **maps)
+    maps["ancestors_map"]["aC3"] |= {"bF0"}
+    edges["v"].add("aC3")
+    with pytest.raises(ValueError, match="Dependency cycle detected"):
+        _validate_synthetic_frame(a, b, **maps)
 
 
 @pytest.mark.parametrize("error", ["same_key", "other_key", "retained", "missing_catalog", "floor"])

@@ -394,6 +394,7 @@ class MutationBindingV2:
     deleted_hyp_index: int
     original_guard: str
     level_params: tuple[str, ...]
+    telescope: TelescopeV2
     deleted_premise_position: int | None = None
 
 
@@ -545,7 +546,8 @@ def verify_p_cut_target_roundtrip(
                 or mutation_digest("deleted") != target or mutation_digest("full") != expected_full_type_digest):
             raise ValueError(f"{_UNREPRESENTABLE} mutation receipt or full type mismatch")
         binding = MutationBindingV2(full_target_type, expected_full_type_digest, target_type, target,
-                                    deleted_hyp_index, original_guard, levels, reinserted._positions[deleted_hyp_index])
+                                    deleted_hyp_index, original_guard, levels, telescope,
+                                    reinserted._positions[deleted_hyp_index])
     p = PCutV2(header, prelude_decls, options, target_type, target, levels, digest, originals,
                caps, fixture_origin, binding)
     _verified[id(p)] = p
@@ -757,6 +759,8 @@ class TelescopeV2:
 
     def domain_goal(self, guard, binding):
         """Resolve the removed guard in the same scope used by the mutation check."""
+        if type(binding) is not MutationBindingV2 or binding.telescope != self:
+            raise ValueError("Missing authenticated mutation binding")
         original = binding.original_guard
         position = binding.deleted_premise_position
         if position is not None and position < len(self.variables):
@@ -1024,7 +1028,7 @@ def _audit(env, src, seconds, *, boundary=False):
 def _check_task(task, p, originals, installed):
     t, ref, prior = task.telescope, task.refutation, task.prior_artifact
     binding = p.mutation
-    if (binding is None or task.original_guard != binding.original_guard
+    if (binding is None or t != binding.telescope or task.original_guard != binding.original_guard
             or binding.deleted_target_type != p.target_type
             or binding.deleted_type_digest != p.expected_type_digest or binding.level_params != p.level_params):
         raise ValueError("Missing authenticated mutation binding")

@@ -7,11 +7,12 @@ reconstructs the ordered slots and verifies each integer completion.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterator, Mapping, MutableMapping, MutableSequence
+from collections.abc import Collection, Iterator, Mapping, MutableMapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import lru_cache, wraps
+from graphlib import CycleError, TopologicalSorter
 from heapq import nsmallest
 from itertools import combinations, product
 import json
@@ -797,6 +798,8 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
                                  solver="cpsat", timeout_sec=DEFAULT_REPLACEMENT_TIMEOUT_SEC,
                                  strata_quotas=None):
     """Pre-freeze only. Block all losses before drawing the first replacement."""
+    if type(disqualified_exclusions) is not list:
+        raise ValueError("disqualified_exclusions must be an unbounded list")
     deadline = _deadline(timeout_sec)
     domains = _SlotDomains.materialize(candidates_by_slot)
     maps = m2_map, m3_map, m4_map
@@ -804,7 +807,6 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
     required = slot_regime_requirements_v2(*maps, q)
     if (not isinstance(active_assignments, MutableMapping) or active_assignments.keys() != required.keys()
             or not isinstance(slot_metadata, MutableMapping) or slot_metadata.keys() != required.keys()
-            or not isinstance(disqualified_exclusions, MutableSequence)
             or not isinstance(newly_disqualified_slots, Mapping)
             or not newly_disqualified_slots.keys() <= required.keys()
             or any(type(code) is not str or code not in sampler.RESERVE_CODES
@@ -827,14 +829,16 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
     pending = [s for s in required if s in newly_disqualified_slots]
     old = {s: next(row for row in domains[s] if row == active_assignments[s]) for s in pending}
     # Losses stand even when there is no time left to start the first draw.
+    complete_excluded = tuple(disqualified_exclusions) + tuple(old.values())
     disqualified_exclusions.extend(old.values())
+    assert tuple(disqualified_exclusions) == complete_excluded
     staged_active = {s: row for s, row in active_assignments.items() if s not in old}
     staged_meta = dict(slot_metadata)
     log = []
     for index, slot in enumerate(pending):
         chosen = two_stage_draw_slot_v2(
             prng, "reserve_draw_v2:" + slot.partition(":")[0], slot, *maps, staged_active,
-            disqualified_exclusions, pending[index:], domains, conflict_fn,
+            complete_excluded, pending[index:], domains, conflict_fn,
             solver=solver, timeout_sec=min(DEFAULT_DRAW_TIMEOUT_SEC, _remaining(deadline)),
             strata_quotas=q)
         meta = staged_meta[slot]
@@ -843,7 +847,7 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
                         old_config_key=old[slot]["config_key"], new_config_key=chosen["config_key"],
                         gen=staged_meta[slot]["gen"]))
     _remaining(deadline)
-    valid = verify_completion_v2(*maps, staged_active, disqualified_exclusions, conflict_fn,
+    valid = verify_completion_v2(*maps, staged_active, complete_excluded, conflict_fn,
                                  strata_quotas=q, candidates_by_slot=domains)
     _remaining(deadline)
     if not valid:
@@ -892,17 +896,27 @@ def _freeze_role_graph(graph, decls):
 
 
 def _check_transitivity(ancestors, direct):
-    """Check known links without restricting the original closure to selected roles."""
-    for name, edges in direct.items():
-        if name not in ancestors:
-            continue
-        closure = ancestors[name]
-        if not edges <= closure:
+    """Follow direct paths even through intermediates with no supplied closure."""
+    # Cycles can lie entirely among nodes without ancestry rows.
+    try:
+        TopologicalSorter(direct).prepare()
+    except CycleError as exc:
+        raise ValueError("Dependency cycle detected") from exc
+
+    for name, closure in ancestors.items():
+        edges = direct.get(name, ())
+        if not closure.issuperset(edges):
             raise ValueError("Direct dependency absent from ancestry")
-        for upstream in edges:
-            if ((upstream in ancestors and not ancestors[upstream] <= closure)
-                    or (upstream in direct and not direct[upstream] <= closure)):
+        stack = list(edges)
+        visited = set()
+        while stack:
+            upstream = stack.pop()
+            if upstream in visited:
+                continue
+            visited.add(upstream)
+            if upstream not in closure or (upstream in ancestors and not ancestors[upstream] <= closure):
                 raise ValueError("Transitive dependency absent from ancestry")
+            stack.extend(direct.get(upstream, ()))
 
 
 def _check_role_ancestry(config, ancestors_map, direct_deps_map):
