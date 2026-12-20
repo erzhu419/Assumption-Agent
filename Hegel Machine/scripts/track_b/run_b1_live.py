@@ -26,10 +26,13 @@ def main(argv=None):
 
     try:
         if args.print_grant_template:
-            print(json.dumps(b1.build_b1_grant_template(), indent=2, sort_keys=True))
+            template = b1.build_b1_grant_template(campaign_dir=args.campaign_dir)
+            print(json.dumps(template, indent=2, sort_keys=True))
             return 0
         if args.verify_grant_only:
             grant = b1.read_b1_grant(args.grant)
+            if args.campaign_dir and str(args.campaign_dir.resolve()) != grant["campaign_dir"]:
+                raise ValueError("unapproved B1 campaign directory")
             b1.verify_b1_offline_preflight(grant)
             print("B1 offline grant checks passed. No provider calls made.")
             return 0

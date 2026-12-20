@@ -9,10 +9,12 @@ from pathlib import Path
 import signal
 import socket
 from stat import S_IMODE
+import subprocess
 from types import SimpleNamespace
 
 from causalchamber import lab
 from causalchamber.lab.exceptions import LabError, UserError
+from causalchamber.lab.lab import Lab, Session
 import numpy as np
 import pandas as pd
 import pytest
@@ -29,10 +31,12 @@ _CUSTODY = PILOT_DIR / "live_lt_aeon_dlpv_c3_v5/pilot_custody_manifest.json"
 _HAS_PRIVATE_PILOT = _CALIBRATION.is_file() and _CUSTODY.is_file()
 SOURCES = ("src/hegel_machine/track_b/live_b1_transport.py", "scripts/track_b/run_b1_live.py")
 ADAPTER_CLASS = live.LiveB1ChamberAdapter
+SOURCE_HASHES = live.compute_live_b1_code_hashes
 CANARY = "SECRET_PROVIDER_TOKEN_XYZ"
 HOLD = "B1 live transport is on HOLD (no action taken; authorized=false, permitted_gross=0)."
 CONSUMED = "B1 authority slot already consumed; zero retries and zero reuse"
 EVIDENCE = "Provider confirms 162 operations, 38 MSR groups of up to 13, 228 rows in one request"
+START_EVIDENCE = "Reviewed standard 1.1 readback schema and start positions pol_1=0, pol_2=0"
 DEVICE = dict(chamber_id="lt-aeon-dlpv", config="standard", config_version="1.1",
               model="Light Tunnel Mk2", codebase_version="181cb9027176ae615ad878ac1578ea156609f927")
 SID = "00000000-0000-0000-0000-000000000001"
@@ -68,8 +72,12 @@ def grant(monkeypatch):
     # Even a leaked pytest fixture cannot pass the actual source comparison.
     synthetic = {name: sha256(("mock:" + name).encode()).hexdigest() for name in SOURCES}
     monkeypatch.setattr(live, "compute_live_b1_code_hashes", synthetic.copy)
+    # An injected mock login and the first adapter sample share one monotonic time base.
+    monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: FakeB1Adapter.START_CLOCK))
     base = live.build_b1_grant_template()
     base.update(authorized=True, operator_authorization_ref="pytest-mock-only",
+                approved_transport_commit="a" * 40, readback_and_start_positions_confirmed=True,
+                readback_and_start_positions_evidence=START_EVIDENCE,
                 provider_limits_confirmed=True, provider_limits_evidence=EVIDENCE,
                 expires_utc=(datetime.now(UTC) + timedelta(days=1)).isoformat(),
                 output_dir="mock-B1", host_allowance_s=1.)
@@ -105,6 +113,7 @@ def test_frozen_offline_invariance_and_live_source_binding():
 
 @pytest.mark.parametrize("missing", [_CALIBRATION.parent.name, _CUSTODY.parent.name])
 def test_offline_preflight_requires_private_mirrors(grant, monkeypatch, missing):
+    monkeypatch.setattr(live, "_verify_transport_commit", lambda g: None)
     is_file = Path.is_file
     monkeypatch.setattr(Path, "is_file", lambda path: missing not in path.parts and is_file(path))
     with pytest.raises(ValueError):
@@ -135,11 +144,16 @@ def test_cli_template_and_offline_verification(tmp_path, grant, capsys, monkeypa
     assert cli.main(["--print-grant-template"]) == 0
     inactive = json.loads(capsys.readouterr().out)
     assert inactive["authorized"] is inactive["provider_limits_confirmed"] is False
+    assert inactive["approved_transport_commit"] == inactive["readback_and_start_positions_evidence"] == ""
+    assert inactive["campaign_dir"] == str(live.DEFAULT_CAMPAIGN_DIR.resolve())
+    assert inactive["readback_and_start_positions_confirmed"] is False
     assert not list(tmp_path.iterdir())
     with pytest.raises((ValueError, PermissionError)):
         live.validate_b1_grant(inactive)
     path = tmp_path / "mock.json"
     path.write_bytes(bridge.canonical(grant))
+    assert cli.main(["--grant", str(path), "--verify-grant-only"]) == 1
+    monkeypatch.setattr(live, "_verify_transport_commit", lambda g: None)
     calls = []
     verify = live.verify_b1_offline_preflight if _HAS_PRIVATE_PILOT else live.validate_b1_grant
 
@@ -148,8 +162,45 @@ def test_cli_template_and_offline_verification(tmp_path, grant, capsys, monkeypa
         return verify(value)
 
     monkeypatch.setattr(live, "verify_b1_offline_preflight", seen)
+    assert cli.main(["--grant", str(path), "--campaign-dir", str(tmp_path), "--verify-grant-only"]) == 1
+    assert not calls
     assert cli.main(["--grant", str(path), "--verify-grant-only"]) == 0
     assert calls == [grant] and list(tmp_path.iterdir()) == [path]
+
+
+def test_preflight_binds_git_head_and_both_runtime_blobs(grant, monkeypatch, tmp_path):
+    # Test a clean view of the actual HEAD without committing or replacing the working files.
+    # This in-memory check never writes a grant or constructs an adapter.
+    if not (ROOT.parent / ".git").exists():
+        with pytest.raises(ValueError, match="transport"):
+            live.verify_b1_offline_preflight(grant)
+        return
+
+    def git(*args):
+        return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=ROOT)
+
+    head = git("rev-parse", "HEAD").decode().strip()
+    files = {ROOT / name: git("show", "HEAD:Hegel Machine/" + name) for name in SOURCES}
+    monkeypatch.setattr(live, "compute_live_b1_code_hashes", SOURCE_HASHES)
+    monkeypatch.setattr(live, "_read_path", files.__getitem__)
+
+    def scope(commit):
+        return signed(**dict(grant, approved_transport_commit=commit, campaign_dir=str(tmp_path.resolve()),
+                             live_b1_code_sha256=SOURCE_HASHES()))
+
+    with pytest.raises(ValueError, match="HEAD"):
+        live.verify_b1_offline_preflight(scope("b" * 40))
+    for path, blob in files.items():
+        files[path] = blob + b"\n# local drift"
+        with pytest.raises(ValueError, match="differs from approved commit"):
+            live.verify_b1_offline_preflight(scope(head))
+        files[path] = blob
+    if _HAS_PRIVATE_PILOT:
+        assert bridge.digest(live.verify_b1_offline_preflight(scope(head))) == live.INACTIVE_BRIDGE_LEDGER_SHA256
+    else:
+        live._verify_transport_commit(scope(head))
+        with pytest.raises(ValueError):
+            live.verify_b1_offline_preflight(scope(head))
 
 
 def test_grant_shape_digest_and_exact_types(grant):
@@ -174,6 +225,14 @@ def test_grant_shape_digest_and_exact_types(grant):
     ("version", "v2"), ("bridge_protocol", "other"), ("block", "B2"), ("authorized", False),
     ("operator_authorization_ref", "  "), ("operator_authorization_ref", "x" * 257),
     ("reviewed_offline_commit", "0" * 40), ("live_b1_code_sha256", {}),
+    *(("approved_transport_commit", v) for v in ("", "A" * 40, "b" * 41, "a" * 39, live.REVIEWED_OFFLINE_COMMIT)),
+    *(("campaign_dir", v) for v in ("", "relative", "/tmp/../root", "/tmp//root", "/tmp/dir\n")),
+    ("readback_and_start_positions_confirmed", False),
+    *(("readback_and_start_positions_evidence", v) for v in (
+        "", START_EVIDENCE + " ", START_EVIDENCE + "\n", START_EVIDENCE + " refused",
+        "unverified " + START_EVIDENCE, START_EVIDENCE + "a" * 1024, START_EVIDENCE + ".1",
+        START_EVIDENCE.replace("1.1", "1.2"), START_EVIDENCE.replace("pol_1=0", "pol_1=90"),
+        START_EVIDENCE.replace("readback", ""), START_EVIDENCE.replace("standard", "other"))),
     *((key + "_sha256", "0" * 64) for key in (
         "reviewed_offline_manifest", "inactive_bridge_ledger", "executable_bundle", "p0_closure",
         "p1_inactive", "plan", "wire_list", "single_request_wire", "frame_map")),
@@ -193,6 +252,8 @@ def test_redigested_field_cannot_expand_grant(grant, key, value):
 
 
 def test_expiry_boundary_and_external_code_pins(grant):
+    live.validate_b1_grant(signed(**dict(grant, readback_and_start_positions_evidence=
+                                         "Standard v1.1 readback and zero start positions confirmed")))
     now = datetime.fromisoformat(grant["expires_utc"])
     with pytest.raises((ValueError, PermissionError)):
         live.validate_b1_grant(grant, now_utc=now)
@@ -241,15 +302,18 @@ class FakeBatch:
 class FakeB1Adapter:
     """All wallet movements and both clocks are local to a single fake account."""
 
+    START_CLOCK = 100.
+
     def __init__(self, root, frame):
         self.root, self.response = root, frame
-        self.now = 100.
+        self.now = self.START_CLOCK
         self.start = datetime.now(UTC)
         self.deadline_ts = self.cleanup_ts = float("inf")
         self.boot, self.wall, self.close = 25.24, 44.5, 1.74
         self.wallet, self.refund, self.credit_kind = 484, 15, "reconciliation"
         self.info = dict(DEVICE, mode="interactive", chamber_state="ready", idle=True)
-        self.session = SimpleNamespace(**DEVICE, session_id=SID, new_batch=FakeBatch, stop=self.stop)
+        self.session = SimpleNamespace(**DEVICE, session_id=SID, new_batch=FakeBatch, stop=self.stop,
+                                       expires_on=(self.start + timedelta(seconds=90)).timestamp())
         self.prior = [dict(PRIOR, notes=CANARY, email=CANARY)]
         self.active, self.calls = [], []
         self.open_error = self.submit_error = self.close_error = None
@@ -260,7 +324,7 @@ class FakeB1Adapter:
         return self.now
 
     def utc_now(self):
-        return self.start + timedelta(seconds=self.now - 100.)
+        return self.start + timedelta(seconds=self.now - self.START_CLOCK)
 
     def factory(self):
         self.calls.append("factory")
@@ -333,6 +397,7 @@ def read(path):
 @pytest.fixture
 def case(tmp_path, frame, grant, knots):
     path, root = tmp_path / "mock.json", tmp_path / "campaign"
+    grant = signed(**dict(grant, campaign_dir=str(root.resolve())))
     path.write_bytes(bridge.canonical(grant))
     fake = FakeB1Adapter(root, frame)
 
@@ -515,6 +580,7 @@ def test_independent_readback_rejects_modified_seals(case):
     ("chamber_state", "busy"), ("idle", False), ("idle", 1), ("mode", "queue"),
     ("config", "other"), ("config_version", "1.0"), ("model", "wrong"), ("chamber_id", "other"),
     ("codebase_version", "0" * 40),
+    ("positions_verified", 1), ("positions_verified", None),
 ])
 def test_preflight_refusal_never_charges(case, field, value):
     fake = case.fake
@@ -578,13 +644,14 @@ def test_interrupted_or_failed_screen_retains_complete_response(case, cause):
         for i, target in enumerate(bridge.frame_map("B1")):
             if target["label"].endswith("challenge/witness"):
                 case.fake.response.loc[i, "vis_3"] += 20.
-    result = sealed(case, passed=cause == "already-stopped")
+    result = sealed(case)
     record, = result.screen["private"]["raw"]
     assert len(record["rows"]) == 228 and record["rows"] == result.private["rows"]
     assert case.fake.calls.count("stop") == 1
     assert (case.out / "raw_sdk_response.csv").read_bytes() == case.fake.response.to_csv(index=False).encode()
-    if cause == "close":
+    if cause in ("close", "already-stopped"):
         assert result.screen["private"]["interruption"]["phase"] == "close"
+        assert result.private["close_interruption"]["diagnostic"]["http_status"] == (409 if cause == "already-stopped" else 503)
         assert result.screen["conditioning_screen_passed"] is False
     elif cause == "failed-screen":
         assert len(result.screen["comparisons"]) == 6 and result.screen["passed"] is False
@@ -666,7 +733,7 @@ def test_malformed_sdk_return_is_sealed_before_rejection(case, fault):
     elif fault == "short":
         case.fake.response = frame.iloc[:-1]
     elif fault == "long":
-        case.fake.response = pd.concat((frame, frame.iloc[:1]))
+        case.fake.response = pd.concat((frame, frame.iloc[:1]), ignore_index=True)
     elif fault == "duplicate":
         case.fake.response = pd.concat((frame, frame[["vis_3"]]), axis=1)
     elif fault == "nan":
@@ -916,6 +983,7 @@ def test_no_nonpositive_credit_row(amount):
 
 @pytest.mark.parametrize("bad", ["sdk", "ledger", "serializer"])
 def test_changed_offline_dependency_refuses_before_provider(case, monkeypatch, bad):
+    monkeypatch.setattr(live, "_verify_transport_commit", lambda g: None)
     if bad == "sdk":
         monkeypatch.setattr(live, "version", lambda name: "1.0.1")
     elif bad == "ledger":
@@ -951,6 +1019,7 @@ def live_override(case, tmp_path, monkeypatch):
     anchor = tmp_path / "authority"
     monkeypatch.setattr(live, "DEFAULT_CAMPAIGN_DIR", anchor)
     monkeypatch.setattr(live, "LiveB1ChamberAdapter", case.fake.factory)
+    monkeypatch.setattr(live, "_verify_transport_commit", lambda g: None)
     if not _HAS_PRIVATE_PILOT:
         monkeypatch.setattr(live, "verify_b1_offline_preflight", live.validate_b1_grant)
         monkeypatch.setattr(live, "load_knots", lambda path: case.knots_loader())
@@ -1145,12 +1214,13 @@ def test_live_projection_and_single_use_with_stub_sdk():
     adapter = object.__new__(live.LiveB1ChamberAdapter)
     adapter._opened = adapter._submitted = adapter._cleanup_attempted = False
     adapter.deadline_ts = 84.
-    adapter.call = lambda fn, *a, cleanup=False, **kw: fn(*a, **kw)
+    adapter.call = lambda fn, *a, cleanup=False, retain_late=False, **kw: fn(*a, **kw)
     batch = FakeBatch()
     batch.instructions = bridge_timing.serialize(bridge.plans()["B1"][0])
     batch.submit = lambda: calls.append("submit")
     session = SimpleNamespace(**DEVICE, session_id=SID, new_batch=lambda: batch, stop=lambda: calls.append("stop"))
     adapter._lab = SimpleNamespace(
+        _API=SimpleNamespace(make_request=None),
         get_account=lambda: dict(wallet=dict(credits=484, note=CANARY), email=CANARY,
                                  sessions=[dict(chamber_id=DEVICE["chamber_id"], session_id=SID, name=CANARY,
                                                 chamber_config="standard")],
@@ -1290,6 +1360,7 @@ def test_same_directory_alias_uses_one_lock_and_one_intent(case, live_override):
     alias = Path("/" + str(live_override))
     assert alias != live_override
     case.fake.root = live_override
+    case.path.write_bytes(bridge.canonical(signed(**dict(case.grant, campaign_dir=str(live_override.resolve())))))
     assert live.execute_b1_live(case.path, campaign_dir=alias)["passed"] is True
     assert alias.samefile(live_override)
     assert case.fake.calls.count("open") == 1
@@ -1420,6 +1491,9 @@ def test_clock_readback_rejects_unbound_durations_and_cutoffs(case):
     trace = sealed(case, passed=True).private
     events = [json.loads(line) for line in (case.out / "events.jsonl").read_bytes().splitlines()]
     for field, value in (
+        ("login_start", trace["t_start"] - 1.), ("login_end", trace["first_adapter_clock"] + .1),
+        ("first_adapter_clock", trace["t0"] + 1.), ("provider_deadline", None),
+        ("start_positions_evidence", dict(trace["start_positions_evidence"], grant_evidence_sha256="0" * 64)),
         ("actual_preopen_s", -1.), ("actual_preopen_s", float("nan")), ("actual_close_s", -1.),
         ("actual_post_recv_gap_s", -1.), ("t_close_start", trace["t_recv"] - 1.),
         ("t_close_end", trace["t0"] + 91.), ("total_session_s", 91.), ("deadline_ts", trace["t_recv"] - 1.),
@@ -1427,6 +1501,11 @@ def test_clock_readback_rejects_unbound_durations_and_cutoffs(case):
     ):
         with pytest.raises(ValueError):
             live._verify_trace({**trace, field: value}, events, case.grant, case.fake.instructions, passed=True)
+    for field, value in (("source", "expires_at"), ("raw_value", 42), ("monotonic_cutoff", trace["t_open"]),
+                         ("provider_deadline_utc", "2000-01-01T00:00:00+00:00")):
+        changed = dict(trace, provider_deadline={**trace["provider_deadline"], field: value})
+        with pytest.raises(ValueError, match="provider deadline"):
+            live._verify_trace(changed, events, case.grant, case.fake.instructions, passed=True)
 
 
 @pytest.mark.parametrize("phase", ["dispatch", "admission", "send", "capture_start", "postflight"])
@@ -1450,3 +1529,315 @@ def test_interrupted_request_keeps_cleanup_and_sealed_diagnostic(case):
     assert trace["interruption"]["diagnostic"]["error_class"] == "KeyboardInterrupt"
     assert case.fake.calls.count("stop") == 1
     assert trace["postflight_errors"] == {}
+
+
+@pytest.mark.parametrize("left", [45., 55., 55.2])
+def test_one_sdk_open_captures_discarded_expiry(case, left):
+    fake = case.fake
+    expiry = (fake.start + timedelta(seconds=fake.boot + left)).timestamp()
+    opening = dict(expires_on=expiry, started_on=fake.start.timestamp(), duration_seconds=90)
+    calls = []
+
+    def request(method, path, body):
+        calls.append((method, path, body))
+        row = dict(**opening, session_id=SID, chamber_model=DEVICE["model"],
+                   config_version=DEVICE["config_version"], codebase_version=DEVICE["codebase_version"],
+                   notes=CANARY)
+        return SimpleNamespace(json=lambda: {"session": row})
+
+    def stop(identity, *, verbose):
+        assert identity == SID and not verbose
+        fake.stop()
+        return dict(**opening, session_id=identity, refund=15, unused_seconds=15.75, message=CANARY)
+
+    stub = SimpleNamespace(_API=SimpleNamespace(make_request=request), stop_session=stop)
+    stub.new_session = lambda *args, **kw: Lab.new_session(stub, *args, **kw)
+    adapter = object.__new__(ADAPTER_CLASS)
+    adapter._lab, adapter._opened = stub, False
+    adapter.clock, adapter.deadline_ts, adapter.cleanup_ts = fake.clock, 184., 190.
+    fake.session = adapter.open_session(live.CHAMBER_ID, live.CONFIG, 90)
+    assert isinstance(fake.session._session, Session) and fake.session.expires_on == expiry
+    assert stub._API.make_request is request
+    trace = sealed(case, passed=left == 55.2).private
+    assert calls == [("POST", "sessions", dict(chamber_id=live.CHAMBER_ID, chamber_config="standard",
+                                              duration_seconds=90))]
+    assert fake.calls.count("stop") == 1 and fake.calls.count("submit") == int(left == 55.2)
+    assert trace["opening_timing"] == opening
+    assert trace["stop_response"] == dict(**opening, session_id=SID, refund=15, unused_seconds=15.75)
+    evidence = trace["provider_deadline"]
+    assert evidence["source"] == "opening.expires_on" and evidence["raw_value"] == expiry
+    assert evidence["provider_deadline_utc"] == datetime.fromtimestamp(expiry, UTC).isoformat()
+    assert evidence["monotonic_cutoff"] - trace["t_open"] == pytest.approx(left)
+
+
+def test_open_hook_restored_on_sdk_failure():
+    def fail(*args):
+        raise TimeoutError(CANARY)
+
+    adapter = object.__new__(ADAPTER_CLASS)
+    adapter._opened, adapter.clock, adapter.deadline_ts = False, lambda: 100., 184.
+    stub = adapter._lab = SimpleNamespace(_API=SimpleNamespace(make_request=fail))
+    stub.new_session = lambda *args, **kw: Session(stub, *args, **kw)
+    with pytest.raises(live._ProviderFailure):
+        adapter.open_session(live.CHAMBER_ID, live.CONFIG, 90)
+    assert stub._API.make_request is fail
+
+
+def test_no_authoritative_deadline_still_closes_and_seals(case):
+    del case.fake.session.expires_on
+    trace = sealed(case).private
+    assert trace["breach"] == "admission" and trace["provider_deadline"] is None
+    assert "submit" not in case.fake.calls and case.fake.calls.count("stop") == 1
+
+
+def test_opening_and_sdk_expiry_use_earliest_bound(case):
+    fake = case.fake
+    fake.session.expires_on = (fake.start + timedelta(seconds=fake.boot + 45.)).timestamp()
+    fake.session = live._LiveSession(SimpleNamespace(call=lambda op, **kw: op()), fake.session,
+                                     dict(expires_on=(fake.start + timedelta(seconds=90.)).timestamp()))
+    trace = sealed(case).private
+    assert trace["provider_deadline"]["source"] == "expires_on"
+    assert trace["cleanup_ts"] - trace["t_open"] == pytest.approx(45.)
+    assert "submit" not in fake.calls and fake.calls.count("stop") == 1
+
+
+@pytest.mark.parametrize("left,right", [(99., 100.), (70., 71.), (99., 101.), (float("nan"), 100.)])
+def test_login_continuity_before_intent(case, live_override, monkeypatch, left, right):
+    monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=iter((left, right)).__next__))
+    if (left, right) != (99., 100.):
+        with pytest.raises(ValueError):
+            live.execute_b1_live(case.path, campaign_dir=case.root)
+        assert "open" not in case.fake.calls and not (live_override / "transition-0.json").exists()
+        return
+    assert live.execute_b1_live(case.path, campaign_dir=case.root)["passed"]
+    trace = read(case.out / "b1_private.json")
+    assert trace["t_start"] == trace["login_start"] == left
+    assert trace["login_end"] == trace["first_adapter_clock"] == right
+
+
+def test_watchdog_refuses_blocked_signal_and_detects_late_returns(monkeypatch):
+    adapter = object.__new__(ADAPTER_CLASS)
+    adapter.deadline_ts = 110.
+    adapter.clock = iter([100., 111., 100.]).__next__
+    monkeypatch.setattr(signal, "pthread_sigmask", lambda *args: {signal.SIGALRM})
+    with pytest.raises(RuntimeError, match="unblocked"):
+        adapter.call(lambda: pytest.fail("operation ran with SIGALRM blocked"))
+    monkeypatch.setattr(signal, "pthread_sigmask", lambda *args: set())
+    with pytest.raises(live._ProviderFailure) as error:
+        adapter.call(lambda: 7)
+    assert error.value.fields["error_class"] == "TimeoutError"
+    assert adapter.call(lambda: 7, retain_late=True) == 7
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_start_evidence_binds_inspection_and_grant(case, verified):
+    case.fake.info["positions_verified"] = verified
+    trace = sealed(case, passed=verified).private
+    assert trace["start_positions_evidence"] == dict(
+        grant_confirmed=True, grant_evidence_sha256=bridge.digest(START_EVIDENCE),
+        inspection_positions_verified=verified, effective_positions_verified=verified)
+    assert trace["timing"]["positions_verified"] is verified
+    assert case.fake.calls.count("submit") == int(verified) and case.fake.calls.count("stop") == 1
+
+
+@pytest.mark.parametrize("phase", ["receive", "close_start", "close_end", "capture_start", "convert", "replay"])
+def test_interruption_after_return_is_verifiable_even_after_restoring_code(case, phase, monkeypatch):
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt(CANARY)
+
+    with monkeypatch.context() as patch:
+        if phase in ("convert", "replay"):
+            patch.setattr(live, "_" + phase, interrupt)
+        else:
+            sample = live._sample
+
+            def fail_clock(adapter, record, name, **kwargs):
+                with monkeypatch.context() as clocks:
+                    if name == phase:
+                        clocks.setattr(adapter, "clock", interrupt)
+                    return sample(adapter, record, name, **kwargs)
+
+            patch.setattr(live, "_sample", fail_clock)
+        result = sealed(case)
+    trace = result.private
+    assert trace["response_received"] and trace["deferred_interrupt"]
+    assert trace["local_errors"]["capture" if phase == "convert" else phase]["error_class"] == "KeyboardInterrupt"
+    assert len(trace["rows"]) == (0 if phase == "convert" else 228)
+    assert trace["capture_interrupted"] is (phase == "convert")
+    assert trace["replay_interrupted"] is (phase == "replay")
+    assert case.fake.calls.count("stop") == 1
+    assert case.fake.calls.count("account") == case.fake.calls.count("history") == 2
+    assert (case.out / "raw_sdk_response.csv").read_bytes() == case.fake.response.to_csv(index=False).encode()
+    public = live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+    assert not public["passed"] and public["frozen"] and public["received"] == 1
+
+
+@pytest.mark.parametrize("failure", ["anchor", "override"])
+def test_final_write_failure_never_verifies_one_root_alone(case, live_override, monkeypatch, failure):
+    finish = live.B1AuthorityJournal.finish
+    attempted = []
+
+    def fail(journal, *args):
+        attempted.append(journal.root)
+        if journal.root == (live_override if failure == "anchor" else case.root):
+            raise OSError("final write")
+        finish(journal, *args)
+
+    monkeypatch.setattr(live.B1AuthorityJournal, "finish", fail)
+    with pytest.raises(OSError, match="final write"):
+        live.execute_b1_live(case.path, campaign_dir=case.root)
+    assert attempted == ([live_override] if failure == "anchor" else [live_override, case.root])
+    assert not (case.root / "transition-1.json").exists()
+    with pytest.raises(ValueError, match="transitions"):
+        live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+    with pytest.raises(PermissionError, match=CONSUMED):
+        live.execute_b1_live(case.path, campaign_dir=case.root.parent / "other")
+
+
+def test_override_binds_both_journals_and_exact_directory(case, live_override):
+    with pytest.raises(ValueError, match="unapproved B1 campaign"):
+        live.execute_b1_live(case.path, campaign_dir=case.root.parent / "elsewhere")
+    assert not case.fake.calls
+    assert live.execute_b1_live(case.path, campaign_dir=case.root)["passed"]
+    state = read(case.root / "transition-0.json")["state"]
+    assert state["authority_root"] == str(live_override) and state["campaign_root"] == str(case.root)
+    assert state["approved_transport_commit"] == case.grant["approved_transport_commit"]
+    for name in ("transition-0.json", "transition-1.json"):
+        path = live_override / name
+        saved = path.read_bytes()
+        path.write_bytes(saved + b" ")
+        with pytest.raises(ValueError, match="split"):
+            live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+        path.write_bytes(saved)
+    (live_override / "transition-1.json").rename(live_override / "incomplete")
+    with pytest.raises(ValueError, match="transitions"):
+        live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+
+
+@pytest.mark.parametrize("conflict", [
+    {}, {"refund": 7}, {"refund": 15.}, {"session_id": "other"}, {"chamber_id": "other"},
+    {"chamber_config": "other"}, {"unused_seconds": -1}, {"unused_seconds": 16.},
+    {"unused_seconds": float("nan")}, {"unused_seconds": True},
+])
+def test_stop_projection_and_ledger_contradictions(conflict):
+    raw = dict(session_id=SID, chamber_id=live.CHAMBER_ID, chamber_config=live.CONFIG, refund=15,
+               unused_seconds=15.999, notes=CANARY, email=CANARY)
+    stop = live._project_stop_response({**raw, **conflict})
+    assert CANARY not in str(stop)
+    audit = live.reconcile_b1_transactions([PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=409,
+                                           session_id=SID, stop_response=stop)
+    assert audit["matched"] is (not conflict)
+
+
+def test_changed_recovery_charge_id_stays_uncertain(case):
+    fake = case.fake
+    fake.open_error, fake.opened_despite_error = TimeoutError(CANARY), True
+
+    def change(rows):
+        if fake.calls.count("history") == 2:
+            rows[0]["transaction_id"] = "discovery"
+        return rows
+
+    fake.change_history = change
+    result = sealed(case, matched=False)
+    observation = result.private["recovery_observation"]
+    assert observation["stopped_session_id"] == SID and observation["wallet_credits"] == 394
+    assert observation["fresh_transactions"] == [dict(CHARGE, transaction_id="discovery")]
+    assert result.state["opening_uncertain"] and result.billing["transactions"][-1] == CHARGE
+
+
+@pytest.mark.parametrize("index", [pd.RangeIndex(228, name="counter"), pd.RangeIndex(1, 229),
+                                    pd.Index(np.arange(228)), pd.Index(np.arange(1000, 1228))])
+def test_nondefault_index_kept_in_quarantine(frame, index):
+    frame.index = index
+    response = live.seal_and_convert_b1_response(frame)
+    assert response["raw_filename"] == "raw_sdk_response_quarantine.json"
+    payload = json.loads(response["raw_bytes"])
+    assert payload["schema"]["has_default_range_index"] is False
+    assert payload["schema"]["index_name"] == index.name
+    assert [v["value"] for v in payload["index_values"]] == list(index)
+    assert payload["raw_csv_with_index_utf8"] == frame.to_csv(index=True)
+    live._verify_quarantine(response["raw_bytes"], dict(response, response_received=True))
+
+
+def test_quarantine_keeps_wide_and_mixed_precision(frame):
+    frame["pol_2"] = frame["pol_2"].astype(np.longdouble)
+    reading = np.nextafter(np.longdouble("0.0001"), np.longdouble(1))
+    frame.at[0, "pol_2"] = reading
+    frame["current_supply"] = frame["current_supply"].astype(object)
+    for i, dtype in enumerate((np.float16, np.float32, float)):
+        frame.at[i, "current_supply"] = dtype(.1)
+    response = live.seal_and_convert_b1_response((frame, []))
+    payload = json.loads(response["raw_bytes"])
+    assert str(reading) in payload["raw_csv_utf8"]
+    values = [row[frame.columns.get_loc("current_supply")] for row in payload["typed_rows"][:3]]
+    assert [v["value"] for v in values] == [float(np.float16(.1)), float(np.float32(.1)), .1]
+    assert len({v["__custody_type__"] for v in values}) == 3
+    if np.dtype(np.longdouble).itemsize > 8:
+        assert str(reading) == payload["typed_rows"][0][frame.columns.get_loc("pol_2")]["value"]
+        assert payload["schema"]["unsupported_dtypes"] == [str(frame["pol_2"].dtype)]
+
+
+@pytest.mark.parametrize("dtype", ["float64", "object"])
+def test_csv_decimal_overrun_cannot_round_back_to_tolerance(frame, dtype):
+    frame["pol_2"] = frame["pol_2"].astype(dtype)
+    frame.at[0, "pol_2"] = .0001
+    payload = live.seal_and_convert_b1_response(frame)
+    live._verify_numeric_csv(payload["raw_bytes"], payload)
+    changed = payload["raw_bytes"].replace(b",0.0001,", b",0.00010000000000000000001,", 1)
+    with pytest.raises(ValueError, match="disagree"):
+        live._verify_numeric_csv(changed, payload)
+
+
+def test_sigint_during_return_is_deferred_until_sealing(case, monkeypatch):
+    submit = case.fake.submit_batch
+    previous = signal.getsignal(signal.SIGINT)
+
+    def cancel_on_return(batch):
+        result = submit(batch)
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        return result
+
+    monkeypatch.setattr(case.fake, "submit_batch", cancel_on_return)
+    try:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        trace = sealed(case).private
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert trace["deferred_interrupt"] and trace["response_received"]
+    assert len(trace["rows"]) == 228 and case.fake.calls.count("stop") == 1
+    assert trace["local_errors"]["sigint"]["error_class"] == "KeyboardInterrupt"
+
+
+def test_csv_interruption_keeps_typed_measurements_and_billing(case, monkeypatch):
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt(CANARY)
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", interrupt)
+    result = sealed(case)
+    trace = result.private
+    assert trace["capture_interrupted"] and trace["deferred_interrupt"] and trace["response_received"]
+    assert trace["schema"]["csv_interrupted"] and trace["schema"]["quarantined"]
+    raw = read(case.out / "raw_sdk_response_quarantine.json")
+    assert len(raw["typed_rows"]) == 228 and len(raw["typed_rows"][0]) == 100
+    assert result.screen["received"] == 1 and result.billing["net_debit"] == 75
+    assert case.fake.calls.count("stop") == 1
+
+
+def test_late_stop_keeps_contradictory_refund(case):
+    fake = case.fake
+    adapter = object.__new__(ADAPTER_CLASS)
+    adapter.clock = iter([100., 107.]).__next__
+    adapter.cleanup_ts = 106.
+
+    def stop():
+        fake.stop()
+        return dict(session_id=SID, refund=7, unused_seconds=7.2, note=CANARY)
+
+    fake.session.stop = stop
+    fake.session = live._LiveSession(adapter, fake.session)
+    result = sealed(case, matched=False)
+    assert result.private["stop_response"] == dict(session_id=SID, refund=7, unused_seconds=7.2)
+    assert result.private["close_interruption"]["diagnostic"]["error_class"] == "TimeoutError"
+    assert fake.calls.count("stop") == 1

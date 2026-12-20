@@ -5,7 +5,7 @@ from collections import Counter
 from contextlib import contextmanager, ExitStack
 import csv
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import fcntl
 from hashlib import sha256
@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+import subprocess
 import threading
 import time
 from typing import Protocol
@@ -76,6 +77,8 @@ _FIXED = dict(
     allow_successors=False,
 )
 _VARIABLE = {"operator_authorization_ref", "live_b1_code_sha256", "host_allowance_s", "output_dir",
+             "campaign_dir", "approved_transport_commit", "readback_and_start_positions_confirmed",
+             "readback_and_start_positions_evidence",
              "expires_utc", "provider_limits_confirmed", "provider_limits_evidence", "grant_sha256"}
 _HOLD = "HOLD: provider admission for 162 ops / 38 MSR / 228 rows is not confirmed"
 _CONSUMED = "B1 authority slot already consumed; zero retries and zero reuse"
@@ -141,9 +144,12 @@ def compute_live_b1_code_hashes():
 
 
 def build_b1_grant_template(*, operator_authorization_ref="", expires_utc="", output_dir="b1",
-                            host_allowance_s=1.0, provider_limits_evidence=""):
+                            host_allowance_s=1.0, provider_limits_evidence="", campaign_dir=None):
     """Return an inactive template. No login, file creation or authority."""
     template = dict(_FIXED, authorized=False, provider_limits_confirmed=False,
+                    campaign_dir=str(Path(campaign_dir or DEFAULT_CAMPAIGN_DIR).resolve()),
+                    approved_transport_commit="", readback_and_start_positions_confirmed=False,
+                    readback_and_start_positions_evidence="",
                     provider_limits_evidence=provider_limits_evidence, output_dir=output_dir,
                     live_b1_code_sha256=compute_live_b1_code_hashes(), host_allowance_s=host_allowance_s,
                     operator_authorization_ref=operator_authorization_ref, expires_utc=expires_utc)
@@ -155,16 +161,32 @@ def _clean_text(text, limit):
     return type(text) is str and 1 <= len(text) <= limit and text == text.strip() and text.isprintable()
 
 
-def _admission_evidence(text):
+def _affirmative(text, patterns):
     # A scope check on a human attestation. Its authenticity requires independent review.
-    return (_clean_text(text, 1024) and all(re.search(pattern, text, re.I) for pattern in (
-        r"\b162\s*(?:ops|operations)\b", r"\b38\s*MSR\b", r"\b228\s*rows\b",
-        r"(?:up to|max(?:imum)?(?: of)?|<=|≤)\s*13\b",
-        r"\b(?:one|1|single)\s+request\b",
-    )) and not re.search(
+    negative = (
         r"\b(?:not|no|unconfirmed|unknown|pending|denied|refused|unverified|cannot|can['’]t|won['’]t|"
-        r"declined|rejected|unsupported|insufficient|exceeds|blocked|unable|failed|fail|hold|without)\b",
-        text, re.I))
+        r"declined|rejected|unsupported|insufficient|exceeds|blocked|unable|failed|fail|hold|without|"
+        r"uncertain|unavailable|missing|incorrect|false|nonzero|unproven|invalid|unreviewed|"
+        r"unapproved|incompatible|unclear|isn['’]t|wasn['’]t|aren['’]t|doesn['’]t|never)\b")
+    return (_clean_text(text, 1024) and all(re.search(pattern, text, re.I) for pattern in patterns)
+            and not re.search(negative, text, re.I))
+
+
+def _admission_evidence(text):
+    return _affirmative(text, (
+        r"\b162\s*(?:ops|operations)\b", r"\b38\s*MSR\b", r"\b228\s*rows\b",
+        r"(?:up to|max(?:imum)?(?: of)?|<=|≤)\s*13\b", r"\b(?:one|1|single)\s+request\b",
+    ))
+
+
+def _start_evidence(text):
+    if not _affirmative(text, (r"\bstandard\b", r"\bv?1\.1\b(?!\.\d)", r"\breadback\b")):
+        return False
+    if not re.search(r"\bpol_[12]\b", text, re.I):
+        return bool(re.search(r"\bzero (?:start|initial) positions\b", text, re.I))
+    return all(len(re.findall(rf"\bpol_{i}\b", text, re.I)) == 1
+               and re.search(rf"\bpol_{i}\s*=\s*0(?:\.0+)?\b(?!\.\d)", text, re.I)
+               for i in (1, 2))
 
 
 def _safe_segment(name):
@@ -181,6 +203,14 @@ def validate_b1_grant(grant, *, now_utc=None, expected_code_hashes=None, allow_u
     if allow_unconfirmed_limits is not True and (confirmed is not True or not _admission_evidence(evidence)):
         raise PermissionError(_HOLD)
     require(type(confirmed) is bool and _clean_text(evidence, 1024), "invalid provider attestation")
+    require(grant["readback_and_start_positions_confirmed"] is True
+            and _start_evidence(grant["readback_and_start_positions_evidence"]),
+            "missing standard 1.1 readback and zero start evidence")
+    commit, root = grant["approved_transport_commit"], grant["campaign_dir"]
+    require(type(commit) is str and re.fullmatch(r"[0-9a-f]{40}", commit)
+            and commit != REVIEWED_OFFLINE_COMMIT, "invalid approved transport commit")
+    require(_clean_text(root, 4096) and Path(root).is_absolute() and ".." not in Path(root).parts
+            and str(Path(root).resolve()) == root, "invalid B1 campaign directory")
     ref = grant["operator_authorization_ref"]
     require(_clean_text(ref, 256), "invalid authorization reference")
     expected = compute_live_b1_code_hashes() if expected_code_hashes is None else expected_code_hashes
@@ -220,8 +250,26 @@ def _plan():
     return steps, wire
 
 
+def _verify_transport_commit(grant):
+    """Bind the reviewed revision and both working files without changing the checkout."""
+    def git(*args):
+        return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=_CODE_ROOT,
+                                       stderr=subprocess.DEVNULL, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+
+    commit = grant["approved_transport_commit"]
+    try:
+        require(git("rev-parse", "HEAD").strip() == commit.encode(), "unapproved transport HEAD")
+        for name in _CODE:
+            blob = git("show", f"{commit}:Hegel Machine/{name}")
+            require(sha256(blob).hexdigest() == grant["live_b1_code_sha256"][name],
+                    "transport differs from approved commit")
+    except (OSError, subprocess.CalledProcessError):
+        raise ValueError("cannot verify approved transport commit") from None
+
+
 def verify_b1_offline_preflight(grant):
     validate_b1_grant(grant)
+    _verify_transport_commit(grant)
     require(version("causalchamber") == SDK_VERSION and PROTOCOL == _FIXED["bridge_protocol"],
             "changed protocol or SDK")
     ledger = build_ledger()
@@ -286,16 +334,78 @@ def _new_session_id(value, prior):
     return _identifier(value) and value != SESSION_ID and all(r.get("session_id") != value for r in prior)
 
 
+def _session_identity(row):
+    return {key: row[key] if _identifier(row[key]) else None
+            for key in ("session_id", "chamber_id", "chamber_config") if key in row}
+
+
+def _project_stop_response(raw):
+    """Keep explicit invalid fields as null so they cannot look like omitted evidence."""
+    if raw is None:
+        return None
+    require(type(raw) is dict, "invalid stop response")
+    result = _session_identity(raw)
+    for key in ("refund", "unused_seconds", "started_on", "expires_on", "duration_seconds"):
+        if key in raw:
+            value = raw[key]
+            result[key] = value if finite(value) else None
+    return result
+
+
+def _stop_agrees(stop, session_id, refund, opening_timing):
+    if stop is None:
+        return True
+    if type(stop) is not dict:
+        return False
+    for key in ("started_on", "expires_on", "duration_seconds"):
+        if key in stop and (not finite(stop[key]) or stop[key] <= 0
+                            or (key in opening_timing and opening_timing[key] != stop[key])):
+            return False
+    unused = stop.get("unused_seconds", refund)
+    return (stop.get("session_id", session_id) == session_id
+            and stop.get("chamber_id", CHAMBER_ID) == CHAMBER_ID
+            and stop.get("chamber_config", CONFIG) == CONFIG
+            and type(stop.get("refund", refund)) is int and stop.get("refund", refund) == refund
+            and finite(unused) and unused >= 0 and math.floor(unused) == refund)
+
+
+def _recovery_agrees(observation, session_id, fresh):
+    if observation is None:
+        return True
+    if type(observation) is not dict or observation.get("errors") != {}:
+        return False
+    active = observation.get("active_sessions")
+    count = observation.get("active_experiment_count")
+    wallet = observation.get("wallet_credits")
+    if (type(count) is not int or count != 0 or type(active) is not list or len(active) > 1
+            or type(wallet) is not int or not MIN_WALLET_AFTER <= wallet <= EXPECTED_INITIAL_WALLET
+            or observation.get("stopped_session_id") not in (None, session_id)):
+        return False
+    if active:
+        row = active[0]
+        if (type(row) is not dict or row.get("session_id") != session_id
+                or row.get("chamber_id") != CHAMBER_ID or row.get("chamber_config", CONFIG) != CONFIG):
+            return False
+    # The newest-first recovery prefix can only grow at its head before postflight.
+    try:
+        observed = _transactions(observation.get("fresh_transactions"))
+    except ValueError:
+        return False
+    return not observed or (observed == fresh[-len(observed):] and observed[0].get("balance_after") == wallet)
+
+
 def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_after, session_id=None,
                               opening_refused=False, active_sessions=None, opening_uncertain=False,
-                              active_experiments=None):
+                              active_experiments=None, stop_response=None, recovery_observation=None,
+                              opening_timing=None):
     """Financial reconciliation never releases the slot, even for a full refund."""
     before, cap = EXPECTED_INITIAL_WALLET, B1_GROSS_CAP
     after = wallet_after if type(wallet_after) is int else None
     audit = dict(**_HOLDS, matched=False, wallet_before=before, wallet_after=after,
                  session_id=session_id if _identifier(session_id) else None,
                  charge=None, refund=None, net_debit=None, transactions=[],
-                 opening_refused=opening_refused is True, opening_uncertain=opening_uncertain is True)
+                 opening_refused=opening_refused is True,
+                 opening_uncertain=opening_uncertain is True or recovery_observation is not None)
     try:
         prior, current = _transactions(preflight_transactions), _transactions(transactions)
         fresh = _fresh(prior, current)
@@ -308,7 +418,8 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
             or after is None or not MIN_WALLET_AFTER <= after <= before):
         return audit
     if opening_refused:
-        if not opening_uncertain and session_id is None and not fresh and after == before:
+        if (not audit["opening_uncertain"] and session_id is None and stop_response is None
+                and not fresh and after == before):
             audit.update(matched=True, charge=0, refund=0, net_debit=0)
         return audit
     if opening_uncertain and session_id is None and fresh:
@@ -317,7 +428,9 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
         return audit
     debit = before - after
     refund = cap - debit
-    if len(fresh) != (2 if refund > 0 else 1):
+    if (len(fresh) != (2 if refund > 0 else 1)
+            or not _stop_agrees(stop_response, session_id, refund, opening_timing or {})
+            or not _recovery_agrees(recovery_observation, session_id, fresh)):
         return audit
     charge = fresh[-1]
     if (charge["kind"] == "charge" and charge["amount"] == -cap
@@ -339,7 +452,7 @@ class B1TransportAdapter(Protocol):
     def transactions(self) -> list[dict]: ...
     def inspect_chamber(self, chamber_id: str, config: str) -> dict: ...
     def open_session(self, chamber_id: str, config: str, duration: int): ...
-    def stop_session(self, session_id: str) -> dict: ...
+    def stop_session(self, session_id: str) -> dict | None: ...
     def submit_batch(self, batch) -> object: ...
 
 
@@ -347,14 +460,28 @@ def _check_device(info):
     expected = dict(_DEVICE, mode=CHAMBER_MODE, chamber_state="ready", idle=True)
     require(type(info) is dict and all(type(info.get(k)) is type(v) and info[k] == v for k, v in expected.items())
             and info.get("codebase_version") in (None, CODEBASE_VERSION), "B1 chamber not ready or changed")
+    if "positions_verified" in info:
+        require(type(info["positions_verified"]) is bool, "invalid position observation")
+        expected["positions_verified"] = info["positions_verified"]
     return dict(expected, codebase_version=info.get("codebase_version"))
+
+
+def _position_evidence(grant, inspection):
+    confirmed = grant["readback_and_start_positions_confirmed"]
+    return dict(grant_confirmed=confirmed,
+                grant_evidence_sha256=digest(grant["readback_and_start_positions_evidence"]),
+                inspection_positions_verified=inspection.get("positions_verified"),
+                effective_positions_verified=bool(confirmed and inspection.get("positions_verified", True)))
 
 
 class _LiveSession:
     """Keep the underlying SDK session and its unbounded stop out of the runner."""
 
-    def __init__(self, adapter, session):
+    def __init__(self, adapter, session, opening_timing=None):
         self._adapter, self._session = adapter, session
+        self.opening_timing = opening_timing or {}
+        if "expires_on" in self.opening_timing:
+            self.expires_on = self.opening_timing["expires_on"]
 
     def __getattr__(self, key):
         if key in (*_DEVICE, "session_id", "codebase_version", "deadline_remaining_s", "expires_at", "expires_on"):
@@ -365,7 +492,7 @@ class _LiveSession:
         return self._session.new_batch()
 
     def stop(self):
-        self._adapter.call(self._session.stop, cleanup=True)
+        return _project_stop_response(self._adapter.call(self._session.stop, cleanup=True))
 
 
 class _ProviderFailure(Exception):
@@ -405,31 +532,45 @@ class LiveB1ChamberAdapter:
                 raise KeyboardInterrupt from None
             raise RuntimeError("B1 login failed") from None
 
-    def call(self, operation, *args, cleanup=False, **kwargs):
+    def call(self, operation, *args, cleanup=False, retain_late=False, **kwargs):
         """One POSIX watchdog around the entire SDK operation, including streamed reads."""
         if threading.current_thread() is not threading.main_thread() or any(signal.getitimer(signal.ITIMER_REAL)):
             raise RuntimeError("B1 requires the main thread and an unused ITIMER_REAL")
-        remaining = (self.cleanup_ts if cleanup else self.deadline_ts) - self.clock()
+        if signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, set()):
+            raise RuntimeError("B1 requires unblocked SIGALRM")
+        cutoff = self.cleanup_ts if cleanup else self.deadline_ts
+        started = self.clock()
+        remaining = cutoff - started
         if cleanup:
             remaining = min(CLEANUP, remaining) if remaining > 0 else 1.
         if not remaining > 0:
             raise TimeoutError("B1 deadline reached")
+        limit = min(B1_REQUEST_HARD_CAP_S, remaining)
 
         def expired(*_):
             raise TimeoutError("B1 SDK watchdog")
 
+        result = None
         with warnings.catch_warnings():
             warnings.filterwarnings("error", module=r"causalchamber\.lab\.lab")
             previous = signal.signal(signal.SIGALRM, expired)
             try:
                 try:
-                    signal.setitimer(signal.ITIMER_REAL, min(B1_REQUEST_HARD_CAP_S, remaining))
-                    return operation(*args, **kwargs)
+                    signal.setitimer(signal.ITIMER_REAL, limit)
+                    result = operation(*args, **kwargs)
                 finally:
                     signal.setitimer(signal.ITIMER_REAL, 0)
                     signal.signal(signal.SIGALRM, previous)
+                # The runner timestamps returned handles and measurements after
+                # taking custody, even when the SDK outlasted its watchdog.
+                if not retain_late and self.clock() > min(cutoff, started + limit):
+                    raise TimeoutError("B1 deadline exceeded on return")
+                return result
             except BaseException as exc:
                 failure = _ProviderFailure(exc)
+                if cleanup and type(result) is dict:
+                    # A late stop can still contradict the final wallet.
+                    failure.stop_response = _project_stop_response(result)
         raise failure
 
     def account_snapshot(self):
@@ -451,30 +592,53 @@ class LiveB1ChamberAdapter:
         info = self.call(self._lab.get_chamber, chamber_id, verbose=False)
         require(any(c["chamber_config"] == CONFIG and str(c["config_version"]) == CONFIG_VERSION
                     for c in info["configs"]), "missing B1 configuration")
-        return _check_device(dict(chamber_id=info["chamber_id"], config=CONFIG, config_version=CONFIG_VERSION,
-                                  model=info["chamber_model"], mode=info["mode"], chamber_state=info["chamber_state"],
-                                  idle=info["session"] is None, codebase_version=info.get("codebase_version")))
+        inspection = dict(chamber_id=info["chamber_id"], config=CONFIG, config_version=CONFIG_VERSION,
+                          model=info["chamber_model"], mode=info["mode"], chamber_state=info["chamber_state"],
+                          idle=info["session"] is None, codebase_version=info.get("codebase_version"))
+        if "positions_verified" in info:
+            inspection["positions_verified"] = info["positions_verified"]
+        return _check_device(inspection)
 
     def open_session(self, chamber_id, config, duration):
         require(type(duration) is int and (chamber_id, config, duration) == (CHAMBER_ID, CONFIG, B1_GROSS_CAP),
                 "only the exact B1 booking is permitted")
         require(not self._opened and math.isfinite(self.deadline_ts), "missing or consumed B1 window")
         self._opened = True
-        session = self.call(self._lab.new_session, chamber_id, config, duration, verbose=False)
-        return _LiveSession(self, session)
+        api = self._lab._API
+        original = api.make_request
+        timing = {}
+        requested = False
+
+        def capture(method, path, *args, **kwargs):
+            nonlocal requested
+            require(not requested and (method, path) == ("POST", "sessions"), "unexpected opening request")
+            requested = True
+            response = original(method, path, *args, **kwargs)
+            payload = response.json().get("session")
+            if type(payload) is dict:
+                for key in ("expires_on", "started_on", "duration_seconds"):
+                    if key in payload:
+                        timing[key] = payload[key] if finite(payload[key]) else None
+            return response
+
+        try:
+            api.make_request = capture
+            session = self.call(self._lab.new_session, chamber_id, config, duration, verbose=False, retain_late=True)
+        finally:
+            api.make_request = original
+        return _LiveSession(self, session, timing)
 
     def stop_session(self, session_id):
         require(self._opened and not self._cleanup_attempted and _identifier(session_id) and session_id != SESSION_ID,
                 "invalid B1 cleanup")
         self._cleanup_attempted = True
-        self.call(self._lab.stop_session, session_id, verbose=False, cleanup=True)
-        return dict(session_id=session_id)
+        return _project_stop_response(self.call(self._lab.stop_session, session_id, verbose=False, cleanup=True))
 
     def submit_batch(self, batch):
         require(self._opened and not self._submitted and digest(batch.instructions) == B1_SINGLE_WIRE_SHA256,
                 "not the single B1 request")
         self._submitted = True
-        return self.call(batch.submit)
+        return self.call(batch.submit, retain_late=True)
 
 
 DISCRETE_INT_COLUMNS = frozenset({
@@ -483,11 +647,24 @@ DISCRETE_INT_COLUMNS = frozenset({
 })
 _CSV = "raw_sdk_response.csv"
 _QUARANTINE = "raw_sdk_response_quarantine.json"
+_SUPPORTED_STD_DTYPES = frozenset({
+    "float16", "float32", "float64", "int8", "int16", "int32", "int64",
+    "uint8", "uint16", "uint32", "uint64",
+})
+
+
+def _has_default_range_index(frame):
+    index = frame.index
+    return (type(index) is pd.RangeIndex and index.start == 0 and index.stop == len(frame)
+            and index.step == 1 and index.name is None)
 
 
 def _scalar(column, value):
     if type(value) is int or isinstance(value, np.integer) and not isinstance(value, np.timedelta64):
         return int(value)
+    if isinstance(value, np.floating) and value.dtype.itemsize > 8:
+        # A wide scalar can hide inside an otherwise supported object column.
+        return bridge_replay._snapshot(value)
     if type(value) is float or isinstance(value, np.floating):
         if np.isfinite(value):
             number = float(value)
@@ -497,12 +674,16 @@ def _scalar(column, value):
     return value
 
 
-def _convert(frame, columns, duplicate):
-    expected = frame_map("B1")
+def _frame_values(frame):
     # Column arrays retain object values and NumPy scalar types. Iterating a
     # common-dtype matrix could silently turn invalid booleans into numbers.
-    arrays = [frame.iloc[:, i].array for i in range(len(columns))]
-    values = zip(*arrays, strict=True) if arrays else (() for _ in frame.index)
+    arrays = [frame.iloc[:, i].array for i in range(frame.shape[1])]
+    return zip(*arrays, strict=True) if arrays else (() for _ in frame.index)
+
+
+def _convert(frame, columns, duplicate):
+    expected = frame_map("B1")
+    values = _frame_values(frame)
     if duplicate or any(type(k) is not str for k in columns) or set(columns) != STANDARD_COLUMNS:
         # Never overwrite conflicting SDK fields with planned metadata.
         return [{"quarantined_pairs": [[k, v] for k, v in zip(columns, row, strict=True)]} for row in values]
@@ -515,20 +696,39 @@ def _convert(frame, columns, duplicate):
     return rows
 
 
+def _typed_value(value):
+    """Keep source types even when a short CSV spelling would collapse two observations."""
+    kind = type(value)
+    if isinstance(value, (complex, np.complexfloating)):
+        snapshot = dict(real=_typed_value(value.real), imag=_typed_value(value.imag))
+    elif isinstance(value, (datetime, pd.Timedelta, np.datetime64, np.timedelta64)):
+        snapshot = str(value)
+    else:
+        snapshot = bridge_replay._snapshot(value)
+        if isinstance(snapshot, dict) and "__custody_type__" in snapshot and kind is not dict:
+            return snapshot
+    return {"__custody_type__": f"{kind.__module__}.{kind.__qualname__}", "value": snapshot}
+
+
+def _frame_csv(frame, schema, *, index):
+    try:
+        with np.errstate(invalid="ignore"):
+            return frame.to_csv(index=index).encode("utf-8")
+    except (Exception, KeyboardInterrupt) as exc:
+        # A broken label or cell must not prevent the ordered typed snapshot.
+        if isinstance(exc, KeyboardInterrupt):
+            schema["csv_interrupted"] = True
+        return None
+
+
 def seal_and_convert_b1_response(response, *, seal=None):
-    """Capture SDK bytes first. The runner supplies a synchronous durable writer."""
+    """Sync the SDK DataFrame reserialization or quarantine before replay conversion."""
     multipart = isinstance(response, tuple) and len(response) == 2 and isinstance(response[0], pd.DataFrame)
     if multipart:
         response, images = response
+    schema = dict(quarantined=True)
     if isinstance(response, pd.DataFrame):
         columns = list(response.columns)
-        try:
-            with np.errstate(invalid="ignore"):
-                raw = response.to_csv(index=False).encode("utf-8")
-        except Exception:
-            raw = None
-        if raw is not None and not multipart and seal is not None:
-            seal(_CSV, raw)
         # Use positional labels for broken indexes so even an unhashable
         # column name cannot prevent quarantine of the remaining cells.
         frame = response
@@ -539,43 +739,62 @@ def seal_and_convert_b1_response(response, *, seal=None):
         names = [c if type(c) is str else canonical(c).decode() for c in columns]
         dtypes = list(map(str, frame.dtypes))
         duplicate = len(names) != len(set(names))
+        index = frame.index
         schema = dict(shape=list(frame.shape), columns=columns, has_duplicate_columns=duplicate,
-                      dtypes=dict(zip(names, dtypes, strict=True)), ordered_dtypes=dtypes)
+                      dtypes=dict(zip(names, dtypes, strict=True)), ordered_dtypes=dtypes,
+                      unsupported_dtypes=sorted(set(dtypes) - _SUPPORTED_STD_DTYPES - {"object"}),
+                      index_type=type(index).__name__, index_dtype=str(index.dtype),
+                      index_name=bridge_replay._snapshot(index.name),
+                      index_names=bridge_replay._snapshot(list(index.names)),
+                      index_range=[index.start, index.stop, index.step] if type(index) is pd.RangeIndex else None,
+                      has_default_range_index=_has_default_range_index(frame))
+        raw = _frame_csv(response, schema, index=False)
         if raw is not None:
             schema["raw_csv_sha256"] = sha256(raw).hexdigest()
-            if not multipart:
+            if not multipart and schema["has_default_range_index"] and not schema["unsupported_dtypes"]:
+                if seal is not None:
+                    seal(_CSV, raw, schema)
                 rows = _convert(frame, columns, duplicate or frame is not response)
                 return dict(raw_bytes=raw, raw_filename=_CSV, schema=schema, rows=rows)
-            # The standard configuration cannot return images. Preserve the
-            # full measurement CSV without treating the tuple as valid rows.
-            response = dict(schema=schema, raw_csv_utf8=raw.decode("utf-8"))
-        else:
-            response = dict(schema=schema, rows=_convert(frame, columns, True))
+        schema["quarantined"] = True
+        payload = dict(schema=schema, index_values=[_typed_value(index[i]) for i in range(len(index))],
+                       typed_rows=[[_typed_value(v) for v in row] for row in _frame_values(frame)])
+        if raw is not None:
+            payload.update(raw_csv_utf8=raw.decode("utf-8"), raw_csv_sha256=schema["raw_csv_sha256"])
+        if not schema["has_default_range_index"]:
+            indexed = _frame_csv(response, schema, index=True)
+            if indexed is not None:
+                schema["raw_csv_with_index_sha256"] = sha256(indexed).hexdigest()
+                payload.update(raw_csv_with_index_utf8=indexed.decode("utf-8"),
+                               raw_csv_with_index_sha256=schema["raw_csv_with_index_sha256"])
         if multipart:
             if isinstance(images, list):
-                response["image_count"] = len(images)
-                response["images"] = [dict(shape=list(image.shape), dtype=str(image.dtype))
-                                      if isinstance(image, np.ndarray) else image for image in images]
+                payload["image_count"] = len(images)
+                payload["images"] = [dict(shape=list(image.shape), dtype=str(image.dtype))
+                                     if isinstance(image, np.ndarray) else bridge_replay._snapshot(image)
+                                     for image in images]
             else:
-                response["images"] = images
-    payload = bridge_replay._snapshot(response)
+                payload["images"] = bridge_replay._snapshot(images)
+    else:
+        payload = bridge_replay._snapshot(response)
     raw = canonical(payload)
     if seal is not None:
-        seal(_QUARANTINE, raw)
-    return dict(raw_bytes=raw, raw_filename=_QUARANTINE, schema=dict(quarantined=True),
+        seal(_QUARANTINE, raw, schema)
+    return dict(raw_bytes=raw, raw_filename=_QUARANTINE, schema=schema,
                 rows=[{"quarantined_response": payload}])
 
 
 _GENESIS = dict(**_HOLDS, block="B1", gross_reserved=0, attempts=0, retries=0, purchases=0,
                 inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256)
-_BINDINGS = ("grant_sha256", "reviewed_offline_commit", "reviewed_offline_manifest_sha256",
+_BINDINGS = ("grant_sha256", "approved_transport_commit", "reviewed_offline_commit", "reviewed_offline_manifest_sha256",
              "inactive_bridge_ledger_sha256", "executable_bundle_sha256", "live_b1_code_sha256",
              "plan_sha256", "wire_list_sha256", "single_request_wire_sha256", "frame_map_sha256", "output_dir")
 
 
-def _intent(grant, prior, when):
+def _intent(grant, prior, when, authority_root):
     fields = {key: grant[key] for key in _BINDINGS}
     return dict(_GENESIS, **fields, intent_utc=when, wallet_before=EXPECTED_INITIAL_WALLET,
+                campaign_root=grant["campaign_dir"], authority_root=authority_root,
                 gross_reserved=B1_GROSS_CAP, attempts=1, frozen=True, reconciled=False, passed=False,
                 conditioning_screen_passed=False, preflight_transaction_ids=_transaction_ids(prior),
                 preflight_transaction_count=len(prior), preflight_transaction_sha256=digest(prior))
@@ -599,6 +818,8 @@ class B1AuthorityJournal:
     @contextmanager
     def locked(self, *, anchor=None):
         with _directory(self.root, create=True) as fd:
+            self.root = self.root.resolve(strict=True)
+            require(os.path.samestat(os.fstat(fd), self.root.stat()), "changed B1 campaign")
             if anchor is not None and os.path.sameopenfile(fd, anchor._fd):
                 yield anchor
                 return
@@ -638,9 +859,9 @@ class B1AuthorityJournal:
         finally:
             os.close(out)
 
-    def begin_b1(self, grant, prior, when):
+    def begin_b1(self, grant, prior, when, authority_root):
         self.check_unused()
-        intent = _intent(grant, prior, when)
+        intent = _intent(grant, prior, when, authority_root)
         _write_at(self._fd, "transition-0.json", canonical(_transition(_GENESIS, intent)))
         return intent
 
@@ -671,32 +892,62 @@ def _preflight(adapter):
         raise PermissionError("B1 provider preflight failed") from None
 
 
-def _provider_deadline(session, adapter, opened):
-    remaining = getattr(session, "deadline_remaining_s", None)
-    if callable(remaining):
-        remaining = remaining()
-    deadlines = [math.inf]
-    if remaining is not None:
-        require(finite(remaining) and remaining > 0, "invalid provider deadline")
-        deadlines.append(opened + remaining)
-    for field in ("expires_at", "expires_on"):
-        expires = getattr(session, field, None)
-        if expires is None:
-            continue
-        if field == "expires_at" and isinstance(expires, (str, datetime)):
-            instant = _utc(expires)
+def _deadline_evidence(sources, observed_utc, opened):
+    """Use one UTC sample for all bounds and retain the inputs for independent readback."""
+    require(sources, "missing authoritative provider deadline")
+    observed = _utc(observed_utc)
+    deadlines = []
+    for source, raw in sources.items():
+        require(source in ("opening.expires_on", "expires_on", "expires_at", "deadline_remaining_s"),
+                "unknown provider deadline")
+        if source == "expires_at" and type(raw) is str:
+            instant = _utc(raw)
         else:
-            require(finite(expires) and expires > 0, "invalid provider deadline")
-            instant = datetime.fromtimestamp(expires, UTC)
-        deadlines.append(opened + (instant - _utc(adapter.utc_now())).total_seconds())
-    return min(deadlines)
+            require(finite(raw) and raw > 0, "invalid provider deadline")
+            instant = (observed + timedelta(seconds=raw) if source == "deadline_remaining_s"
+                       else datetime.fromtimestamp(raw, UTC))
+        left = raw if source == "deadline_remaining_s" else (instant - observed).total_seconds()
+        deadlines.append((opened + left, source, instant))
+    cutoff, source, instant = min(deadlines)
+    return dict(source=source, raw_value=sources[source], sources=sources, observed_utc=observed.isoformat(),
+                provider_deadline_utc=instant.isoformat(), monotonic_cutoff=cutoff)
+
+
+def _provider_deadline(session, adapter, opened):
+    sources = {}
+    if isinstance(session, _LiveSession):
+        if "expires_on" in session.opening_timing:
+            sources["opening.expires_on"] = session.opening_timing["expires_on"]
+        session = session._session
+    for field in ("deadline_remaining_s", "expires_at", "expires_on"):
+        value = getattr(session, field, None)
+        if field == "deadline_remaining_s" and callable(value):
+            value = value()
+        if value is not None:
+            if field == "expires_at" and isinstance(value, datetime):
+                value = value.isoformat()
+            require((field == "expires_at" and type(value) is str) or (finite(value) and value > 0),
+                    "invalid provider deadline")
+            sources[field] = value
+    require(sources, "missing authoritative provider deadline")
+    return _deadline_evidence(sources, adapter.utc_now(), opened)
+
+
+def _session_cutoffs(record):
+    timing, opened = record["timing"], record["t_open"]
+    charged = timing["preopen_s"] + max(STRESS.boot, timing["boot_s"])
+    cleanup = min(record["t0"] + B1_GROSS_CAP, record["provider_deadline"]["monotonic_cutoff"],
+                  opened + (B1_GROSS_CAP - charged))
+    budget = min(B1_GROSS_CAP, charged + (cleanup - opened)) if cleanup > opened else 0.
+    return cleanup, cleanup - CLEANUP, budget
 
 
 def _admit_dispatch(timing, allowance, spent):
     model = STRESS.observe(boot=timing["boot_s"])
     elapsed = timing["preopen_s"] + model.boot + spent
     return boundary("B1", 0, elapsed=elapsed, deadline_remaining=timing["deadline_s"] - elapsed,
-                    host_bound=allowance, host_spent=spent, observed=model, boot_complete=True)
+                    host_bound=allowance, host_spent=spent, observed=model, boot_complete=True,
+                    positions_verified=timing["positions_verified"])
 
 
 def _event(exc, phase, elapsed):
@@ -707,6 +958,31 @@ def _event(exc, phase, elapsed):
     return event
 
 
+def _local_failure(record, phase, exc):
+    # Keep local failures separate from frozen open/request/close diagnostics.
+    record["local_errors"][phase] = _event(exc, "close", None)["diagnostic"]
+    if record["local_errors"][phase]["error_class"] == "KeyboardInterrupt":
+        record["deferred_interrupt"] = True
+
+
+@contextmanager
+def _defer_sigint(record):
+    """Defer ordinary Ctrl-C across handoffs where an exception could lose a returned object."""
+    previous = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or previous is not signal.default_int_handler:
+        yield
+        return
+
+    def cancel(*_):
+        record["deferred_interrupt"] = True
+
+    signal.signal(signal.SIGINT, cancel)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def _sample(adapter, record, phase, *, strict=False):
     """Keep cleanup and sealing possible after a bad read. A flagged trace can never pass."""
     previous = record["last_clock"]
@@ -714,18 +990,22 @@ def _sample(adapter, record, phase, *, strict=False):
         now = adapter.clock()
         require(finite(now) and now >= previous and (not strict or now > previous)
                 and finite(now - record["t_start"]), "invalid B1 clock")
-    except Exception:
+    except (Exception, KeyboardInterrupt) as exc:
         record["clock_errors"].append(phase)
+        _local_failure(record, phase, exc)
         return previous
     record["last_clock"] = now
     return now
 
 
 def _close(adapter, stop, record):
-    start = record["t_close_start"] = _sample(adapter, record, "close_start")
     error = None
+    start = record["t_close_start"] = record["last_clock"]
     try:
-        stop()
+        try:
+            start = record["t_close_start"] = _sample(adapter, record, "close_start")
+        finally:
+            record["stop_response"] = _project_stop_response(stop())
     except BaseException as exc:
         error = exc
     end = record["t_close_end"] = _sample(adapter, record, "close_end")
@@ -735,11 +1015,12 @@ def _close(adapter, stop, record):
     if record["breach"] is None and end > adapter.cleanup_ts:
         record["breach"] = "cleanup_deadline"
     if error is not None:
+        if isinstance(error, _ProviderFailure):
+            record["stop_response"] = getattr(error, "stop_response", None)
         failure = _event(error, "close", record["actual_close_s"])
-        if failure["diagnostic"]["http_status"] != 409:
-            record["close_interruption"] = failure
-            if record["interruption"] is None:
-                record["interruption"] = failure
+        record["close_interruption"] = failure
+        if record["interruption"] is None:
+            record["interruption"] = failure
 
 
 def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, wire):
@@ -747,25 +1028,31 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
     t0 = _sample(adapter, record, "before_open")
     preopen = t0 - record["t_start"]
     timing = dict(synthetic=False, preopen_s=max(PREOPEN, preopen), boot_s=0., close_s=CLEANUP,
-                  deadline_s=90., positions_verified=True, fresh=True, ambiguous=False, requests=[])
+                  deadline_s=90., positions_verified=record["start_positions_evidence"]["effective_positions_verified"],
+                  fresh=True, ambiguous=False, requests=[])
     record.update(timing=timing, t0=t0, t_open=None, t_send=None, t_recv=None, actual_preopen_s=preopen,
                   t_close_start=None, t_close_end=None, actual_post_recv_gap_s=0., total_session_s=None,
                   actual_close_s=0., session_id=None, response_received=False, interruption=None,
+                  stop_response=None, recovery_observation=None, opening_timing={}, provider_deadline=None,
+                  cleanup_ts=t0 + B1_GROSS_CAP, deadline_ts=t0 + B1_GROSS_CAP - CLEANUP,
                   close_interruption=None, breach=None, opening_refused=False, opening_uncertain=False)
     session = response = None
     phase, phase_start, step = "open", t0, "before_open"
-    adapter.deadline_ts, adapter.cleanup_ts = t0 + 90. - CLEANUP, t0 + 90.
+    adapter.deadline_ts, adapter.cleanup_ts = record["deadline_ts"], record["cleanup_ts"]
     try:
         # The intent fsync is itself part of the measured pre-opening cost.
         require(not record["clock_errors"] and finite(preopen) and preopen >= 0, "invalid preopening clock")
         boundary("B1", 0, elapsed=0., deadline_remaining=90. - (timing["preopen_s"] - PREOPEN),
                  host_bound=grant["host_allowance_s"], boot_complete=False)
         require(_utc(grant["expires_utc"]) > _utc(adapter.utc_now()), "expired before booking")
+        require(not record["deferred_interrupt"], "cancelled before booking")
         step = "opening"
         session = adapter.open_session(CHAMBER_ID, CONFIG, B1_GROSS_CAP)
         require(session is not None, "missing session handle")
         opened = record["t_open"] = _sample(adapter, record, "open")
         timing["boot_s"] = opened - t0
+        if isinstance(session, _LiveSession):
+            record["opening_timing"] = session.opening_timing
         step = "session_identity"
         identity = session.session_id
         if _identifier(identity):
@@ -777,15 +1064,9 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         record["session"] = metadata
         step = "admission"
         timing["deadline_s"] = 0.
-        deadline = _provider_deadline(session, adapter, opened)
-        # Replay uses a charged clock, including preopen and the boot floor.
-        # Map the provider's remaining time onto that same clock exactly once.
-        charged = timing["preopen_s"] + max(STRESS.boot, timing["boot_s"])
-        adapter.cleanup_ts = min(adapter.cleanup_ts, deadline, opened + (B1_GROSS_CAP - charged))
-        adapter.deadline_ts = adapter.cleanup_ts - CLEANUP
+        record["provider_deadline"] = _provider_deadline(session, adapter, opened)
+        adapter.cleanup_ts, adapter.deadline_ts, timing["deadline_s"] = _session_cutoffs(record)
         record.update(cleanup_ts=adapter.cleanup_ts, deadline_ts=adapter.deadline_ts)
-        if adapter.cleanup_ts > opened:
-            timing["deadline_s"] = min(B1_GROSS_CAP, charged + (adapter.cleanup_ts - opened))
         admission = _admit_dispatch(timing, grant["host_allowance_s"], 0.)
         step = "wire"
         batch = session.new_batch()
@@ -805,14 +1086,15 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         sent = _sample(adapter, record, "send")
         # The frozen replay's measured host limit still applies if admission
         # reserved a larger host allowance.
-        require(not record["clock_errors"] and 0 <= sent - opened <= host_allowance("B1") and sent < adapter.deadline_ts,
+        require(not record["clock_errors"] and not record["deferred_interrupt"]
+                and 0 <= sent - opened <= host_allowance("B1") and sent < adapter.deadline_ts,
                 "late B1 dispatch")
         record["t_send"] = sent
         phase, phase_start, step = "request", sent, "request"
         response = adapter.submit_batch(batch)
-        record["t_recv"] = _sample(adapter, record, "receive", strict=True)
         record["response_received"] = True
-        if record["t_recv"] > adapter.deadline_ts:
+        record["t_recv"] = _sample(adapter, record, "receive", strict=True)
+        if record["t_recv"] > min(adapter.deadline_ts, sent + B1_REQUEST_HARD_CAP_S):
             record["breach"] = "receive_deadline"
     except BaseException as exc:
         elapsed = _sample(adapter, record, "interruption") - phase_start
@@ -833,14 +1115,27 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
 
 
 def _capture(adapter, fd, record, response, steps):
+    def seal(name, raw, schema):
+        _write_at(fd, name, raw)
+        record.update(raw_filename=name, raw_sdk_sha256=sha256(raw).hexdigest(),
+                      schema=bridge_replay._snapshot(schema))
+
     started = record["t_capture_start"] = _sample(adapter, record, "capture_start")
-    payload = seal_and_convert_b1_response(response, seal=lambda name, raw: _write_at(fd, name, raw))
-    record.update(raw_filename=payload["raw_filename"], raw_sdk_sha256=sha256(payload["raw_bytes"]).hexdigest(),
-                  schema=bridge_replay._snapshot(payload["schema"]))
+    record.update(rows=[], csv_roundtrip_verified=False, capture_interrupted=False, replay_interrupted=False)
+    try:
+        payload = seal_and_convert_b1_response(response, seal=seal)
+        if record["response_received"]:
+            record["rows"] = bridge_replay._snapshot(payload["rows"])
+        if record["schema"].get("csv_interrupted"):
+            record["capture_interrupted"] = True
+            _local_failure(record, "capture", KeyboardInterrupt())
+        record["csv_roundtrip_verified"] = _csv_roundtrip_verified(payload["raw_bytes"], record)
+    except (Exception, KeyboardInterrupt) as exc:
+        if "raw_filename" not in record:
+            raise  # Never certify an unsynced raw file.
+        record["capture_interrupted"] = True
+        _local_failure(record, "capture", exc)
     _log(fd, "raw_sealed", raw_sdk_sha256=record["raw_sdk_sha256"], schema=record["schema"])
-    rows = payload["rows"] if record["response_received"] else []
-    record["rows"] = bridge_replay._snapshot(rows)
-    record["csv_roundtrip_verified"] = _csv_roundtrip_verified(payload["raw_bytes"], record)
     end = record["t_capture_end"] = _sample(adapter, record, "capture_end")
     if record["response_received"]:
         release = record["t_send"] - record["t_open"]
@@ -850,12 +1145,24 @@ def _capture(adapter, fd, record, response, steps):
         timing["requests"].append(dict(request=0, steps_sha256=digest(steps), wall_s=wall,
                                        host_s=release + evaluation, evaluation_s=evaluation, policy_cpu_s=0.,
                                        release_to_dispatch_s=release, observed=dict(asdict(BASE), boot=timing["boot_s"])))
-    return rows
+    return record["rows"]
 
 
 def _replay(record, rows, knots):
     return bridge_replay.replay("B1", [rows] if record["response_received"] else [], knots,
                                 timing=record["timing"], interruption=record["interruption"])
+
+
+def _processing_stopped(record):
+    return record["deferred_interrupt"] or record["capture_interrupted"] or record["replay_interrupted"]
+
+
+def _failed_replay(record):
+    """Reconstruct an interrupted processing receipt without rerunning the failed stage."""
+    return dict(**_HOLDS, name="B1", passed=False, stopped=True, planned=1,
+                attempted=int(record["t_send"] is not None), received=int(record["response_received"]),
+                retries=0, conditioning_screen_passed=False,
+                private=dict(local_errors=record["local_errors"], rows_sha256=digest(record["rows"])))
 
 
 def _account_after(adapter):
@@ -873,13 +1180,26 @@ def _recover_opening(adapter, record, prior):
         return
     # The opening watchdog may already have expired. Bound the discovery
     # read separately, retaining the original cutoff for cleanup.
-    adapter.deadline_ts = _sample(adapter, record, "recovery") + CLEANUP
+    observed_at = _sample(adapter, record, "recovery")
+    adapter.deadline_ts = observed_at + CLEANUP
+    observation = record["recovery_observation"] = dict(
+        observed_at=observed_at, wallet_credits=None, active_sessions=None, active_experiment_count=None,
+        fresh_transactions=None, stopped_session_id=None, errors={})
+    errors = observation["errors"]
+    if "recovery" in record["clock_errors"]:
+        errors["clock"] = "ValueError"
     try:
         wallet, active, experiments = _account_after(adapter)
+        active = [_session_identity(row) for row in active]
+        observation.update(wallet_credits=wallet, active_sessions=active, active_experiment_count=len(experiments))
+    except (Exception, KeyboardInterrupt) as exc:
+        errors["account_snapshot"] = _error_class(exc)
+    try:
         txs = _transactions(adapter.transactions())
-    except BaseException:
-        return
-    if len(active) != 1 or experiments or wallet != MIN_WALLET_AFTER:
+        observation["fresh_transactions"] = _fresh(prior, txs)
+    except (Exception, KeyboardInterrupt) as exc:
+        errors["transactions"] = _error_class(exc)
+    if errors or len(active) != 1 or experiments or wallet != MIN_WALLET_AFTER:
         return
     row = active[0]
     identity = row.get("session_id")
@@ -888,6 +1208,10 @@ def _recover_opening(adapter, record, prior):
             and reconcile_b1_transactions(prior, txs, wallet_after=wallet, session_id=identity)["matched"]):
         record["cleanup_session_id"] = identity
         _close(adapter, lambda: adapter.stop_session(identity), record)
+        if record["close_interruption"] is None:
+            observation["stopped_session_id"] = identity
+        else:
+            errors["stop_session"] = record["close_interruption"]["diagnostic"]["error_class"]
 
 
 def _error_class(exc):
@@ -919,6 +1243,8 @@ def _billing(record):
         record["preflight_transactions"], record["postflight_transactions"],
         wallet_after=record["wallet_after"], session_id=record.get("cleanup_session_id", record["session_id"]),
         opening_refused=record["opening_refused"], opening_uncertain=record["opening_uncertain"],
+        stop_response=record.get("stop_response"), recovery_observation=record.get("recovery_observation"),
+        opening_timing=record.get("opening_timing", {}),
         active_sessions=[] if record["active_session_count"] == 0 else [{}],
         active_experiments=[] if record["active_experiment_count"] == 0 else [{}])
 
@@ -926,10 +1252,13 @@ def _billing(record):
 def _consistent_clock(record):
     timing = record["timing"]
     samples = [record[key] for key in (
-        "t_start", "t0", "t_open", "t_send", "t_recv", "t_close_start", "t_close_end",
+        "t_start", "login_start", "login_end", "first_adapter_clock", "t0",
+        "t_open", "t_send", "t_recv", "t_close_start", "t_close_end",
         "t_capture_start", "t_capture_end", "last_clock") if record[key] is not None]
     preopen, close, gap = (record[key] for key in ("actual_preopen_s", "actual_close_s", "actual_post_recv_gap_s"))
     if not (all(map(finite, samples)) and samples == sorted(samples)
+            and all(finite(record[k]) for k in ("login_start", "login_end", "first_adapter_clock"))
+            and record["t_start"] == record["login_start"]
             and finite(record["t_start"]) and finite(record["t0"]) and finite(record["last_clock"])
             and all(finite(v) and v >= 0 for v in (preopen, close, gap))
             and preopen == record["t0"] - record["t_start"]
@@ -967,6 +1296,8 @@ def _reports(replayed, billing, record):
     passed = (replayed["passed"] is True and billing["matched"] is True and not billing["opening_uncertain"]
               and billing["wallet_after"] >= MIN_WALLET_AFTER and record["breach"] is None
               and record["interruption"] is None and record["response_received"] is True
+              and record["close_interruption"] is None and not record["local_errors"]
+              and record["provider_deadline"] is not None and record["timing"]["positions_verified"] is True
               and record["csv_roundtrip_verified"] is True
               and _consistent_clock(record) and _within_session_budget(record))
     result = dict(**_HOLDS, passed=passed, conditioning_screen_passed=passed)
@@ -1015,18 +1346,43 @@ def _seal(fd, intent, record, replayed):
 
 def _verify_trace(record, events, grant, wire, *, passed=False):
     timing = record["timing"]
+    inspection = _check_device(events[0]["inspection"])
+    positions = _position_evidence(grant, inspection)
     require(timing["synthetic"] is False and _consistent_clock(record)
-            and timing["positions_verified"] is timing["fresh"] is True and timing["ambiguous"] is False
+            and timing["fresh"] is True and timing["ambiguous"] is False
+            and canonical(record["start_positions_evidence"]) == canonical(positions)
+            and timing["positions_verified"] is positions["effective_positions_verified"]
             and type(record["response_received"]) is bool and type(record["clock_errors"]) is list
-            and (not passed or _within_session_budget(record)),
+            and (not passed or (timing["positions_verified"] and _within_session_budget(record))),
             "invalid B1 clock")
+    local = record["local_errors"]
+    for diagnostic in local.values():
+        bridge_replay.validate_interruption("B1", dict(phase="close", request=None, diagnostic=diagnostic))
+    require(set(local) - {"capture", "replay", "sigint"} == set(record["clock_errors"])
+            and record["capture_interrupted"] is ("capture" in local)
+            and record["replay_interrupted"] is ("replay" in local)
+            and record["deferred_interrupt"] is any(d["error_class"] == "KeyboardInterrupt" for d in local.values())
+            and (not local or not passed), "unbound local interruption")
+    require(record["stop_response"] == _project_stop_response(record["stop_response"])
+            and (record["recovery_observation"] is not None) == (record["opening_uncertain"] and record["t_open"] is None),
+            "unbound stop or recovery")
     dispatch = record["t_send"] is not None
+    evidence = record["provider_deadline"]
+    if evidence is None:
+        require(not dispatch and record["breach"] in ("before_open", "opening", "session_identity", "admission"),
+                "missing authoritative provider deadline")
+    else:
+        rebuilt = _deadline_evidence(evidence["sources"], evidence["observed_utc"], record["t_open"])
+        require(canonical(evidence) == canonical(rebuilt)
+                and evidence["sources"].get("opening.expires_on") == record["opening_timing"].get("expires_on")
+                and (record["cleanup_ts"], record["deadline_ts"], timing["deadline_s"]) == _session_cutoffs(record),
+                "unbound provider deadline")
     expected = ["intent"]
     if dispatch or record["breach"] == "dispatch":
         expected.append("dispatch")
     require([event["event"] for event in events] == [*expected, "raw_sealed", "closed"]
             and events[0]["grant_sha256"] == grant["grant_sha256"]
-            and events[0]["inspection"] == _check_device(events[0]["inspection"])
+            and events[0]["inspection"] == inspection
             and events[-2]["raw_sdk_sha256"] == record["raw_sdk_sha256"]
             and events[-2]["schema"] == record["schema"]
             and events[-1]["interruption"] == record["interruption"]
@@ -1037,7 +1393,6 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
         require(bridge_replay.validate_interruption("B1", record["close_interruption"]).phase == "close",
                 "invalid close evidence")
     if dispatch:
-        charged = timing["preopen_s"] + max(STRESS.boot, timing["boot_s"])
         require(record["session"] == dict(_DEVICE, codebase_version=CODEBASE_VERSION)
                 and _new_session_id(record["session_id"], record["preflight_transactions"])
                 and events[1]["session_id"] == record["session_id"] and events[1]["instructions"] == wire
@@ -1046,7 +1401,6 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
                 and record["t_send"] - record["t_open"] <= host_allowance("B1")
                 and finite(record["cleanup_ts"]) and record["deadline_ts"] == record["cleanup_ts"] - CLEANUP
                 and record["t_send"] < record["deadline_ts"]
-                and timing["deadline_s"] == min(B1_GROSS_CAP, charged + (record["cleanup_ts"] - record["t_open"]))
                 and events[1]["admission"] == _admit_dispatch(timing, grant["host_allowance_s"], 0.),
                 "unbound dispatch")
     if record["response_received"]:
@@ -1063,28 +1417,63 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
                 "missing response evidence")
 
 
+def _default_index_schema(schema):
+    return (schema["index_type"] == "RangeIndex" and schema["index_dtype"] == "int64"
+            and schema["index_name"] is None and schema["index_names"] == [None]
+            and schema["index_range"] == [0, schema["shape"][0], 1])
+
+
+def _verify_quarantine(raw, record):
+    payload = json.loads(raw, object_pairs_hook=_unique)
+    rows = [{"quarantined_response": payload}] if record["response_received"] else []
+    schema = record["schema"]
+    require(schema["quarantined"] is True and canonical(payload) == raw
+            and canonical(record["rows"]) == canonical(rows), "unbound quarantine")
+    if "shape" not in schema:
+        return
+    height, width = schema["shape"]
+    require(payload["schema"] == schema and len(payload["typed_rows"]) == height
+            and len(payload["index_values"]) == height and len(schema["columns"]) == width
+            and len(schema["ordered_dtypes"]) == width
+            and all(len(row) == width for row in payload["typed_rows"])
+            and schema["has_default_range_index"] is _default_index_schema(schema),
+            "unbound quarantine schema")
+    for values in (payload["index_values"], *payload["typed_rows"]):
+        require(all(set(item) == {"__custody_type__", "value"} and type(item["__custody_type__"]) is str
+                    for item in values), "untyped quarantine value")
+    for field in ("raw_csv", "raw_csv_with_index"):
+        key = field + "_sha256"
+        if key in schema:
+            require(schema[key] == payload[key] == sha256(payload[field + "_utf8"].encode()).hexdigest(),
+                    "changed quarantine CSV")
+
+
 def _verify_numeric_csv(raw, record):
-    """Bind the passing rows to the actual SDK CSV without pandas type inference."""
+    """Bind the passing rows to the SDK reserialization without pandas type inference."""
     reader = csv.reader(StringIO(raw.decode("utf-8"), newline=""), strict=True)
     header = next(reader, None)
     schema = record["schema"]
     require(header == schema["columns"] and len(header) == len(STANDARD_COLUMNS)
             and set(header) == STANDARD_COLUMNS and schema["has_duplicate_columns"] is False
-            and schema["shape"] == [228, len(header)], "changed SDK schema")
+            and schema["shape"] == [228, len(header)] and len(record["rows"]) == 228
+            and schema["has_default_range_index"] is True and _default_index_schema(schema)
+            and schema["ordered_dtypes"] == [schema["dtypes"][key] for key in header]
+            and not schema["unsupported_dtypes"]
+            and set(schema["ordered_dtypes"]) <= _SUPPORTED_STD_DTYPES | {"object"}, "changed SDK schema")
     for fields, row in zip(reader, record["rows"], strict=True):
         for key, text in zip(header, fields, strict=True):
-            # CSV writes short round-trip strings at the column precision.
-            dtype = schema["dtypes"][key].lower()
-            if dtype in ("float16", "float32"):
-                value = float(np.dtype(dtype).type(text))
-            elif type(row[key]) is int:
-                value = Decimal(text)
-            else:
-                value = float(text)
+            dtype = schema["dtypes"][key]
             expected = row[key]
-            require(value == expected, "SDK bytes disagree with replay rows")
-            if type(value) is float and type(expected) is float and value == 0.:
-                require(math.copysign(1., value) == math.copysign(1., expected),
+            require(finite(expected), "non-numeric SDK value")
+            if dtype in ("float16", "float32"):
+                # Only these column dtypes justify a short, lower-precision spelling.
+                value = float(np.dtype(dtype).type(text))
+                matches = value == expected
+            else:
+                matches = Decimal(text) == Decimal(str(expected))
+            require(matches, "SDK bytes disagree with replay rows")
+            if type(expected) is float and expected == 0.:
+                require(Decimal(text).is_signed() == (math.copysign(1., expected) < 0),
                         "SDK bytes disagree with replay zero sign")
 
 
@@ -1100,39 +1489,54 @@ def _csv_roundtrip_verified(raw, record):
     return True
 
 
+def _transition_pair(fd):
+    names = ("transition-0.json", "transition-1.json")
+    require({k for k in os.listdir(fd) if k.startswith("transition-")} == set(names), "unexpected B1 transitions")
+    return tuple(_read_at(fd, name) for name in names)
+
+
 def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=None, knots_loader=None):
     """Rebuild both transitions, the decision and the transaction delta solely from disk."""
     output, root = Path(output_dir).absolute(), Path(campaign_dir).absolute()
     require(output.parent == root and _safe_segment(output.name), "wrong B1 campaign")
     with _directory(root) as campaign, _directory(output) as fd:
-        require({k for k in os.listdir(campaign) if k.startswith("transition-")} ==
-                {"transition-0.json", "transition-1.json"}, "unexpected B1 transitions")
-        first = _read_at(campaign, "transition-0.json")
+        first, last = _transition_pair(campaign)
         grant = json.loads(_read_at(fd, _GRANT), object_pairs_hook=_unique)
-        when = json.loads(first)["state"]["intent_utc"]
+        state = json.loads(first, object_pairs_hook=_unique)["state"]
+        when, authority = state["intent_utc"], Path(state["authority_root"])
+        require(state["campaign_root"] == grant["campaign_dir"] == str(root.resolve(strict=True))
+                and os.path.samestat(root.stat(), os.fstat(campaign))
+                and os.path.samestat(os.stat(output.name, dir_fd=campaign, follow_symlinks=False), os.fstat(fd)),
+                "unbound B1 campaign")
+        if state["authority_root"] != state["campaign_root"]:
+            with _directory(authority) as anchor:
+                require(str(authority.resolve(strict=True)) == state["authority_root"]
+                        and not os.path.sameopenfile(anchor, campaign)
+                        and _transition_pair(anchor) == (first, last), "split B1 authority")
         validate_b1_grant(grant, now_utc=when, expected_code_hashes=expected_code_hashes)
         require(grant["output_dir"] == output.name and canonical(grant) == _read_at(fd, _GRANT), "unbound grant")
         record = json.loads(_read_at(fd, _PRIVATE), object_pairs_hook=_unique)
-        intent = _intent(grant, _transactions(record["preflight_transactions"]), when)
+        intent = _intent(grant, _transactions(record["preflight_transactions"]), when, str(authority))
         require(first == canonical(_transition(_GENESIS, intent)), "changed B1 intent")
         raw_name = record["raw_filename"]
         manifest = _manifest(fd, raw_name, intent)
         require(set(os.listdir(fd)) == set(manifest["sha256"]) | {_MANIFEST}
                 and _read_at(fd, _MANIFEST) == canonical(manifest)
                 and record["raw_sdk_sha256"] == manifest["sha256"][raw_name], "changed B1 custody")
+        raw = _read_at(fd, raw_name)
         if raw_name == _CSV:
             require(record["response_received"] and record["schema"]["raw_csv_sha256"] == record["raw_sdk_sha256"]
-                    and len(record["rows"]) == record["schema"]["shape"][0], "invalid B1 CSV seal")
+                    and (len(record["rows"]) == record["schema"]["shape"][0]
+                         or (record["capture_interrupted"] and not record["rows"])), "invalid B1 CSV seal")
         else:
-            raw = json.loads(_read_at(fd, raw_name))
-            require(record["rows"] == ([{"quarantined_response": raw}] if record["response_received"] else []),
-                    "unbound quarantine")
+            _verify_quarantine(raw, record)
         events = [json.loads(line, object_pairs_hook=_unique) for line in _read_at(fd, "events.jsonl").splitlines()]
         _, wire = _plan()
         knots = load_knots(_CALIBRATION) if knots_loader is None else knots_loader()
-        replayed = _replay(record, record["rows"], knots)
-        require(record["csv_roundtrip_verified"] is _csv_roundtrip_verified(_read_at(fd, raw_name), record),
-                "changed B1 CSV verification")
+        replayed = (_failed_replay(record) if _processing_stopped(record)
+                    else _replay(record, record["rows"], knots))
+        verified = not record["capture_interrupted"] and _csv_roundtrip_verified(raw, record)
+        require(record["csv_roundtrip_verified"] is verified, "changed B1 CSV verification")
         billing = _billing(record)
         require(events[0]["when"] == when and events[-1]["reconciled"] is billing["matched"]
                 and events[-1]["frozen"] is True, "invalid B1 event chronology or reconciliation")
@@ -1141,7 +1545,7 @@ def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=No
         for filename, value in ((_SCREEN, screen), (_BILLING, billing), (_PUBLIC, public)):
             require(_read_at(fd, filename) == canonical(value), "B1 result does not reproduce")
         final = _final_state(intent, record, screen, public, billing, manifest)
-        require(_read_at(campaign, "transition-1.json") == canonical(_transition(intent, final)),
+        require(last == canonical(_transition(intent, final)),
                 "changed B1 reconciliation")
         return public
 
@@ -1169,43 +1573,59 @@ def execute_b1_live(grant_path, *, campaign_dir=DEFAULT_CAMPAIGN_DIR, adapter_fa
         if journal is anchor:
             anchor = None
         journal.check_unused(grant["output_dir"])
+        require(str(journal.root) == grant["campaign_dir"], "unapproved B1 campaign directory")
         require(_utc(grant["expires_utc"]) > datetime.now(UTC), "expired before provider access")
         login_start = time.monotonic() if live else 0.
         require(finite(login_start), "invalid login clock")
         adapter = LiveB1ChamberAdapter() if adapter_factory is None else adapter_factory()
         login_end = time.monotonic() if live else 0.
         now = adapter.clock()
-        require(finite(login_end) and login_end >= login_start and finite(now), "invalid login clock")
-        start = now - (login_end - login_start)
-        require(finite(start), "invalid starting clock")
-        record = dict(t_start=start, last_clock=now, clock_errors=[])
+        if not live:
+            login_start = login_end = now
+        require(all(map(finite, (login_start, login_end, now))) and login_start <= login_end <= now,
+                "invalid login clock")
+        record = dict(t_start=login_start, login_start=login_start, login_end=login_end, first_adapter_clock=now,
+                      last_clock=now, clock_errors=[], local_errors={}, deferred_interrupt=False)
         prior, inspection = _preflight(adapter)
+        record.update(preflight_transactions=prior, start_positions_evidence=_position_evidence(grant, inspection))
         when = _utc(adapter.utc_now())
         validate_b1_grant(grant, now_utc=when,
                           expected_code_hashes=None if check_code_hashes else grant["live_b1_code_sha256"])
         checked = _sample(adapter, record, "preflight")
         require(not record["clock_errors"], "invalid preflight clock")
-        extra = max(0., checked - start - PREOPEN)
+        extra = max(0., checked - login_start - PREOPEN)
         boundary("B1", 0, elapsed=0., deadline_remaining=90. - extra,
                  host_bound=grant["host_allowance_s"], boot_complete=False)
-        with journal.output(grant["output_dir"]) as fd:
+        with journal.output(grant["output_dir"]) as fd, _defer_sigint(record):
             _write_at(fd, "events.jsonl", b"")
             _log(fd, "intent", grant_sha256=grant["grant_sha256"], when=when.isoformat(), inspection=inspection)
             _write_at(fd, _GRANT, canonical(grant))
+            authority = str((anchor or journal).root)
             if anchor is not None:
-                anchor.begin_b1(grant, prior, when.isoformat())
-            intent = journal.begin_b1(grant, prior, when.isoformat())
-            record, response = _run_session(adapter, grant, prior, fd, record, steps, wire)
-            record["preflight_transactions"] = prior
+                anchor.begin_b1(grant, prior, when.isoformat(), authority)
+            intent = journal.begin_b1(grant, prior, when.isoformat(), authority)
             try:
+                record, response = _run_session(adapter, grant, prior, fd, record, steps, wire)
                 _recover_opening(adapter, record, prior)
                 rows = _capture(adapter, fd, record, response, steps)
-                replayed = _replay(record, rows, knots)
+                if not _processing_stopped(record):
+                    try:
+                        replayed = _replay(record, rows, knots)
+                    except (Exception, KeyboardInterrupt) as exc:
+                        record["replay_interrupted"] = True
+                        _local_failure(record, "replay", exc)
             finally:
                 _postflight(adapter, record)
+            # Freeze the observations before serializing any decision files.
+            record = record.copy()
+            if record["deferred_interrupt"] and not any(
+                    d["error_class"] == "KeyboardInterrupt" for d in record["local_errors"].values()):
+                _local_failure(record, "sigint", KeyboardInterrupt())
+            if _processing_stopped(record):
+                replayed = _failed_replay(record)
             final = _seal(fd, intent, record, replayed)
-            journal.finish(intent, final)
             if anchor is not None:
                 anchor.finish(intent, final)
+            journal.finish(intent, final)
         return verify_b1_sealed_bundle(journal.root / grant["output_dir"], journal.root, knots_loader=knots_loader,
                                        expected_code_hashes=None if check_code_hashes else grant["live_b1_code_sha256"])
