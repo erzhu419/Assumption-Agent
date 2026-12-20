@@ -270,7 +270,7 @@ def load_frozen_policy(policy_json, navtrain_roots, *, features_dir=None, labels
                       ridge_sha256={a: sha256(v.tobytes()).hexdigest() for a, v in coefficients.items()})
     deployable = {a: policies[a] for a in ("M_01", "D", "ShortlistFixed")}
     return FrozenPolicy(digest, K, memory.keys, MappingProxyType(coefficients),
-                        MappingProxyType(deployable), memory, provenance, tuple(roots))
+                        MappingProxyType(deployable), memory, provenance, tuple(roots[i] for i in dev))
 
 
 def _select(raw, policy, arm):
