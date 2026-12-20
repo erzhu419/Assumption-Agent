@@ -10,7 +10,7 @@ from scipy.stats import nbinom
 
 from .p1_planning import (
     ADAPTIVE, B255Controller, CELLS, DESCRIPTIVE_K, HORIZONS, P1Design, booking_calendar,
-    fresh_path_cost, packing_cost, planning_model,
+    booking_success_probability, fresh_path_cost, packing_cost, planning_model,
 )
 from .controllers import forced_workload
 from .power_sim import _rate, _stratified_pivots
@@ -322,17 +322,27 @@ def session_bootstrap_t(effects, groups, rng, draws, safeguards):
     return limits
 
 
+def _funding_plan(design):
+    """Use the same frozen cost scenario for admission and reserve capacity."""
+    if design.adaptive:
+        return fresh_path_cost(overhead=design.overhead_s_per_request)
+    return packing_cost(
+        design.pairs_per_booking, risk_model=design.risk_model, device_assumption=design.device_assumption,
+        overhead_s_per_request=design.overhead_s_per_request, requests_per_pair=design.requests_per_pair,
+        extra_wait_s_per_path=design.extra_wait_s_per_path)
+
+
 def _funded_replacements(design, failed, rng):
-    """Allocate independent Risk 1 reserve bookings in fixed original-slot order.
+    """Allocate independent reserve bookings in fixed original-slot order.
 
     A lost slot returns no measurements. Only the first successful realization of
     each assigned booking contributes its potential outcome. It has the same law
     whether observed in the primary slot or a fresh, matched reserve slot.
     """
-    plan = fresh_path_cost() if design.adaptive else packing_cost(design.pairs_per_booking)
-    capacity = plan["extra_booking_count_p95"]
+    capacity = _funding_plan(design)["extra_booking_count_p95"]
+    success = booking_success_probability(design.pairs_per_booking, design.risk_model)
     # Draw all preassigned slots up front. Unused entries never incur losses.
-    loss = rng.random((len(failed), capacity)) < .05
+    loss = rng.random((len(failed), capacity)) < 1 - success
     outstanding = failed.sum(axis=1)
     used = np.zeros_like(outstanding)
     recovered = np.zeros_like(outstanding)
@@ -345,7 +355,7 @@ def _funded_replacements(design, failed, rng):
         extra_booking_count_p95=capacity, reserve_slots_used=int(used.sum()),
         reserve_slot_losses=int((used - recovered).sum()), completed_replacements=int(recovered.sum()),
         reserve_exhausted_trials=int((outstanding > recovered).sum()),
-        model_completion_probability=float(nbinom.cdf(capacity, design.bookings, .95)))
+        model_completion_probability=float(nbinom.cdf(capacity, design.bookings, success)))
 
 
 def _availability(design, stress, rng, effects):
@@ -360,7 +370,10 @@ def _availability(design, stress, rng, effects):
         observed = np.minimum(paths, rng.geometric(.05, shape) - 1)
     reserve = {}
     if stress in ("exogenous_5pct_failure", "combined") or stress in FUNDED_LAWS:
-        failed = rng.random(shape) < .05
+        # One failed pair loses its whole booking. Per-path interruption above
+        # remains an independent stress, separate from this exogenous risk.
+        success = booking_success_probability(design.pairs_per_booking, design.risk_model)
+        failed = rng.random(shape) < 1 - success
     initial_losses = int(failed.sum())
     if stress in FUNDED_LAWS:
         failed, reserve = _funded_replacements(design, failed, rng)
@@ -411,12 +424,8 @@ def _summarize(design, samples, stress, draws, rng, *, availability_rng=None):
                    for j in range(3))
     variance = y.mean(1).var(axis=0)
     ess = np.divide(residual, variance, out=np.zeros(2), where=variance > 0)
-    caps = (np.tile(fresh_path_cost(overhead=design.overhead_s_per_request)["caps"], 24)
-            if design.adaptive else packing_cost(
-                design.pairs_per_booking, device_assumption=design.device_assumption,
-                overhead_s_per_request=design.overhead_s_per_request,
-                requests_per_pair=design.requests_per_pair,
-                extra_wait_s_per_path=design.extra_wait_s_per_path)["illustrative_booking_cap"])
+    plan = _funding_plan(design)
+    caps = np.tile(plan["caps"], design.n) if design.adaptive else plan["illustrative_booking_cap"]
     admitted = ((samples.booked_seconds <= caps) & (samples.longest_request < 54)).all(axis=1)
     return dict(stress=stress, independent_clusters=units, resampling_unit=(
         "day" if days else "matched_four_session_block" if design.adaptive else "whole_booking"),

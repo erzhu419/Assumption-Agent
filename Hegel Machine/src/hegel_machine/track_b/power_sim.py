@@ -48,8 +48,11 @@ def calibration_fingerprint(pilot: Pilot) -> str:
     if pilot.model.probe_angle_deg == P1_B255.probe_angle_deg:
         # Bind the executed normalization, complete source including paired
         # observations, and the derived settings that actually drive replay.
-        from .p1_planning import fingerprint
-        return fingerprint(dict(model=asdict(pilot.model), reference=asdict(pilot.reference),
+        from .p1_planning import QualificationRecord, _check_versioned_qualification, fingerprint
+        qualification = _check_versioned_qualification(pilot)
+        return fingerprint(dict(qualification_version=QualificationRecord.VERSION,
+                                qualification=asdict(qualification) if qualification else None,
+                                model=asdict(pilot.model), reference=asdict(pilot.reference),
                                 diagnostics=diagnostics))
 
     # Do not change the historical 35/45-degree commitment payload.
@@ -299,6 +302,24 @@ def binomial_summary(hits, n):
     return {"rate": hits / n, "hits": hits, "replicates": n,
             "lcb95": float(beta.ppf(.05, hits, n - hits + 1)) if hits else 0.0,
             "ucb95": float(beta.ppf(.95, hits + 1, n - hits)) if hits < n else 1.0}
+
+
+def versioned_binomial_gates(joint, worst_hits, n):
+    """Require agreement of one-sided confidence limits and direct binomial tests."""
+    from .p1_planning import MAX_PRODUCTION_REPLICATES
+
+    if (type(n) is not int or not 1 <= n <= MAX_PRODUCTION_REPLICATES
+            or any(type(k) is not int or not 0 <= k <= n for k in (joint, worst_hits))):
+        raise ValueError("Invalid production trial counts")
+    lower = binomial_summary(joint, n)["lcb95"]
+    upper = binomial_summary(worst_hits, n)["ucb95"]
+    power_tail = float(binom.sf(joint - 1, n, .80))
+    size_tail = float(binom.cdf(worst_hits, n, .055))
+    if (not all(0 <= v <= 1 for v in (lower, upper, power_tail, size_tail))
+            or (lower >= .80) != (power_tail <= .05)
+            or (upper <= .055) != (size_tail <= .05)):
+        raise ValueError("Unreliable binomial gate")
+    return lower, upper <= .055 and 200 * worst_hits <= 11 * n
 
 
 def _lower_bounds(samples, rng, draws):

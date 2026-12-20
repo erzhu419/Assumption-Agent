@@ -125,20 +125,61 @@ def _eligible_example(engineering):
     # A separate hypothetical completed contract for the selector, never a mutated child.
     return pilot_from_calibration(dict(
         protocol=PROTOCOL_ID, status="complete", acquisition_status="complete", wallet_reconciled=True,
+        calibration_status="qualified", production_eligible=True, paired_k_execution_authorized=True,
+        reset_design="within_session", washout_unresolved=False, l4a_status="passed",
         qualified_for_p1=True, l2_ready=True, paired_timing_acquired=True, l4_full_complete=True,
-        operating_contract=plan.b255_operating_contract(),
+        operating_contract=dict(plan.b255_operating_contract(), reference_qualification_status="qualified",
+                                provisional_l3_reference=False,
+                                paired_k_execution_authorized=True),
         L0=dict(motion_s_per_deg=engineering.motion_s_per_deg),
         L1=dict(k=optics.k_ext, alpha_hw=optics.alpha_hw, pol_1_center_deg=optics.center_deg,
                 d_match_deg=optics.continuous_d_match_deg, imposed_deg=optics.imposed_deg,
                 command_bound_deg=optics.command_bound_deg),
-        L2=dict(qualified_reference="ir_3_branch_aware"),
+        L2=dict(qualified_reference="ir_3_branch_aware", l2_ready=True, authorized_illumination="B255"),
         L3=dict(authorized_illumination="B255", l3_qualified=True, calibration_status="qualified",
+                diagnostic_acquisition_status="complete", entry_check_passed=True, b255_entry_passed=True,
+                diagnostic_passes_planned=2, diagnostic_passes_acquired=2,
                 probe_angle_deg=optics.probe_angle_deg, cheapest_primitive="one_sided",
                 diagnostic_seconds=dict(one_sided=engineering.tau_one_sided, two_sided=engineering.tau_two_sided)),
         L4=dict(s_0=engineering.s_0, gamma_star=engineering.gamma_star, washout_s=3., paired_wall_s=18.,
-                paired_k_values=[1, 12], paired_trial={
-                    str(k): dict(public_batches=[[1.] * k] * (12 // k), private_reference=[1.] * 12)
+                paired_timing_acquired=True, l4_full_complete=True, reset_design="within_session",
+                evaluator_timing=dict(reference="ir_3_branch_aware", simultaneous_ir=True, device_s=0.),
+                untested_washouts_s=[6], paired_k_values=[1, 12], paired_trial={
+                    str(k): dict(wall_s=9., public_batches=[[1.] * k] * (12 // k), private_reference=[1.] * 12)
                     for k in (1, 12)})), seed=42)
+
+
+def _selector_evidence(pilot, design, **fields):
+    """Synthetic, disjoint streams for the hypothetical eligible calibration."""
+    digest = ps.calibration_fingerprint(pilot)
+    contract = design.contract
+    n = fields.get("replicates", fields.get("power", {}).get("replicates", 1000))
+    if type(n) is not int or n < 1:
+        n = 1000
+    row = dict(calibration_fingerprint=digest, design_fingerprint=design.design_fingerprint(digest),
+               design_version=design.design_version, estimand=design.estimand, design_contract=contract,
+               probe_angle_deg=contract["probe_angle_deg"], execution_mode=contract["session_strategy"],
+               batch_sizes=list(contract["horizons"]), guard=list(design.safeguards), N_cross=design.n,
+               exploratory_only=False, training_manifest=["synthetic-fit"], replicates=n,
+               power=ps.binomial_summary(9 * n // 10, n), completion_rate=1.,
+               conditional_full_data_power=ps.binomial_summary(9 * n // 10, n),
+               full_calendar_fits_fraction=1., admission_adjusted_power=ps.binomial_summary(9 * n // 10, n),
+               boundary_type_i=dict(max_type_i=(n // 100) / n,
+                                    **{key: ps.binomial_summary(n // 100, n) for key in plan.NULL_CELLS}))
+    for alias, default in (("completed_trials", "completion_rate"),
+                           ("admitted_calendars", "full_calendar_fits_fraction"),
+                           ("adjusted_power", "admission_adjusted_power"),
+                           ("full_data_power", "conditional_full_data_power")):
+        if alias in fields:
+            del row[default]
+    row.update(fields)
+    evidence = {}
+    for stress in ps.P1_STRESSES:
+        validation = dict(stress=stress, design_fingerprint=row["design_fingerprint"],
+                          admission_rule=plan.ADMISSION_RULE, power_stream=f"{stress}-power",
+                          null_method="regenerated", null_streams={k: f"{stress}-{k}" for k in plan.NULL_CELLS})
+        evidence[stress] = {str(design.n): dict(row, stress=stress, validation_manifest=validation)}
+    return evidence
 
 
 @pytest.mark.parametrize("design", [plan.P1Design(plan.ADAPTIVE), plan.P1Design(plan.LOCKED, 2)])
@@ -148,10 +189,7 @@ def test_selector_requires_complete_fingerprint(engineering, design):
     assert not ps.select_p1_design(p)["qualified"]
     summary = ps.select_p1_design(p, design=design)
     assert summary["design_fingerprint"] == design.design_fingerprint(ps.calibration_fingerprint(p))
-    evidence = {s: {str(design.n): dict(summary, stress=s, guard=list(design.safeguards), N_cross=design.n,
-                                         design_contract=design.contract, exploratory_only=False,
-                                         power={"lcb95": .86}, boundary_type_i={"max_type_i": .04})}
-                for s in ps.P1_STRESSES}
+    evidence = _selector_evidence(p, design)
     assert ps.select_p1_design(p, design=design, evidence=evidence)["qualified"]
     for field in ("design_version", "estimand", "release_boundary", "probe_angle_deg", "priors",
                   "likelihood_version", "eligibility_rule", "controller_version", "session_strategy",
