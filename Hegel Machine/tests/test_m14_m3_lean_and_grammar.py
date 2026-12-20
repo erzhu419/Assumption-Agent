@@ -609,6 +609,8 @@ _NESTED_APPLICATIONS = (("core", "dumped"), ("f", "dumped"), ("core", "y"))
 _OUTER_NAMES = ("f", "myquit", "unskilled", "mySigTerm", "abortedX", "aborted", "killed", "SIGTERM")
 _ABORTED_MISMATCH = ("type mismatch\n  aborted (core dumped)\nhas type\n  Nat : Type\n"
                      "but is expected to have type\n  0 < dumped : Prop")
+_DUMPED_MISMATCH = ("type mismatch\n  dumped\nhas type\n  Nat : Type\n"
+                    "but is expected to have type\n")
 
 
 def _composed_goal(outer):
@@ -678,6 +680,16 @@ class TestRealLean:
         assert ok is False and artifact is None
         assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
         assert _composed_goal(outer) in receipt["diagnostic"]
+        _assert_l3_receipt("lean_rejected", receipt)
+
+    @pytest.mark.parametrize("outer", _OUTER_NAMES)
+    def test_composed_application_expected_type(self, outer):
+        target = "∀ (f g : Nat → Nat) (x : Nat), f (g x) = x"
+        body = f"intro {outer} core dumped\nexact dumped"
+        ok, artifact, receipt = m3.verify_m3_positive_multi("", target, body)
+        assert ok is False and artifact is None
+        assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
+        assert receipt["diagnostic"].endswith(_DUMPED_MISMATCH + f"  {outer} (core dumped) = dumped : Prop\n")
         _assert_l3_receipt("lean_rejected", receipt)
 
     @pytest.mark.parametrize("proof,expected", [
@@ -1013,19 +1025,25 @@ def test_disabled_requires_edited_site_and_never_reassigns_opening_by_position()
     assert not m3._attributed(mismatch, "exact f viaRepair", (1, 1, 2, 19), ("viaRepair",))
 
 
-@pytest.mark.parametrize("name", ["x", "SIGTERM", "sigterm", "mySigTerm", "aborted"])
-@pytest.mark.parametrize("native", [False, True], ids=["synthetic", "native"])
-@pytest.mark.parametrize("report", ["", "  SIGTERM\n"], ids=["clean", "signal"])
-def test_disabled_true_stub_with_runtime_name(monkeypatch, name, native, report):
+def _check_true_stub(monkeypatch, name, *, composed, native, report=""):
+    if composed:
+        prop = f"{name} (core dumped) = dumped"
+        target = "∀ (f g : Nat → Nat) (x : Nat), f (g x) = x → f (g x) = x"
+        intro = f"intro {name} core dumped hx"
+        arguments = f"{name} core dumped hx"
+    else:
+        prop = f"0 < {name}"
+        target = f"∀ {name} : Nat, {prop} → {prop}"
+        intro = f"intro {name} hx"
+        arguments = f"{name} {name} (Nat.le_refl _) hx"
     client = m3.M3Client(
-        "client_1", f"∀ {name} : Nat, 0 < {name} → 0 < {name}", "synthetic", "",
-        (f"{name} {name} (Nat.le_refl _) hx",), "exact viaRepair", f"intro {name} hx")
+        "client_1", target, "synthetic", "", (arguments,), "exact viaRepair", intro)
     _, controls = client._scripts((A,))
     kind, body, span, tokens = controls[1]
     assert (kind, span, tokens) == ("stub", (3, 3, 2, 17), ("viaRepair",))
-    assert body == f"intro {name} hx\nhave viaRepair := True.intro\nexact viaRepair"
+    assert body == intro + "\nhave viaRepair := True.intro\nexact viaRepair"
     mismatch = ("type mismatch\n  viaRepair\nhas type\n  True : Prop\n"
-                f"but is expected to have type\n  0 < {name} : Prop\n")
+                f"but is expected to have type\n  {prop} : Prop\n")
     run = m3._run
 
     def process(source, timeout, root):
@@ -1049,6 +1067,19 @@ def test_disabled_true_stub_with_runtime_name(monkeypatch, name, native, report)
     assert result["diagnostic"].endswith(mismatch + report) and not result["timed_out"]
     assert result["ok"] is (not report) and result["infra_error"] is bool(report)
     assert result["reason"] == ("lean_infra_error" if report else "lean_rejected")
+
+
+@pytest.mark.parametrize("name", ["x", "sigterm", *_OUTER_NAMES])
+@pytest.mark.parametrize("native", [False, True], ids=["synthetic", "native"])
+@pytest.mark.parametrize("report", ["", "  SIGTERM\n"], ids=["clean", "signal"])
+def test_disabled_true_stub_with_runtime_name(monkeypatch, name, native, report):
+    _check_true_stub(monkeypatch, name, composed=False, native=native, report=report)
+
+
+@pytest.mark.parametrize("outer", _OUTER_NAMES)
+@pytest.mark.parametrize("native", [False, True], ids=["synthetic", "native"])
+def test_disabled_true_stub_with_composed_equality(monkeypatch, outer, native):
+    _check_true_stub(monkeypatch, outer, composed=True, native=native)
 
 
 @pytest.mark.parametrize("error, passed", [
@@ -1257,6 +1288,11 @@ class TestMultiTacticDiagnostics:
     def test_composed_application_mismatch(self, stream):
         _assert_l3_replay("lean_rejected", **{stream: _LOC + _ABORTED_MISMATCH})
 
+    @pytest.mark.parametrize("outer", _OUTER_NAMES)
+    def test_final_composed_equality(self, stream, outer):
+        message = _LOC + _DUMPED_MISMATCH + f"  {outer} (core dumped) = dumped : Prop\n"
+        _assert_l3_replay("lean_rejected", **{stream: message})
+
     @pytest.mark.parametrize("fn,var", _NESTED_APPLICATIONS)
     def test_nested_application(self, stream, fn, var):
         term = f"{fn} ({fn} {var})"
@@ -1338,6 +1374,7 @@ _CORE_DUMP_REPORTS = (
     "Aborted (core dumped)", "Bus error (core dumped)", "Segmentation fault (core dumped)",
     "SIGSEGV (core dumped)", "Quit (core dumped)", "(core dumped)",
 )
+_FINAL_TYPE_REPORTS = (*_CORE_DUMP_REPORTS, "PANIC at Lean.Meta", "corrupted size vs. prev_size")
 _CRASH_REPORTS = (
     "what():  std::bad_alloc", "lean: fatal error: failed to allocate memory",
     "stderr: stack overflow", "error: bwrap: execvp failed", "SIGBUS", "SIGTERM", "SIGSEGV",
@@ -1368,6 +1405,67 @@ _APPLICATION_GOALS = (
 )
 
 
+class TestFinalExpression:
+    @pytest.mark.parametrize("clause", [
+        "but is expected to have type", "term has type", "argument has type", "but function has type",
+        "is not definitionally equal to target", "is not definitionally equal to the right-hand side",
+    ])
+    def test_terminal_clause(self, clause):
+        prefix = _LOC + f"type mismatch\n  dumped\n{clause}\n"
+        _assert_l3_replay("lean_rejected", prefix + "  aborted (core dumped) = dumped")
+        _assert_l3_replay("lean_infra_error", prefix + "  Aborted (core dumped)")
+
+    @pytest.mark.parametrize("expr", [
+        "aborted (core dumped) : Prop", "killed (core dumped)\n    = dumped : Prop",
+        "SIGTERM\n    : Prop", "dumped =\n    aborted (core dumped) : Prop",
+    ])
+    def test_typed_or_wrapped_expression_ends_before_crash(self, expr):
+        diagnostic = _LOC + _DUMPED_MISMATCH + "  " + expr
+        _assert_l3_replay("lean_rejected", diagnostic)
+        _assert_l3_replay("lean_infra_error", diagnostic + "\n    SIGTERM")
+
+    @pytest.mark.parametrize("suffix", [
+        "  aborted (core dumped)\n  = dumped", "  SIGTERM\n    :Prop",
+        "  SIGTERM\n    = LLVM ERROR: failed", "  Bool\n  Aborted (core dumped)",
+        "  0 < f : Prop\n  SIGTERM", "  f\n    = dumped\n  Aborted (core dumped)",
+    ])
+    def test_invalid_or_completed_expression(self, suffix):
+        _assert_l3_replay("lean_infra_error", _LOC + _DUMPED_MISMATCH + suffix)
+
+    @pytest.mark.parametrize("boundary", ["", "note: extra information", "⊢ True", _LOC + "type mismatch"])
+    def test_pending_type_does_not_cross_boundary(self, boundary):
+        message = _LOC + _DUMPED_MISMATCH + boundary + "\n  aborted (core dumped) = dumped : Prop"
+        _assert_l3_replay("lean_infra_error", message)
+
+    def test_standalone_reports_are_not_typed_expressions(self):
+        for report in (*_CRASH_REPORTS, "Killed: 9", "PANIC: Lean.Meta"):
+            assert not m3._TYPED_OR_REL_EXPR.search(report), report
+
+    @pytest.mark.parametrize("message", ["unsolved goals\n⊢ True", "type mismatch\n  viaRepair"])
+    @pytest.mark.parametrize("extra", ["unexpected token", "failed to synthesize", "heartbeat"])
+    def test_indentation_alone_does_not_hide_unrelated_text(self, message, extra):
+        diagnostic = f"<stdin>:7:8: error: {message}\n  {extra}"
+        receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                       exit_code=1, diagnostic=diagnostic, proof_start_line=7)
+        assert not m3._attributed(receipt, "exact viaRepair", (1, 1, 8, 17), ("viaRepair",))
+
+    @pytest.mark.parametrize("extra", [
+        "\n<stdin>:9:1: warning: unused tactic", "\n  unexpected token", "\n  failed to synthesize",
+        "\n  heartbeat", "\nnote: heartbeat", " BPRR_invalid", " : warning: extra", " : fatal: extra",
+    ])
+    def test_attribution_still_checks_prose_and_raw_markers(self, extra):
+        header = "<stdin>:7:2: error: type mismatch"
+        diagnostic = (header + "\n  viaRepair\nhas type\n  True : Prop\n"
+                      "but is expected to have type\n  killed (core dumped) = dumped : Prop")
+        assert m3._scan_stream(diagnostic) == (
+            "lean_rejected", [header, "has type", "but is expected to have type"])
+        receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                       exit_code=1, diagnostic=diagnostic, proof_start_line=7)
+        args = "exact viaRepair", (1, 1, 2, 17), ("viaRepair",)
+        assert m3._attributed(receipt, *args)
+        assert not m3._attributed(receipt | {"diagnostic": diagnostic + extra}, *args)
+
+
 class TestProcessReports:
     @pytest.mark.parametrize("diagnostic", _APPLICATION_GOALS)
     def test_application_goal(self, diagnostic):
@@ -1386,9 +1484,20 @@ class TestProcessReports:
             _assert_l3_replay("lean_infra_error", stderr=mixed)
         _assert_l3_replay("lean_infra_error", stdout=goal, stderr=report)
 
-    @pytest.mark.parametrize("report", [
-        "", *_CORE_DUMP_REPORTS, "PANIC at Lean.Meta", "corrupted size vs. prev_size",
-    ])
+    @pytest.mark.parametrize("report", _FINAL_TYPE_REPORTS)
+    def test_crash_instead_of_or_after_expected_type(self, report):
+        prefix = _LOC + _DUMPED_MISMATCH
+        mismatch = prefix + "  f (core dumped) = dumped : Prop\n"
+        indented = f"  {report}\n"
+        _assert_l3_replay("lean_infra_error", prefix + indented)
+        _assert_l3_replay("lean_infra_error", mismatch + indented)
+        _assert_l3_replay("lean_infra_error", mismatch, report)
+
+    @pytest.mark.parametrize("report", _FINAL_TYPE_REPORTS)
+    def test_crash_after_disabled_true_stub(self, monkeypatch, report):
+        _check_true_stub(monkeypatch, "f", composed=True, native=False, report=f"  {report}\n")
+
+    @pytest.mark.parametrize("report", ["", *_FINAL_TYPE_REPORTS])
     def test_disabled_control_with_composed_expected_type(self, report):
         mismatch = ("<stdin>:7:2: error: type mismatch\n  viaRepair\nhas type\n  True : Prop\n"
                     "but is expected to have type\n  0 < aborted (core dumped) : Prop")

@@ -297,6 +297,11 @@ _LEAN_CONTINUATION = re.compile(
 _EXPR_FOLLOW_CLAUSE = re.compile(
     r"Use the |(?:has type|term has type|argument has type|but function has type|"
     r"but is expected to have type|argument|is not definitionally equal to|with|where)\b")
+_FINAL_EXPR_CLAUSE = re.compile(
+    r"(?:but is expected to have type|term has type|argument has type|"
+    r"but function has type|is not definitionally equal to (?:target|the right-hand side))\b")
+_TYPED_OR_REL_EXPR = re.compile(
+    r"(?:\s+:\s+\S|\s(?:=|≠|<|≤|>|≥|→|↔|∧|∨|∈|∉|⊆)(?:\s|$))")
 _HEARTBEAT_TIMEOUT = re.compile(
     r"(?:\(deterministic\) timeout at .*maximum number of heartbeats\b|"
     r"\(kernel\) deterministic timeout$)")
@@ -313,7 +318,7 @@ def _is_goal_header(line: str, *, allow_indent: bool = False) -> bool:
 
 
 def _has_following_expr_clause(lines: Sequence[str], idx: int) -> bool:
-    """A crash-like term needs a subsequent Lean clause in this same diagnostic."""
+    """Look for a Lean clause corroborating an interior term in this diagnostic."""
     for j in range(idx + 1, len(lines)):
         nxt = lines[j]
         ntext = nxt.strip()
@@ -329,67 +334,129 @@ def _has_following_expr_clause(lines: Sequence[str], idx: int) -> bool:
     return False
 
 
-def _diagnostic_evidence(stdout: str, stderr: str = "") -> str | None:
-    """Read Lean error headers and standalone process reports, ignoring proof text."""
+def _indent_width(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _is_final_typed_expr(lines: Sequence[str], idx: int) -> bool:
+    """Require a type annotation or relation here or on a deeper continuation."""
+    line = lines[idx]
+    if _TYPED_OR_REL_EXPR.search(line.strip()):
+        return True
+    if idx + 1 == len(lines):
+        return False
+    nxt = lines[idx + 1]
+    return bool(_indent_width(nxt) > _indent_width(line)
+                and not _HARD_RUNTIME.search(nxt.strip())
+                and re.match(r"^(?:[:=≠<≤>≥→↔∧∨∈∉⊆])(?:\s|$)", nxt.strip()))
+
+
+def _scan_stream(stream: str) -> tuple[str | None, list[str]]:
+    """Classify a single stream and retain non-mathematical lines for L5."""
     evidence = None
-    for stream in (stdout, stderr):
-        mode = None
-        indented_goals = False
-        after_blank = False
-        lines = stream.splitlines()
-        for idx, line in enumerate(lines):
-            located = _ERROR.fullmatch(line)
-            if located:
-                header = located[3].strip()
-                if _INFRA_HEADER.match(header):
-                    return "lean_infra_error"
-                mode = None
-                indented_goals = False
-                after_blank = False
-                if _HEARTBEAT_TIMEOUT.match(header):
-                    evidence = "timeout"
-                elif header:
-                    if evidence is None:
-                        evidence = "lean_rejected"
-                    if header.startswith("unsolved goals"):
-                        mode = "goals"
-                    elif _EXPR_HEADER.match(header):
-                        mode = "expr"
-                continue
-            text = line.strip()
-            if not text:
-                # Lean separates unsolved goals with a blank line.
-                after_blank = mode == "goals"
-                if not after_blank:
-                    mode = None
-                continue
-            # Grouped local names can themselves spell a crash phrase. Only
-            # aesop's labelled goal blocks allow indentation on the binders.
-            if mode and _is_goal_header(line, allow_indent=indented_goals):
-                mode = "goals"
-                after_blank = False
-                continue
-            if mode and not after_blank and line[0].isspace():
-                if _HARD_RUNTIME.search(text):
-                    return "lean_infra_error"
-                if _SOFT_RUNTIME.match(text) and (
-                        mode == "goals" or not _has_following_expr_clause(lines, idx)):
-                    return "lean_infra_error"
-                continue
-            if _HARD_RUNTIME.search(text) or _PROCESS_LINE.match(text) or _RUNTIME_SEARCH.search(text):
-                return "lean_infra_error"
-            if mode and text in (
-                    "Initial goal:", "Remaining goals:", "Remaining goals after safe rules:"):
-                mode = "goals"
-                indented_goals = True
-                after_blank = False
-                continue
-            if mode == "expr" and _LEAN_CONTINUATION.match(text):
-                continue
+    non_math_lines = []
+    mode = None
+    indented_goals = False
+    after_blank = False
+    expecting_final_expr = False
+    final_expr_indent: int | None = None
+    lines = stream.splitlines()
+    for idx, line in enumerate(lines):
+        text = line.strip()
+        # Grouped local names can themselves spell a crash phrase. Only
+        # aesop's labelled goal blocks allow indentation on the binders.
+        if mode and _is_goal_header(line, allow_indent=indented_goals):
+            mode = "goals"
+            after_blank = False
+            expecting_final_expr = False
+            final_expr_indent = None
+            continue
+        if mode and not after_blank and text and line[0].isspace():
+            if _HARD_RUNTIME.search(text):
+                return "lean_infra_error", non_math_lines + [line]
+            cur_indent = _indent_width(line)
+            if final_expr_indent is not None and cur_indent <= final_expr_indent:
+                expecting_final_expr = False
+            soft_report = _SOFT_RUNTIME.match(text)
+            if soft_report:
+                in_final_expr = expecting_final_expr and _is_final_typed_expr(lines, idx)
+                if not in_final_expr and (mode == "goals" or not _has_following_expr_clause(lines, idx)):
+                    return "lean_infra_error", non_math_lines + [line]
+            if expecting_final_expr:
+                if final_expr_indent is None:
+                    final_expr_indent = cur_indent
+                    nxt = lines[idx + 1] if idx + 1 < len(lines) else ""
+                    ntext = nxt.strip()
+                    expecting_final_expr = bool(
+                        ntext and _indent_width(nxt) > cur_indent
+                        and not _HARD_RUNTIME.search(ntext)
+                        and not re.search(
+                            r"unexpected (?:token|identifier|end)|syntax error|expected command|"
+                            r"BPRR_|:\s*(?:warning|fatal):", ntext, re.IGNORECASE)
+                        and (re.search(r"\s(?:=|≠|<|≤|>|≥|→|↔|∧|∨|∈|∉|⊆|:)$", text)
+                             or re.match(r"^(?:[:=≠<≤>≥→↔∧∨∈∉⊆])(?:\s|$)", ntext)
+                             or _TYPED_OR_REL_EXPR.search(ntext)))
+                # Preserve indentation when a wrapped annotation starts with ":".
+                if re.search(r"\s+:\s+\S", line):
+                    expecting_final_expr = False
+            elif final_expr_indent is not None:
+                non_math_lines.append(line)
+            elif mode == "goals" or lines[idx - 1][:1].isspace():
+                # Indentation alone cannot validate a suffix after a goal or
+                # term. Keep detached prose and signals visible to L5.
+                if not soft_report and not _is_final_typed_expr(lines, idx):
+                    non_math_lines.append(line)
+            continue
+
+        expecting_final_expr = False
+        final_expr_indent = None
+        non_math_lines.append(line)
+        located = _ERROR.fullmatch(line)
+        if located:
+            header = located[3].strip()
+            if _INFRA_HEADER.match(header):
+                return "lean_infra_error", non_math_lines
             mode = None
             indented_goals = False
             after_blank = False
-    return evidence
+            if _HEARTBEAT_TIMEOUT.match(header):
+                evidence = "timeout"
+            elif header:
+                if evidence is None:
+                    evidence = "lean_rejected"
+                if header.startswith("unsolved goals"):
+                    mode = "goals"
+                elif _EXPR_HEADER.match(header):
+                    mode = "expr"
+            continue
+        if not text:
+            # Lean separates unsolved goals with a blank line.
+            after_blank = mode == "goals"
+            if not after_blank:
+                mode = None
+            continue
+        if _HARD_RUNTIME.search(text) or _PROCESS_LINE.match(text) or _RUNTIME_SEARCH.search(text):
+            return "lean_infra_error", non_math_lines
+        if mode and text in (
+                "Initial goal:", "Remaining goals:", "Remaining goals after safe rules:"):
+            mode = "goals"
+            indented_goals = True
+            after_blank = False
+            continue
+        if mode == "expr" and _LEAN_CONTINUATION.match(text):
+            expecting_final_expr = bool(_FINAL_EXPR_CLAUSE.match(text))
+            continue
+        mode = None
+        indented_goals = False
+        after_blank = False
+    return evidence, non_math_lines
+
+
+def _diagnostic_evidence(stdout: str, stderr: str = "") -> str | None:
+    """Keep stream contexts independent, with process failures taking precedence."""
+    evidence = {_scan_stream(stream)[0] for stream in (stdout, stderr)}
+    return next((kind for kind in ("lean_infra_error", "timeout", "lean_rejected")
+                 if kind in evidence), None)
 
 
 def lean_infra_error(receipt: Mapping) -> bool:
@@ -625,7 +692,10 @@ def _attributed(receipt: dict, body: str, edited_span: EditSpan,
         return False
     diagnostic = receipt["diagnostic"]
     matches = list(_ERROR.finditer(diagnostic))
-    if (not matches or matches[0].start() != 0 or _UNRELATED.search(diagnostic)
+    _, non_math_lines = _scan_stream(diagnostic)
+    if (not matches or matches[0].start() != 0 or _UNRELATED.search("\n".join(non_math_lines))
+            or _HARD_RUNTIME.search(diagnostic)
+            or re.search(r"BPRR_|:\s*(?:warning|fatal):", diagnostic, re.IGNORECASE)
             or diagnostic.count(": error:") != len(matches)):
         return False
     lines = indent(_tactics(body), "  ").split("\n")
