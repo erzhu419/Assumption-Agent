@@ -28,6 +28,23 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def eval_split_name(roots):
+    """Resolve the held-out role without relying on the order of the sample."""
+    return "train_lockbox" if any(r["split"] == "train_lockbox" for r in roots) else "train_calibration"
+
+
+def validate_splits(roots):
+    """Require one complete split design and one role per parent trip."""
+    owners = {}
+    for row in roots:
+        parent, split = row["parent_trip"], row["split"]
+        if owners.setdefault(parent, split) != split:
+            raise ValueError(f"Overlapping parent trip across splits: {parent}")
+    if set(owners.values()) not in ({"train_discovery", "train_calibration"},
+                                    {"train_discovery", "train_bridge", "train_lockbox"}):
+        raise ValueError("Expected discovery and calibration or discovery, bridge and lockbox splits")
+
+
 def _check_sampling(path, metadata, rows):
     manifest = path.with_name("navtrain_split_manifest.json")
     if manifest.is_file():
@@ -35,8 +52,14 @@ def _check_sampling(path, metadata, rows):
         if "manifest_sha256" in metadata and hashlib.sha256(data).hexdigest() != metadata["manifest_sha256"]:
             raise ValueError("Frozen split manifest checksum mismatch")
         splits = json.loads(data)["splits"]
+        owners = {r["parent_trip"]: r["split"] for r in rows}
         for split in {row["split"] for row in rows}:
+            if split not in splits:
+                raise ValueError(f"Missing frozen split {split}")
             part = splits[split]
+            for parent in part.get("parent_trips", ()):
+                if owners.setdefault(parent, split) != split:
+                    raise ValueError(f"Overlapping parent trip in frozen manifest: {parent}")
             for key, field in (("token", "tokens"), ("log_name", "log_names"), ("parent_trip", "parent_trips")):
                 if field in part:
                     allowed = set(part[field])
@@ -71,25 +94,24 @@ def load_roots(path):
         rows = [dict(row, token=token) for token, row in rows.items()]
     if not isinstance(rows, list) or not rows:
         raise ValueError("Expected a nonempty list of roots")
-    tokens, logs, trips = set(), {}, {}
+    tokens, logs = set(), {}
     for row in rows:
         for key in ("token", "stratum", "split", "log_name", "parent_trip"):
             if not isinstance(row.get(key), str) or not row[key]:
                 raise ValueError(f"Missing or invalid root field {key}")
-        token, log, parent, split = row["token"], row["log_name"], row["parent_trip"], row["split"]
+        token, log, parent = row["token"], row["log_name"], row["parent_trip"]
         if token in tokens or any(Path(s).name != s or s == ".." or "\\" in s for s in (token, log)):
             raise ValueError(f"Duplicate token or invalid cache path for {token}")
         tokens.add(token)
-        if split not in ("train_discovery", "train_calibration"):
-            raise ValueError(f"Ineligible split {split}")
         match = re.fullmatch(r"(\d{4}(?:\.\d{2}){5}_veh-\d+)(?:_[^/\\]+)?", log)
         if (match and match.group(1) != parent) or ("_veh-" in log and not match):
             raise ValueError(f"Unexpected NAVSIM parent trip for {log}")
-        if logs.setdefault(log, parent) != parent or trips.setdefault(parent, split) != split:
+        if logs.setdefault(log, parent) != parent:
             raise ValueError(f"Inconsistent log or parent trip assignment for {log}")
         weight = row.get("weight")
         if type(weight) not in (int, float) or not np.isfinite(weight) or weight < 1:
             raise ValueError(f"Invalid sampling weight for {token}")
+    validate_splits(rows)
     _check_sampling(path, metadata, rows)
     return rows
 

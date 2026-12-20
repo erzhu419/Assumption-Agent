@@ -17,6 +17,26 @@ GAP_CAP = 100.
 TTC_CAP = 30.
 
 
+def deployable_shortlist(final_rewards, sim_rewards, k=15):
+    """Interleave stable final, NC and EP ranks, then append every A2 proposal."""
+    fr = np.asarray(final_rewards, dtype=float)
+    sim = np.asarray(sim_rewards, dtype=float)
+    if not isinstance(k, (int, np.integer)) or k < 0:
+        raise ValueError("Expected a nonnegative integer shortlist size")
+    limit = min(k, 256)
+    if (fr.ndim != 1 or len(fr) < limit or sim.shape != (len(fr), 5)
+            or not np.isfinite(fr).all() or not np.isfinite(sim).all()):
+        raise ValueError("Expected aligned finite WoTE heads with enough base candidates")
+    # A stable final-reward sort puts the native argmax first, even on ties.
+    orders = [np.argsort(-head, kind="stable") for head in (fr[:256], sim[:256, 0], sim[:256, 2])]
+    chosen = {}
+    for index in np.column_stack(orders).flat:
+        if len(chosen) == limit:
+            break
+        chosen[index] = None
+    return np.concatenate((np.fromiter(chosen, dtype=np.int64), np.arange(256, len(fr), dtype=np.int64)))
+
+
 def _profile(poses, speed):
     delta = np.diff(poses, axis=1, prepend=np.zeros((len(poses), 1, 3)))
     distances = np.hypot(delta[..., 0], delta[..., 1])
@@ -73,6 +93,7 @@ def extract_deployable_wote_features(all_trajectory, final_rewards, im_rewards, 
                  disagreement=float(.5 * disagreement.sum()))
     scene.update({f"command_{i}": float(status[i]) for i in range(4)})
     candidate = dict(profile, final_reward=reward, im_reward=im, safety=safety,
+                     x_end_rel=poses[:, -1, 0] - poses[top, -1, 0],
                      pdm_hat=pdm_hat, dist_base=dist_base, disagreement=disagreement, expanded=np.zeros(n))
     for i, name in enumerate(HEADS):
         scene["top_" + name] = float(sim[top, i])
@@ -166,6 +187,7 @@ def build_candidate_bank(all_trajectory, final_rewards, im_rewards, sim_rewards,
                 candidate[name][len(poses):] = values
             candidate["dist_base"][len(poses):] = np.linalg.norm(
                 motion[:, :, :2] - poses[top, None, :, :2], axis=-1).mean(axis=-1)
+            candidate["x_end_rel"][len(poses):] = motion[:, -1, 0] - poses[top, -1, 0]
             candidate["expanded"][len(poses):] = 1.
             features["candidate"] = candidate
             poses = np.concatenate((poses, additions))

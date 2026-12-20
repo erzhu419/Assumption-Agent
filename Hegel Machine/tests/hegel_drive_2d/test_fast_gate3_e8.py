@@ -190,6 +190,81 @@ def test_kill3a_boundaries(oracle, deploy, verdict):
     assert bridge.kill3a(oracle, deploy) == verdict
 
 
+def test_explicit_split_roles_and_prefix_sample(tmp_path):
+    roles = ["train_discovery"] * 20 + ["train_bridge"] * 2 + ["train_lockbox"] * 2
+    roots = [dict(token=f"t{i}-{j}", parent_trip=f"p{i}", log_name=f"log{i}", split=role,
+                  stratum="all", weight=1.) for j in range(2) for i, role in enumerate(roles)]
+    path = tmp_path / "roots.json"
+    path.write_text(json.dumps({"roots": roots}))
+    folds, indices = bridge._folds(load_roots(path), 42)
+    assert (folds, indices) == bridge._folds(roots, 42)
+    assert len(folds["validation"]) == 3
+    assert set(folds["validation"]) < set(folds["discovery"])
+    assert indices["validation"] == [i for i, r in enumerate(roots) if r["parent_trip"] in folds["validation"]]
+    for fold, role in (("discovery", "train_discovery"), ("bridge", "train_bridge"),
+                       ("calibration", "train_lockbox")):
+        assert indices[fold] == [i for i, r in enumerate(roots) if r["split"] == role]
+    for source, target in ((0, 20), (0, 22), (20, 22)):
+        invalid = roots.copy()
+        invalid[target] = dict(roots[target], parent_trip=roots[source]["parent_trip"], log_name="extra")
+        path.write_text(json.dumps(invalid))
+        with pytest.raises(ValueError, match="parent trip"):
+            load_roots(path)
+        with pytest.raises(ValueError, match="parent trip"):
+            bridge._folds(invalid, 42)
+    path.write_text(json.dumps([dict(roots[0], split="train_calibration", parent_trip="c",
+                                     token="extra", log_name="extra"), *roots]))
+    with pytest.raises(ValueError, match="split"):
+        load_roots(path)
+
+
+def test_deployable_shortlist_interleaves_stable_ties_and_appends_expansions():
+    fr, sim = np.zeros(259), np.zeros((259, 5))
+    fr[[7, 9]], sim[[5, 7], 0], sim[[5, 8], 2] = 1., 1., 1.
+    fr[256:], sim[256:] = 2., 2.
+    ids = features.deployable_shortlist(fr, sim, 6)
+    assert ids.dtype == np.int64 and ids.tolist() == [7, 5, 9, 8, 0, 1, 256, 257, 258]
+    assert features.deployable_shortlist(fr[:256], sim[:256]).shape == (15,)
+    np.testing.assert_array_equal(np.sort(features.deployable_shortlist(fr, sim, 300)), np.arange(259))
+
+
+def test_braking_experts_use_realized_a2_motion():
+    raw = _wote()
+    raw["final_rewards"][1] = 2.
+    raw["sim_rewards"][1] = [.92, .8, .4, .6, .95]
+    bank = bridge._bank(raw, "A2", shortlist_k=15)
+    c = bank.candidate
+    assert len(bank.poses) > 256 and {"Brake_dx", "Brake_ttc"} <= set(bridge._POLICY_EXPERTS)
+    np.testing.assert_array_equal(bank.shortlist[15:], np.arange(256, len(bank.poses)))
+    dx = bank.poses[:, -1, 0].astype(float) - bank.poses[1, -1, 0]
+    np.testing.assert_allclose(c["x_end_rel"], dx)
+    np.testing.assert_allclose(bridge._rank(bank, "Brake_dx", {}),
+                               c["final_reward"] + .8*np.log(c["nc"]*c["dac"]) - .08*dx)
+    np.testing.assert_allclose(bridge._rank(bank, "Brake_ttc", {}),
+                               c["final_reward"] + 1.5*np.log(c["nc"]*c["ttc"]) - .08*c["speed_end"])
+
+
+def test_shortlist_ridge_and_repair_ignore_other_anchors():
+    raw = _wote()
+    raw["sim_rewards"][250, 0] = 1.
+    bank = bridge._bank(raw, "A1", shortlist_k=15)
+    assert 250 in bank.shortlist
+    labels = np.full(256, np.nan)
+    labels[bank.shortlist] = 0.
+
+    def fit(nonlinear, score):
+        labels[250] = score
+        return bridge._ridge([(bank, labels)]*2, ["a", "b"], [1., 2.], nonlinear)
+
+    for nonlinear in (False, True):
+        assert np.linalg.norm(fit(nonlinear, 0.)) == 0.
+        assert np.linalg.norm(fit(nonlinear, 1.)) > 0.
+    raw["sim_rewards"][bank.shortlist, 1] = .2
+    unsafe = bridge._bank(raw, "A1", shortlist_k=15)
+    assert bridge._admissible(unsafe, 249)
+    assert set(bridge._choices(unsafe, {}).values()) == {bank.base}
+
+
 def test_gray_abstains_without_repair():
     guard = KnowledgeGuard(("speed", "safe_fraction"), (LocalSupport((9.2, 1.), (1., .1)),))
     policy = bridge.Policy("WoTE", (), None, {(): (guard, "unused")}, {})
@@ -490,6 +565,274 @@ def test_overlapping_parent_trip_rejected(tmp_path):
         load_roots(path)
 
 
+def test_lockbox_shortlist_pipeline_and_deferred_replay(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from hegel_drive_2d.layer15 import shards
+
+    roots = _fixtures(tmp_path)
+    for i, row in enumerate(roots):
+        row["split"] = "train_discovery" if i < 8 else "train_bridge" if i < 12 else "train_lockbox"
+    path = tmp_path / "roots.json"
+    path.write_text(json.dumps(roots))
+    dev = [r["token"] for r in roots[:12]]
+    out = tmp_path / "run"
+    monkeypatch.setattr(rif, "_official_scorer", _mock_scorer)
+    monkeypatch.setattr(rif, "_idm_policy", lambda sampling, maps: NS(
+        simulate_environment=lambda poses, scene: [-.05]*len(poses)))
+
+    def run(cmd, *options, dest=out):
+        main([cmd, "--roots-json", str(path), "--out-dir", str(dest), *map(str, options)])
+
+    def shard(cmd, k, *options, dest=out):
+        run(cmd, "--num-shards", 3, "--shard-idx", k, "--metric-cache-dir", tmp_path,
+            "--workers", 1, *options, dest=dest)
+
+    for k in range(3):
+        shard("extract-features-shard", k, "--cache-dir", tmp_path, "--action-regime", "both",
+              dest=tmp_path)
+    run("merge-features", "--num-shards", 3, dest=tmp_path)
+    sources = ["--features-dir", tmp_path, "--shortlist-k", 15]
+    with monkeypatch.context() as guard:
+        read_cache = shards.read_metric_cache
+
+        def dev_only(directory, root):
+            assert root["token"] in dev
+            return read_cache(directory, root)
+
+        guard.setattr(shards, "read_metric_cache", dev_only)
+        for k in (2, 1, 0):
+            shard("score-shortlist-shard", k, *sources, "--dev-only", "--replay-npz", tmp_path/"replay.npz")
+    merge = ["merge-shortlist-labels", "--dev-only", "--num-shards", 3]
+    part = next((out/"shortlist_shards").glob("*.npz"))
+    original = part.read_bytes()
+    part.write_bytes(original + b"corrupt")
+    with pytest.raises(ValueError, match="checksum"):
+        run(*merge)
+    part.write_bytes(original)
+    run(*merge)
+    labels_path = out/"e8_shortlist_labels.npz"
+    receipt = json.loads(labels_path.with_suffix(".json").read_text())
+    assert receipt["parity_ok"] and receipt["parity_n"] == 5 and receipt["parity_source"] == "batch"
+    assert receipt["features_json_sha256"] == sha256((tmp_path/"e8_features.json").read_bytes()).hexdigest()
+    with np.load(labels_path) as labels:
+        assert labels["tokens"].tolist() == dev
+        for field in ("shortlist_indices", "replay_scores", "idm_scores", "b0_collision",
+                      "b1_collision", "b0_q", "b1_q"):
+            assert labels[field].shape == (12, 15 + len(bridge._bank(_wote(), "A2").poses) - 256)
+        np.testing.assert_allclose(labels["idm_scores"], labels["replay_scores"] - .05)
+    fit = ["fit-and-eval-replay", *sources, "--shortlist-labels-npz", labels_path]
+    with pytest.raises(ValueError, match="width"):
+        run(*fit, "--shortlist-k", 14)
+    run(*fit)
+    with np.load(out/"e8_selected_trajectories.npz") as z:
+        assert z["tokens"].tolist() == [r["token"] for r in roots[12:]]
+        assert np.isnan(z["replay_scores"]).all()
+        selected = z["indices"]
+        np.testing.assert_array_equal(selected[:, :, bridge.ARMS.index("M_00")],
+                                      selected[:, :, bridge.ARMS.index("SharedShield")])
+        assert np.all((selected < 15) | (selected >= 256))
+    for k in range(3):
+        shard("eval-rif-shard", k)
+    run("merge-e8", "--num-shards", 3)
+    result = json.loads((out/"fast_gate3_e8_summary.json").read_text())
+    assert result["eval_split"] == "train_lockbox" and result["calibration_n"] == 4
+    assert result["max_replay_error"] is None and result["replay_parity_entries"] == 0
+    for record in result["regimes"].values():
+        audit = record["audit"]["D"]
+        assert audit["discovery_n"] == 8 and audit["online_prefix_checks"] == 2
+        assert audit["rule_diagnostics"]["root@1"]["n_clusters"] == 2
+        assert record["replay"]["ht"]["J"]["A"] == .625
+        assert record["idm"]["ht"]["J"]["A"] == pytest.approx(.575)
+        assert record["root_level_if_diagnostics"]["total_entries"] == 4 * 6 * len(bridge.ARMS)
+        for mode, key in (("R", "replay"), ("I", "idm")):
+            stats, contrast = record[key]["ht"], record["paired_linear_contrast"][mode]
+            assert contrast["n_clusters"] == 2
+            assert contrast["mean"] == pytest.approx(stats["G_deploy"] - .7 * stats["G_oracle"])
+            means = stats["J"]
+            assert stats["I_VH"] == pytest.approx(means["D"] - means["M_01"] - means["M_10"] + means["M_00"])
+    report = (out/"fast_gate3_e8_report.md").read_text()
+    assert "train_lockbox" in report and "random_child_dropout" in report
+    assert "delta_Q_B1 - delta_Q_B0" in report and "Delta_I(pi) = Delta_R(pi)" in report
+    # Full replay only fills post-decision scores, including the exact A2 suffix.
+    run(*fit, "--replay-npz", tmp_path/"replay.npz")
+    with np.load(out/"e8_selected_trajectories.npz") as z:
+        np.testing.assert_array_equal(selected, z["indices"])
+        assert np.isfinite(z["replay_scores"]).all()
+
+
+def test_shortlist_independent_scores_self_check_and_feature_binding(tmp_path, monkeypatch):
+    _fixtures(tmp_path)
+    calls = []
+
+    def scorer(cache):
+        score, sampling, replay = _mock_scorer(cache)
+
+        def single(poses, policy):
+            assert poses.shape == (8, 3)
+            calls.append("R" if policy is replay else "I")
+            return score(poses, policy)
+
+        return single, sampling, replay
+
+    monkeypatch.setattr(rif, "_official_scorer", scorer)
+    monkeypatch.setattr(rif, "_idm_policy", lambda sampling, maps: NS(
+        simulate_environment=lambda poses, scene: [0.]*len(poses)))
+    base = ["--roots-json", str(tmp_path/"roots.json"), "--out-dir", str(tmp_path)]
+    merge = [*base, "--num-shards", "1"]
+    shard = [*merge, "--shard-idx", "0", "--metric-cache-dir", str(tmp_path)]
+    main(["extract-features-shard", *shard, "--cache-dir", str(tmp_path)])
+    main(["merge-features", *merge])
+    main(["score-shortlist-shard", *shard, "--dev-only"])
+    # Repeated poses still get independent calls, including the five-root replay canary.
+    assert calls.count("R") == 15 * (10 + 5) and calls.count("I") == 15 * 10
+    main(["merge-shortlist-labels", *merge, "--dev-only"])
+    receipt = json.loads((tmp_path/"e8_shortlist_labels.json").read_text())
+    assert receipt["parity_source"] == "repeat_single" and receipt["max_parity_diff"] == 0.
+    manifest = tmp_path/"e8_features.json"
+    manifest.write_text(manifest.read_text() + " ")
+    with pytest.raises(ValueError, match="checksum"):
+        main(["fit-and-eval-replay", *base, "--shortlist-labels-npz", str(tmp_path/"e8_shortlist_labels.npz")])
+
+
+def test_multi_regime_discovery_and_clustered_release():
+    bank = bridge._bank(_wote(), "A1", 15)
+    predicate = bridge.DrivingPredicate("eligible", "True", sensor="WoTE@1")
+
+    def row(i, r=.1, reactive=.1, b0=0, b1=0):
+        def values(delta):
+            return dict(A=.5, SharedShield=.51, EP_boost=.52, Brake_dx=.52 + delta)
+
+        return bridge.Example(str(i), bank, {}, dict(A=0, SharedShield=0, EP_boost=2, Brake_dx=1),
+                              values(.5*(r + reactive)), 2. if i == 0 else 1., str(i//2),
+                              values(r), values(reactive), dict(A=0, Brake_dx=b0), dict(A=0, Brake_dx=b1))
+
+    assert bridge._winner([row(0, -.023, .2)]) == "EP_boost"
+    assert bridge._winner([row(0, .2, -.023)]) == "EP_boost"
+    assert bridge._winner([row(0, -.021, .2)]) == "Brake_dx"
+    assert bridge._winner([row(0, -.022, .2)]) == "Brake_dx"
+
+    def certify(held):
+        graph = bridge.DrivingTheoryGraph()
+        tracker = bridge.DrivingAmortizationTracker(graph.hybrid.credit)
+        diagnostics = {}
+        ok = bridge._certify(graph, tracker, "select@1", "Brake_dx", "EP_boost", predicate,
+                             [row(10)], held, diagnostics)
+        detail = diagnostics["select@1"]
+        assert detail["passed"] == ok == graph.is_eligible("select@1")
+        return detail
+
+    held = [row(i) for i in range(8)]
+    passing = certify(held)
+    assert passing["passed"] and passing["n_clusters"] == 4
+    assert passing["n_eff_trip"] == pytest.approx(9**2 / (3**2 + 3 * 2**2))
+    assert passing["mean_R"] == pytest.approx(.1) and passing["lcb_I"] == pytest.approx(.1)
+    assert passing["mean_bal_vs_shield"] == pytest.approx(.11)
+    assert not certify(held[:6])["passed"]
+    for mode in ("b0", "b1"):
+        veto = certify([row(0, **{mode: 1}), *held[1:]])
+        assert not veto["passed"] and veto["v_severe_" + mode] == 1
+    for r, reactive in ((-.0015, .2), (.2, -.0015)):
+        assert not certify([row(i, r, reactive) for i in range(8)])["passed"]
+    assert certify([row(i, -.0005, .2) for i in range(8)])["passed"]
+    assert certify([row(i, -.001, .2) for i in range(8)])["passed"]
+    uncertain = certify([row(i, -.11 if i < 2 else .06, .2) for i in range(8)])
+    assert uncertain["mean_R"] > 0. and uncertain["lcb_R"] < -.001 and not uncertain["passed"]
+
+
+def test_balanced_fit_never_indexes_lockbox_labels(monkeypatch):
+    roots = [dict(token=str(i), parent_trip=str(i), weight=1., split=role)
+             for i, role in enumerate(["train_discovery"]*30 + ["train_bridge"]*8 + ["train_lockbox"]*4)]
+    raw = _wote()
+    raw["sim_rewards"][0, 1] = .1  # A is outside the shield but remains the reference.
+    gt = features.extract_gt_predecision_features(_cache())
+    data = dict(gt_keys=np.array(list(gt)), gt=np.tile(list(gt.values()), (len(roots), 1)),
+                **{k: np.stack([v]*len(roots)) for k, v in raw.items()})
+
+    class DevOnly:
+        def __init__(self, values):
+            self.values = values
+
+        def __getitem__(self, i):
+            assert roots[i]["split"] != "train_lockbox"
+            return self.values
+
+    labels = dict(tokens=np.array([r["token"] for r in roots]),
+                  shortlist_indices=np.tile(np.arange(15), (len(roots), 1)),
+                  replay_scores=DevOnly(np.linspace(.2, .4, 15)),
+                  idm_scores=DevOnly(np.linspace(.8, .6, 15)),
+                  b0_collision=DevOnly(np.zeros(15)), b1_collision=DevOnly(np.zeros(15)))
+    ridge = bridge._ridge
+    fitted = []
+
+    def fit(train, parents, weights, nonlinear):
+        assert parents == [str(i) for i in range(30)]
+        for bank, target in train:
+            np.testing.assert_allclose(target[bank.shortlist], .5)
+        fitted.append(nonlinear)
+        return ridge(train, parents, weights, nonlinear)
+
+    monkeypatch.setattr(bridge, "_ridge", fit)
+    summary, decisions = bridge.fit_and_evaluate(roots, data, shortlist_k=15, shortlist_labels=labels)
+    assert fitted == [False, True]
+    assert summary["audit"]["D"]["discovery_n"] == 30
+    assert summary["audit"]["vertical_transfer_status"] == summary["vertical_transfer_status"] == "UNIDENTIFIED"
+    assert np.all(decisions["indices"][:, 0] == 0)
+    assert np.all((decisions["indices"][:, 1:] > 0) & (decisions["indices"][:, 1:] < 15))
+    labels["shortlist_indices"][0, 1] = 100
+    with pytest.raises(ValueError, match="shortlist indices"):
+        bridge.fit_and_evaluate(roots, data, shortlist_k=15, shortlist_labels=labels)
+
+
+def test_frozen_transfer_matched_dropout_and_paired_contrast(monkeypatch):
+    roots = [dict(token=str(i), parent_trip=str(i//2), weight=i+1) for i in range(8)]
+    raw = _wote()
+    gt = features.extract_gt_predecision_features(_cache())
+    guard = KnowledgeGuard(("speed", "safe_fraction"), (LocalSupport((10., 1.), (1., .1)),))
+    graph = NS(is_eligible=lambda key: True,
+               recertification=NS(certificates={"child": NS(action_id="Brake_dx")}))
+    predicate = bridge.DrivingPredicate("near", "public.front_gap < 30", sensor="GT@1")
+    policies = {"B": bridge.Policy("GT", (predicate,), graph, {(True,): (guard, "child")}, {}),
+                "D": bridge.Policy("WoTE", (), graph, {(): (guard, "child")}, {}),
+                "M_01": bridge.Policy("WoTE", (), None, {}, {})}
+
+    def noise(scene, level, rng):
+        return dict(scene, front_gap=100. if scene["front_gap"] < 2 else 0.)
+
+    monkeypatch.setattr(bridge, "perturb_gt_features", noise)
+
+    def matrix(labels):
+        return bridge.evaluate_frozen_transfer_matrix(
+            roots, list(range(8)), lambda i: raw, lambda i: dict(gt, front_gap=i if i < 4 else 100.),
+            labels, "A1", 9, policies, {}, 15)
+
+    gains = np.arange(1., 9.) / 10.
+    result = matrix(lambda i, bank: np.r_[0., gains[i], np.zeros(254)])
+    assert result["vertical_transfer_status"] == "IDENTIFIED"
+    control = [r for r in result["rows"] if r["input"] == "random_child_dropout"]
+    assert len(control) == 3 and all(len(r["dropped_tokens"]) == 2 for r in control)
+    low = next(r for r in result["rows"] if r["tree"] == "B" and r["input"] == "Low noise")
+    assert low["child_to_parent_rate"] == control[0]["child_to_parent_rate"] == .25
+    assert low["parent_to_child_rate"] == .5 and low["action_change_rate_vs_M01"] == .75
+    assert control[0]["parent_to_child_rate"] == 0.
+    contrast = result["paired_linear_contrast"]
+    paired = gains.copy()
+    paired[:4] *= .3
+    weights = np.arange(1., 9.)
+    mean = np.average(paired, weights=weights)
+    residual = ((paired-mean)*weights).reshape(4, 2).sum(axis=1)
+    se = np.sqrt(4./3. * (residual @ residual)) / weights.sum()
+    assert contrast["mean"] == pytest.approx(mean)
+    assert contrast["se"] == pytest.approx(se)
+    assert contrast["lcb_95"] == pytest.approx(mean - 1.96*se)
+    assert contrast["passed"]
+    policies["D"].scopes.clear()
+    unlabeled = matrix(None)
+    assert unlabeled["vertical_transfer_status"] == "UNIDENTIFIED"
+    assert all(r["raw"] is None and r["ht"] is None for r in unlabeled["rows"])
+    assert control[0]["dropped_tokens"] == next(
+        r["dropped_tokens"] for r in unlabeled["rows"] if r["input"] == "random_child_dropout")
+
+
 def test_late_a2_and_adverse_bridge_evidence(tmp_path, monkeypatch):
     rows = _fixtures(tmp_path)
     base = ["--roots-json", str(tmp_path/"roots.json"), "--out-dir", str(tmp_path)]
@@ -530,3 +873,87 @@ def test_python_39_syntax_and_runtime_type_checks():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("isinstance", "issubclass"):
                 assert not any(isinstance(child, ast.BitOr) for child in ast.walk(node.args[1]))
+
+
+def test_rif_positive_control_crossing_response(monkeypatch):
+    times = np.arange(1, 9) * .5
+    fast = _wote()["all_trajectory"][0]
+    slow = fast.copy()
+    slow[:, 0] *= .5
+    # At 2 seconds the faster ego reaches x=20 just as the opponent crosses y=0.
+    crossing = np.column_stack((np.full(8, 20.), 4. * times - 8.))
+    yielding = crossing.copy()
+    yielding[:, 1] = np.minimum(yielding[:, 1], -4.)
+
+    class CrossingOpponent:
+        def simulate_environment(self, ego, scene):
+            approaching_fast = ego[0, 0] > 3.
+            return yielding if approaching_fast == scene.yield_to_fast else crossing
+
+    def scorer(scene):
+        def score(ego, policy):
+            opponent = policy.simulate_environment(ego, scene)
+            clearance = np.linalg.norm(ego[:, :2] - opponent, axis=1)
+            clear = float(clearance.min() > 2.)
+            return [clear, clear, 1., 1., 1., 1.]
+
+        return score, None, NS(simulate_environment=lambda ego, scene: crossing)
+
+    monkeypatch.setattr(rif, "_official_scorer", scorer)
+    monkeypatch.setattr(rif, "_idm_policy", lambda sampling, maps: CrossingOpponent())
+    arms = {"A": slow, "D": fast}
+    rescue = rif.evaluate_rif(NS(yield_to_fast=True), arms)
+    assert rescue["A"]["I"] == rescue["A"]["F"]
+    assert rescue["D"]["I"][:2] == [1., 1.] and rescue["D"]["F"][:2] == [0., 0.]
+    response = rif.aggregate_rif([rescue])["D"]["D_response"]
+    assert response["score"] == response["NC"] == 1.
+    assert rif.root_level_if_diagnostics([rescue]) == dict(
+        max_abs_diff=1., nonzero_count=2, total_entries=12, per_arm_max_abs_diff={"A": 0., "D": 1.})
+
+    # Reverse which ego speed induces yielding. Equal and opposite responses cancel in the mean.
+    harm = rif.evaluate_rif(NS(yield_to_fast=False), arms)
+    assert rif.aggregate_rif([harm])["D"]["D_response"]["score"] == -1.
+    assert rif.aggregate_rif([rescue, harm])["D"]["D_response"]["score"] == 0.
+    audit = rif.root_level_if_diagnostics([rescue, harm])
+    assert audit["nonzero_count"] == 4 and audit["total_entries"] == 24
+    assert audit["max_abs_diff"] == audit["per_arm_max_abs_diff"]["D"] == 1.
+
+
+def test_paired_transition_3x3_weighted_counts_and_censoring_bounds():
+    from itertools import product
+    from hegel_drive_2d.layer15.reporting import _non_degradation, _paired_transition_3x3
+
+    def outcome(state):
+        return dict(collision=state == "Collision", censored=state == "Censored",
+                    contact_id="crossing", impact_speed=2., progress_loss=0., peak_braking=0.,
+                    min_margin=0., intervention_rate=0., rear_risk=0.)
+
+    states = ("Safe", "Collision", "Censored")
+    pairs = list(product(states, repeat=2))
+    weights = np.arange(1., 10.) ** 2
+    anchor = [outcome(a) for a, _ in pairs]
+    current = [outcome(c) for _, c in pairs]
+    table = _paired_transition_3x3(current, anchor, weights)
+    for (a, c), weight in zip(pairs, weights):
+        assert table["raw_counts"][a][c] == 1
+        assert table["ht_rates"][a][c] == pytest.approx(weight / weights.sum())
+    assert table["confirmed_collision_rescue_ht"] == pytest.approx(16. / weights.sum())
+    assert table["confirmed_new_collision_ht"] == pytest.approx(4. / weights.sum())
+    assert table["censoring_resolution_ht"] == pytest.approx(49. / weights.sum())
+    assert table["newly_censored_ht"] == pytest.approx(9. / weights.sum())
+    assert table["censored_to_collision_ht"] == pytest.approx(64. / weights.sum())
+
+    # Enumerate all 64 completions, including both endpoints of the last pair.
+    def completions(rows):
+        return product(*[(0, 1) if r["censored"] else (int(r["collision"]),) for r in rows])
+
+    deltas = [np.average(np.array(c) - a, weights=weights)
+              for c, a in product(completions(current), completions(anchor))]
+    assert table["conservative_net_collision_bounds_ht"] == pytest.approx([min(deltas), max(deltas)])
+    modes = ("B0-Intent", "B1")
+    rows = [{arm: dict.fromkeys(modes, row) for arm, row in (("A", a), ("SharedShield", a), ("D", c))}
+            for a, c in zip(anchor, current)]
+    result = _non_degradation([str(i) for i in range(len(rows))], rows, weights)
+    for mode in modes:
+        for ref in ("pi_0", "pi_previous"):
+            assert result[mode]["D"]["ht"][ref]["transition_3x3"] == table

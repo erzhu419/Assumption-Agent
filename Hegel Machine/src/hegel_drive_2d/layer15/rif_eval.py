@@ -108,6 +108,18 @@ def evaluate_replay(metric_cache, trajectories):
     return {arm: score(_poses(trajectory), replay) for arm, trajectory in trajectories.items()}
 
 
+def evaluate_replay_idm(metric_cache, trajectories, maps_root=None):
+    """Score each candidate alone in each mode, with its own progress denominator."""
+    if not trajectories:
+        return {}
+    score, sampling, replay = _official_scorer(metric_cache)
+    result = {}
+    for arm, trajectory in trajectories.items():
+        poses = _poses(trajectory)
+        result[arm] = {"R": score(poses, replay), "I": score(poses, _idm_policy(sampling, maps_root))}
+    return result
+
+
 def evaluate_rif(metric_cache, trajectories, maps_root=None):
     """Evaluate unique decisions once per mode using the actual simulated WoTE ego for F."""
     base = _poses(trajectories["A"])
@@ -135,6 +147,27 @@ def evaluate_rif(metric_cache, trajectories, maps_root=None):
     return result
 
 
+def _aligned_metrics(rows, modes):
+    if not rows or not rows[0]:
+        raise ValueError("Expected at least one root and arm")
+    arms = sorted(rows[0])
+    if any(sorted(row) != arms for row in rows):
+        raise ValueError("Inconsistent R/I/F arms")
+    values = np.asarray([[[row[arm][mode] for mode in modes] for arm in arms] for row in rows], dtype=float)
+    if values.shape != (len(rows), len(arms), len(modes), len(METRICS)) or not np.isfinite(values).all():
+        raise ValueError("Expected six finite metrics per arm and traffic mode")
+    return arms, values
+
+
+def root_level_if_diagnostics(rows):
+    """Count exact I/F differences before averaging over roots, arms or metrics."""
+    arms, values = _aligned_metrics(rows, ("I", "F"))
+    differences = np.abs(values[:, :, 0] - values[:, :, 1])
+    return dict(max_abs_diff=float(differences.max()),
+                nonzero_count=int(np.count_nonzero(differences)), total_entries=int(differences.size),
+                per_arm_max_abs_diff=dict(zip(arms, differences.max(axis=(0, 2)).tolist())))
+
+
 def aggregate_rif(rows, weights=None):
     """Average aligned root metrics and decompose I − R for every arm and metric.
 
@@ -143,17 +176,12 @@ def aggregate_rif(rows, weights=None):
     """
     if not rows or "A" not in rows[0]:
         raise ValueError("Reference arm A is required")
-    arms = sorted(rows[0])
-    if any(sorted(row) != arms for row in rows):
-        raise ValueError("Inconsistent R/I/F arms")
+    arms, values = _aligned_metrics(rows, _MODES)
     if weights is not None:
         weights = np.asarray(weights, dtype=float)
         if weights.shape != (len(rows),) or not np.isfinite(weights).all() or np.any(weights <= 0):
             raise ValueError("Expected one finite positive sampling weight per root")
 
-    values = np.asarray([[[row[arm][mode] for mode in _MODES] for arm in arms] for row in rows], dtype=float)
-    if values.shape != (len(rows), len(arms), 3, len(METRICS)) or not np.isfinite(values).all():
-        raise ValueError("Expected six finite metrics per arm and traffic mode")
     ref = arms.index("A")
     if not np.array_equal(values[:, ref, 1], values[:, ref, 2]):
         raise ValueError("Reference scores differ under native and frozen IDM")

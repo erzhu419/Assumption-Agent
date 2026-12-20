@@ -9,7 +9,10 @@ from time import perf_counter_ns
 import numpy as np
 
 from ._compat import load_cognition
-from .features import DT, HEADS, NOISE, WOTE, build_candidate_bank, perturb_gt_features
+from .cache_io import eval_split_name, validate_splits
+from .features import (
+    DT, HEADS, NOISE, WOTE, build_candidate_bank, deployable_shortlist, perturb_gt_features,
+)
 
 load_cognition()
 from hegel_machine.cognition.m13_calibration_graph import DecisionMarginCertificate
@@ -29,7 +32,7 @@ from ..runtime_policy import ActionSafetyShield, KnowledgeGuard, LocalSupport
 from ..theory_graph import DrivingAssumption, DrivingTheoryGraph
 
 
-ARMS = ("A", "SharedShield", "CalibratedReward", "StrongFlat", "M_01", "M_10",
+ARMS = ("A", "SharedShield", "CalibratedReward", "StrongFlat", "ShortlistFixed", "M_00", "M_01", "M_10",
         "B", "C_low", "C_med", "C_high", "D")
 SHIELD = ActionSafetyShield()
 TIMES = ("T_features", "T_predicate", "T_guard", "T_rank", "T_repair", "T_fallback", "T_total")
@@ -44,23 +47,36 @@ def kill3a(g_oracle, g_deploy):
     return "ITERATE_PERCEPTION_INTERFACE" if eta >= .40 else "INFO_ADAPTATION_REQUIRED"
 
 
-def _summarize(scores, weights):
-    means = dict(zip(ARMS, np.average(scores, axis=0, weights=weights).tolist()))
+def _summarize(scores, weights, arms=ARMS):
+    means = dict(zip(arms, np.average(scores, axis=0, weights=weights).tolist()))
     oracle, deploy = means["B"] - means["A"], means["D"] - means["A"]
     # The M13 attribution API takes horizontal first. Driving names index
-    # vertical first, with the unedited incumbent as M_00.
+    # vertical first. Pre-shortlist archives used A as the incumbent.
     attribution = DrivingAmortizationTracker.attribution(
-        *(Payoff(means[k], 0.) for k in ("A", "M_01", "M_10", "D")))
+        *(Payoff(means[k], 0.) for k in ("M_00" if "M_00" in means else "A", "M_01", "M_10", "D")))
     return dict(J=means, G_oracle=oracle, G_deploy=deploy,
                 eta_transfer=deploy / oracle if oracle > 0. else None,
-                kill3a=kill3a(oracle, deploy), attribution=vars(attribution["U"]))
+                kill3a=kill3a(oracle, deploy), attribution=vars(attribution["U"]),
+                I_VH=attribution["U"].interaction)
 
 
 def _folds(roots, seed):
+    validate_splits(roots)
     parents = sorted({r["parent_trip"] for r in roots if r["split"] == "train_discovery"})
+    rng = np.random.default_rng(seed)
+    if eval_split_name(roots) == "train_lockbox":
+        # Validation is a prefix-check sample, never an additional discovery copy.
+        validation = rng.permutation(parents)[:max(1, round(.15 * len(parents)))].tolist()
+        bridge = sorted({r["parent_trip"] for r in roots if r["split"] == "train_bridge"})
+        folds = dict(discovery=parents, validation=validation, bridge=bridge)
+        indices = {key: [i for i, r in enumerate(roots) if r["split"] == split]
+                   for key, split in (("discovery", "train_discovery"), ("bridge", "train_bridge"),
+                                      ("calibration", "train_lockbox"))}
+        sample = set(validation)
+        indices["validation"] = [i for i in indices["discovery"] if roots[i]["parent_trip"] in sample]
+        return folds, indices
     if len(parents) < 3:
         raise ValueError("Discovery, validation and bridge require three distinct parent trips")
-    rng = np.random.default_rng(seed)
     if len(parents) < 15:
         shuffled = rng.permutation(parents).tolist()
         k = max(1, len(shuffled) // 5)
@@ -100,10 +116,15 @@ class Bank:
     poses: np.ndarray
     scene: dict
     candidate: dict
+    shortlist: np.ndarray | None = None
 
     @property
     def base(self):
         return int(self.candidate["final_reward"][:256].argmax())
+
+    @property
+    def incumbent(self):
+        return "A" if self.shortlist is None else "SharedShield"
 
     @property
     def command(self):
@@ -113,9 +134,14 @@ class Bank:
         return self.scene["speed"], self.scene["safe_fraction"]
 
 
-def _bank(raw, regime):
+def _bank(raw, regime, shortlist_k=0):
     poses, _, features = build_candidate_bank(**raw, regime=regime)
-    return Bank(poses, **features)
+    shortlist = None
+    if shortlist_k:
+        c = features["candidate"]
+        shortlist = deployable_shortlist(c["final_reward"], np.column_stack([c[k] for k in HEADS]),
+                                         k=shortlist_k)
+    return Bank(poses, **features, shortlist=shortlist)
 
 
 def _log(values):
@@ -146,8 +172,10 @@ def _ridge(train, parents, weights, nonlinear):
     # regardless of how many additional feasible proposals it generated.
     gram = target = val_gram = val_target = 0.
     for (bank, labels), parent, weight in zip(train, parents, weights):
-        top = np.argsort(-bank.candidate["final_reward"][:256], kind="stable")[:32]
-        ids = np.r_[top, np.arange(256, len(labels))]
+        ids = bank.shortlist
+        if ids is None:
+            top = np.argsort(-bank.candidate["final_reward"][:256], kind="stable")[:32]
+            ids = np.r_[top, np.arange(256, len(labels))]
         x, y = _design(bank, nonlinear)[ids], labels[ids]
         x -= x.mean(axis=0)
         scale = weight / len(ids)
@@ -193,6 +221,10 @@ def _rank(bank, expert, coefficients):
         return fr + 2.5*log_nc + _log(c["ttc"])
     if expert == "Brake_safe":
         return fr + 1.2*(log_nc + log_dac) - .05*c["speed_end"]
+    if expert == "Brake_dx":
+        return fr + .8*log_nc + .8*log_dac - .08*c["x_end_rel"]
+    if expert == "Brake_ttc":
+        return fr + 1.5*_log(c["ttc"]) + 1.5*log_nc - .08*c["speed_end"]
     raise ValueError(f"Unknown selector {expert}")
 
 
@@ -224,7 +256,10 @@ def _admissible(bank, index, rear_observed=True):
 def _repair(bank, scores, checked=None):
     if checked is None:
         checked = {}
-    for i in np.argsort(-scores, kind="stable"):
+    ids = bank.shortlist
+    order = (np.argsort(-scores, kind="stable") if ids is None
+             else ids[np.argsort(-scores[ids], kind="stable")])
+    for i in order:
         if i not in checked:
             checked[i] = _admissible(bank, i)
         if checked[i]:
@@ -235,8 +270,7 @@ def _repair(bank, scores, checked=None):
 def _choices(bank, coefficients):
     picks = {"A": bank.base}
     checked = {}
-    for expert in ("SharedShield", "CalibratedReward", "StrongFlat", "EP_boost", "EP_strong",
-                   "DAC_local", "DAC_guard", "NC_guard", "Brake_safe", "PureSim"):
+    for expert in (*_POLICY_EXPERTS[1:], *coefficients):
         pick = _repair(bank, _rank(bank, expert, coefficients), checked)
         picks[expert] = bank.base if pick is None else pick
     return picks
@@ -249,7 +283,7 @@ _SLOTS = ("front_gap", "rear_gap", "front_speed", "rear_speed", "lateral_clearan
           "occluder_gap", "occluder_lateral", "occluder_width", "conflict_zone_gap",
           "cross_gap", "cross_lateral", "cross_speed", "merge_gap", "merge_lateral", "merge_speed")
 _POLICY_EXPERTS = ("A", "SharedShield", "EP_boost", "EP_strong", "DAC_local",
-                   "DAC_guard", "NC_guard", "Brake_safe", "PureSim")
+                   "DAC_guard", "NC_guard", "Brake_safe", "PureSim", "Brake_dx", "Brake_ttc")
 _CHANNELS = {
     "GT": ("front_gap", "rear_gap", "front_speed", "rear_speed", "lateral_clearance",
            "static_occluder_gap", "dynamic_occluder_gap", "centerline_offset", "longitudinal_ttc",
@@ -263,6 +297,9 @@ _SIGNED = {"front_speed", "rear_speed", "drivable_clearance", "rear_closing", "l
            "centerline_offset", "brake_spread", "yaw_rate"}
 _MIN_DISCOVERY = 25
 _MIN_CELL = 15
+_DISCOVERY_FLOOR = -.002
+_BRIDGE_FLOOR = -.001
+_ROUNDING = 1e-12  # Inclusive thresholds after subtracting two floating point scores.
 
 
 def _chart(sensor, features):
@@ -282,6 +319,10 @@ class Example:
     values: dict
     weight: float
     parent_trip: str
+    replay: dict | None = None
+    idm: dict | None = None
+    b0_collision: dict | None = None
+    b1_collision: dict | None = None
 
     def scene(self, sensor):
         return _chart(sensor, self.gt if sensor == "GT" else self.bank.scene)
@@ -291,10 +332,11 @@ class Example:
         interface = DecisionInterface((self.bank.command, int(self.bank.scene["speed"]//8.)),
                                       tuple(Action(k, 0.) for k in self.picks), (), ())
         # A selector returning the incumbent makes no edit. Count that action
-        # once as A so aliases cannot conceal a conflict between keeping and
+        # once so aliases cannot conceal a conflict between keeping and
         # changing the trajectory. Training still scores every selector.
+        incumbent = self.bank.incumbent
         losses = {k: -v for k, v in self.values.items()
-                  if k == "A" or self.picks[k] != self.picks["A"]}
+                  if k == incumbent or (k != "A" and self.picks[k] != self.picks[incumbent])}
         return DecisionWorld(interface, self.scene(sensor), losses, weight=self.weight)
 
 
@@ -309,8 +351,10 @@ def _oof_folds(pool, n_folds=5):
 
 def _oof_gain(pool, folds, columns, predicates):
     total = sum(r.weight for r in pool)
+    min_cell = 1 if len(pool) < _MIN_DISCOVERY else _MIN_CELL
     signatures = list(zip(*(columns[p] for p in predicates))) if predicates else [()] * len(pool)
     gain_sum = 0.
+    by_mode = [0., 0.]
     for val_ids in folds:
         if not val_ids:
             continue
@@ -319,23 +363,26 @@ def _oof_gain(pool, folds, columns, predicates):
         if not train_ids:
             continue
         fallback = _winner([pool[idx] for idx in train_ids])
-        if not predicates:
-            gain_sum += sum(pool[idx].weight * (pool[idx].values[fallback] - pool[idx].values["A"])
-                            for idx in val_ids)
-            continue
         cells = defaultdict(list)
-        for idx in train_ids:
-            cells[signatures[idx]].append(pool[idx])
-        winners = {bits: _winner(rows) for bits, rows in cells.items() if len(rows) >= _MIN_CELL}
+        if predicates:
+            for idx in train_ids:
+                cells[signatures[idx]].append(pool[idx])
+        winners = {bits: _winner(rows) for bits, rows in cells.items() if len(rows) >= min_cell}
         for idx in val_ids:
             expert = winners.get(signatures[idx], fallback)
-            gain_sum += pool[idx].weight * (pool[idx].values[expert] - pool[idx].values["A"])
+            row = pool[idx]
+            gain_sum += row.weight * (row.values[expert] - row.values["A"])
+            if row.idm is not None:
+                for j, scores in enumerate((row.replay, row.idm)):
+                    by_mode[j] += row.weight * (scores[expert] - scores["A"])
+    if min(by_mode) < (_DISCOVERY_FLOOR - _ROUNDING) * total:
+        return -np.inf
     return gain_sum / total
 
 
 def _validated_predicates(graph, probes, pool, scenes, max_preds=2):
     """Select predicates strictly inside the discovery pool via 5-fold parent-trip OOF CV."""
-    if len(pool) < _MIN_DISCOVERY or not graph.edges:
+    if not graph.edges:
         return ()
     columns = {probe.predicate: tuple(probe.predicate.evaluate(s) for s in scenes) for probe in probes}
     folds = _oof_folds(pool, n_folds=5)
@@ -355,11 +402,9 @@ def _validated_predicates(graph, probes, pool, scenes, max_preds=2):
     return selected
 
 
-def _discover(sensor, train, validation):
-    tiny = len(train) < _MIN_DISCOVERY
-    pool = train if tiny else (train + validation)
+def _discover(sensor, pool, validation, tiny):
     worlds = [r.world(sensor) for r in pool]
-    val_worlds = [r.world(sensor) for r in validation]
+    val_worlds = worlds if validation is pool else [r.world(sensor) for r in validation]
     graph = ConflictGraphDiscoverer(worlds, val_worlds, epsilon=.005)
     slots = dict(zip(_SLOTS, _CHANNELS[sensor]), speed="speed")
     quantiles = (50,) if tiny else (15, 25, 40, 50, 65, 75, 85)
@@ -420,48 +465,96 @@ def _observation(verifier, row):
 
 
 def _winner(rows):
-    candidates = [k for k in _POLICY_EXPERTS if k in rows[0].values]
+    incumbent = rows[0].bank.incumbent
+    candidates = [k for k in _POLICY_EXPERTS if k in rows[0].values and (k != "A" or k == incumbent)]
+    if rows[0].idm is not None:
+        candidates = [k for k in candidates
+                      if all(_gain(rows, k, "A", field) >= _DISCOVERY_FLOOR - _ROUNDING
+                             for field in ("replay", "idm"))]
+    if not candidates:
+        return incumbent
     return max(candidates, key=lambda k: sum(r.weight*r.values[k] for r in rows))
 
 
-def _gain(rows, expert, baseline):
-    return (sum(r.weight * (r.values[expert] - r.values[baseline]) for r in rows)
+def _gain(rows, expert, baseline, field="values"):
+    return (sum(r.weight * (getattr(r, field)[expert] - getattr(r, field)[baseline]) for r in rows)
             / sum(r.weight for r in rows))
+
+
+def _clustered(gains, parents, weights):
+    """HT ratio estimator with a single weighted residual per parent trip."""
+    _, groups = np.unique(parents, return_inverse=True)
+    mass = np.bincount(groups, weights=weights)
+    sums = np.bincount(groups, weights=np.multiply(weights, gains))
+    total, n = mass.sum(), len(mass)
+    mean = sums.sum() / total
+    residual = sums - mean * mass
+    se = np.sqrt(n / (n - 1) * np.sum(residual**2)) / total if n > 1 else 0.
+    return dict(mean=float(mean), se=float(se), lcb=float(mean - .5*se), n_clusters=n,
+                n_eff_trip=float(total**2 / (mass @ mass)))
+
+
+def _multi_regime_effects(held, expert, baseline, tiny):
+    parents = [r.parent_trip for r in held]
+    weights = [r.weight for r in held]
+    stats = {}
+    for name, anchor in (("parent", baseline), ("A", "A"), ("shield", "SharedShield")):
+        fields = (("R", "replay"), ("I", "idm"), ("bal", "values"))
+        for mode, field in fields:
+            if name == "shield" and mode != "bal":
+                continue
+            gains = [getattr(r, field)[expert] - getattr(r, field)[anchor] for r in held]
+            stats[f"{mode}_vs_{name}"] = _clustered(gains, parents, weights)
+    bal = stats["bal_vs_parent"]
+    diagnostic = dict(n_clusters=bal["n_clusters"], n_eff_trip=bal["n_eff_trip"],
+                      synthetic_fallback=tiny and bal["n_clusters"] < 4)
+    for comparison, result in stats.items():
+        for metric in ("mean", "se", "lcb"):
+            diagnostic[f"{metric}_{comparison}"] = result[metric]
+            if comparison.endswith("_vs_parent"):
+                diagnostic[f"{metric}_{comparison.split('_')[0]}"] = result[metric]
+    for mode in ("b0", "b1"):
+        flags = [getattr(r, mode + "_collision") for r in held]
+        diagnostic["v_severe_" + mode] = sum(int(f[expert] == 1 and f["A"] == 0) for f in flags)
+
+    passed = ((bal["n_clusters"] >= 4 or tiny)
+              and diagnostic["v_severe_b0"] == diagnostic["v_severe_b1"] == 0
+              and all(stats[mode + "_vs_parent"]["lcb"] >= _BRIDGE_FLOOR - _ROUNDING
+                      and stats[mode + "_vs_A"]["mean"] >= _BRIDGE_FLOOR - _ROUNDING
+                      for mode in ("R", "I"))
+              and bal["lcb"] > 0. and stats["bal_vs_A"]["mean"] > 0.
+              and stats["bal_vs_shield"]["mean"] >= -_ROUNDING)
+    effects = [PairedEffect("balanced", bal["mean"], (), (), root_id="population")]
+    return effects, bal["lcb"], passed, diagnostic
 
 
 def _bridge_effects(held, expert, baseline):
     """Use the paired population as the intervention unit for clustered evidence."""
-    groups = defaultdict(list)
-    for r in held:
-        groups[r.parent_trip].append((r, r.values[expert] - r.values[baseline]))
-    n = len(groups)
-    if n < 4:
-        effects = [PairedEffect("R", g, (), (), root_id=r.token)
-                   for group in groups.values() for r, g in group]
-        gains = [e.gain for e in effects]
+    gains = [r.values[expert] - r.values[baseline] for r in held]
+    stats = _clustered(gains, [r.parent_trip for r in held], [r.weight for r in held])
+    if stats["n_clusters"] < 4:
+        effects = [PairedEffect("R", g, (), (), root_id=r.token) for r, g in zip(held, gains)]
         lower = .5 * (float(np.mean(gains)) + min(gains))
         dual = all(r.values[expert] >= r.values["SharedShield"] and
                    r.values[expert] >= r.values["A"] for r in held)
-        return effects, lower, dual
-
-    # Clustered standard error of the HT ratio estimate. Roots from the same
-    # trip share a single residual, including their unequal inclusion weights.
-    c_wg = np.array([sum(r.weight*g for r, g in group) for group in groups.values()])
-    c_w = np.array([sum(r.weight for r, _ in group) for group in groups.values()], dtype=float)
-    w_tot = c_w.sum()
-    mean = c_wg.sum() / w_tot
-    se = np.sqrt(n/(n-1) * np.sum((c_wg - mean*c_w)**2) / w_tot**2)
-    lower = float(mean - .5*se)
-    dual = (_gain(held, expert, "A") >= 0. and _gain(held, expert, "SharedShield") >= 0.
-            and lower > 0.)
-    # The verifier vetoes any negative mandatory effect. Here the claim is a
-    # population gain, while observation and execution still cover every root.
-    return [PairedEffect("R", float(mean), (), (), root_id="population")], lower, dual
+    else:
+        # Observation and execution still cover every root.
+        effects = [PairedEffect("R", stats["mean"], (), (), root_id="population")]
+        lower = stats["lcb"]
+        dual = (_gain(held, expert, "A") >= 0. and _gain(held, expert, "SharedShield") >= 0.
+                and lower > 0.)
+    detail = dict(n_clusters=stats["n_clusters"], n_eff_trip=stats["n_eff_trip"],
+                  mean_R=stats["mean"], se_R=stats["se"], lcb_R=lower)
+    return effects, lower, dual, detail
 
 
-def _certify(graph, tracker, key, expert, baseline_expert, predicate, rows, held):
+def _certify(graph, tracker, key, expert, baseline_expert, predicate, rows, held,
+             diagnostics=None, tiny=False):
     verifier = DrivingBridgeVerifier(tolerance=.15)
-    effects, lower, dual = _bridge_effects(held, expert, baseline_expert)
+    if held[0].idm is not None:
+        effects, lower, dual, detail = _multi_regime_effects(held, expert, baseline_expert, tiny)
+    else:
+        effects, lower, dual, detail = _bridge_effects(held, expert, baseline_expert)
     observations, timings = [], []
     for r in held:
         observations.append(_observation(verifier, r))
@@ -469,7 +562,7 @@ def _certify(graph, tracker, key, expert, baseline_expert, predicate, rows, held
         timings.append(verifier.verify_exec(windows, 0., 1.5))
     verdict = verifier.verify_all(
         min(observations, key=lambda v: v.passed), effects, min(timings, key=lambda v: v.passed),
-        mandatory=("R",), mandatory_roots=frozenset(e.root_id for e in effects),
+        mandatory=(effects[0].cell,), mandatory_roots=frozenset(e.root_id for e in effects),
         lcb_pop=lower, dual_anchor_pass=dual)
     tracker.record_proposal(key, float(len(held)), None if verdict.passed else
                             verdict.intervention.release_decision.value)
@@ -488,7 +581,12 @@ def _certify(graph, tracker, key, expert, baseline_expert, predicate, rows, held
         staged.hybrid.register_contract(predicate.compile_policy({expert: f"z.{predicate.name}"}))
         staged.register_assumption(chain, cert)
 
-    return graph.revise_assumption(stage, lambda staged: staged.authorize(key, verdict))
+    passed = graph.revise_assumption(stage, lambda staged: staged.authorize(key, verdict))
+    if diagnostics is not None:
+        diagnostics[key] = dict(detail, expert=expert, baseline_expert=baseline_expert,
+                                n_roots=len(held), observation_passed=verdict.obs.passed,
+                                execution_passed=verdict.execution.passed, passed=passed)
+    return passed
 
 
 @dataclass
@@ -500,17 +598,21 @@ class Policy:
     vertical: dict
     parent_cell: tuple[KnowledgeGuard, str] | None = None
 
-    def assess(self, bank, bits):
-        for cell in (self.scopes.get(bits), self.parent_cell):
+    def route(self, bank, bits):
+        """Keep child activation distinct from the final action after repair."""
+        for child, cell in ((True, self.scopes.get(bits)), (False, self.parent_cell)):
             if cell is None:
                 continue
             guard, key = cell
             state = guard.assess(dict(zip(guard.dimensions, bank.q())))
             if state == "GRAY":
-                return "GRAY", "A"
+                return "GRAY", bank.incumbent, False
             if state == "ACTIVE" and self.graph.is_eligible(key):
-                return "ACTIVE", self.graph.recertification.certificates[key].action_id
-        return "OUT", "A"
+                return "ACTIVE", self.graph.recertification.certificates[key].action_id, child
+        return "OUT", bank.incumbent, False
+
+    def assess(self, bank, bits):
+        return self.route(bank, bits)[:2]
 
     def choose(self, bank, features):
         bits = _bits(self.predicates, _chart(self.sensor, features))
@@ -529,27 +631,38 @@ def _cells(rows, predicates, sensor):
     return cells
 
 
-def _fit_policy(sensor, train, validation, bridge, horizontal_only=False):
+def _fit_policy(sensor, train, validation, bridge, horizontal_only=False, prefix_only=False):
+    tiny = len(train) < _MIN_DISCOVERY
+    pool = train if tiny or prefix_only else (train + validation)
+    # The explicit design uses all five folds whenever five trips exist,
+    # including small fixtures. Retain the legacy small-sample discovery rule.
+    greedy = tiny and (not prefix_only or len({r.parent_trip for r in pool}) < 5)
+    diagnostics = {}
     if horizontal_only:
         predicates, audit = (), {}
     else:
-        predicates, audit = _discover(sensor, train, validation)
+        predicates, audit = _discover(sensor, pool, pool if prefix_only else validation, greedy)
     _verify_prefix(validation, sensor, predicates)
     graph = DrivingTheoryGraph(Hegel2DHybridEngine(vertical_enabled=not horizontal_only))
     tracker = DrivingAmortizationTracker(graph.hybrid.credit)
-    tiny = len(train) < _MIN_DISCOVERY
-    pool = train if tiny else (train + validation)
     # Freeze the global and local winners before testing any bridge outcomes.
     best_global = _winner(pool)
     by_cell = {} if horizontal_only else _cells(pool, predicates, sensor)
     vertical = {bits: _winner(rows) for bits, rows in by_cell.items()}
-    parent_cell, parent_expert = None, "A"
+    parent_cell = None
+    parent_expert = pool[0].bank.incumbent
+    synthetic = tiny and len({r.parent_trip for r in bridge}) < 4
     parent_key = "root@1"
-    parent_oof_ok = True if tiny else (_oof_gain(pool, _oof_folds(pool, n_folds=5), {}, ()) > 0.)
-    if best_global != "A" and parent_oof_ok:
+    parent_oof_ok = greedy or _oof_gain(pool, _oof_folds(pool, n_folds=5), {}, ()) > 0.
+    if best_global != parent_expert and parent_oof_ok:
         predicate = DrivingPredicate("global_scope", "True", sensor=sensor+"@1")
-        if _certify(graph, tracker, parent_key, best_global, "A", predicate, pool, bridge):
-            parent_cell, parent_expert = (_guard(pool), parent_key), best_global
+        guard = _guard(pool)
+        held = bridge
+        if pool[0].idm is not None:
+            held = [r for r in bridge if guard.assess(dict(zip(guard.dimensions, r.bank.q()))) == "ACTIVE"]
+        if held and _certify(graph, tracker, parent_key, best_global, parent_expert, predicate, pool, held,
+                             diagnostics, synthetic):
+            parent_cell, parent_expert = (guard, parent_key), best_global
 
     scopes = {}
     # Without a split the empty cell would simply repeat the global test.
@@ -565,13 +678,14 @@ def _fit_policy(sensor, train, validation, bridge, horizontal_only=False):
             guard = _guard(rows)
             held = [r for r in bridge_cells[bits]
                     if guard.assess(dict(zip(guard.dimensions, r.bank.q()))) == "ACTIVE"]
-            if len(held) < (1 if tiny else 6):
+            if len(held) < (1 if tiny or pool[0].idm is not None else 6):
                 continue
             expr = " and ".join(f"({p.expression})" if bit else f"not ({p.expression})"
                                 for p, bit in zip(predicates, bits))
             predicate = DrivingPredicate(f"cell_{i}", expr, sensor=sensor+"@1")
             key = f"select_{i}@1"
-            if _certify(graph, tracker, key, expert, parent_expert, predicate, rows, held):
+            if _certify(graph, tracker, key, expert, parent_expert, predicate, rows, held,
+                        diagnostics, synthetic):
                 scopes[bits] = guard, key
     decisions = {str(bits): graph.recertification.certificates[key].action_id
                  for bits, (_, key) in scopes.items()}
@@ -581,21 +695,22 @@ def _fit_policy(sensor, train, validation, bridge, horizontal_only=False):
     cell_rejections = Counter(p.rejection for p in tracker.proposals
                               if p.shot_id != parent_key and p.rejection)
     parent_rejection = next((p.rejection for p in tracker.proposals if p.shot_id == parent_key), None)
-    audit.update(prefix_checks=len(validation), proposals=len(tracker.proposals),
+    audit.update(prefix_checks=len(validation), discovery_n=len(pool), proposals=len(tracker.proposals),
+                 rule_diagnostics=diagnostics, released_children=len(scopes),
                  released=len(decisions), bridge_queries=tracker.proposal_cost,
                  rejected=dict(cell_rejections), parent_rejection=parent_rejection,
                  total_rejected=dict(tracker.rejections), decisions=decisions)
     return Policy(sensor, predicates, graph, scopes, vertical, parent_cell), audit
 
 
-def _deploy(raw, regime, policy, coefficients):
+def _deploy(raw, regime, policy, coefficients, shortlist_k=0, activations=None):
     """Timed D path. No root metadata, GT features, replay labels or scores enter."""
     start = perf_counter_ns()
-    bank = _bank(raw, regime)
+    bank = _bank(raw, regime, shortlist_k)
     t1 = perf_counter_ns()
     bits = _bits(policy.predicates, _chart("WoTE", bank.scene))
     t2 = perf_counter_ns()
-    state, expert = policy.assess(bank, bits)
+    state, expert, child = policy.route(bank, bits)
     t3 = perf_counter_ns()
     scores = _rank(bank, expert, coefficients) if expert != "A" else None
     t4 = perf_counter_ns()
@@ -606,6 +721,8 @@ def _deploy(raw, regime, policy, coefficients):
         if scores is not None:
             state = "NO_FEASIBLE_ACTION"
     stop = perf_counter_ns()
+    if activations is not None:
+        activations["D"] = child
     times = np.diff([start, t1, t2, t3, t4, t5, stop]).tolist() + [stop - start]
     return bank, pick, bits, state, np.asarray(times)/1e6
 
@@ -616,10 +733,10 @@ def _latency(samples):
             for name, x in zip(TIMES, np.asarray(samples).T)}
 
 
-def _verify_deployment(raw, regime, policy, coefficients):
+def _verify_deployment(raw, regime, policy, coefficients, shortlist_k=0):
     """Run the frozen D path on raw WoTE records under a changed evaluation suffix."""
     def trace(frames, t):
-        bank, pick, bits, state, _ = _deploy(frames[t]["wote"], regime, policy, coefficients)
+        bank, pick, bits, state, _ = _deploy(frames[t]["wote"], regime, policy, coefficients, shortlist_k)
         return bank.scene, bits, state, pick, bank.poses[pick].tobytes()
 
     frame = dict(wote=raw, speed=float(np.hypot(*raw["ego_status"][4:6])))
@@ -628,12 +745,16 @@ def _verify_deployment(raw, regime, policy, coefficients):
         [dict(frame, terminal=False), {"speed": 0.}], 0)
 
 
-def _decide(raw, gt, token, regime, seed, policies, coefficients):
-    bank, pick, bits, state, times = _deploy(raw, regime, policies["D"], coefficients)
+def _decide(raw, gt, token, regime, seed, policies, coefficients, shortlist_k=0, activations=None):
+    bank, pick, bits, state, times = _deploy(raw, regime, policies["D"], coefficients,
+                                             shortlist_k, activations)
     choices = _choices(bank, coefficients)
-    out = {k: choices[k] for k in ARMS[:4]}
+    out = {k: choices[k] for k in ("A", "SharedShield", "CalibratedReward", "StrongFlat")
+           if k in choices}
+    out["M_00"] = choices[bank.incumbent]
+    out["ShortlistFixed"] = choices[policies.get("ShortlistFixed", "SharedShield")]
     out["M_01"] = choices[policies["M_01"].choose(bank, bank.scene)[0]]
-    out["M_10"] = choices[policies["D"].vertical.get(bits, "A")]
+    out["M_10"] = choices[policies["D"].vertical.get(bits, bank.incumbent)]
     out["D"] = pick
     for arm in ("B", "C_low", "C_med", "C_high"):
         features = gt
@@ -641,13 +762,173 @@ def _decide(raw, gt, token, regime, seed, policies, coefficients):
             digest = sha256(f"{seed}/{token}".encode()).digest()
             rng = np.random.default_rng(int.from_bytes(digest[:8], "little"))
             features = perturb_gt_features(gt, arm[2:], rng)
-        out[arm] = choices[policies["B"].choose(bank, features)[0]]
+        policy = policies["B"]
+        _, expert, child = policy.route(bank, _bits(policy.predicates, _chart(policy.sensor, features)))
+        out[arm] = choices[expert]
+        if activations is not None:
+            activations[arm] = child
+    for arm in ("CalibratedReward", "StrongFlat"):
+        out.setdefault(arm, out["M_00"])
     return bank, [out[k] for k in ARMS], state, times
 
 
-def fit_and_evaluate(roots, data, replay, regime, seed, additions=None):
-    """Seal the rankers, vertical discovery and horizontal releases before calibration."""
+def _transfer_design(roots, selected, activations, seed):
+    """Freeze input interventions and dropout masks without observing any outcomes."""
+    weights = [r["weight"] for r in roots]
+    picks = dict(zip(ARMS, selected.T))
+    child = {arm: np.array([a[arm] for a in activations]) for arm in activations[0]}
+    child["M_01"] = np.zeros(len(roots), dtype=bool)
+    rows = []
+
+    def add(tree, inputs, arm, dropped=(), matched=None):
+        active = child[arm].copy()
+        choices = picks[arm].copy()
+        if len(dropped):
+            active[dropped] = False
+            choices[dropped] = picks["M_01"][dropped]
+        reference = child[tree]
+        indicators = dict(action_change_rate_vs_M01=choices != picks["M_01"],
+                          child_activation_rate=active, parent_to_child_rate=~reference & active,
+                          child_to_parent_rate=reference & ~active)
+        row = dict(tree=tree, input=inputs, arm=arm, raw=None, ht=None, paired_linear_contrast=None,
+                   **{k: float(v.mean()) for k, v in indicators.items()},
+                   rates_ht={k: float(np.average(v, weights=weights)) for k, v in indicators.items()})
+        if matched is not None:
+            row.update(matched_input=matched, dropped_tokens=[roots[j]["token"] for j in dropped])
+        rows.append(row)
+
+    # The DSL slots have different physical meanings in the two sensors.
+    # Only the predicate-free parent accepts every input without translation.
+    add("B", "GT", "B")
+    add("D", "Deployable", "D")
+    noise = (("Low noise", "C_low"), ("Med noise", "C_med"), ("High noise", "C_high"))
+    # A seeded ordering gives nested controls with exactly the observed number
+    # of lost GT children. The fallback is the same frozen parent as M_01.
+    order = sorted(np.flatnonzero(child["B"]), key=lambda j: sha256(
+        f"dropout/{seed}/{roots[j]['token']}".encode()).digest())
+    for name, arm in noise:
+        add("B", name, arm)
+        lost = int(np.count_nonzero(child["B"] & ~child[arm]))
+        add("B", "random_child_dropout", "B", order[:lost], name)
+    for name in ("GT", "Low noise", "Med noise", "High noise", "Deployable"):
+        add("M_01", name, "M_01")
+    return dict(rows=rows, paired_linear_contrast=None,
+                unavailable_inputs={"B": ["Deployable"], "D": ["GT", "Low noise", "Med noise", "High noise"]},
+                vertical_transfer_status="IDENTIFIED" if child["D"].any() else "UNIDENTIFIED")
+
+
+def _score_transfer_matrix(design, roots, scores, arms=ARMS):
+    """Score the saved interventions using root-paired outcomes from one traffic mode."""
+    weights = [r["weight"] for r in roots]
+    parents = [r["parent_trip"] for r in roots]
+    positions = {r["token"]: j for j, r in enumerate(roots)}
+    columns = dict(zip(arms, np.asarray(scores, dtype=float).T))
+    oracle = columns["B"] - columns["A"]
+    rows = []
+    for row in design["rows"]:
+        current = columns[row["arm"]].copy()
+        dropped = [positions[token] for token in row.get("dropped_tokens", ())]
+        current[dropped] = columns["M_01"][dropped]
+        paired = _clustered((current - columns["A"]) - .7 * oracle, parents, weights)
+        # Lower endpoint of a two-sided 95% normal interval. A single trip
+        # cannot identify sampling uncertainty.
+        se = paired["se"] if paired["n_clusters"] > 1 else None
+        lower = paired["mean"] - 1.96 * se if se is not None else None
+        contrast = dict(mean=paired["mean"], se=se, lcb_95=lower, passed=lower is not None and lower > 0.,
+                        n_clusters=paired["n_clusters"], n_eff_trip=paired["n_eff_trip"])
+        rows.append(dict(row, raw=float(current.mean()), ht=float(np.average(current, weights=weights)),
+                         paired_linear_contrast=contrast))
+    deploy = next(r for r in rows if r["tree"] == "D")
+    return dict(design, rows=rows, paired_linear_contrast=deploy["paired_linear_contrast"])
+
+
+def _evaluate_frozen(roots, indices, raw_fn, gt_fn, labels_fn, regime, seed, policies,
+                     coefficients, shortlist_k):
+    held = [roots[i] for i in indices]
+    selected, scores, poses, timings, activations, guards = [], [], [], [], [], Counter()
+    for i in indices:
+        trace = {}
+        bank, picks, state, times = _decide(raw_fn(i), gt_fn(i), roots[i]["token"], regime, seed,
+                                           policies, coefficients, shortlist_k, trace)
+        selected.append(picks)
+        poses.append(bank.poses[picks])
+        timings.append(times)
+        activations.append(trace)
+        guards[state] += 1
+        if labels_fn is not None:
+            scores.append(np.asarray(labels_fn(i, bank))[picks])
+    selected = np.asarray(selected)
+    design = _transfer_design(held, selected, activations, seed)
+    if labels_fn is not None:
+        scores = np.asarray(scores)
+        design = _score_transfer_matrix(design, held, scores)
+    else:
+        scores = np.full(selected.shape, np.nan)
+    return design, dict(guards), dict(indices=selected, trajectories=np.asarray(poses),
+                                      replay_scores=scores, latency_ms=np.asarray(timings))
+
+
+def evaluate_frozen_transfer_matrix(roots, indices, raw_fn, gt_fn, labels_fn, regime, seed,
+                                    policies, coefficients, shortlist_k):
+    """Apply frozen rules on evaluation indices. Optional labels_fn(i, bank) scores picks only."""
+    if isinstance(indices, dict):
+        indices = indices["calibration"]
+    return _evaluate_frozen(roots, indices, raw_fn, gt_fn, labels_fn, regime, seed, policies,
+                            coefficients, shortlist_k)[0]
+
+
+def _shortlist_targets(labels, position, bank, regime):
+    """Expand only the matched development slate. Off-slate targets remain undefined."""
+    ids = bank.shortlist
+    expected = labels["shortlist_indices"][position]
+    if (np.count_nonzero((expected >= 0) & (expected < 256)) != np.count_nonzero(ids < 256)
+            or not np.array_equal(expected[:len(ids)], ids)):
+        raise ValueError("Official shortlist indices differ from predicted heads")
+    if regime == "A2":
+        if (np.count_nonzero(expected >= 0) != len(ids)
+                or ("poses_sha256" in labels and labels["poses_sha256"][position] !=
+                    sha256(bank.poses[256:].tobytes()).hexdigest())):
+            raise ValueError("Missing or mismatched official A2 shortlist labels")
+    targets = {}
+    for key in ("replay_scores", "idm_scores", "b0_collision", "b1_collision"):
+        values = np.asarray(labels[key][position][:len(ids)], dtype=float)
+        if (values.shape != ids.shape or not np.isfinite(values).all()
+                or (key.endswith("collision") and not np.isin(values, (0, 1)).all())):
+            raise ValueError(f"Invalid development labels for {key}")
+        targets[key] = np.full(len(bank.poses), np.nan)
+        targets[key][ids] = values
+    return targets
+
+
+def _score_summary(scores, weights, arms=ARMS):
+    return {key: _summarize(scores, w, arms) for key, w in (("raw", None), ("ht", weights))}
+
+
+def fit_and_evaluate(roots, data, replay=None, regime="A1", seed=20261220, additions=None,
+                     shortlist_k: int = 0, shortlist_labels=None):
+    """Freeze development choices before opening any evaluation replay scores."""
     folds, indices = _folds(roots, seed)
+    split = eval_split_name(roots)
+    multi = shortlist_labels is not None
+    if shortlist_k < 0 or (not multi and replay is None):
+        raise ValueError("Expected a nonnegative shortlist size and official development scores")
+    dev = [i for i, r in enumerate(roots) if r["split"] != split]
+    if multi:
+        ids = shortlist_labels["shortlist_indices"]
+        if "tokens" in shortlist_labels:
+            tokens = np.asarray(shortlist_labels["tokens"]).astype(str).tolist()
+        else:
+            tokens = [r["token"] for r in roots] if len(ids) == len(roots) else [roots[i]["token"] for i in dev]
+        by_token = {t: j for j, t in enumerate(tokens)}
+        if (len(tokens) != len(ids) or len(by_token) != len(tokens)
+                or any(roots[i]["token"] not in by_token for i in dev)):
+            raise ValueError("Incomplete or duplicate development shortlist coverage")
+        if not shortlist_k:
+            first = ids[by_token[roots[dev[0]]["token"]]]
+            shortlist_k = int(np.count_nonzero((first >= 0) & (first < 256)))
+            if not shortlist_k:
+                raise ValueError("No base anchors in development shortlist")
+
     def raw(i):
         return {key: data[key][i] for key in WOTE}
 
@@ -663,12 +944,18 @@ def fit_and_evaluate(roots, data, replay, regime, seed, additions=None):
             raise ValueError("Missing or mismatched official A2 replay labels")
         return np.r_[replay[i], additions["scores"][i, :len(extra)]]
 
-    training = {}
-    for fold in ("discovery", "validation", "bridge"):
-        for i in indices[fold]:
-            # Rebuild from the five frozen WoTE tensors even for pre-upgrade A1 archives.
-            bank = _bank(raw(i), regime)
-            training[i] = bank, labels(i, bank)
+    # Rebuild from the five frozen tensors, including for old feature archives.
+    # Only development rows are ever indexed in the shortlist label archive.
+    training, targets = {}, {}
+    for i in dev:
+        bank = _bank(raw(i), regime, shortlist_k)
+        if multi:
+            j = by_token[roots[i]["token"]]
+            outcome = targets[i] = _shortlist_targets(shortlist_labels, j, bank, regime)
+            scores = .5 * (outcome["replay_scores"] + outcome["idm_scores"])
+        else:
+            scores = labels(i, bank)
+        training[i] = bank, scores
     train = [training[i] for i in indices["discovery"]]
     parents = [roots[i]["parent_trip"] for i in indices["discovery"]]
     weights = [roots[i]["weight"] for i in indices["discovery"]]
@@ -678,31 +965,41 @@ def fit_and_evaluate(roots, data, replay, regime, seed, additions=None):
     def example(i):
         bank, scores = training[i]
         picks = _choices(bank, coefficients)
-        values = {k: float(scores[j]) for k, j in picks.items()}
-        return Example(roots[i]["token"], bank, gt(i), picks, values, roots[i]["weight"],
-                       roots[i]["parent_trip"])
 
-    parts = [[example(i) for i in indices[k]] for k in ("discovery", "validation", "bridge")]
-    policies, audit = {}, {}
+        def picked(vector):
+            return {k: float(vector[j]) for k, j in picks.items()}
+
+        evidence = {}
+        if multi:
+            for field, key in (("replay", "replay_scores"), ("idm", "idm_scores"),
+                               ("b0_collision", "b0_collision"), ("b1_collision", "b1_collision")):
+                evidence[field] = picked(targets[i][key])
+        return Example(roots[i]["token"], bank, gt(i), picks, picked(scores), roots[i]["weight"],
+                       roots[i]["parent_trip"], **evidence)
+
+    examples = {i: example(i) for i in dev}
+    parts = [[examples[i] for i in indices[k]] for k in ("discovery", "validation", "bridge")]
+    # The fixed comparator gets the best discovery mean, without a bridge veto.
+    fixed = max(_POLICY_EXPERTS[1:], key=lambda k: sum(r.weight*r.values[k] for r in parts[0]))
+    policies, audit = {"ShortlistFixed": fixed}, {"ShortlistFixed": {"expert": fixed}}
     for key in ("M_01", "B", "D"):
         policies[key], audit[key] = _fit_policy("GT" if key == "B" else "WoTE", *parts,
-                                                horizontal_only=key == "M_01")
+                                                horizontal_only=key == "M_01",
+                                                prefix_only=split == "train_lockbox")
     audit["D"]["online_prefix_checks"] = sum(
-        _verify_deployment(raw(i), regime, policies["D"], coefficients) for i in indices["validation"])
+        _verify_deployment(raw(i), regime, policies["D"], coefficients, shortlist_k)
+        for i in indices["validation"])
+    audit["D"]["vertical_transfer_status"] = "IDENTIFIED" if policies["D"].scopes else "UNIDENTIFIED"
+    audit["vertical_transfer_status"] = audit["D"]["vertical_transfer_status"]
 
-    selected, scores, poses, timings, guards = [], [], [], [], Counter()
-    for i in indices["calibration"]:
-        bank, picks, state, times = _decide(raw(i), gt(i), roots[i]["token"], regime, seed,
-                                           policies, coefficients)
-        selected.append(picks)
-        poses.append(bank.poses[picks])
-        scores.append(labels(i, bank)[picks])
-        timings.append(times)
-        guards[state] += 1
-    weights = [roots[i]["weight"] for i in indices["calibration"]]
-    summary = dict(replay={"raw": _summarize(scores, None), "ht": _summarize(scores, weights)},
-                   folds=folds, audit=audit, guard_D=dict(guards), latency_ms=_latency(timings),
-                   expanded_picks=dict(zip(ARMS, (np.array(selected) >= 256).sum(axis=0).tolist())),
+    held = indices["calibration"]
+    matrix, guards, result = _evaluate_frozen(roots, held, raw, gt, labels if replay is not None else None,
+                                              regime, seed, policies, coefficients, shortlist_k)
+    weights = [roots[i]["weight"] for i in held]
+    summary = dict(replay=_score_summary(result["replay_scores"], weights) if replay is not None else None,
+                   folds=folds, audit=audit, guard_D=guards, latency_ms=_latency(result["latency_ms"]),
+                   expanded_picks=dict(zip(ARMS, (result["indices"] >= 256).sum(axis=0).tolist())),
+                   shortlist_k=shortlist_k, multi_regime=multi, eval_split=split,
+                   frozen_transfer_matrix=matrix, vertical_transfer_status=matrix["vertical_transfer_status"],
                    noise_sigma_m_sigma_mps_dropout=NOISE)
-    return summary, dict(indices=np.asarray(selected), trajectories=np.asarray(poses),
-                         replay_scores=np.asarray(scores), latency_ms=np.asarray(timings))
+    return summary, result

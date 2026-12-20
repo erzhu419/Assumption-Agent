@@ -27,6 +27,7 @@ def _parser():
         "for every original shard, then merge-features --action-regime both."))
     sub = parser.add_subparsers(required=True, dest="command")
     for fn in (shards.extract_features_shard, shards.score_a2_shard, shards.merge_features,
+               shards.score_shortlist_shard, shards.merge_shortlist_labels,
                shards.fit_and_eval_replay, shards.eval_rif_shard, shards.merge_e8):
         command = fn.__name__.replace("_", "-")
         p = sub.add_parser(command)
@@ -46,9 +47,18 @@ def _parser():
             choice = p.add_mutually_exclusive_group()
             choice.add_argument("--action-regime", choices=("A1", "A2", "both"))
             choice.add_argument("--kill1-json", type=Path)
-        if command == "fit-and-eval-replay":
+        if command in ("score-shortlist-shard", "merge-shortlist-labels"):
+            p.add_argument("--dev-only", action="store_true",
+                           help="Exclude the evaluation split before striding")
+        if command in ("score-shortlist-shard", "fit-and-eval-replay"):
             p.add_argument("--features-dir", type=Path, help="Defaults to --out-dir")
-            p.add_argument("--replay-npz", "--replay-scores", type=Path, required=True)
+            p.add_argument("--replay-npz", "--replay-scores", type=Path)
+        if command == "score-shortlist-shard":
+            p.add_argument("--shortlist-k", type=_positive, default=15)
+        if command == "fit-and-eval-replay":
+            p.add_argument("--shortlist-labels-npz", type=Path)
+            p.add_argument("--shortlist-k", type=int, default=0,
+                           help="Defaults to the bound label width, or all anchors without labels")
             p.add_argument("--seed", type=int, default=20261220)
         if command in ("eval-rif-shard", "merge-e8"):
             p.add_argument("--policies-dir", type=Path, help="Defaults to --out-dir")
@@ -58,6 +68,11 @@ def _parser():
 def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command == "fit-and-eval-replay":
+        if args.shortlist_k < 0:
+            parser.error("--shortlist-k must be nonnegative")
+        if args.replay_npz is None and args.shortlist_labels_npz is None:
+            parser.error("Provide --replay-npz or --shortlist-labels-npz")
     if getattr(args, "kill1_json", None):
         verdict = json.loads(args.kill1_json.read_text()).get("kill1_verdict")
         if verdict not in _KILL1:
