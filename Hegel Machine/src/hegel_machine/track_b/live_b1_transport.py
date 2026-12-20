@@ -21,6 +21,7 @@ import stat
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 from typing import Protocol
 import warnings
 
@@ -391,6 +392,8 @@ def _stop_agrees(stop, session_id, refund, opening_timing):
     for key in ("started_on", "expires_on", "duration_seconds"):
         if key in stop and key in opening_timing and opening_timing[key] != stop[key]:
             return False
+    if not _valid_session_timing({**opening_timing, **_session_timing(stop)}):
+        return False
     unused = stop.get("unused_seconds", refund)
     return (stop.get("session_id", session_id) == session_id
             and stop.get("chamber_id", CHAMBER_ID) == CHAMBER_ID
@@ -438,13 +441,16 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
                  charge=None, refund=None, net_debit=None, transactions=[],
                  opening_refused=opening_refused is True,
                  opening_uncertain=opening_uncertain is True or recovery_observation is not None)
+    opening_ok = _opening_agrees(opening_identity or {}, opening_timing or {}, session_id)
+    if not opening_ok:
+        audit["opening_uncertain"] = True
     try:
         prior, current = _transactions(preflight_transactions), _transactions(transactions)
         fresh = _fresh(prior, current)
     except ValueError:
         return audit
     audit["transactions"] = fresh
-    if (type(opening_refused) is not bool or type(opening_uncertain) is not bool
+    if (not opening_ok or type(opening_refused) is not bool or type(opening_uncertain) is not bool
             or (active_sessions is not None and (type(active_sessions) is not list or active_sessions))
             or (active_experiments is not None and (type(active_experiments) is not list or active_experiments))
             or after is None or not MIN_WALLET_AFTER <= after <= before):
@@ -461,7 +467,6 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
     debit = before - after
     refund = cap - debit
     if (len(fresh) != (2 if refund > 0 else 1)
-            or not _opening_agrees(opening_identity or {}, opening_timing or {}, session_id)
             or not _stop_agrees(stop_response, session_id, refund, opening_timing or {})
             or not _recovery_agrees(recovery_observation, session_id, fresh)):
         return audit
@@ -529,6 +534,46 @@ class _LiveSession:
         return _project_stop_response(self._adapter.call(self._session.stop, cleanup=True))
 
 
+class _Redirect(Exception):
+    """Keep only the status. SDK 1.0.0 rewrites Requests exceptions to LabError(1)."""
+
+    def __init__(self, status):
+        self.status = status
+
+
+@contextmanager
+def _sdk_http():
+    """Isolate the SDK's Requests binding without changing Requests for other clients."""
+    import requests
+    from causalchamber.lab import api
+
+    def check_response(response, **kwargs):
+        # Even with redirects disabled, Session.send can prepare a next request.
+        # Reject here, before Requests tries to resolve a Location.
+        if 300 <= response.status_code < 400:
+            try:
+                response.close()
+            finally:
+                raise _Redirect(response.status_code)
+        return response
+
+    with requests.Session() as session:
+        for prefix in ("http://", "https://"):
+            session.mount(prefix, requests.adapters.HTTPAdapter(max_retries=0))
+        session.max_redirects = 0
+
+        def request(method, url, **kwargs):
+            kwargs.update(allow_redirects=False, hooks={"response": check_response})
+            return session.request(method, url, **kwargs)
+
+        original = api.requests
+        try:
+            api.requests = SimpleNamespace(request=request, exceptions=requests.exceptions)
+            yield
+        finally:
+            api.requests = original
+
+
 class _ProviderFailure(Exception):
     """Drop SDK text at the adapter boundary while retaining the R56 fields."""
 
@@ -536,6 +581,8 @@ class _ProviderFailure(Exception):
         from .remote_pilot import _transport_diagnostic
 
         fields = _transport_diagnostic(exc, 0.)
+        if isinstance(exc, _Redirect):
+            fields.update(error_class="HTTPError", http_status=exc.status)
         super().__init__(fields["error_class"])
         self.fields = {key: fields[key] for key in ("error_class", "http_status", "private")}
 
@@ -546,25 +593,41 @@ def _sdk_boundary(method):
     return method
 
 
+def _csv_surplus(text):
+    # pandas can compress an inferred 0..n-1 index into a default RangeIndex.
+    try:
+        rows = csv.reader(StringIO(text, newline=""), strict=True)
+        header = next(rows, [])
+        return max((len(row) - len(header) for row in rows), default=0)
+    except (csv.Error, ValueError):
+        return None
+
+
 class _SdkCsvReader:
-    """Preserve surplus field counts without changing pandas parsing or cell values."""
+    """Observe every StringIO passed to pandas during one SDK submission."""
+
+    def __init__(self):
+        self.parts = []
 
     def __getattr__(self, name):
         return getattr(pd, name)
 
-    @staticmethod
-    def read_csv(stream):
-        frame = pd.read_csv(stream)
-        # SDK 1.0.0 supplies a StringIO. pandas 3.1 can compress an
-        # inferred 0..n-1 index to the same RangeIndex as a clean CSV.
+    def read_csv(self, stream):
+        text = stream.getvalue()
+        part = dict(part_index=len(self.parts), raw_csv_utf8=text, raw_csv_sha256=sha256(text.encode()).hexdigest(),
+                    csv_surplus_fields=_csv_surplus(text), shape=None, columns=None, ordered_dtypes=None,
+                    row_count=None, parse_error=None, frame=None)
+        self.parts.append(part)
         try:
-            rows = csv.reader(StringIO(stream.getvalue(), newline=""), strict=True)
-            header = next(rows, [])
-            surplus = max((len(row) - len(header) for row in rows), default=0)
-        except (csv.Error, AttributeError, ValueError):
-            surplus = None  # Retain the frame in quarantine if width cannot be verified.
-        if surplus != 0:
-            frame.attrs["b1_csv_surplus_fields"] = surplus
+            frame = pd.read_csv(stream)
+        except BaseException as exc:
+            part["parse_error"] = (type(exc).__name__ if type(exc) in (pd.errors.ParserError, pd.errors.EmptyDataError)
+                                   else _error_class(exc))
+            raise
+        part.update(frame=frame, row_count=len(frame), shape=list(frame.shape), columns=list(frame.columns),
+                    ordered_dtypes=list(map(str, frame.dtypes)))
+        if part["csv_surplus_fields"] != 0:
+            frame.attrs["b1_csv_surplus_fields"] = part["csv_surplus_fields"]
         return frame
 
 
@@ -573,14 +636,11 @@ def _sdk_csv_evidence():
     from causalchamber.lab import chamber
 
     original = chamber.pd
-    if isinstance(original, _SdkCsvReader):
-        yield
-        return
-    require(original is pd, "unexpected SDK CSV reader")
-    # Change only this SDK module's reader for the duration of parsing.
-    chamber.pd = _SdkCsvReader()
+    require(original is pd or isinstance(original, _SdkCsvReader), "unexpected SDK CSV reader")
+    reader = _SdkCsvReader()
     try:
-        yield
+        chamber.pd = reader
+        yield reader.parts
     finally:
         chamber.pd = original
 
@@ -618,45 +678,67 @@ class LiveB1ChamberAdapter:
         if signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, set()):
             raise RuntimeError("B1 requires unblocked SIGALRM")
         cutoff = self.cleanup_ts if cleanup else self.deadline_ts
-        started = self.clock()
-        remaining = cutoff - started
+        initial = self.clock()
+        remaining = cutoff - initial
         if cleanup:
+            # Still attempt a bounded release after a missed cutoff. The late
+            # return check below prevents that release from qualifying.
             remaining = min(CLEANUP, remaining) if remaining > 0 else 1.
         if not remaining > 0:
             raise TimeoutError("B1 deadline reached")
-        mark_invoked = None
-        if before_invoke is not None:
-            # Refusals propagate outside the SDK failure wrapper. Mark entry
-            # only once the watchdog is armed, including for in-flight errors.
-            mark_invoked = before_invoke(started)
-            if not cleanup:
-                cutoff = self.deadline_ts
-                remaining = cutoff - started
-                require(remaining > 0, "B1 invocation window closed")
         limit = min(B1_REQUEST_HARD_CAP_S, remaining)
+
+        def admit():
+            started = self.clock()
+            require(started >= initial, "invalid B1 invocation clock")
+            mark, window = before_invoke(started)
+            post_remaining = min(cutoff - started, window)
+            require(post_remaining > 0, "B1 invocation window closed")
+            return mark, post_remaining
 
         def expired(*_):
             raise TimeoutError("B1 SDK watchdog")
 
         result = None
-        with warnings.catch_warnings():
+        invoked = False
+        with warnings.catch_warnings(), _sdk_http():
             warnings.filterwarnings("error", module=r"causalchamber\.lab\.lab")
             previous = signal.signal(signal.SIGALRM, expired)
             try:
                 try:
                     signal.setitimer(signal.ITIMER_REAL, limit)
-                    if mark_invoked is not None:
+                    if before_invoke is not None:
+                        max_tightenings = 8
+                        for attempt in range(max_tightenings + 1):
+                            mark_invoked, post_remaining = admit()
+                            armed, _ = signal.getitimer(signal.ITIMER_REAL)
+                            if not armed > 0:
+                                raise TimeoutError("B1 SDK watchdog")
+                            if post_remaining >= armed:
+                                limit = min(limit, armed)
+                                break
+                            if attempt == max_tightenings:
+                                raise TimeoutError("B1 watchdog failed to converge")
+                            # Allow for timeval rounding, then recheck after any arming pause.
+                            target = min(post_remaining, armed)
+                            slack = min(1e-3, target * .01)
+                            signal.setitimer(signal.ITIMER_REAL, max(1e-6, target - slack))
                         mark_invoked()
+                    invoked = True
                     result = operation(*args, **kwargs)
                 finally:
-                    signal.setitimer(signal.ITIMER_REAL, 0)
-                    signal.signal(signal.SIGALRM, previous)
+                    try:
+                        signal.setitimer(signal.ITIMER_REAL, 0)
+                    finally:
+                        signal.signal(signal.SIGALRM, previous)
                 # The runner timestamps returned handles and measurements after
                 # taking custody, even when the SDK outlasted its watchdog.
-                if not retain_late and self.clock() > min(cutoff, started + limit):
+                if not retain_late and self.clock() > min(cutoff, initial + limit):
                     raise TimeoutError("B1 deadline exceeded on return")
                 return result
             except BaseException as exc:
+                if not invoked:
+                    raise
                 failure = _ProviderFailure(exc)
                 if cleanup and type(result) is dict:
                     # A late stop can still contradict the final wallet.
@@ -691,13 +773,13 @@ class LiveB1ChamberAdapter:
 
     @_sdk_boundary
     def open_session(self, chamber_id, config, duration):
+        self._last_opening_timing, self._last_opening_identity = {}, {}
         require(type(duration) is int and (chamber_id, config, duration) == (CHAMBER_ID, CONFIG, B1_GROSS_CAP),
                 "only the exact B1 booking is permitted")
         require(not self._opened and math.isfinite(self.deadline_ts), "missing or consumed B1 window")
         self._opened = True
         api = self._lab._API
         original = api.make_request
-        timing, identity = {}, {}
         requested = False
 
         def capture(method, path, *args, **kwargs):
@@ -707,8 +789,8 @@ class LiveB1ChamberAdapter:
             response = original(method, path, *args, **kwargs)
             payload = response.json().get("session")
             if type(payload) is dict:
-                identity.update(_opening_identity(payload))
-                timing.update(_session_timing(payload))
+                self._last_opening_identity = _opening_identity(payload)
+                self._last_opening_timing = _session_timing(payload)
             return response
 
         try:
@@ -717,7 +799,7 @@ class LiveB1ChamberAdapter:
                                 retain_late=True, before_invoke=getattr(self, "_before_open_invoke", None))
         finally:
             api.make_request = original
-        return _LiveSession(self, session, timing, identity)
+        return _LiveSession(self, session, self._last_opening_timing, self._last_opening_identity)
 
     def stop_session(self, session_id):
         require(self._opened and not self._cleanup_attempted and _identifier(session_id) and session_id != SESSION_ID,
@@ -730,7 +812,8 @@ class LiveB1ChamberAdapter:
         require(self._opened and not self._submitted and digest(batch.instructions) == B1_SINGLE_WIRE_SHA256,
                 "not the single B1 request")
         self._submitted = True
-        with _sdk_csv_evidence():
+        with _sdk_csv_evidence() as parts:
+            self._last_csv_parts = parts
             return self.call(batch.submit, retain_late=True, before_invoke=getattr(self, "_before_submit_invoke", None))
 
 
@@ -814,13 +897,43 @@ def _frame_csv(frame, schema, *, index):
         return None
 
 
-def seal_and_convert_b1_response(response, *, seal=None):
+def _part_summary(parts):
+    return dict(csv_part_count=len(parts), csv_part_row_counts=[p["row_count"] for p in parts],
+                csv_part_sha256s=[p["raw_csv_sha256"] for p in parts])
+
+
+def _memory_summary(schema):
+    # Direct adapters supply a single in-memory frame, with no upstream CSV text.
+    parts = [] if "shape" not in schema else [dict(row_count=schema["shape"][0],
+                                                  raw_csv_sha256=schema.get("raw_csv_sha256"))]
+    return _part_summary(parts)
+
+
+def _typed_frame(frame):
+    return dict(index_values=[_typed_value(frame.index[i]) for i in range(len(frame))],
+                typed_rows=[[_typed_value(v) for v in row] for row in _frame_values(frame)])
+
+
+def _quarantined_part(part):
+    data = part.copy()
+    frame = data.pop("frame")
+    if frame is not None:
+        data.update(_typed_frame(frame))
+    return data
+
+
+def seal_and_convert_b1_response(response, *, seal=None, csv_parts=None):
     """Sync the SDK DataFrame reserialization or quarantine before replay conversion."""
     multipart = isinstance(response, tuple) and len(response) == 2 and isinstance(response[0], pd.DataFrame)
     if multipart:
         response, images = response
-    schema = dict(quarantined=True)
-    if isinstance(response, pd.DataFrame):
+    observed = csv_parts is not None
+    schema = dict(quarantined=True, sdk_csv_observed=observed)
+    # The SDK returns only its last parsed frame. Never single it out when
+    # custody spans multiple parts, including a failure on a later part.
+    if observed and (len(csv_parts) > 1 or response is None):
+        payload = dict(schema=schema)
+    elif isinstance(response, pd.DataFrame):
         columns = list(response.columns)
         # Use positional labels for broken indexes so even an unhashable
         # column name cannot prevent quarantine of the remaining cells.
@@ -833,8 +946,8 @@ def seal_and_convert_b1_response(response, *, seal=None):
         dtypes = list(map(str, frame.dtypes))
         duplicate = len(names) != len(set(names))
         index = frame.index
-        surplus = frame.attrs.get("b1_csv_surplus_fields", 0)
-        schema = dict(shape=list(frame.shape), columns=columns, has_duplicate_columns=duplicate,
+        surplus = csv_parts[0]["csv_surplus_fields"] if csv_parts else frame.attrs.get("b1_csv_surplus_fields", 0)
+        schema = dict(sdk_csv_observed=observed, shape=list(frame.shape), columns=columns, has_duplicate_columns=duplicate,
                       dtypes=dict(zip(names, dtypes, strict=True)), ordered_dtypes=dtypes,
                       unsupported_dtypes=sorted(set(dtypes) - _SUPPORTED_STD_DTYPES - {"object"}),
                       index_type=type(index).__name__, index_dtype=str(index.dtype),
@@ -846,14 +959,18 @@ def seal_and_convert_b1_response(response, *, seal=None):
         raw = _frame_csv(response, schema, index=False)
         if raw is not None:
             schema["raw_csv_sha256"] = sha256(raw).hexdigest()
-            if not multipart and schema["has_default_range_index"] and not schema["unsupported_dtypes"]:
+            schema.update(_part_summary(csv_parts) if observed else _memory_summary(schema))
+            if observed and len(csv_parts) == 1:
+                schema["sdk_csv_utf8"] = csv_parts[0]["raw_csv_utf8"]
+            if (not multipart and (not observed or (len(csv_parts) == 1 and csv_parts[0]["frame"] is response))
+                    and _lossless_frame(raw, frame, schema)):
                 if seal is not None:
                     seal(_CSV, raw, schema)
                 rows = _convert(frame, columns, duplicate or frame is not response)
                 return dict(raw_bytes=raw, raw_filename=_CSV, schema=schema, rows=rows)
         schema["quarantined"] = True
-        payload = dict(schema=schema, index_values=[_typed_value(index[i]) for i in range(len(index))],
-                       typed_rows=[[_typed_value(v) for v in row] for row in _frame_values(frame)])
+        schema.pop("sdk_csv_utf8", None)
+        payload = dict(schema=schema, **_typed_frame(frame))
         if raw is not None:
             payload.update(raw_csv_utf8=raw.decode("utf-8"), raw_csv_sha256=schema["raw_csv_sha256"])
         if not schema["has_default_range_index"]:
@@ -862,16 +979,21 @@ def seal_and_convert_b1_response(response, *, seal=None):
                 schema["raw_csv_with_index_sha256"] = sha256(indexed).hexdigest()
                 payload.update(raw_csv_with_index_utf8=indexed.decode("utf-8"),
                                raw_csv_with_index_sha256=schema["raw_csv_with_index_sha256"])
-        if multipart:
-            if isinstance(images, list):
-                payload["image_count"] = len(images)
-                payload["images"] = [dict(shape=list(image.shape), dtype=str(image.dtype))
-                                     if isinstance(image, np.ndarray) else bridge_replay._snapshot(image)
-                                     for image in images]
-            else:
-                payload["images"] = bridge_replay._snapshot(images)
     else:
         payload = bridge_replay._snapshot(response)
+        if observed:
+            payload = dict(schema=schema, unexpected_response=payload)
+    if multipart:
+        if isinstance(images, list):
+            payload["image_count"] = len(images)
+            payload["images"] = [dict(shape=list(image.shape), dtype=str(image.dtype))
+                                 if isinstance(image, np.ndarray) else bridge_replay._snapshot(image)
+                                 for image in images]
+        else:
+            payload["images"] = bridge_replay._snapshot(images)
+    if observed:
+        payload["csv_parts"] = [_quarantined_part(part) for part in csv_parts]
+    schema.update(_part_summary(csv_parts) if observed else _memory_summary(schema))
     raw = canonical(payload)
     if seal is not None:
         seal(_QUARANTINE, raw, schema)
@@ -971,7 +1093,20 @@ class B1AuthorityJournal:
         payload = canonical(_transition(intent, final))
         _write_at(self._fd, "transition-1.json", payload)
         # Publish the acknowledgment only after both the file and directory sync succeeded.
-        _write_at(self._fd, "transition-1.committed", _acknowledgment(payload, final["receipt_sha256"]))
+        marker = _acknowledgment(payload, final["receipt_sha256"])
+        try:
+            _write_at(self._fd, "transition-1.committed", marker)
+        except BaseException:
+            self._withdraw_marker()
+            raise
+
+    def _withdraw_marker(self):
+        """Best effort under lock. Both transition JSON files are permanent."""
+        try:
+            os.unlink("transition-1.committed", dir_fd=self._fd)
+            os.fsync(self._fd)
+        except OSError:
+            pass
 
 
 def _log(fd, event, **data):
@@ -1067,14 +1202,39 @@ def _admit_dispatch(timing, allowance, spent):
                     positions_verified=timing["positions_verified"])
 
 
-def _admit_submission(record, allowance, started):
+def _admit_submission(record, allowance, started, checked_utc):
     spent = started - record["t_open"]
     require(0 <= spent <= host_allowance("B1") and started < record["deadline_ts"], "late B1 dispatch")
     admission = _admit_dispatch(record["timing"], allowance, spent)
-    # The request cutoff already reserves cleanup. Use the full-precision
-    # frozen stress price plus any host allowance still outstanding.
-    require(record["deadline_ts"] - started >= admission["remaining_s"] - CLEANUP,
+    evidence = record["provider_deadline"]
+    require(checked_utc >= _utc(evidence["observed_utc"]), "inconsistent B1 provider clock")
+    utc_left = (_utc(evidence["provider_deadline_utc"]) - checked_utc).total_seconds()
+    # The monotonic cutoff already reserves cleanup. Reserve it once on
+    # the absolute clock as well, retaining the outstanding host charge.
+    window = min(record["deadline_ts"] - started, utc_left - CLEANUP)
+    require(finite(utc_left) and window > 0 and window >= admission["remaining_s"] - CLEANUP,
             "insufficient B1 request window")
+    return window
+
+
+def _receipt_in_time(record):
+    if record["t_recv_utc"] is None:
+        return False
+    received = _utc(record["t_recv_utc"])
+    expiry = _utc(record["provider_deadline"]["provider_deadline_utc"])
+    return (record["t_recv"] <= min(record["deadline_ts"], record["t_send"] + B1_REQUEST_HARD_CAP_S)
+            and received >= _utc(record["submit_checked_utc"])
+            and (expiry - received).total_seconds() >= CLEANUP)
+
+
+def _release_in_time(record):
+    if record["t_close_end_utc"] is None or record["t_close_end"] > record["cleanup_ts"]:
+        return False
+    evidence = record["provider_deadline"]
+    if evidence is None:
+        return True  # No provider bound was obtained. Dispatch was prohibited.
+    previous = record["t_recv_utc"] or record["submit_checked_utc"] or evidence["observed_utc"]
+    return _utc(previous) <= _utc(record["t_close_end_utc"]) <= _utc(evidence["provider_deadline_utc"])
 
 
 def _event(exc, phase, elapsed):
@@ -1082,6 +1242,19 @@ def _event(exc, phase, elapsed):
         "B1", exc, request=0 if phase == "request" else None, phase=phase, elapsed_s=elapsed))
     if isinstance(exc, _ProviderFailure):
         event["diagnostic"].update(exc.fields)
+    return event
+
+
+def _frozen_event(event):
+    """R56 permits only 4xx/5xx. Validate our extension before projecting a copy."""
+    if event is not None:
+        diagnostic = event["diagnostic"]
+        status = diagnostic["http_status"]
+        if type(status) is int and 300 <= status < 400:
+            require(diagnostic["error_class"] == "HTTPError"
+                    and diagnostic["private"] == dict(request_id=None, scheduler_id=None),
+                    "invalid redirect diagnostic")
+            return dict(event, diagnostic=dict(diagnostic, http_status=None))
     return event
 
 
@@ -1127,6 +1300,15 @@ def _sample(adapter, record, phase, *, strict=False):
     return now
 
 
+def _sample_utc(adapter, record, phase):
+    try:
+        return _utc(adapter.utc_now()).isoformat()
+    except (Exception, KeyboardInterrupt) as exc:
+        record["clock_errors"].append(phase)
+        _local_failure(record, phase, exc)
+        return None
+
+
 def _close(adapter, stop, record):
     error = None
     start = record["t_close_start"] = record["last_clock"]
@@ -1138,10 +1320,11 @@ def _close(adapter, stop, record):
     except BaseException as exc:
         error = exc
     end = record["t_close_end"] = _sample(adapter, record, "close_end")
+    record["t_close_end_utc"] = _sample_utc(adapter, record, "close_end_utc")
     gap = start - record["t_recv"] if record["t_recv"] is not None else 0.
     record.update(actual_close_s=end - start, actual_post_recv_gap_s=gap, total_session_s=end - record["t0"])
     record["timing"]["close_s"] = max(CLEANUP, gap + record["actual_close_s"])
-    if record["breach"] is None and end > adapter.cleanup_ts:
+    if record["breach"] in (None, "request") and not _release_in_time(record):
         record["breach"] = "cleanup_deadline"
     if error is not None:
         if isinstance(error, _ProviderFailure):
@@ -1162,7 +1345,8 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
     record.update(timing=timing, t0=t0, t_open=None, t_send=None, t_recv=None, actual_preopen_s=preopen,
                   t_open_invoke=None, t_dispatch_logged=None, t_submit_invoke=None,
                   open_checked_utc=None, submit_checked_utc=None, opening_invoked=False, sdk_submitted=False,
-                  t_close_start=None, t_close_end=None, actual_post_recv_gap_s=0., total_session_s=None,
+                  t_recv_utc=None, t_close_end_utc=None, t_close_start=None, t_close_end=None,
+                  actual_post_recv_gap_s=0., total_session_s=None,
                   actual_close_s=0., session_id=None, response_received=False, interruption=None,
                   stop_response=None, recovery_observation=None, opening_identity={}, opening_timing={},
                   provider_deadline=None,
@@ -1190,14 +1374,12 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         phase_start = record["t0"] = record["t_open_invoke"] = started
         record["actual_preopen_s"] = started - record["t_start"]
         timing["preopen_s"] = max(PREOPEN, record["actual_preopen_s"])
-        adapter.cleanup_ts = record["cleanup_ts"] = started + B1_GROSS_CAP
-        adapter.deadline_ts = record["deadline_ts"] = adapter.cleanup_ts - CLEANUP
-        _admit_open(timing, allowance)
         checked = _utc(adapter.utc_now())
         record["open_checked_utc"] = checked.isoformat()
+        _admit_open(timing, allowance)
         require(expiry > checked, "expired before booking")
         require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before booking")
-        return mark_open
+        return mark_open, record["deadline_ts"] - started
 
     def mark_submit():
         nonlocal phase, phase_start, step
@@ -1209,12 +1391,12 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         record["t_submit_invoke"] = started
         require(adapter.deadline_ts == record["deadline_ts"] and adapter.cleanup_ts == record["cleanup_ts"],
                 "changed B1 deadline")
-        _admit_submission(record, allowance, started)
         checked = _utc(adapter.utc_now())
         record["submit_checked_utc"] = checked.isoformat()
+        window = _admit_submission(record, allowance, started, checked)
         require(expiry > checked, "expired before dispatch")
         require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before dispatch")
-        return mark_submit
+        return mark_submit, window
 
     try:
         # The intent fsync is itself part of the measured pre-opening cost.
@@ -1232,6 +1414,8 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         finally:
             if sdk_open:
                 adapter._before_open_invoke = None
+                record["opening_identity"] = dict(adapter._last_opening_identity)
+                record["opening_timing"] = dict(adapter._last_opening_timing)
         require(session is not None, "missing session handle")
         opened = record["t_open"] = _sample(adapter, record, "open")
         timing["boot_s"] = opened - record["t0"]
@@ -1244,15 +1428,18 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
             record["session_id"] = identity
         require(record["opening_invoked"] and not record["clock_errors"], "invalid opening clock")
         require(_new_session_id(identity, prior), "unexpected B1 session")
-        require(_opening_agrees(record["opening_identity"], record["opening_timing"], identity),
-                "contradictory B1 opening response")
+        if not _opening_agrees(record["opening_identity"], record["opening_timing"], identity):
+            record["opening_uncertain"] = True
+            raise ValueError("contradictory B1 opening response")
         metadata = dict(_DEVICE, codebase_version=CODEBASE_VERSION)
         require(all((str(getattr(session, key)) if key == "config_version" else getattr(session, key)) == value
                     for key, value in metadata.items()), "changed B1 session")
         record["session"] = metadata
         step = "admission"
         timing["deadline_s"] = 0.
-        record["provider_deadline"] = _provider_deadline(session, adapter, opened)
+        evidence = _provider_deadline(session, adapter, opened)
+        require(_utc(evidence["observed_utc"]) >= _utc(record["open_checked_utc"]), "inconsistent B1 provider clock")
+        record["provider_deadline"] = evidence
         adapter.cleanup_ts, adapter.deadline_ts, timing["deadline_s"] = _session_cutoffs(record)
         record.update(cleanup_ts=adapter.cleanup_ts, deadline_ts=adapter.deadline_ts)
         admission = _admit_dispatch(timing, allowance, 0.)
@@ -1276,7 +1463,6 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         require(not record["clock_errors"] and not cancel["interrupted"], "dispatch refused")
         sdk_submit = getattr(adapter.submit_batch, "sdk_boundary", False)
         if sdk_submit:
-            _admit_submission(record, allowance, sent)
             adapter._before_submit_invoke = before_submit
         else:
             before_submit(sent)
@@ -1288,7 +1474,8 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
                 adapter._before_submit_invoke = None
         record["response_received"] = True
         record["t_recv"] = _sample(adapter, record, "receive", strict=True)
-        if record["t_recv"] > min(adapter.deadline_ts, record["t_send"] + B1_REQUEST_HARD_CAP_S):
+        record["t_recv_utc"] = _sample_utc(adapter, record, "receive_utc")
+        if not _receipt_in_time(record):
             record["breach"] = "receive_deadline"
     except BaseException as exc:
         elapsed = _sample(adapter, record, "interruption") - phase_start
@@ -1317,7 +1504,7 @@ def _capture(adapter, fd, record, response, steps):
     started = record["t_capture_start"] = _sample(adapter, record, "capture_start")
     record.update(rows=[], csv_roundtrip_verified=False, capture_interrupted=False, replay_interrupted=False)
     try:
-        payload = seal_and_convert_b1_response(response, seal=seal)
+        payload = seal_and_convert_b1_response(response, seal=seal, csv_parts=getattr(adapter, "_last_csv_parts", None))
         if record["response_received"]:
             record["rows"] = bridge_replay._snapshot(payload["rows"])
         if record["schema"].get("csv_interrupted"):
@@ -1343,8 +1530,13 @@ def _capture(adapter, fd, record, response, steps):
 
 
 def _replay(record, rows, knots):
-    return bridge_replay.replay("B1", [rows] if record["response_received"] else [], knots,
-                                timing=record["timing"], interruption=record["interruption"])
+    event = record["interruption"]
+    projected = _frozen_event(event)
+    result = bridge_replay.replay("B1", [rows] if record["response_received"] else [], knots,
+                                  timing=record["timing"], interruption=projected)
+    if projected is not event:
+        result["private"].update(interruption=event, transport_diagnostic=event["diagnostic"])
+    return result
 
 
 def _processing_stopped(record):
@@ -1366,6 +1558,27 @@ def _account_after(adapter):
     require(type(wallet) is int and type(active) is list and all(type(row) is dict for row in active)
             and type(experiments) is list, "invalid account snapshot")
     return wallet, active, experiments
+
+
+def _recovery_owner(record, prior):
+    """Rebuild the proof for a stop by ID from the observations made before release."""
+    observation = record["recovery_observation"]
+    active = observation["active_sessions"]
+    if (observation["errors"].keys() - {"stop_session"} or not active or len(active) != 1
+            or observation["active_experiment_count"] != 0 or observation["wallet_credits"] != MIN_WALLET_AFTER):
+        return None
+    row = active[0]
+    identity = row.get("session_id")
+    if (row.get("chamber_id") != CHAMBER_ID or row.get("chamber_config", CONFIG) != CONFIG
+            or not _new_session_id(identity, prior)
+            or not _opening_agrees(record["opening_identity"], record["opening_timing"], identity)):
+        return None
+    fresh = observation["fresh_transactions"]
+    if not fresh or len(fresh) != 1:
+        return None
+    audit = reconcile_b1_transactions(prior, (fresh + prior)[:20], wallet_after=MIN_WALLET_AFTER,
+                                      session_id=identity)
+    return identity if audit["matched"] else None
 
 
 def _recover_opening(adapter, record, prior):
@@ -1393,13 +1606,8 @@ def _recover_opening(adapter, record, prior):
         observation["fresh_transactions"] = _fresh(prior, txs)
     except (Exception, KeyboardInterrupt) as exc:
         errors["transactions"] = _error_class(exc)
-    if errors or len(active) != 1 or experiments or wallet != MIN_WALLET_AFTER:
-        return
-    row = active[0]
-    identity = row.get("session_id")
-    if (row.get("chamber_id") == CHAMBER_ID and row.get("chamber_config", CONFIG) == CONFIG
-            and _new_session_id(identity, prior)
-            and reconcile_b1_transactions(prior, txs, wallet_after=wallet, session_id=identity)["matched"]):
+    identity = _recovery_owner(record, prior)
+    if identity is not None:
         record["cleanup_session_id"] = identity
         _close(adapter, lambda: adapter.stop_session(identity), record)
         if record["close_interruption"] is None:
@@ -1474,15 +1682,14 @@ def _consistent_clock(record):
 
 
 def _within_session_budget(record):
-    if record["clock_errors"] or not all(finite(record[k]) for k in (
+    if record["clock_errors"] or record["provider_deadline"] is None or not all(finite(record[k]) for k in (
             "t_open", "t_send", "t_recv", "t_close_end", "deadline_ts", "cleanup_ts")):
         return False
     timing = record["timing"]
     request, = timing["requests"]
     charged = (timing["preopen_s"] + max(STRESS.boot, timing["boot_s"])
                + request["wall_s"] + request["host_s"] + timing["close_s"])
-    return (record["t_send"] < record["t_recv"] <= record["deadline_ts"]
-            and record["t_close_end"] <= record["cleanup_ts"]
+    return (record["t_send"] < record["t_recv"] and _receipt_in_time(record) and _release_in_time(record)
             and record["total_session_s"] <= B1_GROSS_CAP
             and charged <= timing["deadline_s"])
 
@@ -1521,10 +1728,12 @@ _MANIFEST = "b1_custody_manifest.json"
 _FILES = {_GRANT, _PRIVATE, _SCREEN, _PUBLIC, _BILLING, "events.jsonl"}
 
 
-def _manifest(fd, raw_name, intent):
+def _manifest(fd, record, intent):
+    raw_name = record["raw_filename"]
     require(raw_name in (_CSV, _QUARANTINE), "unknown raw return")
     hashes = {name: sha256(_read_at(fd, name)).hexdigest() for name in _FILES | {raw_name}}
-    return dict(**_HOLDS, block="B1", intent_sha256=digest(intent), sha256=hashes)
+    parts = {key: record["schema"][key] for key in ("csv_part_count", "csv_part_row_counts", "csv_part_sha256s")}
+    return dict(**_HOLDS, **parts, block="B1", intent_sha256=digest(intent), sha256=hashes)
 
 
 def _seal(fd, intent, record, replayed, cancel=None):
@@ -1544,7 +1753,7 @@ def _seal(fd, intent, record, replayed, cancel=None):
     screen, public = _reports(replayed, billing, record)
     for filename, value in ((_SCREEN, screen), (_PUBLIC, public), (_BILLING, billing)):
         _write_at(fd, filename, canonical(value))
-    manifest = _manifest(fd, record["raw_filename"], intent)
+    manifest = _manifest(fd, record, intent)
     _write_at(fd, _MANIFEST, canonical(manifest))
     return _final_state(intent, record, screen, public, billing, manifest)
 
@@ -1558,7 +1767,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and canonical(record["start_positions_evidence"]) == canonical(positions)
             and timing["positions_verified"] is positions["effective_positions_verified"]
             and type(record["response_received"]) is bool and type(record["clock_errors"]) is list
-            and (not passed or (timing["positions_verified"] and _within_session_budget(record))),
+            and (not passed or timing["positions_verified"]),
             "invalid B1 clock")
     local = record["local_errors"]
     for diagnostic in local.values():
@@ -1580,7 +1789,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     identity, opening = record["opening_identity"], record["opening_timing"]
     require(type(identity) is dict and identity == _opening_identity(identity)
             and type(opening) is dict and opening == _session_timing(opening)
-            and (record["t_open"] is not None or not (identity or opening))
+            and (invoked or not (identity or opening))
             and (record["t_open_invoke"] is None or record["t_open_invoke"] == record["t0"])
             and invoked is (breach != "before_open"), "unbound B1 opening")
     if invoked:
@@ -1590,9 +1799,22 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     else:
         require(record["t_open"] is None and record["opening_refused"] is True
                 and record["opening_uncertain"] is False, "unbound opening refusal")
-    if not _opening_agrees(identity, opening, record["session_id"]):
-        require(breach == "session_identity" and not dispatch and record["provider_deadline"] is None,
+    if not _opening_agrees(identity, opening, record.get("cleanup_session_id", record["session_id"])):
+        require(breach in ("opening", "session_identity") and not dispatch and record["provider_deadline"] is None
+                and not passed and events[-1]["reconciled"] is False and "cleanup_session_id" not in record
+                and (record["t_open"] is not None or record["opening_uncertain"] is True),
                 "contradictory B1 opening response")
+    if "cleanup_session_id" in record:
+        recovered = record["cleanup_session_id"]
+        require(_identifier(recovered) and record["t_open"] is None and record["opening_uncertain"] is True
+                and recovered == _recovery_owner(record, record["preflight_transactions"])
+                and record["t_close_end"] is not None and breach == "opening"
+                and record["recovery_observation"]["stopped_session_id"] ==
+                (recovered if record["close_interruption"] is None else None), "unproven B1 cleanup")
+    elif record["t_open"] is None:
+        require(record["t_close_end"] is None and record["stop_response"] is None
+                and (record["recovery_observation"] or {}).get("stopped_session_id") is None,
+                "unattributed B1 release")
     require(submitted is (record["t_send"] is not None)
             and dispatch == (submitted or breach == "dispatch")
             and (not dispatch or (invoked and record["t_open"] is not None))
@@ -1603,6 +1825,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
         require(not dispatch and record["breach"] in ("before_open", "opening", "session_identity", "admission"),
                 "missing authoritative provider deadline")
     else:
+        require(_utc(evidence["observed_utc"]) >= _utc(record["open_checked_utc"]), "inconsistent B1 provider clock")
         rebuilt = _deadline_evidence(evidence["sources"], evidence["observed_utc"], record["t_open"])
         bounds = {k: v for k, v in evidence["sources"].items() if k.startswith("opening.")}
         require(canonical(evidence) == canonical(rebuilt) and bounds == _opening_bounds(opening)
@@ -1619,11 +1842,11 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and events[-1]["interruption"] == record["interruption"]
             and events[-1]["close_interruption"] == record["close_interruption"], "invalid event sequence")
     if record["interruption"] is not None:
-        event = bridge_replay.validate_interruption("B1", record["interruption"])
+        event = bridge_replay.validate_interruption("B1", _frozen_event(record["interruption"]))
         require(event.phase == ("close" if record["response_received"] else "request" if submitted else "open"),
                 "unbound interruption phase")
     if record["close_interruption"] is not None:
-        require(bridge_replay.validate_interruption("B1", record["close_interruption"]).phase == "close",
+        require(bridge_replay.validate_interruption("B1", _frozen_event(record["close_interruption"])).phase == "close",
                 "invalid close evidence")
     if dispatch:
         require(record["session"] == dict(_DEVICE, codebase_version=CODEBASE_VERSION)
@@ -1635,10 +1858,21 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
                 and events[1]["admission"] == _admit_dispatch(timing, allowance, 0.),
                 "unbound dispatch")
     if submitted:
-        require(record["t_send"] == record["t_submit_invoke"] and expiry > _utc(record["submit_checked_utc"]),
+        checked = _utc(record["submit_checked_utc"])
+        require(record["t_send"] == record["t_submit_invoke"] and expiry > checked,
                 "unauthorized B1 submission")
-        _admit_submission(record, allowance, record["t_send"])
+        _admit_submission(record, allowance, record["t_send"], checked)
+    require((record["t_recv_utc"] is not None) == (record["response_received"] and "receive_utc" not in local)
+            and (record["t_close_end_utc"] is not None) == (record["t_close_end"] is not None
+                                                           and "close_end_utc" not in local)
+            and (not passed or _within_session_budget(record)), "invalid B1 session budget")
     if record["response_received"]:
+        expected_breach = None
+        if not _receipt_in_time(record):
+            expected_breach = "receive_deadline"
+        elif not _release_in_time(record):
+            expected_breach = "cleanup_deadline"
+        require(breach == expected_breach, "unbound B1 session deadline")
         entry, = timing["requests"]
         require(submitted and entry["wall_s"] == record["t_recv"] - record["t_send"]
                 and (entry["wall_s"] > 0 or "receive" in record["clock_errors"])
@@ -1650,13 +1884,45 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     else:
         require(not record["rows"] and not timing["requests"] and record["interruption"] is not None,
                 "missing response evidence")
+        if submitted:
+            expected_breach = "request" if _release_in_time(record) else "cleanup_deadline"
+            require(breach == expected_breach, "unbound B1 session deadline")
 
 
 def _default_index_schema(schema):
-    return (schema["csv_surplus_fields"] == 0
+    return (type(schema["csv_surplus_fields"]) is int and schema["csv_surplus_fields"] == 0
             and schema["index_type"] == "RangeIndex" and schema["index_dtype"] == "int64"
             and schema["index_name"] is None and schema["index_names"] == [None]
             and schema["index_range"] == [0, schema["shape"][0], 1])
+
+
+def _verify_part_summary(schema, expected):
+    require(canonical({key: schema[key] for key in expected}) == canonical(expected),
+            "changed CSV part evidence")
+
+
+def _verify_quarantined_parts(parts, schema, received):
+    require(type(parts) is list, "missing CSV parts")
+    _verify_part_summary(schema, _part_summary(parts))
+    for i, part in enumerate(parts):
+        text = part["raw_csv_utf8"]
+        require(type(part["part_index"]) is int and part["part_index"] == i
+                and part["raw_csv_sha256"] == sha256(text.encode()).hexdigest()
+                and canonical(part["csv_surplus_fields"]) == canonical(_csv_surplus(text)),
+                "changed quarantine CSV part")
+        if part["parse_error"] is not None:
+            require(i == len(parts) - 1 and not received
+                    and part["parse_error"] in bridge_replay._ERROR_CLASSES | {"ParserError", "EmptyDataError"}
+                    and part["shape"] is part["row_count"] is part["columns"] is part["ordered_dtypes"] is None
+                    and "typed_rows" not in part and "index_values" not in part, "invalid CSV parse failure")
+        else:
+            # Reconstruct successful parts independently, including every
+            # typed cell and index value. Never repeat a failed parse.
+            reader = _SdkCsvReader()
+            reader.read_csv(StringIO(text))
+            expected = _quarantined_part(reader.parts[0])
+            expected["part_index"] = i
+            require(canonical(part) == canonical(expected), "changed parsed CSV part")
 
 
 def _verify_quarantine(raw, record):
@@ -1665,6 +1931,13 @@ def _verify_quarantine(raw, record):
     schema = record["schema"]
     require(schema["quarantined"] is True and canonical(payload) == raw
             and canonical(record["rows"]) == canonical(rows), "unbound quarantine")
+    if schema["sdk_csv_observed"] is True:
+        require(type(payload) is dict and "csv_parts" in payload and canonical(payload["schema"]) == canonical(schema),
+                "changed part schema")
+        _verify_quarantined_parts(payload["csv_parts"], schema, record["response_received"])
+    else:
+        require(schema["sdk_csv_observed"] is False, "invalid CSV source")
+        _verify_part_summary(schema, _memory_summary(schema))
     if "shape" not in schema:
         return
     height, width = schema["shape"]
@@ -1684,22 +1957,47 @@ def _verify_quarantine(raw, record):
                     "changed quarantine CSV")
 
 
-def _verify_numeric_csv(raw, record):
+def _verify_single_part(raw, schema, *, reparse=False):
+    require(schema["sdk_csv_observed"] is ("sdk_csv_utf8" in schema)
+            and schema["shape"] == [228, len(STANDARD_COLUMNS)], "unbound B1 CSV source")
+    source = schema["sdk_csv_utf8"].encode() if "sdk_csv_utf8" in schema else raw
+    _verify_part_summary(schema, _part_summary([dict(row_count=228, raw_csv_sha256=sha256(source).hexdigest())]))
+    if reparse and "sdk_csv_utf8" in schema:
+        text = schema["sdk_csv_utf8"]
+        frame = pd.read_csv(StringIO(text))
+        require(_csv_surplus(text) == 0 and _has_default_range_index(frame)
+                and list(frame.shape) == schema["shape"] and list(frame.columns) == schema["columns"]
+                and list(map(str, frame.dtypes)) == schema["ordered_dtypes"]
+                and frame.to_csv(index=False).encode() == raw, "changed SDK CSV source")
+
+
+def _lossless_frame(raw, frame, schema):
+    """Check SDK serialization against source cells before choosing the file format."""
+    try:
+        _verify_numeric_csv(raw, dict(schema=schema), frame=frame)
+    except Exception:
+        return False
+    return True
+
+
+def _verify_numeric_csv(raw, record, *, frame=None):
     """Bind the passing rows to the SDK reserialization without pandas type inference."""
     reader = csv.reader(StringIO(raw.decode("utf-8"), newline=""), strict=True)
     header = next(reader, None)
     schema = record["schema"]
-    require(header == schema["columns"] and len(header) == len(STANDARD_COLUMNS)
+    require(type(schema["csv_part_count"]) is int and schema["csv_part_count"] == 1
+            and header == schema["columns"] and len(header) == len(STANDARD_COLUMNS)
             and set(header) == STANDARD_COLUMNS and schema["has_duplicate_columns"] is False
-            and schema["shape"] == [228, len(header)] and len(record["rows"]) == 228
+            and schema["shape"] == [228, len(header)] and (frame is not None or len(record["rows"]) == 228)
             and schema["has_default_range_index"] is True and _default_index_schema(schema)
             and schema["ordered_dtypes"] == [schema["dtypes"][key] for key in header]
             and not schema["unsupported_dtypes"]
             and set(schema["ordered_dtypes"]) <= _SUPPORTED_STD_DTYPES | {"object"}, "changed SDK schema")
-    for fields, row in zip(reader, record["rows"], strict=True):
-        for key, text in zip(header, fields, strict=True):
+    rows = record["rows"] if frame is None else _frame_values(frame)
+    for fields, row in zip(reader, rows, strict=True):
+        for i, (key, text) in enumerate(zip(header, fields, strict=True)):
             dtype = schema["dtypes"][key]
-            expected = row[key]
+            expected = row[key] if frame is None else _scalar(key, row[i])
             require(finite(expected), "non-numeric SDK value")
             if dtype in ("float16", "float32"):
                 # Only these column dtypes justify a short, lower-precision spelling.
@@ -1711,6 +2009,7 @@ def _verify_numeric_csv(raw, record):
             if type(expected) is float and expected == 0.:
                 require(Decimal(text).is_signed() == (math.copysign(1., expected) < 0),
                         "SDK bytes disagree with replay zero sign")
+    _verify_single_part(raw, schema)
 
 
 def _csv_roundtrip_verified(raw, record):
@@ -1758,12 +2057,13 @@ def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=No
         intent = _intent(grant, _transactions(record["preflight_transactions"]), when, str(authority))
         require(first == canonical(_transition(_GENESIS, intent)), "changed B1 intent")
         raw_name = record["raw_filename"]
-        manifest = _manifest(fd, raw_name, intent)
+        manifest = _manifest(fd, record, intent)
         require(set(os.listdir(fd)) == set(manifest["sha256"]) | {_MANIFEST}
                 and _read_at(fd, _MANIFEST) == canonical(manifest)
                 and record["raw_sdk_sha256"] == manifest["sha256"][raw_name], "changed B1 custody")
         raw = _read_at(fd, raw_name)
         if raw_name == _CSV:
+            _verify_single_part(raw, record["schema"], reparse=True)
             require(record["response_received"] and record["schema"]["raw_csv_sha256"] == record["raw_sdk_sha256"]
                     and (len(record["rows"]) == record["schema"]["shape"][0]
                          or (record["capture_interrupted"] and not record["rows"])), "invalid B1 CSV seal")
@@ -1860,6 +2160,11 @@ def execute_b1_live(grant_path, *, campaign_dir=DEFAULT_CAMPAIGN_DIR, adapter_fa
             final = _seal(fd, intent, record, replayed, cancel)
             if anchor is not None:
                 anchor.finish(intent, final)
-            journal.finish(intent, final)
+            try:
+                journal.finish(intent, final)
+            except BaseException:
+                if anchor is not None:
+                    anchor._withdraw_marker()
+                raise
         return verify_b1_sealed_bundle(journal.root / grant["output_dir"], journal.root, knots_loader=knots_loader,
                                        expected_code_hashes=None if check_code_hashes else grant["live_b1_code_sha256"])

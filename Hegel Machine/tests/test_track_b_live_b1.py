@@ -11,6 +11,7 @@ import signal
 import socket
 from stat import S_IMODE
 import subprocess
+import time
 from types import SimpleNamespace
 
 from causalchamber import lab
@@ -724,9 +725,13 @@ def test_invalid_scalar_never_converted_to_numeric(frame, invalid):
     # A scalar .at assignment would squeeze a one-element array to shape ().
     frame["counter"] = pd.Series([invalid, *frame["counter"].iloc[1:]], dtype=object)
     payload = live.seal_and_convert_b1_response(frame)
+    assert payload["raw_filename"] == live._QUARANTINE
+    raw = json.loads(payload["raw_bytes"])
+    assert raw["typed_rows"][0][frame.columns.get_loc("counter")] == live._typed_value(invalid)
+    rows = live._convert(frame, list(frame.columns), False)
     with pytest.raises(ValueError):
-        bridge.validate_request("B1", 0, payload["rows"])
-    assert bridge_replay._snapshot(payload["rows"][0]["counter"]) == bridge_replay._snapshot(invalid)
+        bridge.validate_request("B1", 0, rows)
+    assert bridge_replay._snapshot(rows[0]["counter"]) == bridge_replay._snapshot(invalid)
 
 
 def test_sdk_image_tuple_quarantines_full_csv(case):
@@ -750,11 +755,19 @@ def test_narrow_float_csv_roundtrip_gates_decision(case, dtype, mixed):
     frame["current_supply"] = frame["current_supply"].astype(object if mixed else dtype)
     frame.at[0, "current_supply"] = dtype(.1)
     result = sealed(case, passed=not mixed)
-    assert result.private["rows"][0]["current_supply"] == float(dtype(.1))
+    rows = live._convert(frame, list(frame.columns), False)
+    assert rows[0]["current_supply"] == float(dtype(.1))
     assert result.private["csv_roundtrip_verified"] is result.screen["passed"] is (not mixed)
     # The conditioning screen alone would have passed these observations.
-    replay = bridge_replay.replay("B1", [result.private["rows"]], None, timing=result.private["timing"])
-    assert replay["passed"] is True and result.screen["replay_sha256"] == bridge.digest(replay)
+    replay = bridge_replay.replay("B1", [rows], None, timing=result.private["timing"])
+    assert replay["passed"] is True
+    if mixed:
+        payload = read(case.out / live._QUARANTINE)
+        value = payload["typed_rows"][0][frame.columns.get_loc("current_supply")]
+        assert value["value"] == float(dtype(.1)) and not (case.out / live._CSV).exists()
+        assert result.private["rows"] == [{"quarantined_response": payload}]
+    else:
+        assert result.private["rows"] == rows and result.screen["replay_sha256"] == bridge.digest(replay)
 
 
 @pytest.mark.parametrize("zero", [-0., 0.])
@@ -793,17 +806,23 @@ def test_malformed_sdk_return_is_sealed_before_rejection(case, fault):
     assert raw["sha256"] == bridge.digest(raw["rows"]) and raw["rows"] == result.private["rows"]
     response = case.fake.response
     if isinstance(response, pd.DataFrame):
-        assert (case.out / "raw_sdk_response.csv").read_bytes() == response.to_csv(index=False).encode()
-        assert len(raw["rows"]) == len(response)
+        rows = live._convert(response, list(response.columns), response.columns.has_duplicates)
         if fault == "fraction":
+            assert (case.out / live._CSV).read_bytes() == response.to_csv(index=False).encode()
             assert raw["rows"][5]["blue"] == 255.5
-        elif fault == "bool":
-            assert raw["rows"][0]["counter"] is False
+        else:
+            payload = read(case.out / live._QUARANTINE)
+            assert not (case.out / live._CSV).exists() and payload["raw_csv_utf8"] == response.to_csv(index=False)
+            assert raw["rows"] == [{"quarantined_response": payload}]
+            assert len(payload["typed_rows"]) == len(response)
+        if fault == "bool":
+            assert payload["typed_rows"][0][response.columns.get_loc("counter")]["value"] is False
+            assert rows[0]["counter"] is False
         elif fault == "long":
-            assert raw["rows"][-1]["label"] == "extra"
+            assert rows[-1]["label"] == "extra"
         elif fault == "duplicate":
             with pytest.raises(ValueError, match="unexpected hardware columns"):
-                bridge.validate_request("B1", 0, raw["rows"])
+                bridge.validate_request("B1", 0, rows)
     else:
         assert read(case.out / "raw_sdk_response_quarantine.json") == bridge_replay._snapshot(response)
 
@@ -1205,7 +1224,11 @@ def test_wrong_sdk_schema_cannot_be_repaired_by_overlay(case, change):
         data.at[0, "counter"] = object()
     result = sealed(case)
     assert result.screen["received"] == 1
-    assert len(result.private["rows"]) == len(case.fake.response)
+    payload = read(case.out / live._QUARANTINE)
+    assert len(payload["typed_rows"]) == len(case.fake.response)
+    assert payload["schema"]["columns"] == list(case.fake.response.columns)
+    assert result.private["rows"] == [{"quarantined_response": payload}]
+    assert not (case.out / live._CSV).exists()
 
 
 def test_watchdog_deadlines_restoration_and_redaction(monkeypatch):
@@ -1601,6 +1624,279 @@ def test_interrupted_request_keeps_cleanup_and_sealed_diagnostic(case):
     assert trace["postflight_errors"] == {}
 
 
+def test_real_clock_watchdog_converges_before_entry():
+    adapter = object.__new__(ADAPTER_CLASS)
+    windows = []
+
+    def before_invoke(started):
+        assert len(windows) < 2  # Bound the test even if the tightening loop regresses.
+        windows.append(adapter.deadline_ts - started)
+        return lambda: None, windows[-1]
+
+    start = time.monotonic()
+    for _ in range(20):
+        windows.clear()
+        adapter.deadline_ts = time.monotonic() + 10.
+        armed = adapter.call(lambda: signal.getitimer(signal.ITIMER_REAL)[0], before_invoke=before_invoke)
+        assert 1 <= len(windows) <= 2
+        assert 0 < armed <= windows[-1]
+    assert time.monotonic() - start < .05
+
+
+def test_real_clock_watchdog_refuses_repeated_arming_pauses(monkeypatch):
+    adapter = object.__new__(ADAPTER_CLASS)
+    timer, previous = signal.setitimer, signal.getsignal(signal.SIGALRM)
+    limits, calls = [], []
+
+    def delayed_arm(which, seconds):
+        if seconds:
+            assert len(limits) < 9
+            if limits:
+                time.sleep(.003)  # Pause before the kernel starts counting down the new limit.
+            limits.append(seconds)
+        return timer(which, seconds)
+
+    def before_invoke(started):
+        return lambda: calls.append("mark"), cutoff - started
+
+    monkeypatch.setattr(signal, "setitimer", delayed_arm)
+    cutoff = time.monotonic() + 5.
+    with pytest.raises(TimeoutError, match="B1 watchdog failed to converge"):
+        adapter.call(lambda: calls.append("sdk"), before_invoke=before_invoke)
+    assert len(limits) == 9 and not calls
+    assert signal.getsignal(signal.SIGALRM) is previous and signal.getitimer(signal.ITIMER_REAL) == (0., 0.)
+
+
+def test_watchdog_refuses_disarmed_timer_before_entry(monkeypatch):
+    adapter = object.__new__(ADAPTER_CLASS)
+
+    def unexpected():
+        pytest.fail("invocation with an inactive watchdog")
+
+    monkeypatch.setattr(signal, "getitimer", lambda which: (0., 0.))
+    with pytest.raises(TimeoutError, match="B1 SDK watchdog"):
+        adapter.call(unexpected, before_invoke=lambda started: (unexpected, 60.))
+
+
+@pytest.mark.parametrize("stage,delay,fault", [
+    ("open", 0., None), ("open", .5, None), ("batch", .5, None),
+    ("open", .5, "expiry"), ("batch", .5, "expiry"),
+    ("open", 8., "budget"), ("batch", 4., "budget"),
+    ("open", 0., "cancel"), ("batch", 0., "cancel"), ("batch", .5, "cancel-on-tighten"),
+])
+def test_admission_after_watchdog_arming(case, sdk_http, monkeypatch, stage, delay, fault):
+    fake = case.fake
+    if fault == "expiry":
+        lifetime = .25 + (fake.boot if stage == "batch" else 0.)
+        expires = (fake.start + timedelta(seconds=lifetime)).isoformat()
+        case.path.write_bytes(bridge.canonical(signed(**dict(case.grant, expires_utc=expires))))
+    alarm, timer = signal.getsignal(signal.SIGALRM), signal.setitimer
+    armed = []
+    arm_count = 2 if fault == "cancel-on-tighten" else 1
+
+    def pause(timer_id, limit, *args):
+        pending = (fake._submitted and not sdk_http.submitted if stage == "batch"
+                   else fake._opened and not fake._submitted)
+        if limit > 0 and pending and len(armed) < arm_count:
+            if not armed:
+                fake.now += delay
+            armed.append(fake.clock())
+            if fault in ("cancel", "cancel-on-tighten") and len(armed) == arm_count:
+                # Exercise the temporary Python handler without sending a process signal.
+                handler = signal.getsignal(signal.SIGINT)
+                assert handler is not signal.default_int_handler
+                handler(signal.SIGINT, None)
+        return timer(timer_id, limit, *args)
+
+    monkeypatch.setattr(signal, "setitimer", pause)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        public, trace = checked_sdk(case)
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert signal.getsignal(signal.SIGALRM) is alarm and signal.getitimer(signal.ITIMER_REAL) == (0., 0.)
+    assert len(armed) == arm_count
+    assert trace["deferred_interrupt"] is (fault in ("cancel", "cancel-on-tighten"))
+    assert public["passed"] is trace["sdk_submitted"] is (fault is None)
+    if fault is None:
+        assert sdk_http.calls == ["open", "batch", "stop"]
+        assert sdk_http.opened == [trace["t0"]] == [trace["t_open_invoke"]]
+        assert sdk_http.submitted == [trace["t_send"]] == [trace["t_submit_invoke"]]
+        assert armed == (sdk_http.opened if stage == "open" else sdk_http.submitted)
+        assert trace["actual_preopen_s"] == (delay if stage == "open" else 0.)
+        assert trace["timing"]["requests"][0]["host_s"] == (delay if stage == "batch" else 0.)
+    elif stage == "open":
+        assert sdk_http.calls == [] and not trace["opening_invoked"]
+        assert public["opening_refused"] and not public["opening_uncertain"]
+        assert trace["breach"] == "before_open" and trace["actual_preopen_s"] == delay
+    else:
+        assert sdk_http.calls == ["open", "stop"] and trace["t_send"] is None
+        assert trace["breach"] == "dispatch" and trace["t_dispatch_logged"] is not None
+
+
+@pytest.mark.parametrize("shift,passed", [
+    (0., True), (-.000001, False), (15., False), (75., False),
+    # The remaining host second puts the stress boundary between these two microseconds.
+    (9.675455, True), (9.675456, False),
+])
+def test_submission_rechecks_absolute_utc_and_tightens_watchdog(case, sdk_http, monkeypatch, shift, passed):
+    limits = []
+    timer = signal.setitimer
+
+    def shift_while_arming(timer_id, limit, *args):
+        if limit > 0 and case.fake._submitted and sdk_http.calls == ["open"]:
+            if not limits:
+                case.fake.start += timedelta(seconds=shift)
+            limits.append(limit)
+        return timer(timer_id, limit, *args)
+
+    monkeypatch.setattr(signal, "setitimer", shift_while_arming)
+    public, trace = checked_sdk(case)
+    evidence = trace["provider_deadline"]
+    checked = datetime.fromisoformat(trace["submit_checked_utc"])
+    assert checked == datetime.fromisoformat(evidence["observed_utc"]) + timedelta(seconds=shift)
+    assert public["passed"] is trace["sdk_submitted"] is passed
+    assert sdk_http.calls == (["open", "batch", "stop"] if passed else ["open", "stop"])
+    if passed:
+        mono_left = trace["deadline_ts"] - trace["t_send"]
+        utc_left = (datetime.fromisoformat(evidence["provider_deadline_utc"]) - checked).total_seconds() - 6.
+        assert limits[0] == pytest.approx(mono_left)
+        assert limits[-1] == pytest.approx(utc_left - .001 if utc_left < mono_left else mono_left, abs=1e-7)
+    else:
+        assert limits and trace["breach"] == "dispatch" and trace["t_send"] is None
+
+
+def test_second_utc_shift_during_watchdog_tightening(case, sdk_http, monkeypatch):
+    timer = signal.setitimer
+    limits = []
+
+    def tighten(which, seconds):
+        if seconds and case.fake._submitted and sdk_http.calls == ["open"]:
+            if len(limits) < 2:
+                case.fake.start += timedelta(seconds=8 if not limits else 1)
+            limits.append(seconds)
+        return timer(which, seconds)
+
+    monkeypatch.setattr(signal, "setitimer", tighten)
+    public, trace = checked_sdk(case)
+    assert public["passed"] and sdk_http.calls == ["open", "batch", "stop"]
+    assert limits == pytest.approx([52., 50.759, 49.759])
+    assert datetime.fromisoformat(trace["submit_checked_utc"]) == (
+        datetime.fromisoformat(trace["provider_deadline"]["observed_utc"]) + timedelta(seconds=9))
+
+
+def test_backward_utc_at_provider_observation_refuses_before_wire(case):
+    fake = case.fake
+    now = fake.utc_now
+
+    def build_batch():
+        fake.calls.append("wire")
+        return FakeBatch()
+
+    # The rollback would turn a 30-second window into an admissible 60 seconds.
+    fake.session.expires_on = (fake.start + timedelta(seconds=fake.boot + 30)).timestamp()
+    fake.utc_now = lambda: now() - timedelta(seconds=30 if "open" in fake.calls else 0)
+    fake.session.new_batch = build_batch
+    trace = sealed(case).private
+    assert trace["breach"] == "admission" and trace["t_dispatch_logged"] is None
+    assert "wire" not in fake.calls and "submit" not in fake.calls and fake.calls.count("stop") == 1
+
+
+def test_failed_submission_close_cannot_predate_submit_check(case):
+    fake = case.fake
+    now = fake.utc_now
+
+    def delayed_batch():
+        fake.now += .5
+        return FakeBatch()
+
+    fake.session.new_batch = delayed_batch
+    fake.submit_error = TimeoutError(CANARY)
+    close = fake.start + timedelta(seconds=fake.boot + .25)
+    fake.utc_now = lambda: close if "stop" in fake.calls else now()
+    trace = sealed(case).private
+    assert fake.calls.count("submit") == fake.calls.count("stop") == 1
+    assert trace["t_recv_utc"] is None and trace["interruption"]["phase"] == "request"
+    observed = datetime.fromisoformat(trace["provider_deadline"]["observed_utc"])
+    assert observed < close < datetime.fromisoformat(trace["submit_checked_utc"])
+    assert trace["breach"] == "cleanup_deadline" and not live._release_in_time(trace)
+    events = [json.loads(line) for line in (case.out / "events.jsonl").read_bytes().splitlines()]
+    with pytest.raises(ValueError, match="unbound B1 session deadline"):
+        live._verify_trace(dict(trace, breach="request"), events, case.grant, fake.instructions)
+
+
+@pytest.mark.parametrize("phase,shift,passed", [
+    ("receive", 14.26, True), ("receive", 14.260001, False), ("receive", -44.500001, False),
+    ("close", 18.52, True), ("close", 18.520001, False), ("close", -1.740001, False),
+])
+def test_utc_receipt_and_close_bounds(case, phase, shift, passed):
+    fake = case.fake
+    now = fake.utc_now
+    after = "submit" if phase == "receive" else "stop"
+    fake.utc_now = lambda: now() + timedelta(seconds=shift if after in fake.calls else 0.)
+    trace = sealed(case, passed=passed).private
+    assert fake.calls.count("submit") == fake.calls.count("stop") == 1
+    assert len(trace["rows"]) == 228
+    received = datetime.fromisoformat(trace["submit_checked_utc"]) + timedelta(seconds=fake.wall)
+    if phase == "receive":
+        received += timedelta(seconds=shift)
+        if not passed:
+            assert trace["breach"] == "receive_deadline"
+    assert trace["t_recv_utc"] == received.isoformat()
+    assert trace["t_close_end_utc"] == fake.utc_now().isoformat()
+    assert live._within_session_budget(trace) is passed
+
+
+@pytest.mark.parametrize("after,field", [("submit", "t_recv_utc"), ("stop", "t_close_end_utc")])
+def test_utc_sample_failure_preserves_measurements_and_releases_once(case, after, field):
+    fake = case.fake
+    now = fake.utc_now
+
+    def interrupt():
+        if fake.calls[-1] == after:
+            raise KeyboardInterrupt(CANARY)
+        return now()
+
+    fake.utc_now = interrupt
+    trace = sealed(case).private
+    assert trace[field] is None and trace["clock_errors"] and trace["deferred_interrupt"]
+    assert len(trace["rows"]) == 228 and fake.calls.count("stop") == 1
+
+
+def test_rehashed_pass_cannot_hide_invalid_utc_samples(case):
+    trace = sealed(case, passed=True).private
+    intent = read(case.root / "transition-0.json")["state"]
+    screen, public, billing = (read(case.out / key) for key in (live._SCREEN, live._PUBLIC, live._BILLING))
+    manifest = read(case.out / live._MANIFEST)
+    observed = datetime.fromisoformat(trace["provider_deadline"]["observed_utc"])
+    expires = datetime.fromisoformat(trace["provider_deadline"]["provider_deadline_utc"])
+    tick = timedelta(microseconds=1)
+    # Regenerate every enclosing digest to exercise admission and budget checks on disk.
+    for changes in (
+        {}, dict(open_checked_utc=observed + tick),
+        dict(submit_checked_utc=observed - tick), dict(submit_checked_utc=expires - timedelta(seconds=55)),
+        dict(t_recv_utc=observed - tick),
+        dict(t_recv_utc=expires - timedelta(seconds=6) + tick, t_close_end_utc=expires),
+        dict(t_close_end_utc=datetime.fromisoformat(trace["t_recv_utc"]) - tick),
+        dict(t_close_end_utc=expires + tick),
+    ):
+        record = dict(trace, **{key: value.isoformat() for key, value in changes.items()})
+        data = bridge.canonical(record)
+        (case.out / live._PRIVATE).write_bytes(data)
+        manifest["sha256"][live._PRIVATE] = sha256(data).hexdigest()
+        (case.out / live._MANIFEST).write_bytes(bridge.canonical(manifest))
+        final = live._final_state(intent, record, screen, public, billing, manifest)
+        transition = bridge.canonical(live._transition(intent, final))
+        (case.root / "transition-1.json").write_bytes(transition)
+        (case.root / "transition-1.committed").write_bytes(live._acknowledgment(transition, final["receipt_sha256"]))
+        if changes:
+            with pytest.raises(ValueError):
+                live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+        else:
+            assert live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)["passed"]
+
+
 @pytest.mark.parametrize("stage,delay,lifetime,passed", [
     ("open", 6., 3600., True), ("open", 12., 3600., False), ("open", 4., 3., False),
     ("send", .5, 3600., True), ("send", .5, 25.49, False), ("send", 4., 3600., False),
@@ -1609,6 +1905,8 @@ def test_interrupted_request_keeps_cleanup_and_sealed_diagnostic(case):
     pytest.param("send", None, 3600., False, id="submission-watchdog-unavailable"),
 ])
 def test_watchdog_sample_is_the_invocation_boundary(case, monkeypatch, stage, delay, lifetime, passed):
+    from causalchamber.lab import chamber
+
     fake = case.fake
     fake.start += timedelta(hours=1)
     fake.session.expires_on = (fake.start + timedelta(seconds=90)).timestamp()
@@ -1619,7 +1917,13 @@ def test_watchdog_sample_is_the_invocation_boundary(case, monkeypatch, stage, de
     fake._lab = SimpleNamespace(_API=SimpleNamespace(make_request=None),
                                 new_session=lambda *args, verbose: open_mock(*args))
     batch = FakeBatch()
-    batch.submit = lambda: submit_mock(batch)
+
+    def submit():
+        csv = submit_mock(batch).to_csv(index=False)
+        mime = "--B1\r\nContent-Type: text/csv\r\n\r\n" + csv + "\r\n--B1--\r\n"
+        return chamber._parse_multipart_response(mime, "multipart/mixed; boundary=B1")[0]
+
+    batch.submit = submit
     fake.session.new_batch = lambda: batch
     clock = fake.clock
     trigger = "_opened" if stage == "open" else "_submitted"
@@ -1653,7 +1957,8 @@ def test_watchdog_sample_is_the_invocation_boundary(case, monkeypatch, stage, de
     assert fake.calls.count("open") == fake.calls.count("stop") == int(stage == "send" or passed)
     if stage == "open":
         assert trace["opening_invoked"] is passed
-        assert trace["actual_preopen_s"] == trace["t_open_invoke"] - fake.START_CLOCK
+        assert trace["t_open_invoke"] == (None if delay is None else trace["t0"])
+        assert trace["actual_preopen_s"] == trace["t0"] - fake.START_CLOCK
         assert trace["timing"]["preopen_s"] == max(5., trace["actual_preopen_s"])
         if not passed:
             assert public["opening_refused"] and not public["opening_uncertain"]
@@ -1808,6 +2113,11 @@ def test_watchdog_refuses_blocked_signal_and_detects_late_returns(monkeypatch):
         adapter.call(lambda: 7)
     assert error.value.fields["error_class"] == "TimeoutError"
     assert adapter.call(lambda: 7, retain_late=True) == 7
+    # The return fits the original five-second window but misses the tightened timer.
+    adapter.clock = iter([100., 100., 100., 104.9995]).__next__
+    with pytest.raises(live._ProviderFailure) as error:
+        adapter.call(lambda: 7, before_invoke=lambda started: (lambda: None, 5.))
+    assert error.value.fields["error_class"] == "TimeoutError"
 
 
 @pytest.mark.parametrize("verified", [False, True])
@@ -1908,6 +2218,48 @@ def test_final_write_failure_never_verifies_one_root_alone(case, live_override, 
         live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
     with pytest.raises(PermissionError, match=CONSUMED):
         live.execute_b1_live(case.path, campaign_dir=case.root.parent / "other")
+
+
+@pytest.mark.parametrize("layout", ["single", "dual-anchor", "dual-campaign"])
+@pytest.mark.parametrize("point", ["file", "directory"])
+def test_marker_sync_failure_withdraws_acknowledgments(case, live_override, monkeypatch, layout, point):
+    if layout == "single":
+        monkeypatch.setattr(live, "DEFAULT_CAMPAIGN_DIR", case.root)
+    roots = [case.root] if layout == "single" else [live_override, case.root]
+    destination = live_override if layout == "dual-anchor" else case.root
+    marker = destination / "transition-1.committed"
+    target = marker if point == "file" else destination
+    sync = os.fsync
+    snapshots = {}
+
+    def fail_sync(fd):
+        if not snapshots and marker.exists() and os.path.samestat(target.stat(), os.fstat(fd)):
+            for root in roots:
+                for name in TRANSITIONS[:2]:
+                    path = root / name
+                    if path.exists():
+                        snapshots[path] = path.read_bytes()
+            raise OSError("marker sync failed")
+        if snapshots and os.path.samestat(destination.stat(), os.fstat(fd)):
+            raise OSError("secondary cleanup sync failed")
+        sync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail_sync)
+        with pytest.raises(OSError, match="marker sync failed"):
+            live.execute_b1_live(case.path, campaign_dir=case.root)
+    assert destination / "transition-1.json" in snapshots
+    for path, data in snapshots.items():
+        assert path.read_bytes() == data
+    for root in roots:
+        assert read(root / "transition-0.json")["state"]["gross_reserved"] == 90
+        assert not (root / "transition-1.committed").exists()
+    with pytest.raises(ValueError, match="transitions"):
+        live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+    calls = case.fake.calls.copy()
+    with pytest.raises(PermissionError, match=CONSUMED):
+        live.execute_b1_live(case.path, campaign_dir=case.root)
+    assert case.fake.calls == calls and calls.count("open") == calls.count("stop") == 1
 
 
 def test_override_binds_both_journals_and_exact_directory(case, live_override):
@@ -2082,3 +2434,262 @@ def test_late_stop_keeps_contradictory_refund(case):
     assert result.private["stop_response"] == dict(session_id=SID, refund=7, unused_seconds=7.2)
     assert result.private["close_interruption"]["diagnostic"]["error_class"] == "TimeoutError"
     assert fake.calls.count("stop") == 1
+
+
+@pytest.fixture
+def sdk_http(case, monkeypatch):
+    """Exercise SDK 1.0.0 and Requests down to the adapter with local replies only."""
+    from causalchamber.lab import api, chamber
+    import requests
+
+    fake = case.fake
+    fake.start += timedelta(hours=1)
+    fake._opened = fake._submitted = fake._cleanup_attempted = False
+    book_session = fake.open_session
+    origin = "https://offline.invalid/"
+    client = SimpleNamespace(_endpoint=origin, _stats_timing={}, _api_user="", _api_password="")
+    make_request = client.make_request = api.API.make_request.__get__(client)
+    stub = fake._lab = SimpleNamespace(_API=client)
+    for method in ("new_session", "stop_session"):
+        setattr(stub, method, getattr(Lab, method).__get__(stub))
+    for method in ("call", "open_session", "submit_batch", "stop_session"):
+        setattr(fake, method, getattr(ADAPTER_CLASS, method).__get__(fake))
+    trace = SimpleNamespace(
+        calls=[], opened=[], submitted=[], redirect={}, parts=[fake.response.to_csv(index=False)],
+        opening=dict(session_id=SID, chamber_id=live.CHAMBER_ID, chamber_config=live.CONFIG,
+                     chamber_model=live.CHAMBER_MODEL, config_version=live.CONFIG_VERSION,
+                     codebase_version=live.CODEBASE_VERSION, duration_seconds=90,
+                     expires_on=fake.utc_now().timestamp() + 90, notes=CANARY),
+        stopping=dict(session_id=SID, refund=fake.refund, unused_seconds=fake.refund + .5))
+    paths = {"sessions": "open", f"sessions/{SID}/instructions": "batch", f"sessions/{SID}/stop": "stop"}
+    sessions, redirect_flags, retry_limits = [], [], []
+    send = requests.Session.send
+
+    def observe(session, request, **kwargs):
+        sessions.append(session)
+        redirect_flags.append(kwargs.get("allow_redirects", True))
+        retry_limits.extend(session.adapters[prefix].max_retries.total for prefix in ("http://", "https://"))
+        return send(session, request, **kwargs)
+
+    def reply(adapter, request, **kwargs):
+        assert request.method == "POST" and request.url.startswith(origin)
+        op = paths[request.url.removeprefix(origin).partition("?")[0]]
+        trace.calls.append(op)
+        response = requests.Response()
+        response.request, response.url, response.status_code = request, request.url, 200
+        response._content, response._content_consumed = b"", True
+        if op in trace.redirect and trace.calls.count(op) == 1:
+            response.status_code = trace.redirect[op]
+            if response.status_code in (307, 308):
+                response.headers["Location"] = request.url + "?next=" + CANARY
+            return response
+        if op == "open":
+            trace.opened.append(fake.clock())
+            body = json.loads(request.body)
+            assert body == dict(chamber_id=live.CHAMBER_ID, chamber_config=live.CONFIG, duration_seconds=90)
+            book_session(body["chamber_id"], body["chamber_config"], body["duration_seconds"])
+            row = trace.opening
+        elif op == "batch":
+            trace.submitted.append(fake.clock())
+            assert bridge.digest(json.loads(request.body)["instructions"]) == live.B1_SINGLE_WIRE_SHA256
+            fake.now += fake.wall
+            mime = "".join("--B1\r\nContent-Type: text/csv\r\n\r\n" + part + "\r\n" for part in trace.parts)
+            response.headers["Content-Type"] = "multipart/mixed; boundary=B1"
+            response._content = (mime + "--B1--\r\n").encode()
+            return response
+        else:
+            fake.stop()
+            row = trace.stopping
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps({"session": row}).encode()
+        return response
+
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("NETRC", os.devnull)
+    monkeypatch.setattr(requests.Session, "send", observe)
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    reader = chamber.pd
+    yield trace
+    assert client.make_request is make_request and api.requests is requests and chamber.pd is reader
+    assert len(set(sessions)) == len(sessions) == len(trace.calls)
+    assert all(session.max_redirects == 0 for session in sessions)
+    assert not any(redirect_flags) and all(limit == 0 for limit in retry_limits)
+
+
+def checked_sdk(case):
+    public = case.run()
+    assert public == live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+    assert public["frozen"] and public["gross_reserved"] == 90 and public["retries"] == 0
+    assert all(CANARY.encode() not in path.read_bytes() for path in case.out.iterdir())
+    return public, read(case.out / "b1_private.json")
+
+
+def test_http_caller_cannot_reenable_redirects(case, sdk_http):
+    from causalchamber.lab import api
+
+    sdk_http.redirect["open"] = 307
+    endpoint = case.fake._lab._API._endpoint
+
+    def request():
+        return api.requests.request("POST", endpoint + "sessions", allow_redirects=True)
+
+    with pytest.raises(live._ProviderFailure) as error:
+        case.fake.call(request)
+    assert sdk_http.calls == ["open"] and error.value.fields["http_status"] == 307
+
+
+@pytest.mark.parametrize("status", [300, 307, 308, 399])
+@pytest.mark.parametrize("operation", ["open", "batch", "stop", "recovery_stop"])
+def test_sdk_rejects_first_routing_response(case, sdk_http, operation, status):
+    if operation == "recovery_stop":
+        del sdk_http.opening["session_id"]
+    sdk_http.redirect["stop" if operation == "recovery_stop" else operation] = status
+    public, record = checked_sdk(case)
+    assert not public["passed"]
+    if operation == "open":
+        assert sdk_http.calls == ["open"]
+        assert not public["opening_refused"] and public["opening_uncertain"] and not public["reconciled"]
+        assert record["recovery_observation"]["fresh_transactions"] == []
+    elif operation == "recovery_stop":
+        assert sdk_http.calls == ["open", "stop"] and record["cleanup_session_id"] == SID
+    else:
+        assert sdk_http.calls == ["open", "batch", "stop"]
+    if operation == "batch":
+        assert record["close_interruption"] is None and case.fake.calls.count("stop") == 1
+    event = record["close_interruption" if operation.endswith("stop") else "interruption"]
+    assert event["phase"] == {"open": "open", "batch": "request"}.get(operation, "close")
+    assert event["diagnostic"]["http_status"] == status
+
+
+@pytest.mark.parametrize("split", ["valid_split", "equal_split", "bad_split", "reverse_split"])
+def test_opening_and_release_form_one_valid_interval(case, sdk_http, split):
+    opening, stop = sdk_http.opening, sdk_http.stopping
+    if split == "reverse_split":
+        opening["started_on"] = opening.pop("expires_on") - 90
+        stop["expires_on"] = opening["started_on"] - 1
+    else:
+        stop["started_on"] = opening["expires_on"] + {"valid_split": -90, "equal_split": 0, "bad_split": 1}[split]
+    public, record = checked_sdk(case)
+    assert sdk_http.calls == ["open", "batch", "stop"]
+    assert record["opening_timing"] == {k: opening[k] for k in ("started_on", "expires_on", "duration_seconds")
+                                        if k in opening}
+    assert record["stop_response"] == stop
+    assert public["reconciled"] is public["passed"] is (split == "valid_split")
+
+
+@pytest.mark.parametrize("conflict", [{}, {"chamber_id": "other-device"}, {"duration_seconds": 45}])
+def test_constructor_failure_keeps_opening_evidence_before_recovery(case, sdk_http, conflict):
+    del sdk_http.opening["session_id"]
+    sdk_http.opening.update(conflict)
+    public, record = checked_sdk(case)
+    assert record["opening_invoked"] and record["t_open"] is record["provider_deadline"] is None
+    assert record["breach"] == "opening" and record["interruption"]["phase"] == "open"
+    assert not public["passed"] and not public["opening_refused"]
+    assert public["reconciled"] is (not conflict) and public["opening_uncertain"] is bool(conflict)
+    assert record["opening_identity"]["chamber_id"] == sdk_http.opening["chamber_id"]
+    assert "session_id" not in record["opening_identity"]
+    assert record["opening_timing"] == {k: sdk_http.opening[k] for k in ("duration_seconds", "expires_on")}
+    assert sdk_http.calls == (["open"] if conflict else ["open", "stop"])
+    assert record["recovery_observation"]["stopped_session_id"] == (None if conflict else SID)
+    if conflict:
+        assert "cleanup_session_id" not in record
+        # Even a closed session with a complete ledger cannot override a conflicting reply.
+        for session_id in (None, SID):
+            audit = live.reconcile_b1_transactions(
+                [PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=409, session_id=session_id,
+                opening_uncertain=session_id is None, opening_identity=record["opening_identity"],
+                opening_timing=record["opening_timing"])
+            assert not audit["matched"] and audit["opening_uncertain"]
+
+
+def test_sdk_frame_without_csv_observation_cannot_qualify(case, sdk_http, monkeypatch):
+    from causalchamber.lab import chamber
+
+    monkeypatch.setattr(chamber, "_parse_multipart_response", lambda *args: (case.fake.response, []))
+    public, record = checked_sdk(case)
+    assert sdk_http.calls == ["open", "batch", "stop"] and not public["passed"]
+    assert record["raw_filename"] == live._QUARANTINE and record["schema"]["csv_part_count"] == 0
+
+
+@pytest.mark.parametrize("fault", ["short", "surplus", "parse_error", "missing_value"])
+def test_single_unsupported_csv_part_keeps_original_text(case, sdk_http, fault):
+    header, *rows = sdk_http.parts[0].splitlines()
+    if fault == "short":
+        rows.pop()
+    elif fault == "surplus":
+        rows = [f"{i},{row}" for i, row in enumerate(rows)]
+    elif fault == "parse_error":
+        rows[-1] += ",0"
+    else:
+        rows[0] = "," + rows[0].partition(",")[2]
+    text = sdk_http.parts[0] = "\n".join([header, *rows]) + "\n"
+    public, record = checked_sdk(case)
+    assert not public["passed"] and not (case.out / live._CSV).exists()
+    assert record["schema"]["csv_part_count"] == 1
+    part, = read(case.out / live._QUARANTINE)["csv_parts"]
+    assert part["raw_csv_utf8"] == text and part["raw_csv_sha256"] == sha256(text.encode()).hexdigest()
+    if fault == "parse_error":
+        assert part["parse_error"] == "ParserError" and not record["response_received"]
+    else:
+        assert part["csv_surplus_fields"] == int(fault == "surplus")
+        assert part["row_count"] == len(part["typed_rows"]) == len(rows)
+
+
+@pytest.mark.parametrize("counts", [[228], [], [1, 228], [1, 227], [1, None]],
+                         ids=["single", "absent", "extra", "split-228", "later-parse-error"])
+def test_sdk_csv_custody_covers_every_part(case, sdk_http, counts):
+    frame = case.fake.response
+    if not counts:
+        sdk_http.parts.clear()
+    elif len(counts) > 1:
+        first = frame.iloc[[0]].assign(counter=999.).to_csv(index=False)
+        # A longer second data row raises a pandas ParserError.
+        second = "a,b\n1,2\n3,4,5\n" if counts[1] is None else frame.iloc[:counts[1]].to_csv(index=False)
+        sdk_http.parts = [first, second]
+    public, record = checked_sdk(case)
+    assert sdk_http.calls == ["open", "batch", "stop"]
+    assert public["passed"] is record["csv_roundtrip_verified"] is (counts == [228])
+    digests = [sha256(text.encode()).hexdigest() for text in sdk_http.parts]
+    for binding in (record["schema"], read(case.out / "b1_custody_manifest.json")):
+        assert binding["csv_part_count"] == len(counts)
+        assert binding["csv_part_row_counts"] == counts
+        assert binding["csv_part_sha256s"] == digests
+    if counts == [228]:
+        assert record["raw_filename"] == live._CSV and len(record["rows"]) == 228
+        for key, value in (("csv_part_count", 2), ("csv_part_count", True),
+                           ("csv_part_row_counts", [227]), ("csv_part_sha256s", ["a" * 64])):
+            changed = dict(record, schema={**record["schema"], key: value})
+            with pytest.raises(ValueError):
+                live._verify_numeric_csv((case.out / live._CSV).read_bytes(), changed)
+        return
+
+    assert record["raw_filename"] == live._QUARANTINE and not (case.out / live._CSV).exists()
+    payload = read(case.out / live._QUARANTINE)
+    parts = payload["csv_parts"]
+    assert len(parts) == len(counts)
+    for i, part in enumerate(parts):
+        assert part["part_index"] == i and part["raw_csv_utf8"] == sdk_http.parts[i]
+        assert part["raw_csv_sha256"] == digests[i]
+        if counts[i] is None:
+            assert record["interruption"]["phase"] == "request"
+            assert part["parse_error"] and part["shape"] is None and part["csv_surplus_fields"] == 1
+            continue
+        assert part["parse_error"] is None and part["csv_surplus_fields"] == 0
+        assert part["shape"] == [counts[i], 100] and part["columns"] == list(frame.columns)
+        assert part["ordered_dtypes"] == ["float64"] * 100
+        assert len(part["typed_rows"]) == counts[i] and all(len(row) == 100 for row in part["typed_rows"])
+        counter = part["columns"].index("counter")
+        assert [row[counter]["value"] for row in part["typed_rows"]] == ([999] if i == 0 else list(range(counts[i])))
+    if parts:
+        # Keep the outer payload bound while changing individual part fields.
+        if record["response_received"]:
+            record["rows"] = [{"quarantined_response": payload}]
+        for key, value in (("part_index", 1), ("row_count", 0), ("raw_csv_utf8", parts[0]["raw_csv_utf8"] + "\n")):
+            original = parts[0][key]
+            parts[0][key] = value
+            with pytest.raises(ValueError):
+                live._verify_quarantine(bridge.canonical(payload), record)
+            parts[0][key] = original
+        parts[0]["typed_rows"][0][0]["value"] = 1000000.
+        with pytest.raises(ValueError, match="parsed CSV part"):
+            live._verify_quarantine(bridge.canonical(payload), record)
