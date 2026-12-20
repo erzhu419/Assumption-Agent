@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from itertools import product
 import json
 from types import SimpleNamespace
 
@@ -528,9 +529,75 @@ def test_failed_c3_v5_diagnostic_cannot_be_hidden_by_an_invalid_pass(eligible, d
     assert not _reimport_and_select(eligible, design, L3=fields)
 
 
+def test_c3_v5_failed_reading_cannot_broadcast_to_a_passing_vector(eligible, design):
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("trials", "metrics", "diagnostic_seconds", "remedy_loss_separation",
+                                           "remedy_error_envelope", "remedy_target_signal_counts")}
+    assert _reimport_and_select(eligible, design, L3=fields)
+    for reading in ([.5], [.5, 0., 0.]):
+        fields["trials"][6]["one_sided"] = reading
+        assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("feature,width", [("one_sided", 1), ("two_sided", 2), ("other", 3)])
+def test_diagnostic_dimensions_are_consistent_across_both_passes(feature, width):
+    trials = [{"pass": j, "state": state, feature: [value] * width}
+              for j in (0, 1) for state, value in (("sham", 0.), ("B", .1))]
+    assert plan._diagnostic_metrics(trials, feature)["accuracy"] == 1.
+    trials[0][feature].append(0.)
+    with pytest.raises(ValueError, match="diagnostic reading"):
+        plan._diagnostic_metrics(trials, feature)
+    if feature != "other":
+        for trial in trials[1:]:
+            trial[feature].append(0.)
+        with pytest.raises(ValueError, match="diagnostic reading"):
+            plan._diagnostic_metrics(trials, feature)
+
+
+def test_c3_v5_diagnostic_cannot_discard_a_duplicate_or_a_whole_pass(eligible, design):
+    from hegel_machine.track_b.remote_pilot import _separation
+
+    source = _archived_calibration("v5")["L3"]
+    fields = {key: source[key] for key in ("trials", "metrics", "diagnostic_seconds", "remedy_loss_separation",
+                                           "remedy_error_envelope", "remedy_target_signal_counts")}
+    assert _reimport_and_select(eligible, design, L3=fields)
+    trials = fields["trials"]
+    assert (trials[6]["pass"], trials[6]["state"]) == (1, "A-")
+    failed = deepcopy(trials)
+    failed[6]["one_sided"] = [.5]
+    assert _separation(failed, "one_sided")["accuracy"] == .75
+    for index in (1, 2, 0):
+        failed[6]["pass"] = index
+        assert not _reimport_and_select(eligible, design, L3=dict(fields, trials=failed))
+    trials[6]["pass"] = 0
+    assert not _reimport_and_select(eligible, design, L3=fields)
+    for trial in trials:
+        trial["pass"] = 0
+    assert not _reimport_and_select(eligible, design, L3=fields)
+
+
+@pytest.mark.parametrize("states", [("sham", "B"), ("sham", "B", "A+")])
+def test_balanced_smaller_diagnostics_require_the_same_unique_states(eligible, design, states):
+    trials = [{"pass": j, "state": state, "one_sided": [i * .1], "wrong_minus_correct": .1}
+              for j in (0, 1) for i, state in enumerate(states)]
+    assert _reimport_and_select(eligible, design, L3=dict(trials=trials))
+    assert not _reimport_and_select(eligible, design, L3=dict(trials=trials + [trials[0]]))
+    assert not _reimport_and_select(eligible, design, L3=dict(trials=trials[:-1]))
+    trials[-1]["state"] = "A-"
+    assert not _reimport_and_select(eligible, design, L3=dict(trials=trials))
+
+
+def test_eight_diagnostic_trials_require_the_historical_state_set():
+    trials = [{"pass": j, "state": state, "one_sided": [i * .1]}
+              for j in (0, 1) for i, state in enumerate(("sham", "B", "A+", "other"))]
+    with pytest.raises(ValueError):
+        plan._diagnostic_metrics(trials, "one_sided")
+
+
 @pytest.mark.parametrize("trial", [
     {"pass": True, "state": "B", "one_sided": [.2]}, {"pass": 1., "state": "B", "one_sided": [.2]},
-    {"pass": 0, "state": 1, "one_sided": [.2]}, {"pass": 0, "state": "B"},
+    {"pass": 0, "state": 1, "one_sided": [.2]}, {"pass": 0, "state": "", "one_sided": [.2]},
+    {"pass": 0, "state": "B"},
 ])
 def test_diagnostic_validates_all_rows_before_filtering_by_pass(trial):
     first = [{"pass": 0, "state": "sham", "one_sided": [.1]}, {"pass": 0, "state": "B", "one_sided": [.2]}]
@@ -605,6 +672,7 @@ def test_turn20_acquisition_measurements_require_finite_numbers(eligible, bad):
         ("L3", {"remedy_reference_consistency": {"max_nominal_remedy_abs_error": bad}}),
         ("L3", {"remedy_reference_consistency": {"nominal_error_matrix": [dict(passed=True, abs_error=bad)]}}),
         ("L4", {"submissions": [{"label": "paired_setup_1", "wall_s": bad}]}),
+        ("L4", {"submissions": [dict(label="paired_K1_0", wall_s=.2, request_overhead_s=bad)]}),
     ):
         candidate = deepcopy(eligible)
         candidate.diagnostics["calibration"][section].update(fields)
@@ -655,13 +723,146 @@ def test_turn20_arm_submission_totals_are_separate(eligible, design, restore, ok
 @pytest.mark.parametrize("changes,ok", [
     ({}, True), (dict(evaluator_device_s=.3), False), (dict(evaluator_device_s=.001), False),
     (dict(evaluator_device_s=False), False), (dict(evaluator_compute_s=-.001), False),
-    (dict(evaluator_compute_s=True), False), (dict(request_overhead_s=.05), False),
-    (dict(request_overhead_s=None), False),
+    (dict(evaluator_compute_s=True), False), (dict(request_overhead_s=.05), True),
+    (dict(request_overhead_s=.05, wall_s=.055), True), (dict(request_overhead_s=.07), True),
+    (dict(request_overhead_s=None), False), (dict(request_overhead_s=-.01), False),
+    (dict(request_overhead_s=False), False), (dict(request_overhead_s=.2), False),
+    (dict(request_overhead_s=.21), False),
 ])
 def test_paired_submission_components_with_simultaneous_ir(eligible, design, changes, ok):
+    # One observation need not equal the median across all requests.
     submission = dict(label="paired_K1_0", wall_s=.2, request_overhead_s=.06,
                       evaluator_device_s=0., evaluator_compute_s=0.)
     routine = dict(request_overhead_s=.06, submissions=[submission | changes])
+    assert _reimport_and_select(eligible, design, L4=routine) is ok
+
+
+def _paired_timings(varied, compute):
+    from hegel_machine.track_b.remote_pilot import _timed_acquire
+
+    routine = dict(evaluator_timing=dict(device_s=0., compute_s=compute))
+    stub = SimpleNamespace(results={"L4": routine}, acquire=lambda label, commands: [])
+    for k in (1, 12):
+        layout = [(f"paired_setup_{k}", 3.25, .06)]
+        for i in range(0, 12, k):
+            overhead = {0: .05, 1: .07}.get(i, .06) if varied and k == 1 else .06
+            layout.append((f"paired_K{k}_{i}", .2 if k == 1 else 2., overhead))
+        layout.append((f"paired_restore_{k}", .2, .06))
+        for label, wall, overhead in layout:
+            stub.last_wall, stub.last_request_overhead_s = wall, overhead
+            _, timing = _timed_acquire(stub, label, [])
+            if label == "paired_K1_0":
+                timing["evaluator_compute_s"] = compute
+    assert routine["request_overhead_s"] == .06
+    return routine
+
+
+@pytest.mark.parametrize("varied,compute,median,ok", [
+    (False, .1, .06, True), (False, 10., .06, False), (True, .1, .06, True),
+    (True, .1, .060000000001, True), (True, .1, .060000000002, False),
+    (True, 3.15, .06, True), (True, 3.150001, .06, False),
+])
+def test_complete_paired_submissions_check_median_and_post_request_compute(eligible, design, varied, compute,
+                                                                          median, ok):
+    routine = _paired_timings(varied, compute)
+    routine["request_overhead_s"] = median
+    # The 9 s K=1 arm has 3.15 s left after setup, 12 requests and restoration.
+    assert _reimport_and_select(eligible, design, L4=routine) is ok
+
+
+def test_complete_overhead_median_includes_requests_outside_both_arms(eligible, design):
+    routine = _paired_timings(False, .1)
+    submissions = routine["submissions"]
+    for record in submissions[:8]:
+        record["request_overhead_s"] = .04
+    # This extra request changes the median from .06 to (.04 + .06) / 2.
+    submissions.insert(0, dict(label="routine_0", wall_s=.2, request_overhead_s=.03))
+    assert not _reimport_and_select(eligible, design, L4=routine)
+    assert _reimport_and_select(eligible, design, L4=dict(routine, request_overhead_s=.05))
+    del submissions[1]["request_overhead_s"]
+    assert _reimport_and_select(eligible, design, L4=routine)
+
+
+def test_paired_only_subset_of_full_optical_timing_is_partial(eligible, design):
+    routine = _paired_timings(False, .1)
+    routine["routine_seconds"] = [1., 1., 1.]
+    routine["carryover"] = {3: {k: 0. for k in ("hot", "probe_-1", "probe_1", "motion_-1", "motion_1")}}
+    submissions = routine["submissions"]
+    for record in submissions[:8]:
+        record["request_overhead_s"] = .04
+    for i in range(3):
+        submissions.insert(0, dict(label=f"routine_{i}", wall_s=1., request_overhead_s=.03))
+    for name in ("hot", "probe_-1", "probe_1", "motion_-1", "motion_1"):
+        submissions.insert(3, dict(label=f"reset_3_{name}", wall_s=4., request_overhead_s=.03))
+    assert not _reimport_and_select(eligible, design, L4=routine)
+    routine["request_overhead_s"] = .04
+    assert _reimport_and_select(eligible, design, L4=routine)
+    paired_only = deepcopy(routine)
+    paired_only["submissions"] = [s for s in paired_only["submissions"] if s["label"].startswith("paired_")]
+    assert _reimport_and_select(eligible, design, L4=paired_only)
+
+
+@pytest.mark.parametrize("changes", [
+    dict(request_overhead_s=-.01), dict(request_overhead_s=4.01), dict(wall_s=0.),
+    dict(evaluator_compute_s=-.01), dict(evaluator_device_s=-.01), dict(evaluator_device_s=.01),
+])
+def test_routine_submissions_obey_the_same_timing_limits(eligible, design, changes):
+    routine = _paired_timings(False, .1)
+    routine["submissions"].insert(0, dict(label="routine_0", wall_s=4., request_overhead_s=.06) | changes)
+    assert not _reimport_and_select(eligible, design, L4=routine)
+
+
+def test_nonpaired_vis_device_time_counts_toward_total_and_request_wall(eligible, design):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    routine = _paired_timings(False, .1)
+    routine["evaluator_timing"]["device_s"] = 1.2
+    routine["submissions"][1]["evaluator_device_s"] = .1
+    record = dict(label="routine_0", wall_s=1.16, request_overhead_s=.06, evaluator_device_s=1.1)
+    routine["submissions"].insert(0, record)
+    assert _reimport_and_select(eligible, design, L2=reference, L4=routine)
+    record["wall_s"] = 1.15
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=routine)
+    record.update(wall_s=4., evaluator_device_s=1.11)
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=routine)
+
+
+def test_reset_compute_counts_toward_total_but_precedes_paired_clock(eligible, design):
+    routine = _paired_timings(False, .1)
+    submissions = routine["submissions"]
+    # Leave .01 s in each arm after paired evaluation.
+    submissions[13]["wall_s"] = 3.24
+    submissions[-1]["wall_s"] = 3.74
+    submissions.insert(0, dict(label="reset_3_hot", wall_s=4., request_overhead_s=.06, evaluator_compute_s=.05))
+    assert not _reimport_and_select(eligible, design, L4=routine)
+    routine["evaluator_timing"]["compute_s"] = .15
+    assert _reimport_and_select(eligible, design, L4=routine)
+    del submissions[0]
+    assert _reimport_and_select(eligible, design, L4=routine)
+
+
+@pytest.mark.parametrize("median,wall,compute", [(.06, .02, 3.3), (.25, .02, 1.95), (.25, .16, 1.95)])
+def test_missing_variable_request_can_be_shorter_than_the_median(eligible, design, median, wall, compute):
+    routine = _paired_timings(False, compute)
+    submissions = routine["submissions"]
+    if median == .25:
+        routine["request_overhead_s"] = median
+        for record in submissions:
+            record.update(wall_s=max(.3, record["wall_s"]), request_overhead_s=median)
+    submissions[2].update(wall_s=wall, request_overhead_s=.01)
+    assert _reimport_and_select(eligible, design, L4=routine)
+    del submissions[2]
+    assert _reimport_and_select(eligible, design, L4=routine)
+
+
+@pytest.mark.parametrize("setup,compute,ok", [
+    (None, 11.219999, True), (None, 11.22, True), (8.2, .079999, True), (8.2, .08, False),
+])
+def test_post_request_compute_leaves_time_for_unrecorded_operations(eligible, design, setup, compute, ok):
+    routine = dict(request_overhead_s=.06, evaluator_timing=dict(device_s=0., compute_s=compute))
+    # An aggregate alone can include earlier resets. A recorded paired
+    # computation must leave room for every unrecorded operation in its arm.
+    if setup is not None:
+        routine["submissions"] = [dict(label="paired_setup_1", wall_s=setup, evaluator_compute_s=compute)]
     assert _reimport_and_select(eligible, design, L4=routine) is ok
 
 
@@ -1493,6 +1694,56 @@ def test_adaptive_broken_bookings_bound_matched_blocks(eligible, broken, matched
     _check_calendar_evidence(eligible, DESIGN, missing, valid)
 
 
+@pytest.mark.parametrize("initial,replaced,sessions,matched,valid", [
+    (27, 3, 0, 0, True), (28, 4, 0, 1, True), (28, 4, 0, 0, False),
+    (31, 8, 1, 0, False), (31, 8, 1, 1, True),
+])
+@pytest.mark.parametrize("explicit,with_paths", list(product((False, True), repeat=2)))
+def test_adaptive_replacements_protect_the_first_blocks(eligible, initial, replaced, sessions, matched,
+                                                       valid, explicit, with_paths):
+    missing = dict(initial_slot_losses=initial, reserve_slots_used=9, completed_replacements=replaced,
+                   incomplete_sessions=sessions, matched_units_on_incomplete_calendars=matched)
+    if explicit:
+        missing["reserve_exhausted_trials"] = 1
+    if with_paths:
+        missing["completed_paths"] = 95976
+    _check_calendar_evidence(eligible, DESIGN, missing, valid)
+
+
+@pytest.mark.parametrize("initial,replaced,exhausted,sessions,matched,valid", [
+    # The sole interruption must occur on the calendar without a loss.
+    (28, 4, 1, 1, 23, False), (28, 4, 1, 1, 24, True),
+    # Recovering 17 bookings requires an 8+9 split, protecting four blocks.
+    (62, 17, 2, 0, 3, False), (62, 17, 2, 0, 4, True),
+    # After 9+9 replacements, 43 blocks can lose only 87+84 bookings.
+    (190, 18, 2, 0, 5, False), (189, 18, 2, 0, 5, True), (190, 18, 2, 0, 4, True),
+])
+def test_adaptive_replacement_limits_per_calendar(eligible, initial, replaced, exhausted, sessions, matched, valid):
+    missing = dict(initial_slot_losses=initial, reserve_slots_used=9 * exhausted, completed_replacements=replaced,
+                   incomplete_sessions=sessions, matched_units_on_incomplete_calendars=matched)
+    _check_calendar_evidence(eligible, DESIGN, missing, valid, completed=998)
+
+
+def test_adaptive_fixed_order_matches_block_enumeration():
+    # One exhausted calendar uses all nine reserves. Every possible set of
+    # unresolved positions can be realized by putting the recovered losses
+    # first. Interruptions may still strike those recovered positions.
+    for replaced in range(10):
+        reachable = {(0, 0, 0)}
+        for start in range(0, 96, 4):
+            available = sum(slot >= replaced for slot in range(start, start + 4))
+            reachable = {(lost + a, interrupted + b, retained + (a == b == 0))
+                         for lost, interrupted, retained in reachable
+                         for a in range(available + 1)
+                         for b in range(min(4 - a, 2 - interrupted) + 1)}
+        for initial, sessions, matched in product(range(replaced + 1, 97), range(3), range(25)):
+            valid = (initial - replaced, sessions, matched) in reachable
+            missing = dict(initial_slot_losses=initial, reserve_slots_used=9, completed_replacements=replaced,
+                           incomplete_sessions=sessions, matched_units_on_incomplete_calendars=matched)
+            for row in (missing, dict(missing, reserve_exhausted_trials=1)):
+                assert plan._missing_matches(row, DESIGN, 1000, 999, "exogenous_5pct_failure") is valid
+
+
 @pytest.mark.parametrize("counters,valid", [
     (dict(incomplete_sessions=1, initial_slot_losses=1), False),
     (dict(incomplete_sessions=0, initial_slot_losses=1), True),
@@ -1525,6 +1776,22 @@ def test_locked_retained_pairs_allow_one_odd_path_per_interrupted_booking(before
     for matched in range(lo - 1, hi + 2):
         missing["matched_units_on_incomplete_calendars"] = matched
         assert plan._missing_matches(missing, layout, 1000, 999) is (lo <= matched <= hi)
+
+
+@pytest.mark.parametrize("matched,valid", [(40, False), (4, False), (5, True), (6, False)])
+def test_locked_prefix_and_whole_losses_without_path_total(eligible, matched, valid):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    # One intact booking and one two-path prefix retain exactly five pairs.
+    missing = dict(whole_slot_losses=10, incomplete_sessions=1, completed_paths_before_interruption=2,
+                   matched_units_on_incomplete_calendars=matched)
+    _check_calendar_evidence(eligible, layout, missing, valid)
+
+
+def test_integer_projection_rounds_inward_and_keeps_only_tight_bounds():
+    # 2x >= 1 and 2x <= 1 have no integer witness.
+    assert plan._project_count([(-2, 0, -1), (2, 0, 1)]) == [(0, -1)]
+    # Compare 6x >= y with 4x + y <= 9, alongside weaker bounds on y.
+    assert plan._project_count([(-6, 1, 0), (4, 1, 9), (0, 1, 6), (0, 2, 15)]) == [(1, 5)]
 
 
 def test_locked_whole_bookings_inferred_from_paths_without_complete_loss_counters():
@@ -1561,6 +1828,60 @@ def _check_turn21_statistics(eligible, layout, valid, **changes):
     assert plan.validate_gate_statistics(row) is valid
     assert plan.validate_gate_statistics(row, design=layout) is valid
     assert _accepts(eligible, evidence, layout) is valid
+
+
+@pytest.mark.parametrize("used,matched,extra,valid", [
+    (6, 88, {}, False), *[(6, 88, dict(reserve_exhausted_trials=e), False) for e in (0, 1, 2)],
+    (6, 88, dict(completed_paths=95984), False), (6, 88, dict(incomplete_sessions=0), False),
+    (6, 87, {}, True), (6, 87, dict(reserve_exhausted_trials=1), True),
+    (12, 88, {}, True), (12, 88, dict(reserve_exhausted_trials=2), True), (12, 89, {}, False),
+])
+def test_retained_pairs_require_enough_reserves_to_avoid_interruptions(eligible, used, matched, extra, valid):
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    missing = dict(initial_slot_losses=2, reserve_slots_used=used, completed_replacements=0,
+                   matched_units_on_incomplete_calendars=matched, **extra)
+    _check_turn21_statistics(eligible, layout, valid, completion_rate=.998, missing=missing)
+
+
+def test_four_pair_calendar_totals_match_independent_enumeration():
+    layout = plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)
+    # With zero replacements, each calendar with a primary loss spends all six slots.
+    # A calendar without a loss must lose at least one pair to an interruption.
+    one = {(losses, 6 if losses else 0, pairs) for losses in range(4)
+           for pairs in range(1 + min(47, 48 - 4 * losses))}
+    reachable = {(0, 0, 0)}
+    for incomplete in (1, 2, 3):
+        reachable = {(i + j, u + v, a + b) for i, u, a in reachable for j, v, b in one if i + j <= 3}
+        for initial, used, matched in product(range(1, 4), range(19), range(48 * incomplete + 1)):
+            valid = (initial, used, matched) in reachable
+            missing = dict(initial_slot_losses=initial, reserve_slots_used=used, completed_replacements=0,
+                           matched_units_on_incomplete_calendars=matched)
+            for row in (missing, dict(missing, reserve_exhausted_trials=used // 6)):
+                assert plan._missing_matches(row, layout, 1000, 1000 - incomplete, "exogenous_5pct_failure") is valid
+
+
+@pytest.mark.parametrize("layout", [DESIGN, plan.P1Design(plan.LOCKED, 4, risk_model=plan.PAIR_RISK)])
+def test_omitted_exhaustion_matches_any_explicit_count_on_two_calendars(layout):
+    capacity = plan._funding_plan(layout)["extra_booking_count_p95"]
+    per_booking = 1 if layout.adaptive else 8
+    prefix = 0 if layout.adaptive else 3
+    stress = "exogenous_5pct_funded_reserve"
+    for counters in (
+        dict(initial_slot_losses=0),
+        dict(initial_slot_losses=2, incomplete_sessions=1),
+        dict(initial_slot_losses=0, reserve_slots_used=0, incomplete_sessions=2),
+        dict(initial_slot_losses=2, reserve_slots_used=capacity, completed_replacements=0),
+        dict(initial_slot_losses=3, reserve_slots_used=capacity + 1, completed_replacements=1),
+        dict(initial_slot_losses=3, reserve_slots_used=2 * capacity + 1, incomplete_sessions=1),
+        dict(whole_slot_losses=capacity + 3, reserve_slot_losses=capacity, reserve_slots_used=capacity + 1,
+             incomplete_sessions=1, completed_paths=96000 - 3 * per_booking + prefix,
+             completed_paths_before_interruption=prefix),
+    ):
+        for matched in range(2 * layout.n + 1):
+            missing = dict(counters, matched_units_on_incomplete_calendars=matched)
+            explicit = any(plan._missing_matches(dict(missing, reserve_exhausted_trials=e), layout, 1000, 998, stress)
+                           for e in (0, 1, 2))
+            assert plan._missing_matches(missing, layout, 1000, 998, stress) is explicit
 
 
 @pytest.mark.parametrize("expanded", [False, True])

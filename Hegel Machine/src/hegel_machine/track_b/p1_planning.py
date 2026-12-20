@@ -11,7 +11,7 @@ from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations, permutations, product
 import json
-from math import ceil, isclose, isfinite, sqrt
+from math import ceil, gcd, isclose, isfinite, sqrt
 from statistics import mean, median, stdev
 from typing import ClassVar
 
@@ -551,19 +551,28 @@ def _diagnostic_metrics(trials, feature):
     if not any(feature in t for t in trials):
         return None  # Sparse remedy-only evidence.
     if any(type(t.get("pass")) is not int or t["pass"] not in (0, 1)
-           or not isinstance(t.get("state"), str) or feature not in t for t in trials):
+           or not isinstance(t.get("state"), str) or not t["state"] or feature not in t for t in trials):
         raise ValueError("Invalid L3 diagnostic trial")
-    first = [t for t in trials if t["pass"] == 0]
-    second = [t for t in trials if t["pass"] == 1]
-    if not first or not second or len({t["state"] for t in trials}) < 2:
-        return None
-
-    def reading(trial):
+    # Validate the observation keys before indexing by state. A duplicate must
+    # never overwrite a failed prediction or shrink the accuracy denominator.
+    keys = {(t["pass"], t["state"]) for t in trials}
+    states = {state for j, state in keys if j == 0}
+    if len(keys) != len(trials) or len(states) < 2 or keys != set(product((0, 1), states)):
+        raise ValueError("Expected two balanced passes of unique L3 diagnostic trials")
+    if len(trials) == 8 and states != {"sham", "A+", "A-", "B"}:
+        raise ValueError("Invalid historical L3 diagnostic states")
+    # _projection emits one value per observation. Check both passes before
+    # subtracting vectors so NumPy cannot broadcast a malformed reading.
+    expected_dim = {"one_sided": 1, "two_sided": 2}.get(feature)
+    readings = ({}, {})
+    for trial in trials:
         value = trial[feature]
         values = value if isinstance(value, (list, tuple)) else [value]
-        if not values or not all(map(_number, values)):
+        if expected_dim is None:
+            expected_dim = len(values)
+        if not values or len(values) != expected_dim or not all(map(_number, values)):
             raise ValueError("Invalid L3 diagnostic reading")
-        return np.asarray(values, dtype=float)
+        readings[trial["pass"]][trial["state"]] = np.asarray(values, dtype=float)
 
     def distance(a, b):
         with np.errstate(over="ignore", invalid="ignore"):
@@ -572,13 +581,9 @@ def _diagnostic_metrics(trials, feature):
             raise ValueError("Nonfinite L3 diagnostic distance")
         return value
 
-    centers = {t["state"]: reading(t) for t in first}
-    if len(centers) < 2:
-        raise ValueError("Insufficient first-pass L3 diagnostic centers")
-    predictions = {}
-    for trial in second:
-        observed = reading(trial)
-        predictions[trial["state"]] = min(centers, key=lambda s: distance(centers[s], observed))
+    centers, second = readings
+    predictions = {state: min(centers, key=lambda s: distance(centers[s], observed))
+                   for state, observed in second.items()}
     gap = min(distance(a, b) for a, b in combinations(centers.values(), 2))
     accuracy = sum(state == guess for state, guess in predictions.items()) / len(predictions)
     return dict(accuracy=accuracy, min_gap=gap)
@@ -857,54 +862,89 @@ class QualificationRecord:
             raise ValueError("Invalid L4 submissions")
         washout = Fraction(_measurement(self.washout_s))
         overhead = Fraction(_measurement(self.request_overhead_s))
-        device_total = compute_total = Fraction(0)
+        tolerance = Fraction(1, 10**12)
+        all_device_total = all_compute_total = paired_compute_total = Fraction(0)
+        # A median over individual requests is not a floor for an unobserved
+        # request. Only logs without individual overheads use a uniform cost.
+        request_floor = 0 if any("request_overhead_s" in s for s in submissions) else overhead
+        paired = {}
         for submission in submissions:
-            if not submission["label"].startswith("paired_"):
-                continue
+            label = submission["label"]
+            wall = Fraction(_measurement(submission.get("wall_s")))
             device = Fraction(_measurement(submission.get("evaluator_device_s", 0)))
             compute = Fraction(_measurement(submission.get("evaluator_compute_s", 0)))
             request = Fraction(_measurement(submission.get("request_overhead_s", 0)))
-            if (device < 0 or compute < 0 or self.simultaneous_ir and device != 0
-                    or "request_overhead_s" in submission and request != overhead
-                    or device + request > Fraction(_measurement(submission.get("wall_s")))):
-                raise ValueError("Inconsistent paired submission timing")
-            device_total += device
-            compute_total += compute
+            if (wall <= 0 or device < 0 or compute < 0 or request < 0
+                    or self.simultaneous_ir and device != 0 or device + request > wall):
+                raise ValueError("Inconsistent L4 submission timing")
+            all_device_total += device
+            all_compute_total += compute
+            if label.startswith("paired_"):
+                if label in paired:
+                    raise ValueError("Duplicate paired submission")
+                paired[label] = wall, compute, request if "request_overhead_s" in submission else request_floor
+                paired_compute_total += compute
         # A partial list can account for at most the evaluator totals for all submissions.
         timing = routine.get("evaluator_timing", {})
-        if ("device_s" in timing and device_total > _measurement(timing["device_s"])
-                or "compute_s" in timing and compute_total > _measurement(timing["compute_s"]) + Decimal("1e-12")):
-            raise ValueError("Paired submissions exceed recorded evaluator time")
+        compute_s = Fraction(_measurement(timing.get("compute_s", 0)))
+        if ("device_s" in timing and all_device_total > _measurement(timing["device_s"])
+                or "compute_s" in timing and all_compute_total > compute_s + tolerance):
+            raise ValueError("L4 submissions exceed recorded evaluator time")
+        mandatory = Fraction(0)
+        all_complete = True
         for k, arm in arms.items():
             setup, restore = f"paired_setup_{k}", f"paired_restore_{k}"
             recorded = {}
-            for submission in submissions:
-                label = submission["label"]
+            arm_compute = service_overhead = Fraction(0)
+            for label, (elapsed, compute, request) in paired.items():
                 if label == setup:
                     floor = washout
                 elif label.startswith(f"paired_K{k}_"):
-                    floor = overhead
+                    floor = request
+                    service_overhead += request
                 elif label == restore:
                     floor = 0
                 else:
                     continue
-                elapsed = Fraction(_measurement(submission.get("wall_s")))
-                if label in recorded or elapsed <= floor:
-                    raise ValueError(f"Duplicate or insufficient time for {label}")
+                if elapsed <= floor:
+                    raise ValueError(f"Insufficient time for {label}")
                 recorded[label] = elapsed
+                arm_compute += compute
             setup_s = recorded.pop(setup, washout)
             restore_s = recorded.pop(restore, 0)
             batches = len(arm["public_batches"])
             missing = batches - len(recorded)
-            # Measured service submissions already include the fallback VIS audit.
-            service = max(sum(recorded.values()) + missing * overhead,
-                          batches * overhead + len(arm["private_reference"]) * per_delivery)
-            minimum = setup_s + service + restore_s
+            # Device time is inside the request. Evaluation runs after it,
+            # before the arm clock stops. Only missing batches need a proxy.
+            service = missing * request_floor + max(
+                sum(recorded.values()), service_overhead + len(arm["private_reference"]) * per_delivery)
+            mandatory += setup_s + service + restore_s
+            minimum = setup_s + service + restore_s + arm_compute
             complete = setup_s > washout and missing == 0 and restore_s > 0
+            all_complete &= complete
             wall = Fraction(_measurement(arm["wall_s"]))
             if missing < 0 or wall < minimum or (wall == minimum and not complete):
                 raise ValueError(f"Incompatible paired K={k} arm timing")
-        if sum(map(_measurement, self.paired_arm_wall_s)) > _measurement(self.paired_wall_s):
+        # _timed_acquire takes the median over the entire generating list,
+        # including any routine and carryover requests before the paired arms.
+        earlier = set()
+        if isinstance(routine.get("routine_seconds"), list):
+            earlier.update(f"routine_{i}" for i in range(len(routine["routine_seconds"])))
+        if isinstance(routine.get("carryover"), dict):
+            for seconds, biases in routine["carryover"].items():
+                if isinstance(biases, dict):
+                    earlier.update(f"reset_{seconds}_{name}" for name in biases)
+        if (all_complete and earlier.issubset(s["label"] for s in submissions)
+                and all("request_overhead_s" in s for s in submissions)):
+            measured = median(Fraction(_measurement(s["request_overhead_s"])) for s in submissions)
+            if abs(measured - overhead) > tolerance:
+                raise ValueError("Inconsistent L4 request overhead median")
+        # Routine and reset evaluation precede the paired clock. Even a log
+        # with both arms complete can omit those earlier submissions.
+        paired_minimum = mandatory + paired_compute_total
+        paired_wall = Fraction(_measurement(self.paired_wall_s))
+        if (sum(Fraction(_measurement(t)) for t in self.paired_arm_wall_s) > paired_wall
+                or paired_minimum > paired_wall or not all_complete and paired_minimum == paired_wall):
             raise ValueError("Invalid paired arm durations")
 
     def _check_l3_details(self, probes, optics):
@@ -1129,234 +1169,186 @@ _ACCOUNTING_FIELDS = _FAILURE_FRACTIONS | {
 }
 
 
-def _slot_total_matches(total, first, second):
-    """A missing summand is nonnegative. Two supplied summands fix the total."""
-    if total is None:
-        return True
-    if first is None or second is None:
-        return total >= (first or 0) + (second or 0)
-    return total == first + second
+def _tight_bounds(bounds):
+    """Divide out common factors, rounding inward for integer counts."""
+    tight = {}
+    for row in bounds:
+        terms, limit = row[:-1], row[-1]
+        factor = gcd(*terms)
+        if not factor and limit >= 0:
+            continue
+        if factor > 1:
+            terms = tuple(x // factor for x in terms)
+            limit //= factor
+        if terms not in tight or limit < tight[terms]:
+            tight[terms] = limit
+    return [(*terms, limit) for terms, limit in tight.items()]
 
 
-def _loss_bounds(missing, stress, n, design, incomplete):
-    """Bound unrecovered whole bookings even when reserve or path totals are omitted."""
+def _project_count(bounds, known=None):
+    """Eliminate the first integer count from linear upper bounds.
+
+    Each row (a, b, ..., limit) means a*x + b*y + ... <= limit. Compare
+    every lower bound on x with every upper bound, retaining the constraints
+    on the other counts. After normalization the R, U and S upper bounds
+    and L lower bounds have unit coefficients. That integer endpoint makes
+    each projection exact, without enumerating possible trial counts.
+    """
+    if known is not None:
+        # Substitution avoids forming every lower/upper pair for a reported count.
+        return _tight_bounds((*row[1:-1], row[-1] - row[0] * known) for row in bounds)
+    lower, upper, remaining = [], [], []
+    for bound in _tight_bounds(bounds):
+        coefficient, row = bound[0], bound[1:]
+        if not coefficient:
+            remaining.append(row)
+            continue
+        target = upper if coefficient > 0 else lower
+        target.append((abs(coefficient), row))
+    for (a, lo), (b, hi) in product(lower, upper):
+        factor = gcd(a, b)
+        a, b = a // factor, b // factor
+        remaining.append(tuple(b * x + a * y for x, y in zip(lo, hi)))
+    return _tight_bounds(remaining)
+
+
+def _loss_bounds(missing, stress, n, design):
+    """Keep reserve and loss bounds until matched-block constraints are known."""
     bookings = design.bookings
-    initial = missing.get("initial_slot_losses")
-    whole = missing.get("whole_slot_losses")
-    used = missing.get("reserve_slots_used")
-    lost = missing.get("reserve_slot_losses")
-    replaced = missing.get("completed_replacements")
-    exhausted = missing.get("reserve_exhausted_trials")
-    reserve_supplied = ("extra_booking_count_p95" in missing
-                        or any(v is not None for v in (used, lost, replaced, exhausted)))
-    if not reserve_supplied and stress not in ("exogenous_5pct_funded_reserve", "slow_tail_5pct_funded_reserve"):
-        used = 0
-
-    # The reserve losses are shared by the two sums. Resolve this common
-    # term first so either sum can complete the other without guessing.
-    if lost is None:
-        if used == 0 or whole == 0:
-            lost = 0
-        elif used is not None and replaced is not None:
-            lost = used - replaced
-        elif whole is not None and initial is not None:
-            lost = whole - initial
-    if (lost is not None and lost < 0 or not _slot_total_matches(used, lost, replaced)
-            or not _slot_total_matches(whole, initial, lost)):
-        return None
-    if lost is not None:
-        if used is not None:
-            replaced = used - lost
-        elif replaced is not None:
-            used = lost + replaced
-        if whole is not None:
-            initial = whole - lost
-        elif initial is not None:
-            whole = initial + lost
-    # Only trials with a primary loss can use reserve slots. Every exhausted
-    # trial consumes its whole allocation, even when the price is omitted.
-    capacity = _funding_plan(design)["extra_booking_count_p95"]
-    affected = n if initial is None else min(n, initial)
-    if replaced is not None:
-        affected = min(affected, replaced + (incomplete if exhausted is None else exhausted))
-    min_used = max((exhausted or 0) * capacity, (lost or 0) + (replaced or 0))
-    if (max(initial or 0, replaced or 0) > n * bookings
-            or not min_used <= (used if used is not None else min_used) <= affected * capacity):
-        return None
-
-    # Both differences count the same unrecovered bookings. Otherwise
-    # at most 'used' slots could have replaced the initial losses.
-    low, high = 0, incomplete * bookings
-    if exhausted is not None:
-        if exhausted > incomplete:
-            return None
-        low, high = exhausted, exhausted * bookings
-    if initial is not None and used is not None:
-        low = max(low, initial - used)
-    # Reserve activity implies a primary loss. When no replacement succeeded
-    # that loss must still be outstanding, even if the initial count is absent.
-    if replaced == 0 and (used or lost or whole):
-        low = max(low, 1)
-    if whole is not None and replaced is not None:
-        high = min(high, whole - replaced)
-    for total, recovered in ((initial, replaced), (whole, used)):
-        if total is not None:
-            high = min(high, total - (recovered or 0))
-            if recovered is not None:
-                low = max(low, total - recovered)
-    if not reserve_supplied:
-        return (low, high) if low <= high else None
-
-    sessions = missing.get("incomplete_sessions")
-    before = missing.get("completed_paths_before_interruption")
-    paths = missing.get("completed_paths")
-    per_booking = 1 if design.adaptive else 2 * design.pairs_per_booking
-    min_sessions = ((before or 0) + per_booking - 2) // (per_booking - 1) if per_booking > 1 else 0
-    if whole is not None:
-        low = max(low, whole - affected * capacity)
-    e_lo, e_hi = (0, incomplete) if exhausted is None else (exhausted, exhausted)
-    for _ in range(4):
-        previous = low, high, e_lo, e_hi
-        sessions_lo = max(sessions or 0, min_sessions, incomplete - e_hi)
-        sessions_hi = incomplete * bookings - low if sessions is None else sessions
-        if paths is not None:
-            # Each interruption removes 1..per_booking paths. Adding back a known
-            # retained prefix makes each interrupted booking count in full.
-            deficit = n * bookings * per_booking - paths + (before or 0)
-            minimum = 1 if before is None else per_booking
-            sessions_hi = min(sessions_hi, (deficit - low * per_booking) // minimum)
-            low = max(low, (deficit + per_booking - 1) // per_booking - sessions_hi)
-            high = min(high, (deficit - sessions_lo * minimum) // per_booking)
-        if sessions_lo > sessions_hi or low > high:
-            return None
-        if low == high and initial is not None:
-            replaced = initial - low
-            if not _slot_total_matches(used, lost, replaced):
-                return None
-            if lost is not None:
-                used = lost + replaced
-        # Every incomplete trial without an interruption must exhaust.
-        e_lo = max(e_lo, incomplete - sessions_hi, (low + bookings - 1) // bookings)
-        e_hi = min(e_hi, high)
-        if used is not None or whole is not None:
-            # Whole losses equal reserve uses plus unrecovered bookings.
-            used_lo = used if used is not None else max(min_used, whole - high)
-            used_hi = used if used is not None else whole - low
-            if used_lo > min(used_hi, affected * capacity):
-                return None
-            replaced_hi = initial - low if initial is not None else replaced
-            if replaced_hi is not None:
-                affected_lo = (used_lo + capacity - 1) // capacity
-                e_lo = max(e_lo, affected_lo - replaced_hi)
-                if lost is not None:
-                    # ceil((lost + R) / capacity) - R is smallest at the largest R.
-                    e_lo = max(e_lo, (lost + replaced_hi + capacity - 1) // capacity - replaced_hi)
-                if initial is not None:
-                    high = min(high, initial + e_hi - affected_lo)
-            # U >= f*e + max(0, I - B*e) is the intersection of two
-            # integer bounds: U >= f*e and U - I >= (f - B)*e.
-            e_hi = min(e_hi, used_hi // capacity)
-            if initial is not None:
-                if capacity < bookings:
-                    e_lo = max(e_lo, -((used_hi - initial) // (bookings - capacity)))
-                elif capacity > bookings:
-                    e_hi = min(e_hi, (used_hi - initial) // (capacity - bookings))
-                elif used_hi < initial:
-                    return None
-        if e_lo > e_hi:
-            return None
-        low, high = max(low, e_lo), min(high, e_hi * bookings)
-        if previous == (low, high, e_lo, e_hi):
-            break
-    return (low, high) if low <= high else None
+    # R replacements, U reserve uses, L unrecovered bookings, E calendars
+    # with at least one such booking. An observed total fixes both bounds.
+    totals = {
+        "initial_slot_losses": (1, 0, 1, 0),   # R + L
+        "whole_slot_losses": (0, 1, 1, 0),     # U + L
+        "reserve_slot_losses": (-1, 1, 0, 0),  # U - R
+        "reserve_exhausted_trials": (0, 0, 0, 1),
+    }
+    funded = (stress in ("exogenous_5pct_funded_reserve", "slow_tail_5pct_funded_reserve")
+              or "extra_booking_count_p95" in missing
+              or any(key in missing for key in ("reserve_slots_used", "reserve_slot_losses",
+                                                "completed_replacements", "reserve_exhausted_trials")))
+    # With no reserve, U = R = 0 and E simply counts calendars with losses.
+    capacity = _funding_plan(design)["extra_booking_count_p95"] if funded else 0
+    recoverable = min(bookings, capacity)
+    bounds = [
+        (-1, 0, 0, 0, 0), (1, -1, 0, 0, 0),  # 0 <= R <= U
+        (0, 0, -1, 1, 0), (0, 0, 1, -bookings, 0),  # E <= L <= B*E
+        (0, 1, 0, 0, n * capacity),
+        (0, -1, 0, capacity, 0),  # Every exhausted calendar spends its full reserve.
+        (-capacity, 1, 0, -capacity, 0),  # All other users have at least one replacement.
+        # Exhausted calendars can hold at most B*E initial losses. The rest
+        # must fit both the remaining uses and the other calendars' capacity.
+        (1, -1, 1, capacity - bookings, 0),
+        (1, 0, 1, recoverable - bookings, n * recoverable),
+    ]
+    for key, terms in totals.items():
+        if key in missing:
+            bounds.append((*terms, missing[key]))
+            bounds.append((*(-x for x in terms), -missing[key]))
+    # Leave a column for interruptions S alongside R, U, L and E.
+    return [(r, u, 0, lost, e, limit) for r, u, lost, e, limit in bounds], capacity
 
 
-def _calendar_matches(missing, design, n, incomplete, losses):
-    """Reconstruct complete bookings and retained units on incomplete calendars."""
-    low_loss, high_loss = losses
+def _calendar_matches(missing, design, n, incomplete, stress):
+    """Find one common integer allocation of losses, interruptions and units."""
     slots = incomplete * design.bookings
-    per_booking = 1 if design.adaptive else 2 * design.pairs_per_booking
+    m = design.pairs_per_booking
+    per_booking = 1 if design.adaptive else 2 * m
     sessions = missing.get("incomplete_sessions")
     before = missing.get("completed_paths_before_interruption")
-    if sessions == 0 or design.adaptive:
-        if before:
-            return False
-        before = 0
-    if before is not None and before > (sessions if sessions is not None else slots) * (per_booking - 1):
-        return False
-
-    # Every incomplete trial has at least one lost or interrupted booking.
-    min_sessions = sessions if sessions is not None else ceil((before or 0) / max(1, per_booking - 1))
-    exhausted = missing.get("reserve_exhausted_trials")
-    if exhausted is not None:
-        if sessions is not None and exhausted + sessions < incomplete:
-            return False
-        min_sessions = max(min_sessions, incomplete - exhausted)
-    min_broken = max(incomplete, low_loss + min_sessions)
-    max_broken = slots if sessions is None else min(slots, high_loss + sessions)
-    min_full, max_full = slots - max_broken, slots - min_broken
     paths = missing.get("completed_paths")
-    partial = None
-    if paths is not None:
-        partial = paths - (n - incomplete) * design.bookings * per_booking
-        if not 0 <= partial <= slots * per_booking - incomplete:
-            return False
-        if before is not None:
-            full, remainder = divmod(partial - before, per_booking)
-            if remainder or not min_full <= full <= max_full:
-                return False
-            min_full = max_full = full
-        else:
-            # Even an interrupted booking can retain at most 2m-1 paths.
-            max_full = min(max_full, partial // per_booking)
-            if sessions is None:
-                min_full = max(min_full, partial - (slots - low_loss) * (per_booking - 1))
-            else:
-                min_full = max(min_full, ceil((partial - sessions * (per_booking - 1)) / per_booking))
-    if min_full > max_full:
-        return False
-
-    # A nonzero retained effect needs at least one complete unit even when
-    # the row omits the unit count. Bound that count from the same bookings.
-    m = design.pairs_per_booking
-    max_matched = incomplete * (design.n - 1)
-    if design.adaptive:
-        max_matched = min(max_matched, max_full // 4)
-    else:
-        interrupted = sessions if sessions is not None else slots - max_full - low_loss
-        pairs = interrupted * (m - 1)
-        if before is not None:
-            pairs = min(pairs, before // 2)
-        max_matched = min(max_matched, max_full * m + pairs)
-        if partial is not None:
-            max_matched = min(max_matched, partial // 2)
     matched = missing.get("matched_units_on_incomplete_calendars")
-    if matched is None:
-        return max_matched > 0 or not any(missing.get("retained_effect_sum", []))
-    if matched > max_matched:
-        return False
-    if design.adaptive:
-        # A broken booking destroys one four-session unit at most.
-        return incomplete * design.n - (slots - min_full) <= matched
+    losses, capacity = _loss_bounds(missing, stress, n, design)
+    # These rows constrain S, L, E. Each incomplete calendar without a whole
+    # loss needs an interruption. Broken bookings X = S + L are disjoint.
+    bounds = [(-1, 0, -1, -incomplete)]
+    broken_lo, broken_hi = incomplete, slots
+    if before is not None:
+        if design.adaptive and before:
+            return False
+        if not design.adaptive:
+            bounds.append((-1, 0, 0, -before // (per_booking - 1)))
+    if paths is not None:
+        deficit = n * design.bookings * per_booking - paths
+        # L removes whole bookings, each interruption removes 1..per_booking
+        # paths. A supplied prefix fixes X exactly, with no rounding allowed.
+        bounds.append((1, per_booking, 0, deficit))
+        if before is None:
+            broken_lo = max(broken_lo, -(-deficit // per_booking))
+        else:
+            broken, remainder = divmod(deficit + before, per_booking)
+            if remainder:
+                return False
+            broken_lo, broken_hi = max(broken_lo, broken), min(broken_hi, broken)
 
-    # Each complete booking contributes m pairs and an interrupted one at
-    # most m-1. If interruptions are unknown, at most slots-full-low_loss
-    # bookings can be interrupted. Keep the feasible booking counts integral.
-    max_full = min(max_full, matched // m)
-    if sessions is None:
-        min_full = max(min_full, matched - (slots - low_loss) * (m - 1))
-    else:
-        min_full = max(min_full, ceil((matched - sessions * (m - 1)) / m))
-    if before is not None:
-        min_full = max(min_full, ceil((matched - before // 2) / m))
-    if min_full > max_full:
+    # Even without an explicit M, nonzero effects need at least one unit.
+    if matched is not None or any(missing.get("retained_effect_sum", [])):
+        lost_units = incomplete * design.n - (1 if matched is None else matched)
+        if lost_units < incomplete:
+            return False
+        if design.adaptive:
+            # One broken four-session block contains 1..4 broken bookings.
+            # L is confined to E calendars, the other D-E each lose a block.
+            broken_hi = min(broken_hi, 4 * lost_units)
+            bounds.append((0, 1, -4, 4 * (lost_units - incomplete)))
+            if matched is not None:
+                broken_lo = max(broken_lo, lost_units)
+                bounds.append((-1, 0, -design.n, -lost_units))
+            if capacity:
+                # At least R - U + capacity*E replacements belong to exhausted
+                # calendars. On each, r replacements protect floor(r/4)
+                # leading blocks from losses. If q blocks have losses, then
+                # r <= 3 + 4(24-q). The nine-slot cap also gives r <= 5 +
+                # 2(24-q), tight at 7 and 9. For an exact matched count,
+                # sum(q) >= lost_units - S, even if every interruption
+                # breaks a different block.
+                if matched is not None:
+                    for slope, intercept in ((4, 3), (2, 5)):
+                        losses.append((1, -1, -slope, 0, capacity - intercept - slope * design.n,
+                                       -slope * lost_units))
+                # For q <= 21, r + losses <= 9 + 4q. For q >= 22 the
+                # 96 original slots cap this sum. Thus r + losses <= 30 + 3q.
+                # At least D-E broken blocks occur outside these calendars,
+                # so sum(q) <= lost_units - D + E even for a lower bound on M.
+                losses.append((1, -1, 0, 1, capacity - 33, 3 * (lost_units - incomplete)))
+        else:
+            # Each loss removes m pairs, each interruption removes 1..m.
+            bounds.append((1, m, 0, lost_units))
+            if matched is not None:
+                broken_lo = max(broken_lo, -(-lost_units // m))
+            # Retained paths beyond complete pairs are odd prefixes, at most
+            # one per interruption. With only 'before', retained paths are
+            # 2m*(slots-X) + before, so X must satisfy both bounds as well.
+            if paths is not None:
+                odd = 2 * lost_units - deficit
+                if odd < 0:
+                    return False
+                if matched is not None:
+                    bounds.append((-1, 0, 0, -odd))
+            elif before is not None:
+                total = 2 * lost_units + before
+                broken_hi = min(broken_hi, total // per_booking)
+                if matched is not None:
+                    bounds.append((-per_booking - 1, -per_booking, 0, -total))
+
+    if broken_lo > broken_hi:
         return False
-    # Each interruption can retain at most one unpaired path. The smallest
-    # feasible full count minimizes that remainder and maximizes its capacity.
-    if before is not None:
-        partial = min_full * per_booking + before
-    max_sessions = sessions if sessions is not None else slots - min_full - low_loss
-    return partial is None or 0 <= partial - 2 * matched <= max_sessions
+    bounds.extend(((-1, -1, 0, -broken_lo), (1, 1, 0, broken_hi)))
+    # Eliminate R and U only after coupling them to S, L and E.
+    losses = _project_count(losses, missing.get("completed_replacements"))
+    bounds.extend(_project_count(losses, missing.get("reserve_slots_used")))
+    # Project S, then L, preserving E in *every* comparison. The resulting
+    # integer interval is exactly the union test over explicit E, even for
+    # a billion trials. No scan or independent choice of extrema is needed.
+    e_lo, e_hi = 0, incomplete
+    for coefficient, limit in _project_count(_project_count(bounds, sessions)):
+        if coefficient > 0:
+            e_hi = min(e_hi, limit // coefficient)
+        elif coefficient < 0:
+            e_lo = max(e_lo, -(limit // -coefficient))
+        elif limit < 0:
+            return False
+    return e_lo <= e_hi
 
 
 def _missing_matches(missing, design, n, completed, stress=None):
@@ -1377,9 +1369,8 @@ def _missing_matches(missing, design, n, completed, stress=None):
                 or missing.get("matched_units_on_incomplete_calendars") == 0 and any(effects)):
             return False
 
-    losses = _loss_bounds(missing, stress, n, design, incomplete)
-    return (missing.get("automatic_retries", 0) == 0 and losses is not None
-            and _calendar_matches(missing, design, n, incomplete, losses))
+    return (missing.get("automatic_retries", 0) == 0
+            and _calendar_matches(missing, design, n, incomplete, stress))
 
 
 def _accounting_matches(accounting, design, n, admitted):
