@@ -280,22 +280,23 @@ class ArenaBClass:
 
 
 ARENA_B_CLASSES = (
-    ArenaBClass(1, "Sequence indexing & bounds",
-                ("Batteries.Data.Vector.Lemmas", "Batteries.Data.List.Lemmas", "Batteries.Data.Array.Scan"),
+    ArenaBClass(1, "Sequence indexing & vector bounds",
+                ("Batteries.Data.Vector.Lemmas", "Batteries.Data.BinaryHeap.Lemmas", "Batteries.Data.Array.Scan"),
                 "Mathlib.Data.List.GetD"),
-    ArenaBClass(2, "Associative & tree-container updates/lookup",
-                ("Batteries.Data.AssocList.Lemmas", "Batteries.Recycling.RBTree.Lemmas",
-                 "Batteries.Data.BinaryHeap.Lemmas"),
+    ArenaBClass(2, "Associative list lookup & updates",
+                ("Batteries.Data.AssocList.Lemmas", "Batteries.Data.PairingHeap",
+                 "Batteries.Data.BinomialHeap.Basic"),
                 "Mathlib.Data.Finmap"),
-    ArenaBClass(3, "Natural/integer arithmetic & bitwise reasoning",
-                ("Batteries.Data.Nat.Lemmas", "Batteries.Data.Nat.Bitwise.Lemmas", "Batteries.Data.Nat.Bisect"),
+    ArenaBClass(3, "Balanced red-black tree invariants",
+                ("Batteries.Recycling.RBTree.Lemmas", "Batteries.Recycling.RBTree.WF",
+                 "Batteries.Recycling.RBTree.Alter"),
                 "Mathlib.Data.Int.ModEq"),
-    ArenaBClass(4, "Fixed-width shifts, bytes & conversions",
-                ("Batteries.Data.BitVec.Lemmas", "Batteries.Data.UInt", "Batteries.Data.ByteArray"),
-                "Mathlib.Data.ZMod.Defs"),
-    ArenaBClass(5, "Interval, Fin & order reasoning",
-                ("Batteries.Data.Fin.Lemmas", "Batteries.Classes.Order", "Batteries.Data.Fin.Fold"),
+    ArenaBClass(4, "Bounded-index Fin & interval arithmetic",
+                ("Batteries.Data.Fin.Lemmas", "Batteries.Data.Fin.Fold", "Batteries.Data.Fin.Coding"),
                 "Mathlib.Order.Interval.Finset.Nat"),
+    ArenaBClass(5, "List permutation & structural equivalences",
+                ("Batteries.Data.List.Perm", "Batteries.Data.List.Interleave", "Batteries.Data.List.Count"),
+                "Mathlib.Data.ZMod.Defs"),
 )
 
 

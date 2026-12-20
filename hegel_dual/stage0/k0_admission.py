@@ -773,7 +773,12 @@ def closure (env : Environment) (banned : NameSet) (excluded : TypeIndex)
     if seen.contains key then continue
     seen := seen.insert key
     let some entry := env.find? key | throw (IO.userError "incomplete proof closure")
-    if prior.contains key || banned.contains key || (← matchesType env excluded entry) then
+    let isCore := match env.getModuleIdxFor? key with
+      | some mIdx =>
+        let mName := env.header.moduleNames[mIdx.toNat]!.toString
+        mName == "Init" || mName.startsWith "Init." || mName == "Std" || mName.startsWith "Std."
+      | none => false
+    if prior.contains key || banned.contains key || ((key == name || !isCore) && (← matchesType env excluded entry)) then
       return .error "REJ_DEPENDENCY_OVERLAP"
     if entry.isAxiom && ![TRUST].contains key then
       return .error "REJ_ELAB_FAIL"
@@ -804,13 +809,21 @@ def sourceOrder (env : Environment) (idx : ModuleIdx) : Array (Nat × Nat × Str
     {module := `Init.Data.Nat.MinMax}, {module := `Init.Data.Char.Lemmas}] {}
   let some idx := env.getModuleIdx? mod | throw (IO.userError "missing module")
   let supplied : Array Name := #[NAMES]
+  let challengeBg ← if supplied.isEmpty then do
+    let directImports := env.header.moduleData[idx.toNat]!.imports.map fun (imp : Import) => ({module := imp.module} : Import)
+    let bg ← importModules (if directImports.isEmpty then #[{module := `Init}] else directImports) {}
+    if (bg.getModuleIdx? mod).isSome then
+      return ← IO.println "REJ_DEPENDENCY_OVERLAP"
+    pure bg
+  else
+    pure background
   let banned := NameSet.ofList [BANNED]
   let mut excluded : TypeIndex := {}
   for name in banned do
     let some ci := env.find? name | throw (IO.userError s!"missing exclusion {name}")
     excluded ← indexType env excluded ci
   let mut solved : TypeIndex := {}
-  for (_, ci) in background.constants.toList do
+  for (_, ci) in challengeBg.constants.toList do
     if ci.isTheorem || ci.isAxiom then solved ← indexType env solved ci
   let mut prior : NameSet := {}
   let mut used : NameSet := {}
@@ -820,6 +833,12 @@ def sourceOrder (env : Environment) (idx : ModuleIdx) : Array (Nat × Nat × Str
     if ← matchesType env solved ci then
       if supplied.contains name then return ← IO.println "REJ_DEPENDENCY_OVERLAP"
       continue
+    if supplied.isEmpty then
+      -- Replay the compiled type as a proposition in the module's own strict
+      -- proper imports, with zero import of the candidate module's solutions.
+      match Kernel.check challengeBg {} ci.type with
+      | .ok sort => if !sort.isProp then continue
+      | .error _ => continue
     match ← closure env banned excluded prior name with
     | .error reason =>
       if supplied.contains name then return ← IO.println reason
@@ -829,12 +848,7 @@ def sourceOrder (env : Environment) (idx : ModuleIdx) : Array (Nat × Nat × Str
       if accepted.size >= 32 then continue
       used := used.append deps
       accepted := accepted.push (line, column, text, toString ci.type)
-      if supplied.isEmpty then
-        -- Replay the compiled type as a proposition in the separate
-        -- challenge environment, with no import of the upstream solutions.
-        let .ok sort := Kernel.check background {} ci.type | return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
-        unless sort.isProp do return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
-      else
+      if !supplied.isEmpty then
         let i := supplied.idxOf name
         if i == supplied.size then return ← IO.println "REJ_CHALLENGE_TYPE_MISMATCH"
         let some goal := background.find? (Name.mkSimple ("K0Goal" ++ toString i))

@@ -841,16 +841,16 @@ def test_k0_arena_a_first_eligible_replacement_or_hold():
 def test_p1_02_frozen_external_catalog_and_fixed_reserves():
     code = catalog.AdmissionCode
     frozen = (
-        ("Batteries.Data.Vector.Lemmas", "Batteries.Data.List.Lemmas", "Batteries.Data.Array.Scan",
+        ("Batteries.Data.Vector.Lemmas", "Batteries.Data.BinaryHeap.Lemmas", "Batteries.Data.Array.Scan",
          "Mathlib.Data.List.GetD"),
-        ("Batteries.Data.AssocList.Lemmas", "Batteries.Recycling.RBTree.Lemmas",
-         "Batteries.Data.BinaryHeap.Lemmas", "Mathlib.Data.Finmap"),
-        ("Batteries.Data.Nat.Lemmas", "Batteries.Data.Nat.Bitwise.Lemmas",
-         "Batteries.Data.Nat.Bisect", "Mathlib.Data.Int.ModEq"),
-        ("Batteries.Data.BitVec.Lemmas", "Batteries.Data.UInt", "Batteries.Data.ByteArray",
-         "Mathlib.Data.ZMod.Defs"),
-        ("Batteries.Data.Fin.Lemmas", "Batteries.Classes.Order", "Batteries.Data.Fin.Fold",
+        ("Batteries.Data.AssocList.Lemmas", "Batteries.Data.PairingHeap",
+         "Batteries.Data.BinomialHeap.Basic", "Mathlib.Data.Finmap"),
+        ("Batteries.Recycling.RBTree.Lemmas", "Batteries.Recycling.RBTree.WF",
+         "Batteries.Recycling.RBTree.Alter", "Mathlib.Data.Int.ModEq"),
+        ("Batteries.Data.Fin.Lemmas", "Batteries.Data.Fin.Fold", "Batteries.Data.Fin.Coding",
          "Mathlib.Order.Interval.Finset.Nat"),
+        ("Batteries.Data.List.Perm", "Batteries.Data.List.Interleave", "Batteries.Data.List.Count",
+         "Mathlib.Data.ZMod.Defs"),
     )
     for family, names in zip(catalog.ARENA_B_CLASSES, frozen, strict=True):
         assert family.primary_modules == names[:3] and family.reserve_module == names[-1]
@@ -1633,7 +1633,7 @@ def Local.wrapper (n : Nat) : n ≤ n + 100 := by
 theorem Sample.transitive : ∀ n : Nat, n ≤ n + 101 :=
   fun n => Nat.le_trans (Local.wrapper n) (Nat.le_succ _)
 theorem Sample.direct : ∀ n : Nat, n ≤ n + 102 :=
-  fun n => Nat.le_trans (Nat.le_of_eq (Nat.add_zero n).symm) (Nat.le_add_right n _)
+  fun n => Nat.le_trans (Nat.le_of_eq (Nat.zero_max n).symm) (Nat.le_add_right n _)
 theorem Sample.duplicate : ∀ n : Nat, n ≤ n + 2 := fun n => Nat.le_add_right n _
 theorem Sample.depends : ∀ n : Nat, n ≤ n + 18 :=
   fun n => Nat.le_trans (Sample.p17 n) (Nat.le_succ _)
