@@ -12,6 +12,7 @@ import json
 import os
 import random
 import stat
+import sys
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
@@ -135,8 +136,9 @@ class SingleWriterStage0Authority:
         if initial is not None and type(initial) is not CoreState:
             raise ValueError("expected an initial CoreState")
         directory = DEFAULT_STAGE0_LOCK_ROOT if lock_dir is None else Path(lock_dir).absolute()
+        test_id = os.environ.get("PYTEST_CURRENT_TEST", "").strip()
         if directory != DEFAULT_STAGE0_LOCK_ROOT and not (
-                allow_test_lock_dir is True and "PYTEST_CURRENT_TEST" in os.environ):
+                allow_test_lock_dir is True and "pytest" in sys.modules and "::" in test_id):
             raise ValueError("custom lock roots are for isolated tests only")
         self._cost_plan = replace(cost_plan)
         self._plan_digest = canonical_semantic_hash(self._cost_plan)

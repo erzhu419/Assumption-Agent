@@ -61,6 +61,7 @@ def _stage0_contract(experiment_id, blocks=("a", "b"), j=1):
 # ownership until the other interpreter reports refusal, even on a slow host.
 _STAGE0_RACER = """
 import json, os, sys, time
+import pytest
 from fractions import Fraction
 from pathlib import Path
 from hegel_dual.controls.flat_exact import _ledgers
@@ -289,6 +290,7 @@ def test_p0_02_lock_and_tombstone_survive_rotation(tmp_path, monkeypatch, target
     # Use a fresh interpreter so the permanent registration is the only barrier.
     probe = """
 import sys
+import pytest
 from pathlib import Path
 from hegel_dual.stage0.authority import SingleWriterOwnershipError, SingleWriterStage0Authority
 try:
@@ -308,6 +310,26 @@ def test_p0_02_custom_root_rejected_outside_pytest(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="isolated tests"):
         _writer(d, tmp_path / "alternate")
     assert not (tmp_path / "alternate").exists()
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "")
+    with pytest.raises(ValueError, match="isolated tests"):
+        _writer(d, tmp_path / "alternate")
+    # Non-pytest subprocesses cannot unlock custom roots with empty or spoofed env vars.
+    probe = """
+import sys
+from pathlib import Path
+from hegel_dual.stage0.authority import SingleWriterStage0Authority
+try:
+    SingleWriterStage0Authority(sys.argv[1], lock_dir=Path(sys.argv[2]), allow_test_lock_dir=True)
+except ValueError as exc:
+    assert "isolated tests" in str(exc)
+else:
+    raise AssertionError("custom lock dir accepted without pytest loaded")
+"""
+    for env_val in ("", "spoof::test"):
+        env = {**os.environ, "PYTEST_CURRENT_TEST": env_val}
+        subprocess.run([sys.executable, "-B", "-W", "error", "-c", probe, d.experiment_id,
+                        str(tmp_path / "spoof")], check=True, timeout=10, env=env)
+        assert not (tmp_path / "spoof").exists()
 
 
 @pytest.mark.parametrize(("damage", "reason"), [
@@ -1226,23 +1248,51 @@ def test_p2_02_all_reserve_roster_rejects_fabricated_or_incomplete_receipts(tmp_
     code = catalog.AdmissionCode
     log = catalog.AppendOnlyAdmissionLog(tmp_path / "screening.jsonl")
 
-    def screen(candidate, claimed):
+    # Manually appended ELIG_PASS records without actual screening cannot verify a roster.
+    def forged_screen(candidate, claimed):
         passed = candidate.rank == 4
         result = code.ELIG_PASS if passed else code.REJ_UNAVAILABLE
         row = log.append(candidate.module, "https://example.invalid/archive", "a" * 64 if passed else None,
                          42 if passed else None, result, tag=candidate.tag)
         return catalog._screened(candidate, (row,), code=result, family=catalog.FamilyLineage(candidate.module))
 
-    roster = catalog.select_arena_b(screen)
-    assert len(roster.attempts) == 20 and len(admission.assign_outer_folds(roster)) == 5
+    forged = catalog.select_arena_b(forged_screen)
+    assert len(forged.attempts) == 20 and not forged.verified
+    with pytest.raises(ValueError, match="unverified"):
+        admission.assign_outer_folds(forged)
+
+    # Real screen_arena_b on five synthetic Mathlib reserves authenticates the roster.
+    real_log = catalog.AppendOnlyAdmissionLog(tmp_path / "real_reserve.jsonl")
+    rev = "a" * 40
+    dep = tmp_path / "batteries_dep.zip"
+    with zipfile.ZipFile(dep, "w") as release:
+        release.writestr(f"batteries-{rev}/Batteries/Sample.lean", "import Init\n")
+    dep_pin = sha256(dep.read_bytes()).hexdigest()
+
+    def real_screen(candidate, claimed):
+        if candidate.rank != 4:
+            row = real_log.append(candidate.module, "https://example.invalid/primary", None, None,
+                                  code.REJ_UNAVAILABLE, tag=candidate.tag)
+            return catalog._screened(candidate, (row,), code=code.REJ_UNAVAILABLE)
+        archive = tmp_path / f"reserve-{candidate.class_rank}.zip"
+        _, module = _upstream_examples()
+        module = module.replace("Sample.p", f"R{candidate.class_rank}.p")
+        digest = _synthetic_checkout(archive, module, candidate=candidate,
+                                     manifest={"packages": [{"name": "batteries", "rev": rev}]})
+        return _verified_formal(candidate, archive, digest, real_log, claimed=claimed,
+                                extra_package_archives={"batteries": (dep, dep_pin)})
+
+    roster = catalog.select_arena_b(real_screen)
+    assert len(roster.attempts) == 20 and roster.verified and len(admission.assign_outer_folds(roster)) == 5
     assert all(c.rank == 4 for c in roster.selected)
     assert all(r.code == code.ELIG_PASS for group in roster.receipts for r in group)
     (first,), *remaining = roster.receipts
-    empty = log.append(first.source, first.url, first.sha256, 0, code.ELIG_PASS, tag=first.tag)
-    wrong = log.append("Other.Module", first.url, first.sha256, 1, code.ELIG_PASS, tag=first.tag)
-    fetched = log.append(first.source, first.url, first.sha256, 1, code.FETCH_OK, tag=first.tag)
+    empty = real_log.append(first.source, first.url, first.sha256, 0, code.ELIG_PASS, tag=first.tag)
+    wrong = real_log.append("Other.Module", first.url, first.sha256, 1, code.ELIG_PASS, tag=first.tag)
+    fetched = real_log.append(first.source, first.url, first.sha256, 1, code.FETCH_OK, tag=first.tag)
+    manual = real_log.append(first.source, first.url, first.sha256, first.bytes, code.ELIG_PASS, tag=first.tag)
     for bad in (None, replace(first, sha256=None, bytes=None), replace(first, sha256="x" * 64),
-                replace(first, bytes=True), replace(first, bytes=[]), empty, wrong, fetched):
+                replace(first, bytes=True), replace(first, bytes=[]), empty, wrong, fetched, manual):
         object.__setattr__(roster, "receipts", ((bad,), *remaining))
         assert not roster.verified
         with pytest.raises(ValueError, match="unverified"):
@@ -1631,13 +1681,24 @@ theorem Sample.transitive : ∀ n : Nat, n ≤ n + 101 :=
   fun n => Nat.le_trans (Local.wrapper n) (Nat.le_succ _)
 theorem Sample.duplicate.{w, v} : ∀ (_ : Type v) (_ : Type w) (n : Nat), n ≤ n + 50 :=
   fun _ _ n => Nat.le_add_right n _
+theorem Sample.ghostMax.{u} : (let _ghost := Type u; ∀ n : Nat, Max.max n 0 = n) := Nat.max_zero
+theorem Sample.ghostSolved.{u} : (let _ghost := Type u; ∀ n : Nat, n ≤ n) := fun _ => Nat.le.refl
+def Local.ghostAdd.{u} : (let _ghost := Type u; ∀ n : Nat, n + 0 = n) := fun _ => rfl
+def Local.ghostWrap (n : Nat) : n ≤ n + 105 :=
+  Nat.le_trans (Nat.le_of_eq (Local.ghostAdd.{0} n).symm) (Nat.le_add_right n _)
+theorem Sample.ghostTransitive : ∀ n : Nat, n ≤ n + 106 :=
+  fun n => Nat.le_trans (Local.ghostWrap n) (Nat.le_succ _)
 """
     digest = _synthetic_checkout(archive, module)
     auto = _verified_formal(candidate, archive, digest, log)
     assert auto.code == catalog.AdmissionCode.ELIG_PASS, log.path.read_text()
     assert auto.selected_decls == goals.keys()
-    for name, proposition in (("max", "∀ n : Nat, max n 0 = n"), ("solved", "∀ n : Nat, n ≤ n"),
-                              ("transitive", "∀ n : Nat, n ≤ n + 101"), ("duplicate", goals["Sample.generic"])):
+    for name, proposition in (
+        ("max", "∀ n : Nat, max n 0 = n"), ("solved", "∀ n : Nat, n ≤ n"),
+        ("transitive", "∀ n : Nat, n ≤ n + 101"), ("duplicate", goals["Sample.generic"]),
+        ("ghostMax", "∀ n : Nat, max n 0 = n"), ("ghostSolved", "∀ n : Nat, n ≤ n"),
+        ("ghostTransitive", "∀ n : Nat, n ≤ n + 106"),
+    ):
         supplied = {**goals, f"Sample.{name}": proposition}
         denied = _verified_formal(candidate, archive, digest, log, challenges=supplied)
         assert denied.code == catalog.AdmissionCode.REJ_DEPENDENCY_OVERLAP, name

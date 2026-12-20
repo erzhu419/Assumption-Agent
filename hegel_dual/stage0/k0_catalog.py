@@ -46,6 +46,7 @@ class _IssuedReceipt:
 # Keep issuance independent of caller-controlled record fields. Entries expire
 # with the receipt. A fresh interpreter can still replay the durable log.
 _ISSUED_RECEIPTS = WeakValueDictionary()
+_SCREENING_VALIDATOR = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,7 +407,9 @@ class RosterDecision:
             if not _matches_attempt(source, AdmissionCode.ELIG_PASS, group):
                 return False
             if any(type(r.sha256) is not str or not re.fullmatch("[0-9a-f]{64}", r.sha256)
-                   or type(r.bytes) is not int or r.bytes <= 0 for r in group):
+                   or type(r.bytes) is not int or r.bytes <= 0
+                   or _SCREENING_VALIDATOR is None or not _SCREENING_VALIDATOR(source, r)
+                   for r in group):
                 return False
         return True
 

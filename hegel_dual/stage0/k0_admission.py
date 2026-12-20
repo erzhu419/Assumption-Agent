@@ -29,11 +29,12 @@ from statistics import median
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from weakref import WeakValueDictionary
 
 from ..adapters import lean435_verifier as lean
 from ..core.betting import alpha_spend
 from ..core.schema import canonical_semantic_hash, exact
-from . import CostPlan, _exact_loss
+from . import CostPlan, _exact_loss, k0_catalog as _k0_catalog
 from .k0_catalog import (
     ARENA_A_SOURCES, ARENA_B_CLASSES, DEFERRED_LARGE_ASSET_NEEDS_REMOTE_OR_APPROVAL, MATHLIB_REPO,
     AdmissionCode, AdmissionRecord, AppendOnlyAdmissionLog, ArenaASource, ArenaBCandidate,
@@ -42,6 +43,37 @@ from .k0_catalog import (
 
 MAX_LOCAL_BYTES = 1_073_741_824
 _CHUNK = 1024 * 1024
+_SCREENED_ELIG_RECORDS = WeakValueDictionary()
+
+
+def _source_key(source):
+    if isinstance(source, ArenaASource):
+        return ("A", source.rank, source.name, source.version)
+    if isinstance(source, ArenaBCandidate):
+        return ("B", source.class_rank, source.rank, source.module, source.repository, source.tag)
+    return None
+
+
+def _authorize_screened_records(source, records):
+    key = _source_key(source)
+    if key is None:
+        return
+    for row in records:
+        if type(row) is AdmissionRecord and row.code == AdmissionCode.ELIG_PASS:
+            _SCREENED_ELIG_RECORDS[(key, row._identity())] = row
+
+
+def _is_authenticated_screening(source, record):
+    key = _source_key(source)
+    if key is None or type(record) is not AdmissionRecord or record.code != AdmissionCode.ELIG_PASS:
+        return False
+    try:
+        return _SCREENED_ELIG_RECORDS.get((key, record._identity())) is record
+    except TypeError:
+        return False
+
+
+_k0_catalog._SCREENING_VALIDATOR = _is_authenticated_screening
 
 
 @dataclass(frozen=True)
@@ -521,6 +553,8 @@ def screen_arena_a(source: ArenaASource, assets: Mapping[str, Path], *, license_
     def finish(code, bundles=()):
         records = tuple(log.append(source.name, url, raw.get(url), sizes.get(url), code,
                                    tag=source.version) for url in sorted(assets))
+        if code == AdmissionCode.ELIG_PASS:
+            _authorize_screened_records(source, records)
         return _screened(source, records, code=code, bundles=bundles)
 
     try:
@@ -673,22 +707,38 @@ import Lean.Util.CollectLevelParams
 import Lean.Util.FoldConsts
 open Lean
 
--- Proof-only universes do not distinguish propositions. Rename the universes
--- used in each expression in deterministic order of first occurrence.
+-- Unfold all local let-bindings so ghost universe references inside proposition
+-- terms cannot alter collected universes or bypass definitional equivalence.
+partial def stripLets : Expr → Expr
+  | .letE _ _ v b _ => stripLets (b.instantiate1 (stripLets v))
+  | .forallE n d b bi => .forallE n (stripLets d) (stripLets b) bi
+  | .lam n d b bi => .lam n (stripLets d) (stripLets b) bi
+  | .app f a => .app (stripLets f) (stripLets a)
+  | .mdata _ e => stripLets e
+  | .proj s i e => .proj s i (stripLets e)
+  | e => e
+
+-- Proof-only and let-bound ghost universes do not distinguish propositions.
+-- Rename the universes used in each cleaned expression in deterministic order.
 def canonicalType (params : List Name) (ty : Expr) : Nat × Expr :=
-  let used := (collectLevelParams {} ty).params
+  let clean := stripLets ty
+  let used := (collectLevelParams {} clean).params
   let levels := params.map fun p =>
     let i := used.idxOf p
     if i < used.size then Level.param (Name.mkSimple s!"_k0u{i}") else Level.zero
-  (used.size, ty.instantiateLevelParams params levels)
+  (used.size, clean.instantiateLevelParams params levels)
+
+def zeroType (params : List Name) (ty : Expr) : Expr :=
+  let clean := stripLets ty
+  clean.instantiateLevelParams params (params.map fun _ => Level.zero)
 
 def equivalent (env : Environment) (a b : Expr) : IO Bool := do
   let .ok equal := Kernel.isDefEq env {} a b | throw (IO.userError "defeq failed")
   return equal
 
--- Index by kernel weak head normal form so reducible aliases share a bucket.
--- Only inspect closed expressions outside binders.
-abbrev TypeKey := Nat × Bool × Option Name
+-- Index by kernel weak head normal form at ground universe level 0 so reducible
+-- aliases and redundant universe parameters always share a bucket.
+abbrev TypeKey := Bool × Option Name
 abbrev TypeIndex := Std.HashMap TypeKey (List Expr)
 
 def whnf (env : Environment) (ty : Expr) : IO Expr := do
@@ -696,10 +746,10 @@ def whnf (env : Environment) (ty : Expr) : IO Expr := do
   return e
 
 def indexedType (env : Environment) (ci : ConstantInfo) : IO (TypeKey × Expr) := do
-  let (arity, expr) := canonicalType ci.levelParams ci.type
+  let expr := zeroType ci.levelParams ci.type
   let ty ← whnf env expr
   let head ← if ty.isForall then whnf env ty.bindingDomain! else pure ty
-  return ((arity, ty.isForall, head.getAppFn.constName?), expr)
+  return ((ty.isForall, head.getAppFn.constName?), expr)
 
 def indexType (env : Environment) (types : TypeIndex) (ci : ConstantInfo) : IO TypeIndex := do
   let (key, ty) ← indexedType env ci
@@ -975,6 +1025,8 @@ def screen_arena_b(candidate: ArenaBCandidate, archive: Path, *, expected_sha256
                                  transitive_used_consts=sorted(family.transitive_used_consts),
                                  challenge_receipts=receipts))
     record = log.append(candidate.module, url, digest, size, code, tag=candidate.tag, detail=detail)
+    if code == AdmissionCode.ELIG_PASS:
+        _authorize_screened_records(candidate, (record,))
     return _screened(candidate, (record,), code=code, bundles=bundles, challenge_receipts=receipts, family=family)
 
 
