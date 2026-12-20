@@ -23,6 +23,40 @@ def offline_pins():
     solver._offline()
 
 
+def _reference_vector_6_v2(visible):
+    """Build the shared nodes of the fixture type in left-to-right postorder."""
+    nodes = []
+
+    def node(*fields):
+        nodes.append(list(fields))
+        return len(nodes) - 1
+
+    def app(fn, arg):
+        return node("app", fn, arg)
+
+    # ∀ i : Inhabited Nat, (@default Nat _ = @default Nat _) ∧ ...
+    nat_level = ["succ", 0]
+    inhabited = node("const", "Inhabited", [nat_level])
+    nat = node("const", "Nat", [])
+    inhabited_nat = app(inhabited, nat)
+    conjunction = node("const", "And", [])
+    eq_nat = app(node("const", "Eq", [nat_level]), nat)
+    default_nat = app(app(node("const", "Inhabited.default", [nat_level]), nat),
+                      {"tag": "INST", "class_type": inhabited_nat})
+    lhs = app(app(eq_nat, default_nat), default_nat)
+    and_lhs = app(conjunction, lhs)
+
+    # ∀ β : Type visible, β = β. Eq's level is one above the sort of β.
+    level = ["succ", visible]
+    ty = node("sort", level)
+    eq_ty = app(node("const", "Eq", [["succ", level]]), ty)
+    beta = node("bvar", 0)
+    rhs = node("forall", "default", ty, app(app(eq_ty, beta), beta))
+    root = node("forall", "default", inhabited_nat, app(and_lhs, rhs))
+    assert root == 20 and len(nodes) == 21
+    return {"v": "m14-norm-stmt-v2", "expr": root, "nodes": nodes}
+
+
 def test_v2_hidden_levels_and_binder_identity():
     # Both hidden occurrences share r, which consumes exactly one position.
     fixtures = """
@@ -63,8 +97,19 @@ theorem scopeB (x : Nat) : (let y := x; (fun z : Nat => z = z) y) := rfl
     instances = [n[2] for n in gap["nodes"] if n[0] == "app" and isinstance(n[2], dict)]
     assert len(instances) == 1 and instances[0]["tag"] == "INST"
     assert gap["nodes"][instances[0]["class_type"]][0] == "app"
-    assert digests["gap"] == "30d2984b1239a2ab3f5a27acb860b3d93b8c6d29d0f2e915dbef0018f91af6e3"
-    assert digests["noGap"] == "7e0672f588baf6458a411a9f6641abc076583ccd6bd98b179ba597f05cfb147f"
+    by_name = {row["name"]: row for row in rows}
+    for visible, pinned, cases in (
+        ("u_1", "30d2984b1239a2ab3f5a27acb860b3d93b8c6d29d0f2e915dbef0018f91af6e3", ("gap", "renamed")),
+        ("u_0", "7e0672f588baf6458a411a9f6641abc076583ccd6bd98b179ba597f05cfb147f", ("noGap",)),
+    ):
+        reference = _reference_vector_6_v2(visible)
+        canonical = json.dumps(reference, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        digest = sha256(canonical.encode("ascii")).hexdigest()
+        assert digest == pinned
+        for name in cases:
+            row = by_name[name]
+            assert row["norm_stmt"] == reference
+            assert row["norm_stmt_sha256"] == digest
 
 
 def _packing_config(name, stratum="S1", tag="primary", kind="HD_HARDER"):
@@ -945,6 +990,28 @@ def _certify_public_p(header, prelude, goal, originals=_CUT_ORIGINALS):
         expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
 
 
+def _refuted_cut(t, header, prelude, originals, world, decl, refute, *, carrier_count,
+                 forbidden=_CUT_FORBIDDEN):
+    deleted = t.prefix + t.conclusion
+    ok, ref, info = lean.kernel.verify_whole_refutation(
+        header, deleted, refute, decl_name=decl, decl_version="deleted-v0", world_id=world,
+        prelude_decls=prelude)
+    assert ok, info
+    p = lean.verify_p_cut_target_roundtrip(
+        header, prelude, deleted, ref.target_digest, family_orig_names=originals,
+        expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
+    w = lean.verify_w_environment_isolation(
+        p, carrier_count=carrier_count, family_forbidden_modules=forbidden)
+    return ref, w
+
+
+def _client(p, name, goal, args, finish="exact viaRepair"):
+    target = lean.target_digest_v2(p.header, p.prelude_decls, goal, family_orig_names=p.originals)
+    return lean.M3ClientV2(
+        name, goal, target, p.prelude_decls, args, finish, header=p.header,
+        expected_cut_digest=lean.m3_v2_env_digest("L", p.header, p.prelude_decls))
+
+
 def test_ordered_predecessor_roundtrip_is_stronger_than_direct_imports_only():
     header = "import Mathlib.Data.Nat.Defs"
     target = "(default : Bool) = true"
@@ -986,12 +1053,68 @@ def test_p_roundtrip_checks_expected_level_params():
             lean.verify_p_cut_target_roundtrip(header, "", target, digest, expected_level_params=levels, **kwargs)
 
 
-def test_interleaved_premise_cannot_capture_a_later_value_binder():
+def test_interleaved_premise_cannot_refer_to_an_unbound_name():
     variables = (("x", "Nat"), ("y", "Nat"))
-    with pytest.raises(ValueError, match="Interleaved premise captures later value binder"):
-        lean.TelescopeV2(variables, ("x = y",), "y ≠ 0", premise_positions=(1,))
+    unbound = lean.TelescopeV2(variables, ("x = y",), "y ≠ 0", premise_positions=(1,))
+    with pytest.raises(ValueError, match="unknown identifier 'y'"):
+        _certify_public_p("", "", unbound.prefix + unbound.conclusion)
     t = lean.TelescopeV2(variables, ("x = 0",), "y = 0", premise_positions=(1,))
     assert t.prefix == "∀ (x : Nat), (x = 0) → ∀ (y : Nat), "
+
+
+# Noncomputable definitions avoid unsafe compiler auxiliaries in the replayed cut.
+@pytest.mark.parametrize("prelude,premise,outer,binder,value,hp", [
+    ("noncomputable def s : Set Nat := ∅", "x ∈ sᶜ", "x ∈ _root_.sᶜ", ("s", "Set Nat"), "Set.univ",
+     "(by intro h; exact h)"),
+    ("", "x = Nat.zero", "x = Nat.zero", ("zero", "Nat"), "7", "rfl"),
+    ("noncomputable def x' : Nat := 0", "x = x'", "x = _root_.x'", ("x'", "Nat"), "7", "rfl"),
+], ids=["postfix", "qualified", "primed"])
+def test_interleaved_premise_scope_through_admission(prelude, premise, outer, binder, value, hp):
+    header = "import Mathlib.Data.Finset.Basic"
+    decl, world, originals = "m3_decl_P001_H", "scope", ("origH", "origL")
+    t = lean.TelescopeV2(
+        (("x", "Nat"), binder, ("y", "Nat")), (premise, "x = 0"),
+        f"y ≠ 0 ∧ x = 0 ∧ ({outer})", premise_positions=(1, 3))
+    refute = f"intro h\nexact (h 0 {hp} {value} 0 rfl).1 rfl"
+    ref, w = _refuted_cut(t, header, prelude, originals, world, decl, refute, carrier_count=0)
+    clients = []
+    for i in (1, 2):
+        goal = f"({i} : Nat) ≠ 0 ∧ (0 : Nat) = 0 ∧ ((fun x : Nat => {outer}) 0)"
+        clients.append(_client(w.p, f"client_{i}", goal, (f"0 {hp} {value} {i} rfl (by decide)",)))
+
+    # Every witness uses x = 0. Capturing the later Set.univ or 7 would make
+    # the first premise false. The last coordinate proves tuple distinctness.
+    distinct = "Or.inr (Or.inr (by decide))"
+    task = lean.M3AdmissionV2(
+        w, t, world, decl, f"y ≠ 0 ∧ ({outer})",
+        f"exact ⟨0, {hp}, {value}, 1, rfl, Nat.one_ne_zero, trivial⟩",
+        f"exact ⟨1, {value}, 1, Nat.one_ne_zero, fun h => Nat.one_ne_zero h.2.1⟩",
+        ("0", value, "0"), tuple(("0", value, str(i)) for i in (1, 2, 3)), ref, refute, tuple(clients),
+        domain_proof="intros; tauto",
+        negative_proof=f"exact ⟨⟨{hp}, rfl⟩, fun h => h.1 rfl, fun h => h rfl⟩",
+        positive_proofs=tuple(f"exact ⟨⟨{hp}, rfl⟩, by decide{(', ' + distinct) * i}⟩" for i in range(3)))
+    kwargs = dict(family_orig_names=originals, guard="y ≠ 0",
+                  proof_body="intro x hp z y hx hy\nexact ⟨hy, hx, hp⟩")
+    result = lean.verify_m3_v2_16op_admission(task, **kwargs)
+    assert result["ok"], (result["reason"], result["operations"][-1])
+    assert result["actual_lean_checks"] == 16
+
+    if binder[0] == "s":
+        # The old hoisted domain admits this guard. At x = 0, s = univ,
+        # y = 1 the true premise holds but the guard's local membership fails.
+        wrong = "y ≠ 0 ∧ x ∈ sᶜ"
+        h = "(x ∈ sᶜ) ∧ (x = 0)"
+        hoisted = f"∀ {t.binders}, (({h}) ∧ (y ≠ 0)) ↔ (({h}) ∧ ({wrong}))"
+        scoped = f"{t.prefix}((y ≠ 0) ↔ ({wrong}))"
+        counterexample = (f"constructor\n· {task.domain_proof}\n· intro h\n"
+                          f"  exact ((h 0 {hp} Set.univ 1 rfl).mp Nat.one_ne_zero).2 trivial")
+        ok, _, info = lean.v1.verify_m3_positive_multi(
+            header, f"({hoisted}) ∧ ¬ ({scoped})", counterexample,
+            prelude_decls=prelude, family_orig_names=originals)
+        assert ok, info
+        bad = lean.verify_m3_v2_16op_admission(replace(task, original_guard=wrong), **kwargs)
+        assert not bad["ok"] and bad["reason"] == "domain_mismatch"
+        assert bad["layer"] == "L4.domain" and bad["actual_lean_checks"] == 5
 
 
 def test_implicit_and_interleaved_telescope_must_roundtrip():
@@ -1005,6 +1128,19 @@ def test_implicit_and_interleaved_telescope_must_roundtrip():
             lean.verify_p_cut_target_roundtrip(
                 "", "", altered.prefix + altered.conclusion, p.expected_type_digest,
                 family_orig_names=p.originals, expected_env_digest=p.env_digest)
+
+
+def test_interleaved_concrete_prefixes_with_universe_and_repeated_position():
+    t = lean.TelescopeV2(
+        (("x", "α"), ("y", "α")), ("(default : α) = default", "x = default", "x = x"),
+        "y ≠ default", "{α : Type u} [Inhabited α]", binder_kinds=("implicit", "strictImplicit"),
+        premise_positions=(0, 1, 1))
+    p = _certify_public_p("universe u", "", t.prefix + t.conclusion)
+    w = lean.verify_w_environment_isolation(p, carrier_count=1, family_forbidden_modules=_CUT_FORBIDDEN)
+    assert w.tier == "W0_P" and w.carriers == ("Nat",)
+    extra, goal = t.concrete_premises_and(w.arguments, t.conclusion, ("0", "1"))
+    receipt = lean._positive(lean._concrete_env(w), goal, "decide +kernel", 25, extra=extra)
+    assert receipt["ok"], receipt
 
 
 @pytest.mark.parametrize("target,error", [
@@ -1194,31 +1330,26 @@ def test_stale_nonce_rejected_even_for_identical_kernel_target(monkeypatch):
             expected_env_digest=lean.m3_v2_env_digest("P", "", ""))
 
 
-def _v2_task(extended):
+def _v2_task(extended, *, extra_prelude=""):
     # Only ULift has explicit local evidence in P. A Field instance enables
     # the first registered concrete specialization in the public W3 extension.
     header = ("import Mathlib.Algebra.Order.Field.Basic" if extended
               else "import Mathlib.Data.Nat.Defs\nuniverse u")
     prelude = ("""noncomputable instance fieldFact (α : Type) [f : Field α] :
   Fact (Nonempty (Field α) ∨ α = ULift.{0} Nat) := ⟨Or.inl ⟨f⟩⟩""" if extended else "")
+    if extra_prelude:
+        prelude += "\n" + extra_prelude
     parameters = ("{α : Type} [Inhabited α] [Fact (Nonempty (Field α) ∨ α = ULift.{0} Nat)]"
                   if extended else "{α : Type u} [Inhabited α]")
     t = lean.TelescopeV2((("x", "α"), ("y", "α")), ("x = y",), "y ≠ default", parameters)
-    deleted, decl, world = t.prefix + t.conclusion, "m3_decl_P001_H", "synthetic-world"
+    decl, world = "m3_decl_P001_H", "synthetic-world"
     originals = ("origH", "origL")
     lift = "ULift.{0} Nat" if extended else "ULift.{u} Nat"
     fact = " ⟨Or.inr rfl⟩" if extended else ""
     refute = (f"intro h\nexact @h ({lift}) ⟨ULift.up 0⟩{fact} "
               "(ULift.up 0) (ULift.up 0) rfl rfl")
-    ok, ref, info = lean.kernel.verify_whole_refutation(
-        header, deleted, refute, decl_name=decl, decl_version="deleted-v0", world_id=world,
-        prelude_decls=prelude)
-    assert ok, info
-    p = lean.verify_p_cut_target_roundtrip(
-        header, prelude, deleted, ref.target_digest, family_orig_names=originals,
-        expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
-    w = lean.verify_w_environment_isolation(
-        p, carrier_count=1, family_forbidden_modules=("Mathlib.Analysis.Matrix",))
+    ref, w = _refuted_cut(t, header, prelude, originals, world, decl, refute,
+                          carrier_count=1, forbidden=("Mathlib.Analysis.Matrix",))
     clients = []
     for i in (1, 2):
         if extended:
@@ -1228,10 +1359,7 @@ def _v2_task(extended):
         else:
             goal = f"({i} : Nat) ≠ default"
             args = f"Nat inferInstance {i} {i} rfl (by decide)"
-        target = lean.target_digest_v2(header, prelude, goal, family_orig_names=originals)
-        clients.append(lean.M3ClientV2(
-            f"client_{i}", goal, target, prelude, (args,), "exact viaRepair", header=header,
-            expected_cut_digest=lean.m3_v2_env_digest("L", header, prelude)))
+        clients.append(_client(w.p, f"client_{i}", goal, (args,)))
     inhabit = ("exact ⟨Rat, M3Instance0, M3Instance1, 1, 1, rfl, by decide, trivial⟩" if extended else
                "exact ⟨ULift.{u} Nat, ⟨ULift.up 0⟩, ULift.up 1, ULift.up 1, rfl, "
                "by intro h; exact Nat.one_ne_zero (congrArg ULift.down h), trivial⟩")
@@ -1247,6 +1375,34 @@ def _admit_v2(task, **kw):
     return lean.verify_m3_v2_16op_admission(
         task, family_orig_names=names, guard=task.original_guard,
         proof_body=proof + "\nexact fun hy => hx (h.trans hy)", **kw)
+
+
+def test_v2_w_rejects_changed_guard_after_p_inhabitance():
+    # The deleted target uses only the local Inhabited α. The proposed guard
+    # uses Inhabited Nat too, so it checks y in P but x in W at (x, y) = (1, 0).
+    task = _v2_task(True, extra_prelude=(
+        "noncomputable instance (priority := high) prefer [Field Rat] : Inhabited Nat := ⟨3⟩"))
+    w = task.witness_cut
+    assert w.tier == "W3_RAT_FIELD"
+    task = replace(
+        task, inhabit_in_w=False,
+        inhabit_tactics="exact ⟨ULift.{0} Nat, ⟨ULift.up 0⟩, ⟨Or.inr rfl⟩, ULift.up 1, ULift.up 1, "
+                        "rfl, by intro h; exact Nat.one_ne_zero (congrArg ULift.down h), trivial⟩",
+        domain_proof="intro α inst f x y\nconstructor <;> rintro ⟨rfl, h⟩ <;> exact ⟨rfl, h⟩")
+    result = lean.verify_m3_v2_16op_admission(
+        task, family_orig_names=w.p.originals, guard="(if (default : Nat) = 0 then y else x) ≠ default",
+        proof_body="intro α inst f x y h hx\nexact hx")
+    assert not result["ok"] and result["actual_lean_checks"] == 3
+    assert result["lean_ops"] == 16 and result["cost"] == 1.80
+    ops = result["operations"]
+    assert [(o["layer"], o["role"]) for o in ops] == [
+        ("L2.boundary", "P"), ("L2.inhabitance", "P"), ("L1.separation", "W")]
+    assert ops[1]["receipt"]["ok"]
+    assert ops[0]["receipt"]["boundary_digest"] == ops[1]["receipt"]["boundary_digest"]
+    rejected = ops[2]["receipt"]
+    assert rejected["reason"] == "boundary_mismatch" and rejected["boundary_is_prop"] is True
+    assert rejected["boundary_level_params"] == w.p.level_params
+    assert rejected["boundary_digest"] != ops[0]["receipt"]["boundary_digest"]
 
 
 @pytest.fixture(scope="module", params=(False, True), ids=["P", "P-W-L"])
@@ -1276,6 +1432,11 @@ def test_v2_admission(v2_task):
     if task.inhabit_in_w:
         assert w.probes == (("W0_P", ("Real",), False), ("W3_RAT_FIELD", ("Real",), True))
         assert w.carriers == ("Rat",) and len(w.instance_digests) == 2
+        for op in (3, 6, 8, 9, 10):
+            receipt = ops[op - 1]["receipt"]
+            assert receipt["boundary_is_prop"] is True
+            assert receipt["boundary_digest"] == ops[0]["receipt"]["boundary_digest"]
+            assert receipt["boundary_level_params"] == w.p.level_params
     else:
         assert w.tier == "W0_P" and w.carriers == ("Nat",)
         assert ops[6]["receipt"]["level_scope"] == lean.LevelScope.POLYMORPHIC
@@ -1300,6 +1461,69 @@ def test_v2_admission(v2_task):
             assert ctrl["receipt"]["env_digest"] == live["env_digest"]
             assert ctrl["receipt"]["receipt"]["target_digest"] == live["target_digest"]
             assert ctrl["receipt"]["expected_site_tokens"] == ("viaRepair",)
+
+
+def test_v2_regime_2_joint_admission():
+    header, world = "import Mathlib.Data.Nat.Defs", "m3_seq:S001:synthetic"
+    originals = ("orig_A", "orig_B", "orig_C")
+    a, b = "m3_decl_S001_A", "m3_decl_S001_B"
+
+    def admit(decl, excluded, *, prior_artifact=None, installed_artifacts=None):
+        # A excludes zero, B excludes one. Each joint client needs both conclusions.
+        t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = y",), f"y ≠ {excluded}")
+        refute = f"intro h\nexact h {excluded} {excluded} rfl rfl"
+        ref, w = _refuted_cut(t, header, "", originals, world, decl, refute, carrier_count=0)
+        clients = []
+        for i in (1, 2):
+            goal = f"({i} : Nat) ≠ 0"
+            args, finish = (f"{i} {i} rfl (by decide)",), "exact viaRepair"
+            if prior_artifact:
+                goal += f" ∧ ({i + 1} : Nat) ≠ 1"
+                args += (f"{i + 1} {i + 1} rfl (by decide)",)
+                finish = "exact And.intro viaRepair_A viaRepair_B"
+            clients.append(_client(w.p, f"c_{'AB' if prior_artifact else 'A'}{i}", goal, args, finish))
+        task = lean.M3AdmissionV2(
+            w, t, world, decl, f"x ≠ {excluded}", "exact ⟨2, 2, rfl, by decide, trivial⟩",
+            f"exact ⟨2, {excluded}, by decide, by decide⟩", (str(excluded),) * 2,
+            (("2", "2"), ("3", "3"), ("4", "4")), ref, refute, tuple(clients),
+            prior_artifact=prior_artifact)
+        result = lean.verify_m3_v2_16op_admission(
+            task, family_orig_names=originals, guard=task.original_guard,
+            proof_body="intro x y h hx\nexact fun hy => hx (h.trans hy)",
+            installed_artifacts=installed_artifacts)
+        ops = result["operations"]
+        assert result["ok"], (result["reason"], ops[-1])
+        assert result["lean_ops"] == result["actual_lean_checks"] == len(ops) == 16
+        assert result["cost"] == 1.80
+        assert [op["op"] for op in ops] == list(range(1, 17))
+        controls = (["L5.disabled_B", "L5.disabled_A"] if prior_artifact else
+                    ["L5.disabled_removed", "L5.disabled_stub"])
+        assert [op["layer"] for op in ops] == [
+            "L2.boundary", "L2.inhabitance", "L1.separation", "L3", "L4.domain", "L4.negative",
+            "L4.refutation", "L4.positive_1", "L4.positive_2", "L4.positive_3",
+        ] + ["L5.live", *controls] * 2
+        assert [op["role"] for op in ops] == ["P"] * 10 + ["L"] * 6
+        return result, clients
+
+    res_a, _ = admit(a, 0)
+    res_b, clients = admit(b, 1, prior_artifact=res_a["replacement"],
+                           installed_artifacts={a: res_a["installed_repair"]})
+    cut = lean.v1.M3LiveCut("", (res_a["installed_repair"], res_b["installed_repair"]))
+    env_digest_l = lean.m3_v2_env_digest("L", header, cut)
+    ids = {a: res_a["replacement"].artifact_id, b: res_b["replacement"].artifact_id}
+    for start, client in zip((10, 13), clients, strict=True):
+        live, off_b, off_a = (op["receipt"] for op in res_b["operations"][start:start + 3])
+        assert live["bound_artifact_ids"] == ids
+        assert live["live_dependencies"] == (a, b)
+        assert live["target_digest"] == client.expected_type_digest
+        assert live["env_digest"] == env_digest_l != client.expected_cut_digest
+        for control, token in ((off_b, "viaRepair_B"), (off_a, "viaRepair_A")):
+            failed = control["receipt"]
+            assert control["ok"] and control["reason"] == "site_verified"
+            assert control["expected_site_tokens"] == (token,)
+            assert not failed["ok"] and failed["target_verified"]
+            assert failed["target_digest"] == live["target_digest"]
+            assert control["env_digest"] == failed["env_digest"] == env_digest_l
 
 
 @pytest.mark.parametrize("op,reason", [(1, "invalid_boundary_or_vacuous"), (2, "unproved_inhabitance")])

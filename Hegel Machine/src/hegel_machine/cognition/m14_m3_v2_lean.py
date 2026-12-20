@@ -43,6 +43,7 @@ _M3_SHA = "e17ecda68269e1a41c1be629d1bf21f8602a499b183e406c1ae5df831da50623"
 _HELPER_SHA = "052aaf6de97361be2ca736907377e061bcf42bb8c32fe651ac1fde2d7005f29b"
 _NORM = "BPRR_M3V2_NORM_STMT_JSON: "
 _DIGEST = "BPRR_M3V2_TARGET_DIGEST_JSON: "
+_BOUNDARY = "BPRR_BOUNDARY_JSON: "
 _CARRIER = "BPRR_M3V2_CARRIER_JSON: "
 _AXIOMS = "BPRR_M3V2_AXIOMS_JSON: "
 _UNREPRESENTABLE = "EXC_PREDECESSOR_CUT_UNREPRESENTABLE"
@@ -264,9 +265,11 @@ def _world(header, prelude, nonce, options="", *, production=False):
     if any(not re.fullmatch(r"set_option (?:maxHeartbeats|maxRecDepth) [1-9]\d*", line)
            for line in options.splitlines()):
         raise ValueError("Unsupported predecessor options")
+    # Generated goals must retain binder names such as (zero : Nat).
     return (src.replace("import BprrV2\n", "import BprrM3V2\n", 1)
             .replace("#bprrBegin\n", f'#bprrM3Begin\n#bprrM3Nonce "{nonce}"\n{options}\n', 1)
-            .replace("#bprrMarkHeader\n", "#bprrM3MarkHeader\n", 1) + repairs)
+            .replace("#bprrMarkHeader\n", "#bprrM3MarkHeader\n", 1) + repairs
+            + "set_option linter.constructorNameAsVariable false\n")
 
 
 def _rows(result, nonce, prefixes):
@@ -615,9 +618,14 @@ class TelescopeV2:
                           or any(type(i) is not int or not 0 <= i <= len(self.variables) for i in positions)
                           or tuple(sorted(positions)) != positions):
             raise ValueError("Invalid premise order")
-        for pos, premise in zip(positions, self.premises):
-            if any(re.search(rf"\b{re.escape(name)}\b", premise) for name, _ in self.variables[pos:]):
-                raise ValueError("Interleaved premise captures later value binder")
+
+    @property
+    def interleaved(self):
+        return any(pos < len(self.variables) for pos in self.premise_positions)
+
+    @property
+    def _positions(self):
+        return self.premise_positions or (len(self.variables),) * len(self.premises)
 
     def _values(self):
         brackets = {"default": "()", "implicit": "{}", "strictImplicit": "⦃⦄"}
@@ -632,9 +640,8 @@ class TelescopeV2:
     @property
     def prefix(self):
         values = self._values()
-        positions = self.premise_positions or (len(values),) * len(self.premises)
         parts, start = [], 0
-        for end, premise in zip((*positions, len(values)), (*self.premises, None), strict=True):
+        for end, premise in zip((*self._positions, len(values)), (*self.premises, None), strict=True):
             binders = " ".join(values[start:end])
             if not parts:
                 binders = (self.parameters + " " + binders).strip()
@@ -655,6 +662,22 @@ class TelescopeV2:
                 kernel._validate_body(value)
         specialization = _Specialization(self, arguments)
         return v1.M3Admission._concrete(specialization, expr, point, earlier)
+
+    def concrete_premises_and(self, arguments, tail, point, earlier=()):
+        """Close each premise at its original prefix, outside the full-point lambda."""
+        extra, target = self.concrete(arguments, tail, point, earlier)
+        values = self._values()
+        declarations, premises = [], []
+        for i, (pos, premise) in enumerate(zip(self._positions, self.premises, strict=True)):
+            # A declaration allows Lean to specialize universe parameters at the
+            # application, including when the premise precedes every value binder.
+            name = f"_root_.M14Premise{i}"
+            binders = " ".join(values[:pos])
+            declarations.append(
+                f"noncomputable abbrev {name} {self.parameters} {binders} : Prop := ({premise})")
+            args = " ".join(f"({arg})" for arg in (*arguments, *point[:pos]))
+            premises.append(f"(@{name} {args})")
+        return "\n".join([*declarations, extra]), f"({' ∧ '.join(premises)}) ∧ ({target})"
 
 
 @dataclass(frozen=True)
@@ -762,11 +785,23 @@ def _launch(env, src, nonce, seconds):
     return replace(result, stderr="".join([lines[0], *lines[len(prefixes):]]))
 
 
+def _boundary_fields(boundary, tagged):
+    if (not boundary or not tagged or tagged.get("name") != "M14Tagged"
+            or type(tagged.get("level_params")) is not list
+            or "target_repr" not in tagged or "target_context" not in tagged):
+        return None
+    return dict(boundary_is_prop=boundary.get("is_prop") is True and tagged.get("is_prop") is True,
+                boundary_digest=kernel._target_digest(tagged),
+                boundary_level_params=tuple(tagged["level_params"]))
+
+
 def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra="", preamble=(),
-              public_probe=False):
+              public_probe=False, boundary_src="", expected_boundary=None):
     end = monotonic() + seconds
     nonce = secrets.token_hex(16)
-    src = _start(env, nonce) + extra + "\n" + "\n".join(preamble) + "\n"
+    if env.role == "W" and (not boundary_src or not expected_boundary):
+        raise ValueError("Missing proposed boundary for W")
+    src = _start(env, nonce) + boundary_src + extra + "\n" + "\n".join(preamble) + "\n"
     src += f"#bprrFresh {kernel._name(decl)}\n"
     src += kernel._expected("M14Goal", target).replace("#bprrTarget", "#bprrM3Target")
     if public_probe:
@@ -776,6 +811,20 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
     src += indent(v1._tactics(body), "  ") + '"\n'
     src += f"#bprrM3CheckPosMulti M14Goal {decl} using [{', '.join(repairs)}]\n"
     result = _launch(env, src, nonce, end - monotonic())
+    boundary = {}
+    if env.role == "W" and not result.timed_out:
+        # _launch retained the absence row. Authenticate the next two rows
+        # before handing the ordinary target and replay to the v1 decoder.
+        lines = result.stderr.splitlines(True)
+        if len(lines) >= 3:
+            boundary = _boundary_fields(kernel._authenticated(lines[1], _BOUNDARY, nonce),
+                                        kernel._authenticated(lines[2], _DIGEST, nonce))
+        if not boundary:
+            return dict(kernel._rejected("invalid_boundary"), spawned=result.spawned)
+        if (not boundary["boundary_is_prop"] or boundary["boundary_digest"] != expected_boundary
+                or boundary["boundary_level_params"] != env.p.level_params):
+            return dict(kernel._rejected("boundary_mismatch"), spawned=result.spawned, **boundary)
+        result = replace(result, stderr="".join(lines[:1] + lines[3:]))
     if public_probe and not result.timed_out:
         lines = result.stderr.splitlines(True)
         # A non-Prop or ill-typed guard must never advance to a universal probe.
@@ -787,7 +836,7 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
     if receipt.get("target_verified"):
         target_row = kernel._authenticated(result.stderr, v1._TARGET, nonce)
         receipt["target_digest"] = kernel._target_digest(target_row)
-    receipt.update(spawned=result.spawned, proof_start_line=start, env_digest=env.digest,
+    receipt.update(boundary, spawned=result.spawned, proof_start_line=start, env_digest=env.digest,
                    absent_verified=env.p.originals if receipt["ok"] or receipt.get("target_verified") else ())
     if receipt["ok"] and not v1.l5_quarantine_verified(receipt, env.p.originals):
         return dict(kernel._rejected("BPRR_M3_LEAKED_ORIGINAL"), spawned=result.spawned)
@@ -809,7 +858,7 @@ def _audit(env, src, seconds, *, boundary=False):
         return kernel._rejected("timeout")
     prefixes = [v1._ABSENT]
     if boundary:
-        prefixes += ["BPRR_BOUNDARY_JSON: ", _DIGEST]
+        prefixes += [_BOUNDARY, _DIGEST]
     prefixes.append("BPRR_TARGET_JSON: ")
     if result.ok:
         prefixes.append("BPRR_REPLAY_JSON: ")
@@ -823,9 +872,10 @@ def _audit(env, src, seconds, *, boundary=False):
     else:
         receipt = v1._process_failure(replace(result, stderr=""), nonce)
     if boundary:
-        receipt["boundary_is_prop"] = rows[1].get("is_prop") is True and rows[2].get("is_prop") is True
-        receipt["boundary_digest"] = kernel._target_digest(rows[2])
-        receipt["boundary_level_params"] = tuple(rows[2]["level_params"])
+        fields = _boundary_fields(rows[1], rows[2])
+        if not fields:
+            return kernel._rejected("invalid_boundary")
+        receipt.update(fields)
     return dict(receipt, absent_verified=env.p.originals)
 
 
@@ -921,10 +971,6 @@ def verify_m3_v2_16op_admission(
         row = run(layer, env, lambda s: _positive(env, target, body, s, **kwargs))
         return row if row["ok"] and row.get("is_prop") is True else None
 
-    def specialize(layer, expr, body, point=None, earlier=()):
-        extra, target = t.concrete(w.arguments, expr, point, earlier)
-        return certify(layer, concrete, target, body, extra=extra)
-
     # 1 and 2 both check the full proposed telescope. A vacuity proof excludes.
     base = _boundary_source(t, proposed)
     vacuous = (base + kernel._expected("M14Goal", "bprrVacuityTarget% M14Tagged")
@@ -951,6 +997,15 @@ def verify_m3_v2_16op_admission(
             or row["level_params"] != p.level_params):
         return finish("unproved_inhabitance")
 
+    # Each extended W process authenticates the proposed guard, even if Op 2 ran in P.
+    boundary = (dict(boundary_src=base, expected_boundary=vac["boundary_digest"])
+                if concrete.role == "W" else {})
+
+    def specialize(layer, expr, body, point=None, earlier=()):
+        render = t.concrete_premises_and if point is not None and t.interleaved else t.concrete
+        extra, target = render(w.arguments, expr, point, earlier)
+        return certify(layer, concrete, target, body, extra=extra, **boundary)
+
     # 3 to 6. The repair term is checked in P, then installed as closed Expr data in L.
     if not specialize("L1.separation", f"({guard}) ∧ ¬ ({t.conclusion})", task.separation_proof):
         return finish("unproved_separation")
@@ -961,11 +1016,19 @@ def verify_m3_v2_16op_admission(
                                    dict(ok=True, replay=l3, env_digest=proof.digest))
     replacement = v1.M3InstalledRepair(art, l3["stored_target"], l3["stored_term"])
     installed[task.decl_name] = replacement
-    h = " ∧ ".join(f"({x})" for x in t.premises)
-    revised, original = f"({h}) ∧ ({guard})", f"({h}) ∧ ({task.original_guard})"
-    if not certify("L4.domain", proof, f"∀ {t.binders}, ({revised}) ↔ ({original})", task.domain_proof):
+    if t.interleaved:
+        # Lean's → binds more tightly than ↔ when the prefix ends in a premise.
+        domain = f"{t.prefix}(({guard}) ↔ ({task.original_guard}))"
+        # specialize supplies H at the point. Under H, ¬(H ∧ g) is equivalent to ¬g.
+        positive = guard
+        negative = f"¬ ({t.conclusion}) ∧ ¬ ({guard})"
+    else:
+        h = " ∧ ".join(f"({x})" for x in t.premises)
+        positive, original = f"({h}) ∧ ({guard})", f"({h}) ∧ ({task.original_guard})"
+        domain = f"∀ {t.binders}, ({positive}) ↔ ({original})"
+        negative = f"({h}) ∧ ¬ ({t.conclusion}) ∧ ¬ ({positive})"
+    if not certify("L4.domain", proof, domain, task.domain_proof):
         return finish("domain_mismatch")
-    negative = f"({h}) ∧ ¬ ({t.conclusion}) ∧ ¬ ({revised})"
     if not specialize("L4.negative", negative, task.negative_proof, task.negative_witness):
         return finish("invalid_negative_witness")
 
@@ -984,7 +1047,7 @@ def verify_m3_v2_16op_admission(
     row["refutation"] = RefutationRecord(kernel._digest([*identity, term, p.env_digest, None]), *identity,
                                          row["target_digest"], row["level_scope"], row["axioms"], None, term)
     for i, body in enumerate(task.positive_proofs):
-        if not specialize(f"L4.positive_{i+1}", revised, body, task.positive_witnesses[i],
+        if not specialize(f"L4.positive_{i+1}", positive, body, task.positive_witnesses[i],
                           task.positive_witnesses[:i]):
             return finish("invalid_positive_witness")
 
