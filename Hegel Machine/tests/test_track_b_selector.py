@@ -849,6 +849,212 @@ def test_shared_budget_median_bounds_and_attainment():
     assert bounds([(0, 0), (2*x, 2*x)], 0, arm_budgets=[(2, 3*x)], with_endpoint=True) == (0, 3*x/2, False)
 
 
+def test_even_median_shares_two_vis_walls_and_both_arm_residuals():
+    # Both zeroes lie below the middle ranks. Four requests must share
+    # .50 minus .09 for evaluation. The smallest is capped at .08, so
+    # the other three can approach .11 each, with a strict total.
+    unit = Fraction(1, 100)
+    bounds = plan.QualificationRecord._median_bounds(
+        [(0, 0)] * 2, 0, both_caps=[(8*unit, True), (12*unit, False)],
+        arm_budgets=[(1, 14*unit), (1, 16*unit)], compute_need=4*unit, device_need=5*unit,
+        with_endpoint=True)
+    assert bounds == (0, Fraction(".095"), False)
+
+
+def test_even_median_when_one_overhead_limits_both_compute_and_device():
+    # The recorded overhead r reduces both the five-second device wall
+    # and the three-second compute allowance. Together with the missing
+    # request s this gives 2r + s < 5 + 3 + 16 - 4 - 18 = 2.
+    arms = [(None, 8, 3, True, [], [(5, False)]), (1, 16, 4, True, [], [])]
+    bounds = plan.QualificationRecord._median_bounds(
+        [], 0, priced_arms=arms, compute_need=4, device_need=18, with_endpoint=True)
+    assert bounds == (0, 1, False)
+
+
+@pytest.mark.parametrize("total,ok", [
+    (3.15, True), (3.150000000001, True), (3.150000000002, False), (3.16, False), (100., False),
+])
+def test_missing_paired_compute_has_closed_arm_limit(eligible, design, declared_timings, total, ok):
+    rows = {s["label"]: s for s in declared_timings["submissions"]}
+    del rows["paired_K1_1"]["evaluator_compute_s"]
+    declared_timings["evaluator_timing"]["compute_s"] = total
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is ok
+    # An earlier computation can absorb the surplus outside both clocks.
+    del rows["reset_3_hot"]["evaluator_compute_s"]
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+
+
+@pytest.fixture
+def missing_k1_service(declared_timings):
+    rows = declared_timings["submissions"]
+    rows.remove(next(r for r in rows if r["label"] == "paired_K1_1"))
+    next(r for r in rows if r["label"] == "paired_setup_1")["wall_s"] = 6.42
+    # K=1 has .08 left. With fifteen .06 and fourteen .14 requests, the
+    # missing request needs .07 to make the reported median of .065.
+    for row in rows[15:]:
+        row["request_overhead_s"] = .14
+    declared_timings["request_overhead_s"] = .065
+    return declared_timings
+
+
+@pytest.mark.parametrize("total,ok", [(.20, True), (.205, True), (.21, True), (.211, False)])
+def test_compute_can_spill_between_arms_only_with_median_room(eligible, design, missing_k1_service, total, ok):
+    rows = {s["label"]: s for s in missing_k1_service["submissions"]}
+    del rows["paired_K12_0"]["evaluator_compute_s"]
+    rows["paired_setup_12"]["wall_s"] = 6.7
+    # .10 known, .10 available in K=12, then K=1 must absorb the rest.
+    missing_k1_service["evaluator_timing"]["compute_s"] = total
+    assert _reimport_and_select(eligible, design, L4=missing_k1_service) is ok
+
+
+@pytest.mark.parametrize("sparse,median,total", [(False, .09, .12), (True, .07, .16)])
+def test_missing_requests_in_both_arms_share_compute_and_median(
+        eligible, design, missing_k1_service, sparse, median, total):
+    routine = missing_k1_service
+    rows = routine["submissions"]
+    rows.remove(next(r for r in rows if r["label"] == "paired_restore_12"))
+    next(r for r in rows if r["label"] == "paired_setup_12")["wall_s"] = 6.88
+    if sparse:
+        del routine["carryover"][1]
+        rows[:] = [r for r in rows if not r["label"].startswith("reset_1_")]
+    # The two residuals are .08 and .12. For 30 slots we need an unequal
+    # split totaling .18. For 25 slots each request must reach .07.
+    for i, row in enumerate(rows):
+        row["request_overhead_s"] = .01 if i < (12 if sparse else 14) else .14
+    routine["request_overhead_s"] = median
+    routine["evaluator_timing"]["compute_s"] = total
+    assert _reimport_and_select(eligible, design, L4=routine)
+    routine["evaluator_timing"]["compute_s"] = total + .001
+    assert not _reimport_and_select(eligible, design, L4=routine)
+
+
+@pytest.mark.parametrize("device,compute,ok,lower_ok", [
+    (0., .15, False, True), (.006, .104, True, True), (.006, .105, False, True), (.04, .15, False, False),
+])
+def test_missing_vis_service_spends_one_residual(eligible, design, missing_k1_service, device, compute, ok, lower_ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    missing_k1_service["evaluator_timing"].update(device_s=device, compute_s=compute)
+    assert _reimport_and_select(eligible, design, L2=reference, L4=missing_k1_service) is ok
+    # Lowering the median frees the request budget, but .04 + .05 still exceeds .08.
+    missing_k1_service["request_overhead_s"] = .06
+    assert _reimport_and_select(eligible, design, L2=reference, L4=missing_k1_service) is lower_ok
+
+
+def _vis_service_rows(routine, device_1, device_12, total=2.4):
+    routine["evaluator_timing"]["device_s"] = total
+    rows = {s["label"]: s for s in routine["submissions"]}
+    for i in range(12):
+        rows[f"paired_K1_{i}"]["evaluator_device_s"] = device_1
+    rows["paired_K12_0"]["evaluator_device_s"] = device_12
+    return rows
+
+
+@pytest.mark.parametrize("k,label,device_1,device_12,total,setup,over", [
+    (12, "paired_K12_0", .1, 1.2, 2.4, 6.7, 7.61),
+    (1, "paired_K1_1", .139, 1.668, 3.336, 6.29, 6.37),
+])
+def test_missing_vis_service_counts_device_once(eligible, design, declared_timings, k, label,
+                                                 device_1, device_12, total, setup, over):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = _vis_service_rows(declared_timings, device_1, device_12, total)
+    rows[f"paired_setup_{k}"]["wall_s"] = setup
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    declared_timings["submissions"].remove(rows[label])
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    # Only 1.19 or .13 remains for a missing 1.20 or .139 of device time.
+    rows[f"paired_setup_{k}"]["wall_s"] = over
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+def test_missing_vis_service_reserves_uniform_overhead_in_price(eligible, design, declared_timings):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = _vis_service_rows(declared_timings, .12, .96)
+    declared_timings["submissions"].remove(rows["paired_K12_0"])
+    for row in declared_timings["submissions"]:
+        del row["request_overhead_s"]
+    # .96 fits physically, but pricing needs strictly more than 1.20 + .06.
+    rows["paired_setup_12"]["wall_s"] = 7.54
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    rows["paired_setup_12"]["wall_s"] = 7.539999
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+@pytest.mark.parametrize("omit_device", [False, True])
+@pytest.mark.parametrize("setup,compute,ok", [
+    (7.55, None, False), (7.52, None, True), (7.52, .13, True), (7.52, .131, False),
+])
+def test_vis_price_includes_median_forced_overhead_and_compute(
+        eligible, design, declared_timings, omit_device, setup, compute, ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = _vis_service_rows(declared_timings, .12, .96)
+    for row in declared_timings["submissions"][15:]:
+        row["request_overhead_s"] = .075
+    # Fifteen .06 and fourteen .075 requests force the remaining one to
+    # .07. Pricing leaves .05 or .08 for that overhead plus K=12 compute.
+    declared_timings["request_overhead_s"] = .065
+    rows["paired_setup_12"]["wall_s"] = setup
+    service = rows["paired_K12_0"]
+    service.update(wall_s=1.24, request_overhead_s=.07)
+    if compute is not None:
+        # .10 known, .02 left on the physical K=1 clock, .01 in K=12 pricing.
+        rows["paired_setup_1"]["wall_s"] = 6.28
+        del rows["paired_K1_1"]["evaluator_compute_s"], service["evaluator_compute_s"]
+        declared_timings["evaluator_timing"]["compute_s"] = compute
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
+    del service["request_overhead_s"]
+    if omit_device:
+        del service["evaluator_device_s"]
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("compute,ok", [(.12, True), (.121, False)])
+def test_vis_joint_demand_respects_price_on_compute_only_arm(eligible, design, declared_timings, compute, ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = _vis_service_rows(declared_timings, .12, .96)
+    del declared_timings["carryover"][1]
+    submissions = declared_timings["submissions"]
+    submissions[:] = [r for r in submissions if not r["label"].startswith("reset_1_")]
+    submissions.remove(rows["paired_K1_1"])
+    # Twelve .06 and eleven .075 requests force both unknowns to reach .07.
+    for row in submissions[12:]:
+        row["request_overhead_s"] = .075
+    declared_timings["request_overhead_s"] = .07
+    declared_timings["evaluator_timing"]["compute_s"] = compute
+    # K=1 must fit .12 device and .07 overhead into .20. K=12 can absorb
+    # only .01 compute after pricing, even though its physical slack is .04.
+    rows["paired_setup_1"]["wall_s"] = 6.30
+    rows["paired_setup_12"]["wall_s"] = 7.52
+    service = rows["paired_K12_0"]
+    service["wall_s"] = 1.24
+    del service["request_overhead_s"], service["evaluator_compute_s"]
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("setup,ok", [(6.62, False), (6.61, True)])
+def test_vis_omitted_overheads_share_k1_price(eligible, design, declared_timings, setup, ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = _vis_service_rows(declared_timings, .04, 1.92)
+    for i in range(12):
+        rows[f"paired_K1_{i}"]["wall_s"] = .12
+    rows["paired_setup_1"]["wall_s"] = setup
+    # Fourteen .06 and fourteen .075 requests force the two middle ranks
+    # to sum to .14. After ten known service overheads, .13 or .14 remains.
+    for row in declared_timings["submissions"][16:]:
+        row["request_overhead_s"] = .075
+    declared_timings["request_overhead_s"] = .07
+    del rows["paired_K1_0"]["request_overhead_s"], rows["paired_K1_1"]["request_overhead_s"]
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("total,ok", [(.12, True), (.120000000001, False)])
+def test_missing_service_uniform_floor_is_reserved_once(eligible, design, missing_k1_service, total, ok):
+    for row in missing_k1_service["submissions"]:
+        del row["request_overhead_s"]
+    missing_k1_service["request_overhead_s"] = .06
+    missing_k1_service["evaluator_timing"]["compute_s"] = total
+    assert _reimport_and_select(eligible, design, L4=missing_k1_service) is ok
+
+
 @pytest.mark.parametrize("missing,wall,ceiling", [(1, 6.42, .07), (2, 6.54, .10)])
 def test_missing_service_median_respects_residual_and_compute(eligible, design, declared_timings,
                                                               missing, wall, ceiling):
@@ -960,11 +1166,47 @@ def test_missing_overhead_median_capped_by_wall_minus_device(eligible, design, d
     assert not _reimport_and_select(eligible, design, L4=dict(declared_timings, request_overhead_s=.056))
     # With .01 spent on the device the middle two must be .04 and .06.
     reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
-    declared_timings["evaluator_timing"]["device_s"] = 1.2
+    declared_timings["evaluator_timing"]["device_s"] = .01
     rows[0]["evaluator_device_s"] = .01
     assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
     declared_timings["request_overhead_s"] = .05
     assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_vis_device_surplus_needs_an_available_wall(eligible, design, declared_timings, declared):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    if not declared:
+        del declared_timings["routine_seconds"], declared_timings["carryover"]
+    rows = {s["label"]: s for s in declared_timings["submissions"]}
+    rows["routine_0"]["evaluator_device_s"] = .01
+    declared_timings["evaluator_timing"]["device_s"] = 1.2
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    del rows["paired_K12_0"]["evaluator_device_s"]
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    # Exactly 1.19 + .06 leaves no time for the first exposure.
+    rows["paired_K12_0"]["wall_s"] = 1.25
+    declared_timings["evaluator_timing"]["device_s"] = 1.200000000001
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+@pytest.mark.parametrize("device", [.03, .030000000003, .04])
+def test_vis_missing_device_and_overhead_share_one_wall(eligible, design, declared_timings, declared, device):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    if not declared:
+        del declared_timings["routine_seconds"], declared_timings["carryover"]
+    rows = declared_timings["submissions"]
+    del rows[0]["evaluator_device_s"], rows[0]["request_overhead_s"]
+    rows[0]["wall_s"] = 16.1 if declared else .1
+    for row in rows[16:]:
+        row["request_overhead_s"] = .14
+    declared_timings["request_overhead_s"] = .065
+    declared_timings["evaluator_timing"]["device_s"] = device
+    # At .03 + 3e-12 both tolerances together leave exactly .10 required
+    # (.07 - 2e-12 overhead plus .03 + 2e-12 device). Only the closed wall fits.
+    ok = device == .03 or (device == .030000000003 and not declared)
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
 
 
 @pytest.mark.parametrize("omitted", ["routine_seconds", "carryover"])
@@ -1029,10 +1271,39 @@ def test_routine_slot_declaration_requires_positive_finite_list(arm_timing_input
 
 @pytest.mark.parametrize("workload,ok", [
     ([], False), (None, False), (((0, 1),) * 16, False), ([(0, 1)] * 15, False), ([(0, 1)] * 16, True),
+    ([[0]] * 16, False), ([[0, "garbage"]] * 16, False), ([[0, 3]] * 16, False), ([[0, True]] * 16, False),
+    ([(0, 1)] * 15 + [(False, 1)], False), ([(0, 1)] * 15 + [(0, 1.)], False),
 ])
 def test_explicit_workload_sets_routine_time_per_delivery(eligible, design, declared_timings, workload, ok):
     declared_timings.update(workload=workload, routine_seconds=[.01, 16., 16.5])
     assert _reimport_and_select(eligible, design, L4=declared_timings) is ok
+
+
+def test_producer_workload_accepts_tuples_and_json_pairs(eligible, design):
+    from hegel_machine.track_b.remote_pilot import WORKLOAD
+
+    for workload in (list(WORKLOAD), json.loads(json.dumps(WORKLOAD))):
+        assert _reimport_and_select(eligible, design, L4=dict(workload=workload))
+
+
+@pytest.mark.parametrize("durations", [True, False])
+@pytest.mark.parametrize("count", [1, 15, 16, 17])
+def test_workload_count_is_independent_of_duration_ratio(eligible, design, count, durations):
+    routine = _paired_timings(False, .1)
+    routine["workload"] = [(0, 1)] * count
+    if durations:
+        routine["routine_seconds"] = [float(count)] * 3
+    assert _reimport_and_select(eligible, design, L4=routine) is (count == 16)
+
+
+@pytest.mark.parametrize("seconds,ok", [(1., True), (3., True), (6., True), (.001, False), (2., False)])
+def test_selected_washout_without_carryover_history(eligible, design, seconds, ok):
+    routine = _paired_timings(False, .1)
+    routine.update(washout_s=seconds, untested_washouts_s=[t for t in (1, 3, 6) if t > seconds])
+    for row in routine["submissions"]:
+        if row["label"].startswith("paired_setup_"):
+            row["wall_s"] = seconds + .25
+    assert _reimport_and_select(eligible, design, L4=routine) is ok
 
 
 @pytest.mark.parametrize("label,minimum", [
@@ -1171,7 +1442,9 @@ def test_vis_per_delivery_bounds_observed_device_even_without_total(eligible, de
     assert _reimport_and_select(eligible, design, L2=reference, L4=routine) is ok
 
 
-@pytest.mark.parametrize("total,ok", [(None, True), (2.8899999999999997, True), (2.89, True), (2.88, False)])
+@pytest.mark.parametrize("total,ok", [
+    (None, True), (2.8899999999999997, True), (2.89, True), (2.88, False), (3., False),
+])
 def test_vis_device_total_accepts_producer_sum(eligible, design, declared_timings, total, ok):
     reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
     rows = declared_timings["submissions"]
@@ -1183,6 +1456,21 @@ def test_vis_device_total_accepts_producer_sum(eligible, design, declared_timing
     if total is None:
         total = sum(row["evaluator_device_s"] for row in rows)
     declared_timings["evaluator_timing"]["device_s"] = total
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("total,ok", [(None, True), (3.000000000002, True), (3.0000000000025, False)])
+def test_vis_device_totals_require_a_common_sum(eligible, design, declared_timings, total, ok):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    declared_timings["evaluator_overhead_s_per_delivery"] = .125
+    timing = declared_timings["evaluator_timing"]
+    del timing["device_s"]
+    if total is not None:
+        timing["device_s"] = total
+    assert not _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    # With ample room the two rounding intervals still have to intersect.
+    for row in declared_timings["submissions"][:4]:
+        del row["evaluator_device_s"]
     assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
 
 

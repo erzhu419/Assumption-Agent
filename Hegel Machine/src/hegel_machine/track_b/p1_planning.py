@@ -844,46 +844,133 @@ class QualificationRecord:
         return record
 
     @staticmethod
-    def _median_bounds(intervals, missing_slots, *, open_caps=(), arm_budgets=(), with_endpoint=False):
-        """Bound the median of closed intervals, unbounded slots and strictly capped requests.
+    def _median_bounds(intervals, missing_slots, *, open_caps=(), arm_budgets=(), with_endpoint=False,
+                       both_caps=(), device_pool=(Fraction(0), True), compute_pool=Fraction(0),
+                       compute_need=Fraction(0), device_need=Fraction(0), priced_arms=()):
+        """Exact median range for requests sharing walls with device time and arm clocks with compute.
 
-        Open caps start at zero. Each (count, budget) group has nonnegative
-        requests with sum strictly below budget. Optionally return whether
-        the upper bound is attained, including ties at the middle ranks.
-        All intermediate medians are feasible by continuity on this convex set.
+        Each entry in both_caps is a (seconds, closed) wall for overhead
+        and device time. The independent device_pool uses the same format.
+        An unpriced (count, budget) arm shares a strict physical residual.
+        Priced arms supply (count, physical, price, can_compute, open_caps,
+        both_caps). Their recorded service caps belong only to that arm.
+        None means a complete arm. Zero still denotes missing requests
+        when their overheads have already been committed at a uniform rate.
         """
-        zeros = missing_slots + len(open_caps) + sum(count for count, _ in arm_budgets)
+        free = [(Fraction(hi), True) for _, hi in intervals if hi is not None]
+        free.extend((cap, False) for cap in open_caps)
+        sizes = [len(free)]
+        walls = {0: sorted(free, reverse=True)}  # Prefer a closed cap on a tie.
+
+        # Group requests with identical coefficients in every cut. A capacity
+        # (groups, room, closed) has the listed groups' overheads deducted.
+        def group(count, caps=()):
+            if not count:
+                return ()
+            index = len(sizes)
+            sizes.append(count)
+            if caps:
+                walls[index] = sorted(caps, reverse=True)
+            return (index,)
+
+        def total(*terms):
+            # Keep repeated indices. A recorded request can reduce both
+            # device capacity at its wall and compute capacity at its price.
+            return (tuple(i for indices, _, _ in terms for i in indices),
+                    sum(room for _, room, _ in terms), all(inc for _, _, inc in terms))
+
+        device = [((), device_pool[0] - device_need, device_pool[1])]
+
+        def shared_walls(caps):
+            indices = group(len(caps), caps)
+            device.append((indices, sum(cap for cap, _ in caps), all(inc for _, inc in caps)))
+            return indices
+
+        shared_walls(both_caps)
+        cuts, shared, compute_only = [], [], []
+        unpriced = [(count, budget, None, True, (), ()) for count, budget in arm_budgets]
+        for count, physical, price, can_compute, requests, both in (*unpriced, *priced_arms):
+            complete = count is None
+            missing = group(count)
+            physical_limit = (missing, physical, complete)
+            choices = [physical_limit]
+            if price is not None:
+                recorded = group(len(requests), [(cap, False) for cap in requests]) + shared_walls(both)
+                choices.append((missing + recorded, price, complete))
+            cuts.extend(choices)
+            if not complete:
+                device.append(physical_limit)
+                shared.append(choices)
+            elif can_compute:
+                compute_only.append(choices)
+
+        # Hall cuts for compute, device and their union. Compute can use
+        # min(physical, price) per arm, so test every choice of ceiling.
+        # Missing arms offer their full physical capacity to the union,
+        # while complete arms can contribute only their compute capacity.
+        compute = ((), compute_pool - compute_need, True)
+        cuts.extend(total(compute, *choice) for choice in product(*shared, *compute_only))
+        cuts.append(total(*device))
+        cuts.extend(total(compute, *device, *choice) for choice in product(*compute_only))
+        if any(room < 0 or room == 0 and not inclusive for _, room, inclusive in cuts):
+            raise ValueError("Inconsistent L4 evaluator totals")
+
+        zeros = missing_slots + len(open_caps) + sum(sizes[1:])
         n = len(intervals) + zeros
         if n < 1 or missing_slots < 0:
             raise ValueError("Invalid L4 request count")
-        lower = median([lo for lo, _ in intervals] + [Fraction(0)] * zeros)
-        # Among the largest n//2 + 1 values, take the minimum for odd n
-        # or the mean of the two smallest for even n. Use unbounded slots first.
+        lower = median([Fraction(lo) for lo, _ in intervals] + [Fraction(0)] * zeros)
+
+        def ceiling(limits):
+            # For an even median t, one request must reach a in [0,t] and
+            # the others 2t-a. A cut gives 2h*t + (m-h)*a <= cap.
+            # The low rank can be charged twice, so even a cut with h>0
+            # may bound a from above. Eliminate a between every pair of
+            # lower and upper bounds, including 0 <= a <= t.
+            lowers = [(0, 1, 0, True)]   # x*t - p*a <= left
+            uppers = [(-1, 1, 0, True)]  # y*t + q*a <= right
+            bounds = []
+            for h, m, cap, inc in limits:
+                if h > m:
+                    lowers.append((2*h, h-m, cap, inc))
+                elif m > h:
+                    uppers.append((2*h, m-h, cap, inc))
+                elif h:
+                    bounds.append((Fraction(cap, 2*h), inc))
+            for (x, p, left, lc), (y, q, right, rc) in product(lowers, uppers):
+                if (weight := x*q + y*p) > 0:
+                    bounds.append((Fraction(q*left + p*right, weight), lc and rc))
+            return min(bounds)
+
+        # Use unbounded requests first. For odd n all remaining ranks must
+        # reach t. For even n enumerate the owner of the lower middle rank.
         unbounded = missing_slots + sum(hi is None for _, hi in intervals)
         needed = n // 2 + 1 - unbounded
-        width = 1 if n % 2 else 2
         upper, closed = None, False
-        if needed >= width:
-            caps = [(hi, True) for _, hi in intervals if hi is not None]
-            caps.extend((hi, False) for hi in open_caps)
-            caps.sort(reverse=True)  # Prefer a closed cap on a tie.
-            # Enumerate only the counts taken from each arm. Equalizing r
-            # selected requests cannot decrease their minimum or the sum of
-            # the two smallest values, so each can approach budget/r together.
-            # The other requests can be zero. Never spend one budget twice.
-            for counts in product(*(range(count + 1) for count, _ in arm_budgets)):
+        if needed >= (1 if n % 2 else 2):
+            for counts in product(*(range(min(size, needed) + 1) for size in sizes[1:])):
                 take = needed - sum(counts)
-                if not 0 <= take <= len(caps):
+                if not 0 <= take <= len(free):
                     continue
-                selected = caps[:take]
-                for r, (_, budget) in zip(counts, arm_budgets):
-                    if r:
-                        selected.extend([(budget / r, False)] * r)
-                middle = sorted(selected)[:width]  # Open ties limit attainment first.
-                value = sum(hi for hi, _ in middle) / width
-                attained = all(inclusive for _, inclusive in middle)
-                if upper is None or (value, attained) > (upper, closed):
-                    upper, closed = value, attained
+                selected = (take, *counts)
+                owners = [None] if n % 2 else [i for i, count in enumerate(selected) if count]
+                for owner in owners:
+                    low = [int(i == owner) for i in range(len(selected))]
+                    high = [count - m for count, m in zip(selected, low)]
+                    limits = []
+                    # For the same total charge, the largest caps dominate.
+                    # Give the low rank the next distinct slot in its group.
+                    for i, caps in walls.items():
+                        if high[i]:
+                            limits.append((1, 0, *caps[high[i] - 1]))
+                        if low[i]:
+                            limits.append((0, 1, *caps[high[i]]))
+                    for indices, room, inclusive in cuts:
+                        limits.append((sum(high[i] for i in indices), sum(low[i] for i in indices),
+                                       room, inclusive))
+                    bound = ceiling(limits)
+                    if upper is None or bound > (upper, closed):
+                        upper, closed = bound
         return (lower, upper, closed) if with_endpoint else (lower, upper)
 
     def _check_arm_times(self, arms, routine, per_delivery):
@@ -906,6 +993,12 @@ class QualificationRecord:
 
         tolerance = Fraction(1, 10**12)
         routine_spans = {}
+        if "workload" in routine:
+            workload = routine["workload"]
+            if (not isinstance(workload, list) or len(workload) != 16
+                    or not all(isinstance(task, (list, tuple)) and len(task) == 2 and _number(task[0])
+                               and type(task[1]) is int and task[1] in (0, 1, 2) for task in workload)):
+                raise ValueError("Invalid L4 routine workload")
         if "routine_seconds" in routine:
             durations = routine["routine_seconds"]
             if (not isinstance(durations, list) or len(durations) != 3
@@ -913,17 +1006,16 @@ class QualificationRecord:
                 raise ValueError("Invalid L4 routine durations")
             routine_spans = {f"routine_{i}": Fraction(_measurement(t)) for i, t in enumerate(durations)}
             if "workload" in routine:
-                workload = routine["workload"]
-                if not isinstance(workload, list) or not workload:
-                    raise ValueError("Invalid L4 routine workload")
-                expected = median(routine_spans.values()) / len(workload)
-                if (median(durations) / len(workload) != self.s_0
+                expected = median(routine_spans.values()) / 16
+                if (median(durations) / 16 != self.s_0
                         and abs(expected - Fraction(_measurement(self.s_0))) > tolerance):
                     raise ValueError("Inconsistent L4 routine workload timing")
 
         # The producer stops at the first passing washout. A sparse history
         # may omit earlier candidates, but each supplied trial must be complete.
         candidates = (1, 3, 6)
+        if self.washout_s not in candidates or int(self.washout_s) != self.washout_s:
+            raise ValueError("Invalid selected L4 carryover duration")
         challenges = {"hot", "probe_-1", "probe_1", "motion_-1", "motion_1"}
         untested = set(self.untested_washouts_s)
         if (len(untested) != len(self.untested_washouts_s)
@@ -967,11 +1059,17 @@ class QualificationRecord:
         washout = Fraction(_measurement(self.washout_s))
         spans = routine_spans | reset_spans | {f"paired_setup_{k}": washout for k in arms}
         overhead = Fraction(_measurement(self.request_overhead_s))
-        all_device_total = all_compute_total = Fraction(0)
+        zero = Fraction(0)
+        all_device_total = all_compute_total = zero
+        device_pool, device_closed = zero, True
+        unknown_compute = set()
         # A median over individual requests is not a floor for an unobserved
         # request. Only logs without individual overheads use a uniform cost.
-        request_floor = 0 if any("request_overhead_s" in s for s in submissions) else overhead
-        paired, intervals, open_caps = {}, [], []
+        request_floor = zero if any("request_overhead_s" in s for s in submissions) else overhead
+        paired, intervals, open_caps, both_caps = {}, [], [], []
+        priced = not self.simultaneous_ir and per_delivery > 0
+        service_arm = {label: k for k, labels in service_labels.items() for label in labels}
+        service_caps, service_both = defaultdict(list), defaultdict(list)
         for submission in submissions:
             label = submission["label"]
             wall = Fraction(_measurement(submission.get("wall_s")))
@@ -989,31 +1087,59 @@ class QualificationRecord:
                 raise ValueError("Inconsistent L4 submission timing")
             all_device_total += device
             all_compute_total += compute
-            if known:
+            if "evaluator_compute_s" not in submission:
+                unknown_compute.add(label)
+            unknown_device = not self.simultaneous_ir and "evaluator_device_s" not in submission
+            if known or request_floor:
                 intervals.append((request, request))
+                if unknown_device:
+                    device_pool += cap - request
+                    device_closed = device_closed and not strict
+            elif priced and label in service_arm:
+                # This overhead also consumes its arm's service price budget.
+                k = service_arm[label]
+                if unknown_device:
+                    service_both[k].append((cap, False))
+                else:
+                    service_caps[k].append(cap)
+            elif unknown_device:
+                both_caps.append((cap, not strict))
             elif strict:
                 open_caps.append(cap)
             else:
-                intervals.append((Fraction(0), cap))
+                intervals.append((zero, cap))
             if label in allowed_paired:
                 paired[label] = wall, compute, request
-        # Only the complete generating list can pin the compute sum. Allow
-        # for the producer's floating-point sum in both aggregate comparisons.
-        timing = routine.get("evaluator_timing", {})
-        if "compute_s" in timing:
-            compute_s = Fraction(_measurement(timing["compute_s"]))
-            complete = (fully_declared and seen == declared_slots
-                        and all("evaluator_compute_s" in s for s in submissions))
-            difference = compute_s - all_compute_total
-            if difference < -tolerance or complete and difference > tolerance:
-                raise ValueError("Inconsistent L4 evaluator compute time")
-        deliveries = sum(len(arm["private_reference"]) for arm in arms.values())
-        if ("device_s" in timing and all_device_total > Fraction(_measurement(timing["device_s"])) + tolerance
-                or "evaluator_overhead_s_per_delivery" in routine
-                and all_device_total > deliveries * per_delivery + tolerance):
-            raise ValueError("L4 submissions exceed recorded evaluator device time")
 
-        arm_budgets = []
+        # Only genuinely unbounded earlier contributions can absorb an
+        # arbitrary surplus. Even an omitted device field has a wall cap.
+        missing_earlier = earlier - seen
+        check_median = fully_declared or declared_slots <= seen
+        timing = routine.get("evaluator_timing", {})
+        compute_need = device_need = zero
+        if "compute_s" in timing:
+            difference = Fraction(_measurement(timing["compute_s"])) - all_compute_total
+            if difference < -tolerance:
+                raise ValueError("Inconsistent L4 evaluator compute time")
+            if fully_declared and not missing_earlier and earlier.isdisjoint(unknown_compute):
+                compute_need = max(zero, difference - tolerance)
+        if not self.simultaneous_ir:
+            targets = []
+            if "device_s" in timing:
+                targets.append(Fraction(_measurement(timing["device_s"])))
+            if "evaluator_overhead_s_per_delivery" in routine:
+                deliveries = sum(len(arm["private_reference"]) for arm in arms.values())
+                targets.append(deliveries * per_delivery)
+            if targets:
+                # The same producer sum must lie in every rounding interval.
+                minimum = max(all_device_total, max(targets) - tolerance)
+                if minimum > min(targets) + tolerance:
+                    raise ValueError("Inconsistent L4 evaluator device time")
+                if check_median and not missing_earlier:
+                    device_need = minimum - all_device_total
+
+        compute_pool = zero
+        arm_budgets, priced_arms = [], []
         for k, arm in arms.items():
             setup, restore = f"paired_setup_{k}", f"paired_restore_{k}"
             recorded = service_labels[k] & seen
@@ -1023,23 +1149,43 @@ class QualificationRecord:
             setup_s = paired[setup][0] if setup in seen else washout
             restore_s = paired[restore][0] if restore in seen else 0
             arm_compute = sum(paired[label][1] for label in labels & seen)
-            # Device time is inside the request. Evaluation runs after it,
-            # before the arm clock stops. Reserve an absent setup's wait once.
-            service_overhead = sum(paired[label][2] for label in recorded)
-            service = max(sum(paired[label][0] for label in recorded),
-                          service_overhead + len(arm["private_reference"]) * per_delivery)
-            residual = Fraction(_measurement(arm["wall_s"])) - setup_s - restore_s - service - arm_compute
-            if residual < 0 or missing and residual <= missing_services * request_floor:
+            # Recorded walls already include device time. Missing device
+            # time consumes physical room once, through the device cut.
+            committed = missing_services * request_floor
+            available = Fraction(_measurement(arm["wall_s"])) - setup_s - restore_s - arm_compute - committed
+            physical = available - sum(paired[label][0] for label in recorded)
+            price = None
+            if priced:
+                # The per-delivery charge covers device time in this bound.
+                # Only overheads and compute compete for the remaining price.
+                known_requests = sum(paired[label][2] for label in recorded)
+                price = available - known_requests - len(arm["private_reference"]) * per_delivery
+            limit = min(physical, price) if priced else physical
+            if limit < 0 or missing and limit == 0:
                 raise ValueError(f"Incompatible paired K={k} arm timing")
-            if missing:
-                arm_budgets.append((missing, residual))
 
-        # _timed_acquire includes the earlier requests. Without both declarations
-        # use the observed count only when all known slots have been recorded.
-        if fully_declared or declared_slots <= seen:
+            count = missing
+            if committed:
+                intervals.extend([(request_floor, request_floor)] * missing_services)
+                count -= missing_services
+            can_compute = bool(missing or labels & unknown_compute)
+            if priced and (missing or service_caps[k] or service_both[k]):
+                priced_arms.append((count if missing else None, physical, price, can_compute,
+                                    service_caps[k], service_both[k]))
+            elif missing:
+                arm_budgets.append((count, physical))
+            elif can_compute:
+                compute_pool += limit
+
+        # With an unidentified population both aggregates have unbounded
+        # pre-arm capacity. Otherwise solve all three requirements together.
+        if check_median:
             lo_med, hi_med, closed = self._median_bounds(
-                intervals, len(earlier - seen), open_caps=open_caps, arm_budgets=arm_budgets, with_endpoint=True)
-            target = overhead - tolerance
+                intervals, len(missing_earlier), open_caps=open_caps, arm_budgets=arm_budgets,
+                priced_arms=priced_arms, both_caps=both_caps, device_pool=(device_pool, device_closed),
+                compute_pool=compute_pool, compute_need=compute_need, device_need=device_need,
+                with_endpoint=True)
+            target = max(zero, overhead - tolerance)
             if (overhead + tolerance < lo_med
                     or hi_med is not None and (target > hi_med or target == hi_med and not closed)):
                 raise ValueError("Inconsistent L4 request overhead median")
