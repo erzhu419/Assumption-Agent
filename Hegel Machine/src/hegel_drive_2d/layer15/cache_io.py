@@ -66,14 +66,14 @@ def _check_sampling(path, metadata, rows):
                     if any(row[key] not in allowed for row in rows if row["split"] == split):
                         raise ValueError(f"Unexpected {key} outside the frozen {split} split")
 
-    counts = Counter((row["split"], row["stratum"]) for row in rows)
+    counts = Counter((row.get("source_split", row["split"]), row["stratum"]) for row in rows)
     groups = {(split, label): group for split, part in metadata.get("counts", {}).items()
               for label, group in part["strata"].items()}
     for key, group in groups.items():
         if group["n_h"] != counts[key]:
             raise ValueError(f"Incomplete sampling stratum {key}")
     for row in rows:
-        key = row["split"], row["stratum"]
+        key = row.get("source_split", row["split"]), row["stratum"]
         if "n_h" in row or "N_h" in row:
             if row.get("n_h") != counts[key] or row.get("N_h", 0) / counts[key] != row["weight"]:
                 raise ValueError(f"Invalid inverse inclusion weight or count for {key}")
