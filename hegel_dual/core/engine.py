@@ -4,10 +4,10 @@ from collections import defaultdict
 from dataclasses import replace
 from types import MappingProxyType
 
-from .betting import BettingProcess
+from .betting import BettingProcess, RegisteredTest, TestAllocationRegistry
 from .schema import (
-    EPISODE_BUDGET_CAP, ActionTuple, BudgetRecord, ClaimRecord, ContextRecord, CoreState, DependencyEdge,
-    EvidenceRecord, EvidenceStatus as S, ObservationRecord, TraceEvent, VerifierReceipt,
+    EPISODE_BUDGET_CAP, ActionTuple, BudgetRecord, CheckedLink, ClaimRecord, ContextRecord, CoreState,
+    DependencyEdge, EvidenceRecord, EvidenceStatus as S, MapProposal, ObservationRecord, TraceEvent, VerifierReceipt,
     Versions, canonical_semantic_hash,
 )
 
@@ -55,6 +55,14 @@ def _live(state: CoreState, dependencies: Versions) -> bool:
     return True
 
 
+def _map_evidence(state: CoreState, r: VerifierReceipt) -> EvidenceRecord | None:
+    original = ActionTuple("REUSE_WITNESS", r.claim_id, r.witness_id, r.receipt_id)
+    paid = {e.evidence_id for e in state.audit if e.action == original and e.charged == 2
+            and e.verdict == r.status and e.observation and e.observation.receipt == r}
+    return next((e for e in state.evidence if e.evidence_id in paid and e.receipt == r
+                 and _live(state, ((e.evidence_id, e.version),))), None)
+
+
 def _expire(state: CoreState, roots: set[str]) -> CoreState:
     children: dict[str, list[str]] = defaultdict(list)
     for edge in state.dependencies:
@@ -69,11 +77,7 @@ def _expire(state: CoreState, roots: set[str]) -> CoreState:
     evidence = tuple(replace(e, status=S.STALE) if e.evidence_id in stale else e
                      for e in state.evidence)
     state = replace(state, evidence=evidence)
-    return replace(state, cached_maps=tuple(
-        r for r in state.cached_maps if _live(state, r.dependencies) and
-        any(c.claim_id == r.claim_id and ContextRecord(c.context_id, r.context_digest) in state.contexts
-            for c in state.claims)
-    ))
+    return replace(state, cached_maps=tuple(r for r in state.cached_maps if _map_evidence(state, r)))
 
 
 def revoke_dependency(state: CoreState, dependency_id: str) -> CoreState:
@@ -91,13 +95,33 @@ def update_context(state: CoreState, context_id: str, digest: str) -> CoreState:
     return _expire(state, {e.evidence_id for e in state.evidence if not _current(state, e)})
 
 
-def _cached(state: CoreState, action: ActionTuple) -> VerifierReceipt | None:
-    if action.op == "REUSE_WITNESS":
-        claim = next((c for c in state.claims if c.claim_id == action.claim_id), None)
-        for r in state.cached_maps:
-            if claim and r.status in _HARD and _permitted(state, action, claim, r):
-                return r
+def certified_map(state: CoreState, action: ActionTuple) -> VerifierReceipt | None:
+    """Return the required application of a paid, still-live map for this target."""
+    if action.op != "REUSE_WITNESS":
+        return None
+    claim = next((c for c in state.claims if c.claim_id == action.claim_id), None)
+    for r in state.certified_maps:
+        if not claim or r.status not in _HARD or (
+                r.claim_id != claim.claim_id and claim.claim_id not in r.map_targets):
+            continue
+        paid = _map_evidence(state, r)
+        if not paid:
+            continue
+        # Revoking the original certification also expires later applications.
+        instance = r if claim.claim_id == r.claim_id else replace(
+            r, claim_id=claim.claim_id, dependencies=(*r.dependencies, (paid.evidence_id, paid.version)))
+        if _permitted(state, action, claim, instance):
+            return instance
     return None
+
+
+def negative_frontier(state: CoreState, target: str, witness: str, map_id: str):
+    """Only a prior successful verification can turn a proposal into a link."""
+    action = ActionTuple("REUSE_WITNESS", target, witness, map_id)
+    receipt = certified_map(state, action)
+    if receipt and receipt.status == S.T_MINUS_C0:
+        return dict(checked_neg_link=CheckedLink(target, witness, map_id, cached=True))
+    return dict(unverified_neg_proposal=MapProposal(target, witness, map_id))
 
 
 def _bound(state: CoreState, claim: ClaimRecord, r: VerifierReceipt) -> bool:
@@ -133,6 +157,8 @@ def _permitted(state: CoreState, action: ActionTuple, claim: ClaimRecord,
                r: VerifierReceipt) -> bool:
     if not _bound(state, claim, r):
         return False
+    if r.map_targets and (action.op != "REUSE_WITNESS" or claim.claim_id not in r.map_targets):
+        return False
     if claim.guard_id != r.guard_id:
         return False
     if claim.guard_id is not None and r.status == S.T_PLUS_CERT:
@@ -149,8 +175,30 @@ def _permitted(state: CoreState, action: ActionTuple, claim: ClaimRecord,
             and action.op in ("ATTEMPT_CANDIDATE", "REQUEST_PROBE", "EXTEND_ONCE"))
 
 
+def _advance_test(state: CoreState, process: BettingProcess,
+                  registry: TestAllocationRegistry | None) -> tuple[RegisteredTest, ...] | None:
+    if not isinstance(registry, TestAllocationRegistry):
+        return None
+    admitted = {row.process.j: row for row in state.registered_tests}
+    previous = admitted.get(process.j)
+    entry = registry.snapshot(process, previous)
+    if entry is None or not process.n or len(entry.blocks) != process.n:
+        return None
+    if previous:
+        old = previous.process
+        if (process.n <= old.n or entry.blocks[:old.n] != previous.blocks
+                or process.history[:old.n] != old.history or process.history[old.n][0] != old.stake
+                or (process.p, process.m_j, process.archive_size) != (old.p, old.m_j, old.archive_size)):
+            return None
+    occupied = {block for j, row in admitted.items() if j != process.j for block in row.blocks}
+    if occupied.intersection(entry.blocks):
+        return None
+    admitted[process.j] = entry
+    return tuple(admitted.values())
+
+
 def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
-         rng_token: str) -> tuple[CoreState, TraceEvent]:
+         rng_token: str, *, registry: TestAllocationRegistry | None = None) -> tuple[CoreState, TraceEvent]:
     if state.terminal:
         raise ValueError("episode already closed")
     # An external version may have changed since action selection. Refresh
@@ -160,7 +208,7 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
     if expired or state.cached_maps:
         state = _expire(state, expired)
     op = action.op
-    cached = _cached(state, action)
+    cached = certified_map(state, action)
     cost = 1 if cached else WORK_UNITS[op]
     denied = state.budget.spent + cost > EPISODE_BUDGET_CAP
     charged = 0 if denied else cost
@@ -195,16 +243,25 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
     claim = next((c for c in state.claims if c.claim_id == action.claim_id), None)
     if obs.receipt is not None and not isinstance(obs.receipt, VerifierReceipt):
         return finish("PROMOTION_DENIED")
-    r = obs.receipt or cached
+    # A new instance must supply its own checked application of the schema.
+    r = obs.receipt or (cached if cached in state.certified_maps else None)
     status = obs.status
     if r and status == S.UNKNOWN:
         status = r.status
     if not isinstance(status, S) or status == S.STALE:
         return finish("PROMOTION_DENIED")
     if obs.bet is not None:
-        if (not isinstance(obs.bet, BettingProcess) or r or status not in (S.UNKNOWN, obs.bet.status)):
+        if not isinstance(obs.bet, BettingProcess):
             return finish("PROMOTION_DENIED")
-        status = obs.bet.status
+        soft = obs.bet.status
+        if (r or not isinstance(soft, S) or soft not in (S.S_MINUS_STAT, S.UNKNOWN)
+                or (soft == S.S_MINUS_STAT) != (obs.bet.first_crossing_step is not None)
+                or status not in (S.UNKNOWN, soft)):
+            return finish("PROMOTION_DENIED")
+        registered = _advance_test(state, obs.bet, registry)
+        if registered is None:
+            return finish("PROMOTION_DENIED")
+        status = soft
     elif status == S.S_MINUS_STAT:
         return finish("PROMOTION_DENIED")
 
@@ -212,6 +269,9 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
         if not (claim and r and status in _HARD and r.status == status
                 and (not cached or cached == r) and _permitted(state, action, claim, r)):
             return finish("TRANSPORT_REFUSED" if op == "REUSE_WITNESS" else "PROMOTION_DENIED")
+    if obs.bet is not None:
+        # Non-crossing blocks also consume their positions and fix the next prefix.
+        state = replace(state, registered_tests=registered)
     if status == S.UNKNOWN or not claim:
         return finish(status.value)
 

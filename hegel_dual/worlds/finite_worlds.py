@@ -15,7 +15,7 @@ from ..core.engine import step
 from ..core.schema import (
     ActionTuple, BudgetRecord, CheckedLink, ClaimRecord, ContextRecord, CoreState,
     Decision, DependencyEdge, Episode, EvidenceRecord, EvidenceStatus as S,
-    ObservationRecord, TraceEvent, UpdaterResult, VerifierReceipt, VisibleFeatures,
+    MapProposal, ObservationRecord, TraceEvent, UpdaterResult, VerifierReceipt, VisibleFeatures,
     canonical_semantic_hash,
 )
 from ..policy.policies import POLICIES
@@ -81,14 +81,13 @@ def _menu(state: CoreState) -> tuple[VisibleFeatures, tuple[ActionTuple, ActionT
     depth = len(state.audit) - 1
     q, slot = f"q{depth}", f"s{depth}"
     source = state.evidence[-1]
-    # The last response determines whether a checked map is available.
-    link = None
-    if state.audit[-1].observation.payload != "0":
-        link = CheckedLink(q, source.evidence_id, f"m{depth}")
+    # Each new depth proposes a fresh map and pays the two-unit check.
+    available = state.audit[-1].observation.payload != "0"
+    args = (q, source.evidence_id, f"m{depth}")
     x = VisibleFeatures(state.budget.remaining, True, claim_id=q, unprobed_slot=slot,
-                        checked_neg_link=link if source.status == S.T_MINUS_C0 else None,
-                        checked_pos_link=link if source.status == S.T_PLUS_CERT else None)
-    left = (ActionTuple("REUSE_WITNESS", q, link.witness_id, link.map_receipt) if link
+                        unverified_neg_proposal=MapProposal(*args) if available and source.status == S.T_MINUS_C0 else None,
+                        checked_pos_link=CheckedLink(*args) if available and source.status == S.T_PLUS_CERT else None)
+    left = (ActionTuple("REUSE_WITNESS", *args) if available
             else ActionTuple("ATTEMPT_CANDIDATE", q))
     return x, (left, ActionTuple("REQUEST_PROBE", probe_slot=slot))
 
@@ -236,7 +235,7 @@ def exhaustive_audit(table: Tape = REGISTERED) -> AuditResult | str:
 
 def signed_score_sentinel() -> dict[str, UpdaterResult]:
     """An analytic eight-policy oracle, independent of the exhaustive histories."""
-    neg = CheckedLink("q", "minus", "mn")
+    neg = CheckedLink("q", "minus", "mn", cached=True)
     pos = CheckedLink("q", "plus", "mp")
     x = VisibleFeatures(prior_offered=True, claim_id="q", unprobed_slot="s", checked_neg_link=neg)
     y = replace(x, checked_neg_link=None, checked_pos_link=pos)

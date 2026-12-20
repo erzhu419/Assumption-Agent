@@ -98,8 +98,8 @@ def _unique(items):
     return obj
 
 
-def verify_decision_sheet(path) -> bool:
-    """Offline integrity check against the bundled key, without access to Git or a private key."""
+def verify_decision_sheet(path, *, require_clean_git: bool = True) -> bool:
+    """Verify the signed revision and artifacts offline. A dirty tree can never pass."""
     try:
         path = Path(path)
         sheet = json.loads(path.read_bytes(), object_pairs_hook=_unique)
@@ -112,6 +112,11 @@ def verify_decision_sheet(path) -> bool:
                 or attestation["signer_id"] != _signer(public) or expected != _sha(payload)):
             return False
         public.verify(signature, payload)
+        dirty = sheet["git_tree_dirty"]
+        if not isinstance(dirty, bool) or sheet["criteria"]["clean_revision"] is not (not dirty):
+            return False
+        if dirty and (require_clean_git or sheet["verdict"] == "M0_PASS"):
+            return False
         hashes = sheet["artifact_sha256"]
         return (sheet["protocol_path"] == PROTOCOL
                 and sheet["code_tree_sha256"] == _sha(_canonical(sheet["code_files_sha256"]))

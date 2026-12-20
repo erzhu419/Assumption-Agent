@@ -105,6 +105,14 @@ class BettingProcess:
         raise ValueError("S_PLUS_STAT is disabled")
 
 
+@dataclass(frozen=True)
+class RegisteredTest:
+    """Immutable position of a test in the prospective block ledger."""
+
+    process: BettingProcess
+    blocks: tuple[str, ...]
+
+
 class TestAllocationRegistry:
     """One prospective allocation ledger shared by all forks of an experiment."""
 
@@ -112,7 +120,7 @@ class TestAllocationRegistry:
 
     def __init__(self):
         self._tests: dict[int, BettingProcess] = {}
-        self._owners: dict[str, int] = {}
+        self._owners: dict[str, BettingProcess] = {}
 
     def allocate(self, process: BettingProcess) -> BettingProcess:
         if process.n or process.j in self._tests:
@@ -125,13 +133,22 @@ class TestAllocationRegistry:
             raise ValueError("unallocated test")
         return self._tests[j]
 
+    def snapshot(self, process: BettingProcess, previous: RegisteredTest | None) -> RegisteredTest | None:
+        """Require this ledger to have issued both the previous and the current head."""
+        if self._tests.get(process.j) is not process:
+            return None
+        if previous and (not previous.blocks or self._owners.get(previous.blocks[-1]) is not previous.process):
+            return None
+        blocks = tuple(block for block, owner in self._owners.items() if owner.j == process.j)
+        return RegisteredTest(process, blocks)
+
     def observe(self, j: int, block_id: str, z: Fraction | None) -> BettingProcess:
         test = self.current(j)
         if not isinstance(block_id, str) or not block_id or block_id in self._owners:
             raise ValueError("a fresh block is required")
         updated = test.observe(z)
         if z is not None:
-            self._owners[block_id] = j
+            self._owners[block_id] = updated
             self._tests[j] = updated
         return updated
 

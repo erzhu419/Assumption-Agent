@@ -6,9 +6,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from textwrap import indent
 
+from ..core.engine import certified_map, negative_frontier
 from ..core.schema import (
-    ActionTuple, CheckedLink, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
+    ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
     ObservationRecord, VerifierReceipt, VisibleFeatures, canonical_semantic_hash as digest,
 )
 from .lean435_verifier import Lean435
@@ -263,9 +265,8 @@ class Rewrite:
     def refutation(self):
         return f"fun h => absurd (h {self.witness}) (by decide)"
 
-    @property
-    def wrapper(self):
-        return f"∀ n : Nat, {self.lhs} + 1 = n + 1"
+    def wrapper(self, k):
+        return f"∀ n : Nat, {self.lhs} + {k} = n + {k}"
 
     @property
     def weaker(self):
@@ -294,7 +295,7 @@ PRIORS = {
         "None": None,
     },
 }
-REVERSE = "fun h n => Nat.add_right_cancel (h n)"
+REVERSE = "fun _ h n => Nat.add_right_cancel (h n)"
 
 
 def _denial(name, rule):
@@ -312,12 +313,24 @@ def _denial(name, rule):
 
 
 def _transport(rule):
-    """A single map certificate binds the rechecked source and reverse implication."""
-    goal = f"(({rule.wrapper}) → ({rule.claim})) ∧ ¬ ({rule.claim}) ∧ ¬ ({rule.wrapper})"
+    """Certify the parametric implication and apply it at the first wrapper."""
+    schema = f"∀ k : Nat, ({rule.wrapper('k')}) → ({rule.claim})"
+    goal = f"({schema}) ∧ ¬ ({rule.claim}) ∧ ¬ ({rule.wrapper(1)})"
     proof = f"""by
   have refute : ¬ ({rule.claim}) := {rule.refutation}
-  have back : ({rule.wrapper}) → ({rule.claim}) := {REVERSE}
-  exact ⟨back, refute, fun h => refute (back h)⟩"""
+  have back : {schema} := {REVERSE}
+  exact ⟨back, refute, fun h => refute (back 1 h)⟩"""
+    return goal, proof
+
+
+def _instantiate(rule, certificate):
+    """Replay the paid proof term in the fresh kernel and specialize it at k = 2."""
+    goal = f"¬ ({rule.wrapper(2)})"
+    proof = f"""by
+  have cert : {certificate['statement']} := (
+{indent(certificate['proof'], '    ')}
+  )
+  exact fun h => cert.2.1 (cert.1 2 h)"""
     return goal, proof
 
 
@@ -377,36 +390,36 @@ class FormalEpisode:
         self.context = digest((self.checker.header, self.checker.closure_sha256))
         claims = [ClaimRecord(q, "c") for q in self.clients]
         if rule:
-            self.wrapper = digest(rule.wrapper)
+            self.wrappers = tuple(digest(rule.wrapper(k)) for k in (1, 2))
             self.weaker = digest(rule.weaker)
+            goal, proof = _transport(rule)
+            self.m_valid = digest((self.checker.header, goal, goal, proof))
+            self.m_weak = digest((self.context, self.prior, self.weaker, "TARGET_IMPLIES_SOURCE"))
             core, guard = DOMAINS[stream][:2]
             self.guard = digest((core, guard))
             self.restricted = digest((guard, rule.claim))
-            claims += [ClaimRecord(self.prior, "c"), ClaimRecord(self.wrapper, "c"),
+            claims += [ClaimRecord(self.prior, "c"), *(ClaimRecord(q, "c") for q in self.wrappers),
                        ClaimRecord(self.weaker, "c"),
                        ClaimRecord(self.restricted, "c", guard_id=self.guard)]
         self.initial_state = CoreState(tuple(claims), (ContextRecord("c", self.context),))
 
     def features(self, state):
         q = self.pending or next((q for q in self.clients if q not in self.attempted), None)
-        slot = link = guard = None
+        slot = guard = None
+        frontier = {}
         if self.pending and q != self.prior:
             if q == self.restricted:
                 guard = self.guard
             else:
-                # Only the source is certified here. The map ID identifies
-                # the proposed check and gives no authority to exclude.
                 source = next(e for e in state.evidence if e.claim_id == self.prior)
-                if source.status != S.T_MINUS_C0 or q not in (self.wrapper, self.weaker):
+                if source.status != S.T_MINUS_C0 or q not in (*self.wrappers, self.weaker):
                     raise ValueError("missing refutation")
-                map_id = digest((self.context, self.prior, q, "TARGET_IMPLIES_SOURCE"))
-                cached = any((m.claim_id, m.receipt_id, m.witness_id) ==
-                             (q, map_id, source.evidence_id) for m in state.cached_maps)
-                link = CheckedLink(q, source.evidence_id, map_id, cached=cached)
+                map_id = self.m_weak if q == self.weaker else self.m_valid
+                frontier = negative_frontier(state, q, source.evidence_id, map_id)
                 if q not in state.probed_slots:
                     slot = q
         return VisibleFeatures(state.budget.remaining, state.prior_offered, self.prior,
-                               claim_id=q, unprobed_slot=slot, checked_neg_link=link,
+                               claim_id=q, unprobed_slot=slot, **frontier,
                                untried=q in self.clients or bool(q and q == self.prior),
                                needs_revision=guard is not None, guard_id=guard)
 
@@ -444,15 +457,15 @@ class FormalEpisode:
             # A counterexample inside the fixed core rules out the authorized
             # narrowing. Queue a distinct action for each proposed transport.
             in_core = rule.witness <= 2 if self.stream == "B1" else rule.witness < 128
-            self.pending = self.wrapper if in_core else self.restricted
+            self.pending = self.weaker if in_core else self.restricted
         return self._observe(self.prior, check, S.T_MINUS_C0)
 
     def _probe(self, state, action):
         # Optional bounded instances for unresolved prior-derived claims.
         # A successful concrete test never certifies a universal proposition.
         q = action.probe_slot
-        if q == self.wrapper:
-            body = self.rule.wrapper.split(",", 1)[1]
+        if q in self.wrappers:
+            body = self.rule.wrapper(self.wrappers.index(q) + 1).split(",", 1)[1]
             query = "¬ (" + re.sub(r"\bn\b", "(3 : Nat)", body) + ")"
         else:
             body = self.rule.weaker.split(",", 1)[1]
@@ -461,24 +474,37 @@ class FormalEpisode:
         return ObservationRecord(S.OBS_RAW, probe_slot=q, payload=digest(check),
                                  outcome="OK" if check["passed"] else check["reason"])
 
-    def _reuse(self, state, action, link):
+    def _reuse(self, state, action):
         q = action.claim_id
-        if action != ActionTuple("REUSE_WITNESS", link.target_claim, link.witness_id, link.map_receipt):
+        source = next(e for e in state.evidence if e.claim_id == self.prior)
+        map_id = self.m_weak if q == self.weaker else self.m_valid
+        if action != ActionTuple("REUSE_WITNESS", self.pending, source.evidence_id, map_id):
             raise ValueError("unavailable transport")
-        self.pending = self.weaker if q == self.wrapper else None
-        if link.cached:
-            return ObservationRecord()  # Both engines recheck the cache at commit.
+        self.pending = None
         if q == self.weaker:
             check = self._verify(state, action, *_denial(self.stream, self.rule))
-            # Even a successful proof of non-entailment conveys no authority.
-            # Send no receipt and let both independent transitions decide.
+            if not check["passed"]:
+                return self._observe(q, check)
+            self.pending = self.wrappers[0]
+            # The kernel proved non-entailment. Neither engine gets a map.
             return ObservationRecord(S.OBS_RAW, payload=digest(check))
-        source = next(e for e in state.evidence if e.evidence_id == action.witness_id)
-        check = self._verify(state, action, *_transport(self.rule))
-        if not check["passed"]:
-            return ObservationRecord(S.OBS_RAW, payload=digest(check))
-        return self._observe(q, check, S.T_MINUS_C0, link.map_receipt,
-                             dependencies=((source.evidence_id, source.version),),
+        dependencies = ((source.evidence_id, source.version),)
+        if q == self.wrappers[0]:
+            check = self._verify(state, action, *_transport(self.rule))
+            if check["passed"]:
+                if check["proof_sha256"] != map_id:
+                    raise ValueError("unexpected schema proof")
+                self.pending = self.wrappers[1]
+        else:
+            receipt = certified_map(state, action)
+            if not receipt:
+                raise ValueError("missing prior schema receipt")
+            dependencies = receipt.dependencies
+            certificate = next(c for c in self.checks if c["check"]["passed"]
+                               and c["check"]["proof_sha256"] == receipt.receipt_id)
+            check = self._verify(state, action, *_instantiate(self.rule, certificate))
+        return self._observe(q, check, S.T_MINUS_C0, map_id, map_targets=self.wrappers,
+                             dependencies=dependencies,
                              witness_id=source.evidence_id, direction="TARGET_IMPLIES_SOURCE",
                              translation_checked=True, entailment_checked=True, neg_rechecked=True)
 
@@ -503,8 +529,8 @@ class FormalEpisode:
             goal = STATEMENTS[self.clients[q]]
             self.attempted.add(q)
             return self._observe(q, self._verify(state, action, goal, tactic(goal)))
-        if op == "REUSE_WITNESS" and x.checked_neg_link:
-            return self._reuse(state, action, x.checked_neg_link)
+        if op == "REUSE_WITNESS" and (x.checked_neg_link or x.unverified_neg_proposal):
+            return self._reuse(state, action)
         if x.guard_id and action == ActionTuple("RESTRICT_AND_REVERIFY", q, guard_id=self.guard):
             self.pending = None
             check = self._verify(state, action, *_repair(self.stream, self.rule))

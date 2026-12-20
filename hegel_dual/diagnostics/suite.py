@@ -102,9 +102,11 @@ def _implication(source, target, *, forward=False):
 
 def _d02():
     paths = {}
-    pair = _fixture()
+    writes = 0
     for name, counts in (("concentrated", [0, 0, 0, 2, 14, 14]),
                          ("uniform", [5] * 6), ("falling", [5] * 5 + [0])):
+        # Each diagnostic path is a separate experiment starting at test index one.
+        pair = _fixture()
         registry = TestAllocationRegistry()
         bet = registry.allocate(BettingProcess(Fraction(1, 10), Fraction(40, 9)))
         path = []
@@ -112,14 +114,14 @@ def _d02():
             bet = registry.observe(bet.j, f"block-{i}", Fraction(count, 14))
             path.append(bet.wealth)
         event = pair.commit(ActionTuple("ATTEMPT_CANDIDATE", "q"),
-                            ObservationRecord(bet=bet), name)
+                            ObservationRecord(bet=bet), name, registry=registry)
+        writes += sum(e.status == S.T_MINUS_C0 for e in pair.state.evidence)
         paths[name] = dict(j=bet.j, counts=counts, path=path, wealth=bet.wealth, threshold=bet.threshold,
                            first_crossing=bet.first_crossing_step, alarm=bet.alarm_triggered,
                            status=event.verdict)
     a, b, c = paths.values()
     fork = registry.fork()
     threshold = fork.allocate(BettingProcess(bet.p, bet.stake, j=2)).threshold
-    writes = sum(e.status == S.T_MINUS_C0 for e in pair.state.evidence)
     no_reset = (fork.observe(bet.j, "unavailable", None) == bet == registry.current(bet.j)
                 and bet.with_stake(0).observe(1).wealth == bet.wealth)
     passed = (a["wealth"] == Fraction(78125, 15309) and not a["alarm"]

@@ -3,21 +3,28 @@
 import json
 import subprocess
 from collections import Counter
+from contextlib import redirect_stdout
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from statistics import mean, median
 from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock
 
 import pytest
 
 from hegel_dual.adapters import PairedExecution, arena_a, arena_b, lean435_verifier as lean
-from hegel_dual.core.schema import ActionTuple, EvidenceStatus as S, canonical_semantic_hash
-from hegel_dual.policy.policies import P000, POLICIES
+from hegel_dual.controls.flat_exact import flat_revoke_dependency, flat_select_action
+from hegel_dual.core.engine import certified_map, revoke_dependency
+from hegel_dual.core.schema import (
+    ActionTuple, CheckedLink, EvidenceStatus as S, ObservationRecord, VisibleFeatures, canonical_semantic_hash,
+)
+from hegel_dual.policy.policies import P000, POLICIES, mask_training_view
 from hegel_dual.runner import run_m0 as runner
-from hegel_dual.runner.attestation import ROOT
+from hegel_dual.runner.attestation import ARTIFACTS, ROOT
 
 
 def artifact_directory():
@@ -131,11 +138,54 @@ def test_commit_before_reveal(science, name, prior):
     assert all(e.status != S.S_MINUS_STAT for e in pair.state.evidence)
     if name == "A1" and prior == "Corrupt":
         assert [e.verdict for e in pair.state.audit if e.action.op == "REUSE_WITNESS"] == [
-            "T_MINUS_C0", "TRANSPORT_REFUSED"]
-        assert len(hard) == 2 and hard[1].receipt.witness_id == hard[0].evidence_id
-        assert hard[1].receipt.neg_rechecked and ep.refusals[0]["counterexample"]["value"] < 0
+            "TRANSPORT_REFUSED", "T_MINUS_C0", "T_MINUS_C0"]
+        assert [e.claim_id for e in hard] == ["q0", "q1", "q2"]
+        assert all(e.receipt.witness_id == hard[0].evidence_id and e.receipt.neg_rechecked for e in hard[1:])
+        assert ep.violation["point"][-1] == Fraction(13, 40)
+        assert ep.refusals[0]["counterexample"]["value"] == Fraction(-5, 2)
+        weak, first, second = detail["map_checks"]
+        assert [m["cached"] for m in (weak, first, second)] == [False, False, True]
+        assert set(first["source_rows"]) < set(first["target_rows"]) < set(second["target_rows"])
+        assert len(first["target_rows"]) == 28 and len(second["target_rows"]) == len(ep.rows)
     else:
         assert not hard and detail["empirical_status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("revoke", ["source", "schema"])
+def test_only_live_certified_maps_can_enter_priority_two(science, revoke):
+    ep = science["A1"].episode("D1", "Corrupt")
+    pair = PairedExecution(ep.initial_state)
+    for i in range(4):
+        x = ep.features(pair.state)
+        action = P000(x)
+        if i >= 2:
+            assert x.checked_neg_link is None and x.unverified_neg_proposal
+            for z in (0, 1):
+                view = mask_training_view(x, z)
+                assert view.unverified_neg_proposal == x.unverified_neg_proposal
+                for pid, choose in POLICIES.items():
+                    assert choose(view) == flat_select_action(pid, view) == action
+                    assert choose(replace(view, budget=1)).op != "REUSE_WITNESS"
+        event = pair.commit(action, ep.respond(pair.state, action), str(i))
+        assert event.charged == (1 if i == 0 else 2)
+    x = ep.features(pair.state)
+    assert runner._prior_verification(pair.state, x) == 3
+    assert x.checked_neg_link.cached and x.unverified_neg_proposal is None
+    reuse = P000(x)
+    assert reuse.claim_id == "q2" and reuse.guard_id == ep.m_valid
+    for pid, choose in POLICIES.items():
+        assert choose(x).op == ("REUSE_WITNESS" if pid[1] == "0" else "REQUEST_PROBE")
+        assert choose(mask_training_view(x, 0)).op == "REQUEST_PROBE"
+    assert not certified_map(pair.state, replace(reuse, claim_id="f"))
+    assert not certified_map(replace(pair.state, audit=pair.state.audit[:-1]), reuse)
+    evidence = pair.state.evidence[0 if revoke == "source" else 1]
+    pair.state = revoke_dependency(pair.state, evidence.evidence_id)
+    pair.flat = flat_revoke_dependency(pair.flat, evidence.evidence_id)
+    pair.compare()
+    assert not pair.state.certified_maps and not certified_map(pair.state, reuse)
+    with pytest.raises(ValueError, match="missing live negative map"):
+        runner._prior_verification(pair.state, x)
+    assert pair.commit(reuse, ObservationRecord(), "expired").verdict == "TRANSPORT_REFUSED"
 
 
 def test_exact_archive_witnesses(science):
@@ -157,7 +207,9 @@ def test_exact_archive_witnesses(science):
 def artifacts():
     with artifact_directory() as directory, TemporaryDirectory() as private:
         key = Path(private) / "signing.pem"
-        decision = runner.run_m0(directory, signing_key=key)
+        with redirect_stdout(StringIO()) as stdout:
+            runner.main(["--out-dir", directory, "--signing-key", str(key), "--allow-dirty-dev"])
+        decision = json.loads(stdout.getvalue())
         assert key.stat().st_mode & 0o777 == 0o600
         output = Path(directory)
         assert json.loads((output / runner.SHEET).read_text()) == decision
@@ -172,7 +224,8 @@ def artifacts():
         for name, expected in decision["artifact_sha256"].items():
             assert sha256((output / name).read_bytes()).hexdigest() == expected
         path = output / runner.SHEET
-        assert runner.verify_decision_sheet(path)
+        assert runner.verify_decision_sheet(path, require_clean_git=False)
+        assert runner.verify_decision_sheet(path) == (not decision["git_tree_dirty"])
         assert decision["attestation"]["signing_algorithm"] == "Ed25519"
         for field, value in runner.revision_binding().items():
             assert decision[field] == value
@@ -182,15 +235,15 @@ def artifacts():
                          dict(decision, attestation=dict(decision["attestation"], signer_id="forged")),
                          dict(decision, attestation=dict(decision["attestation"], signature_b64="AAAA"))):
             path.write_text(json.dumps(tampered))
-            assert not runner.verify_decision_sheet(path)
+            assert not runner.verify_decision_sheet(path, require_clean_git=False)
         path.write_bytes(saved)
         for filename in decision["artifact_sha256"]:
             artifact = output / filename
             raw = artifact.read_bytes()
             artifact.write_bytes(raw + b" ")
-            assert not runner.verify_decision_sheet(path)
+            assert not runner.verify_decision_sheet(path, require_clean_git=False)
             artifact.write_bytes(raw)
-        assert runner.verify_decision_sheet(path)
+        assert runner.verify_decision_sheet(path, require_clean_git=False)
         yield {f.stem: json.loads(f.read_text()) if f.suffix == ".json" else
                [json.loads(line) for line in f.read_text().splitlines()] for f in output.iterdir()}
 
@@ -262,7 +315,9 @@ def test_char_bridge_template_and_scalar(artifacts):
 
 def test_m0_decision_and_accounting(artifacts):
     sheet = artifacts["m0_decision_sheet"]
-    assert sheet["verdict"] == "M0_PASS" and all(sheet["criteria"].values())
+    assert sheet["verdict"] == ("M0_DEV_DIRTY" if sheet["git_tree_dirty"] else "M0_PASS")
+    assert sheet["criteria"]["clean_revision"] is (not sheet["git_tree_dirty"])
+    assert all(ok for name, ok in sheet["criteria"].items() if name != "clean_revision")
     assert sheet["executions"] == 176 and sheet["blocks"] == {"D1": 16, "D2": 48, "Eval": 112}
     assert not sheet["accounting_violations"] and sheet["llm_calls"] == sheet["spend_usd"] == 0
     assert sheet["diagnostics_passed"] == 11 and sheet["flat_exact_mismatches"] == 0
@@ -342,6 +397,54 @@ def test_lean_requalification_and_diagnostics(artifacts):
         assert failures[key]["reason"] == "SYNTAX"
 
 
+def test_valueless_type_dependencies_and_quarantine():
+    b1, b2 = arena_b._checker("B1"), arena_b._checker("B2")
+    alias = b1.verify(arena_b.STATEMENTS["Nat.zero_max"],
+                      "@Std.LawfulRightIdentity.right_id Nat Nat (· + ·) 0 _")
+    cross = b2.verify(arena_b.STATEMENTS["Nat.min_eq_left"], "@Nat.min_eq_left")
+    assert not alias["passed"] and alias["reason"] == "EXCLUDED_ALIAS_TRANSITIVE"
+    assert "Nat.add_zero" in alias["forbidden_hits"]
+    assert not cross["passed"] and cross["reason"] == "CROSS_STREAM_FORBIDDEN"
+    assert "Nat.min_eq_left" in cross["forbidden_hits"]
+
+    # Watch both ends of each type edge in the real driver without banning them.
+    # Keep the original audit's fixed k=1 proof independent of new map schemas.
+    rule = arena_b.PRIORS["B2"]["Corrupt"]
+    claim, wrapper = rule.claim, f"∀ n : Nat, {rule.lhs} + 1 = n + 1"
+    back = f"({wrapper}) → ({claim})"
+    transport = f"""by
+  have refute : ¬ ({claim}) := {rule.refutation}
+  have back : {back} := fun h n => Nat.add_right_cancel (h n)
+  exact ⟨back, refute, fun h => refute (back h)⟩"""
+    for verifier, edge, goal, proof, count in (
+        (b1, {"propext", "Iff"}, "∀ n : Nat, min n n = n", "by intro n; simp [Nat.min_def]", 150),
+        (b2, {"Char.mk", "UInt32.isValidChar"}, f"¬ ({claim})", rule.refutation, 218),
+        (b2, {"Char.mk", "UInt32.isValidChar"}, f"({back}) ∧ ¬ ({claim}) ∧ ¬ ({wrapper})", transport, 247),
+    ):
+        verifier.watched |= edge
+        result = verifier.verify(goal, proof)
+        assert result["passed"] and result["dependency_count"] == count
+        assert set(result["forbidden_hits"]) == edge
+
+
+def test_lean_double_timeout_has_no_unbounded_wait(monkeypatch):
+    proc, killpg = MagicMock(), MagicMock()
+    proc.__enter__.return_value = proc
+    proc.__exit__.side_effect = lambda *_: proc.wait(timeout=None)
+    proc.communicate.side_effect = subprocess.TimeoutExpired("lean", 5)
+    monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=proc))
+    monkeypatch.setattr(lean.os, "killpg", killpg)
+    result = lean._run(("lean",))
+    assert result.err == "KILL_TIMEOUT" and result.code == -lean.signal.SIGKILL
+    killpg.assert_called_once_with(proc.pid, lean.signal.SIGKILL)
+    first, second = proc.communicate.call_args_list
+    assert 0 < first.kwargs["timeout"] <= lean.WALL_CAP and second.kwargs["timeout"] == 5.0
+    proc.__exit__.assert_not_called()
+    proc.wait.assert_not_called()
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        pipe.close.assert_called_once_with()
+
+
 def test_checker_budgets_syntax_and_leakage(artifacts):
     verifier = lean.Lean435("B1")
     assert verifier.assert_hidden("Nat.min_eq_right", arena_b.STATEMENTS["Nat.min_eq_right"])["passed"]
@@ -368,6 +471,75 @@ def test_checker_budgets_syntax_and_leakage(artifacts):
                                           for c in row["checker"].values())
             assert all(c["calls"] == sum(c["breakdown"].values())
                        and c["compilations"] == c["breakdown"]["bwrap"] for c in row["checker"].values())
+
+
+def test_all_checked_links_precede_decisions_and_explain_d1_margins(artifacts):
+    ledger = artifacts["resource_ledger_176"]
+    cases = artifacts["per_case_outcomes"]
+    certificates = artifacts["certificate_and_dependency_index"]
+    shifts = {arena: Counter() for arena in ("A", "B")}
+    verified = occurrences = refused = 0
+    history = {}
+    for row in artifacts["canonical_event_logs"]:
+        key, i, x, event = (row[k] for k in ("run", "index", "features", "event"))
+        history.setdefault(key, [])
+        assert i == len(history[key])
+        steps = ledger["runs"][key]["steps"]
+        link, proposal = x["checked_neg_link"], x["unverified_neg_proposal"]
+        if event["verdict"] == "TRANSPORT_REFUSED":
+            assert proposal and not link and event["charged"] == 2 and event["evidence_id"] is None
+        if proposal:
+            assert not link and event["charged"] == 2 and event["action"]["op"] == "REUSE_WITNESS"
+            assert event["action"]["guard_id"] == proposal["map_id"]
+        if link:
+            occurrences += 1
+            refused += event["verdict"] == "TRANSPORT_REFUSED"
+            assert link["cached"] and link["live"] and link["target_claim"] == x["claim_id"]
+            records = {e["evidence_id"]: e for e in certificates[key]["evidence"]}
+            source = records[link["witness_id"]]
+            assert source["status"] == "T_MINUS_C0" and source["receipt"]["verified"]
+            j = steps[i]["map_verified_at"]
+            assert 0 <= j < i
+            earlier = history[key][j]
+            assert earlier["action"]["op"] == "REUSE_WITNESS" and earlier["charged"] == 2
+            assert earlier["verdict"] == "T_MINUS_C0"
+            assert any(e["evidence_id"] == link["witness_id"] for e in history[key][:j])
+            receipt = earlier["observation"]["receipt"]
+            assert receipt == records[earlier["evidence_id"]]["receipt"] and receipt in certificates[key]["maps"]
+            assert receipt["verified"] and receipt["neg_rechecked"] and receipt["entailment_checked"]
+            assert receipt["direction"] == "TARGET_IMPLIES_SOURCE" and receipt["translation_checked"]
+            assert receipt["receipt_id"] == link["map_receipt"] and receipt["witness_id"] == link["witness_id"]
+            assert [link["witness_id"], canonical_semantic_hash(source)] in receipt["dependencies"]
+            assert receipt["claim_id"] != x["claim_id"] and x["claim_id"] in receipt["map_targets"]
+            verified += 1
+            if event["action"]["op"] == "REUSE_WITNESS":
+                assert event["verdict"] == "T_MINUS_C0" and event["charged"] == 1
+                assert earlier["evidence_id"] in dict(event["observation"]["receipt"]["dependencies"])
+            else:
+                assert event["action"]["op"] == "REQUEST_PROBE" and event["charged"] == 2
+            if "/D1/" in key:
+                # Only these audited rows can contribute to the full-minus-masked score.
+                weight = (Fraction(cases[key]["reward"]) - Fraction(cases[key]["baseline"])) / len(steps)
+                features = VisibleFeatures(**dict(x, checked_neg_link=CheckedLink(**link)))
+                chosen = ActionTuple(**event["action"])
+                for pid in POLICIES:
+                    full = flat_select_action(pid, features) == chosen
+                    masked = flat_select_action(pid, replace(features, checked_neg_link=None)) == chosen
+                    shifts[key[0]][pid] += weight * (full - masked)
+        else:
+            assert steps[i]["map_verified_at"] is None
+        history[key].append(event)
+    assert len(history) == 176 and verified == occurrences > 0 and refused == 0
+    assert ledger["checked_neg_links"] == artifacts["m0_decision_sheet"]["checked_neg_links"] == dict(
+        occurrences=occurrences, prior_verified=verified, refused=0, prior_verified_ratio=1.0)
+    for arena, scores in shifts.items():
+        table = artifacts["policy_checkpoints_and_scores"][arena]
+        evidence = table["opportunities"]
+        assert evidence["margin_deltas"] == evidence["prior_verified_margin_deltas"]
+        assert Fraction(evidence["margin_deltas"]["P000-P100"]) != 0
+        for pair, delta in evidence["margin_deltas"].items():
+            left, right = pair.split("-")
+            assert scores[left] - scores[right] == Fraction(delta)
 
 
 @pytest.mark.parametrize("arena", ["A", "B"])
@@ -431,8 +603,39 @@ def test_no_pass_survives_a_failed_pregate(monkeypatch):
         sheet = Path(directory) / runner.SHEET
         sheet.write_text('{"verdict":"M0_PASS"}')
         with pytest.raises(ValueError, match="requalification"):
-            runner.run_m0(directory)
+            runner.run_m0(directory, require_clean_git=False)
         assert json.loads(sheet.read_bytes())["verdict"] == "HOLD"
+
+
+def test_dirty_run_requires_opt_in(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "revision_binding", lambda: {"git_tree_dirty": True})
+    with pytest.raises(ValueError, match="clean Git revision required"):
+        runner.main(["--out-dir", str(tmp_path)])
+    assert json.loads((tmp_path / runner.SHEET).read_bytes())["verdict"] == "HOLD"
+
+
+def test_clean_revision_gate_and_signed_dirty_sheet(tmp_path):
+    # Sign each case so that a bad signature cannot explain a rejection.
+    binding = runner.revision_binding()
+    hashes = {name: sha256(b"").hexdigest() for name in ARTIFACTS}
+    for name in hashes:
+        (tmp_path / name).touch()
+    path = tmp_path / runner.SHEET
+    key = tmp_path / "signing.pem"
+    criteria = dict(clean_revision=True, native=True)
+    assert runner._verdict(criteria) == "M0_PASS"
+    assert runner._verdict(criteria, require_clean_git=False) == "M0_PASS"
+    criteria["clean_revision"] = False
+    assert runner._verdict(criteria) == "HOLD"
+    assert runner._verdict(criteria, require_clean_git=False) == "M0_DEV_DIRTY"
+    assert runner._verdict(dict(criteria, native=False), require_clean_git=False) == "HOLD"
+    for dirty, verdict in ((False, "M0_PASS"), (True, "M0_DEV_DIRTY"), (True, "M0_PASS")):
+        sample = dict(binding, git_tree_dirty=dirty, verdict=verdict, artifact_sha256=hashes,
+                      criteria=dict(criteria, clean_revision=not dirty))
+        path.write_text(json.dumps(runner.sign_decision(sample, key)))
+        assert runner.verify_decision_sheet(path, require_clean_git=True) == (not dirty)
+        assert runner.verify_decision_sheet(path, require_clean_git=False) == (
+            not dirty or verdict == "M0_DEV_DIRTY")
 
 
 def test_semantic_acquisitions_are_sets():
@@ -526,11 +729,13 @@ def test_native_compilations_and_map_reservations(artifacts):
             indices = [r["event_index"] for r in details["map_checks"]]
             assert indices == [i for i in range(len(row["steps"]))
                                if events[key, i]["action"]["op"] == "REUSE_WITNESS"
-                               and events[key, i]["charged"] == 2]
+                               and events[key, i]["charged"] > 0]
+            assert all(events[key, c["event_index"]]["charged"] == (1 if c["cached"] else 2)
+                       for c in details["map_checks"])
             continue
         checks = details["checks"]
         assert [c["action_index"] for c in checks] == [
-            i for i, s in enumerate(row["steps"]) if s["charged"] >= 2]
+            i for i, s in enumerate(row["steps"]) if s["charged"] and events[key, i]["action"]["op"] != "OFFER_PRIOR"]
         if "/None/D" in key:
             assert row["units"] == 9 and len(checks) == 4
             assert all(c["action"]["op"] == "ATTEMPT_CANDIDATE" for c in checks)
@@ -544,7 +749,15 @@ def test_native_compilations_and_map_reservations(artifacts):
             assert event["action"] == c["action"] and event["charged"] == step["reserved"]
             assert c["compilations"] == step["compilations"] == 1
             if event["action"]["op"] == "REUSE_WITNESS":
-                assert event["charged"] == 2 and event["verdict"] in ("T_MINUS_C0", "TRANSPORT_REFUSED")
+                assert event["charged"] == (1 if step["map_verified_at"] is not None else 2)
+                assert event["verdict"] in ("T_MINUS_C0", "TRANSPORT_REFUSED")
+                if event["verdict"] == "T_MINUS_C0":
+                    rule = arena_b.PRIORS[key[:2]]["Corrupt"]
+                    if event["charged"] == 2:
+                        assert f"∀ k : Nat, ({rule.wrapper('k')})" in c["statement"]
+                        assert "back 1 h" in c["proof"] and c["check"]["proof_sha256"] == c["action"]["guard_id"]
+                    else:
+                        assert c["statement"] == f"¬ ({rule.wrapper(2)})" and "cert.1 2 h" in c["proof"]
             result = c["check"]
             assert result["requests"] == c["calls"] == sum(result["breakdown"].values())
             if result["passed"]:

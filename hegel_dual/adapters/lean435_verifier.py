@@ -142,9 +142,11 @@ class _Result:
 def _run(args, source="", *, mounts=(), timeout=WALL_CAP) -> _Result:
     start = time.monotonic()
     argv = (*_BASE, *mounts, "--remount-ro", "/", "--", *args)
-    with subprocess.Popen(argv, env={}, start_new_session=True, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          encoding="utf-8") as proc:
+    # Popen.__exit__ waits indefinitely, even after the bounded kill drain fails.
+    proc = subprocess.Popen(argv, env={}, start_new_session=True, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8")
+    try:
         try:
             out, err = proc.communicate(source, timeout=timeout - (time.monotonic() - start))
         except subprocess.TimeoutExpired:
@@ -158,6 +160,10 @@ def _run(args, source="", *, mounts=(), timeout=WALL_CAP) -> _Result:
                 return _Result(-signal.SIGKILL, "", "KILL_TIMEOUT")
             return _Result(-signal.SIGKILL, out, "TIMEOUT", True)
         return _Result(proc.returncode, out, err)
+    finally:
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
 
 
 @lru_cache(maxsize=2)

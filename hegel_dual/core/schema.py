@@ -12,7 +12,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .betting import BettingProcess
+    from .betting import BettingProcess, RegisteredTest
 
 EPISODE_BUDGET_CAP = 16
 
@@ -116,6 +116,9 @@ class VerifierReceipt:
     guard_admissible: bool = False
     strict_narrowing: bool = False
     excluded_witness: str | None = None
+    # A schema certificate authorizes instantiation only for these targets.
+    # An empty tuple binds an ordinary receipt to claim_id alone.
+    map_targets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -172,6 +175,13 @@ class CheckedLink:
 
 
 @dataclass(frozen=True)
+class MapProposal:
+    target_claim: str
+    witness_id: str
+    map_id: str
+
+
+@dataclass(frozen=True)
 class VisibleFeatures:
     budget: int = EPISODE_BUDGET_CAP
     prior_offered: bool = False
@@ -190,8 +200,12 @@ class VisibleFeatures:
     untried: bool = True
     statistical_status: EvidenceStatus = EvidenceStatus.UNKNOWN
     raw_failures: tuple[str, ...] = ()
+    unverified_neg_proposal: MapProposal | None = None
 
     def __post_init__(self) -> None:
+        if isinstance(self.checked_neg_link, CheckedLink):
+            if self.checked_neg_link.cached is not True or self.unverified_neg_proposal is not None:
+                raise ValueError("a checked negative link requires a separate prior receipt")
         budget = rounded(self.budget) if isinstance(self.budget, float) else self.budget
         if int(budget) != budget or not 0 <= budget <= EPISODE_BUDGET_CAP:
             raise ValueError("expected whole work units")
@@ -234,9 +248,16 @@ class CoreState:
     extension_used: bool = False
     terminal: str | None = None
     audit: tuple[TraceEvent, ...] = ()
+    registered_tests: tuple[RegisteredTest, ...] = ()
+
+    @property
+    def certified_maps(self) -> tuple[VerifierReceipt, ...]:
+        """The map store, kept under its original wire name for replay."""
+        return self.cached_maps
 
     def __post_init__(self) -> None:
         for keys in ([c.claim_id for c in self.claims], [c.context_id for c in self.contexts],
+                     [entry.process.j for entry in self.registered_tests],
                      [e.evidence_id for e in self.evidence] + [k for k, _ in self.external_versions]):
             if len(set(keys)) != len(keys):
                 raise ValueError("duplicate key")

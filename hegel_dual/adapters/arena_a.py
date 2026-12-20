@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction as F
 from hashlib import sha256
-from itertools import combinations_with_replacement
+from itertools import combinations_with_replacement, product
 from math import fsum, isfinite, log10
 from pathlib import Path
 from statistics import fmean, median
@@ -15,9 +15,9 @@ import numpy as np
 
 from . import PairedExecution
 from ..controls.flat_exact import compare_canonical_parity, flat_select_action
-from ..core.engine import WORK_UNITS
+from ..core.engine import WORK_UNITS, certified_map, negative_frontier
 from ..core.schema import (
-    ActionTuple, CheckedLink, ClaimRecord, ContextRecord, CoreState, EvidenceRecord,
+    ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceRecord,
     EvidenceStatus as S, ObservationRecord, VerifierReceipt, VisibleFeatures,
     canonical_semantic_hash as digest, rounded,
 )
@@ -87,8 +87,7 @@ def _calibration_episode(fold, key, prior):
         features.append(x)
         action = P000(x)
         compare_canonical_parity(action, flat_select_action("P000", x))
-        cached = action.op == "REUSE_WITNESS" and x.checked_neg_link.cached
-        reserve = 1 if cached else WORK_UNITS[action.op]
+        reserve = 1 if certified_map(state, action) else WORK_UNITS[action.op]
         if reserve > state.budget.remaining:
             raise ValueError("calibration over budget")
         obs = client.respond(state, action)
@@ -266,11 +265,21 @@ def _reverse(source, target, violation, evaluate):
     return covers
 
 
-def _transport(source: EvidenceRecord, target, map_id):
+def _inclusion_schema():
+    """Pointwise proof for arbitrary sets and a common predicate, independent of observations."""
+    for sub, sup, predicate in product((False, True), repeat=3):
+        inclusion = not sub or sup
+        on_sup = not sup or predicate
+        on_sub = not sub or predicate
+        if inclusion and on_sup and not on_sub:
+            raise ValueError("invalid restriction of a universal claim")
+
+
+def _transport(source: EvidenceRecord, target, map_id, targets=()):
     return VerifierReceipt(map_id, target, source.context_digest, S.T_MINUS_C0, verified=True,
                            witness_id=source.evidence_id, dependencies=((source.evidence_id, source.version),),
                            translation_checked=True, entailment_checked=True, neg_rechecked=True,
-                           direction="TARGET_IMPLIES_SOURCE")
+                           direction="TARGET_IMPLIES_SOURCE", map_targets=targets)
 
 
 class ArchiveEpisode:
@@ -291,9 +300,19 @@ class ArchiveEpisode:
         self.slot = {key: digest(stream.manifest["group_keys"][key]) for key in self.batch}
         self.formula = {"Valid": 1, "Scope": 2, "Corrupt": 3, "None": None}[prior]
         self.pending = digest((stream.name, self.formula)) if self.formula else None
+        # Hull indices here are local to the frozen block. A one-group
+        # calibration fold has no strictly larger domain.
+        self.domains = {"q_weak": self.core}
+        if len(self.batch) > 1:
+            self.domains["q1"] = self.first + tuple(self.batch.values())[1]
+        if len(self.batch) > 2:
+            self.domains["q2"] = self.rows
+        self.wrappers = tuple(q for q in self.domains if q != "q_weak")
+        self.m_valid = digest((self.ctx, "domain_inclusion", self.wrappers))
         self.initial_state = CoreState(
-            (ClaimRecord("q0", "c"), ClaimRecord("q1", "c"), ClaimRecord("q2", "c", guard_id="g"),
-             ClaimRecord("f", "c"), ClaimRecord("e", "c")), (ContextRecord("c", self.ctx),))
+            (ClaimRecord("q0", "c"), ClaimRecord("q_weak", "c", guard_id="g"),
+             *(ClaimRecord(q, "c") for q in self.wrappers), ClaimRecord("f", "c"), ClaimRecord("e", "c")),
+            (ContextRecord("c", self.ctx),))
         self.committed, self.released = {}, {}
         self.acquisitions, self.refusals, self.fits, self.map_checks = [], [], [], []
         self.active_fit_id: str | None = None
@@ -351,18 +370,14 @@ class ArchiveEpisode:
             source = next(e for e in state.evidence if e.claim_id == "q0" and e.status == S.T_MINUS_C0)
             # Count committed attempts, including refusals and cache hits.
             attempted = {event.action.claim_id for event in state.audit if event.action.op == "REUSE_WITNESS"}
-            for target, map_id in (("q1", "m"), ("q2", "n")):
+            for target in self.domains:
                 if target in attempted:
                     continue
-                # The uncached map ID schedules verification and grants no
-                # authority to exclude. Both engines revalidate cached receipts.
-                cached = any((r.claim_id, r.receipt_id, r.witness_id) == (target, map_id, source.evidence_id)
-                             for r in state.cached_maps)
-                link = CheckedLink(target, source.evidence_id, map_id, cached=cached)
+                map_id = "m_weak" if target == "q_weak" else self.m_valid
                 return VisibleFeatures(**options, claim_id=target, unprobed_slot=slot, untried=False,
-                                       checked_neg_link=link)
+                                       **negative_frontier(state, target, source.evidence_id, map_id))
         if self.repair:
-            return VisibleFeatures(**options, claim_id="q2", needs_revision=True, guard_id="g", untried=False)
+            return VisibleFeatures(**options, claim_id="q_weak", needs_revision=True, guard_id="g", untried=False)
         if self.revise:
             return VisibleFeatures(**options, claim_id="f", needs_revision=True, extension_id="e", untried=False)
         return VisibleFeatures(**options, claim_id="f", untried=self.refit,
@@ -385,14 +400,19 @@ class ArchiveEpisode:
 
     def _reuse(self, state, action):
         source = next(e for e in state.evidence if e.evidence_id == action.witness_id)
-        domain = self.rows if action.claim_id == "q1" else self.core
+        domain = self.domains[action.claim_id]
+        cached = certified_map(state, action)
+        if action.guard_id == self.m_valid and not cached:
+            _inclusion_schema()
         valid = _reverse(self.first, domain, self.violation, self._prior)
         check = dict(event_index=len(state.audit), source=source.claim_id, target=action.claim_id,
+                     cached=bool(cached), source_rows=[r.index for r in self.first],
+                     target_rows=[r.index for r in domain],
                      map_id=action.guard_id, entailment_checked=valid, counterexample=self.violation)
         self.map_checks.append(check)
         if valid:
-            return ObservationRecord(receipt=_transport(source, action.claim_id, action.guard_id),
-                                     payload=digest(check))
+            receipt = cached or _transport(source, action.claim_id, action.guard_id, self.wrappers)
+            return ObservationRecord(receipt=receipt, payload=digest(check))
         # The target holds while the source fails. Exhaustively check this
         # countermodel independently of the later retained-core certificate.
         if (not domain or any(r.index == self.violation["row"] for r in domain)
@@ -411,7 +431,7 @@ class ArchiveEpisode:
         else:
             self._check_units(self.core)
         self.active, self.repair = "guarded", False
-        r = VerifierReceipt("g", "q2", self.ctx, S.T_PLUS_CERT, verified=True, guard_id="g",
+        r = VerifierReceipt("g", "q_weak", self.ctx, S.T_PLUS_CERT, verified=True, guard_id="g",
                             core_nonempty=True, core_covered=True, guard_admissible=True,
                             strict_narrowing=True, excluded_witness=str(excluded.index))
         return ObservationRecord(receipt=r)
@@ -455,10 +475,11 @@ class ArchiveEpisode:
             return ObservationRecord(S.OBS_RAW, probe_slot=x.unprobed_slot, payload=digest((self.committed[key], values)))
         if action == ActionTuple("ATTEMPT_CANDIDATE", x.claim_id) and x.untried:
             return self._check_prior() if x.claim_id == "q0" else self._attempt("extended" if state.extension_used else "base")
-        link = x.checked_neg_link
-        if link and action == ActionTuple("REUSE_WITNESS", x.claim_id, link.witness_id, link.map_receipt):
-            return ObservationRecord() if link.cached else self._reuse(state, action)
-        if x.guard_id and action == ActionTuple("RESTRICT_AND_REVERIFY", "q2", guard_id="g"):
+        link, proposal = x.checked_neg_link, x.unverified_neg_proposal
+        if (link and action == ActionTuple("REUSE_WITNESS", x.claim_id, link.witness_id, link.map_receipt)
+                or proposal and action == ActionTuple("REUSE_WITNESS", x.claim_id, proposal.witness_id, proposal.map_id)):
+            return self._reuse(state, action)
+        if x.guard_id and action == ActionTuple("RESTRICT_AND_REVERIFY", "q_weak", guard_id="g"):
             return self._restrict()
         if x.extension_id and action == ActionTuple("EXTEND_ONCE", "e"):
             for row in self.rows:

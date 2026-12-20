@@ -12,7 +12,7 @@ MASKED_NEG_LINK = "MASKED_NEG_LINK"
 def mask_training_view(features: VisibleFeatures, z: int) -> VisibleFeatures:
     if z not in (0, 1):
         raise ValueError("view must be zero or one")
-    # All derived map and cost information resides inside this one field.
+    # Proposed checks stay visible under both views.
     return features if z else replace(features, checked_neg_link=MASKED_NEG_LINK)
 
 
@@ -34,6 +34,10 @@ def _choose(x: VisibleFeatures, probe_first: bool, extend_first: bool, late: boo
                 return probe
             if x.budget >= (1 if link.cached else 2):
                 return ActionTuple("REUSE_WITNESS", x.claim_id, link.witness_id, link.map_receipt)
+
+        proposal = x.unverified_neg_proposal
+        if proposal and proposal.target_claim == x.claim_id and x.budget >= 2:
+            return ActionTuple("REUSE_WITNESS", x.claim_id, proposal.witness_id, proposal.map_id)
 
         if x.needs_revision:
             repair = extend = None

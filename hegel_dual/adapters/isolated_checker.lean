@@ -50,10 +50,10 @@ def dependencies (env : Environment) (banned : List String) : IO Unit := do
     seen := seen.insert name
     if banned.contains name.toString then found := found.push name.toString
     let some ci := env.find? name | throw (IO.userError s!"unresolved constant {name}")
-    -- value? defaults to hiding theorem bodies. Inspect these and opaque
-    -- definitions too. Axioms and primitive/inductive constants terminate.
+    -- Axioms, constructors and inductives also carry dependencies in their types.
+    todo := ci.type.getUsedConstants.toList ++ todo
     if let some val := ci.value? (allowOpaque := true) then
-      todo := ci.type.getUsedConstants.toList ++ val.getUsedConstants.toList ++ todo
+      todo := val.getUsedConstants.toList ++ todo
   IO.println (Json.mkObj [("constants", toJson seen.size), ("hits", toJson found)]).compress
 
 unsafe def main (args : List String) : IO Unit := do

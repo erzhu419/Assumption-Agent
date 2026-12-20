@@ -52,12 +52,13 @@ def audit_predictions(groups, keys, outcome, events):
 
 
 def audit_maps(checks, events):
-    indices = [i for i, e in enumerate(events) if e.action.op == "REUSE_WITNESS" and e.charged == 2]
+    indices = [i for i, e in enumerate(events) if e.action.op == "REUSE_WITNESS" and e.charged]
     _require(indices == [r["event_index"] for r in checks], "unreserved or missing archive map check")
     for i, check in zip(indices, checks, strict=True):
         event = events[i]
         expected = "T_MINUS_C0" if check["entailment_checked"] else "TRANSPORT_REFUSED"
         _require(event.action.claim_id == check["target"] and event.action.guard_id == check["map_id"]
+                 and event.charged == (1 if check["cached"] else 2)
                  and event.observation.payload == digest(check) and event.verdict == expected,
                  "archive map does not match the recorded decision")
 
@@ -65,14 +66,15 @@ def audit_maps(checks, events):
 def audit_compilations(checks, usage, events, costs):
     """One scoped proof compilation per paid native check, including failed maps."""
     indices = [i for i, e in enumerate(events)
-               if e.action.op not in ("OFFER_PRIOR", "ABSTAIN_OR_STOP") and e.charged >= 2]
+               if e.action.op not in ("OFFER_PRIOR", "ABSTAIN_OR_STOP") and e.charged]
     _require(indices == [r["action_index"] for r in checks], "unreserved or missing Lean check")
     calls, compilations = Counter(), Counter()
     for i, item in zip(indices, checks, strict=True):
         event, cost, check = events[i], costs[i], item["check"]
         client = item["client"]
         _require(event.action == item["action"] and client == (event.action.claim_id or event.action.probe_slot)
-                 and event.charged == cost["reserved"] and item["compilations"] == cost["compilations"] == 1
+                 and event.charged == cost["reserved"] and event.observation.payload == digest(check)
+                 and item["compilations"] == cost["compilations"] == 1
                  and 0 < item["calls"] == check["requests"] == sum(check["breakdown"].values()),
                  "Lean compilation or meter differs from reservation")
         calls[client] += item["calls"]

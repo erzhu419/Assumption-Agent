@@ -44,10 +44,10 @@ class Pair:
         self.f = flat.FlatState({q.claim_id: q for q in claims}, {c.context_id: c for c in contexts},
                                 budgets_tbl={"episode": spent}, versions_tbl={"lib": "v1"})
 
-    def run(self, action, obs=ObservationRecord()):
+    def run(self, action, obs=ObservationRecord(), *, registry=None):
         token = str(len(self.s.audit))
-        self.s, event = step(self.s, action, obs, token)
-        self.f, other = flat.flat_step(self.f, action, obs, token)
+        self.s, event = step(self.s, action, obs, token, registry=registry)
+        self.f, other = flat.flat_step(self.f, action, obs, token, registry=registry)
         flat.compare_canonical_parity(self.s, self.f)
         assert event == other
         return event
@@ -116,10 +116,11 @@ def test_exact_cap_stop_and_extension_once():
     assert (event.charged, event.spent, p.s.terminal) == (0, 16, "ABSTAIN_OR_STOP")
 
 
-def bet(counts):
-    b = BettingProcess(F(1, 10), F(40, 9))
-    for count in counts:
-        b = b.observe(F(count, 14))
+def bet(counts, registry=None):
+    registry = registry or TestAllocationRegistry()
+    b = registry.allocate(BettingProcess(F(1, 10), F(40, 9)))
+    for i, count in enumerate(counts):
+        b = registry.observe(b.j, str(i), F(count, 14))
     return b
 
 
@@ -128,10 +129,11 @@ def bet(counts):
     ([5] * 6, F(11390625, 117649), True),
 ])
 def test_d02_paths(counts, wealth, alarm):
-    b = bet(counts)
+    registry = TestAllocationRegistry()
+    b = bet(counts, registry)
     assert b.threshold == 40 and b.wealth == wealth and b.alarm_triggered is alarm
     p = Pair()
-    event = p.run(ActionTuple("ATTEMPT_CANDIDATE", "q"), ObservationRecord(bet=b))
+    event = p.run(ActionTuple("ATTEMPT_CANDIDATE", "q"), ObservationRecord(bet=b), registry=registry)
     assert event.verdict == ("S_MINUS_STAT" if alarm else "UNKNOWN")
     assert all(e.status != MINUS and e.receipt is None for e in p.s.evidence)
 
@@ -209,11 +211,95 @@ def test_malformed_bet_cannot_write_alarm_in_either_engine():
     assert event.verdict == "PROMOTION_DENIED" and not p.s.evidence
 
 
+def test_abandoned_branch_denied_twice_in_both_engines():
+    registry = TestAllocationRegistry()
+    first = registry.allocate(BettingProcess(F(1, 10), 10, j=1))
+    lost = registry.observe(1, "lost", 0)
+    branch = first.observe(1).observe(1)
+    assert lost.wealth == 0 and branch.status == S.S_MINUS_STAT
+    action = ActionTuple("ATTEMPT_CANDIDATE", "q")
+    p = Pair()
+    assert p.run(action, ObservationRecord(bet=lost), registry=registry).verdict == "UNKNOWN"
+    # Reject even if the abandoned branch is the first submission to this engine.
+    for pair in (p, Pair()):
+        before = pair.s.registered_tests
+        for _ in range(2):
+            event = pair.run(action, ObservationRecord(bet=branch), registry=registry)
+            assert event.verdict == "PROMOTION_DENIED" and not event.evidence_id
+            assert not pair.s.evidence and not pair.f.evidence_tbl
+            assert pair.s.registered_tests == before
+            assert registry.current(1).wealth == 0
+    assert p.s.registered_tests[0].process == p.f.tests_tbl[1].process == lost
+
+
+def test_bet_admission_requires_current_registry_and_strict_history_extension():
+    p = Pair()
+    action = ActionTuple("ATTEMPT_CANDIDATE", "q")
+    registry = TestAllocationRegistry()
+    first = registry.allocate(BettingProcess(F(1, 10), 10))
+    one = registry.observe(1, "first", 1)
+    two = registry.fork().observe(1, "second", 1)
+    assert p.run(action, ObservationRecord(bet=two)).verdict == "PROMOTION_DENIED"
+    assert p.run(action, ObservationRecord(bet=one), registry=registry).verdict == "PROMOTION_DENIED"
+    assert p.run(action, ObservationRecord(bet=two), registry=registry).verdict == S.S_MINUS_STAT
+    assert p.run(action, ObservationRecord(bet=two), registry=registry).verdict == "PROMOTION_DENIED"
+    # A fresh ledger cannot change an admitted prefix, reset wealth or recycle a block.
+    other = TestAllocationRegistry()
+    other.allocate(first)
+    other.observe(1, "first", 0)
+    other.observe(1, "second", 1)
+    reset = other.observe(1, "third", 1)
+    assert p.run(action, ObservationRecord(bet=reset), registry=other).verdict == "PROMOTION_DENIED"
+    other = TestAllocationRegistry()
+    other.allocate(replace(first, j=2))
+    reused = other.observe(2, "first", 1)
+    assert p.run(action, ObservationRecord(bet=reused), registry=other).verdict == "PROMOTION_DENIED"
+    assert len(p.s.evidence) == 1 and p.f.tests_tbl[1].process == two
+    next_bet = registry.observe(1, "third", 0)
+    assert p.run(action, ObservationRecord(bet=next_bet), registry=registry).verdict == S.S_MINUS_STAT
+    assert p.f.tests_tbl[1].process == next_bet and next_bet.wealth == 0
+
+
+def test_new_registry_with_same_prefix_cannot_abandon_failed_observation():
+    p = Pair()
+    action = ActionTuple("ATTEMPT_CANDIDATE", "q")
+    registry = TestAllocationRegistry()
+    first = registry.allocate(BettingProcess(F(1, 10), 10))
+    head = registry.observe(1, "one", 1)
+    assert p.run(action, ObservationRecord(bet=head), registry=registry).verdict == "UNKNOWN"
+    lost = registry.observe(1, "two", 0)
+    other = TestAllocationRegistry()
+    other.allocate(first)
+    assert other.observe(1, "one", 1) == head
+    abandoned = other.observe(1, "two", 1)
+    assert abandoned.status == S.S_MINUS_STAT
+    assert p.run(action, ObservationRecord(bet=abandoned), registry=other).verdict == "PROMOTION_DENIED"
+    assert p.run(action, ObservationRecord(bet=lost), registry=registry.fork()).verdict == "UNKNOWN"
+    assert p.f.tests_tbl[1].process.wealth == 0 and not p.s.evidence
+
+
+def test_malformed_bet_status_denied_in_both_engines():
+    class Malformed(BettingProcess):
+        @property
+        def status(self):
+            return S.OBS_RAW
+
+    registry = TestAllocationRegistry()
+    registry.allocate(Malformed(F(1, 10), 10))
+    bad = registry.observe(1, "fresh", 1)
+    assert bad.status == S.OBS_RAW
+    p = Pair()
+    event = p.run(ActionTuple("ATTEMPT_CANDIDATE", "q"), ObservationRecord(bet=bad), registry=registry)
+    assert event.verdict == "PROMOTION_DENIED" and not event.evidence_id
+    assert not p.s.evidence and not p.f.evidence_tbl and not p.s.registered_tests
+
+
 def test_evidence_firewall():
     p = Pair()
     a = ActionTuple("ATTEMPT_CANDIDATE", "q")
     proof = VerifierReceipt("p", "q", "d0", MINUS, verified=True)
-    alarm = bet([5] * 6)
+    registry = TestAllocationRegistry()
+    alarm = bet([5] * 6, registry)
     for obs in (
         ObservationRecord(MINUS), ObservationRecord(S.OBS_RAW, proof),
         ObservationRecord(MINUS, proof, bet=alarm), ObservationRecord(S.S_MINUS_STAT, proof),
@@ -222,11 +308,11 @@ def test_evidence_firewall():
         ObservationRecord(receipt=replace(proof, claim_id="t")),
         ObservationRecord(S.S_MINUS_STAT),
     ):
-        assert p.run(a, obs).verdict == "PROMOTION_DENIED"
+        assert p.run(a, obs, registry=registry).verdict == "PROMOTION_DENIED"
     assert not p.s.evidence
     for obs in (ObservationRecord(S.OBS_RAW), ObservationRecord(bet=alarm)):
         p = Pair()
-        p.run(a, obs)
+        p.run(a, obs, registry=registry)
         soft, = p.s.evidence
         assert p.prove(dependencies=((soft.evidence_id, soft.version),)).verdict == "PROMOTION_DENIED"
 
@@ -447,7 +533,7 @@ def test_multiset_weights_and_incumbent_ties():
 
 @pytest.mark.parametrize("field", ["op", "claim_id", "witness_id", "guard_id", "probe_slot"])
 def test_complete_tuple_matching(field):
-    x = VisibleFeatures(prior_offered=True, claim_id="q", checked_neg_link=CheckedLink("q", "n", "m"))
+    x = VisibleFeatures(prior_offered=True, claim_id="q", checked_neg_link=CheckedLink("q", "n", "m", cached=True))
     e = Episode((Decision(x, replace(P000(x), **{field: "different"})),), F(1), F())
     for update in (update_policy, flat.flat_update_policy):
         assert set(update("P000", [e], 1).scores.values()) == {F()}
@@ -506,7 +592,7 @@ def test_flat_fault_injections():
 def test_two_round_checkpoint_parity():
     def run(choose, update):
         neg = VisibleFeatures(prior_offered=True, claim_id="q", unprobed_slot="s",
-                              checked_neg_link=CheckedLink("q", "n", "mn"))
+                              checked_neg_link=CheckedLink("q", "n", "mn", cached=True))
         pos = replace(neg, checked_neg_link=None, checked_pos_link=CheckedLink("q", "p", "mp"))
         d1 = (Episode((Decision(neg, choose("P000", neg)),), F(1, 2), F()),
               Episode((Decision(pos, choose("P000", pos)),), F(-1, 4), F()))

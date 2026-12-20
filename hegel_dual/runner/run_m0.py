@@ -15,9 +15,9 @@ from ..adapters import PairedExecution, arena_a, arena_b, lean435_verifier
 from ..controls.flat_exact import (
     compare_canonical_parity, flat_select_action, flat_update_policy, run_parity_fault_injections,
 )
-from ..core.engine import WORK_UNITS
+from ..core.engine import WORK_UNITS, certified_map
 from ..core.schema import (
-    EPISODE_BUDGET_CAP, CoreState, Decision, Episode, EvidenceStatus as S, ObservationRecord,
+    EPISODE_BUDGET_CAP, ActionTuple, CheckedLink, CoreState, Decision, Episode, EvidenceStatus as S, ObservationRecord,
     canonical_json, canonical_semantic_hash as digest, semantic,
 )
 from ..diagnostics.suite import DIAGNOSTICS, run_diagnostics
@@ -62,6 +62,28 @@ class Run:
         return "/".join((self.stream, self.prior, self.block, self.arm))
 
 
+def _prior_verification(state, x):
+    """Bind each checked feature to a live map in the prefix before the choice."""
+    link = x.checked_neg_link
+    if link is None:
+        return None
+    _require(isinstance(link, CheckedLink) and link.cached and link.live
+             and link.target_claim == x.claim_id and x.unverified_neg_proposal is None,
+             "invalid checked negative feature")
+    action = ActionTuple("REUSE_WITNESS", link.target_claim, link.witness_id, link.map_receipt)
+    instance = certified_map(state, action)
+    _require(instance and instance.status == S.T_MINUS_C0, "missing live negative map")
+    for index, event in enumerate(state.audit):
+        if event.verdict != S.T_MINUS_C0 or event.action.op != "REUSE_WITNESS" or event.charged != 2:
+            continue
+        r = event.observation.receipt
+        if (r in state.certified_maps and r.verified and r.receipt_id == link.map_receipt
+                and r.witness_id == link.witness_id and link.target_claim in r.map_targets
+                and event.evidence_id in dict(instance.dependencies)):
+            return index
+    raise ValueError("checked link has no prior verified receipt")
+
+
 def _execute(stream, name, prior, block, arm, policy):
     started = perf_counter_ns()
     client = stream.episode(block, prior)
@@ -76,12 +98,16 @@ def _execute(stream, name, prior, block, arm, policy):
         state = pair.state
         x = client.features(state)
         _require(x.budget == remaining == state.budget.remaining, "stale budget")
+        verified_at = _prior_verification(state, x)
         action = select_action(policy, x)
         compare_canonical_parity(action, flat_select_action(policy, x))
         decisions.append(Decision(x, action))
-        cached = action.op == "REUSE_WITNESS" and any(
-            (r.claim_id, r.receipt_id, r.witness_id) ==
-            (action.claim_id, action.guard_id, action.witness_id) for r in state.cached_maps)
+        cached = certified_map(state, action)
+        proposal = x.unverified_neg_proposal
+        if proposal:
+            _require(not cached and action == ActionTuple("REUSE_WITNESS", proposal.target_claim,
+                                                         proposal.witness_id, proposal.map_id),
+                     "new map did not receive a separate check")
         reserve = 1 if cached else WORK_UNITS[action.op]
         denied = reserve > remaining
         debit = 0 if denied else reserve
@@ -93,11 +119,17 @@ def _execute(stream, name, prior, block, arm, policy):
         event = pair.commit(action, obs, token)
         _require(event.charged == debit and (event.verdict == "BUDGET_EXHAUSTED") == denied,
                  "reservation and debit disagree")
+        if event.verdict == "TRANSPORT_REFUSED":
+            _require(proposal and verified_at is None and debit == 2, "refusal outside an unverified proposal")
+        if action.op == "REUSE_WITNESS":
+            _require((proposal and debit == 2) or
+                     (verified_at is not None and debit == 1 and event.verdict == S.T_MINUS_C0),
+                     "unverified or unsuccessful cached reuse")
         _require(event.verdict not in ("HALT_INCONSISTENCY", "PROMOTION_DENIED",
                                        "PROBE_REFUSED", "ALREADY_OFFERED", "ALREADY_EXTENDED"),
                  f"invalid native transition {event.verdict}")
         count = sum(v["compilations"] for v in client.checker.usage.values()) if formal else 0
-        costs.append(dict(reserved=debit, charged=event.charged, elapsed_ns=elapsed,
+        costs.append(dict(reserved=debit, charged=event.charged, elapsed_ns=elapsed, map_verified_at=verified_at,
                           compilations=count - compilations))
         compilations = count
     state = pair.state
@@ -256,10 +288,22 @@ def _native_checks(runs, training):
     delta = {f"{a}-{b}": (full.scores[a] - full.scores[b]) - (masked.scores[a] - masked.scores[b])
              for a, b in combinations(POLICIES, 2)}
     _require(delta == full.margin_deltas == masked.margin_deltas, "margin accounting mismatch")
+    # Recompute on the same histories, retaining only links with a pre-decision
+    # witness in the ledger. Preserve the original weights and all proposals.
+    verified_only = []
+    for run in runs.values():
+        if run.block == "D1":
+            decisions = tuple(
+                d if cost["map_verified_at"] is not None else
+                replace(d, features=replace(d.features, checked_neg_link=None))
+                for d, cost in zip(run.episode.decisions, run.resources["steps"], strict=True))
+            verified_only.append(replace(run.episode, decisions=decisions))
+    verified_delta = flat_update_policy("P000", verified_only, 1).margin_deltas
+    _require(verified_delta == delta, "D1 margins depend on unverified links")
     changed = {name: pid != training["checkpoints"][name.replace("z1", "z0")]
                for name, pid in training["checkpoints"].items() if "z1" in name}
     checks = dict(cross_claim_c0=bool(exclusions), refused_invalid_transport=bool(refusals),
-                  d1_pairwise_margin_changed=any(delta.values()), different_d2_evidence=bool(divergences))
+                  d1_pairwise_margin_changed=any(verified_delta.values()), different_d2_evidence=bool(divergences))
     # One construction per stream and source/target pair, independent of fork or witness row.
     def distinct(rows):
         return len({(runs[r["run"]].stream, r["source"], r["target"]) for r in rows})
@@ -275,7 +319,8 @@ def _native_checks(runs, training):
     training["opportunities"] = dict(exclusions=exclusions, refusals=refusals,
                                      distinct_exclusions=counts["distinct_exclusions"],
                                      distinct_refusals=counts["distinct_refusals"],
-                                     margin_deltas=delta, divergences=divergences)
+                                     margin_deltas=delta, prior_verified_margin_deltas=verified_delta,
+                                     divergences=divergences)
     training["d1_advantages"] = {r.key: r.episode.reward - r.episode.baseline
                                  for r in runs.values() if r.block == "D1"}
     return report
@@ -314,6 +359,22 @@ def _eval_summary(runs):
     return result
 
 
+def _link_counts(runs):
+    occurrences = verified = refused = 0
+    for run in runs.values():
+        for i, (d, cost, event) in enumerate(zip(run.episode.decisions, run.resources["steps"],
+                                                  run.state.audit, strict=True)):
+            if d.features.checked_neg_link is None:
+                continue
+            occurrences += 1
+            prior = cost["map_verified_at"]
+            verified += prior is not None and 0 <= prior < i
+            refused += event.verdict == "TRANSPORT_REFUSED"
+    _require(verified == occurrences and not refused, "checked negative link provenance failure")
+    return dict(occurrences=occurrences, prior_verified=verified, refused=refused,
+                prior_verified_ratio=verified / occurrences if occurrences else 0.0)
+
+
 def _ledger(runs):
     """Charge D1 to four training arms and the shared open D2 to both views."""
     rows, arms = {}, {}
@@ -332,6 +393,7 @@ def _ledger(runs):
     _require(logical == sum(a["units"] for a in arms.values()) + sum(rows[k]["units"] for k in early),
              "shared charges do not reconcile")
     return dict(executions=len(rows), physical_units=physical, logical_units=logical,
+                checked_neg_links=_link_counts(runs),
                 prediction_rows_reconciled=sum(r["prediction_rows_reconciled"] for r in rows.values()),
                 compilations=sum(r["compilations"] for r in rows.values()),
                 charged_checks=sum(r["charged_checks"] for r in rows.values()),
@@ -389,7 +451,16 @@ def _artifacts(out, manifest, qualification, runs, ledger, training, parity, dia
     return {name: _write(out, name, obj) for name, obj in files.items()}
 
 
-def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed, formal_ns):
+def _verdict(criteria, *, require_clean_git=True):
+    if not all(ok for name, ok in criteria.items() if name != "clean_revision"):
+        return "HOLD"
+    if criteria["clean_revision"]:
+        return "M0_PASS"
+    return "HOLD" if require_clean_git else "M0_DEV_DIRTY"
+
+
+def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed, formal_ns,
+              *, git_tree_dirty, require_clean_git=True):
     rows = ledger["runs"]
     blocks = ("D1/shared", "D2/open", "D2/rec_z1", "D2/rec_z0", *(f"Eval/{c}" for c in CHECKPOINTS))
     expected = {f"{s}/{p}/{b}" for s, p, b in product(STREAMS, PRIORS, blocks)}
@@ -408,6 +479,7 @@ def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed
                            for trial in screen["alias_trials"].values())
     usable_aliases = sum(len(v) for screen in screens for v in screen["aliases"].values())
     criteria = dict(
+        clean_revision=not git_tree_dirty,
         execution_and_costs=(rows.keys() == expected and len(rows) == ledger["executions"] == 176
                              and ledger["logical_blocks"] == 240 and not invalid),
         requalified=(qualification["passed"] is True and all(s["passed"] for s in screens)
@@ -418,13 +490,16 @@ def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed
                            and not parity["mismatches"] and parity["traces"].keys() == expected
                            and len(parity["updates"]) == 12
                            and parity["faults"] == {"entailment": (True, True), "debit": (True, True)}),
-        native=all(native[a]["passed"] and len(native[a]["checks"]) == 4
-                   and all(native[a]["checks"].values()) for a in ("A", "B")),
+        native=(ledger["checked_neg_links"]["prior_verified_ratio"] == 1.0
+                and ledger["checked_neg_links"]["refused"] == 0
+                and all(native[a]["passed"] and len(native[a]["checks"]) == 4
+                        and all(native[a]["checks"].values()) for a in ("A", "B"))),
         artifacts=len(files) == 9 and all(files.values()),
     )
-    return dict(verdict="M0_PASS" if all(criteria.values()) else "HOLD", criteria=criteria,
+    return dict(verdict=_verdict(criteria, require_clean_git=require_clean_git), criteria=criteria,
                 executions=len(rows), blocks=dict(Counter(k.split("/")[2] for k in rows)),
                 physical_units=ledger["physical_units"], logical_units=ledger["logical_units"],
+                checked_neg_links=ledger["checked_neg_links"],
                 prediction_rows_reconciled=ledger["prediction_rows_reconciled"],
                 bundled_compilations=ledger["bundled_compilations"],
                 native_compilations=ledger["compilations"], checker_requests=ledger["checker_calls"],
@@ -437,13 +512,15 @@ def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed
                 llm_calls=0, spend_usd=0, scope="Exposed development fixtures, feasibility only")
 
 
-def run_m0(out_dir, signing_key=None):
+def run_m0(out_dir, signing_key=None, *, require_clean_git=True):
     start = perf_counter_ns()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     # Invalidate a prior pass before any new check. An exception cannot leave it live.
     _write(out, SHEET, dict(verdict="HOLD", reason="incomplete run"))
     binding = revision_binding()
+    _require(not require_clean_git or binding["git_tree_dirty"] is False,
+             "clean Git revision required (use --allow-dirty-dev for development)")
     qualification = lean435_verifier.run_lean435_requalification()
     formal_ns = perf_counter_ns() - start
     _require(qualification["passed"] is True, "Lean requalification failed")
@@ -501,25 +578,28 @@ def run_m0(out_dir, signing_key=None):
     parity = _parity(runs, training, audit, faults)
     files = _artifacts(out, manifest, qualification, runs, ledger, training, parity, diagnostics)
     decision = _decision(qualification, diagnostics, ledger, parity, native, files,
-                         perf_counter_ns() - start, formal_ns)
+                         perf_counter_ns() - start, formal_ns, git_tree_dirty=binding["git_tree_dirty"],
+                         require_clean_git=require_clean_git)
     _require(binding == revision_binding(), "revision or sources changed during the run")
     decision.update(binding, eval_summary=_eval_summary(runs))
     decision = sign_decision(semantic(decision), signing_key)
     _write(out, SHEET, decision)
-    if not verify_decision_sheet(out / SHEET):
+    if not verify_decision_sheet(out / SHEET, require_clean_git=require_clean_git):
         _write(out, SHEET, dict(verdict="HOLD", reason="attestation failed"))
         raise ValueError("decision integrity failure")
     return decision
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--signing-key", type=Path, help="external owner-only Ed25519 PEM")
-    args = parser.parse_args()
-    sheet = run_m0(args.out_dir, args.signing_key)
+    parser.add_argument("--allow-dirty-dev", action="store_true",
+                        help="allow a dirty development run, which cannot receive M0_PASS")
+    args = parser.parse_args(argv)
+    sheet = run_m0(args.out_dir, args.signing_key, require_clean_git=not args.allow_dirty_dev)
     print(canonical_json(sheet))
-    if sheet["verdict"] != "M0_PASS":
+    if sheet["verdict"] != "M0_PASS" and not (args.allow_dirty_dev and sheet["verdict"] == "M0_DEV_DIRTY"):
         raise SystemExit(1)
 
 

@@ -8,7 +8,7 @@ from fractions import Fraction
 from itertools import combinations, product
 from types import MappingProxyType
 
-from ..core.betting import BettingProcess
+from ..core.betting import BettingProcess, RegisteredTest, TestAllocationRegistry
 from ..core.schema import (
     ActionTuple, CheckedLink, ClaimRecord, ContextRecord, Episode, EvidenceRecord,
     EvidenceStatus as S, ObservationRecord, TraceEvent, UpdaterResult, VerifierReceipt,
@@ -36,6 +36,7 @@ class FlatState:
     extension_used: bool = False
     terminal: str | None = None
     log_tbl: dict[int, TraceEvent] = field(default_factory=dict)
+    tests_tbl: dict[int, RegisteredTest] = field(default_factory=dict)
 
     def snapshot(self) -> dict:
         """Project rows into the common wire order, preserving event order."""
@@ -48,6 +49,7 @@ class FlatState:
             cached_maps=tuple(self.maps_tbl.values()), budget={"spent": self.budgets_tbl["episode"]},
             prior_offered=self.prior_offered, probed_slots=self.probed_slots,
             extension_used=self.extension_used, terminal=self.terminal, audit=tuple(self.log_tbl.values()),
+            registered_tests=tuple(self.tests_tbl.values()),
         )
 
 
@@ -72,6 +74,19 @@ def _join_versions(t: FlatState) -> dict[str, str]:
             return live
 
 
+def _paid_maps(t: FlatState, live: dict[str, str]) -> dict:
+    paid = {}
+    for row in t.log_tbl.values():
+        a = row.action
+        key = (a.guard_id, a.claim_id, a.witness_id)
+        r = t.maps_tbl.get(key)
+        if (a.op == "REUSE_WITNESS" and row.charged == 2 and r and row.verdict == r.status
+                and row.observation and row.observation.receipt == r and row.evidence_id in live
+                and t.evidence_tbl[row.evidence_id].receipt == r):
+            paid[key] = (row.evidence_id, live[row.evidence_id])
+    return paid
+
+
 def _purge(t: FlatState, expired: set[str]) -> FlatState:
     while True:
         children = {child for child, parent in t.deps_tbl if parent in expired}
@@ -81,8 +96,8 @@ def _purge(t: FlatState, expired: set[str]) -> FlatState:
     rows = {k: replace(v, status=S.STALE) if k in expired else v for k, v in t.evidence_tbl.items()}
     t = replace(t, evidence_tbl=rows)
     live = _join_versions(t)
-    maps = {k: r for k, r in t.maps_tbl.items() if set(r.dependencies) <= live.items()
-            and t.contexts_tbl[t.claims_tbl[r.claim_id].context_id].digest == r.context_digest}
+    paid = _paid_maps(t, live)
+    maps = {k: r for k, r in t.maps_tbl.items() if k in paid}
     return replace(t, maps_tbl=maps)
 
 
@@ -112,6 +127,8 @@ def _proof_join(t: FlatState, a: ActionTuple, r: VerifierReceipt, live: dict[str
     target = (c.claim_id, t.contexts_tbl[c.context_id].digest, c.family_id, c.param_id, level, c.guard_id)
     if target != (r.claim_id, r.context_digest, r.family_id, r.param_id, r.scope_level, r.guard_id):
         return False
+    if r.map_targets and (a.op != "REUSE_WITNESS" or a.claim_id not in r.map_targets):
+        return False
     if r.status == S.T_PLUS_CERT and r.guard_id is not None:
         if any(check is not True for check in (r.guard_admissible, r.core_covered, r.core_nonempty)):
             return False
@@ -135,8 +152,28 @@ def _proof_join(t: FlatState, a: ActionTuple, r: VerifierReceipt, live: dict[str
             a.op in {"ATTEMPT_CANDIDATE", "REQUEST_PROBE", "EXTEND_ONCE"})
 
 
+def _test_join(t: FlatState, bet: BettingProcess,
+               registry: TestAllocationRegistry | None) -> RegisteredTest | None:
+    saved = t.tests_tbl.get(bet.j)
+    head = registry.snapshot(bet, saved) if isinstance(registry, TestAllocationRegistry) else None
+    if not head or len(head.blocks) != bet.n:
+        return None
+    n = saved.process.n if saved else 0
+    if bet.n <= n:
+        return None
+    if saved:
+        old = saved.process
+        if (old.m_j, old.archive_size, old.p, old.stake) != (
+                bet.m_j, bet.archive_size, bet.p, bet.history[n][0]):
+            return None
+        if (saved.blocks, old.history) != (head.blocks[:n], bet.history[:n]):
+            return None
+    used = {block for row in t.tests_tbl.values() for block in row.blocks}
+    return head if used.isdisjoint(head.blocks[n:]) else None
+
+
 def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
-              rng_token: str) -> tuple[FlatState, TraceEvent]:
+              rng_token: str, *, registry: TestAllocationRegistry | None = None) -> tuple[FlatState, TraceEvent]:
     if t.terminal:
         raise ValueError("closed episode")
     op = action.op
@@ -146,9 +183,20 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
     if expired or t.maps_tbl:
         t = _purge(t, expired)
     key = (action.guard_id, action.claim_id, action.witness_id)
-    cache = t.maps_tbl.get(key) if op == "REUSE_WITNESS" else None
-    if cache and (cache.status not in _DIRECTIONS or not _proof_join(t, action, cache, live)):
-        cache = None
+    cache = None
+    if op == "REUSE_WITNESS":
+        for mid, target, witness in t.maps_tbl:
+            if (mid, witness) != (action.guard_id, action.witness_id):
+                continue
+            proof = t.maps_tbl[mid, target, witness]
+            if target != action.claim_id:
+                if action.claim_id not in proof.map_targets:
+                    continue
+                parent = _paid_maps(t, live)[mid, target, witness]
+                proof = replace(proof, claim_id=action.claim_id, dependencies=(*proof.dependencies, parent))
+            if proof.status in _DIRECTIONS and _proof_join(t, action, proof, live):
+                cache = proof
+                break
     price = 1 if cache else _COST[op]
     spent = t.budgets_tbl["episode"]
     blocked = spent + price > 16
@@ -182,7 +230,9 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
 
     if obs.receipt is not None and not isinstance(obs.receipt, VerifierReceipt):
         return log("PROMOTION_DENIED")
-    r = obs.receipt or cache
+    r = obs.receipt
+    if r is None and cache and cache == t.maps_tbl.get(key):
+        r = cache
     status = r.status if r and obs.status == S.UNKNOWN else obs.status
     if not isinstance(status, S) or status == S.STALE:
         return log("PROMOTION_DENIED")
@@ -190,15 +240,22 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
         if not isinstance(obs.bet, BettingProcess):
             return log("PROMOTION_DENIED")
         soft = obs.bet.status
-        if r or soft not in (S.S_MINUS_STAT, S.UNKNOWN) or status not in (S.UNKNOWN, soft):
+        expected = S.UNKNOWN if obs.bet.first_crossing_step is None else S.S_MINUS_STAT
+        if r or soft is not expected or status not in (S.UNKNOWN, soft):
+            return log("PROMOTION_DENIED")
+        registered = _test_join(t, obs.bet, registry)
+        if registered is None:
             return log("PROMOTION_DENIED")
         status = soft
     elif status == S.S_MINUS_STAT:
         return log("PROMOTION_DENIED")
     if r or status in _DIRECTIONS or op in ("REUSE_WITNESS", "RESTRICT_AND_REVERIFY"):
-        if (not r or status not in _DIRECTIONS or status != r.status or (cache and r != cache)
+        if (not r or status not in _DIRECTIONS or status != r.status
+                or (cache and r != cache)
                 or not _proof_join(t, action, r, live)):
             return log("TRANSPORT_REFUSED" if op == "REUSE_WITNESS" else "PROMOTION_DENIED")
+    if obs.bet is not None:
+        t = replace(t, tests_tbl={**t.tests_tbl, obs.bet.j: registered})
     if status == S.UNKNOWN or action.claim_id not in t.claims_tbl:
         return log(status.value)
 
@@ -208,7 +265,7 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
     row = EvidenceRecord(eid, c.claim_id, digest, status, r)
     parents = {(eid, k): v for k, v in r.dependencies} if r else {}
     t = replace(t, evidence_tbl={**t.evidence_tbl, eid: row}, deps_tbl={**t.deps_tbl, **parents})
-    if op == "REUSE_WITNESS":
+    if op == "REUSE_WITNESS" and not cache:
         t = replace(t, maps_tbl={**t.maps_tbl, key: r})
     opposite = status in _DIRECTIONS and any(
         e.evidence_id in live and (e.claim_id, e.context_digest) == (c.claim_id, digest)
@@ -230,6 +287,9 @@ def flat_select_action(policy_id: str, x: VisibleFeatures) -> ActionTuple:
                     rows.append((rank, 2, probe))
                 reuse = ActionTuple("REUSE_WITNESS", link.target_claim, link.witness_id, link.map_receipt)
                 rows.append((rank + 1, 2 - int(link.cached), reuse))
+        proposal = x.unverified_neg_proposal
+        if proposal and x.claim_id == proposal.target_claim:
+            rows.append((25, 2, ActionTuple("REUSE_WITNESS", x.claim_id, proposal.witness_id, proposal.map_id)))
         if x.needs_revision and x.guard_id is not None:
             repair = ActionTuple("RESTRICT_AND_REVERIFY", x.claim_id, guard_id=x.guard_id)
             rows.append((30 + extend_first, 3, repair))
