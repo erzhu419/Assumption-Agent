@@ -1295,8 +1295,8 @@ def test_vis_missing_device_and_overhead_share_one_wall(eligible, design, declar
     declared_timings["request_overhead_s"] = .065
     declared_timings["evaluator_timing"]["device_s"] = device
     # At .03 + 3e-12 both tolerances together leave exactly .10 required
-    # (.07 - 2e-12 overhead plus .03 + 2e-12 device). Only the closed wall fits.
-    ok = device == .03 or (device == .030000000003 and not declared)
+    # (.07 - 2e-12 overhead plus .03 + 2e-12 device), leaving no setup time.
+    ok = device == .03
     assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings) is ok
 
 
@@ -1425,6 +1425,114 @@ def test_missing_undeclared_rows_complete_median_and_vis_device(
     assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
 
 
+@pytest.mark.parametrize("count", [2, 3])
+@pytest.mark.parametrize("majority,minority", [(.04, .06), (.06, .04)])
+@pytest.mark.parametrize("workload", [False, True])
+def test_missing_reset_stage_preserves_routine_median_completion(
+        eligible, design, declared_timings, count, majority, minority, workload):
+    from hegel_machine.track_b.remote_pilot import WORKLOAD
+
+    if workload:
+        declared_timings.update(workload=list(WORKLOAD), q_0=1.)
+    rows = declared_timings["submissions"]
+    routines, resets, paired = rows[:3], rows[3:13], rows[13:]
+    # Split the full record 15/15. The visible majority occupies 10 of 19
+    # or 11 of 20 slots after the reset stage disappears.
+    visible_majority = (len(paired) + count) // 2 + 1
+    for row in rows:
+        row["request_overhead_s"] = minority
+    for row in paired[:visible_majority] + resets[:15 - visible_majority]:
+        row["request_overhead_s"] = majority
+    declared_timings["request_overhead_s"] = .05
+    assert _reimport_and_select(eligible, design, L4=declared_timings)
+    del declared_timings["routine_seconds"], declared_timings["carryover"]
+    rows[:] = routines[:count] + paired
+    for reported, ok in ((.05, True), (majority, True), (.09, False)):
+        declared_timings["request_overhead_s"] = reported
+        assert _reimport_and_select(eligible, design, L4=declared_timings) is ok, reported
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_missing_reset_stage_can_supply_vis_device_time(eligible, design, declared_timings, count):
+    reference = dict(qualified_reference="vis_3_symmetric_fallback", fallback_validated=True)
+    rows = declared_timings["submissions"]
+    reset = next(row for row in rows if row["label"] == "reset_3_hot")
+    reset["evaluator_device_s"] = declared_timings["evaluator_timing"]["device_s"] = 1.2
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+    del declared_timings["routine_seconds"], declared_timings["carryover"]
+    rows[:] = rows[:count] + rows[13:]
+    assert _reimport_and_select(eligible, design, L2=reference, L4=declared_timings)
+
+
+@pytest.fixture(params=[
+    ("routine_2", "carryover"), ("reset_1_hot", "routine_seconds"),
+    ("routine_2", None), ("reset_1_hot", None),
+])
+def partial_earlier_timings(request, declared_timings):
+    label, retained = request.param
+    for summary in ("routine_seconds", "carryover"):
+        if summary != retained:
+            del declared_timings[summary]
+    rows = declared_timings["submissions"]
+    rows.remove(next(row for row in rows if row["label"] == label))
+    return declared_timings
+
+
+@pytest.mark.parametrize("paired", [
+    "paired_setup_1", "paired_K1_1", "paired_restore_1",
+    "paired_setup_12", "paired_K12_0", "paired_restore_12",
+])
+def test_missing_earlier_and_paired_rows_still_bound_median(
+        eligible, design, partial_earlier_timings, paired):
+    routine = partial_earlier_timings
+    rows = routine["submissions"]
+    rows.remove(next(row for row in rows if row["label"] == paired))
+    assert len(rows) == 28 and all(row["request_overhead_s"] == .06 for row in rows)
+    for reported, ok in ((.03, False), (.06, True), (.060000000001, True), (.09, False)):
+        routine["request_overhead_s"] = reported
+        assert _reimport_and_select(eligible, design, L4=routine) is ok, reported
+
+
+def test_missing_paired_row_counts_once_with_an_earlier_omission(eligible, design, partial_earlier_timings):
+    routine = partial_earlier_timings
+    rows = routine["submissions"]
+    rows.remove(next(row for row in rows if row["label"] == "paired_K1_1"))
+    # Thirteen .04 and fifteen .06 observations need exactly two more
+    # slots to reach .05. A third free slot would also permit .04.
+    for row in rows[:13]:
+        row["request_overhead_s"] = .04
+    routine["request_overhead_s"] = .05
+    assert _reimport_and_select(eligible, design, L4=routine)
+    routine["request_overhead_s"] = .04
+    assert not _reimport_and_select(eligible, design, L4=routine)
+
+
+@pytest.mark.parametrize("service,setup,wall", [
+    ("paired_K1_1", "paired_setup_1", 6.42), ("paired_K12_0", "paired_setup_12", 8.72),
+])
+def test_missing_earlier_and_service_reserve_uniform_cost_once(
+        eligible, design, partial_earlier_timings, service, setup, wall):
+    routine = partial_earlier_timings
+    rows = routine["submissions"]
+    rows.remove(next(row for row in rows if row["label"] == service))
+    next(row for row in rows if row["label"] == setup)["wall_s"] = wall
+    for row in rows:
+        del row["request_overhead_s"]
+    # With no measurements the report sets the uniform cost. The service
+    # has .08 s for this cost and a strictly positive first exposure.
+    for reported, ok in ((.06, True), (.060000000001, True), (.08, False), (.09, False)):
+        routine["request_overhead_s"] = reported
+        assert _reimport_and_select(eligible, design, L4=routine) is ok, reported
+
+
+def test_other_label_keeps_partial_multistage_log_open(eligible, design, partial_earlier_timings):
+    routine = partial_earlier_timings
+    routine["request_overhead_s"] = .09
+    assert not _reimport_and_select(eligible, design, L4=routine)
+    routine["submissions"].append(dict(label="other", wall_s=.2, request_overhead_s=.06))
+    assert _reimport_and_select(eligible, design, L4=routine)
+
+
 @pytest.mark.parametrize("label", ["paired_K1_0", "paired_K2_0"])
 def test_excess_wall_cannot_disappear_by_relabeling_arm(eligible, design, declared_timings, label):
     row = next(s for s in declared_timings["submissions"] if s["label"] == "paired_K1_0")
@@ -1500,6 +1608,46 @@ def test_omitted_routine_durations_require_strict_wall_room(eligible, design, de
     rows[0]["wall_s"] = .1
     rows[1]["wall_s"] = wall
     assert _reimport_and_select(eligible, design, L4=declared_timings) is ok
+
+
+@pytest.mark.parametrize("index", range(3))
+@pytest.mark.parametrize("declared", [False, True])
+@pytest.mark.parametrize("wall", [.059999, .06, .060001, 8.10])
+def test_each_routine_needs_positive_duration(eligible, design, declared_timings, index, declared, wall):
+    row = declared_timings["submissions"][index]
+    assert row["label"] == f"routine_{index}"
+    row["wall_s"] = wall
+    if declared:
+        declared_timings["routine_seconds"][index] = 8. if wall == 8.10 else .0000005
+    else:
+        del declared_timings["routine_seconds"]
+    assert _reimport_and_select(eligible, design, L4=declared_timings) is (wall > .06)
+
+
+@pytest.mark.parametrize("wall,ok", [(.06, False), (.060001, True)])
+def test_single_routine_needs_positive_duration(eligible, design, wall, ok):
+    row = dict(label="routine_0", wall_s=wall, request_overhead_s=.06)
+    assert _reimport_and_select(eligible, design, L4=dict(submissions=[row])) is ok
+
+
+def test_three_routine_wall_grid(arm_timing_inputs):
+    record, arms = arm_timing_inputs
+    record = replace(record, request_overhead_s=.06)
+    choices = (None, .059999, .06, .060001, .1, 16.059999999984, 16.059999999984003, 16.06, 16.061)
+    for walls in product(choices, repeat=3):
+        rows = [dict(label=f"routine_{i}", wall_s=wall, request_overhead_s=.06)
+                for i, wall in enumerate(walls) if wall is not None]
+        # Missing walls can be arbitrarily long. All three need positive
+        # room and two must exceed .06 + 16 * (1 - 1e-12).
+        positive = all(w is None or w > .06 for w in walls)
+        long_enough = sum(w is None or w > 16.059999999984 for w in walls)
+        try:
+            record._check_arm_times(arms, dict(submissions=rows), Fraction(0))
+        except ValueError as exc:
+            assert "submission timing" in str(exc), walls
+            assert not positive or long_enough < 2, walls
+        else:
+            assert positive and long_enough >= 2, walls
 
 
 @pytest.mark.parametrize("device,ok", [(1.87, True), (1.9, False), (2., False)])
@@ -1789,11 +1937,12 @@ def test_nonpaired_vis_device_time_counts_toward_total_and_request_wall(eligible
     routine = _paired_timings(False, .1)
     routine["evaluator_timing"]["device_s"] = 1.2
     routine["submissions"][1]["evaluator_device_s"] = .1
-    record = dict(label="routine_0", wall_s=1.16, request_overhead_s=.06, evaluator_device_s=1.1)
+    record = dict(label="routine_0", wall_s=1.160001, request_overhead_s=.06, evaluator_device_s=1.1)
     routine["submissions"].insert(0, record)
     assert _reimport_and_select(eligible, design, L2=reference, L4=routine)
-    record["wall_s"] = 1.15
-    assert not _reimport_and_select(eligible, design, L2=reference, L4=routine)
+    for wall in (1.16, 1.15):
+        record["wall_s"] = wall
+        assert not _reimport_and_select(eligible, design, L2=reference, L4=routine)
     record.update(wall_s=4., evaluator_device_s=1.11)
     assert not _reimport_and_select(eligible, design, L2=reference, L4=routine)
 

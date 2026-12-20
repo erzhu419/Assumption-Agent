@@ -1062,8 +1062,8 @@ class QualificationRecord:
         fully_declared = "routine_seconds" in routine and "carryover" in routine
         exhausted_earlier = all_earlier <= seen
         population_known = fully_declared or exhausted_earlier
-        earlier = all_earlier if exhausted_earlier else (
-            set(routine_spans) | (set(reset_spans) if "carryover" in routine else set()))
+        declared_earlier = set(routine_spans) | (set(reset_spans) if "carryover" in routine else set())
+        earlier = all_earlier if exhausted_earlier else declared_earlier
         declared_slots = allowed_paired | earlier
         for label in seen - declared_slots:
             if (population_known or label.startswith("paired_")
@@ -1128,7 +1128,7 @@ class QualificationRecord:
             span = spans.get(label, 0)
             # These acquisitions also require time for the first exposure
             # outside the measured span, programmed wait and VIS device time.
-            strict = label in allowed_paired or label in spans
+            strict = label in allowed_paired or label in all_routines or label in spans
             cap = wall - device - span
             if (wall <= 0 or device < 0 or compute < 0 or request < 0
                     or self.simultaneous_ir and device != 0 or request > cap or strict and request == cap):
@@ -1159,15 +1159,22 @@ class QualificationRecord:
             if label in allowed_paired:
                 paired[label] = wall, compute, request
 
-        # Only genuinely unbounded earlier contributions can absorb an
-        # arbitrary surplus. Even an omitted device field has a wall cap.
         missing_earlier = earlier - seen
-        check_median = population_known or declared_slots <= seen
-        if (check_median and not population_known
-                and ("routine_seconds" in routine or "carryover" in routine or reset_spans.keys() & seen)):
-            # Missing slots can repeat a feasible median, even when an
-            # entire earlier group is absent from a sparse history.
+        # Canonical multi-stage records (summaries, any reset, or >=2 routines)
+        # separate absent paired rows (handled in each arm) from producer-bounded
+        # earlier slots. Legacy paired-only / 17+1 logs require all paired rows.
+        multi_stage = ("routine_seconds" in routine or "carryover" in routine
+                       or bool(reset_spans.keys() & seen) or len(all_routines & seen) >= 2)
+        canonical_seen = seen <= (allowed_paired | all_earlier)
+        if population_known:
+            check_median = True
+        elif not multi_stage:
+            check_median = allowed_paired <= seen
+        elif canonical_seen and declared_earlier <= seen:
+            check_median = True
             missing_earlier |= all_earlier - seen
+        else:
+            check_median = False
         timing = routine.get("evaluator_timing", {})
         compute_need = device_need = zero
         if "compute_s" in timing:
