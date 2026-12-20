@@ -112,6 +112,25 @@ def test_deployable_prefix_and_kinematic_expansions():
     assert deploy["scene"] == features.extract_deployable_wote_features(**raw)["scene"]
 
 
+def test_world_model_headroom_and_distance_to_frozen_top():
+    raw = _wote()
+    raw["final_rewards"][1] = 2.
+    raw["sim_rewards"][1] = [.91, .92, .3, .7, .4]
+    raw["sim_rewards"][2, 1:3] = [.85, 1.]  # Unsafe progress must not set EP headroom.
+    poses, parents, deploy = features.build_candidate_bank(**raw, regime="A2")
+    sim = raw["sim_rewards"].astype(float)
+    pdm = sim[:, 0] * sim[:, 1] * (sim[:, 2:] @ [5., 5., 2.]) / 12.
+    scene, candidate = deploy["scene"], deploy["candidate"]
+    assert scene["top_pdm"] == pytest.approx(pdm[1])
+    assert scene["pdm_headroom"] == pytest.approx(pdm.max() - pdm[1])
+    assert scene["dac_headroom"] == pytest.approx(.03, abs=1e-7)
+    assert scene["nc_headroom"] == pytest.approx(.04, abs=1e-7)
+    assert scene["ep_headroom"] == pytest.approx(.65)
+    np.testing.assert_allclose(candidate["pdm_hat"], pdm[parents])
+    distances = np.linalg.norm(poses[:, :, :2].astype(float) - poses[1, :, :2], axis=2)
+    np.testing.assert_allclose(candidate["dist_base"], distances.mean(axis=1))
+
+
 def test_rif_frozen_reference_and_response_signs(monkeypatch):
     calls, frozen = [], []
 
@@ -173,19 +192,172 @@ def test_kill3a_boundaries(oracle, deploy, verdict):
 
 def test_gray_abstains_without_repair():
     guard = KnowledgeGuard(("speed", "safe_fraction"), (LocalSupport((9.2, 1.), (1., .1)),))
-    policy = bridge.Policy("WoTE", (), None, {(0,): (guard, "unused")}, {})
+    policy = bridge.Policy("WoTE", (), None, {(): (guard, "unused")}, {})
     bank, pick, _, state, _ = bridge._deploy(_wote(), "A1", policy, {})
     assert state == "GRAY" and pick == bank.base
 
 
 def test_shared_shield_rejects_unknown_rear_lateral_move_and_unsafe_heads():
     raw = _wote()
-    raw["all_trajectory"][2, 2, 1] = .5
-    raw["sim_rewards"][3, 3] = .1
+    poses = raw["all_trajectory"]
+    poses[2, 2, 1] = .5
+    sim = raw["sim_rewards"] = raw["sim_rewards"].astype(float)
+    sim[3, 3], sim[4, 0], sim[5, 1] = .1, .89, .49
+    sim[6, [0, 1, 3]] = [.9, .5, .5]
+    t = np.arange(1, 4) * .5
+    poses[7, :3, 0] -= 1.5*t**2  # -3 m/s²
+    poses[8, 0, 0] = 6.         # +4 m/s²
+    poses[9, 0, 0] = 2.5        # -10 m/s²
+    poses[10, 0, 2] = .2        # 4 m/s² lateral
+    poses[11, :3, 0] -= t**2    # -2 m/s²
+    poses[11, 2, 1] = .25
     bank = bridge._bank(raw, "A1")
-    assert bridge._admissible(bank, 1)
-    assert not bridge._admissible(bank, 2)
-    assert not bridge._admissible(bank, 3)
+    for rear in (True, False):
+        for i in (1, 6, 11):
+            assert bridge._admissible(bank, i, rear_observed=rear)
+        for i in (3, 4, 5, 8, 9, 10):
+            assert not bridge._admissible(bank, i, rear_observed=rear)
+    for i in (2, 7):
+        assert bridge._admissible(bank, i, rear_observed=True)
+        assert not bridge._admissible(bank, i, rear_observed=False)
+    raw["ego_status"][4] = 50.
+    poses[12, :3, 0] = 50.5*t
+    assert not bridge._admissible(bridge._bank(raw, "A1"), 12)
+
+
+def test_surround_shield_accepts_curved_turns():
+    raw = _wote()
+    # A 40 m radius turn at 10 m/s has 2.5 m/s² lateral acceleration.
+    angle = np.arange(1, 9) * .5 * .25
+    raw["all_trajectory"][2] = np.column_stack(
+        (40.*np.sin(angle), 40.*(1.-np.cos(angle)), angle))
+    # At 7, 4 and 1 m/s the stepwise braking is 6 m/s². The x-only
+    # endpoint estimate incorrectly exceeds the 8 m/s² limit on this arc.
+    yaw = np.array([.1, .2, .3])
+    steps = np.array([3.5, 2., .5])[:, None] * np.column_stack((np.cos(yaw), np.sin(yaw)))
+    turn = raw["all_trajectory"][3]
+    turn[:3] = np.column_stack((np.cumsum(steps, axis=0), yaw))
+    turn[3:] = turn[2]
+    assert 2.*(turn[2, 0] - 15.)/1.5**2 < -KinematicLimits().max_braking
+    bank = bridge._bank(raw, "A1")
+    assert bank.poses[2, 2, 1] > KinematicLimits().max_offset
+    assert bridge._admissible(bank, 2)
+    assert bridge._admissible(bank, 2, rear_observed=True)
+    assert bridge._admissible(bank, 3, rear_observed=True)
+    assert not bridge._admissible(bank, 2, rear_observed=False)
+    raw["all_trajectory"][0] = raw["all_trajectory"][2]
+    assert bridge._admissible(bridge._bank(raw, "A1"), 2, rear_observed=False)
+
+
+def test_ridge_uses_top_anchors_and_every_expansion():
+    raw = _wote()
+    raw["final_rewards"] = np.linspace(1., 0., 256)
+    bank = bridge._bank(raw, "A2")
+    assert bridge._design(bank, False).shape == (len(bank.poses), 14)
+    assert bridge._design(bank, True).shape == (len(bank.poses), 32)
+
+    def fit(labels):
+        return bridge._ridge([(bank, labels)], ["one-trip"], [2.], nonlinear=True)
+
+    labels = np.zeros(len(bank.poses))
+    labels[32:256] = 1.
+    np.testing.assert_array_equal(fit(labels), np.zeros(32))
+    labels[-1] = 1.
+    beta = fit(labels)
+    assert np.linalg.norm(beta) > 0.
+    np.testing.assert_allclose(fit(labels + 1.), beta, atol=1e-12)
+
+
+def test_ridge_selects_penalty_on_disjoint_trips_and_refits_with_ht_weights():
+    bank = bridge._bank(_wote(), "A1")
+    # Only final_reward varies in the linear design, so the refit has a
+    # closed-form coefficient. Each trip has two identical roots.
+    fr = bank.candidate["final_reward"]
+    variance = fr[:32].var()
+    parents, weights = ["a", "b", "a", "b"], [3., 1., 3., 1.]
+    aligned = [(bank, fr)]*4
+    opposed = [(bank, fr), (bank, 1. - fr)]*2
+    # Aligned rankings favor the smallest penalty. Opposing trips favor
+    # maximum shrinkage, with the more heavily weighted trip winning the refit.
+    assert bridge._ridge(aligned, parents, weights, False)[0] == pytest.approx(
+        8.*variance / (8.*variance + 1.))
+    assert bridge._ridge(opposed, parents, weights, False)[0] == pytest.approx(
+        4.*variance / (8.*variance + 10000.))
+    assert bridge._ridge(opposed, ["a"]*4, weights, False)[0] == pytest.approx(
+        4.*variance / (8.*variance + 100.))
+
+
+def test_parent_trip_clustered_bridge_release():
+    bank = bridge._bank(_wote(), "A1")
+    predicate = bridge.DrivingPredicate("eligible", "True", sensor="WoTE@1")
+
+    def example(token, trip, gain, weight=1.):
+        return bridge.Example(
+            token=token, parent_trip=trip, bank=bank, gt={}, weight=weight,
+            picks={"A": 0, "SharedShield": 0, "EP_boost": 2, "Brake_safe": 1},
+            values={"A": .5, "SharedShield": .5, "EP_boost": .55, "Brake_safe": .55 + gain})
+
+    def certify(gains, last_weight=1., trips=("a", "a", "a", "b", "c", "d")):
+        graph = bridge.DrivingTheoryGraph()
+        tracker = bridge.DrivingAmortizationTracker(graph.hybrid.credit)
+        rows = [example("train", "train", .1)]
+        held = [example(str(i), trip, gain, last_weight if trip == "d" else 1.)
+                for i, (trip, gain) in enumerate(zip(trips, gains))]
+        released = bridge._certify(graph, tracker, "select@1", "Brake_safe", "EP_boost",
+                                   predicate, rows, held)
+        assert len(tracker.proposals) == 1 and tracker.proposal_cost == len(held)
+        assert graph.is_eligible("select@1") == released
+        return released
+
+    assert certify([.1]*5 + [-.06])  # One root falls below both anchors.
+    assert not certify([.1]*5 + [-.06], trips=("a", "a", "a", "b", "c", "c"))
+    assert not certify([-.1]*6)
+    assert not certify([-.02]*6)  # Beats A, loses to the certified parent.
+    assert not certify([.1]*5 + [-.06], last_weight=10.)
+    assert certify([-.01]*5 + [.04], last_weight=10.)
+    # The three positive roots share one trip. Root-wise SE would release this rule.
+    assert not certify([.1]*3 + [-.06]*3)
+
+
+def test_validation_selects_quartile_and_child_falls_back_to_global_expert():
+    bank = bridge._bank(_wote(), "A1")
+
+    def fold(name, n):
+        rows = []
+        for i in range(n):
+            # The winning split isolates 15 discovery roots across four commands.
+            scene = dict(bank.scene, score_gap=(i+.5)/n, safe_fraction=.68 if i >= .75*n else 1.)
+            scene.update({f"command_{k}": float(k == i % 4) for k in range(4)})
+            token = f"{name}-{i}"
+            rows.append(bridge.Example(
+                token=token, parent_trip=token, bank=bridge.Bank(bank.poses, scene, bank.candidate),
+                gt={}, weight=1., picks={"A": 0, "SharedShield": 0, "EP_boost": 2, "Brake_safe": 1},
+                values={"A": .5, "SharedShield": .5, "EP_boost": .6,
+                        "Brake_safe": .9 if i < .25*n else .3}))
+        return rows
+
+    train, validation, held = fold("train", 60), fold("val", 20), fold("bridge", 24)
+    policy, audit = bridge._fit_policy("WoTE", train, validation, held)
+    assert audit["E_I"] > 0 and audit["coverage"] > 0
+    assert policy.parent_cell[1] == "root@1" and len(policy.scopes) == 1
+    assert len(policy.predicates) == 1
+    child = bridge.Bank(bank.poses, dict(train[0].bank.scene), bank.candidate)
+    expert, bits = policy.choose(child, child.scene)
+    assert sum(bridge._bits(policy.predicates, r.scene("WoTE")) == bits for r in train) == 15
+    assert expert == policy.vertical[bits] == "Brake_safe"
+    assert policy.choose(train[-1].bank, train[-1].bank.scene)[0] == "EP_boost"
+    horizontal, _ = bridge._fit_policy("WoTE", train, validation, held, horizontal_only=True)
+    assert not horizontal.scopes and horizontal.choose(child, child.scene)[0] == "EP_boost"
+    # Both points lie inside parent support. A gray child still abstains.
+    child.scene["safe_fraction"] = .8
+    assert policy.assess(child, bits) == ("GRAY", "A")
+    child.scene["safe_fraction"] = .68
+    assert policy.assess(child, bits) == ("ACTIVE", "EP_boost")
+    child.scene["safe_fraction"] = 1.
+    policy.graph.invalidate([policy.scopes[bits][1]])
+    assert policy.assess(child, bits) == ("ACTIVE", "EP_boost")
+    policy.graph.invalidate(["root@1"])
+    assert policy.assess(child, bits) == ("OUT", "A")
 
 
 def test_official_history_comfort_and_reference_parity():
@@ -332,12 +504,17 @@ def test_late_a2_and_adverse_bridge_evidence(tmp_path, monkeypatch):
     with np.load(tmp_path/"e8_features.npz") as z:
         data = dict(z)
     assert not {"scores", "pdm_score", "future_tracked_objects", "trajectory"}.intersection(data)
+    # Older Stage 1 banks lack the new derived features. Only raw WoTE and GT are needed.
+    data = {k: data[k] for k in (*features.WOTE, "gt", "gt_keys")}
     labels = load_replay(tmp_path/"replay.npz", rows)
     _, folds = bridge._folds(rows, 77)
     labels[folds["bridge"]] = 1.-labels[folds["bridge"]]
     summary, result = bridge.fit_and_evaluate(rows, data, labels, "A1", 77)
     assert summary["audit"]["D"]["rejected"] == {"BLOCK": 1}
     assert summary["audit"]["D"]["released"] == 0
+    assert summary["audit"]["D"]["parent_rejection"] == "BLOCK"
+    assert summary["audit"]["D"]["total_rejected"] == {"BLOCK": 2}
+    assert summary["audit"]["D"]["proposals"] == 2
     assert summary["replay"]["ht"]["kill3a"] == "NO_POSITIVE_ORACLE_GAIN"
     np.testing.assert_array_equal(result["indices"][:, -1], result["indices"][:, 0])
 

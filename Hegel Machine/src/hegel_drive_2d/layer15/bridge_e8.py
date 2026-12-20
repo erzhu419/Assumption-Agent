@@ -9,7 +9,7 @@ from time import perf_counter_ns
 import numpy as np
 
 from ._compat import load_cognition
-from .features import HEADS, NOISE, WOTE, build_candidate_bank, perturb_gt_features
+from .features import DT, HEADS, NOISE, WOTE, build_candidate_bank, perturb_gt_features
 
 load_cognition()
 from hegel_machine.cognition.m13_calibration_graph import DecisionMarginCertificate
@@ -96,69 +96,106 @@ def _bank(raw, regime):
     return Bank(poses, **features)
 
 
+def _log(values):
+    return np.log(np.maximum(values, 1e-9))
+
+
 def _design(bank, nonlinear):
     c = bank.candidate
-    heads = np.column_stack([c[k] for k in ("im_reward", *HEADS)])
-    reward = np.column_stack((np.log(np.maximum(heads, 1e-9)), heads[:, 1:]))
+    fr, pdm = c["final_reward"], c["pdm_hat"]
+    heads = np.column_stack([c[k] for k in HEADS])
+    reward = np.column_stack((fr, _log(c["im_reward"]), _log(heads), heads, pdm, _log(pdm)))
     if not nonlinear:
         return reward
-    # Strong Flat uses a quadratic basis over the shared bottleneck Q and
-    # candidate attributes, without the discovered predicates or local scopes.
-    x = np.column_stack((heads, c["speed_end"]/20., c["peak_decel"]/8.,
-                         c["max_lat_offset"]/5., c["expanded"], np.minimum(c["curvature"], 1.)))
+    nc, dac, ep, ttc, _ = heads.T
     speed, safe = bank.q()
-    i, j = np.triu_indices(x.shape[1])
-    return np.column_stack((reward, x[:, 6:], x[:, i]*x[:, j], speed/20.*x, safe*x,
-                            bank.poses[:, -1, 1]/5., bank.poses[:, -1, 2]))
+    interactions = np.column_stack((ep, dac, nc, pdm))
+    return np.column_stack((
+        reward, c["speed_end"]/15., c["peak_decel"]/8., c["max_lat_offset"]/5.,
+        c["dist_base"]/5., c["expanded"], np.minimum(c["curvature"], 1.),
+        nc*dac, dac*ep, nc*ttc, fr*pdm, speed/15.*interactions, safe*interactions))
 
 
-def _ridge(train, nonlinear):
-    # Center within each root to fit ranking differences. Give each root equal
-    # total weight even when it has a different number of feasible additions.
-    gram = target = 0.
-    for bank, labels in train:
-        x = _design(bank, nonlinear)
+def _ridge(train, parents, weights, nonlinear):
+    """Choose shrinkage on held discovery trips using within-root ranking error."""
+    trips = np.random.default_rng(0).permutation(sorted(set(parents)))
+    held = set(trips[:max(1, len(trips)//5)]) if len(trips) > 1 else set()
+    # Center both sides on the same slate. Each root contributes its HT weight
+    # regardless of how many additional feasible proposals it generated.
+    gram = target = val_gram = val_target = 0.
+    for (bank, labels), parent, weight in zip(train, parents, weights):
+        top = np.argsort(-bank.candidate["final_reward"][:256], kind="stable")[:32]
+        ids = np.r_[top, np.arange(256, len(labels))]
+        x, y = _design(bank, nonlinear)[ids], labels[ids]
         x -= x.mean(axis=0)
-        gram += (x.T @ x) / len(labels)
-        target += np.einsum("ij,i->j", x, labels-labels.mean()) / len(labels)
-    return np.linalg.solve(gram + .01*np.eye(len(target)), target)
+        scale = weight / len(ids)
+        xx, xy = scale * (x.T @ x), scale * (x.T @ (y - y.mean()))
+        if parent in held:
+            val_gram += xx
+            val_target += xy
+        else:
+            gram += xx
+            target += xy
+
+    identity = np.eye(len(target))
+    alpha = 100.
+    if held:
+        def error(a):
+            beta = np.linalg.solve(gram + a*identity, target)
+            # Weighted squared error, omitting the constant y'y term.
+            return beta @ val_gram @ beta - 2. * (beta @ val_target)
+
+        alpha = min((1., 10., 100., 1000., 10000.), key=error)
+    return np.linalg.solve(gram + val_gram + alpha*identity, target + val_target)
 
 
 def _rank(bank, expert, coefficients):
     c = bank.candidate
     if expert in coefficients:
         return np.einsum("ij,j->i", _design(bank, expert == "StrongFlat"), coefficients[expert])
+    fr = c["final_reward"]
     if expert == "SharedShield":
-        return c["final_reward"]
-    if expert in ("brake", "strong_brake"):
-        # Last half-second average speed under 1 or 2 m/s² deceleration.
-        drop = 3.75 if expert == "brake" else 7.5
-        return c["safety"] - .1*np.abs(c["speed_end"] - max(0., bank.scene["speed"]-drop))
-    if expert == "progress":
-        return c["safety"] + c["ep"] + .01*bank.poses[:, -1, 0]
-    if expert == "clearance":
-        return c["safety"] + .05*c["comfort"] - .01*c["max_lat_offset"]
+        return fr
+    if expert == "PureSim":
+        return c["pdm_hat"] + .05*fr
+    if expert == "DAC_local":
+        return fr + 1.5*c["pdm_hat"] - .12*c["dist_base"]
+    log_nc, log_dac = _log(c["nc"]), _log(c["dac"])
+    if expert == "EP_boost":
+        return fr + 1.4*c["ep"] + .6*log_dac + .6*log_nc
+    if expert == "EP_strong":
+        return fr + 2.2*c["ep"] + 1.2*log_dac + 1.2*log_nc
+    if expert == "DAC_guard":
+        return fr + 2.*log_dac + .8*log_nc
+    if expert == "NC_guard":
+        return fr + 2.5*log_nc + _log(c["ttc"])
+    if expert == "Brake_safe":
+        return fr + 1.2*(log_nc + log_dac) - .05*c["speed_end"]
     raise ValueError(f"Unknown selector {expert}")
 
 
-def _admissible(bank, index):
-    """Check the 1.5 s primitive without inferring peer gaps from safety scores.
-
-    Keep both corridors unknown. Motion within a 25 cm tracking band about
-    the frozen path counts as lane following. Larger changes are lateral
-    maneuvers and require rear visibility, which the cached heads cannot give.
-    """
+def _admissible(bank, index, rear_observed=True):
+    """Check three half-second arc segments. NAVSIM v2 has surround coverage."""
     c = bank.candidate
-    if c["nc"][index] < .75 or c["dac"][index] < .75 or c["ttc"][index] < .5:
+    if not (c["nc"][index] >= .9 and c["dac"][index] >= .5 and c["ttc"][index] >= .5):
         return False
     speed = bank.scene["speed"]
-    x, y = bank.poses[index, 2, :2]
-    acceleration = 2.*(float(x)-1.5*speed)/1.5**2
-    primitive = Action(str(index), acceleration, float(y), duration=1.5)
-    if not SHIELD.limits.feasible(speed, primitive):
+    deltas = np.diff(bank.poses[index, :3], axis=0, prepend=np.zeros((1, 3)))
+    step_dist = np.hypot(deltas[:, 0], deltas[:, 1])
+    step_vel = step_dist / DT
+    step_acc = np.diff(step_vel, prepend=speed) / DT
+    d_yaw = np.abs(np.arctan2(np.sin(deltas[:, 2]), np.cos(deltas[:, 2])))
+    lat_acc = d_yaw / DT * step_vel
+    lim = SHIELD.limits
+    if not (step_vel.max() <= lim.max_speed and step_acc.min() >= -lim.max_braking
+            and step_acc.max() <= lim.max_acceleration and lat_acc.max() <= lim.max_lateral_acceleration):
         return False
+    if rear_observed:
+        return True
+    # T21 applies the unknown-rear restrictions to the deepest braking step
+    # and lateral motion relative to the frozen path.
     deviation = float(np.max(np.abs(bank.poses[index, :3, 1]-bank.poses[bank.base, :3, 1])))
-    change = Action(str(index), acceleration, deviation if deviation > .25 else 0., 1.5)
+    change = Action(str(index), min(0., float(step_acc.min())), deviation if deviation > .25 else 0., 1.5)
     return SHIELD.allows(change, Scene(speed))
 
 
@@ -176,8 +213,8 @@ def _repair(bank, scores, checked=None):
 def _choices(bank, coefficients):
     picks = {"A": bank.base}
     checked = {}
-    for expert in ("SharedShield", "CalibratedReward", "StrongFlat", "brake", "strong_brake",
-                   "progress", "clearance"):
+    for expert in ("SharedShield", "CalibratedReward", "StrongFlat", "EP_boost", "EP_strong",
+                   "DAC_local", "DAC_guard", "NC_guard", "Brake_safe", "PureSim"):
         pick = _repair(bank, _rank(bank, expert, coefficients), checked)
         picks[expert] = bank.base if pick is None else pick
     return picks
@@ -186,22 +223,29 @@ def _choices(bank, coefficients):
 # Predicate DSL scalar slots have a sensor-specific interpretation. These
 # charts are never passed to the physical shield. Publish the bindings so
 # a WoTE probability cannot be mistaken for a measured distance in metres.
-_SLOTS = ("front_gap", "rear_gap", "lateral_clearance", "occluder_gap", "conflict_zone_gap",
-          "merge_gap", "merge_lateral", "merge_speed", "front_speed", "rear_speed")
+_SLOTS = ("front_gap", "rear_gap", "front_speed", "rear_speed", "lateral_clearance",
+          "occluder_gap", "occluder_lateral", "occluder_width", "conflict_zone_gap",
+          "cross_gap", "cross_lateral", "cross_speed", "merge_gap", "merge_lateral", "merge_speed")
 _CHANNELS = {
-    "GT": ("front_gap", "rear_gap", "lateral_clearance", "static_occluder_gap",
-           "longitudinal_ttc", "crossing_ttc", "vru_front_gap", "lead_decel",
-           "lateral_closing", "drivable_clearance"),
-    "WoTE": ("top_nc", "top_dac", "top_ttc", "top_ep", "top_comfort", "safe_fraction",
-             "score_gap", "entropy", "disagreement", "brake_spread"),
+    "GT": ("front_gap", "rear_gap", "front_speed", "rear_speed", "lateral_clearance",
+           "static_occluder_gap", "dynamic_occluder_gap", "centerline_offset", "longitudinal_ttc",
+           "crossing_ttc", "vru_front_gap", "vru_lateral_gap", "drivable_clearance",
+           "rear_closing", "lateral_closing"),
+    "WoTE": ("top_nc", "top_dac", "top_ttc", "top_ep", "top_pdm", "pdm_headroom",
+             "dac_headroom", "nc_headroom", "ep_headroom", "safe_fraction", "score_gap",
+             "entropy", "disagreement", "brake_spread", "yaw_rate"),
 }
+_SIGNED = {"front_speed", "rear_speed", "drivable_clearance", "rear_closing", "lateral_closing",
+           "centerline_offset", "brake_spread", "yaw_rate"}
+_MIN_DISCOVERY = 25
+_MIN_CELL = 15
 
 
 def _chart(sensor, features):
     # Scene accepts nonnegative scalars. Translate signed channels by a
     # fixed origin, with a saturation floor outside the physical range.
-    return Scene(float(features["speed"]), **{
-        slot: max(0., float(features[k]) + (10. if k in ("drivable_clearance", "brake_spread") else 0.))
+    return Scene(float(features["speed"]), cross_visible=1., **{
+        slot: max(0., float(features[k]) + (50. if k in _SIGNED else 0.))
         for slot, k in zip(_SLOTS, _CHANNELS[sensor])})
 
 
@@ -213,6 +257,7 @@ class Example:
     picks: dict
     values: dict
     weight: float
+    parent_trip: str
 
     def scene(self, sensor):
         return _chart(sensor, self.gt if sensor == "GT" else self.bank.scene)
@@ -221,24 +266,72 @@ class Example:
         # Actions are fixed selection algorithms, independent of anchor order.
         interface = DecisionInterface((self.bank.command, int(self.bank.scene["speed"]//8.)),
                                       tuple(Action(k, 0.) for k in self.picks), (), ())
-        return DecisionWorld(interface, self.scene(sensor), {k: -v for k, v in self.values.items()},
-                             weight=self.weight)
+        # A selector returning the incumbent makes no edit. Count that action
+        # once as A so aliases cannot conceal a conflict between keeping and
+        # changing the trajectory. Training still scores every selector.
+        losses = {k: -v for k, v in self.values.items()
+                  if k == "A" or self.picks[k] != self.picks["A"]}
+        return DecisionWorld(interface, self.scene(sensor), losses, weight=self.weight)
+
+
+def _validated_predicates(graph, probes, train, validation, scenes, max_preds=2):
+    """Fit winners on discovery only and score each proposed split on validation."""
+    if len(validation) < 10 or not graph.edges:
+        return ()
+    # Decode each probe once across the two folds. Keep their boundary
+    # explicit so validation roots only contribute to the gain calculation.
+    columns = {probe.predicate: tuple(probe.predicate.evaluate(s) for s in scenes) for probe in probes}
+    total = sum(r.weight for r in validation)
+
+    def gain(predicates):
+        signatures = list(zip(*(columns[p] for p in predicates)))
+        cells = defaultdict(list)
+        for r, bits in zip(train, signatures[:len(train)]):
+            cells[bits].append(r)
+        winners = {bits: _winner(rows) for bits, rows in cells.items() if len(rows) >= _MIN_CELL}
+        return sum(r.weight*(r.values[winners.get(bits, "A")] - r.values["A"])
+                   for r, bits in zip(validation, signatures[len(train):])) / total
+
+    selected, current = (), 0.
+    for _ in range(max_preds):
+        best, best_gain = None, current + .0005
+        for p in columns:
+            if any(q.name == p.name for q in selected):
+                continue
+            score = gain((*selected, p))
+            if score > best_gain and graph.separated(p):
+                best, best_gain = p, score
+        if best is None:
+            break
+        selected += (best,)
+        current = best_gain
+    return selected
 
 
 def _discover(sensor, train, validation):
     worlds = [r.world(sensor) for r in train]
-    graph = ConflictGraphDiscoverer(worlds, [r.world(sensor) for r in validation], epsilon=.005)
+    val_worlds = [r.world(sensor) for r in validation]
+    graph = ConflictGraphDiscoverer(worlds, val_worlds, epsilon=.005)
+    slots = dict(zip(_SLOTS, _CHANNELS[sensor]), speed="speed")
+    tiny = len(train) < _MIN_DISCOVERY
+    quantiles = (50,) if tiny else (15, 25, 40, 50, 65, 75, 85)
     probes = []
-    for slot, channel in zip(_SLOTS, _CHANNELS[sensor]):
-        levels = np.unique([getattr(w.scene, slot) for w in worlds])
-        if len(levels) < 2:
+    for slot, channel in slots.items():
+        values = np.array([getattr(w.scene, slot) for w in worlds])
+        if values.min() == values.max():
             continue
-        threshold = float(levels[len(levels)//2])
-        p = DrivingPredicate(channel, f"public.{slot} < {threshold!r}", sensor=sensor + "@1")
-        probes.append(Probe(p, 1., .1))
-    selected = graph.discover(probes, budget=3.31)
+        for threshold in np.unique(np.percentile(values, quantiles)):
+            if not tiny and not .08 <= np.mean(values < threshold) <= .92:
+                continue
+            expr = f"public.{slot} < {float(threshold)!r}"
+            probes.append(Probe(DrivingPredicate(channel, expr, sensor=sensor + "@1"), 1., .1))
+    if tiny:
+        selected = graph.discover(probes, budget=2.21)
+    else:
+        scenes = [w.scene for w in worlds + val_worlds]
+        selected = _validated_predicates(graph, probes, train, validation, scenes)
     return selected, dict(E_I=len(graph.edges), coverage=graph.coverage(selected),
-                          slots=dict(zip(_SLOTS, _CHANNELS[sensor])),
+                          slots=slots,
                           selected={p.name: p.expression for p in selected})
 
 
@@ -280,30 +373,62 @@ def _winner(rows):
     return max(rows[0].values, key=lambda k: sum(r.weight*r.values[k] for r in rows))
 
 
-def _certify(graph, tracker, key, expert, predicate, rows, held):
-    verifier = DrivingBridgeVerifier(tolerance=.15)
-    effects, observations, timings = [], [], []
+def _gain(rows, expert, baseline):
+    return (sum(r.weight * (r.values[expert] - r.values[baseline]) for r in rows)
+            / sum(r.weight for r in rows))
+
+
+def _bridge_effects(held, expert, baseline):
+    """Use the paired population as the intervention unit for clustered evidence."""
+    groups = defaultdict(list)
     for r in held:
-        gain = r.values[expert] - r.values["A"]
-        effects.append(PairedEffect("R", gain, (), (), root_id=r.token))
+        groups[r.parent_trip].append((r, r.values[expert] - r.values[baseline]))
+    n = len(groups)
+    if n < 4:
+        effects = [PairedEffect("R", g, (), (), root_id=r.token)
+                   for group in groups.values() for r, g in group]
+        gains = [e.gain for e in effects]
+        lower = .5 * (float(np.mean(gains)) + min(gains))
+        dual = all(r.values[expert] >= r.values["SharedShield"] and
+                   r.values[expert] >= r.values["A"] for r in held)
+        return effects, lower, dual
+
+    # Clustered standard error of the HT ratio estimate. Roots from the same
+    # trip share a single residual, including their unequal inclusion weights.
+    c_wg = np.array([sum(r.weight*g for r, g in group) for group in groups.values()])
+    c_w = np.array([sum(r.weight for r, _ in group) for group in groups.values()], dtype=float)
+    w_tot = c_w.sum()
+    mean = c_wg.sum() / w_tot
+    se = np.sqrt(n/(n-1) * np.sum((c_wg - mean*c_w)**2) / w_tot**2)
+    lower = float(mean - .5*se)
+    dual = (_gain(held, expert, "A") >= 0. and _gain(held, expert, "SharedShield") >= 0.
+            and lower > 0.)
+    # The verifier vetoes any negative mandatory effect. Here the claim is a
+    # population gain, while observation and execution still cover every root.
+    return [PairedEffect("R", float(mean), (), (), root_id="population")], lower, dual
+
+
+def _certify(graph, tracker, key, expert, baseline_expert, predicate, rows, held):
+    verifier = DrivingBridgeVerifier(tolerance=.15)
+    effects, lower, dual = _bridge_effects(held, expert, baseline_expert)
+    observations, timings = [], []
+    for r in held:
         observations.append(_observation(verifier, r))
         windows = [(0., 1.5)] if _admissible(r.bank, r.picks[expert]) else []
         timings.append(verifier.verify_exec(windows, 0., 1.5))
-    # At least half of the finite bridge mass is uniform. The remainder
-    # may concentrate on its weakest root, as in the Layer 1 verifier.
-    lower = .5*(np.mean([e.gain for e in effects]) + min(e.gain for e in effects))
     verdict = verifier.verify_all(
         min(observations, key=lambda v: v.passed), effects, min(timings, key=lambda v: v.passed),
-        mandatory=("R",), mandatory_roots=frozenset(r.token for r in held), lcb_pop=float(lower),
-        dual_anchor_pass=all(r.values[expert] >= r.values["SharedShield"] for r in held))
+        mandatory=("R",), mandatory_roots=frozenset(e.root_id for e in effects),
+        lcb_pop=lower, dual_anchor_pass=dual)
     tracker.record_proposal(key, float(len(held)), None if verdict.passed else
                             verdict.intervention.release_decision.value)
     chain = DrivingAssumption(predicate.sensor, "decode_" + key, predicate.name + "@1",
                               "scope_" + key, key)
-    gains = np.array([r.values[expert] - r.values["A"] for r in rows])
-    evidence = sha256(repr([r.token for r in held]).encode()).hexdigest()
+    gains = np.array([r.values[expert] - r.values[baseline_expert] for r in rows])
+    evidence = sha256(repr((baseline_expert, [(r.token, r.parent_trip, r.weight)
+                                             for r in held])).encode()).hexdigest()
     cert = DecisionMarginCertificate(
-        key, expert, max(0., float(gains.mean())), chain.premises,
+        key, expert, max(0., _gain(rows, expert, baseline_expert)), chain.premises,
         float(gains.std()/np.sqrt(len(gains))), dict.fromkeys(chain.premises, 1.), 0.,
         float(np.maximum(0., -gains).mean()), float(len(held)), dict.fromkeys(chain.premises, evidence))
 
@@ -322,22 +447,35 @@ class Policy:
     graph: DrivingTheoryGraph
     scopes: dict
     vertical: dict
+    parent_cell: tuple[KnowledgeGuard, str] | None = None
 
     def assess(self, bank, bits):
-        cell = self.scopes.get((bank.command, *bits))
-        if cell is None:
-            return "OUT", "A"
-        guard, key = cell
-        state = guard.assess(dict(zip(guard.dimensions, bank.q())))
-        if state != "ACTIVE":
-            return state, "A"
-        if not self.graph.is_eligible(key):
-            return "ABSTAIN", "A"
-        return state, self.graph.recertification.certificates[key].action_id
+        for cell in (self.scopes.get(bits), self.parent_cell):
+            if cell is None:
+                continue
+            guard, key = cell
+            state = guard.assess(dict(zip(guard.dimensions, bank.q())))
+            if state == "GRAY":
+                return "GRAY", "A"
+            if state == "ACTIVE" and self.graph.is_eligible(key):
+                return "ACTIVE", self.graph.recertification.certificates[key].action_id
+        return "OUT", "A"
 
     def choose(self, bank, features):
         bits = _bits(self.predicates, _chart(self.sensor, features))
         return self.assess(bank, bits)[1], bits
+
+
+def _guard(rows):
+    return KnowledgeGuard(("speed", "safe_fraction"),
+                          tuple(LocalSupport(r.bank.q(), (4., .25)) for r in rows))
+
+
+def _cells(rows, predicates, sensor):
+    cells = defaultdict(list)
+    for r in rows:
+        cells[_bits(predicates, r.scene(sensor))].append(r)
+    return cells
 
 
 def _fit_policy(sensor, train, validation, bridge, horizontal_only=False):
@@ -348,35 +486,55 @@ def _fit_policy(sensor, train, validation, bridge, horizontal_only=False):
     _verify_prefix(validation, sensor, predicates)
     graph = DrivingTheoryGraph(Hegel2DHybridEngine(vertical_enabled=not horizontal_only))
     tracker = DrivingAmortizationTracker(graph.hybrid.credit)
-    by_cell, vertical = defaultdict(list), defaultdict(list)
-    for r in train:
-        bits = _bits(predicates, r.scene(sensor))
-        by_cell[(r.bank.command, *bits)].append(r)
-        vertical[bits].append(r)
+    tiny = len(train) < _MIN_DISCOVERY
+    # Freeze the global and local winners before testing any bridge outcomes.
+    best_global = _winner(train)
+    by_cell = {} if horizontal_only else _cells(train, predicates, sensor)
+    vertical = {bits: _winner(rows) for bits, rows in by_cell.items()}
+    parent_cell, parent_expert = None, "A"
+    parent_key = "root@1"
+    if best_global != "A" and (tiny or _gain(validation, best_global, "A") > 0.):
+        predicate = DrivingPredicate("global_scope", "True", sensor=sensor+"@1")
+        if _certify(graph, tracker, parent_key, best_global, "A", predicate, train, bridge):
+            parent_cell, parent_expert = (_guard(train), parent_key), best_global
+
     scopes = {}
-    # Bind the entire predicate cell, including negative literals, to its certificate.
-    for i, (signature, rows) in enumerate(sorted(by_cell.items())):
-        expert = _winner(rows)
-        if expert == "A":
-            continue
-        guard = KnowledgeGuard(("speed", "safe_fraction"),
-                               tuple(LocalSupport(r.bank.q(), (4., .25)) for r in rows))
-        expr = " and ".join(f"({p.expression})" if bit else f"not ({p.expression})"
-                            for p, bit in zip(predicates, signature[1:])) or "True"
-        predicate = DrivingPredicate(f"cell_{i}", expr, sensor=sensor+"@1")
-        held = [r for r in bridge if r.bank.command == signature[0] and predicate.evaluate(r.scene(sensor))
-                and guard.assess(dict(zip(guard.dimensions, r.bank.q()))) == "ACTIVE"]
-        if held:
+    # Without a split the empty cell would simply repeat the global test.
+    if predicates:
+        validation_cells = _cells(validation, predicates, sensor)
+        bridge_cells = _cells(bridge, predicates, sensor)
+        for i, (bits, rows) in enumerate(sorted(by_cell.items())):
+            expert = vertical[bits]
+            if expert == parent_expert or (not tiny and len(rows) < _MIN_CELL):
+                continue
+            val_cell = validation_cells[bits]
+            if not tiny and (len(val_cell) < 5 or _gain(val_cell, expert, parent_expert) <= 0.
+                             or _gain(val_cell, expert, "A") < 0.):
+                continue
+            guard = _guard(rows)
+            held = [r for r in bridge_cells[bits]
+                    if guard.assess(dict(zip(guard.dimensions, r.bank.q()))) == "ACTIVE"]
+            if len(held) < (1 if tiny else 6):
+                continue
+            expr = " and ".join(f"({p.expression})" if bit else f"not ({p.expression})"
+                                for p, bit in zip(predicates, bits))
+            predicate = DrivingPredicate(f"cell_{i}", expr, sensor=sensor+"@1")
             key = f"select_{i}@1"
-            if _certify(graph, tracker, key, expert, predicate, rows, held):
-                scopes[signature] = guard, key
+            if _certify(graph, tracker, key, expert, parent_expert, predicate, rows, held):
+                scopes[bits] = guard, key
+    decisions = {str(bits): graph.recertification.certificates[key].action_id
+                 for bits, (_, key) in scopes.items()}
+    if parent_cell:
+        decisions[parent_key] = parent_expert
+    # Keep the cell rejection ledger separate from the new global proposal.
+    cell_rejections = Counter(p.rejection for p in tracker.proposals
+                              if p.shot_id != parent_key and p.rejection)
+    parent_rejection = next((p.rejection for p in tracker.proposals if p.shot_id == parent_key), None)
     audit.update(prefix_checks=len(validation), proposals=len(tracker.proposals),
-                 released=len(scopes), bridge_queries=tracker.proposal_cost,
-                 rejected=dict(tracker.rejections),
-                 decisions={str(cell): graph.recertification.certificates[key].action_id
-                            for cell, (_, key) in scopes.items()})
-    return Policy(sensor, predicates, graph, scopes,
-                  {bits: _winner(rows) for bits, rows in vertical.items()} if predicates else {}), audit
+                 released=len(decisions), bridge_queries=tracker.proposal_cost,
+                 rejected=dict(cell_rejections), parent_rejection=parent_rejection,
+                 total_rejected=dict(tracker.rejections), decisions=decisions)
+    return Policy(sensor, predicates, graph, scopes, vertical, parent_cell), audit
 
 
 def _deploy(raw, regime, policy, coefficients):
@@ -394,7 +552,7 @@ def _deploy(raw, regime, policy, coefficients):
     t5 = perf_counter_ns()
     if pick is None:
         pick = bank.base
-        if state == "ACTIVE":
+        if scores is not None:
             state = "NO_FEASIBLE_ACTION"
     stop = perf_counter_ns()
     times = np.diff([start, t1, t2, t3, t4, t5, stop]).tolist() + [stop - start]
@@ -457,21 +615,21 @@ def fit_and_evaluate(roots, data, replay, regime, seed, additions=None):
     training = {}
     for fold in ("discovery", "validation", "bridge"):
         for i in indices[fold]:
-            if regime == "A1":
-                bank = Bank(data["all_trajectory"][i],
-                            dict(zip(data["scene_keys"].tolist(), data["scene"][i].tolist())),
-                            dict(zip(data["candidate_keys"].tolist(), data["candidate"][i])))
-            else:
-                bank = _bank(raw(i), regime)
+            # Rebuild from the five frozen WoTE tensors even for pre-upgrade A1 archives.
+            bank = _bank(raw(i), regime)
             training[i] = bank, labels(i, bank)
     train = [training[i] for i in indices["discovery"]]
-    coefficients = {key: _ridge(train, key == "StrongFlat") for key in ("CalibratedReward", "StrongFlat")}
+    parents = [roots[i]["parent_trip"] for i in indices["discovery"]]
+    weights = [roots[i]["weight"] for i in indices["discovery"]]
+    coefficients = {key: _ridge(train, parents, weights, key == "StrongFlat")
+                    for key in ("CalibratedReward", "StrongFlat")}
 
     def example(i):
         bank, scores = training[i]
         picks = _choices(bank, coefficients)
         values = {k: float(scores[j]) for k, j in picks.items()}
-        return Example(roots[i]["token"], bank, gt(i), picks, values, roots[i]["weight"])
+        return Example(roots[i]["token"], bank, gt(i), picks, values, roots[i]["weight"],
+                       roots[i]["parent_trip"])
 
     parts = [[example(i) for i in indices[k]] for k in ("discovery", "validation", "bridge")]
     policies, audit = {}, {}

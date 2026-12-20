@@ -197,8 +197,10 @@ def render_report(summary):
              "Discovery, validation and bridge folds use separate parent trips in train_discovery. "
              "The replay bridge checks safe-anchor prevalence on even and odd WoTE anchors, "
              "shield feasibility and paired PDM gains. Its scope is the replay selector. "
-             "The shield treats both gaps as unknown and allows 25 cm of lateral tracking error "
-             "relative to A over the first 1.5 s. Abstentions retain A.", "",
+             "The 360-degree NAVSIM shield enforces arc-length kinematic feasibility over the first "
+             "1.5 s and safety-head thresholds (NC >= 0.90, DAC >= 0.50, TTC >= 0.50). "
+             "Uncertified or out-of-scope cells fall back hierarchically to the certified parent or A; "
+             "gray-zone abstentions retain A.", "",
              "C applies the frozen B policy to paired perturbations. The low, medium and high settings "
              "use range noise of 0.25, 0.75 and 2 m, speed noise of 0.15, 0.5 and 1 m/s, "
              "and dropout rates of 5%, 15% and 35%. These are controlled sensitivity settings.", ""]

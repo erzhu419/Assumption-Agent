@@ -47,9 +47,13 @@ def extract_deployable_wote_features(all_trajectory, final_rewards, im_rewards, 
     profile = _profile(poses, speed)
     order = np.argsort(-reward, kind="stable")
     top = order[0]
+    nc, dac, ep, ttc, comfort = sim.T
+    pdm_hat = nc * dac * (5.0 * ep + 5.0 * ttc + 2.0 * comfort) / 12.0
+    dist_base = np.linalg.norm(poses[:, :, :2] - poses[top, None, :, :2], axis=-1).mean(axis=-1)
+    safe_ep = np.where((nc >= .9) & (dac >= .9), ep, -1.)
     probabilities = np.exp(reward[order[:16]] - reward[top])
     probabilities /= probabilities.sum()
-    safety = np.minimum.reduce((sim[:, 0], sim[:, 1], sim[:, 3]))
+    safety = np.minimum.reduce((nc, dac, ttc))
     # Compare normalized preferences on a common scale across the anchor set.
     utility = sim.mean(axis=1)
     disagreement = np.abs(im / max(im.sum(), 1e-12) - utility / max(utility.sum(), 1e-12))
@@ -57,6 +61,11 @@ def extract_deployable_wote_features(all_trajectory, final_rewards, im_rewards, 
     coast = safety[np.abs(profile["speed_end"] - speed) <= 1.]
     scene = dict(speed=speed, accel=float(ax), yaw=atan2(vy, vx),
                  yaw_rate=float((vx * ay - vy * ax) / speed**2) if speed > .1 else 0.,
+                 top_pdm=float(pdm_hat[top]),
+                 pdm_headroom=float(pdm_hat.max() - pdm_hat[top]),
+                 dac_headroom=float(dac.max() - dac[top]),
+                 nc_headroom=float(nc.max() - nc[top]),
+                 ep_headroom=max(0., float(safe_ep.max()) - float(ep[top])),
                  safe_fraction=float(np.mean(safety >= .9)),
                  entropy=float(-probabilities @ np.log(np.maximum(probabilities, 1e-30))),
                  score_gap=float(reward[top] - reward[order[1]]),
@@ -64,7 +73,7 @@ def extract_deployable_wote_features(all_trajectory, final_rewards, im_rewards, 
                  disagreement=float(.5 * disagreement.sum()))
     scene.update({f"command_{i}": float(status[i]) for i in range(4)})
     candidate = dict(profile, final_reward=reward, im_reward=im, safety=safety,
-                     disagreement=disagreement, expanded=np.zeros(n))
+                     pdm_hat=pdm_hat, dist_base=dist_base, disagreement=disagreement, expanded=np.zeros(n))
     for i, name in enumerate(HEADS):
         scene["top_" + name] = float(sim[top, i])
         candidate[name] = sim[:, i]
@@ -144,14 +153,19 @@ def build_candidate_bank(all_trajectory, final_rewards, im_rewards, sim_rewards,
     poses = np.asarray(all_trajectory)
     parents = np.arange(len(poses))
     if regime == "A2":
-        top = np.argsort(-np.asarray(final_rewards), kind="stable")[:4]
+        rewards = np.asarray(final_rewards)[:256]
+        top = int(rewards.argmax())
+        anchors = np.argsort(-rewards, kind="stable")[:4]
         speed = features["scene"]["speed"]
-        additions, source = _expansions(poses[top].astype(float), speed)
+        additions, source = _expansions(poses[anchors].astype(float), speed)
         if len(additions):
-            parents = np.r_[parents, top[source]]
+            parents = np.r_[parents, anchors[source]]
             candidate = {name: values[parents] for name, values in features["candidate"].items()}
-            for name, values in _profile(additions.astype(float), speed).items():
+            motion = additions.astype(float)
+            for name, values in _profile(motion, speed).items():
                 candidate[name][len(poses):] = values
+            candidate["dist_base"][len(poses):] = np.linalg.norm(
+                motion[:, :, :2] - poses[top, None, :, :2], axis=-1).mean(axis=-1)
             candidate["expanded"][len(poses):] = 1.
             features["candidate"] = candidate
             poses = np.concatenate((poses, additions))
