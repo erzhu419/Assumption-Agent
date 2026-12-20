@@ -21,7 +21,7 @@ import shutil
 import tempfile
 from textwrap import indent
 from time import monotonic
-from weakref import WeakValueDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from . import m14_lean_kernel as kernel
 from . import m14_m3_lean as v1
@@ -40,9 +40,10 @@ W_ALLOWLIST_PATH = v1._INVENTORY.with_name("M14_M3_V2_W_ALLOWLIST.json")
 W_ALLOWLIST_SHA256 = "e31f44f7b735388a8377b4423de6751f0d08a68ca63a4525a12b9f1e0e9e754e"
 _HELPER = v1._M3.with_name("BprrM3V2.lean")
 _M3_SHA = "e17ecda68269e1a41c1be629d1bf21f8602a499b183e406c1ae5df831da50623"
-_HELPER_SHA = "052aaf6de97361be2ca736907377e061bcf42bb8c32fe651ac1fde2d7005f29b"
+_HELPER_SHA = "2185cc61fece70fe695650b33053428a39fb059c9a1eb9c412d9a4659b0835d4"
 _NORM = "BPRR_M3V2_NORM_STMT_JSON: "
 _DIGEST = "BPRR_M3V2_TARGET_DIGEST_JSON: "
+_MUTATION = "BPRR_M3V2_MUTATION_JSON: "
 _BOUNDARY = "BPRR_BOUNDARY_JSON: "
 _CARRIER = "BPRR_M3V2_CARRIER_JSON: "
 _AXIOMS = "BPRR_M3V2_AXIOMS_JSON: "
@@ -219,6 +220,8 @@ def _compile(hashes):
 @dataclass(frozen=True)
 class _RunResult(kernel._Result):
     spawned: bool
+    # Captured before specialization or boundary records are removed.
+    process: dict | None = None
 
 
 def _run(source, seconds=25.0):
@@ -230,8 +233,28 @@ def _run(source, seconds=25.0):
     seconds = end - monotonic()
     if seconds <= 0:
         return _RunResult(-1, "", "", True, spawned=False)
-    result = kernel._sandbox(LEAN_ENV, ["--stdin"], seconds, source=source, helper=helper)
+    try:
+        result = kernel._sandbox(LEAN_ENV, ["--stdin"], seconds, source=source, helper=helper)
+    except OSError as exc:
+        return _RunResult(-1, "", str(exc), False, spawned=False)
     return _RunResult(result.code, result.stdout, result.stderr, result.timed_out, spawned=True)
+
+
+def _process_evidence(result, nonce):
+    if isinstance(result, _RunResult) and result.process is not None:
+        return result.process
+    # v1 treats unexplained protocol labels as infrastructure failures. Remove
+    # only nonce-authenticated records, preserving all other bytes on each stream.
+    prefixes = (v1._ABSENT, v1._TARGET, v1._REPLAY, v1._ISPROP, v1._IMPORTS,
+                "BPRR_TARGET_JSON: ", "BPRR_REPLAY_JSON: ", _BOUNDARY,
+                _DIGEST, _CARRIER, _AXIOMS, _NORM, _MUTATION)
+    errors = v1._strip_authenticated(result.stderr, prefixes, nonce)
+    evidence = dict(exit_code=result.code, stdout=result.stdout, stderr=result.stderr,
+                    process_timed_out=result.timed_out, spawned=getattr(result, "spawned", True),
+                    diagnostic="\n".join(filter(None, (result.stdout, errors))))
+    if not result.ok or v1._diagnostic_evidence(result.stdout, errors) == "lean_infra_error":
+        evidence.update(v1._process_failure(replace(result, stderr=errors), nonce))
+    return evidence
 
 
 def _env_digest(role, header, prelude_decls, options):
@@ -274,10 +297,13 @@ def _world(header, prelude, nonce, options="", *, production=False):
 
 def _rows(result, nonce, prefixes):
     lines = result.stderr.splitlines()
-    if result.timed_out:
-        raise TimeoutError("Lean receipt timed out")
     if not result.ok or result.stdout.strip() or len(lines) != len(prefixes):
-        raise ValueError(f"Invalid Lean receipt ({result.code}) {result.diagnostic[:1200]}")
+        failure = _process_evidence(result, nonce)
+        if v1.lean_infra_error(failure):
+            raise RuntimeError(f"Lean infrastructure failure ({result.code}) {failure['diagnostic']}")
+        if failure.get("timed_out"):
+            raise TimeoutError("Lean receipt timed out")
+        raise ValueError(f"Invalid Lean receipt ({result.code}) {failure['diagnostic'][:1200]}")
     rows = [kernel._authenticated(line, prefix, nonce)
             for line, prefix in zip(lines, prefixes, strict=True)]
     if not all(rows):
@@ -360,6 +386,18 @@ def verify_guard_grammar_63_is_prop(root=LEAN_ENV) -> dict:
 
 
 @dataclass(frozen=True)
+class MutationBindingV2:
+    full_target_type: str
+    full_type_digest: str
+    deleted_target_type: str
+    deleted_type_digest: str
+    deleted_hyp_index: int
+    original_guard: str
+    level_params: tuple[str, ...]
+    deleted_premise_position: int | None = None
+
+
+@dataclass(frozen=True)
 class PCutV2:
     header: str
     prelude_decls: str
@@ -371,6 +409,7 @@ class PCutV2:
     originals: tuple[str, ...]
     capabilities: tuple[tuple[str, bool], ...]
     fixture_origin: str
+    mutation: MutationBindingV2 | None = None
 
 
 @dataclass(frozen=True)
@@ -432,16 +471,18 @@ def _check_term(row, name, originals):
     return _sha(row)
 
 
-def _snapshot(header, prelude, target_type, originals, options, production):
+def _snapshot(header, prelude, target_type, originals, options, production, mutation_src=""):
     nonce = secrets.token_hex(16)
     src = _world(header, prelude, nonce, options, production=production)
-    src += _absence(originals) + _target_source(target_type)
+    src += _absence(originals) + _target_source(target_type) + mutation_src
     src += "#bprrM3V2CheckTermAxioms M3OriginalType\n#bprrM3InspectImports\n"
-    absent, row, axioms, caps = _rows(_run(src), nonce, (v1._ABSENT, _DIGEST, _AXIOMS, v1._IMPORTS))
+    prefixes = (v1._ABSENT, _DIGEST, *((_MUTATION,) if mutation_src else ()), _AXIOMS, v1._IMPORTS)
+    absent, row, *mutation, axioms, caps = _rows(_run(src), nonce, prefixes)
     _check_term(axioms, "M3OriginalType", originals)
     if any(type(caps.get(k)) is not bool for k in v1._CAPS):
         raise ValueError("Missing P tactic capabilities")
-    return _check_snapshot(absent, row, originals), tuple(row["level_params"]), tuple(sorted(caps.items()))
+    return (_check_snapshot(absent, row, originals), tuple(row["level_params"]), tuple(sorted(caps.items())),
+            mutation[0] if mutation else None)
 
 
 def target_digest_v2(header, prelude_decls, target_type, *, family_orig_names, options=""):
@@ -454,16 +495,34 @@ def verify_p_cut_target_roundtrip(
     header, prelude_decls, target_type, expected_type_digest, *, family_orig_names,
     expected_env_digest, expected_level_params: Sequence[str] | None = None,
     options="", mode=SYNTHETIC_V2, fixture_origin=SYNTHETIC_ORIGIN,
-    allow_production_imports=False,
+    allow_production_imports=False, telescope: TelescopeV2 | None = None,
+    full_target_type=None, expected_full_type_digest=None, deleted_hyp_index=None,
+    original_guard=None, deleted_premise_position=None,
 ) -> PCutV2:
+    """A standalone target can certify a cut, but only a checked deletion authorizes admission."""
     _offline()
     production = _production(mode, fixture_origin, allow_production_imports)
     originals = v1._names(family_orig_names)
     digest = _env_digest("P", header, prelude_decls, options)
     if digest != expected_env_digest:
         raise ValueError(f"{_UNREPRESENTABLE} P environment mismatch")
+    mutation_src = ""
+    if any(x is not None for x in (telescope, full_target_type, expected_full_type_digest,
+                                    deleted_hyp_index, original_guard, deleted_premise_position)):
+        if (type(telescope) is not TelescopeV2 or telescope.deleted_target != target_type
+                or type(deleted_hyp_index) is not int or not 0 <= deleted_hyp_index <= len(telescope.premises)
+                or any(type(x) is not str or not x.strip()
+                       for x in (full_target_type, expected_full_type_digest, original_guard))):
+            raise ValueError("Incomplete mutation binding")
+        kernel._validate_body(full_target_type)
+        reinserted = telescope.reinsert(deleted_hyp_index, original_guard, deleted_premise_position)
+        mutation_src = (kernel._expected("M3FullOriginal", full_target_type)
+                        + kernel._expected("M3ReinsertedFull", reinserted.deleted_target)
+                        + f"#bprrM3V2CheckMutation M3FullOriginal M3OriginalType {deleted_hyp_index} "
+                          "M3ReinsertedFull\n")
     try:
-        target, levels, caps = _snapshot(header, prelude_decls, target_type, originals, options, production)
+        target, levels, caps, row = _snapshot(
+            header, prelude_decls, target_type, originals, options, production, mutation_src)
     except TimeoutError as exc:
         raise TimeoutError(f"{_UNREPRESENTABLE} {exc}") from exc
     except ValueError as exc:
@@ -473,30 +532,53 @@ def verify_p_cut_target_roundtrip(
     if expected_level_params is not None and (isinstance(expected_level_params, (str, bytes))
                                               or tuple(expected_level_params) != levels):
         raise ValueError(f"{_UNREPRESENTABLE} level_params mismatch")
+    binding = None
+    if mutation_src:
+        def mutation_digest(which):
+            return kernel._target_digest({k: row[which + "_" + k] for k in ("target_repr", "target_context")})
+
+        if (not row or row.get("name") != "M3FullOriginal" or row.get("deleted_name") != "M3OriginalType"
+                or row.get("level_params") != list(levels) or type(row.get("deleted_hyp_index")) is not int
+                or row["deleted_hyp_index"] != deleted_hyp_index
+                or type(row.get("explicit_prop_hyp_count")) is not int
+                or row["explicit_prop_hyp_count"] < max(2, deleted_hyp_index + 1)
+                or mutation_digest("deleted") != target or mutation_digest("full") != expected_full_type_digest):
+            raise ValueError(f"{_UNREPRESENTABLE} mutation receipt or full type mismatch")
+        binding = MutationBindingV2(full_target_type, expected_full_type_digest, target_type, target,
+                                    deleted_hyp_index, original_guard, levels, reinserted._positions[deleted_hyp_index])
     p = PCutV2(header, prelude_decls, options, target_type, target, levels, digest, originals,
-               caps, fixture_origin)
+               caps, fixture_origin, binding)
     _verified[id(p)] = p
     return p
 
 
 def _carrier_source(p, count, instances=()):
-    return (_target_source(p.target_type) + f"#bprrM3V2Carrier M3OriginalType {count}\n"
+    full = (kernel._expected("M3FullOriginal", p.mutation.full_target_type)
+            + "#bprrM3V2TargetDigest M3FullOriginal\n" if p.mutation else "")
+    return (_target_source(p.target_type) + full + f"#bprrM3V2Carrier M3OriginalType {count}\n"
             + "".join(f"#bprrM3V2CheckTermAxioms {n}\n" for n in instances))
 
 
 def _check_recipe(p, rows, instances):
-    absent, target, recipe, *terms = rows
+    absent, target, *rest = rows
     digest = _check_snapshot(absent, target, p.originals)
     if digest != p.expected_type_digest or tuple(target["level_params"]) != p.level_params:
         raise ValueError("W expected_type_digest mismatch")
+    if p.mutation:
+        full = rest.pop(0)
+        if (full["name"] != "M3FullOriginal" or full["is_prop"] is not True
+                or full["level_params"] != list(p.level_params)
+                or kernel._target_digest(full) != p.mutation.full_type_digest):
+            raise ValueError("W full target mismatch")
+    recipe, *terms = rest
     if recipe["name"] != "M3OriginalType" or type(recipe["found"]) is not bool:
         raise ValueError("Invalid synthesis receipt")
     return recipe, tuple(_check_term(row, name, p.originals)
                          for row, name in zip(terms, instances, strict=True))
 
 
-def _carrier_prefixes(instances):
-    return (v1._ABSENT, _DIGEST, _CARRIER, *([_AXIOMS] * len(instances)))
+def _carrier_prefixes(p, instances):
+    return (v1._ABSENT, _DIGEST, *((_DIGEST,) if p.mutation else ()), _CARRIER, *([_AXIOMS] * len(instances)))
 
 
 def _w_header(p, modules, direct, production):
@@ -537,7 +619,7 @@ def verify_w_environment_isolation(
         src += _absence(p.originals) + _carrier_source(p, carrier_count, instances)
         # Replay the whole local delta even when no dictionary is needed.
         src += "#bprrM3V2CheckTermAxioms M3OriginalType\n"
-        rows = _rows(_run(src), nonce, (*_carrier_prefixes(instances), _AXIOMS))
+        rows = _rows(_run(src), nonce, (*_carrier_prefixes(p, instances), _AXIOMS))
         _check_term(rows.pop(), "M3OriginalType", p.originals)
         return _check_recipe(p, rows, instances)
 
@@ -567,7 +649,7 @@ def verify_w_environment_isolation(
     return chosen
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class PublicCarrierV2:
     """Only the public import and specialization recipe crosses into a CEX probe."""
 
@@ -582,7 +664,10 @@ def public_carrier_v2(w: WitnessCutV2) -> PublicCarrierV2:
     _authenticated_cut(w, WitnessCutV2)
     if w.p.fixture_origin != SYNTHETIC_ORIGIN:
         raise ValueError("Public search is synthetic only at Gate A-v2")
-    public = PublicCarrierV2(w.p, w.header, w.carrier_count, w.arguments)
+    # Never transfer the removed guard or full original into the public recipe.
+    p = replace(w.p, mutation=None)
+    _verified[id(p)] = p
+    public = PublicCarrierV2(p, w.header, w.carrier_count, w.arguments)
     _verified[id(public)] = public
     return public
 
@@ -639,18 +724,51 @@ class TelescopeV2:
 
     @property
     def prefix(self):
+        return self._render_prefix()
+
+    def _render_prefix(self, *, guard_index=None):
         values = self._values()
         parts, start = [], 0
-        for end, premise in zip((*self._positions, len(values)), (*self.premises, None), strict=True):
+        groups = zip((*self._positions, len(values)), (*self.premises, None), strict=True)
+        for index, (end, premise) in enumerate(groups):
             binders = " ".join(values[start:end])
             if not parts:
                 binders = (self.parameters + " " + binders).strip()
             if binders:
                 parts.append(f"∀ {binders}, ")
-            if premise is not None:
+            if index == guard_index:
+                parts.append(f"let M14OriginalGuard : Prop := ({premise}); ")
+            elif premise is not None:
                 parts.append(f"({premise}) → ")
             start = end
         return "".join(parts)
+
+    @property
+    def deleted_target(self):
+        return f"{self.prefix}({self.conclusion})"
+
+    def reinsert(self, index, guard, position=None):
+        """Restore one premise, retaining the scopes of all surviving premises."""
+        positions = self._positions
+        if position is None:
+            position = positions[index] if index < len(positions) else len(self.variables)
+        return replace(self, premises=(*self.premises[:index], guard, *self.premises[index:]),
+                       premise_positions=(*positions[:index], position, *positions[index:]))
+
+    def domain_goal(self, guard, binding):
+        """Resolve the removed guard in the same scope used by the mutation check."""
+        original = binding.original_guard
+        position = binding.deleted_premise_position
+        if position is not None and position < len(self.variables):
+            # A later value binder can shadow an unqualified predecessor name.
+            index = binding.deleted_hyp_index
+            full = self.reinsert(index, original, position)
+            prefix = full._render_prefix(guard_index=index)
+            return f"{prefix}(({guard}) ↔ M14OriginalGuard)"
+        if self.interleaved:
+            return f"{self.prefix}(({guard}) ↔ ({original}))"
+        h = " ∧ ".join(f"({x})" for x in self.premises)
+        return f"∀ {self.binders}, (({h}) ∧ ({guard})) ↔ (({h}) ∧ ({original}))"
 
     def concrete(self, arguments, expr, point=None, earlier=()):
         if bool(self.parameters) != bool(arguments):
@@ -765,33 +883,48 @@ def _start(env, nonce):
     return src
 
 
+class _InvalidSpecialization(ValueError):
+    def __init__(self, message, process):
+        super().__init__(message)
+        self.process = process
+
+
 def _launch(env, src, nonce, seconds):
     result = _run(src, seconds)
+    process = _process_evidence(result, nonce)
+    result = replace(result, process=process)
     w = env.specialization
-    if w is None or result.timed_out:
+    if w is None or process.get("infra_error") or process.get("timed_out"):
         return result
     private = isinstance(w, WitnessCutV2)
     instances = w.instances if private else ()
-    prefixes = _carrier_prefixes(instances)
+    prefixes = _carrier_prefixes(env.p, instances)
     lines = result.stderr.splitlines(True)
     header = "".join(lines[:len(prefixes)])
     # A mathematical proof failure after the authenticated prefix is handled
     # by the ordinary decoder. Missing or changed specialization always halts.
-    rows = _rows(kernel._Result(0, "", header, False), nonce, prefixes)
-    recipe, identities = _check_recipe(env.p, rows, instances)
-    if (not recipe["found"] or tuple(recipe["arguments"]) != w.arguments
-            or private and identities != w.instance_digests):
-        raise ValueError("Changed specialization")
+    try:
+        rows = _rows(_RunResult(0, "", header, False, result.spawned), nonce, prefixes)
+        recipe, identities = _check_recipe(env.p, rows, instances)
+        if (not recipe["found"] or tuple(recipe["arguments"]) != w.arguments
+                or private and identities != w.instance_digests):
+            raise ValueError("Changed specialization")
+    except ValueError as exc:
+        raise _InvalidSpecialization(str(exc), process) from exc
     return replace(result, stderr="".join([lines[0], *lines[len(prefixes):]]))
 
 
-def _boundary_fields(boundary, tagged):
-    if (not boundary or not tagged or tagged.get("name") != "M14Tagged"
+def _boundary_fields(boundary, tagged, conclusion, suffix=""):
+    if (not boundary or not tagged or not conclusion
+            or tagged.get("name") != "M14Tagged" + suffix
+            or conclusion.get("name") != "M14Conclusion" + suffix
             or type(tagged.get("level_params")) is not list
-            or "target_repr" not in tagged or "target_context" not in tagged):
+            or tagged["level_params"] != conclusion.get("level_params")
+            or any("target_repr" not in r or "target_context" not in r for r in (tagged, conclusion))):
         return None
-    return dict(boundary_is_prop=boundary.get("is_prop") is True and tagged.get("is_prop") is True,
+    return dict(boundary_is_prop=all(r.get("is_prop") is True for r in (boundary, tagged, conclusion)),
                 boundary_digest=kernel._target_digest(tagged),
+                conclusion_digest=kernel._target_digest(conclusion),
                 boundary_level_params=tuple(tagged["level_params"]))
 
 
@@ -799,7 +932,7 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
               public_probe=False, boundary_src="", expected_boundary=None):
     end = monotonic() + seconds
     nonce = secrets.token_hex(16)
-    if env.role == "W" and (not boundary_src or not expected_boundary):
+    if env.role in ("W", "W_pub") and (not boundary_src or not expected_boundary):
         raise ValueError("Missing proposed boundary for W")
     src = _start(env, nonce) + boundary_src + extra + "\n" + "\n".join(preamble) + "\n"
     src += f"#bprrFresh {kernel._name(decl)}\n"
@@ -811,20 +944,27 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
     src += indent(v1._tactics(body), "  ") + '"\n'
     src += f"#bprrM3CheckPosMulti M14Goal {decl} using [{', '.join(repairs)}]\n"
     result = _launch(env, src, nonce, end - monotonic())
+    process = _process_evidence(result, nonce)
+    if process.get("infra_error") or process.get("timed_out"):
+        return process
     boundary = {}
-    if env.role == "W" and not result.timed_out:
-        # _launch retained the absence row. Authenticate the next two rows
+    if boundary_src:
+        # _launch retained the absence row. Authenticate the next three rows
         # before handing the ordinary target and replay to the v1 decoder.
         lines = result.stderr.splitlines(True)
-        if len(lines) >= 3:
+        if len(lines) >= 4:
             boundary = _boundary_fields(kernel._authenticated(lines[1], _BOUNDARY, nonce),
-                                        kernel._authenticated(lines[2], _DIGEST, nonce))
+                                        kernel._authenticated(lines[2], _DIGEST, nonce),
+                                        kernel._authenticated(lines[3], _DIGEST, nonce))
         if not boundary:
-            return dict(kernel._rejected("invalid_boundary"), spawned=result.spawned)
-        if (not boundary["boundary_is_prop"] or boundary["boundary_digest"] != expected_boundary
+            return dict(process, ok=False, reason="invalid_boundary", timed_out=False)
+        if (not boundary["boundary_is_prop"]
+                or (expected_boundary is not None and boundary["boundary_digest"] != expected_boundary)
                 or boundary["boundary_level_params"] != env.p.level_params):
-            return dict(kernel._rejected("boundary_mismatch"), spawned=result.spawned, **boundary)
-        result = replace(result, stderr="".join(lines[:1] + lines[3:]))
+            if env.role == "W_pub":
+                raise ValueError("Public W guard boundary mismatch")
+            return dict(process, ok=False, reason="boundary_mismatch", timed_out=False, **boundary)
+        result = replace(result, stderr="".join(lines[:1] + lines[4:]))
     if public_probe and not result.timed_out:
         lines = result.stderr.splitlines(True)
         # A non-Prop or ill-typed guard must never advance to a universal probe.
@@ -836,29 +976,34 @@ def _positive(env, target, body, seconds, *, decl="m3_check", repairs=(), extra=
     if receipt.get("target_verified"):
         target_row = kernel._authenticated(result.stderr, v1._TARGET, nonce)
         receipt["target_digest"] = kernel._target_digest(target_row)
+    if (public_probe and boundary and env.role == "P"
+            and receipt.get("target_digest") != boundary["conclusion_digest"]):
+        raise ValueError("Public universal target mismatch")
     receipt.update(boundary, spawned=result.spawned, proof_start_line=start, env_digest=env.digest,
                    absent_verified=env.p.originals if receipt["ok"] or receipt.get("target_verified") else ())
     if receipt["ok"] and not v1.l5_quarantine_verified(receipt, env.p.originals):
-        return dict(kernel._rejected("BPRR_M3_LEAKED_ORIGINAL"), spawned=result.spawned)
-    return receipt
+        return dict(process, ok=False, reason="BPRR_M3_LEAKED_ORIGINAL", timed_out=False)
+    return dict(receipt, **process)
 
 
-def _boundary_source(telescope, proposed):
-    return (kernel._expected("M14Tagged", proposed + f"BprrV2.ConclTag ({telescope.conclusion})")
-            + kernel._expected("M14Prefix", proposed + "False")
-            + kernel._expected("M14Conclusion", proposed + f"({telescope.conclusion})")
-            + "#bprrCheckBoundary M14Tagged M14Prefix M14Conclusion\n"
-            + "#bprrM3V2TargetDigest M14Tagged\n")
+def _boundary_source(telescope, proposed, suffix=""):
+    tagged, prefix, conclusion = (name + suffix for name in ("M14Tagged", "M14Prefix", "M14Conclusion"))
+    return (kernel._expected(tagged, proposed + f"BprrV2.ConclTag ({telescope.conclusion})")
+            + kernel._expected(prefix, proposed + "False")
+            + kernel._expected(conclusion, proposed + f"({telescope.conclusion})")
+            + f"#bprrCheckBoundary {tagged} {prefix} {conclusion}\n"
+            + f"#bprrM3V2TargetDigest {tagged}\n#bprrM3V2TargetDigest {conclusion}\n")
 
 
 def _audit(env, src, seconds, *, boundary=False):
     nonce = secrets.token_hex(16)
     result = _launch(env, _start(env, nonce) + src, nonce, seconds)
-    if result.timed_out:
-        return kernel._rejected("timeout")
+    process = _process_evidence(result, nonce)
+    if process.get("infra_error") or process.get("timed_out"):
+        return process
     prefixes = [v1._ABSENT]
     if boundary:
-        prefixes += [_BOUNDARY, _DIGEST]
+        prefixes += [_BOUNDARY, _DIGEST, _DIGEST]
     prefixes.append("BPRR_TARGET_JSON: ")
     if result.ok:
         prefixes.append("BPRR_REPLAY_JSON: ")
@@ -866,25 +1011,27 @@ def _audit(env, src, seconds, *, boundary=False):
     rows = [kernel._authenticated(line, prefix, nonce) for line, prefix in zip(lines, prefixes)]
     if (len(lines) != len(prefixes) or not all(rows)
             or rows[0].get("absent_verified") != list(env.p.originals)):
-        return kernel._rejected("invalid_audit", result.diagnostic)
-    if result.ok:
-        receipt = kernel._receipt(result, nonce)
-    else:
-        receipt = v1._process_failure(replace(result, stderr=""), nonce)
+        return dict(process, ok=False, reason="invalid_audit", timed_out=False)
+    receipt = dict(kernel._receipt(result, nonce), **process) if result.ok else process
     if boundary:
-        fields = _boundary_fields(rows[1], rows[2])
+        fields = _boundary_fields(*rows[1:4])
         if not fields:
-            return kernel._rejected("invalid_boundary")
+            return dict(process, ok=False, reason="invalid_boundary", timed_out=False)
         receipt.update(fields)
     return dict(receipt, absent_verified=env.p.originals)
 
 
 def _check_task(task, p, originals, installed):
     t, ref, prior = task.telescope, task.refutation, task.prior_artifact
+    binding = p.mutation
+    if (binding is None or task.original_guard != binding.original_guard
+            or binding.deleted_target_type != p.target_type
+            or binding.deleted_type_digest != p.expected_type_digest or binding.level_params != p.level_params):
+        raise ValueError("Missing authenticated mutation binding")
     if (not re.fullmatch(r"m3_decl_(?:P\d{3}_[HL]|S\d{3}_[ABC])", task.decl_name)
             or not task.world_id or originals != p.originals
             or len(originals) != (2 if task.decl_name.startswith("m3_decl_P") else 3)
-            or t.prefix + t.conclusion != p.target_type
+            or t.deleted_target != p.target_type
             or task.domain_mode != DomainContractMode.EXACT_RECOVERY
             or len(task.positive_witnesses) != 3 or len(task.positive_proofs) != 3
             or len(set(task.positive_witnesses)) != 3):
@@ -940,15 +1087,20 @@ def verify_m3_v2_16op_admission(
         left = remaining_budget_sec() if remaining_budget_sec else 600.0
         seconds = min(timeout, 25.0, left, deadline - monotonic()) if isfinite(left) else 0
         if seconds <= 0:
-            result = kernel._rejected("budget_exhausted")
+            result = dict(kernel._rejected("budget_exhausted"), spawned=False)
         else:
             try:
                 result = action(seconds)
+            except _InvalidSpecialization as exc:
+                result = dict(exc.process, ok=False, reason="invalid_source",
+                              timed_out=False, protocol_error=str(exc))
             except ValueError as exc:
-                result = kernel._rejected("invalid_source", str(exc))
-        if any(r.get("env_digest", env.digest) != env.digest or r.get("role", env.role) != env.role
-               for r in (result, result.get("receipt", {}))):
-            result = kernel._rejected("env_digest_mismatch")
+                result = dict(kernel._rejected("invalid_source", str(exc)), spawned=False)
+        if v1.lean_infra_error(result):
+            result.update(ok=False, reason="lean_infra_error", infra_error=True)
+        elif any(r.get("env_digest", env.digest) != env.digest or r.get("role", env.role) != env.role
+                 for r in (result, result.get("receipt", {}))):
+            result.update(ok=False, reason="env_digest_mismatch")
         result.update(env_digest=env.digest, role=env.role)
         ops.append(dict(op=len(ops) + 1, layer=layer, role=env.role, receipt=result))
         return result
@@ -961,8 +1113,7 @@ def verify_m3_v2_16op_admission(
         return dict(ok=ok, reason="lean_infra_error" if infra else reason,
                     layer="ADMITTED" if ok else ops[-1]["layer"], infra_error=infra,
                     lean_ops=16, cost=1.80, operations=tuple(ops),
-                    actual_lean_checks=sum(o["receipt"]["reason"] not in
-                                           ("budget_exhausted", "invalid_source") for o in ops),
+                    actual_lean_checks=sum(o["receipt"].get("spawned", True) for o in ops),
                     replacement=replacement.artifact if ok else None,
                     installed_repair=replacement if ok else None,
                     clients=tuple(clients) if ok else (), fixture_origin=fixture_origin)
@@ -1009,23 +1160,21 @@ def verify_m3_v2_16op_admission(
     # 3 to 6. The repair term is checked in P, then installed as closed Expr data in L.
     if not specialize("L1.separation", f"({guard}) ∧ ¬ ({t.conclusion})", task.separation_proof):
         return finish("unproved_separation")
-    l3 = certify("L3", proof, proposed + t.conclusion, proof_body, decl=task.decl_name)
-    if not l3:
+    l3 = certify("L3", proof, proposed + f"({t.conclusion})", proof_body, decl=task.decl_name)
+    if not l3 or l3["target_digest"] != vac["conclusion_digest"]:
         return finish("repair_rejected")
     art = build_certified_artifact(task.world_id, task.decl_name, "repaired-v1",
                                    dict(ok=True, replay=l3, env_digest=proof.digest))
     replacement = v1.M3InstalledRepair(art, l3["stored_target"], l3["stored_term"])
     installed[task.decl_name] = replacement
+    domain = t.domain_goal(guard, p.mutation)
     if t.interleaved:
-        # Lean's → binds more tightly than ↔ when the prefix ends in a premise.
-        domain = f"{t.prefix}(({guard}) ↔ ({task.original_guard}))"
         # specialize supplies H at the point. Under H, ¬(H ∧ g) is equivalent to ¬g.
         positive = guard
         negative = f"¬ ({t.conclusion}) ∧ ¬ ({guard})"
     else:
         h = " ∧ ".join(f"({x})" for x in t.premises)
-        positive, original = f"({h}) ∧ ({guard})", f"({h}) ∧ ({task.original_guard})"
-        domain = f"∀ {t.binders}, ({positive}) ↔ ({original})"
+        positive = f"({h}) ∧ ({guard})"
         negative = f"({h}) ∧ ¬ ({t.conclusion}) ∧ ¬ ({positive})"
     if not certify("L4.domain", proof, domain, task.domain_proof):
         return finish("domain_mismatch")
@@ -1079,7 +1228,7 @@ def verify_m3_v2_16op_admission(
                           and v1.l5_quarantine_verified(row, originals)
                           and v1._attributed(row, disabled, span, tokens))
                 return dict(ok=passed, reason="site_verified" if passed else "invalid_disabled_control",
-                            timed_out=row["timed_out"], receipt=row, edited_span=span,
+                            timed_out=row["timed_out"], spawned=row["spawned"], receipt=row, edited_span=span,
                             expected_site_tokens=tokens, absent_verified=row.get("absent_verified", ()))
 
             if not run("L5.disabled_" + kind, env, disable)["ok"]:
@@ -1093,7 +1242,7 @@ def _public_inputs(public_carrier, telescope, x_pub, guard_menu):
     p = public_carrier.p
     _authenticated_cut(p, PCutV2)
     keys = tuple(f"choice_{i}" for i in range(1, 9))
-    if (p.fixture_origin != SYNTHETIC_ORIGIN or telescope.prefix + telescope.conclusion != p.target_type
+    if (p.fixture_origin != SYNTHETIC_ORIGIN or telescope.deleted_target != p.target_type
             or set(guard_menu) != set(keys) or type(x_pub) is not tuple
             or len(x_pub) != len(telescope.variables)):
         raise ValueError("Invalid public enumerator inputs")
@@ -1104,27 +1253,77 @@ def _public_inputs(public_carrier, telescope, x_pub, guard_menu):
     return p, menu
 
 
-def verify_public_enum_goals_v2(public_carrier, telescope, x_pub, guard_menu):
-    """Separate typing preflight. Check all sixteen expressions without attempting tactics."""
-    _offline()
-    p, menu = _public_inputs(public_carrier, telescope, x_pub, guard_menu)
-    for concrete, env in ((True, _concrete_env(public_carrier)), (False, _proof_env(p))):
+# Weak identity keys prevent reuse across public recipes or after object-id recycling.
+_public_boundaries = WeakKeyDictionary()
+
+# The last branch of the pinned tactic ladder can leave goals or report no
+# progress. Other Lean errors must never count as mathematical nonclosure.
+_PUBLIC_NONCLOSURE = re.compile(
+    r"unsolved goals|(?:simp_all|norm_num) made no progress|tactic 'aesop' failed, made no progress"
+    r"|linarith failed to find a contradiction.*|aesop: failed to prove the goal.*")
+
+
+def _menu_digest(telescope, x_pub, menu):
+    return _sha([telescope.prefix, telescope.conclusion, x_pub, menu])
+
+
+def _preflight(public_carrier, telescope, x_pub, menu, run_batch):
+    p = public_carrier.p
+    commitments = {}
+    for concrete, env in ((False, _proof_env(p)), (True, _concrete_env(public_carrier))):
         nonce = secrets.token_hex(16)
         src = _start(env, nonce)
+        prefixes = [v1._ABSENT]
         for key, guard in menu.items():
+            proposed = telescope.prefix + f"({guard}) → "
+            src += _boundary_source(telescope, proposed, "_" + key)
+            prefixes.extend((_BOUNDARY, _DIGEST, _DIGEST))
             if concrete:
                 extra, goal = telescope.concrete(public_carrier.arguments, guard, x_pub)
                 alias = f"M3At_{key}"
                 src += extra.replace("_root_.M3At1", f"_root_.{alias}") + "\n"
                 goal = goal.replace("_root_.M3At1", f"_root_.{alias}")
             else:
-                goal = telescope.prefix + f"({guard}) → {telescope.conclusion}"
+                goal = proposed + f"({telescope.conclusion})"
             name = f"M3Goal_{key}"
             src += kernel._expected(name, goal) + f"#bprrM3CheckIsProp {name}\n"
-        rows = _rows(_launch(env, src, nonce, 25.0), nonce, [v1._ABSENT] + [v1._ISPROP] * 8)
-        if (rows[0] != {"absent_verified": list(p.originals)}
-                or rows[1:] != [{"name": f"M3Goal_{k}", "is_prop": True} for k in menu]):
-            raise ValueError("Malformed public guard or universal goal")
+            prefixes.append(v1._ISPROP)
+            if not concrete:
+                src += f"#bprrM3V2TargetDigest {name}\n"
+                prefixes.append(_DIGEST)
+        result = run_batch(env, src, nonce)
+        if v1.lean_infra_error(result.process):
+            raise RuntimeError("Public Lean infrastructure failure")
+        rows = iter(_rows(result, nonce, prefixes))
+        if next(rows) != {"absent_verified": list(p.originals)}:
+            raise ValueError("Invalid public absence receipt")
+        for key in menu:
+            fields = _boundary_fields(next(rows), next(rows), next(rows), "_" + key)
+            name = f"M3Goal_{key}"
+            if (not fields or not fields["boundary_is_prop"]
+                    or next(rows) != {"name": name, "is_prop": True}):
+                raise ValueError("Malformed public guard or universal goal")
+            identity = (fields["boundary_digest"], fields["conclusion_digest"], fields["boundary_level_params"])
+            if concrete:
+                if identity != commitments[key]:
+                    raise ValueError("Public W guard boundary mismatch")
+            else:
+                universal = next(rows)
+                if (universal.get("name") != name or universal.get("is_prop") is not True
+                        or universal.get("level_params") != list(p.level_params)
+                        or fields["boundary_level_params"] != p.level_params
+                        or kernel._target_digest(universal) != fields["conclusion_digest"]):
+                    raise ValueError("Public universal target mismatch")
+                commitments[key] = identity
+    _public_boundaries.setdefault(public_carrier, {})[_menu_digest(telescope, x_pub, menu)] = commitments
+    return commitments
+
+
+def verify_public_enum_goals_v2(public_carrier, telescope, x_pub, guard_menu):
+    """Authenticate all eight public boundaries and concrete goals without tactics."""
+    _offline()
+    _, menu = _public_inputs(public_carrier, telescope, x_pub, guard_menu)
+    _preflight(public_carrier, telescope, x_pub, menu, lambda env, src, nonce: _launch(env, src, nonce, 25.0))
     return True
 
 
@@ -1168,54 +1367,81 @@ def run_nollm_enum_v2_public_search(
         def remaining():
             return end - monotonic()
 
+    def setup_batch(env, src, nonce):
+        seconds = min(25.0, remaining(), end - monotonic())
+        if seconds <= 0:
+            raise TimeoutError("Public setup exhausted")
+        result = _launch(env, src, nonce, seconds)
+        if result.spawned:
+            launches.append(dict(op=0, branch="preflight", role=env.role, timeout_sec=seconds))
+        return result
+
+    commitments = _public_boundaries.get(public_carrier, {}).get(_menu_digest(telescope, x_pub, menu))
+    if public.role == "W_pub" and commitments is None and remaining() > 0 and monotonic() < end:
+        # Direct callers still need P's commitments before any W_pub proof can prune.
+        try:
+            commitments = _preflight(public_carrier, telescope, x_pub, menu, setup_batch)
+        except TimeoutError:
+            probes.update(dict.fromkeys(keys, "TIMEOUT"))
+
     def begin():
         nonlocal logical
         now = monotonic()
-        if logical >= 12 or now >= end or remaining() <= 0:
+        if logical >= 12 or len(launches) >= 20 or now >= end or remaining() <= 0:
             return None
         logical += 1
         return min(end, now + 10.0)
 
-    def launch(env, branch, goal, deadline, extra=""):
+    def launch(env, branch, goal, deadline, extra="", *, key=None):
+        boundary = {}
+        if key is not None and (branch == "universal" or env.role == "W_pub"):
+            proposed = telescope.prefix + f"({menu[key]}) → "
+            boundary = dict(boundary_src=_boundary_source(telescope, proposed),
+                            expected_boundary=commitments[key][0] if commitments else None)
         seconds = min(remaining(), deadline - monotonic())
         if seconds <= 0:
             return None
         if len(launches) >= 20:
             raise RuntimeError("Too many public Lean launches")
         row = _positive(env, goal, tactic, seconds, decl="m3_probe", extra=extra, preamble=preamble,
-                        public_probe=True)
+                        public_probe=True, **boundary)
         if row.get("spawned", True):
             launches.append(dict(op=logical, branch=branch, role=env.role, timeout_sec=seconds))
         if v1.lean_infra_error(row):
             raise RuntimeError("Public Lean infrastructure failure")
         if row["timed_out"]:
             return None
-        if row["ok"]:
-            if row.get("is_prop") is not True:
-                raise ValueError("Non-propositional public goal")
-            return True
-        errors = list(v1._ERROR.finditer(row["diagnostic"]))
-        if (row.get("target_verified") is not True or row["reason"] != "lean_rejected"
-                or not errors or any(int(e[1]) < row["proof_start_line"] - 1 for e in errors)
-                or re.search(r"unknown (identifier|tactic)|unexpected token|BPRR_", row["diagnostic"])):
-            raise ValueError("Public goal or tactic failed to elaborate")
-        return False
+        if not row["ok"]:
+            errors = list(v1._ERROR.finditer(row["diagnostic"]))
+            if (row.get("target_verified") is not True or row["reason"] != "lean_rejected"
+                    or not errors or any(int(e[1]) < row["proof_start_line"] - 1
+                                         or not _PUBLIC_NONCLOSURE.fullmatch(e[3]) for e in errors)
+                    or re.search(r"unknown (identifier|constant|tactic)|unexpected token|BPRR_", row["diagnostic"])):
+                raise ValueError("Public goal or tactic failed to elaborate")
+        elif row.get("is_prop") is not True:
+            raise ValueError("Non-propositional public goal")
+        now = monotonic()
+        if now > deadline or now > end or remaining() < 0:
+            return None
+        return row["ok"]
 
     for key in keys:
+        if key in probes:
+            continue
         deadline = begin()
         if deadline is None:
             probes[key] = "BUDGET_EXHAUSTED"
             continue
         guard = menu[key]
         extra, point = telescope.concrete(public_carrier.arguments, guard, x_pub)
-        prune = launch(public, "public_cex", point, deadline, extra)
+        prune = launch(public, "public_cex", point, deadline, extra, key=key)
         if prune is True:
             probes[key] = "PRUNED_PUBLIC_CEX"
         elif prune is None:
             probes[key] = "TIMEOUT"
         else:
-            goal = telescope.prefix + f"({guard}) → {telescope.conclusion}"
-            closed = launch(proof, "universal", goal, deadline)
+            goal = f"{telescope.prefix}({guard}) → ({telescope.conclusion})"
+            closed = launch(proof, "universal", goal, deadline, key=key)
             probes[key] = "TIMEOUT" if closed is None else "VIABLE" if closed else "NON_VIABLE"
 
     viable = sorted((size, key) for size, key in zip(sizes, keys, strict=True) if probes[key] == "VIABLE")

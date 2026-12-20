@@ -7,7 +7,7 @@ reconstructs the ordered slots and verifies each integer completion.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping, MutableMapping, MutableSequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
@@ -18,6 +18,7 @@ import json
 from math import isfinite
 import os
 from time import monotonic
+from types import MappingProxyType
 
 from . import m14_lean_kernel as kernel
 from . import m14_m3_sampler as sampler
@@ -37,6 +38,7 @@ DEFAULT_SOLVE_TIMEOUT_SEC = 30.0
 DEFAULT_PROJECTION_TIMEOUT_SEC = 300.0
 DEFAULT_DRAW_TIMEOUT_SEC = 300.0
 DEFAULT_REPLACEMENT_TIMEOUT_SEC = 300.0
+MAX_WITNESS_EVAL_TUPLES = 1_000_000
 _THIRD = ("3a", "3b")
 _FOURTH = ("4a", "4b", "4c")
 _REGIMES = ("primary", "1a", "1b", "2", *_THIRD, *_FOURTH)
@@ -68,15 +70,44 @@ def _entrypoint(fn):
     return checked
 
 
+def _dependency_name(name):
+    if type(name) is not str or not name.strip():
+        raise ValueError("Expected a nonempty declaration name")
+    return name
+
+
+def _freeze_dependencies(edges):
+    if (isinstance(edges, (str, bytes, bytearray, Mapping, Iterator))
+            or not isinstance(edges, Collection)):
+        raise ValueError("Reusable dependency collection required")
+    return frozenset(map(_dependency_name, edges))
+
+
+def _conflict_ancestry(config, ancestors_map):
+    """External edges may add conflicts but cannot erase a certified path."""
+    if ancestors_map is None:
+        if "ancestors" not in config:
+            raise ValueError("Missing validated ancestry")
+        return config["ancestors"]
+    if not isinstance(ancestors_map, Mapping):
+        raise ValueError("Expected a mapping for ancestors_map")
+    bound = config.get("ancestors", frozenset())
+    if not ancestors_map:
+        return bound
+    return bound.union(*(_freeze_dependencies(ancestors_map[d])
+                         for d in config["decls"] if d in ancestors_map))
+
+
 @_entrypoint
-def configs_conflict_v2(w1, w2, ancestors_map) -> bool:
-    """The ancestor input is strict, directed and closed before any projection."""
+def configs_conflict_v2(w1, w2, ancestors_map=None) -> bool:
+    """Use both configurations' original, pre-projection ancestry."""
     a, b = w1["decls"], w2["decls"]
+    anc_a = _conflict_ancestry(w1, ancestors_map)
+    anc_b = _conflict_ancestry(w2, ancestors_map)
     return (not w1["footprint"].isdisjoint(w2["footprint"]) or not a.isdisjoint(b)
             or not w1["norm_stmts"].isdisjoint(w2["norm_stmts"])
             or not w1["proof_skeletons"].isdisjoint(w2["proof_skeletons"] - {None})
-            or any(not b.isdisjoint(ancestors_map.get(x, ())) for x in a)
-            or any(not a.isdisjoint(ancestors_map.get(y, ())) for y in b))
+            or not b.isdisjoint(anc_a) or not a.isdisjoint(anc_b))
 
 
 @_entrypoint
@@ -283,20 +314,20 @@ def verify_completion_v2(m2_map, m3_map, m4_map, witness, disqualified_exclusion
     required = slot_regime_requirements_v2(m2_map, m3_map, m4_map, q)
     active = active_assignments or {}
     domains = None if candidates_by_slot is None else _SlotDomains.materialize(candidates_by_slot)
-    if (witness.keys() != required.keys() or any(witness.get(k) != v for k, v in active.items())
-            or _blocked(witness, disqualified_exclusions, conflict_fn) is None):
+    if witness.keys() != required.keys() or any(witness.get(k) != v for k, v in active.items()):
         return False
     floors = Counter()
     for slot, cfg in witness.items():
-        if not _fits(slot, cfg, required[slot][0]):
-            return False
         if (domains is not None and (slot in domains or slot not in active)
                 and cfg not in domains.get(slot, ())):
             return False
+        if not _fits(slot, cfg, required[slot][0]):
+            return False
         if cfg["regime_tag"] == "primary":
             floors[cfg["stratum_id"], cfg["kappa_regime"]] += 1
-    return all(floors[s, "HD_HARDER"] >= q.harder[s] and floors[s, "HD_EASIER"] >= q.easier[s]
-               for s in q.strata)
+    return (all(floors[s, "HD_HARDER"] >= q.harder[s] and floors[s, "HD_EASIER"] >= q.easier[s]
+                for s in q.strata)
+            and _blocked(witness, disqualified_exclusions, conflict_fn) is not None)
 
 
 def _deadline(timeout_sec):
@@ -754,6 +785,7 @@ def two_stage_draw_slot_v2(prng, stream_tag, slot_id, m2_map, m3_map, m4_map,
     focal = sorted(options)[prng.unbiased_randbelow(stream_tag, len(options))]
     group = options[focal]
     chosen = group[sorted(group)[prng.unbiased_randbelow(stream_tag, len(group))]]
+    _remaining(deadline)
     active_assignments[slot_id] = chosen
     return chosen
 
@@ -766,37 +798,43 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
                                  strata_quotas=None):
     """Pre-freeze only. Block all losses before drawing the first replacement."""
     deadline = _deadline(timeout_sec)
-    _remaining(deadline)
+    domains = _SlotDomains.materialize(candidates_by_slot)
     maps = m2_map, m3_map, m4_map
     q = _quotas(strata_quotas)
     required = slot_regime_requirements_v2(*maps, q)
-    if (active_assignments.keys() != required.keys()
-            or not isinstance(slot_metadata, Mapping)
+    if (not isinstance(active_assignments, MutableMapping) or active_assignments.keys() != required.keys()
+            or not isinstance(slot_metadata, MutableMapping) or slot_metadata.keys() != required.keys()
+            or not isinstance(disqualified_exclusions, MutableSequence)
+            or not isinstance(newly_disqualified_slots, Mapping)
             or not newly_disqualified_slots.keys() <= required.keys()
-            or not set(newly_disqualified_slots.values()) <= sampler.RESERVE_CODES
-            or _blocked(active_assignments, disqualified_exclusions, conflict_fn) is None):
+            or any(type(code) is not str or code not in sampler.RESERVE_CODES
+                   for code in newly_disqualified_slots.values())):
         raise ValueError("Invalid reserve request")
-    for slot, cfg in active_assignments.items():
-        regime = required[slot][0]
-        meta = slot_metadata.get(slot)
-        if (not _fits(slot, cfg, regime) or not isinstance(meta, Mapping)
+    for slot, (regime, ordinal) in required.items():
+        meta = slot_metadata[slot]
+        if (not isinstance(meta, Mapping) or meta.get("slot_id", slot) != slot
                 or type(meta.get("gen")) is not int or meta["gen"] < 0
+                or meta.get("ordinal", ordinal) != ordinal
                 or meta.get("regime_tag", regime) != regime):
-            raise ValueError("Invalid pre-replacement assignment or metadata")
+            raise ValueError("Invalid pre-replacement metadata")
 
-    catalog = _SlotDomains.materialize(candidates_by_slot)
+    # Unlike a partial draw, every slot must have an authoritative pre-loss row.
+    if not required.keys() <= domains.keys() or not verify_completion_v2(
+            *maps, active_assignments, disqualified_exclusions, conflict_fn,
+            strata_quotas=q, active_assignments=active_assignments, candidates_by_slot=domains):
+        raise ValueError("Invalid or stale pre-loss roster")
+
     pending = [s for s in required if s in newly_disqualified_slots]
-    staged_active = dict(active_assignments)
-    staged_meta = dict(slot_metadata)
-    old = {s: staged_active.pop(s) for s in pending}
-    staged_disqualified = (*disqualified_exclusions, *old.values())
-    # The disqualifications stand even if the draw times out or exhausts reserves.
+    old = {s: next(row for row in domains[s] if row == active_assignments[s]) for s in pending}
+    # Losses stand even when there is no time left to start the first draw.
     disqualified_exclusions.extend(old.values())
+    staged_active = {s: row for s, row in active_assignments.items() if s not in old}
+    staged_meta = dict(slot_metadata)
     log = []
     for index, slot in enumerate(pending):
         chosen = two_stage_draw_slot_v2(
             prng, "reserve_draw_v2:" + slot.partition(":")[0], slot, *maps, staged_active,
-            staged_disqualified, pending[index:], catalog, conflict_fn,
+            disqualified_exclusions, pending[index:], domains, conflict_fn,
             solver=solver, timeout_sec=min(DEFAULT_DRAW_TIMEOUT_SEC, _remaining(deadline)),
             strata_quotas=q)
         meta = staged_meta[slot]
@@ -805,8 +843,8 @@ def replace_disqualified_slots_v2(prng, m2_map, m3_map, m4_map, active_assignmen
                         old_config_key=old[slot]["config_key"], new_config_key=chosen["config_key"],
                         gen=staged_meta[slot]["gen"]))
     _remaining(deadline)
-    valid = verify_completion_v2(*maps, staged_active, staged_disqualified, conflict_fn,
-                                 strata_quotas=q, candidates_by_slot=catalog)
+    valid = verify_completion_v2(*maps, staged_active, disqualified_exclusions, conflict_fn,
+                                 strata_quotas=q, candidates_by_slot=domains)
     _remaining(deadline)
     if not valid:
         raise ValueError("Invalid post-replacement completion")
@@ -842,16 +880,29 @@ def _selection_fields(row):
 
 
 def _freeze_role_graph(graph, decls):
-    """Read each declaration once, including leaves and roles shared across records."""
+    """Snapshot all supplied rows, including known non-role intermediates."""
+    if not decls <= graph.keys():
+        raise ValueError("Missing declaration dependencies")
     frozen = {}
-    for name in decls:
-        edges = graph.get(name)
-        if edges is None or isinstance(edges, (bytes, str)):
-            raise ValueError("Missing or invalid declaration dependencies")
-        frozen[name] = frozenset(edges)
+    for name, edges in graph.items():
+        frozen[_dependency_name(name)] = _freeze_dependencies(edges)
         if name in frozen[name]:
             raise ValueError("Dependency graph has a self-loop")
     return frozen
+
+
+def _check_transitivity(ancestors, direct):
+    """Check known links without restricting the original closure to selected roles."""
+    for name, edges in direct.items():
+        if name not in ancestors:
+            continue
+        closure = ancestors[name]
+        if not edges <= closure:
+            raise ValueError("Direct dependency absent from ancestry")
+        for upstream in edges:
+            if ((upstream in ancestors and not ancestors[upstream] <= closure)
+                    or (upstream in direct and not direct[upstream] <= closure)):
+                raise ValueError("Transitive dependency absent from ancestry")
 
 
 def _check_role_ancestry(config, ancestors_map, direct_deps_map):
@@ -860,8 +911,6 @@ def _check_role_ancestry(config, ancestors_map, direct_deps_map):
     decls = config["decls"]
     names = tuple(f[2] for f in focals)
     focal_set = frozenset(names)
-    if any(not direct_deps_map[d] <= ancestors_map[d] for d in decls):
-        raise ValueError("Direct dependency absent from ancestry")
     if any(ancestors_map[name] & focal_set for name in names):
         raise ValueError("Focals must form an antichain")
     for i, pair in enumerate(pairs):
@@ -933,8 +982,8 @@ def validate_candidate_frame_v2(frame, *, ancestors_map, direct_deps_map, allow_
     norm_stmts and proof_skeletons are maps on all declarations, with explicit
     nulls for short skeletons. cut_digests maps P and W to each focal's digest
     and L to each client and clean role's digest. The caller supplies certified
-    digests, direct edges and the original Anc closure, including explicit
-    empty entries for leaves. This reader performs no discovery.
+    digests, direct edges and the original Anc closure as reusable collections,
+    including explicit empty entries for leaves. This reader performs no discovery.
     """
     try:
         if isinstance(frame, bytes):
@@ -962,10 +1011,14 @@ def validate_candidate_frame_v2(frame, *, ancestors_map, direct_deps_map, allow_
         decls = {d for config in configs for d in config["decls"]}
         ancestors = _freeze_role_graph(ancestors_map, decls)
         direct = _freeze_role_graph(direct_deps_map, decls)
+        _check_transitivity(ancestors, direct)
         originals, cut_roles = {}, {}
         for config, row in zip(configs, rows, strict=True):
             _check_role_digests(config, row, originals, cut_roles)
             _check_role_ancestry(config, ancestors, direct)
+            by_decl = {d: ancestors[d] for d in config["decls"]}
+            config["ancestors_by_decl"] = MappingProxyType(by_decl)
+            config["ancestors"] = frozenset().union(*by_decl.values())
         return configs
     except (KeyError, TypeError, IndexError, OverflowError, AttributeError) as exc:
         raise ValueError("Malformed v2 selection encoding") from exc
@@ -1131,9 +1184,12 @@ def _witness_layer(base, deeper, depth):
 
 @_entrypoint
 def build_witness_pool_v2(binder_type_specs, *, generic_atoms=None, is_def_eq=None,
-                          max_tuples=256, max_eval_tuples: int = 1_000_000) -> list[WitnessV2]:
+                          max_tuples=256,
+                          max_eval_tuples: int = MAX_WITNESS_EVAL_TUPLES) -> list[WitnessV2]:
     """Rank complete total-depth layers by tuple hash, stopping at the first full layer."""
-    if any(type(n) is not int or n < 0 for n in (max_tuples, max_eval_tuples)):
+    if type(max_eval_tuples) is not int or not 0 < max_eval_tuples <= MAX_WITNESS_EVAL_TUPLES:
+        raise ValueError("max_eval_tuples exceeds frozen limit")
+    if type(max_tuples) is not int or max_tuples < 0:
         raise ValueError("Invalid tuple cap")
     cap = min(256, max_tuples)
     if not cap:

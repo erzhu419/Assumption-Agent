@@ -481,7 +481,7 @@ def test_v2_reserves_validate_entire_original_roster_before_removal(error):
     else:
         active[a] = dict(active[a], footprint=active[b]["footprint"])
     before = deepcopy((active, metadata, excluded))
-    with pytest.raises(ValueError, match="Invalid (reserve|pre-replacement)"):
+    with pytest.raises(ValueError, match="Invalid (reserve|pre-replacement|or stale pre-loss roster)"):
         solver.replace_disqualified_slots_v2(
             sampler.M3PRNG(bytes(32)), *maps, active, excluded, failures, domains,
             _packing_conflict, metadata, strata_quotas=q)
@@ -922,7 +922,7 @@ def test_v2_frame_requires_complete_strict_dependency_maps(key):
         _validate_synthetic_frame(row, **maps)
     for invalid in ("aF1", b"aF1", {"aF0"}):
         graph["aF0"] = invalid
-        with pytest.raises(ValueError, match="dependencies|self-loop"):
+        with pytest.raises(ValueError, match="Reusable dependency collection required|self-loop"):
             _validate_synthetic_frame(row, **maps)
 
 
@@ -931,8 +931,10 @@ def test_v2_frame_graph_snapshot_and_non_role_edges():
     second = deepcopy(first)
     second["config_key"][2][1][3] += 1
     maps = _frame_maps(_frame_edges(first, second))
-    once = {key: {d: iter(edges) for d, edges in graph.items()} for key, graph in maps.items()}
-    assert len(_validate_synthetic_frame(first, second, **once)) == 2
+    for key, graph in maps.items():
+        once = {**maps, key: {d: iter(edges) for d, edges in graph.items()}}
+        with pytest.raises(ValueError, match="Reusable dependency collection required"):
+            _validate_synthetic_frame(first, second, **once)
     maps["direct_deps_map"]["aF1"].add("external")
     with pytest.raises(ValueError, match="absent from ancestry"):
         _validate_synthetic_frame(first, **maps)
@@ -990,15 +992,19 @@ def _certify_public_p(header, prelude, goal, originals=_CUT_ORIGINALS):
         expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
 
 
-def _refuted_cut(t, header, prelude, originals, world, decl, refute, *, carrier_count,
+def _refuted_cut(t, header, prelude, originals, world, decl, refute, *, original_guard, carrier_count,
                  forbidden=_CUT_FORBIDDEN):
-    deleted = t.prefix + t.conclusion
+    deleted = t.deleted_target
+    full = f"{t.prefix}({original_guard}) → ({t.conclusion})"
+    full_digest = lean.target_digest_v2(header, prelude, full, family_orig_names=originals)
     ok, ref, info = lean.kernel.verify_whole_refutation(
         header, deleted, refute, decl_name=decl, decl_version="deleted-v0", world_id=world,
         prelude_decls=prelude)
     assert ok, info
     p = lean.verify_p_cut_target_roundtrip(
         header, prelude, deleted, ref.target_digest, family_orig_names=originals,
+        telescope=t, full_target_type=full, expected_full_type_digest=full_digest,
+        original_guard=original_guard, deleted_hyp_index=len(t.premises),
         expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
     w = lean.verify_w_environment_isolation(
         p, carrier_count=carrier_count, family_forbidden_modules=forbidden)
@@ -1057,7 +1063,7 @@ def test_interleaved_premise_cannot_refer_to_an_unbound_name():
     variables = (("x", "Nat"), ("y", "Nat"))
     unbound = lean.TelescopeV2(variables, ("x = y",), "y ≠ 0", premise_positions=(1,))
     with pytest.raises(ValueError, match="unknown identifier 'y'"):
-        _certify_public_p("", "", unbound.prefix + unbound.conclusion)
+        _certify_public_p("", "", unbound.deleted_target)
     t = lean.TelescopeV2(variables, ("x = 0",), "y = 0", premise_positions=(1,))
     assert t.prefix == "∀ (x : Nat), (x = 0) → ∀ (y : Nat), "
 
@@ -1076,7 +1082,8 @@ def test_interleaved_premise_scope_through_admission(prelude, premise, outer, bi
         (("x", "Nat"), binder, ("y", "Nat")), (premise, "x = 0"),
         f"y ≠ 0 ∧ x = 0 ∧ ({outer})", premise_positions=(1, 3))
     refute = f"intro h\nexact (h 0 {hp} {value} 0 rfl).1 rfl"
-    ref, w = _refuted_cut(t, header, prelude, originals, world, decl, refute, carrier_count=0)
+    ref, w = _refuted_cut(t, header, prelude, originals, world, decl, refute, carrier_count=0,
+                          original_guard=f"y ≠ 0 ∧ ({outer})")
     clients = []
     for i in (1, 2):
         goal = f"({i} : Nat) ≠ 0 ∧ (0 : Nat) = 0 ∧ ((fun x : Nat => {outer}) 0)"
@@ -1112,7 +1119,12 @@ def test_interleaved_premise_scope_through_admission(prelude, premise, outer, bi
             header, f"({hoisted}) ∧ ¬ ({scoped})", counterexample,
             prelude_decls=prelude, family_orig_names=originals)
         assert ok, info
-        bad = lean.verify_m3_v2_16op_admission(replace(task, original_guard=wrong), **kwargs)
+        with pytest.raises(ValueError, match="Missing authenticated mutation binding"):
+            lean.verify_m3_v2_16op_admission(replace(task, original_guard=wrong), **kwargs)
+        # Authenticate the alternate original independently to exercise the Op 5 check too.
+        _, alternate = _refuted_cut(t, header, prelude, originals, world, decl, refute,
+                                    carrier_count=0, original_guard=wrong)
+        bad = lean.verify_m3_v2_16op_admission(replace(task, witness_cut=alternate, original_guard=wrong), **kwargs)
         assert not bad["ok"] and bad["reason"] == "domain_mismatch"
         assert bad["layer"] == "L4.domain" and bad["actual_lean_checks"] == 5
 
@@ -1120,13 +1132,13 @@ def test_interleaved_premise_scope_through_admission(prelude, premise, outer, bi
 def test_implicit_and_interleaved_telescope_must_roundtrip():
     t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = x", "y = y"), "x = y",
                          binder_kinds=("implicit", "strictImplicit"), premise_positions=(1, 2))
-    target = "∀ {x : Nat}, (x = x) → ∀ ⦃y : Nat⦄, (y = y) → x = y"
-    assert t.prefix + t.conclusion == target
+    target = "∀ {x : Nat}, (x = x) → ∀ ⦃y : Nat⦄, (y = y) → (x = y)"
+    assert t.deleted_target == target
     p = _certify_public_p("", "", target)
     for altered in (replace(t, premise_positions=()), replace(t, binder_kinds=())):
         with pytest.raises(ValueError, match="expected_type_digest mismatch"):
             lean.verify_p_cut_target_roundtrip(
-                "", "", altered.prefix + altered.conclusion, p.expected_type_digest,
+                "", "", altered.deleted_target, p.expected_type_digest,
                 family_orig_names=p.originals, expected_env_digest=p.env_digest)
 
 
@@ -1135,7 +1147,7 @@ def test_interleaved_concrete_prefixes_with_universe_and_repeated_position():
         (("x", "α"), ("y", "α")), ("(default : α) = default", "x = default", "x = x"),
         "y ≠ default", "{α : Type u} [Inhabited α]", binder_kinds=("implicit", "strictImplicit"),
         premise_positions=(0, 1, 1))
-    p = _certify_public_p("universe u", "", t.prefix + t.conclusion)
+    p = _certify_public_p("universe u", "", t.deleted_target)
     w = lean.verify_w_environment_isolation(p, carrier_count=1, family_forbidden_modules=_CUT_FORBIDDEN)
     assert w.tier == "W0_P" and w.carriers == ("Nat",)
     extra, goal = t.concrete_premises_and(w.arguments, t.conclusion, ("0", "1"))
@@ -1152,6 +1164,23 @@ def test_carrier_rejects_late_type_or_instance_and_unsupported_sort(target, erro
     p = _certify_public_p("", "", target)
     with pytest.raises(ValueError, match=error):
         lean.verify_w_environment_isolation(p, carrier_count=0, family_forbidden_modules=_CUT_FORBIDDEN)
+
+
+@pytest.mark.parametrize("prelude,domain,higher", [
+    ("", "id Type", "id (Type 1)"),
+    ("abbrev AliasType := Type\nabbrev AliasType1 := Type 1", "AliasType", "AliasType1"),
+])
+def test_v2_reducible_carrier_domains(prelude, domain, higher):
+    for target, code in (
+        (f"∀ (n : Nat) (α : {domain}), True", "BPRR_M3V2_INTERLEAVED_TYPE_OR_INST_BINDER"),
+        (f"∀ (α : {higher}), True", "BPRR_M3V2_UNSUPPORTED_SORT"),
+    ):
+        p = _certify_public_p("", prelude, target)
+        with pytest.raises(ValueError, match=code):
+            lean.verify_w_environment_isolation(p, carrier_count=0, family_forbidden_modules=_CUT_FORBIDDEN)
+    p = _certify_public_p("", prelude, f"∀ (α : {domain}) (β : (fun _ : Type => Type) α) (x : β), x = x")
+    w = lean.verify_w_environment_isolation(p, carrier_count=2, family_forbidden_modules=_CUT_FORBIDDEN)
+    assert w.carriers == ("Nat", "Nat")
 
 
 def test_w_rejects_forbidden_p_header_even_for_w0():
@@ -1349,7 +1378,7 @@ def _v2_task(extended, *, extra_prelude=""):
     refute = (f"intro h\nexact @h ({lift}) ⟨ULift.up 0⟩{fact} "
               "(ULift.up 0) (ULift.up 0) rfl rfl")
     ref, w = _refuted_cut(t, header, prelude, originals, world, decl, refute,
-                          carrier_count=1, forbidden=("Mathlib.Analysis.Matrix",))
+                          original_guard="x ≠ default", carrier_count=1, forbidden=("Mathlib.Analysis.Matrix",))
     clients = []
     for i in (1, 2):
         if extended:
@@ -1410,15 +1439,28 @@ def v2_task(request):
     return _v2_task(request.param)
 
 
-def test_v2_admission(v2_task):
-    task, w = v2_task, v2_task.witness_cut
-    result = _admit_v2(task)
+@pytest.fixture(scope="module")
+def v2_control(v2_task):
+    result = _admit_v2(v2_task)
     assert result["ok"], (result["reason"], result["operations"][-1])
+    return result
+
+
+def test_v2_admission(v2_task, v2_control):
+    task, w = v2_task, v2_task.witness_cut
+    result = v2_control
     assert result["lean_ops"] == result["actual_lean_checks"] == len(result["operations"]) == 16
     assert result["cost"] == 1.80
     assert result["replacement"].decl_version == "repaired-v1"
     ops = result["operations"]
     assert [o["op"] for o in ops] == list(range(1, 17))
+    binding = w.p.mutation
+    assert binding.full_type_digest != binding.deleted_type_digest == task.refutation.target_digest
+    assert binding.full_target_type == task.telescope.prefix + "(x ≠ default) → (y ≠ default)"
+    assert binding.deleted_target_type == task.telescope.deleted_target
+    assert (binding.original_guard, binding.deleted_hyp_index, binding.level_params) == (
+        "x ≠ default", 1, w.p.level_params)
+    assert ops[3]["receipt"]["target_digest"] == ops[0]["receipt"]["conclusion_digest"] == binding.full_type_digest
     assert all(op["receipt"]["boundary_level_params"] == w.p.level_params for op in ops[:2])
     witness = "W" if task.inhabit_in_w else "P"
     assert [o["role"] for o in ops] == [
@@ -1463,6 +1505,152 @@ def test_v2_admission(v2_task):
             assert ctrl["receipt"]["expected_site_tokens"] == ("viaRepair",)
 
 
+def test_v2_mutation_requires_index_guard_and_independent_full_digest(v2_task):
+    t, p = v2_task.telescope, v2_task.witness_cut.p
+    binding = p.mutation
+    args = p.header, p.prelude_decls, t.deleted_target, p.expected_type_digest
+    cut = dict(family_orig_names=p.originals, expected_env_digest=p.env_digest)
+    mutation = dict(telescope=t, full_target_type=binding.full_target_type,
+                    expected_full_type_digest=binding.full_type_digest,
+                    deleted_hyp_index=1, original_guard="x ≠ default")
+    for change, reason in (
+        (dict(deleted_hyp_index=0), "BPRR_M3V2_MUTATION_MISMATCH"),
+        (dict(original_guard="y ≠ default"), "BPRR_M3V2_ORIGINAL_GUARD_MISMATCH"),
+        (dict(expected_full_type_digest=p.expected_type_digest), "full type mismatch"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            lean.verify_p_cut_target_roundtrip(*args, **cut, **(mutation | change))
+    # Under x = y the substituted guard is equivalent. It still lacks provenance.
+    with pytest.raises(ValueError, match="Missing authenticated mutation binding"):
+        _admit_v2(replace(v2_task, original_guard="y ≠ default"))
+    standalone = lean.verify_p_cut_target_roundtrip(*args, **cut)
+    assert standalone.mutation is None
+    w = lean.verify_w_environment_isolation(
+        standalone, carrier_count=1, family_forbidden_modules=v2_task.witness_cut.forbidden_modules)
+    with pytest.raises(ValueError, match="Missing authenticated mutation binding"):
+        _admit_v2(replace(v2_task, witness_cut=w))
+
+
+def test_v2_mutation_preserves_interleaved_scope_and_rejects_dependent_or_single_hypothesis():
+    t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = y",), "True")
+    full = "∀ (x : Nat), x = 0 → ∀ (y : Nat), x = y → True"
+    p = _certify_public_p("", "", t.deleted_target)
+    kwargs = dict(family_orig_names=p.originals, expected_env_digest=p.env_digest, telescope=t,
+                  original_guard="x = 0", deleted_hyp_index=0, deleted_premise_position=1)
+    for original, error in (
+        ("∀ (x : Nat) (h : x = 0), h = h → True", "BPRR_M3V2_DEPENDENT_HYP_BINDER"),
+        ("∀ (x : Nat), x = 0 → True", "BPRR_M3V2_HYP_LT2"),
+        (full, None),
+    ):
+        digest = lean.target_digest_v2("", "", original, family_orig_names=p.originals)
+
+        def check():
+            return lean.verify_p_cut_target_roundtrip(
+                "", "", t.deleted_target, p.expected_type_digest, full_target_type=original,
+                expected_full_type_digest=digest, **kwargs)
+
+        if error:
+            with pytest.raises(ValueError, match=error):
+                check()
+        else:
+            assert check().mutation.full_type_digest == digest
+
+
+def test_v2_mutation_domain_keeps_guard_outside_a_shadowing_binder():
+    t = lean.TelescopeV2((("x", "Nat"), ("n", "Nat"), ("y", "Nat")), ("x = y",), "y ≠ 0")
+    prelude = "noncomputable def n : Nat := 0"
+    original = "x ≠ 0 ∧ n = 0"
+    full = "∀ (x : Nat), (x ≠ 0 ∧ n = 0) → ∀ (n y : Nat), (x = y) → (y ≠ 0)"
+    p = _certify_public_p("", prelude, t.deleted_target)
+    digest = lean.target_digest_v2("", prelude, full, family_orig_names=p.originals)
+    bound = lean.verify_p_cut_target_roundtrip(
+        "", prelude, t.deleted_target, p.expected_type_digest, family_orig_names=p.originals,
+        expected_env_digest=p.env_digest, telescope=t, full_target_type=full,
+        expected_full_type_digest=digest, original_guard=original, deleted_hyp_index=0,
+        deleted_premise_position=1)
+    assert bound.mutation.deleted_premise_position == 1
+    correct = t.domain_goal("x ≠ 0 ∧ _root_.n = 0", bound.mutation)
+    captured = t.domain_goal(original, bound.mutation)
+    proof = ("constructor\n· intros; exact Iff.rfl\n· intro h\n"
+             "  have hn := (h 1 2 1 rfl).mpr ⟨by decide, rfl⟩\n"
+             "  exact (by decide : (2 : Nat) ≠ 0) hn.2")
+    result = lean._positive(lean._proof_env(bound), f"({correct}) ∧ ¬ ({captured})", proof, 25)
+    assert result["ok"], result["diagnostic"]
+
+
+@pytest.mark.parametrize("op", (1, 2, 3, 7))
+@pytest.mark.parametrize("code,stderr,timed_out,infra", (
+    (-9, "", False, True), (137, "", False, True), (1, "", False, True),
+    (-1, "LLVM ERROR: out of memory", True, True), (-1, "", True, False),
+))
+def test_v2_process_evidence_and_rule_10(v2_task, v2_control, monkeypatch, op,
+                                         code, stderr, timed_out, infra):
+    from hegel_machine.cognition import m14_m3_settlement as settlement
+    from test_m14_m3_settlement_and_receipts import PRIMARY_SPECS, _rejected
+
+    # Reuse only the native receipts preceding the injected failure. Exercise
+    # the actual launch and either audit (1, 2, 7) or extended W decoder (3).
+    previous = iter(v2_control["operations"][:op - 1])
+
+    def replay_before(check):
+        def invoke(*args, **kw):
+            prior = next(previous, None)
+            return dict(prior["receipt"]) if prior else check(*args, **kw)
+        return invoke
+
+    monkeypatch.setattr(lean, "_audit", replay_before(lean._audit))
+    monkeypatch.setattr(lean, "_positive", replay_before(lean._positive))
+    proc = lean._RunResult(code, "", stderr, timed_out, spawned=True)
+    monkeypatch.setattr(lean, "_run", lambda *a, **kw: proc)
+    result = _admit_v2(v2_task)
+    assert not result["ok"] and result["infra_error"] is infra
+    assert result["actual_lean_checks"] == len(result["operations"]) == op
+    assert result["operations"][-1]["role"] == ("W" if v2_task.inhabit_in_w and op in (2, 3) else "P")
+    row = result["operations"][-1]["receipt"]
+    assert (row["exit_code"], row["stdout"], row["stderr"]) == (code, "", stderr)
+    assert row["spawned"] and row["process_timed_out"] is timed_out
+    assert row["diagnostic"] == stderr and row["infra_error"] is infra
+    assert row["reason"] == ("lean_infra_error" if infra else "timeout")
+    assert (result["reason"] == "lean_infra_error") is infra
+    action = _rejected(infra_error=result["infra_error"], timed_out=timed_out)
+    verdict = settlement.classify_action_receipt(action, query_specs=PRIMARY_SPECS)
+    rules = settlement.ReceiptRuleClass
+    assert verdict["halt_study"] is infra
+    if infra:
+        assert verdict["rule_class"] == rules.RULE_10_RESIDUAL_FAIL_CLOSED_HALT
+        assert verdict["reasons"] == ["lean_infra_error"] and verdict["scored_utility"] is None
+    else:
+        assert verdict["rule_class"] == rules.RULE_5_MEASURED_TIMEOUT_COMPLETED
+
+
+def test_v2_process_preserves_both_streams_after_authenticated_prefix():
+    prefix = lean.v1._ABSENT + json.dumps({"nonce": "test", "absent_verified": []}) + "\n"
+    stdout = "<stdin>:12:3: error: unsolved goals\n" + "⊢ True\n" * 1000
+    stderr = prefix + "LLVM ERROR: out of memory"
+    result = lean._RunResult(1, stdout, stderr, False, True)
+    row = lean._process_evidence(result, "test")
+    assert row["infra_error"] and row["stderr"] == stderr and row["stdout"] == stdout
+    assert row["diagnostic"] == stdout + "\nLLVM ERROR: out of memory"
+    clean = replace(result, stderr=prefix)
+    assert not lean._process_evidence(clean, "test")["infra_error"]
+    assert lean._process_evidence(clean, "other")["infra_error"]
+
+
+def test_v2_process_missing_or_partial_specialization(v2_task, monkeypatch):
+    env = lean._concrete_env(v2_task.witness_cut)
+    prefix = lean.v1._ABSENT + json.dumps({"nonce": "test", "absent_verified": []}) + "\n"
+    stdout = "<stdin>:12:3: error: unsolved goals\n"
+    for stderr in ("", prefix):
+        proc = lean._RunResult(1, stdout, stderr, False, True)
+        monkeypatch.setattr(lean, "_run", lambda *a: proc)
+        with pytest.raises(ValueError, match="Invalid Lean receipt") as caught:
+            lean._launch(env, "", "test", 1)
+        assert caught.value.process["stdout"] == stdout and caught.value.process["stderr"] == stderr
+        assert not caught.value.process["infra_error"]
+        proc = replace(proc, timed_out=True, stderr=stderr + "LLVM ERROR: out of memory")
+        assert lean._launch(env, "", "test", 1).process["infra_error"]
+
+
 def test_v2_regime_2_joint_admission():
     header, world = "import Mathlib.Data.Nat.Defs", "m3_seq:S001:synthetic"
     originals = ("orig_A", "orig_B", "orig_C")
@@ -1472,7 +1660,8 @@ def test_v2_regime_2_joint_admission():
         # A excludes zero, B excludes one. Each joint client needs both conclusions.
         t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = y",), f"y ≠ {excluded}")
         refute = f"intro h\nexact h {excluded} {excluded} rfl rfl"
-        ref, w = _refuted_cut(t, header, "", originals, world, decl, refute, carrier_count=0)
+        ref, w = _refuted_cut(t, header, "", originals, world, decl, refute, carrier_count=0,
+                              original_guard=f"x ≠ {excluded}")
         clients = []
         for i in (1, 2):
             goal = f"({i} : Nat) ≠ 0"
@@ -1580,10 +1769,86 @@ def _public_guards():
     return {f"choice_{i}": g for i, g in enumerate(guards, 1)}
 
 
-def _public_search(task, **kw):
-    public = lean.public_carrier_v2(task.witness_cut)
+@pytest.fixture(scope="module")
+def public_task(v2_task):
+    public = lean.public_carrier_v2(v2_task.witness_cut)
+    assert lean.verify_public_enum_goals_v2(public, v2_task.telescope, ("0", "0"), _public_guards())
+    return v2_task, public
+
+
+def _public_search(public_task, **kw):
+    task, public = public_task
     return lean.run_nollm_enum_v2_public_search(
         public, task.telescope, ("0", "0"), _public_guards(), (1,) * 8, **kw)
+
+
+def test_v2_biconditional_conclusion_is_grouped_in_the_actual_kernel_goal(monkeypatch):
+    t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = y",), "True ↔ y = 0")
+    header = "import Mathlib.Data.Nat.Defs"
+    assert t.deleted_target == "∀ (x : Nat) (y : Nat), (x = y) → (True ↔ y = 0)"
+    p = _certify_public_p(header, "", t.deleted_target)
+    w = lean.verify_w_environment_isolation(p, carrier_count=0, family_forbidden_modules=_CUT_FORBIDDEN)
+    public = lean.public_carrier_v2(w)
+    args = public, t, ("1", "1"), dict(_public_guards(), choice_1="x = 0")
+    assert lean.verify_public_enum_goals_v2(*args)
+    grouped = "∀ (x : Nat) (y : Nat), (x = y) → (x = 0) → (True ↔ y = 0)"
+    ungrouped = "∀ (x : Nat) (y : Nat), (x = y) → (x = 0) → True ↔ y = 0"
+    expected = lean.target_digest_v2(header, "", grouped, family_orig_names=p.originals)
+    assert expected != lean.target_digest_v2(header, "", ungrouped, family_orig_names=p.originals)
+    proof = lean._positive(lean._proof_env(p), grouped,
+                           "intro x y h hx\nexact iff_of_true trivial (h.symm.trans hx)", 25)
+    assert proof["ok"] and proof["target_digest"] == expected
+    point = ("((1 : Nat) = 1 → (1 : Nat) = 0 → (True ↔ (1 : Nat) = 0)) ∧ "
+             "¬ (((1 : Nat) = 1 → (1 : Nat) = 0 → True) ↔ (1 : Nat) = 0)")
+    assert lean._positive(lean._proof_env(p), point, "decide +kernel", 25)["ok"]
+    probe, checks = lean._positive, []
+
+    def capture(env, goal, *args, **kwargs):
+        receipt = probe(env, goal, *args, **kwargs)
+        checks.append((goal, receipt))
+        return receipt
+
+    monkeypatch.setattr(lean, "_positive", capture)
+    lean.run_nollm_enum_v2_public_search(*args, (1,) * 8, remaining_budget_sec=lambda: 20 if len(checks) < 2 else 0)
+    assert len(checks) == 2 and checks[1][0] == grouped
+    row = checks[1][1]
+    assert row["target_digest"] == row["conclusion_digest"] == expected
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_v2_public_w3_guard_boundary_preflight_and_direct_search(changed):
+    extra = ("noncomputable instance (priority := high) prefer [Field Rat] : Inhabited Nat := ⟨3⟩"
+             if changed else "")
+    task = _v2_task(True, extra_prelude=extra)
+    w, t = task.witness_cut, task.telescope
+    assert w.tier == "W3_RAT_FIELD"
+    public = lean.public_carrier_v2(w)
+    assert public.p.mutation is None
+    menu = dict(_public_guards(), choice_1="(default : Nat) = 3")
+    args = t, ("0", "0"), menu
+    if changed:
+        with pytest.raises(ValueError, match="Public W guard boundary mismatch"):
+            lean.verify_public_enum_goals_v2(public, *args)
+        with pytest.raises(ValueError, match="Public W guard boundary mismatch"):
+            lean.run_nollm_enum_v2_public_search(lean.public_carrier_v2(w), *args, (1,) * 8)
+        # The same overload shift must also be detected if only the full D uses it.
+        p = w.p
+        full = t.prefix + "((default : Nat) = 3) → (y ≠ default)"
+        digest = lean.target_digest_v2(p.header, p.prelude_decls, full, family_orig_names=p.originals)
+        bound = lean.verify_p_cut_target_roundtrip(
+            p.header, p.prelude_decls, t.deleted_target, p.expected_type_digest,
+            family_orig_names=p.originals, expected_env_digest=p.env_digest, telescope=t,
+            full_target_type=full, expected_full_type_digest=digest, deleted_hyp_index=1,
+            original_guard=menu["choice_1"])
+        with pytest.raises(ValueError, match="W full target mismatch"):
+            lean.verify_w_environment_isolation(bound, carrier_count=1, family_forbidden_modules=w.forbidden_modules)
+    else:
+        assert lean.verify_public_enum_goals_v2(public, *args)
+        result = lean.run_nollm_enum_v2_public_search(lean.public_carrier_v2(w), *args, (1,) * 8)
+        assert [launch["branch"] for launch in result["launches"][:2]] == ["preflight", "preflight"]
+        assert result["physical_lean_launches"] <= 20
+        # In P the atom is false. The CEX cannot prune it and the universal implication holds.
+        assert result["probes"]["choice_1"] == "VIABLE" and result["choice_id"] is not None
 
 
 def test_v2_public_preflight_without_tactics(v2_task, monkeypatch):
@@ -1599,6 +1864,10 @@ def test_v2_public_preflight_without_tactics(v2_task, monkeypatch):
     monkeypatch.setattr(lean, "_run", capture)
     assert lean.verify_public_enum_goals_v2(*args, _public_guards())
     assert len(sources) == 2
+    for key in _public_guards():
+        boundary = f"#bprrCheckBoundary M14Tagged_{key} M14Prefix_{key} M14Conclusion_{key}"
+        assert all(boundary in src for src in sources)
+    assert all("M3FullOriginal" not in src and "M3ReinsertedFull" not in src for src in sources)
     assert all(src.count("#bprrM3CheckIsProp") == 8 and "#bprrM3Prove" not in src
                for src in sources)
     for malformed in ("Nat", "by trivial", "unknownPublicGuard"):
@@ -1610,8 +1879,8 @@ def test_v2_public_preflight_without_tactics(v2_task, monkeypatch):
             v2_task.witness_cut, *args[1:], _public_guards(), (1,) * 8)
 
 
-def test_v2_real_public_search(v2_task, monkeypatch):
-    task = v2_task
+def test_v2_real_public_search(public_task, monkeypatch):
+    task, _ = public_task
     sources = []
     run = lean._run
 
@@ -1620,7 +1889,7 @@ def test_v2_real_public_search(v2_task, monkeypatch):
         return run(src, seconds)
 
     monkeypatch.setattr(lean, "_run", capture)
-    result = _public_search(task)
+    result = _public_search(public_task)
     assert result["choice_id"] == "choice_2"
     assert result["probes"]["choice_1"] == "PRUNED_PUBLIC_CEX"
     assert result["probes"]["choice_2"] == "VIABLE"
@@ -1642,9 +1911,21 @@ def test_v2_real_public_search(v2_task, monkeypatch):
         elif task.inhabit_in_w:
             assert call["role"] == "W_pub" and "import Mathlib.Algebra.Order.Field.Rat" in src
             assert "#bprrM3V2Carrier" in src
+            assert "#bprrCheckBoundary M14Tagged M14Prefix M14Conclusion" in src
+            assert "M3FullOriginal" not in src and "M3ReinsertedFull" not in src
+
+    if task.inhabit_in_w:
+        # Alter just the W_pub elaboration after preflight. The first runtime
+        # boundary must still be compared with the cached P commitment.
+        def drift(src, seconds):
+            return run(src.replace("(x = default)", "(y = default)"), seconds)
+
+        monkeypatch.setattr(lean, "_run", drift)
+        with pytest.raises(ValueError, match="Public W guard boundary mismatch"):
+            _public_search(public_task)
 
 
-def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
+def test_v2_search_budgets_and_clean_failure(public_task, monkeypatch):
     now, calls = [0.0], []
     monkeypatch.setattr(lean, "monotonic", lambda: now[0])
 
@@ -1658,21 +1939,21 @@ def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
         return dict(ok=True, timed_out=False, is_prop=True)
 
     monkeypatch.setattr(lean, "_positive", fake_launch)
-    all_viable = _public_search(v2_task, remaining_budget_sec=1000)
+    all_viable = _public_search(public_task, remaining_budget_sec=1000)
     assert all_viable["logical_public_ops_used"] == 12
     assert all_viable["physical_lean_launches"] == 20
     assert [s for _, _, s in calls[:16]] == [10.0, 7.0] * 8
     assert all(r["role"] == "P" and r["branch"] == "implication"
                for r in all_viable["launches"][16:])
     calls.clear()
-    small = _public_search(v2_task, remaining_budget_sec=4.5)
+    small = _public_search(public_task, remaining_budget_sec=4.5)
     assert [s for _, _, s in calls] == [4.5, 1.5]
     # The universal proof returned successfully at the exact deadline.
     assert small["logical_public_ops_used"] == 1 and small["choice_id"] == "choice_1"
-    assert _public_search(v2_task, remaining_budget_sec=0)["physical_lean_launches"] == 0
+    assert _public_search(public_task, remaining_budget_sec=0)["physical_lean_launches"] == 0
     for invalid in (float("inf"), lambda: float("nan")):
         with pytest.raises(ValueError, match="Invalid public action budget"):
-            _public_search(v2_task, remaining_budget_sec=invalid)
+            _public_search(public_task, remaining_budget_sec=invalid)
     with monkeypatch.context() as delayed:
         # Even with a longer action clock, setup time is part of the 120 seconds.
         setup = lean._allowlist
@@ -1684,7 +1965,7 @@ def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
         delayed.setattr(lean, "_allowlist", delayed_setup)
         start = now[0]
         calls.clear()
-        capped = _public_search(v2_task, remaining_budget_sec=999.0)
+        capped = _public_search(public_task, remaining_budget_sec=999.0)
         assert capped["logical_public_ops_used"] == 2 and now[0] - start == 120.0
         assert [s for _, _, s in calls] == [10.0, 7.0, 5.0, 2.0]
 
@@ -1693,16 +1974,70 @@ def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
         return dict(ok=False, timed_out=True, reason="timeout")
 
     monkeypatch.setattr(lean, "_positive", exhaust)
-    exhausted = _public_search(v2_task)
+    exhausted = _public_search(public_task)
     assert exhausted["physical_lean_launches"] == 8
     assert set(exhausted["probes"].values()) == {"TIMEOUT"}
     monkeypatch.setattr(lean, "_positive", lambda *a, **kw: dict(
         ok=False, timed_out=True, reason="lean_infra_error", infra_error=True))
     with pytest.raises(RuntimeError, match="infrastructure"):
-        _public_search(v2_task)
+        _public_search(public_task)
 
 
-def test_v2_public_callable_clock_charges_setup_once(v2_task, monkeypatch):
+@pytest.mark.parametrize("setup,budget,elapsed,prune,expected", [
+    (0, 10, 10, False, "VIABLE"),
+    (0, 10, 10.125, False, "TIMEOUT"),
+    (0, None, 10.125, False, "TIMEOUT"),
+    (0, 600, 10.125, False, "TIMEOUT"),
+    (110, 600, 10.125, False, "TIMEOUT"),
+    (0, 10, 10.125, True, "TIMEOUT"),
+], ids=["at-limit", "late-action", "late-live", "late-logical", "late-global", "late-prune"])
+def test_v2_public_post_receipt_deadline(public_task, monkeypatch, setup, budget, elapsed, prune, expected):
+    now = [0.0]
+
+    def prepare(*_):
+        now[0] += setup
+
+    def probe(env, goal, body, seconds, **kw):
+        if now[0] >= setup + elapsed:
+            now[0] += seconds
+            return dict(ok=False, timed_out=True, reason="timeout")
+        if kw["extra"] and not prune:
+            now[0] += 3.0
+            return dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                        proof_start_line=4, exit_code=1, diagnostic="<stdin>:4:2: error: unsolved goals\n")
+        now[0] += elapsed if prune else elapsed - 3.0
+        return dict(ok=True, timed_out=False, is_prop=True)
+
+    monkeypatch.setattr(lean, "_allowlist", prepare)
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, "_positive", probe)
+    result = _public_search(public_task, remaining_budget_sec=budget if budget is not None else lambda: 10 - now[0])
+    assert result["probes"]["choice_1"] == expected
+    assert result["choice_id"] == ("choice_1" if expected == "VIABLE" else None)
+    assert result["enum_pub_cex_pruned_count"] == 0
+    assert len([r for r in result["launches"] if r["op"] == 1]) == (1 if prune else 2)
+
+
+def test_v2_public_late_implication_cannot_change_choice(public_task, monkeypatch):
+    now, count = [0.0], [0]
+
+    def probe(env, goal, body, seconds, **kw):
+        count[0] += 1
+        if kw["extra"]:
+            return dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                        proof_start_line=4, exit_code=1, diagnostic="<stdin>:4:2: error: unsolved goals\n")
+        if count[0] > 16:
+            now[0] += seconds + .125
+        return dict(ok=True, timed_out=False, is_prop=True)
+
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lean, "_positive", probe)
+    result = _public_search(public_task)
+    assert result["choice_id"] == "choice_1" and result["physical_lean_launches"] == 20
+    assert [r["implied"] for r in result["implication_checks"]] == [None] * 4
+
+
+def test_v2_public_callable_clock_charges_setup_once(public_task, monkeypatch):
     now = [0.0]
     setup = lean._allowlist
 
@@ -1717,14 +2052,14 @@ def test_v2_public_callable_clock_charges_setup_once(v2_task, monkeypatch):
     monkeypatch.setattr(lean, "monotonic", lambda: now[0])
     monkeypatch.setattr(lean, "_allowlist", delayed_setup)
     monkeypatch.setattr(lean, "_positive", exhaust)
-    result = _public_search(v2_task, remaining_budget_sec=lambda: 5.0 - now[0])
+    result = _public_search(public_task, remaining_budget_sec=lambda: 5.0 - now[0])
     assert [row["timeout_sec"] for row in result["launches"]] == [2.0]
     assert result["logical_public_ops_used"] == result["physical_lean_launches"] == 1
     assert result["probes"]["choice_1"] == "TIMEOUT" and now[0] == 5.0
 
 
 @pytest.mark.parametrize("phase", ["_start", "_compile"])
-def test_v2_public_prelaunch_timeout_does_not_count_as_spawn(v2_task, monkeypatch, phase):
+def test_v2_public_prelaunch_timeout_does_not_count_as_spawn(public_task, monkeypatch, phase):
     now = [0.0]
     prepare = getattr(lean, phase)
 
@@ -1738,24 +2073,28 @@ def test_v2_public_prelaunch_timeout_does_not_count_as_spawn(v2_task, monkeypatc
     monkeypatch.setattr(lean, "monotonic", lambda: now[0])
     monkeypatch.setattr(lean, phase, delayed)
     monkeypatch.setattr(lean.kernel, "_sandbox", unexpected_spawn)
-    result = _public_search(v2_task, remaining_budget_sec=1.0)
+    result = _public_search(public_task, remaining_budget_sec=1.0)
     assert result["logical_public_ops_used"] == 1 and result["probes"]["choice_1"] == "TIMEOUT"
     assert result["physical_lean_launches"] == 0 and result["launches"] == []
 
 
-def test_v2_public_elaboration_failure_at_deadline_is_fatal(v2_task, monkeypatch):
+@pytest.mark.parametrize("elapsed,message", [
+    (1.0, "unknown tactic"), (1.125, "unknown tactic"), (1.125, "unknown constant 'bad'"),
+    (1.125, "application type mismatch"), (1.125, "unexpected identifier"), (1.125, "BPRR_INVALID"),
+])
+def test_v2_public_elaboration_failure_at_deadline_is_fatal(public_task, monkeypatch, elapsed, message):
     now = [0.0]
 
     def unknown_tactic(env, goal, body, seconds, **kw):
-        now[0] += seconds
+        now[0] += elapsed
         return dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
-                    proof_start_line=4, exit_code=1, diagnostic="<stdin>:4:2: error: unknown tactic\n")
+                    proof_start_line=4, exit_code=1, diagnostic=f"<stdin>:4:2: error: {message}\n")
 
     monkeypatch.setattr(lean, "monotonic", lambda: now[0])
     monkeypatch.setattr(lean, "_positive", unknown_tactic)
     with pytest.raises(ValueError, match="Public goal or tactic failed to elaborate"):
-        _public_search(v2_task, remaining_budget_sec=1.0)
-    assert now[0] == 1.0
+        _public_search(public_task, remaining_budget_sec=1.0)
+    assert now[0] == elapsed
 
 
 @pytest.mark.parametrize("key,bad", [
@@ -1801,3 +2140,187 @@ def test_zero_protected_modifications_and_only_additive_v2_files():
         "e31f44f7b735388a8377b4423de6751f0d08a68ca63a4525a12b9f1e0e9e754e")
     assert subprocess.check_output(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=a", base], cwd=root, timeout=10) == b""
+
+
+def test_v2_bound_cross_family_ancestry_survives_graph_mutation():
+    a, b = _v2_record("a"), _v2_record("b")
+    b["kappa_regime"] = "HD_EASIER"
+    modules = lean.v1.GATE_A_MODULES
+    move = {module: modules[modules.index(module) + 11] for module in b["footprint"]}
+    b["footprint"] = sorted(move.values())
+    for focal in b["config_key"][2]:
+        focal[1] = move[focal[1]]
+    for pair in b["config_key"][3]:
+        for client in pair:
+            client[0] = move[client[0]]
+    edges = _frame_edges(a, b)
+    edges["aF0"].add("bF0")
+    maps = _frame_maps(edges)
+    graph = {d: list(row) for d, row in maps["ancestors_map"].items()}
+    left, right = _validate_synthetic_frame(a, b, direct_deps_map=edges, ancestors_map=graph)
+    assert left["footprint"].isdisjoint(right["footprint"])
+    assert solver.configs_conflict_v2(left, right, graph)
+    for cfg in (left, right):
+        assert cfg["ancestors_by_decl"].keys() == cfg["decls"]
+        assert all(type(row) is frozenset for row in cfg["ancestors_by_decl"].values())
+        assert type(cfg["ancestors"]) is frozenset
+        assert cfg["ancestors"] == frozenset().union(*(graph[d] for d in cfg["decls"]))
+        with pytest.raises(TypeError):
+            cfg["ancestors_by_decl"][next(iter(cfg["decls"]))] = frozenset()
+    for row in graph.values():
+        row.clear()
+    edges.clear()
+    assert left["ancestors_by_decl"]["aF0"] == {"bF0"}
+    assert solver.configs_conflict_v2(right, left)
+    assert solver.configs_conflict_v2(left, right, graph)
+    assert solver.configs_conflict_v2(left, right, {})
+    outsider = _packing_config("outside")
+    assert not solver.configs_conflict_v2(left, outsider, {})
+    assert solver.configs_conflict_v2(left, outsider, {"aF0": ("outside",)})
+
+    q, maps, active, domains, _ = _fixed_roster()
+    for slot, cfg in zip(("S1:prim:01", "S1:prim:02"), (left, right), strict=True):
+        active[slot], domains[slot] = cfg, [cfg]
+    assert not solver.verify_completion_v2(*maps, active, (), _packing_conflict,
+                                           strata_quotas=q, candidates_by_slot=domains)
+    for method in ("bruteforce", "cpsat", "highs"):
+        result = solver.global_feasible_v2(
+            *maps, {}, (), tuple(active), domains, _packing_conflict, solver=method, strata_quotas=q)
+        assert result.status == "INFEASIBLE"
+    for project in _PACKING_SOLVERS:
+        assert project(active.values(), _packing_conflict, strata_quotas=q).status == "INFEASIBLE"
+
+
+@pytest.mark.parametrize("key", ["direct_deps_map", "ancestors_map"])
+def test_v2_graph_rejects_invalid_members_even_on_non_role_rows(key):
+    record = _v2_record()
+    edges = _frame_edges(record)
+    edges["aF0"].add("unselected")
+    edges["unselected"] = {"leaf"}
+    maps = _frame_maps(edges)
+    row, = _validate_synthetic_frame(record, **maps)
+    assert {"unselected", "leaf"} <= row["ancestors"]
+    for name in ("aF0", "unselected"):
+        for bad in (None, "", "  ", 0, True, [], b"leaf"):
+            broken = {**maps, key: {**maps[key], name: [*maps[key][name], bad]}}
+            with pytest.raises(ValueError, match="nonempty declaration name"):
+                _validate_synthetic_frame(record, **broken)
+    broken = {**maps, key: {**maps[key], "unselected": iter(("leaf",))}}
+    with pytest.raises(ValueError, match="Reusable dependency collection required"):
+        _validate_synthetic_frame(record, **broken)
+
+
+def test_v2_conflict_validates_external_edges_even_when_conflict_already_known():
+    a, b = _packing_config("a"), _packing_config("b")
+    a["ancestors"] = frozenset({"b"})
+    for bad in (iter(()), [None], [""], ["  "], [1]):
+        with pytest.raises(ValueError):
+            solver.configs_conflict_v2(a, b, {"client.b": bad})
+
+
+def test_v2_graph_checks_transitivity_through_known_roles_and_intermediates():
+    record = _v2_record(regime="2")
+    edges = _frame_edges(record)
+    edges["aC3"].add("aC5")
+    maps = _frame_maps(edges)
+    with pytest.raises(ValueError, match="sibling ancestry"):
+        _validate_synthetic_frame(record, **maps)
+    maps["ancestors_map"]["aC3"] -= {"aF1"}
+    with pytest.raises(ValueError, match="Transitive dependency"):
+        _validate_synthetic_frame(record, **maps)
+    for missing in ("direct_deps_map", "ancestors_map"):
+        edges = _frame_edges(record)
+        edges["aC3"].add("middle")
+        edges["middle"] = {"aF1"}
+        maps = _frame_maps(edges)
+        del maps[missing]["middle"]
+        maps["ancestors_map"]["aC3"] -= {"aF1"}
+        with pytest.raises(ValueError, match="Transitive dependency"):
+            _validate_synthetic_frame(record, **maps)
+
+
+@pytest.mark.parametrize("error", ["same_key", "other_key", "retained", "missing_catalog", "floor"])
+def test_v2_stale_pre_loss_roster_rejected_before_deadline_or_exclusion(error):
+    q, maps, active, domains, metadata = _fixed_roster()
+    lost = "S1:seq:1"
+    original = domains[lost][0]
+    domains[lost].append(dict(_packing_config("replacement", tag="1a"), norm_stmts=original["norm_stmts"]))
+    if error == "missing_catalog":
+        del domains["S1:seq:2"]
+    elif error == "floor":
+        active["S2:prim:02"]["kappa_regime"] = "HD_HARDER"  # Catalog agrees, floor fails.
+    else:
+        stale = "S1:seq:2" if error == "retained" else lost
+        active[stale] = dict(active[stale], norm_stmts=frozenset({"other-digest"}))
+        if error == "other_key":
+            active[stale]["config_key"] = "invented"
+    excluded = []
+    before = deepcopy((active, metadata, excluded))
+    for timeout in (0, 30):
+        with pytest.raises(ValueError, match="Invalid or stale pre-loss roster"):
+            solver.replace_disqualified_slots_v2(
+                sampler.M3PRNG(bytes(32)), *maps, active, excluded, {lost: "RES_BUILD_ENV_FAIL"},
+                domains, _packing_conflict, metadata, strata_quotas=q, timeout_sec=timeout)
+        assert (active, metadata, excluded) == before
+
+
+@pytest.mark.parametrize("timeout", [0, 30])
+def test_v2_reserve_records_authoritative_loss_before_draw_budget(timeout):
+    q, maps, active, domains, metadata = _fixed_roster()
+    lost = "S1:seq:1"
+    original = domains[lost][0]
+    active[lost] = dict(original)
+    conflicting = dict(_packing_config("bridge", tag="1a"), norm_stmts=original["norm_stmts"])
+    reserve = _packing_config("reserve", tag="1a")
+    domains[lost].extend([conflicting, reserve])
+    before = deepcopy((active, metadata))
+    excluded = []
+
+    def replace_slot():
+        return solver.replace_disqualified_slots_v2(
+            sampler.M3PRNG(bytes(32)), *maps, active, excluded, {lost: "RES_BUILD_ENV_FAIL"},
+            {s: iter(rows) for s, rows in domains.items()}, _packing_conflict, metadata,
+            solver="bruteforce", strata_quotas=q, timeout_sec=timeout)
+
+    if timeout:
+        replace_slot()
+        assert active[lost] is reserve and metadata[lost]["gen"] == 1
+        assert solver.verify_completion_v2(*maps, active, excluded, _packing_conflict,
+                                           strata_quotas=q, candidates_by_slot=domains)
+    else:
+        with pytest.raises(solver.SolverTimeoutError):
+            replace_slot()
+        assert (active, metadata) == before
+    assert len(excluded) == 1 and excluded[0] is original
+
+
+def test_v2_draw_never_publishes_selection_after_deadline(monkeypatch):
+    q, maps, roster, domains, _ = _fixed_roster()
+    chosen, clock = {}, [0.0]
+
+    class SlowSelector:
+        def unbiased_randbelow(self, stream, n):
+            clock[0] += 1
+            return 0
+
+    monkeypatch.setattr(solver, "monotonic", lambda: clock[0])
+    with pytest.raises(solver.SolverTimeoutError):
+        solver.two_stage_draw_slot_v2(
+            SlowSelector(), "joint_draw_v2:S1", "S1:seq:1", *maps, chosen, (), tuple(roster),
+            domains, _packing_conflict, solver="bruteforce", strata_quotas=q, timeout_sec=1)
+    assert clock[0] == 2 and not chosen
+
+
+def test_v2_witness_work_cap_cannot_be_relaxed(monkeypatch):
+    assert solver.MAX_WITNESS_EVAL_TUPLES == 1_000_000
+    assert signature(solver.build_witness_pool_v2).parameters["max_eval_tuples"].default == 1_000_000
+
+    def unexpected(*args):
+        pytest.fail("Oversized layer reached enumeration")
+
+    monkeypatch.setattr(solver, "_witness_layer", unexpected)
+    with pytest.raises(solver.ExclusionError, match="EXC_BUILD_TIMEOUT"):
+        solver.build_witness_pool_v2(["Nat"] * 7, max_eval_tuples=1_000_000)
+    for limit in (1_000_001, 2_097_152, 0, -1, True, 1.0, None):
+        with pytest.raises(ValueError, match="max_eval_tuples exceeds frozen limit"):
+            solver.build_witness_pool_v2(["Nat"] * 7, max_eval_tuples=limit)

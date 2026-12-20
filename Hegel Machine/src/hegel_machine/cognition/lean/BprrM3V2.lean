@@ -16,6 +16,7 @@ private def nonce := bprrV2Ref% nonce
 private def target := bprrV2Ref% target
 private def reprExpr := bprrV2Ref% reprExpr
 private def localContext := bprrV2Ref% localContext
+private def exactType := bprrV2Ref% exactType
 private def localDecls := bprrV2Ref% localDecls
 private def replayAll := bprrV2Ref% replayAll
 private def checkClosed := bprrV2Ref% checkClosed
@@ -143,6 +144,51 @@ elab "#bprrM3V2TargetDigest " id:ident : command => liftTermElabM do
     ("level_params", toJson (ci.levelParams.map toString)),
     ("is_prop", toJson (← isProp e))]
 
+-- Inspect domains with their original local context. Rebuild from the original
+-- de Bruijn expressions so that deleting a binder changes only the indices
+-- pointing through it, never a later binder's domain or visibility.
+private def deleteHyp (idx seen : Nat) (xs : Array Expr) : Expr → MetaM (Nat × Expr)
+  | .mdata m e => do
+    let (count, body) ← deleteHyp idx seen xs e
+    return (count, .mdata m body)
+  | .forallE n d b bi => do
+    let dom := d.instantiateRev xs
+    let hyp ← if bi == .default then isProp dom else pure false
+    let drop := hyp && seen == idx
+    if drop && b.hasLooseBVar 0 then throwError "BPRR_M3V2_DEPENDENT_HYP_BINDER"
+    let (count, body) ← withLocalDecl n bi dom fun x =>
+      deleteHyp idx (if hyp then seen + 1 else seen) (xs.push x) b
+    return (count, if drop then body.lowerLooseBVars 1 1 else .forallE n d body bi)
+  | e => return (seen, e)
+
+elab "#bprrM3V2CheckMutation " fullId:ident delId:ident idx:num reinsertedId:(ident)? : command =>
+  liftTermElabM do
+    let full ← localInfo fullId
+    let del ← localInfo delId
+    let guardTarget ← localInfo (reinsertedId.getD (mkIdent `M3ReinsertedFull))
+    let original := target full
+    let deleted := target del
+    for e in [original, deleted, target guardTarget] do
+      checkClosed e
+      unless ← isProp e do throwError "BPRR_M3V2_MUTATION_MISMATCH"
+    let (count, derived) ← deleteHyp idx.getNat 0 #[] original
+    if count < 2 then throwError "BPRR_M3V2_HYP_LT2"
+    unless idx.getNat < count && full.levelParams == del.levelParams &&
+        (← exactType derived deleted full.levelParams del.levelParams) do
+      throwError "BPRR_M3V2_MUTATION_MISMATCH"
+    unless full.levelParams == guardTarget.levelParams &&
+        (← exactType (target guardTarget) original guardTarget.levelParams full.levelParams) do
+      throwError "BPRR_M3V2_ORIGINAL_GUARD_MISMATCH"
+    emit "MUTATION" full [
+      ("deleted_name", toJson del.name),
+      ("full_target_repr", toJson (← reprExpr original full.levelParams)),
+      ("full_target_context", ← localContext original),
+      ("deleted_target_repr", toJson (← reprExpr deleted del.levelParams)),
+      ("deleted_target_context", ← localContext deleted),
+      ("deleted_hyp_index", toJson idx.getNat),
+      ("explicit_prop_hyp_count", toJson count),
+      ("level_params", toJson (full.levelParams.map toString))]
+
 elab "#bprrM3V2CheckTermAxioms " id:ident : command => liftTermElabM do
   let ci ← localInfo id
   -- replayAll rejects sorry, unsafe, partial and untrusted axioms in the entire
@@ -165,24 +211,41 @@ private structure Recipe where
   types : Array String := #[]
   instances : Array (String × Expr × Expr) := #[]
 
+private inductive DomainKind where
+  | prop | type0 | higherType | value
+  deriving BEq
+
+private def classifyDomain (d : Expr) : MetaM DomainKind := do
+  match ← whnf d with
+  | .sort .zero => return .prop
+  | .sort (.succ .zero) => return .type0
+  | .sort (.succ _) => return .higherType
+  | _ => return .value
+
 -- Only a leading block of type and instance binders can be specialized.
-private def checkNoLateTypeOrInst : Expr → MetaM Unit
-  | .mdata _ e => checkNoLateTypeOrInst e
-  | .forallE _ d b bi => do
-    if bi == .instImplicit || d.consumeMData.isType then
+private def checkNoLateTypeOrInst (xs : Array Expr) : Expr → MetaM Unit
+  | .mdata _ e => checkNoLateTypeOrInst xs e
+  | .forallE n d b bi => do
+    let dom := d.instantiateRev xs
+    let kind ← classifyDomain dom
+    if bi == .instImplicit || kind == .type0 || kind == .higherType then
       throwError "BPRR_M3V2_INTERLEAVED_TYPE_OR_INST_BINDER"
-    checkNoLateTypeOrInst b
+    withLocalDecl n bi dom fun x => checkNoLateTypeOrInst (xs.push x) b
   | _ => pure ()
 
 -- Count before searching so a failed earlier class cannot mask a malformed request.
-private def carrierCount : Expr → MetaM Nat
-  | .mdata _ e => carrierCount e
-  | .forallE _ d b bi => do
-    if bi == .instImplicit then return ← carrierCount b
-    if d.consumeMData.isType0 then return 1 + (← carrierCount b)
-    if d.consumeMData.isType then throwError "BPRR_M3V2_UNSUPPORTED_SORT"
-    checkNoLateTypeOrInst b
-    return 0
+private def carrierCount (xs : Array Expr) : Expr → MetaM Nat
+  | .mdata _ e => carrierCount xs e
+  | .forallE n d b bi => do
+    let dom := d.instantiateRev xs
+    withLocalDecl n bi dom fun x => do
+      if bi == .instImplicit then return ← carrierCount (xs.push x) b
+      match ← classifyDomain dom with
+      | .type0 => return 1 + (← carrierCount (xs.push x) b)
+      | .higherType => throwError "BPRR_M3V2_UNSUPPORTED_SORT"
+      | .prop | .value =>
+        checkNoLateTypeOrInst (xs.push x) b
+        return 0
   | _ => return 0
 
 /-- Search the product in carrier order, pruning a prefix exactly when an
@@ -190,9 +253,9 @@ private def carrierCount : Expr → MetaM Nat
     including earlier dictionaries, before synthesizing a dependent class. -/
 private def choose (r : Recipe) : Expr → MetaM (Option Recipe)
   | .mdata _ e => choose r e
-  | .forallE _ d b bi => do
+  | .forallE n d b bi => do
+    let type := d.instantiateRev r.values
     if bi == .instImplicit then
-      let type := d.instantiateRev r.values
       checkClosed type
       let some inst ← synthInstance? type | return none
       let value ← instantiateMVars inst
@@ -203,14 +266,15 @@ private def choose (r : Recipe) : Expr → MetaM (Option Recipe)
       return ← choose { r with
         values := r.values.push value, arguments := r.arguments.push id
         instances := r.instances.push (id, type, value) } b
-    if !d.consumeMData.isType0 then
-      if d.consumeMData.isType then throwError "BPRR_M3V2_UNSUPPORTED_SORT"
-      checkNoLateTypeOrInst b
+    let kind ← classifyDomain type
+    if kind == .higherType then throwError "BPRR_M3V2_UNSUPPORTED_SORT"
+    if kind != .type0 then
+      withLocalDecl n bi type fun x => checkNoLateTypeOrInst (r.values.push x) b
       return some r
     for c in carriers do
       unless (← getEnv).contains c.toName do continue
       let value := mkConst c.toName
-      unless ← isDefEq (← inferType value) d.consumeMData do throwError "BPRR_M3V2_BAD_CARRIER"
+      unless ← isDefEq (← inferType value) type do throwError "BPRR_M3V2_BAD_CARRIER"
       if let some result ← choose { r with
           values := r.values.push value, arguments := r.arguments.push c
           types := r.types.push c } b then
@@ -224,7 +288,7 @@ elab "#bprrM3V2Carrier " id:ident count:num : command => liftTermElabM do
   let ci ← localInfo id
   let e := (target ci).instantiateLevelParams ci.levelParams (ci.levelParams.map fun _ => .zero)
   checkClosed e
-  unless (← carrierCount e) == count.getNat do throwError "BPRR_M3V2_BAD_CARRIER_COUNT"
+  unless (← carrierCount #[] e) == count.getNat do throwError "BPRR_M3V2_BAD_CARRIER_COUNT"
   let env ← getEnv
   let missing := carriers.filter fun c => !env.contains c.toName
   let result ← choose {} e
