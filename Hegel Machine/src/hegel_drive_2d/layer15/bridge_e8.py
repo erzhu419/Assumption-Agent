@@ -243,7 +243,7 @@ def _admissible(bank, index, rear_observed=True):
     step_vel = step_dist / DT
     lim = SHIELD.limits
     if bank.shortlist is not None and int(index) == int(bank.base):
-        return bool(c["nc"][index] >= .5 and c["dac"][index] >= .2 and step_vel.max() <= lim.max_speed)
+        return bool(c["nc"][index] >= .5 and step_vel.max() <= lim.max_speed)
     if not (c["nc"][index] >= .9 and c["dac"][index] >= .5 and c["ttc"][index] >= .5):
         return False
     if bank.shortlist is not None and int(index) != int(bank.base):

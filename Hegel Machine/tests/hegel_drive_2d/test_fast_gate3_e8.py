@@ -743,7 +743,7 @@ def test_balanced_fit_never_indexes_lockbox_labels(monkeypatch):
     roots = [dict(token=str(i), parent_trip=str(i), weight=1., split=role)
              for i, role in enumerate(["train_discovery"]*30 + ["train_bridge"]*8 + ["train_lockbox"]*4)]
     raw = _wote()
-    raw["sim_rewards"][0, 1] = .1  # A is outside the shield but remains the reference.
+    raw["sim_rewards"][0, 0] = .1  # A is outside the shield (catastrophic NC < 0.5) but remains the reference.
     gt = features.extract_gt_predecision_features(_cache())
     data = dict(gt_keys=np.array(list(gt)), gt=np.tile(list(gt.values()), (len(roots), 1)),
                 **{k: np.stack([v]*len(roots)) for k, v in raw.items()})
