@@ -4,6 +4,7 @@ import json
 import os
 from collections import Counter
 from dataclasses import asdict, replace
+from fractions import Fraction
 from hashlib import sha256
 from itertools import product
 from math import nextafter
@@ -1002,19 +1003,23 @@ def test_interrupted_dispatch_preserves_verified_committed_prefix(dirs):
     committed = store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
     assert [r.paid_amount for r in committed] == [6.0, 6.0]
     store._hook = _interrupt_at("dispatch.primary.after_replace")
-    with pytest.raises(_Interrupted):
+    with pytest.raises(_Interrupted, match="dispatch.primary.after_replace"):
         _dispatch(store, "B")
+    cold = m3.M3SettlementStore(*dirs, route_registry=store.route_registry)
     for expected in ((), slots):
         recovered = m3.recover_settlement_state(*dirs, expected_routes=expected)
+        assert store.state == cold.state == recovered
         assert recovered.status == TxState.UNRESOLVED and recovered.blocks_confirmation
-        assert recovered.blocks_redispatch and recovered.records == committed
+        assert recovered.blocks_redispatch and not recovered.action_scoring_authorized
+        assert recovered.records == recovered.durable_records == committed
         assert recovered.paid_queries == {"q_F1_A1": 2.0, "q_F1_A2": 4.0}
         assert recovered.published_routes == {b.route_id for b in slots}
         prior, suffix = recovered.attempts
         assert prior.attempt_id == attempt and prior.status is None
         assert suffix.attempt_id == "attempt_B" and suffix.status == AttemptStatus.UNRESOLVED
-    with pytest.raises(JournalConflictError):
-        _dispatch(m3.M3SettlementStore(*dirs), "C")
+    for handle in (store, cold):
+        with pytest.raises(JournalConflictError):
+            _dispatch(handle, "C")
 
 
 @pytest.mark.parametrize("boundary", ["halt.primary.after_file_fsync", "halt.primary.after_replace"])
@@ -1896,6 +1901,7 @@ def test_completion_must_fit_observed_phase_and_action_durations():
         _assert_rule(dict(row, **changes), halt)
     _assert_rule(_installed(wall_seconds=3.), halt)
     _assert_rule(_rejected(verification_sec=3., wall_seconds=3.5), halt)
+    _assert_rule(_rejected(preflight_sec=1e308, install_sec=1e308), halt)
     epoch_two = dict(row, epoch_id=2, pub_slot_0_complete_sec=614.1, pub_slot_1_complete_sec=615.)
     assert m3.validate_action_clock_monotonicity(epoch_two) == (True, [])
     for changes in (dict(pub_slot_0_complete_sec=614.), dict(wall_seconds=13.9)):
@@ -1920,6 +1926,59 @@ def test_phase_roundoff_cannot_hide_early_slot_or_wall(phases):
     _assert_rule(_rejected(**phases, wall_seconds=13.1), Rule.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED, 0.)
     _assert_rule(_rejected(**phases, wall_seconds=early), halt)
     _assert_rule(_installed(**phases, pub_slot_0_complete_sec=early), halt)
+
+
+@pytest.mark.parametrize("epoch,cutoff", [(1, 600.), (2, 1201.)])
+@pytest.mark.parametrize("gap", [0., 2**-45, 2**-44])
+def test_exact_phase_bound_at_deadline_in_host_and_public_replay(epoch, cutoff, gap):
+    value = 100. + gap
+    row = _installed(epoch_id=epoch, transport_sec=value, postflight_quota_sec=value,
+                     verification_sec=399., wall_seconds=600.,
+                     pub_slot_0_complete_sec=cutoff, pub_slot_1_complete_sec=cutoff)
+    context = dict(query_specs=PRIMARY_SPECS)
+    if epoch == 2:
+        # Regime 3b has one short query that already expired in epoch one.
+        row.update(pub_slot_0_route_id="route_B", pub_slot_0_value=18., pub_slot_0_paid=0.,
+                   pub_slot_0_disposition="EXPIRED_QUERY_DEADLINE", pub_slot_1_route_id="route_B2",
+                   pub_slot_1_value=2., pub_slot_1_paid=2., U=2.)
+        context = dict(is_primary=False, epoch_action_cutoff=cutoff, query_specs={
+            "route_B": ("q_B_short", 18., 0., 600.), "route_B2": ("q_B_long", 2., 0., 1201.)})
+    lower, strict = m3._publication_lower_bound(row)
+    assert lower - 600 == 2 * Fraction(gap) - Fraction(3, 2**46) and not strict
+    rule = (Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT if gap else
+            Rule.RULE_9_INSTALLED_PAID_COMPLETED)
+    utility = None if gap else row["U"]
+    _assert_rule(row, rule, utility, **context)
+    public = json.loads(json.dumps(m3.project_public_action_row(row, epoch_id=epoch)))
+    # Also exercise public recomputation independent of the host's attestation.
+    public["runtime_invariance_ok"] = True
+    replay = m3.classify_public_action_row(public, **context)
+    assert (replay["rule_class"], replay["scored_utility"]) == (rule, utility)
+    if gap:
+        assert replay["reasons"] == ["CLOCK_BEFORE_PUBLICATION", "CLOCK_EXCEEDS_WALL_TIME"]
+
+
+@pytest.mark.parametrize("epoch,cutoff", [(1, 600.), (2, 1201.)])
+def test_phase_midpoint_at_deadline_requires_attainable_equality(epoch, cutoff):
+    # Both lower endpoints equal 600 exactly. Only the first has all-even phases.
+    closed = dict(transport_sec=100. + 2**-44, postflight_quota_sec=100.,
+                  preflight_sec=130., install_sec=130., verification_sec=139.)
+    opened = dict(transport_sec=100. + 3 * 2**-46, postflight_quota_sec=100., verification_sec=399.)
+    for phases, strict in ((closed, False), (opened, True)):
+        assert m3._publication_lower_bound(phases) == (Fraction(600), strict)
+        for field, value, reason in (("pub_slot_0_complete_sec", cutoff, "CLOCK_BEFORE_PUBLICATION"),
+                                     ("wall_seconds", 600., "CLOCK_EXCEEDS_WALL_TIME")):
+            event = dict(phases, epoch_id=epoch, **{field: value})
+            assert m3.validate_action_clock_monotonicity(event) == (not strict, [reason] if strict else [])
+
+
+def test_epoch_two_wall_covers_upward_rounded_deadline():
+    local = nextafter(600., 0.)
+    assert 601. + local == 1201.
+    wall, slot = m3._action_times(Fraction(local), 601.)
+    assert (wall, slot) == (600., 1201.)
+    event = dict(epoch_id=2, pub_slot_0_complete_sec=slot, wall_seconds=local)
+    assert m3.validate_action_clock_monotonicity(event) == (False, ["CLOCK_EXCEEDS_WALL_TIME"])
 
 
 def test_dispatch_counts_required_for_classification_and_pause():

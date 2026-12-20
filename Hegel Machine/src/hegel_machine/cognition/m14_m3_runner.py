@@ -14,7 +14,7 @@ from functools import lru_cache
 from hashlib import sha256
 from itertools import permutations
 import json
-from math import fsum, isfinite
+from math import fsum, isfinite, nextafter
 import os
 from pathlib import Path
 import re
@@ -460,8 +460,17 @@ def select_m3_action(controller, actions, *, available_resources=_PLAN.caps,
         selected = next((key for key in order if key in scores), "stop")
     else:
         selected = min(scores, key=lambda k: (-scores[k], order.index(k)), default="stop")
-    seconds = timer() - start
-    ok = _runtime_ok(seconds)
+    end = timer()
+    seconds = None
+    ok = settlement._number(start) and settlement._number(end) and end >= start
+    if ok:
+        exact_select = Fraction(end) - Fraction(start)
+        ok = exact_select <= Fraction(DECISION_SLICE_SEC)
+        try:
+            seconds = settlement._deadline_preserving_float(exact_select, (DECISION_SLICE_SEC,))
+        except OverflowError:
+            # Finite readings at opposite extremes can have no finite float difference.
+            ok = False
     decision = dict(selected=selected if ok and selected != "stop" else "STOP",
                     scores=scores, actual_select_sec=seconds, runtime_invariance_ok=ok,
                     halt_study=not ok)
@@ -544,6 +553,9 @@ class M3ActionClock:
     def phases(self):
         """Round each exact phase total once, regardless of intermediate ticks."""
         return {phase: float(duration) for phase, duration in self._phases.items()}
+
+    def exact_phase(self, name) -> Fraction:
+        return self._phases[name]
 
     def advance(self, phase, seconds):
         """Add explicit synthetic time, independent of the running timer."""
@@ -630,20 +642,41 @@ class M3ActionClock:
         self._publication += 1
         return self.exact_elapsed_action_sec
 
-    def remaining_budget_sec(self, cutoff_sec):
+    def _exact_elapsed_at_last(self) -> Fraction:
+        measured = Fraction() if self._origin is None else self._last - self._origin
+        return Fraction(DECISION_SLICE_SEC) + self._injected + measured
+
+    @staticmethod
+    def _float_floor(value: Fraction) -> float:
+        if value <= 0:
+            return 0.0
+        result = float(value)
+        return nextafter(result, 0.0) if Fraction(result) > value else result
+
+    def exact_remaining_budget_sec(self, cutoff_sec, *, sample: bool = True) -> Fraction:
         _offline()
         if not isfinite(cutoff_sec):
             raise ValueError("Invalid deadline")
-        return max(0.0, cutoff_sec - self.t_action)
+        elapsed = self.exact_elapsed_action_sec if sample else self._exact_elapsed_at_last()
+        return max(Fraction(), Fraction(cutoff_sec) - (Fraction(self.epoch_start_sec) + elapsed))
+
+    def remaining_budget_sec(self, cutoff_sec):
+        return self._float_floor(self.exact_remaining_budget_sec(cutoff_sec))
+
+    def exact_provider_timeout_sec(self, cutoff_sec, *, sample: bool = True) -> Fraction:
+        return min(Fraction(MAX_PROVIDER_TIMEOUT_SEC),
+                   self.exact_remaining_budget_sec(cutoff_sec, sample=sample))
 
     def provider_timeout_sec(self, cutoff_sec):
-        return min(MAX_PROVIDER_TIMEOUT_SEC, self.remaining_budget_sec(cutoff_sec))
+        return self._float_floor(self.exact_provider_timeout_sec(cutoff_sec))
 
     def lean_timeout_sec(self, cutoff_sec):
-        return min(MAX_PRIVATE_LEAN_OP_TIMEOUT_SEC, self.remaining_budget_sec(cutoff_sec))
+        return self._float_floor(min(Fraction(MAX_PRIVATE_LEAN_OP_TIMEOUT_SEC),
+                                     self.exact_remaining_budget_sec(cutoff_sec)))
 
     def enum_op_timeout_sec(self, cutoff_sec):
-        return min(MAX_PUBLIC_ENUM_OP_TIMEOUT_SEC, self.remaining_budget_sec(cutoff_sec))
+        return self._float_floor(min(Fraction(MAX_PUBLIC_ENUM_OP_TIMEOUT_SEC),
+                                     self.exact_remaining_budget_sec(cutoff_sec)))
 
 
 @dataclass(frozen=True)
@@ -780,11 +813,16 @@ def _enum_search(view, sizes, caps, clock, cutoff, *, binders, points, replay):
 
     def probe(prelude, goal, concrete=None):
         nonlocal used
-        timeout = min(clock.enum_op_timeout_sec(cutoff), MAX_PROVIDER_TIMEOUT_SEC - clock.phases["transport"])
-        if used >= MAX_PUBLIC_ENUM_OPS or timeout <= 0:
+        exact_timeout = min(
+            Fraction(MAX_PUBLIC_ENUM_OP_TIMEOUT_SEC),
+            clock.exact_remaining_budget_sec(cutoff),
+            max(Fraction(), Fraction(MAX_PROVIDER_TIMEOUT_SEC) - clock.exact_phase("transport")),
+        )
+        if used >= MAX_PUBLIC_ENUM_OPS or exact_timeout <= 0:
             return "NON_VIABLE"
         used += 1
-        return replay(prelude, preamble, tactic, goal, timeout, concrete=concrete)
+        return replay(prelude, preamble, tactic, goal, clock._float_floor(exact_timeout),
+                      concrete=concrete)
 
     for key in _CHOICES:
         guard = menu[key]
@@ -1004,13 +1042,15 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
                                    tactic, goal, seconds, concrete=concrete)
     evidence = dict(public_ops_used=0, enum_pub_cex_pruned_count=0, public_abstentions=0)
     with clock.meter("transport"):
-        limit = clock.provider_timeout_sec(cutoff)
+        # Capture the exact remaining budget at the transport phase origin so the
+        # budget read neither advances nor double-counts transport duration.
+        exact_limit = clock.exact_provider_timeout_sec(cutoff, sample=False)
         if invalid_claim or view is None:
             response = None
         elif enumerated:
             response, evidence = _enum_search(view, fork.guard_ast_nodes, caps, clock, cutoff,
                                               binders=binders, points=points, replay=replay)
-        elif limit > 0:
+        elif exact_limit > 0:
             response = proposer(view, prompt)
         else:
             response = None
@@ -1018,7 +1058,9 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
         _offline()
         if view is not None and serialize_blind_prompt(view) != (prompt, digest):
             _halt("Proposer mutated public projection")
-        timed_out = not enumerated and clock.phases["transport"] > limit
+        # Keep the exact decision in timed_out. Rounding transport_sec upward
+        # independently could make the phase incompatible with wall_seconds.
+        timed_out = not enumerated and clock.exact_phase("transport") > exact_limit
         try:
             size = len(_canonical_bytes(response)) if response is not None else 0
         except (ValueError, TypeError):
@@ -1054,7 +1096,7 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
             dispositions = _epoch_dispositions(store, epoch)
     # A model mock has one *simulated* call and a synthetic positive usage field
     # for the frozen classifier. No provider or ledger is ever contacted.
-    calls = int(not enumerated and not invalid_claim and view is not None and limit > 0)
+    calls = int(not enumerated and not invalid_claim and view is not None and exact_limit > 0)
     private = PRIVATE_OPS if calls or gate else 0
     ops = private + evidence["public_ops_used"]
     wall = clock.elapsed_action_sec

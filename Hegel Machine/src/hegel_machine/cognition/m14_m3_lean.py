@@ -245,14 +245,21 @@ _RUNTIME_SEARCH = re.compile(
     r"(?:std::)?bad_alloc\b|segmentation fault\b|core dumped\b|bus error\b|"
     r"out of stack\b|stack overflow\b|fatal error\b|sig(?:kill|segv|abrt|term)\b)",
     re.IGNORECASE)
+_UNAMBIGUOUS_RUNTIME = re.compile(
+    r"^(?:bwrap:|llvm error:|libc\+\+abi:|internal panic\b|segmentation fault\b|"
+    r"bus error\b|core dumped\b|std::bad_alloc\b)",
+    re.IGNORECASE)
 _GOAL_BINDERS = re.compile(r"(?:[^\s:]+\s+)+:")
+_LEAN_CONTINUATION = re.compile(
+    r"⊢|\|-|case |context:|note:|"
+    r"(?:has type|but is expected to have type|argument|function expected at|with|where)\b")
 _HEARTBEAT_TIMEOUT = re.compile(r"\(deterministic\) timeout at .*maximum number of heartbeats\b")
 
 
 def _diagnostic_evidence(stdout: str, stderr: str = "") -> str | None:
     """Read Lean error headers and standalone process reports, ignoring proof text."""
     evidence = None
-    for stream, is_stderr in ((stdout, False), (stderr, True)):
+    for stream in (stdout, stderr):
         in_located = False
         for line in stream.splitlines():
             located = _ERROR.fullmatch(line)
@@ -266,17 +273,18 @@ def _diagnostic_evidence(stdout: str, stderr: str = "") -> str | None:
                 elif header and evidence is None:
                     evidence = "lean_rejected"
                 continue
-            indented = bool(line) and line[0].isspace()
-            if in_located and indented:
-                # Lean indents printed terms/goals inside a located diagnostic on either stream.
-                continue
-            text = line.strip() if is_stderr else line.rstrip()
+            text = line.strip()
             if not text:
-                continue
-            if not indented:
                 in_located = False
-            if not _GOAL_BINDERS.match(text) and (
-                    _PROCESS_LINE.match(text) or (not indented and _RUNTIME_SEARCH.search(text))):
+                continue
+            if _UNAMBIGUOUS_RUNTIME.match(text):
+                return "lean_infra_error"
+            # Printed terms and unindented goals can contain runtime names as identifiers.
+            if in_located and (line[0].isspace() or _GOAL_BINDERS.match(text)
+                               or _LEAN_CONTINUATION.match(text)):
+                continue
+            in_located = False
+            if _PROCESS_LINE.match(text) or _RUNTIME_SEARCH.search(text):
                 return "lean_infra_error"
     return evidence
 
@@ -497,6 +505,7 @@ def _attributed(receipt: dict, body: str, edited_span: EditSpan,
     if (receipt.get("ok") is not False or receipt.get("timed_out") is not False
             or receipt.get("reason") != "lean_rejected" or receipt.get("exit_code") != 1
             or receipt.get("target_verified") is not True
+            or lean_infra_error(receipt)
             or type(receipt.get("proof_start_line")) is not int or receipt["proof_start_line"] < 1
             or type(receipt.get("diagnostic")) is not str
             or not isinstance(edited_span, tuple) or len(edited_span) != 4

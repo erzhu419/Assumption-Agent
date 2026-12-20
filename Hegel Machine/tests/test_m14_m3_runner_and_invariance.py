@@ -167,12 +167,18 @@ _HEARTBEAT = "(deterministic) timeout at 'whnf', maximum number of heartbeats (2
     (1, "unknown identifier 'step_bound'", "", False, "lean_rejected"),
     (1, "unknown identifier 'heartbeat_bound'", "", False, "lean_rejected"),
     (1, "unsolved goals\nheartbeat_limit : Nat\n⊢ False", "", False, "lean_rejected"),
+    (1, "unsolved goals\nx bad_alloc : Nat\nh : x ≤ bad_alloc\nhx : 0 < x\n⊢ 0 < bad_alloc",
+     "", False, "lean_rejected"),
+    (1, "", "<stdin>:4:1: error: unsolved goals\ncase sigterm\nx sigterm : Nat\n⊢ x ≤ sigterm",
+     False, "lean_rejected"),
     *[(1, f"type mismatch\n  {expr}\nhas type\n  Nat : Type\nbut is expected to have type\n  Bool : Type",
        "", False, "lean_rejected") for expr in ("oom", "panic", "sandbox", "killed", "heartbeat")],
     (1, _HEARTBEAT, "", False, "timeout"),
     (1, "", "<stdin>:4:1: error: " + _HEARTBEAT, False, "timeout"),
     (137, "", "<stdin>:4:1: error: " + _HEARTBEAT, False, "lean_infra_error"),
     (1, _HEARTBEAT, "bwrap: failed", False, "lean_infra_error"),
+    (1, _HEARTBEAT, "  LLVM ERROR: out of memory\n", False, "lean_infra_error"),
+    (1, "type mismatch", "  libc++abi: terminating due to std::bad_alloc\n", False, "lean_infra_error"),
     (-9, "", "", True, "timeout"),
     (-9, "", "bwrap: failed", True, "lean_infra_error"),
     (137, "", "", False, "lean_infra_error"),
@@ -203,7 +209,7 @@ def test_private_exit_evidence_and_public_replay(layer, code, message, stderr, m
         row.update(status=AttemptStatus.ATTEMPTED, violations=["lean_infra_error"])
     host = m._classify(row, context={"query_specs": PRIMARY_SPECS}, enumerated=False)
     public = settlement.project_public_action_row(host)
-    replay = settlement.classify_public_action_row(public, query_specs=PRIMARY_SPECS)
+    replay = settlement.classify_public_action_row(json.loads(json.dumps(public)), query_specs=PRIMARY_SPECS)
     for result in (host, replay):
         assert result["rule_class"] == expected
         assert result["halt_study"] is (reason == "lean_infra_error")
@@ -231,6 +237,46 @@ def _check_deadline_replay(store, row, context, expected_time, expected_paid):
 
 
 class TestRealLean:
+    @pytest.mark.parametrize("gap,budget_gap", [
+        (0., 0.), (2**-47, 0.), (2**-46, 0.), (0., 2**-47),
+    ])
+    def test_transport_limit_before_rounding(self, admitted_primary, tmp_path, monkeypatch, gap, budget_gap):
+        fork, proof, q, gate = admitted_primary
+        now = 1. - gap
+        clock = m.M3ActionClock(timer=lambda: now)
+        store = _store(tmp_path, clock)
+        if budget_gap:
+            # The remaining budget itself can round up to the 120 s cap.
+            clock.advance("preflight", 479.)
+            clock.advance("preflight", budget_gap)
+        assert clock.exact_provider_timeout_sec(600.) == 120 - Fraction(budget_gap)
+
+        def propose(view, prompt):
+            nonlocal now
+            now = 121.
+            return _submit(proof)(view, prompt)
+
+        monkeypatch.setattr(lean, "verify_m3_16op_admission", lambda *args, **kw: gate)
+        row = m.execute_arm_blind_action(fork, propose, store, clock, absence_qualification=q, **_launch())
+        assert clock.exact_phase("transport") == 120 + Fraction(gap)
+        assert row["transport_sec"] == float(120 + Fraction(gap))
+        timeout = bool(gap or budget_gap)
+        rule = (settlement.ReceiptRuleClass.RULE_5_MEASURED_TIMEOUT_COMPLETED if timeout else
+                settlement.ReceiptRuleClass.RULE_9_INSTALLED_PAID_COMPLETED)
+        assert row["actual_lean_checks"] == (0 if timeout else 16)
+        if timeout:
+            assert store.state.attempts[-1].rule_class == rule and not store.state.records
+        else:
+            assert sum(r.paid_amount for r in store.state.records) == 24.
+        routes, queries = m._primary_routes(fork)
+        specs = {(slot, routes[i].route_id): queries[routes[i].query_id]
+                 for slot, i in zip(m._SLOTS, fork.client_order, strict=True)}
+        public = json.loads(json.dumps(settlement.project_public_action_row(row)))
+        assert row["timed_out"] is public["timed_out"] is timeout
+        for result in (row, settlement.classify_public_action_row(public, query_specs=specs)):
+            assert result["rule_class"] == rule and not result["halt_study"]
+            assert result["scored_utility"] == (0. if timeout else 24.)
+
     @pytest.mark.parametrize("overrun", [0., 2**-44])
     def test_primary_exact_deadline_through_public_replay(self, admitted_primary, tmp_path, monkeypatch, overrun):
         fork, proof, q, gate = admitted_primary
@@ -1164,6 +1210,36 @@ def test_launch_evidence_is_mandatory_and_threads_are_consumed_once(lean_pair, t
         assert exc.value.classification["halt_study"]
 
 
+@pytest.mark.parametrize("gap", [0., 2**-53, 2**-52])
+def test_selection_slice_before_rounding(gap):
+    readings = (1. - gap, 2.)
+    pick = m.select_m3_action(F, {"action_0": 24., "action_1": 12.}, timer=iter(readings).__next__)
+    assert pick["runtime_invariance_ok"] is (not gap)
+    assert pick["halt_study"] is bool(gap)
+    timer = iter((*readings, 3., 3.)).__next__
+    if gap:
+        assert pick["selected"] == "STOP" and pick["rule_class"] == RULE1
+        assert pick["actual_select_sec"] == nextafter(1., inf)
+        with pytest.raises(RuntimeError, match="slice") as exc:
+            _trajectory("1a", F, timer=timer)
+        assert exc.value.classification["rule_class"] == RULE1
+        assert exc.value.classification["scored_utility"] is None
+    else:
+        assert pick["selected"] == "action_0" and pick["actual_select_sec"] == 1.
+        row = _trajectory("1a", F, timer=timer)
+        assert row["step_1_action"] == "A" and row["step_1_actual_select_sec"] == 1.
+
+
+@pytest.mark.parametrize("readings", [
+    (float("nan"), 1.), (1., inf), (2., 1.), (False, 1.), (-1e308, 1e308),
+])
+def test_invalid_selection_clock_halts(readings):
+    pick = m.select_m3_action(F, {"A": 24.}, timer=iter(readings).__next__)
+    assert pick["selected"] == "STOP" and pick["rule_class"] == RULE1
+    assert pick["halt_study"] and not pick["runtime_invariance_ok"]
+    assert pick["actual_select_sec"] is None
+
+
 def test_runtime_overrun_halts_early(tmp_path):
     for delay in (1.0, 1.001):
         pick = m.select_m3_action(F, {"A": 24}, timer=iter((0., delay)).__next__)
@@ -1673,7 +1749,8 @@ def test_call_ceilings_are_tied_to_exact_roster():
         m.verify_unshared_call_ceilings(counts | {"1a": 7, "1b": 9})
 
 
-@pytest.mark.parametrize("regime,ceiling", zip(m.SEQUENTIAL_REGIMES, [35., 34., 30., 44., 42., 23.5, 36., 0.]))
+@pytest.mark.parametrize("regime,ceiling", tuple(zip(
+    m.SEQUENTIAL_REGIMES, [35., 34., 30., 44., 42., 23.5, 36., 0.])))
 def test_exact_oracle_clean_ceiling(regime, ceiling):
     result = m.exact_small_oracle_clean_ceiling(m.build_sequential_family_spec("S001", "S1", regime))
     assert result["mode"] == "CLEAN_CEILING" and result["llm_calls"] == 0 and result["U"] == ceiling
@@ -2082,4 +2159,38 @@ def test_shared_raw_timer_store_meters_install_to_settle_handoff(tmp_path):
     assert sum(r.paid_amount for r in reopened.records) == 0.0
     demands = family.demands(601.0, attempted={"A"}, installed={"A"}, paid=reopened.paid_queries)
     assert m._decision(family.arm, demands, m._priority(family), None)[0] == "B"
+
+
+def test_transport_budget_origin_and_conservative_subprocess_clamps():
+    from fractions import Fraction
+    # P1-01: sampling budget at the transport phase origin avoids double-counting.
+    ticks = iter([0.0, 589.0, 589.0, 598.875])
+    clock = m.M3ActionClock(timer=ticks.__next__)
+    with clock.meter("preflight"):
+        pass
+    with clock.meter("transport"):
+        limit = clock.exact_provider_timeout_sec(600.0, sample=False)
+    assert limit == Fraction(10) and clock.exact_phase("transport") == Fraction(9875, 1000)
+    assert not (clock.exact_phase("transport") > limit)
+
+    # P1-02: subprocess timeout clamps round conservatively downward, never above exact budget.
+    for elapsed_target, expected_exact in [
+        (Fraction(589) + Fraction(1, 2**50), Fraction(10) - Fraction(1, 2**50)),
+        (Fraction(574) + Fraction(1, 2**49), Fraction(25) - Fraction(1, 2**49)),
+    ]:
+        c = m.M3ActionClock(timer=lambda: 0.0)
+        c._phases["preflight"] += elapsed_target
+        c._injected += elapsed_target
+        assert c.exact_remaining_budget_sec(600.0) == expected_exact
+        assert Fraction(c.remaining_budget_sec(600.0)) <= expected_exact
+        assert Fraction(c.lean_timeout_sec(600.0)) <= expected_exact
+        assert Fraction(c.enum_op_timeout_sec(600.0)) <= expected_exact
+
+    # P1-02: enumeration retains a positive 2^-47 cumulative remainder even when float(transport)==120.0.
+    c_enum = m.M3ActionClock(timer=lambda: 0.0)
+    c_enum._phases["transport"] += Fraction(120) - Fraction(1, 2**47)
+    c_enum._injected += Fraction(120) - Fraction(1, 2**47)
+    assert c_enum.phases["transport"] == 120.0
+    rem = Fraction(m.MAX_PROVIDER_TIMEOUT_SEC) - c_enum.exact_phase("transport")
+    assert rem == Fraction(1, 2**47) and c_enum._float_floor(rem) > 0.0
 

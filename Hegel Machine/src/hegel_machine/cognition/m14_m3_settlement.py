@@ -19,6 +19,7 @@ from math import fsum, inf, isfinite, nextafter, ulp
 import os
 from pathlib import Path
 import re
+from sys import float_info
 from time import monotonic
 from types import MappingProxyType
 from typing import Any
@@ -55,6 +56,8 @@ EPOCH1_CUTOFF_SEC = 600.0
 EPOCH2_START_SEC = 601.0
 EPOCH2_CUTOFF_SEC = 1201.0
 DECISION_SLICE_SEC = 1.0
+_ACTION_DEADLINES = (PRIMARY_DEADLINE_SEC, EPOCH1_CUTOFF_SEC, EPOCH2_CUTOFF_SEC)
+_CLOCK_OVERFLOW = Fraction(float_info.max) + Fraction(ulp(float_info.max)) / 2
 _SLOTS = ("pub_slot_0", "pub_slot_1")
 _SHA256 = re.compile("[0-9a-f]{64}")
 Row = Mapping[str, Any]
@@ -230,10 +233,10 @@ def _deadline_preserving_float(exact_val: Fraction, deadlines: Iterable[float]) 
 
 def _action_times(exact_elapsed: Fraction, offset: float, query_deadlines=()) -> tuple[float, float]:
     """Round the absolute timestamp once and keep it inside the exported wall time."""
-    deadlines = (PRIMARY_DEADLINE_SEC, EPOCH1_CUTOFF_SEC, EPOCH2_CUTOFF_SEC, *query_deadlines)
+    deadlines = (*_ACTION_DEADLINES, *query_deadlines)
     complete = _deadline_preserving_float(Fraction(offset) + exact_elapsed, deadlines)
     elapsed = float(exact_elapsed)
-    if offset + elapsed < complete:
+    if Fraction(offset) + Fraction(elapsed) < Fraction(complete):
         elapsed = complete - offset
     return elapsed, complete
 
@@ -862,7 +865,8 @@ class M3SettlementStore:
             if (old.attempt_id == attempt_id or old.action_key == action_key
                     or (old.family_id, old.trajectory_id) != (family_id, trajectory_id)):
                 raise JournalConflictError("Repeated dispatch or wrong trajectory")
-        self._persist_attempts((*self.state.attempts, attempt), "dispatch")
+        with self._recover_on_write_failure():
+            self._persist_attempts((*self.state.attempts, attempt), "dispatch")
         self._active_attempt = self._last_dispatch = attempt_id
 
     def _pending_attempt(self, attempt_id):
@@ -916,8 +920,8 @@ class M3SettlementStore:
                     self.state = recovered
 
     @contextmanager
-    def _publishing_pair(self):
-        """A failed write may already have renamed a P2b or completion copy."""
+    def _recover_on_write_failure(self):
+        """A failed write may already have renamed a dispatch, P2b or completion copy."""
         try:
             yield
         except Exception:
@@ -939,7 +943,7 @@ class M3SettlementStore:
         attempt = self.state.attempts[-1]
         paths = _completion_paths(self.primary_dir, self.mirror_dir, attempt)
         data = _completion_bytes(attempt, records)
-        with self._publishing_pair():
+        with self._recover_on_write_failure():
             for side, path in zip(("primary", "mirror"), paths, strict=True):
                 _write_atomic(path, data, f"complete.{side}", self._hook)
         self.state = replace(self.state, records=self.state.durable_records)
@@ -1155,7 +1159,7 @@ class M3SettlementStore:
                 or len({(b.family_id, b.trajectory_id, b.epoch_id) for b in ordered}) != 1
                 or len({b.route_id for b in ordered}) != 2):
             raise ValueError("Expected one distinct route per slot in one trajectory epoch")
-        with self._publishing_pair():
+        with self._recover_on_write_failure():
             records = self._settle([(b, query_specs[b.query_id]) for b in ordered],
                                    manifest, elapsed_action_sec, origin, attempt_id,
                                    recover_p2b=recover_p2b)
@@ -1204,29 +1208,58 @@ _PRE_PUBLICATION_PHASES = (
 _MODEL_PROOF = "MODEL_SELECTED_GUARD_WITH_MODEL_PROOF"
 
 
-def _earliest_publication_times(receipt, offset):
-    """Lower bounds on local and absolute clocks from separately rounded phases."""
-    phases = [receipt[k] for k in _PRE_PUBLICATION_PHASES if receipt.get(k, 0) > 0]
-    if not phases:
-        return DECISION_SLICE_SEC, offset + DECISION_SLICE_SEC
-    exact_min = Fraction(DECISION_SLICE_SEC) + sum(map(Fraction, phases))
-    # A phase can round up by half the gap to its predecessor, at most
-    # half an ULP. The gap is smaller at powers of two.
-    roundoff = sum(Fraction(ulp(nextafter(d, 0.))) for d in phases) / 2
-    lower = exact_min - roundoff
-    # An odd phase significand excludes its lower midpoint under ties-to-even.
-    # If the sum itself ties downward, the true local time must round up.
-    def rounded_minimum(bound):
-        rounded = float(bound)
-        if bound - Fraction(rounded) == Fraction(ulp(rounded)) / 2 and any(d % (2 * ulp(d)) for d in phases):
-            return nextafter(rounded, inf)
-        return rounded
+def _odd_significand(value):
+    """Ties to either midpoint exclude an odd binary64 significand."""
+    return bool(value % (2 * ulp(value)))
 
-    local = rounded_minimum(lower)
-    # Older receipts added the epoch offset after rounding. New receipts
-    # round the exact absolute time once. Either encoding must replay.
-    absolute = min(offset + local, rounded_minimum(Fraction(offset) + lower)) if offset else local
-    return local, absolute
+
+def _lower_midpoint(value):
+    # The predecessor gap is smaller than ulp(value) at powers of two.
+    return (Fraction(value) + Fraction(nextafter(value, 0.))) / 2
+
+
+def _publication_lower_bound(receipt) -> tuple[Fraction, bool]:
+    phases = [receipt[k] for k in _PRE_PUBLICATION_PHASES if receipt.get(k, 0) > 0]
+    lower = sum(map(_lower_midpoint, phases), Fraction(DECISION_SLICE_SEC))
+    return lower, any(map(_odd_significand, phases))
+
+
+def _before_publication(value, exact_time, earliest, strict_lower, *, legacy_offset=0):
+    """True if every time compatible with this reading precedes publication."""
+    def too_early(upper, strict_upper=False):
+        return upper < earliest or (upper == earliest and (strict_lower or strict_upper))
+
+    if not too_early(exact_time):
+        return False
+    # _deadline_preserving_float never exports a strict overrun as equality.
+    if exact_time in _ACTION_DEADLINES:
+        return True
+    # Else the observed slot or wall time itself may have rounded down.
+    upper = exact_time + Fraction(ulp(value)) / 2
+    strict_upper = _odd_significand(value)
+    if not too_early(upper, strict_upper):
+        return False
+    if not legacy_offset:
+        return True
+
+    # Legacy slots rounded local time before adding the offset. Invert that
+    # last rounding to find the greatest compatible binary64 local reading.
+    limit = upper - legacy_offset
+    local = float(limit)
+    if local > limit or (local == limit and strict_upper):
+        local = nextafter(local, 0.)
+    return too_early(legacy_offset + Fraction(local) + Fraction(ulp(local)) / 2,
+                     _odd_significand(local))
+
+
+def _exceeds_wall(t, exact_end, offset):
+    if Fraction(t) <= exact_end:
+        return False
+    if not offset or t in _ACTION_DEADLINES:
+        return True
+    # Legacy epoch-two slots can equal the upward-rounded offset + wall.
+    midpoint = _lower_midpoint(t)
+    return exact_end < midpoint or (exact_end == midpoint and _odd_significand(t))
 
 
 def validate_action_clock_monotonicity(receipt: Row, *, epoch_id=None) -> tuple[bool, list[str]]:
@@ -1255,13 +1288,19 @@ def validate_action_clock_monotonicity(receipt: Row, *, epoch_id=None) -> tuple[
         # Selection consumes its fixed slice, regardless of actual_select_sec.
         # A public row may omit preflight and install, so this is a lower bound.
         try:
-            offset = EPOCH2_START_SEC if epoch == 2 else 0.
-            local_min, earliest = _earliest_publication_times(receipt, offset)
-            if any(t < earliest for t in observed):
+            offset = Fraction(EPOCH2_START_SEC if epoch == 2 else 0)
+            exact_local_lower, strict_lower = _publication_lower_bound(receipt)
+            exact_earliest = offset + exact_local_lower
+            if exact_earliest >= _CLOCK_OVERFLOW:
+                return False, ["NON_FINITE_CLOCK"]
+            if any(_before_publication(t, Fraction(t), exact_earliest, strict_lower,
+                                       legacy_offset=offset) for t in observed):
                 reasons.append("CLOCK_BEFORE_PUBLICATION")
             if "wall_seconds" in receipt:
-                end = offset + receipt["wall_seconds"]
-                if local_min > receipt["wall_seconds"] or any(t > end for t in observed):
+                wall = receipt["wall_seconds"]
+                exact_end = offset + Fraction(wall)
+                if (_before_publication(wall, exact_end, exact_earliest, strict_lower)
+                        or any(_exceeds_wall(t, exact_end, offset) for t in observed)):
                     reasons.append("CLOCK_EXCEEDS_WALL_TIME")
         except OverflowError:
             reasons.append("NON_FINITE_CLOCK")

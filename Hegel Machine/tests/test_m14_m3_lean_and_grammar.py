@@ -966,15 +966,66 @@ def test_located_type_mismatch_on_stderr_stays_lean_rejected(expr):
     assert rec["reason"] == "lean_rejected" and not rec["infra_error"] and not rec["timed_out"]
 
 
+@pytest.mark.parametrize("name", ["y", "sigterm", "bad_alloc", "oom", "panic"])
+def test_located_goal_identifiers_on_either_stream(name):
+    body = f"intro x {name} h hx"
+    assert m3._tactics(body) == body
+    goal = (f"<stdin>:4:1: error: unsolved goals\nx {name} : Nat\nh : x ≤ {name}\n"
+            f"hx : 0 < x\n⊢ 0 < {name}\n")
+    for stdout, stderr in ((goal, ""), ("", goal)):
+        rec = m3._decode(kernel._Result(1, stdout, stderr, False), "nonce", (), ())
+        assert rec["reason"] == "lean_rejected" and not rec["timed_out"]
+        assert not m3.lean_infra_error(rec)
+
+
+@pytest.mark.parametrize("line", [
+    "case sigterm", "|- 0 < bad_alloc", "has type", "but is expected to have type",
+    "argument", "function expected at", "context:", "with", "where", "note:",
+])
+def test_located_continuation_preserves_indented_terms_until_unrelated_line(line):
+    diagnostic = f"<stdin>:4:1: error: type mismatch\n{line}\n  bad_alloc\n"
+    assert m3._diagnostic_evidence(diagnostic) == "lean_rejected"
+    assert m3._diagnostic_evidence(diagnostic + "process exited\n  oom") == "lean_infra_error"
+
+
+@pytest.mark.parametrize("padding", ["", "  "])
 @pytest.mark.parametrize("stderr", [
     "LLVM ERROR: out of memory\n",
     "libc++abi: terminating due to uncaught exception of type std::bad_alloc: std::bad_alloc\n",
 ])
 @pytest.mark.parametrize("stdout", [
     "<stdin>:4:1: error: unknown identifier 'step_bound'\n",
+    "<stdin>:4:1: error: type mismatch\n",
     "<stdin>:4:1: error: (deterministic) timeout at 'whnf', maximum number of heartbeats (200000) has been reached\n",
 ])
-def test_prefixed_runtime_stderr_takes_infra_precedence(stdout, stderr):
+def test_prefixed_runtime_stderr_takes_infra_precedence(stdout, stderr, padding):
+    res = m3.kernel._Result(1, stdout, padding + stderr, False)
+    rec = m3._decode(res, "nonce", (), ())
+    assert rec["reason"] == "lean_infra_error" and rec["infra_error"] and not rec["timed_out"]
+
+
+@pytest.mark.parametrize("report", [
+    "  LLVM ERROR: out of memory",
+    "  libc++abi: terminating due to std::bad_alloc",
+    "  bwrap: execvp failed",
+    "  INTERNAL PANIC at Lean.Meta",
+    "  Killed",
+])
+@pytest.mark.parametrize("stdout", [
+    "<stdin>:4:1: error: unknown identifier 'step_bound'\n",
+    "<stdin>:4:1: error: (deterministic) timeout at 'whnf', maximum number of heartbeats (200000) has been reached\n",
+])
+def test_indented_runtime_failure_after_blank_line_or_stderr_error_wins(stdout, report):
+    stderr = f"<stdin>:4:1: error: unknown identifier 'x'\n\n{report}\n"
     res = m3.kernel._Result(1, stdout, stderr, False)
     rec = m3._decode(res, "nonce", (), ())
     assert rec["reason"] == "lean_infra_error" and rec["infra_error"] and not rec["timed_out"]
+
+
+def test_attributed_rejects_indented_unambiguous_runtime_crash():
+    diagnostic = ("<stdin>:7:8: error: unknown identifier 'viaRepair'\n"
+                  "  libc++abi: terminating due to std::bad_alloc")
+    receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                   exit_code=1, diagnostic=diagnostic, proof_start_line=7)
+    assert m3.lean_infra_error(receipt) is True
+    assert m3._attributed(receipt, "exact viaRepair", (1, 1, 8, 17), ("viaRepair",)) is False
