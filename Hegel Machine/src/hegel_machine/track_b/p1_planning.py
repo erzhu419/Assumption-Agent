@@ -853,7 +853,9 @@ class QualificationRecord:
         and device time. The independent device_pool uses the same format.
         An unpriced (count, budget) arm shares a strict physical residual.
         Priced arms supply (count, physical, price, can_compute, open_caps,
-        both_caps). Their recorded service caps belong only to that arm.
+        both_caps[, service_missing]). The flag defaults to True. If only
+        setup or restore is missing, its device time also consumes price.
+        Recorded service caps belong only to that arm.
         None means a complete arm. Zero still denotes missing requests
         when their overheads have already been committed at a uniform rate.
         """
@@ -887,9 +889,12 @@ class QualificationRecord:
             return indices
 
         shared_walls(both_caps)
-        cuts, shared, compute_only = [], [], []
+        cuts, shared, compute_only, device_choices = [], [], [], []
         unpriced = [(count, budget, None, True, (), ()) for count, budget in arm_budgets]
-        for count, physical, price, can_compute, requests, both in (*unpriced, *priced_arms):
+        for arm in (*unpriced, *priced_arms):
+            if len(arm) == 6:
+                arm = (*arm, True)
+            count, physical, price, can_compute, requests, both, service_missing = arm
             complete = count is None
             missing = group(count)
             physical_limit = (missing, physical, complete)
@@ -899,19 +904,22 @@ class QualificationRecord:
                 choices.append((missing + recorded, price, complete))
             cuts.extend(choices)
             if not complete:
-                device.append(physical_limit)
+                if service_missing:
+                    device.append(physical_limit)
+                else:
+                    device_choices.append(choices)
                 shared.append(choices)
             elif can_compute:
                 compute_only.append(choices)
 
         # Hall cuts for compute, device and their union. Compute can use
         # min(physical, price) per arm, so test every choice of ceiling.
-        # Missing arms offer their full physical capacity to the union,
-        # while complete arms can contribute only their compute capacity.
+        # Only a missing service can absorb device time already priced
+        # per delivery. Missing setup and restore walls use both budgets.
         compute = ((), compute_pool - compute_need, True)
         cuts.extend(total(compute, *choice) for choice in product(*shared, *compute_only))
-        cuts.append(total(*device))
-        cuts.extend(total(compute, *device, *choice) for choice in product(*compute_only))
+        cuts.extend(total(*device, *choice) for choice in product(*device_choices))
+        cuts.extend(total(compute, *device, *choice) for choice in product(*device_choices, *compute_only))
         if any(room < 0 or room == 0 and not inclusive for _, room, inclusive in cuts):
             raise ValueError("Inconsistent L4 evaluator totals")
 
@@ -973,7 +981,9 @@ class QualificationRecord:
                         upper, closed = bound
         return (lower, upper, closed) if with_endpoint else (lower, upper)
 
-    def _check_arm_times(self, arms, routine, per_delivery):
+    def _check_arm_times(self, arms, routine, per_delivery, _routine_pair=None):
+        if "q_0" in routine and (not _number(routine["q_0"]) or routine["q_0"] != 1):
+            raise ValueError("Invalid L4 quality normalization")
         submissions = routine.get("submissions", [])
         if (not isinstance(submissions, list)
                 or any(not isinstance(s, dict) or not isinstance(s.get("label"), str) for s in submissions)):
@@ -1005,11 +1015,11 @@ class QualificationRecord:
                     or not all(_number(t) and t > 0 for t in durations)):
                 raise ValueError("Invalid L4 routine durations")
             routine_spans = {f"routine_{i}": Fraction(_measurement(t)) for i, t in enumerate(durations)}
-            if "workload" in routine:
-                expected = median(routine_spans.values()) / 16
-                if (median(durations) / 16 != self.s_0
-                        and abs(expected - Fraction(_measurement(self.s_0))) > tolerance):
-                    raise ValueError("Inconsistent L4 routine workload timing")
+            expected = median(routine_spans.values()) / 16
+            if (median(durations) / 16 != self.s_0
+                    and abs(expected - Fraction(_measurement(self.s_0))) > tolerance
+                    and Fraction(median(durations)) != 16 * Fraction(self.s_0)):
+                raise ValueError("Inconsistent L4 routine workload timing")
 
         # The producer stops at the first passing washout. A sparse history
         # may omit earlier candidates, but each supplied trial must be complete.
@@ -1043,23 +1053,61 @@ class QualificationRecord:
             if self.washout_s not in tested:
                 raise ValueError("Missing selected L4 carryover duration")
 
-        fully_declared = "routine_seconds" in routine and "carryover" in routine
+        # Exact labels can exhaust the producer's earlier requests even
+        # without summaries.
+        all_routines = {f"routine_{i}" for i in range(3)}
         reset_times = tested if "carryover" in routine else available.values()
         reset_spans = {f"reset_{sec}_{name}": sec for sec in reset_times for name in challenges}
-        earlier = set(routine_spans)
-        if "carryover" in routine:
-            earlier.update(reset_spans)
+        all_earlier = all_routines | set(reset_spans)
+        fully_declared = "routine_seconds" in routine and "carryover" in routine
+        exhausted_earlier = all_earlier <= seen
+        population_known = fully_declared or exhausted_earlier
+        earlier = all_earlier if exhausted_earlier else (
+            set(routine_spans) | (set(reset_spans) if "carryover" in routine else set()))
         declared_slots = allowed_paired | earlier
         for label in seen - declared_slots:
-            if (fully_declared or label.startswith("paired_")
-                    or "routine_seconds" in routine and label.startswith("routine_")
+            if (population_known or label.startswith("paired_")
+                    or label.startswith("routine_") and label not in all_routines
                     or label.startswith("reset_") and label not in reset_spans):
                 raise ValueError(f"Undeclared L4 submission: {label}")
 
         washout = Fraction(_measurement(self.washout_s))
         spans = routine_spans | reset_spans | {f"paired_setup_{k}": washout for k in arms}
-        overhead = Fraction(_measurement(self.request_overhead_s))
         zero = Fraction(0)
+        producer_duration = 16 * float(self.s_0)
+        if not isfinite(producer_duration):
+            raise ValueError("Inconsistent L4 routine workload timing")
+        if not routine_spans and len(all_routines & seen) >= 2:
+            # Two of the three durations must reach the median. Test each
+            # pair jointly with overhead and VIS device time on its walls.
+            if _routine_pair is None:
+                for pair in combinations(sorted(all_routines), 2):
+                    try:
+                        return self._check_arm_times(arms, routine, per_delivery, _routine_pair=pair)
+                    except ValueError as exc:
+                        last_error = exc
+                raise last_error
+            # Include every way an explicit duration can match the rate.
+            candidates_bound = [
+                16 * max(zero, Fraction(_measurement(self.s_0)) - tolerance),
+                16 * Fraction(self.s_0),
+            ]
+            if producer_duration / 16 == self.s_0:
+                candidates_bound.append(Fraction(_measurement(producer_duration)))
+            if producer_duration >= (1 << 53):
+                # At powers of two the gap below is half the gap above.
+                # Check the midpoint and its neighbors for rounding ties.
+                exact_int = int(producer_duration)
+                ulp = 1 << (exact_int.bit_length() - 53)
+                down = ulp >> (1 if (exact_int & (exact_int - 1)) == 0 else 0)
+                base = exact_int - (down >> 1)
+                for n in (base - 1, base, base + 1):
+                    if n > 0 and n / 16 == self.s_0:
+                        candidates_bound.append(Fraction(n))
+                        break
+            bound = min(candidates_bound)
+            spans.update(dict.fromkeys(_routine_pair, bound))
+        overhead = Fraction(_measurement(self.request_overhead_s))
         all_device_total = all_compute_total = zero
         device_pool, device_closed = zero, True
         unknown_compute = set()
@@ -1080,7 +1128,7 @@ class QualificationRecord:
             span = spans.get(label, 0)
             # These acquisitions also require time for the first exposure
             # outside the measured span, programmed wait and VIS device time.
-            strict = label in allowed_paired or span > 0
+            strict = label in allowed_paired or label in spans
             cap = wall - device - span
             if (wall <= 0 or device < 0 or compute < 0 or request < 0
                     or self.simultaneous_ir and device != 0 or request > cap or strict and request == cap):
@@ -1114,14 +1162,19 @@ class QualificationRecord:
         # Only genuinely unbounded earlier contributions can absorb an
         # arbitrary surplus. Even an omitted device field has a wall cap.
         missing_earlier = earlier - seen
-        check_median = fully_declared or declared_slots <= seen
+        check_median = population_known or declared_slots <= seen
+        if (check_median and not population_known
+                and ("routine_seconds" in routine or "carryover" in routine or reset_spans.keys() & seen)):
+            # Missing slots can repeat a feasible median, even when an
+            # entire earlier group is absent from a sparse history.
+            missing_earlier |= all_earlier - seen
         timing = routine.get("evaluator_timing", {})
         compute_need = device_need = zero
         if "compute_s" in timing:
             difference = Fraction(_measurement(timing["compute_s"])) - all_compute_total
             if difference < -tolerance:
                 raise ValueError("Inconsistent L4 evaluator compute time")
-            if fully_declared and not missing_earlier and earlier.isdisjoint(unknown_compute):
+            if population_known and not missing_earlier and earlier.isdisjoint(unknown_compute):
                 compute_need = max(zero, difference - tolerance)
         if not self.simultaneous_ir:
             targets = []
@@ -1149,15 +1202,14 @@ class QualificationRecord:
             setup_s = paired[setup][0] if setup in seen else washout
             restore_s = paired[restore][0] if restore in seen else 0
             arm_compute = sum(paired[label][1] for label in labels & seen)
-            # Recorded walls already include device time. Missing device
-            # time consumes physical room once, through the device cut.
+            # Recorded walls already include device time.
             committed = missing_services * request_floor
             available = Fraction(_measurement(arm["wall_s"])) - setup_s - restore_s - arm_compute - committed
             physical = available - sum(paired[label][0] for label in recorded)
             price = None
             if priced:
-                # The per-delivery charge covers device time in this bound.
-                # Only overheads and compute compete for the remaining price.
+                # The per-delivery charge covers service device time.
+                # Setup and restore count in full, including their device time.
                 known_requests = sum(paired[label][2] for label in recorded)
                 price = available - known_requests - len(arm["private_reference"]) * per_delivery
             limit = min(physical, price) if priced else physical
@@ -1171,7 +1223,7 @@ class QualificationRecord:
             can_compute = bool(missing or labels & unknown_compute)
             if priced and (missing or service_caps[k] or service_both[k]):
                 priced_arms.append((count if missing else None, physical, price, can_compute,
-                                    service_caps[k], service_both[k]))
+                                    service_caps[k], service_both[k], bool(missing_services)))
             elif missing:
                 arm_budgets.append((count, physical))
             elif can_compute:
