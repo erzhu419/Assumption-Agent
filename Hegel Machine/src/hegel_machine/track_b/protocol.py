@@ -25,6 +25,47 @@ SAFE_ACTION = 0.0
 PRICES = (.25, .5, 1., 2., 4.)
 
 
+@dataclass(frozen=True, slots=True)
+class P1Optics:
+    """Turn 17 prospective settings. Historical calibration defaults stay separate."""
+
+    design_version: str = "P1-B255-30p0375-v1"
+    illumination: str = "B255"
+    nominal_vis: tuple = (1, 3)
+    reduced_vis: tuple = (0, 3)
+    fixed_ir: tuple = (2, 3)
+    frames_per_observation: int = 1
+    discard_frames_per_change: int = 0
+    extra_settling_wait_ms: int = 0
+    requested_probe_angle_deg: float = 30.
+    motor_step_deg: float = .1125
+    probe_steps: int = 267
+    center_deg: float = -1.9125
+    continuous_d_match_deg: float = 50.7288395017782
+    imposed_deg: float = 50.7375
+    command_bound_deg: float = 37.35
+    alpha_hw: float = .4006779661016949
+    k_ext: float = 1.4392198856970999e-21
+    vis_floor: int = 2
+    ir_floor: int = 5
+
+    @property
+    def probe_angle_deg(self):
+        return self.probe_steps * self.motor_step_deg
+
+    @property
+    def d_max(self):
+        return 90. - self.command_bound_deg
+
+    def quantize(self, p: float) -> float:
+        """Reject before rounding, including an out-of-domain sub-step overrun."""
+        p = validate_command(p, self.d_max)
+        return validate_command(round(p / self.motor_step_deg) * self.motor_step_deg, self.d_max)
+
+
+P1_B255 = P1Optics()
+
+
 def matched_offset_deg(alpha_hw: float, k_ext: float) -> float:
     if not 0 <= k_ext < alpha_hw <= 1:
         raise ValueError("Require 0 <= extinction < hardware gain <= 1")

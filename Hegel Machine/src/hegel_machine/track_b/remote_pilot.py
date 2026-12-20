@@ -11,6 +11,7 @@ import json
 import math
 import os
 import platform
+import re
 import signal
 import shutil
 import statistics
@@ -1651,9 +1652,8 @@ class LiveChamberAdapter:
             warnings.filterwarnings("error", module=r"causalchamber\.lab\.lab")
             session = self.call(self.rlab.new_session, chamber_id, config, duration, verbose=False)
             # V1 opens in new_session. __enter__ only returns the chamber.
-            chamber = session.__enter__()
             try:
-                yield chamber
+                yield session.__enter__()
             finally:
                 self.call(session.__exit__, *sys.exc_info(), cleanup=True)
 
@@ -2113,6 +2113,47 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _transport_error_class(exc):
+    # Even a dynamically constructed exception name can contain provider text.
+    name = type(exc).__name__
+    return name if name in {
+        "UserError", "LabError", "KeyboardInterrupt", "TimeoutError", "Timeout",
+        "ReadTimeout", "ConnectTimeout", "ConnectionError", "ConnectionResetError",
+        "ConnectionAbortedError", "ConnectionRefusedError", "HTTPError", "RequestException",
+        "OSError", "RuntimeError", "ValueError", "TypeError", "BaseException", "Exception",
+        "CalibrationStop", "BudgetStop",
+    } else "UnexpectedError"
+
+
+def _transport_diagnostic(exc, elapsed_s, wire=(), planned_frames=0):
+    """Never stringify a provider error or parse its body, headers or URL."""
+    def field(obj, key):
+        try:
+            return getattr(obj, key, None)
+        except Exception:  # A broken SDK property must not mask the original stop.
+            return None
+
+    def identifier(key):
+        value = field(exc, key)
+        return value if type(value) is str and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value) else None
+
+    status = field(exc, "code")  # causalchamber 1.0.0
+    if status is None:
+        status = field(exc, "status_code")
+    if status is None:
+        status = field(exc, "http_status")
+    if status is None:
+        status = field(field(exc, "response"), "status_code")
+    return dict(
+        error_class=_transport_error_class(exc),
+        http_status=status if type(status) is int and 400 <= status <= 599 else None,
+        operation_count=len(wire), planned_frames=planned_frames,
+        local_elapsed_s=elapsed_s if math.isfinite(elapsed_s) and elapsed_s >= 0 else None,
+        plan_digest=_sha(_canonical_json_bytes(wire)),
+        private=dict(request_id=identifier("request_id"), scheduler_id=identifier("scheduler_id")),
+    )
+
+
 class Custody:
     """Create each evidence file once. Repeated CLI runs get separate directories."""
 
@@ -2548,6 +2589,19 @@ class Pilot:
         context = dict(block=self.block, label=label, session_id=self.session_id)
         if excluded:
             context["discarded_rows"] = excluded
+        wire = tuple(batch.instructions)
+        expected = sum(op[1] for op in instructions if op[0] == "measure")
+
+        def submit(operation, *args, **kwargs):
+            try:
+                return self.adapter.call(operation, *args, **kwargs)
+            except (Exception, KeyboardInterrupt) as exc:
+                # Stop the request clock before release. Preserve the dispatch
+                # diagnosis even if the session's cleanup also fails.
+                self._submit_failure = _transport_diagnostic(
+                    exc, self.adapter.clock() - start, wire, expected)
+                raise
+
         self.custody.log("dispatch", **context, instructions=batch.instructions,
                          retries=0, quote=quote, estimate_s=estimate, remaining_s=self.remaining())
         if self.c3_v5:
@@ -2565,20 +2619,20 @@ class Pilot:
         if self.queue:
             self.guard.commit(self.block, quote, queue=True)
             self.check_deadline()
-            job_id = self.adapter.call(batch.submit)
+            job_id = submit(batch.submit)
             context["experiment_id"] = job_id
             self.custody.log("queued", **context)
             data, metadata = self.adapter.download(job_id)
         elif self.c3_v5:
             start = self._check_l4a_remaining()
             self.l4a_next += 1
-            data = self.adapter.call(batch.submit)
+            data = submit(batch.submit)
         elif len(instructions) == 1 and instructions[0][0] == "measure":
-            data = self.adapter.call(self.chamber.measure, instructions[0][1], delay=0)
+            data = submit(self.chamber.measure, instructions[0][1], delay=0)
         elif len(instructions) == 1 and instructions[0][0] == "set":
-            data = self.adapter.call(self.chamber.set, *instructions[0][1:])
+            data = submit(self.chamber.set, *instructions[0][1:])
         else:
-            data = self.adapter.call(batch.submit)
+            data = submit(batch.submit)
         self.last_wall = self.adapter.clock() - start
         if isinstance(self.adapter, MockChamberAdapter):
             # Custody consumes deadline time outside the measured request.
@@ -2587,7 +2641,6 @@ class Pilot:
                 self.adapter.now = min(self.adapter.now, self.adapter.deadline_ts)
         if self.queue:
             self.queue_delay = max(self.queue_delay, self.last_wall - quote)
-        expected = sum(op[1] for op in instructions if op[0] == "measure")
         if data is None:
             if expected:
                 raise CalibrationStop("No measurements returned")
@@ -2782,6 +2835,8 @@ class Pilot:
         self._start_block(block, chamber_id, config)
         record = self.results["blocks"].setdefault(block, {"attempts": []})
         attempt = {"action": action.__name__, "chamber_id": chamber_id, "status": "interrupted"}
+        self._submit_failure = None
+        transport_start = start
         record["attempts"].append(attempt)
         self.custody.log("attempt", block=block, **attempt)
         before = None
@@ -2804,7 +2859,7 @@ class Pilot:
                 info = self.adapter.inspect(chamber_id, config, self.queue)
             except (Exception, KeyboardInterrupt) as exc:
                 if self.c3_v5:
-                    attempt["inspection_error"] = type(exc).__name__
+                    attempt["inspection_error"] = _transport_error_class(exc)
                     self.custody.log("inspection_failed", block=block, chamber_id=chamber_id,
                                      config=config, reason=attempt["inspection_error"])
                 raise
@@ -2848,6 +2903,7 @@ class Pilot:
                 else:
                     self.check_deadline()
                 self.opening_duration = duration
+                transport_start = opening
                 with self.adapter.session(chamber_id, config, duration) as chamber:
                     self.opening_duration = 0
                     attempt["session_boot_s"] = self.adapter.clock() - opening
@@ -2880,9 +2936,21 @@ class Pilot:
         except (BudgetStop, CalibrationStop) as exc:
             if "inspection_error" in attempt:
                 raise
-            attempt.update(status="partial", reason=str(exc))
+            if self._submit_failure:
+                attempt["transport_diagnostic"] = self._submit_failure
+                reason = ("Block deadline reached during SDK request" if isinstance(exc, BudgetStop)
+                          else "Calibration stopped during SDK request")
+            else:
+                reason = str(exc)  # Local admission or calibration check.
+            attempt.update(status="partial", reason=reason)
             if block == "L0" and isinstance(exc, BudgetStop) and "L0" in self.results:
                 self.results["L0"]["optional_probes"].setdefault("blue_192", {"status": "skipped_time_budget"})
+        except (Exception, KeyboardInterrupt) as exc:
+            # The existing closed event and sealed attempt carry this private
+            # record. Keep the event order, release and reconciliation unchanged.
+            attempt["transport_diagnostic"] = self._submit_failure or _transport_diagnostic(
+                exc, self.adapter.clock() - transport_start)
+            raise
         finally:
             self.chamber = None
             attempt["reserved"] = self.guard.committed - previous
@@ -12051,7 +12119,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                     guard.c3_v5_rev and result["L4A"].get("release_wallet_unavailable")):
                 raise
             # Raw provider exceptions may contain authentication or download data.
-            result.update(status="interrupted", interruption=type(exc).__name__)
+            result.update(status="interrupted", interruption=_transport_error_class(exc))
             custody.log("interrupted", reason=result["interruption"])
             if not live and not guard.c3_v5_rev and not isinstance(exc, KeyboardInterrupt):
                 raise
@@ -12101,7 +12169,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                     if guard.c3_v5_rev:
                         out["wallet_unavailable"] = True
                         out["acquisition_interruption"] = result.get("interruption")
-                        result.update(status="interrupted", interruption=type(exc).__name__)
+                        result.update(status="interrupted", interruption=_transport_error_class(exc))
                     result["wallet_reconciled"] = False
                     custody.log("wallet_unavailable")
                 # Keep the last good checkpoint for audit, but prevent its reuse

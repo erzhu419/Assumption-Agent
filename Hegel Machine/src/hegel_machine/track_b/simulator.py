@@ -7,16 +7,21 @@ Session variability, ADC scales and the simulated IR reference remain synthetic.
 
 from __future__ import annotations
 
+import csv
+import json
+import statistics
 from contextlib import redirect_stdout
 from copy import deepcopy
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
 from io import StringIO
-from math import copysign, isclose, isfinite, sqrt, ulp
+from math import copysign, floor, isclose, isfinite, radians, sin, sqrt, ulp
+from pathlib import Path
 
 import numpy as np
 
 from .protocol import (
-    ALLOWED_BATCH_SIZES, PROTOCOL_ID, SAFE_ACTION, STATES, CalibratedModel, Task,
+    ALLOWED_BATCH_SIZES, P1_B255, PROTOCOL_ID, SAFE_ACTION, STATES, CalibratedModel, Task,
     matched_offset_deg, routine_rate, validate_command,
 )
 
@@ -466,6 +471,47 @@ def _mode(state: str, d_match: float) -> tuple[float, int]:
     return sign * d_match, int(state != "B")
 
 
+@dataclass(frozen=True, slots=True)
+class P1Setting:
+    """Evaluator-only B255 coordinates. Only p and released VIS are public."""
+
+    p: float
+    pol_1_deg: float
+    pol_2_deg: float
+    effective_angle_deg: float
+    vis: tuple
+    ir: tuple
+
+
+def p1_setting(p, state, *, analyzer_deg=0.) -> P1Setting:
+    optics = P1_B255
+    p = optics.quantize(p)
+    if analyzer_deg not in (0., optics.probe_angle_deg, -optics.probe_angle_deg):
+        raise ValueError("Unsupported B255 analyzer position")
+    offset, nominal = _mode(state, optics.imposed_deg)
+    return P1Setting(p, optics.center_deg + p + offset, analyzer_deg,
+                     p + offset - analyzer_deg,
+                     optics.nominal_vis if nominal else optics.reduced_vis, optics.fixed_ir)
+
+
+def p1_probe_path(p, state, primitive="one_sided"):
+    """Return to the exact starting setting after the timed diagnostic."""
+    start = p1_setting(p, state)
+    angles = _diagnostic_angles(primitive, P1_B255.probe_angle_deg)
+    return (start, *(p1_setting(0., state, analyzer_deg=a) for a in angles), start)
+
+
+def p1_loss_interval(vis_counts, ir_counts, normalized_reference):
+    """Retain unsupported scores with the full loss interval, including floor hits."""
+    if (not np.isfinite([vis_counts, ir_counts]).all()
+            or vis_counts <= P1_B255.vis_floor or ir_counts <= P1_B255.ir_floor
+            or max(vis_counts, ir_counts) >= 65535 or normalized_reference is None
+            or not np.isfinite(normalized_reference)):
+        return (0., 1.)
+    loss = min(1., abs(1. - normalized_reference))
+    return (loss, loss)
+
+
 def _validate_overheads(request_overhead_s, evaluator_overhead_s):
     if not all(isfinite(t) and t >= 0 for t in (request_overhead_s, evaluator_overhead_s)):
         raise ValueError("Billing overheads must be finite and nonnegative")
@@ -489,6 +535,8 @@ class LightTunnel:
                  stress: str = "nominal", period: int = 0,
                  profile: HardwarePhysicsProfile | None = None, *,
                  request_overhead_s: float = 0., evaluator_overhead_s: float | None = None):
+        if isinstance(pilot, EngineeringPlanningImport):
+            raise ValueError("Engineering planning evidence cannot run a production pilot")
         if profile is None and "hardware_profile" in pilot.diagnostics:
             profile = HardwarePhysicsProfile(**pilot.diagnostics["hardware_profile"])
         self._bench = _Bench(session_seed, noise_seed, stress, period, pilot.model, profile)
@@ -984,6 +1032,10 @@ def pilot_from_calibration(data: dict, seed: int) -> Pilot:
         "washout_seconds": washout, "routine_mean_travel_deg": travel,
         "synthetic_assumptions": "ADC, reference, noise, trigger threshold, drift, jitter and administration",
     }
+    if contract.get("design_version") == P1_B255.design_version and phi == P1_B255.probe_angle_deg:
+        # The synthetic ADC reference is generated during import. Preserve
+        # its coefficients independently of the object later used for scoring.
+        diagnostics["reference_coefficients"] = asdict(nuisance.reference)
     if boot is not None:
         diagnostics["boot_seconds"] = boot
     # Legacy continuous fits keep their original chamber and noise model.
@@ -1004,3 +1056,336 @@ def pilot_from_calibration(data: dict, seed: int) -> Pilot:
         diagnostics.update(hardware_profile=asdict(profile), sigma_eff=profile.sigma_eff)
     return Pilot(model, nuisance.reference, diagnostics)
 
+
+@dataclass(frozen=True, slots=True)
+class EngineeringPreviewPoint:
+    """A descriptive first-order prediction. A null trace index denotes the median."""
+
+    primitive: str
+    benefit: str
+    trace_index: int | None
+    K: int
+    Lambda: float
+    predicted_A_16: float
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class EngineeringPlanningImport:
+    """Read-only C3-v5 evidence with no controller, evaluator or executable pilot."""
+
+    calibration_sha256: str
+    session_id: str
+    custody_verification_mode: str
+    validated_requests: int
+    validated_frames: int
+    operations: int
+    trace_durations: tuple[float, ...]
+    s_0: float
+    gamma_star: float
+    mean_travel_deg: float
+    motion_s_per_deg: float
+    s_base: float
+    tau_one_sided: float
+    tau_two_sided: float
+    delta_ell_phys: float
+    delta_ell_observed: float
+    K_star_phys: float
+    K_star_movement: float
+    aligned_within_scales: tuple[float, float]
+    peak_counts: float
+    n_grid_entries_checked: int
+    preview_entries: tuple[EngineeringPreviewPoint, ...]
+    imputed_scenario_labels: tuple[str, ...] = field(init=False, default=())
+    status: str = field(init=False, default="interrupted")
+    acquisition_status: str = field(init=False, default="partial")
+    engineering_data_eligible: bool = field(init=False, default=True)
+    calibration_status: str = field(init=False, default="engineering_only")
+    c3_v3_entry_check_passed: bool = field(init=False, default=False)
+    l2_ready: bool = field(init=False, default=False)
+    qualified_reference: None = field(init=False, default=None)
+    evaluator_overhead_s: None = field(init=False, default=None)
+    washout_s: None = field(init=False, default=None)
+    reset_design: str = field(init=False, default="pending_review")
+    l4a_status: str = field(init=False, default="incomplete")
+    paired_timing_acquired: bool = field(init=False, default=False)
+    paired_feedback_pricing_available: bool = field(init=False, default=False)
+    l4_full_complete: bool = field(init=False, default=False)
+    production_eligible: bool = field(init=False, default=False)
+    qualified_for_p1: bool = field(init=False, default=False)
+
+
+def _planning_fields(record, **expected):
+    """Check exact metadata including nulls and flags, independently of the byte pin."""
+    for name, value in expected.items():
+        if name not in record or type(record[name]) is not type(value) or record[name] != value:
+            raise ValueError(f"Inconsistent C3-v5 planning field {name}")
+
+
+def _planning_close(actual, expected):
+    if np.shape(actual) != np.shape(expected) or not np.allclose(
+            actual, expected, atol=1e-11, rtol=1e-11, equal_nan=False):
+        raise ValueError("C3-v5 numerical evidence disagrees with the recomputed value")
+
+
+def _planning_provenance(data):
+    from .p0_closure import PRE_CHILD_REGISTRY_SHA256, RUNNER_SHA256, SESSION_ID
+
+    _planning_fields(data, protocol=PROTOCOL_ID, mode="live", calibration_revision="C3-v5",
+                     status="interrupted", acquisition_status="partial", l4a_status="incomplete",
+                     calibration_status="engineering_only", l3_b255_calibration_status="qualified",
+                     c3_v3_entry_check_passed=False, l2_ready=False, paired_timing_acquired=False,
+                     paired_k_execution_authorized=False, l4_full_complete=False, qualified_for_p1=False,
+                     reset_design="pending_review", automatic_retries=0, wallet_reconciled=True,
+                     prior_wallet_spent=462, global_gross_reserved=1000, global_net_spent=516,
+                     reserved_credits=130, wallet_delta=54, credits_spent=54)
+    _planning_fields(data["software"], runner_sha256=RUNNER_SHA256)
+    _planning_fields(data["operating_contract"], version="optical-v1.1-c3-v5",
+                     quantized_probe_angle_deg=30.0375, requested_probe_angle_deg=30.,
+                     reference_qualification_status="unqualified", paired_k_execution_authorized=False)
+    _planning_fields(data["L2"], qualified_reference=None)
+    _planning_fields(data["L3"], l3_qualified=True, b255_entry_passed=True, authorized_illumination="B255",
+                     calibration_status="qualified", diagnostic_acquisition_status="complete",
+                     c3_v3_entry_check_passed=False, quantized_probe_angle_deg=30.0375)
+    l4a, history = data["L4A"], data["provenance_inherited"]
+    _planning_fields(l4a, history_verified=True, engineering_data_eligible=True, washout_s=None,
+                     reset_design="pending_review", paired_feedback_pricing_available=False,
+                     validation_status="incomplete", validated_requests=3, validated_frames=51,
+                     operations=339, received_rows=[17, 17, 17])
+    _planning_fields(l4a["lambda_preview"], exploratory_only=True, evaluator_only=True,
+                     qualified_for_p1=False, paired_feedback_pricing_available=False,
+                     washout_unresolved=True, wallet_reconciled=True, input_digests=l4a["input_digests"],
+                     formula_version="C3-v5-L4A-Lambda-v1")
+    parent_id = "ef037c92-a2b4-49d6-98ef-4dd89943949b"
+    _planning_fields(history, c3_v4_parent_revision="C3-v4", c3_v4_calibration_status="qualified",
+                     c3_v4_parent_session_id=parent_id, c3_v4_parent_dir=data["parent_dir"])
+    if ("L4" in data or l4a.get("histories") or data["parent_session_ids"][-1] != parent_id
+            or Path(data["parent_dir"]).name != "live_lt_aeon_dlpv_c3_v4"):
+        raise ValueError("Unexpected C3-v5 lineage or unobserved measurements")
+    inputs = l4a["input_digests"]
+    if inputs["pilot_global_budget.json"] != PRE_CHILD_REGISTRY_SHA256:
+        raise ValueError("Incorrect C3-v5 pre-child registry")
+    for key, file in (("manifest", "custody_manifest"), ("state", "budget_state"),
+                      ("calibration", "calibration")):
+        digest = inputs[f"live_lt_aeon_dlpv_c3_v4/pilot_{file}.json"]
+        if data[f"parent_{key}_sha256"] != digest or history[f"c3_v4_parent_{key}_sha256"] != digest:
+            raise ValueError("C3-v4 parent digest mismatch")
+    archive = history["archive_verification"]
+    _planning_fields(archive, verified=True, generations_verified=9, custody_files_verified=62,
+                     global_budget_sha256=inputs["pilot_global_budget.json"])
+    for stage in ("l1", "l2", "transfer"):
+        key = f"{stage}_certificate_sha256"
+        file = Path(data[f"{stage}_certificate_file"]).name
+        if (history[key] != data[key] or data[f"{stage}_certificate_summary"]["certificate_sha256"] != data[key]
+                or archive["certificate_file_sha256"][stage] != inputs[f"certificates/{file}"]):
+            raise ValueError("Inconsistent planning certificate")
+    bill = l4a["billing"]
+    _planning_fields(bill, matched=True, session_id=SESSION_ID, wallet_before=538, wallet_after=484,
+                     charge=130, refund=76, debit=54)
+    if not (bill["wallet_before"] - bill["wallet_after"] == bill["charge"] - bill["refund"] == bill["debit"]
+            == -sum(t["amount"] for t in bill["transactions"])
+            == data["global_net_spent"] - data["prior_wallet_spent"]):
+        raise ValueError("Unreconciled C3-v5 debit")
+    attempt, = data["blocks"]["L4A"]["attempts"]
+    _planning_fields(attempt, status="interrupted", session_id=SESSION_ID, chamber_id="lt-aeon-dlpv",
+                     reserved=bill["charge"], wallet_delta=bill["debit"])
+    return attempt["submissions"]
+
+
+def _planning_raw_readback(data, directory, index, trace, workload):
+    name = f"{index + 1:04d}_L4A.csv"
+    raw = (directory / name).read_bytes()
+    if sha256(raw).hexdigest() != data["L4A"]["input_digests"][name]:
+        raise ValueError("C3-v5 raw digest mismatch")
+    contract = data["operating_contract"]
+    rgb = contract["recipe_promotion_contract"]["candidate"]["rgb"]
+    settings = contract["nominal_vis_settings"] + contract["fixed_ir_settings"]
+    rows = csv.DictReader(StringIO(raw.decode()))
+    for j, (row, (theta, level)) in enumerate(zip(rows, workload, strict=True)):
+        if (float(row["timestamp"]) != trace["timestamps"][j] or (j and float(row["vis_3"]) != trace["services"][j-1])
+                or [float(row[c]) for c in ("red", "green", "blue")] != rgb[data["recipes"][level]]
+                or [float(row[c]) for c in ("diode_vis_3", "t_vis_3", "diode_ir_3", "t_ir_3")] != settings
+                or abs(float(row["pol_1"]) - data["L1"]["pol_1_center_deg"] - theta) > 1e-4
+                or abs(float(row["pol_2"]) - theta) > 1e-4):
+            raise ValueError("C3-v5 raw readback mismatch")
+
+
+def _planning_trace_spans(data, submissions, raw_dir):
+    # Each routine has a different pinned operation order even though all 16
+    # timed services use the same workload. Check every link in chronological order.
+    digests = (
+        "3f2fef69f91f974445c3629869346d7b7352d20f720542d4f548b81a5be4e2f2",
+        "0c826abb717adcc9c9900d53f8828c362bbd21fd7f68941de9521ae90036b097",
+        "616e2f24469e2c78d2c4f25bb3c7b4c00e27562bcbdbe80e1caebf5a34b4ca13",
+    )
+    l4a = data["L4A"]
+    monitor = l4a["lambda_preview"]["upstream_spectral_monitoring"]
+    rows = monitor["chronological_rows"]
+    if len(rows) != 51 or len(data["design"]["workload"]) != 16:
+        raise ValueError("Incomplete C3-v5 chronology")
+    end, spans = -float("inf"), []
+    batches = zip(digests, l4a["routine"], submissions, l4a["batch_checks"], strict=True)
+    for i, (digest, trace, sub, check) in enumerate(batches):
+        label, stamps = f"routine_{i}", trace["timestamps"]
+        _planning_fields(sub, label=label, rows=17, operations=113, timestamps=stamps)
+        _planning_fields(check, label=label)
+        _planning_fields(check["command"], passed=True, rows=17, operations_sha256=digest, waits_before_row_ms=[])
+        _planning_fields(check["readback"], passed=True, rows=17)
+        if (trace["label"] != label or len(stamps) != 17 or len(trace["services"]) != 16
+                or any(not 0 <= check["readback"][f"max_abs_pol_{j}_error_deg"] <= 1e-4 for j in (1, 2))
+                or not all(isfinite(t) and t > s for s, t in zip([end, *stamps[:-1]], stamps))):
+            raise ValueError("Invalid C3-v5 routine or clock")
+        end = stamps[-1]
+        spans.append(end - stamps[0])
+        _planning_close(trace["differences_s"], np.diff(stamps))
+        _planning_close([trace["duration_s"], sub["device_span_s"]], [spans[-1]] * 2)
+        # Anchor recipes are G255, C255, G255, respectively.
+        workload = [(0., (0, 2, 0)[i]), *data["design"]["workload"]]
+        for j, (stamp, (_, level)) in enumerate(zip(stamps, workload, strict=True)):
+            row = rows[17 * i + j]
+            _planning_fields(row, label=label, row=j, timestamp=stamp, recipe=data["recipes"][level])
+            if min(*row["headroom"].values(), *row["above_dark_floor"].values()) <= 0:
+                raise ValueError("C3-v5 upstream channel out of range")
+            count = row["above_dark_floor"]["vis_3"] + data["L2"]["dark_floor"]["vis_3"]
+            if j and count != trace["services"][j-1]:
+                raise ValueError("Mismatched C3-v5 service counts")
+        if raw_dir is not None:
+            _planning_raw_readback(data, raw_dir, i, trace, workload)
+    _planning_close(l4a["routine_seconds"], spans)
+    return tuple(spans)
+
+
+def _planning_benchmarks(optics, probes, preview):
+    trials = probes["trials"]
+    prior = {"A+": .25, "A-": .25, "B": .5}
+    _planning_fields(preview, prior=prior)
+    d, b, k = optics["imposed_deg"], optics["command_bound_deg"], optics["k"]
+    _planning_fields(preview["geometry"], imposed_deg=d, command_bound_deg=b, k=k)
+    physical = .5 * (1 - k) * (sin(radians(d)) ** 2 - sin(radians(d - b)) ** 2)
+    passes = []
+    for j in range(2):
+        sample = [t for t in trials if t["pass"] == j]
+        if len(trials) != 8 or sorted(t["state"] for t in sample) != sorted([*prior, "sham"]):
+            raise ValueError("Expected two complete four-state L3 passes")
+        losses = {t["state"]: t["remedy_losses"] for t in sample}
+        passes.append(sum(weight * (losses[z]["B"] - losses[z][z]) for z, weight in prior.items()))
+    observed = statistics.mean(passes)
+    _planning_close(preview["delta_ell_observed_by_pass"], passes)
+    _planning_close([preview["delta_ell_phys"], preview["delta_ell_observed"]], [physical, observed])
+    timings = {}
+    for primitive in ("one_sided", "two_sided"):
+        durations = [t["macro_seconds"][primitive] for t in trials]
+        if any(not isfinite(t) or t <= 0 for t in durations):
+            raise ValueError("Invalid L3 diagnostic duration")
+        tau = timings[primitive] = statistics.median(durations)
+        _planning_close([source["diagnostic_seconds"][primitive] for source in (probes, preview)], [tau, tau])
+    return timings, {"delta_ell_phys": physical, "delta_ell_observed": observed}
+
+
+def _planning_grid(preview, timings, benefits, services):
+    """Recompute the median and three trace-specific grids for each benchmark."""
+    entries = []
+    for primitive, tau in timings.items():
+        for name, benefit in benefits.items():
+            curve = preview["curves"][primitive][name]
+            for index, (row, service) in enumerate(zip([curve, *curve["per_trace"]], services, strict=True)):
+                gamma = 1 / service
+                price = gamma * tau
+                crossing = price / benefit
+                _planning_close([row[k] for k in ("delta_ell", "tau_s", "s_0", "gamma_star", "probe_price", "K_star")],
+                                [benefit, tau, service, gamma, price, crossing])
+                _planning_fields(row, first_strictly_positive_integer=floor(crossing) + 1)
+                for h, point in zip(range(1, 13), row["grid"], strict=True):
+                    saved = h * benefit
+                    status = "negative" if saved < price else "positive" if saved > price else "neutral"
+                    ratio, effect = saved / price, (saved - price) / 16
+                    _planning_fields(point, K=h, status=status)
+                    _planning_close([point["Lambda"], point["predicted_A_16"]], [ratio, effect])
+                    entries.append(EngineeringPreviewPoint(primitive, name, index-1 if index else None,
+                                                           h, ratio, effect, status))
+    if len(entries) != 192:
+        raise ValueError("Incomplete C3-v5 preview")
+    return tuple(entries)
+
+
+def load_engineering_planning_import(calibration_path: str | Path, *, archive_dir=None,
+                                     c3_v5_archive_dir=None, verify_local_custody=True) -> EngineeringPlanningImport:
+    """Read the pinned interrupted child for offline design, without filling evidence gaps.
+
+    A detached summary can attest only to its own bytes. For a local generation,
+    verify the independent mirrors and recheck its raw rows against the summary.
+    No absolute paths from the sealed acquisition are followed.
+    """
+    from . import p0_closure
+
+    path = Path(calibration_path)
+    raw = path.read_bytes()
+    digest = sha256(raw).hexdigest()
+    if digest != p0_closure.CALIBRATION_SHA256:
+        raise ValueError("Expected the exact sealed C3-v5 calibration SHA-256")
+    data = json.loads(raw)
+    submissions = _planning_provenance(data)
+    mode, raw_dir = "summary_bytes_only", None
+    root = path.parent.parent
+    if (verify_local_custody and path.parent.name == p0_closure.CHILD_DIR
+            and (root / "pilot_global_budget.json").exists()):
+        closure = p0_closure.build_p0_closure(root, archive_dir=archive_dir, c3_v5_archive_dir=c3_v5_archive_dir)
+        raw_dir = path.parent
+        parent_raw = (root / "live_lt_aeon_dlpv_c3_v4" / "pilot_calibration.json").read_bytes()
+        if sha256(parent_raw).hexdigest() != data["parent_calibration_sha256"]:
+            raise ValueError("C3-v4 parent calibration mismatch")
+        parent = json.loads(parent_raw)
+        _planning_fields(parent, calibration_revision="C3-v4", calibration_status="qualified",
+                         status="complete", L1=data["L1"], L2=data["L2"], L3=data["L3"])
+        _planning_fields(parent["software"], runner_sha256=data["parent_runner_sha256"])
+        attempt, = parent["blocks"]["L3"]["attempts"]
+        _planning_fields(attempt, session_id=data["parent_session_ids"][-1])
+        if closure["archive_custody_verified"]:
+            mode = "full_local_custody_verified"
+
+    spans = _planning_trace_spans(data, submissions, raw_dir)
+    optics, probes, l4a = data["L1"], data["L3"], data["L4A"]
+    preview = l4a["lambda_preview"]
+    services = [span / 16 for span in spans]
+    s0 = statistics.median(spans) / 16
+    gamma = 1 / s0
+    _planning_close(preview["routine_seconds"], spans)
+    _planning_close(preview["s_0_i"], services)
+    _planning_close(preview["gamma_star_i"], [1 / s for s in services])
+    for source in (l4a, preview):
+        _planning_close([source["s_0"], source["gamma_star"]], [s0, gamma])
+    # The anchor is outside the timed deliveries. Both motors follow the
+    # workload, so subtract their joint travel before charging policy moves.
+    motion = data["provenance_inherited"]["motion_s_per_deg"]
+    angles = [0., *(w[0] for w in data["design"]["workload"])]
+    travel = 2 * statistics.mean(abs(a - b) for a, b in zip(angles, angles[1:]))
+    base = s0 - travel * motion
+    check = preview["service_time_consistency"]
+    _planning_close([check["mean_travel_deg"], check["inherited_motion_s_per_deg"], check["s_base"]],
+                    [travel, motion, base])
+    _planning_close(check["s_base_i"], [s - travel * motion for s in services])
+    timings, benefits = _planning_benchmarks(optics, probes, preview)
+    entries = _planning_grid(preview, timings, benefits, [s0, *services])
+    tau, two_sided = timings["one_sided"], timings["two_sided"]
+    physical, observed = benefits["delta_ell_phys"], benefits["delta_ell_observed"]
+    crossing = gamma * tau / physical
+    with_motion = (tau + .5 * optics["command_bound_deg"] * motion) * gamma / physical
+    _planning_close([s0, gamma, travel, motion, base, tau, two_sided, physical, observed, crossing, with_motion],
+                    [.7117970963126936, 1.4048947448370854, 56.3203125, .009853960278754433,
+                     .1568189740506568, .8439178155022091, 1.563023772501765, .2729307021394084,
+                     .2764989310480681, 4.344017344988377, 5.291263417571583])
+
+    def within_burst(states):
+        return sqrt(statistics.mean(statistics.variance(t["aligned_history"])
+                                    for t in probes["trials"] if t["state"] in states))
+
+    return EngineeringPlanningImport(
+        calibration_sha256=digest, session_id=l4a["billing"]["session_id"], custody_verification_mode=mode,
+        validated_requests=len(spans), validated_frames=sum(s["rows"] for s in submissions),
+        operations=sum(s["operations"] for s in submissions), trace_durations=spans,
+        s_0=s0, gamma_star=gamma, mean_travel_deg=travel, motion_s_per_deg=motion, s_base=base,
+        tau_one_sided=tau, tau_two_sided=two_sided, delta_ell_phys=physical, delta_ell_observed=observed,
+        K_star_phys=crossing, K_star_movement=with_motion, peak_counts=optics["T_p"],
+        aligned_within_scales=(within_burst(("A+", "A-")), within_burst(("B",))),
+        n_grid_entries_checked=len(entries), preview_entries=entries,
+    )

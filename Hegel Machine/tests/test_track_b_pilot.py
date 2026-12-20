@@ -3518,6 +3518,7 @@ def _live_campaign_hashes():
         root for root in (
             RUN1, RUN2, DC_INTERRUPTED, DC_RETRY_INTERRUPTED, DC_COMPLETED,
             C3_V1_SEALED, C3_V2_SEALED, C3_V3_SEALED, C3_V4_SEALED,
+            RUN1.with_name("live_lt_aeon_dlpv_c3_v5"),
         )
         if root.is_dir()
     ]
@@ -6180,11 +6181,29 @@ def test_turn11_r39_r40_permuted_trial_and_action_order_pairs_by_pass_and_action
 import certify_l2_transfer_offline as transfer_cert_cli
 
 
+def _pre_c3_v5_registry():
+    """Recover the pinned pre-child bytes in memory for historical mock campaigns."""
+    source = RUN1.parent / pilot.GLOBAL_BUDGET_FILE
+    read_registry = getattr(pilot._read_registry, "_orig_fn", pilot._read_registry)
+    snapshot = read_registry(source, "live")
+    if "C3-v5" in snapshot["revision_blocks"]:
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == (
+            "6118e8730661c80eb57d8ba0f777dbc68e40f54db1e78e81c5cc3626af3774c6")
+        # The child bound its direct parent's manifest at the first reservation.
+        snapshot["generations"].pop(str(RUN1.with_name("live_lt_aeon_dlpv_c3_v5")))
+        snapshot["generations"][str(C3_V4_SEALED)].pop("manifest_sha256")
+        snapshot["revision_blocks"].pop("C3-v5")
+        snapshot.update(global_gross_reserved=870, global_net_spent=462)
+    raw = pilot._encode(snapshot, 2).encode()
+    assert hashlib.sha256(raw).hexdigest() == pilot.C3_V5_REGISTRY_SHA256
+    return raw
+
+
 def _pre_c3_v4_registry(monkeypatch, target, *, mode="dry-run"):
     """Reproduce the signed-off Turn-13 755/380 ledger in an isolated replay."""
     source = RUN2.parent / pilot.GLOBAL_BUDGET_FILE
     read_registry = getattr(pilot._read_registry, "_orig_fn", pilot._read_registry)
-    snapshot = read_registry(source, "live")
+    snapshot = json.loads(_pre_c3_v5_registry())
     # V4 added both its own slot and the then-new digest for its immediate parent.
     snapshot["generations"].pop(str(C3_V4_SEALED))
     snapshot["generations"][str(C3_V3_SEALED)].pop("manifest_sha256")
@@ -6264,7 +6283,7 @@ def test_turn13_r41_offline_transfer_certificate_determinism_hashes_and_tamper_r
     archive_root = tmp_path / "historical_archive"
     archive = Path("/home/erzhu419/mine_code/Asumption Agent/data/track_b_live_archive")
     if archive.is_dir():
-        assert (archive / pilot.GLOBAL_BUDGET_FILE).read_bytes() == (RUN2.parent / pilot.GLOBAL_BUDGET_FILE).read_bytes()
+        assert (archive / pilot.GLOBAL_BUDGET_FILE).read_bytes() == _pre_c3_v5_registry()
         for name in [*(Path(k).name for k in historical["generations"]), "certificates"]:
             shutil.copytree(archive / name, archive_root / name)
         shutil.copyfile(source_budget, archive_root / source_budget.name)
@@ -8232,7 +8251,7 @@ def l4a_campaign(tmp_path, monkeypatch):
     mirror = tmp_path / "mirror"
     for target in (campaign, mirror):
         target.mkdir(parents=True)
-        shutil.copyfile(RUN1.parent / pilot.GLOBAL_BUDGET_FILE, target / pilot.GLOBAL_BUDGET_FILE)
+        (target / pilot.GLOBAL_BUDGET_FILE).write_bytes(_pre_c3_v5_registry())
         for generation in read(target, pilot.GLOBAL_BUDGET_FILE)["generations"]:
             source = RUN1.parent / Path(generation).name
             shutil.copytree(source, target / source.name)
@@ -8321,7 +8340,7 @@ def test_turn15_r54_verbatim_isolated_cli(l4a_campaign, monkeypatch, turn15_comm
     assert ledger["revision_blocks"]["C3-v5"] == {"L4A": {str(case.out): 130}}
     assert len(ledger["generations"]) == 10
     assert ledger["global_gross_reserved"] == 1000 and ledger["global_net_spent"] == result["global_net_spent"]
-    assert (case.mirror / pilot.GLOBAL_BUDGET_FILE).read_bytes() == (RUN1.parent / pilot.GLOBAL_BUDGET_FILE).read_bytes()
+    assert (case.mirror / pilot.GLOBAL_BUDGET_FILE).read_bytes() == _pre_c3_v5_registry()
     backup = case.mirror.with_name("mirror_c3_v5")
     assert (backup / pilot.GLOBAL_BUDGET_FILE).read_bytes() == case.registry.read_bytes()
     for path in case.out.iterdir():

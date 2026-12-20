@@ -367,7 +367,8 @@ def main(argv=None) -> int:
         return 130
     except Exception as error:
         # Provider errors can include INI contents or signed download links.
-        print(f"Pilot failed ({type(error).__name__}). Check arguments and custody records.", file=sys.stderr)
+        error_class = pilot._transport_error_class(error)
+        print(f"Pilot failed ({error_class}). Check arguments and custody records.", file=sys.stderr)
         return 1
     print(f"{result['mode']} pilot {result['status']}. Credits spent {result['credits_spent']}. "
           f"Cumulative reservations {result['cumulative_reserved_credits']}/{result['max_credits']}. "

@@ -10,7 +10,7 @@ fault proportions. The P0 allocation test targets the global sharp null.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 
@@ -24,7 +24,7 @@ from .controllers import (
 )
 from .protocol import (
     ALLOWED_BATCH_SIZES, ARMS, ARM_LABELS, BATCH_SIZES, DEFAULT_BATCH_HALVES, FAULT_PRIOR,
-    PRICES, STATES, SessionPlan, Streams, Task, session_plans, transition_matrix,
+    P1_B255, PRICES, STATES, SessionPlan, Streams, Task, session_plans, transition_matrix,
 )
 from .simulator import LightTunnel, Pilot, transmission
 
@@ -45,6 +45,14 @@ _LEGACY_BOOT_SECONDS = 2.
 def calibration_fingerprint(pilot: Pilot) -> str:
     """Identify the fitted optics, observation unit and calibrated billing inputs."""
     diagnostics = pilot.diagnostics
+    if pilot.model.probe_angle_deg == P1_B255.probe_angle_deg:
+        # Bind the executed normalization, complete source including paired
+        # observations, and the derived settings that actually drive replay.
+        from .p1_planning import fingerprint
+        return fingerprint(dict(model=asdict(pilot.model), reference=asdict(pilot.reference),
+                                diagnostics=diagnostics))
+
+    # Do not change the historical 35/45-degree commitment payload.
     profile = diagnostics.get("hardware_profile", {})
     contract = diagnostics.get("operating_contract", {})
     fields = ("k_ext", "alpha_hw", "d_match", "d_max", "sigma", "sigma_b", "motion", "s0",
@@ -283,7 +291,11 @@ def analyze_crossover(values, rng, draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZE
 
 def _rate(event):
     """Exact one-sided binomial limits for Monte Carlo uncertainty."""
-    hits, n = int(np.count_nonzero(event)), len(event)
+    return binomial_summary(int(np.count_nonzero(event)), len(event))
+
+
+def binomial_summary(hits, n):
+    """One-sided Clopper-Pearson bounds shared by the simulator and evidence validator."""
     return {"rate": hits / n, "hits": hits, "replicates": n,
             "lcb95": float(beta.ppf(.05, hits, n - hits + 1)) if hits else 0.0,
             "ucb95": float(beta.ppf(.95, hits + 1, n - hits)) if hits < n else 1.0}
@@ -1002,7 +1014,7 @@ def _fault_groups(states, blocks):
     return groups
 
 
-def _stratified_pivots(samples, rng, draws):
+def _stratified_pivots(samples, rng, draws, *, weights=FAULT_PRIOR[1:]):
     """Bootstrap whole rows within each fault, pairing all K in every draw.
 
     samples contains three arrays [trial, block within stratum, endpoint].
@@ -1014,7 +1026,7 @@ def _stratified_pivots(samples, rng, draws):
     variance = np.zeros_like(center)
     delta = np.zeros((trials, draws, endpoints))
     variance_star = np.zeros_like(delta)
-    for weight, x in zip(FAULT_PRIOR[1:], samples, strict=True):
+    for weight, x in zip(weights, samples, strict=True):
         n = x.shape[1]
         mean = np.where(np.ptp(x, axis=1) == 0, x[:, 0], x.mean(axis=1))
         center += weight * mean
@@ -1281,7 +1293,7 @@ def _nominal_design_evidence(pilot, grid, total, blocks, replicates, draws):
 
 
 def select_p1_design(pilot, *, evidence=None, planning_blocks=600, replicates=10_000,
-                     draws=FAST_DRAWS, exploratory_nominal_only=False):
+                     draws=FAST_DRAWS, exploratory_nominal_only=False, design=None):
     """Select the cheapest qualifying size for the calibrated diagnostic.
 
     Freeze the horizon before simulation. Aim for twice K*, using the
@@ -1290,6 +1302,23 @@ def select_p1_design(pilot, *, evidence=None, planning_blocks=600, replicates=10
     nominal planning is exploratory. Only independently validated evidence
     covering all four P1 stresses can qualify a design.
     """
+    from .p1_planning import select_versioned_design, validate_gate_statistics
+    from .simulator import EngineeringPlanningImport
+
+    if isinstance(pilot, EngineeringPlanningImport):
+        return dict(qualified=False, qualified_for_p1=False, selected=None, selected_design=None,
+                    reason="Engineering import is ineligible for production")
+    if any(type(v) is not int or v <= 0 for v in (planning_blocks, replicates, draws)):
+        return dict(qualified=False, qualified_for_p1=False, selected=None, selected_design=None,
+                    reason="Invalid simulation counts")
+    if (design is not None or pilot.model.probe_angle_deg == P1_B255.probe_angle_deg
+            or pilot.diagnostics.get("operating_contract", {}).get("design_version") == P1_B255.design_version):
+        try:
+            calibration = calibration_fingerprint(pilot)
+        except (TypeError, ValueError, OverflowError):
+            return dict(qualified=False, qualified_for_p1=False, selected=None, selected_design=None,
+                        reason="Invalid versioned calibration")
+        return select_versioned_design(pilot, design, evidence, calibration, P1_STRESSES, exploratory_nominal_only)
     model = pilot.model
     bound = min(90. - model.d_max, pilot.diagnostics.get("command_bound_deg", 90. - model.d_max))
     fingerprint = calibration_fingerprint(pilot)
@@ -1326,6 +1355,8 @@ def select_p1_design(pilot, *, evidence=None, planning_blocks=600, replicates=10
         return {**result, "reason": "evidence_stress_mismatch"}
     if not evidence or any(str(n) not in group for group in evidence.values() for n in P1_CROSS_SIZES):
         return {**result, "reason": "Incomplete candidate evidence"}
+    if not all(validate_gate_statistics(row, require_budget=True) for _, row in sources):
+        return {**result, "reason": "Invalid statistical evidence"}
     candidates = []
     for n in P1_CROSS_SIZES:
         rows = [group[str(n)] for group in evidence.values()]
