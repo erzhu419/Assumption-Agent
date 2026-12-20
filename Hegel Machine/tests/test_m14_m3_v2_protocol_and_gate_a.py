@@ -1,0 +1,1124 @@
+"""Strictly offline M3 v2 acceptance checks on synthetic inputs only."""
+from collections import Counter
+from copy import deepcopy
+from dataclasses import replace
+from hashlib import sha256
+import hmac
+from itertools import combinations, product
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from hegel_machine.cognition import m14_m3_sampler as sampler
+from hegel_machine.cognition import m14_m3_v2_lean as lean
+from hegel_machine.cognition import m14_m3_v2_solver as solver
+
+
+@pytest.fixture(scope="module", autouse=True)
+def offline_pins():
+    lean._offline()
+    solver._offline()
+
+
+def test_v2_hidden_levels_and_binder_identity():
+    # Both hidden occurrences share r, which consumes exactly one position.
+    fixtures = """
+noncomputable def gateHidden.{u} (_ : Type u) : Inhabited Nat := inferInstance
+theorem noGap.{v} (i : Inhabited Nat) :
+    @default Nat i = @default Nat i ∧ ∀ β : Type v, β = β := ⟨rfl, fun _ => rfl⟩
+theorem gap.{r,v} (i : Inhabited Nat) :
+    @default Nat (gateHidden (Type r)) = @default Nat (gateHidden (Type r)) ∧
+    ∀ β : Type v, β = β := ⟨rfl, fun _ => rfl⟩
+theorem renamed.{w,z} (j : Inhabited Nat) :
+    @default Nat (gateHidden (Type z)) = @default Nat (gateHidden (Type z)) ∧
+    ∀ γ : Type w, γ = γ := ⟨rfl, fun _ => rfl⟩
+theorem shared : (∀ x : Nat, x = x) ∧ (∀ x : Nat, x = x) :=
+    ⟨fun _ => rfl, fun _ => rfl⟩
+theorem splitNames : (∀ x : Nat, x = x) ∧ (∀ y : Nat, y = y) :=
+    ⟨fun _ => rfl, fun _ => rfl⟩
+theorem explicitKind (i : Inhabited Nat) : True := True.intro
+theorem implicitKind {i : Inhabited Nat} : True := True.intro
+theorem strictKind ⦃i : Inhabited Nat⦄ : True := True.intro
+theorem instanceKind [i : Inhabited Nat] : True := True.intro
+theorem scopeA (x : Nat) : (let y := x; (fun z : Nat => y = z) y) := rfl
+theorem scopeB (x : Nat) : (let y := x; (fun z : Nat => z = z) y) := rfl
+"""
+    names = ("noGap", "gap", "renamed", "shared", "splitNames", "explicitKind",
+             "implicitKind", "strictKind", "instanceKind", "scopeA", "scopeB")
+    rows = lean.norm_stmts_v2("import Mathlib.Data.Nat.Defs", fixtures, names)
+    assert tuple(r["name"] for r in rows) == names
+    digests = {r["name"]: r["norm_stmt_sha256"] for r in rows}
+    assert digests["gap"] == digests["renamed"] != digests["noGap"]
+    assert digests["shared"] == digests["splitNames"]
+    assert len({digests[k] for k in names[5:9]}) == 4
+    assert digests["scopeA"] != digests["scopeB"]
+    plain, gap = (r["norm_stmt"] for r in rows[:2])
+    assert gap["v"] == "m14-norm-stmt-v2"
+    assert 'gateHidden' not in json.dumps(gap)
+    assert 'u_0' not in json.dumps(gap) and 'u_1' in json.dumps(gap)
+    assert json.loads(json.dumps(gap).replace("u_1", "u_0")) == plain
+    instances = [n[2] for n in gap["nodes"] if n[0] == "app" and isinstance(n[2], dict)]
+    assert len(instances) == 1 and instances[0]["tag"] == "INST"
+    assert gap["nodes"][instances[0]["class_type"]][0] == "app"
+    assert digests["gap"] == "30d2984b1239a2ab3f5a27acb860b3d93b8c6d29d0f2e915dbef0018f91af6e3"
+    assert digests["noGap"] == "7e0672f588baf6458a411a9f6641abc076583ccd6bd98b179ba597f05cfb147f"
+
+
+def _packing_config(name, stratum="S1", tag="primary", kind="HD_HARDER"):
+    return dict(stratum_id=stratum, regime_tag=tag, config_key=name, focal_key=name,
+                kappa_regime=kind if tag == "primary" else None,
+                decls=frozenset([name, f"client.{name}"]),
+                footprint=frozenset([f"module.{name}"]),
+                norm_stmts=frozenset([f"norm.{name}", f"norm.client.{name}"]),
+                proof_skeletons=frozenset())
+
+
+def _packing_quotas(n):
+    return dict(strata=tuple(f"S{i}" for i in range(1, n + 1)), primary=2,
+                min_harder=1, min_easier=1, seq_per_stratum=6, total_m2=2 * n,
+                m3_counts={"3a": n - 1, "3b": 1}, m4_counts={"4a": n - 1, "4b": 1})
+
+
+def _packing_pool(q, capacity=3):
+    rows = []
+    for i, s in enumerate(q["strata"]):
+        rows += [_packing_config(s + ".H", s),
+                 _packing_config(s + ".L", s, kind="HD_EASIER")]
+        counts = {"1a": 1, "1b": 1 if i else 3, "2": 3 if i else capacity,
+                  "3a": 1, "3b": 1, "4a": 1, "4b": 1}
+        rows.extend(_packing_config(f"{s}.{tag}.{j}", s, tag)
+                    for tag, count in counts.items() for j in range(count))
+    return rows
+
+
+def _packing_conflict(a, b):
+    return solver.configs_conflict_v2(a, b, {})
+
+
+def test_v2_all_role_conflict_and_descriptive_hubs():
+    anc = sampler.compute_ancestors({"client.A": ["mid1", "mid2"], "mid1": ["B"],
+                                     "mid2": ["B"], "hub": ["A", "C"], "C": ["shared"],
+                                     "A": ["shared"]})
+    a, b, c = (_packing_config(k) for k in "ABC")
+    assert solver.configs_conflict_v2(a, b, anc)
+    assert solver.configs_conflict_v2(b, a, anc)
+    assert not solver.configs_conflict_v2(a, c, anc)
+    assert solver.configs_conflict_v2(a, dict(c, decls=frozenset({"client.A"})), anc)
+    assert solver.configs_conflict_v2(a, dict(c, footprint=a["footprint"]), anc)
+    assert solver.configs_conflict_v2(
+        a, dict(c, norm_stmts=frozenset({"norm.client.A"})), anc)
+    assert solver.configs_conflict_v2(
+        dict(a, proof_skeletons=frozenset({"clean"})),
+        dict(c, proof_skeletons=frozenset({"clean"})), anc)
+    focals = [dict(focal_key=k, fully_qualified_decl_name=k, M_src=k, stratum_id=s,
+                   norm_stmt_sha256=k, proof_skeleton_sha256=None)
+              for k, s in (("A", "S1"), ("C", "S2"), ("hub", "S2"))]
+    assert set(sampler.build_focal_conflict_graph(focals, anc).values()) == {
+        "EXC_CROSS_STRATUM_COMPONENT"}
+    assert solver.diagnose_component_connectivity_descriptive(focals, anc) == {
+        "component_count": 1, "component_sizes": (3,), "mixed_component_sizes": (3,)}
+    assert solver.EXCLUSION_TAXONOMY_V2 == sampler.EXCLUSION_TAXONOMY + (
+        "EXC_SOLVER_TIMEOUT_UNKNOWN", "EXC_PREDECESSOR_CUT_UNREPRESENTABLE")
+
+
+def test_v2_exact_slot_ordinals_and_quota_vectors():
+    vectors = solver.m2_count_vectors_v2()
+    assert len(vectors) == 3823 and len(set(vectors)) == 3823
+    assert all(sum(v) == 16 and set(v) <= {0, 1, 2, 3} for v in vectors)
+    m2 = dict(zip(solver.STRATA, (0, 1, 2, 3, 2, 2, 3, 3)))
+    m3 = dict(zip(solver.STRATA, ("3a", "3b") * 4))
+    m4 = dict(zip(solver.STRATA, ("4a", "4b", "4a", "4c") * 2))
+    slots = solver.slot_regime_requirements_v2(m2, m3, m4)
+    assert len(slots) == 240
+    assert Counter(k for k, _ in slots.values()) == {
+        "1a": 8, "1b": 8, "2": 16, "3a": 4, "3b": 4, "4a": 4, "4b": 2, "4c": 2, "primary": 192}
+    for s, k in m2.items():
+        assert [slots[f"{s}:seq:{i}"] for i in range(1, 7)] == [
+            ("1a", 1), *(("1b", j) for j in range(1, 4 - k)),
+            *(("2", j) for j in range(1, k + 1)), (m3[s], 1), (m4[s], 1)]
+    schedule = solver.seq_schedule_v2(solver.M3PRNG(bytes(32)), m2, m3, m4)
+    assert schedule == solver.seq_schedule_v2(solver.M3PRNG(bytes(32)), m2, m3, m4)
+    assert {r["slot_id"] for r in schedule} == {s for s in slots if ":seq:" in s}
+    assert Counter(len(r["arm_order"]) for r in schedule) == {0: 2, 3: 42, 4: 4}
+    assert [r["family_exec_index"] for r in schedule] == list(range(1, 49))
+    for block in range(1, 7):
+        assert {r["slot_id"][:2] for r in schedule if r["time_block"] == block} == set(m2)
+    for r in schedule:
+        assert (r["regime_tag"], r["ordinal"]) == slots[r["slot_id"]]
+    with pytest.raises(ValueError):
+        solver.slot_regime_requirements_v2(dict(m2, S1=4), m3, m4)
+    with pytest.raises(ValueError):
+        solver.slot_regime_requirements_v2(m2, dict(m3, S1="3b"), m4)
+    with pytest.raises(ValueError):
+        solver.slot_regime_requirements_v2(m2, m3, dict(m4, S1="4c"))
+    q = dict(_packing_quotas(2), seq_per_stratum=4, total_m2=2)
+    compact = solver.slot_regime_requirements_v2(
+        {"S1": 1, "S2": 1}, {"S1": "3b", "S2": "3a"}, {"S1": "4b", "S2": "4a"}, q)
+    assert len(compact) == 12 and compact["S1:seq:2"] == ("2", 1)
+
+
+def _exhaustive_support(pool, q, conflicts=(), excluded=()):
+    """Independent enumeration of whole subsets. These fixtures have disjoint names."""
+    blocked = {c["config_key"] for c in excluded}
+    local = []
+    for s in q["strata"]:
+        roster = []
+        for subset in combinations([c for c in pool if c["stratum_id"] == s], 8):
+            kinds = Counter(c["kappa_regime"] for c in subset)
+            counts = Counter(c["regime_tag"] for c in subset)
+            tags3 = [c["regime_tag"] for c in subset if c["regime_tag"].startswith("3")]
+            tags4 = [c["regime_tag"] for c in subset if c["regime_tag"].startswith("4")]
+            if (counts["primary"] != 2 or counts["1a"] != 1 or counts["1b"] + counts["2"] != 3
+                    or kinds["HD_HARDER"] < 1 or kinds["HD_EASIER"] < 1
+                    or len(tags3) != 1 or len(tags4) != 1):
+                continue
+            names = {c["config_key"] for c in subset}
+            if names.isdisjoint(blocked):
+                roster.append((counts["2"], tags3[0], tags4[0], names))
+        local.append(roster)
+    support = set()
+    for assignment in product(*local):
+        t2, t3, t4, names = zip(*assignment)
+        if (sum(t2) != q["total_m2"] or Counter(t3) != q["m3_counts"]
+                or Counter(t4) != q["m4_counts"]):
+            continue
+        selected = blocked.union(*names)
+        if not any(a in selected and b in selected for a, b in conflicts):
+            support.add((t2, t3, t4))
+    cost = {t: sum((k - 2) ** 2 for k in t[0]) for t in support}
+    best = min(cost.values(), default=None)
+    return best, tuple(sorted(t for t in support if cost[t] == best))
+
+
+_PACKING_SOLVERS = (solver.solve_optimal_triples_cpsat, solver.solve_optimal_triples_highs)
+
+
+def _packing_maps(q, triple):
+    return tuple(dict(zip(q["strata"], t, strict=True)) for t in triple)
+
+
+@pytest.mark.parametrize("capacity,minimum,ties", [(3, 0, 9), (1, 2, 18), (0, 6, 9)])
+def test_v2_dual_exact_projection_and_checked_completions(capacity, minimum, ties):
+    q = _packing_quotas(3)
+    pool = _packing_pool(q, capacity)
+    best, support = _exhaustive_support(pool, q)
+    assert best == minimum and len(support) == ties
+    for method in _PACKING_SOLVERS:
+        result = method(pool, _packing_conflict, strata_quotas=q, return_witnesses=True)
+        assert result.status == "OPTIMAL" and result.min_imbalance == best
+        assert json.dumps(result.optimal_triples, separators=(",", ":")).encode() == (
+            json.dumps(support, separators=(",", ":")).encode())
+        assert tuple(result.witnesses) == support
+        for triple, witness in result.witnesses.items():
+            maps = _packing_maps(q, triple)
+            assert solver.verify_completion_v2(*maps, witness, (), _packing_conflict, strata_quotas=q)
+        assert not solver.verify_completion_v2(
+            *maps, dict(witness, **{"S1:seq:1": witness["S2:seq:1"]}), (),
+            _packing_conflict, strata_quotas=q)
+        # A committed slot can exclude tied maps, even within one stratum.
+        forced = method(pool, _packing_conflict, {"S2:seq:5": witness["S2:seq:5"]}, strata_quotas=q)
+        assert forced.optimal_triples == tuple(t for t in support if t[1][1] == triple[1][1])
+
+
+@pytest.mark.parametrize("case", ["split", "indirect", "no_C", "permanent", "floor"])
+def test_v2_projection_dependency_graph(case):
+    q = _packing_quotas(2)
+    pool = _packing_pool(q)
+    excluded = ()
+    a, b, c = "S1.H", "S2.H", "S1.L"
+    pool.append(_packing_config("hub", "S2", kind="HD_TIED"))
+    edges = {"hub": [a, b]}
+    conflict_pairs = [("hub", a), ("hub", b)]
+    if case == "indirect":
+        edges.update({"client." + a: ["path"], "path": [b]})
+        conflict_pairs.append((a, b))
+    elif case == "no_C":
+        pool.append(_packing_config("C2", kind="HD_EASIER"))
+        edges.update({c: [a], "C2": [b]})
+        conflict_pairs += [(c, a), ("C2", b)]
+    elif case == "permanent":
+        excluded = (pool[-1],)
+    elif case == "floor":
+        pool = [dict(x, kappa_regime="HD_TIED") if x["config_key"] == c else x for x in pool]
+    anc = sampler.compute_ancestors(edges)
+
+    def conflict(left, right):
+        return solver.configs_conflict_v2(left, right, anc)
+
+    cost, support = _exhaustive_support(pool, q, conflict_pairs, excluded)
+    assert bool(support) == (case == "split")
+    for method in _PACKING_SOLVERS:
+        result = method(pool, conflict, disqualified_exclusions=excluded, strata_quotas=q)
+        assert result.status == ("OPTIMAL" if support else "INFEASIBLE")
+        assert result.exclusion_code == (None if support else "EXC_REGIME_ALLOC_UNFILLED")
+        assert (result.min_imbalance, result.optimal_triples) == (cost, support)
+    if not support:
+        with pytest.raises(solver.ExclusionError, match="EXC_REGIME_ALLOC_UNFILLED"):
+            solver.draw_joint_subtype_triple_v2(sampler.M3PRNG(bytes(32)), support)
+
+
+@pytest.mark.parametrize("method", _PACKING_SOLVERS)
+def test_v2_timeout_discards_partial_projection(monkeypatch, method):
+    q = _packing_quotas(2)
+    pool = _packing_pool(q)
+    owner, key = ((solver, "_run_cp") if method is solver.solve_optimal_triples_cpsat
+                  else (solver._Highs, "solve"))
+    solve = getattr(owner, key)
+    calls = 0
+
+    def interrupt_second(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise solver.SolverTimeoutError()
+        return solve(*args)
+
+    monkeypatch.setattr(owner, key, interrupt_second)
+    result = method(pool, _packing_conflict, strata_quotas=q, return_witnesses=True)
+    assert calls == 2 and result.status == "TIMEOUT_UNKNOWN"
+    assert result.min_imbalance is None and result.optimal_triples == () and result.witnesses == {}
+    assert result.exclusion_code == "EXC_SOLVER_TIMEOUT_UNKNOWN"
+    with pytest.raises(solver.SolverTimeoutError, match="EXC_SOLVER_TIMEOUT_UNKNOWN"):
+        solver.draw_joint_subtype_triple_v2(solver.M3PRNG(bytes(32)), result)
+    assert method([], _packing_conflict, timeout_sec=0, strata_quotas=q).status == "TIMEOUT_UNKNOWN"
+
+
+def test_v2_joint_draw_golden_vector():
+    q = _packing_quotas(2)
+    best, support = _exhaustive_support(_packing_pool(q), q)
+    assert best == 0 and support == tuple(product(
+        [(2, 2)], [("3a", "3b"), ("3b", "3a")], [("4a", "4b"), ("4b", "4a")]))
+    tag = "joint_subtype_triple_v2"
+    seed = sha256(("a" * 64 + ":" + "b" * 64 + ":nist-beacon-v2:" + "0" * 128).encode()).digest()
+    assert seed.hex() == "0ab38e377d3ca1ae3fe745c9f97c4afa682566731698aed22d44c9b45bff9da6"
+    rng = sampler.M3PRNG(sampler.derive_master_seed("a" * 64, "b" * 64, "nist-beacon-v2", "0" * 128))
+    x = int.from_bytes(hmac.new(seed, f"{tag}:0".encode(), sha256).digest()[:8], "big")
+    assert x == 4826260405041576237 and x % 4 == 1 and rng.counter(tag) == 0
+    drawn = solver.draw_joint_subtype_triple_v2(rng, reversed(support))
+    assert drawn == support[x % 4] == ((2, 2), ("3a", "3b"), ("4b", "4a"))
+    assert rng.counter(tag) == 1
+    assert solver.draw_joint_subtype_triple_v2(rng, [drawn]) == drawn
+    assert rng.counter(tag) == 1
+
+
+@pytest.mark.parametrize("method", ["cpsat", "highs", "bruteforce"])
+def test_v2_fixed_map_feasibility_and_reserves(method):
+    q = _packing_quotas(2)
+    maps = _packing_maps(q, ((2, 2), ("3a", "3b"), ("4b", "4a")))
+    slots = solver.slot_regime_requirements_v2(*maps, q)
+    domains = dict.fromkeys(slots, _packing_pool(q))
+    kw = dict(solver=method, strata_quotas=q)
+    result = solver.global_feasible_v2(*maps, {}, (), slots, domains, _packing_conflict, **kw)
+    assert result.feasible and result.status == "FEASIBLE"
+    active = result.witness
+    assert solver.verify_completion_v2(*maps, active, (), _packing_conflict, strata_quotas=q)
+    with pytest.raises(solver.SolverTimeoutError, match="EXC_SOLVER_TIMEOUT_UNKNOWN"):
+        solver.global_feasible_v2(*maps, {}, (), slots, domains, _packing_conflict, timeout_sec=0, **kw)
+    first, second = "S1:seq:3", "S2:prim:02"
+    old_a, old_b = active[first], active[second]
+    valid_a = _packing_config("new.a", tag="2")
+    valid_b = _packing_config("new.b", "S2", kind=old_b["kappa_regime"])
+    # One distractor conflicts with an already removed configuration and
+    # another would leave the second replacement without any completion.
+    bridge = dict(_packing_config("bridge", tag="2"), norm_stmts=old_b["norm_stmts"])
+    dead_end = dict(_packing_config("dead", tag="2"), footprint=valid_b["footprint"])
+    domains[first] = [old_a, valid_a, bridge, dead_end]
+    domains[second] = [old_b, valid_b]
+    failures = {second: "RES_CLIENT_REPLAY_FAIL", first: "RES_BUILD_ENV_FAIL"}
+    metadata = {s: dict(gen=2, time_block=i) for i, s in enumerate(slots)}
+    before = metadata.copy()
+    excluded = []
+    rng = sampler.M3PRNG(bytes(32))
+    log = solver.replace_disqualified_slots_v2(
+        rng, *maps, active, excluded, failures, domains, _packing_conflict, metadata, **kw)
+    assert [r["slot_id"] for r in log] == [first, second]
+    assert excluded == [old_a, old_b] and (active[first], active[second]) == (valid_a, valid_b)
+    assert metadata == {s: dict(row, gen=3 if s in failures else 2) for s, row in before.items()}
+    assert solver.verify_completion_v2(*maps, active, excluded, _packing_conflict, strata_quotas=q)
+    with pytest.raises(solver.ExclusionError, match="EXC_RESERVE_EXHAUSTED"):
+        solver.replace_disqualified_slots_v2(
+            rng, *maps, active, excluded, failures, domains, _packing_conflict, metadata, **kw)
+    assert excluded == [old_a, old_b, valid_a, valid_b]
+    assert first not in active and second not in active
+    assert not solver.global_feasible_v2(
+        *maps, active, excluded, failures, domains, _packing_conflict, **kw).feasible
+
+
+def test_v2_two_stage_uniform_over_distinct_completable_keys():
+    q = _packing_quotas(2)
+    maps = _packing_maps(q, ((2, 2), ("3a", "3b"), ("4a", "4b")))
+    slots = solver.slot_regime_requirements_v2(*maps, q)
+    domains = dict.fromkeys(slots, _packing_pool(q))
+    active = solver.global_feasible_v2(
+        *maps, {}, (), slots, domains, _packing_conflict, strata_quotas=q).witness
+    slot = "S2:prim:02"
+    old = active.pop(slot)
+    a = dict(old, focal_key="A", config_key="A.1")
+    b = dict(old, focal_key="B", config_key="B.1")
+    domains[slot] = [b, dict(a, config_key="A.2"), a, b,
+                     dict(old, focal_key="C", footprint=active["S1:prim:01"]["footprint"])]
+    rng = sampler.M3PRNG(bytes(32))
+    stream = "joint_draw_v2:S2"
+    expected = sampler.M3PRNG(bytes(32))
+    keys = (["A.1", "A.2"], ["B.1"])[expected.unbiased_randbelow(stream, 2)]
+    key = keys[expected.unbiased_randbelow(stream, len(keys))]
+    with pytest.raises(ValueError):
+        solver.two_stage_draw_slot_v2(
+            rng, "reserve_draw_v2:S2", slot, *maps, active, (), [slot], domains,
+            _packing_conflict, strata_quotas=q)
+    selected = solver.two_stage_draw_slot_v2(
+        rng, stream, slot, *maps, active, (), [slot], domains, _packing_conflict, strata_quotas=q)
+    assert selected["config_key"] == key and active[slot] == selected
+    assert rng.counter(stream) == expected.counter(stream)
+
+
+def _nat_tuple_reference(values):
+    # Encode the Nat sublanguage literally, independently of the AST and JSON encoder.
+    binders = ','.join('{"ast":["nat",%d],"type":"Nat"}' % x for x in values)
+    raw = '{"binders":[' + binders + '],"v":"m14-wit-tuple-v2"}'
+    return sha256(raw.encode("ascii")).hexdigest()
+
+
+def test_v2_golden_32768_equal_depth_witnesses():
+    pool = solver.build_witness_pool_v2(["Nat"] * 5, max_tuples=1024)
+    expected = sorted((_nat_tuple_reference(t), t) for t in product(range(8), repeat=5))[:256]
+    actual = [(solver._tuple_hash(w), tuple(a[1] for _, a in w)) for w in pool]
+    assert len(pool) == 256 and actual == expected
+    assert actual[0] == ("00020694c8013d56e30491e5262d03f5323a08affb9efa4f9854320e7452f667",
+                         (0, 6, 4, 6, 4))
+    assert actual[-1] == ("0209c01d3d74b5f1deec84047d7f51b82069a15fa2309d2fb7fcd80dcb0e2393",
+                          (7, 0, 0, 0, 4))
+    for index in (0, -1):
+        assert solver.canonical_tuple_sha256_v2(pool[index]) == expected[index][0]
+    retained = json.dumps([d for d, _ in actual], separators=(",", ":")).encode("ascii")
+    assert sha256(retained).hexdigest() == "eacfb42c430f42233a8dfd038b62af4e4d87a86ef97ad4d9c3a63b0993e32367"
+
+
+def test_v2_eight_nat_literals_and_kernel_separated_reservation():
+    pool = solver.build_witness_pool_v2(["Nat"])
+    assert len(pool) == 8
+
+    def value(w):
+        return w[0][1][1]
+
+    assert list(map(value, pool)) == [3, 2, 1, 0, 5, 6, 4, 7]
+    # One kernel proof authenticates all distinct pairs and the complete sign
+    # partition for the synthetic guard 0 < n, with public counterexample 0.
+    pairs = set(combinations(range(8), 2))
+    facts = [f"({i} : Nat) ≠ {j}" for i, j in sorted(pairs)]
+    facts.extend(f"0 < ({i} : Nat)" for i in range(1, 8))
+    facts.append("¬ (0 < (0 : Nat))")
+    solver._offline()
+    ok, artifact, receipt = lean.v1.verify_m3_positive_multi(
+        "import Mathlib.Data.Nat.Defs", " ∧ ".join(f"({s})" for s in facts), "decide +kernel")
+    assert ok and artifact is not None and receipt["is_prop"], receipt.get("diagnostic")
+
+    def distinct(a, b):
+        return tuple(sorted((value(a), value(b)))) in pairs
+
+    negative = solver.select_negative_witness_v2(pool, lambda w: value(w) == 0)
+    assert value(negative) == 0
+    positives = [w for w in pool if w != negative]
+    a, b, c, d, e, *_ = positives
+    primary = solver.select_primary_positive_triple_v2(positives, (a, b), (a,), distinct)
+    seq = solver.select_sequential_positive_5tuple_v2(positives, (a, b), (a,), negative, distinct)
+    assert primary == (b, a, c)
+    assert seq == (*primary, d, e)
+    assert all(distinct(x, y) for x, y in combinations((negative, *seq), 2))
+
+    # A missing inequality for the fifth positive against the public point
+    # forbids that completion, even though all six AST hashes are different.
+    pairs.remove((0, value(e)))
+    assert solver.select_sequential_positive_5tuple_v2(seq, (a, b), (a,), negative, distinct) is None
+    assert solver.select_primary_positive_triple_v2(primary, (a,), (b,), lambda *_: False) is None
+    with pytest.raises(TypeError):
+        solver.select_primary_positive_triple_v2(primary, (a,), (b,), lambda *_: "unknown")
+
+
+def test_v2_literal_domains_aliases_and_depth():
+    signed = (0, 1, -1, 2, -2, 3, -3, 4)
+    for ty, values in (("Nat", range(8)), ("Int", signed), ("Real", signed), ("Bool", (False, True))):
+        atoms = solver.build_atom_pool_v2(ty)
+        assert sorted(atoms) == sorted([ty.lower(), v] for v in values)
+    rationals = ((0, 1), (1, 1), (-1, 1), (2, 1), (-2, 1), (1, 2), (-1, 2), (3, 1))
+    assert sorted(solver.build_atom_pool_v2("Rat")) == sorted(["rat", p, q] for p, q in rationals)
+    assert solver.gdepth_v2(["rat", -1, 2]) == 0
+    assert solver.gdepth_v2(["ctor1", "Synthetic.intro", ["nat", 7]]) == 1
+    for ty, ast in (("Nat", ["ctor0", "Nat.zero"]), ("Int", ["tc_const", "zero"]),
+                    ("Real", ["ctor1", "Synthetic.intro", ["nat", 4]]),
+                    ("Nat", ["nat", 8]), ("Nat", ["nat", False]), ("Bool", ["bool", 1]),
+                    ("Rat", ["rat", 2, 4]), ("Int", ["int", -4]), ("Real", ["real", 4.0]),
+                    ("Fn(Int,Nat)", ["id"]), ("List(Nat)", ["list", [["bool", True]]]),
+                    ("List(List(Nat))", ["list", [["list", [["nat", 1]]]]])):
+        with pytest.raises(ValueError):
+            solver.validate_witness_ast_v2(ty, ast)
+
+    atoms = solver.build_atom_pool_v2("Nat")
+
+    def expected(a):
+        raw = '{"ast":["nat",%d],"type":"Nat","v":"m14-wit-v2"}' % a[1]
+        return sha256(raw.encode("ascii")).hexdigest()
+
+    assert solver.m14_witness_expr_sha256_v2("Nat", atoms[0]) == expected(atoms[0])
+    assert atoms == sorted(atoms, key=expected)
+    assert solver.build_atom_pool_v2(("Fn", "Nat", "Nat")) == [["id"], ["const_fn", atoms[0]]]
+    assert ["set", atoms[:2]] in solver.build_atom_pool_v2("Set(Nat)")
+    with pytest.raises(ValueError):
+        solver.validate_witness_ast_v2("List(Nat)", ["list", atoms[:2][::-1]])
+    mixed = solver.build_witness_pool_v2(["List(Int)", "Fn(Nat,Nat)"])
+    keys = [(sum(solver.gdepth_v2(a) for _, a in w), solver.canonical_tuple_sha256_v2(w)) for w in mixed]
+    assert keys == sorted(keys) and [d for d, _ in keys] == [0, 1, 1, 1, 2, 2]
+
+
+def test_v2_generic_kernel_deduplication_before_cap_and_carrier_order():
+    tag = solver.canonical_type_tag_v2(("Expr", "a" * 64))
+    generic = [["ctor0", f"Synthetic.value{i}"] for i in range(24)]
+    ordered = sorted(generic, key=lambda a: solver._atom_hash(tag, a))
+    with pytest.raises(ValueError):
+        solver.build_atom_pool_v2(tag, generic_atoms={tag: generic})
+
+    def same(ty, a, b):
+        assert ty == tag
+        return a in ordered[:5] and b in ordered[:5]
+
+    pool = solver.build_atom_pool_v2(tag, generic_atoms={tag: generic}, is_def_eq=same)
+    assert pool == [ordered[0], *ordered[5:20]] and len(pool) == 16
+    assert solver.select_joint_polymorphic_carriers_v2(
+        2, lambda ts: ts in {("Nat", "Int"), ("Int", "Nat")}) == ("Nat", "Int")
+
+
+def _frame_hash(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def _v2_record(prefix="a", regime="primary"):
+    modules = lean.v1.GATE_A_MODULES
+    primary = regime == "primary"
+    n = 2 if primary else 3
+    focals = [["S1", modules[i], f"{prefix}F{i}", 0, _frame_hash(f"g{i}"), _frame_hash(f"w{i}")]
+              for i in range(n)]
+
+    def client(i):
+        return [modules[i], f"{prefix}C{i}", _frame_hash(f"type{i}"), 20 - i]
+
+    clients = [[client(i), client(i + 1)] for i in range(3, 3 + 2 * n, 2)]
+    clean = [client(9), client(10)] if regime == "3a" else None
+    downstream = [c for pair in clients for c in pair] + (clean or [])
+    names = [f[2] for f in focals] + [c[1] for c in downstream]
+    return dict(
+        fixture_origin=solver.SYNTHETIC_ORIGIN,
+        config_key=["primary" if primary else "sequential", regime, focals, clients, clean,
+                    [f[4] for f in focals]],
+        decls=sorted(names), footprint=sorted([f[1] for f in focals] + [c[0] for c in downstream]),
+        norm_stmts={name: _frame_hash("norm" + name) for name in names},
+        proof_skeletons={name: None if name.endswith("F1") else _frame_hash("sk" + name)
+                         for name in names},
+        cut_digests={r: {name: _frame_hash(r + name) for name in (names[n:] if r == "L" else names[:n])}
+                     for r in ("P", "W", "L")},
+        fan_in=[8, 4] if primary else [8, 4, 2], kappa_regime="HD_HARDER" if primary else None,
+        regime_eligibility={regime: True}, residual_menu_ambiguity_after_pub_cex=[2] * n)
+
+
+def _v2_frame(*records):
+    return json.dumps({"records": records}, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def _validate_synthetic_frame(*records, ancestors_map=None):
+    return solver.validate_candidate_frame_v2(
+        _v2_frame(*records), allow_synthetic_gate_a_v2=True, ancestors_map=ancestors_map)
+
+
+def test_v2_frame_origin_canonical_order_and_registry_coverage():
+    first, second = _v2_record(), _v2_record("b")
+    assert solver.SYNTHETIC_ORIGIN == "SYNTHETIC_GATE_A_V2_FROM_34_PUBLIC_ONLY"
+    assert solver.REAL_ORIGIN == "REAL_GATE_B_V2_EXTRACTED"
+    raw = _v2_frame(first, second)
+    with pytest.raises(ValueError, match="fixture_origin"):
+        solver.validate_candidate_frame_v2(raw)
+    mixed = dict(second, fixture_origin=solver.REAL_ORIGIN)
+    with pytest.raises(ValueError, match="fixture_origin"):
+        _validate_synthetic_frame(first, mixed)
+    with pytest.raises(ValueError):
+        solver.validate_candidate_frame_v2(_v2_frame(mixed))  # Excluded owners in a real frame.
+    for invalid in (raw + b"\n", _v2_frame(second, first), _v2_frame(first, first),
+                    _v2_frame(dict(first, private_witness=5)), _v2_frame()):
+        with pytest.raises(ValueError):
+            solver.validate_candidate_frame_v2(invalid, allow_synthetic_gate_a_v2=True)
+    for encoded in (raw, raw.decode(), json.loads(raw)):
+        a, b = solver.validate_candidate_frame_v2(encoded, allow_synthetic_gate_a_v2=True)
+        assert a["fixture_origin"] == b["fixture_origin"] == solver.SYNTHETIC_ORIGIN
+        assert a["decls"] == frozenset(first["decls"])
+        assert a["footprint"] == frozenset(first["footprint"])
+        assert a["norm_stmts"] == frozenset(first["norm_stmts"].values())
+        assert a["proof_skeletons"] == frozenset(first["proof_skeletons"].values()) - {None}
+    row = _v2_record(regime="3a")
+    good, = _validate_synthetic_frame(row)
+    assert {"aC9", "aC10"} <= good["decls"]
+    for field, name in (("norm_stmts", "aC9"), ("proof_skeletons", "aC10"),
+                        ("proof_skeletons", "aC3"), ("norm_stmts", "aF0")):
+        bad = deepcopy(row)
+        del bad[field][name]
+        with pytest.raises(ValueError):
+            _validate_synthetic_frame(bad)
+    for field in ("decls", "footprint"):
+        with pytest.raises(ValueError):
+            _validate_synthetic_frame(dict(row, **{field: row[field][:-1]}))
+    for role in ("P", "W", "L"):
+        bad = deepcopy(row)
+        bad["cut_digests"][role].popitem()
+        with pytest.raises(ValueError):
+            _validate_synthetic_frame(bad)
+    bad = deepcopy(row)
+    bad["cut_digests"]["W"] = row["cut_digests"]["P"]
+    with pytest.raises(ValueError, match="cross-role"):
+        _validate_synthetic_frame(bad)
+    bad = deepcopy(row)
+    bad["norm_stmts"]["aC3"] = row["config_key"][3][0][0][2]
+    with pytest.raises(ValueError, match="expected_type_digest"):
+        _validate_synthetic_frame(bad)
+
+
+def test_v2_frame_ranking_and_one_bundle_per_mutation():
+    row = _v2_record()
+    pair = row["config_key"][3][0]
+    pair[0][3] = pair[1][3]
+    pair.sort(key=lambda c: (c[2], c[1]))
+    _validate_synthetic_frame(row)
+    pair.reverse()
+    with pytest.raises(ValueError, match="Unranked"):
+        _validate_synthetic_frame(row)
+    pair[1][2] = pair[0][2]
+    pair.sort(key=lambda c: c[1])
+    _validate_synthetic_frame(row)
+    pair.reverse()
+    with pytest.raises(ValueError, match="Unranked"):
+        _validate_synthetic_frame(row)
+
+    first = _v2_record()
+    second = deepcopy(first)
+    second["config_key"][2][1][3] += 1  # Distinct deletion on the other focal.
+    _validate_synthetic_frame(first, second)
+    for field in ("norm_stmts", "proof_skeletons"):
+        bad = deepcopy(second)
+        bad[field]["aC4"] = _frame_hash("changed")
+        with pytest.raises(ValueError, match="fingerprint"):
+            _validate_synthetic_frame(first, bad)
+    second["config_key"][2][0][5] = _frame_hash("alternative witness bundle")
+    with pytest.raises(ValueError, match="deterministic focal"):
+        _validate_synthetic_frame(first, second)
+
+
+@pytest.mark.parametrize("regime", ("primary", "2", "3a"))
+def test_v2_frame_sibling_ancestry_and_clean_isolation(regime):
+    row = _v2_record(regime=regime)
+    _, _, focals, pairs, clean, _ = row["config_key"]
+    edges = {c[1]: {f[2]} for f, pair in zip(focals, pairs, strict=True) for c in pair}
+    if regime == "2":
+        missing_c = deepcopy(row)
+        missing_c["config_key"][2].pop()
+        with pytest.raises(ValueError, match="arity"):
+            _validate_synthetic_frame(missing_c)
+        for c in pairs[1]:
+            edges[c[1]].add("aF0")
+    if clean:
+        edges["aC10"] = {"aC9"}
+    closure = sampler.compute_ancestors
+    _validate_synthetic_frame(row, ancestors_map=closure(edges))
+    for change in ({"aF0": {"aF1"}}, {"aC3": {"aF0", "bridge"}, "bridge": {"aF1"}},
+                   {"aC5": set()}):
+        with pytest.raises(ValueError):
+            _validate_synthetic_frame(row, ancestors_map=closure({**edges, **change}))
+    if clean:
+        for deps in (set(), {"aC9", "aF1"}):
+            with pytest.raises(ValueError, match="clean route"):
+                _validate_synthetic_frame(row, ancestors_map=closure({**edges, "aC10": deps}))
+
+
+_CUT_ORIGINALS = ("OriginalFocal", "OriginalClient", "OriginalClean")
+_CUT_FORBIDDEN = {"Mathlib.Synthetic.Focal", "Mathlib.Synthetic.Client", "Mathlib.Synthetic.Clean"}
+_FIELD_IMPORT = "import Mathlib.Algebra.Order.Field.Basic"
+_FIELD_GOAL = "∀ {α : Type} [Field α] (_ : α), (default : Bool) = false"
+
+
+def _certify_public_p(header, prelude, goal, originals=_CUT_ORIGINALS):
+    digest = lean.target_digest_v2(header, prelude, goal, family_orig_names=originals)
+    return lean.verify_p_cut_target_roundtrip(
+        header, prelude, goal, digest, family_orig_names=originals,
+        expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
+
+
+def test_ordered_predecessor_roundtrip_is_stronger_than_direct_imports_only():
+    header = "import Mathlib.Data.Nat.Defs"
+    target = "(default : Bool) = true"
+    first = "noncomputable def marker : Bool := true"
+    second = "noncomputable instance (priority := high) isolated : Inhabited Bool := ⟨marker⟩"
+    prefix = first + "\n" + second
+    direct_imports_only = lean.target_digest_v2(header, "", target, family_orig_names=_CUT_ORIGINALS)
+    full = _certify_public_p(header, prefix, target)
+    assert full.expected_type_digest != direct_imports_only
+    for bad_cut in ("", second, second + "\n" + first, prefix.replace(":= true", ":= false")):
+        with pytest.raises(ValueError, match="EXC_PREDECESSOR_CUT_UNREPRESENTABLE"):
+            lean.verify_p_cut_target_roundtrip(
+                header, bad_cut, target, full.expected_type_digest, family_orig_names=_CUT_ORIGINALS,
+                expected_env_digest=lean.m3_v2_env_digest("P", header, bad_cut))
+
+
+def test_implicit_and_interleaved_telescope_must_roundtrip():
+    t = lean.TelescopeV2((("x", "Nat"), ("y", "Nat")), ("x = x", "y = y"), "x = y",
+                         binder_kinds=("implicit", "strictImplicit"), premise_positions=(1, 2))
+    target = "∀ {x : Nat}, (x = x) → ∀ ⦃y : Nat⦄, (y = y) → x = y"
+    assert t.prefix + t.conclusion == target
+    p = _certify_public_p("", "", target)
+    for altered in (replace(t, premise_positions=()), replace(t, binder_kinds=())):
+        with pytest.raises(ValueError, match="expected_type_digest mismatch"):
+            lean.verify_p_cut_target_roundtrip(
+                "", "", altered.prefix + altered.conclusion, p.expected_type_digest,
+                family_orig_names=p.originals, expected_env_digest=p.env_digest)
+
+
+def test_role_digests_are_distinct_even_when_w0_wins():
+    header = "import Mathlib.Data.Nat.Defs"
+    p = _certify_public_p(header, "universe u v", (
+        "∀ {α : Type u} [Inhabited α] (β : Type v) [Inhabited β] (_ : α) (_ : β), True"))
+    w = lean.verify_w_environment_isolation(p, carrier_count=2, family_forbidden_modules=_CUT_FORBIDDEN)
+    assert w.tier == "W0_P" and w.header == p.header
+    assert w.carriers == ("Nat", "Nat")
+    assert w.arguments == ("Nat", "M3Instance0", "Nat", "M3Instance1")
+    assert len(w.instance_digests) == 2 and all(len(d) == 64 for d in w.instance_digests)
+    assert w.probes == (("W0_P", ("Rat", "Real"), True),)
+    digests = {r: lean.m3_v2_env_digest(r, header, p.prelude_decls) for r in "PWL"}
+    assert len(set(digests.values())) == 3
+    assert (p.env_digest, w.env_digest) == (digests["P"], digests["W"])
+    different = lean.m3_v2_env_digest("P", header, p.prelude_decls, "set_option maxRecDepth 2000")
+    assert different != p.env_digest
+    with pytest.raises(ValueError, match="environment role"):
+        lean.m3_v2_env_digest("X", header, "")
+    with pytest.raises(ValueError, match="W environment mismatch"):
+        lean.verify_w_environment_isolation(
+            p, carrier_count=2, family_forbidden_modules=_CUT_FORBIDDEN, expected_env_digest=p.env_digest)
+    with pytest.raises(ValueError, match="Unauthenticated"):
+        lean.verify_w_environment_isolation(
+            replace(p, env_digest=w.env_digest), carrier_count=2, family_forbidden_modules=_CUT_FORBIDDEN)
+    with pytest.raises(ValueError, match="BPRR_M3V2_BAD_CARRIER_COUNT"):
+        lean.verify_w_environment_isolation(p, carrier_count=1, family_forbidden_modules=_CUT_FORBIDDEN)
+
+
+@pytest.mark.parametrize("source,error", [
+    ("unsafe def dangerous : Unit := ()", "BPRR_UNSAFE"),
+    ("partial def forever (n : Nat) : Nat := forever n", "BPRR_PARTIAL"),
+    ("theorem invalid : False := by sorry", "BPRR_SORRY"),
+    ("axiom foreign : False", "BPRR_FOREIGN_AXIOM"),
+])
+def test_whole_local_delta_checked_even_for_unused_terms(source, error):
+    with pytest.raises(ValueError, match=error):
+        lean.target_digest_v2("", source, "True", family_orig_names=_CUT_ORIGINALS)
+
+
+def test_synthetic_scope_and_real_grant_are_disjoint():
+    for mode, origin, allow in (
+        (lean.SYNTHETIC_V2, lean.REAL_ORIGIN, False),
+        (lean.SYNTHETIC_V2, lean.SYNTHETIC_ORIGIN, True),
+        (lean.REAL_V2, lean.SYNTHETIC_ORIGIN, True),
+        (lean.REAL_V2, lean.REAL_ORIGIN, False),
+    ):
+        with pytest.raises(ValueError, match="origin or production import grant"):
+            lean.verify_p_cut_target_roundtrip(
+                "", "", "True", "", family_orig_names=_CUT_ORIGINALS, expected_env_digest="",
+                mode=mode, fixture_origin=origin, allow_production_imports=allow)
+    for name in (*lean.NARROW_GRAMMAR_MODULES, "Mathlib", "Mathlib.Data.Real.Basic"):
+        with pytest.raises(ValueError, match="public inventory"):
+            lean.target_digest_v2(f"import {name}", "", "True", family_orig_names=_CUT_ORIGINALS)
+    with pytest.raises(ValueError, match="BPRR_M3V2_MISSING_LOCAL"):
+        lean.norm_stmts_v2("", "", ("Nat",))
+
+
+def test_w_allowlist_canonical_bytes_and_tier_order(tmp_path):
+    raw = lean.W_ALLOWLIST_PATH.read_bytes()
+    data = lean.load_w_allowlist_v2()
+    assert raw == json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+    assert sha256(raw).hexdigest() == lean.W_ALLOWLIST_SHA256
+    assert data["mathlib_rev"] == "9837ca9d65d9de6fad1ef4381750ca688774e608"
+    assert data["schema_version"] == "m14-m3-v2-w-allowlist-v1"
+    assert set(data["modules"]) == set(data["narrow_grammar_modules"]).union(
+        *(t["modules"] for t in data["tiers"]))
+    for row in data["modules"].values():
+        assert set(row) == {"lean_sha256", "olean_sha256"} and all(len(d) == 64 for d in row.values())
+    altered = tmp_path / "allowlist.json"
+    altered.write_bytes(raw + b"\n")
+    with pytest.raises(ValueError, match="digest mismatch"):
+        lean.load_w_allowlist_v2(altered)
+    visited = []
+
+    def synthesize(name, modules):
+        visited.append((name, modules))
+        return True
+
+    assert lean.select_w_tier_v2({}, _CUT_FORBIDDEN, synthesize) == "W0_P"
+    assert visited == [("W0_P", ())]
+    visited.clear()
+
+    def unavailable(name, modules):
+        visited.append(name)
+        return False
+
+    assert lean.select_w_tier_v2({}, set(), unavailable) is None
+    assert visited == ["W0_P", "W1_INT_BOOL", "W2_NAT_LATTICE", "W3_RAT_FIELD",
+                       "W4_REAL", "W5_TOP_NORM", "W6_MEASURE"]
+
+
+@pytest.mark.parametrize("suffix", [".lean", ".olean"])
+def test_w_module_byte_drift_fails_before_synthesis(monkeypatch, suffix):
+    read = Path.read_bytes
+
+    def drift(path):
+        data = read(path)
+        if path.as_posix().endswith("Mathlib/Algebra/Order/Field/Rat" + suffix):
+            return data + b"!"
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", drift)
+    with pytest.raises(ValueError, match="module pin mismatch"):
+        lean.select_w_tier_v2({}, set(), lambda *_: pytest.fail("Unchecked synthesis"))
+
+
+def test_w_closure_checks_roots_and_transitive_sources():
+    source = "Mathlib.Synthetic.Clean"
+    via = {"Mathlib.Algebra.Order.Field.Rat": ("Mathlib.Synthetic.Middle",),
+           "Mathlib.Synthetic.Middle": (source,)}
+    for graph, forbidden in ((via, source), ({}, "Mathlib.Algebra.Order.Field.Rat"),
+                             ({}, "Mathlib.Algebra.Field.Rat")):
+        tried = []
+
+        def only_w3(name, modules):
+            tried.append(name)
+            return name == "W3_RAT_FIELD"
+
+        assert lean.select_w_tier_v2(graph, {forbidden}, only_w3) is None
+        assert tried[0] == "W0_P" and "W3_RAT_FIELD" not in tried
+    mixed = {"Mathlib.Data.Int.Order.Basic": ["Mathlib.Algebra.Order.Field.Rat"]}
+    assert lean.select_w_tier_v2(
+        mixed, {"Mathlib.Algebra.Field.Rat"}, lambda name, _: name == "W1_INT_BOOL") is None
+
+
+def test_w_does_not_change_existing_overload():
+    # The optional dictionary takes priority only when the new Field instance exists.
+    prefix = "noncomputable instance (priority := high) prefer [Field Rat] : Inhabited Bool := ⟨true⟩"
+    p = _certify_public_p(_FIELD_IMPORT, prefix, _FIELD_GOAL)
+    with pytest.raises(ValueError, match="W expected_type_digest mismatch"):
+        lean.verify_w_environment_isolation(p, carrier_count=1, family_forbidden_modules=_CUT_FORBIDDEN)
+
+
+def test_w_rechecks_absence_in_actual_public_w3_process():
+    # The unqualified alias becomes resolvable only after the public Rat extension.
+    p = _certify_public_p(_FIELD_IMPORT, "open Rat", _FIELD_GOAL, (*_CUT_ORIGINALS, "instField"))
+    with pytest.raises(ValueError, match="BPRR_M3_LEAKED_ORIGINAL instField"):
+        lean.verify_w_environment_isolation(p, carrier_count=1, family_forbidden_modules=_CUT_FORBIDDEN)
+
+
+def test_grammar_is_propositional_in_restricted_imports():
+    result = lean.verify_guard_grammar_63_is_prop()
+    assert result["ok"] and result["candidate_theorems_inspected"] == 0
+    assert result["fixture_origin"] == lean.SYNTHETIC_ORIGIN
+    assert len(set(result["public_modules"])) == 34
+    assert tuple(lean.load_w_allowlist_v2()["narrow_grammar_modules"]) == result["narrow_modules"]
+    grammar = lean.M3_GUARD_GRAMMAR_V2
+    assert grammar[:47] == lean.v1.M3_GUARD_GRAMMAR_V1_TEMPLATES
+    assert len(grammar) == len(result["is_prop"]) == 63
+    assert result["is_prop"] == {t.template_id: True for t in grammar}
+
+
+def test_stale_nonce_rejected_even_for_identical_kernel_target(monkeypatch):
+    run = lean._run
+    receipts = []
+
+    def capture(source):
+        receipts.append(run(source))
+        return receipts[-1]
+
+    monkeypatch.setattr(lean, "_run", capture)
+    digest = lean.target_digest_v2("", "", "True", family_orig_names=_CUT_ORIGINALS)
+    monkeypatch.setattr(lean, "_run", lambda _: receipts[0])
+    with pytest.raises(ValueError, match="Unauthenticated Lean receipt"):
+        lean.verify_p_cut_target_roundtrip(
+            "", "", "True", digest, family_orig_names=_CUT_ORIGINALS,
+            expected_env_digest=lean.m3_v2_env_digest("P", "", ""))
+
+
+def _v2_task(extended):
+    # Only ULift has explicit local evidence in P. A Field instance enables
+    # the first registered concrete specialization in the public W3 extension.
+    header = ("import Mathlib.Algebra.Order.Field.Basic" if extended
+              else "import Mathlib.Data.Nat.Defs\nuniverse u")
+    prelude = ("""noncomputable instance fieldFact (α : Type) [f : Field α] :
+  Fact (Nonempty (Field α) ∨ α = ULift.{0} Nat) := ⟨Or.inl ⟨f⟩⟩""" if extended else "")
+    parameters = ("{α : Type} [Inhabited α] [Fact (Nonempty (Field α) ∨ α = ULift.{0} Nat)]"
+                  if extended else "{α : Type u} [Inhabited α]")
+    t = lean.TelescopeV2((("x", "α"), ("y", "α")), ("x = y",), "y ≠ default", parameters)
+    deleted, decl, world = t.prefix + t.conclusion, "m3_decl_P001_H", "synthetic-world"
+    originals = ("origH", "origL")
+    lift = "ULift.{0} Nat" if extended else "ULift.{u} Nat"
+    fact = " ⟨Or.inr rfl⟩" if extended else ""
+    refute = (f"intro h\nexact @h ({lift}) ⟨ULift.up 0⟩{fact} "
+              "(ULift.up 0) (ULift.up 0) rfl rfl")
+    ok, ref, info = lean.kernel.verify_whole_refutation(
+        header, deleted, refute, decl_name=decl, decl_version="deleted-v0", world_id=world,
+        prelude_decls=prelude)
+    assert ok, info
+    p = lean.verify_p_cut_target_roundtrip(
+        header, prelude, deleted, ref.target_digest, family_orig_names=originals,
+        expected_env_digest=lean.m3_v2_env_digest("P", header, prelude))
+    w = lean.verify_w_environment_isolation(
+        p, carrier_count=1, family_forbidden_modules=("Mathlib.Analysis.Matrix",))
+    clients = []
+    for i in (1, 2):
+        if extended:
+            goal = f"ULift.up (α := Nat) {i} ≠ (ULift.up 0 : ULift.{{0}} Nat)"
+            args = (f"({lift}) ⟨ULift.up 0⟩{fact} (ULift.up {i}) (ULift.up {i}) rfl "
+                    "(by intro h; exact (by decide : (" + str(i) + " : Nat) ≠ 0) (congrArg ULift.down h))")
+        else:
+            goal = f"({i} : Nat) ≠ default"
+            args = f"Nat inferInstance {i} {i} rfl (by decide)"
+        target = lean.target_digest_v2(header, prelude, goal, family_orig_names=originals)
+        clients.append(lean.M3ClientV2(
+            f"client_{i}", goal, target, prelude, (args,), "exact viaRepair", header=header,
+            expected_cut_digest=lean.m3_v2_env_digest("L", header, prelude)))
+    inhabit = ("exact ⟨Rat, M3Instance0, M3Instance1, 1, 1, rfl, by decide, trivial⟩" if extended else
+               "exact ⟨ULift.{u} Nat, ⟨ULift.up 0⟩, ULift.up 1, ULift.up 1, rfl, "
+               "by intro h; exact Nat.one_ne_zero (congrArg ULift.down h), trivial⟩")
+    return lean.M3AdmissionV2(
+        w, t, world, decl, "x ≠ default", inhabit, "exact ⟨1, 0, by decide, by decide⟩",
+        ("0", "0"), (("1", "1"), ("2", "2"), ("3", "3")), ref, refute, tuple(clients),
+        inhabit_in_w=extended)
+
+
+def _admit_v2(task, **kw):
+    names = task.witness_cut.p.originals
+    proof = ("intro α inst f x y h hx" if task.inhabit_in_w else "intro α inst x y h hx")
+    return lean.verify_m3_v2_16op_admission(
+        task, family_orig_names=names, guard=task.original_guard,
+        proof_body=proof + "\nexact fun hy => hx (h.trans hy)", **kw)
+
+
+@pytest.fixture(scope="module", params=(False, True), ids=["P", "P-W-L"])
+def v2_task(request):
+    return _v2_task(request.param)
+
+
+def test_v2_admission(v2_task):
+    task, w = v2_task, v2_task.witness_cut
+    result = _admit_v2(task)
+    assert result["ok"], (result["reason"], result["operations"][-1])
+    assert result["lean_ops"] == result["actual_lean_checks"] == len(result["operations"]) == 16
+    assert result["cost"] == 1.80
+    assert result["replacement"].decl_version == "repaired-v1"
+    ops = result["operations"]
+    assert [o["op"] for o in ops] == list(range(1, 17))
+    witness = "W" if task.inhabit_in_w else "P"
+    assert [o["role"] for o in ops] == [
+        "P", witness, witness, "P", "P", witness, "P", witness, witness, witness, *(["L"] * 6)]
+    for op in ops:
+        receipt = op["receipt"]
+        assert receipt["absent_verified"] == w.p.originals
+        if op["role"] != "L":
+            assert receipt["env_digest"] == (w.env_digest if op["role"] == "W" else w.p.env_digest)
+    assert ops[6]["receipt"]["refutation"].target_digest == w.p.expected_type_digest
+    if task.inhabit_in_w:
+        assert w.probes == (("W0_P", ("Real",), False), ("W3_RAT_FIELD", ("Real",), True))
+        assert w.carriers == ("Rat",) and len(w.instance_digests) == 2
+    else:
+        assert w.tier == "W0_P" and w.carriers == ("Nat",)
+        assert ops[6]["receipt"]["level_scope"] == lean.LevelScope.POLYMORPHIC
+    for i in (10, 13):
+        live = ops[i]["receipt"]
+        assert live["bound_artifact_ids"] == {task.decl_name: result["replacement"].artifact_id}
+        assert live["target_digest"] == task.clients[(i - 10) // 3].expected_type_digest
+        assert live["env_digest"] not in {w.env_digest, w.p.env_digest}
+        for corrupted, expected in (
+            (dict(live, env_digest=w.p.env_digest), "env_digest_mismatch"),
+            (dict(live, live_dependencies=()), "missing_live_dependency"),
+            (dict(live, target_digest=w.p.expected_type_digest), "client_type_digest_mismatch"),
+        ):
+            bound, reason, _ = lean.v1.verify_m3_artifact_binding(
+                corrupted, expected_client_type_digest=live["target_digest"],
+                expected_live_env_digest=live["env_digest"],
+                required_artifacts={task.decl_name: result["replacement"]},
+                expected_world_id=task.world_id, expected_role_artifact_ids=live["bound_artifact_ids"])
+            assert not bound and reason == expected
+        for ctrl in ops[i+1:i+3]:
+            assert ctrl["receipt"]["ok"] and ctrl["receipt"]["receipt"]["target_verified"]
+            assert ctrl["receipt"]["env_digest"] == live["env_digest"]
+            assert ctrl["receipt"]["receipt"]["target_digest"] == live["target_digest"]
+            assert ctrl["receipt"]["expected_site_tokens"] == ("viaRepair",)
+
+
+def test_v2_cross_environment_and_universe_controls(v2_task):
+    task, w = v2_task, v2_task.witness_cut
+    with pytest.raises(ValueError, match="Unauthenticated"):
+        _admit_v2(replace(task, witness_cut=replace(w, env_digest=w.p.env_digest)))
+    bad_client = replace(task.clients[0], expected_cut_digest=w.p.env_digest)
+    with pytest.raises(ValueError, match="L base cut"):
+        _admit_v2(replace(task, clients=(bad_client, task.clients[1])))
+    with pytest.raises(ValueError, match="L base cut"):
+        original = replace(task.clients[0], name=w.p.originals[0])
+        _admit_v2(replace(task, clients=(original, task.clients[1])))
+    with pytest.raises(ValueError, match="origin"):
+        _admit_v2(task, mode=lean.REAL_V2, fixture_origin=lean.REAL_ORIGIN,
+                  allow_production_imports=True)
+    expired = _admit_v2(task, remaining_budget_sec=lambda: 0.0)
+    assert not expired["ok"] and expired["actual_lean_checks"] == 0 and expired["lean_ops"] == 16
+    if not task.inhabit_in_w:
+        # Lean can prove the level-zero claim. This still cannot replace the full challenge.
+        refute = "intro h\nexact @h Nat inferInstance 0 0 rfl rfl"
+        ok, special, info = lean.kernel.verify_whole_refutation(
+            w.p.header, w.p.target_type, refute, decl_name=task.decl_name, world_id=task.world_id,
+            decl_version="deleted-v0", mode=lean.LevelScope.SPECIALIZED_ZERO)
+        assert ok and special.target_digest == w.p.expected_type_digest, info
+        with pytest.raises(ValueError, match="Full-scope"):
+            _admit_v2(replace(task, refutation=special, refutation_proof=refute))
+        failed = _admit_v2(replace(task, refutation_proof=refute))
+        assert not failed["ok"] and failed["operations"][-1]["op"] == 7
+        assert failed["operations"][-1]["role"] == "P" and failed["reason"] == "refutation_mismatch"
+
+
+def _public_guards():
+    guards = ("x = default", "x ≠ default", "x = y", "x = x", "y = default",
+              "default = x", "y = y", "default = y")
+    return {f"choice_{i}": g for i, g in enumerate(guards, 1)}
+
+
+def _public_search(task, **kw):
+    public = lean.public_carrier_v2(task.witness_cut)
+    return lean.run_nollm_enum_v2_public_search(
+        public, task.telescope, ("0", "0"), _public_guards(), (1,) * 8, **kw)
+
+
+def test_v2_public_preflight_without_tactics(v2_task, monkeypatch):
+    public = lean.public_carrier_v2(v2_task.witness_cut)
+    args = public, v2_task.telescope, ("0", "0")
+    run = lean._run
+    sources = []
+
+    def capture(src, seconds):
+        sources.append(src)
+        return run(src, seconds)
+
+    monkeypatch.setattr(lean, "_run", capture)
+    assert lean.verify_public_enum_goals_v2(*args, _public_guards())
+    assert len(sources) == 2
+    assert all(src.count("#bprrM3CheckIsProp") == 8 and "#bprrM3Prove" not in src
+               for src in sources)
+    for malformed in ("Nat", "by trivial", "unknownPublicGuard"):
+        bad = dict(_public_guards(), choice_1=malformed)
+        with pytest.raises(ValueError):
+            lean.run_nollm_enum_v2_public_search(*args, bad, (1,) * 8)
+    with pytest.raises(ValueError, match="Unauthenticated"):
+        lean.run_nollm_enum_v2_public_search(
+            v2_task.witness_cut, *args[1:], _public_guards(), (1,) * 8)
+
+
+def test_v2_real_public_search(v2_task, monkeypatch):
+    task = v2_task
+    sources = []
+    run = lean._run
+
+    def capture(src, seconds):
+        sources.append(src)
+        return run(src, seconds)
+
+    monkeypatch.setattr(lean, "_run", capture)
+    result = _public_search(task)
+    assert result["choice_id"] == "choice_2"
+    assert result["probes"]["choice_1"] == "PRUNED_PUBLIC_CEX"
+    assert result["probes"]["choice_2"] == "VIABLE"
+    assert result["physical_lean_launches"] == len(sources) == 9
+    assert result["logical_public_ops_used"] == 8
+    assert result["proof_body"] == lean.v1.build_t_enum_tactic(dict(task.witness_cut.p.capabilities))
+    calls = result["launches"]
+    assert [r["op"] for r in calls] == [1, 2, 2, 3, 4, 5, 6, 7, 8]
+    assert all(0 < r["timeout_sec"] <= 10 for r in calls)
+    assert calls[2]["timeout_sec"] < calls[1]["timeout_sec"]
+    for src, call in zip(sources, calls, strict=True):
+        assert task.inhabit_tactics not in src and task.refutation_proof not in src
+        assert "InsertStoredTerm" not in src and "V2CheckTermAxioms" not in src
+        assert "m3_decl_" not in src and "M14Certificate" not in src
+        assert not any(d in src for d in task.witness_cut.instance_digests)
+        if call["branch"] == "universal":
+            assert call["role"] == "P" and "M3Instance" not in src and "M3At" not in src
+            assert "import Mathlib.Algebra.Order.Field.Rat" not in src
+        elif task.inhabit_in_w:
+            assert call["role"] == "W_pub" and "import Mathlib.Algebra.Order.Field.Rat" in src
+            assert "#bprrM3V2Carrier" in src
+
+
+def test_v2_search_budgets_and_clean_failure(v2_task, monkeypatch):
+    now, calls = [0.0], []
+    monkeypatch.setattr(lean, "monotonic", lambda: now[0])
+
+    def fake_launch(env, goal, body, seconds, **kw):
+        calls.append((env.role, goal, seconds))
+        assert 0 < seconds <= 10.0
+        now[0] += min(seconds, 3.0)
+        if kw["extra"]:
+            return dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                        proof_start_line=4, exit_code=1, diagnostic="<stdin>:4:2: error: unsolved goals\n")
+        return dict(ok=True, timed_out=False, is_prop=True)
+
+    monkeypatch.setattr(lean, "_positive", fake_launch)
+    all_viable = _public_search(v2_task, remaining_budget_sec=1000)
+    assert all_viable["logical_public_ops_used"] == 12
+    assert all_viable["physical_lean_launches"] == 20
+    assert [s for _, _, s in calls[:16]] == [10.0, 7.0] * 8
+    assert all(r["role"] == "P" and r["branch"] == "implication"
+               for r in all_viable["launches"][16:])
+    calls.clear()
+    small = _public_search(v2_task, remaining_budget_sec=4.5)
+    assert [s for _, _, s in calls] == [4.5, 1.5]
+    assert small["logical_public_ops_used"] == 1 and small["choice_id"] is None
+    assert _public_search(v2_task, remaining_budget_sec=0)["physical_lean_launches"] == 0
+    with monkeypatch.context() as delayed:
+        # Even with a longer action clock, setup time is part of the 120 seconds.
+        setup = lean._allowlist
+
+        def delayed_setup(path):
+            now[0] += 109.0
+            return setup(path)
+
+        delayed.setattr(lean, "_allowlist", delayed_setup)
+        start = now[0]
+        calls.clear()
+        capped = _public_search(v2_task, remaining_budget_sec=999.0)
+        assert capped["logical_public_ops_used"] == 2 and now[0] - start == 120.0
+        assert [s for _, _, s in calls] == [10.0, 7.0, 5.0, 2.0]
+
+    def exhaust(env, goal, body, seconds, **kw):
+        now[0] += seconds
+        return dict(ok=False, timed_out=True, reason="timeout")
+
+    monkeypatch.setattr(lean, "_positive", exhaust)
+    exhausted = _public_search(v2_task)
+    assert exhausted["physical_lean_launches"] == 8
+    assert set(exhausted["probes"].values()) == {"TIMEOUT"}
+    monkeypatch.setattr(lean, "_positive", lambda *a, **kw: dict(
+        ok=False, timed_out=False, reason="lean_infra_error", infra_error=True))
+    with pytest.raises(RuntimeError, match="infrastructure"):
+        _public_search(v2_task)
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("M14_ALLOW_LIVE_LLM", "1"), ("AUTHORIZED_LIVE_DISPATCHES", "1"),
+    ("CODEX_ROUTER_BACKUP_AUTO_REDEEM", "1"), ("PYTHONDONTWRITEBYTECODE", "0"),
+])
+def test_v2_offline_guard(key, bad, monkeypatch):
+    monkeypatch.setenv(key, bad)
+    for fn in (solver.m2_count_vectors_v2, lean.load_w_allowlist_v2):
+        with pytest.raises(lean.LiveDispatchDisabledError):
+            fn()
+
+
+def test_zero_tracked_modifications():
+    root = Path(__file__).resolve().parents[2]
+    for args in ([], ["--cached"]):
+        assert subprocess.check_output(
+            ["git", "diff", *args, "--name-only"], cwd=root, timeout=10) == b""
