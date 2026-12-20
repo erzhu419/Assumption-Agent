@@ -605,6 +605,9 @@ class TestLeanReplay:
         assert expired["lean_ops"] == 16
 
 
+_NESTED_APPLICATIONS = (("core", "dumped"), ("f", "dumped"), ("core", "y"))
+
+
 class TestRealLean:
     @pytest.mark.parametrize("header,conclusion,proof,expected", [
         *(("", "0 < y", f"intro bus error h hx\n{tactic}", "bus error : Nat")
@@ -621,6 +624,9 @@ class TestRealLean:
         ("", "0 < y", "intro SIGTERM y h hx\nexact h 0", "term has type\n  SIGTERM ≤ y"),
         ("", "0 < y", "intro x overflow h hx\nlet stack (n : Nat) := n\nexact stack overflow",
          "type mismatch\n  stack overflow\nhas type"),
+        *(("", "0 < y", f"intro x {var} h hx\nlet {fn} (n : Nat) := n\nexact {fn} ({fn} {var})",
+           f"type mismatch\n  {fn} ({fn} {var})\nhas type")
+          for fn, var in _NESTED_APPLICATIONS),
         ("", "0 < y", "intro x bad_alloc h hx\nchange True",
          "'change' tactic failed, pattern\n  True\nis not definitionally equal to target\n  0 < bad_alloc"),
         ("", "0 < y", "intro x bad_alloc h hx\nexact h 0",
@@ -643,6 +649,16 @@ class TestRealLean:
         assert expected in receipt["diagnostic"]
         if "by_cases" in proof:
             assert "case neg\nbus error : ℕ" in receipt["diagnostic"]
+        _assert_l3_receipt("lean_rejected", receipt)
+
+    @pytest.mark.parametrize("fn,var", _NESTED_APPLICATIONS)
+    def test_nested_application_goal(self, fn, var):
+        target = "∀ (f : Nat → Nat) (x : Nat), f (f x) = x"
+        ok, artifact, receipt = m3.verify_m3_positive_multi("", target, f"intro {fn} {var}")
+        assert ok is False and artifact is None
+        assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
+        expected = f"unsolved goals\n{fn} : Nat → Nat\n{var} : Nat\n⊢ {fn} ({fn} {var}) = {var}"
+        assert expected in receipt["diagnostic"]
         _assert_l3_receipt("lean_rejected", receipt)
 
     @pytest.mark.parametrize("proof,expected", [
@@ -978,6 +994,44 @@ def test_disabled_requires_edited_site_and_never_reassigns_opening_by_position()
     assert not m3._attributed(mismatch, "exact f viaRepair", (1, 1, 2, 19), ("viaRepair",))
 
 
+@pytest.mark.parametrize("name", ["x", "SIGTERM", "sigterm", "mySigTerm", "aborted"])
+@pytest.mark.parametrize("native", [False, True], ids=["synthetic", "native"])
+@pytest.mark.parametrize("report", ["", "  SIGTERM\n"], ids=["clean", "signal"])
+def test_disabled_true_stub_with_runtime_name(monkeypatch, name, native, report):
+    client = m3.M3Client(
+        "client_1", f"∀ {name} : Nat, 0 < {name} → 0 < {name}", "synthetic", "",
+        (f"{name} {name} (Nat.le_refl _) hx",), "exact viaRepair", f"intro {name} hx")
+    _, controls = client._scripts((A,))
+    kind, body, span, tokens = controls[1]
+    assert (kind, span, tokens) == ("stub", (3, 3, 2, 17), ("viaRepair",))
+    assert body == f"intro {name} hx\nhave viaRepair := True.intro\nexact viaRepair"
+    mismatch = ("type mismatch\n  viaRepair\nhas type\n  True : Prop\n"
+                f"but is expected to have type\n  0 < {name} : Prop\n")
+    run = m3._run
+
+    def process(source, timeout, root):
+        if native:
+            result = run(source, timeout, root)
+            return replace(result, stdout=result.stdout + report)
+        nonce = re.search(r'#bprrM3Nonce "([^"]+)"', source)[1]
+        line = source.splitlines().index('  exact viaRepair"') + 1
+        absent = m3._ABSENT + json.dumps(dict(nonce=nonce, absent_verified=ORIGINALS))
+        target = m3._TARGET + json.dumps(dict(nonce=nonce, target_repr=client.target, target_context=[]))
+        stderr = f"{absent}\n{target}\n"
+        return kernel._Result(1, f"<stdin>:{line}:2: error: {mismatch}{report}", stderr, False)
+
+    if not native or report:
+        monkeypatch.setattr(m3, "_run", process)
+    result = m3.verify_m3_disabled_control(
+        HEADER, "", client_target=client.target, disabled_proof_body=body, edited_span=span,
+        expected_site_tokens=tokens, family_orig_names=ORIGINALS,
+        expected_live_env_digest=m3.m3_env_digest(HEADER, ""))
+    assert result["receipt"]["target_verified"] and m3.l5_quarantine_verified(result, ORIGINALS)
+    assert result["diagnostic"].endswith(mismatch + report) and not result["timed_out"]
+    assert result["ok"] is (not report) and result["infra_error"] is bool(report)
+    assert result["reason"] == ("lean_infra_error" if report else "lean_rejected")
+
+
 @pytest.mark.parametrize("error, passed", [
     ("<stdin>:7:8: error: unknown identifier 'viaRepair'", True),
     ("<stdin>:7:8: error: unknown identifier 'unrelated'", False),
@@ -986,6 +1040,8 @@ def test_disabled_requires_edited_site_and_never_reassigns_opening_by_position()
     ("<stdin>:7:8: error: failed to synthesize\n  Example", False),
     ("<stdin>:7:8: error: application type mismatch\n  viaRepair", False),
     ("<stdin>:7:8: error: unsolved goals\n⊢ True", True),
+    ("<stdin>:7:8: error: unsolved goals\n⊢ core (core dumped) = dumped", True),
+    ("<stdin>:7:8: error: unsolved goals\n⊢ True\n  sigterm", False),
     ("<stdin>:7:2: error: unsolved goals\n⊢ True", False),
     ("<stdin>:7:2: error: type mismatch\n  viaRepair", False),
     ("<stdin>:7:17: error: type mismatch\n  viaRepair", False),
@@ -1179,6 +1235,22 @@ class TestPass7Diagnostics:
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
 class TestMultiTacticDiagnostics:
+    @pytest.mark.parametrize("fn,var", _NESTED_APPLICATIONS)
+    def test_nested_application(self, stream, fn, var):
+        term = f"{fn} ({fn} {var})"
+        mismatch = (f"type mismatch\n  {term}\nhas type\n  Nat : Type\n"
+                    f"but is expected to have type\n  0 < {var} : Prop\n")
+        goal = f"unsolved goals\n{fn} : Nat → Nat\n{var} : Nat\n⊢ {term} = {var}\n"
+        for diagnostic in (mismatch, goal):
+            _assert_l3_replay("lean_rejected", **{stream: _LOC + diagnostic})
+
+    def test_wrapped_core_application_needs_following_clause(self, stream):
+        term = _LOC + "type mismatch\n  core\n  (core dumped)"
+        mismatch = term + "\nhas type\n  Nat\nbut is expected to have type\n  Bool"
+        _assert_l3_replay("lean_rejected", **{stream: mismatch})
+        _assert_l3_replay("lean_infra_error", **{stream: term})
+        _assert_l3_replay("lean_infra_error", **{stream: mismatch + "\n  (core dumped)"})
+
     @pytest.mark.parametrize("diagnostic", [
         "unsolved goals\nx : Nat\n⊢ x = 0",
         "type mismatch\n  x\nhas type\n  Nat\nbut is expected to have type\n  Bool",
@@ -1262,8 +1334,22 @@ _ATTRIBUTABLE_ERRORS = (
 )
 
 
+_CORE_DUMP_REPORTS = (
+    "Aborted (core dumped)", "Bus error (core dumped)", "SIGSEGV (core dumped)", "Segmentation fault (core dumped)",
+)
+
+
 class TestProcessReports:
+    @pytest.mark.parametrize("report", ["(core dumped)", *_CORE_DUMP_REPORTS])
+    def test_core_dump_after_goal(self, report):
+        goal = _LOC + "unsolved goals\nx : Nat\n⊢ 0 < x\n"
+        mixed = goal + "  " + report
+        _assert_l3_replay("lean_infra_error", stdout=mixed)
+        _assert_l3_replay("lean_infra_error", stderr=mixed)
+        _assert_l3_replay("lean_infra_error", stdout=goal, stderr=report)
+
     @pytest.mark.parametrize("report", [
+        *_CORE_DUMP_REPORTS,
         "AddressSanitizer:", "UndefinedBehaviorSanitizer:", "malloc():", "free():", "munmap_chunk():",
         "calloc():", "realloc():", "malloc_consolidate():", "corrupted size vs. prev_size",
         "corrupted double-linked list", "corrupted top size", "std::bad_alloc", "what():  std::bad_alloc",

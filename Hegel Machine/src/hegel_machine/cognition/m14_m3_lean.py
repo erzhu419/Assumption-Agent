@@ -263,13 +263,18 @@ _PROCESS_LINE = re.compile(
 _RUNTIME_SEARCH = re.compile(rf"(?:^|\b)(?:{_PROCESS_REPORT})", re.IGNORECASE)
 # Only distinctive process syntax overrides a Lean binder or interior term.
 # Plain phrases such as "stack overflow" can also name two locals.
+_CORE_DUMPED_REPORT = (
+    rf"\b(?:aborted|bus error|segmentation fault|floating point exception|"
+    rf"illegal instruction|killed|quit|trace/breakpoint trap|bad system call|"
+    rf"cpu time limit exceeded|file size limit exceeded|{_SIGNALS})\s+\(core dumped\)")
 _HARD_RUNTIME = re.compile(
-    rf"{_RUNTIME_LABEL}|fatal error:|std::bad_alloc\b|\(core dumped\)|"
-    rf"(?:stderr|lean|error):\s*(?:{_RUNTIME_FAILURE}|{_SIGNALS}|panic|sandbox|killed|interrupted|aborted)\b|"
-    r"(?-i:PANIC)(?::|\s+(?:at|in)\b)",
+    rf"\b(?:{_RUNTIME_LABEL}|fatal error:|std::bad_alloc\b)|{_CORE_DUMPED_REPORT}|"
+    rf"\b(?:stderr|lean|error):\s*(?:{_RUNTIME_FAILURE}|{_SIGNALS}|panic|sandbox|killed|interrupted|aborted)\b|"
+    r"\b(?-i:PANIC)(?::|\s+(?:at|in)\b)",
     re.IGNORECASE)
 _SOFT_RUNTIME = re.compile(
     rf"^(?:(?:{_FATAL_PHRASES}|bus error|core dumped)\b|(?-i:PANIC)\b|"
+    r"\(core dumped\)(?=$|:|\s)|"
     rf"(?-i:{_SIGNALS.upper()})(?=$|:| \((?:core dumped|signal \d+)\)| (?:at|by|received|caught|signal)\b)|"
     r"(?:killed|aborted|interrupted|sandbox)(?=$|:| (?:at|by|error|failure|process)\b))",
     re.IGNORECASE)
@@ -592,12 +597,15 @@ def verify_m3_artifact_binding(
 _EXPECTED_ERROR = re.compile(
     r"unknown identifier '([^']+)'|(?:application )?type mismatch|unsolved goals")
 _UNRELATED = re.compile(
-    rf"heartbeat|{_RUNTIME_LABEL}|{_FATAL_PHRASES}|{_SIGNALS}\b|\boom\b|"
-    r"std::bad_alloc|fatal error|bus error|core dumped|"
+    rf"heartbeat|{_RUNTIME_LABEL}|{_FATAL_PHRASES}|"
+    rf"^[ \t]*(?:{_SIGNALS})(?=$|:| \((?:core dumped|signal \d+)\)| (?:at|by|received|caught|signal)\b)|"
+    r"\boom\b|std::bad_alloc|fatal error|bus error|"
+    rf"(?:{_CORE_DUMPED_REPORT}|^[ \t]*(?:core dumped\b|\(core dumped\)))|"
     r"\(kernel\) (?:deterministic timeout|excessive memory|interrupted)|"
     r"sandbox|panic|killed|interrupted|unexpected (?:token|identifier|end)|"
     r"expected command|syntax error|unknown module|unknown package|import error|"
-    r"invalid import|object file|synthesi[sz]|BPRR_|:\s*(?:warning|fatal):", re.IGNORECASE)
+    r"invalid import|object file|synthesi[sz]|BPRR_|:\s*(?:warning|fatal):",
+    re.IGNORECASE | re.MULTILINE)
 
 EditSpan = tuple[int, int, int, int]
 
