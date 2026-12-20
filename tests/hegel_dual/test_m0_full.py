@@ -4,6 +4,7 @@ import json
 import subprocess
 from collections import Counter
 from contextlib import redirect_stdout
+from copy import deepcopy
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
@@ -25,6 +26,18 @@ from hegel_dual.core.schema import (
 from hegel_dual.policy.policies import P000, POLICIES, mask_training_view
 from hegel_dual.runner import run_m0 as runner
 from hegel_dual.runner.attestation import ARTIFACTS, ROOT
+from hegel_dual.runner.reconciliation import audit_predictions
+from hegel_dual.runner.render_handoff import HANDOFF, render_handoff
+
+
+M0_PROTOCOL = "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_2.md"
+STAGE0_PROTOCOL = "docs/architecture/HEGEL_DUAL_STAGE0_PROTOCOL_V1.md"
+PROTOCOL_PINS = {
+    "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_1.md":
+        "5e21322069dd5aa4803296c9904fb39db9b908ddae641ea5a3ae922c990f6099",
+    M0_PROTOCOL: "21fea8ef3b6ae28276a02f604ae650179b5ef7876c4b73f780a6345e68c9da9a",
+    STAGE0_PROTOCOL: "275a2d74cc9d3882aab7058a6e7ce19d753e154c5074a2feddb4782d82b3f98b",
+}
 
 
 def artifact_directory():
@@ -104,6 +117,10 @@ def test_commit_before_reveal(science, name, prior):
 
     def observe(key):
         assert key in ep.committed
+        prediction = ep.committed[key]
+        assert prediction["raw_group_key"] == stream.manifest["group_keys"][key]
+        assert len(prediction["commitment_digest"]) == 64
+        assert prediction["phase"] == ("terminal" if pair.state.terminal else "probe")
         reads.append(key)
         return stream._read(key)
 
@@ -204,7 +221,7 @@ def test_exact_archive_witnesses(science):
 
 
 @pytest.fixture(scope="module")
-def artifacts():
+def signed_run():
     with artifact_directory() as directory, TemporaryDirectory() as private:
         key = Path(private) / "signing.pem"
         with redirect_stdout(StringIO()) as stdout:
@@ -220,7 +237,9 @@ def artifacts():
             "replay_support_and_parity_table.json", "diagnostics_d01_d11.json",
             "per_case_outcomes.json", "m0_decision_sheet.json",
         }
-        assert {f.name for f in output.iterdir()} == names
+        assert HANDOFF == "m0_handoff_summary.md"
+        assert {f.name for f in output.iterdir()} == names | {HANDOFF}
+        assert decision["artifact_sha256"].keys() == ARTIFACTS == names - {runner.SHEET}
         for name, expected in decision["artifact_sha256"].items():
             assert sha256((output / name).read_bytes()).hexdigest() == expected
         path = output / runner.SHEET
@@ -230,22 +249,90 @@ def artifacts():
         for field, value in runner.revision_binding().items():
             assert decision[field] == value
         assert "hegel_dual/adapters/isolated_checker.lean" in decision["code_files_sha256"]
-        saved = path.read_bytes()
+        yield output
+
+
+@pytest.fixture(scope="module")
+def artifacts(signed_run):
+    return {f.stem: json.loads(f.read_text()) if f.suffix == ".json" else
+            [json.loads(line) for line in f.read_text().splitlines()]
+            for f in signed_run.iterdir() if f.name != HANDOFF}
+
+
+def test_artifact_derived_handoff(signed_run, artifacts):
+    sheet = artifacts["m0_decision_sheet"]
+    manifest = artifacts["design_and_split_manifest"]
+    assert sheet["protocol_path"] == M0_PROTOCOL
+    assert sheet["protocol_sha256"] == PROTOCOL_PINS[M0_PROTOCOL]
+    assert manifest["protocol"] == "v2.2"
+    assert manifest["stage0_protocol_path"] == STAGE0_PROTOCOL
+    assert manifest["stage0_protocol_sha256"] == PROTOCOL_PINS[STAGE0_PROTOCOL]
+    summary = (signed_run / HANDOFF).read_text()
+    assert render_handoff(signed_run) == summary
+    ledger = artifacts["resource_ledger_176"]
+    for name, source in (("checker_requests", "checker_calls"), ("native_compilations", "compilations"),
+                         ("physical_units", "physical_units"), ("logical_units", "logical_units")):
+        assert sheet[name] == ledger[source]
+        assert f"| {name} | {sheet[name]} |" in summary
+    cases = artifacts["per_case_outcomes"]
+    for arm, hulls, solves, overall in (("open", 1, 4, 32), ("rec_z0", 1, 4, 32), ("rec_z1", 4, 3, 30)):
+        counts = sheet["d2_summary"][arm]
+        assert len(cases[f"A1/Corrupt/D2/{arm}"]["acquisitions"]) == counts["A1/Corrupt/D2"]["hulls"] == hulls
+        assert f"| A1/Corrupt/D2/{arm} | {hulls} {'hull' if hulls == 1 else 'hulls'} |" in summary
+        for stream in ("B1", "B2"):
+            name = f"{stream}/Corrupt/D2"
+            assert counts[name] == dict(solved=solves, total=4)
+            assert f"| {name}/{arm} | {solves}/4 |" in summary
+        assert counts["B/D2"] == dict(solved=overall, total=32)
+        assert f"| B/D2/{arm} | {overall}/32 |" in summary
+    for label in ("T2-04A", "T2-04B", "T2-02"):
+        check = sheet["closure_checks"][label]
+        assert label in summary and check["passed"] is True
+        if label == "T2-02":
+            assert check["tampered_vector_rejected"] is True
+        else:
+            assert check["verdict"] == "PROMOTION_DENIED" and check["evidence_writes"] == 0
+
+
+def test_handoff_rejects_tampered_signature_and_artifact_bytes(signed_run):
+    path = signed_run / runner.SHEET
+    saved = path.read_bytes()
+    decision = json.loads(saved)
+    try:
         for tampered in (dict(decision, verdict="HOLD"), dict(decision, git_head_sha="0" * 40),
                          dict(decision, attestation=dict(decision["attestation"], signer_id="forged")),
                          dict(decision, attestation=dict(decision["attestation"], signature_b64="AAAA"))):
             path.write_text(json.dumps(tampered))
             assert not runner.verify_decision_sheet(path, require_clean_git=False)
+            with pytest.raises(ValueError):
+                render_handoff(signed_run)
+    finally:
         path.write_bytes(saved)
-        for filename in decision["artifact_sha256"]:
-            artifact = output / filename
-            raw = artifact.read_bytes()
+    for filename in ARTIFACTS:
+        artifact = signed_run / filename
+        raw = artifact.read_bytes()
+        try:
             artifact.write_bytes(raw + b" ")
             assert not runner.verify_decision_sheet(path, require_clean_git=False)
+            with pytest.raises(ValueError):
+                render_handoff(signed_run)
+        finally:
             artifact.write_bytes(raw)
+    assert runner.verify_decision_sheet(path, require_clean_git=False)
+
+
+def test_handoff_rejects_signed_accounting_mismatch(signed_run, tmp_path):
+    path = signed_run / runner.SHEET
+    saved = path.read_bytes()
+    sheet = json.loads(saved)
+    sheet["checker_requests"] += 1
+    try:
+        path.write_text(json.dumps(runner.sign_decision(sheet, tmp_path / "signing.pem")))
         assert runner.verify_decision_sheet(path, require_clean_git=False)
-        yield {f.stem: json.loads(f.read_text()) if f.suffix == ".json" else
-               [json.loads(line) for line in f.read_text().splitlines()] for f in output.iterdir()}
+        with pytest.raises(ValueError, match="checker_requests"):
+            render_handoff(signed_run)
+    finally:
+        path.write_bytes(saved)
 
 
 @pytest.mark.parametrize("key,bad", [("source_manifest_sha256", "changed"),
@@ -583,11 +670,10 @@ def test_native_causality_and_checkpoint_freeze(artifacts, arena):
 def test_no_legacy_edits():
     changed = subprocess.check_output(
         ["git", "diff", "--name-only", "2c41a52b3"], cwd=Path(__file__).resolve().parents[2], text=True)
-    protocol = "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_1.md"
-    assert all(p == protocol or p.startswith(("hegel_dual/", "tests/hegel_dual/"))
+    assert all(p in PROTOCOL_PINS or p.startswith(("hegel_dual/", "tests/hegel_dual/"))
                for p in changed.splitlines())
-    assert sha256((ROOT / protocol).read_bytes()).hexdigest() == (
-        "5e21322069dd5aa4803296c9904fb39db9b908ddae641ea5a3ae922c990f6099")
+    for protocol, expected in PROTOCOL_PINS.items():
+        assert sha256((ROOT / protocol).read_bytes()).hexdigest() == expected
     assert "hegel_dual/data/exposed_dev_v2_m0_streams.json" not in changed
 
 
@@ -601,10 +687,13 @@ def test_no_pass_survives_a_failed_pregate(monkeypatch):
     monkeypatch.setattr(lean, "run_lean435_requalification", lambda: {"passed": False})
     with artifact_directory() as directory:
         sheet = Path(directory) / runner.SHEET
+        summary = Path(directory) / HANDOFF
+        summary.write_text("M0_PASS")
         sheet.write_text('{"verdict":"M0_PASS"}')
         with pytest.raises(ValueError, match="requalification"):
             runner.run_m0(directory, require_clean_git=False)
         assert json.loads(sheet.read_bytes())["verdict"] == "HOLD"
+        assert not summary.exists()
 
 
 def test_dirty_run_requires_opt_in(monkeypatch, tmp_path):
@@ -684,14 +773,55 @@ def test_d05_finite_verifier_and_d08_live_version(artifacts):
     assert case["maps_after_change"] == 0 and case["version_2_verdict"] == "T_PLUS_CERT"
 
 
+@pytest.mark.parametrize("name", ["A1", "A2"])
+def test_prediction_audit_rejects_tampered_values_commitments_and_returns(science, name):
+    stream = science[name]
+    run = runner._execute(stream, name, "Valid", "D1", "shared", "P000")
+    groups, keys = stream.groups["D1"], stream.manifest["group_keys"]
+
+    def audit(outcome, reward=run.episode.reward):
+        return audit_predictions(groups, keys, outcome, run.state.audit, reward=reward)
+
+    assert audit(run.outcomes) == run.outcomes["rows_scored"]
+    # The first group's training lineage and the entire paid event tape are unchanged.
+    copied = deepcopy(run.outcomes)
+    first = copied["predictions"][next(iter(groups))]
+    first["values"] = (42.0,) * len(first["values"])
+    with pytest.raises(ValueError, match="prediction values"):
+        audit(copied)
+    for phase in ("probe", "terminal"):
+        copied = deepcopy(run.outcomes)
+        pred = next(p for p in copied["predictions"].values() if p["phase"] == phase)
+        pred["commitment_digest"] = "0" * 64
+        with pytest.raises(ValueError):
+            audit(copied)
+    # A self-consistent replacement terminal commitment must also fail reconstruction.
+    pred["values"] = (42.0,) * len(pred["values"])
+    pred["commitment_digest"] = canonical_semantic_hash({k: v for k, v in pred.items() if k != "commitment_digest"})
+    with pytest.raises(ValueError, match="prediction values"):
+        audit(copied)
+    for component in ("core", "challenge", "total"):
+        copied = deepcopy(run.outcomes)
+        copied["loss"][component] += 1
+        with pytest.raises(ValueError):
+            audit(copied)
+    with pytest.raises(ValueError):
+        audit(run.outcomes, run.episode.reward + 1)
+
+
 def test_all_predictions_reconcile_to_fits(artifacts):
-    count = 0
+    totals = Counter()
+    ledger = artifacts["resource_ledger_176"]
+    sheet = artifacts["m0_decision_sheet"]
     for key, case in artifacts["per_case_outcomes"].items():
         if not key.startswith("A"):
             continue
         details = case["details"]
         fits = {f["fit_id"]: f for f in details["fits"]}
         assert len(fits) == len(details["fits"])
+        counts = Counter(returns_reconciled=1, fits_reconciled=len(fits))
+        assert Fraction(str(details["reward"])) == Fraction(case["reward"]) == -Fraction(str(details["loss"]["total"]))
+        keys = artifacts["design_and_split_manifest"]["streams"][key[:2]]["group_keys"]
         for group, pred in details["predictions"].items():
             if pred["model"] == "fit":
                 fit = fits[pred["fit_id"]]
@@ -699,8 +829,17 @@ def test_all_predictions_reconcile_to_fits(artifacts):
             else:
                 assert pred["fit_id"] is None and not pred["trained_on"]
             assert group not in pred["trained_on"]
-            count += len(pred["values"])
-    assert count == artifacts["m0_decision_sheet"]["prediction_rows_reconciled"] == 19556
+            assert pred["raw_group_key"] == keys[group] and pred["phase"] in ("probe", "terminal")
+            assert pred["commitment_digest"] == canonical_semantic_hash(
+                {k: v for k, v in pred.items() if k != "commitment_digest"})
+            counts["prediction_rows_reconciled"] += len(pred["values"])
+            counts[pred["phase"] + "_commitments_reconciled"] += 1
+        assert counts["probe_commitments_reconciled"] == len(case["acquisitions"])
+        assert all(ledger["runs"][key][k] == n for k, n in counts.items())
+        totals.update(counts)
+    assert totals == dict(prediction_rows_reconciled=19556, probe_commitments_reconciled=221,
+                          terminal_commitments_reconciled=1203, fits_reconciled=205, returns_reconciled=88)
+    assert all(n == ledger[k] == sheet[k] for k, n in totals.items())
 
 
 def test_matched_calibration_is_diagnostic_only(artifacts):

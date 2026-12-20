@@ -13,7 +13,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTOCOL = "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_1.md"
+PROTOCOL = "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_2.md"
+STAGE0_PROTOCOL = "docs/architecture/HEGEL_DUAL_STAGE0_PROTOCOL_V1.md"
+PROTOCOL_SHA256 = "21fea8ef3b6ae28276a02f604ae650179b5ef7876c4b73f780a6345e68c9da9a"
+STAGE0_SHA256 = "275a2d74cc9d3882aab7058a6e7ce19d753e154c5074a2feddb4782d82b3f98b"
 DEFAULT_KEY = Path.home() / ".config/hegel_dual/m0_ed25519_key.pem"
 ARTIFACTS = frozenset({
     "design_and_split_manifest.json", "trust_root_and_closure_record.json",
@@ -39,13 +42,18 @@ def _git(*args):
 
 def revision_binding():
     """Hash a sorted path-to-SHA256 map, including new sources before the first commit."""
+    if (_sha((ROOT / PROTOCOL).read_bytes()) != PROTOCOL_SHA256
+            or _sha((ROOT / STAGE0_PROTOCOL).read_bytes()) != STAGE0_SHA256):
+        raise ValueError("protocol SHA-256 mismatch")
     paths = _git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                  "hegel_dual", "tests/hegel_dual").split("\0")
     files = {p: _sha((ROOT / p).read_bytes()) for p in paths if p}
     return dict(git_head_sha=_git("rev-parse", "HEAD").strip(),
                 git_branch=_git("branch", "--show-current").strip(),
                 git_tree_dirty=bool(_git("status", "--porcelain", "--untracked-files=normal")),
-                protocol_path=PROTOCOL, protocol_sha256=_sha((ROOT / PROTOCOL).read_bytes()),
+                protocol_path=PROTOCOL, protocol_sha256=PROTOCOL_SHA256,
+                stage0_protocol_path=STAGE0_PROTOCOL,
+                stage0_protocol_sha256=STAGE0_SHA256,
                 code_tree_sha256=_sha(_canonical(files)), code_files_sha256=files)
 
 
@@ -98,30 +106,50 @@ def _unique(items):
     return obj
 
 
-def verify_decision_sheet(path, *, require_clean_git: bool = True) -> bool:
-    """Verify the signed revision and artifacts offline. A dirty tree can never pass."""
+def verified_snapshot(path, *, require_clean_git: bool = True):
+    """Return the signed sheet and the exact sibling bytes checked against it."""
     try:
         path = Path(path)
+        if path.is_symlink():
+            raise ValueError("indirect decision sheet")
         sheet = json.loads(path.read_bytes(), object_pairs_hook=_unique)
-        attestation = sheet["attestation"]
+        attestation = sheet["attestation"].copy()
         signature = base64.b64decode(attestation.pop("signature_b64"), validate=True)
         expected = attestation.pop("signed_payload_sha256")
-        payload = _canonical(sheet)
+        payload = _canonical(dict(sheet, attestation=attestation))
         public = serialization.load_pem_public_key(attestation["public_key_pem"].encode("ascii"))
         if (not isinstance(public, Ed25519PublicKey) or attestation["signing_algorithm"] != "Ed25519"
                 or attestation["signer_id"] != _signer(public) or expected != _sha(payload)):
-            return False
+            raise ValueError("invalid signer or payload hash")
         public.verify(signature, payload)
         dirty = sheet["git_tree_dirty"]
         if not isinstance(dirty, bool) or sheet["criteria"]["clean_revision"] is not (not dirty):
-            return False
+            raise ValueError("inconsistent revision")
         if dirty and (require_clean_git or sheet["verdict"] == "M0_PASS"):
-            return False
+            raise ValueError("dirty revision")
         hashes = sheet["artifact_sha256"]
-        return (sheet["protocol_path"] == PROTOCOL
-                and sheet["code_tree_sha256"] == _sha(_canonical(sheet["code_files_sha256"]))
-                and hashes.keys() == ARTIFACTS
-                and all(_sha((path.parent / name).read_bytes()) == checksum
-                        for name, checksum in hashes.items()))
-    except (OSError, KeyError, ValueError, TypeError, AttributeError, InvalidSignature, UnsupportedAlgorithm):
+        if (sheet["protocol_path"] != PROTOCOL or sheet["stage0_protocol_path"] != STAGE0_PROTOCOL
+                or sheet["protocol_sha256"] != PROTOCOL_SHA256 or sheet["stage0_protocol_sha256"] != STAGE0_SHA256
+                or sheet["code_tree_sha256"] != _sha(_canonical(sheet["code_files_sha256"]))
+                or hashes.keys() != ARTIFACTS):
+            raise ValueError("invalid protocol, code hash or artifact set")
+        data = {}
+        for name, checksum in hashes.items():
+            artifact = path.parent / name
+            if artifact.is_symlink():
+                raise ValueError(f"indirect artifact {name}")
+            data[name] = artifact.read_bytes()
+            if _sha(data[name]) != checksum:
+                raise ValueError(f"SHA-256 mismatch for {name}")
+        return sheet, data
+    except (OSError, KeyError, TypeError, AttributeError, InvalidSignature, UnsupportedAlgorithm) as exc:
+        raise ValueError("decision signature or artifact verification failed") from exc
+
+
+def verify_decision_sheet(path, *, require_clean_git: bool = True) -> bool:
+    """Verify the signed revision and artifacts offline. A dirty tree can never pass."""
+    try:
+        verified_snapshot(path, require_clean_git=require_clean_git)
+        return True
+    except ValueError:
         return False

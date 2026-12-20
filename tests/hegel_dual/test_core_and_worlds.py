@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from hegel_dual.adapters import PairedExecution, reference_ledger
 from hegel_dual.controls import flat_exact as flat
-from hegel_dual.core.betting import BettingProcess, TestAllocationRegistry, alpha_spend
+from hegel_dual.core.betting import BettingProcess, StatisticalTestDescriptor, TestAllocationRegistry, alpha_spend
 from hegel_dual.core.engine import (
     EPISODE_BUDGET_CAP, WORK_UNITS, revoke_dependency, step, update_context,
 )
@@ -36,18 +37,21 @@ PLUS, MINUS = S.T_PLUS_CERT, S.T_MINUS_C0
 class Pair:
     """Compare the entire semantic state after every step, even on rejected actions."""
 
-    def __init__(self, *extra, spent=0):
+    def __init__(self, *extra, spent=0, allocation=None):
         claims = (ClaimRecord("q", "src"), ClaimRecord("t", "dst"), ClaimRecord("g", "dst"),
                   ClaimRecord("sibling", "dst"), *extra)
         contexts = (ContextRecord("src", "d0"), ContextRecord("dst", "d1"))
-        self.s = CoreState(claims, contexts, budget=BudgetRecord(spent), external_versions=(("lib", "v1"),))
+        self.s = CoreState(claims, contexts, budget=BudgetRecord(spent),
+                           external_versions=(("lib", "v1"),), allocation=allocation)
         self.f = flat.FlatState({q.claim_id: q for q in claims}, {c.context_id: c for c in contexts},
-                                budgets_tbl={"episode": spent}, versions_tbl={"lib": "v1"})
+                                budgets_tbl={"episode": spent}, versions_tbl={"lib": "v1"},
+                                allocation=reference_ledger(allocation), alloc_experiment_id=self.s.experiment_id,
+                                alloc_token=self.s.allocation_token)
 
     def run(self, action, obs=ObservationRecord(), *, registry=None):
         token = str(len(self.s.audit))
         self.s, event = step(self.s, action, obs, token, registry=registry)
-        self.f, other = flat.flat_step(self.f, action, obs, token, registry=registry)
+        self.f, other = flat.flat_step(self.f, action, obs, token, tape=registry.tape if registry else None)
         flat.compare_canonical_parity(self.s, self.f)
         assert event == other
         return event
@@ -116,9 +120,16 @@ def test_exact_cap_stop_and_extension_once():
     assert (event.charged, event.spent, p.s.terminal) == (0, 16, "ABSTAIN_OR_STOP")
 
 
+def descriptor(blocks, *, j=1, stake=10, experiment="test"):
+    blocks = tuple(blocks)
+    return StatisticalTestDescriptor(
+        experiment, j, "fixed", 1, "q", "v1", (None, None, None), "d0", "mean loss",
+        1, "fraction", F(1, 10), stake, blocks, blocks, "predeclared")
+
+
 def bet(counts, registry=None):
-    registry = registry or TestAllocationRegistry()
-    b = registry.allocate(BettingProcess(F(1, 10), F(40, 9)))
+    registry = registry or TestAllocationRegistry("test")
+    b = registry.allocate(descriptor(map(str, range(len(counts))), stake=F(40, 9)))
     for i, count in enumerate(counts):
         b = registry.observe(b.j, str(i), F(count, 14))
     return b
@@ -129,10 +140,10 @@ def bet(counts, registry=None):
     ([5] * 6, F(11390625, 117649), True),
 ])
 def test_d02_paths(counts, wealth, alarm):
-    registry = TestAllocationRegistry()
+    registry = TestAllocationRegistry("test")
     b = bet(counts, registry)
     assert b.threshold == 40 and b.wealth == wealth and b.alarm_triggered is alarm
-    p = Pair()
+    p = Pair(allocation=registry)
     event = p.run(ActionTuple("ATTEMPT_CANDIDATE", "q"), ObservationRecord(bet=b), registry=registry)
     assert event.verdict == ("S_MINUS_STAT" if alarm else "UNKNOWN")
     assert all(e.status != MINUS and e.receipt is None for e in p.s.evidence)
@@ -185,15 +196,17 @@ def test_betting_rejects_forged_history_and_preserves_stakes():
 
 
 def test_allocation_registry_preserves_ownership_and_wealth_across_forks():
-    registry = TestAllocationRegistry()
-    first = registry.allocate(BettingProcess(F(1, 10), F(40, 9)))
+    registry = TestAllocationRegistry("test")
+    first = descriptor((*map(str, range(5)), "failed", "fresh"), stake=F(40, 9))
+    registry.allocate(first)
+    second = registry.allocate(replace(first, test_index=2))
+    registry.declare_unavailable(1, "failed")
     for i in range(5):
         live = registry.observe(1, str(i), F(5, 14))
     fork = registry.fork()
-    assert fork.observe(1, "failed", None) == live and live.alarm_triggered
-    second = fork.allocate(replace(first, j=2))
-    assert second.threshold == 120
-    for process in (first, second, replace(first, j=3).observe(1)):
+    assert fork.current(1) == live and live.alarm_triggered
+    assert second.threshold == 120 and fork.alpha_spent == F(1, 30)
+    for process in (first, second.descriptor, replace(first, test_index=3)):
         with pytest.raises(ValueError):
             registry.allocate(process)
     for j in (1, 2):
@@ -212,16 +225,16 @@ def test_malformed_bet_cannot_write_alarm_in_either_engine():
 
 
 def test_abandoned_branch_denied_twice_in_both_engines():
-    registry = TestAllocationRegistry()
-    first = registry.allocate(BettingProcess(F(1, 10), 10, j=1))
+    registry = TestAllocationRegistry("test")
+    first = registry.allocate(descriptor(("lost", "next")))
     lost = registry.observe(1, "lost", 0)
     branch = first.observe(1).observe(1)
     assert lost.wealth == 0 and branch.status == S.S_MINUS_STAT
     action = ActionTuple("ATTEMPT_CANDIDATE", "q")
-    p = Pair()
+    p = Pair(allocation=registry)
     assert p.run(action, ObservationRecord(bet=lost), registry=registry).verdict == "UNKNOWN"
     # Reject even if the abandoned branch is the first submission to this engine.
-    for pair in (p, Pair()):
+    for pair in (p, Pair(allocation=registry)):
         before = pair.s.registered_tests
         for _ in range(2):
             event = pair.run(action, ObservationRecord(bet=branch), registry=registry)
@@ -233,10 +246,11 @@ def test_abandoned_branch_denied_twice_in_both_engines():
 
 
 def test_bet_admission_requires_current_registry_and_strict_history_extension():
-    p = Pair()
     action = ActionTuple("ATTEMPT_CANDIDATE", "q")
-    registry = TestAllocationRegistry()
-    first = registry.allocate(BettingProcess(F(1, 10), 10))
+    registry = TestAllocationRegistry("test")
+    p = Pair(allocation=registry)
+    first = descriptor(("first", "second", "third"))
+    registry.allocate(first)
     one = registry.observe(1, "first", 1)
     two = registry.fork().observe(1, "second", 1)
     assert p.run(action, ObservationRecord(bet=two)).verdict == "PROMOTION_DENIED"
@@ -244,14 +258,14 @@ def test_bet_admission_requires_current_registry_and_strict_history_extension():
     assert p.run(action, ObservationRecord(bet=two), registry=registry).verdict == S.S_MINUS_STAT
     assert p.run(action, ObservationRecord(bet=two), registry=registry).verdict == "PROMOTION_DENIED"
     # A fresh ledger cannot change an admitted prefix, reset wealth or recycle a block.
-    other = TestAllocationRegistry()
+    other = TestAllocationRegistry("test")
     other.allocate(first)
     other.observe(1, "first", 0)
     other.observe(1, "second", 1)
     reset = other.observe(1, "third", 1)
     assert p.run(action, ObservationRecord(bet=reset), registry=other).verdict == "PROMOTION_DENIED"
-    other = TestAllocationRegistry()
-    other.allocate(replace(first, j=2))
+    other = TestAllocationRegistry("test")
+    other.allocate(replace(first, test_index=2))
     reused = other.observe(2, "first", 1)
     assert p.run(action, ObservationRecord(bet=reused), registry=other).verdict == "PROMOTION_DENIED"
     assert len(p.s.evidence) == 1 and p.f.tests_tbl[1].process == two
@@ -261,14 +275,15 @@ def test_bet_admission_requires_current_registry_and_strict_history_extension():
 
 
 def test_new_registry_with_same_prefix_cannot_abandon_failed_observation():
-    p = Pair()
     action = ActionTuple("ATTEMPT_CANDIDATE", "q")
-    registry = TestAllocationRegistry()
-    first = registry.allocate(BettingProcess(F(1, 10), 10))
+    registry = TestAllocationRegistry("test")
+    p = Pair(allocation=registry)
+    first = descriptor(("one", "two"))
+    registry.allocate(first)
     head = registry.observe(1, "one", 1)
     assert p.run(action, ObservationRecord(bet=head), registry=registry).verdict == "UNKNOWN"
     lost = registry.observe(1, "two", 0)
-    other = TestAllocationRegistry()
+    other = TestAllocationRegistry("test")
     other.allocate(first)
     assert other.observe(1, "one", 1) == head
     abandoned = other.observe(1, "two", 1)
@@ -284,21 +299,271 @@ def test_malformed_bet_status_denied_in_both_engines():
         def status(self):
             return S.OBS_RAW
 
-    registry = TestAllocationRegistry()
-    registry.allocate(Malformed(F(1, 10), 10))
-    bad = registry.observe(1, "fresh", 1)
+    registry = TestAllocationRegistry("test")
+    d = descriptor(("fresh",))
+    registry.allocate(d)
+    registry.observe(1, "fresh", 1)
+    bad = Malformed(F(1, 10), 10, descriptor=d).observe(1, block_id="fresh")
     assert bad.status == S.OBS_RAW
-    p = Pair()
+    p = Pair(allocation=registry)
     event = p.run(ActionTuple("ATTEMPT_CANDIDATE", "q"), ObservationRecord(bet=bad), registry=registry)
     assert event.verdict == "PROMOTION_DENIED" and not event.evidence_id
     assert not p.s.evidence and not p.f.evidence_tbl and not p.s.registered_tests
 
 
+def _stat_pair(registry):
+    return PairedExecution(CoreState(
+        claims=(ClaimRecord("q", "src"), ClaimRecord("wrapper", "dst", claim_version="v2")),
+        contexts=(ContextRecord("src", "d0"), ContextRecord("dst", "d1")), allocation=registry))
+
+
+def _submit(pair, registry, bet, expected, claim="q", status=S.UNKNOWN):
+    authority, ledger = pair.state.allocation, pair.flat.allocation
+    before = authority.checkpoint(), pair.state.evidence, pair.state.registered_tests
+    tables = (ledger.alloc_heads_tbl.copy(), ledger.alloc_admitted_tbl.copy(),
+              ledger.alloc_consumed_blocks_tbl.copy(), ledger.alloc_unavailable_tbl.copy())
+    event = pair.commit(ActionTuple("ATTEMPT_CANDIDATE", claim), ObservationRecord(status, bet=bet),
+                        str(len(pair.state.audit)), registry=registry)
+    assert event.verdict == expected
+    if expected == "PROMOTION_DENIED":
+        assert event.evidence_id is None
+        assert before == (authority.checkpoint(), pair.state.evidence, pair.state.registered_tests)
+        assert tables == (ledger.alloc_heads_tbl, ledger.alloc_admitted_tbl,
+                          ledger.alloc_consumed_blocks_tbl, ledger.alloc_unavailable_tbl)
+    else:
+        assert ledger.alloc_admitted_tbl[bet.j] == bet.n
+        assert authority.admitted[bet.j].process is bet
+        assert bool(event.evidence_id) == (expected == S.S_MINUS_STAT)
+    assert all(e.status == S.S_MINUS_STAT and not e.receipt for e in pair.state.evidence)
+
+
+def test_immutable_descriptor_prospective_offers_and_spending():
+    registry = TestAllocationRegistry("test")
+    d = descriptor(("a", "b"))
+    with pytest.raises(FrozenInstanceError):
+        d.claim_version = "v2"
+    with pytest.raises(AttributeError):
+        registry.experiment_id = "foreign"
+    payload = {k: v for k, v in vars(d).items() if k != "descriptor_digest"}
+    assert len(payload) == 16 and d.descriptor_digest == canonical_semantic_hash(payload)
+    for field, value in dict(experiment_id="other", test_index=2, variant_id="alt", family_size=2,
+                             claim_id="wrapper", claim_version="v2", param_scope=("f", "x", None),
+                             context_digest="changed", estimand="other", bound=2, units="scaled",
+                             null_p=F(1, 11), stake_rule=1, reveal_order=("b", "a")).items():
+        assert replace(d, **{field: value}).descriptor_digest != d.descriptor_digest
+    for bad in (dict(reveal_order=("a", "a")), dict(block_universe=("a", "a")),
+                dict(missingness_policy="retroactive"), dict(stake_rule=11)):
+        with pytest.raises(ValueError):
+            replace(d, **bad)
+    registry.allocate(d)
+    with pytest.raises(ValueError):
+        registry.allocate(replace(d, claim_id="wrapper"))
+    with pytest.raises(ValueError):
+        registry.allocate(replace(d, experiment_id="other", test_index=2))
+    registry.allocate(replace(d, test_index=2, family_size=3))
+    assert registry.alpha_spent == alpha_spend(1) + alpha_spend(2, 3)
+    assert set(registry.descriptors) == {1, 2}
+    with pytest.raises(TypeError):
+        registry.descriptors[1] = d
+    registry.observe(1, "a", 0)
+    with pytest.raises(ValueError):
+        registry.allocate(replace(d, test_index=3))
+
+
+def test_t2_04a_replacement_on_first_submission_at_second_index():
+    authority = TestAllocationRegistry("exp_A")
+    pair = _stat_pair(authority)
+    authority.allocate(descriptor(("x",), experiment="exp_A"))
+    d = descriptor(("a", "b", "c", "d"), j=2, experiment="exp_A")
+    authority.allocate(d)
+    _submit(pair, authority, authority.observe(1, "x", 1), S.UNKNOWN)
+    for block, z in zip(d.reveal_order, (0, 1, 1, 1), strict=True):
+        lost = authority.observe(2, block, z)
+    other = TestAllocationRegistry("exp_A")
+    other.allocate(d)
+    for block in d.reveal_order[:3]:
+        substituted = other.observe(2, block, 1)
+    assert substituted.wealth == 1000 and not lost.wealth
+    _submit(pair, other, substituted, "PROMOTION_DENIED")
+    _submit(pair, authority, substituted, "PROMOTION_DENIED")
+    assert 2 not in authority.admitted
+    _submit(pair, authority, lost, S.UNKNOWN)
+
+
+def test_t2_04b_same_registry_cannot_rebind_to_wrapper():
+    registry = TestAllocationRegistry("test")
+    pair = _stat_pair(registry)
+    registry.allocate(descriptor(("a", "b")))
+    one = registry.observe(1, "a", 1)
+    _submit(pair, registry, one, S.UNKNOWN)
+    two = registry.observe(1, "b", 1)
+    assert one.wealth == 10 and two.wealth == 100
+    _submit(pair, registry, two, "PROMOTION_DENIED", claim="wrapper")
+    _submit(pair, registry, two, "PROMOTION_DENIED", status=MINUS)
+    _submit(pair, registry, two, S.S_MINUS_STAT)
+
+
+@pytest.mark.parametrize("foreign_id", ["exp_A", "exp_B"])
+def test_foreign_ledger_denied_before_first_submission(foreign_id):
+    authority = TestAllocationRegistry("exp_A")
+    pair = _stat_pair(authority)
+    replacement = TestAllocationRegistry(foreign_id)
+    replacement.allocate(descriptor(("a", "b"), experiment=foreign_id))
+    replacement.observe(1, "a", 1)
+    alarm = replacement.observe(1, "b", 1)
+    _submit(pair, replacement, alarm, "PROMOTION_DENIED")
+    assert not authority.descriptors and not authority.consumed_blocks
+
+
+@pytest.mark.parametrize("change", ["param_scope", "claim_version", "context_digest"])
+def test_active_binding_cannot_drift_after_first_submission(change):
+    registry = TestAllocationRegistry("test")
+    pair = _stat_pair(registry)
+    registry.allocate(descriptor(("a", "b")))
+    _submit(pair, registry, registry.observe(1, "a", 1), S.UNKNOWN)
+    alarm = registry.observe(1, "b", 1)
+    state = pair.state.new_episode()
+    if change == "context_digest":
+        state = update_context(state, "src", "changed")
+    else:
+        delta = dict(family_id="f", param_id="x") if change == "param_scope" else dict(claim_version="v2")
+        state = replace(state, claims=(replace(state.claims[0], **delta),))
+    _submit(PairedExecution(state), registry, alarm, "PROMOTION_DENIED")
+    _submit(pair, registry, alarm, S.S_MINUS_STAT)
+
+
+def test_failed_block_cannot_be_deleted_renamed_or_spent_twice():
+    authority = TestAllocationRegistry("test")
+    pair = _stat_pair(authority)
+    first = authority.allocate(descriptor(("lost", "b", "c")))
+    second = authority.allocate(descriptor(("lost", "alias"), j=2))
+    for block, z in (("lost", 0), ("b", 1), ("c", 1)):
+        actual = authority.observe(1, block, z)
+    erased = first.observe(1, block_id="b").observe(1, block_id="c")
+    renamed = replace(actual, block_ids=("alias", "b", "c"))
+    reused = second.observe(1, block_id="lost")
+    assert erased.wealth == 100 and actual.wealth == 0
+    for fake in (erased, renamed, reused, replace(actual, stake=1),
+                 replace(actual, descriptor=replace(actual.descriptor, units="other"))):
+        _submit(pair, authority, fake, "PROMOTION_DENIED")
+    with pytest.raises(ValueError):
+        authority.observe(2, "lost", 1)
+    assert authority.consumed_blocks["lost"] == (1, 0)
+    _submit(pair, authority, actual, S.UNKNOWN)
+
+
+def test_shared_fork_single_advance_and_sticky_first_crossing():
+    registry = TestAllocationRegistry("test")
+    pair = _stat_pair(registry)
+    registry.allocate(descriptor(("a", "b", "c")))
+    sibling = PairedExecution(pair.state.new_episode())
+    fork = registry.fork()
+    one = registry.observe(1, "a", 1)
+    _submit(pair, registry, one, S.UNKNOWN)
+    two = fork.observe(1, "b", 1)
+    _submit(sibling, fork, two, S.S_MINUS_STAT)
+    _submit(pair, registry, two, "PROMOTION_DENIED")
+    _submit(sibling, fork, one, "PROMOTION_DENIED")
+    falling = registry.observe(1, "c", 0)
+    assert falling.first_crossing_step == two.first_crossing_step == 2 and falling.wealth == 0
+    _submit(pair, registry, falling, S.S_MINUS_STAT)
+    assert pair.flat.allocation is sibling.flat.allocation
+
+
+def test_declared_missing_block_and_raw_identity():
+    registry = TestAllocationRegistry("test")
+    pair = _stat_pair(registry)
+    registry.allocate(descriptor(("a", "skip", "b")))
+    registry.allocate(descriptor(("alias",), j=2))
+    registry.declare_unavailable(1, "skip")
+    with pytest.raises(ValueError):
+        registry.observe(1, "b", 1)
+    one = registry.observe(1, "a", 1)
+    _submit(pair, registry, one, S.UNKNOWN)
+    with pytest.raises(ValueError):
+        registry.observe(2, "alias", 1, raw_block_id="a")
+    for block in ("skip", "a", "alias"):
+        with pytest.raises(ValueError):
+            registry.observe(1, block, 1)
+    for block in ("a", "b"):
+        with pytest.raises(ValueError):
+            registry.declare_unavailable(1, block)
+    with pytest.raises(ValueError):
+        registry.observe(1, "b", None)
+    _submit(pair, registry, replace(one, block_ids=("skip",)), "PROMOTION_DENIED")
+    two = registry.observe(1, "b", 1)
+    assert two.block_ids == ("a", "b") and two.wealth == 100
+    assert pair.flat.allocation.alloc_unavailable_tbl == {"skip": 1}
+    _submit(pair, registry, two, S.S_MINUS_STAT)
+
+
+def test_post_restart_reset_denied_and_pending_loss_recovered():
+    authority = TestAllocationRegistry("test")
+    pair = _stat_pair(authority)
+    d = descriptor(("a", "b", "c"))
+    authority.allocate(d)
+    authority.allocate(descriptor(("unavailable", "d"), j=2))
+    authority.declare_unavailable(2, "unavailable")
+    _submit(pair, authority, authority.observe(1, "a", 1), S.UNKNOWN)
+    early = authority.checkpoint()
+    authority.observe(1, "b", 0)
+    saved = authority.checkpoint()
+    pin = sha256(saved).hexdigest()
+    with pytest.raises(ValueError):
+        TestAllocationRegistry.recover(early, expected_sha256=pin)
+    recovered = TestAllocationRegistry.recover(saved, expected_sha256=pin)
+    assert recovered.checkpoint() == saved and recovered.alpha_spent == authority.alpha_spent
+    assert recovered.current(1).wealth == 0 and recovered.admitted[1].process.n == 1
+    other = TestAllocationRegistry("test")
+    other.allocate(d)
+    other.observe(1, "a", 1)
+    alarm = other.observe(1, "b", 1)
+    for episode in (PairedExecution(pair.state.new_episode()), _stat_pair(recovered)):
+        assert episode.state.experiment_id == "test" and not episode.state.audit
+        _submit(episode, other, alarm, "PROMOTION_DENIED")
+        book = episode.state.allocation
+        _submit(episode, book, book.current(1), S.UNKNOWN)
+        _submit(PairedExecution(episode.state.new_episode()), book, book.current(1), "PROMOTION_DENIED")
+        _submit(episode, book, book.observe(1, "c", 1), S.UNKNOWN)
+
+
+def test_replacing_the_bound_authority_on_an_episode_copy_fails_closed():
+    authority = TestAllocationRegistry("test")
+    first = _stat_pair(authority)
+    authority.allocate(descriptor(("a", "b")))
+    _submit(first, authority, authority.observe(1, "a", 0), S.UNKNOWN)
+    replacement = TestAllocationRegistry("test")
+    replacement.allocate(descriptor(("a", "b")))
+    replacement.observe(1, "a", 1)
+    alarm = replacement.observe(1, "b", 1)
+    swapped = replace(first.state.new_episode(), allocation=replacement)
+    _submit(PairedExecution(swapped), replacement, alarm, "PROMOTION_DENIED")
+    assert authority.current(1).wealth == 0
+
+
+def test_flat_independently_rejects_bad_allocations_and_histories(monkeypatch):
+    registry = TestAllocationRegistry("test")
+    pair = _stat_pair(registry)
+    registry.allocate(descriptor(("a", "b")))
+    registry.observe(1, "a", 1)
+    bet = registry.observe(1, "b", 1)
+    tape = registry.tape
+    for block, value in (("a", 1), ("alias", 1), ("b", 0)):
+        invalid = replace(tape, observations=(*tape.observations[:1], (1, block, F(value), bet)))
+        with pytest.raises(ValueError):
+            flat.FlatAllocationLedger(invalid)
+    monkeypatch.setattr(TestAllocationRegistry, "_admit", lambda *_: pytest.fail("shared validation"))
+    t, event = flat.flat_step(pair.flat, ActionTuple("ATTEMPT_CANDIDATE", "q"),
+                              ObservationRecord(bet=bet), "t", tape=tape)
+    assert event.verdict == S.S_MINUS_STAT and not registry.admitted
+    assert t.allocation.alloc_admitted_tbl == {1: 2}
+
+
 def test_evidence_firewall():
-    p = Pair()
     a = ActionTuple("ATTEMPT_CANDIDATE", "q")
     proof = VerifierReceipt("p", "q", "d0", MINUS, verified=True)
-    registry = TestAllocationRegistry()
+    registry = TestAllocationRegistry("test")
+    p = Pair(allocation=registry)
     alarm = bet([5] * 6, registry)
     for obs in (
         ObservationRecord(MINUS), ObservationRecord(S.OBS_RAW, proof),
@@ -311,7 +576,7 @@ def test_evidence_firewall():
         assert p.run(a, obs, registry=registry).verdict == "PROMOTION_DENIED"
     assert not p.s.evidence
     for obs in (ObservationRecord(S.OBS_RAW), ObservationRecord(bet=alarm)):
-        p = Pair()
+        p = Pair(allocation=registry)
         p.run(a, obs, registry=registry)
         soft, = p.s.evidence
         assert p.prove(dependencies=((soft.evidence_id, soft.version),)).verdict == "PROMOTION_DENIED"
@@ -625,7 +890,7 @@ def test_flat_independence_and_no_domain_names():
     for node in imports:
         if isinstance(node, ast.ImportFrom):
             assert node.module not in ("core.engine", "policy", "policy.policies", "policy.updater")
-            assert not {"step", "CoreEngine", "CoreState", "DependencyEdge", "select_action",
+            assert not {"step", "CoreEngine", "CoreState", "DependencyEdge", "TestAllocationRegistry", "select_action",
                         "update_policy"}.intersection(name.name for name in node.names)
     for folder in ("core", "policy"):
         for file in (package / folder).rglob("*.py"):
@@ -642,10 +907,12 @@ def test_git_no_legacy_edits():
     # The protocol and metadata were added by the lock commit before this build.
     locked = {"docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_1.md",
               "hegel_dual/data/exposed_dev_v2_m0_streams.json"}
+    protocol, data = sorted(locked)
+    locked.update(("docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_2.md",
+                   "docs/architecture/HEGEL_DUAL_STAGE0_PROTOCOL_V1.md"))
     paths = git("diff", "--name-only", "60ccfe5b4")
     assert all(p in locked or p.startswith(("hegel_dual/", "tests/hegel_dual/")) for p in paths)
     # The three Cycle-1 clarifications supersede the original protocol pin.
-    protocol, data = sorted(locked)
     assert sha256((ROOT / protocol).read_bytes()).hexdigest() == (
         "5e21322069dd5aa4803296c9904fb39db9b908ddae641ea5a3ae922c990f6099")
     assert not git("diff", "--name-only", "95276ec4d", "--", data)

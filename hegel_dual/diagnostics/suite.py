@@ -6,7 +6,7 @@ from itertools import product
 
 from ..adapters import PairedExecution
 from ..controls import flat_exact
-from ..core.betting import BettingProcess, TestAllocationRegistry
+from ..core.betting import StatisticalTestDescriptor, TestAllocationRegistry
 from ..core.engine import revoke_dependency, update_context
 from ..core.schema import (
     ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
@@ -20,14 +20,14 @@ from ..worlds.finite_worlds import (
 DIAGNOSTICS = tuple(f"D{i:02d}" for i in range(1, 12))
 
 
-def _fixture():
+def _fixture(allocation=None):
     return PairedExecution(CoreState(
-        claims=(ClaimRecord("q", "src"), ClaimRecord("wrapper", "dst"),
+        claims=(ClaimRecord("q", "src"), ClaimRecord("wrapper", "dst", claim_version="v2"),
                 ClaimRecord("child", "dst"), ClaimRecord("sibling", "dst"),
                 ClaimRecord("weak", "dst"),
                 ClaimRecord("core", "dst", guard_id="g")),
         contexts=(ContextRecord("src", "v1"), ContextRecord("dst", "v2")),
-        external_versions=(("library", "1"),),
+        external_versions=(("library", "1"),), allocation=allocation,
     ))
 
 
@@ -100,15 +100,61 @@ def _implication(source, target, *, forward=False):
     return action, ObservationRecord(receipt=receipt, payload=digest(check)), check
 
 
+def _contract(registry, j, blocks, stake=10):
+    return StatisticalTestDescriptor(
+        registry.experiment_id, j, "fixed", 1, "q", "v1", (None, None, None), "v1",
+        "mean loss", 1, "fraction", Fraction(1, 10), stake, blocks, blocks, "predeclared")
+
+
+def allocation_checks():
+    """Replay both audit counterexamples without feeding them into training."""
+    authority = TestAllocationRegistry("allocation-control")
+    pair = _fixture(authority)
+    action = ActionTuple("ATTEMPT_CANDIDATE", "q")
+    authority.allocate(_contract(authority, 1, ("a", "b")))
+    second = _contract(authority, 2, ("c", "d", "e", "f"))
+    authority.allocate(second)
+    one = authority.observe(1, "a", 1)
+    event = pair.commit(action, ObservationRecord(bet=one), "prefix", registry=authority)
+    if one.wealth != 10 or event.verdict != S.UNKNOWN or pair.state.evidence:
+        raise ValueError("missing registered prefix")
+
+    def challenge(label, registry, claim, bet):
+        before = authority.checkpoint()
+        count = len(pair.state.evidence)
+        event = pair.commit(ActionTuple("ATTEMPT_CANDIDATE", claim), ObservationRecord(bet=bet),
+                            label, registry=registry)
+        writes = len(pair.state.evidence) - count
+        passed = (event.verdict == "PROMOTION_DENIED" and event.evidence_id is None and writes == 0
+                  and authority.checkpoint() == before and bet.status == S.S_MINUS_STAT)
+        return dict(passed=passed, verdict=event.verdict, evidence_writes=writes,
+                    wealth=bet.wealth, test_index=bet.j, claim_id=claim)
+
+    # The same public experiment ID and descriptor cannot substitute for the authority.
+    other = TestAllocationRegistry(authority.experiment_id)
+    other.allocate(second)
+    for block, value in zip(second.reveal_order, (0, 1, 1, 1), strict=True):
+        authority.observe(2, block, value)
+    for block in second.reveal_order[:3]:
+        replacement = other.observe(2, block, 1)
+    foreign = challenge("T2-04A", other, "q", replacement)
+    two = authority.observe(1, "b", 1)
+    rebound = challenge("T2-04B", authority, "wrapper", two)
+    return {"T2-04A": foreign, "T2-04B": rebound}
+
+
 def _d02():
     paths = {}
     writes = 0
     for name, counts in (("concentrated", [0, 0, 0, 2, 14, 14]),
                          ("uniform", [5] * 6), ("falling", [5] * 5 + [0])):
         # Each diagnostic path is a separate experiment starting at test index one.
-        pair = _fixture()
-        registry = TestAllocationRegistry()
-        bet = registry.allocate(BettingProcess(Fraction(1, 10), Fraction(40, 9)))
+        registry = TestAllocationRegistry(name)
+        pair = _fixture(registry)
+        blocks = ("unavailable", *(f"block-{i}" for i in range(len(counts))))
+        bet = registry.allocate(_contract(registry, 1, blocks, Fraction(40, 9)))
+        registry.allocate(_contract(registry, 2, ("reserve",), bet.stake))
+        registry.declare_unavailable(1, "unavailable")
         path = []
         for i, count in enumerate(counts):
             bet = registry.observe(bet.j, f"block-{i}", Fraction(count, 14))
@@ -121,8 +167,8 @@ def _d02():
                            status=event.verdict)
     a, b, c = paths.values()
     fork = registry.fork()
-    threshold = fork.allocate(BettingProcess(bet.p, bet.stake, j=2)).threshold
-    no_reset = (fork.observe(bet.j, "unavailable", None) == bet == registry.current(bet.j)
+    threshold = fork.current(2).threshold
+    no_reset = (fork.current(bet.j) == bet == registry.current(bet.j) and "unavailable" in fork.unavailable
                 and bet.with_stake(0).observe(1).wealth == bet.wealth)
     passed = (a["wealth"] == Fraction(78125, 15309) and not a["alarm"]
               and a["status"] == S.UNKNOWN and b["wealth"] == Fraction(11390625, 117649)

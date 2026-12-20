@@ -6,13 +6,13 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .betting import BettingProcess, RegisteredTest
+    from .betting import BettingProcess, RegisteredTest, TestAllocationRegistry
 
 EPISODE_BUDGET_CAP = 16
 
@@ -51,7 +51,7 @@ def semantic(value: object) -> object:
     if isinstance(value, float):
         return rounded(value)
     if is_dataclass(value):
-        value = {f.name: getattr(value, f.name) for f in fields(value)}
+        value = {f.name: getattr(value, f.name) for f in fields(value) if f.metadata.get("wire", True)}
     if isinstance(value, Mapping):
         if not all(isinstance(k, str) for k in value):
             raise TypeError("semantic object keys must be strings")
@@ -77,6 +77,11 @@ class ClaimRecord:
     family_id: str | None = None
     param_id: str | None = None
     guard_id: str | None = None
+    claim_version: str = "v1"
+
+    @property
+    def param_scope(self) -> tuple[str | None, str | None, str | None]:
+        return self.family_id, self.param_id, self.guard_id
 
     def __post_init__(self) -> None:
         if self.param_id is not None and not self.family_id:
@@ -87,6 +92,51 @@ class ClaimRecord:
 class ContextRecord:
     context_id: str
     digest: str
+
+
+@dataclass(frozen=True)
+class StatisticalTestDescriptor:
+    """Prospective contract. The stake rule here is a constant exact stake."""
+
+    experiment_id: str
+    test_index: int
+    variant_id: str
+    family_size: int
+    claim_id: str
+    claim_version: str
+    param_scope: tuple[str | None, str | None, str | None]
+    context_digest: str
+    estimand: str
+    bound: Fraction
+    units: str
+    null_p: Fraction
+    stake_rule: Fraction
+    block_universe: tuple[str, ...]
+    reveal_order: tuple[str, ...]
+    missingness_policy: str
+    descriptor_digest: str = field(init=False)
+
+    def __post_init__(self):
+        for name in ("bound", "null_p", "stake_rule"):
+            object.__setattr__(self, name, exact(getattr(self, name)))
+        for name in ("param_scope", "block_universe", "reveal_order"):
+            items = getattr(self, name)
+            if not isinstance(items, (list, tuple)):
+                raise ValueError("expected an ordered sequence")
+            object.__setattr__(self, name, tuple(items))
+        labels = (self.experiment_id, self.variant_id, self.claim_id, self.claim_version,
+                  self.context_digest, self.estimand, self.units, *self.block_universe,
+                  *self.reveal_order, *(k for k in self.param_scope if k is not None))
+        if (any(type(s) is not str or not s.strip() for s in labels)
+                or len(self.param_scope) != 3
+                or any(type(i) is not int or i < 1 for i in (self.test_index, self.family_size))
+                or not 0 < self.null_p <= 1 or not 0 <= self.stake_rule <= 1 / self.null_p
+                or self.bound <= 0 or self.missingness_policy != "predeclared"
+                or not self.block_universe or len(set(self.block_universe)) != len(self.block_universe)
+                or sorted(self.reveal_order) != sorted(self.block_universe)):
+            raise ValueError("invalid statistical contract")
+        payload = {f.name: getattr(self, f.name) for f in fields(self) if f.init}
+        object.__setattr__(self, "descriptor_digest", canonical_semantic_hash(payload))
 
 
 Versions = tuple[tuple[str, str], ...]
@@ -249,6 +299,15 @@ class CoreState:
     terminal: str | None = None
     audit: tuple[TraceEvent, ...] = ()
     registered_tests: tuple[RegisteredTest, ...] = ()
+    experiment_id: str | None = None
+    # The capability is local. Only the experiment ID and frozen admissions go on the wire.
+    allocation: TestAllocationRegistry | None = field(default=None, repr=False, metadata={"wire": False})
+    allocation_token: object | None = field(default=None, repr=False, metadata={"wire": False})
+
+    def new_episode(self) -> CoreState:
+        return CoreState(self.claims, self.contexts, external_versions=self.external_versions,
+                         experiment_id=self.experiment_id, allocation=self.allocation,
+                         allocation_token=self.allocation_token)
 
     @property
     def certified_maps(self) -> tuple[VerifierReceipt, ...]:
@@ -256,6 +315,13 @@ class CoreState:
         return self.cached_maps
 
     def __post_init__(self) -> None:
+        if self.allocation is not None:
+            if self.allocation_token is None:
+                object.__setattr__(self, "allocation_token", self.allocation.tape.token)
+            if self.experiment_id is None:
+                object.__setattr__(self, "experiment_id", self.allocation.experiment_id)
+            if self.experiment_id != self.allocation.experiment_id:
+                raise ValueError("foreign allocation authority")
         for keys in ([c.claim_id for c in self.claims], [c.context_id for c in self.contexts],
                      [entry.process.j for entry in self.registered_tests],
                      [e.evidence_id for e in self.evidence] + [k for k, _ in self.external_versions]):

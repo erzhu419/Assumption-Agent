@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from itertools import combinations, product
+from threading import RLock
 from types import MappingProxyType
 
-from ..core.betting import BettingProcess, RegisteredTest, TestAllocationRegistry
+from ..core.betting import AllocationTape, BettingProcess, RegisteredTest
 from ..core.schema import (
     ActionTuple, CheckedLink, ClaimRecord, ContextRecord, Episode, EvidenceRecord,
-    EvidenceStatus as S, ObservationRecord, TraceEvent, UpdaterResult, VerifierReceipt,
+    EvidenceStatus as S, ObservationRecord, StatisticalTestDescriptor, TraceEvent, UpdaterResult, VerifierReceipt,
     VisibleFeatures, canonical_json, canonical_semantic_hash,
 )
 
@@ -19,6 +20,96 @@ policy_tbl = MappingProxyType({f"P{i:03b}": row for i, row in enumerate(product(
 _COST = {"ABSTAIN_OR_STOP": 0, "OFFER_PRIOR": 1, "ATTEMPT_CANDIDATE": 2, "REQUEST_PROBE": 2,
          "REUSE_WITNESS": 2, "RESTRICT_AND_REVERIFY": 3, "EXTEND_ONCE": 4}
 _DIRECTIONS = {S.T_PLUS_CERT: "SOURCE_IMPLIES_TARGET", S.T_MINUS_C0: "TARGET_IMPLIES_SOURCE"}
+
+
+class FlatAllocationLedger:
+    """An experiment's relations, projected from immutable input rows only."""
+
+    def __init__(self, tape: AllocationTape, recovered_cursors=()):
+        self.alloc_experiment_id = tape.experiment_id
+        self._token = tape.token
+        self._lock = RLock()
+        self._admissions = {}
+        self.alloc_admitted_tbl = MappingProxyType(self._admissions)
+        self._inputs = AllocationTape(tape.token, tape.experiment_id)
+        if not self.sync(tape):
+            raise ValueError("invalid allocation inputs")
+        for j, n in recovered_cursors:
+            if j not in self.alloc_heads_tbl or not 0 < n <= self.alloc_heads_tbl[j].n:
+                raise ValueError("unmatched admission cursor")
+            self._admissions[j] = n
+
+    def sync(self, tape: AllocationTape) -> bool:
+        """Rebuild the observation relations before publishing any changed rows."""
+        with self._lock:
+            return self._project(tape)
+
+    def _project(self, tape: AllocationTape) -> bool:
+        if (type(tape) is not AllocationTape or tape.token is not self._token
+                or tape.experiment_id != self.alloc_experiment_id):
+            return False
+        prev = self._inputs
+        if (tape.offers[:len(prev.offers)] != prev.offers
+                or tape.unavailable[:len(prev.unavailable)] != prev.unavailable
+                or tape.observations[:len(prev.observations)] != prev.observations
+                or prev.observations and (tape.offers != prev.offers or tape.unavailable != prev.unavailable)):
+            return False
+        offers, heads, spending, used, missing = {}, {}, {}, {}, {}
+        for start in tape.offers:
+            if type(start) is not BettingProcess or type(start.descriptor) is not StatisticalTestDescriptor:
+                return False
+            d, j = start.descriptor, start.j
+            payload = {f.name: getattr(d, f.name) for f in fields(d) if f.init}
+            if (d.descriptor_digest != canonical_semantic_hash(payload) or d.experiment_id != tape.experiment_id
+                    or j in offers or type(j) is not int or min(j, d.family_size) < 1
+                    or (j, start.p, start.m_j, start.stake) != (d.test_index, d.null_p, d.family_size, d.stake_rule)
+                    or start.archive_size not in (None, len(d.block_universe))
+                    or not 0 < start.p <= 1 or not 0 <= start.stake <= 1 / start.p
+                    or d.missingness_policy != "predeclared" or len(set(d.block_universe)) != len(d.block_universe)
+                    or sorted(d.block_universe) != sorted(d.reveal_order)
+                    or (start.n, start.history, start.block_ids, start.wealth, start.total,
+                        start.first_crossing_step) != (0, (), (), 1, 0, None)):
+                return False
+            offers[j], heads[j] = d, start
+            spending[j] = Fraction(1, 20 * j * (j + 1) * d.family_size)
+        for j, block in tape.unavailable:
+            if j not in offers or block in missing or block not in offers[j].block_universe:
+                return False
+            missing[block] = j
+        order = {j: tuple(k for k in d.reveal_order if k not in missing) for j, d in offers.items()}
+        for j, block, value, row in tape.observations:
+            if (j not in offers or block in used or type(row) is not BettingProcess
+                    or not 0 <= value <= 1):
+                return False
+            old, d = heads[j], offers[j]
+            if old.n >= len(order[j]) or order[j][old.n] != block:
+                return False
+            # Independently price the next factor and its sticky threshold crossing.
+            size, bound = old.archive_size, d.null_p
+            if size is not None:
+                bound = min(Fraction(1), (size * d.null_p - old.total) / (size - old.n))
+            stake = min(old.stake, 1 / bound) if bound > d.null_p else old.stake
+            wealth = old.wealth * (1 + stake * (value - bound))
+            crossing = old.first_crossing_step
+            if crossing is None and wealth * spending[j] >= 1:
+                crossing = old.n + 1
+            if ((row.descriptor, row.j, row.p, row.m_j, row.archive_size, row.stake) !=
+                    (d, j, d.null_p, d.family_size, size, d.stake_rule)
+                    or row.block_ids != (*old.block_ids, block)
+                    or row.history != (*old.history, (old.stake, value))
+                    or (row.n, row.total, row.wealth, row.first_crossing_step) !=
+                       (old.n + 1, old.total + value, wealth, crossing)):
+                return False
+            used[block], heads[j] = (j, value), row
+        self.alloc_descriptors_tbl = MappingProxyType(offers)
+        self.alloc_heads_tbl = MappingProxyType(heads)
+        self.alloc_consumed_blocks_tbl = MappingProxyType(used)
+        self.alloc_unavailable_tbl = MappingProxyType(missing)
+        self.alloc_alpha_tbl = MappingProxyType(spending)
+        self._positions = {j: (p.n, p.total, p.wealth, p.first_crossing_step, p.archive_size)
+                           for j, p in heads.items()}
+        self._inputs = tape
+        return True
 
 
 @dataclass(frozen=True)
@@ -37,6 +128,9 @@ class FlatState:
     terminal: str | None = None
     log_tbl: dict[int, TraceEvent] = field(default_factory=dict)
     tests_tbl: dict[int, RegisteredTest] = field(default_factory=dict)
+    allocation: FlatAllocationLedger | None = None
+    alloc_experiment_id: str | None = None
+    alloc_token: object | None = None
 
     def snapshot(self) -> dict:
         """Project rows into the common wire order, preserving event order."""
@@ -49,7 +143,7 @@ class FlatState:
             cached_maps=tuple(self.maps_tbl.values()), budget={"spent": self.budgets_tbl["episode"]},
             prior_offered=self.prior_offered, probed_slots=self.probed_slots,
             extension_used=self.extension_used, terminal=self.terminal, audit=tuple(self.log_tbl.values()),
-            registered_tests=tuple(self.tests_tbl.values()),
+            registered_tests=tuple(self.tests_tbl.values()), experiment_id=self.alloc_experiment_id,
         )
 
 
@@ -152,28 +246,37 @@ def _proof_join(t: FlatState, a: ActionTuple, r: VerifierReceipt, live: dict[str
             a.op in {"ATTEMPT_CANDIDATE", "REQUEST_PROBE", "EXTEND_ONCE"})
 
 
-def _test_join(t: FlatState, bet: BettingProcess,
-               registry: TestAllocationRegistry | None) -> RegisteredTest | None:
-    saved = t.tests_tbl.get(bet.j)
-    head = registry.snapshot(bet, saved) if isinstance(registry, TestAllocationRegistry) else None
-    if not head or len(head.blocks) != bet.n:
+def _test_join(t: FlatState, action: ActionTuple, bet: BettingProcess,
+               tape: AllocationTape | None) -> RegisteredTest | None:
+    ledger = t.allocation
+    c = t.claims_tbl.get(action.claim_id)
+    if (not ledger or not c or type(bet.j) is not int
+            or tape is not ledger._inputs or tape.token is not t.alloc_token
+            or ledger.alloc_heads_tbl.get(bet.j) is not bet):
         return None
-    n = saved.process.n if saved else 0
-    if bet.n <= n:
+    d = ledger.alloc_descriptors_tbl[bet.j]
+    context = t.contexts_tbl.get(c.context_id)
+    if (not context or d != bet.descriptor
+            or (d.experiment_id, d.claim_id, d.claim_version, d.param_scope, d.context_digest) !=
+               (t.alloc_experiment_id, c.claim_id, c.claim_version,
+                (c.family_id, c.param_id, c.guard_id), context.digest)):
         return None
-    if saved:
-        old = saved.process
-        if (old.m_j, old.archive_size, old.p, old.stake) != (
-                bet.m_j, bet.archive_size, bet.p, bet.history[n][0]):
+    order = tuple(k for k in d.reveal_order if k not in ledger.alloc_unavailable_tbl)
+    if (bet.block_ids != order[:bet.n] or len(bet.history) != bet.n
+            or (bet.p, bet.m_j, bet.stake) != (d.null_p, d.family_size, d.stake_rule)
+            or (bet.n, bet.total, bet.wealth, bet.first_crossing_step, bet.archive_size) != ledger._positions[bet.j]
+            or any(stake != d.stake_rule or ledger.alloc_consumed_blocks_tbl.get(k) != (bet.j, z)
+                   for k, (stake, z) in zip(bet.block_ids, bet.history, strict=True))):
+        return None
+    with ledger._lock:
+        if tape is not ledger._inputs or bet.n <= ledger.alloc_admitted_tbl.get(bet.j, 0):
             return None
-        if (saved.blocks, old.history) != (head.blocks[:n], bet.history[:n]):
-            return None
-    used = {block for row in t.tests_tbl.values() for block in row.blocks}
-    return head if used.isdisjoint(head.blocks[n:]) else None
+        ledger._admissions[bet.j] = bet.n
+    return RegisteredTest(bet, bet.block_ids)
 
 
 def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
-              rng_token: str, *, registry: TestAllocationRegistry | None = None) -> tuple[FlatState, TraceEvent]:
+              rng_token: str, *, tape: AllocationTape | None = None) -> tuple[FlatState, TraceEvent]:
     if t.terminal:
         raise ValueError("closed episode")
     op = action.op
@@ -211,6 +314,9 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
 
     if blocked:
         return log("BUDGET_EXHAUSTED")
+    if obs.bet is not None and (obs.outcome != "OK" or op not in {
+            "ATTEMPT_CANDIDATE", "REQUEST_PROBE", "EXTEND_ONCE"}):
+        return log("PROMOTION_DENIED")
     if op == "ABSTAIN_OR_STOP":
         return log(op)
     if op == "OFFER_PRIOR" and t.prior_offered:
@@ -223,10 +329,10 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
         return log("UNKNOWN" if obs.outcome == "UNAVAILABLE" else "OBS_RAW")
     if op == "REQUEST_PROBE":
         if not obs.probe_slot or obs.probe_slot != action.probe_slot or obs.probe_slot in t.probed_slots:
-            return log("PROBE_REFUSED")
+            return log("PROMOTION_DENIED" if obs.bet is not None else "PROBE_REFUSED")
         t = replace(t, probed_slots=(*t.probed_slots, obs.probe_slot))
     elif obs.probe_slot is not None:
-        return log("PROBE_REFUSED")
+        return log("PROMOTION_DENIED" if obs.bet is not None else "PROBE_REFUSED")
 
     if obs.receipt is not None and not isinstance(obs.receipt, VerifierReceipt):
         return log("PROMOTION_DENIED")
@@ -237,13 +343,13 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
     if not isinstance(status, S) or status == S.STALE:
         return log("PROMOTION_DENIED")
     if obs.bet is not None:
-        if not isinstance(obs.bet, BettingProcess):
+        if type(obs.bet) is not BettingProcess:
             return log("PROMOTION_DENIED")
         soft = obs.bet.status
         expected = S.UNKNOWN if obs.bet.first_crossing_step is None else S.S_MINUS_STAT
         if r or soft is not expected or status not in (S.UNKNOWN, soft):
             return log("PROMOTION_DENIED")
-        registered = _test_join(t, obs.bet, registry)
+        registered = _test_join(t, action, obs.bet, tape)
         if registered is None:
             return log("PROMOTION_DENIED")
         status = soft

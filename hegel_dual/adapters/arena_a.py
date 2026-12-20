@@ -38,6 +38,13 @@ COUNTS = {
     "A1": [(2, 16, 12), (7, 56, 42), (7, 56, 42), (6, 48, 36)],
     "A2": [(12, 161, 27), (38, 370, 174), (36, 315, 193), (20, 152, 111)],
 }
+_AIRFOIL_VARIABLES = ("log10(freq)", "chord", "velocity", "thickness")
+BASE_TERMS = {
+    "A1": ("1", "Fn", "Fn^2", "lcb", "cp", "l_disp", "b_d", "l_b"),
+    "A2": ("1", *_AIRFOIL_VARIABLES,
+           *(f"{a} * {b}" for a, b in combinations_with_replacement(_AIRFOIL_VARIABLES, 2))),
+}
+EXTENSION_TERMS = {"A1": ("max(0, Fn-0.30)^3",), "A2": ("angle * log10(freq)", "angle * thickness")}
 
 
 @dataclass(frozen=True)
@@ -293,6 +300,7 @@ class ArchiveEpisode:
         if block not in ("D1", "D2", "Eval") and not (block == "Cal" and len(stream.groups["Cal"]) == 1):
             raise ValueError("not a native block or calibration fold")
         self.stream = stream
+        self.block = block
         self.batch = stream.groups[block]
         self.rows = tuple(r for group in self.batch.values() for r in group)
         self.first = next(iter(self.batch.values()))
@@ -353,11 +361,18 @@ class ArchiveEpisode:
             return fsum(a*b for a, b in zip(fit["coefficients"], basis, strict=True))
         return self.stream.calibration["median"]
 
-    def _commit(self, key):
+    def _commit(self, key, phase):
         if key in self.committed or key in self.released:
             raise ValueError("attempted retrospective scoring")
-        self.committed[key] = dict(model=self.active, fit_id=self.active_fit_id, trained_on=self.active_fit_groups,
-                                   values=tuple(self._predict(r) for r in self.batch[key]))
+        values = tuple(self._predict(r) for r in self.batch[key])
+        # Preserve the exact leave-group-out median on calibration folds.
+        if self.block != "Cal":
+            values = tuple(map(rounded, values))
+        prediction = dict(model=self.active, fit_id=self.active_fit_id, trained_on=self.active_fit_groups,
+                          raw_group_key=self.stream.manifest["group_keys"][key], phase=phase,
+                          context_digest=self.ctx, values=values)
+        prediction["commitment_digest"] = digest(prediction)
+        self.committed[key] = prediction
 
     def features(self, state):
         self._require_context(state)
@@ -442,7 +457,12 @@ class ArchiveEpisode:
         coeff = _fit(self.stream.name, mode, rows, y)
         groups = tuple(self.released)
         fit_id = digest((self.ctx, len(self.fits), mode, groups, coeff))
-        self.fits.append(dict(mode=mode, fit_id=fit_id, groups=groups, trained_on=groups, coefficients=coeff))
+        basis = BASE_TERMS[self.stream.name]
+        if mode == "extended":
+            basis += EXTENSION_TERMS[self.stream.name]
+        self.fits.append(dict(mode=mode, fit_id=fit_id, groups=groups, trained_on=groups, coefficients=coeff,
+                              basis=basis, rcond=self.stream.manifest["rcond"],
+                              coefficient_digits=self.stream.manifest["coefficient_digits"]))
         self.active, self.refit = "fit", False
         # Invalid submissions abstain. Archive residuals never write certificates.
         if any(not isfinite(self._predict(r)) or (self.stream.name == "A1" and self._predict(r) < 0)
@@ -467,7 +487,7 @@ class ArchiveEpisode:
             if not x.unprobed_slot or action != ActionTuple("REQUEST_PROBE", probe_slot=x.unprobed_slot):
                 raise ValueError("not the next named group")
             key = next(k for k in self.batch if k not in self.released)
-            self._commit(key)
+            self._commit(key, "probe")
             values = self.released[key] = self.stream._read(key)
             self.refit = True
             self.acquisitions.append(dict(query="measure", context=self.stream.manifest["group_keys"][key],
@@ -496,7 +516,7 @@ class ArchiveEpisode:
             raise ValueError("return withheld until episode closes")
         for key in self.batch:
             if key not in self.released:
-                self._commit(key)
+                self._commit(key, "terminal")
 
     def finish(self, state):
         self._close_predictions(state)
@@ -504,9 +524,10 @@ class ArchiveEpisode:
         labels = {k: self.released[k] if k in self.released else self.stream._read(k) for k in self.batch}
         score = aggregate(self.batch, predictions, labels,
                           self.stream.calibration["scale"])
-        return -score["total"], dict(rows_scored=len(self.rows), groups_scored=len(self.committed),
-                                     predictions=self.committed, fits=self.fits, loss=score, map_checks=self.map_checks,
-                                     empirical_status="UNKNOWN", counterexample=self.violation)
+        reward = -score["total"]
+        return reward, dict(reward=reward, rows_scored=len(self.rows), groups_scored=len(self.committed),
+                            predictions=self.committed, fits=self.fits, loss=score, map_checks=self.map_checks,
+                            empirical_status="UNKNOWN", counterexample=self.violation)
 
 
 def predict_hz(freq_hz, slope=1, intercept=0):

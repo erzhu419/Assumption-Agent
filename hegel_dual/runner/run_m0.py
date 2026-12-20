@@ -5,6 +5,7 @@ import hashlib
 import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import combinations, product
@@ -15,17 +16,19 @@ from ..adapters import PairedExecution, arena_a, arena_b, lean435_verifier
 from ..controls.flat_exact import (
     compare_canonical_parity, flat_select_action, flat_update_policy, run_parity_fault_injections,
 )
+from ..core.betting import TestAllocationRegistry
 from ..core.engine import WORK_UNITS, certified_map
 from ..core.schema import (
     EPISODE_BUDGET_CAP, ActionTuple, CheckedLink, CoreState, Decision, Episode, EvidenceStatus as S, ObservationRecord,
     canonical_json, canonical_semantic_hash as digest, semantic,
 )
-from ..diagnostics.suite import DIAGNOSTICS, run_diagnostics
+from ..diagnostics import suite
 from ..policy.policies import POLICIES, select_action
 from ..policy.updater import combine_episode_multisets, update_policy
 from ..worlds.finite_worlds import REGISTERED, exhaustive_audit
 from .attestation import revision_binding, sign_decision, verify_decision_sheet
 from .reconciliation import audit_compilations, audit_maps, audit_predictions
+from .render_handoff import HANDOFF, d2_summary, render_handoff
 
 PRIORS = ("Valid", "Scope", "Corrupt", "None")
 STREAMS = ("A1", "A2", "B1", "B2")
@@ -35,6 +38,8 @@ CHECKPOINTS = ("P000", "pi1_z1", "pi1_z0",
                "pi2_z1_rec", "pi2_z1_open", "pi2_z0_rec", "pi2_z0_open")
 SHEET = "m0_decision_sheet.json"
 PARALLEL_EPISODES = 4
+PREDICTION_COUNTS = ("prediction_rows_reconciled", "probe_commitments_reconciled",
+                     "terminal_commitments_reconciled", "fits_reconciled", "returns_reconciled")
 
 
 def _require(condition, message):
@@ -84,10 +89,10 @@ def _prior_verification(state, x):
     raise ValueError("checked link has no prior verified receipt")
 
 
-def _execute(stream, name, prior, block, arm, policy):
+def _execute(stream, name, prior, block, arm, policy, *, allocation=None):
     started = perf_counter_ns()
     client = stream.episode(block, prior)
-    pair = PairedExecution(client.initial_state)
+    pair = PairedExecution(replace(client.initial_state, allocation=allocation))
     # No checkpoint, policy, or intervention label enters the exogenous tape.
     tape = digest((pair.state.contexts, block))
     decisions, costs = [], []
@@ -143,13 +148,16 @@ def _execute(stream, name, prior, block, arm, policy):
     scoring_ns = perf_counter_ns() - start
     episode = Episode(tuple(decisions), reward, stream.baseline, tag=digest(state.audit))
     usage = outcome.pop("resources", {})
-    reconciled = charged_checks = 0
+    audit_counts = dict.fromkeys(PREDICTION_COUNTS, 0)
+    charged_checks = 0
     if not formal:
-        reconciled = audit_predictions(stream.groups[block], stream.manifest["group_keys"], outcome, state.audit)
+        audit_predictions(stream.groups[block], stream.manifest["group_keys"], outcome, state.audit,
+                          reward=episode.reward, counts=audit_counts)
         audit_maps(outcome["map_checks"], state.audit)
         counts = stream.manifest["splits"][block]
-        _require(outcome["rows_scored"] == counts["core"] + counts["challenge"]
-                 and outcome["groups_scored"] == counts["groups"], "unserved prediction")
+        _require(audit_counts["prediction_rows_reconciled"] == counts["core"] + counts["challenge"]
+                 and audit_counts["probe_commitments_reconciled"] + audit_counts["terminal_commitments_reconciled"]
+                 == counts["groups"], "unserved prediction")
         _require(not any(e.status == S.S_MINUS_STAT or
                          (name == "A2" and e.status == S.T_MINUS_C0) for e in state.evidence),
                  "archive evidence firewall violation")
@@ -168,7 +176,7 @@ def _execute(stream, name, prior, block, arm, policy):
             else:
                 _require(check["verdict"] == "OBS_RAW", "failed check promoted to evidence")
     resources = dict(steps=costs, units=state.budget.spent, checker=usage,
-                     prediction_rows_reconciled=reconciled, charged_checks=charged_checks,
+                     **audit_counts, charged_checks=charged_checks,
                      compilations=compilations, bundled_compilations=compilations - charged_checks,
                      scoring_ns=scoring_ns, elapsed_ns=perf_counter_ns() - started)
     parity = dict(steps=len(decisions), core=digest(state), flat=digest(pair.flat.snapshot()))
@@ -176,10 +184,33 @@ def _execute(stream, name, prior, block, arm, policy):
                client.refusals, resources, parity)
 
 
-def _batch(streams, jobs):
+def _closure_checks(streams, runs):
+    """Exercise the negative controls separately from the scored histories."""
+    checks = suite.allocation_checks()
+    run = next(r for r in runs.values() if r.stream.startswith("A"))
+    stream = streams[run.stream]
+    groups = stream.groups[run.block]
+    copied = deepcopy(run.outcomes)
+    key = next(iter(groups))
+    first = copied["predictions"][key]
+    first["values"] = (42.0,) * len(first["values"])
+    try:
+        audit_predictions(groups, stream.manifest["group_keys"], copied, run.state.audit,
+                          reward=run.episode.reward)
+    except ValueError as exc:
+        if "prediction values" not in str(exc):
+            raise
+        checks["T2-02"] = dict(passed=True, tampered_vector_rejected=True, run=run.key,
+                               group=key, replacement=first["values"][0], reason=str(exc))
+    else:
+        raise ValueError("T2-02 accepted a tampered prediction vector")
+    return checks
+
+
+def _batch(streams, jobs, allocation):
     """One worker per episode. No shared observations or proof state between jobs."""
     def run(job):
-        return _execute(streams[job[0]], *job)
+        return _execute(streams[job[0]], *job, allocation=allocation)
 
     if jobs[0][0].startswith("A"):
         return list(map(run, jobs))
@@ -204,8 +235,8 @@ def _train(arena, launch):
     first = [r.episode for r in launch([(s, p, "D1", "shared", "P000") for s, p in trajectories])]
     for z in VIEWS:
         update(f"pi1_z{z}", "P000", first, z)
-    # No episode state survives a block. Each arm starts from a fresh adapter
-    # and the same frozen Cal background, with an empty cache and full cap.
+    # The shared allocation authority survives every block. Each episode
+    # starts with the same frozen background, an empty cache and full cap.
     forks = {"open": "P000", **{f"rec_z{z}": checkpoints[f"pi1_z{z}"] for z in VIEWS}}
     second = launch([(s, p, "D2", arm, pid) for s, p in trajectories for arm, pid in forks.items()])
     for z in VIEWS:
@@ -394,7 +425,7 @@ def _ledger(runs):
              "shared charges do not reconcile")
     return dict(executions=len(rows), physical_units=physical, logical_units=logical,
                 checked_neg_links=_link_counts(runs),
-                prediction_rows_reconciled=sum(r["prediction_rows_reconciled"] for r in rows.values()),
+                **{field: sum(r[field] for r in rows.values()) for field in PREDICTION_COUNTS},
                 compilations=sum(r["compilations"] for r in rows.values()),
                 charged_checks=sum(r["charged_checks"] for r in rows.values()),
                 bundled_compilations=sum(r["bundled_compilations"] for r in rows.values()),
@@ -427,16 +458,13 @@ def _write(out, name, value):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _artifacts(out, manifest, qualification, runs, ledger, training, parity, diagnostics):
+def _artifacts(out, manifest, qualification, runs, ledger, training, parity, diagnostics, cases):
     events = (dict(run=k, index=i, features=d.features, event=e)
               for k, r in runs.items()
               for i, (d, e) in enumerate(zip(r.episode.decisions, r.state.audit, strict=True)))
     evidence = {k: dict(claims=r.state.claims, contexts=r.state.contexts,
                         evidence=r.state.evidence, dependencies=r.state.dependencies,
                         maps=r.state.cached_maps, refusals=r.refusals) for k, r in runs.items()}
-    cases = {k: dict(policy=r.policy, reward=r.episode.reward, baseline=r.episode.baseline,
-                     terminal=r.state.terminal, acquisitions=r.acquisitions, details=r.outcomes)
-             for k, r in runs.items()}
     files = {
         "design_and_split_manifest.json": manifest,
         "trust_root_and_closure_record.json": qualification,
@@ -460,7 +488,7 @@ def _verdict(criteria, *, require_clean_git=True):
 
 
 def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed, formal_ns,
-              *, git_tree_dirty, require_clean_git=True):
+              *, closure_checks, git_tree_dirty, require_clean_git=True):
     rows = ledger["runs"]
     blocks = ("D1/shared", "D2/open", "D2/rec_z1", "D2/rec_z0", *(f"Eval/{c}" for c in CHECKPOINTS))
     expected = {f"{s}/{p}/{b}" for s, p, b in product(STREAMS, PRIORS, blocks)}
@@ -471,7 +499,7 @@ def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed
                        and sum(s["charged"] for s in row["steps"]) == row["units"]
                        and all(s["charged"] == s["reserved"] for s in row["steps"]))]
     audit = parity["worlds"]
-    passed = [k for k in DIAGNOSTICS if diagnostics[k]["passed"] is True]
+    passed = [k for k in suite.DIAGNOSTICS if diagnostics[k]["passed"] is True]
     screens = [screen for s in ("B1", "B2")
                for screen in qualification["streams"][s]["screens"].values()]
     raw_aliases = sum(len(v) for screen in screens for v in screen["raw_aliases"].values())
@@ -485,7 +513,17 @@ def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed
         requalified=(qualification["passed"] is True and all(s["passed"] for s in screens)
                      and raw_aliases == alias_rejections == 13 and usable_aliases == 0
                      and qualification["native_replay"]["passed"]),
-        diagnostics=tuple(passed) == DIAGNOSTICS,
+        diagnostics=tuple(passed) == suite.DIAGNOSTICS,
+        closure_checks=(closure_checks.keys() == {"T2-04A", "T2-04B", "T2-02"}
+                        and all(c["passed"] is True for c in closure_checks.values())
+                        and all(closure_checks[k]["verdict"] == "PROMOTION_DENIED"
+                                and closure_checks[k]["evidence_writes"] == 0 for k in ("T2-04A", "T2-04B"))
+                        and closure_checks["T2-02"]["tampered_vector_rejected"] is True),
+        prediction_reconciliation=(ledger["prediction_rows_reconciled"] == 19556
+                                   and ledger["probe_commitments_reconciled"] == 221
+                                   and ledger["terminal_commitments_reconciled"] == 1203
+                                   and ledger["fits_reconciled"] == 205
+                                   and ledger["returns_reconciled"] == 88),
         replay_and_parity=(audit.nodes == 60 and audit.edges == len(parity["edges"]) == 56
                            and not parity["mismatches"] and parity["traces"].keys() == expected
                            and len(parity["updates"]) == 12
@@ -500,7 +538,7 @@ def _decision(qualification, diagnostics, ledger, parity, native, files, elapsed
                 executions=len(rows), blocks=dict(Counter(k.split("/")[2] for k in rows)),
                 physical_units=ledger["physical_units"], logical_units=ledger["logical_units"],
                 checked_neg_links=ledger["checked_neg_links"],
-                prediction_rows_reconciled=ledger["prediction_rows_reconciled"],
+                closure_checks=closure_checks, **{field: ledger[field] for field in PREDICTION_COUNTS},
                 bundled_compilations=ledger["bundled_compilations"],
                 native_compilations=ledger["compilations"], checker_requests=ledger["checker_calls"],
                 header_screen=dict(raw_aliases=raw_aliases, rejected_submissions=alias_rejections,
@@ -518,27 +556,31 @@ def run_m0(out_dir, signing_key=None, *, require_clean_git=True):
     out.mkdir(parents=True, exist_ok=True)
     # Invalidate a prior pass before any new check. An exception cannot leave it live.
     _write(out, SHEET, dict(verdict="HOLD", reason="incomplete run"))
+    (out / HANDOFF).unlink(missing_ok=True)
     binding = revision_binding()
     _require(not require_clean_git or binding["git_tree_dirty"] is False,
              "clean Git revision required (use --allow-dirty-dev for development)")
+    allocation = TestAllocationRegistry(digest(("M0", binding["protocol_sha256"], binding["code_tree_sha256"])))
     qualification = lean435_verifier.run_lean435_requalification()
     formal_ns = perf_counter_ns() - start
     _require(qualification["passed"] is True, "Lean requalification failed")
     audit = exhaustive_audit()
     faults = run_parity_fault_injections()
     streams = {s: arena_a.load_stream(s) for s in STREAMS[:2]}
-    diagnostics = run_diagnostics(streams=streams, qualification=qualification, audit=audit)
-    _require(all(diagnostics[k]["passed"] is True for k in DIAGNOSTICS), "diagnostic failure")
+    diagnostics = suite.run_diagnostics(streams=streams, qualification=qualification, audit=audit)
+    _require(all(diagnostics[k]["passed"] is True for k in suite.DIAGNOSTICS), "diagnostic failure")
 
     before = perf_counter_ns()
     streams.update({s: arena_b.load_stream(s) for s in STREAMS[2:]})
-    for cal in _batch(streams, [(s, "None", "Cal", "background", "P000") for s in STREAMS[2:]]):
+    for cal in _batch(streams, [(s, "None", "Cal", "background", "P000") for s in STREAMS[2:]], allocation):
         stream = streams[cal.stream]
         stream.baseline = cal.episode.reward
         stream.calibration = dict(**cal.outcomes, baseline=stream.baseline,
                                   trace=cal.state.audit, resources=cal.resources, parity=cal.parity)
     formal_ns += perf_counter_ns() - before
-    manifest = dict(protocol="v2.1", interventions=PRIORS, checkpoints=CHECKPOINTS,
+    manifest = dict(protocol="v2.2", experiment_id=allocation.experiment_id, interventions=PRIORS, checkpoints=CHECKPOINTS,
+                    stage0_protocol_path=binding["stage0_protocol_path"],
+                    stage0_protocol_sha256=binding["stage0_protocol_sha256"],
                     policies=list(POLICIES), work_units=dict(WORK_UNITS), cached_reuse=1,
                     streams={k: s.manifest for k, s in streams.items()},
                     calibration={k: s.calibration for k, s in streams.items()},
@@ -549,7 +591,7 @@ def run_m0(out_dir, signing_key=None, *, require_clean_git=True):
     def launch(jobs):
         nonlocal formal_ns
         t = perf_counter_ns()
-        batch = _batch(streams, jobs)
+        batch = _batch(streams, jobs, allocation)
         if batch[0].stream.startswith("B"):
             formal_ns += perf_counter_ns() - t
         for run in batch:
@@ -574,19 +616,30 @@ def run_m0(out_dir, signing_key=None, *, require_clean_git=True):
     _require(replay["passed"] and replay["distinct_accepted"] > 0, "native proof replay failed")
     qualification["native_replay"] = replay
     ledger = _ledger(runs)
+    ledger["checker_requests"] = ledger["checker_calls"]
+    ledger["native_compilations"] = ledger["compilations"]
     ledger["training_opportunities"] = {a: t["counts"] for a, t in training.items()}
     parity = _parity(runs, training, audit, faults)
-    files = _artifacts(out, manifest, qualification, runs, ledger, training, parity, diagnostics)
+    closure_checks = _closure_checks(streams, runs)
+    cases = {k: dict(policy=r.policy, reward=r.episode.reward, baseline=r.episode.baseline,
+                     terminal=r.state.terminal, acquisitions=r.acquisitions, details=r.outcomes)
+             for k, r in runs.items()}
+    files = _artifacts(out, manifest, qualification, runs, ledger, training, parity, diagnostics, cases)
     decision = _decision(qualification, diagnostics, ledger, parity, native, files,
                          perf_counter_ns() - start, formal_ns, git_tree_dirty=binding["git_tree_dirty"],
-                         require_clean_git=require_clean_git)
+                         closure_checks=closure_checks, require_clean_git=require_clean_git)
     _require(binding == revision_binding(), "revision or sources changed during the run")
-    decision.update(binding, eval_summary=_eval_summary(runs))
+    decision.update(binding, eval_summary=_eval_summary(runs), d2_summary=d2_summary(cases))
     decision = sign_decision(semantic(decision), signing_key)
-    _write(out, SHEET, decision)
-    if not verify_decision_sheet(out / SHEET, require_clean_git=require_clean_git):
-        _write(out, SHEET, dict(verdict="HOLD", reason="attestation failed"))
-        raise ValueError("decision integrity failure")
+    try:
+        _write(out, SHEET, decision)
+        _require(verify_decision_sheet(out / SHEET, require_clean_git=require_clean_git),
+                 "decision integrity failure")
+        render_handoff(out, require_clean_git=require_clean_git)
+    except Exception:
+        _write(out, SHEET, dict(verdict="HOLD", reason="attestation or handoff failed"))
+        (out / HANDOFF).unlink(missing_ok=True)
+        raise
     return decision
 
 

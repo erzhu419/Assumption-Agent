@@ -1,4 +1,4 @@
-"""Pure episode transitions. The checker supplies receipts, never policy code."""
+"""Episode transitions with a shared prospective allocation authority. The checker supplies receipts, never policy code."""
 
 from collections import defaultdict
 from dataclasses import replace
@@ -7,7 +7,8 @@ from types import MappingProxyType
 from .betting import BettingProcess, RegisteredTest, TestAllocationRegistry
 from .schema import (
     EPISODE_BUDGET_CAP, ActionTuple, BudgetRecord, CheckedLink, ClaimRecord, ContextRecord, CoreState,
-    DependencyEdge, EvidenceRecord, EvidenceStatus as S, MapProposal, ObservationRecord, TraceEvent, VerifierReceipt,
+    DependencyEdge, EvidenceRecord, EvidenceStatus as S, MapProposal, ObservationRecord,
+    StatisticalTestDescriptor, TraceEvent, VerifierReceipt,
     Versions, canonical_semantic_hash,
 )
 
@@ -175,24 +176,23 @@ def _permitted(state: CoreState, action: ActionTuple, claim: ClaimRecord,
             and action.op in ("ATTEMPT_CANDIDATE", "REQUEST_PROBE", "EXTEND_ONCE"))
 
 
-def _advance_test(state: CoreState, process: BettingProcess,
+def _advance_test(state: CoreState, claim: ClaimRecord | None, process: BettingProcess,
                   registry: TestAllocationRegistry | None) -> tuple[RegisteredTest, ...] | None:
-    if not isinstance(registry, TestAllocationRegistry):
+    if (type(registry) is not TestAllocationRegistry or registry is not state.allocation
+            or registry.tape.token is not state.allocation_token
+            or not claim or type(process.descriptor) is not StatisticalTestDescriptor):
+        return None
+    d = process.descriptor
+    if (d.experiment_id != state.experiment_id or d.experiment_id != registry.experiment_id
+            or d.test_index != process.j or registry.descriptors.get(d.test_index) != d
+            or (d.claim_id, d.claim_version, d.param_scope) !=
+               (claim.claim_id, claim.claim_version, claim.param_scope)
+            or ContextRecord(claim.context_id, d.context_digest) not in state.contexts):
+        return None
+    entry = registry._admit(process)
+    if entry is None:
         return None
     admitted = {row.process.j: row for row in state.registered_tests}
-    previous = admitted.get(process.j)
-    entry = registry.snapshot(process, previous)
-    if entry is None or not process.n or len(entry.blocks) != process.n:
-        return None
-    if previous:
-        old = previous.process
-        if (process.n <= old.n or entry.blocks[:old.n] != previous.blocks
-                or process.history[:old.n] != old.history or process.history[old.n][0] != old.stake
-                or (process.p, process.m_j, process.archive_size) != (old.p, old.m_j, old.archive_size)):
-            return None
-    occupied = {block for j, row in admitted.items() if j != process.j for block in row.blocks}
-    if occupied.intersection(entry.blocks):
-        return None
     admitted[process.j] = entry
     return tuple(admitted.values())
 
@@ -221,6 +221,9 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
 
     if denied:
         return finish("BUDGET_EXHAUSTED", close=True)
+    if obs.bet is not None and (obs.outcome != "OK" or op not in (
+            "ATTEMPT_CANDIDATE", "REQUEST_PROBE", "EXTEND_ONCE")):
+        return finish("PROMOTION_DENIED")
     if op == "ABSTAIN_OR_STOP":
         return finish("ABSTAIN_OR_STOP", close=True)
     if op == "OFFER_PRIOR":
@@ -235,10 +238,10 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
         return finish("UNKNOWN" if obs.outcome == "UNAVAILABLE" else "OBS_RAW")
     if op == "REQUEST_PROBE":
         if not action.probe_slot or action.probe_slot != obs.probe_slot or action.probe_slot in state.probed_slots:
-            return finish("PROBE_REFUSED")
+            return finish("PROMOTION_DENIED" if obs.bet is not None else "PROBE_REFUSED")
         state = replace(state, probed_slots=state.probed_slots + (action.probe_slot,))
     elif obs.probe_slot is not None:
-        return finish("PROBE_REFUSED")
+        return finish("PROMOTION_DENIED" if obs.bet is not None else "PROBE_REFUSED")
 
     claim = next((c for c in state.claims if c.claim_id == action.claim_id), None)
     if obs.receipt is not None and not isinstance(obs.receipt, VerifierReceipt):
@@ -251,14 +254,14 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
     if not isinstance(status, S) or status == S.STALE:
         return finish("PROMOTION_DENIED")
     if obs.bet is not None:
-        if not isinstance(obs.bet, BettingProcess):
+        if type(obs.bet) is not BettingProcess:
             return finish("PROMOTION_DENIED")
         soft = obs.bet.status
         if (r or not isinstance(soft, S) or soft not in (S.S_MINUS_STAT, S.UNKNOWN)
                 or (soft == S.S_MINUS_STAT) != (obs.bet.first_crossing_step is not None)
                 or status not in (S.UNKNOWN, soft)):
             return finish("PROMOTION_DENIED")
-        registered = _advance_test(state, obs.bet, registry)
+        registered = _advance_test(state, claim, obs.bet, registry)
         if registered is None:
             return finish("PROMOTION_DENIED")
         status = soft
