@@ -276,3 +276,38 @@ def test_refined_audit_rejects_tampered_serialized_chart(tampering):
     assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.VERIFIED
     witness["event"].update(tampering)
     assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.REPLAY_MISMATCH
+
+
+@pytest.mark.parametrize("bracket", [
+    [3.292994, 3.292995],  # Overlaps the refined bracket, ends before contact.
+    [3.293001, 3.293002],  # Overlaps it but starts after contact.
+    [3.29301, 3.292999], [3.2927, 3.2933],
+])
+def test_serialized_interval_must_contain_first_contact(bracket):
+    block, eta = panel_a.fixture(2, 1), [17., 4., 0.]
+    witness = solvers._witness(block, eta, verify(block, eta))
+    exact = 4. - (4.049 + .9) / 7.
+    assert exact == pytest.approx(3.293)
+    assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.VERIFIED
+    witness["event"].update(bracket=bracket, tau=bracket[1])
+    assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.REPLAY_MISMATCH
+
+
+@pytest.mark.parametrize("field", [
+    "pair", "tau", "bracket", "states", "yaw", "point", "normal", "d_dot_n",
+    "chart", "features", "tie",
+])
+def test_serialized_event_requires_every_field(field):
+    block, eta = panel_a.fixture(2, 1), [17., 4., 0.]
+    witness = solvers._witness(block, eta, verify(block, eta))
+    del witness["event"][field]
+    assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.REPLAY_MISMATCH
+
+
+def test_narrower_true_bracket_with_both_endpoints_inside_refined_replay():
+    block, eta = panel_a.fixture(2, 1), [17., 4., 0.]
+    witness = solvers._witness(block, eta, verify(block, eta))
+    witness["event"].update(bracket=[3.292999, 3.293001], tau=3.293001)
+    assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.VERIFIED
+    witness["event"]["tau"] += 1e-9
+    assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.REPLAY_MISMATCH

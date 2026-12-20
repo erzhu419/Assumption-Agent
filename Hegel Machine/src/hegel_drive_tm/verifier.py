@@ -65,13 +65,22 @@ def counts():
     return dict(dynamics=0, geometry=0)
 
 
+def _period(plan):
+    """Gate 0 uses held commands at 10 Hz, E3 records actuators at 100 Hz."""
+    period = getattr(plan, "command_period", .1)
+    if period not in (.1, .01):
+        raise ValueError("unsupported execution period")
+    return period
+
+
 def integrate(plan, duration, dt, calls):
     """Two-node Gauss integration in arc length. Negative running extrema of
     free speed account for every stop or dwell, including later restarts."""
-    m = round(.1 / dt)
+    period = _period(plan)
+    m = round(period / dt)
     n = round(duration / dt)
-    if abs(m * dt - .1) > 1e-12 or dt > .01 or m % 2:
-        raise ValueError("verification step must evenly partition 50 ms")
+    if abs(m * dt - period) > 1e-12 or dt > .01 or m % 2:
+        raise ValueError("verification step must evenly partition half a command")
     r = plan.reset
     if (r[:,3] < 0).any():
         raise ValueError("negative reset speed")
@@ -168,7 +177,8 @@ class Sweep:
     def __init__(self, plan, trace, dt, calls, deadline=math.inf):
         self.deadline = deadline
         self.plan, self.path, self.dt, self.calls = plan, trace, dt, calls
-        self.m = round(.1/dt)
+        self.period = _period(plan)
+        self.m = round(self.period/dt)
         self.n = (trace.shape[1]-1)//self.m
         self.cmd = plan.commands[:, :self.n]
         self.nodes = trace[:, ::self.m]
@@ -192,16 +202,17 @@ class Sweep:
         bodies = self.plan.bodies
         speed = self.motion[a]+self.motion[b]
         rel = self.mid[a, :, :2] - self.mid[b, :, :2]
-        mask = (rel**2).sum(axis=1) <= (self.radii[a]+self.radii[b]+.05*speed+1e-10)**2
-        indices = np.flatnonzero(mask & (np.arange(self.n)*.1 <= stop))
+        half = .5 * self.period
+        mask = (rel**2).sum(axis=1) <= (self.radii[a]+self.radii[b]+half*speed+1e-10)**2
+        indices = np.flatnonzero(mask & (np.arange(self.n)*self.period <= stop))
         self.calls["geometry"] += self.n
         if not len(indices):
             return None
         p, q = [shapely.polygons(vertices(self.mid[i, indices], bodies[i])) for i in (a,b)]
         self.calls["geometry"] += len(p)
         dist = shapely.distance(p, q)
-        for j in indices[dist <= .05*speed[indices]+1e-10].tolist():
-            limit = min(.1, stop-j*.1)
+        for j in indices[dist <= half*speed[indices]+1e-10].tolist():
+            limit = min(self.period, stop-j*self.period)
             if limit < 0:
                 break
             # Tighten the safe bound by removing common translation.
@@ -210,7 +221,7 @@ class Sweep:
             for i in (a, b):
                 _, _, h, v = self.mid[i, j]
                 vrel.append((v*math.cos(h), v*math.sin(h)))
-                residual += .05*(abs(self.cmd[i,j,0])+self.peak[i,j]*self.omega[i,j])
+                residual += half*(abs(self.cmd[i,j,0])+self.peak[i,j]*self.omega[i,j])
                 residual += self.radii[i]*self.omega[i,j]
             bound = min(speed[j], math.dist(*vrel)+residual)
 
@@ -226,7 +237,7 @@ class Sweep:
 
             def walk(left, right, end, resolution=tol):
                 if end == 0 and right-left <= resolution:
-                    lo, hi = j*.1 + left, j*.1 + right
+                    lo, hi = j*self.period + left, j*self.period + right
                     # Descend only in this bracket, retaining every earlier
                     # exclusion. A straddle at final resolution fails closed.
                     if resolution <= WINDOW_TOL or not (
@@ -280,7 +291,7 @@ class Sweep:
                         if feature["chart"] != "ambiguous" and max_dot >= -.25:
                             feature["chart"] = "grazing"
                             feature["d_dot_n"] = max_dot
-                    return j*.1 + left, j*.1 + right, (a, b), j, right, feature
+                    return j*self.period + left, j*self.period + right, (a, b), j, right, feature
             finally:
                 # Release the recursive closure and its entire replay buffer.
                 del walk
@@ -288,7 +299,7 @@ class Sweep:
 
     def event(self, tol, target_tau=None):
         hits = []
-        stop = self.n*.1
+        stop = self.n*self.period
         for a, b in combinations(range(len(self.nodes)), 2):
             hit = self._pair(a, b, stop, tol, target_tau)
             if hit:
@@ -314,10 +325,10 @@ class Sweep:
                     tie=any(x[0] <= hi for x in hits[1:]), drift=drift, **feature)
 
     def dynamics(self, stop):
-        n = max(1, math.ceil(stop*10-1e-12))
+        n = max(1, math.ceil(stop/self.period-1e-12))
         a, k = self.cmd[:, :n].transpose(2,0,1)
         v = self.peak[:, :n].copy()
-        v[:, -1] = self.nodes[:, n-1, 3] + np.maximum(0., a[:, -1])*(stop-.1*(n-1))
+        v[:, -1] = self.nodes[:, n-1, 3] + np.maximum(0., a[:, -1])*(stop-self.period*(n-1))
         eps = 1e-9
         if self.plan.ped:
             if (v[1].max() > 4.5+eps or abs(a[1]).max() > 4+eps or k[1].any()):
@@ -327,20 +338,20 @@ class Sweep:
         return not (self.nodes[:,0,3].min() < 0 or v.max() > 16+eps or
                     a.min() < -6-eps or a.max() > 3.5+eps or abs(k).max() > .22+eps or
                     (a*a+(k*v*v)**2).max() > 64+eps or
-                    (abs(np.diff(k,axis=1)) > .05+eps).any() or
-                    (abs(np.diff(a,axis=1)) > 1.2+eps).any())
+                    (abs(np.diff(k,axis=1)) > .5*self.period+eps).any() or
+                    (abs(np.diff(a,axis=1)) > 12*self.period+eps).any())
 
     def contained(self, block, stop):
         """Cover each swept footprint with its midpoint box expanded along
         its own axes by translation and rotation bounds. Bisect near edges."""
-        n = max(1, math.ceil(stop*10-1e-12))
+        n = max(1, math.ceil(stop/self.period-1e-12))
         for i, body in enumerate(self.plan.bodies):
             if i == self.plan.static:
                 continue
             area = lawful(block, self.calls) if i == 1 and block.stratum in (1, 2) else block.road.area
             mid = self.mid[i,:n]
             # Isotropic bound also covers the final truncated segment.
-            rad = .05 * self.motion[i,:n,None]
+            rad = .5 * self.period * self.motion[i,:n,None]
             c, s = np.cos(mid[:,2:3]), np.sin(mid[:,2:3])
             x = (rad + body.length/2) * [1,1,-1,-1] + body.offset
             y = (rad + body.width/2) * [1,-1,-1,1]
@@ -369,7 +380,7 @@ class Sweep:
                 return prove(j,lo,t) and prove(j,t,hi)
             try:
                 for j in tight.tolist():
-                    if not prove(j, 0., min(.1, stop-j*.1)):
+                    if not prove(j, 0., min(self.period, stop-j*self.period)):
                         return False
             finally:
                 del prove
@@ -385,6 +396,8 @@ def check(block, plan, calls, duration=10., dt=.01, tol=.0001, deadline=math.inf
         return Check(Status.NUMERIC_UNKNOWN, "nonfinite replay")
     if (plan.reset[:,3] < 0).any():
         return Check(Status.CONSTRAINT_VIOLATION, "negative reset speed", violation=True)
+    if _period(plan) == .01:
+        dt = min(dt, .005)
     trace = integrate(plan, duration, dt, calls)
     sweep = Sweep(plan, trace, dt, calls, deadline)
     try:
@@ -421,13 +434,18 @@ def residual(event, query):
     return errors
 
 
+EVENT_FIELDS = frozenset(("pair", "tau", "bracket", "states", "yaw", "point",
+                          "normal", "d_dot_n", "chart", "features", "tie"))
+
+
 def _matches_chart(event, requested, serialized=False):
+    if serialized and not EVENT_FIELDS.issubset(requested):
+        return False
     if requested.get("chart") != event["chart"] or requested.get("pair") != event["pair"]:
         return False
-    if "features" in requested:
-        features = requested["features"]
-        if not isinstance(features, (tuple, list)) or list(features) != event["features"]:
-            return False
+    features = requested.get("features")
+    if not isinstance(features, (tuple, list)) or list(features) != event["features"]:
+        return False
     if serialized or "normal" in requested:
         try:
             x, y = requested["normal"]
@@ -443,6 +461,14 @@ def _matches_chart(event, requested, serialized=False):
         except (KeyError, TypeError, ValueError):
             return False
     return True
+
+
+def _matches_query(event, query):
+    # Gate 0 also supports a minimal geometric request with neither a
+    # normal nor features. It is never an admissible serialized event.
+    if "normal" not in query and "features" not in query and "bracket" not in query:
+        return query.get("chart") == event["chart"] and query.get("pair") == event["pair"]
+    return _matches_chart(event, query)
 
 
 def verify(block, eta, query=None, submitted=None, calls=None, refined=False, deadline=math.inf):
@@ -476,7 +502,7 @@ def verify(block, eta, query=None, submitted=None, calls=None, refined=False, de
         result.status, result.reason = Status.UNSUPPORTED_MODE, "degenerate contact"
     elif query and (query.get("branch",block.token) != block.token or
                     query.get("family","committed-v1") != "committed-v1" or
-                    not _matches_chart(e, query) or
+                    not _matches_query(e, query) or
                     any(not (v <= TOLERANCES[k]) for k,v in residual(e,query).items())):
         result.status, result.reason = Status.REPLAY_MISMATCH, "terminal residual or chart"
     else:
@@ -496,7 +522,58 @@ def verify_permutation_invariance(run, order):
     return run(order) == run(tuple(reversed(order)))
 
 
+def _encloses_first(plan, result, lo, hi, calls):
+    """Prove separation at lo and contact at hi on the independent replay."""
+    e = result.event
+    left, right = e["bracket"]
+    if right <= lo or left >= hi:
+        return False
+    sweep = Sweep(plan, result.trace, .005, calls)
+
+    def gap(t):
+        j = min(int(t * 10), sweep.n - 1)
+        calls["geometry"] += 1
+        p, q = (polygon(sweep.state(i, j, t - j * .1), plan.bodies[i]) for i in e["pair"])
+        return shapely.distance(p, q)
+
+    if not (gap(lo) > 0 and gap(hi) == 0):
+        return False
+    # If lo cuts into the replay bracket, rule out an earlier contact
+    # followed by separation. Reuse the chronological exclusions otherwise.
+    if left < lo or hi < right:
+        try:
+            tight = sweep.event(1e-9)
+            if tight is not None and tight["bracket"][0] < lo:
+                # Even a sub-nanosecond interval can straddle the lower
+                # endpoint. Search the truncated prefix to exclude re-entry.
+                if sweep._pair(*e["pair"], lo, 1e-9, None) is not None:
+                    return False
+        except ArithmeticError:
+            return False
+        if tight is None or tight["pair"] != e["pair"] or tight["tie"]:
+            return False
+        left, right = tight["bracket"]
+    return lo <= right and left <= hi
+
+
 def audit_witness(block, eta, witness, calls, query=None):
+    """Fail closed on incomplete or malformed serialized certificates."""
+    try:
+        submitted = witness["event"]
+        if not isinstance(submitted, dict) or not EVENT_FIELDS.issubset(submitted):
+            return Check(Status.REPLAY_MISMATCH, "incomplete serialized event")
+        lo, hi = submitted["bracket"]
+        if (not FIRST_HIT_MIN <= lo <= hi <= FIRST_HIT_MAX or hi-lo > .0005
+                or submitted["tau"] != hi or submitted["tie"] is not False
+                or np.shape(submitted["states"]) != (2, 4)
+                or any(np.shape(submitted[k]) != (2,) for k in ("yaw", "point", "normal"))):
+            return Check(Status.REPLAY_MISMATCH, "serialized event shape or bracket")
+        return _audit_replay(block, eta, witness, calls, query)
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError):
+        return Check(Status.REPLAY_MISMATCH, "malformed serialized witness")
+
+
+def _audit_replay(block, eta, witness, calls, query):
     """Rebuild a serialized emission at twice the temporal resolution."""
     if list(eta) != list(witness["eta"]):
         return Check(Status.REPLAY_MISMATCH, "different eta")
@@ -515,11 +592,9 @@ def audit_witness(block, eta, witness, calls, query=None):
         return Check(Status.REPLAY_MISMATCH, "serialized trace")
     lo,hi = submitted["bracket"]
     e = result.event
-    if (not _matches_chart(e, submitted, serialized=True) or submitted["tie"]
-            or not FIRST_HIT_MIN <= lo <= hi <= FIRST_HIT_MAX
-            or hi-lo > .0005 or submitted["tau"] != hi
+    if (not _matches_chart(e, submitted, serialized=True)
             or (query is not None and _time_error(lo, hi, query["tau"]) > TOLERANCES["tau"])
-            or e["bracket"][0] > hi+1e-10 or e["bracket"][1] < lo-1e-10
+            or not _encloses_first(plan, result, lo, hi, calls)
             or any(not v <= TOLERANCES[k] for k,v in residual(e,submitted).items())):
         return Check(Status.REPLAY_MISMATCH, "serialized first-contact assertion")
     return result
