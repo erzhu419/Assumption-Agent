@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from hegel_drive_tm import panel_a, verifier
+from hegel_drive_tm import panel_a, scenarios, verifier
 from hegel_drive_tm.round3 import controlled_histories as ch
 
 
@@ -71,8 +71,10 @@ def test_controlled_cell_law(controlled_sample):
             assert cell[0] <= a[:j].mean() <= cell[1]
         elif b.stratum == 1:
             assert not k.any() and not a[:cell].any() and a[cell] >= .1
-            assert (a >= 0.).all() and plan.reset[1, 3] == 0.
-            assert abs(np.diff(a)).max() <= 1.2 + 1e-10
+            assert (a >= 0.).all() and a.max() <= 4. + 1e-10
+            speeds = ch._peer_ticks(plan, j+1)[:, 3]
+            assert speeds[0] == 0. and (np.diff(speeds) >= 0.).all()
+            assert speeds.max() <= 4.5 + 1e-10
         else:
             assert 2.2 <= target["completion_s"] - .1*cell <= 4.2
             curvature = b.road.lut[0, 3]
@@ -80,6 +82,77 @@ def test_controlled_cell_law(controlled_sample):
             assert np.allclose(k[:cell], follow, atol=1e-9, rtol=0.)
             v = plan.reset[1, 3]+.1*a[:cell].sum()
             assert -b.side*(k[cell]-follow)*v*v >= .05
+
+
+def test_pedestrian_clipped_ramp_penalizes_steps_without_capping_them():
+    b = panel_a.fixture(1, 1)
+    eta = [5., 2., .7, 4.]
+    hit = verifier.verify(b, eta, refined=True)
+    assert hit.status == verifier.Status.VERIFIED
+    target = ch.controlled_target(b, eta, hit.event)
+    plan = scenarios.reference(b, eta)
+    j = target["j"]
+    w = dict(target, cell_id=0, initial_offset=eta[0], reset=plan.reset[1].tolist(),
+             pre_controls=plan.commands[1, :j].tolist())
+    assert ch.verify_controlled(b, target, w).status == verifier.Status.VERIFIED
+
+    # The pedestrian accelerates at 4 m/s² for five ticks, then cruises.
+    problem = ch._problem(b, target, 0)
+    mid = ch._peer_ticks(plan, problem.mid)[-1]
+    x = np.r_[eta[0]/10., plan.commands[1, problem.on:j, 0]/1.2, b.side*mid[1]/10., mid[3]/5.]
+    steps, eq, margins = problem.evaluate(x[None])
+    assert abs(eq).max() < 1e-12 and margins.min() >= -1e-12
+    assert np.sum(steps**2) == pytest.approx(2*(4./1.2)**2)
+    x[-1] = 4.6/5.
+    assert problem.evaluate(x[None])[2].min() < 0.
+
+
+def test_checker_includes_splice_command_but_stops_after_contact_tick(controlled_sample):
+    b, target, rows, _ = controlled_sample
+    w = rows[0]["witness"]
+    plan = ch.controlled_plan(b, w)
+    j = target["j"]
+    # The open-loop ego leaves the road and violates curvature rate after contact.
+    plan.commands[0, j+1:, 1] = .07
+    calls = verifier.counts()
+    sweep = verifier.Sweep(plan, verifier.integrate(plan, 10., .005, calls), .005, calls)
+    assert not sweep.dynamics(10.) and not sweep.contained(b, 10.)
+    ch._check_controls(b, plan, w, calls)
+
+    # Rebind the suffix so the first command reaches the independent validator.
+    changed = deepcopy(target)
+    changed["suffix_commands"][0][0] = 4.1 if plan.ped else 3.5
+    changed["suffix_hash"] = ch._digest(changed["suffix_commands"])
+    result = ch.verify_controlled(b, changed, dict(w, **changed))
+    assert result.status == verifier.Status.CONSTRAINT_VIOLATION
+    assert result.reason == ("pedestrian acceleration or heading" if plan.ped else "acceleration rate")
+
+
+def test_merge_smooth_signed_margins_and_inward_guard():
+    b = panel_a.fixture(0, 1)
+    j, onset = 30, 16
+    target = dict(j=j, x_j_star=[21., 0., 0., 7.], suffix_commands=[[0., 0.]])
+    problem = ch._Merge(b, target, onset)
+    # Probe both sides of a straight, constant-speed trajectory at the splice.
+    x = np.zeros((3, 2+j+(j-onset)+4))
+    x[:, 1] = x[:, -1] = 7./5.
+    x[:, -4:-2] = [onset*.7/10., b.side*b.width/10.]
+    delta = np.array([-.01, 0., .01])
+    x[:, 1+j] = x[:, -5] = delta
+    _, _, margins = problem.evaluate(x)
+    g = ch.CONTROLLED_LOCK["merge_guard"]
+    assert g == 1e-5
+    # Skip the five reset/lane support margins. Each signed pair must have
+    # opposite slopes at zero, including the rate into the fixed suffix.
+    speeds = margins[:, 5:5+2*(j+1)].reshape(3, 2, j+1)
+    np.testing.assert_allclose(speeds[1, :, 0], [7./5.-g, 9./5.-g])
+    start = 5+2*(j+1)
+    faces = margins[:, start:start+9*j].reshape(3, 9, j)
+    np.testing.assert_allclose(faces[1, :, -1],
+                               np.array([6./1.2, 3.5/1.2, .22/.05, .22/.05, 1., 1., 1., 1., 1.])-g)
+    np.testing.assert_allclose(faces[:, 2:8, -1] - faces[1, 2:8, -1],
+                               delta[:, None] * [-1., 1., 1., -1., 1., -1.])
+    assert margins[1, start+9*j] == pytest.approx(-.05-g)
 
 
 def test_controlled_tampering(controlled_sample):
@@ -130,10 +203,11 @@ def test_controlled_support_slew_and_normal_are_independently_rechecked(controll
     w["reset"] = list(ch._reset(b, w["initial_offset"], w["reset"][3]))
     assert ch.verify_controlled(b, target, w).reason == "reset outside support"
     w = deepcopy(rows[0]["witness"])
-    w["pre_controls"][1][0] = 3.5 if w["pre_controls"][0][0] < 2. else -4.
+    w["pre_controls"][1][0] = 4.1 if b.stratum == 1 else (
+        3.5 if w["pre_controls"][0][0] < 2. else -4.)
     result = ch.verify_controlled(b, target, w)
     assert result.status == verifier.Status.CONSTRAINT_VIOLATION
-    assert "acceleration rate" in result.reason
+    assert result.reason == ("pedestrian acceleration or heading" if b.stratum == 1 else "acceleration rate")
     w, z = deepcopy(rows[0]["witness"]), deepcopy(target)
     del z["target_z"]["normal"]
     w.update(z)

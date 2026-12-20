@@ -88,11 +88,24 @@ commands from that tick through tick 99. The public target records nominal
 completion where defined. The optimizer gets neither upstream coordinates
 nor policy scores. The two shooting intervals share a free state at merge
 onset or crossing midpoint. The objective includes the transition to the
-fixed suffix. Nearest-tick midpoint ties go earlier. The checker independently
-reconstructs the adjacent parallel-curve heading law, verifies command limits
-including pedestrian slew, checks the full 10 s reference corridor and
-replays first contact at 5 ms. A violation in a frozen suffix can make an
-entire cell infeasible. History separation uses body centers at common ticks.
+fixed suffix. Nearest-tick midpoint ties go earlier. History separation uses
+body centers at common ticks.
+
+The `CONTROLLED_LOCK` fields describe the solver and independent checker.
+
+* `pedestrian` requires nondecreasing speed up to 4.5 m/s, acceleration
+  between 0 and 4 m/s² and at least 0.1 m/s² at onset. The 1.2 m/s² scale
+  weights successive acceleration changes only in the quadratic objective.
+* `merge_guard = 1e-5` tightens the solver margins for scaled speed,
+  acceleration, curvature, both command rates and the friction circle.
+  The `onset` rule applies the same guard to the 0.05 m/s² directed lateral
+  acceleration threshold. The checker uses the original physical limits.
+* `dynamics` covers the 100 ms exact arcs and independent 5 ms swept replay
+  through the end of tick `j`, capped at 5.5 s. This includes the splice
+  transition. The checker reconstructs the adjacent lane heading law and
+  verifies first contact separately with a 5.5 s search horizon. The full
+  suffix stays bound by its hash. Closed-loop branches retain their 10 s
+  dynamics and road and lane checks.
 
 The optional `external_policy_fn(observation)` returns a requested
 `Control` or acceleration/curvature pair. It receives current causal tracks,

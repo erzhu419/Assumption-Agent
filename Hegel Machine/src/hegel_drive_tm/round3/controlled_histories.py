@@ -20,12 +20,14 @@ CONTROLLED_LOCK = dict(family="controlled-v1", order=CELL_ORDER, starts=("mid", 
                        method="SLSQP", tol=1e-7, maxiter=100,
                        scales=dict(position=10., speed=5., heading=.25, a=1.2, kappa=.05),
                        splice=1e-5, separation_m=.25, separation_mps=.30,
-                       dynamics="100 ms exact arcs plus independent 5 ms swept replay",
-                       pedestrian="nondecreasing, 4 m/s^2 peak, 1.2 m/s^2 command slew",
+                       dynamics="100 ms exact arcs and 5 ms swept replay through tick j, capped at 5.5 s",
+                       pedestrian="nondecreasing speed up to 4.5 m/s, 0 to 4 m/s^2, "
+                                  "onset >= 0.1 m/s^2, 1.2 m/s^2 smoothness scale only",
                        shooting="two intervals, free 4D onset knot or 2D crossing midpoint",
                        lane_follow="parallel arc s - d * theta(s), linear heading table",
                        mean_guard=float(64*np.finfo(float).eps),
-                       onset="integer midpoint, ties earlier, SQP active face rounded inward by tol")
+                       merge_guard=1e-5,
+                       onset="integer midpoint, ties earlier, merge SQP onset tightened by merge_guard")
 
 
 def _digest(obj):
@@ -51,10 +53,6 @@ def _peer_ticks(plan, n, calls=None, *, check_bounds=False):
         u = Control(*pair)
         if check_bounds:
             validate(x, u, previous, .1, ped=plan.ped)
-            # The historical pedestrian validator accepts a clipped ramp.
-            # Controlled-v1 uses a smooth nondecreasing command profile.
-            if plan.ped and previous is not None and abs(u.a - previous.a) > 1.2 + 1e-10:
-                raise ValueError("pedestrian acceleration rate")
         x = advance(x, u, .1)
         rows.append((x.x, x.y, x.theta, x.v))
         previous = u
@@ -156,21 +154,24 @@ def _check_controls(block, plan, w, calls):
             (kind != 1 and not block.box[1][0] <= v0 <= block.box[1][1]) or
             not np.array_equal(_reset(block, gap, v0), plan.reset[1])):
         raise ValueError("reset outside support")
+    # Include the transition into the frozen suffix and the entire contact tick.
+    n = min(j + 1, 100)
+    check_end = min(5.5, (j + 1) * .1)
     a, k = plan.commands[1].T
-    if abs(a).max() > 6 or abs(k).max() > .22 or v0 > 16:
+    if abs(a[:n]).max() > 6 or abs(k[:n]).max() > .22 or v0 > 16:
         raise ValueError("command bound")
-    nodes = _peer_ticks(plan, 100, calls, check_bounds=True)
+    nodes = _peer_ticks(plan, n, calls, check_bounds=True)
     error = nodes[j] - w["x_j_star"]
     error[2] = math.remainder(error[2], 2*math.pi)
     if not (abs(error) <= 1e-5).all():
         raise ValueError("splice residual")
-    path = verifier.integrate(plan, 10., .005, calls)
+    path = verifier.integrate(plan, check_end, .005, calls)
     if not np.allclose(nodes, path[1, ::20], atol=1e-7, rtol=0.):
         raise ValueError("exact and Gauss tick states differ")
     sweep = verifier.Sweep(plan, path, .005, calls)
-    if not sweep.dynamics(10.):
-        raise ValueError("full reference dynamics")
-    if not sweep.contained(block, 10.):
+    if not sweep.dynamics(check_end):
+        raise ValueError("reference dynamics through contact tick")
+    if not sweep.contained(block, check_end):
         raise ValueError("swept corridor")
     speed = nodes[:j+1, 3]
     if kind in (1, 2):
@@ -340,10 +341,10 @@ class _Crossing:
         steps = np.diff(chain, axis=1)/1.2
         (d0, d1), (v0, v1) = self.block.box[:2]
         margins = [(d-d0)/10., (d1-d)/10.]
+        speeds = np.column_stack((left[:, 1:], right[:, 1:]))
         if self.walk:
-            margins.extend([a, 4.-a, a[:, 0]-.1, 1.-steps, 1.+steps])
+            margins.extend([a, 4.-a, a[:, 0]-.1, (4.5-speeds)/5.])
         else:
-            speeds = np.column_stack((left[:, 1:], right[:, 1:]))
             mean = a.mean(axis=1)
             guard = CONTROLLED_LOCK["mean_guard"]
             margins.extend([(v-v0)/5., (v1-v)/5., (a+6.)/1.2, (3.5-a)/1.2,
@@ -457,13 +458,14 @@ class _Merge:
         d, h = self._project(np.column_stack((knot[:, 0], xx)), np.column_stack((knot[:, 1], yy)))
         angle = theta-h[:, 1:]
         (d0, d1), (v0, v1) = b.box[:2]
+        # Tighten the scaled physical margins inside the exact validator's bounds.
+        g = CONTROLLED_LOCK["merge_guard"]
         limits = np.column_stack(((gap-max(d0, b.road.s_min-b.s0))/10., (d1-gap)/10.,
                                   (v-v0)/5., (v1-v)/5., remaining/10.,
-                                  speeds/5., (16.-speeds)/5., (a+6.)/1.2, (3.5-a)/1.2,
-                                  (.22-abs(k))/.05, 1.-abs(da), 1.-abs(dk),
-                                  # Keep an active face inside the exact checker
-                                  # threshold even with 1e-7 SQP termination.
-                                  1.-(a*a+(k*peak**2)**2)/64., lat-.05-CONTROLLED_LOCK["tol"],
+                                  speeds/5.-g, (16.-speeds)/5.-g, (a+6.)/1.2-g, (3.5-a)/1.2-g,
+                                  (.22-k)/.05-g, (.22+k)/.05-g,
+                                  1.-da-g, 1.+da-g, 1.-dk-g, 1.+dk-g,
+                                  1.-(a*a+(k*peak**2)**2)/64.-g, lat-.05-g,
                                   d, -np.diff(d, axis=1), -b.side*np.sin(angle), np.cos(angle)))
         return np.column_stack((da, dk)), eq, limits
 
