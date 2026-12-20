@@ -36,11 +36,16 @@ def validate_navtrain(rows, allowed, excluded=()):
     if not rows:
         raise ValueError("Empty navtrain cohort")
     forbidden = {key: {r[key] for r in excluded} for key in ("token", "parent_trip", "log_name")}
+    allowed_sources = set(allowed) | {"navtrain"}
+    if "train_bridge" in allowed:
+        allowed_sources.add("train_calibration")
+    if "train_lockbox" in allowed:
+        allowed_sources.update({"train_verification", "train_locked_dev"})
     seen = set()
     for row in rows:
         token = row.get("token")
         if (row.get("split") not in allowed or row.get("dataset", "navtrain") != "navtrain"
-                or any(row.get(key, "navtrain") not in allowed | {"navtrain"}
+                or any(row.get(key, "navtrain") not in allowed_sources
                        for key in ("source_split", "dataset_split"))
                 or not token or token in seen or row.get("is_test")
                 or str(token).lower().startswith("test")
