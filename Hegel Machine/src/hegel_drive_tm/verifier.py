@@ -419,18 +419,74 @@ def check(block, plan, calls, duration=10., dt=.01, tol=.0001, deadline=math.inf
     return Check(Status.VERIFIED, "clear", trace=trace)
 
 
+def _numeric(value, shape):
+    """Validate *before* NumPy can coerce mixed booleans or strings to numbers."""
+    def typed(x, dims):
+        if type(x) is np.ndarray:
+            return x.shape == dims and x.dtype.kind in "iuf"
+        if dims:
+            return (isinstance(x, (list, tuple)) and len(x) == dims[0]
+                    and all(typed(v, dims[1:]) for v in x))
+        return type(x) in (float, int) or (isinstance(x, np.generic) and x.dtype.kind in "iuf")
+
+    if not typed(value, shape):
+        raise ValueError("invalid numeric type or shape")
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            data = np.asarray(value, dtype=np.float64)
+    except (ArithmeticError, TypeError) as exc:
+        raise ValueError("unrepresentable numeric field") from exc
+    if data.shape != shape or not np.isfinite(data).all():
+        raise ValueError("nonfinite numeric field")
+    return data
+
+
+def _validate_terminal(record, event=False):
+    """Geometric requests can omit the optional full-contact fields."""
+    if not isinstance(record, dict) or (event and not EVENT_FIELDS.issubset(record)):
+        raise ValueError("incomplete terminal")
+    for key, shape in (("tau", ()), ("states", (2, 4)), ("yaw", (2,)), ("point", (2,))):
+        _numeric(record.get(key), shape)
+    for key, shape in (("normal", (2,)), ("bracket", (2,)), ("d_dot_n", ())):
+        if key in record:
+            _numeric(record[key], shape)
+    drift = record.get("drift", {})
+    if not isinstance(drift, dict):
+        raise ValueError("malformed drift")
+    for key, bound in drift.items():
+        if key not in TOLERANCES or key == "tau" or _numeric(bound, ()) < 0:
+            raise ValueError("invalid drift bound")
+    pair = record.get("pair")
+    if (not isinstance(pair, (list, tuple)) or len(pair) != 2 or
+            any(type(i) is not int and not (isinstance(i, np.generic) and i.dtype.kind in "iu")
+                for i in pair)):
+        raise ValueError("invalid terminal pair")
+
+
 def residual(event, query):
     """Componentwise upper bounds over the entire first-contact bracket."""
-    lo, hi = event["bracket"]
-    a = np.array(event["states"])-query["states"]
+    _validate_terminal(event, event=True)
+    _validate_terminal(query)
+    lo, hi = map(float, event["bracket"])
+
+    def diff(field):
+        with np.errstate(over="raise", invalid="raise"):
+            try:
+                return np.subtract(event[field], query[field], dtype=np.float64)
+            except FloatingPointError as exc:
+                raise ValueError("overflow in terminal difference") from exc
+
+    a = diff("states")
     errors = dict(position=float(abs(a[:,:2]).max()),
                   heading=max(abs(math.remainder(h, 2*math.pi)) for h in a[:,2]),
                   speed=float(abs(a[:,3]).max()),
-                  yaw=float(abs(np.subtract(event["yaw"],query["yaw"])).max()),
-                  point=float(abs(np.subtract(event["point"],query["point"])).max()),
-                  tau=_time_error(lo, hi, query["tau"]))
+                  yaw=float(abs(diff("yaw")).max()),
+                  point=float(abs(diff("point")).max()),
+                  tau=_time_error(lo, hi, float(query["tau"])))
     for key, bound in event.get("drift", {}).items():
         errors[key] += float(bound)
+    if not all(math.isfinite(x) for x in errors.values()):
+        raise ValueError("overflow in terminal bound")
     return errors
 
 
@@ -476,9 +532,18 @@ def verify(block, eta, query=None, submitted=None, calls=None, refined=False, de
     if calls is None:
         calls = counts()
     try:
+        _numeric(eta, (len(block.box),))
         plan = reference(block, eta, calls)
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError, ArithmeticError):
         return Check(Status.CONSTRAINT_VIOLATION, "inadmissible eta")
+    try:
+        if query is not None:
+            _validate_terminal(query)
+        if submitted is not None:
+            _numeric(submitted.reset, plan.reset.shape)
+            _numeric(submitted.commands, plan.commands.shape)
+    except (AttributeError, ValueError, TypeError, ArithmeticError):
+        return Check(Status.REPLAY_MISMATCH, "invalid terminal or submitted plan")
     if submitted is not None:
         if (submitted.bodies != plan.bodies or submitted.static != plan.static
                 or submitted.follower != plan.follower or submitted.ped != plan.ped
@@ -488,11 +553,19 @@ def verify(block, eta, query=None, submitted=None, calls=None, refined=False, de
             return Check(Status.REPLAY_MISMATCH, "unexplained control")
     result = check(block, plan, calls, duration=FIRST_HIT_MAX,
                    dt=.005 if refined else .01, deadline=deadline,
-                   target_tau=query["tau"] if query is not None else None,
+                   target_tau=float(query["tau"]) if query is not None else None,
                    tol=QUERY_TOL if refined or query is not None else .0001)
     if result.status in (Status.CONSTRAINT_VIOLATION, Status.NUMERIC_UNKNOWN, Status.BUDGET_EXHAUSTED):
         return result
     e = result.event
+    if e is not None:
+        try:
+            if query is not None:
+                errors = residual(e, query)
+            else:
+                _validate_terminal(e, event=True)
+        except (ValueError, TypeError, ArithmeticError):
+            return Check(Status.REPLAY_MISMATCH, "invalid replay event or residual")
     if e and _straddles_window(*e["bracket"]):
         result.status, result.reason = Status.NUMERIC_UNKNOWN, "unresolved first-hit window"
     elif (not e or e["pair"] != [0,1] or
@@ -503,7 +576,7 @@ def verify(block, eta, query=None, submitted=None, calls=None, refined=False, de
     elif query and (query.get("branch",block.token) != block.token or
                     query.get("family","committed-v1") != "committed-v1" or
                     not _matches_query(e, query) or
-                    any(not (v <= TOLERANCES[k]) for k,v in residual(e,query).items())):
+                    any(not (v <= TOLERANCES[k]) for k,v in errors.items())):
         result.status, result.reason = Status.REPLAY_MISMATCH, "terminal residual or chart"
     else:
         result.status, result.reason = Status.VERIFIED, "regular first contact"
@@ -559,17 +632,26 @@ def _encloses_first(plan, result, lo, hi, calls):
 def audit_witness(block, eta, witness, calls, query=None):
     """Fail closed on incomplete or malformed serialized certificates."""
     try:
+        eta = _numeric(eta, (len(block.box),))
+    except ValueError:
+        return Check(Status.CONSTRAINT_VIOLATION, "inadmissible eta")
+    try:
         submitted = witness["event"]
-        if not isinstance(submitted, dict) or not EVENT_FIELDS.issubset(submitted):
-            return Check(Status.REPLAY_MISMATCH, "incomplete serialized event")
-        lo, hi = submitted["bracket"]
+        _validate_terminal(submitted, event=True)
+        if query is not None:
+            _validate_terminal(query)
+        _numeric(witness["eta"], eta.shape)
+        _numeric(witness["trace_dt"], ())
+        actors = 2 + int(block.follower) + int(block.stratum in (1, 2))
+        _numeric(witness["reset"], (actors, 4))
+        lo, hi = map(float, submitted["bracket"])
         if (not FIRST_HIT_MIN <= lo <= hi <= FIRST_HIT_MAX or hi-lo > .0005
-                or submitted["tau"] != hi or submitted["tie"] is not False
-                or np.shape(submitted["states"]) != (2, 4)
-                or any(np.shape(submitted[k]) != (2,) for k in ("yaw", "point", "normal"))):
+                or submitted["tau"] != hi or submitted["tie"] is not False):
             return Check(Status.REPLAY_MISMATCH, "serialized event shape or bracket")
+        _numeric(witness["controls"], (actors, math.ceil(hi*10), 2))
+        _numeric(witness["trace"], (actors, int(hi*100)//5 + 1, 4))
         return _audit_replay(block, eta, witness, calls, query)
-    except (KeyError, TypeError, ValueError, IndexError, OverflowError):
+    except (KeyError, TypeError, ValueError, IndexError, ArithmeticError):
         return Check(Status.REPLAY_MISMATCH, "malformed serialized witness")
 
 

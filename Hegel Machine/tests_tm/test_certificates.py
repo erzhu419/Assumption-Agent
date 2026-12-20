@@ -311,3 +311,95 @@ def test_narrower_true_bracket_with_both_endpoints_inside_refined_replay():
     assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.VERIFIED
     witness["event"]["tau"] += 1e-9
     assert verifier.audit_witness(block, eta, witness, verifier.counts()).status == Status.REPLAY_MISMATCH
+
+
+# Cover both JSON-shaped input and in-memory inputs that a JSON decoder cannot
+# produce. Alter one scalar at a time to catch coercions (in particular False
+# comparing equal to a genuine zero).
+@pytest.fixture(scope="module")
+def regular_certificate():
+    block, eta = panel_a.fixture(2, 1), [17., 4., 0.]
+    witness = solvers._witness(block, eta, verify(block, eta))
+    return block, eta, json.dumps(witness)
+
+
+_TERMINAL_PATHS = [
+    ("tau",), ("d_dot_n",),
+    *((field, i) for field in ("point", "normal", "yaw", "bracket") for i in range(2)),
+    *(("states", i, j) for i in range(2) for j in range(4)),
+    *(("drift", k) for k in ("position", "heading", "speed", "yaw", "point")),
+]
+_INVALID = (math.nan, math.inf, -math.inf, False, True, "0", None, object(), 10**500, [0.])
+
+
+def _mutate(row, path, value):
+    for key in path[:-1]:
+        row = row[key]
+    row[path[-1]] = value
+
+
+@pytest.mark.parametrize("path", _TERMINAL_PATHS)
+def test_bad_terminal_numeric_fields(regular_certificate, path):
+    b, eta, raw = regular_certificate
+    original = json.loads(raw)
+    for value in _INVALID:
+        witness = json.loads(raw)
+        z = witness["event"]
+        _mutate(z, path, value)
+        for a, c in ((original["event"], z), (z, original["event"])):
+            with pytest.raises(ValueError):
+                verifier.residual(a, c)
+        assert verify(b, eta, z).status == Status.REPLAY_MISMATCH
+        for w, q in ((witness, None), (original, z)):
+            audit = verifier.audit_witness(b, eta, w, verifier.counts(), q)
+            assert audit.status == Status.REPLAY_MISMATCH
+
+
+@pytest.mark.parametrize("path", [
+    ("trace_dt",), *(("eta", i) for i in range(3)),
+    *(("reset", 1, i) for i in range(4)),
+    *(("trace", 0, 1, i) for i in range(4)),
+    *(("controls", 1, 2, i) for i in range(2)),
+])
+def test_bad_witness_numeric_fields(regular_certificate, path):
+    b, eta, raw = regular_certificate
+    for value in _INVALID:
+        w = json.loads(raw)
+        _mutate(w, path, value)
+        assert verifier.audit_witness(b, eta, w, verifier.counts()).status == Status.REPLAY_MISMATCH
+        if path[0] == "eta":
+            assert verify(b, w["eta"]).status == Status.CONSTRAINT_VIOLATION
+            assert verifier.audit_witness(b, w["eta"], w, verifier.counts()).status == Status.CONSTRAINT_VIOLATION
+
+
+@pytest.mark.parametrize("field", ["reset", "controls", "trace", "eta", "states", "yaw",
+                                   "point", "normal", "bracket", "drift"])
+def test_bad_container_or_missing_dimension(regular_certificate, field):
+    import numpy as np
+
+    b, eta, raw = regular_certificate
+    for malformed in ([], [[0., 1.], [2.]], None, np.array([0, 1], dtype=object)):
+        w = json.loads(raw)
+        parent = w if field in w else w["event"]
+        parent[field] = malformed
+        assert verifier.audit_witness(b, eta, w, verifier.counts()).status == Status.REPLAY_MISMATCH
+        if parent is w["event"]:
+            assert verify(b, eta, parent).status == Status.REPLAY_MISMATCH
+
+
+def test_submitted_plan_and_overflow(regular_certificate):
+    import numpy as np
+
+    b, eta, raw = regular_certificate
+    for attr in ("reset", "commands"):
+        for bad in _INVALID:
+            plan = reference(b, eta)
+            values = getattr(plan, attr).tolist()
+            _mutate(values, (0, 1) if attr == "reset" else (0, 0, 0), bad)
+            setattr(plan, attr, values)
+            assert verify(b, eta, submitted=plan).status == Status.REPLAY_MISMATCH
+    event, query = (json.loads(raw)["event"] for _ in range(2))
+    event["states"][0][0] = np.finfo(float).max
+    query["states"][0][0] = -np.finfo(float).max
+    with pytest.raises(ValueError):
+        verifier.residual(event, query)
