@@ -1,10 +1,14 @@
 """Gate A group (9). Every Lean input is synthetic in the excluded Nat cut."""
+from contextlib import contextmanager
 from dataclasses import replace
+from fractions import Fraction
 from hashlib import sha256
 from itertools import permutations, product
 import json
+from math import inf, nextafter
 import os
 from pathlib import Path
+from random import Random
 import secrets
 
 import pytest
@@ -16,6 +20,7 @@ from hegel_machine.cognition import m14_m3_settlement as settlement
 from hegel_machine.cognition.m14_contracts import (
     AttemptStatus, LiveDispatchDisabledError, PrivateLeakageError,
 )
+from test_m14_m3_settlement_and_receipts import PRIMARY_SPECS, _installed, _rejected
 
 fixture_origin = "SYNTHETIC_GATE_A_FROM_34_PUBLIC_ONLY"
 MODULE = "Mathlib.Data.Nat.Defs"
@@ -154,7 +159,107 @@ def shared_forks():
     return a, left, right, proof
 
 
+_HEARTBEAT = "(deterministic) timeout at 'whnf', maximum number of heartbeats (200000) has been reached"
+
+
+@pytest.mark.parametrize("layer", ["L3", "L5.disabled_A"])
+@pytest.mark.parametrize("code,message,stderr,measured,reason", [
+    (1, "unknown identifier 'step_bound'", "", False, "lean_rejected"),
+    (1, "unknown identifier 'heartbeat_bound'", "", False, "lean_rejected"),
+    (1, "unsolved goals\nheartbeat_limit : Nat\n⊢ False", "", False, "lean_rejected"),
+    *[(1, f"type mismatch\n  {expr}\nhas type\n  Nat : Type\nbut is expected to have type\n  Bool : Type",
+       "", False, "lean_rejected") for expr in ("oom", "panic", "sandbox", "killed", "heartbeat")],
+    (1, _HEARTBEAT, "", False, "timeout"),
+    (1, "", "<stdin>:4:1: error: " + _HEARTBEAT, False, "timeout"),
+    (137, "", "<stdin>:4:1: error: " + _HEARTBEAT, False, "lean_infra_error"),
+    (1, _HEARTBEAT, "bwrap: failed", False, "lean_infra_error"),
+    (-9, "", "", True, "timeout"),
+    (-9, "", "bwrap: failed", True, "lean_infra_error"),
+    (137, "", "", False, "lean_infra_error"),
+    (-9, "", "", False, "lean_infra_error"),
+    (1, "", "", False, "lean_infra_error"),
+    (1, "out of memory", "", False, "lean_infra_error"),
+    *[(1, "type mismatch", cause, False, "lean_infra_error")
+      for cause in ("INTERNAL PANIC", "bwrap: failed", "Killed", "out of memory", "oom",
+                    "sandbox", "Segmentation fault", "SIGKILL", "SIGSEGV", " " * 4096 + "PANIC")],
+])
+def test_private_exit_evidence_and_public_replay(layer, code, message, stderr, measured, reason):
+    stdout = f"<stdin>:4:1: error: {message}" if message else ""
+    receipt = lean._decode(lean.kernel._Result(code, stdout, stderr, measured), "synthetic", (), ())
+    assert receipt["reason"] == reason
+    assert receipt["timed_out"] is (reason == "timeout")
+    assert receipt["infra_error"] is (reason == "lean_infra_error")
+    expected = {
+        "lean_rejected": settlement.ReceiptRuleClass.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED,
+        "timeout": settlement.ReceiptRuleClass.RULE_5_MEASURED_TIMEOUT_COMPLETED,
+        "lean_infra_error": settlement.ReceiptRuleClass.RULE_10_RESIDUAL_FAIL_CLOSED_HALT,
+    }[reason]
+    if layer == "L5.disabled_A":
+        receipt = dict(ok=False, reason="invalid_disabled_control", receipt=receipt)
+    gate = dict(ok=False, reason="repair_rejected", operations=[dict(layer=layer, receipt=receipt)])
+    status = m._verify_and_install(gate, None, None, (), {}, {}, {})
+    row = _rejected(timed_out=status is True, layer=layer, infra_error=status is None)
+    if status is None:
+        row.update(status=AttemptStatus.ATTEMPTED, violations=["lean_infra_error"])
+    host = m._classify(row, context={"query_specs": PRIMARY_SPECS}, enumerated=False)
+    public = settlement.project_public_action_row(host)
+    replay = settlement.classify_public_action_row(public, query_specs=PRIMARY_SPECS)
+    for result in (host, replay):
+        assert result["rule_class"] == expected
+        assert result["halt_study"] is (reason == "lean_infra_error")
+        assert result["scored_utility"] == (None if result["halt_study"] else 0)
+
+
+def _check_deadline_replay(store, row, context, expected_time, expected_paid):
+    cold = m.M3SettlementStore(store.primary_dir, store.mirror_dir, route_registry=store.route_registry)
+    assert cold.state == store.state and cold.state.action_scoring_authorized
+    assert [r.t_complete for r in cold.state.records] == [expected_time] * 2
+    assert [r.paid_amount for r in cold.state.records] == expected_paid
+    assert [r.as_route_disposition() for r in cold.state.records] == row["route_dispositions"]
+    assert row["wall_seconds"] >= expected_time - (601. if row["epoch_id"] == 2 else 0.)
+    public = settlement.project_public_action_row(row, epoch_id=row["epoch_id"])
+    replay = settlement.classify_public_action_row(json.loads(json.dumps(public)), **context)
+    for result in (row, replay):
+        assert result["scored_utility"] == sum(expected_paid)
+        assert result["rule_class"] == (settlement.ReceiptRuleClass.RULE_9_INSTALLED_PAID_COMPLETED
+                                        if sum(expected_paid) else
+                                        settlement.ReceiptRuleClass.RULE_8_INSTALLED_ZERO_PAID_COMPLETED)
+    if not sum(expected_paid):
+        assert not cold.paid_queries and not cold.published_routes
+        assert all(r.disposition == settlement.RouteDisposition.EXPIRED_QUERY_DEADLINE
+                   for r in cold.state.records)
+
+
 class TestRealLean:
+    @pytest.mark.parametrize("overrun", [0., 2**-44])
+    def test_primary_exact_deadline_through_public_replay(self, admitted_primary, tmp_path, monkeypatch, overrun):
+        fork, proof, q, gate = admitted_primary
+        now = 1. - overrun
+        clock = m.M3ActionClock(timer=lambda: now)
+        store = _store(tmp_path, clock)
+        endpoints = dict(preflight=81., transport=200., postflight=200., L1_L5=599., install=600.)
+        meter = clock.meter
+
+        @contextmanager
+        def timed(phase):
+            nonlocal now
+            with meter(phase):
+                yield
+                now = endpoints[phase]
+
+        monkeypatch.setattr(clock, "meter", timed)
+        monkeypatch.setattr(lean, "verify_m3_16op_admission", lambda *args, **kw: gate)
+        row = m.execute_arm_blind_action(fork, _submit(proof), store, clock,
+                                         absence_qualification=q, **_launch())
+        assert clock.exact_t_action == clock.exact_elapsed_action_sec == 600 + Fraction(overrun)
+        expected = nextafter(600., inf) if overrun else 600.
+        assert clock.t_action == row["wall_seconds"] == expected
+        routes, queries = m._primary_routes(fork)
+        specs = {(slot, routes[i].route_id): queries[routes[i].query_id]
+                 for slot, i in zip(m._SLOTS, fork.client_order, strict=True)}
+        _check_deadline_replay(store, row, dict(query_specs=specs), expected,
+                               [0., 0.] if overrun else [q.value for q in specs.values()])
+
     @pytest.mark.parametrize("layer", ["L1", "L2", "L3", "L4", "L5.live", "L5.disabled_A"])
     @pytest.mark.parametrize("code,timeout,rule", [
         (-9, False, settlement.ReceiptRuleClass.RULE_10_RESIDUAL_FAIL_CLOSED_HALT),
@@ -1071,6 +1176,121 @@ def test_runtime_overrun_halts_early(tmp_path):
     assert exc.value.classification["rule_class"] == RULE1
     with pytest.raises(RuntimeError, match="slice"):
         _trajectory("1a", F, timer=iter((0., 1.001)).__next__)
+
+
+def _check_rejection_clock(clock, expected_wall):
+    assert clock.elapsed_action_sec == expected_wall
+    phases = clock.phases
+    row = _rejected(preflight_sec=phases["preflight"], transport_sec=phases["transport"],
+                    postflight_quota_sec=phases["postflight"], verification_sec=phases["L1_L5"],
+                    install_sec=phases["install"], wall_seconds=clock.elapsed_action_sec)
+    result = m._classify(row, context={"query_specs": PRIMARY_SPECS}, enumerated=False)
+    assert result["reasons"] == []
+    assert result["rule_class"] == settlement.ReceiptRuleClass.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED
+    for epoch, offset in ((1, 0.), (2, 601.)):
+        end = offset + expected_wall
+        event = dict(row, epoch_id=epoch, pub_slot_0_complete_sec=end, pub_slot_1_complete_sec=end)
+        assert settlement.validate_action_clock_monotonicity(event) == (True, [])
+
+
+@pytest.mark.parametrize("postflight_end", [.3, .4])
+def test_monotone_phase_rounding_preserves_rule_seven(postflight_end):
+    now = 0.
+    clock = m.M3ActionClock(timer=lambda: now)
+    for phase, end in zip(("preflight", "transport", "postflight", "L1_L5"),
+                          (.1, .2, postflight_end, .9), strict=True):
+        with clock.meter(phase):
+            now = end
+    _check_rejection_clock(clock, 1.9)
+
+
+def test_monotone_random_phase_timelines_with_repeated_ticks():
+    rng = Random(365030)
+    for _ in range(256):
+        origin = now = rng.choice((0., rng.random(), 1e6 * rng.random()))
+        clock = m.M3ActionClock(timer=lambda: now)
+        for phase in ("preflight", "transport", "postflight", "L1_L5"):
+            start = now
+            for _ in range(rng.randint(1, 6)):
+                with clock.meter(phase):
+                    now += 3. * rng.random()
+                    assert clock.elapsed_action_sec == float(1 + Fraction(now) - Fraction(origin))
+                    now += 3. * rng.random()
+            assert clock.phases[phase] == float(Fraction(now) - Fraction(start))
+        _check_rejection_clock(clock, float(1 + Fraction(now) - Fraction(origin)))
+
+
+@pytest.mark.parametrize("start", [0., 601.])
+def test_exact_phase_clock_at_inclusive_deadline(start):
+    now = 0.
+    clock = m.M3ActionClock(start, timer=lambda: now)
+    for _ in range(8):
+        clock.advance("preflight", .125)
+    assert clock.phases["preflight"] == 1.
+    with clock.meter("L1_L5"):
+        now = 598.
+    cutoff = start + 600.
+    assert clock.exact_elapsed_action_sec == clock.elapsed_action_sec == 600.
+    assert clock.exact_t_action == clock.t_action == cutoff
+    event = dict(epoch_id=2 if start else 1, preflight_sec=1., verification_sec=598.,
+                 pub_slot_0_complete_sec=cutoff, pub_slot_1_complete_sec=cutoff, wall_seconds=600.)
+    assert settlement.validate_action_clock_monotonicity(event) == (True, [])
+    event["pub_slot_1_complete_sec"] = nextafter(cutoff, inf)
+    assert settlement.validate_action_clock_monotonicity(event) == (False, ["CLOCK_EXCEEDS_WALL_TIME"])
+
+
+@pytest.mark.parametrize("start", [0., 601.])
+def test_ten_binary_tenths_are_strictly_more_than_one_second(start):
+    clock = m.M3ActionClock(start, timer=lambda: 0.)
+    for _ in range(10):
+        clock.advance("preflight", .1)
+    clock.advance("L1_L5", 598.)
+    assert clock.phases["preflight"] == 1.
+    assert clock.exact_elapsed_action_sec == 600 + Fraction(1, 2**54)
+    assert clock.t_action == nextafter(start + 600., inf)
+    assert clock.elapsed_action_sec >= clock.t_action - start
+
+
+def test_epoch_two_single_rounding_stays_within_phase_bounds():
+    clock = m.M3ActionClock(601., timer=lambda: 0.)
+    clock.advance("preflight", 2.9)
+    clock.advance("transport", 104.1)
+    clock.advance("L1_L5", 180.7)
+    assert clock.t_action == nextafter(601. + clock.elapsed_action_sec, 0.)
+    event = dict(epoch_id=2, preflight_sec=2.9, transport_sec=104.1, verification_sec=180.7,
+                 pub_slot_0_complete_sec=clock.t_action, wall_seconds=clock.elapsed_action_sec)
+    assert settlement.validate_action_clock_monotonicity(event) == (True, [])
+    event["pub_slot_0_complete_sec"] = nextafter(clock.t_action, 0.)
+    assert settlement.validate_action_clock_monotonicity(event) == (False, ["CLOCK_BEFORE_PUBLICATION"])
+
+
+@pytest.mark.parametrize("preflight", [599., nextafter(599., inf)])
+def test_regime_3b_exact_deadline_through_public_replay(tmp_path, preflight):
+    family = m.build_sequential_family_spec("S001", "S1", "3b")
+    clock = m.M3ActionClock(601., timer=lambda: 0.)
+    clock.advance("preflight", preflight)
+    store = _store(tmp_path, clock)
+    result = m._simulated_step(family, family.arm, family.world_id(family.arm), 2, "B",
+                               dict(installed=True), store, clock, (0, 1), {})
+    assert clock.exact_elapsed_action_sec == 1 + Fraction(preflight)
+    assert clock.exact_t_action == 602 + Fraction(preflight)
+    late = preflight > 599.
+    expected = nextafter(1201., inf) if late else 1201.
+    assert clock.t_action == expected
+    routes = family.routes("B")
+    specs = {r.route_id: family.query_registry[r.query_id] for r in routes}
+    context = dict(query_specs=specs, is_primary=False, epoch_action_cutoff=1201.)
+    records = result["route_dispositions"]
+    assert [d["query_id"] for d in records] == ["q_B_short", "q_B_long"]
+    row = _installed(epoch_id=2, preflight_sec=preflight, wall_seconds=result["wall_seconds"],
+                     route_dispositions=records, U=sum(d["paid_amount"] for d in records))
+    for d in records:
+        slot = d["pub_slot"]
+        row.update({slot + "_route_id": d["route_id"], slot + "_value": specs[d["route_id"]].value,
+                    slot + "_complete_sec": d["t_complete"], slot + "_paid": d["paid_amount"],
+                    slot + "_disposition": d["disposition"]})
+    host = m._classify(row, context=context, enumerated=False)
+    _check_deadline_replay(store, host, context, expected, [0., 0. if late else 2.])
 
 
 @pytest.mark.parametrize("start", [0., 601.])

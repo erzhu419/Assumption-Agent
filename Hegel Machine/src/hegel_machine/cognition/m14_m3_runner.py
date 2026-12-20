@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from itertools import permutations
@@ -530,25 +531,32 @@ class M3ActionClock:
         if epoch_start_sec not in (0.0, EPOCH2_START_SEC):
             raise ValueError("Invalid epoch")
         self.epoch_start_sec = float(epoch_start_sec)
-        self.phases = dict.fromkeys(("preflight", "transport", "postflight", "L1_L5", "install",
-                                     *_SLOT_PHASES), 0.0)
+        self._phases = dict.fromkeys(("preflight", "transport", "postflight", "L1_L5", "install",
+                                      *_SLOT_PHASES), Fraction())
         self._timer = timer
         self._phase = self._origin = self._last = None
         self._last_reading = self._handoff = None
-        self._injected = 0.
+        self._injected = Fraction()
         self._publication = None
+        self._query_deadlines = ()
+
+    @property
+    def phases(self):
+        """Round each exact phase total once, regardless of intermediate ticks."""
+        return {phase: float(duration) for phase, duration in self._phases.items()}
 
     def advance(self, phase, seconds):
         """Add explicit synthetic time, independent of the running timer."""
         _offline()
-        if phase not in self.phases:
+        if phase not in self._phases:
             raise ValueError("Invalid clock phase")
         if not isfinite(seconds):
             raise settlement.ClockInvarianceError("NON_FINITE_CLOCK")
         if seconds < 0:
             raise settlement.ClockInvarianceError("CLOCK_MONOTONICITY_VIOLATION")
-        self.phases[phase] += seconds
-        self._injected += seconds
+        duration = Fraction(seconds)
+        self._phases[phase] += duration
+        self._injected += duration
 
     def _read(self):
         now = self._timer()
@@ -560,17 +568,17 @@ class M3ActionClock:
         return now
 
     def _tick(self, phase):
-        now = self._read()
+        now = Fraction(self._read())
         if self._origin is None:
             self._origin = now
         else:
-            self.phases[phase] += now - self._last
+            self._phases[phase] += now - self._last
         self._last = now
 
     @contextmanager
     def meter(self, phase):
         _offline()
-        if self._phase is not None or phase not in self.phases:
+        if self._phase is not None or phase not in self._phases:
             raise ValueError("Invalid or overlapping phase")
         # Start at the first meter, never at clock construction. Keep the
         # last observation across handoffs. Gaps on either side of transport
@@ -587,16 +595,26 @@ class M3ActionClock:
                 self._handoff = "postflight" if phase == "transport" else phase
 
     @property
-    def elapsed_action_sec(self):
+    def exact_elapsed_action_sec(self) -> Fraction:
         _offline()
         if self._phase or self._handoff:
             self._tick(self._phase or self._handoff)
-        measured = 0. if self._origin is None else self._last - self._origin
-        return fsum((DECISION_SLICE_SEC, self._injected, measured))
+        measured = Fraction() if self._origin is None else self._last - self._origin
+        return Fraction(DECISION_SLICE_SEC) + self._injected + measured
+
+    @property
+    def exact_t_action(self) -> Fraction:
+        return Fraction(self.epoch_start_sec) + self.exact_elapsed_action_sec
+
+    @property
+    def elapsed_action_sec(self):
+        return settlement._action_times(
+            self.exact_elapsed_action_sec, self.epoch_start_sec, self._query_deadlines)[0]
 
     @property
     def t_action(self):
-        return self.epoch_start_sec + self.elapsed_action_sec
+        return settlement._action_times(
+            self.exact_elapsed_action_sec, self.epoch_start_sec, self._query_deadlines)[1]
 
     def clock_fn(self):
         """The store samples the origin, then each P1b and P2b boundary."""
@@ -610,7 +628,7 @@ class M3ActionClock:
         else:
             self._tick(_SLOT_PHASES[self._publication])
         self._publication += 1
-        return self.elapsed_action_sec
+        return self.exact_elapsed_action_sec
 
     def remaining_budget_sec(self, cutoff_sec):
         _offline()
@@ -677,7 +695,8 @@ def _publish(store, clock, family_id, world_id, epoch, routes, queries, order, r
         bindings = [M3BoundSettlementTuple.from_manifest(
             manifest, family_id=family_id, trajectory_id=world_id,
             route_id=routes[i].route_id, pub_slot=slot) for slot, i in zip(_SLOTS, order, strict=True)]
-    elapsed = clock.elapsed_action_sec
+    clock._query_deadlines = tuple(queries[b.query_id].deadline_time for b in bindings)
+    elapsed = clock.exact_elapsed_action_sec
     # A standalone store defaults to its own monotonic timer. Bind the
     # runner's origin for this action, retaining any separate test clock.
     store_timer = store._clock
@@ -706,10 +725,9 @@ def _publish(store, clock, family_id, world_id, epoch, routes, queries, order, r
         external = clock._publication == -1
         clock._publication = None
     if external and store._pending_records:
-        # A caller-supplied store may have its own independent monotonic timer.
-        clock.advance(_SLOT_PHASES[0], records[0].t_complete - (clock.epoch_start_sec + elapsed))
-        clock.advance(_SLOT_PHASES[2], records[1].t_complete - records[0].t_complete)
-        clock.advance(_SLOT_PHASES[3], max(0., store.t_action - clock.elapsed_action_sec))
+        # Charge independent timer deltas before any receipt rounding.
+        for phase, duration in zip(_SLOT_PHASES, store._publication_durations, strict=True):
+            clock.advance(phase, duration)
     if store._pending_records and not defer_completion:
         store.record_terminal_completion(attempt_id, settlement._completion_rule(records))
     return [r.as_route_disposition() for r in records]
@@ -1044,6 +1062,7 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
     utility = fsum(d["paid_amount"] for d in dispositions)
     committed = sum(d["disposition"] != "UNRESOLVED" for d in dispositions)
     reconciled = committed == len(dispositions) and (not installed or bool(store._pending_records))
+    phases = clock.phases
     row = dict(
         family_id=fork.family_id, stratum=fork.stratum, time_block=fork.time_block,
         fork_tier=fork.fork_tier, executable_action_id=executable_action_id,
@@ -1071,9 +1090,9 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
         proof_body_sha256=sha256(body.encode()).hexdigest() if not malformed and not abstain else None,
         installed_artifact_id=repairs[fork.fork_tier].artifact_id if installed else None,
         route_dispositions=dispositions, U=utility, C=cost, G=utility - cost,
-        preflight_sec=clock.phases["preflight"], install_sec=clock.phases["install"],
-        transport_sec=clock.phases["transport"], verification_sec=clock.phases["L1_L5"],
-        postflight_quota_sec=clock.phases["postflight"], wall_seconds=wall, **evidence)
+        preflight_sec=phases["preflight"], install_sec=phases["install"],
+        transport_sec=phases["transport"], verification_sec=phases["L1_L5"],
+        postflight_quota_sec=phases["postflight"], wall_seconds=wall, **evidence)
     for slot, i in zip(_SLOTS, fork.client_order, strict=True):
         route = routes[i]
         rec = next((d for d in dispositions if d["pub_slot"] == slot), {})

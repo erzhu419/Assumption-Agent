@@ -849,21 +849,40 @@ def test_group3_direct_client_union_across_frame():
     assert len(_decode_frame(first, second)) == 2
 
 
-@pytest.mark.parametrize("index", [0, 1, 2])
-def test_group3_conjunctive_direct_client_bounds(index):
+def _sequential_frame_record(regime):
     row = _frame_record("a")
     _, _, focals, clients, _, guards = row["config_key"]
     focals.append(["S1", _PUBLIC[6], "a2", 0, "a" * 64, "b" * 64])
     clients.append([[_PUBLIC[i], f"client{i}", "a" * 64, 10 - i] for i in (7, 8)])
     guards.append("a" * 64)
-    row["config_key"][:2] = ["sequential", "2"]
-    row.update(fan_in=[4, 2, 2], kappa_regime=None, regime_eligibility={"2": True},
+    row["config_key"][:2] = ["sequential", regime]
+    row.update(fan_in=[4, 2, 2], kappa_regime=None, regime_eligibility={regime: True},
                norm_stmt_sha256=["a" * 64, "b" * 64, "c" * 64],
                proof_skeleton_sha256=[None] * 3, residual_menu_ambiguity_after_pub_cex=[2, 3, 4])
+    return row
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_group3_conjunctive_direct_client_bounds(index):
+    row = _sequential_frame_record("2")
     assert len(_decode_frame(row)) == 1
     row["fan_in"][index] -= 1
     with pytest.raises(ValueError, match="direct client"):
         _decode_frame(row)
+
+
+@pytest.mark.parametrize("fan_in", [0, 1])
+def test_group3_clean_only_upstream_direct_client_bound(fan_in):
+    row = _sequential_frame_record("3a")
+    row["config_key"][4] = [
+        [_PUBLIC[9], "clean_up", "d" * 64, fan_in],
+        [_PUBLIC[10], "clean_down", "e" * 64, 0],
+    ]
+    if fan_in == 0:
+        with pytest.raises(ValueError, match="fan_in below distinct direct client count"):
+            _decode_frame(row)
+    else:
+        assert len(_decode_frame(row)) == 1
 
 
 def test_group3_synthetic_boundary_and_malformed_frames():

@@ -8,12 +8,14 @@ creating route directories. Temporary file contents are never recovery evidence.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from enum import Enum
 import fcntl
+from fractions import Fraction
 from hashlib import sha256
 import json
-from math import fsum, isfinite
+from math import fsum, inf, isfinite, nextafter, ulp
 import os
 from pathlib import Path
 import re
@@ -216,6 +218,26 @@ def _completion_floor(epoch_id):
     return (EPOCH2_START_SEC if epoch_id == 2 else 0.0) + DECISION_SLICE_SEC
 
 
+def _deadline_preserving_float(exact_val: Fraction, deadlines: Iterable[float]) -> float:
+    """Keep a strict overrun visible to float-only receipt replay."""
+    rounded = float(exact_val)
+    if Fraction(rounded) < exact_val:
+        for deadline in deadlines:
+            if rounded <= deadline and Fraction(deadline) < exact_val:
+                return nextafter(deadline, inf)
+    return rounded
+
+
+def _action_times(exact_elapsed: Fraction, offset: float, query_deadlines=()) -> tuple[float, float]:
+    """Round the absolute timestamp once and keep it inside the exported wall time."""
+    deadlines = (PRIMARY_DEADLINE_SEC, EPOCH1_CUTOFF_SEC, EPOCH2_CUTOFF_SEC, *query_deadlines)
+    complete = _deadline_preserving_float(Fraction(offset) + exact_elapsed, deadlines)
+    elapsed = float(exact_elapsed)
+    if offset + elapsed < complete:
+        elapsed = complete - offset
+    return elapsed, complete
+
+
 def active_demand(queries: Iterable[QueryObligation | M3QueryBinding], *, now, paid_queries=frozenset()):
     """Marginal value of current, prerequisite-eligible queries before dispatch."""
     assert_zero_live_dispatch()
@@ -331,12 +353,30 @@ class M3Attempt:
 
 @dataclass(frozen=True)
 class M3SettlementState:
+    """Two views in the same epoch and slot order.
+
+    Only `records`, `paid_queries` and `published_routes` supply effective
+    credit. The durable view replays §6.1 P2b dispositions for audit even
+    when a two-slot action lacks terminal authority or has halted. Both
+    views retain validated times and digests on unresolved records.
+    """
+
     records: tuple[M3SettlementRecord, ...]
     attempts: tuple[M3Attempt, ...] = ()
     registry_conflict: bool = False
+    durable_records: tuple[M3SettlementRecord, ...] = ()
 
     def __post_init__(self):
         assert_zero_live_dispatch()
+
+    @classmethod
+    def _from_history(cls, history, attempts=(), *, blocked=False, registry_conflict=False):
+        effective = history
+        if blocked or registry_conflict:
+            effective = tuple(replace(r, disposition=RouteDisposition.UNRESOLVED, paid_amount=0.0)
+                              for r in history)
+        # A mismatched registry invalidates the route evidence itself.
+        return cls(effective, attempts, registry_conflict, effective if registry_conflict else history)
 
     @property
     def is_fresh(self):
@@ -364,9 +404,25 @@ class M3SettlementState:
         return self.status == TxState.UNRESOLVED
 
     @property
+    def action_scoring_authorized(self) -> bool:
+        """A completed publication or an evidenced terminal rejection can score."""
+        return self.status in (TxState.COMMITTED, TxState.ABORTED)
+
+    @property
+    def durable_published_routes(self) -> frozenset[str]:
+        return frozenset(r.bound.route_id for r in self.durable_records
+                         if r.disposition == RouteDisposition.PAID_TIMELY)
+
+    @property
+    def durable_paid_queries(self) -> dict[str, float]:
+        return {r.bound.query_id: r.t_complete for r in self.durable_records
+                if r.disposition == RouteDisposition.PAID_TIMELY}
+
+    @property
     def published_routes(self):
         if self.registry_conflict or (self.blocks_confirmation and not self.paid_queries
-                                      and any(len(a.intents) == 2 for a in self.attempts)):
+                                      and any(len(a.intents) == 2 or a.status == AttemptStatus.UNRESOLVED
+                                              for a in self.attempts)):
             return ()
         return frozenset(r.bound.route_id for r in self.records
                          if r.disposition == RouteDisposition.PAID_TIMELY)
@@ -478,6 +534,13 @@ def _load_payload(path, key):
     return bound, query, data, expected
 
 
+def _matches_registration(payload, entry):
+    return (payload.get("answer_decl") == entry.answer_decl
+            and payload.get("branch") == entry.expected_branch
+            and payload.get("required_repair_decls") == entry.required_repair_decls
+            and payload.get("registry_sha256") == _digest(asdict(entry)))
+
+
 _INVALID = (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError)
 
 
@@ -550,8 +613,9 @@ def _reconcile_attempts(primary, mirror):
         if a != b or a.status == AttemptStatus.UNRESOLVED:
             break
         prefix.append(a)
+    divergent = (*left[len(prefix):], *right[len(prefix):])
     suffix = {}
-    for attempt in (*left[len(prefix):], *right[len(prefix):]):
+    for attempt in divergent:
         previous = suffix.get(attempt.attempt_id)
         if (previous is None or attempt.status == AttemptStatus.UNRESOLVED
                 or previous.status != AttemptStatus.UNRESOLVED
@@ -563,7 +627,9 @@ def _reconcile_attempts(primary, mirror):
                         rule_class=ReceiptRuleClass.RULE_2_UNRESOLVED_OR_CONTRADICTORY_RECONCILIATION_HALT.value,
                         reason="Interrupted or conflicting attempt journal")
         prefix.append(a)
-    return tuple(prefix)
+    # A pre-intent halt blocks the trajectory but preserves earlier payments.
+    # An intent in either divergent copy revokes effective credit.
+    return tuple(prefix), any(a.intents for a in divergent)
 
 
 def _completion_rule(records):
@@ -598,9 +664,8 @@ def recover_settlement_state(primary_dir, mirror_dir, *, expected_routes=(), rou
     try:
         if primary.samefile(mirror) or primary.is_symlink() or mirror.is_symlink():
             raise ValueError("Settlement stores must be distinct directories")
-        attempts = _reconcile_attempts(primary, mirror)
+        attempts, blocked = _reconcile_attempts(primary, mirror)
         journal = {_route_key(b): b for a in attempts for b in a.intents}
-        halted = {b for a in attempts if a.status == AttemptStatus.UNRESOLVED for b in a.intents}
         if attempts:
             scope = attempts[0].family_id, attempts[0].trajectory_id
             if trajectory is not None and scope != trajectory:
@@ -612,8 +677,8 @@ def recover_settlement_state(primary_dir, mirror_dir, *, expected_routes=(), rou
                         if p.name != _JOURNAL and not p.name.endswith(".tmp"))
     except _INVALID:
         # A failed scan must never be treated as a fresh, writable trajectory.
-        return M3SettlementState(tuple(M3SettlementRecord(b) for b in expected.values())
-                                 or (M3SettlementRecord(None),))
+        return M3SettlementState._from_history(
+            tuple(M3SettlementRecord(b) for b in expected.values()) or (M3SettlementRecord(None),))
 
     records = {k: M3SettlementRecord(expected.get(k, journal.get(k))) for k in sorted(keys)}
     registry = M3SettlementStore._freeze_routes({}, route_registry or ())
@@ -642,13 +707,8 @@ def recover_settlement_state(primary_dir, mirror_dir, *, expected_routes=(), rou
             if "required_repair_decls" not in payload:
                 # An older digest over IDs alone cannot attest the ordered roles.
                 registry_ok = False
-            if registry and registry_ok:
-                entry = registry[bound.route_id]
-                if (payload.get("answer_decl") != entry.answer_decl
-                        or payload.get("branch") != entry.expected_branch
-                        or payload.get("required_repair_decls") != entry.required_repair_decls
-                        or payload.get("registry_sha256") != _digest(asdict(entry))):
-                    registry_ok = False
+            if registry and registry_ok and not _matches_registration(payload, registry[bound.route_id]):
+                registry_ok = False
             digest = payload["payload_sha256"]
             receipt, dual = _recover_receipt(
                 p, m, bound, query, prior_paid, digest, epoch_times.get(bound.epoch_id, 0.0))
@@ -657,7 +717,7 @@ def recover_settlement_state(primary_dir, mirror_dir, *, expected_routes=(), rou
             records[key] = M3SettlementRecord(bound, receipt["t_complete"],
                                               payload_sha256=digest,
                                               receipt_sha256=receipt["receipt_sha256"])
-            if not dual or bound in halted:
+            if not dual:
                 continue
             # Subsequent receipts encode this history. Only successful syncs
             # below activate a payment in M3SettlementState.
@@ -672,31 +732,31 @@ def recover_settlement_state(primary_dir, mirror_dir, *, expected_routes=(), rou
             continue
         committed[key] = M3SettlementRecord(bound, **receipt)
 
-    # A standalone route needs only P2b. For an action, retain timestamps
-    # without credit until both stores verify the post-clock decision.
-    authority = True
+    # P2b is the route commit point. Checking the independent action
+    # decision must never remove a verified receipt from that history.
+    records.update(committed)
     for attempt in attempts:
+        if len(attempt.intents) == 1 and _route_key(attempt.intents[0]) not in committed:
+            blocked = True
+            break
         if len(attempt.intents) != 2:
             continue
         pair = [_route_key(b) for b in sorted(attempt.intents, key=lambda b: b.pub_slot)]
         try:
             data = _completion_bytes(attempt, [committed[k] for k in pair])
-            if authority and all(_read_final(path) == data for path in _completion_paths(primary, mirror, attempt)):
+            if all(_read_final(path) == data for path in _completion_paths(primary, mirror, attempt)):
                 continue
         except _INVALID:
             pass
         # A later action cannot restore authority across an unclosed epoch.
-        authority = False
-        for k in pair:
-            committed.pop(k, None)
-    if registry_ok:
-        records.update(committed)
+        blocked = True
+        break
 
     def publication_order(record):
         return (record.bound.epoch_id, record.bound.pub_slot) if record.bound else (-1, "")
 
-    return M3SettlementState(tuple(sorted(records.values(), key=publication_order)), attempts,
-                             registry_conflict=not registry_ok)
+    return M3SettlementState._from_history(tuple(sorted(records.values(), key=publication_order)),
+                                            attempts, blocked=blocked, registry_conflict=not registry_ok)
 
 
 class M3SettlementStore:
@@ -707,7 +767,7 @@ class M3SettlementStore:
     A failed write poisons this instance until explicit on-disk recovery.
     """
 
-    def __init__(self, primary_dir, mirror_dir, *, clock: Callable[[], float] = monotonic,
+    def __init__(self, primary_dir, mirror_dir, *, clock: Callable[[], float | Fraction] = monotonic,
                  crash_hook: Callable[[str], None] | None = None, expected_routes=(),
                  route_registry=()):
         assert_zero_live_dispatch()
@@ -758,29 +818,23 @@ class M3SettlementStore:
         if self._blocked:
             raise JournalConflictError("Blocked trajectory")
         self._route_registry = self._freeze_routes(self._route_registry, entries)
-        # Re-verify already-recovered on-disk records whenever their route IDs are registered.
-        for record in self.state.records:
-            bound = record.bound
-            if bound is None or bound.route_id not in self._route_registry:
-                continue
-            conflict = False
-            try:
+        if not self._route_registry:
+            return
+        # A nonempty registry must cover the entire history, as on cold recovery.
+        try:
+            for record in self.state.durable_records:
+                bound = record.bound
+                if bound is None:
+                    raise ValueError("Missing historical route binding")
                 entry = self._check_registered_route(self._route_registry, bound)
                 key = _route_key(bound)
                 _, _, _, payload = _load_payload(self.primary_dir / key / "payload.primary.json", key)
-                if (payload.get("answer_decl") != entry.answer_decl
-                        or payload.get("branch") != entry.expected_branch
-                        or payload.get("required_repair_decls") != entry.required_repair_decls
-                        or payload.get("registry_sha256") != _digest(asdict(entry))):
-                    conflict = True
-            except _INVALID:
-                conflict = True
-            if conflict:
-                revoked = tuple(replace(r, disposition=RouteDisposition.UNRESOLVED, paid_amount=0.0)
-                                for r in self.state.records)
-                self.state = M3SettlementState(revoked, self.state.attempts, registry_conflict=True)
-                self._blocked = True
-                break
+                if not _matches_registration(payload, entry):
+                    raise ValueError("Historical payload differs from frozen route registry")
+        except _INVALID:
+            self.state = M3SettlementState._from_history(
+                self.state.durable_records, self.state.attempts, registry_conflict=True)
+            self._blocked = True
 
     def _persist_attempts(self, attempts, event):
         # Prevent a stale second handle from overwriting the first dispatch.
@@ -844,13 +898,36 @@ class M3SettlementStore:
         try:
             self._persist_attempts(attempts, "halt")
         finally:
-            # Revocation survives a failed halt write on the original handle.
-            records = tuple(replace(r, disposition=RouteDisposition.UNRESOLVED, paid_amount=0.0)
-                            if r.bound in halted.intents else r for r in self.state.records)
-            self.state = M3SettlementState(records, attempts)
-        if halted.intents:
-            self.state = recover_settlement_state(self.primary_dir, self.mirror_dir,
-                                                  route_registry=self._route_registry)
+            # The unresolved attempt itself blocks scoring and redispatch.
+            # Only a halt with publication intents suppresses earlier records.
+            history = list(self.state.durable_records)
+            known = {r.bound for r in history}
+            for bound in halted.intents:
+                if bound not in known:
+                    history.append(M3SettlementRecord(bound))
+            history.sort(key=lambda r: (r.bound.epoch_id, r.bound.pub_slot) if r.bound else (-1, ""))
+            self.state = M3SettlementState._from_history(
+                tuple(history), attempts, blocked=bool(halted.intents),
+                registry_conflict=self.state.registry_conflict)
+            if halted.intents:
+                recovered = recover_settlement_state(self.primary_dir, self.mirror_dir,
+                                                     route_registry=self._route_registry)
+                if recovered.blocks_confirmation and not recovered.paid_queries:
+                    self.state = recovered
+
+    @contextmanager
+    def _publishing_pair(self):
+        """A failed write may already have renamed a P2b or completion copy."""
+        try:
+            yield
+        except Exception:
+            if self._blocked:
+                # Resync surviving final files as on cold recovery. The failed
+                # writer stays blocked and cannot retry a terminal decision.
+                self._pending_records = ()
+                self.state = recover_settlement_state(self.primary_dir, self.mirror_dir,
+                                                      route_registry=self._route_registry)
+            raise
 
     def record_terminal_completion(self, attempt_id, rule_class):
         """Only the active writer can close a checked, fully durable action."""
@@ -862,9 +939,10 @@ class M3SettlementStore:
         attempt = self.state.attempts[-1]
         paths = _completion_paths(self.primary_dir, self.mirror_dir, attempt)
         data = _completion_bytes(attempt, records)
-        for side, path in zip(("primary", "mirror"), paths, strict=True):
-            _write_atomic(path, data, f"complete.{side}", self._hook)
-        self.state = replace(self.state, records=(*self.state.records[:-2], *records))
+        with self._publishing_pair():
+            for side, path in zip(("primary", "mirror"), paths, strict=True):
+                _write_atomic(path, data, f"complete.{side}", self._hook)
+        self.state = replace(self.state, records=self.state.durable_records)
         self._pending_records = ()
         self._active_attempt = self._last_dispatch = None
         self._blocked = False
@@ -944,7 +1022,7 @@ class M3SettlementStore:
 
     def _clock_reading(self, previous=None):
         now = self._clock()
-        if not _number(now):
+        if not isinstance(now, Fraction) and not _number(now):
             self._blocked = True
             raise ClockInvarianceError("NON_FINITE_CLOCK")
         if previous is not None and now < previous:
@@ -955,7 +1033,8 @@ class M3SettlementStore:
     def _settle(self, slots, manifest, elapsed_action_sec, origin, attempt_id, *,
                 recover_p2b=False):
         attempt = self._pending_attempt(attempt_id)
-        if (not _nonnegative(elapsed_action_sec)
+        if (not (isinstance(elapsed_action_sec, Fraction) or _number(elapsed_action_sec))
+                or elapsed_action_sec < 0
                 or (manifest.epoch != 0 and elapsed_action_sec < DECISION_SLICE_SEC)):
             raise ValueError("Invalid elapsed action time")
         payloads = [self._validate(b, q, manifest) for b, q in slots]
@@ -967,25 +1046,33 @@ class M3SettlementStore:
                 self.begin_publication_intent(attempt_id, bound)
         initial = manifest.epoch == 0
         offset = EPOCH2_START_SEC if manifest.epoch == 2 else 0.0
+        # Use the same deadlines for both slots so coincident readings stay ordered.
+        deadlines = tuple(q.deadline_time for _, q in slots)
         self._blocked = True
-        history = self.state.records
-        pending = [M3SettlementRecord(bound) for bound, _ in slots]
-        self.state = replace(self.state, records=(*history, *pending))
-        self.t_action = elapsed_action_sec
-        previous = origin
+        history = self.state.durable_records
         paid = set(self.paid_queries)
+        pending = [M3SettlementRecord(bound) for bound, _ in slots]
+        self.state = M3SettlementState._from_history(
+            (*history, *pending), self.state.attempts, blocked=len(slots) == 2)
+        self.t_action = float(elapsed_action_sec)
+        self._publication_durations = []
+        base = Fraction(elapsed_action_sec) - Fraction(origin)
+        previous = origin
         checked = []
         durable_files = {}
 
         def advance():
             nonlocal previous
-            previous = self._clock_reading(previous)
-            # An action-local clock already returns total elapsed seconds.
-            # External clocks supply only a duration relative to their origin.
-            elapsed = fsum((elapsed_action_sec, -origin, previous))
-            if not _number(elapsed):
-                raise ClockInvarianceError("NON_FINITE_CLOCK")
-            self.t_action = elapsed
+            now = self._clock_reading(previous)
+            self._publication_durations.append(Fraction(now) - Fraction(previous))
+            previous = now
+            # The exact action clock has base zero. External clocks contribute
+            # only their exact difference from the publication origin.
+            try:
+                self.t_action, complete = _action_times(base + Fraction(now), offset, deadlines)
+            except OverflowError as exc:
+                raise ClockInvarianceError("NON_FINITE_CLOCK") from exc
+            return complete
 
         # Reserve every mandatory slot before P1a so loss between slots cannot
         # turn an incomplete action into a complete one on restart.
@@ -1000,15 +1087,17 @@ class M3SettlementStore:
             data = _canonical(payload)
             _write_atomic(p / "payload.primary.json", data, "P1a", self._hook)
             _write_atomic(m / "payload.mirror.json", data, "P1b", self._hook)
-            advance()
-            t_complete = 0.0 if initial else offset + self.t_action
+            t_complete = advance()
+            if initial:
+                t_complete = 0.0
             self._hook("after_measurement")
             receipt = _receipt(bound, query, t_complete, paid, payload["payload_sha256"])
             data = _canonical(receipt)
             _write_atomic(p / "receipt.primary.json", data, "P2a", self._hook)
             record = M3SettlementRecord(bound, **receipt)
             pending[index] = replace(record, disposition=RouteDisposition.UNRESOLVED, paid_amount=0.)
-            self.state = replace(self.state, records=(*history, *pending))
+            self.state = M3SettlementState._from_history(
+                (*history, *pending), self.state.attempts, blocked=len(slots) == 2)
             for side, root in (("primary", p), ("mirror", m)):
                 durable_files[root] = (side, payload, data)
             try:
@@ -1027,6 +1116,10 @@ class M3SettlementStore:
                         _sync_dir(root)
                 except ValueError as exc:
                     raise OSError("Unrecoverable P2b") from exc
+            # P2b is durable before the final clock read, which can still halt
+            # the action. Preserve the receipt independently of that decision.
+            pending[index] = record
+            self.state = replace(self.state, durable_records=(*history, *pending))
             advance()
             checked.append(record)
             if record.disposition == RouteDisposition.PAID_TIMELY:
@@ -1034,7 +1127,7 @@ class M3SettlementStore:
         if len(checked) == 2:
             self._pending_records = tuple(checked)
         else:
-            self.state = replace(self.state, records=(*history, *checked))
+            self.state = replace(self.state, records=self.state.durable_records)
             self._active_attempt = None
             self._blocked = False
         return tuple(checked)
@@ -1062,9 +1155,10 @@ class M3SettlementStore:
                 or len({(b.family_id, b.trajectory_id, b.epoch_id) for b in ordered}) != 1
                 or len({b.route_id for b in ordered}) != 2):
             raise ValueError("Expected one distinct route per slot in one trajectory epoch")
-        records = self._settle([(b, query_specs[b.query_id]) for b in ordered],
-                               manifest, elapsed_action_sec, origin, attempt_id,
-                               recover_p2b=recover_p2b)
+        with self._publishing_pair():
+            records = self._settle([(b, query_specs[b.query_id]) for b in ordered],
+                                   manifest, elapsed_action_sec, origin, attempt_id,
+                                   recover_p2b=recover_p2b)
         if not defer_completion:
             self.record_terminal_completion(attempt_id, _completion_rule(records))
         return records
@@ -1110,6 +1204,31 @@ _PRE_PUBLICATION_PHASES = (
 _MODEL_PROOF = "MODEL_SELECTED_GUARD_WITH_MODEL_PROOF"
 
 
+def _earliest_publication_times(receipt, offset):
+    """Lower bounds on local and absolute clocks from separately rounded phases."""
+    phases = [receipt[k] for k in _PRE_PUBLICATION_PHASES if receipt.get(k, 0) > 0]
+    if not phases:
+        return DECISION_SLICE_SEC, offset + DECISION_SLICE_SEC
+    exact_min = Fraction(DECISION_SLICE_SEC) + sum(map(Fraction, phases))
+    # A phase can round up by half the gap to its predecessor, at most
+    # half an ULP. The gap is smaller at powers of two.
+    roundoff = sum(Fraction(ulp(nextafter(d, 0.))) for d in phases) / 2
+    lower = exact_min - roundoff
+    # An odd phase significand excludes its lower midpoint under ties-to-even.
+    # If the sum itself ties downward, the true local time must round up.
+    def rounded_minimum(bound):
+        rounded = float(bound)
+        if bound - Fraction(rounded) == Fraction(ulp(rounded)) / 2 and any(d % (2 * ulp(d)) for d in phases):
+            return nextafter(rounded, inf)
+        return rounded
+
+    local = rounded_minimum(lower)
+    # Older receipts added the epoch offset after rounding. New receipts
+    # round the exact absolute time once. Either encoding must replay.
+    absolute = min(offset + local, rounded_minimum(Fraction(offset) + lower)) if offset else local
+    return local, absolute
+
+
 def validate_action_clock_monotonicity(receipt: Row, *, epoch_id=None) -> tuple[bool, list[str]]:
     assert_zero_live_dispatch()
     default_epoch = 2 if receipt.get("epoch_action_cutoff") == EPOCH2_CUTOFF_SEC else 1
@@ -1136,17 +1255,13 @@ def validate_action_clock_monotonicity(receipt: Row, *, epoch_id=None) -> tuple[
         # Selection consumes its fixed slice, regardless of actual_select_sec.
         # A public row may omit preflight and install, so this is a lower bound.
         try:
-            # Match the store's order of operations exactly: first form local
-            # elapsed seconds, then add the epoch offset once to each reading.
             offset = EPOCH2_START_SEC if epoch == 2 else 0.
-            local_min = fsum([DECISION_SLICE_SEC,
-                              *(receipt.get(k, 0) for k in _PRE_PUBLICATION_PHASES)])
-            earliest = offset + local_min
+            local_min, earliest = _earliest_publication_times(receipt, offset)
             if any(t < earliest for t in observed):
                 reasons.append("CLOCK_BEFORE_PUBLICATION")
             if "wall_seconds" in receipt:
                 end = offset + receipt["wall_seconds"]
-                if earliest > end or any(t > end for t in observed):
+                if local_min > receipt["wall_seconds"] or any(t > end for t in observed):
                     reasons.append("CLOCK_EXCEEDS_WALL_TIME")
         except OverflowError:
             reasons.append("NON_FINITE_CLOCK")
@@ -1470,12 +1585,12 @@ _PUBLIC_ACTION_FIELDS = tuple("""
 """.split())
 
 
-def project_public_action_row(row: Row) -> dict:
-    """Project available §7.3 primary fields, folding private checks into their attestations."""
+def project_public_action_row(row: Row, *, epoch_id=1) -> dict:
+    """Project §7.3 action fields, folding private checks into their attestations."""
     assert_zero_live_dispatch()
     inputs = classification_inputs(row)
     public = {k: inputs[k] for k in _PUBLIC_ACTION_FIELDS if k in inputs}
-    public["runtime_invariance_ok"] = not _runtime_violations(inputs, epoch_id=1)
+    public["runtime_invariance_ok"] = not _runtime_violations(inputs, epoch_id=epoch_id)
     public["provider_usage_valid"] = (
         inputs.get("provider_usage_valid") is True and _accounting_valid(inputs))
     if inputs.get("infra_error"):
@@ -1489,8 +1604,9 @@ def project_public_action_row(row: Row) -> dict:
     return public
 
 
-def classify_public_action_row(row: Row, *, query_specs) -> dict:
-    """Recompute §5.3 from primary_actions_384.json and the independent slot bindings.
+def classify_public_action_row(row: Row, *, query_specs, is_primary=True,
+                               epoch_action_cutoff=PRIMARY_DEADLINE_SEC, prior_paid_queries=frozenset()) -> dict:
+    """Recompute §5.3 using independent slot bindings and optional sequential context.
 
     The custodian's runtime_invariance_ok includes the distinct-thread check.
     Only this public entry point can use that attestation in place of host evidence.
@@ -1498,7 +1614,9 @@ def classify_public_action_row(row: Row, *, query_specs) -> dict:
     assert_zero_live_dispatch()
     if "thread_id" in row or "shared_thread_id" in row:
         raise ValueError("Unexpected private thread evidence in public action")
-    return classify_action_receipt(dict(row, shared_thread_id=False), query_specs=query_specs)
+    return classify_action_receipt(
+        dict(row, shared_thread_id=False), query_specs=query_specs, is_primary=is_primary,
+        epoch_action_cutoff=epoch_action_cutoff, prior_paid_queries=prior_paid_queries)
 
 
 def build_blind_pause_report(stage_id, scheduled_calls, classified_receipts: Iterable[Row]):

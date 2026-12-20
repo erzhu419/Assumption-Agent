@@ -142,22 +142,52 @@ def _binding_args(receipt, artifacts):
 
 @pytest.mark.parametrize("code,diagnostic,timed_out,reason", [
     (1, "<stdin>:4:1: error: type mismatch", False, "lean_rejected"),
+    (1, "<stdin>:4:1: error: unknown identifier 'heartbeat_bound'", False, "lean_rejected"),
+    (1, "<stdin>:4:1: error: type mismatch\n  panic x\nhas type\n  Nat", False, "lean_rejected"),
+    (1, "<stdin>:4:1: error: unknown identifier 'maximum number of heartbeats'", False, "lean_rejected"),
+    (1, "<stdin>:4:1: error: unsolved goals\nheartbeat_limit : Nat\npanic x : Nat\nkilled : Bool\n⊢ False",
+     False, "lean_rejected"),
+    (1, "<stdin>:4:1: error: (deterministic) timeout at 'whnf', maximum number of heartbeats "
+     "(200000) has been reached", False, "timeout"),
     (-9, "", True, "timeout"),
     (-9, "", False, "lean_infra_error"),
     (137, "<stdin>:4:1: error: type mismatch", False, "lean_infra_error"),
     (1, "", False, "lean_infra_error"),
     (1, "unstructured failure", False, "lean_infra_error"),
-    *[(1, "<stdin>:4:1: error: type mismatch\n" + " " * 4096 + cause, False, "lean_infra_error")
-      for cause in ("bwrap:", "sandbox", "PANIC", "killed", "out of memory", "segmentation fault")],
+    (1, "<stdin>:4:1: error:   \n⊢ False", False, "lean_infra_error"),
+    *[(1, "<stdin>:4:1: error: " + cause, False, "lean_infra_error")
+      for cause in ("unknown module prefix 'Foo'", "unknown package 'Foo'", "invalid import",
+                    "object file 'Foo.olean' does not exist", "INTERNAL PANIC", "bad_alloc",
+                    "out of memory", "fatal error")],
+    *[(1, "<stdin>:4:1: error: type mismatch\n  " + "x" * 4096 + "\n" + cause, False, "lean_infra_error")
+      for cause in ("bwrap:", "sandbox", "PANIC at test", "killed", "out of memory", "segmentation fault",
+                    "core dumped", "bus error", "SIGKILL", "SIGSEGV", "SIGABRT", "SIGTERM",
+                    "INTERNAL PANIC", "std::bad_alloc")],
 ])
 def test_private_lean_exit_requires_evidenced_rejection(monkeypatch, code, diagnostic, timed_out, reason):
     result = kernel._Result(code, diagnostic, "", timed_out)
     monkeypatch.setattr(kernel, "_run", lambda *_: result)
     for receipt in (m3._decode(result, "test", (), ()), m3._private_v2_replay("#bprrBegin\n", 1.)):
         assert not receipt["ok"] and receipt["reason"] == reason
-        assert receipt["exit_code"] == code and receipt["timed_out"] is timed_out
+        assert receipt["exit_code"] == code and receipt["timed_out"] is (reason == "timeout")
         assert receipt.get("infra_error", False) is (reason == "lean_infra_error")
         assert m3.lean_infra_error({"receipt": receipt}) is (reason == "lean_infra_error")
+
+
+@pytest.mark.parametrize("expression", ["oom", "panic", "sandbox", "killed", "heartbeat"])
+def test_diagnostic_only_receipt_preserves_lean_indentation(expression):
+    diagnostic = (f"<stdin>:4:1: error: type mismatch\n  {expression}\nhas type\n  Nat : Type\n"
+                  "but is expected to have type\n  Bool : Type")
+    assert not m3.lean_infra_error(dict(exit_code=1, diagnostic=diagnostic))
+    assert m3.lean_infra_error(dict(exit_code=1, diagnostic=diagnostic + "\nINTERNAL PANIC"))
+
+
+@pytest.mark.parametrize("code,stderr", [(137, ""), (1, "bwrap: failed"), (1, "INTERNAL PANIC")])
+def test_heartbeat_diagnostic_does_not_mask_process_failure(code, stderr):
+    stdout = "<stdin>:4:1: error: (deterministic) timeout at 'whnf', maximum number of heartbeats reached"
+    receipt = m3._decode(kernel._Result(code, stdout, stderr, False), "test", (), ())
+    assert receipt["reason"] == "lean_infra_error" and receipt["infra_error"]
+    assert not receipt["timed_out"]
 
 
 @pytest.mark.parametrize("interrupted", range(1, 17))
@@ -925,3 +955,26 @@ def test_application_mismatch_requires_named_argument_at_token(column, argument,
     receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
                    exit_code=1, diagnostic=diagnostic, proof_start_line=7)
     assert m3._attributed(receipt, body, (2, 2, 2, 25), ("viaRepair",)) is passed
+
+
+@pytest.mark.parametrize("expr", ["oom", "panic", "sandbox", "killed", "heartbeat"])
+def test_located_type_mismatch_on_stderr_stays_lean_rejected(expr):
+    stderr = (f"<stdin>:4:1: error: type mismatch\n  {expr}\nhas type\n  Nat : Type\n"
+              "but is expected to have type\n  Bool : Type\n")
+    res = m3.kernel._Result(1, "", stderr, False)
+    rec = m3._decode(res, "nonce", (), ())
+    assert rec["reason"] == "lean_rejected" and not rec["infra_error"] and not rec["timed_out"]
+
+
+@pytest.mark.parametrize("stderr", [
+    "LLVM ERROR: out of memory\n",
+    "libc++abi: terminating due to uncaught exception of type std::bad_alloc: std::bad_alloc\n",
+])
+@pytest.mark.parametrize("stdout", [
+    "<stdin>:4:1: error: unknown identifier 'step_bound'\n",
+    "<stdin>:4:1: error: (deterministic) timeout at 'whnf', maximum number of heartbeats (200000) has been reached\n",
+])
+def test_prefixed_runtime_stderr_takes_infra_precedence(stdout, stderr):
+    res = m3.kernel._Result(1, stdout, stderr, False)
+    rec = m3._decode(res, "nonce", (), ())
+    assert rec["reason"] == "lean_infra_error" and rec["infra_error"] and not rec["timed_out"]

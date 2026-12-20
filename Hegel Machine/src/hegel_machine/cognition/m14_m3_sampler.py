@@ -783,8 +783,8 @@ def _frame_registries(configs):
                 identity = module, digest, count
                 if clients.setdefault(name, identity) != identity:
                     raise ValueError("Inconsistent client expected_type_digest")
-    for _, name in originals:
-        if declarations[name][1] < len(direct_clients[name]):
+    for name, known in direct_clients.items():
+        if declarations[name][1] < len(known):
             raise ValueError("fan_in below distinct direct client count")
     return MappingProxyType(clients)
 

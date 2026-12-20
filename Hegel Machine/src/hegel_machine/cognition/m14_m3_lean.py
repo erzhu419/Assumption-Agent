@@ -230,11 +230,55 @@ def verify_cut_original_absence(
 
 
 _ERROR = re.compile(r"^<stdin>:(\d+):(\d+): error: (.*)$", re.MULTILINE)
-_INFRA_DIAGNOSTIC = re.compile(
-    r"bwrap:|sandbox|panic|killed|out of memory|\boom\b|segmentation fault|"
-    r"out of stack|stack overflow|interrupted|heartbeat|fatal error|"
-    r"\bsig(?:kill|segv|abrt|term)\b|core dumped|bus error|bad_alloc|"
-    r"unknown module|unknown package|import error|invalid import|object file", re.IGNORECASE)
+_RUNTIME_FAILURE = (
+    r"internal panic|out of memory|oom|out of stack|stack overflow|"
+    r"fatal error|(?:std::)?bad_alloc|segmentation fault|core dumped|bus error")
+_INFRA_HEADER = re.compile(
+    rf"bwrap:|(?:unknown module|unknown package|import error|invalid import|object file|panic|{_RUNTIME_FAILURE})\b",
+    re.IGNORECASE)
+_PROCESS_LINE = re.compile(
+    rf"(?:(?:stderr|lean|error):\s*)?(?:bwrap:|(?:{_RUNTIME_FAILURE}|sig(?:kill|segv|abrt|term))\b|"
+    r"(?-i:PANIC)\b|(?:panic|sandbox|killed|interrupted)(?=$|[:!]| (?:at|by|error|failure|process)\b| \(core dumped\)))",
+    re.IGNORECASE)
+_RUNTIME_SEARCH = re.compile(
+    r"(?:^|\b)(?:bwrap:|llvm error:|libc\+\+abi:|internal panic\b|out of memory\b|"
+    r"(?:std::)?bad_alloc\b|segmentation fault\b|core dumped\b|bus error\b|"
+    r"out of stack\b|stack overflow\b|fatal error\b|sig(?:kill|segv|abrt|term)\b)",
+    re.IGNORECASE)
+_GOAL_BINDERS = re.compile(r"(?:[^\s:]+\s+)+:")
+_HEARTBEAT_TIMEOUT = re.compile(r"\(deterministic\) timeout at .*maximum number of heartbeats\b")
+
+
+def _diagnostic_evidence(stdout: str, stderr: str = "") -> str | None:
+    """Read Lean error headers and standalone process reports, ignoring proof text."""
+    evidence = None
+    for stream, is_stderr in ((stdout, False), (stderr, True)):
+        in_located = False
+        for line in stream.splitlines():
+            located = _ERROR.fullmatch(line)
+            if located:
+                in_located = True
+                header = located[3].strip()
+                if _INFRA_HEADER.match(header):
+                    return "lean_infra_error"
+                if _HEARTBEAT_TIMEOUT.match(header):
+                    evidence = "timeout"
+                elif header and evidence is None:
+                    evidence = "lean_rejected"
+                continue
+            indented = bool(line) and line[0].isspace()
+            if in_located and indented:
+                # Lean indents printed terms/goals inside a located diagnostic on either stream.
+                continue
+            text = line.strip() if is_stderr else line.rstrip()
+            if not text:
+                continue
+            if not indented:
+                in_located = False
+            if not _GOAL_BINDERS.match(text) and (
+                    _PROCESS_LINE.match(text) or (not indented and _RUNTIME_SEARCH.search(text))):
+                return "lean_infra_error"
+    return evidence
 
 
 def lean_infra_error(receipt: Mapping) -> bool:
@@ -244,26 +288,36 @@ def lean_infra_error(receipt: Mapping) -> bool:
     nested = receipt.get("receipt")
     if nested is not None and lean_infra_error(nested):
         return True
+    evidence = _diagnostic_evidence(receipt.get("diagnostic", ""))
+    if evidence == "lean_infra_error":
+        return True
     if receipt.get("timed_out"):
         return False
     code = receipt.get("exit_code")
-    diagnostic = receipt.get("diagnostic", "")
-    if (code is not None and code not in (0, 1)) or _INFRA_DIAGNOSTIC.search(diagnostic):
+    if code is not None and code not in (0, 1):
         return True
     if code == 1 or (nested is None and receipt.get("reason") == "lean_rejected"):
-        return (type(code) is not int or code != 1
-                or not any(m[3].strip() for m in _ERROR.finditer(diagnostic)))
+        return type(code) is not int or code != 1 or evidence is None
     return False
 
 
 def _process_failure(result: kernel._Result, nonce: str) -> dict:
     """Preserve the exit status and inspect all diagnostics before any truncation."""
+    evidence = _diagnostic_evidence(result.stdout, result.stderr)
+    timed_out = bool(result.timed_out or (result.code == 1 and evidence == "timeout"))
+    infra_error = (evidence == "lean_infra_error"
+                   or (not timed_out and (result.code != 1 or evidence is None)))
     failure = kernel._receipt(result, nonce)
-    failure.update(exit_code=result.code, timed_out=result.timed_out,
-                   diagnostic=result.stdout + result.stderr)
-    failure["infra_error"] = lean_infra_error(failure)
-    if failure["infra_error"]:
+    diagnostic = "\n".join(filter(None, (result.stdout, result.stderr)))
+    if infra_error:
         failure["reason"] = "lean_infra_error"
+    elif timed_out:
+        failure["reason"] = "timeout"
+    elif failure["timed_out"]:
+        # V2 also matches heartbeat phrases embedded in ordinary Lean messages.
+        failure["reason"] = "lean_rejected"
+    failure.update(exit_code=result.code, timed_out=timed_out and not infra_error,
+                   infra_error=infra_error, diagnostic=diagnostic)
     return failure
 
 
@@ -351,9 +405,10 @@ def verify_m3_positive_multi(
                    proof_start_line=start)
     if not receipt["ok"]:
         # Disabled controls need complete, untruncated errors and a normal Lean exit.
-        receipt.update(exit_code=result.code, diagnostic=result.stdout + "".join(
-            line for line in result.stderr.splitlines(True)
-            if not line.startswith((_ABSENT, _TARGET, _REPLAY))))
+        if result.ok:
+            receipt.update(exit_code=result.code, diagnostic=result.stdout + "".join(
+                line for line in result.stderr.splitlines(True)
+                if not line.startswith((_ABSENT, _TARGET, _REPLAY))))
         return False, None, receipt
     if originals and not l5_quarantine_verified(receipt, originals):
         return False, None, dict(receipt, ok=False, reason="BPRR_M3_LEAKED_ORIGINAL",

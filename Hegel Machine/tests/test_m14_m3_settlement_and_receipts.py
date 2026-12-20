@@ -842,19 +842,85 @@ def test_interrupted_halt_after_full_publication_never_grants_authority(dirs, ru
     for handle in (store, m3.M3SettlementStore(*dirs, expected_routes=slots,
                                                 route_registry=store.route_registry)):
         state = handle.state
+        assert state == store.state
         assert state.status == TxState.UNRESOLVED and state.paid_queries == {}
         assert state.published_routes == () and sum(r.paid_amount for r in state.records) == 0
         assert [r.t_complete for r in state.records] == [2., 4.]
         assert state.blocks_confirmation and state.blocks_redispatch
+        assert not state.action_scoring_authorized
+        assert [r.paid_amount for r in state.durable_records] == [14., 10.]
+        assert state.durable_published_routes == {b.route_id for b in slots}
         with pytest.raises(JournalConflictError):
             handle.record_terminal_completion(attempt, Rule.RULE_9_INSTALLED_PAID_COMPLETED)
         with pytest.raises(JournalConflictError):
             _dispatch(handle, "B", slots[0].trajectory_id)
 
 
+@pytest.mark.parametrize("event,occurrence,finished", [
+    ("P2b.after_replace", 1, 1), ("P2b.after_dir_fsync", 1, 1),
+    ("P2b.after_replace", 2, 2), ("P2b.after_dir_fsync", 2, 2),
+    ("complete.primary.before_write", 1, 2), (None, 0, 2),
+])
+def test_durable_pair_history_is_independent_of_action_completion(dirs, event, occurrence, finished):
+    seen = Counter()
+
+    def interrupt(point):
+        seen[point] += 1
+        if point == event and seen[point] == occurrence:
+            raise _Interrupted(point)
+
+    store = m3.M3SettlementStore(*dirs, clock=iter((0., 1., 2., 3., 4.)).__next__, crash_hook=interrupt)
+    attempt, slots, specs, manifest = _publication_pair(store, primary=True)
+
+    def reopen():
+        return m3.M3SettlementStore(*dirs, route_registry=store.route_registry, expected_routes=slots).state
+
+    def publish():
+        pair = store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt,
+                                         defer_completion=True)
+        assert store.state == reopen()
+        assert store.state.durable_records == pair
+        assert not store.state.action_scoring_authorized and not store.paid_queries
+        store.record_terminal_completion(attempt, Rule.RULE_9_INSTALLED_PAID_COMPLETED)
+
+    complete = event is None
+    if complete:
+        publish()
+    else:
+        with pytest.raises(_Interrupted, match=event):
+            publish()
+
+    expected = []
+    for index, slot in enumerate(slots):
+        if index >= finished:
+            expected.append(m3.M3SettlementRecord(slot))
+            continue
+        key = m3._route_key(slot)
+        for kind in ("payload", "receipt"):
+            data = (dirs[0] / key / f"{kind}.primary.json").read_bytes()
+            assert data == (dirs[1] / key / f"{kind}.mirror.json").read_bytes()
+        receipt = json.loads(data)
+        expected.append(m3.M3SettlementRecord(
+            slot, (2., 4.)[index], Disposition.PAID_TIMELY, (14., 10.)[index],
+            receipt["payload_sha256"], receipt["receipt_sha256"]))
+    for _ in range(2):
+        state = reopen()
+        assert state == store.state
+        assert state.durable_records == tuple(expected)
+        assert state.durable_published_routes == frozenset(b.route_id for b in slots[:finished])
+        assert state.durable_paid_queries == {r.bound.query_id: r.t_complete for r in expected[:finished]}
+        assert state.action_scoring_authorized is complete
+        assert state.status == (TxState.COMMITTED if complete else TxState.UNRESOLVED)
+        assert state.blocks_confirmation == state.blocks_redispatch == (not complete)
+        assert state.records == (tuple(expected) if complete else tuple(
+            replace(r, disposition=Disposition.UNRESOLVED, paid_amount=0.) for r in expected))
+        assert state.paid_queries == (state.durable_paid_queries if complete else {})
+        assert state.published_routes == (state.durable_published_routes if complete else ())
+
+
 @pytest.mark.parametrize("side", ["primary", "mirror"])
 @pytest.mark.parametrize("boundary", [
-    "before_write", "after_file_fsync", "after_replace", "after_dir_fsync"])
+    "before_write", "after_write", "after_file_fsync", "after_replace", "after_dir_fsync"])
 def test_terminal_completion_must_survive_in_both_stores(dirs, side, boundary):
     store = m3.M3SettlementStore(*dirs, clock=iter((0, 1, 2, 3, 4)).__next__,
                                  crash_hook=_interrupt_at(f"complete.{side}.{boundary}"))
@@ -864,10 +930,57 @@ def test_terminal_completion_must_survive_in_both_stores(dirs, side, boundary):
     committed = side == "mirror" and boundary in ("after_replace", "after_dir_fsync")
     for _ in range(2):
         state = m3.M3SettlementStore(*dirs, expected_routes=slots, route_registry=store.route_registry).state
+        assert state == store.state
+        assert state.action_scoring_authorized is committed
+        assert [r.paid_amount for r in state.durable_records] == [14., 10.]
         assert [r.t_complete for r in state.records] == [2., 4.]
         assert state.status == (TxState.COMMITTED if committed else TxState.UNRESOLVED)
         assert sum(r.paid_amount for r in state.records) == (24 if committed else 0)
         assert state.blocks_redispatch == state.blocks_confirmation == (not committed)
+
+
+@pytest.mark.parametrize("side", ["primary", "mirror"])
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_loss_of_completion_revokes_credit_but_preserves_p2b(dirs, side, damage):
+    store = m3.M3SettlementStore(*dirs, clock=iter((0., 1., 2., 3., 4.)).__next__)
+    attempt, slots, specs, manifest = _publication_pair(store, primary=True)
+    pair = store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    directory = dirs[0] if side == "primary" else dirs[1]
+    path = next(directory.glob(f"*/complete.{side}.json"))
+    if damage == "missing":
+        path.unlink()
+    else:
+        path.write_bytes(b"{}")
+    for _ in range(2):
+        state = m3.M3SettlementStore(*dirs, expected_routes=slots, route_registry=store.route_registry).state
+        assert state.durable_records == pair and state.durable_paid_queries == store.paid_queries
+        assert state.status == TxState.UNRESOLVED and not state.action_scoring_authorized
+        assert state.paid_queries == {} and state.published_routes == ()
+        assert not sum(r.paid_amount for r in state.records)
+        assert [r.t_complete for r in state.records] == [2., 4.]
+        assert state.blocks_redispatch and state.blocks_confirmation
+
+
+def test_p2a_only_second_slot_recovers_time_without_disposition(dirs):
+    seen = Counter()
+
+    def interrupt(point):
+        seen[point] += 1
+        if point == "P2b.before_write" and seen[point] == 2:
+            raise _Interrupted(point)
+
+    store = m3.M3SettlementStore(*dirs, clock=iter((0., 1., 2., 3.)).__next__, crash_hook=interrupt)
+    attempt, slots, specs, manifest = _publication_pair(store, primary=True)
+    with pytest.raises(_Interrupted):
+        store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    state = m3.M3SettlementStore(*dirs, expected_routes=slots, route_registry=store.route_registry).state
+    assert state == store.state and not state.action_scoring_authorized
+    assert [r.t_complete for r in state.durable_records] == [2., 4.]
+    assert [r.paid_amount for r in state.durable_records] == [14., 0.]
+    assert state.durable_records[1] == state.records[1]
+    assert state.durable_records[1].disposition == Disposition.UNRESOLVED
+    assert state.durable_published_routes == {slots[0].route_id}
+    assert not state.paid_queries and state.blocks_redispatch and state.blocks_confirmation
 
 
 def test_interrupted_mirror_halt_write_revokes_original_store(dirs):
@@ -904,6 +1017,28 @@ def test_interrupted_dispatch_preserves_verified_committed_prefix(dirs):
         _dispatch(m3.M3SettlementStore(*dirs), "C")
 
 
+@pytest.mark.parametrize("boundary", ["halt.primary.after_file_fsync", "halt.primary.after_replace"])
+def test_interrupted_pre_intent_halt_preserves_committed_epoch(dirs, boundary):
+    store = m3.M3SettlementStore(*dirs, clock=iter([0, 1, 2, 3, 4]).__next__,
+                                 crash_hook=_interrupt_at(boundary))
+    attempt, slots, specs, manifest = _publication_pair(store)
+    committed = store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    assert [r.paid_amount for r in committed] == [6., 6.]
+    pending = _dispatch(store, "B")
+    with pytest.raises(_Interrupted, match=boundary):
+        store.record_terminal_halt(pending, Rule.RULE_10_RESIDUAL_FAIL_CLOSED_HALT, "pre-intent halt")
+
+    for handle in (store, m3.M3SettlementStore(*dirs, route_registry=store.route_registry)):
+        state = handle.state
+        assert state.status == TxState.UNRESOLVED and not state.action_scoring_authorized
+        assert state.blocks_confirmation and state.blocks_redispatch
+        assert state.records == state.durable_records == committed
+        assert state.paid_queries == {"q_F1_A1": 2., "q_F1_A2": 4.}
+        assert state.published_routes == {b.route_id for b in slots}
+        with pytest.raises(JournalConflictError):
+            _dispatch(handle, "C")
+
+
 @pytest.mark.parametrize("last,reason", [
     (2, "CLOCK_MONOTONICITY_VIOLATION"), (float("nan"), "NON_FINITE_CLOCK"),
     (float("inf"), "NON_FINITE_CLOCK"),
@@ -916,6 +1051,8 @@ def test_clock_violation_after_second_p2b_propagates_and_retains_evidence(dirs, 
     store.record_terminal_halt(attempt, Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT, reason)
     state = m3.recover_settlement_state(*dirs)
     assert state == store.state and state.blocks_confirmation and not state.paid_queries
+    assert not state.action_scoring_authorized
+    assert [r.paid_amount for r in state.durable_records] == [14., 10.]
     assert [r.t_complete for r in state.records] == [2.0, 4.0]
     assert len(list(dirs[1].glob("*/receipt.mirror.json"))) == 2
     result = _assert_rule(_installed(runtime_invariance_ok=False, violations=[reason]),
@@ -1165,8 +1302,9 @@ def test_regime_3a_clean_survivor_paid_once_and_duplicate_charged(dirs, epoch):
     assert m3.recover_settlement_state(*dirs) == initial.state
     writes = []
     store = m3.M3SettlementStore(*dirs, clock=iter([0, 598.9, 599.1, 599.2, 600]).__next__,
-                                 crash_hook=writes.append)
+                                 crash_hook=writes.append, route_registry=initial.route_registry)
     manifest = _manifest(epoch, ("route_B", q), ("route_B2", _query("q_B", 6)), register=store)
+    assert set(store.route_registry) == {clean.bound.route_id, *(r.route_id for r in manifest.routes)}
     slots = [_bind(manifest, "route_B2", 1), _bind(manifest, "route_B", 0)]
     dup, other = store.settle_action_slots(
         slots, {"q_surv": q, "q_B": _query("q_B", 6)}, manifest=manifest,
@@ -1179,7 +1317,38 @@ def test_regime_3a_clean_survivor_paid_once_and_duplicate_charged(dirs, epoch):
     assert store.paid_queries == {"q_surv": 0.0}
     assert store.published_routes == {_route("route_surv_clean", q)}
     assert store.state.records == (clean, dup, other)
+    assert store.state.durable_records == (clean, dup, other)
+    assert store.state.durable_paid_queries == {"q_surv": 0.0}
+    assert store.state.durable_published_routes == {_route("route_surv_clean", q)}
     assert m3.recover_settlement_state(*dirs) == store.state
+
+
+@pytest.mark.parametrize("deadline,expired", [
+    (600., Disposition.EXPIRED_QUERY_DEADLINE), (1201., Disposition.EXPIRED_EPOCH_CUTOFF),
+])
+def test_pending_and_halted_pair_preserves_unpaid_history(dirs, deadline, expired):
+    store = m3.M3SettlementStore(*dirs, clock=iter((0, 0, 0, 0, 1, 2, 600, 601)).__next__)
+    survivor, other = _query("q_surv"), _query("q_B", 6, deadline)
+    clean = store.commit_regime_3a_initial_clean_route(
+        family_id="F1", trajectory_id=_WORLD, query_binding=survivor,
+        clean_artifact=_artifact("U_clean", "clean-v1"), expected_clean_decl_name="U_clean",
+        client_goal_digest=survivor.expected_type_digest, manifest=_manifest(0, ("route_surv_clean", survivor)))
+    manifest = _manifest(1, ("route_B", survivor), ("route_B2", other), register=store)
+    slots = [_bind(manifest, "route_B"), _bind(manifest, "route_B2", 1)]
+    attempt = _dispatch(store, "B")
+    pair = store.settle_action_slots(slots, {"q_surv": survivor, "q_B": other}, manifest=manifest,
+                                     attempt_id=attempt, defer_completion=True)
+    assert [r.disposition for r in pair] == [Disposition.DUPLICATE_ALREADY_PAID, expired]
+    for halt in (False, True):
+        if halt:
+            store.record_terminal_halt(attempt, Rule.RULE_10_RESIDUAL_FAIL_CLOSED_HALT, "late halt")
+        state = m3.M3SettlementStore(*dirs, route_registry=store.route_registry).state
+        assert state == store.state and state.durable_records == (clean, *pair)
+        assert state.durable_paid_queries == {"q_surv": 0.}
+        assert state.durable_published_routes == {clean.bound.route_id}
+        assert not state.action_scoring_authorized and state.blocks_confirmation and state.blocks_redispatch
+        assert state.paid_queries == {} and state.published_routes == ()
+        assert all(r.disposition == Disposition.UNRESOLVED and r.paid_amount == 0 for r in state.records)
 
 
 @pytest.mark.parametrize("short_first", [True, False])
@@ -1225,6 +1394,22 @@ def test_exact_inclusive_deadline_and_epoch_edges(dirs, epoch, deadline, late, e
     assert record.disposition == (late if epsilon else Disposition.PAID_TIMELY)
     assert record.paid_amount == (0 if epsilon else 7)
     assert store.published_routes == (set() if epsilon else {_route("route", q)})
+    assert m3.recover_settlement_state(*dirs) == store.state
+
+
+@pytest.mark.parametrize("epoch,deadline", [(1, 13.5), (1, 600.), (2, 614.5), (2, 1201.)])
+def test_external_clock_overrun_cannot_round_back_to_deadline(dirs, epoch, deadline):
+    offset = 601. if epoch == 2 else 0.
+    # Subtracting this origin adds less than half an ULP at the deadline.
+    end = deadline - offset
+    store = m3.M3SettlementStore(*dirs, clock=iter([1. - 2**-53, end, end]).__next__)
+    q = _query("q", 7, deadline)
+    manifest = _manifest(epoch, ("route", q), register=store)
+    record = store.settle_route(_bind(manifest, "route"), q, manifest=manifest,
+                                attempt_id=_dispatch(store))
+    assert record.t_complete == nextafter(deadline, float("inf"))
+    assert record.disposition == Disposition.EXPIRED_QUERY_DEADLINE and record.paid_amount == 0.
+    assert store.t_action >= record.t_complete - offset
     assert m3.recover_settlement_state(*dirs) == store.state
 
 
@@ -1383,8 +1568,8 @@ def test_direct_regime_1a_route_a_requires_exact_frozen_role_and_support(dirs, c
 
 
 @pytest.mark.parametrize("change", [
-    "support", "missing", "query", "branch", "answer", "second_support", "second_answer", "second_branch",
-    "repairs", "second_repairs",
+    "support", "missing", "query", "branch", "answer", "repairs",
+    "second_support", "second_missing", "second_answer", "second_branch", "second_repairs",
 ])
 def test_regime_1a_reopen_checks_entire_frozen_registry_before_payment(dirs, change):
     from hegel_machine.cognition import m14_m3_runner as runner
@@ -1399,22 +1584,32 @@ def test_regime_1a_reopen_checks_entire_frozen_registry_before_payment(dirs, cha
     assert m3.M3SettlementStore(*dirs, route_registry=registry).state == store.state
     route = family.routes("A")[int(change.startswith("second_"))]
     entry = registry.pop(route.route_id)
-    if change != "missing":
+    field = change.removeprefix("second_")
+    if field != "missing":
         fields = {
             "support": dict(expected_support_artifact_ids=("a" * 64, "b" * 64)),
             "query": dict(query_id="q_B"),
             "branch": dict(expected_branch="Or.inr"),
             "answer": dict(answer_decl="c_B1"),
             "repairs": dict(required_repair_decls=("m3_decl_S001_B",)),
-        }[change.removeprefix("second_")]
+        }[field]
         registry[route.route_id] = replace(entry, **fields)
     reopened = m3.M3SettlementStore(*dirs, route_registry=registry)
+    delayed = m3.M3SettlementStore(*dirs)
+    delayed.register_routes(registry)
     state = reopened.state
+    assert delayed.state == state and state.registry_conflict
     assert state.status == TxState.UNRESOLVED and state.blocks_confirmation and state.blocks_redispatch
     assert state.paid_queries == {} and state.published_routes == ()
     assert [r.t_complete for r in state.records] == [2., 4.]
     assert all(r.disposition == Disposition.UNRESOLVED and r.paid_amount == 0 for r in state.records)
+    assert not state.action_scoring_authorized and state.durable_records == state.records
+    assert not state.durable_paid_queries and not state.durable_published_routes
     assert m3.recover_settlement_state(*dirs, route_registry=registry) == state
+    for handle in (reopened, delayed):
+        with pytest.raises(JournalConflictError, match="blocks dispatch"):
+            handle.record_attempt_dispatch("attempt_B", family.family_id, family.world_id(family.arm),
+                                           f"m3_decl_{family.family_id}_B")
 
 
 def test_registry_binds_conjunctive_order_and_complete_route_entry(dirs):
@@ -1671,6 +1866,7 @@ def test_recovery_directory_fsync_failure_cannot_activate_route(dirs, monkeypatc
     state = m3.recover_settlement_state(*dirs)
     assert state.blocks_confirmation and state.blocks_redispatch
     assert not state.paid_queries and not state.published_routes
+    assert state.durable_records == state.records and not state.durable_published_routes
     (recovered,) = state.records
     assert recovered.disposition == Disposition.UNRESOLVED and recovered.paid_amount == 0.0
     assert recovered.t_complete == original.t_complete == 1.0
@@ -1712,6 +1908,18 @@ def test_completion_must_fit_observed_phase_and_action_durations():
     assert m3.validate_action_clock_monotonicity(event) == (True, [])
     event["pub_slot_0_complete_sec"] = nextafter(601. + wall, 0.)
     assert not m3.validate_action_clock_monotonicity(event)[0]
+
+
+@pytest.mark.parametrize("phases", [
+    dict(verification_sec=12.1),  # The midpoint below 12.1 rounds to its even predecessor.
+    dict(transport_sec=10., postflight_quota_sec=.1, verification_sec=2.),
+])
+def test_phase_roundoff_cannot_hide_early_slot_or_wall(phases):
+    halt = Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT
+    early = nextafter(13.1, 0.)
+    _assert_rule(_rejected(**phases, wall_seconds=13.1), Rule.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED, 0.)
+    _assert_rule(_rejected(**phases, wall_seconds=early), halt)
+    _assert_rule(_installed(**phases, pub_slot_0_complete_sec=early), halt)
 
 
 def test_dispatch_counts_required_for_classification_and_pause():
@@ -1823,6 +2031,9 @@ def test_register_routes_after_reopen_revokes_conflicting_on_disk_records(dirs):
     assert reopened.state.blocks_confirmation and reopened.state.blocks_redispatch
     assert reopened.paid_queries == {} and not reopened.published_routes
     assert [r.t_complete for r in reopened.state.records] == [2.0, 4.0]
+    assert reopened.state.durable_records == reopened.state.records
+    assert not reopened.state.durable_published_routes and not reopened.state.durable_paid_queries
+    assert reopened.state == m3.M3SettlementStore(*dirs, route_registry=wrong).state
 
 
 @pytest.mark.parametrize("delta,expected", [
@@ -1845,3 +2056,25 @@ def test_public_projection_preserves_infra_error_and_revoked_zero_payment(delta,
     assert set(public).issubset(m3._PUBLIC_ACTION_FIELDS)
     replay = m3.classify_public_action_row(public, query_specs=PRIMARY_SPECS)
     assert replay["rule_class"] == expected and replay["scored_utility"] is None and replay["halt_study"] is True
+
+
+@pytest.mark.parametrize("boundary", ["halt.primary.after_file_fsync", "halt.primary.after_replace"])
+def test_interrupted_halt_with_single_intent_matches_cold_recovery(dirs, boundary):
+    store = m3.M3SettlementStore(*dirs, clock=iter([0., 1., 2., 3., 4.]).__next__)
+    attempt, slots, specs, manifest = _publication_pair(store)
+    store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    attempt_b = _dispatch(store, "B")
+    q_b = _query("q_F1_B1", 6, 1201, _WORLD)
+    m_b = _manifest(2, ("B1", q_b), register=store)
+    store.begin_publication_intent(attempt_b, _bind(m_b, "B1"))
+    store._hook = _interrupt_at(boundary)
+    with pytest.raises(_Interrupted):
+        store.record_terminal_halt(attempt_b, Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT, "one-intent halt")
+    reopened = m3.M3SettlementStore(*dirs, route_registry=store.route_registry).state
+    assert [r.paid_amount for r in store.state.records] == [0.0, 0.0, 0.0]
+    assert [r.paid_amount for r in reopened.records] == [0.0, 0.0, 0.0]
+    assert [r.paid_amount for r in store.state.durable_records] == [6.0, 6.0, 0.0]
+    assert [r.paid_amount for r in reopened.durable_records] == [6.0, 6.0, 0.0]
+    assert not store.state.action_scoring_authorized and not reopened.action_scoring_authorized
+    assert store.state.blocks_confirmation and store.state.blocks_redispatch
+    assert reopened.blocks_confirmation and reopened.blocks_redispatch
