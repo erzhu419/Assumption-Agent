@@ -387,4 +387,5 @@ def perturb_gt_features(gt_features, level, rng):
     out["lateral_closing"] = lateral if min(out["vru_lateral_gap"], out["lateral_clearance"]) < GAP_CAP else 0.
     if out["map_known"]:
         out["drivable_clearance"] += rng.normal(0., distance)
+        out["centerline_offset"] = max(0., out["centerline_offset"] + rng.normal(0., .5 * distance))
     return out

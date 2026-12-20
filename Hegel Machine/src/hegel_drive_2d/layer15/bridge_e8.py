@@ -60,9 +60,31 @@ def _folds(roots, seed):
     parents = sorted({r["parent_trip"] for r in roots if r["split"] == "train_discovery"})
     if len(parents) < 3:
         raise ValueError("Discovery, validation and bridge require three distinct parent trips")
-    shuffled = np.random.default_rng(seed).permutation(parents).tolist()
-    k = max(1, len(shuffled) // 5)
-    folds = dict(discovery=shuffled[2*k:], validation=shuffled[:k], bridge=shuffled[k:2*k])
+    rng = np.random.default_rng(seed)
+    if len(parents) < 15:
+        shuffled = rng.permutation(parents).tolist()
+        k = max(1, len(shuffled) // 5)
+        folds = dict(discovery=shuffled[2*k:], validation=shuffled[:k], bridge=shuffled[k:2*k])
+    else:
+        # Weight-balanced 5-trip blocks: 40% bridge (~22 trips) and 60% discovery+validation (~33 trips).
+        trip_weight = defaultdict(float)
+        for r in roots:
+            if r["split"] == "train_discovery":
+                trip_weight[r["parent_trip"]] += float(r["weight"])
+        ordered = sorted(parents, key=lambda p: (-trip_weight[p], p))
+        disc, val, brg = [], [], []
+        for start in range(0, len(ordered), 5):
+            block = list(ordered[start:start+5])
+            rng.shuffle(block)
+            n_b = max(1, (len(block) * 2) // 5) if len(block) >= 2 else 0
+            brg.extend(block[:n_b])
+            rem = block[n_b:]
+            if len(rem) >= 3:
+                val.append(rem[0])
+                disc.extend(rem[1:])
+            else:
+                disc.extend(rem)
+        folds = dict(discovery=disc, validation=val, bridge=brg)
     indices = {key: [i for i, r in enumerate(roots) if r["parent_trip"] in group
                      and r["split"] == "train_discovery"] for key, group in folds.items()}
     indices["calibration"] = [i for i, r in enumerate(roots) if r["split"] == "train_calibration"]
@@ -226,6 +248,8 @@ def _choices(bank, coefficients):
 _SLOTS = ("front_gap", "rear_gap", "front_speed", "rear_speed", "lateral_clearance",
           "occluder_gap", "occluder_lateral", "occluder_width", "conflict_zone_gap",
           "cross_gap", "cross_lateral", "cross_speed", "merge_gap", "merge_lateral", "merge_speed")
+_POLICY_EXPERTS = ("A", "SharedShield", "EP_boost", "EP_strong", "DAC_local",
+                   "DAC_guard", "NC_guard", "Brake_safe", "PureSim")
 _CHANNELS = {
     "GT": ("front_gap", "rear_gap", "front_speed", "rear_speed", "lateral_clearance",
            "static_occluder_gap", "dynamic_occluder_gap", "centerline_offset", "longitudinal_ttc",
@@ -233,7 +257,7 @@ _CHANNELS = {
            "rear_closing", "lateral_closing"),
     "WoTE": ("top_nc", "top_dac", "top_ttc", "top_ep", "top_pdm", "pdm_headroom",
              "dac_headroom", "nc_headroom", "ep_headroom", "safe_fraction", "score_gap",
-             "entropy", "disagreement", "brake_spread", "yaw_rate"),
+             "command_1", "command_2", "brake_spread", "yaw_rate"),
 }
 _SIGNED = {"front_speed", "rear_speed", "drivable_clearance", "rear_closing", "lateral_closing",
            "centerline_offset", "brake_spread", "yaw_rate"}
@@ -274,31 +298,54 @@ class Example:
         return DecisionWorld(interface, self.scene(sensor), losses, weight=self.weight)
 
 
-def _validated_predicates(graph, probes, train, validation, scenes, max_preds=2):
-    """Fit winners on discovery only and score each proposed split on validation."""
-    if len(validation) < 10 or not graph.edges:
-        return ()
-    # Decode each probe once across the two folds. Keep their boundary
-    # explicit so validation roots only contribute to the gain calculation.
-    columns = {probe.predicate: tuple(probe.predicate.evaluate(s) for s in scenes) for probe in probes}
-    total = sum(r.weight for r in validation)
+def _oof_folds(pool, n_folds=5):
+    trip_weight = defaultdict(float)
+    for r in pool:
+        trip_weight[r.parent_trip] += float(r.weight)
+    ordered = sorted(trip_weight, key=lambda p: (-trip_weight[p], p))
+    fold_of = {p: idx % n_folds for idx, p in enumerate(ordered)}
+    return [[idx for idx, r in enumerate(pool) if fold_of[r.parent_trip] == f] for f in range(n_folds)]
 
-    def gain(predicates):
-        signatures = list(zip(*(columns[p] for p in predicates)))
+
+def _oof_gain(pool, folds, columns, predicates):
+    total = sum(r.weight for r in pool)
+    signatures = list(zip(*(columns[p] for p in predicates))) if predicates else [()] * len(pool)
+    gain_sum = 0.
+    for val_ids in folds:
+        if not val_ids:
+            continue
+        val_set = set(val_ids)
+        train_ids = [idx for idx in range(len(pool)) if idx not in val_set]
+        if not train_ids:
+            continue
+        fallback = _winner([pool[idx] for idx in train_ids])
+        if not predicates:
+            gain_sum += sum(pool[idx].weight * (pool[idx].values[fallback] - pool[idx].values["A"])
+                            for idx in val_ids)
+            continue
         cells = defaultdict(list)
-        for r, bits in zip(train, signatures[:len(train)]):
-            cells[bits].append(r)
+        for idx in train_ids:
+            cells[signatures[idx]].append(pool[idx])
         winners = {bits: _winner(rows) for bits, rows in cells.items() if len(rows) >= _MIN_CELL}
-        return sum(r.weight*(r.values[winners.get(bits, "A")] - r.values["A"])
-                   for r, bits in zip(validation, signatures[len(train):])) / total
+        for idx in val_ids:
+            expert = winners.get(signatures[idx], fallback)
+            gain_sum += pool[idx].weight * (pool[idx].values[expert] - pool[idx].values["A"])
+    return gain_sum / total
 
-    selected, current = (), 0.
+
+def _validated_predicates(graph, probes, pool, scenes, max_preds=2):
+    """Select predicates strictly inside the discovery pool via 5-fold parent-trip OOF CV."""
+    if len(pool) < _MIN_DISCOVERY or not graph.edges:
+        return ()
+    columns = {probe.predicate: tuple(probe.predicate.evaluate(s) for s in scenes) for probe in probes}
+    folds = _oof_folds(pool, n_folds=5)
+    selected, current = (), _oof_gain(pool, folds, columns, ())
     for _ in range(max_preds):
-        best, best_gain = None, current + .0005
+        best, best_gain = None, current + .0004
         for p in columns:
             if any(q.name == p.name for q in selected):
                 continue
-            score = gain((*selected, p))
+            score = _oof_gain(pool, folds, columns, (*selected, p))
             if score > best_gain and graph.separated(p):
                 best, best_gain = p, score
         if best is None:
@@ -309,18 +356,21 @@ def _validated_predicates(graph, probes, train, validation, scenes, max_preds=2)
 
 
 def _discover(sensor, train, validation):
-    worlds = [r.world(sensor) for r in train]
+    tiny = len(train) < _MIN_DISCOVERY
+    pool = train if tiny else (train + validation)
+    worlds = [r.world(sensor) for r in pool]
     val_worlds = [r.world(sensor) for r in validation]
     graph = ConflictGraphDiscoverer(worlds, val_worlds, epsilon=.005)
     slots = dict(zip(_SLOTS, _CHANNELS[sensor]), speed="speed")
-    tiny = len(train) < _MIN_DISCOVERY
     quantiles = (50,) if tiny else (15, 25, 40, 50, 65, 75, 85)
     probes = []
     for slot, channel in slots.items():
         values = np.array([getattr(w.scene, slot) for w in worlds])
         if values.min() == values.max():
             continue
-        for threshold in np.unique(np.percentile(values, quantiles)):
+        unique = np.unique(values)
+        thresholds = [float(.5 * (unique[0] + unique[1]))] if len(unique) == 2 else np.unique(np.percentile(values, quantiles))
+        for threshold in thresholds:
             if not tiny and not .08 <= np.mean(values < threshold) <= .92:
                 continue
             expr = f"public.{slot} < {float(threshold)!r}"
@@ -328,8 +378,8 @@ def _discover(sensor, train, validation):
     if tiny:
         selected = graph.discover(probes, budget=2.21)
     else:
-        scenes = [w.scene for w in worlds + val_worlds]
-        selected = _validated_predicates(graph, probes, train, validation, scenes)
+        scenes = [w.scene for w in worlds]
+        selected = _validated_predicates(graph, probes, pool, scenes)
     return selected, dict(E_I=len(graph.edges), coverage=graph.coverage(selected),
                           slots=slots,
                           selected={p.name: p.expression for p in selected})
@@ -370,7 +420,8 @@ def _observation(verifier, row):
 
 
 def _winner(rows):
-    return max(rows[0].values, key=lambda k: sum(r.weight*r.values[k] for r in rows))
+    candidates = [k for k in _POLICY_EXPERTS if k in rows[0].values]
+    return max(candidates, key=lambda k: sum(r.weight*r.values[k] for r in rows))
 
 
 def _gain(rows, expert, baseline):
@@ -487,29 +538,29 @@ def _fit_policy(sensor, train, validation, bridge, horizontal_only=False):
     graph = DrivingTheoryGraph(Hegel2DHybridEngine(vertical_enabled=not horizontal_only))
     tracker = DrivingAmortizationTracker(graph.hybrid.credit)
     tiny = len(train) < _MIN_DISCOVERY
+    pool = train if tiny else (train + validation)
     # Freeze the global and local winners before testing any bridge outcomes.
-    best_global = _winner(train)
-    by_cell = {} if horizontal_only else _cells(train, predicates, sensor)
+    best_global = _winner(pool)
+    by_cell = {} if horizontal_only else _cells(pool, predicates, sensor)
     vertical = {bits: _winner(rows) for bits, rows in by_cell.items()}
     parent_cell, parent_expert = None, "A"
     parent_key = "root@1"
-    if best_global != "A" and (tiny or _gain(validation, best_global, "A") > 0.):
+    parent_oof_ok = True if tiny else (_oof_gain(pool, _oof_folds(pool, n_folds=5), {}, ()) > 0.)
+    if best_global != "A" and parent_oof_ok:
         predicate = DrivingPredicate("global_scope", "True", sensor=sensor+"@1")
-        if _certify(graph, tracker, parent_key, best_global, "A", predicate, train, bridge):
-            parent_cell, parent_expert = (_guard(train), parent_key), best_global
+        if _certify(graph, tracker, parent_key, best_global, "A", predicate, pool, bridge):
+            parent_cell, parent_expert = (_guard(pool), parent_key), best_global
 
     scopes = {}
     # Without a split the empty cell would simply repeat the global test.
     if predicates:
-        validation_cells = _cells(validation, predicates, sensor)
         bridge_cells = _cells(bridge, predicates, sensor)
         for i, (bits, rows) in enumerate(sorted(by_cell.items())):
             expert = vertical[bits]
             if expert == parent_expert or (not tiny and len(rows) < _MIN_CELL):
                 continue
-            val_cell = validation_cells[bits]
-            if not tiny and (len(val_cell) < 5 or _gain(val_cell, expert, parent_expert) <= 0.
-                             or _gain(val_cell, expert, "A") < 0.):
+            if not tiny and (_gain(rows, expert, parent_expert) <= 0.
+                             or _gain(rows, expert, "A") < 0.):
                 continue
             guard = _guard(rows)
             held = [r for r in bridge_cells[bits]
