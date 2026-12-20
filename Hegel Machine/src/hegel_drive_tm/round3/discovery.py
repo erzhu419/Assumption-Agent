@@ -155,12 +155,21 @@ def _propose(block, arm, draw, best, request, log, deadline):
         if initial is None:
             return None
         eta = _descent(block, initial, arm, log, deadline)
-        # The seed is free to move. A fresh sweep determines the achieved chart.
-        return verifier.verify(block, eta, calls=log["calls"], deadline=deadline), eta
-    # Keep the reviewed U, fixed F, template, original H and exact solvers,
-    # including their historical seed verification and impossibility checks.
-    legacy = "H" if arm == "H_legacy" else arm
-    return search_compare._proposal(block, legacy, draw, best, request, log, deadline)
+    elif arm in INDEPENDENT:
+        eta, log["restart"] = search_compare._uniform_or_local(block, arm, draw, best)
+    elif arm == "F_template":
+        eta = chart_forward.template(block, draw)
+    else:
+        # Legacy H and exact solvers verify against their original query.
+        legacy = "H" if arm == "H_legacy" else arm
+        return search_compare._proposal(block, legacy, draw, best, request, log, deadline)
+
+    # Resolve the achieved contact at audit precision before freezing its features.
+    result = verifier.verify(block, eta, refined=True, calls=log["calls"], deadline=deadline)
+    if result.trace is not None:
+        # _witness and _miss consume 10 ms samples from the 5 ms replay.
+        result.trace = result.trace[:, ::2]
+    return result, eta
 
 
 def _attempt(block, arm, draw, best, request):

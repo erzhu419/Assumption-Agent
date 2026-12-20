@@ -10,8 +10,10 @@ import sys
 import numpy as np
 import pytest
 
-from hegel_drive_tm import panel_a, scenarios, solvers, verifier
+from hegel_drive_tm import allowlist, panel_a, scenarios, solvers, verifier
+from hegel_drive_tm.blocks import Block
 from hegel_drive_tm.phase1 import chart_forward
+from hegel_drive_tm.road import Road
 from hegel_drive_tm.round3 import discovery as d
 from hegel_drive_tm.verifier import Status
 
@@ -47,6 +49,51 @@ def test_schedule_independent_controls_are_not_duplicated():
         assert template["order"] == legacy["order"] == orders[i]
         assert "query" not in template["attempts"][0]
         assert "query" in legacy["attempts"][0]
+
+
+def test_query_free_witnesses_resolve_pedestrian_corner_before_audit(monkeypatch):
+    b = replace(panel_a.fixture(1, 1), road=Road.synthetic(-.002))
+    # At 4 s the faces align. Contact occurs about 50 microseconds later.
+    eta = [6.4486, 2., 1., 2.]
+    assert verifier.verify(b, eta).event["features"] == ["right", "front"]
+    refined = verifier.verify(b, eta, refined=True).event
+    assert refined["features"] == ["right", "front_right"]
+    monkeypatch.setattr(d.search_compare, "_uniform_or_local", lambda *args: (eta, False))
+    monkeypatch.setattr(chart_forward, "template", lambda *args: eta)
+    monkeypatch.setattr(d, "_descent", lambda *args: eta)
+
+    rows = d.generate_block(b, [list(range(8))])
+    assert len(rows) == 14
+    for row in rows:
+        assert row["n"] == 1 and row["invalid"] == 0, row["arm"]
+        if row["arm"] != "H_legacy":  # The legacy solver retains its own binding query.
+            event = row["witness"]["event"]
+            assert event["bracket"] == refined["bracket"]
+            lo, hi = event["bracket"]
+            assert hi - lo <= 2e-6
+            assert event["features"] == row["audit"]["achieved"]["features"] == refined["features"]
+
+
+@pytest.mark.skipif(not allowlist.PACK.exists(), reason="mapped geometry pack unavailable")
+def test_mapped_pedestrian_corner_replicate_7():
+    token = "25c075f23b3a5084"
+    root = next(r for r in allowlist.load_roots() if r["token"] == token)
+    b = Block(token, root["parent_trip"], 1, Road.from_root(root).index(), 0., 9., -1, 4.,
+              False, scenarios.bounds(1, 9., 4.))
+    # Freeze the Gate A orders. Scheduling this donor alone changes replicate 7's first draw.
+    orders = [[7, 5, 6, 0, 4, 3, 2, 1], [5, 4, 2, 7, 0, 3, 6, 1],
+              [1, 4, 5, 7, 3, 2, 0, 6], [4, 7, 2, 5, 3, 6, 1, 0],
+              [0, 1, 4, 7, 6, 5, 2, 3], [2, 3, 6, 5, 0, 7, 1, 4],
+              [6, 4, 2, 0, 3, 5, 1, 7], [3, 7, 1, 2, 6, 5, 4, 0]]
+    rows = d.generate_block(b, orders)
+    assert all(r["invalid"] == 0 for r in rows)
+    panel = {r["arm"]: r for r in d.broadcast(rows, 7)}
+    assert set(panel) == set(d.ARMS)
+    for arm in ("Z_S", "Z_L", "Z_D", "H_S", "H_L", "H_D"):
+        row = panel[arm]
+        assert row["n"] == 1 and row["realized_id"] == 3
+        assert row["witness"]["event"]["features"] == ["right", "front_right"]
+        assert row["audit"]["status"] == Status.VERIFIED
 
 
 @pytest.mark.parametrize("kind", [0, 2])
