@@ -8,7 +8,7 @@ from .betting import BettingProcess
 from .schema import (
     EPISODE_BUDGET_CAP, ActionTuple, BudgetRecord, ClaimRecord, ContextRecord, CoreState, DependencyEdge,
     EvidenceRecord, EvidenceStatus as S, ObservationRecord, TraceEvent, VerifierReceipt,
-    canonical_semantic_hash,
+    Versions, canonical_semantic_hash,
 )
 
 WORK_UNITS = MappingProxyType({
@@ -24,11 +24,11 @@ def _current(state: CoreState, evidence: EvidenceRecord) -> bool:
     return bool(claim and ContextRecord(claim.context_id, evidence.context_digest) in state.contexts)
 
 
-def _live(state: CoreState, receipt: VerifierReceipt) -> bool:
+def _live(state: CoreState, dependencies: Versions) -> bool:
     """Check the complete upstream closure again, even for prechecked maps."""
     sources = {e.evidence_id: e for e in state.evidence}
     external = dict(state.external_versions)
-    pending = list(receipt.dependencies)
+    pending = list(dependencies)
     seen = set()
     while pending:
         key, version = pending.pop()
@@ -70,7 +70,7 @@ def _expire(state: CoreState, roots: set[str]) -> CoreState:
                      for e in state.evidence)
     state = replace(state, evidence=evidence)
     return replace(state, cached_maps=tuple(
-        r for r in state.cached_maps if _live(state, r) and
+        r for r in state.cached_maps if _live(state, r.dependencies) and
         any(c.claim_id == r.claim_id and ContextRecord(c.context_id, r.context_digest) in state.contexts
             for c in state.claims)
     ))
@@ -114,7 +114,7 @@ def _bound(state: CoreState, claim: ClaimRecord, r: VerifierReceipt) -> bool:
             return False
     elif r.scope_level != "CLAIM":
         return False
-    return len(dict(r.dependencies)) == len(r.dependencies) and _live(state, r)
+    return len(dict(r.dependencies)) == len(r.dependencies) and _live(state, r.dependencies)
 
 
 def _transport(state: CoreState, action: ActionTuple, r: VerifierReceipt) -> bool:
@@ -153,6 +153,12 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
          rng_token: str) -> tuple[CoreState, TraceEvent]:
     if state.terminal:
         raise ValueError("episode already closed")
+    # An external version may have changed since action selection. Refresh
+    # before pricing the cache and before admitting any opposite certificate.
+    expired = {e.evidence_id for e in state.evidence if e.status in _HARD
+               and not _live(state, ((e.evidence_id, e.version),))}
+    if expired or state.cached_maps:
+        state = _expire(state, expired)
     op = action.op
     cached = _cached(state, action)
     cost = 1 if cached else WORK_UNITS[op]
@@ -215,7 +221,8 @@ def step(state: CoreState, action: ActionTuple, obs: ObservationRecord,
     edges = tuple(DependencyEdge(eid, key, version) for key, version in r.dependencies) if r else ()
     conflict = status in _HARD and any(
         e.claim_id == claim.claim_id and e.context_digest == digest
-        and e.status in _HARD and e.status != status for e in state.evidence
+        and e.status in _HARD and e.status != status
+        and _live(state, ((e.evidence_id, e.version),)) for e in state.evidence
     )
     maps = state.cached_maps
     if op == "REUSE_WITNESS" and r and not cached:

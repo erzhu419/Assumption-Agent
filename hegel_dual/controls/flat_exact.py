@@ -8,6 +8,7 @@ from fractions import Fraction
 from itertools import combinations, product
 from types import MappingProxyType
 
+from ..core.betting import BettingProcess
 from ..core.schema import (
     ActionTuple, CheckedLink, ClaimRecord, ContextRecord, Episode, EvidenceRecord,
     EvidenceStatus as S, ObservationRecord, TraceEvent, UpdaterResult, VerifierReceipt,
@@ -140,6 +141,10 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
         raise ValueError("closed episode")
     op = action.op
     live = _join_versions(t)
+    expired = {key for key, e in t.evidence_tbl.items()
+               if e.status in _DIRECTIONS and key not in live}
+    if expired or t.maps_tbl:
+        t = _purge(t, expired)
     key = (action.guard_id, action.claim_id, action.witness_id)
     cache = t.maps_tbl.get(key) if op == "REUSE_WITNESS" else None
     if cache and (cache.status not in _DIRECTIONS or not _proof_join(t, action, cache, live)):
@@ -182,6 +187,8 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
     if not isinstance(status, S) or status == S.STALE:
         return log("PROMOTION_DENIED")
     if obs.bet is not None:
+        if not isinstance(obs.bet, BettingProcess):
+            return log("PROMOTION_DENIED")
         soft = obs.bet.status
         if r or soft not in (S.S_MINUS_STAT, S.UNKNOWN) or status not in (S.UNKNOWN, soft):
             return log("PROMOTION_DENIED")
@@ -203,9 +210,10 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
     t = replace(t, evidence_tbl={**t.evidence_tbl, eid: row}, deps_tbl={**t.deps_tbl, **parents})
     if op == "REUSE_WITNESS":
         t = replace(t, maps_tbl={**t.maps_tbl, key: r})
-    signs = {e.status for e in t.evidence_tbl.values()
-             if (e.claim_id, e.context_digest) == (c.claim_id, digest)}
-    return log("HALT_INCONSISTENCY" if _DIRECTIONS.keys() <= signs else status.value, eid)
+    opposite = status in _DIRECTIONS and any(
+        e.evidence_id in live and (e.claim_id, e.context_digest) == (c.claim_id, digest)
+        and e.status != status for e in t.evidence_tbl.values())
+    return log("HALT_INCONSISTENCY" if opposite else status.value, eid)
 
 
 def flat_select_action(policy_id: str, x: VisibleFeatures) -> ActionTuple:

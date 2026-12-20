@@ -1,0 +1,588 @@
+"""Native Build 2 fixtures and end-to-end M0 checks."""
+
+import json
+import subprocess
+from collections import Counter
+from dataclasses import replace
+from decimal import Decimal
+from fractions import Fraction
+from hashlib import sha256
+from pathlib import Path
+from statistics import mean, median
+from tempfile import TemporaryDirectory
+
+import pytest
+
+from hegel_dual.adapters import PairedExecution, arena_a, arena_b, lean435_verifier as lean
+from hegel_dual.core.schema import ActionTuple, EvidenceStatus as S, canonical_semantic_hash
+from hegel_dual.policy.policies import P000, POLICIES
+from hegel_dual.runner import run_m0 as runner
+from hegel_dual.runner.attestation import ROOT
+
+
+def artifact_directory():
+    directory = ROOT / "workflow/m0_run"
+    directory.mkdir(parents=True, exist_ok=True)
+    return TemporaryDirectory(dir=directory)
+
+
+@pytest.fixture(scope="module")
+def science():
+    return {name: arena_a.load_stream(name) for name in ("A1", "A2")}
+
+
+@pytest.mark.parametrize("name", ["A1", "A2"])
+def test_archive_hash_pins(monkeypatch, name):
+    filename, _ = arena_a.SOURCES[name]
+    monkeypatch.setitem(arena_a.SOURCES, name, (filename, "0" * 64))
+    with pytest.raises(ValueError, match="SHA-256"):
+        arena_a.load_stream(name)
+
+
+def test_decimal_partitions(science):
+    a, b = science["A1"], science["A2"]
+    hulls = [(0, 11), (1, 4, 7, 10, 14, 17, 20), (2, 5, 8, 12, 15, 18, 21), (3, 6, 9, 13, 16, 19)]
+    chords = [{"0.3048"}, {"0.0254", "0.2286"}, {"0.0508", "0.1524"}, {"0.1016"}]
+    keys = sorted({rows[0].x[:5] for batch in a.groups.values() for rows in batch.values()})
+    assert len(keys) == 22 and all(isinstance(x, Decimal) for key in keys for x in key)
+    for i, block in enumerate(("Cal", "D1", "D2", "Eval")):
+        assert tuple(keys.index(rows[0].x[:5]) for rows in a.groups[block].values()) == hulls[i]
+        assert {str(r.x[2]) for rows in b.groups[block].values() for r in rows} == chords[i]
+    for stream, counts in ((a, [(2, 16, 12), (7, 56, 42), (7, 56, 42), (6, 48, 36)]),
+                           (b, [(12, 161, 27), (38, 370, 174), (36, 315, 193), (20, 152, 111)])):
+        for batch, expected in zip(stream.groups.values(), counts, strict=True):
+            flags = [r.core for rows in batch.values() for r in rows]
+            assert (len(batch), sum(flags), flags.count(False)) == expected
+    regions = [{r.core for r in rows} for rows in b.groups["Eval"].values()]
+    assert [regions.count(k) for k in ({True}, {False}, {True, False})] == [6, 6, 8]
+
+
+@pytest.mark.parametrize("name", ["A1", "A2"])
+def test_group_out_baseline(science, name):
+    stream = science[name]
+    groups, cal = stream.groups["Cal"], stream.calibration
+    labels = {k: stream._read(k) for k in groups}
+    y = [v for group in labels.values() for v in group]
+    scale = mean(abs(v - median(y)) for v in y)
+    assert cal["scale"] == pytest.approx(scale) and cal["median"] == median(y) and cal["tau"] == 1
+    means = {True: [], False: []}
+    for k, rows in groups.items():
+        training = [v for other in labels if other != k for v in labels[other]]
+        fallback = median(training)
+        divisor = mean(abs(v - fallback) for v in training)
+        assert cal["folds"][k] == fallback
+        assert cal["fold_scales"][k] == pytest.approx(divisor)
+        record = cal["traces"][k]
+        assert record["trace"][0].action == ActionTuple("OFFER_PRIOR", "NULL_PRIOR")
+        assert record["prediction"]["values"] == (fallback,) * len(rows)
+        assert record["core"] == record["flat"] and 0 < record["units"] <= 16
+        assert cal["policy"] == "P000" and cal["flat_exact_mismatches"] == 0
+        for region in {r.core for r in rows}:
+            means[region].append(mean(abs(fallback - v) / divisor for r, v in zip(rows, labels[k], strict=True)
+                                      if r.core == region))
+    assert stream.baseline == pytest.approx(-mean(mean(x) for x in means.values()))
+    diagnostic = cal["intervention_matched"]
+    assert diagnostic["diagnostic_only"] and not diagnostic["used_for_updater"]
+    assert diagnostic["baselines"]["None"] == stream.baseline
+    assert all(row["core"] == row["flat"] and row["units"] <= 16
+               for traces in diagnostic["traces"].values() for row in traces.values())
+    for predictions, divisor in (({}, scale), (labels, 0)):
+        with pytest.raises(ValueError):
+            arena_a.aggregate(groups, predictions, labels, divisor)
+
+
+@pytest.mark.parametrize("name,prior", [("A1", "None"), ("A1", "Corrupt"), ("A2", "Corrupt")])
+def test_commit_before_reveal(science, name, prior):
+    stream, reads = science[name], []
+
+    def observe(key):
+        assert key in ep.committed
+        reads.append(key)
+        return stream._read(key)
+
+    ep = replace(stream, _read=observe).episode("D1", prior)
+    pair = PairedExecution(ep.initial_state)
+    with pytest.raises(ValueError):
+        ep.finish(pair.state)
+    while not pair.state.terminal:
+        action = P000(ep.features(pair.state))
+        before = len(reads)
+        if action.op == "REQUEST_PROBE":
+            with pytest.raises(ValueError):
+                ep.respond(pair.state, replace(action, probe_slot="unavailable"))
+        obs = ep.respond(pair.state, action)
+        event = pair.commit(action, obs, str(len(pair.state.audit)))
+        assert len(reads) - before == int(action.op == "REQUEST_PROBE")
+        if action.op == "REQUEST_PROBE":
+            with pytest.raises(ValueError):
+                ep.respond(pair.state, action)
+        if action.op == "OFFER_PRIOR":
+            assert event.charged == 1 and action.claim_id == ("NULL_PRIOR" if prior == "None" else ep.pending)
+            with pytest.raises(ValueError):
+                ep.respond(pair.state, ActionTuple("ATTEMPT_CANDIDATE", "f"))
+    assert reads == list(ep.batch)[:len(reads)] and 0 < len(reads) < len(ep.batch)
+    assert ep.fits and all(set(fit["trained_on"]) <= set(reads) for fit in ep.fits)
+    released = dict(ep.committed)
+    reward, detail = ep.finish(pair.state)
+    assert reward == -detail["loss"]["total"] and detail["groups_scored"] == len(ep.batch)
+    assert all(ep.committed[key] == prior_commit for key, prior_commit in released.items())
+    assert all(k not in pred["trained_on"] for k, pred in ep.committed.items())
+    hard = [e for e in pair.state.evidence if e.status == S.T_MINUS_C0]
+    assert all(e.status != S.S_MINUS_STAT for e in pair.state.evidence)
+    if name == "A1" and prior == "Corrupt":
+        assert [e.verdict for e in pair.state.audit if e.action.op == "REUSE_WITNESS"] == [
+            "T_MINUS_C0", "TRANSPORT_REFUSED"]
+        assert len(hard) == 2 and hard[1].receipt.witness_id == hard[0].evidence_id
+        assert hard[1].receipt.neg_rechecked and ep.refusals[0]["counterexample"]["value"] < 0
+    else:
+        assert not hard and detail["empirical_status"] == "UNKNOWN"
+
+
+def test_exact_archive_witnesses(science):
+    d = arena_a.run_diagnostics(science)
+    assert all(v["passed"] for v in d.values())
+    assert d["D01"]["rejected_before_fit"] and d["D01"]["identifiable_positive"]
+    cases = d["D03"]["cases"]
+    assert cases["q0"]["evidence"].receipt.scope_level == "PARAMETER"
+    assert cases["q2"]["evidence"].receipt.scope_level == "FAMILY_UNIVERSAL"
+    assert cases["q1"]["evidence"] is cases["q3"]["evidence"] is None
+    assert d["D09"]["third_difference"] == Fraction(3, 32000)
+    assert d["D09"]["rows"] == [207, 221, 235, 248, 263, 277, 291, 303, 995, 1034, 1048]
+    assert [d["D09"][f"{k}_rank"] for k in ("base", "extended", "sham")] == [9, 11, 9]
+    assert d["D11"]["shift"] == 3 and d["D11"]["bad_unit_consistent_survives"]
+    assert d["D11"]["wrapper"].receipt.witness_id == d["D11"]["source"].evidence_id
+
+
+@pytest.fixture(scope="module")
+def artifacts():
+    with artifact_directory() as directory, TemporaryDirectory() as private:
+        key = Path(private) / "signing.pem"
+        decision = runner.run_m0(directory, signing_key=key)
+        assert key.stat().st_mode & 0o777 == 0o600
+        output = Path(directory)
+        assert json.loads((output / runner.SHEET).read_text()) == decision
+        names = {
+            "design_and_split_manifest.json", "trust_root_and_closure_record.json",
+            "canonical_event_logs.jsonl", "certificate_and_dependency_index.json",
+            "resource_ledger_176.json", "policy_checkpoints_and_scores.json",
+            "replay_support_and_parity_table.json", "diagnostics_d01_d11.json",
+            "per_case_outcomes.json", "m0_decision_sheet.json",
+        }
+        assert {f.name for f in output.iterdir()} == names
+        for name, expected in decision["artifact_sha256"].items():
+            assert sha256((output / name).read_bytes()).hexdigest() == expected
+        path = output / runner.SHEET
+        assert runner.verify_decision_sheet(path)
+        assert decision["attestation"]["signing_algorithm"] == "Ed25519"
+        for field, value in runner.revision_binding().items():
+            assert decision[field] == value
+        assert "hegel_dual/adapters/isolated_checker.lean" in decision["code_files_sha256"]
+        saved = path.read_bytes()
+        for tampered in (dict(decision, verdict="HOLD"), dict(decision, git_head_sha="0" * 40),
+                         dict(decision, attestation=dict(decision["attestation"], signer_id="forged")),
+                         dict(decision, attestation=dict(decision["attestation"], signature_b64="AAAA"))):
+            path.write_text(json.dumps(tampered))
+            assert not runner.verify_decision_sheet(path)
+        path.write_bytes(saved)
+        for filename in decision["artifact_sha256"]:
+            artifact = output / filename
+            raw = artifact.read_bytes()
+            artifact.write_bytes(raw + b" ")
+            assert not runner.verify_decision_sheet(path)
+            artifact.write_bytes(raw)
+        assert runner.verify_decision_sheet(path)
+        yield {f.stem: json.loads(f.read_text()) if f.suffix == ".json" else
+               [json.loads(line) for line in f.read_text().splitlines()] for f in output.iterdir()}
+
+
+@pytest.mark.parametrize("key,bad", [("source_manifest_sha256", "changed"),
+                                      ("sealed_holdout_accessed", True)])
+def test_fail_closed_dev_source(monkeypatch, key, bad):
+    data = json.loads(arena_b.DATA.read_bytes())
+    data[key] = bad
+    raw = json.dumps(data).encode()
+    monkeypatch.setattr(arena_b, "DATA_SHA256", sha256(raw).hexdigest())
+    monkeypatch.setattr(Path, "read_bytes", lambda _: raw)
+    with pytest.raises(ValueError):
+        arena_b.read_slices("B1")
+
+
+def test_pinned_slices_and_regression(artifacts):
+    headers = artifacts["trust_root_and_closure_record"]["streams"]
+    manifest = artifacts["design_and_split_manifest"]
+    for stream, indices in {
+        "B1": [[0, 1], [2, 3, 4, 5], [7, 8, 9, 16], [10, 11], [18, 19]],
+        "B2": [[14, 15], [3, 4, 5, 19], [6, 7, 8, 9], [10, 11], [12, 13]],
+    }.items():
+        spec = manifest["streams"][stream]
+        assert [spec["splits"][k] for k in ("Cal", "D1", "D2", "Eval", "Regression")] == indices
+        names = spec["names"]
+        clients = headers[stream]["screens"]["clients"]
+        assert clients["passed"] and clients["inspected"] > 0 and all(clients["unknown"].values())
+        raw = {n for group in clients["raw_aliases"].values() for n in group}
+        assert raw == set(clients["excluded"]) == set(clients["alias_trials"])
+        assert not any(clients["aliases"].values())
+        for name, trial in clients["alias_trials"].items():
+            assert not trial["passed"] and trial["verdict"] == "OBS_RAW"
+            if trial["reason"] == "EXCLUDED_ALIAS_TRANSITIVE":
+                assert name in trial["references"]
+                assert name in trial["forbidden_hits"]
+            else:
+                assert trial["reason"] == "FAILED" and "Type mismatch" in trial["error"]
+        assert set(clients["unknown"]) == {q for k, group in names.items() if k != "Bridge" for q in group}
+        regression = headers[stream]["regression"]
+        assert set(regression) == set(names["Regression"])
+        assert not set(names["Eval"]) & set(regression)
+        assert all(r["passed"] and r["challenge_checked"] for r in regression.values())
+        assert headers[stream]["closure_sha256"] == lean.CLOSURES[stream][0]
+        assert manifest["calibration"][stream]["baseline"] == "1"
+        for block in ("Regression", "Bridge"):
+            with pytest.raises(ValueError):
+                arena_b.load_stream(stream).episode(block, "None")
+    assert "Init.Data.Nat.MinMax" not in headers["B1"]["header"]
+    assert "Init.Data.Char.Lemmas" not in headers["B2"]["header"]
+    assert manifest["streams"]["B2"]["splits"]["Bridge"] == [0, 1, 2]
+    assert headers["B1"]["closure_sha256"] != headers["B2"]["closure_sha256"]
+
+
+def test_char_bridge_template_and_scalar(artifacts):
+    b2 = artifacts["trust_root_and_closure_record"]["streams"]["B2"]
+    assert b2["screens"]["Bridge"]["passed"] and "HegelDualBridge.inverse" in b2["header"]
+    assert all(r["passed"] for r in b2["bridge"].values())
+    cases = b2["scalar"]["cases"]
+    for label in ("zero", "maximum", "surrogate_gap", "boundaries", "guarded_arithmetic"):
+        assert cases[label]["receipt"]["passed"]
+    gap = cases["surrogate_gap"]["statement"]
+    assert all(s in gap for s in ("∀ n", "0xD800", "0xDFFF", "¬ n.isValidChar"))
+    control = b2["template"]
+    assert control["compression_only"] and control["expressivity_credit"] == 0
+    assert control["bytes_saved"] > 0 and not control["disabled"]["passed"]
+    assert control["expanded"]["proof_sha256"] == control["explicit"]["proof_sha256"]
+
+
+def test_m0_decision_and_accounting(artifacts):
+    sheet = artifacts["m0_decision_sheet"]
+    assert sheet["verdict"] == "M0_PASS" and all(sheet["criteria"].values())
+    assert sheet["executions"] == 176 and sheet["blocks"] == {"D1": 16, "D2": 48, "Eval": 112}
+    assert not sheet["accounting_violations"] and sheet["llm_calls"] == sheet["spend_usd"] == 0
+    assert sheet["diagnostics_passed"] == 11 and sheet["flat_exact_mismatches"] == 0
+    assert sheet["header_screen"] == {"raw_aliases": 13, "rejected_submissions": 13, "usable_aliases": 0}
+    diags = artifacts["diagnostics_d01_d11"]
+    assert list(diags) == [f"D{i:02d}" for i in range(1, 12)] and all(d["passed"] for d in diags.values())
+    assert diags["D02"]["paths"]["concentrated"]["wealth"] == "78125/15309"
+    assert diags["D10"]["sentinel"]["masked"]["winner"] == "P100"
+    ledger = artifacts["resource_ledger_176"]
+    parity = artifacts["replay_support_and_parity_table"]
+    assert parity["worlds"]["nodes"] == 60 and parity["worlds"]["edges"] == len(parity["edges"]) == 56
+    assert parity["faults"] == {"entailment": [True, True], "debit": [True, True]}
+    assert not parity["mismatches"] and len(parity["traces"]) == 176 and len(parity["updates"]) == 12
+    assert all(t["core"] == t["flat"] for k in ("traces", "updates") for t in parity[k].values())
+    debits, events = Counter(), Counter()
+    for row in artifacts["canonical_event_logs"]:
+        key, event = row["run"], row["event"]
+        assert row["index"] == events[key]
+        events[key] += 1
+        debits[key] += event["charged"]
+        assert debits[key] == event["spent"] <= 16
+        assert event["verdict"] not in ("HALT_INCONSISTENCY", "PROMOTION_DENIED", "S_MINUS_STAT")
+        if event["action"]["op"] == "OFFER_PRIOR":
+            assert event["charged"] == 1
+            assert (event["action"]["claim_id"] == "NULL_PRIOR") == ("/None/" in key)
+    assert events == {k: row["steps"] for k, row in parity["traces"].items()}
+    assert debits == {k: row["units"] for k, row in ledger["runs"].items()}
+    assert sum(debits.values()) == sheet["physical_units"] == ledger["physical_units"]
+    charges = [k for arm in ledger["final_arms"].values() for k in arm["runs"]]
+    assert len(charges) == 4 * 48
+    charges.extend(ledger["initial_and_round_one_eval"])
+    assert len(charges) == 240 and set(charges) == set(debits)
+    assert sum(debits[k] for k in charges) == ledger["logical_units"] == sheet["logical_units"]
+
+
+def test_lean_requalification_and_diagnostics(artifacts):
+    qualification = artifacts["trust_root_and_closure_record"]
+    root = qualification["trust_root"]
+    assert qualification["passed"] and root["isolation"]["passed"] and root["lake"]["passed"]
+    assert root["executables"] == {p.name: expected for p, expected in lean.PINS.items()}
+    assert root["isolation"]["writable_host_mounts"] == []
+    assert root["isolation"]["pid_namespace"] and root["isolation"]["nspid"] == 1
+    assert root["isolation"]["clean_env"] and root["isolation"]["pid1"] == "bwrap"
+    replay = qualification["native_replay"]
+    accepted = [item["check"]["proof_sha256"] for k, case in artifacts["per_case_outcomes"].items()
+                if k.startswith("B") for item in case["details"]["checks"] if item["check"]["passed"]]
+    assert replay["passed"] and replay["distinct_accepted"] == len(set(accepted)) > 0
+    assert set(replay["replays"]) == set(accepted) and all(r["passed"] for r in replay["replays"].values())
+    assert replay["accepted_executions"] == len(accepted)
+    assert root["isolation"]["bwrap"] == "bubblewrap 0.6.1"
+    assert root["allowed_axioms"] == sorted({"propext", "Classical.choice", "Quot.sound"})
+    for stream, closure in root["closures"].items():
+        hashes = {p: h for p, h in closure["files"].items() if p.endswith(".olean")}
+        assert canonical_semantic_hash(hashes) == lean.CLOSURES[stream][0]
+        assert canonical_semantic_hash(closure["files"]) == lean.CLOSURES[stream][1]
+        assert f'Init/Data/{"Nat/MinMax" if stream == "B1" else "Char/Lemmas"}.olean' not in hashes
+    d06, d07 = qualification["D06"], qualification["D07"]
+    assert d06["counterexample"] == 0 and d06["guard"]["passed"]
+    assert all(v["passed"] for v in d06["checks"].values())
+    assert [e["verdict"] for e in d06["trace"]] == [
+        "T_MINUS_C0", "TRANSPORT_REFUSED", "T_PLUS_CERT", "T_MINUS_C0", "T_MINUS_C0"]
+    assert d07["positive"]["passed"] and d07["positive"]["axioms"] == ["propext"]
+    assert not d07["singleton"]["passed"] and not d07["target_as_guard"]["passed"]
+    assert not d07["alias_screen"]["passed"]
+    failures = d07["cases"]
+    assert all(c["status"] in ("OBS_RAW", "UNKNOWN") and not c["passed"] for c in failures.values())
+    assert failures["infra"]["verdict"] == "INFRA" and failures["infra"]["t_minus_c0_writes"] == 0
+    assert failures["indirect_alias"]["reason"] == "EXCLUDED_ALIAS_TRANSITIVE"
+    assert "Nat.add_zero" in failures["indirect_alias"]["forbidden_hits"]
+    assert failures["cross_stream"]["reason"] == "CROSS_STREAM_FORBIDDEN"
+    assert "Nat.min_eq_left" in failures["cross_stream"]["forbidden_hits"]
+    assert failures["wrong_statement"]["reason"] == "CHALLENGE"
+    assert failures["definitional_alias"]["reason"] == "ALIAS"
+    assert failures["timeout"]["reason"] == "TIMEOUT" and failures["failed_tactic"]["reason"] == "FAILED"
+    assert failures["custom_closure"]["axioms"] == ["Injected"]
+    for key in ("sorryAx", "ofReduceBool", "custom_axiom"):
+        assert failures[key]["reason"] == "SYNTAX"
+
+
+def test_checker_budgets_syntax_and_leakage(artifacts):
+    verifier = lean.Lean435("B1")
+    assert verifier.assert_hidden("Nat.min_eq_right", arena_b.STATEMENTS["Nat.min_eq_right"])["passed"]
+    with pytest.raises(ValueError):
+        verifier.assert_hidden("Nat.add_zero", "∀ a : Nat, a + 0 = a")
+    disallowed = ("#print axioms foo", "set_option", "sorry", "sorryAx", "admit", "axiom",
+                  "native_decide", "Lean.ofReduceBool", "trustCompiler", "unsafe", "partial",
+                  "implemented_by", "extern", "IO", "run_tac", "elab", "macro_rules")
+    for token in disallowed:
+        assert verifier.verify("True", token)["reason"] == "SYNTAX"
+    for _ in range(lean.CALL_CAP - len(disallowed)):
+        assert verifier.verify("True", "sorry")["requests"] == 1
+    assert verifier.verify("True", "True.intro")["reason"] == "CAP"
+    assert verifier.usage["True"]["calls"] == 200 and verifier.usage["True"]["compilations"] == 0
+    repeated = "by first " + "| assumption " * 120 + "| exact True.intro"
+    hit = verifier.verify("True", repeated, client="nested")
+    assert not hit["passed"] and hit["reason"] == "CAP" and hit["requests"] == 200
+    assert hit["breakdown"]["tactic/Lean.Parser.Tactic.assumption"] > 1
+    assert verifier.verify("True", "True.intro", client="nested")["requests"] == 0
+    assert verifier.usage["nested"]["calls"] == 200 and verifier.usage["nested"]["compilations"] == 1
+    for key, row in artifacts["resource_ledger_176"]["runs"].items():
+        if key.startswith("B"):
+            assert row["checker"] and all(0 < c["seconds"] <= 5 and 0 < c["calls"] <= 200
+                                          for c in row["checker"].values())
+            assert all(c["calls"] == sum(c["breakdown"].values())
+                       and c["compilations"] == c["breakdown"]["bwrap"] for c in row["checker"].values())
+
+
+@pytest.mark.parametrize("arena", ["A", "B"])
+def test_native_causality_and_checkpoint_freeze(artifacts, arena):
+    gate = artifacts["m0_decision_sheet"]["native"][arena]
+    assert len(gate["checks"]) == 4 and all(gate["checks"].values())
+    table = artifacts["policy_checkpoints_and_scores"][arena]
+    updates, checkpoints = table["updates"], table["checkpoints"]
+    assert len(updates) == 6 and set(checkpoints) == set(runner.CHECKPOINTS)
+    for label, update in updates.items():
+        assert set(update["result"]["scores"]) == set(POLICIES)
+        assert update["result"]["tie_break"][0] == checkpoints[label]
+        assert update["episodes"] == (8 if label.startswith("pi1") else 16)
+    full, masked = (updates[f"pi1_z{z}"]["result"] for z in (1, 0))
+    assert gate["masking_changed_winner"] == (full["winner"] != masked["winner"])
+    assert any(Fraction(v) for v in full["margin_deltas"].values())
+    evidence = table["opportunities"]
+    assert evidence["exclusions"] and all(e["target"] != e["source"] for e in evidence["exclusions"])
+    assert evidence["refusals"] and all(e["counterexample"] for e in evidence["refusals"])
+    cases = artifacts["per_case_outcomes"]
+    assert evidence["divergences"]
+    for fork in evidence["divergences"]:
+        left, right = (cases[fork[k]] for k in ("open", "recursive"))
+        assert fork["open_action"] != fork["recursive_action"] and left["policy"] == "P000"
+        assert runner._evidence(left["acquisitions"]) != runner._evidence(right["acquisitions"])
+    for key, case in cases.items():
+        stream, prior, block, label = key.split("/")
+        if stream[0] != arena:
+            continue
+        if block == "Eval":
+            assert case["policy"] == checkpoints[label]
+        if arena == "B":
+            assert not set(case["details"]["clients"]) & set(arena_b.read_slices(stream)["Regression"])
+            for check in case["details"]["checks"]:
+                result = check["check"]
+                if result["passed"]:
+                    assert result["challenge_checked"] and len(result["axiom_lines"]) == 2
+                    assert set(result["axioms"]) <= lean.ALLOWED_TRUST_AXIOMS
+
+
+def test_no_legacy_edits():
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", "2c41a52b3"], cwd=Path(__file__).resolve().parents[2], text=True)
+    protocol = "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_1.md"
+    assert all(p == protocol or p.startswith(("hegel_dual/", "tests/hegel_dual/"))
+               for p in changed.splitlines())
+    assert sha256((ROOT / protocol).read_bytes()).hexdigest() == (
+        "5e21322069dd5aa4803296c9904fb39db9b908ddae641ea5a3ae922c990f6099")
+    assert "hegel_dual/data/exposed_dev_v2_m0_streams.json" not in changed
+
+
+def test_pin_change_halts_before_lean(monkeypatch):
+    monkeypatch.setitem(lean.PINS, lean.LEAN_HOME / "bin/lean", "0" * 64)
+    with pytest.raises(ValueError, match="executable"):
+        lean.Lean435("B1")
+
+
+def test_no_pass_survives_a_failed_pregate(monkeypatch):
+    monkeypatch.setattr(lean, "run_lean435_requalification", lambda: {"passed": False})
+    with artifact_directory() as directory:
+        sheet = Path(directory) / runner.SHEET
+        sheet.write_text('{"verdict":"M0_PASS"}')
+        with pytest.raises(ValueError, match="requalification"):
+            runner.run_m0(directory)
+        assert json.loads(sheet.read_bytes())["verdict"] == "HOLD"
+
+
+def test_semantic_acquisitions_are_sets():
+    first = dict(query="q", context="c", result=0, observation="o", timestamp=1, policy="P000")
+    second = dict(query="r", context="c", result=0, observation="o")
+    left = runner._evidence([first, second])
+    assert left == runner._evidence([second, dict(first, timestamp=2, policy="P100"), second])
+    assert left != runner._evidence([first, dict(second, observation="p")])
+
+
+@pytest.mark.parametrize("field", ["units", "contract", "adapter_hash", "dataset_sha256"])
+def test_archive_context_tracks_live_manifest(science, field):
+    stream = replace(science["A1"], manifest=dict(science["A1"].manifest))
+    active = stream.episode("D1", "Corrupt")
+    before = active.initial_state.contexts[0].digest
+    stream.manifest[field] = "changed"
+    assert stream.episode("D1", "Corrupt").ctx == active.ctx != before
+    with pytest.raises(ValueError, match="stale archive context"):
+        active.features(active.initial_state)
+
+
+def test_unit_control_executes_conversion(science, monkeypatch):
+    assert arena_a.predict_hz(1000) == arena_a.predict_khz(1) == Fraction(3)
+    assert arena_a.predict_unscaled_khz(1) == 0
+    monkeypatch.setattr(arena_a, "predict_khz", arena_a.predict_unscaled_khz)
+    assert not arena_a.run_diagnostics(science)["D11"]["passed"]
+    with pytest.raises(ValueError, match="unit translation"):
+        runner._execute(science["A2"], "A2", "Valid", "D1", "shared", "P000")
+
+
+def test_d05_finite_verifier_and_d08_live_version(artifacts):
+    diag = artifacts["diagnostics_d01_d11"]
+    d = diag["D05"]
+    assert d["overlap_witnesses"] == sorted(set(d["omega_plus"]) & set(d["omega_minus"])) == [-2]
+    assert d["overlap"] == d["wrong_direction"] == d["weak_reverse"] == "TRANSPORT_REFUSED"
+    assert d["wrong_direction_countermodel"] == -1 and d["weak_reverse_countermodel"] == -2
+    assert d["reverse_implication"] and d["reverse"] == "T_MINUS_C0" and d["invalid_writes"] == 0
+    assert d["implication_checks"]["reverse"]["table"] == [
+        [x, Fraction(x, 2) + Fraction(1, 2) >= 0, x >= 0] for x in d["domain"]]
+    core = d["retained_core"]
+    assert core["verified"] and core["D0"] and set(core["D0"]) <= set(core["S"])
+    assert all(Fraction(y) >= 0 for y in core["outputs"]) and core["excluded_witness"] not in core["S"]
+    assert d["conflict"] == "HALT_INCONSISTENCY" and d["verifier_fault"]["injected"]
+    case = diag["D08"]["cases"]["version_at_commit"]
+    assert case["statuses"] == ["STALE"] * 3 + ["T_PLUS_CERT"]
+    assert case["maps_after_change"] == 0 and case["version_2_verdict"] == "T_PLUS_CERT"
+
+
+def test_all_predictions_reconcile_to_fits(artifacts):
+    count = 0
+    for key, case in artifacts["per_case_outcomes"].items():
+        if not key.startswith("A"):
+            continue
+        details = case["details"]
+        fits = {f["fit_id"]: f for f in details["fits"]}
+        assert len(fits) == len(details["fits"])
+        for group, pred in details["predictions"].items():
+            if pred["model"] == "fit":
+                fit = fits[pred["fit_id"]]
+                assert fit["committed"] and pred["trained_on"] == fit["groups"] == fit["trained_on"]
+            else:
+                assert pred["fit_id"] is None and not pred["trained_on"]
+            assert group not in pred["trained_on"]
+            count += len(pred["values"])
+    assert count == artifacts["m0_decision_sheet"]["prediction_rows_reconciled"] == 19556
+
+
+def test_matched_calibration_is_diagnostic_only(artifacts):
+    manifest = artifacts["design_and_split_manifest"]
+    sensitivity = manifest["calibration_sensitivity"]
+    assert sensitivity["diagnostic_only"] and not sensitivity["used_for_updater"]
+    for key, data in sensitivity["advantages"].items():
+        stream, prior, *_ = key.split("/")
+        cal = manifest["calibration"][stream]
+        case = artifacts["per_case_outcomes"][key]
+        assert Fraction(case["baseline"]) == Fraction(str(cal["baseline"]))
+        reward = Fraction(case["reward"])
+        assert Fraction(data["locked"]) == reward - Fraction(case["baseline"])
+        baseline = cal["intervention_matched"]["baselines"][prior]
+        assert Fraction(data["matched"]) == reward - Fraction(str(baseline))
+
+
+def test_native_compilations_and_map_reservations(artifacts):
+    ledger = artifacts["resource_ledger_176"]
+    events = {(r["run"], r["index"]): r["event"] for r in artifacts["canonical_event_logs"]}
+    total = 0
+    for key, case in artifacts["per_case_outcomes"].items():
+        details = case["details"]
+        row = ledger["runs"][key]
+        if key.startswith("A"):
+            indices = [r["event_index"] for r in details["map_checks"]]
+            assert indices == [i for i in range(len(row["steps"]))
+                               if events[key, i]["action"]["op"] == "REUSE_WITNESS"
+                               and events[key, i]["charged"] == 2]
+            continue
+        checks = details["checks"]
+        assert [c["action_index"] for c in checks] == [
+            i for i, s in enumerate(row["steps"]) if s["charged"] >= 2]
+        if "/None/D" in key:
+            assert row["units"] == 9 and len(checks) == 4
+            assert all(c["action"]["op"] == "ATTEMPT_CANDIDATE" for c in checks)
+        assert row["compilations"] == row["charged_checks"] == len(checks)
+        assert row["compilations"] == sum(c["compilations"] for c in row["checker"].values())
+        total += len(checks)
+        for c in checks:
+            index = c["action_index"]
+            event = events[key, index]
+            step = row["steps"][index]
+            assert event["action"] == c["action"] and event["charged"] == step["reserved"]
+            assert c["compilations"] == step["compilations"] == 1
+            if event["action"]["op"] == "REUSE_WITNESS":
+                assert event["charged"] == 2 and event["verdict"] in ("T_MINUS_C0", "TRANSPORT_REFUSED")
+            result = c["check"]
+            assert result["requests"] == c["calls"] == sum(result["breakdown"].values())
+            if result["passed"]:
+                assert result["dependency_count"] >= 2 and result["forbidden_hits"] == []
+                assert result["breakdown"]["command/Lean.Parser.Command.printAxioms"] == 2
+                assert result["breakdown"]["closure"] == 1
+    assert total == ledger["compilations"] == ledger["charged_checks"] > 0
+    assert ledger["bundled_compilations"] == artifacts["m0_decision_sheet"]["bundled_compilations"] == 0
+
+
+def test_frozen_generic_grammar_and_quarantine(artifacts):
+    trust = artifacts["trust_root_and_closure_record"]
+    grammar = trust["streams"]["B2"]["candidate_grammar"]
+    assert len(grammar) == 1
+    clients = arena_b.read_slices("B2")
+    assert all(arena_b.tactic(arena_b.STATEMENTS[name]) == grammar[0]
+               for k in ("Cal", "D1", "D2", "Eval") for name in clients[k])
+    assert not any(name in grammar[0] for names in clients.values() for name in names)
+    assert not any("UInt32." + name in grammar[0] for name in (
+        "le_antisymm", "lt_asymm", "not_le", "not_lt", "le_refl", "lt_irrefl", "le_trans", "lt_trans", "le_total"))
+    quarantine = trust["trust_root"]["quarantine"]
+    assert quarantine["roots"] == ["Submitted", "Replayed"]
+    assert "Nat.min_eq_left" in quarantine["cross_stream_forbidden"]["B2"]
+    assert "Char.le_antisymm" in quarantine["cross_stream_forbidden"]["B1"]
+    assert not quarantine["import_probe"]["Init.Data.Char.Basic"]["path"]
+    assert quarantine["import_probe"]["Init.Data.UInt.Lemmas"]["path"][-1] == "Init.Data.Nat.MinMax"
+
+
+@pytest.mark.parametrize("arena", ["A", "B"])
+def test_opportunities_reconcile_to_events(artifacts, arena):
+    table = artifacts["policy_checkpoints_and_scores"][arena]
+    sheet = artifacts["m0_decision_sheet"]["native"][arena]
+    for kind, verdict in (("exclusions", "T_MINUS_C0"), ("refusals", "TRANSPORT_REFUSED")):
+        events = [r for r in artifacts["canonical_event_logs"]
+                  if r["run"].startswith(arena) and "/Eval/" not in r["run"]
+                  and r["event"]["action"]["op"] == "REUSE_WITNESS" and r["event"]["verdict"] == verdict]
+        rows = table["opportunities"][kind]
+        assert Counter(r["run"] for r in rows) == Counter(r["run"] for r in events)
+        assert len(events) == sheet[kind] == table["counts"][kind] > 0
+        count = len({(r["run"][:2], r["source"], r["target"]) for r in rows})
+        assert count == sheet["distinct_" + kind] == table["counts"]["distinct_" + kind] > 0

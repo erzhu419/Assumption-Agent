@@ -4,19 +4,20 @@ import ast
 import subprocess
 from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction as F
+from hashlib import sha256
 from itertools import product
 from pathlib import Path
 
 import pytest
 
 from hegel_dual.controls import flat_exact as flat
-from hegel_dual.core.betting import BettingProcess, alpha_spend
+from hegel_dual.core.betting import BettingProcess, TestAllocationRegistry, alpha_spend
 from hegel_dual.core.engine import (
     EPISODE_BUDGET_CAP, WORK_UNITS, revoke_dependency, step, update_context,
 )
 from hegel_dual.core.schema import (
     ActionTuple, BudgetRecord, CheckedLink, ClaimRecord, ContextRecord, CoreState,
-    Decision, Episode, EvidenceStatus as S, ObservationRecord, VerifierReceipt,
+    Decision, Episode, EvidenceRecord, EvidenceStatus as S, ObservationRecord, VerifierReceipt,
     VisibleFeatures, canonical_json, canonical_semantic_hash,
 )
 from hegel_dual.policy.policies import (
@@ -170,6 +171,44 @@ def test_d02_without_replacement():
     assert BettingProcess(F(3, 4), 1, archive_size=2).observe(0).next_bound == 1
 
 
+def test_betting_rejects_forged_history_and_preserves_stakes():
+    with pytest.raises(ValueError):
+        BettingProcess(F(1, 10), 1, first_crossing_step=1)
+    path = bet([5] * 5).with_stake(3).observe(0)
+    assert path.first_crossing_step == 5 and path.history[-1] == (3, 0)
+    for changes in (dict(total=0), dict(n=1), dict(wealth=40), dict(first_crossing_step=None),
+                    dict(first_crossing_step=6), dict(history=path.history[:-1] + ((11, 0),))):
+        with pytest.raises(ValueError):
+            replace(path, **changes)
+
+
+def test_allocation_registry_preserves_ownership_and_wealth_across_forks():
+    registry = TestAllocationRegistry()
+    first = registry.allocate(BettingProcess(F(1, 10), F(40, 9)))
+    for i in range(5):
+        live = registry.observe(1, str(i), F(5, 14))
+    fork = registry.fork()
+    assert fork.observe(1, "failed", None) == live and live.alarm_triggered
+    second = fork.allocate(replace(first, j=2))
+    assert second.threshold == 120
+    for process in (first, second, replace(first, j=3).observe(1)):
+        with pytest.raises(ValueError):
+            registry.allocate(process)
+    for j in (1, 2):
+        with pytest.raises(ValueError):
+            fork.observe(j, "0", 1)
+    falling = fork.observe(1, "fresh", 0)
+    assert registry.current(1) == falling and falling.first_crossing_step == 5
+    assert falling.wealth < falling.threshold and falling.n == 6
+
+
+def test_malformed_bet_cannot_write_alarm_in_either_engine():
+    p = Pair()
+    fake = EvidenceRecord("fake", "q", "d0", S.S_MINUS_STAT)
+    event = p.run(ActionTuple("ATTEMPT_CANDIDATE", "q"), ObservationRecord(bet=fake))
+    assert event.verdict == "PROMOTION_DENIED" and not p.s.evidence
+
+
 def test_evidence_firewall():
     p = Pair()
     a = ActionTuple("ATTEMPT_CANDIDATE", "q")
@@ -313,7 +352,18 @@ def test_d08_version_change_between_selection_and_commit():
     p.s = replace(p.s, external_versions=(("lib", "v2"),))
     p.f = replace(p.f, versions_tbl={"lib": "v2"})
     assert p.run(a, ObservationRecord(receipt=r)).verdict == "TRANSPORT_REFUSED"
+    assert [e.status for e in p.s.evidence] == [S.STALE, S.STALE] and not p.s.cached_maps
     assert p.prove("t", dependencies=(("lib", "v1"),)).verdict == "PROMOTION_DENIED"
+
+
+def test_new_certificate_only_conflicts_with_live_version():
+    p = Pair()
+    p.prove(dependencies=(("lib", "v1"),))
+    p.s = replace(p.s, external_versions=(("lib", "v2"),))
+    p.f = replace(p.f, versions_tbl={"lib": "v2"})
+    assert p.prove(sign=PLUS, dependencies=(("lib", "v2"),)).verdict == PLUS
+    assert [e.status for e in p.s.evidence] == [S.STALE, PLUS]
+    assert p.prove(dependencies=(("lib", "v2"),)).verdict == "HALT_INCONSISTENCY"
 
 
 def test_d08_bad_cache_does_not_discount_new_check():
@@ -508,4 +558,9 @@ def test_git_no_legacy_edits():
               "hegel_dual/data/exposed_dev_v2_m0_streams.json"}
     paths = git("diff", "--name-only", "60ccfe5b4")
     assert all(p in locked or p.startswith(("hegel_dual/", "tests/hegel_dual/")) for p in paths)
-    assert not git("diff", "--name-only", "95276ec4d", "--", *sorted(locked))
+    # The three Cycle-1 clarifications supersede the original protocol pin.
+    protocol, data = sorted(locked)
+    assert sha256((ROOT / protocol).read_bytes()).hexdigest() == (
+        "5e21322069dd5aa4803296c9904fb39db9b908ddae641ea5a3ae922c990f6099")
+    assert not git("diff", "--name-only", "95276ec4d", "--", data)
+    assert not git("diff", "--name-only", "--diff-filter=MDR", "60ccfe5b4")
