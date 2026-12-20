@@ -15,10 +15,13 @@ import pytest
 
 from hegel_machine.cognition import m14_lean_kernel as kernel
 from hegel_machine.cognition import m14_m3_lean as m3
+from hegel_machine.cognition import m14_m3_runner as runner
+from hegel_machine.cognition import m14_m3_settlement as settlement
 from hegel_machine.cognition import m14_m3_witness_grammar as grammar
 from hegel_machine.cognition.m14_contracts import (
-    CertifiedArtifact, DeclKind, DomainContractMode, LevelScope, LiveDispatchDisabledError,
+    AttemptStatus, CertifiedArtifact, DeclKind, DomainContractMode, LevelScope, LiveDispatchDisabledError,
 )
+from test_m14_m3_settlement_and_receipts import PRIMARY_SPECS, _rejected
 
 fixture_origin = "SYNTHETIC_GATE_A_FROM_34_PUBLIC_ONLY"
 HEADER = "import Mathlib.Data.Nat.Defs"
@@ -602,6 +605,67 @@ class TestLeanReplay:
         assert expired["lean_ops"] == 16
 
 
+class TestRealLean:
+    @pytest.mark.parametrize("header,conclusion,proof,expected", [
+        *(("", "0 < y", f"intro bus error h hx\n{tactic}", "bus error : Nat")
+          for tactic in ("assumption", "rfl", "apply hx", "contradiction",
+                         "rw [Nat.add_zero]", "first | assumption | rfl")),
+        ("import Mathlib.Algebra.Order.Archimedean.Basic", "1 < y", "intro bus error h hx\nlinarith",
+         "linarith failed to find a contradiction\ncase h\nbus error : ℕ"),
+        ("", "1 < y", "intro x bad_alloc h hx\nomega", "a := ↑bad_alloc"),
+        ("", "0 < y", "intro x bad_alloc h hx\ndecide",
+         "expected type must not contain free variables\n  0 < bad_alloc"),
+        ("", "0 < y", "intro x! bad_alloc h hx", "unsolved goals\nx! bad_alloc : Nat"),
+        ("", "0 < y", "intro stack overflow h hx", "unsolved goals\nstack overflow : Nat"),
+        ("", "0 < y", "intro memory exhausted h hx", "unsolved goals\nmemory exhausted : Nat"),
+        ("", "0 < y", "intro SIGTERM y h hx\nexact h 0", "term has type\n  SIGTERM ≤ y"),
+        ("", "0 < y", "intro x overflow h hx\nlet stack (n : Nat) := n\nexact stack overflow",
+         "type mismatch\n  stack overflow\nhas type"),
+        ("", "0 < y", "intro x bad_alloc h hx\nchange True",
+         "'change' tactic failed, pattern\n  True\nis not definitionally equal to target\n  0 < bad_alloc"),
+        ("", "0 < y", "intro x bad_alloc h hx\nexact h 0",
+         "function expected at\n  h\nterm has type\n  x ≤ bad_alloc"),
+        *(("", "0 < y", f"intro x {name} h hx\nexact {name}", f"type mismatch\n  {name}\nhas type")
+          for name in ("sigterm", "SIGTERM", "killed!")),
+        ("", "0 < y", "intro x error h hx\nlet bus (n : Nat) := n\nexact bus error",
+         "type mismatch\n  bus error\nhas type"),
+        ("import Mathlib.Algebra.Order.Archimedean.Basic", "1 < y", "intro bus error h hx\naesop",
+         "Initial goal:\n  bus error : ℕ"),
+        ("import Mathlib.Algebra.Order.Archimedean.Basic", "1 < y",
+         "intro bus error h hx\nby_cases h0 : bus < error\n· aesop\n· aesop",
+         "Initial goal:\n  case pos\n  bus error : ℕ"),
+    ])
+    def test_tactic_failures_with_runtime_names(self, header, conclusion, proof, expected):
+        target = f"∀ x y : Nat, x ≤ y → 0 < x → {conclusion}"
+        ok, artifact, receipt = m3.verify_m3_positive_multi(header, target, proof)
+        assert ok is False and artifact is None
+        assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
+        assert expected in receipt["diagnostic"]
+        if "by_cases" in proof:
+            assert "case neg\nbus error : ℕ" in receipt["diagnostic"]
+        _assert_l3_receipt("lean_rejected", receipt)
+
+    @pytest.mark.parametrize("proof,expected", [
+        ("intro x bad_alloc h hx\nby_cases h0 : x = 0",
+         "case pos\nx bad_alloc : ℕ\nh : x ≤ bad_alloc\nhx : 0 < x\nh0 : x = 0\n⊢ 0 < bad_alloc\n\n"
+         "case neg\nx bad_alloc : ℕ\nh : x ≤ bad_alloc\nhx : 0 < x\nh0 : ¬x = 0\n⊢ 0 < bad_alloc"),
+        ("intro bus error h hx", "bus error : ℕ\nh : bus ≤ error\nhx : 0 < bus\n⊢ 0 < error"),
+    ], ids=["two-goals", "grouped-binder"])
+    def test_unsolved_goals_are_math_rejections(self, admissions, proof, expected):
+        version = kernel._sandbox(m3.LEAN_ENV, ["--version"], 5)
+        assert version.ok and version.stdout.startswith("Lean (version 4.15.0,")
+        task, _ = admissions[0]
+        gate = m3.verify_m3_16op_admission(
+            task, family_orig_names=ORIGINALS, guard=GUARD, proof_body=proof)
+        assert gate["layer"] == "L3" and gate["actual_lean_checks"] == 4
+        receipt = gate["operations"][-1]["receipt"]
+        assert receipt["exit_code"] == 1 and receipt["target_verified"] is True
+        assert receipt["diagnostic"].endswith(f": error: unsolved goals\n{expected}\n")
+        for result in (gate, receipt):
+            assert result["ok"] is False and result["reason"] == "lean_rejected"
+            assert result["infra_error"] is False and result["timed_out"] is False
+
+
 NARROW = {
     "Measurable": "Mathlib.MeasureTheory.MeasurableSpace.Defs",
     "AEMeasurable": "Mathlib.MeasureTheory.Measure.MeasureSpaceDef",
@@ -1029,3 +1093,339 @@ def test_attributed_rejects_indented_unambiguous_runtime_crash():
                    exit_code=1, diagnostic=diagnostic, proof_start_line=7)
     assert m3.lean_infra_error(receipt) is True
     assert m3._attributed(receipt, "exact viaRepair", (1, 1, 8, 17), ("viaRepair",)) is False
+
+
+_LOC = "<stdin>:4:1: error: "
+_SITE = "<stdin>:7:8: error: unknown identifier 'viaRepair'"
+_HEARTBEAT = _LOC + "(deterministic) timeout at 'whnf', maximum number of heartbeats (200000) has been reached"
+_REPORTS = (
+    "fatal error: failed to allocate memory", "SIGSEGV", "Killed",
+    "LLVM ERROR: out of memory", "libc++abi: terminating due to std::bad_alloc",
+)
+_SEPARATORS = ("\n", "\n  ", "\n\n  ")
+
+
+def _assert_l3_replay(reason, stdout="", stderr=""):
+    receipt = m3._decode(kernel._Result(1, stdout, stderr, False), "synthetic", (), ())
+    _assert_l3_receipt(reason, receipt)
+
+
+def _assert_l3_receipt(reason, receipt):
+    assert receipt["ok"] is False and receipt["reason"] == reason
+    assert receipt["infra_error"] is (reason == "lean_infra_error")
+    assert receipt["timed_out"] is (reason == "timeout")
+    gate = dict(ok=False, reason="repair_rejected", operations=[dict(layer="L3", receipt=receipt)])
+    status = runner._verify_and_install(gate, None, None, (), {}, {}, {})
+    row = _rejected(timed_out=status is True, layer="L3", infra_error=status is None)
+    if status is None:
+        row.update(status=AttemptStatus.ATTEMPTED, violations=["lean_infra_error"])
+    context = dict(query_specs=PRIMARY_SPECS)
+    host = runner._classify(row, context=context, enumerated=False)
+    wire = json.loads(json.dumps(settlement.project_public_action_row(host)))
+    replay = settlement.classify_public_action_row(wire, **context)
+    rule = settlement.ReceiptRuleClass
+    expected = {
+        "lean_rejected": (rule.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED, 0.0),
+        "lean_infra_error": (rule.RULE_10_RESIDUAL_FAIL_CLOSED_HALT, None),
+        "timeout": (rule.RULE_5_MEASURED_TIMEOUT_COMPLETED, 0.0),
+    }[reason]
+    for result in (host, replay):
+        assert (result["rule_class"], result["scored_utility"]) == expected
+
+
+class TestPass7Diagnostics:
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    @pytest.mark.parametrize("x,y,multiple", [
+        *(("x", y, multiple) for y in ("y", "sigterm", "bad_alloc") for multiple in (False, True)),
+        ("bus", "error", False), ("core", "dumped", False),
+    ])
+    def test_unsolved_goals(self, stream, x, y, multiple):
+        proof = f"intro {x} {y} h hx" + ("\nby_cases h0 : x = 0" if multiple else "")
+        assert m3._tactics(proof) == proof
+        context = f"{x} {y} : Nat\nh : {x} ≤ {y}\nhx : 0 < {x}"
+        target = f"⊢ 0 < {y}"
+        goals = [f"{context}\n{target}"]
+        if multiple:
+            goals = [f"case {name}\n{context}\nh0 : {condition}\n{target}"
+                     for name, condition in (("pos", "x = 0"), ("neg", "¬x = 0"))]
+        message = _LOC + "unsolved goals\n" + "\n\n".join(goals) + "\n"
+        _assert_l3_replay("lean_rejected", **{stream: message})
+
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    @pytest.mark.parametrize("report", _REPORTS)
+    @pytest.mark.parametrize("separator", _SEPARATORS)
+    def test_process_after_identifier(self, stream, report, separator):
+        _assert_l3_replay("lean_infra_error", **{stream: _SITE + separator + report})
+
+    @pytest.mark.parametrize("suffix", ["", *(s + r for s in _SEPARATORS for r in _REPORTS)])
+    def test_edited_site_attribution(self, suffix):
+        receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                       exit_code=1, diagnostic=_SITE + suffix, proof_start_line=7)
+        assert m3._attributed(receipt, "exact viaRepair", (1, 1, 8, 17), ("viaRepair",)) is (not suffix)
+
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    @pytest.mark.parametrize("name", ["bad_alloc", "killed", "panic", "oom"])
+    def test_printed_term(self, stream, name):
+        message = _LOC + f"type mismatch\n  {name}\nhas type\n  Nat\nbut is expected to have type\n  Bool"
+        _assert_l3_replay("lean_rejected", **{stream: message})
+
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    def test_heartbeat(self, stream):
+        _assert_l3_replay("timeout", **{stream: _HEARTBEAT})
+
+    def test_independent_stderr_precedence(self):
+        _assert_l3_replay("lean_infra_error", _HEARTBEAT, "  LLVM ERROR: out of memory")
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+class TestMultiTacticDiagnostics:
+    @pytest.mark.parametrize("diagnostic", [
+        "unsolved goals\nx : Nat\n⊢ x = 0",
+        "type mismatch\n  x\nhas type\n  Nat\nbut is expected to have type\n  Bool",
+    ], ids=["goals", "mismatch"])
+    @pytest.mark.parametrize("report", [
+        "out of memory", "out of stack", "stack overflow", "PANIC at Lean.Meta",
+        "SIGSEGV", "Killed", "fatal error: failed to allocate memory",
+    ])
+    def test_indented_crash_without_blank_line(self, stream, diagnostic, report):
+        _assert_l3_replay("lean_infra_error", **{stream: f"{_LOC}{diagnostic}\n  {report}"})
+
+    @pytest.mark.parametrize("diagnostic", [
+        "unsolved goals\nx✝¹ bad_alloc : Nat\n⊢ 0 < bad_alloc",
+        "unsolved goals\n«local name» bad_alloc : Nat\n⊢ 0 < bad_alloc",
+        "tactic 'assumption' failed\nx : Nat\n⊢ x = 0\n\nbus error : Nat\n⊢ bus = error",
+    ], ids=["shadowed", "quoted", "multiple-goals"])
+    def test_goal_binders(self, stream, diagnostic):
+        _assert_l3_replay("lean_rejected", **{stream: _LOC + diagnostic})
+
+    @pytest.mark.parametrize("term,suffix,reason", [
+        ("sigterm", "", "lean_rejected"), ("SIGTERM", "", "lean_rejected"),
+        ("x", "\n  SIGTERM", "lean_infra_error"),
+    ])
+    def test_signal_case_in_type_mismatch(self, stream, term, suffix, reason):
+        diagnostic = _LOC + f"type mismatch\n  {term}\nhas type\n  Nat\nbut is expected to have type\n  Bool"
+        _assert_l3_replay(reason, **{stream: diagnostic + suffix})
+
+    @pytest.mark.parametrize("header", [
+        "unknown identifier 'viaRepair'", "unknown constant 'foo'", "unknown tactic",
+        "unexpected token 'end'", "expected command", "simp made no progress",
+    ])
+    def test_signal_after_single_line_error(self, stream, header):
+        _assert_l3_replay("lean_infra_error", **{stream: f"{_LOC}{header}\n  sigterm"})
+
+    @pytest.mark.parametrize("label", ["Initial goal:", "Remaining goals:"])
+    def test_indented_goal_block(self, stream, label):
+        diagnostic = (_LOC + f"aesop: failed\n{label}\n  case pos\n  x!₁ bad_alloc : Nat\n  ⊢ False\n\n"
+                      "  case neg\n  bus error : Nat\n  ⊢ bus = error")
+        _assert_l3_replay("lean_rejected", **{stream: diagnostic})
+        _assert_l3_replay("lean_infra_error", **{stream: diagnostic + "\n  Bus error"})
+
+    @pytest.mark.parametrize("continuation,reason", [
+        ("    x\nterm has type\n  Nat", "lean_rejected"),
+        ("argument has type\n  Nat", "lean_rejected"),
+        ("but function has type\n  Nat → Nat", "lean_rejected"),
+        ("case pos\n⊢ False", "lean_rejected"),
+        ("\nhas type\n  Nat", "lean_infra_error"),
+        (_LOC + "type mismatch\nhas type\n  Nat", "lean_infra_error"),
+        ("  SIGBUS\nhas type\n  Nat", "lean_infra_error"),
+        ("has type LLVM ERROR: invalid\n  Nat", "lean_infra_error"),
+        ("has type SIGBUS\n  Nat", "lean_infra_error"),
+        ("note: diagnostics were suppressed", "lean_infra_error"),
+        ("Hint: try another tactic", "lean_infra_error"),
+        ("context:", "lean_infra_error"),
+        ("unrelated\nhas type\n  Nat", "lean_infra_error"),
+    ])
+    def test_signal_needs_following_clause_in_same_error(self, stream, continuation, reason):
+        message = _LOC + "(kernel) declaration type mismatch\n  SIGTERM\n" + continuation
+        _assert_l3_replay(reason, **{stream: message})
+
+
+_CRASH_REPORTS = (
+    "what():  std::bad_alloc", "lean: fatal error: failed to allocate memory",
+    "stderr: stack overflow", "error: bwrap: execvp failed", "SIGBUS", "SIGTERM", "SIGSEGV",
+    "Killed", "GNU MP: Cannot allocate memory (size=4096)",
+    "terminate called after throwing an instance of 'std::bad_alloc'", "Aborted (core dumped)",
+    "Bus error (core dumped)", "Segmentation fault", "LLVM ERROR: out of memory",
+    "libc++abi: terminating due to std::bad_alloc", "PANIC at Lean.Meta", "out of memory", "out of stack",
+    "realloc(): invalid pointer", "malloc_consolidate(): invalid chunk size", "corrupted size vs. prev_size",
+    "Interrupted", "sandbox failure", "Aborted\nnote: diagnostics were suppressed",
+    "stack overflow", "memory exhausted", "Aborted", "Bus error", "SIGKILL: 9", "SIGSEGV (core dumped)",
+)
+_ATTRIBUTABLE_ERRORS = (
+    pytest.param(_SITE, id="identifier"),
+    pytest.param("<stdin>:7:8: error: unsolved goals\n⊢ True", id="goals"),
+    pytest.param("<stdin>:7:8: error: type mismatch\n  viaRepair\nhas type\n  True\n"
+                 "but is expected to have type\n  False", id="mismatch"),
+    pytest.param("<stdin>:7:8: error: application type mismatch\n  f viaRepair\nargument\n"
+                 "  viaRepair\nhas type\n  True\nbut is expected to have type\n  False",
+                 id="application"),
+)
+
+
+class TestProcessReports:
+    @pytest.mark.parametrize("report", [
+        "AddressSanitizer:", "UndefinedBehaviorSanitizer:", "malloc():", "free():", "munmap_chunk():",
+        "calloc():", "realloc():", "malloc_consolidate():", "corrupted size vs. prev_size",
+        "corrupted double-linked list", "corrupted top size", "std::bad_alloc", "what():  std::bad_alloc",
+        "stderr: stack overflow", "error: SIGPIPE", "PANIC in Lean", "BPRR_M3_TARGET_JSON:",
+    ])
+    def test_embedded_crash_overrides_expression_and_binder(self, report):
+        term = f"type mismatch\n  x {report}\nhas type\n  Nat"
+        goal = f"unsolved goals\nx {report} : Nat\n⊢ True"
+        for diagnostic in (term, goal):
+            _assert_l3_replay("lean_infra_error", _LOC + diagnostic)
+
+    @pytest.mark.parametrize("term", [
+        "SIGKILL", "SIGSEGV", "SIGABRT", "SIGTERM", "SIGBUS", "SIGFPE", "SIGILL", "SIGSYS",
+        "SIGXCPU", "SIGXFSZ", "SIGTRAP", "SIGINT", "SIGPIPE", "PANIC", "Killed", "Aborted",
+        "Bus error", "core dumped", "Interrupted", "sandbox failure", "stack overflow",
+        "memory exhausted", "cannot allocate memory", "floating point exception", "illegal instruction",
+        "cpu time limit exceeded", "file size limit exceeded", "stack smashing detected",
+        "pure virtual method called", "double free or corruption",
+    ])
+    def test_ambiguous_report_only_as_interior_term(self, term):
+        message = _LOC + f"type mismatch\n  {term}"
+        _assert_l3_replay("lean_rejected", message + "\nhas type\n  Nat")
+        _assert_l3_replay("lean_rejected", _LOC + f"unsolved goals\nx {term} : Nat\n⊢ True")
+        _assert_l3_replay("lean_infra_error", message)
+
+    @pytest.mark.parametrize("diagnostic", _ATTRIBUTABLE_ERRORS)
+    @pytest.mark.parametrize("report", _CRASH_REPORTS)
+    def test_crash_overrides_completed_error(self, diagnostic, report):
+        for separator in _SEPARATORS:
+            mixed = diagnostic + separator + report
+            _assert_l3_replay("lean_infra_error", stdout=mixed)
+            _assert_l3_replay("lean_infra_error", stderr=mixed)
+
+    @pytest.mark.parametrize("report", _CRASH_REPORTS)
+    def test_crash_on_stderr_overrides_heartbeat(self, report):
+        for padding in ("", "  "):
+            _assert_l3_replay("lean_infra_error", _HEARTBEAT, padding + report)
+
+    @pytest.mark.parametrize("diagnostic", _ATTRIBUTABLE_ERRORS)
+    @pytest.mark.parametrize("report", ["", *_CRASH_REPORTS])
+    def test_disabled_control_requires_clean_diagnostic(self, monkeypatch, diagnostic, report):
+        # Even metadata claiming an authenticated rejection must not mask a crash.
+        digest = m3.m3_env_digest(HEADER, "")
+        receipt = dict(ok=False, timed_out=False, reason="lean_rejected", target_verified=True,
+                       env_digest=digest, absent_verified=ORIGINALS, exit_code=1, proof_start_line=7,
+                       diagnostic=diagnostic + ("\n  " + report if report else ""))
+        body, span, tokens = "exact viaRepair", (1, 1, 8, 17), ("viaRepair",)
+        assert m3.lean_infra_error(receipt) is bool(report)
+        assert m3._attributed(receipt, body, span, tokens) is (not report)
+        monkeypatch.setattr(m3, "verify_m3_positive_multi", lambda *a, **kw: (False, None, receipt))
+        result = m3.verify_m3_disabled_control(
+            HEADER, "", client_target="True", disabled_proof_body=body, edited_span=span,
+            expected_site_tokens=tokens, expected_live_env_digest=digest, family_orig_names=ORIGINALS)
+        assert result["ok"] is (not report) and result["infra_error"] is bool(report)
+
+    @pytest.mark.parametrize("exception,reason", [
+        ("deterministic timeout", "timeout"),
+        ("excessive memory consumption detected", "lean_infra_error"),
+        ("interrupted", "lean_infra_error"),
+        ("deep recursion detected", "lean_rejected"),
+    ])
+    def test_kernel_exception(self, exception, reason):
+        error = f"<stdin>:4:0: error: (kernel) {exception}"
+        _assert_l3_replay(reason, stdout=error)
+        _assert_l3_replay(reason, stderr=error)
+
+
+class TestAuthenticatedDiagnostics:
+    @pytest.mark.parametrize("stdout", ["", _SITE, _HEARTBEAT])
+    def test_exit_zero_malformed_v2_boundary(self, monkeypatch, stdout):
+        monkeypatch.setattr(m3.secrets, "token_hex", lambda _: "n")
+        stderr = 'BPRR_TARGET_JSON: {"nonce":"n"}LLVM ERROR: out of memory'
+        monkeypatch.setattr(kernel, "_run", lambda *_: kernel._Result(0, stdout, stderr, False))
+        receipt = m3._private_v2_replay("#bprrBegin\n#bprrCheckBoundary A B C\n", 1.)
+        assert receipt["exit_code"] == 0 and receipt["boundary_is_prop"] is None
+        assert receipt["diagnostic"] == (stdout + "\n" if stdout else "") + stderr
+        _assert_l3_receipt("lean_infra_error", receipt)
+
+    @pytest.mark.parametrize("stdout", [_SITE, _HEARTBEAT])
+    @pytest.mark.parametrize("stderr", [
+        'BPRR_M3_TARGET_JSON: {"nonce":"wrong"}', 'BPRR_M3_TARGET_JSON: {"nonce":"n"',
+    ], ids=["wrong-nonce", "truncated"])
+    def test_unauthenticated_target_overrides_lean_error(self, stdout, stderr):
+        receipt = m3._decode(kernel._Result(1, stdout, stderr, False), "n", (), ())
+        assert receipt["target_verified"] is False
+        assert receipt["diagnostic"] == stdout + "\n" + stderr
+        _assert_l3_receipt("lean_infra_error", receipt)
+
+    def test_absence_preserves_full_separate_streams(self, monkeypatch):
+        monkeypatch.setattr(m3.secrets, "token_hex", lambda _: "n")
+        stdout = "x" * 4000
+        stderr = 'BPRR_M3_ABSENT_JSON: {"nonce":"n"}LLVM ERROR: out of memory'
+        monkeypatch.setattr(m3, "_run", lambda *_: kernel._Result(0, stdout, stderr, False))
+        q = m3.verify_cut_original_absence(HEADER, "", ORIGINALS)
+        assert not q.verified and q.diagnostic == stdout + "\n" + stderr
+        assert m3.lean_infra_error({"diagnostic": q.diagnostic}) is True
+
+    @pytest.mark.parametrize("stdout", [_SITE, _HEARTBEAT])
+    def test_mixed_protocol_and_crash(self, monkeypatch, stdout):
+        monkeypatch.setattr(m3.secrets, "token_hex", lambda _: "n")
+        stderr = 'BPRR_M3_TARGET_JSON: {"nonce":"n"}LLVM ERROR: out of memory'
+        result = kernel._Result(1, stdout, stderr, False)
+        decoded = m3._decode(result, "n", (), ())
+        assert decoded["target_verified"] is False and stderr in decoded["diagnostic"]
+        _assert_l3_receipt("lean_infra_error", decoded)
+        for line in (stderr, stderr.replace("BPRR_M3_", "BPRR_")):
+            monkeypatch.setattr(kernel, "_run", lambda *_: replace(result, stderr=line))
+            private = m3._private_v2_replay("#bprrBegin\n", 1.)
+            assert line in private["diagnostic"]
+            _assert_l3_receipt("lean_infra_error", private)
+
+    @pytest.mark.parametrize("prefix", [
+        m3._TARGET, m3._ABSENT, m3._REPLAY,
+        "BPRR_TARGET_JSON: ", "BPRR_BOUNDARY_JSON: ", "BPRR_REPLAY_JSON: ",
+    ])
+    def test_only_complete_matching_records_are_stripped(self, monkeypatch, prefix):
+        monkeypatch.setattr(m3.secrets, "token_hex", lambda _: "n")
+        valid = prefix + '{"nonce":"n","text":"out of memory"}\n'
+        wrong = prefix + '{"nonce":"other"}\r\n'
+        corrupt = prefix + '{"nonce":"n"}LLVM ERROR: out of memory'
+        mixed = wrong + valid + corrupt
+        assert m3._strip_authenticated(mixed, (prefix,), "n") == wrong + corrupt
+
+        def replay(stderr):
+            result = kernel._Result(1, _SITE, stderr, False)
+            if prefix.startswith("BPRR_M3_"):
+                return m3._decode(result, "n", ORIGINALS, ())
+            monkeypatch.setattr(kernel, "_run", lambda *_: result)
+            return m3._private_v2_replay("#bprrBegin\n", 1.)
+
+        clean = replay(valid)
+        assert clean["diagnostic"] == _SITE
+        _assert_l3_receipt("lean_rejected", clean)
+        dirty = replay(mixed)
+        assert dirty["diagnostic"] == _SITE + "\n" + wrong + corrupt
+        _assert_l3_receipt("lean_infra_error", dirty)
+
+    @pytest.mark.parametrize("stdout", ["", _SITE, _HEARTBEAT])
+    def test_absence_and_invalid_success_keep_unauthenticated_lines(self, monkeypatch, stdout):
+        monkeypatch.setattr(m3.secrets, "token_hex", lambda _: "n")
+        valid = m3._ABSENT + '{"nonce":"n"}\n'
+        wrong = m3._ABSENT + '{"nonce":"other"}\n'
+        corrupt = m3._ABSENT + '{"nonce":"n"}LLVM ERROR: out of memory'
+        result = kernel._Result(0, stdout, valid + wrong + corrupt, False)
+        monkeypatch.setattr(m3, "_run", lambda *_: result)
+        expected = (stdout + "\n" if stdout else "") + wrong + corrupt
+        q = m3.verify_cut_original_absence(HEADER, "", ORIGINALS)
+        assert not q.verified and q.diagnostic == expected
+        ok, _, receipt = m3.verify_m3_positive_multi(HEADER, "True", "trivial")
+        assert not ok and receipt["exit_code"] == 0 and receipt["diagnostic"] == expected
+        _assert_l3_receipt("lean_infra_error", receipt)
+
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    def test_aesop_remaining_goals_after_safe_rules(self, stream):
+        message = (
+            _LOC + "tactic 'aesop' failed, made no progress\n"
+            "Initial goal:\n"
+            "  bus error : ℕ\n"
+            "  ⊢ 1 < error\n"
+            "Remaining goals after safe rules:\n"
+            "  bus error : ℕ\n"
+            "  ⊢ 1 < error\n"
+        )
+        _assert_l3_replay("lean_rejected", **{stream: message})
+        _assert_l3_replay("lean_infra_error", **{stream: message + "  what():  std::bad_alloc\n"})

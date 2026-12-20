@@ -177,6 +177,12 @@ _ISPROP = "BPRR_M3_ISPROP_JSON: "
 _AND_ATOMS = "BPRR_M3_AND_ATOMS_JSON: "
 
 
+def _strip_authenticated(stderr: str, prefixes: Sequence[str], nonce: str) -> str:
+    return "".join(
+        line for line in stderr.splitlines(True)
+        if not any(line.startswith(p) and kernel._authenticated(line, p, nonce) for p in prefixes))
+
+
 @dataclass(frozen=True)
 class M3AbsenceQualification:
     env_digest: str
@@ -214,8 +220,8 @@ def verify_cut_original_absence(
     row = kernel._authenticated(result.stderr, _ABSENT, nonce)
     verified = (result.ok and not result.stdout.strip() and len(result.stderr.splitlines()) == 1
                 and row == {"nonce": nonce, "absent_verified": list(names)})
-    diagnostic = "" if verified else replace(result, stderr="".join(
-        line for line in result.stderr.splitlines(True) if not line.startswith(_ABSENT))).diagnostic
+    diagnostic = "" if verified else "\n".join(
+        filter(None, (result.stdout, _strip_authenticated(result.stderr, (_ABSENT,), nonce))))
     if verified:
         reason = "absent_verified"
     elif "BPRR_M3_LEAKED_ORIGINAL" in diagnostic:
@@ -230,62 +236,154 @@ def verify_cut_original_absence(
 
 
 _ERROR = re.compile(r"^<stdin>:(\d+):(\d+): error: (.*)$", re.MULTILINE)
+_SIGNALS = r"sig(?:kill|segv|abrt|term|bus|fpe|ill|sys|xcpu|xfsz|trap|int|pipe)"
+_FATAL_PHRASES = (
+    r"internal panic|out of memory|out of stack|stack overflow|memory exhausted|"
+    r"cannot allocate memory|segmentation fault|floating point exception|illegal instruction|"
+    r"cpu time limit exceeded|file size limit exceeded|stack smashing detected|"
+    r"terminate called|pure virtual method called|double free or corruption")
 _RUNTIME_FAILURE = (
-    r"internal panic|out of memory|oom|out of stack|stack overflow|"
-    r"fatal error|(?:std::)?bad_alloc|segmentation fault|core dumped|bus error")
+    rf"{_FATAL_PHRASES}|oom|fatal error|(?:std::)?bad_alloc|core dumped|bus error")
+_PROTOCOL_LABEL = (
+    r"bprr_(?:m3_)?(?:target|absent|replay|boundary|imports|isprop|and_atoms)_json:")
+_RUNTIME_LABEL = (
+    rf"{_PROTOCOL_LABEL}|bwrap:|llvm error:|libc\+\+abi:|gnu mp:|what\(\):|"
+    r"addresssanitizer:|undefinedbehaviorsanitizer:|"
+    r"(?:m|c|re)alloc(?:_consolidate)?\(\):|free\(\):|munmap_chunk\(\):|"
+    r"corrupted (?:size vs\. prev_size|double-linked list|top size)")
+_PROCESS_REPORT = (
+    rf"{_RUNTIME_LABEL}|(?:{_RUNTIME_FAILURE}|{_SIGNALS})\b|(?-i:PANIC)\b|"
+    r"(?:panic|sandbox|killed|interrupted|aborted)(?=$|:| (?:at|by|error|failure|process)\b| \(core dumped\))")
 _INFRA_HEADER = re.compile(
-    rf"bwrap:|(?:unknown module|unknown package|import error|invalid import|object file|panic|{_RUNTIME_FAILURE})\b",
+    rf"{_PROCESS_REPORT}|(?:unknown module|unknown package|import error|invalid import|object file|panic|"
+    r"\(kernel\) (?:excessive memory consumption|interrupted))\b",
     re.IGNORECASE)
 _PROCESS_LINE = re.compile(
-    rf"(?:(?:stderr|lean|error):\s*)?(?:bwrap:|(?:{_RUNTIME_FAILURE}|sig(?:kill|segv|abrt|term))\b|"
-    r"(?-i:PANIC)\b|(?:panic|sandbox|killed|interrupted)(?=$|[:!]| (?:at|by|error|failure|process)\b| \(core dumped\)))",
+    rf"^(?:(?:stderr|lean|error):\s*)?(?:{_PROCESS_REPORT})", re.IGNORECASE)
+_RUNTIME_SEARCH = re.compile(rf"(?:^|\b)(?:{_PROCESS_REPORT})", re.IGNORECASE)
+# Only distinctive process syntax overrides a Lean binder or interior term.
+# Plain phrases such as "stack overflow" can also name two locals.
+_HARD_RUNTIME = re.compile(
+    rf"{_RUNTIME_LABEL}|fatal error:|std::bad_alloc\b|\(core dumped\)|"
+    rf"(?:stderr|lean|error):\s*(?:{_RUNTIME_FAILURE}|{_SIGNALS}|panic|sandbox|killed|interrupted|aborted)\b|"
+    r"(?-i:PANIC)(?::|\s+(?:at|in)\b)",
     re.IGNORECASE)
-_RUNTIME_SEARCH = re.compile(
-    r"(?:^|\b)(?:bwrap:|llvm error:|libc\+\+abi:|internal panic\b|out of memory\b|"
-    r"(?:std::)?bad_alloc\b|segmentation fault\b|core dumped\b|bus error\b|"
-    r"out of stack\b|stack overflow\b|fatal error\b|sig(?:kill|segv|abrt|term)\b)",
+_SOFT_RUNTIME = re.compile(
+    rf"^(?:(?:{_FATAL_PHRASES}|bus error|core dumped)\b|(?-i:PANIC)\b|"
+    rf"(?-i:{_SIGNALS.upper()})(?=$|:| \((?:core dumped|signal \d+)\)| (?:at|by|received|caught|signal)\b)|"
+    r"(?:killed|aborted|interrupted|sandbox)(?=$|:| (?:at|by|error|failure|process)\b))",
     re.IGNORECASE)
-_UNAMBIGUOUS_RUNTIME = re.compile(
-    r"^(?:bwrap:|llvm error:|libc\+\+abi:|internal panic\b|segmentation fault\b|"
-    r"bus error\b|core dumped\b|std::bad_alloc\b)",
-    re.IGNORECASE)
-_GOAL_BINDERS = re.compile(r"(?:[^\s:]+\s+)+:")
+_STRICT_GOAL_BINDERS = re.compile(
+    r"^(?:[\w'.?!✝⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]+|«[^»\n]+»)"
+    r"(?:\s+(?:[\w'.?!✝⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]+|«[^»\n]+»))*\s+:\s+\S")
+_EXPR_HEADER = re.compile(
+    r"(?:application type mismatch|(?:\(kernel\) )?(?:declaration )?type mismatch|"
+    r"\(kernel\) (?:function|type) expected|'[^']+' tactic failed|tactic .*\bfailed|"
+    r"failed to synthesize|don't know how to synthesize|could not synthesize|function expected at|"
+    r"omega could not prove|expected type must not contain free variables|"
+    r"linarith failed|aesop: failed|invalid field|rewrite failed|unification failed|"
+    r"failed to (?:rewrite|unify|prove|reduce|solve|unfold|apply|refine|infer|elaborate))\b")
 _LEAN_CONTINUATION = re.compile(
-    r"⊢|\|-|case |context:|note:|"
-    r"(?:has type|but is expected to have type|argument|function expected at|with|where)\b")
-_HEARTBEAT_TIMEOUT = re.compile(r"\(deterministic\) timeout at .*maximum number of heartbeats\b")
+    r"context:|note:|Hint:|Use the |Initial goal:|Remaining goals(?: after safe rules)?:|"
+    r"(?:has type|term has type|argument has type|but function has type|"
+    r"but is expected to have type|argument|function expected at|"
+    r"with|where|is not definitionally equal to|a possible counterexample|"
+    r"Additional diagnostic information)\b")
+_EXPR_FOLLOW_CLAUSE = re.compile(
+    r"Use the |(?:has type|term has type|argument has type|but function has type|"
+    r"but is expected to have type|argument|is not definitionally equal to|with|where)\b")
+_HEARTBEAT_TIMEOUT = re.compile(
+    r"(?:\(deterministic\) timeout at .*maximum number of heartbeats\b|"
+    r"\(kernel\) deterministic timeout$)")
+
+
+def _is_goal_header(line: str, *, allow_indent: bool = False) -> bool:
+    if not line or (not allow_indent and line[0].isspace()):
+        return False
+    text = line.strip()
+    if _HARD_RUNTIME.search(text):
+        return False
+    return bool(re.match(r"^case\s+\S", text) or _STRICT_GOAL_BINDERS.match(text)
+                or text.startswith(("⊢", "|-")))
+
+
+def _has_following_expr_clause(lines: Sequence[str], idx: int) -> bool:
+    """A crash-like term needs a subsequent Lean clause in this same diagnostic."""
+    for j in range(idx + 1, len(lines)):
+        nxt = lines[j]
+        ntext = nxt.strip()
+        if not ntext or _ERROR.fullmatch(nxt) or _HARD_RUNTIME.search(ntext):
+            return False
+        if nxt[0].isspace():
+            if _SOFT_RUNTIME.match(ntext):
+                return False
+            continue
+        if _PROCESS_LINE.match(ntext) or _RUNTIME_SEARCH.search(ntext):
+            return False
+        return bool(_EXPR_FOLLOW_CLAUSE.match(ntext) or _is_goal_header(nxt))
+    return False
 
 
 def _diagnostic_evidence(stdout: str, stderr: str = "") -> str | None:
     """Read Lean error headers and standalone process reports, ignoring proof text."""
     evidence = None
     for stream in (stdout, stderr):
-        in_located = False
-        for line in stream.splitlines():
+        mode = None
+        indented_goals = False
+        after_blank = False
+        lines = stream.splitlines()
+        for idx, line in enumerate(lines):
             located = _ERROR.fullmatch(line)
             if located:
-                in_located = True
                 header = located[3].strip()
                 if _INFRA_HEADER.match(header):
                     return "lean_infra_error"
+                mode = None
+                indented_goals = False
+                after_blank = False
                 if _HEARTBEAT_TIMEOUT.match(header):
                     evidence = "timeout"
-                elif header and evidence is None:
-                    evidence = "lean_rejected"
+                elif header:
+                    if evidence is None:
+                        evidence = "lean_rejected"
+                    if header.startswith("unsolved goals"):
+                        mode = "goals"
+                    elif _EXPR_HEADER.match(header):
+                        mode = "expr"
                 continue
             text = line.strip()
             if not text:
-                in_located = False
+                # Lean separates unsolved goals with a blank line.
+                after_blank = mode == "goals"
+                if not after_blank:
+                    mode = None
                 continue
-            if _UNAMBIGUOUS_RUNTIME.match(text):
-                return "lean_infra_error"
-            # Printed terms and unindented goals can contain runtime names as identifiers.
-            if in_located and (line[0].isspace() or _GOAL_BINDERS.match(text)
-                               or _LEAN_CONTINUATION.match(text)):
+            # Grouped local names can themselves spell a crash phrase. Only
+            # aesop's labelled goal blocks allow indentation on the binders.
+            if mode and _is_goal_header(line, allow_indent=indented_goals):
+                mode = "goals"
+                after_blank = False
                 continue
-            in_located = False
-            if _PROCESS_LINE.match(text) or _RUNTIME_SEARCH.search(text):
+            if mode and not after_blank and line[0].isspace():
+                if _HARD_RUNTIME.search(text):
+                    return "lean_infra_error"
+                if _SOFT_RUNTIME.match(text) and (
+                        mode == "goals" or not _has_following_expr_clause(lines, idx)):
+                    return "lean_infra_error"
+                continue
+            if _HARD_RUNTIME.search(text) or _PROCESS_LINE.match(text) or _RUNTIME_SEARCH.search(text):
                 return "lean_infra_error"
+            if mode and text in (
+                    "Initial goal:", "Remaining goals:", "Remaining goals after safe rules:"):
+                mode = "goals"
+                indented_goals = True
+                after_blank = False
+                continue
+            if mode == "expr" and _LEAN_CONTINUATION.match(text):
+                continue
+            mode = None
+            indented_goals = False
+            after_blank = False
     return evidence
 
 
@@ -338,7 +436,7 @@ def _decode(result: kernel._Result, nonce: str, originals: tuple[str, ...],
     absent_ok = not originals or absent == {"nonce": nonce, "absent_verified": list(originals)}
     prefixes = ([_ABSENT] if originals else []) + [_TARGET, _REPLAY]
     if not result.ok:
-        errors = "\n".join(s for s in lines if not s.startswith(tuple(prefixes)))
+        errors = _strip_authenticated(result.stderr, prefixes, nonce)
         failure = _process_failure(replace(result, stderr=errors), nonce)
         # An expected disabled failure still needs the complete authenticated
         # absence and target snapshots, in that order and without a replay.
@@ -414,9 +512,11 @@ def verify_m3_positive_multi(
     if not receipt["ok"]:
         # Disabled controls need complete, untruncated errors and a normal Lean exit.
         if result.ok:
-            receipt.update(exit_code=result.code, diagnostic=result.stdout + "".join(
-                line for line in result.stderr.splitlines(True)
-                if not line.startswith((_ABSENT, _TARGET, _REPLAY))))
+            errors = _strip_authenticated(result.stderr, (_ABSENT, _TARGET, _REPLAY), nonce)
+            receipt.update(exit_code=result.code,
+                           diagnostic="\n".join(filter(None, (result.stdout, errors))))
+            if _diagnostic_evidence(result.stdout, errors) == "lean_infra_error":
+                receipt.update(infra_error=True, reason="lean_infra_error", timed_out=False)
         return False, None, receipt
     if originals and not l5_quarantine_verified(receipt, originals):
         return False, None, dict(receipt, ok=False, reason="BPRR_M3_LEAKED_ORIGINAL",
@@ -492,8 +592,10 @@ def verify_m3_artifact_binding(
 _EXPECTED_ERROR = re.compile(
     r"unknown identifier '([^']+)'|(?:application )?type mismatch|unsolved goals")
 _UNRELATED = re.compile(
-    r"heartbeat|out of memory|out of stack|stack overflow|\boom\b|segmentation fault|"
-    r"bwrap:|sandbox|panic|killed|interrupted|unexpected (?:token|identifier|end)|"
+    rf"heartbeat|{_RUNTIME_LABEL}|{_FATAL_PHRASES}|{_SIGNALS}\b|\boom\b|"
+    r"std::bad_alloc|fatal error|bus error|core dumped|"
+    r"\(kernel\) (?:deterministic timeout|excessive memory|interrupted)|"
+    r"sandbox|panic|killed|interrupted|unexpected (?:token|identifier|end)|"
     r"expected command|syntax error|unknown module|unknown package|import error|"
     r"invalid import|object file|synthesi[sz]|BPRR_|:\s*(?:warning|fatal):", re.IGNORECASE)
 
@@ -536,6 +638,9 @@ def _attributed(receipt: dict, body: str, edited_span: EditSpan,
         source = lines[line-1]
         end = matches[i+1].start() if i+1 < len(matches) else len(diagnostic)
         segment = diagnostic[match.end():end]
+        if kind[1] and segment.strip():
+            # An unknown-identifier diagnostic is complete on its header line.
+            return False
         # A bare 'exact' failure points to the tactic start. In that case
         # require Lean to name the edited expression in this specific error.
         expression = segment.split("\nhas type", 1)[0].strip()
@@ -964,11 +1069,16 @@ def _private_v2_replay(source: str, seconds: float) -> dict:
     nonce = secrets.token_hex(16)
     source = source.replace("#bprrBegin\n", f'#bprrBegin\n#bprrNonce "{nonce}"\n', 1)
     result = kernel._run(source, seconds)
+    prefixes = ("BPRR_TARGET_JSON: ", "BPRR_BOUNDARY_JSON: ", "BPRR_REPLAY_JSON: ")
+    errors = _strip_authenticated(result.stderr, prefixes, nonce)
     if result.ok:
         receipt = kernel._receipt(result, nonce)
+        if _diagnostic_evidence(result.stdout, errors) == "lean_infra_error":
+            receipt = _process_failure(replace(result, stderr=errors), nonce)
+        elif not receipt["ok"] and errors.strip():
+            receipt.update(exit_code=result.code,
+                           diagnostic="\n".join(filter(None, (result.stdout, errors))))
     else:
-        prefixes = ("BPRR_TARGET_JSON: ", "BPRR_BOUNDARY_JSON: ", "BPRR_REPLAY_JSON: ")
-        errors = "".join(s for s in result.stderr.splitlines(True) if not s.startswith(prefixes))
         receipt = _process_failure(replace(result, stderr=errors), nonce)
     if "#bprrCheckBoundary " in source:
         boundary = kernel._authenticated(result.stderr, "BPRR_BOUNDARY_JSON: ", nonce)
@@ -1082,9 +1192,11 @@ def verify_m3_16op_admission(
         return finish("unproved_separation")
     repair = certify("L3", proposed + task.conclusion, proof_body, decl_name=task.decl_name,
                      prelude_decls=task.prelude_decls, family_orig_names=originals)
-    if repair is None:
-        return finish("repair_rejected")
     l3 = ops[-1]["receipt"]
+    if repair is None:
+        if l3["reason"] == "lean_rejected":
+            return dict(finish("lean_rejected"), timed_out=l3["timed_out"])
+        return finish("repair_rejected")
     replacement = M3InstalledRepair(repair, l3["stored_target"], l3["stored_term"])
     repairs.append(replacement)
 
