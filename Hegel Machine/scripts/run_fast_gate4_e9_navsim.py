@@ -144,16 +144,23 @@ def _merge(args, kind, base, roots, frames, mappings):
         return inferred, rows, check, digest
 
     decisions, results = [None]*len(roots), [None]*len(roots)
-    manifest, hashes = None, []
+    manifest, hashes, ridge_hashes = None, [], []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for i, (inferred, rows, check, digest) in enumerate(pool.map(load, range(args.num_shards))):
             hashes.append(dict(score_sha256=digest, infer_sha256=check.pop("infer_sha256")))
             check.pop("shard_idx")
+            pol = check.get("policy")
+            if isinstance(pol, dict) and "ridge_sha256" in pol:
+                ridge_hashes.append(pol["ridge_sha256"])
+                if pol.get("selected_verified"):
+                    check = dict(check, policy={k: v for k, v in pol.items() if k != "ridge_sha256"})
             if manifest is not None and manifest != check:
                 raise ValueError("Mixed E9 score or policy receipts")
             manifest = check
             decisions[i::args.num_shards] = [row["decisions"] for row in inferred]
             results[i::args.num_shards] = rows
+    if ridge_hashes and isinstance(manifest.get("policy"), dict) and "ridge_sha256" not in manifest["policy"]:
+        manifest["policy"] = dict(manifest["policy"], ridge_sha256_unique=sorted({json.dumps(r, sort_keys=True) for r in ridge_hashes}))
     summary = runner.summarize(roots, decisions, results, mappings, args.bootstrap_repetitions, args.seed)
     summary.update(manifest=dict(manifest, shards=hashes), policy_sha256=manifest["policy_sha256"])
     lines = [f"# Fast Gate 4 E9 Track A on {base['dataset']}", "",
