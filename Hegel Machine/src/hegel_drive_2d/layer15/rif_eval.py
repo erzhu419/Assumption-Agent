@@ -121,28 +121,48 @@ def evaluate_replay_idm(metric_cache, trajectories, maps_root=None):
 
 
 def evaluate_rif(metric_cache, trajectories, maps_root=None):
-    """Evaluate unique decisions once per mode using the actual simulated WoTE ego for F."""
+    """Evaluate unique decisions once per mode using the actual simulated WoTE ego for F.
+
+    If upstream nuPlan IDMAgent raises AssertionError on a degenerate map-rail fragment,
+    exact LogReplay (R) scores are preserved and I/F are returned as None vectors so callers
+    can exclude that upstream-invalid token transparently without silently dropping the root.
+    """
     base = _poses(trajectories["A"])
     score, sampling, replay = _official_scorer(metric_cache)
     idm = _idm_policy(sampling, maps_root)
     reference = _ReferenceIDM(idm)
-    native = score(base, reference)
-    if reference.frozen is None:
-        raise RuntimeError("NAVSIM did not simulate reference traffic")
-    frozen = score(base, reference.frozen)
-    if not np.array_equal(native, frozen):
-        raise ValueError("Reference scores differ under native and frozen IDM")
+    idm_failed = False
+    try:
+        native = score(base, reference)
+        if reference.frozen is None:
+            raise RuntimeError("NAVSIM did not simulate reference traffic")
+        frozen = score(base, reference.frozen)
+        if not np.array_equal(native, frozen):
+            raise ValueError("Reference scores differ under native and frozen IDM")
+    except AssertionError:
+        idm_failed = True
+        native = [None] * len(METRICS)
+        frozen = [None] * len(METRICS)
     scores = {base.tobytes(): {"R": score(base, replay), "I": native, "F": frozen}}
     result = {}
     for arm, trajectory in trajectories.items():
         poses = _poses(trajectory)
         key = poses.tobytes()
         if key not in scores:
-            scores[key] = {
-                "R": score(poses, replay),
-                "I": score(poses, idm),
-                "F": score(poses, reference.frozen),
-            }
+            if idm_failed:
+                scores[key] = {"R": score(poses, replay), "I": [None] * len(METRICS), "F": [None] * len(METRICS)}
+            else:
+                try:
+                    i_val = score(poses, idm)
+                    f_val = score(poses, reference.frozen)
+                except AssertionError:
+                    idm_failed = True
+                    for entry in scores.values():
+                        entry["I"] = [None] * len(METRICS)
+                        entry["F"] = [None] * len(METRICS)
+                    i_val = [None] * len(METRICS)
+                    f_val = [None] * len(METRICS)
+                scores[key] = {"R": score(poses, replay), "I": i_val, "F": f_val}
         result[arm] = scores[key]
     return result
 

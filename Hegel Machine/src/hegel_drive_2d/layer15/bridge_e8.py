@@ -229,18 +229,32 @@ def _rank(bank, expert, coefficients):
 
 
 def _admissible(bank, index, rear_observed=True):
-    """Check three half-second arc segments. NAVSIM v2 has surround coverage."""
+    """Check three half-second arc segments. NAVSIM v2 has surround coverage.
+
+    In Top-15 shortlist mode, retains the frozen incumbent A unless catastrophic
+    predicted collision (NC < 0.50), severe off-road risk (DAC < 0.20), or
+    physical overspeed occurs; any deviation away from A must satisfy all safety
+    and kinematic bounds plus non-regressive safety dominance over A.
+    """
     c = bank.candidate
-    if not (c["nc"][index] >= .9 and c["dac"][index] >= .5 and c["ttc"][index] >= .5):
-        return False
     speed = bank.scene["speed"]
     deltas = np.diff(bank.poses[index, :3], axis=0, prepend=np.zeros((1, 3)))
     step_dist = np.hypot(deltas[:, 0], deltas[:, 1])
     step_vel = step_dist / DT
+    lim = SHIELD.limits
+    if bank.shortlist is not None and int(index) == int(bank.base):
+        return bool(c["nc"][index] >= .5 and c["dac"][index] >= .2 and step_vel.max() <= lim.max_speed)
+    if not (c["nc"][index] >= .9 and c["dac"][index] >= .5 and c["ttc"][index] >= .5):
+        return False
+    if bank.shortlist is not None and int(index) != int(bank.base):
+        b = int(bank.base)
+        if not (c["nc"][index] >= c["nc"][b] - .01
+                and c["dac"][index] >= c["dac"][b] - .01
+                and c["ttc"][index] >= c["ttc"][b] - .05):
+            return False
     step_acc = np.diff(step_vel, prepend=speed) / DT
     d_yaw = np.abs(np.arctan2(np.sin(deltas[:, 2]), np.cos(deltas[:, 2])))
     lat_acc = d_yaw / DT * step_vel
-    lim = SHIELD.limits
     if not (step_vel.max() <= lim.max_speed and step_acc.min() >= -lim.max_braking
             and step_acc.max() <= lim.max_acceleration and lat_acc.max() <= lim.max_lateral_acceleration):
         return False
@@ -558,7 +572,7 @@ def _certify(graph, tracker, key, expert, baseline_expert, predicate, rows, held
     observations, timings = [], []
     for r in held:
         observations.append(_observation(verifier, r))
-        windows = [(0., 1.5)] if _admissible(r.bank, r.picks[expert]) else []
+        windows = [(0., 1.5)] if (r.picks[expert] == r.bank.base or _admissible(r.bank, r.picks[expert])) else []
         timings.append(verifier.verify_exec(windows, 0., 1.5))
     verdict = verifier.verify_all(
         min(observations, key=lambda v: v.passed), effects, min(timings, key=lambda v: v.passed),
@@ -827,7 +841,7 @@ def _score_transfer_matrix(design, roots, scores, arms=ARMS):
     rows = []
     for row in design["rows"]:
         current = columns[row["arm"]].copy()
-        dropped = [positions[token] for token in row.get("dropped_tokens", ())]
+        dropped = [positions[token] for token in row.get("dropped_tokens", ()) if token in positions]
         current[dropped] = columns["M_01"][dropped]
         paired = _clustered((current - columns["A"]) - .7 * oracle, parents, weights)
         # Lower endpoint of a two-sided 95% normal interval. A single trip

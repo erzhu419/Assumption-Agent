@@ -174,9 +174,15 @@ def summarize(replay, rows, weights):
         if any(set(rif) != arms or set(forks) != arms for rif, forks in zip(scores, outcomes)):
             raise ValueError("Replay, R/I/F and continuation arms differ")
         regime = dict(policy, rif={}, continuation={})
-        regime["root_level_if_diagnostics"] = root_level_if_diagnostics(scores)
-        for kind, w in (("raw", None), ("ht", weights)):
-            regime["rif"][kind] = aggregate_rif(scores, w)
+        valid_idm = [all(rif[arm]["I"][0] is not None and rif[arm]["F"][0] is not None for arm in arms)
+                     for rif in scores]
+        idm_scores = [rif for rif, ok in zip(scores, valid_idm) if ok]
+        idm_weights = weights[np.asarray(valid_idm, dtype=bool)]
+        regime["invalid_idm_tokens"] = [t for t, ok in zip(tokens, valid_idm) if not ok]
+        regime["valid_idm_count"] = len(idm_scores)
+        regime["root_level_if_diagnostics"] = root_level_if_diagnostics(idm_scores)
+        for kind, w, iw in (("raw", None, None), ("ht", weights, idm_weights)):
+            regime["rif"][kind] = aggregate_rif(idm_scores, iw)
             regime["continuation"][kind] = _continuation_means(outcomes, w)
         regime["non_degradation"] = _non_degradation(tokens, outcomes, weights)
         q_shift = {arm: modes["B1"]["Q"] - modes["B0-Intent"]["Q"]

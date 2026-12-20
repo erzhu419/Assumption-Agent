@@ -510,11 +510,25 @@ def merge_e8(args):
     weights = [r["weight"] for r in roots]
     arms = selected["arms"].tolist()
     error, checked = 0., 0
+    invalid_idm_tokens = []
     for j, name in enumerate(selected["regimes"]):
         policy = replay["regimes"][name]
         design = policy.get("frozen_transfer_matrix")
+        valid_idm = [all(r[name]["rif"][arm]["I"][0] is not None and r[name]["rif"][arm]["F"][0] is not None
+                         for arm in arms) for r in ordered]
+        bad_tokens = [r["token"] for r, ok in zip(ordered, valid_idm) if not ok]
+        if bad_tokens and not invalid_idm_tokens:
+            invalid_idm_tokens = bad_tokens
         for mode, key in (("R", "replay"), ("I", "idm")):
-            scores = np.array([[r[name]["rif"][arm][mode][0] for arm in arms] for r in ordered])
+            if mode == "I":
+                sub_rows = [r for r, ok in zip(ordered, valid_idm) if ok]
+                sub_roots = [rt for rt, ok in zip(roots, valid_idm) if ok]
+                sub_weights = [wt for wt, ok in zip(weights, valid_idm) if ok]
+                if not sub_rows:
+                    raise ValueError("No valid IDM rows")
+            else:
+                sub_rows, sub_roots, sub_weights = ordered, roots, weights
+            scores = np.array([[r[name]["rif"][arm][mode][0] for arm in arms] for r in sub_rows], dtype=float)
             if not np.isfinite(scores).all():
                 raise ValueError("Non-finite official scores")
             if mode == "R":
@@ -527,12 +541,15 @@ def merge_e8(args):
                     error = max(error, float(np.abs(scores[finite] - known[finite]).max()))
                     if error > 1e-6:
                         raise ValueError(f"Official replay differs from frozen labels by {error}")
-            policy[key] = _score_summary(scores, weights, arms)
+            policy[key] = _score_summary(scores, sub_weights, arms)
             if design is not None:
-                matrix = _score_transfer_matrix(design, roots, scores, arms)
+                matrix = _score_transfer_matrix(design, sub_roots, scores, arms)
                 policy["frozen_transfer_matrix" if mode == "R" else "frozen_transfer_matrix_idm"] = matrix
                 policy.setdefault("paired_linear_contrast", {})[mode] = matrix["paired_linear_contrast"]
     summary = summarize(replay, ordered, weights)
+    summary["invalid_idm_tokens"] = invalid_idm_tokens
+    summary["invalid_idm_count"] = len(invalid_idm_tokens)
+    summary["valid_idm_count"] = len(ordered) - len(invalid_idm_tokens)
     summary["replay_parity_entries"] = checked
     summary["max_replay_error"] = error if checked else None
     report = render_report(summary)
