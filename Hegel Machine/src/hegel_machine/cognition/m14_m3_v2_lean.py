@@ -43,6 +43,7 @@ _M3_SHA = "e17ecda68269e1a41c1be629d1bf21f8602a499b183e406c1ae5df831da50623"
 _HELPER_SHA = "2185cc61fece70fe695650b33053428a39fb059c9a1eb9c412d9a4659b0835d4"
 _NORM = "BPRR_M3V2_NORM_STMT_JSON: "
 _DIGEST = "BPRR_M3V2_TARGET_DIGEST_JSON: "
+_HARNESS_NAME = re.compile(r"\b(?:Bprr\w*|M14\w*|bprr\w*)\b")
 _MUTATION = "BPRR_M3V2_MUTATION_JSON: "
 _BOUNDARY = "BPRR_BOUNDARY_JSON: "
 _CARRIER = "BPRR_M3V2_CARRIER_JSON: "
@@ -283,7 +284,7 @@ def _world(header, prelude, nonce, options="", *, production=False):
             name = line[7:]
             if name not in GATE_A_MODULES and not (production and name.startswith("Mathlib.")):
                 raise ValueError("Import outside the Gate A-v2 public inventory")
-    if re.search(r"\b(?:BprrM3\w*|M14\w*|bprr\w*)\b", header + "\n" + prelude):
+    if _HARNESS_NAME.search(header + "\n" + prelude):
         raise ValueError("Harness name in predecessor cut")
     if any(not re.fullmatch(r"set_option (?:maxHeartbeats|maxRecDepth) [1-9]\d*", line)
            for line in options.splitlines()):
@@ -697,6 +698,12 @@ class TelescopeV2:
             kernel._validate_body(expr)
         if self.parameters:
             kernel._validate_body(self.parameters)
+        if any(_HARNESS_NAME.search(text) for text in (
+                self.parameters, *(n for n, _ in self.variables),
+                *(t for _, t in self.variables), *self.premises, self.conclusion)):
+            raise ValueError("Harness name in telescope")
+        for name, _ in self.variables:
+            kernel._validate_body(name)
         if self.binder_kinds and (len(self.binder_kinds) != len(self.variables) or any(
                 k not in ("default", "implicit", "strictImplicit") for k in self.binder_kinds)):
             raise ValueError("Invalid value binder kinds")
@@ -728,7 +735,25 @@ class TelescopeV2:
     def prefix(self):
         return self._render_prefix()
 
-    def _render_prefix(self, *, guard_index=None):
+    def _fresh_guard_alias(self, *extra):
+        texts = (
+            self.parameters,
+            *(name for name, _ in self.variables),
+            *(ty for _, ty in self.variables),
+            *self.premises,
+            self.conclusion,
+            *extra,
+        )
+        alias = "M14OriginalGuard"
+        suffix = 0
+        while any(alias in text for text in texts):
+            alias = f"M14OriginalGuard_{suffix}"
+            suffix += 1
+        return alias
+
+    def _render_prefix(self, *, guard_index=None, guard_alias=None):
+        if guard_index is not None and guard_alias is None:
+            guard_alias = self._fresh_guard_alias()
         values = self._values()
         parts, start = [], 0
         groups = zip((*self._positions, len(values)), (*self.premises, None), strict=True)
@@ -739,7 +764,7 @@ class TelescopeV2:
             if binders:
                 parts.append(f"∀ {binders}, ")
             if index == guard_index:
-                parts.append(f"let M14OriginalGuard : Prop := ({premise}); ")
+                parts.append(f"let {guard_alias} : Prop := ({premise}); ")
             elif premise is not None:
                 parts.append(f"({premise}) → ")
             start = end
@@ -761,14 +786,18 @@ class TelescopeV2:
         """Resolve the removed guard in the same scope used by the mutation check."""
         if type(binding) is not MutationBindingV2 or binding.telescope != self:
             raise ValueError("Missing authenticated mutation binding")
+        kernel._validate_body(guard)
         original = binding.original_guard
+        if _HARNESS_NAME.search(guard) or _HARNESS_NAME.search(original):
+            raise ValueError("Harness name in guard")
         position = binding.deleted_premise_position
         if position is not None and position < len(self.variables):
             # A later value binder can shadow an unqualified predecessor name.
             index = binding.deleted_hyp_index
             full = self.reinsert(index, original, position)
-            prefix = full._render_prefix(guard_index=index)
-            return f"{prefix}(({guard}) ↔ M14OriginalGuard)"
+            alias = full._fresh_guard_alias(guard)
+            prefix = full._render_prefix(guard_index=index, guard_alias=alias)
+            return f"{prefix}(({guard}) ↔ {alias})"
         if self.interleaved:
             return f"{self.prefix}(({guard}) ↔ ({original}))"
         h = " ∧ ".join(f"({x})" for x in self.premises)

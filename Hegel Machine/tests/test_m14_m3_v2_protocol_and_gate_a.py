@@ -1630,6 +1630,74 @@ def test_v2_mutation_domain_keeps_guard_outside_a_shadowing_binder():
     assert result["ok"], result["diagnostic"]
 
 
+def test_v2_mutation_domain_guard_alias_is_capture_free():
+    # Reject harness/reserved identifiers across earlier and later binders,
+    # parameters, premises, and conclusions (P1-B01 defense layer 1).
+    for variables in (
+        (("M14OriginalGuard", "Nat"), ("x", "Nat"), ("y", "Nat"), ("z", "Nat")),
+        (("x", "Nat"), ("M14OriginalGuard", "Prop"), ("y", "Nat")),
+        (("x", "Nat"), ("M14OriginalGuard_0", "Nat")),
+        (("x", "Nat"), ("BprrM3Foo", "Nat")),
+        (("x", "Nat"), ("bprr_x", "Nat")),
+        (("x", "Nat"), ("sorry", "Nat")),
+    ):
+        with pytest.raises(ValueError, match="Harness name|Forbidden proof token"):
+            lean.TelescopeV2(variables, ("x = x",), "x = x")
+    with pytest.raises(ValueError, match="Harness name|Forbidden proof token"):
+        lean.TelescopeV2((("M14OriginalGuard", "Nat"), ("x", "Nat"), ("y", "Nat"), ("z", "Nat")),
+                         ("Flag.on M14OriginalGuard → x < y", "z ≠ 0"), "z ≠ 0")
+    with pytest.raises(ValueError, match="Harness name|Forbidden proof token"):
+        lean.TelescopeV2((("x", "Nat"),), ("x = x",), "x = x", parameters="(M14OriginalGuard : Type)")
+
+    # Capture-free fresh alias disambiguation even if an earlier or later
+    # colliding identifier were present (P1-B01 defense layer 2).
+    raw = object.__new__(lean.TelescopeV2)
+    object.__setattr__(raw, "variables", (
+        ("M14OriginalGuard", "Nat"), ("x", "Nat"), ("y", "Nat"),
+        ("M14OriginalGuard_0", "Prop"), ("z", "Nat"),
+    ))
+    object.__setattr__(raw, "premises", ("x ≤ y", "Flag.on M14OriginalGuard → x < y", "z ≠ 0"))
+    object.__setattr__(raw, "conclusion", "z ≠ 0")
+    object.__setattr__(raw, "parameters", "")
+    object.__setattr__(raw, "binder_kinds", ())
+    object.__setattr__(raw, "premise_positions", (3, 5, 5))
+    alias = raw._fresh_guard_alias("x < y")
+    assert alias == "M14OriginalGuard_1"
+    rendered = raw._render_prefix(guard_index=0, guard_alias=alias)
+    assert "let M14OriginalGuard_1 : Prop := (x ≤ y); " in rendered
+    assert "let M14OriginalGuard :" not in rendered
+
+    # Native Lean verification of the overloaded Flag.on early-guard scope.
+    prelude = (
+        "class Flag (α : Sort u) where\n  on : α → Prop\n"
+        "noncomputable instance : Flag Nat where\n  on _ := False\n"
+        "noncomputable instance : Flag Prop where\n  on p := p"
+    )
+    t = lean.TelescopeV2(
+        (("g", "Nat"), ("x", "Nat"), ("y", "Nat"), ("z", "Nat")),
+        ("Flag.on g → x < y", "z ≠ 0"), "z ≠ 0", premise_positions=(4, 4))
+    original = "x ≤ y"
+    full = "∀ (g x y : Nat), (x ≤ y) → ∀ (z : Nat), (Flag.on g → x < y) → (z ≠ 0) → (z ≠ 0)"
+    p = _certify_public_p("", prelude, t.deleted_target)
+    digest = lean.target_digest_v2("", prelude, full, family_orig_names=p.originals)
+    bound = lean.verify_p_cut_target_roundtrip(
+        "", prelude, t.deleted_target, p.expected_type_digest, family_orig_names=p.originals,
+        expected_env_digest=p.env_digest, telescope=t, full_target_type=full,
+        expected_full_type_digest=digest, original_guard=original, deleted_hyp_index=0,
+        deleted_premise_position=3)
+    with pytest.raises(ValueError, match="Harness name|Forbidden proof token"):
+        t.domain_goal("M14OriginalGuard", bound.mutation)
+    exact_goal = t.domain_goal(original, bound.mutation)
+    strict_goal = t.domain_goal("x < y", bound.mutation)
+    proof = (
+        "constructor\n· intros; exact Iff.rfl\n· intro h\n"
+        "  have hlt := (h 0 1 1 1 (fun hf => False.elim hf) (by decide)).mpr (by decide)\n"
+        "  exact (by decide : ¬ (1 < 1)) hlt"
+    )
+    result = lean._positive(lean._proof_env(bound), f"({exact_goal}) ∧ ¬ ({strict_goal})", proof, 25)
+    assert result["ok"], result["diagnostic"]
+
+
 @pytest.mark.parametrize("op", (1, 2, 3, 7))
 @pytest.mark.parametrize("code,stderr,timed_out,infra", (
     (-9, "", False, True), (137, "", False, True), (1, "", False, True),
