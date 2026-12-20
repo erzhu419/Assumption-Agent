@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL = "docs/architecture/HEGEL_DUAL_M0_PROTOCOL_V2_2.md"
 STAGE0_PROTOCOL = "docs/architecture/HEGEL_DUAL_STAGE0_PROTOCOL_V1.md"
-PROTOCOL_SHA256 = "21fea8ef3b6ae28276a02f604ae650179b5ef7876c4b73f780a6345e68c9da9a"
+PROTOCOL_SHA256 = "be42c900c3bb4845ad38d834e87775e8800f47cc7d937831f127d279e634fe99"
 STAGE0_SHA256 = "275a2d74cc9d3882aab7058a6e7ce19d753e154c5074a2feddb4782d82b3f98b"
 DEFAULT_KEY = Path.home() / ".config/hegel_dual/m0_ed25519_key.pem"
 ARTIFACTS = frozenset({

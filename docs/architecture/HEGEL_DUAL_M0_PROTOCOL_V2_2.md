@@ -41,16 +41,28 @@ Every fixed policy `P_{b0 b1 b2}` (`P000..P111`, where `b0 = probe_first`, `b1 =
    - `b2 == 0` (early defer): emit `ABSTAIN_OR_STOP("EARLY_DEFER")` if `risk_flag` or (`budget <= 4` and fallback dominates unresolved attempt); else `ATTEMPT_CANDIDATE` (`2` units) / `REQUEST_PROBE` (`2` units) as legal;
    - `b2 == 1` (late defer): continue legal `ATTEMPT_CANDIDATE` / `REQUEST_PROBE` until `budget < 2` or no legal action remains, then emit `ABSTAIN_OR_STOP("NO_LEGAL_ACTION")`.
 
-### 1.2 Complete Training-View Masking Truth Table (`View_z(x_{e,t})`)
+### 1.2 Complete Training-View Masking Truth Table (`View_z(x_{e,t})`, Exhaustive Over All 18 `VisibleFeatures` Fields)
 
-| Visible Feature Field | `z = 1` (Full View) | `z = 0` (Masked Training View) | Runtime Execution / Safety Gate |
+| Exact `VisibleFeatures` Field (`hegel_dual/core/schema.py:235-253`) | `z = 1` (Full View) | `z = 0` (Masked Training View) | Runtime Execution / Safety Gate |
 |---|---|---|---|
-| `prior_offered`, `pending_prior_or_null`, `budget_remaining` | Visible | Visible (unchanged) | Unchanged |
-| `checked_neg_link` *(and any direct derived copies)* | Visible (live prior-verified link) | **`MASKED_NEG_LINK`** | Unchanged (online verifier & runtime never masked) |
+| `budget` | Visible | Visible (unchanged) | Unchanged |
+| `prior_offered` | Visible | Visible (unchanged) | Unchanged |
+| `pending_prior` | Visible | Visible (unchanged) | Unchanged |
+| `claim_id` | Visible | Visible (unchanged) | Unchanged |
+| `resolved` | Visible | Visible (unchanged) | Unchanged |
+| `checked_neg_link` *(and any direct derived copies)* | Visible (live prior-verified `CheckedLink`, `cached=True`) | **`MASKED_NEG_LINK`** | Unchanged (online verifier & runtime never masked) |
 | `checked_pos_link` | Visible | Visible (unchanged) | Unchanged |
+| `unprobed_slot` | Visible | Visible (unchanged) | Unchanged |
+| `needs_revision` | Visible | Visible (unchanged) | Unchanged |
+| `guard_id` | Visible | Visible (unchanged) | Unchanged |
+| `extension_id` | Visible | Visible (unchanged) | Unchanged |
+| `extension_used` | Visible | Visible (unchanged) | Unchanged |
+| `risk_flag` | Visible | Visible (unchanged) | Unchanged |
+| `fallback_better` | Visible | Visible (unchanged) | Unchanged |
+| `untried` | Visible | Visible (unchanged) | Unchanged |
+| `statistical_status` | Visible | Visible (unchanged) | Unchanged |
+| `raw_failures` | Visible | Visible (unchanged) | Unchanged |
 | `unverified_neg_proposal` | Visible | **Visible (NEVER masked!)** | Unchanged |
-| `needs_revision`, `repair_guard`, `extension_available` | Visible | Visible (unchanged) | Unchanged |
-| `risk_flag`, `next_probe_slot`, `next_candidate_id` | Visible | Visible (unchanged) | Unchanged |
 
 ---
 
@@ -66,7 +78,7 @@ Closes BOTH cross-registry abandonment (`T2-04A` / `P1-03`) AND same-registry cl
    - A different claim/context/parameter scope requires its own distinct test index allocation (`j' != j`) with its own alpha spend $\alpha_{j'} = 0.05 / [j'(j'+1)m_{j'}]$.
 3. **Append-Only Global Continuity Ledger**:
    - Tracks offered indices, globally consumed block IDs (preventing outcome-dependent dropping or renaming of a consumed block), declared pre-outcome unavailability, predictable next stakes, first-crossing persistence, alpha spending, and monotone head history per `j`.
-   - Shared forks may advance the same ledger head once; stale forks, abandoned branches, foreign replacement ledgers (even on a previously unsubmitted index `j=2`!), changed scope/context, renamed consumed blocks, hidden deletions, and post-restart resets MUST ALL return `PROMOTION_DENIED` with `0` evidence writes.
+   - Shared forks may advance the same ledger head once; stale forks, abandoned branches, duplicate checkpoint recoveries, newly constructed authorities reusing an already-registered `experiment_id`, foreign replacement ledgers (even on a previously unsubmitted index `j=2`!), changed scope/context, renamed consumed blocks, hidden deletions, and post-restart resets MUST ALL return `PROMOTION_DENIED` with `0` evidence writes.
 4. **Independent Verification in `Flat-Exact`**: `hegel_dual/controls/flat_exact.py` MUST enforce all descriptor, experiment-authority, consumed-block, and monotone-head invariants via its **own independent flat relational tables** (NEVER merely delegating admission checks to `core/betting.py`'s mutable registry!).
 
 ---

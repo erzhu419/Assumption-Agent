@@ -1,27 +1,20 @@
 """Native observations and independent replay on the same response tape."""
 
 from contextlib import nullcontext
-from weakref import WeakKeyDictionary
 
 from ..controls.flat_exact import FlatAllocationLedger, FlatState, compare_canonical_parity, flat_step
 from ..core.betting import TestAllocationRegistry
 from ..core.engine import step
 from ..core.schema import ActionTuple, CoreState, ObservationRecord, TraceEvent
 
-# Retain one independent set of relations for the lifetime of the experiment.
-# Two writers with identical public IDs must never resolve to the same tables.
-_REFERENCES = WeakKeyDictionary()
-
 
 def reference_ledger(registry):
     if registry is None:
         return None
     with registry.lock:
-        if registry not in _REFERENCES:
-            ledger = FlatAllocationLedger(registry.tape, registry.recovered_cursors)
-            registry.subscribe(ledger.sync)
-            _REFERENCES[registry] = ledger
-        return _REFERENCES[registry]
+        ledger = FlatAllocationLedger.for_experiment(registry.authority.tape)
+        registry.subscribe(ledger.sync)
+        return ledger
 
 
 class PairedExecution:
@@ -50,6 +43,7 @@ class PairedExecution:
             compare_canonical_parity(event, reference)
             self.compare()
             if bound is not None and obs.bet is not None:
+                bound = bound.authority
                 ledger = self.flat.allocation
                 if (ledger.alloc_descriptors_tbl != bound.descriptors
                         or ledger.alloc_consumed_blocks_tbl != bound.consumed_blocks

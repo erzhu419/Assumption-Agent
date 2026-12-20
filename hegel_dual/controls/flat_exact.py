@@ -21,32 +21,49 @@ _COST = {"ABSTAIN_OR_STOP": 0, "OFFER_PRIOR": 1, "ATTEMPT_CANDIDATE": 2, "REQUES
          "REUSE_WITNESS": 2, "RESTRICT_AND_REVERIFY": 3, "EXTEND_ONCE": 4}
 _DIRECTIONS = {S.T_PLUS_CERT: "SOURCE_IMPLIES_TARGET", S.T_MINUS_C0: "TARGET_IMPLIES_SOURCE"}
 
+_ledgers: dict[str, FlatAllocationLedger] = {}
+_ledgers_lock = RLock()
+
 
 class FlatAllocationLedger:
     """An experiment's relations, projected from immutable input rows only."""
 
+    @classmethod
+    def for_experiment(cls, tape: AllocationTape):
+        with _ledgers_lock:
+            return _ledgers.get(tape.experiment_id) or cls(tape)
+
     def __init__(self, tape: AllocationTape, recovered_cursors=()):
         self.alloc_experiment_id = tape.experiment_id
-        self._token = tape.token
+        self._origin = tape.origin
         self._lock = RLock()
         self._admissions = {}
         self.alloc_admitted_tbl = MappingProxyType(self._admissions)
         self._inputs = AllocationTape(tape.token, tape.experiment_id)
         if not self.sync(tape):
             raise ValueError("invalid allocation inputs")
-        for j, n in recovered_cursors:
+        for j, n in tape.recovered_cursors or recovered_cursors:
             if j not in self.alloc_heads_tbl or not 0 < n <= self.alloc_heads_tbl[j].n:
                 raise ValueError("unmatched admission cursor")
             self._admissions[j] = n
+        with _ledgers_lock:
+            if tape.experiment_id in _ledgers:
+                raise ValueError("duplicate allocation ledger")
+            _ledgers[tape.experiment_id] = self
 
     def sync(self, tape: AllocationTape) -> bool:
         """Rebuild the observation relations before publishing any changed rows."""
         with self._lock:
             return self._project(tape)
 
+    def _accepts(self, tape: AllocationTape | None) -> bool:
+        """Switch writers only at the cursors independently reached by these relations."""
+        return (type(tape) is AllocationTape and tape.origin is not None and tape.origin is self._origin
+                and tape.experiment_id == self.alloc_experiment_id
+                and (tape.token is self._inputs.token or dict(tape.recovered_cursors) == self._admissions))
+
     def _project(self, tape: AllocationTape) -> bool:
-        if (type(tape) is not AllocationTape or tape.token is not self._token
-                or tape.experiment_id != self.alloc_experiment_id):
+        if not self._accepts(tape):
             return False
         prev = self._inputs
         if (tape.offers[:len(prev.offers)] != prev.offers
@@ -250,9 +267,10 @@ def _test_join(t: FlatState, action: ActionTuple, bet: BettingProcess,
                tape: AllocationTape | None) -> RegisteredTest | None:
     ledger = t.allocation
     c = t.claims_tbl.get(action.claim_id)
-    if (not ledger or not c or type(bet.j) is not int
-            or tape is not ledger._inputs or tape.token is not t.alloc_token
-            or ledger.alloc_heads_tbl.get(bet.j) is not bet):
+    if (not c or type(bet.j) is not int or not ledger._accepts(tape) or tape.token is not t.alloc_token
+            or tape.offers is not ledger._inputs.offers or tape.unavailable is not ledger._inputs.unavailable
+            or tape.observations is not ledger._inputs.observations
+            or ledger.alloc_heads_tbl.get(bet.j) is not bet or bet.n <= ledger.alloc_admitted_tbl.get(bet.j, 0)):
         return None
     d = ledger.alloc_descriptors_tbl[bet.j]
     context = t.contexts_tbl.get(c.context_id)
@@ -268,10 +286,8 @@ def _test_join(t: FlatState, action: ActionTuple, bet: BettingProcess,
             or any(stake != d.stake_rule or ledger.alloc_consumed_blocks_tbl.get(k) != (bet.j, z)
                    for k, (stake, z) in zip(bet.block_ids, bet.history, strict=True))):
         return None
-    with ledger._lock:
-        if tape is not ledger._inputs or bet.n <= ledger.alloc_admitted_tbl.get(bet.j, 0):
-            return None
-        ledger._admissions[bet.j] = bet.n
+    ledger._inputs = tape
+    ledger._admissions[bet.j] = bet.n
     return RegisteredTest(bet, bet.block_ids)
 
 
@@ -347,9 +363,10 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
             return log("PROMOTION_DENIED")
         soft = obs.bet.status
         expected = S.UNKNOWN if obs.bet.first_crossing_step is None else S.S_MINUS_STAT
-        if r or soft is not expected or status not in (S.UNKNOWN, soft):
+        if r or soft is not expected or status not in (S.UNKNOWN, soft) or t.allocation is None:
             return log("PROMOTION_DENIED")
-        registered = _test_join(t, action, obs.bet, tape)
+        with t.allocation._lock:
+            registered = _test_join(t, action, obs.bet, tape)
         if registered is None:
             return log("PROMOTION_DENIED")
         status = soft

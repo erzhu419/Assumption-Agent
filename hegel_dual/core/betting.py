@@ -123,13 +123,27 @@ class RegisteredTest:
 
 @dataclass(frozen=True)
 class AllocationTape:
-    """Common inputs for independent replay, with no admission decisions."""
+    """Immutable inputs and the cursors pinned at recovery."""
 
     token: object
     experiment_id: str
     offers: tuple[BettingProcess, ...] = ()
     unavailable: tuple[tuple[int, str], ...] = ()
     observations: tuple[tuple[int, str, Fraction, BettingProcess], ...] = ()
+    origin: object | None = field(default_factory=object)
+    recovered_cursors: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass
+class _Experiment:
+    head: "TestAllocationRegistry"
+    epoch: int = 0
+    lock: RLock = field(default_factory=RLock)
+    listeners: list = field(default_factory=list)
+
+
+_experiments: dict[str, _Experiment] = {}
+_experiments_lock = RLock()
 
 
 class TestAllocationRegistry:
@@ -138,11 +152,19 @@ class TestAllocationRegistry:
     __test__ = False
 
     def __init__(self, experiment_id: str):
+        self._initialize(experiment_id)
+        with _experiments_lock:
+            self._experiment = _experiments.setdefault(experiment_id, self._experiment)
+            if self._experiment.head is not self:
+                # A duplicate may model a counterfactual, but can never publish or admit it.
+                self._epoch = -1
+                self._tape = replace(self._tape, origin=None)
+
+    def _initialize(self, experiment_id):
         if type(experiment_id) is not str or not experiment_id.strip():
             raise ValueError("experiment ID required")
-        self._lock = RLock()
-        self._recovered_cursors = ()
-        self._listeners = []
+        self._experiment = _Experiment(self)
+        self._epoch = 0
         self._tape = AllocationTape(object(), experiment_id)
         self._descriptors: dict[int, StatisticalTestDescriptor] = {}
         self._heads: dict[int, BettingProcess] = {}
@@ -152,11 +174,15 @@ class TestAllocationRegistry:
 
     @property
     def lock(self):
-        return self._lock
+        return self._experiment.lock
+
+    @property
+    def authority(self):
+        return self._experiment.head
 
     @property
     def recovered_cursors(self):
-        return self._recovered_cursors
+        return self._tape.recovered_cursors
 
     @property
     def experiment_id(self):
@@ -168,12 +194,23 @@ class TestAllocationRegistry:
 
     def subscribe(self, listener):
         """Publish observation inputs independently of evidence submissions."""
-        with self._lock:
-            self._listeners.append(listener)
+        with self.lock:
+            if listener not in self._experiment.listeners:
+                self._experiment.listeners.append(listener)
+
+    def _advance(self):
+        """The first writer at a checkpoint retires every other handle to it."""
+        self._experiment.head = self
+        self._experiment.epoch += 1
+        self._epoch = self._experiment.epoch
 
     def _publish(self, **changes):
+        if self._epoch != self._experiment.epoch:
+            self._tape = replace(self._tape, origin=None, **changes)
+            return
+        self._advance()
         self._tape = replace(self._tape, **changes)
-        for listener in self._listeners:
+        for listener in self._experiment.listeners:
             if not listener(self._tape):
                 raise ValueError("inconsistent prospective inputs")
 
@@ -198,7 +235,7 @@ class TestAllocationRegistry:
         return sum((alpha_spend(j, d.family_size) for j, d in self._descriptors.items()), Fraction())
 
     def allocate(self, descriptor: StatisticalTestDescriptor, *, archive_size=None) -> BettingProcess:
-        with self._lock:
+        with self.lock:
             if (type(descriptor) is not StatisticalTestDescriptor
                     or descriptor.experiment_id != self.experiment_id
                     or descriptor.test_index in self._heads or self._consumed
@@ -218,7 +255,7 @@ class TestAllocationRegistry:
         return self._heads[j]
 
     def declare_unavailable(self, j: int, block_id: str) -> None:
-        with self._lock:
+        with self.lock:
             d = self.current(j).descriptor
             if self._consumed or block_id not in d.block_universe or block_id in self._unavailable:
                 raise ValueError("missingness must be declared before observation")
@@ -227,7 +264,7 @@ class TestAllocationRegistry:
 
     def observe(self, j: int, block_id: str, z: Fraction, *, raw_block_id: str | None = None) -> BettingProcess:
         """Only canonical raw block IDs from the frozen reveal order are accepted."""
-        with self._lock:
+        with self.lock:
             head = self.current(j)
             order = tuple(k for k in head.descriptor.reveal_order if k not in self._unavailable)
             if (z is None or type(block_id) is not str or block_id in self._consumed
@@ -244,7 +281,9 @@ class TestAllocationRegistry:
 
     def _admit(self, process: BettingProcess) -> RegisteredTest | None:
         """Check issuance and the exact global prefix and advance atomically."""
-        with self._lock:
+        with self.lock:
+            if self._epoch != self._experiment.epoch:
+                return None
             j = process.j
             if type(j) is not int or self._heads.get(j) is not process or not process.n:
                 return None
@@ -271,6 +310,7 @@ class TestAllocationRegistry:
                     return None
             entry = RegisteredTest(process, blocks)
             self._admitted[j] = entry
+            self._advance()
             return entry
 
     def fork(self) -> "TestAllocationRegistry":
@@ -286,7 +326,7 @@ class TestAllocationRegistry:
 
     def checkpoint(self) -> bytes:
         """Persist raw inputs and admission cursors. Pin the latest digest separately."""
-        with self._lock:
+        with self.lock:
             return canonical_json(dict(
                 experiment_id=self.experiment_id,
                 offers=[(p.descriptor, p.archive_size) for p in self._tape.offers],
@@ -301,21 +341,45 @@ class TestAllocationRegistry:
         if sha256(data).hexdigest() != expected_sha256:
             raise ValueError("stale or damaged allocation checkpoint")
         rows = json.loads(data)
-        ledger = cls(rows["experiment_id"])
+        ledger = cls.__new__(cls)
+        ledger._initialize(rows["experiment_id"])
+        with _experiments_lock:
+            experiment = _experiments.get(ledger.experiment_id)
+            if experiment is None:
+                # Publish a cold restart only after fully validating its replay.
+                ledger._replay(rows, data)
+                _experiments[ledger.experiment_id] = ledger._experiment
+                return ledger
+        with experiment.lock:
+            head = experiment.head
+            if head.checkpoint() != data:
+                raise ValueError("stale allocation checkpoint")
+            ledger._experiment = experiment
+            ledger._epoch = experiment.epoch
+            # A delayed replay subscriber must also start at the pinned cursors.
+            head._tape = replace(head.tape, recovered_cursors=tuple(map(tuple, rows["admitted"])))
+            ledger._tape = replace(head.tape, token=object())
+            ledger._descriptors = head._descriptors.copy()
+            ledger._heads = head._heads.copy()
+            ledger._consumed = head._consumed.copy()
+            ledger._unavailable = head._unavailable.copy()
+            ledger._admitted = head._admitted.copy()
+            return ledger
+
+    def _replay(self, rows, data):
         for fields, size in rows["offers"]:
             expected = fields.pop("descriptor_digest")
             d = StatisticalTestDescriptor(**fields)
             if d.descriptor_digest != expected:
                 raise ValueError("descriptor mismatch")
-            ledger.allocate(d, archive_size=size)
+            self.allocate(d, archive_size=size)
         for j, block in rows["unavailable"]:
-            ledger.declare_unavailable(j, block)
+            self.declare_unavailable(j, block)
         admitted = dict(rows["admitted"])
         for j, block, z in rows["observations"]:
-            process = ledger.observe(j, block, z)
-            if admitted.get(j) == process.n and ledger._admit(process) is None:
+            process = self.observe(j, block, z)
+            if admitted.get(j) == process.n and self._admit(process) is None:
                 raise ValueError("invalid admission cursor")
-        if ledger.checkpoint() != data:
+        if self.checkpoint() != data:
             raise ValueError("inconsistent allocation checkpoint")
-        ledger._recovered_cursors = tuple(admitted.items())
-        return ledger
+        self._tape = replace(self._tape, recovered_cursors=tuple(admitted.items()))
