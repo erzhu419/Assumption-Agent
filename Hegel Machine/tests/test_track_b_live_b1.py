@@ -1,0 +1,1452 @@
+"""Offline B1 transport contracts. Only test-specific, invalid-on-disk code pins."""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+import fcntl
+from hashlib import sha256
+import json
+from pathlib import Path
+import signal
+import socket
+from stat import S_IMODE
+from types import SimpleNamespace
+
+from causalchamber import lab
+from causalchamber.lab.exceptions import LabError, UserError
+import numpy as np
+import pandas as pd
+import pytest
+
+from hegel_machine.track_b import bridge_b255 as bridge, bridge_ledger as book
+from hegel_machine.track_b import bridge_replay, bridge_timing, live_b1_transport as live
+from hegel_machine.track_b.bridge_eval import _Curve, load_knots
+from hegel_machine.track_b.p0_closure import PILOT_DIR, SESSION_ID
+from track_b import run_b1_live as cli
+
+ROOT = Path(__file__).resolve().parents[1]
+_CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
+_CUSTODY = PILOT_DIR / "live_lt_aeon_dlpv_c3_v5/pilot_custody_manifest.json"
+_HAS_PRIVATE_PILOT = _CALIBRATION.is_file() and _CUSTODY.is_file()
+SOURCES = ("src/hegel_machine/track_b/live_b1_transport.py", "scripts/track_b/run_b1_live.py")
+ADAPTER_CLASS = live.LiveB1ChamberAdapter
+CANARY = "SECRET_PROVIDER_TOKEN_XYZ"
+HOLD = "B1 live transport is on HOLD (no action taken; authorized=false, permitted_gross=0)."
+CONSUMED = "B1 authority slot already consumed; zero retries and zero reuse"
+EVIDENCE = "Provider confirms 162 operations, 38 MSR groups of up to 13, 228 rows in one request"
+DEVICE = dict(chamber_id="lt-aeon-dlpv", config="standard", config_version="1.1",
+              model="Light Tunnel Mk2", codebase_version="181cb9027176ae615ad878ac1578ea156609f927")
+SID = "00000000-0000-0000-0000-000000000001"
+PRIOR = dict(kind="reconciliation", amount=76, balance_after=484, session_id=SESSION_ID, transaction_id="old")
+CHARGE = dict(kind="charge", amount=-90, balance_after=394, session_id=SID, transaction_id="charge")
+CREDIT = dict(kind="reconciliation", amount=15, balance_after=409, session_id=SID, transaction_id="credit")
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    attempts = []
+
+    def block(*args, **kwargs):
+        attempts.append(True)
+        pytest.fail("Unexpected network or provider access")
+
+    monkeypatch.setattr(socket.socket, "connect", block)
+    monkeypatch.setattr(socket.socket, "connect_ex", block)
+    monkeypatch.setattr(socket, "create_connection", block)
+    monkeypatch.setattr(socket, "getaddrinfo", block)
+    monkeypatch.setattr(lab, "login", block)
+    yield
+    assert not attempts
+
+
+def signed(**fields):
+    fields.pop("grant_sha256", None)
+    return dict(fields, grant_sha256=bridge.digest(fields))
+
+
+@pytest.fixture
+def grant(monkeypatch):
+    # Even a leaked pytest fixture cannot pass the actual source comparison.
+    synthetic = {name: sha256(("mock:" + name).encode()).hexdigest() for name in SOURCES}
+    monkeypatch.setattr(live, "compute_live_b1_code_hashes", synthetic.copy)
+    base = live.build_b1_grant_template()
+    base.update(authorized=True, operator_authorization_ref="pytest-mock-only",
+                provider_limits_confirmed=True, provider_limits_evidence=EVIDENCE,
+                expires_utc=(datetime.now(UTC) + timedelta(days=1)).isoformat(),
+                output_dir="mock-B1", host_allowance_s=1.)
+    return signed(**base)
+
+
+def test_frozen_offline_invariance_and_live_source_binding():
+    hashes = live.compute_live_b1_code_hashes()
+    assert hashes == {name: sha256((ROOT / name).read_bytes()).hexdigest() for name in SOURCES}
+    # The executable pins can be checked even when custody cannot be reconstructed.
+    package = ROOT / "src/hegel_machine/track_b"
+    sources = [*package.glob("bridge*.py"), *ROOT.glob("tests/test_track_b_bridge*.py"),
+               ROOT / "scripts/track_b/verify_bridge_b255_offline.py",
+               package / "p0_closure.py", package / "remote_pilot.py", package / "p1_planning.py"]
+    pins = {str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest() for path in sources}
+    assert len(pins) == 14
+    assert bridge.digest(pins) == live.EXECUTABLE_BUNDLE_SHA256 == (
+        "c9042218dd2b310a627c3bd1d0114bf10015698733bcc899e7bb6b1d7d3c2b0e")
+    if not _HAS_PRIVATE_PILOT:
+        with pytest.raises(ValueError):
+            book.build_ledger()
+        return
+    ledger = book.build_ledger()
+    assert ledger["source_sha256"] == pins and ledger["executable_bundle_sha256"] == live.EXECUTABLE_BUNDLE_SHA256
+    assert bridge.digest(ledger) == live.INACTIVE_BRIDGE_LEDGER_SHA256 == (
+        "a74a2663015cb3753696fdf148f318f7bd60c76d5c99bbb472ef22f4bffea679")
+    bound = book.bind_executable_commit(ledger, "27dd8fc1688cd2abcb02b12954fcbab0fabc4a40")
+    assert bridge.digest(bound) == live.REVIEWED_OFFLINE_MANIFEST_SHA256 == (
+        "3ed264ce7eba8c0b01c60f073a31ec795f1a7c533fe680d608ecc9e13dcd4524")
+    with pytest.raises(PermissionError):
+        book.refuse_live(ledger)
+
+
+@pytest.mark.parametrize("missing", [_CALIBRATION.parent.name, _CUSTODY.parent.name])
+def test_offline_preflight_requires_private_mirrors(grant, monkeypatch, missing):
+    is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path: missing not in path.parts and is_file(path))
+    with pytest.raises(ValueError):
+        live.verify_b1_offline_preflight(grant)
+
+
+@pytest.mark.parametrize("args", [[], ["--grant", "missing"], ["--execute-b1-live"]])
+def test_cli_hold(tmp_path, monkeypatch, capsys, args):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(live, "execute_b1_live", lambda *a, **kw: pytest.fail("execution reached"))
+    assert cli.main(args) == 0
+    assert capsys.readouterr().out.strip() == HOLD
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("args", [
+    *[["--block", block] for block in ("B2", "B3", "B4", "P0", "P1")],
+    ["--retries", "1"], ["--purchase"], ["--plan"], ["--cap", "91"], ["--execute-b1"],
+])
+def test_cli_rejects_extra_scope(args):
+    with pytest.raises(SystemExit) as error:
+        cli.main(args)
+    assert error.value.code == 2
+
+
+def test_cli_template_and_offline_verification(tmp_path, grant, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["--print-grant-template"]) == 0
+    inactive = json.loads(capsys.readouterr().out)
+    assert inactive["authorized"] is inactive["provider_limits_confirmed"] is False
+    assert not list(tmp_path.iterdir())
+    with pytest.raises((ValueError, PermissionError)):
+        live.validate_b1_grant(inactive)
+    path = tmp_path / "mock.json"
+    path.write_bytes(bridge.canonical(grant))
+    calls = []
+    verify = live.verify_b1_offline_preflight if _HAS_PRIVATE_PILOT else live.validate_b1_grant
+
+    def seen(value):
+        calls.append(value)
+        return verify(value)
+
+    monkeypatch.setattr(live, "verify_b1_offline_preflight", seen)
+    assert cli.main(["--grant", str(path), "--verify-grant-only"]) == 0
+    assert calls == [grant] and list(tmp_path.iterdir()) == [path]
+
+
+def test_grant_shape_digest_and_exact_types(grant):
+    live.validate_b1_grant(grant)
+    for key in grant:
+        missing = grant.copy()
+        del missing[key]
+        with pytest.raises((ValueError, PermissionError)):
+            live.validate_b1_grant(missing if key == "grant_sha256" else signed(**missing))
+    for invalid in (None, [], signed(**grant, extra=True), dict(grant, grant_sha256="0" * 64),
+                    dict(grant, output_dir="changed")):
+        with pytest.raises((ValueError, PermissionError)):
+            live.validate_b1_grant(invalid)
+    for key, current in grant.items():
+        if type(current) in (bool, int):
+            alternate = int(current) if type(current) is bool else float(current)
+            with pytest.raises((ValueError, PermissionError)):
+                live.validate_b1_grant(signed(**dict(grant, **{key: alternate})))
+
+
+@pytest.mark.parametrize("key,value", [
+    ("version", "v2"), ("bridge_protocol", "other"), ("block", "B2"), ("authorized", False),
+    ("operator_authorization_ref", "  "), ("operator_authorization_ref", "x" * 257),
+    ("reviewed_offline_commit", "0" * 40), ("live_b1_code_sha256", {}),
+    *((key + "_sha256", "0" * 64) for key in (
+        "reviewed_offline_manifest", "inactive_bridge_ledger", "executable_bundle", "p0_closure",
+        "p1_inactive", "plan", "wire_list", "single_request_wire", "frame_map")),
+    ("chamber_id", "wrong"), ("config", "alternate"), ("config_version", "1.2"), ("model", "other"),
+    ("mode", "queue"), ("codebase_version", "0" * 40), ("sdk_version", "1.0.1"),
+    ("expected_initial_wallet", 485), ("permitted_gross", 89), ("permitted_gross", 91),
+    ("min_wallet_after", 393), ("max_bookings", 2), ("max_requests", 2), ("max_retries", 1),
+    *(("allow_" + key, True) for key in ("purchases", "reserve", "transfers", "refund_reuse", "successors")),
+    ("max_retries", False), ("max_requests", True), ("host_allowance_s", True),
+    ("host_allowance_s", .99), ("host_allowance_s", 3.01), ("expires_utc", "2000-01-01T00:00:00Z"),
+    ("expires_utc", "2099-01-01T00:00:00"),
+    *(("output_dir", value) for value in ("../escape", "..", ".hidden", "", "/abs", "a/b", "a" * 129)),
+])
+def test_redigested_field_cannot_expand_grant(grant, key, value):
+    with pytest.raises((ValueError, PermissionError)):
+        live.validate_b1_grant(signed(**dict(grant, **{key: value})))
+
+
+def test_expiry_boundary_and_external_code_pins(grant):
+    now = datetime.fromisoformat(grant["expires_utc"])
+    with pytest.raises((ValueError, PermissionError)):
+        live.validate_b1_grant(grant, now_utc=now)
+    for allowance in (1, 2.5, 3.):
+        live.validate_b1_grant(signed(**dict(grant, host_allowance_s=allowance)), now_utc=now - timedelta(seconds=1))
+    for value in ("0" * 64, "g" * 64, "x", True):
+        hashes = {**grant["live_b1_code_sha256"], SOURCES[0]: value}
+        changed = signed(**dict(grant, live_b1_code_sha256=hashes))
+        with pytest.raises((ValueError, PermissionError)):
+            live.validate_b1_grant(changed)
+        if value != "0" * 64:
+            with pytest.raises((ValueError, PermissionError)):
+                live.validate_b1_grant(changed, expected_code_hashes=hashes)
+
+
+@pytest.fixture(scope="module")
+def knots():
+    if _HAS_PRIVATE_PILOT:
+        return load_knots(_CALIBRATION)
+    return {key: _Curve((0., 800.), (0., 800.), (0., 800.)) for key in ("pos", "neg")}
+
+
+@pytest.fixture
+def frame(knots):
+    rows = bridge.simulate_rows("B1", knots)
+    data = pd.DataFrame(rows).reindex(columns=sorted(bridge.STANDARD_COLUMNS), fill_value=0).astype("float64")
+    for key in ("pol_1", "pol_2"):
+        data[key] = data[key].astype("float32").astype("float64")
+    data["timestamp"] += 10000.
+    assert data.shape == (228, 100) and (data.dtypes == "float64").all()
+    assert list(data["counter"]) == list(range(228))
+    return data
+
+
+class FakeBatch:
+    def __init__(self):
+        self.instructions = []
+
+    def set(self, name, value):
+        self.instructions.append(f"SET,{name},{float(value)}")
+
+    def measure(self, count, delay):
+        self.instructions.append(f"MSR,{count},{delay}")
+
+
+class FakeB1Adapter:
+    """All wallet movements and both clocks are local to a single fake account."""
+
+    def __init__(self, root, frame):
+        self.root, self.response = root, frame
+        self.now = 100.
+        self.start = datetime.now(UTC)
+        self.deadline_ts = self.cleanup_ts = float("inf")
+        self.boot, self.wall, self.close = 25.24, 44.5, 1.74
+        self.wallet, self.refund, self.credit_kind = 484, 15, "reconciliation"
+        self.info = dict(DEVICE, mode="interactive", chamber_state="ready", idle=True)
+        self.session = SimpleNamespace(**DEVICE, session_id=SID, new_batch=FakeBatch, stop=self.stop)
+        self.prior = [dict(PRIOR, notes=CANARY, email=CANARY)]
+        self.active, self.calls = [], []
+        self.open_error = self.submit_error = self.close_error = None
+        self.opened_despite_error = self.wallet_unreachable = False
+        self.change_history = lambda rows: rows
+
+    def clock(self):
+        return self.now
+
+    def utc_now(self):
+        return self.start + timedelta(seconds=self.now - 100.)
+
+    def factory(self):
+        self.calls.append("factory")
+        return self
+
+    def account_snapshot(self):
+        self.calls.append("account")
+        if "open" in self.calls and self.wallet_unreachable:
+            raise TimeoutError(CANARY)
+        return dict(wallet_credits=self.wallet, active_sessions=self.active.copy())
+
+    def transactions(self):
+        self.calls.append("history")
+        if "open" not in self.calls:
+            return self.prior.copy()
+        rows = self.prior.copy()
+        if self.charged:
+            rows.insert(0, dict(CHARGE, notes=CANARY))
+            if self.refund and not self.active:
+                rows.insert(0, dict(CREDIT, kind=self.credit_kind, amount=self.refund,
+                                    balance_after=self.wallet, memo=CANARY))
+        return self.change_history(rows)
+
+    def inspect_chamber(self, chamber_id, config):
+        self.calls.append("inspect")
+        self.inspected = (chamber_id, config)
+        return self.info.copy()
+
+    def open_session(self, chamber_id, config, duration):
+        self.calls.append("open")
+        self.booking = (chamber_id, config, duration)
+        self.limits_at_open = (self.deadline_ts - self.now, self.cleanup_ts - self.now)
+        self.intent_at_open = read(self.root / "transition-0.json")
+        self.now += self.boot
+        self.charged = self.open_error is None or self.opened_despite_error
+        if self.charged:
+            self.wallet -= duration
+            self.active = [dict(session_id=SID, chamber_id=chamber_id, config=config)]
+        if self.open_error:
+            raise self.open_error
+        return self.session
+
+    def submit_batch(self, batch):
+        self.calls.append("submit")
+        self.instructions = batch.instructions.copy()
+        self.events_at_send = [json.loads(row) for row in (self.root / "mock-B1/events.jsonl").read_bytes().splitlines()]
+        self.now += self.wall
+        if self.submit_error:
+            raise self.submit_error
+        return self.response
+
+    def stop(self):
+        self.calls.append("stop")
+        self.now += self.close
+        self.active = []
+        self.wallet += self.refund
+        if self.close_error:
+            raise self.close_error
+
+    def stop_session(self, session_id):
+        self.calls.append(("cleanup", session_id))
+        self.stop()
+        return {}
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+@pytest.fixture
+def case(tmp_path, frame, grant, knots):
+    path, root = tmp_path / "mock.json", tmp_path / "campaign"
+    path.write_bytes(bridge.canonical(grant))
+    fake = FakeB1Adapter(root, frame)
+
+    def knots_loader():
+        return knots
+
+    def run():
+        return live.execute_b1_live(path, campaign_dir=root, adapter_factory=fake.factory,
+                                    offline_preflight_fn=lambda g: None, knots_loader=knots_loader)
+
+    return SimpleNamespace(path=path, root=root, out=root / grant["output_dir"], fake=fake,
+                           run=run, grant=grant, knots_loader=knots_loader)
+
+
+def sealed(case, *, passed=False, matched=True):
+    public = case.run()
+    assert public == read(case.out / "b1_public.json") == live.verify_b1_sealed_bundle(
+        case.out, case.root, knots_loader=case.knots_loader)
+    intent = read(case.root / "transition-0.json")
+    final = read(case.root / "transition-1.json")
+    assert intent == case.fake.intent_at_open
+    assert intent["sha256"] == bridge.digest(intent["state"]) == final["predecessor"]
+    assert final["sha256"] == bridge.digest(final["state"])
+    state = final["state"]
+    assert intent["state"]["reconciled"] is False
+    for entry in (intent["state"], state):
+        assert entry["frozen"] is True and entry["gross_reserved"] == 90
+        assert entry["attempts"] == 1 and entry["retries"] == entry["purchases"] == 0
+    for entry in (public, state):
+        assert entry["passed"] is entry["conditioning_screen_passed"] is passed
+        assert entry["b2_to_b4_held"] is entry["p1_held"] is True
+    for field, value in bridge.HOLDS.items():
+        assert public[field] is value
+    billing = read(case.out / "b1_billing_reconciliation.json")
+    assert state["reconciled"] is billing["matched"] is matched
+    assert case.fake.calls.count("open") == 1 and case.fake.calls.count("submit") <= 1
+    for path in case.root.rglob("*"):
+        if path.is_file():
+            assert CANARY.encode() not in path.read_bytes()
+    return SimpleNamespace(state=state, billing=billing, screen=read(case.out / "b1_screen.json"),
+                           private=read(case.out / "b1_private.json"))
+
+
+@pytest.mark.parametrize("updates", [
+    {"provider_limits_confirmed": False}, {"provider_limits_evidence": " "},
+    {"provider_limits_evidence": "162 operations, 38 MSR groups, 228 rows"},
+    {"provider_limits_evidence": "162 operations, 38 MSR groups of up to 13"},
+])
+def test_provider_admission_hold_precedes_factory(case, updates):
+    case.path.write_bytes(bridge.canonical(signed(**{**case.grant, **updates})))
+    with pytest.raises(PermissionError, match="HOLD: provider admission for 162 ops / 38 MSR / 228 rows"):
+        case.run()
+    assert not case.fake.calls and not case.root.exists()
+
+
+@pytest.mark.parametrize("bad", ["grant", "parent", "lock", "output", "existing", "duplicate-key"])
+def test_rejects_redirected_or_ambiguous_inputs_before_adapter(case, bad):
+    if bad == "grant":
+        target = case.path.rename(case.path.with_suffix(".real"))
+        case.path.symlink_to(target)
+    elif bad == "duplicate-key":
+        case.path.write_bytes(b'{"authorized":false,' + case.path.read_bytes()[1:])
+    elif bad == "parent":
+        case.root.symlink_to(case.path.parent, target_is_directory=True)
+    else:
+        case.root.mkdir(mode=0o700)
+        if bad == "existing":
+            case.out.mkdir()
+        else:
+            (case.root / "campaign.lock" if bad == "lock" else case.out).symlink_to(case.path.parent / "absent")
+    with pytest.raises((OSError, ValueError)):
+        case.run()
+    assert case.fake.calls == []
+    assert not (case.root / "transition-0.json").exists()
+
+
+@pytest.mark.parametrize("content", [b"", b"{", b"{}"])
+def test_any_existing_intent_consumes_authority(case, content):
+    case.root.mkdir(mode=0o700)
+    intent = case.root / "transition-0.json"
+    intent.write_bytes(content)
+    with pytest.raises(PermissionError, match=CONSUMED):
+        case.run()
+    assert case.fake.calls == [] and intent.read_bytes() == content
+
+
+def test_exclusive_lock_precedes_provider(case):
+    case.root.mkdir(mode=0o700)
+    lock = case.root / "campaign.lock"
+    lock.touch(mode=0o600)
+    with lock.open("rb") as sibling:
+        fcntl.flock(sibling, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises((BlockingIOError, PermissionError)):
+            case.run()
+        assert not case.fake.calls and not case.out.exists()
+
+
+@pytest.mark.parametrize("boot,refund,kind", [(25.24, 15, "reconciliation"), (27., 0, "refund"), (27., 15, "refund")])
+def test_complete_one_use_booking(case, boot, refund, kind):
+    fake = case.fake
+    fake.boot, fake.refund, fake.credit_kind = boot, refund, kind
+    result = sealed(case, passed=True)
+    assert fake.calls == ["factory", "account", "history", "inspect", "open", "submit", "stop", "account", "history"]
+    assert fake.booking == (*fake.inspected, 90) == ("lt-aeon-dlpv", "standard", 90)
+    assert fake.limits_at_open == (84., 90.)
+    assert fake.instructions == bridge_timing.serialize(bridge.plans()["B1"][0])
+    assert bridge.digest(fake.instructions) == live.B1_SINGLE_WIRE_SHA256
+    assert [event["event"] for event in fake.events_at_send].count("dispatch") == 1
+    assert read(case.out / "b1_grant_copy.json") == case.grant
+    for key in ("grant_sha256", "reviewed_offline_commit", "reviewed_offline_manifest_sha256",
+                "inactive_bridge_ledger_sha256", "live_b1_code_sha256", "plan_sha256",
+                "single_request_wire_sha256", "frame_map_sha256", "output_dir"):
+        assert fake.intent_at_open["state"][key] == case.grant[key]
+    assert fake.intent_at_open["state"]["preflight_transaction_count"] == 1
+    assert fake.intent_at_open["state"]["preflight_transaction_ids"] == ["old"]
+    for entry in (result.billing, result.state):
+        assert (entry["wallet_before"], entry["wallet_after"]) == (484, 394 + refund)
+        assert (entry["charge"], entry["refund"], entry["net_debit"]) == (90, refund, 90 - refund)
+        assert entry["session_id"] == SID
+    assert result.screen["conditioning_screen_passed"] is True
+    timing = result.private["timing"]
+    assert timing["synthetic"] is False and timing["preopen_s"] == 5. and timing["close_s"] == 6.
+    assert timing["positions_verified"] is timing["fresh"] is True and timing["ambiguous"] is False
+    request, = timing["requests"]
+    assert request["wall_s"] == pytest.approx(fake.wall)
+    assert request["observed"]["boot"] == timing["boot_s"] == pytest.approx(boot)
+    assert len(result.private["rows"]) == 228
+    raw = (case.out / "raw_sdk_response.csv").read_bytes()
+    assert raw == fake.response.to_csv(index=False).encode()
+    assert result.state["raw_sdk_sha256"] == sha256(raw).hexdigest()
+    assert result.state["screen_sha256"] == bridge.digest(result.screen)
+    for path in (case.root, *case.root.rglob("*")):
+        assert S_IMODE(path.stat().st_mode) == (0o700 if path.is_dir() else 0o600)
+    # A different output and a different (also synthetic) grant cannot spend the refund.
+    calls = fake.calls.copy()
+    case.path.write_bytes(bridge.canonical(signed(**dict(case.grant, output_dir="second"))))
+    with pytest.raises(PermissionError, match=CONSUMED):
+        case.run()
+    assert fake.calls == calls and not (case.root / "second").exists()
+
+
+@pytest.mark.parametrize("bad", [False, True])
+def test_cli_returns_mock_result_status_and_redacts_provider_text(case, bad, monkeypatch, capsys):
+    if bad:
+        case.fake.submit_error = LabError(503, CANARY)
+    execute = live.execute_b1_live
+
+    def mocked(path, *, campaign_dir):
+        return execute(path, campaign_dir=campaign_dir, adapter_factory=case.fake.factory,
+                       offline_preflight_fn=lambda g: None, knots_loader=case.knots_loader)
+
+    monkeypatch.setattr(live, "execute_b1_live", mocked)
+    status = cli.main(["--grant", str(case.path), "--campaign-dir", str(case.root), "--execute-b1-live"])
+    capture = capsys.readouterr()
+    assert status == int(bad) and CANARY not in capture.out + capture.err
+    assert case.fake.calls.count("submit") == case.fake.calls.count("stop") == 1
+    assert read(case.root / "transition-1.json")["state"]["passed"] is (not bad)
+
+
+def test_mock_execution_and_readback_propagate_loader(case, monkeypatch, tmp_path):
+    monkeypatch.setattr(live, "_CALIBRATION", tmp_path / "missing.json")
+    sealed(case, passed=True)
+    with pytest.raises(ValueError, match="calibration"):
+        live.verify_b1_sealed_bundle(case.out, case.root)
+
+
+def test_independent_readback_rejects_modified_seals(case):
+    sealed(case, passed=True)
+    for path in [*case.out.iterdir(), *case.root.glob("transition-*.json")]:
+        original = path.read_bytes()
+        path.write_bytes(original + b"x")
+        with pytest.raises((ValueError, PermissionError)):
+            live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+        path.write_bytes(original)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("wallet", 483), ("wallet", 500), ("wallet", 484.), ("active", [{"session_id": "busy"}]),
+    ("prior", None), ("prior", ["invalid"]), ("prior", [PRIOR, PRIOR]),
+    ("chamber_state", "busy"), ("idle", False), ("idle", 1), ("mode", "queue"),
+    ("config", "other"), ("config_version", "1.0"), ("model", "wrong"), ("chamber_id", "other"),
+    ("codebase_version", "0" * 40),
+])
+def test_preflight_refusal_never_charges(case, field, value):
+    fake = case.fake
+    if field == "prior":
+        fake.transactions = lambda: value
+    elif field in ("wallet", "active"):
+        setattr(fake, field, value)
+    else:
+        fake.info[field] = value
+    with pytest.raises((ValueError, PermissionError)):
+        case.run()
+    assert "open" not in fake.calls and not case.out.exists()
+    assert not (case.root / "transition-0.json").exists()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("codebase_version", "different"), ("model", "other"), ("chamber_id", "other"),
+    ("config", "wrong"), ("config_version", "1.0"), ("deadline_remaining_s", 54.),
+    ("boot", 31.), ("wire", "changed"),
+])
+def test_postopen_breach_releases_without_submission(case, field, value):
+    if field == "boot":
+        case.fake.boot = value
+    elif field == "wire":
+        batch = FakeBatch()
+        batch.instructions.append(value)
+        case.fake.session.new_batch = lambda: batch
+    else:
+        setattr(case.fake.session, field, value)
+    result = sealed(case)
+    assert "submit" not in case.fake.calls and case.fake.calls.count("stop") == 1
+    assert result.billing["wallet_after"] == 409
+    assert result.private["breach"] or result.private["interruption"]
+
+
+@pytest.mark.parametrize("error", [TimeoutError(CANARY), LabError(503, CANARY, "abc", "bad/" + CANARY)])
+def test_request_failure_keeps_first_diagnostic_and_cleanup(case, error, capsys):
+    case.fake.submit_error = error
+    case.fake.close_error = LabError(500, CANARY)
+    result = sealed(case)
+    assert case.fake.calls.count("stop") == 1
+    event = bridge_replay.validate_interruption("B1", result.private["interruption"])
+    assert event.phase == "request" and event.request == 0
+    assert event.diagnostic == dict(
+        error_class=type(error).__name__, http_status=getattr(error, "code", None),
+        operation_count=162, planned_frames=228, local_elapsed_s=pytest.approx(case.fake.wall),
+        plan_digest=live.B1_SINGLE_WIRE_SHA256,
+        private=dict(request_id=getattr(error, "request_id", None), scheduler_id=None))
+    assert result.private["close_interruption"]["phase"] == "close"
+    capture = capsys.readouterr()
+    assert CANARY not in capture.out + capture.err
+
+
+@pytest.mark.parametrize("cause", ["54", "over", "close", "failed-screen", "already-stopped"])
+def test_interrupted_or_failed_screen_retains_complete_response(case, cause):
+    if cause in ("54", "over"):
+        case.fake.wall = 54. if cause == "54" else 54.5
+    elif cause in ("close", "already-stopped"):
+        case.fake.close_error = LabError(503, CANARY) if cause == "close" else UserError(409, CANARY)
+    else:
+        for i, target in enumerate(bridge.frame_map("B1")):
+            if target["label"].endswith("challenge/witness"):
+                case.fake.response.loc[i, "vis_3"] += 20.
+    result = sealed(case, passed=cause == "already-stopped")
+    record, = result.screen["private"]["raw"]
+    assert len(record["rows"]) == 228 and record["rows"] == result.private["rows"]
+    assert case.fake.calls.count("stop") == 1
+    assert (case.out / "raw_sdk_response.csv").read_bytes() == case.fake.response.to_csv(index=False).encode()
+    if cause == "close":
+        assert result.screen["private"]["interruption"]["phase"] == "close"
+        assert result.screen["conditioning_screen_passed"] is False
+    elif cause == "failed-screen":
+        assert len(result.screen["comparisons"]) == 6 and result.screen["passed"] is False
+
+
+def test_lossless_dataframe_types_and_metadata(frame):
+    frame["red"] = frame["red"].astype(np.int32)
+    frame["counter"] = frame["counter"].astype(np.float32)
+    payload = live.seal_and_convert_b1_response(frame)
+    assert payload["raw_filename"] == "raw_sdk_response.csv"
+    assert payload["raw_bytes"] == frame.to_csv(index=False).encode()
+    schema = payload["schema"]
+    assert list(schema["shape"]) == [228, 100]
+    assert schema["columns"] == list(frame.columns) and schema["has_duplicate_columns"] is False
+    assert schema["dtypes"] == {c: str(frame[c].dtype) for c in frame.columns}
+    assert schema["raw_csv_sha256"] == sha256(payload["raw_bytes"]).hexdigest()
+    bridge.validate_request("B1", 0, payload["rows"])
+    for row, planned in zip(payload["rows"], bridge.frame_map("B1"), strict=True):
+        assert all(type(row[key]) is int for key in live.DISCRETE_INT_COLUMNS)
+        assert all(row[key] == planned[key] for key in bridge.ROW_METADATA)
+
+
+@pytest.mark.parametrize("invalid", [False, np.bool_(False), None, "0", Decimal("0"), np.array([0]),
+                                      np.nan, np.inf, -np.inf, pd.NA])
+def test_invalid_scalar_never_converted_to_numeric(frame, invalid):
+    # A scalar .at assignment would squeeze a one-element array to shape ().
+    frame["counter"] = pd.Series([invalid, *frame["counter"].iloc[1:]], dtype=object)
+    payload = live.seal_and_convert_b1_response(frame)
+    with pytest.raises(ValueError):
+        bridge.validate_request("B1", 0, payload["rows"])
+    assert bridge_replay._snapshot(payload["rows"][0]["counter"]) == bridge_replay._snapshot(invalid)
+
+
+def test_sdk_image_tuple_quarantines_full_csv(case):
+    frame = case.fake.response
+    case.fake.response = (frame, [np.zeros((2, 2))])
+    result = sealed(case)
+    payload = read(case.out / "raw_sdk_response_quarantine.json")
+    raw = frame.to_csv(index=False).encode()
+    assert payload["raw_csv_utf8"].encode() == raw
+    assert payload["schema"]["raw_csv_sha256"] == sha256(raw).hexdigest()
+    assert payload["schema"]["columns"] == list(frame.columns)
+    assert payload["image_count"] == 1 and payload["images"] == [{"shape": [2, 2], "dtype": "float64"}]
+    assert result.private["rows"] == [{"quarantined_response": payload}]
+    assert result.private["csv_roundtrip_verified"] is result.screen["passed"] is False
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+@pytest.mark.parametrize("mixed", [True, False])
+def test_narrow_float_csv_roundtrip_gates_decision(case, dtype, mixed):
+    frame = case.fake.response
+    frame["current_supply"] = frame["current_supply"].astype(object if mixed else dtype)
+    frame.at[0, "current_supply"] = dtype(.1)
+    result = sealed(case, passed=not mixed)
+    assert result.private["rows"][0]["current_supply"] == float(dtype(.1))
+    assert result.private["csv_roundtrip_verified"] is result.screen["passed"] is (not mixed)
+    # The conditioning screen alone would have passed these observations.
+    replay = bridge_replay.replay("B1", [result.private["rows"]], None, timing=result.private["timing"])
+    assert replay["passed"] is True and result.screen["replay_sha256"] == bridge.digest(replay)
+
+
+@pytest.mark.parametrize("zero", [-0., 0.])
+def test_csv_verification_detects_changed_zero_sign(frame, zero):
+    frame.at[0, "current_supply"] = zero
+    payload = live.seal_and_convert_b1_response(frame)
+    live._verify_numeric_csv(payload["raw_bytes"], payload)
+    payload["rows"][0]["current_supply"] = -zero
+    with pytest.raises(ValueError, match="zero sign"):
+        live._verify_numeric_csv(payload["raw_bytes"], payload)
+
+
+@pytest.mark.parametrize("fault", ["none", "list", "short", "long", "duplicate", "nan", "fraction", "bool"])
+def test_malformed_sdk_return_is_sealed_before_rejection(case, fault):
+    frame = case.fake.response
+    if fault == "none":
+        case.fake.response = None
+    elif fault == "list":
+        case.fake.response = [1, 2]
+    elif fault == "short":
+        case.fake.response = frame.iloc[:-1]
+    elif fault == "long":
+        case.fake.response = pd.concat((frame, frame.iloc[:1]))
+    elif fault == "duplicate":
+        case.fake.response = pd.concat((frame, frame[["vis_3"]]), axis=1)
+    elif fault == "nan":
+        frame.loc[5, "vis_3"] = np.nan
+    elif fault == "fraction":
+        frame.loc[5, "blue"] = 255.5
+    else:
+        frame["counter"] = frame["counter"].astype(object)
+        frame.at[0, "counter"] = False
+    result = sealed(case)
+    assert result.screen["received"] == 1 and result.screen["passed"] is False
+    raw, = result.screen["private"]["raw"]
+    assert raw["sha256"] == bridge.digest(raw["rows"]) and raw["rows"] == result.private["rows"]
+    response = case.fake.response
+    if isinstance(response, pd.DataFrame):
+        assert (case.out / "raw_sdk_response.csv").read_bytes() == response.to_csv(index=False).encode()
+        assert len(raw["rows"]) == len(response)
+        if fault == "fraction":
+            assert raw["rows"][5]["blue"] == 255.5
+        elif fault == "bool":
+            assert raw["rows"][0]["counter"] is False
+        elif fault == "long":
+            assert raw["rows"][-1]["label"] == "extra"
+        elif fault == "duplicate":
+            with pytest.raises(ValueError, match="unexpected hardware columns"):
+                bridge.validate_request("B1", 0, raw["rows"])
+    else:
+        assert read(case.out / "raw_sdk_response_quarantine.json") == bridge_replay._snapshot(response)
+
+
+@pytest.mark.parametrize("experiments", [[{"status": "queued"}], [{"status": "running"}], None, ()])
+def test_shared_wallet_experiment_blocks_before_intent(case, experiments):
+    snapshot = case.fake.account_snapshot
+    case.fake.account_snapshot = lambda: dict(snapshot(), active_experiments=experiments)
+    with pytest.raises(PermissionError, match="preflight"):
+        case.run()
+    assert case.fake.calls == ["factory", "account"]
+    assert not case.out.exists() and not (case.root / "transition-0.json").exists()
+
+
+def test_postflight_experiment_prevents_reconciliation(case):
+    fake = case.fake
+    snapshot = fake.account_snapshot
+
+    def current_account():
+        activity = [dict(status="queued", note=CANARY)] if "open" in fake.calls else []
+        return dict(snapshot(), active_experiments=activity)
+
+    fake.account_snapshot = current_account
+    result = sealed(case, matched=False)
+    assert result.private["active_experiment_count"] == 1
+    assert result.private["active_session_count"] == 0
+
+
+@pytest.mark.parametrize("code", [400, 401, 402, 403, 409, 422])
+def test_definite_opening_refusal_requires_unchanged_account(case, code):
+    case.fake.open_error = UserError(code, CANARY)
+    result = sealed(case)
+    assert result.state["opening_refused"] is True and result.state["opening_uncertain"] is False
+    assert result.state["wallet_after"] == 484 and result.state["session_id"] is None
+    assert result.state["charge"] == result.state["refund"] == result.state["net_debit"] == 0
+    assert "stop" not in case.fake.calls and "submit" not in case.fake.calls
+    with pytest.raises(PermissionError, match=CONSUMED):
+        case.run()
+
+
+@pytest.mark.parametrize("error", [LabError(404, CANARY), LabError(400, CANARY), LabError(503, CANARY),
+                                   UserError(404, CANARY)])
+def test_ambiguous_open_status_does_not_prove_refusal(case, error):
+    case.fake.open_error = live._ProviderFailure(error)
+    result = sealed(case, matched=False)
+    assert result.state["opening_refused"] is False and result.state["opening_uncertain"] is True
+    assert "submit" not in case.fake.calls and "stop" not in case.fake.calls
+
+
+@pytest.mark.parametrize("unreachable", [True, False])
+def test_ambiguous_opening_without_new_evidence_never_reconciles(case, unreachable):
+    case.fake.open_error = TimeoutError(CANARY)
+    case.fake.wallet_unreachable = unreachable
+    result = sealed(case, matched=False)
+    assert result.state["opening_uncertain"] is True and result.state["opening_refused"] is False
+    assert "stop" not in case.fake.calls and "submit" not in case.fake.calls
+    with pytest.raises(PermissionError, match=CONSUMED):
+        case.run()
+
+
+@pytest.mark.parametrize("error", [TimeoutError(CANARY), LabError(503, CANARY)])
+def test_ambiguous_open_with_new_session_cleans_up_once_and_matches_debit(case, error):
+    case.fake.open_error = error
+    case.fake.opened_despite_error = True
+    result = sealed(case)
+    assert case.fake.calls.count(("cleanup", SID)) == case.fake.calls.count("stop") == 1
+    assert "submit" not in case.fake.calls and case.fake.calls.count("account") >= 3
+    assert result.state["session_id"] == SID and result.state["opening_uncertain"] is False
+    assert result.state["opening_refused"] is False and result.state["net_debit"] == 75
+    assert result.private["interruption"]["phase"] == "open"
+
+
+@pytest.mark.parametrize("fault", [
+    "unchanged-wallet", "no-charge", "unavailable", "other-session", "wrong-balance", "competing-debit",
+    "wrong-config", "active-experiment",
+])
+def test_ambiguous_open_requires_ownership_before_stopping(case, fault):
+    fake = case.fake
+    fake.open_error = TimeoutError(CANARY)
+    fake.opened_despite_error = True
+    snapshot = fake.account_snapshot
+
+    def current_account():
+        data = snapshot()
+        if "open" in fake.calls:
+            if fault == "unchanged-wallet":
+                data["wallet_credits"] = 484
+            elif fault == "wrong-config":
+                data["active_sessions"][0]["chamber_config"] = "other"
+            elif fault == "active-experiment":
+                data["active_experiments"] = [dict(status="queued")]
+        return data
+
+    def history(rows):
+        charge, prior = rows
+        if fault == "no-charge":
+            return [prior]
+        if fault == "unavailable":
+            raise TimeoutError(CANARY)
+        if fault == "other-session":
+            charge["session_id"] = "other"
+        if fault == "wrong-balance":
+            charge["balance_after"] = 395
+        if fault == "competing-debit":
+            return [dict(charge, transaction_id="extra"), *rows]
+        return rows
+
+    fake.account_snapshot, fake.change_history = current_account, history
+    result = sealed(case, matched=False)
+    assert result.state["opening_uncertain"] is True and result.state["frozen"] is True
+    assert result.private["active_session_count"] == 1
+    assert ("cleanup", SID) not in fake.calls and "stop" not in fake.calls and "submit" not in fake.calls
+
+
+def test_postflight_retains_only_sanitized_error_classes(case):
+    def unavailable(rows):
+        raise live._ProviderFailure(LabError(503, CANARY, "req_1"))
+
+    case.fake.wallet_unreachable = True
+    case.fake.change_history = unavailable
+    result = sealed(case, matched=False)
+    assert result.private["postflight_errors"] == {"account_snapshot": "TimeoutError", "transactions": "LabError"}
+    assert result.private["wallet_after"] is result.private["postflight_transactions"] is None
+
+
+@pytest.mark.parametrize("fault", [
+    "wallet", "missing", "duplicate", "reused", "different", "refund", "short", "query", "amount", "extra",
+])
+def test_unmatched_billing_suppresses_pass_and_freezes(case, fault):
+    def corrupt(rows):
+        credit, charge, prior = rows
+        if fault == "missing":
+            return [credit, prior]
+        if fault == "duplicate":
+            credit["transaction_id"] = charge["transaction_id"]
+        if fault == "reused":
+            credit["transaction_id"] = prior["transaction_id"]
+        if fault == "different":
+            charge["session_id"] = "other"
+        if fault == "refund":
+            credit["amount"] = 91
+        if fault == "short":
+            return [charge, credit]
+        if fault == "amount":
+            charge["amount"] = -90.
+        if fault == "extra":
+            return rows + [dict(charge, transaction_id="extra")]
+        return rows
+
+    case.fake.change_history = corrupt
+    case.fake.wallet_unreachable = fault == "query"
+    if fault == "wallet":
+        case.fake.refund = -1
+    result = sealed(case, matched=False)
+    assert len(result.private["rows"]) == 228 and case.fake.calls.count("stop") == 1
+    before = case.fake.calls.copy()
+    with pytest.raises(PermissionError, match=CONSUMED):
+        case.run()
+    assert case.fake.calls == before
+
+
+def test_transaction_identity_and_optional_fields():
+    def matched(prior, rows, *, session=SID, wallet=409, active=None, **options):
+        audit = live.reconcile_b1_transactions(
+            prior, rows, wallet_after=wallet, session_id=session, active_sessions=active or [], **options)
+        assert CANARY not in json.dumps(audit)
+        return audit["matched"]
+
+    prior = [dict(PRIOR, note=CANARY)]
+    fresh = [dict(CREDIT, note=CANARY), dict(CHARGE, email=CANARY)]
+    current = [*fresh, PRIOR]
+    assert matched(prior, current)
+    assert matched([], [dict(CHARGE, transaction_id=1)], wallet=394)
+    assert not matched([], [dict(kind="charge", amount=-90, session_id=SID)], wallet=394)
+    assert matched(prior, current, session=None, opening_uncertain=True)
+    assert not matched(prior, current, session=None, opening_refused=True)
+    assert not matched(prior, current, active=[dict(session_id=SID)])
+    assert not matched(prior, current, wallet=409.)
+    assert not matched(prior, [CREDIT, dict(CHARGE, balance_after=395), PRIOR])
+    assert not matched(prior, [dict(CREDIT, balance_after=408), CHARGE, PRIOR])
+    assert not matched(prior, [dict(CREDIT, kind="purchase"), CHARGE, PRIOR])
+    assert not matched(prior, [*fresh, dict(PRIOR, amount=75)])
+    assert not matched([], [dict(CHARGE, session_id=SESSION_ID)], wallet=394, session=SESSION_ID)
+    reused = [dict(PRIOR, session_id=SID)]
+    assert not matched(reused, [*fresh, *reused])
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("field", ["balance_after", "transaction_id"])
+@pytest.mark.parametrize("invalid", ["missing", None, False])
+def test_fresh_transaction_requires_id_and_integer_balance(index, field, invalid):
+    rows = [CREDIT.copy(), CHARGE.copy(), PRIOR]
+    if invalid == "missing":
+        del rows[index][field]
+    else:
+        rows[index][field] = invalid
+    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=409, session_id=SID)["matched"]
+
+
+@pytest.mark.parametrize("balance", [483, 484., None, True])
+def test_inconsistent_prior_balance_blocks_booking_and_reconciliation(case, balance):
+    prior = case.fake.prior = [dict(PRIOR, balance_after=balance)]
+    with pytest.raises(PermissionError):
+        case.run()
+    assert "open" not in case.fake.calls and not (case.root / "transition-0.json").exists()
+    assert not live.reconcile_b1_transactions(prior, [CREDIT, CHARGE, *prior],
+                                               wallet_after=409, session_id=SID)["matched"]
+
+
+@pytest.mark.parametrize("rows", [[PRIOR, CHARGE, CREDIT], [CHARGE, CREDIT, PRIOR],
+                                  [CREDIT, PRIOR, CHARGE], [PRIOR, CREDIT, CHARGE]])
+def test_new_transactions_must_be_a_newest_first_prefix(rows):
+    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=409, session_id=SID)["matched"]
+
+
+@pytest.mark.parametrize("amount", [0, -1])
+def test_no_nonpositive_credit_row(amount):
+    rows = [dict(CREDIT, amount=amount, balance_after=394), CHARGE, PRIOR]
+    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=394, session_id=SID)["matched"]
+
+
+@pytest.mark.parametrize("bad", ["sdk", "ledger", "serializer"])
+def test_changed_offline_dependency_refuses_before_provider(case, monkeypatch, bad):
+    if bad == "sdk":
+        monkeypatch.setattr(live, "version", lambda name: "1.0.1")
+    elif bad == "ledger":
+        ledger = book.build_ledger() if _HAS_PRIVATE_PILOT else {"source_sha256": {}}
+        monkeypatch.setattr(live, "build_ledger", lambda: dict(ledger, status="changed"))
+    else:
+        monkeypatch.setattr(live, "serialize", lambda steps: ["altered"])
+        if not _HAS_PRIVATE_PILOT:
+            monkeypatch.setattr(live, "verify_b1_offline_preflight", lambda grant: live._plan())
+    with pytest.raises(ValueError, match={"sdk": "SDK", "ledger": "offline predecessor", "serializer": "wire"}[bad]):
+        live.execute_b1_live(case.path, campaign_dir=case.root, adapter_factory=case.fake.factory,
+                             knots_loader=case.knots_loader)
+    assert not case.fake.calls and not case.root.exists()
+
+
+def test_paid_surface_and_watchdog_do_not_need_an_sdk_session(monkeypatch):
+    adapter = object.__new__(live.LiveB1ChamberAdapter)
+    adapter.deadline_ts = adapter.cleanup_ts = float("inf")
+    for cls in (live.B1TransportAdapter, live.LiveB1ChamberAdapter):
+        for name in ("topup", "new_experiment", "queue", "change_chamber_mode", "new_session"):
+            assert not hasattr(cls, name)
+    for arguments in (("wrong", "standard", 90), ("lt-aeon-dlpv", "other", 90),
+                      ("lt-aeon-dlpv", "standard", 89), ("lt-aeon-dlpv", "standard", 90.)):
+        with pytest.raises((ValueError, PermissionError)):
+            adapter.open_session(*arguments)
+    monkeypatch.setattr(signal, "getitimer", lambda timer: (1., 0.))
+    with pytest.raises(RuntimeError):
+        adapter.call(lambda: pytest.fail("active timer displaced"))
+
+
+@pytest.fixture
+def live_override(case, tmp_path, monkeypatch):
+    anchor = tmp_path / "authority"
+    monkeypatch.setattr(live, "DEFAULT_CAMPAIGN_DIR", anchor)
+    monkeypatch.setattr(live, "LiveB1ChamberAdapter", case.fake.factory)
+    if not _HAS_PRIVATE_PILOT:
+        monkeypatch.setattr(live, "verify_b1_offline_preflight", live.validate_b1_grant)
+        monkeypatch.setattr(live, "load_knots", lambda path: case.knots_loader())
+    return anchor
+
+
+def test_live_override_cannot_reinitialize_campaign(case, tmp_path, live_override):
+    anchor = live_override
+    public = live.execute_b1_live(case.path, campaign_dir=case.root)
+    assert public["passed"] is True
+    for name in ("transition-0.json", "transition-1.json"):
+        assert (anchor / name).read_bytes() == (case.root / name).read_bytes()
+    calls = case.fake.calls.copy()
+    for path in (anchor, tmp_path / "renamed"):
+        with pytest.raises(PermissionError, match=CONSUMED):
+            live.execute_b1_live(case.path, campaign_dir=path)
+    assert case.fake.calls == calls
+
+
+def test_interrupted_intent_cannot_be_reused(case, monkeypatch):
+    def fail(*args):
+        raise OSError("simulated crash after intent fsync")
+
+    monkeypatch.setattr(live, "_run_session", fail)
+    with pytest.raises(OSError):
+        case.run()
+    assert read(case.root / "transition-0.json")["state"]["gross_reserved"] == 90
+    assert "open" not in case.fake.calls and not (case.root / "transition-1.json").exists()
+    before = case.fake.calls.copy()
+    with pytest.raises(PermissionError, match=CONSUMED):
+        case.run()
+    assert case.fake.calls == before
+
+
+@pytest.mark.parametrize("fault", ["past", "low", "fits"])
+def test_absolute_provider_deadline_is_relative_to_actual_open(case, fault):
+    fake = case.fake
+    left = dict(past=-500, low=55., fits=55.2)[fault]
+    fake.session.expires_at = (fake.start + timedelta(seconds=fake.boot + left)).isoformat()
+    result = sealed(case, passed=fault == "fits")
+    assert fake.calls.count("submit") == int(fault == "fits")
+    assert fake.calls.count("stop") == 1
+    if fault == "fits":
+        assert result.private["timing"]["deadline_s"] == pytest.approx(87.2)
+
+
+@pytest.mark.parametrize("bad", ["expired", "overrun"])
+def test_no_booking_if_intent_consumed_available_time(case, monkeypatch, bad):
+    original = live.B1AuthorityJournal.begin_b1
+
+    def delayed(*args):
+        intent = original(*args)
+        if bad == "expired":
+            case.fake.start += timedelta(days=2)
+        else:
+            case.fake.now += 8.
+        return intent
+
+    monkeypatch.setattr(live.B1AuthorityJournal, "begin_b1", delayed)
+    assert case.run()["passed"] is False
+    assert "open" not in case.fake.calls and "submit" not in case.fake.calls
+    state = read(case.root / "transition-1.json")["state"]
+    assert state["frozen"] is True and state["charge"] == 0
+
+
+def test_ambiguous_already_closed_open_is_discovered_from_transactions(case):
+    fake = case.fake
+    fake.open_error = TimeoutError(CANARY)
+    fake.opened_despite_error = True
+    original = fake.open_session
+
+    def stopped_by_provider(*args):
+        try:
+            original(*args)
+        finally:
+            fake.active.clear()
+            fake.wallet += fake.refund
+
+    fake.open_session = stopped_by_provider
+    state = sealed(case).state
+    assert state["opening_uncertain"] is False and state["session_id"] == SID and state["refund"] == 15
+    assert "stop" not in fake.calls and "submit" not in fake.calls
+
+
+@pytest.mark.parametrize("session", [SESSION_ID, "preexisting"])
+def test_reused_session_never_dispatched_or_reconciled(case, session):
+    if session != SESSION_ID:
+        case.fake.prior.append(dict(PRIOR, session_id=session, transaction_id="prior"))
+    case.fake.session.session_id = session
+    sealed(case, matched=False)
+    assert "submit" not in case.fake.calls and case.fake.calls.count("stop") == 1
+
+
+def test_transaction_window_only_drops_oldest_suffix():
+    prior = [dict(PRIOR, transaction_id=i) for i in range(20)]
+    current = [CREDIT, CHARGE, *prior[:-2]]
+    kwargs = dict(wallet_after=409, session_id=SID)
+    assert live.reconcile_b1_transactions(prior, current, **kwargs)["matched"]
+    for bad in ([CREDIT, CHARGE, *prior[2:]], current[:-1], [CREDIT, CHARGE, *prior[:17], prior[-1]]):
+        assert live.reconcile_b1_transactions(prior, bad, **kwargs)["matched"] is False
+    assert not live.reconcile_b1_transactions(prior[:-1], [CREDIT, CHARGE, *prior[:-1]], **kwargs)["matched"]
+    assert not live.reconcile_b1_transactions(prior[:4], [CREDIT, CHARGE, *prior[:3]], **kwargs)["matched"]
+    oversized = [*prior, dict(PRIOR, transaction_id=20)]
+    assert not live.reconcile_b1_transactions(oversized, oversized, wallet_after=484, opening_refused=True)["matched"]
+
+
+def test_csv_sealed_before_conversion_and_replay(case, monkeypatch):
+    calls = []
+    convert, replay = live._convert, bridge_replay.replay
+    expected = case.fake.response.to_csv(index=False).encode()
+
+    def converting(*args, **kwargs):
+        assert (case.out / "raw_sdk_response.csv").read_bytes() == expected
+        calls.append("convert")
+        return convert(*args, **kwargs)
+
+    def replaying(*args, **kwargs):
+        assert (case.out / "raw_sdk_response.csv").read_bytes() == expected
+        calls.append("replay")
+        return replay(*args, **kwargs)
+
+    monkeypatch.setattr(live, "_convert", converting)
+    monkeypatch.setattr(bridge_replay, "replay", replaying)
+    assert case.run()["passed"] is True
+    assert calls == ["convert", "replay", "replay"]
+
+
+@pytest.mark.parametrize("change", ["metadata", "subset", "empty", "object"])
+def test_wrong_sdk_schema_cannot_be_repaired_by_overlay(case, change):
+    data = case.fake.response
+    if change == "metadata":
+        data["index"] = 0
+    elif change == "subset":
+        case.fake.response = data[sorted(bridge.MEASURED_COLUMNS)]
+    elif change == "empty":
+        case.fake.response = data.iloc[:0]
+    else:
+        data["counter"] = data["counter"].astype(object)
+        data.at[0, "counter"] = object()
+    result = sealed(case)
+    assert result.screen["received"] == 1
+    assert len(result.private["rows"]) == len(case.fake.response)
+
+
+def test_watchdog_deadlines_restoration_and_redaction(monkeypatch):
+    # Replace the timer interface itself. No signals are armed on the test process.
+    armed, handlers = [], []
+    previous = object()
+    monkeypatch.setattr(signal, "getitimer", lambda timer: (0., 0.))
+    monkeypatch.setattr(signal, "setitimer", lambda timer, limit: armed.append((timer, limit)))
+    monkeypatch.setattr(signal, "signal", lambda sig, fn: handlers.append(fn) or previous)
+    adapter = object.__new__(live.LiveB1ChamberAdapter)
+    adapter.clock = lambda: 100.
+    adapter.deadline_ts, adapter.cleanup_ts = 184., 190.
+    assert adapter.call(lambda: 17) == 17
+    assert armed == [(signal.ITIMER_REAL, 54.), (signal.ITIMER_REAL, 0)]
+    assert handlers[-1] is previous
+    adapter.deadline_ts = 131.5
+
+    def fail():
+        raise LabError(503, CANARY, "req_1", "invalid/identifier")
+
+    with pytest.raises(Exception) as failure:
+        adapter.call(fail)
+    assert CANARY not in str(failure.value) and failure.value.__context__ is None
+    diagnostic = live._event(failure.value, "request", .01)["diagnostic"]
+    assert diagnostic["error_class"] == "LabError" and diagnostic["http_status"] == 503
+    assert diagnostic["private"] == dict(request_id="req_1", scheduler_id=None)
+    assert armed[-2:] == [(signal.ITIMER_REAL, 31.5), (signal.ITIMER_REAL, 0)]
+    assert handlers[-1] is previous
+    adapter.deadline_ts = adapter.cleanup_ts = 100.
+    with pytest.raises(TimeoutError):
+        adapter.call(lambda: pytest.fail("late request sent"))
+    adapter.call(lambda: None, cleanup=True)
+    assert armed[-2:] == [(signal.ITIMER_REAL, 1.), (signal.ITIMER_REAL, 0)]
+
+
+@pytest.mark.parametrize("experiments", ["absent", None, (), {}])
+def test_sdk_account_requires_experiment_list(experiments):
+    account = dict(wallet=dict(credits=484), sessions=[])
+    if experiments != "absent":
+        account["experiments"] = experiments
+    adapter = object.__new__(live.LiveB1ChamberAdapter)
+    adapter.call = lambda fn: fn()
+    adapter._lab = SimpleNamespace(get_account=lambda: account)
+    with pytest.raises(ValueError):
+        adapter.account_snapshot()
+
+
+def test_live_projection_and_single_use_with_stub_sdk():
+    calls = []
+    adapter = object.__new__(live.LiveB1ChamberAdapter)
+    adapter._opened = adapter._submitted = adapter._cleanup_attempted = False
+    adapter.deadline_ts = 84.
+    adapter.call = lambda fn, *a, cleanup=False, **kw: fn(*a, **kw)
+    batch = FakeBatch()
+    batch.instructions = bridge_timing.serialize(bridge.plans()["B1"][0])
+    batch.submit = lambda: calls.append("submit")
+    session = SimpleNamespace(**DEVICE, session_id=SID, new_batch=lambda: batch, stop=lambda: calls.append("stop"))
+    adapter._lab = SimpleNamespace(
+        get_account=lambda: dict(wallet=dict(credits=484, note=CANARY), email=CANARY,
+                                 sessions=[dict(chamber_id=DEVICE["chamber_id"], session_id=SID, name=CANARY,
+                                                chamber_config="standard")],
+                                 experiments=[dict(chamber_id="other", experiment_id="trial", status="queued",
+                                                   note=CANARY, tags=[CANARY])]),
+        get_transactions=lambda **kw: calls.append(kw) or [dict(PRIOR, note=CANARY)],
+        get_chamber=lambda cid, verbose: dict(
+            chamber_id=cid, mode="interactive", chamber_model=DEVICE["model"], chamber_state="ready",
+            session=None, configs=[dict(chamber_config="standard", config_version="1.1")]),
+        new_session=lambda *a, **kw: calls.append((a, kw)) or session,
+    )
+    assert adapter.account_snapshot() == dict(
+        wallet_credits=484, active_sessions=[dict(session_id=SID, chamber_id=DEVICE["chamber_id"],
+                                                 chamber_config="standard")],
+        active_experiments=[dict(experiment_id="trial", chamber_id="other", status="queued")])
+    assert adapter.transactions() == [PRIOR] and adapter.inspect_chamber(live.CHAMBER_ID, live.CONFIG)["idle"]
+    handle = adapter.open_session(live.CHAMBER_ID, live.CONFIG, 90)
+    assert handle.session_id == SID and handle.model == DEVICE["model"]
+    adapter.submit_batch(handle.new_batch())
+    handle.stop()
+    with pytest.raises(ValueError):
+        adapter.open_session(live.CHAMBER_ID, live.CONFIG, 90)
+    with pytest.raises(ValueError):
+        adapter.submit_batch(batch)
+    assert calls == [dict(verbose=False, fetch_max=20),
+                     (("lt-aeon-dlpv", "standard", 90), dict(verbose=False)), "submit", "stop"]
+
+
+def test_pre_dispatch_host_overrun_stops_even_with_larger_reservation(case):
+    case.path.write_bytes(bridge.canonical(signed(**dict(case.grant, host_allowance_s=3.))))
+
+    def delayed_batch():
+        case.fake.now += 1.05
+        return FakeBatch()
+
+    case.fake.session.new_batch = delayed_batch
+    result = sealed(case)
+    assert result.private["breach"] == "dispatch"
+    assert "submit" not in case.fake.calls and case.fake.calls.count("stop") == 1
+
+
+def test_csv_verification_detects_inconsistent_numeric_evidence(case):
+    result = sealed(case, passed=True)
+    raw = (case.out / "raw_sdk_response.csv").read_bytes()
+    result.private["rows"][0]["current_supply"] += 1.
+    with pytest.raises(ValueError, match="disagree"):
+        live._verify_numeric_csv(raw, result.private)
+
+
+@pytest.mark.parametrize("session", [SESSION_ID, "other-chamber"])
+def test_timeout_cannot_stop_prior_or_unrelated_session(case, session):
+    fake = case.fake
+    fake.open_error = TimeoutError(CANARY)
+    original = fake.account_snapshot
+
+    def competing():
+        data = original()
+        if "open" in fake.calls:
+            chamber = live.CHAMBER_ID if session == SESSION_ID else "unrelated"
+            data["active_sessions"] = [dict(session_id=session, chamber_id=chamber)]
+        return data
+
+    fake.account_snapshot = competing
+    assert sealed(case, matched=False).state["opening_uncertain"] is True
+    assert not any(isinstance(call, tuple) for call in fake.calls)
+    assert "stop" not in fake.calls
+
+
+@pytest.mark.parametrize("control", ["\x00", "\n", "\r", "\t", "\u200b", "\u2028", "\u202e"])
+@pytest.mark.parametrize("key", ["operator_authorization_ref", "provider_limits_evidence"])
+def test_nonprintable_grant_text_rejected(grant, key, control):
+    changed = signed(**{**grant, key: grant[key] + control + "confirmed"})
+    with pytest.raises((ValueError, PermissionError)):
+        live.validate_b1_grant(changed)
+
+
+@pytest.mark.parametrize("negative", [
+    "cannot admit", "can't admit", "won't admit", "DECLINED", "rejected", "unsupported", "insufficient",
+    "exceeds", "blocked", "unable", "failed", "fail", "HOLD", "without", "can’t admit",
+])
+def test_negative_attestation_with_complete_scope_stays_on_hold(grant, negative):
+    text = EVIDENCE.replace("confirms", negative)
+    with pytest.raises(PermissionError, match="HOLD"):
+        live.validate_b1_grant(signed(**dict(grant, provider_limits_evidence=text)))
+
+
+def test_attestation_length_and_whitespace(grant):
+    legal = EVIDENCE + "." * (1024 - len(EVIDENCE))
+    live.validate_b1_grant(signed(**dict(grant, provider_limits_evidence=legal)))
+    for text in (" " + EVIDENCE, EVIDENCE + " ", legal + "."):
+        with pytest.raises(PermissionError):
+            live.validate_b1_grant(signed(**dict(grant, provider_limits_evidence=text)))
+
+
+def test_interrupted_login_propagates_before_intent(case, live_override, monkeypatch):
+    # Simulate only the sanitized watchdog failure. Never invoke the login callable.
+    def interrupt(self, operation, **kwargs):
+        assert operation is lab.login
+        raise live._ProviderFailure(KeyboardInterrupt(CANARY))
+
+    monkeypatch.setattr(ADAPTER_CLASS, "call", interrupt)
+    monkeypatch.setattr(live, "LiveB1ChamberAdapter", ADAPTER_CLASS)
+    with pytest.raises(KeyboardInterrupt) as error:
+        live.execute_b1_live(case.path, campaign_dir=case.root)
+    assert CANARY not in str(error.value)
+    assert not case.out.exists() and not any(live_override.glob("transition-*"))
+
+
+@pytest.mark.parametrize("failed", ["anchor", "override"])
+def test_global_intent_precedes_override_even_on_crash(case, live_override, monkeypatch, failed):
+    anchor = live_override
+    original = live.B1AuthorityJournal.begin_b1
+    attempts = []
+
+    def begin(journal, *args):
+        attempts.append(journal.root)
+        if journal.root == (anchor if failed == "anchor" else case.root):
+            raise OSError("intent write failed")
+        return original(journal, *args)
+
+    monkeypatch.setattr(live.B1AuthorityJournal, "begin_b1", begin)
+    with pytest.raises(OSError, match="intent write failed"):
+        live.execute_b1_live(case.path, campaign_dir=case.root)
+    assert attempts == ([anchor] if failed == "anchor" else [anchor, case.root])
+    assert not (case.root / "transition-0.json").exists()
+    assert "open" not in case.fake.calls
+    if failed == "override":
+        assert read(anchor / "transition-0.json")["state"]["gross_reserved"] == 90
+        before = case.fake.calls.copy()
+        with pytest.raises(PermissionError, match=CONSUMED):
+            live.execute_b1_live(case.path, campaign_dir=case.root.parent / "retry")
+        assert case.fake.calls == before
+
+
+def test_same_directory_alias_uses_one_lock_and_one_intent(case, live_override):
+    # POSIX preserves the double slash lexically. Both names open the same directory on Linux.
+    alias = Path("/" + str(live_override))
+    assert alias != live_override
+    case.fake.root = live_override
+    assert live.execute_b1_live(case.path, campaign_dir=alias)["passed"] is True
+    assert alias.samefile(live_override)
+    assert case.fake.calls.count("open") == 1
+    with pytest.raises(PermissionError, match=CONSUMED):
+        live.execute_b1_live(case.path, campaign_dir=live_override)
+    assert case.fake.calls.count("factory") == 1
+
+
+@pytest.mark.parametrize("left", [None, -1., 0., 55., 55.2])
+def test_expires_on_controls_admission_alongside_other_deadlines(case, left):
+    fake = case.fake
+    opened = fake.start + timedelta(seconds=fake.boot)
+    fake.session.expires_on = 0 if left is None else (opened + timedelta(seconds=left)).timestamp()
+    fake.session.expires_at = (opened + timedelta(seconds=90)).timestamp()
+    fake.session.deadline_remaining_s = lambda: 80.
+    assert live._LiveSession(fake, fake.session).expires_on == fake.session.expires_on
+    result = sealed(case, passed=left == 55.2)
+    assert fake.calls.count("submit") == int(left == 55.2)
+    assert fake.calls.count("stop") == 1
+    if left is None or left <= 0.:
+        assert result.private["timing"]["deadline_s"] == 0.
+    else:
+        assert result.private["timing"]["deadline_s"] == pytest.approx(32. + left)
+
+
+@pytest.mark.parametrize("field", ["expires_on", "expires_at", "deadline_remaining_s"])
+@pytest.mark.parametrize("invalid", [False, True, 0, -1., float("nan"), float("inf")])
+def test_provider_deadline_rejects_invalid_values(field, invalid):
+    with pytest.raises(ValueError, match="invalid provider deadline"):
+        live._provider_deadline(SimpleNamespace(**{field: invalid}), None, 100.)
+
+
+def test_tighter_relative_deadline_wins(case):
+    fake = case.fake
+    fake.session.expires_on = (fake.start + timedelta(seconds=120.)).timestamp()
+    fake.session.deadline_remaining_s = 45.
+    result = sealed(case)
+    assert result.private["timing"]["deadline_s"] == pytest.approx(77.)
+    assert "submit" not in fake.calls and fake.calls.count("stop") == 1
+
+
+@pytest.mark.parametrize("delta", [-1., float("nan"), float("inf")])
+def test_bad_clock_after_intent_refuses_before_booking(case, monkeypatch, delta):
+    begin = live.B1AuthorityJournal.begin_b1
+
+    def bad_clock(*args):
+        intent = begin(*args)
+        case.fake.now += delta
+        return intent
+
+    monkeypatch.setattr(live.B1AuthorityJournal, "begin_b1", bad_clock)
+    public = case.run()
+    assert public["passed"] is False and public["opening_refused"] is True
+    assert "open" not in case.fake.calls and case.fake.wallet == 484
+    assert "before_open" in read(case.out / "b1_private.json")["clock_errors"]
+    assert read(case.root / "transition-1.json")["state"]["charge"] == 0
+
+
+@pytest.mark.parametrize("samples", [(float("nan"),), (100., 99.), (100., float("inf"))])
+def test_bad_clock_before_intent_consumes_no_slot(case, samples):
+    case.fake.clock = iter(samples).__next__
+    with pytest.raises(ValueError, match="clock"):
+        case.run()
+    assert "open" not in case.fake.calls and not (case.root / "transition-0.json").exists()
+
+
+@pytest.mark.parametrize("field,delta,phase", [
+    ("boot", -1., "open"), ("boot", float("nan"), "open"),
+    ("wall", 0., "receive"), ("wall", -1., "receive"), ("wall", float("inf"), "receive"),
+    ("close", -1., "close_end"), ("close", float("nan"), "close_end"),
+])
+def test_invalid_session_clock_still_releases_once_and_never_passes(case, field, delta, phase):
+    setattr(case.fake, field, delta)
+    result = sealed(case)
+    assert phase in result.private["clock_errors"]
+    assert case.fake.calls.count("stop") == 1
+    assert case.fake.calls.count("submit") == int(field != "boot")
+    if field != "boot":
+        assert len(result.private["rows"]) == 228
+
+
+@pytest.mark.parametrize("gap,passed", [(-1., False), (5., True), (13., False), (25., False)])
+def test_receive_to_cleanup_gap_counts_toward_session_budget(case, monkeypatch, gap, passed):
+    close = live._close
+
+    def delayed(adapter, stop, record):
+        adapter.now += gap
+        close(adapter, stop, record)
+
+    monkeypatch.setattr(live, "_close", delayed)
+    result = sealed(case, passed=passed)
+    trace = result.private
+    assert case.fake.calls.count("stop") == 1
+    if gap < 0:
+        assert "close_start" in trace["clock_errors"]
+        return
+    assert trace["t_close_start"] - trace["t_recv"] == trace["actual_post_recv_gap_s"] == gap
+    assert trace["actual_close_s"] == pytest.approx(case.fake.close)
+    assert trace["timing"]["close_s"] == pytest.approx(max(6., gap + case.fake.close))
+    assert trace["total_session_s"] == trace["t_close_end"] - trace["t0"]
+    if gap == 25.:
+        assert trace["total_session_s"] > 90.
+    if not passed:
+        assert trace["t_close_end"] > trace["cleanup_ts"]
+        assert live._replay(trace, trace["rows"], case.knots_loader())["passed"] is False
+
+
+@pytest.mark.parametrize("evaluation", [-1., float("nan"), 1.05])
+def test_host_reservation_never_relaxes_measured_evaluation_budget(case, monkeypatch, evaluation):
+    case.path.write_bytes(bridge.canonical(signed(**dict(case.grant, host_allowance_s=2.5))))
+    convert = live.seal_and_convert_b1_response
+
+    def measured(*args, **kwargs):
+        payload = convert(*args, **kwargs)
+        case.fake.now += evaluation
+        return payload
+
+    monkeypatch.setattr(live, "seal_and_convert_b1_response", measured)
+    trace = sealed(case).private
+    if evaluation > 1.:
+        assert trace["timing"]["requests"][0]["host_s"] == pytest.approx(evaluation)
+        assert live._replay(trace, trace["rows"], case.knots_loader())["passed"] is False
+    else:
+        assert "capture_end" in trace["clock_errors"]
+
+
+def test_clock_readback_rejects_unbound_durations_and_cutoffs(case):
+    trace = sealed(case, passed=True).private
+    events = [json.loads(line) for line in (case.out / "events.jsonl").read_bytes().splitlines()]
+    for field, value in (
+        ("actual_preopen_s", -1.), ("actual_preopen_s", float("nan")), ("actual_close_s", -1.),
+        ("actual_post_recv_gap_s", -1.), ("t_close_start", trace["t_recv"] - 1.),
+        ("t_close_end", trace["t0"] + 91.), ("total_session_s", 91.), ("deadline_ts", trace["t_recv"] - 1.),
+        ("cleanup_ts", trace["t_close_end"] - 1.), ("t_capture_end", trace["t_capture_start"] - 1.),
+    ):
+        with pytest.raises(ValueError):
+            live._verify_trace({**trace, field: value}, events, case.grant, case.fake.instructions, passed=True)
+
+
+@pytest.mark.parametrize("phase", ["dispatch", "admission", "send", "capture_start", "postflight"])
+def test_intermediate_clock_regression_blocks_pass(case, monkeypatch, phase):
+    sample = live._sample
+
+    def misordered(adapter, record, name, **kwargs):
+        if name == phase:
+            adapter.now -= .1
+        return sample(adapter, record, name, **kwargs)
+
+    monkeypatch.setattr(live, "_sample", misordered)
+    trace = sealed(case).private
+    assert phase in trace["clock_errors"] and case.fake.calls.count("stop") == 1
+    assert case.fake.calls.count("submit") == int(phase in ("capture_start", "postflight"))
+
+
+def test_interrupted_request_keeps_cleanup_and_sealed_diagnostic(case):
+    case.fake.submit_error = live._ProviderFailure(KeyboardInterrupt(CANARY))
+    trace = sealed(case).private
+    assert trace["interruption"]["diagnostic"]["error_class"] == "KeyboardInterrupt"
+    assert case.fake.calls.count("stop") == 1
+    assert trace["postflight_errors"] == {}
