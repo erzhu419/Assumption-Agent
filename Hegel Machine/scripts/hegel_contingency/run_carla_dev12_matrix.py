@@ -1096,14 +1096,21 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         settings.tile_stream_distance = max(float(settings.tile_stream_distance), 3000.)
     if isinstance(getattr(settings, "actor_active_distance", None), (int, float)):
         settings.actor_active_distance = max(float(settings.actor_active_distance), 2000.)
-    # Stream LargeMap tiles around this corridor before spawning vehicles.
+    # Stream LargeMap tiles around the corridor midpoint (covering rear, ego, and van)
+    # BEFORE entering synchronous mode and spawning vehicles.
     route_points = samples("route")
     if hasattr(world, "get_spectator") and route_points:
-        ax, ay, az = route_points[min(9, len(route_points) - 1)]
+        mid_settings = world.get_settings()
+        if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
+            mid_settings.tile_stream_distance = max(float(mid_settings.tile_stream_distance), 3000.)
+        if isinstance(getattr(mid_settings, "actor_active_distance", None), (int, float)):
+            mid_settings.actor_active_distance = max(float(mid_settings.actor_active_distance), 2000.)
+        world.apply_settings(mid_settings)
+        ax, ay, az = route_points[len(route_points) // 2]
         world.get_spectator().set_transform(api.Transform(
             api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
         if hasattr(world, "wait_for_tick"):
-            for _ in range(3):
+            for _ in range(5):
                 world.wait_for_tick()
     manager = None
     try:
@@ -1327,24 +1334,33 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     executed = not present
     legal = True
     completed = False
+    van_seen_before_ready = False
+    van_occlusion_proved = m not in ("occ_ped_dart", "occ_cross_emerg")
     max_ticks = history_ticks + round(12. / dt)
     for i in range(max_ticks):
         step, visible = _corridor_observation(e)
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
+        if van.id in visible and i <= history_ticks:
+            van_seen_before_ready = True
+        if not van_occlusion_proved and timeline["first_los_frame"] is None and i <= history_ticks:
+            rays = [r for r in e.run["rays"] if r["frame"] == e.frame and r["actor_id"] == actor.id]
+            if (len(rays) == 1 and rays[0]["hits"]
+                    and all(hit["van_hit"] for hit in rays[0]["hits"])
+                    and actor.id not in visible):
+                van_occlusion_proved = True
         if i == 0:
             if m == "lead_hard_brake":
                 fixtures.check(actor.id in visible, "lead vehicle invisible at launch")
-            else:
+            elif history_ticks == 0:
                 fixtures.check(van.id in visible, "occluder invisible at launch")
-            if m in ("occ_ped_dart", "occ_cross_emerg"):
-                # Absence of a semantic return cannot prove occlusion.
-                rays = [r for r in e.run["rays"] if r["frame"] == e.frame and r["actor_id"] == actor.id]
-                fixtures.check(len(rays) == 1 and rays[0]["hits"]
-                               and all(hit["van_hit"] for hit in rays[0]["hits"])
-                               and actor.id not in visible, "missing initial van occlusion proof")
+                if m in ("occ_ped_dart", "occ_cross_emerg"):
+                    fixtures.check(van_occlusion_proved, "missing initial van occlusion proof")
             if tight:
                 fixtures.check(e.actors["rear"].id in visible, "rear invisible at launch")
+        if i == history_ticks and history_ticks > 0 and m != "lead_hard_brake":
+            fixtures.check(van_seen_before_ready, "occluder invisible during approach")
+            fixtures.check(van_occlusion_proved, "missing approach van occlusion proof")
         if actor.id in visible and timeline["first_los_frame"] is None:
             timeline["first_los_frame"] = e.frame
         position, _ = e.position(e.ego)
