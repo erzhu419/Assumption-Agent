@@ -541,24 +541,26 @@ def _write_evaluation(output_dir, arms, metadata, rows_for_arm, *, distributed=F
     sync = training.sync_errors if distributed else nullcontext
     summaries, paired = {}, {}
     # Synchronize open, each arm, and publication failures before peers advance.
-    with sync(), ExitStack() as files:
+    with ExitStack() as files:
         with sync():
             if writer:
                 path = Path(output_dir)
                 tmp = files.enter_context(atomic_file(path / "raw_traces.jsonl"))
                 stream = files.enter_context(tmp.open("w", encoding="utf-8"))
         for arm in arms:
+            # Distributed row collection has its own synchronization and gather.
+            rows = rows_for_arm(arm)
             with sync():
-                rows = rows_for_arm(arm)
                 if writer:
                     summaries[arm], paired[arm] = _summarize_arm(arm, rows, stream)
+        # Flush and atomically publish on success. ExitStack rolls back on error.
+        with sync():
+            files.close()
     report = None
     with sync():
         if writer:
             report = _report(arms, metadata, summaries, paired)
             write_json(path / "eval_summary.json", report)
-    if distributed:
-        training.barrier()
     return report
 
 
@@ -600,16 +602,29 @@ def evaluate_arms(manifest, arms, *, output_dir, profile=None, model=None,
         raise ValueError("Evaluation arms, profile, manifest, split or model differ across ranks")
     rank = training.rank()
 
+    def ordered_rows(shards):
+        # The writer consumes this generator inside the per-arm error exchange.
+        rows = sorted((item for shard in shards for item in shard), key=lambda item: item[0])
+        if [i for i, _, _ in rows] != list(range(len(parents))):
+            raise ValueError("Missing or duplicate distributed evaluation parent")
+        for _, row, raw in rows:
+            yield row, raw
+
     def gather_arm(arm):
         with training.sync_errors():
             local = list(run(arm, range(rank, len(parents), world)))
-        shards = [None] * world if rank == 0 else None
-        dist.gather_object(local, shards, dst=0)
-        if rank == 0:
-            rows = sorted((item for shard in shards for item in shard), key=lambda item: item[0])
-            if [i for i, _, _ in rows] != list(range(len(parents))):
-                raise ValueError("Missing or duplicate distributed evaluation parent")
-            return ((row, raw) for _, row, raw in rows)
+            shards = [None] * world if rank == 0 else None
+        # gather_object decodes on the destination after peers finish the collective.
+        error = None
+        try:
+            dist.gather_object(local, shards, dst=0)
+        except BaseException as exc:
+            error = exc
+        with training.sync_errors():
+            if error is not None:
+                raise error
+            if rank == 0:
+                return ordered_rows(shards)
 
     return _write_evaluation(output_dir, arms, metadata, gather_arm, distributed=True)
 
@@ -769,15 +784,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     torchrun = int(os.environ.get("WORLD_SIZE", 1)) > 1
     if args.merge_shards:
-        if torchrun:
+        if torchrun and training.world_size() == 1:
             parser.error("--merge-shards cannot be used with torchrun")
         for key, value in vars(args).items():
             if key not in {"manifest_path", "manifest_digest", "output_dir", "merge_shards"}:
                 flag = "no-greedy" if key == "greedy" and not value else key.replace("_", "-")
                 parser.error(f"--merge-shards cannot be used with --{flag}")
-        manifest = load_release_manifest(args.manifest_path) if args.manifest_path else None
-        report = merge_eval_shards(args.merge_shards, args.output_dir, manifest=manifest,
-                                   expected_manifest_digest=args.manifest_digest)
+        with training.sync_errors():
+            if training.rank() == 0:
+                manifest = load_release_manifest(args.manifest_path) if args.manifest_path else None
+                report = merge_eval_shards(args.merge_shards, args.output_dir, manifest=manifest,
+                                           expected_manifest_digest=args.manifest_digest)
+                print(json.dumps(report, sort_keys=True, allow_nan=False), flush=True)
     else:
         if not args.manifest_path:
             parser.error("--manifest-path is required for evaluation")
@@ -794,8 +812,9 @@ def main(argv=None):
             parser.error("Require 0 <= --shard-index < --num-shards")
         with training.distributed() if distributed else nullcontext():
             report = _run_cli(parser, args, distributed)
-    if report is not None:
-        print(json.dumps(report, sort_keys=True, allow_nan=False))
+            with training.sync_errors():
+                if report is not None:
+                    print(json.dumps(report, sort_keys=True, allow_nan=False), flush=True)
 
 
 def _run_cli(parser, args, distributed):

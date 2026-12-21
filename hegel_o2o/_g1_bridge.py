@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ._g1_public import encode_turn
 from ._g1_training import (
-    barrier, gather, make_optimizer, optimizer_step, rank, sync_gradients, weights_sha256,
+    gather, make_optimizer, optimizer_step, rank, sync_errors, sync_gradients, weights_sha256,
     world_size, write_json,
 )
 from .canary import G0_DIGESTS
@@ -149,31 +149,33 @@ def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
 
     from ._g1_objective import mean_violations, trajectory_backward
 
-    if type(updates) is not int or not 1 <= updates <= 4 or 8 % world_size():
-        raise ValueError("Choose 1 to 4 updates and 1, 2, 4 or 8 ranks")
-    if rank() == 0 and not Path(path).exists():
-        build_precision_bridge(manifest, path)
-    barrier()
-    data = load_precision_bridge(manifest, path)
-    specs = {spec.parent_id: spec for spec in training_families(manifest)}
-    optimizer, scaler, scheduler = make_optimizer(bundle, lr, updates)
-    optimizer.zero_grad(set_to_none=True)
-    dual = dict.fromkeys(CONSTRAINTS.keys, F())
-    profile = dict(manifest_digest=data["manifest_digest"], bridge_sha256=data["bridge_sha256"],
-                   reference_sha256=bundle.verify_reference(),
-                   initial_sha256=weights_sha256(bundle.trainable), lr=lr, updates=updates,
-                   temperature=0.8, kl_coef=0.01, batch_size=32)
-    if profile["initial_sha256"] != profile["reference_sha256"]:
-        raise ValueError("Bridge requires identical initial and frozen adapters")
+    with sync_errors():
+        if type(updates) is not int or not 1 <= updates <= 4 or 8 % world_size():
+            raise ValueError("Choose 1 to 4 updates and 1, 2, 4 or 8 ranks")
+        if rank() == 0 and not Path(path).exists():
+            build_precision_bridge(manifest, path)
+    with sync_errors():
+        data = load_precision_bridge(manifest, path)
+        specs = {spec.parent_id: spec for spec in training_families(manifest)}
+        optimizer, scaler, scheduler = make_optimizer(bundle, lr, updates)
+        optimizer.zero_grad(set_to_none=True)
+        dual = dict.fromkeys(CONSTRAINTS.keys, F())
+        profile = dict(manifest_digest=data["manifest_digest"], bridge_sha256=data["bridge_sha256"],
+                       reference_sha256=bundle.verify_reference(),
+                       initial_sha256=weights_sha256(bundle.trainable), lr=lr, updates=updates,
+                       temperature=0.8, kl_coef=0.01, batch_size=32)
+        if profile["initial_sha256"] != profile["reference_sha256"]:
+            raise ValueError("Bridge requires identical initial and frozen adapters")
     if any(p != profile for p in gather(profile)):
         raise ValueError("Bridge initial states differ between ranks")
     report = dict(profile=profile, dtype=str(bundle.dtype), digests=bundle.digests,
                   world_size=world_size(), overflow_count=0, updates=[])
     for step in range(updates):
-        before = {k: p.detach().to("cpu", copy=True) for k, p in bundle.trainable.items()}
-        records, outcomes, probes = [], [], []
-        with bundle.no_sync():
-            for group in range(rank(), 8, world_size()):
+        with sync_errors():
+            before = {k: p.detach().to("cpu", copy=True) for k, p in bundle.trainable.items()}
+            records, outcomes, probes = [], [], []
+        for group in range(rank(), 8, world_size()):
+            with sync_errors():
                 row = data["prefixes"][step * 8 + group]
                 spec = specs[row["parent_id"]]
                 siblings = [_replay(spec, row, actions, bundle.tokenizer)
@@ -181,8 +183,11 @@ def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
                 scores = [compute_lagrangian_surrogate(o.net_utility, o.violations, dual)
                           for _, o in siblings]
                 advantages = compute_rloo_advantages(scores)
-                for i, ((turns, outcome), adv) in enumerate(zip(siblings, advantages)):
-                    stats = trajectory_backward(bundle, turns, adv, scaler, divisor=32 // world_size())
+            with bundle.no_sync():
+                replay = [trajectory_backward(bundle, turns, adv, scaler, divisor=32 // world_size())
+                          for (turns, _), adv in zip(siblings, advantages, strict=True)]
+            with sync_errors():
+                for i, ((turns, outcome), adv, stats) in enumerate(zip(siblings, advantages, replay)):
                     actor, reference = stats["actor_logprobs"], stats["reference_logprobs"]
                     kl = math.fsum(a - r for a, r in zip(actor, reference, strict=True))
                     records.append(dict(group=group, sibling=i, parent_id=spec.parent_id,
@@ -196,8 +201,8 @@ def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
             dual = update_dual_multipliers(dual, mean_violations(outcomes, bundle.device), F(1, 100))
         else:
             report["overflow_count"] += 1
-        l2, maximum = _delta(before, bundle.trainable)
-        with torch.no_grad():
+        with sync_errors(), torch.no_grad():
+            l2, maximum = _delta(before, bundle.trainable)
             for record, turns in zip(records, probes):
                 record["post_update_probe_logprobs"] = [
                     value for prefix, actor in turns for value in bundle.score(prefix, actor).tolist()
@@ -209,8 +214,9 @@ def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
             param_delta_l2=l2, param_delta_max=maximum, trajectories=batch,
             rloo_loss=math.fsum(r["loss"] for r in batch) / 32,
         ))
-    if bundle.verify_reference() != profile["reference_sha256"]:
-        raise ValueError("Bridge reference changed during updates")
+    with sync_errors():
+        if bundle.verify_reference() != profile["reference_sha256"]:
+            raise ValueError("Bridge reference changed during updates")
     return report
 
 

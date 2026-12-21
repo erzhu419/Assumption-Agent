@@ -1,11 +1,12 @@
 """CPU Gloo integration tests for sharded G1 inference and DEV selection."""
 
+import builtins
 import json
 import os
 import random
 import subprocess
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -13,19 +14,22 @@ from pathlib import Path
 import pytest
 import torch
 
-from hegel_o2o import _g1_model, _g1_training as training, g1_eval, train_rivals, train_rloo
+from hegel_o2o import (
+    _g1_bridge, _g1_model, _g1_smoke, _g1_training as training, canary, g1_eval, train_rivals,
+    train_rloo, train_sft,
+)
 from hegel_o2o._g1_rivals import FlatMemoryBank
 from hegel_o2o.g1_data import build_release_manifest, dev_families, save_release_manifest
 from hegel_o2o.manifest import Split
 from test_g1_rivals import _rival_model
-from test_g1_training import _tiny_model
+from test_g1_training import _BridgeBundle, _tiny_model
 
 
-def _torchrun(mode, tmp_path):
+def _torchrun(mode, tmp_path, workers=2):
     worker = Path(__file__).resolve()
     env = dict(os.environ, PYTHONPATH=str(worker.parents[2]), CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="1")
     return subprocess.check_output(
-        [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc-per-node=2",
+        [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc-per-node={workers}",
          worker, mode, tmp_path], env=env, text=True, timeout=120)
 
 
@@ -134,6 +138,329 @@ def _setup_worker(root):
 def test_distributed_cli_setup_propagates_rank_local_failures(tmp_path):
     _prepare_release(tmp_path)
     _torchrun("setup", tmp_path)
+
+
+def _ragged_worker(root):
+    torch.distributed.init_process_group("gloo", timeout=timedelta(seconds=10))
+    try:
+        bundle = _tiny_model()
+        rank = training.rank()
+        assert training.world_size() == 4 and bundle.ddp is not None
+        optimizer, scaler, _ = training.make_optimizer(bundle, .001, 1)
+        weight = next(iter(bundle.trainable.values()))
+
+        def synchronized_backward():
+            optimizer.zero_grad(set_to_none=True)
+            bundle.score((0, 1), (rank,), temperature=1.).sum().backward()
+            torch.testing.assert_close(weight.grad, torch.zeros_like(weight))
+
+        # The first synced backward primes DDP to rebuild buckets on the next forward.
+        synchronized_backward()
+        optimizer.zero_grad(set_to_none=True)
+        example = train_sft.SFTExample((0, 1), (0,))
+        loss, tokens = train_sft._backward_batch(bundle, scaler, [example], train_sft._parse_args([]))
+        assert tokens == 1 and loss == pytest.approx(torch.log(torch.tensor(4.)).item())
+        assert len(bundle.model.calls) == (2 if rank == 0 else 1)
+        torch.testing.assert_close(weight.grad / scaler.get_scale(), torch.tensor([[-.75, .25, .25, .25]]))
+        synchronized_backward()
+    finally:
+        torch.distributed.destroy_process_group()
+
+
+def test_one_example_sft_after_synchronized_ddp_backward(tmp_path):
+    _torchrun("ragged", tmp_path, workers=4)
+
+
+def _fail_decode():
+    raise MemoryError("decoding evaluation shard")
+
+
+class _BadShard:
+    def __reduce__(self):
+        # Serialization succeeds. Only gather_object's destination unpickles the row.
+        return _fail_decode, ()
+
+
+def _check_restarts(root, manifest, bundle, args):
+    worker = 2 if training.world_size() == 4 else 1
+    checkpoint = root / "latest.pt"
+
+    def changed(path, edit, *, rehash=False, all_ranks=False):
+        if not all_ranks and training.rank() != worker:
+            return path
+        state = torch.load(path, weights_only=True)
+        edit(state)
+        if rehash:
+            state["restart_sha256"] = training._restart_sha256(state)
+        other = root / f"different_{training.rank()}.pt"
+        torch.save(state, other)
+        return other
+
+    optim = training.make_optimizer(bundle, .001, 1)
+    digest = manifest.manifest_digest()
+    for edit in (lambda s: s["scaler"].update(scale=1.),
+                 lambda s: s["optimizer"]["state"][0]["exp_avg"].add_(1),
+                 lambda s: s["scheduler"].update(last_epoch=99),
+                 lambda s: s["rng"][0]["cpu"].zero_(),
+                 lambda s: s.update(epoch=1),
+                 lambda s: s.update(global_step=2),
+                 lambda s: s.update(dataset_cursor=9),
+                 lambda s: s["dual_multipliers"].update(dict.fromkeys(s["dual_multipliers"], "7")),
+                 lambda s: s["extra"]["history"].clear()):
+        with pytest.raises(ValueError, match="restart state SHA-256"):
+            training.load_checkpoint(changed(checkpoint, edit), bundle, *optim, manifest_digest=digest)
+
+    # Independently valid digests must still agree, even with identical step and cursor.
+    for edit in (lambda s: s["rng"].reverse(), lambda s: s["extra"]["history"][0].update(tokens=99)):
+        with pytest.raises(ValueError, match="Workers loaded different checkpoints"):
+            path = changed(checkpoint, edit, rehash=True)
+            training.load_checkpoint(path, bundle, *optim, manifest_digest=digest)
+    for key, value in (("dataset_cursor", 8.), ("global_step", True), ("epoch", -1)):
+        with pytest.raises(ValueError, match=f"Invalid checkpoint {key}"):
+            path = changed(checkpoint, lambda s: s.update({key: value}), rehash=True)
+            training.load_checkpoint(path, bundle, *optim, manifest_digest=digest)
+    for edit, error in ((lambda s: s.update(dataset_cursor=9), "dataset_cursor"),
+                        (lambda s: s["extra"].update(history=None), "checkpoint history"),
+                        (lambda s: s["extra"]["history"][0].pop("dataset_cursor"), "checkpoint history")):
+        args.resume_from = changed(checkpoint, edit, rehash=True, all_ranks=True)
+        with pytest.raises(ValueError, match=error):
+            train_rloo.fit_rloo(bundle, manifest, args)
+
+    args = train_sft._parse_args(["--ckpt-dir", str(root / "sft")])
+    examples = [train_sft.SFTExample((0, 1), (0,))]
+    bundle.model.save_pretrained = lambda *a, **kw: None
+    with pytest.MonkeyPatch.context() as patch:
+        if training.rank() == worker:
+            patch.setattr(args, "save_steps", 1)
+        with pytest.raises(ValueError, match="schedule differs"):
+            train_sft._fit_examples(bundle, manifest, args, examples, {})
+    train_sft._fit_examples(bundle, manifest, args, examples, {})
+    sft = args.ckpt_dir / "latest.pt"
+    args.resume_from = changed(sft, lambda s: s["extra"]["stats"].update(tokens=99), rehash=True)
+    with pytest.raises(ValueError, match="Workers loaded different checkpoints"):
+        train_sft._fit_examples(bundle, manifest, args, examples, {})
+    args.resume_from = changed(sft, lambda s: s.update(dataset_cursor=1), rehash=True, all_ranks=True)
+    with pytest.raises(ValueError, match="dataset_cursor"):
+        train_sft._fit_examples(bundle, manifest, args, examples, {})
+    args.resume_from = changed(sft, lambda s: s["extra"]["stats"].pop("loss_curve"),
+                               rehash=True, all_ranks=True)
+    with pytest.raises(KeyError, match="loss_curve"):
+        train_sft._fit_examples(bundle, manifest, args, examples, {})
+
+
+def _check_launch_mismatches(root):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Started training setup before configuration agreement")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(training, "seed_all", unexpected)
+        patch.setattr(train_rloo, "_run", unexpected)
+        for trainer, common, changes in (
+            (train_rivals, ["--stage", "sft", "--arm", "standard_r1", "--allow-uninitialized-rloo"],
+             [("--arm", "flat_memory"), ("--stage", "rloo"), ("--precision", "fp16")]),
+            (train_rloo, ["--mode", "ddp-smoke"],
+             [("--smoke-phase", "save"), ("--mode", "precision-bridge"), ("--seed", "42"),
+              ("--updates", "2"), ("--eval-steps", "1"), ("--save-steps", "1")]),
+        ):
+            for change in changes:
+                options = change if training.rank() == 1 else ()
+                with pytest.raises(ValueError, match="launch configuration"):
+                    trainer.main([*common, "--ckpt-dir", str(root), *options])
+    assert not root.exists()
+
+
+def _training_io_worker(root):
+    @contextmanager
+    def inject_failure(worker, owner, name, kind=OSError):
+        message = f"injected {name} failure"
+        failure = kind(message)
+
+        def fail(*args, **kwargs):
+            raise failure
+
+        with pytest.MonkeyPatch.context() as patch:
+            if rank == worker:
+                patch.setattr(owner, name, fail)
+            with pytest.raises(kind if rank == worker else ValueError) as error:
+                yield
+            if rank == worker:
+                assert error.value is failure
+            else:
+                assert str(error.value) == f"Rank {worker} failed: {kind.__name__}: {message}"
+        # A timeout or early group teardown would leave this caller-owned group unusable.
+        assert training.gather(rank) == list(range(training.world_size()))
+
+    torch.distributed.init_process_group("gloo", timeout=timedelta(seconds=10))
+    try:
+        rank = training.rank()
+        _check_launch_mismatches(root / "mismatch")
+        path = root / "manifest.json"
+        with inject_failure(0, training, "ensure_manifest"):
+            training.load_manifest(path)
+        with inject_failure(1, training, "load_release_manifest"):
+            training.load_manifest(path)
+        with inject_failure(1, training, "load_release_manifest", KeyboardInterrupt):
+            training.load_manifest(path)
+
+        manifest = training.load_manifest(path)
+        training.seed_all(19)
+        bundle = _tiny_model()
+        optim = training.make_optimizer(bundle, .001, 1)
+        with inject_failure(1, torch, "zeros_like"):
+            training.sync_gradients(bundle)
+        with inject_failure(1, torch, "cat"):
+            training.sync_gradients(bundle)
+        optim[1].scale(torch.zeros(()))
+        with inject_failure(1, optim[1], "unscale_"):
+            training.optimizer_step(*optim)
+        optim[0].zero_grad(set_to_none=True)
+        checkpoint = root / "latest.pt"
+        digest = manifest.manifest_digest()
+        options = dict(manifest_digest=digest, global_step=0, epoch=0, dataset_cursor=0)
+        with inject_failure(1, training, "rng_state"):
+            training.save_checkpoint(checkpoint, bundle, *optim, **options)
+        with inject_failure(0, training, "atomic_file"):
+            training.save_checkpoint(checkpoint, bundle, *optim, **options)
+        with inject_failure(0, torch, "save"):
+            training.save_checkpoint(checkpoint, bundle, *optim, **options)
+        bank = FlatMemoryBank()
+        with inject_failure(0, bank, "save"):
+            training.save_checkpoint(checkpoint, bundle, *optim, stage="rloo_flat_memory",
+                                     flat_memory_bank=bank, **options)
+        with pytest.MonkeyPatch.context() as patch:
+            if rank == 1:
+                patch.setitem(optim[0].param_groups[0], "lr", .05)
+            with pytest.raises(ValueError, match="different checkpoint restart states"):
+                training.save_checkpoint(checkpoint, bundle, *optim, **options)
+        assert not checkpoint.exists()
+        training.save_checkpoint(checkpoint, bundle, *optim, **options)
+        with inject_failure(1, torch, "load"):
+            training.load_checkpoint(checkpoint, bundle, *optim, manifest_digest=digest)
+        with inject_failure(1, _g1_model, "_adapter_stamp"):
+            _tiny_model(adapter=checkpoint)
+        later = root / "later.pt"
+        training.save_checkpoint(later, bundle, *optim, **dict(options, global_step=1))
+        with pytest.raises(ValueError, match="Workers loaded different checkpoints"):
+            training.load_checkpoint(later if rank else checkpoint, bundle, *optim, manifest_digest=digest)
+
+        args = train_rloo._parse_args(["--allow-uninitialized-rloo", "--ckpt-dir", str(root),
+                                       "--updates", "1", "--eval-steps", "0", "--max-turns", "1",
+                                       "--max-new-tokens", "2"])
+        for key, value in (("eval_steps", set()), ("save_steps", 2), ("updates", 2),
+                           ("max_replay_logprob_diff", .051), ("resume_from", checkpoint)):
+            with pytest.MonkeyPatch.context() as patch:
+                if rank == 1:
+                    patch.setattr(args, key, value)
+                with pytest.raises(ValueError, match="schedule differs"):
+                    train_rloo.fit_rloo(bundle, manifest, args)
+        with inject_failure(0, bundle, "export"):
+            train_rloo.fit_rloo(bundle, manifest, args)
+        assert not (root / "step_0/eval_summary.json").exists()
+        args.eval_steps.clear()
+        with inject_failure(0, bundle, "export"):
+            train_rloo.fit_rloo(bundle, manifest, args)
+        assert torch.load(checkpoint, weights_only=True)["global_step"] == 1
+        _check_restarts(root, manifest, bundle, args)
+        with pytest.MonkeyPatch.context() as patch:
+            if rank == 1:
+                patch.setattr(g1_eval, "_run_parent", lambda *args: (_BadShard(), None))
+            with pytest.raises(ValueError if rank else MemoryError, match="decoding evaluation shard"):
+                g1_eval.evaluate(manifest, output_dir=root / "eval", distributed_eval=True)
+        assert not (root / "eval/raw_traces.jsonl").exists()
+        with inject_failure(0, builtins, "print", BrokenPipeError):
+            g1_eval.main(["--manifest-path", str(path), "--output-dir", str(root / "stdout")])
+        with pytest.MonkeyPatch.context() as patch:
+            patch.delenv("WORLD_SIZE")
+            merge = ["--merge-shards", str(root / "shards"), "--output-dir", str(root / "merged")]
+            output = []
+            patch.setattr(builtins, "print", lambda line, **kw: output.append(json.loads(line)))
+            g1_eval.main(merge)
+            assert output == ([json.loads((root / "merged/eval_summary.json").read_text())] if not rank else [])
+            with inject_failure(0, builtins, "print", BrokenPipeError):
+                g1_eval.main(merge)
+        with inject_failure(0, Path, "replace"):
+            g1_eval.evaluate(manifest, output_dir=root / "eval", distributed_eval=True)
+        assert not (root / "eval/raw_traces.jsonl").exists()
+        with inject_failure(0, g1_eval, "write_json"):
+            g1_eval.evaluate(manifest, output_dir=root / "eval", distributed_eval=True)
+
+        # Rank-zero setup must succeed before any worker enters the corresponding broadcast.
+        with inject_failure(0, train_sft, "build_design_b_dataset"):
+            train_sft._design_b(manifest, bundle.tokenizer)
+        rival = train_rivals._parse_args(["--stage", "sft", "--arm", "flat_memory"])
+        with inject_failure(0, train_rivals, "build_offline_flat_memory_bank"):
+            train_rivals._training_arm(rival, manifest)
+        with inject_failure(0, _g1_bridge, "build_precision_bridge"):
+            _g1_bridge.run_precision_bridge(manifest, root / "missing.json", bundle)
+        with pytest.MonkeyPatch.context() as patch:
+            original_to = torch.Tensor.to
+
+            def fail_copy(tensor, *args, **kwargs):
+                if args == ("cpu",) and kwargs.get("copy"):
+                    raise MemoryError("bridge snapshot")
+                return original_to(tensor, *args, **kwargs)
+
+            if rank == 1:
+                patch.setattr(torch.Tensor, "to", fail_copy)
+            with pytest.raises(MemoryError if rank == 1 else ValueError, match="bridge snapshot"):
+                _g1_bridge.run_precision_bridge(manifest, root / "bridge.json", _BridgeBundle())
+        with inject_failure(1, _g1_bridge, "_delta"):
+            _g1_bridge.run_precision_bridge(manifest, root / "bridge.json", _BridgeBundle())
+
+        step = dict(updated=True, tokens=1, trajectories=8 * training.world_size(), grad_norm=1.,
+                    max_abs_sampling_replay_logprob_diff=.01)
+        report = dict(world_size=training.world_size(), device_type="cpu", synchronized_overflow=True,
+                      checkpoint_sha256="checkpoint", next_sha256="next", first=step, next=step)
+        memory = [dict.fromkeys(canary.PEAKS) for _ in range(training.world_size())]
+        with inject_failure(0, training, "write_json"):
+            _g1_smoke.finish_phase(root, report, memory, resume=False, use_execve=False)
+        # Distinct mount paths to the same shared storage must retain their own prefixes.
+        mount = root / f"mount_{rank}"
+        mount.symlink_to(root, target_is_directory=True)
+        uri = _g1_smoke.finish_phase(mount, report, memory, resume=False)
+        store = Path(uri.removeprefix("file://"))
+        assert store.parent == mount and len(set(training.gather(store.name))) == 1
+        baseline = (root / "ddp_smoke_report.json").read_bytes()
+        resume = ["--mode", "ddp-smoke", "--smoke-phase", "resume", "--ckpt-dir", str(root)]
+        with inject_failure(1, training, "load_release_manifest"):
+            train_rloo.main(resume)
+        with inject_failure(0, training, "write_json"):
+            _g1_smoke.finish_phase(root, report, memory, resume=True, use_execve=False)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(train_rloo, "_run", lambda args, restart: _g1_smoke.finish_phase(
+                args.ckpt_dir, report, memory, restart, use_execve=False))
+            with inject_failure(1, Path, "read_text"):
+                train_rloo.main(resume)
+            stale = json.loads(baseline)
+            assert stale["phase"] == "save_complete"
+            assert (root / "ddp_smoke_report.json").read_bytes() == baseline
+            if rank == 1:
+                stale["first"]["max_abs_sampling_replay_logprob_diff"] = .05
+                patch.setattr(Path, "read_text", lambda path: json.dumps(stale))
+            with pytest.raises(SystemExit) as exit_info:
+                train_rloo.main(resume)
+            assert exit_info.value.code == 1
+        assert json.loads((root / "ddp_smoke_report.json").read_text())["passed"] is False
+    finally:
+        torch.distributed.destroy_process_group()
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_training_io_failures_reach_all_ranks(tmp_path, workers):
+    manifest = build_release_manifest(2, 32, 3, 0)
+    save_release_manifest(manifest, tmp_path / "manifest.json")
+    g1_eval.main(["--manifest-path", str(tmp_path / "manifest.json"), "--output-dir", str(tmp_path / "shards"),
+                  "--shard-index", "0", "--num-shards", "1"])
+    _g1_bridge.build_precision_bridge(manifest, tmp_path / "bridge.json")
+    _torchrun("training_io", tmp_path, workers)
+
+
+@pytest.mark.parametrize("failure", [KeyboardInterrupt("stopped"), OSError("local failure")])
+def test_single_rank_sync_errors_preserves_exception(failure):
+    with pytest.raises(type(failure)) as caught:
+        with training.sync_errors():
+            raise failure
+    assert caught.value is failure
 
 
 def test_failed_group_init_restores_determinism(monkeypatch):
@@ -389,4 +716,5 @@ def test_parallel_dev_preserves_rloo_weights_metrics_and_rng(tmp_path):
 
 
 if __name__ == "__main__":
-    {"rloo": _rloo_worker, "eval": _eval_worker, "setup": _setup_worker}[sys.argv[1]](Path(sys.argv[2]))
+    {"rloo": _rloo_worker, "eval": _eval_worker, "setup": _setup_worker,
+     "ragged": _ragged_worker, "training_io": _training_io_worker}[sys.argv[1]](Path(sys.argv[2]))

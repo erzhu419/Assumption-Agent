@@ -249,6 +249,7 @@ def test_remote_overflow_skips_local_finite_step_and_resets_growth(monkeypatch):
         flag.fill_(1)
 
     monkeypatch.setattr(training, "world_size", lambda: 2)
+    monkeypatch.setattr(training, "gather", lambda status: [status, None])
     monkeypatch.setattr(torch.distributed, "all_reduce", remote_overflow)
     scaler.scale(p.sum()).backward()
     success, norm = training.optimizer_step(optimizer, scaler, scheduler)

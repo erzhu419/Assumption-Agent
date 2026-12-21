@@ -61,80 +61,93 @@ def _sft_accumulation(args):
 
 def _training_arm(args, manifest):
     """Bind the offline bank to the same TRAIN release and initial adapter on every rank."""
-    stamp = None
-    if args.sft_adapter is not None:
-        digest = manifest.manifest_digest()
-        stamp = adapter_metadata(args.sft_adapter, arm=args.arm, manifest_digest=digest)
-        if stamp.get("arm") != args.arm or stamp.get("stage") != f"sft_{args.arm}":
-            raise ValueError("Expected a matching rival SFT adapter arm and stage")
-        if stamp.get("manifest_digest") != digest:
-            raise ValueError("Missing SFT manifest digest")
-    if args.arm != "flat_memory":
-        return training.TrainingArm(args.arm)
+    with training.sync_errors():
+        stamp = None
+        if args.sft_adapter is not None:
+            digest = manifest.manifest_digest()
+            stamp = adapter_metadata(args.sft_adapter, arm=args.arm, manifest_digest=digest)
+            if stamp.get("arm") != args.arm or stamp.get("stage") != f"sft_{args.arm}":
+                raise ValueError("Expected a matching rival SFT adapter arm and stage")
+            if stamp.get("manifest_digest") != digest:
+                raise ValueError("Missing SFT manifest digest")
+        if args.arm != "flat_memory":
+            return training.TrainingArm(args.arm)
 
-    # Bind the dataset and rollouts to the restart bank before building any examples.
-    source = args.sft_adapter
-    if args.resume_from is not None:
-        source = args.resume_from
-        restart = adapter_metadata(source, arm=args.arm, manifest_digest=manifest.manifest_digest())
-        if restart["stage"] != f"{args.stage}_{args.arm}":
-            raise ValueError("Checkpoint stage mismatch")
-        if stamp is not None and stamp["flat_memory_bank_sha256"] != restart["flat_memory_bank_sha256"]:
-            raise ValueError("Checkpoint and SFT flat memory bank SHA-256 mismatch")
-        stamp = restart
-    if stamp is not None:
-        bank = training.load_flat_memory_bank(source, expected_sha256=stamp["flat_memory_bank_sha256"])
-    else:
-        payload = [None]
-        if training.rank() == 0:
-            payload[0] = build_offline_flat_memory_bank(
-                manifest, max_entries=args.max_memory_entries).to_dict()
-        if training.world_size() > 1:
-            import torch.distributed as dist
-            dist.broadcast_object_list(payload, src=0)
-        bank = FlatMemoryBank.from_dict(payload[0])
-    if len(set(training.gather(bank.bank_sha256()))) != 1:
+        # Bind the dataset and rollouts to the restart bank before building any examples.
+        source = args.sft_adapter
+        if args.resume_from is not None:
+            source = args.resume_from
+            restart = adapter_metadata(source, arm=args.arm, manifest_digest=manifest.manifest_digest())
+            if restart["stage"] != f"{args.stage}_{args.arm}":
+                raise ValueError("Checkpoint stage mismatch")
+            if stamp is not None and stamp["flat_memory_bank_sha256"] != restart["flat_memory_bank_sha256"]:
+                raise ValueError("Checkpoint and SFT flat memory bank SHA-256 mismatch")
+            stamp = restart
+        if stamp is not None:
+            bank = training.load_flat_memory_bank(source, expected_sha256=stamp["flat_memory_bank_sha256"])
+        else:
+            payload = [None]
+            if training.rank() == 0:
+                payload[0] = build_offline_flat_memory_bank(
+                    manifest, max_entries=args.max_memory_entries).to_dict()
+    if stamp is None and training.world_size() > 1:
+        import torch.distributed as dist
+        dist.broadcast_object_list(payload, src=0)
+    with training.sync_errors():
+        if stamp is None:
+            bank = FlatMemoryBank.from_dict(payload[0])
+        bank_digest = bank.bank_sha256()
+        arm = training.TrainingArm(args.arm, bank)
+    if len(set(training.gather(bank_digest))) != 1:
         raise ValueError("Workers loaded different memory banks")
-    return training.TrainingArm(args.arm, bank)
+    return arm
 
 
 def _fit_sft(bundle, manifest, args, arm, parents):
-    rows = build_rival_sft_dataset(manifest, arm.name, tokenizer=bundle.tokenizer,
-                                   memory_bank=arm.bank)
-    ids = {spec.parent_id for spec in parents}
-    examples = [train_sft.tokenize_sft_row(row, bundle.tokenizer, parents=ids) for row in rows]
-    counts = dict(supervised_rows=len(examples), masked_student_rows=0, design_b_pairs=0)
+    with training.sync_errors():
+        rows = build_rival_sft_dataset(manifest, arm.name, tokenizer=bundle.tokenizer,
+                                       memory_bank=arm.bank)
+        ids = {spec.parent_id for spec in parents}
+        examples = [train_sft.tokenize_sft_row(row, bundle.tokenizer, parents=ids) for row in rows]
+        counts = dict(supervised_rows=len(examples), masked_student_rows=0, design_b_pairs=0)
     return train_sft._fit_examples(bundle, manifest, args, examples, counts, arm=arm)
 
 
 def main(argv=None):
     args = _parse_args(argv)
-    expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
     with training.distributed():
-        if args.stage == "sft":
-            args.grad_accum_steps = _sft_accumulation(args)
-        training.seed_all(args.seed)
-        args.ckpt_dir.mkdir(parents=True, exist_ok=True)
+        training.check_launch(args)
+        with training.sync_errors():
+            expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
+            if args.stage == "sft":
+                args.grad_accum_steps = _sft_accumulation(args)
+            training.seed_all(args.seed)
+            args.ckpt_dir.mkdir(parents=True, exist_ok=True)
         manifest = training.load_manifest(args.manifest_path or args.ckpt_dir / "manifest.json",
                                           args.manifest_digest)
-        parents = train_rloo._parents(manifest)
+        with training.sync_errors():
+            parents = train_rloo._parents(manifest)
+            digest = manifest.manifest_digest() if args.sft_adapter else None
+            local = training.device()
         arm = _training_arm(args, manifest)
         memory = {}
-        with training.monitor(training.device(), memory):
+        with training.monitor(local, memory):
             bundle = load_model(
                 args.model, adapter=args.sft_adapter, precision=args.precision, expected_digests=expected,
-                expected_manifest_digest=manifest.manifest_digest() if args.sft_adapter else None,
+                expected_manifest_digest=digest,
                 expected_stage=arm.stage("sft") if args.sft_adapter else None)
             if args.stage == "sft":
                 summary = _fit_sft(bundle, manifest, args, arm, parents)
             else:
                 summary = train_rloo.fit_rloo(bundle, manifest, args, arm=arm)
-            summary.update(arm.metadata(), reference_sha256=bundle.verify_reference(),
-                           dtype=str(bundle.dtype))
+            with training.sync_errors():
+                summary.update(arm.metadata(), reference_sha256=bundle.verify_reference(),
+                               dtype=str(bundle.dtype))
         reports = training.gather(memory)
-        if training.rank() == 0:
-            summary.update({k: max(r[k] or 0 for r in reports) or None for k in PEAKS})
-            training.write_json(args.ckpt_dir / f"{args.stage}_summary.json", summary)
+        with training.sync_errors():
+            if training.rank() == 0:
+                summary.update({k: max(r[k] or 0 for r in reports) or None for k in PEAKS})
+                training.write_json(args.ckpt_dir / f"{args.stage}_summary.json", summary)
 
 
 if __name__ == "__main__":

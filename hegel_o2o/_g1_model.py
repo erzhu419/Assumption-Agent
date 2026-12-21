@@ -12,8 +12,8 @@ from . import canary
 from ._g1_public import TokenBudgetError, encode_prompt, validate_turn_tokens
 from ._g1_rivals import split_rival_envelope
 from ._g1_training import (
-    check_flat_memory_stamp, checkpoint_config, device, gather, load_flat_memory_bank, weights_sha256,
-    world_size, write_json,
+    check_flat_memory_stamp, checkpoint_config, device, gather, load_flat_memory_bank, sync_errors,
+    weights_sha256, world_size, write_json,
 )
 from .types import ActionVerb, _unique, parse_wire_actions
 
@@ -170,9 +170,11 @@ def _wrap_ddp(bundle):
         def forward(self, *args):
             return bundle._score(*args)
 
-    ids = [bundle.device.index] if bundle.device.type == "cuda" else None
+    with sync_errors():
+        actor = Actor()
+        ids = [bundle.device.index] if bundle.device.type == "cuda" else None
     return torch.nn.parallel.DistributedDataParallel(
-        Actor(), device_ids=ids, broadcast_buffers=False, bucket_cap_mb=8,
+        actor, device_ids=ids, broadcast_buffers=False, bucket_cap_mb=8,
         gradient_as_bucket_view=True,
     )
 
@@ -184,40 +186,42 @@ class ModelBundle:
                  expected_manifest_digest=None, expected_stage=None, flat_memory_bank_path=None):
         import torch
 
-        self.model = model
-        self.base_model = model.get_base_model()
-        self.tokenizer = tokenizer
-        self.digests = digests
-        self.trainable = trainable
-        self.device = next(iter(trainable.values())).device
-        self.dtype = dtype
-        weights = dict(model.named_parameters())
-        self.reference = {k: weights[k.replace(".default.", ".reference.")] for k in trainable}
-        self.adapter_arm = None
-        self.adapter_path = adapter
-        self.flat_memory_bank_path = flat_memory_bank_path
-        self.flat_memory_bank_sha256 = None
-        if adapter is not None:
-            stamp = _adapter_stamp(Path(adapter))
-            initial = _load_adapter(adapter, trainable, digests, stamp=stamp,
-                                    flat_memory_bank_path=flat_memory_bank_path,
-                                    expected_manifest_digest=expected_manifest_digest,
-                                    expected_stage=expected_stage)
-            self.adapter_arm = _ADAPTER_ARMS.get(stamp.get("stage"))
-            self.flat_memory_bank_sha256 = stamp.get("flat_memory_bank_sha256")
-            del stamp
-        else:
-            initial = weights_sha256(trainable)
-        profile = initial, digests, str(dtype)
-        if any(other != profile for other in gather(profile)):
+        with sync_errors():
+            self.model = model
+            self.base_model = model.get_base_model()
+            self.tokenizer = tokenizer
+            self.digests = digests
+            self.trainable = trainable
+            self.device = next(iter(trainable.values())).device
+            self.dtype = dtype
+            weights = dict(model.named_parameters())
+            self.reference = {k: weights[k.replace(".default.", ".reference.")] for k in trainable}
+            self.adapter_arm = None
+            self.adapter_path = adapter
+            self.flat_memory_bank_path = flat_memory_bank_path
+            self.flat_memory_bank_sha256 = None
+            if adapter is not None:
+                stamp = _adapter_stamp(Path(adapter))
+                initial = _load_adapter(adapter, trainable, digests, stamp=stamp,
+                                        flat_memory_bank_path=flat_memory_bank_path,
+                                        expected_manifest_digest=expected_manifest_digest,
+                                        expected_stage=expected_stage)
+                self.adapter_arm = _ADAPTER_ARMS.get(stamp.get("stage"))
+                self.flat_memory_bank_sha256 = stamp.get("flat_memory_bank_sha256")
+                del stamp
+            else:
+                initial = weights_sha256(trainable)
+            profile = initial, digests, str(dtype)
+        if world_size() > 1 and any(other != profile for other in gather(profile)):
             raise ValueError("Rank initialization mismatch")
         self.ddp = _wrap_ddp(self) if world_size() > 1 else None
-        with torch.no_grad():
-            for name, p in self.reference.items():
-                p.copy_(trainable[name])
-        self.reference_sha256 = initial
-        self.verify_reference()
-        self.model.train()
+        with sync_errors():
+            with torch.no_grad():
+                for name, p in self.reference.items():
+                    p.copy_(trainable[name])
+            self.reference_sha256 = initial
+            self.verify_reference()
+            self.model.train()
 
     def verify_reference(self):
         if (any(p.requires_grad for p in self.reference.values())
@@ -268,7 +272,9 @@ class ModelBundle:
                     return self._score(prefix_ids, actor_ids, temperature)
             finally:
                 self.set_adapter("default")
-        if self.ddp is not None and torch.is_grad_enabled():
+        # Even in no_sync(), DDP forward can collectively rebuild buckets after a
+        # synced backward. Ragged batches score locally and reduce gradients explicitly.
+        if self.ddp is not None and torch.is_grad_enabled() and self.ddp.require_backward_grad_sync:
             return self.ddp(prefix_ids, actor_ids, temperature)
         return self._score(prefix_ids, actor_ids, temperature)
 
@@ -344,36 +350,38 @@ def load_model(model=canary.DEFAULT_MODEL, *, adapter=None, expected_digests=Non
     """Reuse the audited G0 loader, including snapshot and tokenizer byte digests."""
     import torch
 
-    local = device()
-    dtype = compute_dtype(local, precision)
-    args = SimpleNamespace(model=model, lora_r=16, lora_alpha=32)
-    report = {}
-    # All ranks need the same initialized reference even with rank-specific sampling RNGs.
-    with torch.random.fork_rng(devices=[local.index]):
-        torch.random.default_generator.manual_seed(0)
-        torch.cuda.manual_seed(0)
-        peft, trainable, tokenizer, layers = canary._prepare_qlora(args, report, local, dtype)
-    digests = {k: report[k] for k in canary.G0_DIGESTS}
-    if not canary._valid_digests(report) or (expected_digests is not None and any(
-            expected_digests.get(k) != v for k, v in digests.items())):
-        raise ValueError("Snapshot, tokenizer or chat template SHA-256 mismatch")
-    if (not report["qwen3_4b"] or not canary._post_peft_ok(report["post_peft"], str(dtype))
-            or any(layer.weight.dtype != torch.uint8 for layer in layers)):
-        raise RuntimeError("Backbone or adapter violates the locked G0 profile")
+    with sync_errors():
+        local = device()
+        dtype = compute_dtype(local, precision)
+        args = SimpleNamespace(model=model, lora_r=16, lora_alpha=32)
+        report = {}
+        # All ranks need the same initialized reference even with rank-specific sampling RNGs.
+        with torch.random.fork_rng(devices=[local.index]):
+            torch.random.default_generator.manual_seed(0)
+            torch.cuda.manual_seed(0)
+            peft, trainable, tokenizer, layers = canary._prepare_qlora(args, report, local, dtype)
+        digests = {k: report[k] for k in canary.G0_DIGESTS}
+        if not canary._valid_digests(report) or (expected_digests is not None and any(
+                expected_digests.get(k) != v for k, v in digests.items())):
+            raise ValueError("Snapshot, tokenizer or chat template SHA-256 mismatch")
+        if (not report["qwen3_4b"] or not canary._post_peft_ok(report["post_peft"], str(dtype))
+                or any(layer.weight.dtype != torch.uint8 for layer in layers)):
+            raise RuntimeError("Backbone or adapter violates the locked G0 profile")
     bundle = ModelBundle(peft, trainable, tokenizer, digests, dtype, adapter,
                          flat_memory_bank_path=flat_memory_bank_path,
                          expected_manifest_digest=expected_manifest_digest,
                          expected_stage=expected_stage)
-    if expected_digests and "reference_sha256" in expected_digests:
-        if expected_digests["reference_sha256"] != bundle.reference_sha256:
-            raise ValueError("Expected a different frozen reference SHA-256")
+    with sync_errors():
+        if expected_digests and "reference_sha256" in expected_digests:
+            if expected_digests["reference_sha256"] != bundle.reference_sha256:
+                raise ValueError("Expected a different frozen reference SHA-256")
 
-    # Linear4bit can infer its compute dtype on first use. Check again after
-    # prefill, as in the G0 hardware run, before accepting any sampled tokens.
-    def check_compute_dtype(module, inputs, output):
-        check.remove()
-        if any(layer.compute_dtype != dtype for layer in layers):
-            raise RuntimeError("4-bit compute precision changed on first forward")
+        # Linear4bit can infer its compute dtype on first use. Check again after
+        # prefill, as in the G0 hardware run, before accepting any sampled tokens.
+        def check_compute_dtype(module, inputs, output):
+            check.remove()
+            if any(layer.compute_dtype != dtype for layer in layers):
+                raise RuntimeError("4-bit compute precision changed on first forward")
 
-    check = bundle.base_model.base_model.register_forward_hook(check_compute_dtype)
+        check = bundle.base_model.base_model.register_forward_hook(check_compute_dtype)
     return bundle

@@ -9,7 +9,7 @@ import os
 import random
 import re
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
@@ -154,13 +154,13 @@ def gather(value):
 
 @contextmanager
 def sync_errors():
-    """Propagate rank-local failures before peers enter the next collective."""
+    """Exchange errors on exit. The body must be local, with no nested collectives."""
     if world_size() == 1:
         yield
         return
     try:
         yield
-    except (Exception, SystemExit) as exc:
+    except BaseException as exc:
         gather(f"{type(exc).__name__}: {exc}")
         raise
     for worker, error in enumerate(gather(None)):
@@ -186,16 +186,19 @@ def distributed(*, rendezvous=None):
     import torch
     import torch.distributed as dist
 
-    local = device()
+    local = None
     deterministic = torch.are_deterministic_algorithms_enabled()
     warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
-    create = int(os.environ.get("WORLD_SIZE", 1)) > 1 and not dist.is_initialized()
+    create = not dist.is_initialized() and int(os.environ.get("WORLD_SIZE", 1)) > 1
     try:
-        if local.type == "cuda":
-            # The uninterrupted and resumed backwards must choose the same reductions.
-            os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-            torch.use_deterministic_algorithms(True)
-            torch.cuda.set_device(local)
+        # A caller-owned group can already propagate local setup failures.
+        with sync_errors():
+            local = device()
+            if local.type == "cuda":
+                # The uninterrupted and resumed backwards must choose the same reductions.
+                os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+                torch.use_deterministic_algorithms(True)
+                torch.cuda.set_device(local)
         if create:
             options = {}
             if rendezvous:
@@ -209,7 +212,7 @@ def distributed(*, rendezvous=None):
             if create and dist.is_initialized():
                 dist.destroy_process_group()
         finally:
-            if local.type == "cuda":
+            if local is not None and local.type == "cuda":
                 torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
 
 
@@ -224,17 +227,21 @@ def seed_all(seed):
 def monitor(device, report):
     import torch
 
-    report.update(dict.fromkeys(canary.PEAKS))
-    if device.type != "cuda":
+    # NVML can fail at both startup and shutdown. Training itself uses collectives.
+    with ExitStack() as stack:
+        with sync_errors():
+            report.update(dict.fromkeys(canary.PEAKS))
+            if device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(device)
+                sample = stack.enter_context(canary._monitor_card(torch, device, report))
         yield
-        return
-    torch.cuda.reset_peak_memory_stats(device)
-    with canary._monitor_card(torch, device, report) as sample:
-        yield
-        torch.cuda.synchronize(device)
-        sample()
-        report.update(cuda_peak_allocated_bytes=torch.cuda.max_memory_allocated(device),
-                      cuda_peak_reserved_bytes=torch.cuda.max_memory_reserved(device))
+        with sync_errors():
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+                sample()
+                report.update(cuda_peak_allocated_bytes=torch.cuda.max_memory_allocated(device),
+                              cuda_peak_reserved_bytes=torch.cuda.max_memory_reserved(device))
+            stack.close()
 
 
 @contextmanager
@@ -268,15 +275,41 @@ def ensure_manifest(path):
 
 def load_manifest(path, expected_digest=None):
     if not _LOCAL_EVAL_SETUP.get():
-        ensure_manifest(path)
-        barrier()
-    manifest = load_release_manifest(Path(path))
-    digest = manifest.manifest_digest()
-    if len(set(gather(digest))) != 1:
+        with sync_errors():
+            ensure_manifest(path)
+    with sync_errors():
+        manifest = load_release_manifest(Path(path))
+        digest = manifest.manifest_digest()
+        if expected_digest is not None and digest != expected_digest:
+            raise SplitCustodyError("Expected a different frozen release")
+    if world_size() > 1 and len(set(gather(digest))) != 1:
         raise SplitCustodyError("Workers loaded different frozen releases")
-    if expected_digest is not None and digest != expected_digest:
-        raise SplitCustodyError("Expected a different frozen release")
     return manifest
+
+
+def check_launch(args, *, resume_smoke=False):
+    """Agree on the execution path before any mode-specific setup or broadcast."""
+    if world_size() == 1:
+        return
+    with sync_errors():
+        # Shared files may have different mount prefixes. Compare path presence here.
+        controls = {key: True if isinstance(value, Path) else value for key, value in vars(args).items()}
+        controls["resume_smoke"] = resume_smoke
+    if any(other != controls for other in gather(controls)):
+        raise ValueError("Training launch configuration differs across workers")
+
+
+def check_schedule(args, config, digest, *, eval_steps=(), examples=None):
+    """Publication cadence may change on restart, but must agree within a run."""
+    if world_size() == 1:
+        return
+    with sync_errors():
+        controls = dict(config=config, manifest_digest=digest, precision=args.precision,
+                        resume=bool(args.resume_from), save_steps=args.save_steps,
+                        eval_steps=sorted(eval_steps), examples=examples)
+        identity = json.dumps(controls, sort_keys=True, allow_nan=False)
+    if len(set(gather(identity))) != 1:
+        raise ValueError("Training configuration or schedule differs across workers")
 
 
 def make_optimizer(bundle, lr, total_steps, warmup_steps=0, schedule="cosine"):
@@ -309,18 +342,22 @@ def sync_gradients(bundle):
     import torch
     import torch.distributed as dist
 
-    def reduce_bucket(grads):
-        flat = torch.cat([g.reshape(-1) for g in grads])
+    def reduce_bucket(params):
+        with sync_errors():
+            for p in params:
+                if p.grad is None:
+                    p.grad = torch.zeros_like(p)
+            grads = [p.grad for p in params]
+            flat = torch.cat([g.reshape(-1) for g in grads])
         dist.all_reduce(flat)
-        flat.div_(world_size())
-        for g, src in zip(grads, flat.split([g.numel() for g in grads])):
-            g.copy_(src.view_as(g))
+        with sync_errors():
+            flat.div_(world_size())
+            for g, src in zip(grads, flat.split([g.numel() for g in grads])):
+                g.copy_(src.view_as(g))
 
     bucket, size = [], 0
     for p in bundle.trainable.values():
-        if p.grad is None:
-            p.grad = torch.zeros_like(p)
-        bucket.append(p.grad)
+        bucket.append(p)
         size += p.numel() * p.element_size()
         if size >= 8 * 1024**2:
             reduce_bucket(bucket)
@@ -334,26 +371,28 @@ def optimizer_step(optimizer, scaler, scheduler):
     import torch
     import torch.distributed as dist
 
-    params = [p for group in optimizer.param_groups for p in group["params"] if p.grad is not None]
-    if not params:
-        raise ValueError("Cannot step without gradients")
-    scaler.unscale_(optimizer)
-    norm = torch.nn.utils.clip_grad_norm_(params, 1., foreach=False)
-    overflow = (~torch.isfinite(norm)).int()
+    with sync_errors():
+        params = [p for group in optimizer.param_groups for p in group["params"] if p.grad is not None]
+        if not params:
+            raise ValueError("Cannot step without gradients")
+        scaler.unscale_(optimizer)
+        norm = torch.nn.utils.clip_grad_norm_(params, 1., foreach=False)
+        overflow = (~torch.isfinite(norm)).int()
     if world_size() > 1:
         dist.all_reduce(overflow, op=dist.ReduceOp.MAX)
-    success = not overflow.item()
-    if success:
-        scaler.step(optimizer)
-        scaler.update()
-        scheduler.step()
-    elif scaler.is_enabled():
-        # update(new_scale) clears the unscale bookkeeping. Reset the finite
-        # growth streak as well, including on ranks with locally finite grads.
-        scaler.update(new_scale=scaler.get_scale() * scaler.get_backoff_factor())
-        scaler.load_state_dict({**scaler.state_dict(), "_growth_tracker": 0})
-    optimizer.zero_grad(set_to_none=True)
-    return success, float(norm)
+    with sync_errors():
+        success = not overflow.item()
+        if success:
+            scaler.step(optimizer)
+            scaler.update()
+            scheduler.step()
+        elif scaler.is_enabled():
+            # update(new_scale) clears the unscale bookkeeping. Reset the finite
+            # growth streak as well, including on ranks with locally finite grads.
+            scaler.update(new_scale=scaler.get_scale() * scaler.get_backoff_factor())
+            scaler.load_state_dict({**scaler.state_dict(), "_growth_tracker": 0})
+        optimizer.zero_grad(set_to_none=True)
+        return success, float(norm)
 
 
 def weights_sha256(weights):
@@ -384,64 +423,117 @@ def restore_rng(state, device):
         torch.cuda.set_rng_state(state["cuda"], device)
 
 
+def _convert_rng_tensors(state, convert):
+    return {key: convert(value) if key in ("cpu", "cuda") and value is not None else value
+            for key, value in state.items()}
+
+
+def _restart_sha256(state):
+    """Hash tensor contents and typed containers, independent of device and dict order."""
+    import torch
+
+    def canonical(value):
+        if isinstance(value, torch.Tensor):
+            return "tensor", weights_sha256({"": value})
+        if isinstance(value, dict):
+            # Keep integer optimizer parameter IDs distinct from string keys.
+            return "dict", [(k, canonical(value[k])) for k in sorted(value, key=repr)]
+        if isinstance(value, (list, tuple)):
+            return type(value).__name__, [canonical(v) for v in value]
+        return value
+
+    fields = ("optimizer", "scaler", "scheduler", "rng", "epoch", "global_step",
+              "dataset_cursor", "dual_multipliers", "extra")
+    data = json.dumps([canonical(state[k]) for k in fields], allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
 def save_checkpoint(path, bundle, optimizer, scaler, scheduler, *, manifest_digest,
                     global_step, epoch, dataset_cursor, stage=None, dual_multipliers=None, extra=None,
                     flat_memory_bank=None):
     """Save once, collecting *every* worker's RNG at the update boundary."""
     import torch
 
-    metadata = {}
-    if stage in _FLAT_MEMORY_STAGES:
-        metadata = TrainingArm("flat_memory", flat_memory_bank).metadata()
-        check_flat_memory_stamp(dict(metadata, extra=extra))
-    reference = bundle.verify_reference()
-    rng = gather(rng_state(bundle.device))
-    if rank() == 0:
-        state = dict(
-            stage=stage, manifest_digest=manifest_digest, digests=bundle.digests, dtype=str(bundle.dtype),
-            reference_sha256=reference, adapter_sha256=weights_sha256(bundle.trainable),
-            adapter={k: p.detach().cpu() for k, p in bundle.trainable.items()},
-            optimizer=optimizer.state_dict(), scaler=scaler.state_dict(), scheduler=scheduler.state_dict(),
-            rng=rng, epoch=epoch, global_step=global_step, dataset_cursor=dataset_cursor,
-            dual_multipliers=None if dual_multipliers is None else
-            {k: str(v) for k, v in dual_multipliers.items()}, extra=extra, **metadata,
-        )
-        if flat_memory_bank is not None:
-            flat_memory_bank.save(Path(path).parent / "flat_memory_bank.json")
-        with atomic_file(path) as tmp:
-            torch.save(state, tmp)
-    barrier()
+    with sync_errors():
+        metadata = {}
+        if stage in _FLAT_MEMORY_STAGES:
+            metadata = TrainingArm("flat_memory", flat_memory_bank).metadata()
+            check_flat_memory_stamp(dict(metadata, extra=extra))
+        reference = bundle.verify_reference()
+        local_rng = rng_state(bundle.device)
+        if world_size() > 1:
+            # Tensor pickling calls torch.save inside all_gather_object. Both generators
+            # expose CPU byte tensors, so exchange arrays and restore the checkpoint types.
+            local_rng = _convert_rng_tensors(local_rng, torch.Tensor.numpy)
+    rng = gather(local_rng)
+    with sync_errors():
+        # Each rank has its own stream. Compare the same rank-ordered vector everywhere.
+        if world_size() > 1:
+            rng = [_convert_rng_tensors(row, torch.from_numpy) for row in rng]
+        restart = dict(optimizer=optimizer.state_dict(), scaler=scaler.state_dict(),
+                       scheduler=scheduler.state_dict(), rng=rng, epoch=epoch,
+                       global_step=global_step, dataset_cursor=dataset_cursor, extra=extra,
+                       dual_multipliers=None if dual_multipliers is None else
+                       {k: str(v) for k, v in dual_multipliers.items()})
+        restart_sha256 = _restart_sha256(restart)
+    if world_size() > 1 and len(set(gather(restart_sha256))) != 1:
+        raise ValueError("Workers have different checkpoint restart states")
+    with sync_errors():
+        if rank() == 0:
+            state = dict(
+                stage=stage, manifest_digest=manifest_digest, digests=bundle.digests, dtype=str(bundle.dtype),
+                reference_sha256=reference, adapter_sha256=weights_sha256(bundle.trainable),
+                adapter={k: p.detach().cpu() for k, p in bundle.trainable.items()},
+                restart_sha256=restart_sha256, **restart, **metadata,
+            )
+            if flat_memory_bank is not None:
+                flat_memory_bank.save(Path(path).parent / "flat_memory_bank.json")
+            with atomic_file(path) as tmp:
+                torch.save(state, tmp)
 
 
 def load_checkpoint(path, bundle, optimizer, scaler, scheduler, *, manifest_digest, expected_stage=None):
     import torch
 
-    state = torch.load(path, map_location="cpu", weights_only=True)
-    if state["manifest_digest"] != manifest_digest:
-        raise SplitCustodyError("Checkpoint release mismatch")
-    if expected_stage is not None and state.get("stage") != expected_stage:
-        raise ValueError("Checkpoint stage mismatch")
-    if state.get("stage") in _FLAT_MEMORY_STAGES:
-        load_flat_memory_bank(path, expected_sha256=check_flat_memory_stamp(state))
-    if (len(state["rng"]) != world_size() or state["digests"] != bundle.digests
-            or state["dtype"] != str(bundle.dtype)
-            or state["reference_sha256"] != bundle.verify_reference()):
-        raise ValueError("Checkpoint world size, snapshot, precision or frozen reference mismatch")
-    adapter = state["adapter"]
-    if (list(adapter) != list(bundle.trainable)
-            or state["adapter_sha256"] != weights_sha256(adapter)):
-        raise ValueError("Checkpoint adapter mismatch")
-    with torch.no_grad():
-        for key, p in bundle.trainable.items():
-            if p.shape != adapter[key].shape or p.dtype != adapter[key].dtype:
-                raise ValueError(f"Invalid checkpoint tensor {key}")
-            p.copy_(adapter[key])
-    optimizer.load_state_dict(state["optimizer"])
-    scaler.load_state_dict(state["scaler"])
-    scheduler.load_state_dict(state["scheduler"])
-    optimizer.zero_grad(set_to_none=True)
-    restore_rng(state["rng"][rank()], bundle.device)
-    if state["dual_multipliers"] is not None:
-        state["dual_multipliers"] = {k: Fraction(v) for k, v in state["dual_multipliers"].items()}
-    return {k: state[k] for k in ("manifest_digest", "global_step", "epoch", "dataset_cursor",
-                                 "dual_multipliers", "extra")}
+    with sync_errors():
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        if state["manifest_digest"] != manifest_digest:
+            raise SplitCustodyError("Checkpoint release mismatch")
+        if expected_stage is not None and state.get("stage") != expected_stage:
+            raise ValueError("Checkpoint stage mismatch")
+        if state.get("stage") in _FLAT_MEMORY_STAGES:
+            load_flat_memory_bank(path, expected_sha256=check_flat_memory_stamp(state))
+        if (len(state["rng"]) != world_size() or state["digests"] != bundle.digests
+                or state["dtype"] != str(bundle.dtype)
+                or state["reference_sha256"] != bundle.verify_reference()):
+            raise ValueError("Checkpoint world size, snapshot, precision or frozen reference mismatch")
+        adapter = state["adapter"]
+        if (list(adapter) != list(bundle.trainable)
+                or state["adapter_sha256"] != weights_sha256(adapter)):
+            raise ValueError("Checkpoint adapter mismatch")
+        # Compare restart positions before applying a possibly stale local file.
+        for key in ("global_step", "epoch", "dataset_cursor"):
+            if type(state.get(key)) is not int or state[key] < 0:
+                raise ValueError(f"Invalid checkpoint {key}")
+        if state.get("restart_sha256") != _restart_sha256(state):
+            raise ValueError("Checkpoint restart state SHA-256 mismatch")
+        if world_size() > 1:
+            identity = (state["global_step"], state["epoch"], state["dataset_cursor"],
+                        state["adapter_sha256"], state["restart_sha256"])
+    if world_size() > 1 and any(other != identity for other in gather(identity)):
+        raise ValueError("Workers loaded different checkpoints")
+    with sync_errors():
+        with torch.no_grad():
+            for key, p in bundle.trainable.items():
+                if p.shape != adapter[key].shape or p.dtype != adapter[key].dtype:
+                    raise ValueError(f"Invalid checkpoint tensor {key}")
+                p.copy_(adapter[key])
+        optimizer.load_state_dict(state["optimizer"])
+        scaler.load_state_dict(state["scaler"])
+        scheduler.load_state_dict(state["scheduler"])
+        optimizer.zero_grad(set_to_none=True)
+        restore_rng(state["rng"][rank()], bundle.device)
+        if state["dual_multipliers"] is not None:
+            state["dual_multipliers"] = {k: Fraction(v) for k, v in state["dual_multipliers"].items()}
+        return {k: state[k] for k in ("manifest_digest", "global_step", "epoch", "dataset_cursor",
+                                     "dual_multipliers", "extra")}

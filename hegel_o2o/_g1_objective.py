@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
-from ._g1_training import world_size
+from ._g1_training import sync_errors, world_size
 from .reward_and_replay import CONSTRAINTS
 
 
@@ -94,11 +94,12 @@ def mean_violations(outcomes, device):
     import torch
     import torch.distributed as dist
 
-    keys = sorted(CONSTRAINTS.keys)
-    totals = [sum(o.violations[k] for o in outcomes) for k in keys]
-    if any(int(t) != t for t in totals):
-        raise ValueError("Expected integer host counts")
-    counts = torch.tensor([len(outcomes), *map(int, totals)], device=device, dtype=torch.long)
+    with sync_errors():
+        keys = sorted(CONSTRAINTS.keys)
+        totals = [sum(o.violations[k] for o in outcomes) for k in keys]
+        if any(int(t) != t for t in totals):
+            raise ValueError("Expected integer host counts")
+        counts = torch.tensor([len(outcomes), *map(int, totals)], device=device, dtype=torch.long)
     if world_size() > 1:
         dist.all_reduce(counts)
     n, *values = counts.tolist()

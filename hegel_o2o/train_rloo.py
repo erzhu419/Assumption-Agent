@@ -91,25 +91,28 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
     """Consume a complete global batch under a single, immutable multiplier vector."""
     import torch
 
-    if not specs:
-        raise SplitCustodyError("Empty training batch")
-    if exact(dual_step_size) < 0 or not 0 <= kl_coef < math.inf:
-        raise ValueError("Invalid dual step size or KL coefficient")
-    if not 0 < max_replay_logprob_diff < math.inf:
-        raise ValueError("Replay logprob drift limit must be finite and positive")
-    for spec in specs:
-        _train(spec)
-    frozen = MappingProxyType(dict(dual_multipliers))
-    profile = (dict(frozen), len(specs), dual_step_size, kl_coef, max_turns, max_new_tokens,
-               max_replay_logprob_diff, arm.metadata())
+    with training.sync_errors():
+        if not specs:
+            raise SplitCustodyError("Empty training batch")
+        if exact(dual_step_size) < 0 or not 0 <= kl_coef < math.inf:
+            raise ValueError("Invalid dual step size or KL coefficient")
+        if not 0 < max_replay_logprob_diff < math.inf:
+            raise ValueError("Replay logprob drift limit must be finite and positive")
+        for spec in specs:
+            _train(spec)
+        frozen = MappingProxyType(dict(dual_multipliers))
+        profile = (dict(frozen), len(specs), dual_step_size, kl_coef, max_turns, max_new_tokens,
+                   max_replay_logprob_diff, arm.metadata())
     if any(p != profile for p in training.gather(profile)):
         raise ValueError("RLOO update differs across workers")
-    optimizer.zero_grad(set_to_none=True)
+    with training.sync_errors():
+        optimizer.zero_grad(set_to_none=True)
     groups, scores = [], []
     losses, sampled_kl, gap, tokens = [], 0., 0., 0
     count = len(specs) * GROUP_SIZE
-    with bundle.no_sync():
-        for spec in specs:
+    for spec in specs:
+        # Sampling uses the local, inference-only decoder. Replay differentiates the actor.
+        with training.sync_errors():
             siblings = sample_group(bundle, spec, max_turns=max_turns,
                                     max_new_tokens=max_new_tokens, arm=arm)
             group = [r.outcome for r in siblings]
@@ -117,10 +120,13 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
             scores.append([compute_lagrangian_surrogate(o.net_utility, o.violations, frozen)
                            for o in group])
             advantages = compute_rloo_advantages(scores[-1])
-            for rollout, advantage in zip(siblings, advantages, strict=True):
-                stats = trajectory_backward(
-                    bundle, [(t.prefix_ids, t.actor_ids) for t in rollout.turns], advantage,
-                    scaler, divisor=count, kl_coef=kl_coef)
+        with bundle.no_sync():
+            replay = [trajectory_backward(
+                bundle, [(t.prefix_ids, t.actor_ids) for t in rollout.turns], advantage,
+                scaler, divisor=count, kl_coef=kl_coef)
+                for rollout, advantage in zip(siblings, advantages, strict=True)]
+        with training.sync_errors():
+            for rollout, stats in zip(siblings, replay, strict=True):
                 sampled = (v for t in rollout.turns for v in t.sampled_logprobs)
                 for a, r, s in zip(stats["actor_logprobs"], stats["reference_logprobs"],
                                    sampled, strict=True):
@@ -130,9 +136,10 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
                     gap = max(gap, abs(s - a))
                     tokens += 1
                 losses.append(stats["loss"])
-    outcomes = [o for group in groups for o in group]
-    local = dict(loss=math.fsum(losses) / count, mean_net_utility=float(sum(
-        o.net_utility for o in outcomes) / count), **group_variance_breakdown(groups, scores))
+    with training.sync_errors():
+        outcomes = [o for group in groups for o in group]
+        local = dict(loss=math.fsum(losses) / count, mean_net_utility=float(sum(
+            o.net_utility for o in outcomes) / count), **group_variance_breakdown(groups, scores))
     shards = training.gather((local, sampled_kl, tokens, gap))
     max_gap = max(row[3] for row in shards)
     if max_gap >= max_replay_logprob_diff:
@@ -144,8 +151,9 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
     violations = mean_violations(outcomes, bundle.device)
     success, norm = False, 0.
     if total:
-        if not tokens:
-            scaler.scale(torch.zeros((), device=bundle.device))
+        with training.sync_errors():
+            if not tokens:
+                scaler.scale(torch.zeros((), device=bundle.device))
         training.sync_gradients(bundle)
         success, norm = training.optimizer_step(optimizer, scaler, scheduler)
     dual = (update_dual_multipliers(frozen, violations, dual_step_size)
@@ -179,55 +187,77 @@ def _parents(manifest):
 
 
 def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
-    parents = _parents(manifest)
-    digest = manifest.manifest_digest()
-    groups = args.groups_per_rank
-    if groups is None:
-        if 8 % training.world_size():
-            raise ValueError("Specify --groups-per-rank for this world size")
-        groups = 8 // training.world_size()
-    config = dict(groups_per_rank=groups, dual_step_size=str(args.dual_step_size),
-                  max_turns=args.max_turns, max_new_tokens=args.max_new_tokens, lr=args.lr,
-                  max_replay_logprob_diff=args.max_replay_logprob_diff,
-                  kl_coef=args.kl_coef, updates=args.updates, schedule=args.schedule,
-                  warmup_steps=args.warmup_steps, seed=args.seed, **arm.metadata())
-    optim = training.make_optimizer(bundle, args.lr, args.updates, args.warmup_steps, args.schedule)
-    dual = dict.fromkeys(CONSTRAINTS.keys, F())
-    step = cursor = 0
-    history = []
+    with training.sync_errors():
+        parents = _parents(manifest)
+        digest = manifest.manifest_digest()
+        groups = args.groups_per_rank
+        if groups is None:
+            if 8 % training.world_size():
+                raise ValueError("Specify --groups-per-rank for this world size")
+            groups = 8 // training.world_size()
+        config = dict(groups_per_rank=groups, dual_step_size=str(args.dual_step_size),
+                      max_turns=args.max_turns, max_new_tokens=args.max_new_tokens, lr=args.lr,
+                      max_replay_logprob_diff=args.max_replay_logprob_diff,
+                      kl_coef=args.kl_coef, updates=args.updates, schedule=args.schedule,
+                      warmup_steps=args.warmup_steps, seed=args.seed, **arm.metadata())
+        optim = training.make_optimizer(bundle, args.lr, args.updates, args.warmup_steps, args.schedule)
+        dual = dict.fromkeys(CONSTRAINTS.keys, F())
+        step = cursor = 0
+        history = []
+    training.check_schedule(args, config, digest, eval_steps=args.eval_steps)
     if args.resume_from:
         state = training.load_checkpoint(args.resume_from, bundle, *optim, manifest_digest=digest,
                                          expected_stage=arm.stage("rloo"))
-        saved_config = dict(max_replay_logprob_diff=MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
-        saved_config.update(state["extra"]["config"])
-        if saved_config != config:
-            raise ValueError("RLOO configuration differs from the checkpoint")
-        step, cursor = state["global_step"], state["dataset_cursor"]
-        history, dual = state["extra"]["history"], state["dual_multipliers"]
+        with training.sync_errors():
+            saved_config = dict(max_replay_logprob_diff=MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
+            saved_config.update(state["extra"]["config"])
+            if saved_config != config:
+                raise ValueError("RLOO configuration differs from the checkpoint")
+            step, cursor = state["global_step"], state["dataset_cursor"]
+            global_groups = groups * training.world_size()
+            if (step > args.updates or cursor != step * global_groups
+                    or state["epoch"] != cursor // len(parents)):
+                raise ValueError("RLOO checkpoint epoch or dataset_cursor inconsistent with global_step")
+            history, dual = state["extra"]["history"], state["dual_multipliers"]
+            if not isinstance(history, list):
+                raise ValueError("Invalid RLOO checkpoint history")
+            completed = 0
+            for row in history:
+                if (not isinstance(row, dict) or type(row.get("step")) is not int
+                        or type(row.get("updated")) is not bool
+                        or row["step"] != completed + row["updated"]
+                        or type(row.get("dataset_cursor")) is not int
+                        or row["dataset_cursor"] != row["step"] * global_groups):
+                    raise ValueError("Invalid RLOO checkpoint history entry")
+                completed = row["step"]
+            if completed != step:
+                raise ValueError("RLOO checkpoint history does not match global step")
+            json.dumps(history, allow_nan=False)
 
     def select():
         if step not in args.eval_steps:
             return
-        folder = args.ckpt_dir / f"step_{step}"
-        # Preserve each rank's sampling stream across both export and DEV inference.
-        rng = training.rng_state(bundle.device)
-        was_training = bundle.model.training
+        with training.sync_errors():
+            folder = args.ckpt_dir / f"step_{step}"
+            # Preserve each rank's sampling stream across both export and DEV inference.
+            rng = training.rng_state(bundle.device)
+            was_training = bundle.model.training
         try:
             with training.sync_errors():
                 if training.rank() == 0:
                     arm.export(bundle, folder / "adapter", "rloo", digest)
-            training.barrier()
-            bundle.model.eval()
-            profile = g1_eval.InferenceProfile(precision=args.precision, seed=args.seed,
-                                               max_turns=args.max_turns,
-                                               max_new_tokens=args.max_new_tokens)
+                bundle.model.eval()
+                profile = g1_eval.InferenceProfile(precision=args.precision, seed=args.seed,
+                                                   max_turns=args.max_turns,
+                                                   max_new_tokens=args.max_new_tokens)
             g1_eval.evaluate(manifest, arm.name, output_dir=folder, profile=profile,
                              model=bundle, split=Split.DEV, trained_arms=frozenset({arm.name}),
                              flat_memory_bank=arm.bank, adapter_path=folder / "adapter",
                              distributed_eval=training.world_size() > 1)
         finally:
-            bundle.model.train(was_training)
-            training.restore_rng(rng, bundle.device)
+            with training.sync_errors():
+                bundle.model.train(was_training)
+                training.restore_rng(rng, bundle.device)
 
     if not args.resume_from:
         select()
@@ -241,8 +271,9 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
             step += 1
         metrics.update(step=step, total=args.updates, dataset_cursor=cursor)
         history.append(metrics)
-        if training.rank() == 0:
-            print("SCHEDULEURM_PROGRESS", json.dumps(metrics, allow_nan=False), flush=True)
+        with training.sync_errors():
+            if training.rank() == 0:
+                print("SCHEDULEURM_PROGRESS", json.dumps(metrics, allow_nan=False), flush=True)
         if not metrics["updated"]:
             if not metrics["tokens"]:
                 raise ValueError("No actor tokens in the entire training batch")
@@ -257,11 +288,12 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
                 manifest_digest=digest, flat_memory_bank=arm.bank,
                 global_step=step, epoch=cursor // len(parents), dataset_cursor=cursor,
                 dual_multipliers=dual, extra=dict(config=config, history=history))
-    if training.rank() == 0:
-        arm.export(bundle, args.ckpt_dir / "final_adapter", "rloo", digest)
-    return dict(steps=step, dataset_cursor=cursor, history=history, config=config,
-                overflow_count=len(history)-step, reference_sha256=bundle.verify_reference(),
-                snapshot_digests=bundle.digests, manifest_digest=digest)
+    with training.sync_errors():
+        if training.rank() == 0:
+            arm.export(bundle, args.ckpt_dir / "final_adapter", "rloo", digest)
+        return dict(steps=step, dataset_cursor=cursor, history=history, config=config,
+                    overflow_count=len(history)-step, reference_sha256=bundle.verify_reference(),
+                    snapshot_digests=bundle.digests, manifest_digest=digest)
 
 
 def _add_rloo_args(parser):
@@ -318,15 +350,18 @@ def _parse_args(argv=None):
 
 
 def _run(args, resume_smoke):
-    args.ckpt_dir.mkdir(parents=True, exist_ok=True)
-    training.seed_all(args.seed)
+    with training.sync_errors():
+        args.ckpt_dir.mkdir(parents=True, exist_ok=True)
+        training.seed_all(args.seed)
     manifest = training.load_manifest(args.manifest_path or args.ckpt_dir / "manifest.json",
                                       args.manifest_digest)
-    _parents(manifest)
-    digest = manifest.manifest_digest()
-    expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
+    with training.sync_errors():
+        _parents(manifest)
+        digest = manifest.manifest_digest()
+        expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
+        local = training.device()
     memory = {}
-    with training.monitor(training.device(), memory):
+    with training.monitor(local, memory):
         bundle = load_model(
             args.model, adapter=args.sft_adapter, precision=args.precision, expected_digests=expected,
             expected_manifest_digest=digest if args.sft_adapter is not None else None,
@@ -337,10 +372,11 @@ def _run(args, resume_smoke):
         elif args.mode == "precision-bridge":
             path = args.bridge_path or args.ckpt_dir / "bridge_inputs.json"
             report = run_precision_bridge(manifest, path, bundle, updates=args.updates, lr=args.lr)
-            node = canary._logical_node(os.environ.get("SCHEDULEURM_NODE") or socket.gethostname())
-            dtype = str(bundle.dtype).split(".")[-1]
-            report["node"] = node
-            name = f"precision_bridge_{node}_{dtype}.json"
+            with training.sync_errors():
+                node = canary._logical_node(os.environ.get("SCHEDULEURM_NODE") or socket.gethostname())
+                dtype = str(bundle.dtype).split(".")[-1]
+                report["node"] = node
+                name = f"precision_bridge_{node}_{dtype}.json"
         else:
             from ._g1_smoke import smoke_phase
             report = smoke_phase(bundle, manifest, args, resume_smoke)
@@ -350,8 +386,9 @@ def _run(args, resume_smoke):
         from ._g1_smoke import finish_phase
         return finish_phase(args.ckpt_dir, report, reports, resume_smoke,
                             use_execve=args.smoke_phase == "execve")
-    if training.rank() == 0:
-        training.write_json(args.ckpt_dir / name, dict(report, memory=reports))
+    with training.sync_errors():
+        if training.rank() == 0:
+            training.write_json(args.ckpt_dir / name, dict(report, memory=reports))
 
 
 def main(argv=None):
@@ -360,13 +397,17 @@ def main(argv=None):
     automatic = smoke and args.smoke_phase == "execve"
     restart = os.environ.get("G1_SMOKE_RESTART") if automatic else None
     resume_smoke = bool(restart) or args.smoke_phase == "resume"
+    publish_failure = False
     try:
         with training.distributed(rendezvous=restart):
+            training.check_launch(args, resume_smoke=resume_smoke)
+            publish_failure = smoke and not resume_smoke and training.rank() == 0
             if smoke and training.world_size() < 2:
                 raise ValueError("ddp-smoke requires torchrun with at least two ranks")
             next_run = _run(args, resume_smoke)
     except Exception as exc:
-        if smoke and int(os.environ.get("RANK", 0)) == 0:
+        # Only a completed resume may replace the saved comparison baseline.
+        if publish_failure:
             training.write_json(args.ckpt_dir / "ddp_smoke_report.json",
                                 dict(passed=False, error=str(exc)))
         raise

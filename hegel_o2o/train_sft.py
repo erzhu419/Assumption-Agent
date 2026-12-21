@@ -62,9 +62,10 @@ def design_b_preference_loss(chosen, rejected, ref_chosen, ref_rejected, *,
 def _design_b(manifest, tokenizer):
     # Exactly one fork budget across the whole job, even under torchrun.
     payload = [None]
-    if training.rank() == 0:
-        pairs = build_design_b_dataset(manifest, limit=256, tokenizer=tokenizer)
-        payload[0] = len(pairs), dialectical_sft_rows(pairs), preference_rows(pairs)
+    with training.sync_errors():
+        if training.rank() == 0:
+            pairs = build_design_b_dataset(manifest, limit=256, tokenizer=tokenizer)
+            payload[0] = len(pairs), dialectical_sft_rows(pairs), preference_rows(pairs)
     if training.world_size() > 1:
         import torch.distributed as dist
         dist.broadcast_object_list(payload, src=0)
@@ -72,39 +73,45 @@ def _design_b(manifest, tokenizer):
 
 
 def _examples(manifest, tokenizer, args):
-    parents = {spec.parent_id for spec in training_families(manifest)}
-    if not parents:
-        raise SplitCustodyError("Release has no training parents")
-    rows = build_sft_dataset(manifest, tokenizer=tokenizer,
-                             student_prefix_turns=args.student_prefix_turns)
-    examples = []
-    masked = 0
-    for row in rows:
-        example = tokenize_sft_row(row, tokenizer, parents=parents)
-        # One host turn per row. Later recovery rows already include all public
-        # receipts. Dropping zero-label rows also avoids AdamW decay on errors.
-        if example.student:
-            masked += 1
-        else:
-            examples.append(example)
-    pair_count = 0
-    if args.design_b or args.design_b_weight:
-        pair_count, preferred, preferences = _design_b(manifest, tokenizer)
-        for row, pair in zip(preferred, preferences, strict=True):
+    with training.sync_errors():
+        parents = {spec.parent_id for spec in training_families(manifest)}
+        if not parents:
+            raise SplitCustodyError("Release has no training parents")
+        rows = build_sft_dataset(manifest, tokenizer=tokenizer,
+                                 student_prefix_turns=args.student_prefix_turns)
+        examples = []
+        masked = 0
+        for row in rows:
             example = tokenize_sft_row(row, tokenizer, parents=parents)
-            if (pair["parent_id"] != row["turn_metadata"]["parent_id"]
-                    or pair["prompt_messages"] != row["prompt_messages"]
-                    or pair["chosen"] != row["assistant_wire_action"]):
-                raise SplitCustodyError("Mismatched Design B pair")
-            if args.design_b_weight:
-                rejected = tokenize_sft_row(dict(row, assistant_wire_action=pair["rejected"]),
-                                            tokenizer, parents=parents)
-                example = replace(example, rejected_ids=rejected.actor_ids)
-            examples.append(example)
-    if not examples:
-        raise ValueError("No supervised wire actions")
-    return examples, {"supervised_rows": len(examples), "masked_student_rows": masked,
-                      "design_b_pairs": pair_count}
+            # One host turn per row. Later recovery rows already include all public
+            # receipts. Dropping zero-label rows also avoids AdamW decay on errors.
+            if example.student:
+                masked += 1
+            else:
+                examples.append(example)
+        use_design_b = bool(args.design_b or args.design_b_weight)
+    if training.world_size() > 1 and len(set(training.gather(use_design_b))) != 1:
+        raise ValueError("Design B selection differs across workers")
+    design = _design_b(manifest, tokenizer) if use_design_b else None
+    with training.sync_errors():
+        pair_count = 0
+        if design is not None:
+            pair_count, preferred, preferences = design
+            for row, pair in zip(preferred, preferences, strict=True):
+                example = tokenize_sft_row(row, tokenizer, parents=parents)
+                if (pair["parent_id"] != row["turn_metadata"]["parent_id"]
+                        or pair["prompt_messages"] != row["prompt_messages"]
+                        or pair["chosen"] != row["assistant_wire_action"]):
+                    raise SplitCustodyError("Mismatched Design B pair")
+                if args.design_b_weight:
+                    rejected = tokenize_sft_row(dict(row, assistant_wire_action=pair["rejected"]),
+                                                tokenizer, parents=parents)
+                    example = replace(example, rejected_ids=rejected.actor_ids)
+                examples.append(example)
+        if not examples:
+            raise ValueError("No supervised wire actions")
+        return examples, {"supervised_rows": len(examples), "masked_student_rows": masked,
+                          "design_b_pairs": pair_count}
 
 
 def _backward_example(bundle, scaler, example, args, ce_weight, pair_weight):
@@ -150,9 +157,10 @@ def _backward_batch(bundle, scaler, batch, args):
     local = batch[training.rank()::world]
     # Compensate for DDP's division by world size. Every rank participates
     # in the last collective even when a short tail has fewer rows than ranks.
-    total = torch.zeros((), device=bundle.device)
-    if not local:
-        scaler.scale(total)  # Initialize the scaler before unscaling peer gradients.
+    with training.sync_errors():
+        total = torch.zeros((), device=bundle.device)
+        if not local:
+            scaler.scale(total)  # Initialize the scaler before unscaling peer gradients.
     with bundle.no_sync():
         for example in local:
             total += _backward_example(bundle, scaler, example, args,
@@ -165,9 +173,10 @@ def _backward_batch(bundle, scaler, batch, args):
 
 def fit_sft(bundle, manifest, args):
     """Run full epochs. Checkpoints are taken only at update boundaries."""
-    if (not math.isfinite(args.design_b_weight) or args.design_b_weight < 0
-            or not math.isfinite(args.beta_dpo) or args.beta_dpo <= 0):
-        raise ValueError("Invalid preference weights")
+    with training.sync_errors():
+        if (not math.isfinite(args.design_b_weight) or args.design_b_weight < 0
+                or not math.isfinite(args.beta_dpo) or args.beta_dpo <= 0):
+            raise ValueError("Invalid preference weights")
     examples, counts = _examples(manifest, bundle.tokenizer, args)
     counts.update({key: getattr(args, key) for key in (
         "student_prefix_turns", "design_b", "design_b_weight", "beta_dpo")})
@@ -176,26 +185,39 @@ def fit_sft(bundle, manifest, args):
 
 def _fit_examples(bundle, manifest, args, examples, counts, *, arm=training.TrainingArm()):
     """Use one global permutation and token denominator for every supervised arm."""
-    if not examples or args.epochs < 1 or args.grad_accum_steps < 1 or args.save_steps < 0:
-        raise ValueError("Invalid training schedule or empty dataset")
-    digest = manifest.manifest_digest()
-    batch_size = training.world_size() * args.grad_accum_steps
-    updates = args.epochs * math.ceil(len(examples) / batch_size)
-    optimizer, scaler, scheduler = training.make_optimizer(
-        bundle, args.lr, updates, args.warmup_steps, args.schedule)
-    config = {key: getattr(args, key) for key in (
-        "seed", "epochs", "lr", "warmup_steps", "schedule", "grad_accum_steps")}
-    config.update(world_size=training.world_size(), **counts, **arm.metadata())
-    epoch = cursor = step = 0
-    stats = {"loss_curve": [], "tokens": 0, "overflow_skips": 0}
+    with training.sync_errors():
+        if not examples or args.epochs < 1 or args.grad_accum_steps < 1 or args.save_steps < 0:
+            raise ValueError("Invalid training schedule or empty dataset")
+        digest = manifest.manifest_digest()
+        batch_size = training.world_size() * args.grad_accum_steps
+        steps_per_epoch = math.ceil(len(examples) / batch_size)
+        updates = args.epochs * steps_per_epoch
+        optimizer, scaler, scheduler = training.make_optimizer(
+            bundle, args.lr, updates, args.warmup_steps, args.schedule)
+        config = {key: getattr(args, key) for key in (
+            "seed", "epochs", "lr", "warmup_steps", "schedule", "grad_accum_steps")}
+        config.update(world_size=training.world_size(), **counts, **arm.metadata())
+        epoch = cursor = step = 0
+        stats = {"loss_curve": [], "tokens": 0, "overflow_skips": 0}
+    training.check_schedule(args, config, digest, examples=len(examples))
     if args.resume_from:
         state = training.load_checkpoint(args.resume_from, bundle, optimizer, scaler, scheduler,
                                          manifest_digest=digest, expected_stage=arm.stage("sft"))
-        if state["extra"]["config"] != config:
-            raise ValueError("SFT configuration differs from the checkpoint")
-        epoch, cursor, step = state["epoch"], state["dataset_cursor"], state["global_step"]
-        stats = state["extra"]["stats"]
-    bundle.model.train()
+    with training.sync_errors():
+        if args.resume_from:
+            if state["extra"]["config"] != config:
+                raise ValueError("SFT configuration differs from the checkpoint")
+            epoch, cursor, step = state["epoch"], state["dataset_cursor"], state["global_step"]
+            expected_epoch, offset = divmod(step, steps_per_epoch)
+            if step > updates or (epoch, cursor) != (expected_epoch, offset * batch_size):
+                raise ValueError("SFT checkpoint epoch or dataset_cursor inconsistent with global_step")
+            stats = state["extra"]["stats"]
+            curve = stats["loss_curve"]
+            if (not isinstance(curve, list) or len(curve) != step
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in curve)
+                    or any(type(stats[k]) is not int or stats[k] < 0 for k in ("tokens", "overflow_skips"))):
+                raise ValueError("Invalid SFT checkpoint loss_curve or counters")
+        bundle.model.train()
     while epoch < args.epochs:
         order = list(range(len(examples)))
         Random(args.seed + epoch).shuffle(order)
@@ -221,11 +243,12 @@ def _fit_examples(bundle, manifest, args, examples, counts, *, arm=training.Trai
                     dataset_cursor=0 if done else cursor, extra={"config": config, "stats": stats})
         epoch += 1
         cursor = 0
-    bundle.verify_reference()
-    if training.rank() == 0:
-        arm.export(bundle, args.ckpt_dir / "final_adapter", "sft", digest)
-    return dict(stats, steps=step, manifest_digest=digest, snapshot_digests=bundle.digests,
-                config=config, dtype=str(bundle.dtype))
+    with training.sync_errors():
+        bundle.verify_reference()
+        if training.rank() == 0:
+            arm.export(bundle, args.ckpt_dir / "final_adapter", "sft", digest)
+        return dict(stats, steps=step, manifest_digest=digest, snapshot_digests=bundle.digests,
+                    config=config, dtype=str(bundle.dtype))
 
 
 def _parse_args(argv=None):
@@ -244,22 +267,26 @@ def _parse_args(argv=None):
 
 def main(argv=None):
     args = _parse_args(argv)
-    expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
     with training.distributed():
-        training.seed_all(args.seed)
-        args.ckpt_dir.mkdir(parents=True, exist_ok=True)
+        with training.sync_errors():
+            expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
+            training.seed_all(args.seed)
+            args.ckpt_dir.mkdir(parents=True, exist_ok=True)
         manifest = training.load_manifest(args.manifest_path or args.ckpt_dir / "manifest.json",
                                           args.manifest_digest)
-        if not training_families(manifest):
-            raise SplitCustodyError("Release has no training parents")
+        with training.sync_errors():
+            if not training_families(manifest):
+                raise SplitCustodyError("Release has no training parents")
+            local = training.device()
         memory = {}
-        with training.monitor(training.device(), memory):
+        with training.monitor(local, memory):
             bundle = load_model(args.model, precision=args.precision, expected_digests=expected)
             summary = fit_sft(bundle, manifest, args)
         reports = training.gather(memory)
-        if training.rank() == 0:
-            summary.update({k: max(r[k] or 0 for r in reports) or None for k in PEAKS})
-            training.write_json(args.ckpt_dir / "sft_summary.json", summary)
+        with training.sync_errors():
+            if training.rank() == 0:
+                summary.update({k: max(r[k] or 0 for r in reports) or None for k in PEAKS})
+                training.write_json(args.ckpt_dir / "sft_summary.json", summary)
 
 
 if __name__ == "__main__":
