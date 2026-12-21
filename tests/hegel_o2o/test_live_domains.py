@@ -166,7 +166,13 @@ def test_paid_interventions_quarantine_without_an_extra_verify_fee(adapter, shif
     assert env.kernel.full_rebuild_verify()
     if adapter is D3Dynamics:
         assert "law.zero_lag" in env.kernel.grounded
-        assert any(e.evidence_kind is EvidenceKind.FINITE_WITNESS for e in env.kernel.journal.entries)
+        evidence = [(e.kind, e.target_id, e.evidence_kind) for e in env.kernel.journal.entries
+                    if e.evidence_kind is not None]
+        suspended = 2 if target == "joint.readout" else 1
+        assert evidence == (
+            [("suspension", "joint.readout", EvidenceKind.UNKNOWN)] * suspended
+            + [("refutation", target, EvidenceKind.DISPROVED)] * (3 - suspended)
+        )
 
 
 @pytest.mark.parametrize("use_z3", [False, True])

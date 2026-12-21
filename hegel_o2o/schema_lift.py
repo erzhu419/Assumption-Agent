@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from .manifest import EXTERNAL_OBLIGATIONS
+from .types import exact
 
 Number = int | Fraction
 Scalar = Number | str | bool
@@ -658,9 +659,11 @@ def d2_schema_fixture() -> LiftFixture:
     )
 
 
-def d3_schema_fixture() -> LiftFixture:
+def d3_schema_fixture(tau: Fraction = Fraction(0)) -> LiftFixture:
     """Reset the same (x, a) to histories with opposite lag, or to zero lag."""
-    beta, d, tau = Fraction(3, 4), Fraction(1, 2), Fraction(1, 4)
+    tau = exact(tau)
+    _require(tau >= 0, "Negative tolerance")
+    beta, d = Fraction(3, 4), Fraction(1, 2)
     x, a = Field("x"), Field("a")
     memoryless = BinOp("+", BinOp("*", x, x), a)
     correction = BinOp("*", Const(beta), BinOp("-", x, StateField("prev_x")))

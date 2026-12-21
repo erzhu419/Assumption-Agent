@@ -20,6 +20,7 @@ import threading
 import time
 import warnings
 from collections import Counter
+from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager, nullcontext
 from importlib import metadata
@@ -381,14 +382,36 @@ def _snapshot(model_id):
 
         path = Path(snapshot_download(model_id, local_files_only=True))
     digest = hashlib.sha256()
+    inventory = set()
     for entry in sorted(path.rglob("*")):
         rel = entry.relative_to(path)
-        if entry.is_file() and ".cache" not in rel.parts:
-            digest.update(rel.as_posix().encode() + b"\0")
-            digest.update(entry.stat().st_size.to_bytes(8, "big"))
-            with entry.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(chunk)
+        if (rel.parts[:3] == (".cache", "huggingface", "download")
+                or rel.parts == (".cache", "huggingface", ".gitignore")
+                or not entry.is_file()):
+            continue
+        name = rel.as_posix()
+        inventory.add(name)
+        digest.update(name.encode() + b"\0")
+        digest.update(entry.stat().st_size.to_bytes(8, "big"))
+        with entry.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    if "config.json" not in inventory:
+        raise FileNotFoundError(path / "config.json")
+    if inventory.isdisjoint({"tokenizer.json", "tokenizer_config.json"}):
+        raise FileNotFoundError(f"Missing tokenizer.json or tokenizer_config.json in {path}")
+    index = "model.safetensors.index.json"
+    if index in inventory:
+        manifest = json.loads((path / index).read_text(encoding="utf-8"))
+        weights = manifest.get("weight_map") if isinstance(manifest, dict) else None
+        if (not isinstance(weights, dict) or not weights
+                or not all(isinstance(name, str) and name for name in weights.values())):
+            raise ValueError(f"Invalid weight_map in {path / index}")
+        missing = {Path(name).as_posix() for name in weights.values()} - inventory
+        if missing:
+            raise FileNotFoundError(f"Missing model shards in {path}: {sorted(missing)}")
+    elif inventory.isdisjoint({"model.safetensors", "pytorch_model.bin"}):
+        raise FileNotFoundError(f"Missing model.safetensors, pytorch_model.bin or {index} in {path}")
     return path, digest.hexdigest()
 
 
@@ -718,9 +741,39 @@ def _check_checkpoint(model, trainable, optimizer, scaler, score, sequence, *, t
                     return predict()
         raise ArithmeticError("No successful deterministic checkpoint update")
 
-    def check_state(path, *, rtol=0, atol=0):
+    def compare(actual, expected, keys, after_step):
+        if isinstance(expected, torch.Tensor):
+            # Restrict post-step rounding tolerance strictly to adapter weights and Adam moments.
+            rounded = after_step and expected.is_floating_point() and (
+                keys[:1] == ("adapter",)
+                or (len(keys) == 4 and keys[:2] == ("optimizer", "state")
+                    and keys[3] in {"exp_avg", "exp_avg_sq", "max_exp_avg_sq"})
+            )
+            rtol, atol = (1e-4, 1e-6) if rounded else (0, 0)
+            torch.testing.assert_close(actual, expected, check_device=False, rtol=rtol, atol=atol,
+                                       msg=lambda detail: f"Checkpoint mismatch at {keys}: {detail}")
+            return
+        if type(actual) is not type(expected):
+            raise AssertionError(f"Checkpoint type mismatch at {keys}")
+        if isinstance(expected, Mapping):
+            # Plain key equality aliases integer optimizer IDs with booleans.
+            if {(type(k), k) for k in actual} != {(type(k), k) for k in expected}:
+                raise AssertionError(f"Checkpoint keys differ at {keys}")
+            children = expected.keys()
+        elif isinstance(expected, (list, tuple)):
+            if len(actual) != len(expected):
+                raise AssertionError(f"Checkpoint lengths differ at {keys}")
+            children = range(len(expected))
+        else:
+            if actual != expected:
+                raise AssertionError(f"Checkpoint mismatch at {keys}: {actual!r} != {expected!r}")
+            return
+        for key in children:
+            compare(actual[key], expected[key], keys + (key,), after_step)
+
+    def check_state(path, *, after_step=False):
         expected = torch.load(path, map_location="cpu", weights_only=True)
-        torch.testing.assert_close(state(), expected, check_device=False, rtol=rtol, atol=atol)
+        compare(state(), expected, (), after_step)
 
     with tempfile.TemporaryDirectory(dir=temp_dir) as folder:
         path = Path(folder) / "training.pt"
@@ -746,7 +799,7 @@ def _check_checkpoint(model, trainable, optimizer, scaler, score, sequence, *, t
         check_state(path)
         error = float((predict() - before).abs().max())
         next_error = float((next_step() - expected_score).abs().max())
-        check_state(control, rtol=1e-4, atol=1e-6)
+        check_state(control, after_step=True)
         if not (error < 1e-4 and next_error < 1e-4):
             raise ArithmeticError(f"Checkpoint parity failure {error}, next step {next_error}")
         return error, next_error
@@ -858,6 +911,14 @@ def _measurements_ok(report):
     phases = report["nvml_phase_bytes"]
     if len(runs) != report["steps"] + 1:
         return False
+    if report.get("grad_scaler") is False:
+        if report["fp16_overflow_skips"] != 0 or report["successful_updates"] != report["steps"]:
+            return False
+    elif report.get("grad_scaler") is True:
+        if report["successful_updates"] * 5 < 4 * report["steps"]:
+            return False
+    else:
+        return False
     for i, row in enumerate(runs):
         norm = row["grad_norm_before_clip"]
         updated = not row["fp16_overflow"] and norm is not None and 0 < norm < math.inf
@@ -907,6 +968,11 @@ def _post_peft_ok(census, dtype):
     return True
 
 
+def _valid_digests(report):
+    return all(isinstance(report[key], str) and re.fullmatch(r"[0-9a-fA-F]{64}", report[key])
+               for key in G0_DIGESTS)
+
+
 def _g0_qualified(report):
     """Require the locked model, complete per-card measurements and both parities."""
     try:
@@ -919,7 +985,7 @@ def _g0_qualified(report):
             (model == DEFAULT_MODEL or Path(model).parent.parent.name == cache_name)
             and report["qwen3_4b"] is True and report["embeddings_tied"] is True
             and _hardware_ok(report) and _post_peft_ok(report["post_peft"], dtype)
-            and all(re.fullmatch(r"[0-9a-fA-F]{64}", report[key]) for key in G0_DIGESTS)
+            and _valid_digests(report)
             and set(compute) == {dtype} and type(compute[dtype]) is int and compute[dtype] > 0
             and type(report["trainable_parameters"]) is int
             and report["trainable_parameters"] == G0_TRAINABLE_PARAMETERS
@@ -928,6 +994,7 @@ def _g0_qualified(report):
             and report["prefix_length"] >= 1152 and report["actor_tokens"] >= 384
             and report["total_seq_len"] == report["prefix_length"] + report["actor_tokens"]
             and report["group_size"] >= 4 and report["chunk_size"] == 64
+            and type(report["decode_batch_size"]) is int and report["decode_batch_size"] in (1, 2, 4)
             and 0 < limit <= G0_VRAM_LIMIT and all(0 < report[key] < limit for key in PEAKS)
             and report["cuda_peak_allocated_bytes"] <= report["cuda_peak_reserved_bytes"]
             and report["steps"] >= 10 and _measurements_ok(report)
@@ -943,18 +1010,26 @@ def _g0_qualified(report):
         return False
 
 
-def cluster_g0_qualified(card_reports, cpu_reports, *, required_cpu_hosts=G0_CPU_HOSTS):
+def cluster_g0_qualified(card_reports, cpu_reports, *, required_cpu_hosts=G0_CPU_HOSTS,
+                         expected_digests=None):
     """Recheck the locked eight-card cohort and the requested CPU hosts from saved reports."""
     hosts, uuids, profiles = Counter(), set(), set()
     try:
+        if expected_digests is not None and (
+            not isinstance(expected_digests, Mapping) or set(expected_digests) != set(G0_DIGESTS)
+            or not _valid_digests(expected_digests)
+        ):
+            return False
         for report in card_reports:
             if report["passed"] is not True or report["g0_qualified"] is not True or not _g0_qualified(report):
+                return False
+            if expected_digests is not None and any(report[k] != expected_digests[k] for k in G0_DIGESTS):
                 return False
             hosts[_logical_node(report["environment"]["hostname"])] += 1
             uuids.add(_uuid(report["card"]["uuid"]))
             profiles.add(tuple(report[key] for key in (
                 *G0_DIGESTS, "steps",
-                "total_seq_len", "actor_tokens", "group_size", "vram_limit_bytes",
+                "total_seq_len", "actor_tokens", "group_size", "decode_batch_size", "vram_limit_bytes",
             )))
         if hosts != G0_GPU_COUNTS or len(uuids) != 8 or len(profiles) != 1:
             return False

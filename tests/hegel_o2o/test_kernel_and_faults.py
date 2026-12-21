@@ -11,7 +11,7 @@ from hegel_o2o import (
     ActionVerb as V, EpistemicNode as Node, EvidenceKind, LiftCandidate, NodeStatus as Status,
     ProbeQuery, TariffTable, TaskDelivery, WireAction, format_wire_action, parse_wire_actions,
 )
-from hegel_o2o.kernel import BudgetExceeded, HegelKernel, token_count
+from hegel_o2o.kernel import BudgetExceeded, DomainVerifiers, HegelKernel, token_count
 from hegel_o2o.schema_lift import d3_schema_fixture
 
 
@@ -63,6 +63,66 @@ def test_cycle_cannot_keep_itself_alive_after_root_is_lost():
     assert len(kernel.grounded) == 3
     kernel.revoke("a")
     assert not kernel.grounded
+    assert kernel.full_rebuild_verify()
+
+
+def test_suspension_withdraws_delivery_at_zero_budget_and_survives_rollback():
+    kernel = HegelKernel(graph(), budget=F(1, 20))
+    assert kernel.deploy("only", TaskDelivery("invoice", 1), accept)
+    assert kernel.remaining_budget == 0
+    kernel.begin_transaction()
+    kernel.suspend("a", (7, F(1, 3)))
+    entry, withdrawal = kernel.journal.entries[-2:]
+    assert entry.kind == "suspension" and entry.verified
+    assert entry.binding == kernel.nodes["a"].binding and entry.payload == (7, F(1, 3))
+    assert entry.evidence_kind is EvidenceKind.UNKNOWN
+    assert entry.cost_key is None and entry.cost_amount == 0 and kernel.remaining_budget == 0
+    assert withdrawal.kind == "withdraw" and not kernel.deployed
+    assert kernel.full_rebuild_verify()
+    kernel._negative.clear()
+    assert not kernel.full_rebuild_verify()
+    kernel.rollback_transaction()
+    assert kernel.nodes["a"].status is kernel.nodes["only"].status is Status.SUSPECT
+    assert kernel.grounded == {"b", "c", "x", "y"}
+    assert kernel.active_supports["x"] == (("c",),)
+    assert not kernel.deployed and kernel.full_rebuild_verify()
+
+
+def test_repair_renews_only_suspended_dependents_without_stronger_negative_evidence():
+    registry = DomainVerifiers("test", (), accept, accept, accept, accept, accept, accept)
+    kernel = HegelKernel([
+        Node("root"), Node("unrelated"),
+        Node("temp", support_clauses=(("root",),)),
+        Node("client", support_clauses=(("temp",),)),
+        Node("expired", support_clauses=(("root",),)),
+        Node("wrong", support_clauses=(("root",),)),
+    ], domain="test", registry=registry)
+    for name in ("temp", "expired", "wrong", "unrelated"):
+        kernel.suspend(name)
+    kernel.revoke("expired")
+    kernel.suspend("expired")
+    assert kernel.refute("wrong", "witness", accept)
+    kernel.revoke("wrong")
+    kernel.suspend("wrong")
+    assert kernel.refute("root", "witness", accept)
+    negative = kernel.full_rebuild().history.negative
+    assert negative["temp", 1] == "suspension"
+    assert negative["expired", 1] == "revocation"
+    assert negative["wrong", 1] == "refutation"
+    assert kernel.full_rebuild_verify()
+
+    candidate = LiftCandidate("patch", "fixed")
+    assert not kernel.lift("root", candidate, lambda *_: False)
+    assert kernel.nodes["temp"].version == 1 and not kernel.grounded
+    assert kernel.lift("root", candidate)
+    assert kernel.grounded == {"root", "temp", "client"}
+    assert all(kernel.nodes[name].version == 2 for name in kernel.grounded)
+    assert kernel.proof_bindings["temp"] == {"root": 2}
+    assert kernel.proof_bindings["client"] == {"temp": 2}
+    for name in ("unrelated", "expired", "wrong"):
+        assert kernel.nodes[name].version == 1
+    assert kernel.nodes["wrong"].status is Status.REFUTED
+    assert kernel.full_rebuild().history.negative == negative
     assert kernel.full_rebuild_verify()
 
 

@@ -234,8 +234,19 @@ def test_rank_breaks_ties_preserves_rows_and_rejects_distinct_only_shortcut():
             eval_ast(fixture.ast, {"bag": bag, "rank": invalid})
 
 
-def test_lagged_dynamics_require_history_even_with_tolerance():
+def test_d3_certification_is_exact_and_requires_a_nonnegative_exact_tolerance():
     fixture = d3_schema_fixture()
+    assert fixture.tau == 0
+    assert F(9, 8) not in fixture.safe_decisions(fixture.embed((1, 0)))
+    with pytest.raises(SchemaError, match="Negative tolerance"):
+        d3_schema_fixture(tau=F(-1, 4))
+    with pytest.raises(TypeError):
+        d3_schema_fixture(tau=0.25)
+
+
+def test_lagged_dynamics_require_history_even_with_tolerance():
+    fixture = d3_schema_fixture(tau=F(1, 4))
+    assert F(9, 8) in fixture.safe_decisions(fixture.embed((1, 0)))
     first, second = fixture.witness
     y1, y2 = (eval_ast(fixture.ast, obs) for obs in (first, second))
     assert abs(y1 - y2) > 2 * fixture.tau

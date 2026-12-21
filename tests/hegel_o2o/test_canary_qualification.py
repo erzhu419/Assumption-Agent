@@ -1,6 +1,7 @@
 """CPU regressions for the locked canary profile, gradients and restart checks."""
 
 import ctypes as ct
+import hashlib
 import json
 import os
 import sys
@@ -8,7 +9,7 @@ import weakref
 from contextlib import nullcontext
 from copy import deepcopy
 from itertools import product
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 import torch
@@ -48,16 +49,17 @@ def _card_report(host="node007", index=0):
         },
         "steps": 10, "lora_r": 16, "lora_alpha": 32, "total_seq_len": 1536,
         "actor_tokens": 384, "prefix_length": 1152, "group_size": 4, "chunk_size": 64,
+        "decode_batch_size": 4,
         "trainable_parameters": 33_030_144, "vram_limit_bytes": 9_500_000_000,
         "nvml_peak_bytes": 9_499_999_999, "cuda_peak_allocated_bytes": 7_000_000_000,
         "cuda_peak_reserved_bytes": 8_000_000_000,
         "nvml_phase_bytes": {phase: [1024] * (1 if phase == "after_load" else 11)
                              for phase in canary.PHASES},
-        "iterations": [{"step": i, "warmup": i == 0, "fp16_overflow": i == 1 and not bf16,
-                        "updated": i != 1 or bf16, "grad_norm_before_clip": None if i == 1 and not bf16 else 0.1,
+        "iterations": [{"step": i, "warmup": i == 0, "fp16_overflow": False,
+                        "updated": True, "grad_norm_before_clip": 0.1,
                         "loss": 0.2, "sampled_kl": 0.001}
                        for i in range(11)],
-        "fp16_overflow_skips": 0 if bf16 else 1, "successful_updates": 10 if bf16 else 9,
+        "fp16_overflow_skips": 0, "successful_updates": 10,
         "tokens_per_second": {"r_d": 25, "r_b": 30, "r_f": 50},
         "parity": errors.copy(), "real_model_parity": errors.copy(), "real_model_parity_ok": True,
         "checkpoint_next_step_parity_ok": True, "checkpoint_max_abs_diff": 0.0,
@@ -72,6 +74,7 @@ def _card_report(host="node007", index=0):
     ("total_seq_len", 1535), ("prefix_length", 1536), ("group_size", 3),
     ("trainable_parameters", 33_030_143), ("qwen3_4b", False), ("chunk_size", 32),
     ("model", "wrong"), ("post_peft", {}), ("grad_scaler", False),
+    ("decode_batch_size", True), ("decode_batch_size", 2.0), ("decode_batch_size", 3),
     ("four_bit_compute_after_forward", {"torch.float32": 219}),
     ("real_model_parity_ok", False), ("checkpoint_next_step_parity_ok", False),
     ("checkpoint_next_step_max_abs_diff", 1e-4), ("successful_updates", 0),
@@ -104,7 +107,8 @@ def test_full_uses_actual_allocator_peaks(monkeypatch, reserved, qualified):
     monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda _: reserved)
 
     def run(args, report, *unused):
-        report.update({k: v for k, v in fixture.items() if k not in ("passed", "g0_qualified")})
+        report.update({k: v for k, v in fixture.items()
+                       if k not in ("passed", "g0_qualified", "decode_batch_size")})
 
     monkeypatch.setattr(canary, "_training_run", run)
     report = {}
@@ -138,6 +142,65 @@ def test_cluster_requires_all_unique_cards_same_snapshot_and_both_cpu_hosts():
     assert not canary.cluster_g0_qualified(duplicate, cpus)
     cards[2]["snapshot_sha256"] = "d" * 64
     assert not canary.cluster_g0_qualified(cards, cpus)
+
+
+@pytest.mark.parametrize("size", [1, 2, 4])
+def test_cluster_requires_one_explicit_decode_batch_size(size):
+    cards, cpus = _cohort()
+    for card in cards:
+        card["decode_batch_size"] = size
+    assert canary.cluster_g0_qualified(cards, cpus)
+    cards[0]["decode_batch_size"] = 2 if size == 1 else 1
+    assert canary._g0_qualified(cards[0])
+    assert not canary.cluster_g0_qualified(cards, cpus)
+    del cards[0]["decode_batch_size"]
+    assert not canary._g0_qualified(cards[0])
+    assert not canary.cluster_g0_qualified(cards, cpus)
+
+
+@pytest.mark.parametrize("index,skips,qualified", [
+    (0, [1], True), (0, [0, 1, 2], True), (0, [1, 2, 3], False), (0, list(range(1, 10)), False),
+    (4, [0], False), (4, [1], False),
+])
+def test_cluster_enforces_precision_specific_update_rates(index, skips, qualified):
+    cards, cpus = _cohort()
+    card = cards[index]
+    for step in skips:
+        card["iterations"][step].update(fp16_overflow=True, updated=False, grad_norm_before_clip=None)
+    card.update(fp16_overflow_skips=len(skips), successful_updates=card["steps"] - sum(i > 0 for i in skips))
+    assert canary._measurements_ok(card) is qualified
+    assert canary.cluster_g0_qualified(cards, cpus) is qualified
+
+
+def test_bf16_requires_every_measured_update_even_without_overflow():
+    cards, cpus = _cohort()
+    card = cards[4]
+    card["iterations"][1].update(updated=False, grad_norm_before_clip=0.0)
+    card["successful_updates"] -= 1
+    assert not canary._measurements_ok(card)
+    assert not canary.cluster_g0_qualified(cards, cpus)
+
+
+@pytest.mark.parametrize("field", canary.G0_DIGESTS)
+def test_cluster_checks_pinned_digests_even_if_all_cards_agree(field):
+    cards, cpus = _cohort()
+    expected = MappingProxyType({key: cards[0][key] for key in canary.G0_DIGESTS})
+    assert canary.cluster_g0_qualified(cards, cpus, expected_digests=expected)
+    for card in cards:
+        card[field] = "0" * 64
+    assert canary.cluster_g0_qualified(cards, cpus)
+    assert not canary.cluster_g0_qualified(cards, cpus, expected_digests=expected)
+
+
+def test_cluster_rejects_malformed_digest_pins():
+    cards, cpus = _cohort()
+    expected = {key: cards[0][key] for key in canary.G0_DIGESTS}
+    partial = expected.copy()
+    del partial["tokenizer_sha256"]
+    for malformed in (list(expected.items()), {}, partial, dict(expected, extra="d" * 64),
+                      dict(expected, snapshot_sha256="z" * 64), dict(expected, snapshot_sha256="a" * 63),
+                      dict(expected, snapshot_sha256=123)):
+        assert not canary.cluster_g0_qualified(cards, cpus, expected_digests=malformed)
 
 
 def test_real_hostnames_qualify_without_changing_the_os_identity():
@@ -228,6 +291,67 @@ def test_selected_card_must_support_the_host_precision_profile(index, changes):
     cards[index]["card"].update(changes)
     assert not canary._g0_qualified(cards[index])
     assert not canary.cluster_g0_qualified(cards, cpus)
+
+
+@pytest.mark.parametrize("tokenizer,weights", [
+    ("tokenizer.json", "model.safetensors"), ("tokenizer_config.json", "pytorch_model.bin"),
+])
+def test_snapshot_preserves_digest_and_excludes_only_hub_download_metadata(tmp_path, tokenizer, weights):
+    digest = hashlib.sha256()
+    files = {"config.json": b"{}", tokenizer: b"{}", weights: b"weights"}
+    for name, data in sorted(files.items()):
+        (tmp_path / name).write_bytes(data)
+        digest.update(name.encode() + b"\0" + len(data).to_bytes(8, "big") + data)
+    hub = tmp_path / ".cache" / "huggingface"
+    (hub / "download" / "shards").mkdir(parents=True)
+    (hub / "download" / "shards" / "model.metadata").write_text("temporary")
+    (hub / ".gitignore").write_text("*")
+    assert canary._snapshot(tmp_path) == (tmp_path, digest.hexdigest())
+
+    previous = digest.hexdigest()
+    for name in (".cache/weights", ".cache/huggingface/custom", "sub/.cache/huggingface/download/model"):
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"include me")
+        current = canary._snapshot(tmp_path)[1]
+        assert current != previous
+        previous = current
+
+
+@pytest.mark.parametrize("missing", ["config.json", "tokenizer.json", "model.safetensors"])
+def test_snapshot_requires_config_tokenizer_and_weights(tmp_path, missing):
+    for name in {"config.json", "tokenizer.json", "model.safetensors"} - {missing}:
+        (tmp_path / name).write_bytes(b"{}")
+    with pytest.raises(FileNotFoundError):
+        canary._snapshot(tmp_path)
+
+
+def test_snapshot_requires_index_and_every_distinct_hashed_shard(tmp_path):
+    first, second = "part-1.safetensors", ".cache/part-2.safetensors"
+    (tmp_path / ".cache").mkdir()
+    for name in ("config.json", "tokenizer.json", first, second):
+        (tmp_path / name).write_bytes(b"{}")
+    with pytest.raises(FileNotFoundError):
+        canary._snapshot(tmp_path)
+
+    index = tmp_path / "model.safetensors.index.json"
+    index.write_text(json.dumps({"weight_map": {}}))
+    with pytest.raises(ValueError, match="weight_map"):
+        canary._snapshot(tmp_path)
+    index.write_text(json.dumps({"weight_map": {"a": first, "b": first, "c": second}}))
+    digest = canary._snapshot(tmp_path)[1]
+    (tmp_path / second).write_bytes(b"changed")
+    assert canary._snapshot(tmp_path)[1] != digest
+    (tmp_path / second).unlink()
+    with pytest.raises(FileNotFoundError):
+        canary._snapshot(tmp_path)
+
+    excluded = ".cache/huggingface/download/part-2.safetensors"
+    (tmp_path / excluded).parent.mkdir(parents=True)
+    (tmp_path / excluded).write_bytes(b"exists but excluded from hash")
+    index.write_text(json.dumps({"weight_map": {"a": first, "b": excluded}}))
+    with pytest.raises(FileNotFoundError):
+        canary._snapshot(tmp_path)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -553,8 +677,7 @@ def test_nvml_phase_boundaries_are_synchronized_and_contribute_to_peak(monkeypat
     }
 
 
-@pytest.mark.parametrize("scaled", [True, False])
-def test_checkpoint_roundtrip_and_deterministic_next_update(tmp_path, monkeypatch, scaled):
+def _checkpoint_inputs(scaled=True):
     model = torch.nn.Linear(4, 3)
     trainable = dict(model.named_parameters())
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
@@ -566,6 +689,12 @@ def test_checkpoint_roundtrip_and_deterministic_next_update(tmp_path, monkeypatc
 
     scaler.scale(score(sequence).sum()).backward()
     canary._optimizer_step(trainable, optimizer, scaler)
+    return model, trainable, optimizer, scaler, score, sequence
+
+
+@pytest.mark.parametrize("scaled", [True, False])
+def test_checkpoint_roundtrip_and_deterministic_next_update(tmp_path, monkeypatch, scaled):
+    model, trainable, optimizer, scaler, score, sequence = _checkpoint_inputs(scaled)
     scales = []
     load = scaler.load_state_dict
 
@@ -583,6 +712,64 @@ def test_checkpoint_roundtrip_and_deterministic_next_update(tmp_path, monkeypatc
     monkeypatch.setattr(optimizer, "load_state_dict", lambda state: None)
     with pytest.raises(AssertionError):
         canary._check_checkpoint(model, trainable, optimizer, scaler, score, sequence, temp_dir=tmp_path)
+
+
+def test_checkpoint_restore_requires_exact_moments(tmp_path, monkeypatch):
+    inputs = _checkpoint_inputs()
+    optimizer = inputs[2]
+    load = optimizer.load_state_dict
+
+    def imprecise_restore(state):
+        load(state)
+        next(iter(optimizer.state.values()))["exp_avg"].add_(5e-7)
+
+    monkeypatch.setattr(optimizer, "load_state_dict", imprecise_restore)
+    with pytest.raises(AssertionError):
+        canary._check_checkpoint(*inputs, temp_dir=tmp_path)
+
+
+@pytest.mark.parametrize("field,change,accepted", [
+    ("weight", 5e-7, True), ("exp_avg", 5e-7, True), ("exp_avg_sq", 5e-7, True),
+    ("weight", 1e-3, False), ("exp_avg", 1e-3, False),
+    ("step", 1e-5, False), ("counter", 1, False), ("float_counter", 1.0, False), ("lr", 1e-7, False), ("scale", 1e-5, False),
+    ("param_id", False, False), ("maximize", 0, False),
+])
+def test_checkpoint_only_tolerates_roundoff_in_post_step_weights_and_moments(
+        tmp_path, monkeypatch, field, change, accepted):
+    inputs = _checkpoint_inputs()
+    step = canary._optimizer_step
+    calls = 0
+
+    def perturb_restart(trainable, optimizer, scaler):
+        nonlocal calls
+        result = step(trainable, optimizer, scaler)
+        calls += 1
+        state = optimizer.state[trainable["weight"]]
+        state["counter"] = torch.tensor(100_000)
+        state["float_counter"] = torch.tensor(100_000.0)
+        if calls == 2:
+            if field == "lr":
+                optimizer.param_groups[0]["lr"] += change
+            elif field == "maximize":
+                optimizer.param_groups[0]["maximize"] = change
+            elif field == "param_id":
+                def replace_key(_, checkpoint):
+                    params = checkpoint["state"]
+                    params[change] = params.pop(0)
+
+                optimizer.register_state_dict_post_hook(replace_key)
+            elif field == "scale":
+                scaler.load_state_dict({**scaler.state_dict(), "scale": scaler.get_scale() + change})
+            elif field == "weight":
+                trainable[field].detach().add_(change)
+            else:
+                state[field].add_(change)
+        return result
+
+    monkeypatch.setattr(canary, "_optimizer_step", perturb_restart)
+    with nullcontext() if accepted else pytest.raises(AssertionError):
+        canary._check_checkpoint(*inputs, temp_dir=tmp_path)
+    assert calls == 2
 
 
 def test_grad_scaler_transient_overflow_then_finite_update_and_bf16_strictness():
@@ -657,3 +844,18 @@ def test_training_loop_reports_overflow_and_requires_a_measured_update(monkeypat
     assert phases == ["after_load"] + ["after_decode", "after_ref", "after_backward", "after_step"] * 3
     assert report["iterations"][1]["grad_norm_before_clip"] is None
     json.dumps(report, allow_nan=False)
+
+
+def test_snapshot_always_validates_safetensors_index_even_with_pytorch_bin(tmp_path):
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "pytorch_model.bin").write_bytes(b"bin")
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"w": ".cache/huggingface/download/shard.safetensors"}}),
+        encoding="utf-8",
+    )
+    shard = tmp_path / ".cache/huggingface/download/shard.safetensors"
+    shard.parent.mkdir(parents=True)
+    shard.write_bytes(b"hidden")
+    with pytest.raises(FileNotFoundError, match="Missing model shards"):
+        canary._snapshot(tmp_path)

@@ -222,6 +222,15 @@ def _eligible(node: EpistemicNode) -> bool:
             and node.evidence_kind in (EvidenceKind.PROVED, EvidenceKind.BOUNDED_PASS))
 
 
+_NEGATIVE_PRIORITY = {"suspension": 1, "revocation": 2, "refutation": 3}
+
+
+def _record_negative(negative, key, kind):
+    """Retain the strongest verified finding for each certificate version."""
+    if key not in negative or _NEGATIVE_PRIORITY[kind] > _NEGATIVE_PRIORITY[negative[key]]:
+        negative[key] = kind
+
+
 class HegelKernel:
     """Trusted methods take private IDs. The wire executor takes public handles.
 
@@ -476,8 +485,7 @@ class HegelKernel:
         evidence = EvidenceKind.DISPROVED if kind == "refutation" else EvidenceKind.UNKNOWN
         self.journal._append(kind, key, version, verified=True, payload=witness,
                              node=node, evidence_kind=evidence, backend=backend)
-        if self._negative.get((key, version)) != "refutation":
-            self._negative[key, version] = kind
+        _record_negative(self._negative, (key, version), kind)
         self._refresh({key}, self.edges)
 
     def record_verified_contradiction(self, node: EpistemicNode, witness, *, backend=None):
@@ -548,6 +556,11 @@ class HegelKernel:
     def revoke(self, target_id: str, reason: str = ""):
         self._require_active()
         self._negate(self._nodes[target_id], "revocation", reason)
+
+    def suspend(self, target_id: str, reason: Any = ""):
+        """Quarantine a certificate pending verified repair of its premises."""
+        self._require_active()
+        self._negate(self._nodes[target_id], "suspension", reason)
 
     def invalidate_blanket(self, target_id: str, limit: int = 6):
         self._require_active()
@@ -656,9 +669,8 @@ class HegelKernel:
             elif version is not None and entry.kind != "certification":
                 if archive[key].binding != entry.binding:
                     raise ValueError("Evidence refers to a different artifact")
-            if entry.kind in ("refutation", "revocation") and entry.verified:
-                if negative.get(key) != "refutation":
-                    negative[key] = entry.kind
+            if entry.kind in _NEGATIVE_PRIORITY and entry.verified:
+                _record_negative(negative, key, entry.kind)
             elif entry.kind == "edges":
                 extra = entry.payload
             elif entry.kind == "begin":
@@ -926,14 +938,14 @@ class HegelKernel:
     def _renew_dependents(self, original):
         """Issue fresh proofs for the replayed domain DAG in premise order.
 
-        Only certificates pinned to the changed chain can advance. Never
-        resurrect an independently refuted node or repair an unrelated stale pin.
+        Only certificates pinned to the changed chain can advance. A suspension
+        permits a fresh proof, while revocations and refutations block renewal.
         """
         changed = {original.node_id: original.version}
         domain_nodes = {n.node_id for n in self._initial}
         pending = {name for name, node in self._definitions.items()
                    if name in domain_nodes and name not in changed and _eligible(node)
-                   and (name, node.version) not in self._negative}
+                   and self._negative.get((name, node.version)) in (None, "suspension")}
         while pending:
             ready = {name for name in pending if not (pending & self._bindings[name].keys())}
             if not ready:

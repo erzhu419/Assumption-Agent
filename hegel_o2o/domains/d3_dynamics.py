@@ -181,13 +181,17 @@ class D3Dynamics(DomainAdapter):
         key = tuple(nodes[k].binding for k in (_LAW, _SENSOR, _JOINT))
         trials = self._paid_trials.setdefault(key, {})
         with self.kernel.probe_case(nodes[_LAW], (trial,)):
-            # Check totality even before there is enough evidence to localize a shift.
-            self._predict(nodes[_LAW].artifact, trial)
+            predicted = self._predict(nodes[_LAW].artifact, trial) + nodes[_SENSOR].artifact
             trials[name] = trial
             paid = tuple(trials[k] for k in self.probe_names if k in trials)
             complete = len(paid) == len(self.probe_names)
             if complete or len({t.lag for t in paid}) >= 2:
                 self._assess(nodes, paid)
+            elif predicted != trial.observed:
+                pins = self.kernel.proof_bindings[_JOINT]
+                if (pins.get(_LAW) == nodes[_LAW].version
+                        and pins.get(_SENSOR) == nodes[_SENSOR].version):
+                    self.kernel.suspend(_JOINT, trial)
             else:
                 self.kernel.record_verdict(nodes[_JOINT], EvidenceKind.FINITE_WITNESS, trial)
             if complete:
@@ -203,8 +207,6 @@ class D3Dynamics(DomainAdapter):
                     type(v) in (int, F) and max(v.numerator.bit_length(), v.denominator.bit_length()) <= 64
                     for v in row) for row in trials)):
             raise ValueError("Invalid intervention sequence")
-        if any(row[:3] != self._intervention(name) for row, name in zip(trials, self.probe_names)):
-            raise ValueError("Out-of-scope intervention")
         return tuple(Experiment(*map(exact, row)) for row in trials)
 
     @staticmethod
@@ -224,9 +226,12 @@ class D3Dynamics(DomainAdapter):
         return {"sensor": _SENSOR, "mechanism": _LAW}.get(diagnose(trials), _JOINT)
 
     def _check_witness(self, target, witness):
+        # Scope depends on the hidden regime and must only be checked after billing.
+        if len(witness) != len(self.probe_names):
+            return False
         names = {self._intervention(name): name for name in self.probe_names}
         for t in witness:
-            name = names.get((t.previous, t.x, t.action))
+            name = names.pop((t.previous, t.x, t.action), None)
             if name is None or self._trial(name) != t:
                 return False
         return self._matches_failure(target, witness)
@@ -305,12 +310,17 @@ class D3Dynamics(DomainAdapter):
         def inputs(trial):
             return {"x": trial.x, "a": trial.action, "prev_state": {"prev_x": trial.previous}}
 
+        mandatory = tuple(self._trial(name) for name in self.probe_names)
         trials = tuple(t for witness in witnesses for t in witness)
         paid = tuple(t for case in probes for t in case)
         program = candidate.artifact
+        if not isinstance(program, SchemaAST):
+            return False
         if not schema_fixture().verify_live(program, tuple(map(inputs, trials)),
                                             previous=original.artifact, mode=candidate.mode,
                                             probes=tuple(map(inputs, paid))):
+            return False
+        if any(self._predict(program, t) + nodes[_SENSOR].artifact != t.observed for t in mandatory):
             return False
         clients = self._clients((o for o in obligations if not o.untouched_sentinel), program, nodes)
         if not all(clients.values()):
@@ -318,7 +328,7 @@ class D3Dynamics(DomainAdapter):
         # A one-step table can pass the initial pair while failing on its own history.
         prediction = StatePredictor(program)
         truth = NonlinearDynamics(self._model.beta, self._model.sensor_bias)
-        for trial in dict.fromkeys(trials + paid):
+        for trial in dict.fromkeys(mandatory + trials + paid):
             prediction.reset(trial.x, trial.previous)
             truth.reset(trial.previous, trial.x)
             for action in (trial.action, 1, -1):
