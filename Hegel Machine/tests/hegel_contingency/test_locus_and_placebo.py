@@ -663,6 +663,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(indexed[1], files[0])
         self.assertEqual(indexed["BV1Pb4y197kN"], files[0])
         self.assertEqual(indexed["BV115411L7JA"], files[1])
+        self.assertEqual(cli._bvid({"clip_id": "BV12PLg65EPe:0001"}), "BV12PLg65EPe")
         with patch.object(Path, "glob", return_value=[Path("unrecognized_clip.mp4")]):
             with self.assertRaisesRegex(ValueError, "unrecognized episode"):
                 cli.episode_paths("mp4")

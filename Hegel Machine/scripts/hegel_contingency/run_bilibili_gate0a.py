@@ -90,7 +90,7 @@ def _episode_number(episode):
 
 def _bvid(row):
     """G5a can carry the case-sensitive BVID separately or in the media/record name."""
-    for key in ("bvid", "BVID", "episode", "record_id"):
+    for key in ("bvid", "BVID", "clip_id", "episode", "record_id"):
         match = _BVID.search(str(row.get(key, "")))
         if match:
             return match[0]
