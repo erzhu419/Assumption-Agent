@@ -1082,6 +1082,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     if hasattr(world, "get_spectator") and route_points:
         ax, ay, az = route_points[len(route_points) // 2]
         sx, sy, sz = route_points[0]
+        ex, ey, ez = route_points[-1]
         spec = world.get_spectator()
         need_move = True
         if hasattr(spec, "get_location"):
@@ -1106,12 +1107,14 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
                 if hasattr(world, "ground_projection"):
                     mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
                     start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
-                    for _ in range(60):
+                    end_loc = api.Location(x=float(ex), y=float(ey), z=float(ez) + 2.)
+                    for _ in range(240):
                         if (world.ground_projection(mid_loc, 10.) is not None
-                                and world.ground_projection(start_loc, 10.) is not None):
+                                and world.ground_projection(start_loc, 10.) is not None
+                                and world.ground_projection(end_loc, 10.) is not None):
                             break
                         world.wait_for_tick()
-                        time.sleep(.05)
+                        time.sleep(.1)
                     for _ in range(5):
                         world.wait_for_tick()
         empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
