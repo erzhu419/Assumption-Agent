@@ -1073,46 +1073,51 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
                         lane_width=w)
         for (x, y, z), (p, h, r), w in zip(samples("route"), samples("rotations"), samples("lane_widths"))
     ]
-    # Stream LargeMap tiles around the corridor midpoint BEFORE checking empty-road
-    # triggers or spawning actors. Use Bench2Drive's verified 650 m streaming radius
-    # to avoid RenderThread stalls on Town12/Town13 while covering the full corridor.
+    # Anchor LargeMap streaming steadily to the corridor midpoint with
+    # spectator_as_ego=True and 650 m radius (covering the entire 175 m corridor
+    # without ever toggling spectator_as_ego or unloading tiles between episodes).
     route_points = samples("route")
     empty_ray_origin = (0., 0.)
+    key = (root["town"], root.get("corridor_uid", root.get("root_id")))
     if hasattr(world, "get_spectator") and route_points:
-        mid_settings = world.get_settings()
-        if isinstance(getattr(mid_settings, "spectator_as_ego", None), bool):
-            mid_settings.spectator_as_ego = True
-        if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
-            mid_settings.tile_stream_distance = 650.
-        if isinstance(getattr(mid_settings, "actor_active_distance", None), (int, float)):
-            mid_settings.actor_active_distance = 650.
-        world.apply_settings(mid_settings)
         ax, ay, az = route_points[len(route_points) // 2]
-        world.get_spectator().set_transform(api.Transform(
-            api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
         sx, sy, sz = route_points[0]
-        if hasattr(world, "wait_for_tick"):
-            for _ in range(5):
-                world.wait_for_tick()
-            # On LargeMaps (Town12/Town13), wait until UE4 streams in the road
-            # collision mesh at both midpoint and start before spawning ego.
-            if hasattr(world, "ground_projection"):
-                mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
-                start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
-                for _ in range(60):
-                    if (world.ground_projection(mid_loc, 10.) is not None
-                            and world.ground_projection(start_loc, 10.) is not None):
-                        break
-                    world.wait_for_tick()
-                    time.sleep(.05)
-                # Allow 5 extra async ticks for PhysX mesh cooking to finish cleanly.
+        spec = world.get_spectator()
+        need_move = True
+        if hasattr(spec, "get_location"):
+            sloc = spec.get_location()
+            if (all(isinstance(getattr(sloc, k, None), (int, float)) for k in ("x", "y"))
+                    and math.hypot(sloc.x - float(ax), sloc.y - float(ay)) < 5.):
+                need_move = False
+        if need_move:
+            mid_settings = world.get_settings()
+            if isinstance(getattr(mid_settings, "spectator_as_ego", None), bool):
+                mid_settings.spectator_as_ego = True
+            if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
+                mid_settings.tile_stream_distance = 650.
+            if isinstance(getattr(mid_settings, "actor_active_distance", None), (int, float)):
+                mid_settings.actor_active_distance = 650.
+            world.apply_settings(mid_settings)
+            spec.set_transform(api.Transform(
+                api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
+            if hasattr(world, "wait_for_tick"):
                 for _ in range(5):
                     world.wait_for_tick()
+                if hasattr(world, "ground_projection"):
+                    mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
+                    start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
+                    for _ in range(60):
+                        if (world.ground_projection(mid_loc, 10.) is not None
+                                and world.ground_projection(start_loc, 10.) is not None):
+                            break
+                        world.wait_for_tick()
+                        time.sleep(.05)
+                    for _ in range(5):
+                        world.wait_for_tick()
         empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
             api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
     # Depth proof on the empty map before spawning actors. Episode.sight retains
     # unassigned NONE hits and third parties as opaque, logging all raw_hits.
-    key = (root["town"], root.get("corridor_uid", root.get("root_id")))
     if transparent_cache is None or key not in transparent_cache:
         triggers = fixtures.verify_corridor_transparent_triggers(
             api, world, path, root["sign"], ray_origin=empty_ray_origin)
@@ -1139,7 +1144,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     if isinstance(getattr(settings, "deterministic_ragdolls", None), bool):
         settings.deterministic_ragdolls = True
     if isinstance(getattr(settings, "spectator_as_ego", None), bool):
-        settings.spectator_as_ego = False
+        settings.spectator_as_ego = True
     if isinstance(getattr(settings, "tile_stream_distance", None), (int, float)):
         settings.tile_stream_distance = 650.
     if isinstance(getattr(settings, "actor_active_distance", None), (int, float)):
@@ -1158,11 +1163,6 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
             e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
         finally:
-            # Keep LargeMap tiles anchored to the spectator before destroying hero.
-            if isinstance(getattr(settings, "spectator_as_ego", None), bool):
-                keep = world.get_settings()
-                keep.spectator_as_ego = True
-                world.apply_settings(keep)
             e.close()
     finally:
         try:
