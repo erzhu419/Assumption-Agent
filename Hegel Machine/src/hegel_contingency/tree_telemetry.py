@@ -1,0 +1,333 @@
+"""CARLA evaluator records. Only the decision record contains policy telemetry.
+
+This module is also loaded by Python 3.8. Keep worker-only imports out of it.
+Builders accept matrix rows or the corresponding fields as keyword arguments.
+Missing optional measurements stay null, including tree data on legacy arms.
+"""
+from copy import deepcopy
+from math import ceil, fsum, inf, isfinite
+from uuid import uuid4
+
+from .ipc_protocol import make_packet_digest
+
+
+HZ = 20
+DT = 1. / HZ
+JOIN_KEYS = ("episode_uid", "attempt_uid", "family_uid", "corridor_uid", "variant_uid", "twin_uid")
+_COMPONENTS = ("revision", "policy", "tree", "parent", "prior", "support", "feature_catalog",
+               "follower_model", "source_manifest")
+_DECISION_FIELDS = (
+    "history_ready", "history_valid_count", "node_path", "leaf_uid", "owner_leaf", "route_status", "mask",
+    "trigger_status", "w_wait_full", "rear_margin_m", "emergency_active",
+    "diagnostic_scope", "j_base", "j_imm", "j_000", "j_025", "j_050", "vop_b0", "vop_d",
+    "front_prior_score", "raw_shrinkage", "hard_stop_rear_gap_m", "rear_feasible",
+    "u_base", "u_proposed", "u_selected", "u_applied", "arbitration_reason", "plan_ms",
+    "observation_digest", "controller_memory_digest", "decision_state_digest",
+    "front_history_digest", "trace_digest", "guard_state", "trigger_activate",
+    "trigger_reason", "selected_contract_id", "phase",
+)
+_OUTCOME_FIELDS = (
+    "launch_frame", "first_los_frame", "ego_brake_frame", "rear_brake_frame", "rear_stop_frame",
+    "prehistory_ready_frame", "min_rear_gap_m", "follower_cohort", "follower_tracking_ok",
+    "rear_response_delay_s", "rear_speed_error_mps", "rear_prebrake_error_mps",
+    "posted_speed_limit_mps", "controller_speed_limit_mps", "completed", "script_executed",
+    "timeout", "legal", "progress_m", "peak_decel_mps2", "peak_jerk_mps3", "status", "safe", "error",
+)
+
+
+def _first(key, *sources):
+    return next((source[key] for source in sources if key in source), None)
+
+
+def _join(manifest):
+    ids = {key: manifest[key] for key in JOIN_KEYS}
+    if not all(isinstance(value, str) and value.strip() for value in ids.values()):
+        raise ValueError("expected six nonempty telemetry identifiers")
+    return ids
+
+
+def build_episode_manifest(row=None, *, attempt_uid=None, track="S", **fields):
+    """Bind a logical run to its inputs. Generate a fresh attempt ID on each retry.
+
+    Prefer the crossed manifest's existing lineage. On legacy roots derive it
+    from geometry and mechanism, independently of arm, timing, regime and result.
+    """
+    row = dict(row or {}, **fields)
+    root, run, seal = row.get("root", {}), row.get("run", {}), row.get("seal", {})
+    settings = seal.get("settings", run.get("config", {}))
+    sources = (row, root, seal, settings, run)
+    manifest = dict(schema="hc-episode-manifest/1", track=row.get("track", track),
+                    code_commit=seal.get("code_commit"))
+    for key in ("mechanism", "regime", "timing", "seed", "arm", "partition", "follower_cohort",
+                "prehistory_s", "library_version", "rear_mode", "clean_projection", "action_consistent"):
+        manifest[key] = _first(key, *sources)
+    for component in _COMPONENTS:
+        key = component + "_digest"
+        manifest[key] = _first(key, *sources) or _first(component + "_sha256", *sources)
+    if manifest["revision_digest"] is None:
+        manifest["revision_digest"] = manifest["code_commit"]
+    if manifest["policy_digest"] is None and seal:
+        manifest["policy_digest"] = make_packet_digest(seal)
+    hashes = seal.get("sources", {})
+    if manifest["follower_model_digest"] is None and "follower_control" in run:
+        model = {key: value for key, value in settings.items() if key.startswith("follower_")}
+        model.update(follower_control=run["follower_control"], cohort=manifest["follower_cohort"],
+                     source=hashes.get("run_carla_dev12_matrix.py"),
+                     response_delay_s=run.get("follower_response_delay_s"))
+        manifest["follower_model_digest"] = make_packet_digest(model)
+    if manifest["feature_catalog_digest"] is None:
+        manifest["feature_catalog_digest"] = hashes.get("tree_schema.py", hashes.get("locus_features.py"))
+
+    geometry = dict(town=root.get("town"), route=root.get("route"), sign=root.get("sign"))
+    if geometry["route"] is None:
+        geometry["root_id"] = _first("root_id", row, root)
+    corridor = _first("corridor_uid", row, root) or make_packet_digest(geometry)
+    family = _first("family_uid", row, root) or make_packet_digest(dict(corridor=corridor))
+    variant = _first("variant_uid", row, root) or make_packet_digest(
+        dict(corridor=corridor, mechanism=manifest["mechanism"], variant=root.get("variant")))
+    twin = _first("twin_uid", row, root) or make_packet_digest(dict(variant=variant))
+    manifest.update(family_uid=family, corridor_uid=corridor, variant_uid=variant, twin_uid=twin)
+    manifest["episode_uid"] = row.get("episode_uid") or make_packet_digest(manifest)
+    if attempt_uid is None:
+        attempt_uid = row.get("attempt_uid", uuid4().hex)
+    manifest["attempt_uid"] = attempt_uid
+    _join(manifest)
+    return manifest
+
+
+class DiagnosticAnchorTracker:
+    """Track first occurrences and recovery transitions within one ordered attempt."""
+
+    def __init__(self):
+        self._attempt = None
+        self._last_ns = -1
+        self._seen = set()
+        self._recovering = False
+
+    def mark(self, decision, *, b0_applied=None):
+        attempt = decision["attempt_uid"]
+        if self._attempt is not None and attempt != self._attempt:
+            raise ValueError("use a new anchor tracker for each attempt")
+        if decision["decision_ns"] <= self._last_ns:
+            raise ValueError("expected strictly increasing decision times")
+        self._attempt, self._last_ns = attempt, decision["decision_ns"]
+        phase, reason = decision["phase"], decision["arbitration_reason"]
+        base, proposed, applied = (decision[key] for key in ("u_base", "u_proposed", "u_applied"))
+        veto = phase == "PHYSICAL_FALLBACK" or reason in (
+            "rear_gap_reject", "side_blocked", "physical_veto", "physical_override")
+        candidates = (
+            ("first_leaf_entry", decision["leaf_uid"] is not None),
+            ("first_guard_activation", decision["guard_state"] == "ACTIVE"),
+            ("first_trigger_crossing", decision["trigger_activate"] is True),
+            ("first_non_base_proposal", base is not None and proposed is not None and proposed != base),
+            ("first_divergence_from_b0", b0_applied is not None and applied is not None
+             and applied != b0_applied),
+            ("first_physical_veto", veto),
+            ("first_emergency_brake", decision["emergency_active"] is True or
+             applied is not None and applied.get("brake") == 1.),
+        )
+        reasons = [key for key, active in candidates if active and key not in self._seen]
+        self._seen.update(reasons)
+        recovering = phase == "RECOVERING" or reason == "recovery_handoff"
+        if recovering != self._recovering:
+            reasons.append("recovery_start" if recovering else "recovery_end")
+        self._recovering = recovering
+        return reasons
+
+
+def build_decision_sidecar(manifest, tick=None, tracker=None, *, b0_applied=None, full_bank=None,
+                           **fields):
+    """Project a feedback tick onto an allowlist, excluding evaluator truth.
+
+    Reuse one tracker per attempt. Pass the aligned applied B0 command when
+    available. A requested base command alone cannot establish divergence.
+    """
+    tick = dict(tick or {}, **fields)
+    receipt, observation = tick.get("receipt", {}), tick.get("observation", {})
+    ns = _first("decision_ns", observation, tick)
+    if type(ns) is not int or ns < 0:
+        raise ValueError("missing or invalid decision_ns")
+    decision = dict(_join(manifest), schema="hc-decision/1", frame=tick.get("frame"),
+                    decision_ns=ns, tick=ns // 50_000_000)
+    for key in _DECISION_FIELDS:
+        decision[key] = deepcopy(_first(key, receipt, tick))
+    if decision["history_ready"] is None and manifest.get("prehistory_s") is not None:
+        decision["history_ready"] = ns >= round(manifest["prehistory_s"] * 1e9)
+    # The root leaf has an empty path. UNKNOWN stops at an internal node.
+    if (decision["leaf_uid"] is None and decision["node_path"] is not None
+            and decision["route_status"] in ("PASS", "REQUEST") and manifest.get("tree_digest")):
+        decision["leaf_uid"] = make_packet_digest([manifest["tree_digest"], decision["node_path"]])
+    if decision["hard_stop_rear_gap_m"] is None:
+        decision["hard_stop_rear_gap_m"] = receipt.get("rear_min_gap_m")
+    if tracker is None:
+        tracker = DiagnosticAnchorTracker()
+    reasons = tracker.mark(decision, b0_applied=b0_applied)
+    decision.update(is_diagnostic_anchor=bool(reasons), anchor_reasons=reasons)
+    if reasons:
+        if full_bank is None:
+            full_bank = _first("full_bank", receipt, tick)
+        decision["full_bank"] = deepcopy(full_bank)
+    return decision
+
+
+def _finite_row_value(value):
+    """Encode unbounded margins and interval endpoints as JSON null."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_finite_row_value(item) for item in value]
+    return float(value) if isfinite(value) else None
+
+
+def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor):
+    """Offline supplement for a Python 3.10+ worker. Never load a prior here.
+
+    The mask and j_imm cover admitted preventive contracts starting immediately.
+    V3's nested j_000 also admits waiting and the base or mitigation slot. B0
+    and heuristic arms have no runtime lattice, so label their reference grid
+    separately. The original worker receipt remains authoritative for VoP.
+    """
+    from dataclasses import fields, replace
+    from . import contingency_arms as arms
+    from .lattice import BASE, DELAYS, GRID, build_nested_delay_library
+    from .track_s import TrackSConfig, TrackSObservation
+
+    arm = receipt.get("arm", config.get("arm"))
+    if arm not in arms.ALL_ARMS or config.get("arm", arm) != arm:
+        raise ValueError("expected a matching worker arm")
+    arm = getattr(arms, "_ALIASES", {}).get(arm, arm)
+    v2 = config.get("library_version") == "v2"
+    conditioned = config.get("rear_mode") == "candidate_conditioned"
+    monitor = (v2 or conditioned or arm == "B0_emg" or config.get("action_consistent")
+               or config.get("clean_projection") or config.get("require_full_history"))
+    params = TrackSConfig(**{f.name: config[f.name] for f in fields(TrackSConfig) if f.name in config})
+    previous = None if previous_step is None else TrackSObservation.from_step(previous_step)
+    obs = TrackSObservation.from_step(step, last_ns=previous.decision_ns if previous else -1)
+    options = dict(follower_tail=config.get("follower_tail", False), previous=previous)
+    if conditioned:
+        options["rear_mode"] = "candidate_conditioned"
+    scene = arms.observation_to_scene_geometry(obs, params, **options)
+    if scene is None:
+        result = dict(diagnostic_scope="no_locus", mask=[], j_base=None, j_imm=None,
+                      j_000=None, j_025=None, j_050=None)
+        if is_anchor:
+            result["full_bank"] = dict(diagnostic_scope=result["diagnostic_scope"], evaluations=[],
+                                       pools={str(delay): {} for delay in DELAYS})
+        return result
+
+    if arm in arms._NO_REAR and not conditioned:
+        scene = replace(scene, rear=None)
+    grid = arms.GRID_V2 if v2 else GRID
+    contracts = arms._LONGITUDINAL if arm in ("B4a", "B4b") else grid
+    library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward")
+    library = arms._side_filtered(library, obs, ego=scene.ego) if monitor else arms._side_filtered(library, obs)
+    weighted = "j_base" in receipt or arm in arms._GUARDED + arms._UNGUARDED_G6
+    if weighted:
+        pools, base = library.weighted_pools(receipt["front_prior_score"])
+    else:
+        pools, base = library.pools, library.base_utility
+    now = pools[0.]
+    immediate = [now[r.policy_id] for r in library.evaluations
+                 if r.delay_s == 0. and r.contract_id != BASE and r.policy_id in now]
+    best = {d: max(u for _, u in pool.values()) for d, pool in pools.items()}
+    reference = arm in ("B0", "B0_emg") or arm in arms._HEURISTIC and not config.get("action_consistent")
+    scope = "reference_grid" if reference else "lattice_replay"
+    result = dict(diagnostic_scope=scope, mask=[q for q, _ in immediate], j_base=base,
+                  j_imm=max((u for _, u in immediate), default=None),
+                  j_000=best[0.], j_025=best[.25], j_050=best[.5])
+    if is_anchor:
+        evaluations = []
+        for row in library.evaluations:
+            item = {k: _finite_row_value(v) for k, v in row._asdict().items()}
+            item["status"] = row.status.value
+            item["admitted_delays_s"] = [d for d in DELAYS if row.policy_id in pools[d]]
+            evaluations.append(item)
+        # Keep mitigation distinct from the infeasible base evaluation.
+        admission = {str(d): {key: utility for key, (_, utility) in pools[d].items()}
+                     for d in DELAYS}
+        prior = _finite_row_value(receipt.get("front_prior_score"))
+        result["full_bank"] = dict(diagnostic_scope=scope, complete=bool(library.complete),
+                                   weighted=weighted, front_prior_score=prior,
+                                   evaluations=evaluations, pools=admission)
+    return result
+
+
+def reference_motion(run):
+    """Return post-prehistory ego (acceleration, speed) pairs on the reference clock."""
+    seconds = run.get("prehistory_s", 0.)
+    if not isfinite(seconds) or seconds < 0.:
+        raise ValueError("invalid prehistory_s")
+    start = ceil(seconds * HZ - 1e-9)
+    return [(ego["accel_mps2"], ego["speed_mps"]) for ego in
+            (d["observation"]["ego"] for d in run.get("decisions", ())[start:])]
+
+
+def compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=87):
+    """Compare two 20 Hz (acceleration, speed) traces over a fixed reference span.
+
+    Hold the last B0 speed if its trace ends. Charge each missing trial tick
+    the full reference distance with a 1 m/s floor, even at a stopped B0.
+    Only paired accelerations can establish nuisance events. Flag censoring
+    explicitly when the event count is a lower bound.
+    """
+    if type(horizon_ticks) is not int or horizon_ticks < 1:
+        raise ValueError("horizon_ticks must be a positive integer")
+    base, trial = base_motion[:horizon_ticks], trial_motion[:horizon_ticks]
+    for motion in (base, trial):
+        for a, v in motion:
+            if not isfinite(a) or not isfinite(v) or v < 0.:
+                raise ValueError("invalid acceleration or speed")
+    common = min(len(base), len(trial))
+    streak = count = 0
+    last_end = -inf
+    base_v = 0.
+    deficits = []
+    for i in range(horizon_ticks):
+        if i < len(base):
+            base_a, base_v = base[i]
+        if i >= len(trial):
+            deficits.append(max(1., base_v) * DT)
+            continue
+        a, v = trial[i]
+        deficits.append(max(0., base_v - v) * DT)
+        if i >= common:
+            continue
+        streak = streak + 1 if base_a - a >= 1. else 0
+        if streak >= round(.3 / DT):
+            if streak == round(.3 / DT) and (i - streak - last_end) * DT >= 1.:
+                count += 1
+            last_end = i
+    return dict(nuisance_events=count, nuisance_censored=common < horizon_ticks,
+                speed_deficit_m=fsum(deficits), observed_speed_deficit_m=fsum(deficits[:common]),
+                imputed_speed_deficit_m=fsum(deficits[common:len(trial)]),
+                noncompletion_penalty_m=fsum(deficits[len(trial):]),
+                common_seconds=common / HZ, horizon_ticks=horizon_ticks, horizon_seconds=horizon_ticks / HZ,
+                missing_base_ticks=horizon_ticks - len(base),
+                missing_trial_ticks=horizon_ticks - len(trial))
+
+
+def build_outcome_sidecar(manifest, row=None, *, base_motion=None, trial_motion=None,
+                          horizon_ticks=87, **fields):
+    """Record evaluator facts after collision drain, even on a failed attempt."""
+    row = dict(row or {}, **fields)
+    run, metrics = row.get("run", {}), row.get("metrics", {})
+    timeline = run.get("timeline", row.get("timeline", {}))
+    outcome = dict(_join(manifest), schema="hc-outcome/1")
+    for key in _OUTCOME_FIELDS:
+        outcome[key] = _first(key, row, metrics, timeline, run, manifest)
+    contacts = run.get("collisions", row.get("raw_contacts", row.get("collisions", [])))
+    outcome["raw_contacts"] = deepcopy(contacts)
+    outcome["raw_contact_count"] = len(contacts)
+    outcome["raw_contact_harm"] = bool(contacts)
+    if contacts:
+        outcome["safe"] = False
+    if outcome["controller_speed_limit_mps"] is None and run.get("decisions"):
+        ego = run["decisions"][0].get("observation", {}).get("ego", {})
+        outcome["controller_speed_limit_mps"] = ego.get("speed_limit_mps")
+    outcome["fixed_horizon_burden"] = None
+    if base_motion is not None:
+        if trial_motion is None:
+            trial_motion = reference_motion(run)
+        outcome["fixed_horizon_burden"] = compute_fixed_horizon_burden(
+            base_motion, trial_motion, horizon_ticks)
+    return outcome

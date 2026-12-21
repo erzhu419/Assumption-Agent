@@ -27,28 +27,45 @@ from .firewall import assert_no_forbidden_eval_path
 from .guard import ManeuverPhase, RegularizedKnowledgeGuard, SupportRegion
 from .ipc_protocol import SCHEMA_VERSION, decode_msg, encode_msg, validate_request
 from .lattice import (
-    BASE, GRID, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary, OccluderBox,
+    BASE, GRID, GRID_V2, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary, OccluderBox,
     PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
+    evaluate_backward_library,
 )
 from .locus_features import (
-    B3ResidualModel, extract_causal_locus_tensor, track_s_history_to_frames,
+    B3ResidualModel, bind_front_history, extract_causal_locus_tensor, track_s_history_to_frames,
 )
 from .receipts import CommandReceipt, canonical_digest
 from .track_s import (
     DT, FrontPriorModel, PolicyWorkerServer, TrackSConfig, TrackSContingencyExecutor,
     TrackSObservation, TrackSPlanner, _clip, _pursuit,
 )
-from .triggers import ARMS, TriggerInputs, TriggerThresholds, evaluate_trigger
+from .triggers import (
+    ARMS, TriggerInputs, TriggerThresholds, evaluate_action_consistent_trigger, evaluate_trigger,
+)
 
 
-ALL_ARMS = ("B0", "B1", "B1+", "B2", "B3", "Bsim", "B4a", "B4b",
-            "B4c", "B5", "Bforward", "Bretrieval") + ARMS
-_GUARDED = ("G6", "Bforward", "Bretrieval", "Bsim")
+_ALIASES = {"B3_fixture_rule": "B3", "Bsim_fixture": "Bsim", "Bretrieval_fixture": "Bretrieval"}
+
+
+class _ArmRegistry(tuple):
+    """Iteration preserves the frozen Day-1 panel. Membership includes opt-in arms."""
+
+    @property
+    def names(self):
+        return tuple(self) + ("B0_emg", "HEGEL_TREE", *_ALIASES)
+
+    def __contains__(self, arm):
+        return arm in self.names
+
+
+ALL_ARMS = _ArmRegistry(("B0", "B1", "B1+", "B2", "B3", "Bsim", "B4a", "B4b",
+                         "B4c", "B5", "Bforward", "Bretrieval") + ARMS)
+_GUARDED = ("G6", "Bforward", "Bretrieval", "Bsim", "HEGEL_TREE")
 _HEURISTIC = ("B1", "B1+", "B2", "B3")
 _UNGUARDED_G6 = ("B4a", "B4b", "B4c")
 _NO_REAR = ("B4a", "B4c")
 _LONGITUDINAL = tuple(q for q in GRID if q.lateral == 0.)
-_GRID = {q.contract_id: q for q in GRID}
+_GRID = {q.contract_id: q for q in GRID_V2}
 _HORIZON = 2.5
 
 
@@ -87,14 +104,25 @@ def _lateral_velocity(track, obs, previous):
     return 0.
 
 
-def _imminent_visible_threat(obs, previous):
-    """A revealed actor within 28 m occupies or will enter the corridor within 2 s."""
+def _imminent_visible_threat(obs, previous, config=TrackSConfig()):
+    """Check closing traffic and first corridor entry within the 28 m monitor."""
     for track in obs.visible_front_tracks:
         if track.get("kind") == "occluder" or track["gap_m"] > 28.:
             continue
         y = track.get("lateral_m", 0.)
         if abs(y) <= 1.8:
-            return True
+            if track.get("kind") in ("pedestrian", "cyclist"):
+                return True
+            vy = _lateral_velocity(track, obs, previous)
+            vx = math.sqrt(max(0., track["speed_mps"]**2 - vy**2))
+            v = obs.ego["speed_mps"]
+            closing = v - vx
+            # Relative stopping distance under equal braking. A lead pulling
+            # away or holding station does not consume any closing distance.
+            stopping_dist = closing * (config.ego_delay_s + (v + vx) / (2 * config.ego_brake_mps2))
+            if closing > .5 or (closing > 0. and track["gap_m"] <= stopping_dist):
+                return True
+            continue
         if abs(y) <= 3.5:
             vy = _lateral_velocity(track, obs, previous)
             # Test first entry, even if the actor crosses both edges in 2 s.
@@ -110,12 +138,15 @@ def _tail(config, follower_tail):
 def observation_to_scene_geometry(
     observation: TrackSObservation, config: TrackSConfig = TrackSConfig(), *,
     follower_tail: bool = False, previous: TrackSObservation | None = None,
+    rear_mode: str = "hard_stop_legacy",
 ) -> SceneGeometry | None:
     """Build a lane-frame scene, or None when there is no observed front locus.
 
     Longitudinal measurements are bumper gaps. The lattice origin is the ego
     centre. A visible actor has already been revealed, even with a van nearby.
     """
+    if rear_mode not in ("hard_stop_legacy", "candidate_conditioned"):
+        raise ValueError("invalid rear mode")
     state = observation.ego
     ego = KinematicEnvelope(v0=state["speed_mps"], a0=state["accel_mps2"],
                             y0=state["lateral_offset_m"], max_decel=config.ego_brake_mps2,
@@ -145,12 +176,17 @@ def observation_to_scene_geometry(
     else:
         return None
     rear = None
+    additional_rears = ()
     follower = _closest(observation.visible_rear_tracks)
     if follower:
+        clock = "candidate_evidence" if rear_mode == "candidate_conditioned" else "origin"
         rear = RearFollowerState(follower["gap_m"], follower["speed_mps"],
                                  config.follower_brake_mps2, config.follower_delay_s,
-                                 config.rear_buffer_m, _tail(config, follower_tail))
-    return SceneGeometry(ego, obstacle, rear, box, _HORIZON)
+                                 config.rear_buffer_m, _tail(config, follower_tail), clock)
+        if rear_mode == "candidate_conditioned":
+            additional_rears = tuple(replace(rear, gap0=t["gap_m"], v_f=t["speed_mps"])
+                                     for t in observation.visible_rear_tracks if t is not follower)
+    return SceneGeometry(ego, obstacle, rear, box, _HORIZON, additional_rears)
 
 
 def _features(obs):
@@ -250,12 +286,14 @@ class _ResidualPrior:
                 or np.any(self.scale <= 0)):
             raise ValueError("invalid B3 residual model")
 
-    def score(self, features, history=()):
+    def score(self, features, history=(), *, clean_projection=False, tensor=None):
         if self._locus_model is not None:
-            if not history:
-                raise ValueError("b3-residual/1 prior requires causal front history")
-            frames = track_s_history_to_frames(_front_window(history))
-            return float(self._locus_model.score(extract_causal_locus_tensor(frames)))
+            if tensor is None:
+                if not history:
+                    raise ValueError("b3-residual/1 prior requires causal front history")
+                frames = track_s_history_to_frames(_front_window(history), clean_projection=clean_projection)
+                tensor = extract_causal_locus_tensor(frames)
+            return float(self._locus_model.score(tensor))
         try:
             x = np.array([features[key] for key in self.names])
         except KeyError as exc:
@@ -282,16 +320,44 @@ def _guard(config):
     return RegularizedKnowledgeGuard(dimensions, regions, **opts)
 
 
-def _side_filtered(library, obs):
+def _fresh(obs, sensor):
+    return any(p.sensor == sensor and p.capture_ns == obs.decision_ns for p in obs.packets)
+
+
+def _swept_clear(obs, ego, shift):
+    """Conservative lateral sweep of the reference shift, positive to the right.
+
+    The quintic stays between its endpoints. Side packets lack signed
+    longitudinal positions, so reserve the entire occupied side throughout
+    the maneuver, even when a vehicle might pass before the shift finishes.
+    """
+    if not _fresh(obs, "lidar") or any("lateral_m" not in t for t in obs.visible_side_tracks):
+        return None
+    pad = ego.width / 2 + ego.pos_margin_y
+    lo, hi = sorted((ego.y0, ego.y0 + shift))
+    return int(ego.y_min <= lo - pad and hi + pad <= ego.y_max
+               and TrackSContingencyExecutor._side_clear(obs, shift))
+
+
+def _side_filtered(library, obs, *, ego=None):
     """Preserve the grid and policy identities while excluding occupied sides."""
-    if not obs.visible_side_tracks:
+    if ego is None and not obs.visible_side_tracks:
         return library
-    allowed = {q.contract_id for q in GRID if TrackSContingencyExecutor._side_clear(obs, q.lateral)}
+    clear = {0.: True}
+    for shift in (-.4, .4):
+        clear[shift] = (TrackSContingencyExecutor._side_clear(obs, shift) if ego is None
+                        else _swept_clear(obs, ego, shift))
+    if all(clear.values()):
+        return library
+    allowed = {q.contract_id for q in GRID_V2 if clear[q.lateral]}
+    # Missing coverage cannot be used as a proof against a waiting policy.
+    complete = library.complete and all(clear[_GRID[q].lateral] is not None for q in library.contracts)
     pools = {d: {k: v for k, v in pool.items() if v[0] in allowed}
              for d, pool in library.pools.items()}
-    benign = {k: library.benign_utilities[k] for k in pools[0.]}
+    benign = {k: library.benign_utilities[k] for k in pools[0.]} if library.benign_utilities else {}
     latest = max((d for d, pool in pools.items() if len(pool) > 1), default=None)
-    return replace(library, pools=pools, benign_utilities=benign, latest_feasible_delay=latest)
+    return replace(library, pools=pools, benign_utilities=benign, latest_feasible_delay=latest,
+                   complete=complete)
 
 
 def _best_now(library: NestedPolicyLibrary, prior: float | None):
@@ -335,38 +401,84 @@ class _Preparation:
         target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
         feedforward = (self.a0 if elapsed < _HORIZON else 0.) - q.delta_v * (end - start) / DT
         accel = feedforward + .95 * (target - obs.ego["speed_mps"])
-        command = _limit_accel(base, accel, config)
+        command = _limit_accel(base, accel, config) if q.delta_v else base
         if q.lateral:
             offset = self.y0 + q.lateral * end
             command = replace(command, steer=_clip(base.steer + _pursuit(obs, offset) - _pursuit(obs)))
         return command
 
 
+class _TreePolicy:
+    """Load and compile once per episode. The router has no actuator access."""
+
+    def __init__(self, path, library_version):
+        assert_no_forbidden_eval_path(path)
+        try:
+            from . import tree_compile, tree_runtime, tree_schema
+        except ImportError as exc:
+            raise ValueError("a configured HEGEL_TREE requires the tree compiler and runtime") from exc
+        data = Path(path).read_bytes()
+        self.file_sha256 = hashlib.sha256(data).hexdigest()
+        tree = tree_schema.parse(data)
+        self.compiled = tree_compile.compile_tree(tree, library_version=library_version)
+        self.runtime = tree_runtime
+        self.ownership = tree_runtime.ManeuverOwnershipTracker()
+
+
 class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     """One instance per episode. Only applied feedback changes planner memory."""
 
     def __init__(self, arm="G6", config=TrackSConfig(), *, prior_model_path=None,
-                 thresholds=None, guard_config=None, follower_tail=False):
-        if arm not in ALL_ARMS or type(follower_tail) is not bool:
-            raise ValueError("invalid arm or follower tail")
+                 thresholds=None, guard_config=None, follower_tail=False,
+                 action_consistent: bool = False, rear_mode: str = "hard_stop_legacy",
+                 library_version: str = "v1", clean_projection: bool = False,
+                 require_full_history: bool = False, tree_json_path: str | Path | None = None):
+        if (arm not in ALL_ARMS or rear_mode not in ("hard_stop_legacy", "candidate_conditioned")
+                or library_version not in ("v1", "v2")
+                or any(type(v) is not bool for v in (follower_tail, action_consistent,
+                                                      clean_projection, require_full_history))):
+            raise ValueError("invalid arm or execution options")
+        if tree_json_path is not None and arm != "HEGEL_TREE":
+            raise ValueError("tree_json_path requires HEGEL_TREE")
         super().__init__("base" if arm == "B0" else "contingency", config)
         self.arm = arm
+        self.policy = arm = _ALIASES.get(arm, arm)
+        tree_arm = arm == "HEGEL_TREE"
+        self.action_consistent = tree_arm or action_consistent
+        self.rear_mode = "candidate_conditioned" if tree_arm else rear_mode
+        self.clean_projection = tree_arm or clean_projection
+        self.require_full_history = tree_arm or require_full_history
+        self.tree = _TreePolicy(tree_json_path, library_version) if tree_json_path is not None else None
+        self.tree_sha256 = self.tree.compiled.tree_sha256 if self.tree else None
+        self.library_version = self.tree.compiled.library_version if self.tree else library_version
+        self.grid = GRID_V2 if self.library_version == "v2" else GRID
+        self.common_monitor = (self.action_consistent or self.rear_mode == "candidate_conditioned"
+                               or self.clean_projection or self.require_full_history
+                               or self.library_version == "v2" or arm == "B0_emg")
         self.follower_tail = follower_tail
         self.thresholds = (thresholds if isinstance(thresholds, TriggerThresholds)
                            else TriggerThresholds(**(thresholds or {})))
         if prior_model_path is not None:
             assert_no_forbidden_eval_path(prior_model_path)
-        use_model = arm in _UNGUARDED_G6 + ("G1", "G4", "G6", "Bforward")
+        use_model = arm in _UNGUARDED_G6 + ("G1", "G4", "G6", "Bforward", "HEGEL_TREE")
         self.model = _ResidualPrior(prior_model_path) if use_model and prior_model_path else None
         self.prior_sha256 = self.model.file_sha256 if self.model else None
         self.guard = _guard(guard_config) if arm in _GUARDED else None
-        self.settings_digest = canonical_digest(dict(
-            arm=arm, config=asdict(config), thresholds=asdict(self.thresholds),
+        settings = dict(
+            arm=self.arm, config=asdict(config), thresholds=asdict(self.thresholds),
             guard=asdict(self.guard) if self.guard else None, follower_tail=follower_tail,
-            model=self.model.digest if self.model else None, prior_sha256=self.prior_sha256))
+            model=self.model.digest if self.model else None, prior_sha256=self.prior_sha256)
+        if self.common_monitor:
+            settings.update(action_consistent=self.action_consistent, rear_mode=self.rear_mode,
+                            clean_projection=self.clean_projection,
+                            require_full_history=self.require_full_history,
+                            library_version=self.library_version, tree_sha256=self.tree_sha256,
+                            tree_file_sha256=self.tree.file_sha256 if self.tree else None)
+        self.settings_digest = canonical_digest(settings)
         self.active_region = self.previous = self.preparation = None
         self._recovery_side = 0.
         self._front_history = []
+        self.owner_leaf = None
         self._clear_telemetry()
 
     def _clear_telemetry(self):
@@ -374,6 +486,17 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.vop_d = self.vop_b0 = self.raw_shrinkage = 0.
         self.selected_contract_id = None
         self.trigger_reason = "no_locus"
+        self.trigger_status = "PASS"
+        self.node_path = self.route_status = self.mask = None
+        self.history_ready = self.emergency_active = False
+        self.history_valid_count = 0
+        self.j_base = self.j_imm = self.j_000 = self.j_025 = self.j_050 = self.w_wait_full = None
+        self.hard_stop_rear_gap_m = self.rear_margin_m = None
+        self._immediate = {}
+        self._front_raw = {}
+        self._bound = False
+        self._sign = 0
+        self.snapshot = {}
         self.parity = (dict(false_safe=[], false_unsafe=[], parity_unresolved=[], parity_checked=0)
                        if self.arm == "Bforward" else {})
 
@@ -384,41 +507,108 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return min((minimum_rear_gap(t["gap_m"], ego, (t["speed_mps"], b, delay))[0]
                     for t in obs.visible_rear_tracks for b, delay in variants), default=None)
 
-    def _prior(self, features):
-        if self.arm == "Bsim":
+    def telemetry(self):
+        return dict(tree_sha256=self.tree_sha256, node_path=self.node_path, owner_leaf=self.owner_leaf,
+                    route_status=self.route_status, mask=self.mask, trigger_status=self.trigger_status,
+                    history_ready=self.history_ready, history_valid_count=self.history_valid_count,
+                    hard_stop_rear_gap_m=self.hard_stop_rear_gap_m, rear_margin_m=self.rear_margin_m,
+                    j_base=self.j_base, j_imm=self.j_imm, j_000=self.j_000, j_025=self.j_025, j_050=self.j_050,
+                    w_wait_full=self.w_wait_full, emergency_active=self.emergency_active)
+
+    def _record_front(self, obs):
+        """Count exact sensor epochs. A real empty frame counts, a held frame does not."""
+        history = self._front_history
+        if not self.require_full_history or _fresh(obs, "front"):
+            history.append((obs.decision_ns, {
+                "visible_front_tracks": [dict(t) for t in obs.visible_front_tracks],
+                "front_cues": [dict(c) for c in obs.front_cues],
+            }))
+        while history and history[0][0] < obs.decision_ns - 2_000_000_000:
+            history.pop(0)
+        slots = dict(history)
+        times = [obs.decision_ns - j * 100_000_000 for j in range(15, -1, -1)]
+        self.history_valid_count = sum(t in slots for t in times)
+        self.history_ready = self.history_valid_count == 16
+        if self.arm == "HEGEL_TREE":
+            empty = dict(visible_front_tracks=[], front_cues=[])
+            frames = track_s_history_to_frames([slots.get(t, empty) for t in times], clean_projection=True)
+            tensor, self._front_raw, self._sign, source = bind_front_history(
+                frames, obs.visible_front_tracks, history_valid_count=self.history_valid_count)
+            visible, van = _front(obs)
+            self._bound = source is not None and source is (visible or van)
+            return tensor
+        return None
+
+    def _prior(self, features, tensor):
+        if self.require_full_history and not self.history_ready:
+            return features["urgency"]
+        if self.policy == "Bsim":
             return _sim_prior(features)
-        if self.arm == "Bretrieval":
+        if self.policy == "Bretrieval":
             return _retrieval_prior(features)
-        return self.model.score(features, self._front_history) if self.model else features["b3_score"]
+        if self.model:
+            return self.model.score(features, self._front_history, clean_projection=self.clean_projection,
+                                    tensor=tensor)
+        return features["b3_score"]
 
     def _heuristic(self, obs, features):
         cue = bool(features["occluder"] or any(c["kind"] == "occluder" for c in obs.front_cues))
         adjacent = any(abs(t.get("lateral_m", 0.)) > 2. for t in obs.visible_front_tracks)
         if self.arm == "B2":
             active = cue or adjacent or bool(obs.visible_side_tracks or obs.front_cues)
-        elif self.arm == "B3":
+        elif self.policy == "B3":
             active = self.front_prior_score >= self.thresholds.gamma_threat
         else:
             active = cue and (features["gap_m"] <= 30. or bool(obs.front_cues))
         self.trigger_activate = active
         self.trigger_reason = "heuristic" if active else "threshold_missed"
         if active:
-            delta = {"B1": 1., "B1+": 1., "B2": 3., "B3": 2.}[self.arm]
-            return PreventiveContract(self.arm, delta, 0., .6)
+            delta = {"B1": 1., "B1+": 1., "B2": 3., "B3": 2.}[self.policy]
+            return PreventiveContract(self.policy, delta, 0., .6)
         return None
+
+    def _route(self, obs, scene, vop500):
+        """All predicates refer to the common channel, before any leaf restriction."""
+        if self.tree is None:
+            # No configured tree is the empty PASS root, including before
+            # the optional compiler package has been installed.
+            self.node_path, self.mask, self.route_status = "", 0, "PASS"
+            return self.thresholds
+        raw = self._front_raw.copy()
+        if self.model and self.history_ready:
+            raw["priority_bp"] = self.front_prior_score
+        if scene and _fresh(obs, "speed") and _fresh(obs, "front"):
+            for key, shift in (("left_clear", -.4), ("right_clear", .4)):
+                clear = _swept_clear(obs, scene.ego, shift)
+                if clear is not None:
+                    raw[key] = clear
+            ref = self._immediate.get("dv1/y0/full")
+            if (scene.rear and _fresh(obs, "rear") and ref and math.isfinite(ref.rear_margin)
+                    and ref.status != Feasibility.SEARCH_UNRESOLVED):
+                raw["rear_ref_mm"] = ref.rear_margin
+            if vop500 is not None and _fresh(obs, "rear") and _fresh(obs, "lidar"):
+                raw["vop500_bp"] = vop500
+        runtime = self.tree.runtime
+        self.snapshot = runtime.quantize_snapshot(raw)
+        route = runtime.route(self.tree.compiled, self.snapshot, self._sign)
+        self.node_path, self.mask, self.route_status = route.path, route.mask, route.status
+        return replace(self.thresholds, gamma_b=max(self.thresholds.gamma_b, route.gamma_b_bp / 10_000),
+                       gamma_d=max(self.thresholds.gamma_d, route.gamma_d_bp / 10_000))
 
     def _lattice(self, obs, scene, guard, ttc):
         if scene is None:
+            if self.arm == "HEGEL_TREE":
+                self._route(obs, None, None)
             return None
-        arm = self.arm
-        if arm in _NO_REAR:
+        arm = self.policy
+        if arm in _NO_REAR and self.rear_mode == "hard_stop_legacy":
             scene = replace(scene, rear=None)
-        contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else GRID
+        contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else self.grid
         library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward")
         if arm == "Bforward":
             # Compare identical observations, including after any control
             # divergence. Only the forward verdicts drive this arm.
-            backward = build_nested_delay_library(scene)
+            backward = build_nested_delay_library(scene, contracts=contracts)
             for b, f in zip(backward.evaluations, library.evaluations, strict=True):
                 if b.policy_id != f.policy_id:
                     raise AssertionError("different verifier grids")
@@ -429,14 +619,42 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if b.status != f.status:
                     key = "false_safe" if b.status == Feasibility.FEASIBLE else "false_unsafe"
                     self.parity[key].append(b.policy_id)
-        library = _side_filtered(library, obs)
+        library = _side_filtered(library, obs, ego=scene.ego if self.common_monitor else None)
+        self._immediate = {r.contract_id: r for r in library.evaluations if r.delay_s == 0.}
+        prior = self.front_prior_score
+        pools, self.j_base = library.weighted_pools(prior)
+        best = {d: max(u for _, u in bank.values()) for d, bank in pools.items()}
+        self.j_000 = best[0.]
+        self.j_025, self.j_050 = best.get(.25), best[.5]
+        self.w_wait_full = max(u for d, u in best.items() if d > 0.)
+        if self.action_consistent:
+            thresholds = self.thresholds
+            if arm == "HEGEL_TREE":
+                thresholds = self._route(obs, scene, best[0.] - self.j_050 if library.complete else None)
+                if self.route_status != "REQUEST":
+                    self.trigger_reason = "tree_" + self.route_status.lower()
+                    return None
+                if not self._bound:
+                    self.trigger_reason = "unbound_locus"
+                    return None
+                if not self.tree.ownership.can_start:
+                    self.trigger_reason = "maneuver_owned"
+                    return None
+            decision = evaluate_action_consistent_trigger(
+                library, prior, mask=self.mask, thresholds=thresholds, guard_active=guard == "ACTIVE")
+            self.j_imm = decision.u_imm
+            self.vop_b0, self.vop_d = decision.vop_b0, decision.vop_d
+            self.trigger_status, self.trigger_reason = decision.status, decision.reason
+            self.trigger_activate = decision.activate
+            return _GRID[decision.contract_id] if decision.activate else None
+        self.j_imm = max((pools[0.][r.policy_id][1] for r in self._immediate.values()
+                          if r.contract_id != BASE and r.policy_id in pools[0.]), default=None)
         if arm == "B5":
             # Earliest feasible intervention with no trigger threshold.
             candidate = _best_now(library, None)
             self.trigger_activate = candidate is not None
             self.trigger_reason = "earliest_feasible" if candidate else "no_immediate_contract"
             return candidate
-        prior = self.front_prior_score
         signal = "G6" if arm in _GUARDED + _UNGUARDED_G6 else arm
         inputs = TriggerInputs(ttc, prior, library, guard == "ACTIVE")
         decision = evaluate_trigger(signal, inputs, self.thresholds)
@@ -459,6 +677,41 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             base, proposed, selected, selected, reason, guard,
             causal_state=dict(self.bindings, decision_state_digest=self.decision_state_digest))
 
+    def _rear_check(self, obs, scene, prep, recovering):
+        """Check the contract being executed, including when the current request changes."""
+        self.hard_stop_rear_gap_m = self._rear_gap(obs)
+        if self.rear_mode == "hard_stop_legacy":
+            self.rear_min_gap_m = self.hard_stop_rear_gap_m
+            self.rear_feasible = (self.rear_min_gap_m is None or
+                                  self.rear_min_gap_m >= self.config.rear_buffer_m)
+            return self.rear_feasible or self.arm == "B1" or self.arm in _NO_REAR
+        self.rear_min_gap_m = None
+        self.rear_feasible = True
+        if not _fresh(obs, "rear"):
+            self.rear_feasible = False
+        elif not obs.visible_rear_tracks:
+            return True
+        elif recovering:
+            # No lattice preparation owns the ramp's longitudinal profile.
+            self.rear_min_gap_m = self.hard_stop_rear_gap_m
+            self.rear_feasible = self.rear_min_gap_m >= self.config.rear_buffer_m
+        elif prep is None:
+            # No contract was selected. Do not certify a rear margin for
+            # a non-existent preparation, or veto B0 on that basis.
+            self.rear_feasible = None
+            return True
+        else:
+            q = prep.contract
+            row = self._immediate.get(q.contract_id)
+            if self.policy in _HEURISTIC and scene and not self.action_consistent:
+                row = evaluate_backward_library(scene, (GRID[0], q), (0.,))[1]
+            self.rear_feasible = False
+            if row and row.status != Feasibility.SEARCH_UNRESOLVED and math.isfinite(row.rear_margin):
+                self.rear_min_gap_m = row.rear_gap
+                self.rear_margin_m = row.rear_margin
+                self.rear_feasible = row.rear_margin >= 0.
+        return self.rear_feasible
+
     def evaluate(self, observation, base_plan, *, controller_memory_digest=None):
         obs = observation
         state = dict(schema=SCHEMA_VERSION, settings=self.settings_digest,
@@ -466,29 +719,41 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if self.arm == "B0":
             return self._offer(obs, base_plan, base_plan, base_plan, "base", "BYPASSED", state)
         self._clear_telemetry()
-        self._front_history.append((obs.decision_ns, {
-            "visible_front_tracks": [dict(t) for t in obs.visible_front_tracks],
-            "front_cues": [dict(c) for c in obs.front_cues],
-        }))
-        while self._front_history[0][0] < obs.decision_ns - 2_000_000_000:
-            self._front_history.pop(0)
+        if self.arm == "B0_emg":
+            self.hard_stop_rear_gap_m = self._rear_gap(obs)
+            self.emergency_active = _imminent_visible_threat(obs, self.previous, self.config)
+            command = replace(base_plan, throttle=0., brake=1.) if self.emergency_active else base_plan
+            reason = "visible_emergency" if self.emergency_active else "base"
+            state.update(previous_front=asdict(self.previous) if self.previous else None)
+            self.previous = obs
+            return self._offer(obs, base_plan, command, command, reason, "BYPASSED", state)
+        tensor = self._record_front(obs)
         features, ttc = _features(obs)
-        self.front_prior_score = self._prior(features)
-        self.rear_min_gap_m = self._rear_gap(obs)
-        self.rear_feasible = (self.rear_min_gap_m is None or
-                              self.rear_min_gap_m >= self.config.rear_buffer_m)
-        rear_ok = self.rear_feasible or self.arm == "B1" or self.arm in _NO_REAR
+        self.front_prior_score = self._prior(features, tensor)
         scene = observation_to_scene_geometry(obs, self.config, follower_tail=self.follower_tail,
-                                              previous=self.previous)
+                                              previous=self.previous, rear_mode=self.rear_mode)
         guard = "ACTIVE" if scene else "OUT"
         if self.guard:
             category = ("visible",) if features["visible"] else ("occluded",) if scene else ("none",)
             guard, self.active_region, _ = self.guard.assess(category, features, self.active_region)
-        if self.arm in _HEURISTIC:
+        heuristic = self.policy in _HEURISTIC and not self.action_consistent
+        if heuristic:
             candidate = self._heuristic(obs, features)
             guard = "ACTIVE" if candidate else "OUT"
         else:
             candidate = self._lattice(obs, scene, guard, ttc)
+        uses_prior = (self.action_consistent or self.policy in _GUARDED + _UNGUARDED_G6
+                      or self.policy in ("B3", "G1", "G4"))
+        if self.require_full_history and uses_prior and not self.history_ready:
+            self.trigger_activate = False
+            self.trigger_status, self.trigger_reason = "PASS", "history_not_ready"
+            candidate = None
+        elif self.common_monitor and not all(_fresh(obs, s) for s in ("front", "speed", "rear")):
+            self.trigger_activate = False
+            self.trigger_status, self.trigger_reason = "PASS", "stale_observation"
+            candidate = None
+        elif self.trigger_activate:
+            self.trigger_status = "ACTIVATE"
 
         # Commit the duration and reference once. A later trigger miss does
         # not reset progress or cancel an already selected safe maneuver.
@@ -497,11 +762,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if machine.phase == ManeuverPhase.BASE and candidate and guard == "ACTIVE":
             ego = obs.ego
             prep = _Preparation(candidate, obs.decision_ns, ego["speed_mps"],
-                                ego["accel_mps2"] if self.arm not in _HEURISTIC else 0.,
+                                ego["accel_mps2"] if not heuristic else 0.,
                                 ego["lateral_offset_m"])
         complete = bool(prep and obs.decision_ns - prep.start_ns >= _HORIZON * 1e9
-                        and self.arm not in _HEURISTIC)
+                        and not heuristic)
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
+        rear_ok = self._rear_check(obs, scene, prep, ramp is not None)
         proposed = base_plan
         if ramp is not None:
             # Interpolate signed acceleration to avoid simultaneous throttle
@@ -517,9 +783,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         # At reveal the lattice's emergency brake takes over longitudinal control.
         protecting = (machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)
                       or candidate is not None)
-        if (self.arm not in _HEURISTIC and rear_ok and protecting
-                and _imminent_visible_threat(obs, self.previous)):
-            proposed = Command(0., proposed.steer, 1.)
+        self.emergency_active = ((self.common_monitor or (not heuristic and rear_ok and protecting))
+                                 and _imminent_visible_threat(obs, self.previous, self.config))
+        if self.emergency_active:
+            proposed = replace(proposed, throttle=0., brake=1.)
 
         delta_steer = proposed.steer - base_plan.steer
         side = prep.contract.lateral if prep else 0.
@@ -529,9 +796,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         side_ok = self._side_clear(obs, side) and (
             abs(delta_steer) <= 1e-3 or self._side_clear(obs, delta_steer)
         )
+        if self.common_monitor and side and not _fresh(obs, "lidar"):
+            side_ok = False
         physical_ok = (rear_ok and side_ok) or (prep is None and ramp is None)
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
+        if self.tree:
+            self.owner_leaf = self.tree.ownership.update(phase.value, self.node_path)
         self._recovery_side = side if phase != ManeuverPhase.PHYSICAL_FALLBACK else 0.
         selected, reason = base_plan, "base"
         self.preparation = None
@@ -547,7 +818,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 selected = replace(base_plan, steer=0.)
         elif not rear_ok:
             reason = "rear_gap_reject"
+        if self.common_monitor and self.emergency_active:
+            # PASS, UNKNOWN, a physical veto, and a cold prior cannot disable
+            # this longitudinal override. Preserve the selected safe steering.
+            selected = replace(selected, throttle=0., brake=1.)
+            reason = "visible_emergency"
 
+        if self.common_monitor:
+            state.update(telemetry=self.telemetry(), snapshot=self.snapshot, bound=self._bound,
+                         occluder_sign=self._sign)
         state.update(features=features, region=self.active_region,
                      prior=self.front_prior_score, rear_min_gap_m=self.rear_min_gap_m, side_clear=side_ok,
                      trigger=self.trigger_activate, trigger_reason=self.trigger_reason,
@@ -567,8 +846,10 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
             validate_request(message)
             options = message["config"].copy()
             arm = options.pop("arm", "B0" if message["mode"] == "base" else "G6")
-            extra = {k: options.pop(k) for k in ("prior_model_path", "thresholds", "guard_config",
-                                                 "follower_tail") if k in options}
+            keys = ("prior_model_path", "thresholds", "guard_config", "follower_tail",
+                    "action_consistent", "rear_mode", "library_version", "clean_projection",
+                    "require_full_history", "tree_json_path")
+            extra = {k: options.pop(k) for k in keys if k in options}
             config = TrackSConfig(**options)
             executor = UnifiedContingencyExecutor(arm, config, **extra)
             planner = TrackSPlanner(config)
@@ -577,7 +858,9 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
             self.pending = None
             self._seen = set()
             self._last_ns = -1
-            return dict(ok=True, schema=SCHEMA_VERSION, arm=arm, prior_sha256=executor.prior_sha256)
+            return dict(ok=True, schema=SCHEMA_VERSION, arm=arm, prior_sha256=executor.prior_sha256,
+                        tree_file_sha256=executor.tree.file_sha256 if executor.tree else None,
+                        tree_sha256=executor.tree_sha256, library_version=executor.library_version)
         if isinstance(message, dict) and message.get("cmd") == "step":
             self._start = perf_counter_ns()
         else:
@@ -587,7 +870,7 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
     def _response(self, receipt):
         e = self.executor
         reply = super()._response(receipt)
-        if e.arm != "B0":
+        if e.arm not in ("B0", "B0_emg"):
             reply["controller_memory_digest"] = canonical_digest(dict(
                 planner=reply["controller_memory_digest"],
                 front_history_digest=e.bindings["front_history_digest"]))
@@ -607,7 +890,7 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
                     trigger_activate=e.trigger_activate, trigger_reason=e.trigger_reason,
                     vop_b0=e.vop_b0, vop_d=e.vop_d, raw_shrinkage=e.raw_shrinkage,
                     selected_contract_id=e.selected_contract_id, phase=e.machine.phase.value,
-                    **e.parity)
+                    **e.telemetry(), **e.parity)
 
 
 def serve_unified_stdio(stdin=sys.stdin, stdout=sys.stdout):

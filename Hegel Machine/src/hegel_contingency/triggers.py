@@ -6,12 +6,13 @@ discovery panel before freezing them. The defaults are offline examples.
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from math import inf, isfinite
 from numbers import Real
 
 from . import boundary
-from .lattice import NestedPolicyLibrary
+from .lattice import BASE, GRID_V2, Feasibility, NestedPolicyLibrary
 
 
 ARMS = ("G0", "G1", "G2", "G3", "G4", "G5", "G6")
@@ -80,6 +81,94 @@ class TriggerDecision:
     raw_shrinkage: float
     latest_feasible_delay: float | None
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ActionConsistentDecision:
+    """The best immediate candidate is reported even when the request is declined."""
+
+    activate: bool
+    status: str
+    contract_id: str | None
+    u_imm: float | None
+    u_b0: float
+    j_050_full: float
+    w_wait_full: float
+    vop_b0: float | None
+    vop_d: float | None
+    reason: str
+
+
+_ZERO_SHIFT = frozenset(q.contract_id for q in GRID_V2 if q.lateral == 0.)
+
+
+def _strict_gain(utility: float, reference: float, minimum: float, margin: float) -> bool:
+    # Roundoff can turn a tie into a gain in one of the two equivalent
+    # comparisons (e.g. .90 - .85 > .05). Defer to the tie in that case.
+    return utility - reference > minimum + margin and reference < utility - minimum - margin
+
+
+def evaluate_action_consistent_trigger(
+    library: NestedPolicyLibrary, prior: float, *,
+    mask: int | Collection[str] | None = None,
+    thresholds: TriggerThresholds = TriggerThresholds(),
+    guard_active: bool = True, eps_exec: float = 1e-9, eps_u: float = 0.,
+) -> ActionConsistentDecision:
+    """Compare the selected immediate action to the unrestricted waiting options.
+
+    Bit i admits the i-th non-base contract in library order. A collection
+    admits its named contracts. Neither form restricts the waiting pools.
+    """
+    _check("prior", prior)
+    _check("eps_exec", eps_exec)
+    _check("eps_u", eps_u)
+    if type(guard_active) is not bool:
+        raise ValueError("guard_active must be a Boolean")
+    if isinstance(mask, int):
+        if isinstance(mask, bool) or not 0 <= mask < (1 << (len(GRID_V2) - 1)):
+            raise ValueError("expected a nonnegative mask of at most 28 bits")
+        contracts = (q for q in library.contracts if q != BASE)
+        mask = {q for i, q in enumerate(contracts) if mask & (1 << i)}
+    elif mask is not None and (isinstance(mask, str) or not isinstance(mask, Collection)
+                               or not all(isinstance(q, str) for q in mask)):
+        raise ValueError("expected a collection of contract IDs")
+
+    pools, u_b0 = library.weighted_pools(prior)
+    if .5 not in pools:
+        raise ValueError("expected a tested half-second delay")
+    best_wait = {d: max(u for _, u in pool.values()) for d, pool in pools.items() if d > 0.}
+    j_050_full = best_wait[.5]
+    w_wait_full = max(best_wait.values())
+
+    # pools[0] contains delayed rows too. Match verified immediate rows by
+    # policy ID, and prefer no lateral shift on ties as in _best_now.
+    now = pools[0.]
+    candidates = (now[r.policy_id] for r in library.evaluations
+                  if r.delay_s == 0. and r.status == Feasibility.FEASIBLE
+                  and r.contract_id != BASE and (mask is None or r.contract_id in mask)
+                  and r.policy_id in now and now[r.policy_id][0] == r.contract_id)
+    best = max(candidates, key=lambda row: (row[1], row[0] in _ZERO_SHIFT), default=None)
+    contract_id, u_imm = best if best is not None else (None, None)
+    vop_b0 = None if u_imm is None else u_imm - u_b0
+    vop_d = None if u_imm is None else u_imm - j_050_full
+    margin = 2 * eps_u
+    status = "PASS"
+    if not library.complete:
+        reason = "SEARCH_UNRESOLVED"
+    elif not guard_active:
+        reason = "guard_inactive"
+    elif u_imm is None:
+        reason = "no_immediate_contract"
+    elif not _strict_gain(u_imm, w_wait_full, eps_exec, margin):
+        status, reason = "DEFER", "delayed_option_superior"
+    elif not _strict_gain(u_imm, u_b0, thresholds.gamma_b, margin):
+        reason = "insufficient_base_gain"
+    elif not _strict_gain(u_imm, j_050_full, thresholds.gamma_d, margin):
+        reason = "insufficient_delay_gain"
+    else:
+        status, reason = "ACTIVATE", "threshold_met"
+    return ActionConsistentDecision(status == "ACTIVATE", status, contract_id, u_imm, u_b0,
+                                    j_050_full, w_wait_full, vop_b0, vop_d, reason)
 
 
 @dataclass(frozen=True, slots=True)

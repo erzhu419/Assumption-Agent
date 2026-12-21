@@ -161,6 +161,11 @@ def extract_causal_locus_tensor(frames):
     Age counts observed samples including the current one. Zero padding has
     present=0. No scene identifier or absolute time is accepted.
     """
+    return _causal_loci(frames)[0]
+
+
+def _causal_loci(frames):
+    """Keep the exact winning detection alongside the tensor for physical binding."""
     if len(frames) != 16:
         raise ValueError("expected exactly 16 frames")
     tensor = np.zeros(_SHAPE)
@@ -211,49 +216,117 @@ def extract_causal_locus_tensor(frames):
         for k, (_, track, features) in enumerate(ranked[:MAX_LOCI]):
             track.slot = k + 1
             tensor[t, k] = features
-    return tensor
+    # Salience ties retain the canonical box order established before matching.
+    return tensor, ranked[0][1].box if ranked else None
 
 
-def track_s_history_to_frames(history):
+def extract_bound_front_snapshot(
+    frames, *, history_valid_count: int = 16,
+) -> tuple[dict[str, float | int], int]:
+    """Return the most salient current locus in natural units and its side.
+
+    Keys name the destination features. tree_runtime.quantize_snapshot
+    applies the basis-point and milli scales once, immediately before routing.
+    The caller counts distinct, valid 10 Hz observations, including empty
+    observations but excluding padding. A missing derivative stays absent.
+    Track S image x and lattice y both increase to the ego's right.
+    """
+    return _bound_front_snapshot(extract_causal_locus_tensor(frames), history_valid_count)
+
+
+def _bound_front_snapshot(tensor, history_valid_count):
+    if type(history_valid_count) is not int or not 0 <= history_valid_count <= len(OFFSETS):
+        raise ValueError("invalid number of valid history samples")
+    f = FEATURE_INDEX
+    row = tensor[-1, 0]
+    if not history_valid_count or not row[f["present"]]:
+        return {}, 0
+    values = {
+        "heavy": int(row[f["is_heavy_occluder"]]),
+        "overlap_bp": float(row[f["in_corridor_overlap"]]),
+        "edge_proximity_bp": 1 - float(row[f["near_occluder_edge"]]),
+    }
+    if history_valid_count >= 2 and row[f["previous_slot"]]:
+        values["expansion_milli"] = float(row[f["dlogh_dt"]])
+        values["closing_milli"] = float(row[f["corridor_closing_rate"]])
+    if history_valid_count == len(OFFSETS):
+        values["emerged"] = int(row[f["sudden_emergence_flag"]])
+    x = float(row[f["xc"]])
+    sign = (x > .5) - (x < .5) if values["heavy"] else 0
+    return values, sign
+
+
+_TRACK_DIMENSIONS = {"vehicle": (1.8, 1.5, "vehicle"), "pedestrian": (.6, 1.7, "vru"),
+                     "occluder": (2.5, 3.4, "heavy_occluder")}
+
+
+def _project_front(kind, gap, lateral, conf=1.):
+    width, height, group = _TRACK_DIMENSIONS[kind]
+    if _number(gap) < 0:
+        raise ValueError("negative front gap")
+    depth = max(.1, gap)
+    x = .5 + .9 * _number(lateral) / depth
+    dx = .45 * width / depth
+    y1 = max(0., .52 + 1.2 * (1.5 - height) / depth)
+    y2 = min(1., .52 + 1.2 * 1.5 / depth)
+    if x + dx > 0 and x - dx < 1 and y1 < y2:
+        return DetectionBox(max(0., x - dx), y1, min(1., x + dx), y2, group, conf)
+    return None
+
+
+def _project_tracks(tracks, *, unique):
+    seen = set()
+    for track in tracks:
+        key = (track.get("kind", "vehicle"), track["gap_m"], track.get("lateral_m", 0.))
+        if unique:
+            if key in seen:
+                continue
+            seen.add(key)
+        box = _project_front(*key)
+        if box is not None:
+            yield box, track
+
+
+def bind_front_history(frames, visible_front_tracks, *, history_valid_count: int = 16):
+    """Return tensor, raw snapshot, side and unique Track S source in one pass.
+
+    Reproject all current readings, including duplicates. Identical projections
+    (e.g. due to clipping) cannot establish a unique physical source.
+    """
+    tensor, winner = _causal_loci(frames)
+    values, sign = _bound_front_snapshot(tensor, history_valid_count)
+    if not values:
+        return tensor, values, sign, None
+    sources = [track for box, track in _project_tracks(visible_front_tracks, unique=False)
+               if box == winner]
+    return tensor, values, sign, sources[0] if len(sources) == 1 else None
+
+
+def track_s_history_to_frames(history, *, clean_projection: bool = False):
     """Project front tracks only. Sensor height is 1.5 m on a flat road.
 
-    Track S cues have no depth or bearing. A positive cue is represented by
-    a front proxy at a fixed 20 m range, with its observed score as confidence.
-    No future position, ego speed, rear or side channel is used.
+    Legacy projection adds a fixed 20 m proxy per positive cue, with its
+    score as confidence. Clean projection uses only distinct visible tracks,
+    since cues have no depth or bearing.
     """
     if len(history) != 16:
         raise ValueError("expected 16 front observations at 10 Hz")
-    dimensions = {"vehicle": (1.8, 1.5, "vehicle"), "pedestrian": (.6, 1.7, "vru"),
-                  "occluder": (2.5, 3.4, "heavy_occluder")}
     result = []
     first_ns = history[0].get("decision_ns")
     for t, obs in enumerate(history):
         if "decision_ns" in obs or first_ns is not None:
             if type(first_ns) is not int or obs.get("decision_ns") != first_ns + t * 100_000_000:
                 raise ValueError("Track S observations must be sampled at 10 Hz")
-        boxes = []
-
-        def project(kind, gap, lateral, conf):
-            width, height, group = dimensions[kind]
-            if _number(gap) < 0:
-                raise ValueError("negative front gap")
-            depth = max(.1, gap)
-            x = .5 + .9 * _number(lateral) / depth
-            dx = .45 * width / depth
-            y1 = max(0., .52 + 1.2 * (1.5 - height) / depth)
-            y2 = min(1., .52 + 1.2 * 1.5 / depth)
-            if x + dx > 0 and x - dx < 1 and y1 < y2:
-                boxes.append(DetectionBox(max(0., x - dx), y1, min(1., x + dx), y2, group, conf))
-
-        for track in obs["visible_front_tracks"]:
-            project(track.get("kind", "vehicle"), track["gap_m"], track.get("lateral_m", 0.), 1.)
-        for cue in obs["front_cues"]:
+        boxes = [box for box, _ in _project_tracks(obs["visible_front_tracks"], unique=clean_projection)]
+        for cue in (() if clean_projection else obs["front_cues"]):
             kind = {"crossing": "pedestrian", "occluder": "occluder", "hazard": "vehicle"}[cue["kind"]]
             score = _number(cue["score"])
             if not 0 <= score <= 1:
                 raise ValueError("invalid front cue score")
             if score > 0:
-                project(kind, 20., 0., score)
+                box = _project_front(kind, 20., 0., score)
+                if box is not None:
+                    boxes.append(box)
         result.append(FrameDetections(t, boxes))
     return result
 

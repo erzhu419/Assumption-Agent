@@ -39,11 +39,15 @@ from hegel_contingency import firewall, placebo_suite, prefix_audit, risk_sets
 from hegel_contingency.locus_features import (
     B3ResidualModel, B3RuleSpec, DetectionBox, FrameDetections, extract_causal_locus_tensor,
 )
+from hegel_contingency.offline_synthesis import lineage_components
 
 
 ROOT = Path("/mnt/data/erzhu419/navsim_evoad")
 COCO = {0: "vru", 1: "vru", 3: "vru", 2: "vehicle", 5: "heavy_occluder", 7: "heavy_occluder"}
 POSITION_EDGES = (2., 2.5, 3., 3.5, 4., 5., 6.5, 8.5, 11.)
+MATCH_CONTEXT = ("road_topology_prefix", "lighting_prefix", "weather_prefix", "camera_family",
+                 "source_era", "front_occlusion_bin", "coarse_motion_bin")
+_LEGACY_MATCH_CONTEXT = ("road_type", "weather", "lighting", "day_night", "scene_mechanism", "hud_speed")
 _EDIT_BLOCKLIST = {"JUMP_CUT", "INTERSTITIAL_CARD", "REPLAY", "FREEZE", "DIGITAL_ZOOM"}
 _BVID = re.compile(r"BV[A-Za-z0-9]{10}(?![A-Za-z0-9])")
 _SEEK_GAP = 180
@@ -64,6 +68,10 @@ def parse_args(argv=None):
                         help="parallel video decoders (1 disables prefetch)")
     parser.add_argument("--caliper", type=float, default=.35)
     parser.add_argument("--max-pairs", type=int, default=0, help="smoke cap (0 selects all)")
+    parser.add_argument("--legacy-match-context", action="store_true",
+                        help="reproduce the original matching fields, including scene mechanism and HUD")
+    parser.add_argument("--full-exclusion-followup", action="store_true",
+                        help="require observed clean footage through t + 3.5 s for quiet controls")
     args = parser.parse_args(argv)
     if args.decode_workers < 1:
         parser.error("--decode-workers must be at least 1")
@@ -161,7 +169,31 @@ def _records(path):
             yield from payload
 
 
-def load_events(g5a_dir):
+def _prefix_bin(value):
+    """Recognize scalar bins, checking names even in an encoded key=value stratum."""
+    if isinstance(value, str):
+        key, *rest = re.split(r"[:=]", value, maxsplit=1)
+        key = key.strip()
+        return key in MATCH_CONTEXT if rest else key.casefold() not in _LEGACY_MATCH_CONTEXT
+    return isinstance(value, (int, float))
+
+
+def _match_context(row, legacy):
+    """Use only prefix bins for named context. Missing bins match other missing bins."""
+    supplied = row.get("context")
+    if legacy:
+        return supplied or {k: row[k] for k in _LEGACY_MATCH_CONTEXT if k in row}
+    if isinstance(supplied, (list, tuple)):
+        # Older ledgers supply explicit positional strata such as ["bright"].
+        bins = [v for v in supplied if _prefix_bin(v)]
+        if bins:
+            return bins
+    values = supplied if isinstance(supplied, dict) else {}
+    context = {k: values.get(k, row.get(k)) for k in MATCH_CONTEXT}
+    return {k: v for k, v in context.items() if _prefix_bin(v)}
+
+
+def load_events(g5a_dir, *, legacy_match_context=False):
     """Read G5a, merging 1b updates by record before canonical event deduplication."""
     paths = [p for p in Path(g5a_dir).rglob("*.json*")
              if p.suffix in (".json", ".jsonl") and "dev_ep1990" not in str(p)]
@@ -206,11 +238,8 @@ def load_events(g5a_dir):
         if hi <= lo or not lo - 1e-6 <= peak <= hi + 1e-6:
             continue
         hud = _get(row, "hud_clk", "hud_clock_visible", "has_hud_clock", "hud_clock")
-        context = row.get("context") or {k: row[k] for k in
-                                         ("road_type", "weather", "lighting", "day_night",
-                                          "scene_mechanism", "hud_speed")
-                                         if k in row}
-        if not context and hud is None:
+        context = _match_context(row, legacy_match_context)
+        if legacy_match_context and not context and hud is None:
             raise ValueError(f"missing predecision context and HUD indicator for {rid}")
         canonical[eid] = dict(
             record_id=rid, event_id=eid, split_group=root, episode=row["episode"], ep=ep,
@@ -237,7 +266,7 @@ def _decision_grid(clean_start, clean_end):
     return [first + Decimal(k) / 2 for k in range(count)]
 
 
-def _opportunities(event, peaks):
+def _opportunities(event, peaks, *, full_exclusion_followup=False):
     """Attach outcomes to the frozen grid using all sorted peaks in this video."""
     grid = _decision_grid(event["clean_start"], event["clean_end"])
     peak = Decimal(str(event["event_peak_sec"]))
@@ -245,15 +274,19 @@ def _opportunities(event, peaks):
     if len(cases) == 1:  # An exact tie has no unique nearest decision.
         yield cases[0], 1
     quiet = []
+    clean_end = Decimal(str(event["clean_end"]))
     for t in grid:
+        exclusion_end = t + Decimal("3.5")
+        if full_exclusion_followup and exclusion_end > clean_end:
+            break
         i = bisect_left(peaks, t - Decimal(".5"))
-        if i == len(peaks) or peaks[i] > t + Decimal("3.5"):
+        if i == len(peaks) or peaks[i] > exclusion_end:
             quiet.append(t)
     for i in np.linspace(0, len(quiet) - 1, min(len(quiet), 8), dtype=int):
         yield quiet[i], 0
 
 
-def _labeled_opportunities(events):
+def _labeled_opportunities(events, *, full_exclusion_followup=False):
     """Index the entire canonical table before adjudicating any one shot."""
     videos = defaultdict(set)
     records = [(e, _bvid(e)) for e in events]
@@ -272,18 +305,48 @@ def _labeled_opportunities(events):
     for peaks in episode_peaks.values():
         peaks.sort()
     for e, video_key in keyed:
-        for i, (decision, y) in enumerate(_opportunities(e, episode_peaks[video_key])):
+        opportunities = _opportunities(e, episode_peaks[video_key],
+                                       full_exclusion_followup=full_exclusion_followup)
+        for i, (decision, y) in enumerate(opportunities):
             yield e, f"{e['record_id']}/{i}", decision, y
+
+
+def opaque_proposer_id(row):
+    """Identify a causal window independently of pair order, label and control reuse."""
+    identity = ("gate0a/window/1", row["event_id"], _number(row["t_decision"]))
+    return sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+
+
+def _matching_metadata(args):
+    return dict(lead_s=2, guard_s=.5, caliper_s=args.caliper, reuse_cap=2,
+                legacy_match_context=args.legacy_match_context,
+                match_context=_LEGACY_MATCH_CONTEXT if args.legacy_match_context else MATCH_CONTEXT,
+                full_exclusion_followup=args.full_exclusion_followup,
+                quiet_followup_s=3.5 if args.full_exclusion_followup else 2.5)
+
+
+def _write_panel(args, panel):
+    """Private audit ledger. Raw detections live in the cache keyed by detection_key."""
+    rows = [{k: v for k, v in row.items() if k not in ("frames", "tensor", "hud_border")}
+            for row in panel]
+    write_json(args.out_dir / "matched_panel.json", dict(_matching_metadata(args), rows=rows))
 
 
 def matched_panel(args, events=None):
     """Lock N2 pools by root hash, context and position before applying the caliper."""
     wins, data = [], {}
-    events = load_events(args.g5a_dir) if events is None else events
-    for e, key, decision, y in _labeled_opportunities(events):
+    if events is None:
+        events = load_events(args.g5a_dir, legacy_match_context=args.legacy_match_context)
+    else:
+        # Enforce the same projection for callers supplying a preloaded panel.
+        events = (dict(e, context=_match_context(e, args.legacy_match_context)) for e in events)
+    for e, key, decision, y in _labeled_opportunities(
+            events, full_exclusion_followup=args.full_exclusion_followup):
         root = e["split_group"]
         split = _split(root)
-        context = (json.dumps(e["context"], sort_keys=True), str(e["hud_clk"]))
+        context = (json.dumps(e["context"], sort_keys=True),)
+        if args.legacy_match_context:
+            context += (str(e["hud_clk"]),)
         # Subtract before converting to float so a 2.5 s follow-up stays eligible.
         elapsed = float(decision - Decimal(str(e["clean_start"])))
         remaining = float(Decimal(str(e["clean_end"])) - decision)
@@ -312,12 +375,32 @@ def matched_panel(args, events=None):
         if candidates:
             quiet = data[min(candidates)[-1]]
             used[quiet["split_group"]] += 1
-            rows.extend(dict(x, pair_id=key) for x in (case, quiet))
+            rows.extend(dict(x, pair_id=key, proposer_id=opaque_proposer_id(x), status="pending")
+                        for x in (case, quiet))
     if not rows:
         raise ValueError("no N2 matches within the requested caliper")
-    write_json(args.out_dir / "matched_panel.json",
-               dict(lead_s=2, guard_s=.5, caliper_s=args.caliper, reuse_cap=2, rows=rows))
+    _write_panel(args, rows)
     return rows
+
+
+def split_components(rows):
+    """Attach component IDs and return private lineage for all evaluated pair memberships."""
+    rows = list(rows)
+    groups = defaultdict(list)
+    members = []
+    columns = ("component_id", "split", "split_group", "event_id", "record_id", "pair_id",
+               "t_decision", "y", "proposer_id", "detection_key")
+    for row, component_id in zip(rows, lineage_components(rows), strict=True):
+        row["component_id"] = component_id
+        groups[component_id].append(row)
+        members.append({k: row[k] for k in columns if k in row})
+    components = []
+    for cid, group in sorted(groups.items()):
+        summary = {k + "s": sorted({r[k] for r in group if k in r})
+                   for k in ("split_group", "event_id", "pair_id", "proposer_id")}
+        components.append(dict(component_id=cid, split=group[0]["split"], **summary))
+    members.sort(key=lambda r: (r.get("proposer_id", ""), r.get("pair_id", "")))
+    return dict(schema="gate0a-split-components/1", components=components, rows=members)
 
 
 def smoke_subset(rows, max_pairs):
@@ -647,6 +730,7 @@ def extract_detections(rows, args):
         source = ("gate0a/1", weights, str(path.resolve()), stat.st_size, stat.st_mtime_ns,
                   row["record_id"], row["t_decision"], row["clean_start"])
         key = sha256(json.dumps(source).encode()).hexdigest()
+        row["detection_key"] = key
         pending[key].append(row)
     args.cache_dir.mkdir(parents=True, exist_ok=True)
     rejected = set()
@@ -848,10 +932,12 @@ def fit_and_evaluate(rows, out_dir):
     spec = B3RuleSpec()
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "b3_v1.json").write_text(spec.to_json(), encoding="utf8")
-    modes = ("b3_only", "static_t15", "temporal_residual")
-    models = {m: B3ResidualModel.fit(*train, spec=spec, mode=m, dev=dev) for m in modes}
+    filenames = {"b3_only": "b3_only_model.json", "static_t15": "static_t15_model.json",
+                 "temporal_residual": "b3_residual_model.json"}
+    models = {m: B3ResidualModel.fit(*train, spec=spec, mode=m, dev=dev) for m in filenames}
+    for mode, fitted in models.items():
+        (out_dir / filenames[mode]).write_text(fitted.to_json(), encoding="utf8")
     model = models["temporal_residual"]
-    (out_dir / "b3_residual_model.json").write_text(model.to_json(), encoding="utf8")
     chrono = _chronological_panel(rows)
     chrono_model = None
     if chrono:
@@ -878,17 +964,19 @@ def main(argv=None):
     args = parse_args(argv)
     for path in (args.g5a_dir, args.mp4_dir, args.g5b_dir, args.cache_dir, args.out_dir):
         firewall.assert_no_forbidden_eval_path(path)
-    events = load_events(args.g5a_dir)
+    events = load_events(args.g5a_dir, legacy_match_context=args.legacy_match_context)
     panel = matched_panel(args, events)
     position = placebo_suite.probe_position_only(panel)
     report = dict(schema="bilibili-gate0a/1", canonical_events=len(events),
-                  matched_pairs=len(panel)//2, position_gate=position, caliper_s=args.caliper,
-                  max_pairs=args.max_pairs, seed=0, lead_s=2, clock="media_1x")
+                  matched_pairs=len(panel)//2, position_gate=position,
+                  max_pairs=args.max_pairs, seed=0, clock="media_1x", **_matching_metadata(args))
     report_path = args.out_dir / "gate0a_report.json"
     if position["status"] != "PASS":
         write_json(report_path, report)
         raise ValueError(f"position-only gate requires five folds and AUROC <= 0.55: {position}")
-    rows = smoke_subset(panel, args.max_pairs)
+    # Extraction removes rejected pairs in place. Keep the original panel for audit.
+    rows = list(smoke_subset(panel, args.max_pairs))
+    selected = {r["pair_id"] for r in rows}
     rejected = extract_detections(rows, args)
     report.update(pts_rejected_pairs=rejected, evaluated_pairs=len(rows)//2,
                   windows_per_split=dict(Counter(r["split"] for r in rows)))
@@ -897,6 +985,18 @@ def main(argv=None):
         if report["survivor_position_gate"]["status"] != "PASS":
             write_json(report_path, report)
             raise ValueError("position gate failed after PTS exclusions")
+    # Publish the cache join only once all applicable position checks pass.
+    rejected_ids = set(rejected)
+    for row in panel:
+        if row["pair_id"] not in selected:
+            row["status"] = "smoke_excluded"
+        elif row["pair_id"] in rejected_ids:
+            row["status"] = "pts_rejected"
+            row.pop("detection_key", None)
+        else:
+            row["status"] = "evaluated"
+    write_json(args.out_dir / "split_components.json", split_components(rows))
+    _write_panel(args, panel)
     if args.max_pairs and len(report["windows_per_split"]) < 3:
         report.update(status="DIAGNOSTIC", reason="smoke panel lacks train, dev or holdout pairs")
         write_json(report_path, report)

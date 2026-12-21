@@ -1,0 +1,122 @@
+"""Offline tree compilation and atomic leaf edits. Masks only request candidates."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .receipts import canonical_digest
+from .tree_schema import FRONT, _check_action, _version, tree_digest, validate_patch, validate_tree
+
+
+GRID24 = tuple((dv, y, d) for dv in (500, 1000, 2000, 3000)
+               for y in (-400, 0, 400) for d in ("EARLY", "FULL"))
+GRID28 = GRID24 + tuple((0, y, d) for y in (-400, 400) for d in ("EARLY", "FULL"))
+GATES = {"STANDARD": (500, 500), "STRICT": (1000, 1000)}
+PASS = (0, 0, 0, 0, 0)
+
+
+def action_masks(action, *, library_version="v1") -> tuple[int, int, int, int, int]:
+    """Bit i names grid row i. The three masks are ordered by occluder sign."""
+    version = _version(library_version)
+    _check_action(action, version)
+    if action["mode"] == "PASS":
+        return PASS
+    grid = GRID24 if version == "v1" else GRID28
+    masks = [0, 0, 0]
+    for i, (speed, shift, duration) in enumerate(grid):
+        band = "ZERO" if speed == 0 else "LIGHT" if speed <= 1000 else "FIRM"
+        if action["dv"] not in ("ANY", band) or action["duration"] not in ("ANY", duration):
+            continue
+        for sign in (-1, 0, 1):
+            if (action["lat"] == "ANY" or (action["lat"] == "ZERO" and shift == 0)
+                    or (action["lat"] == "AWAY" and sign * shift < 0)):
+                masks[sign + 1] |= 1 << i
+    if not any(masks):
+        raise ValueError("no contract expresses this preparation")
+    return (*masks, *GATES[action["gate"]])
+
+
+@dataclass(frozen=True, slots=True)
+class CompiledTree:
+    bytecode: tuple
+    tree_sha256: str
+    bytecode_sha256: str
+    library_version: str
+    offline: bool
+    allow_priority: bool
+    leaf_paths: tuple[str, ...]
+
+
+def compile_tree(tree, *, offline=False, allow_priority=True, library_version="v1") -> CompiledTree:
+    if type(offline) is not bool or type(allow_priority) is not bool:
+        raise ValueError("expected Boolean compiler options")
+    tree = validate_tree(tree, library_version=library_version)
+    version = _version(library_version, tree)
+    max_depth, max_leaves = (2, 3) if offline else (3, 6)
+    code = []
+    paths = []
+
+    def visit(node, path, used):
+        index = len(code)
+        code.append(None)
+        if "leaf" in node:
+            paths.append(path)
+            if len(paths) > max_leaves:
+                raise ValueError("leaf cap exceeded")
+            code[index] = ("L", path, action_masks(node["leaf"], library_version=version))
+        else:
+            feature = node["test"]["feature"]
+            if len(path) >= max_depth or feature in used:
+                raise ValueError("depth cap exceeded or repeated feature on path")
+            if (offline and feature not in FRONT) or (feature == "priority_bp" and not allow_priority):
+                raise ValueError("undeclared sensor or priority arm")
+            seen = used | {feature}
+            no = visit(node["no"], path + "0", seen)
+            yes = visit(node["yes"], path + "1", seen)
+            code[index] = ("P", path, feature, node["test"]["ge"], no, yes)
+        return index
+
+    visit(tree["root"], "", set())
+    bytecode = tuple(code)
+    return CompiledTree(bytecode, tree_digest(tree), canonical_digest(bytecode),
+                        version, offline, allow_priority, tuple(paths))
+
+
+def apply_patch(tree, patch, *, allowed_evidence, offline=False, allow_priority=True,
+                library_version="v1") -> dict:
+    """Validate the parent and the full edited tree before returning a detached AST."""
+    new = validate_tree(tree, library_version=library_version)
+    parent = compile_tree(new, offline=offline, allow_priority=allow_priority,
+                          library_version=library_version)
+    patch = validate_patch(patch, library_version=parent.library_version)
+    if patch["parent"] != parent.tree_sha256:
+        raise ValueError("stale tree")
+    if isinstance(allowed_evidence, str) or patch["evidence"] not in allowed_evidence:
+        raise ValueError("unregistered evidence")
+    version = _version(parent.library_version, patch)
+    if version == "v2":
+        new["library_version"] = version
+    node = new["root"]
+    for bit in patch["target"]:
+        if "leaf" in node:
+            raise ValueError("address below a leaf")
+        node = node["yes" if bit == "1" else "no"]
+    if "leaf" not in node:
+        raise ValueError("target must be a terminal leaf")
+    if patch["op"] == "REPLACE":
+        if patch["action"] == node["leaf"]:
+            raise ValueError("unchanged leaf")
+        node["leaf"] = patch["action"]
+    else:
+        if patch["no"] == patch["yes"]:
+            raise ValueError("vacuous split")
+        node.clear()
+        node.update(test=patch["test"], no={"leaf": patch["no"]}, yes={"leaf": patch["yes"]})
+    result = compile_tree(new, offline=offline, allow_priority=allow_priority, library_version=version)
+    if parent.library_version != version:
+        # A tagged proposal cannot silently widen an unrelated V1 ANY leaf.
+        # A caller deliberately upgrading the entire bank compiles the parent as V2.
+        masks = {row[1]: row[2] for row in result.bytecode if row[0] == "L"}
+        for row in parent.bytecode:
+            if row[0] == "L" and row[1] != patch["target"] and masks[row[1]] != row[2]:
+                raise ValueError("library change alters an untouched leaf")
+    return new

@@ -5,8 +5,12 @@ evaluator sends only hc-ipc/1 observations to an isolated Python 3.11 worker.
 Merge the shards with --aggregate-only --in-jsonl shard1.jsonl shard2.jsonl.
 To prepare a cache without a server, supply --xodr-root and --roots-cache
 without --out-jsonl. Each shard rechecks cached corridors against its XMLs.
+Use --manifest-v2 instead of --roots-cache for a crossed panel. Its --roots
+are scenario indices within --partition. The default selects all scenarios
+in discover. Use a separate --telemetry-dir per shard.
 """
 import argparse
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 import hashlib
@@ -26,6 +30,8 @@ SRC = HERE.parents[1] / "src"
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(HERE))
 import run_carla_8fixtures as fixtures
+from hegel_contingency import dev_manifest_v2 as dev2
+from hegel_contingency import tree_telemetry as telemetry
 from hegel_contingency.firewall import (
     OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
 )
@@ -41,8 +47,23 @@ def policy_seal(arm, config):
     if prior:
         assert_no_forbidden_eval_path(prior)
         settings["prior_sha256"] = hashlib.sha256(Path(prior).read_bytes()).hexdigest()
-    files = sorted((SRC / "hegel_contingency").glob("*.py")) + [Path(__file__), Path(fixtures.__file__)]
-    sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+    tree = settings.pop("tree_json_path", None)
+    if tree:
+        assert_no_forbidden_eval_path(tree)
+        # The worker hashes the parsed, integer-only tree, independent of
+        # indentation. Keep the exact input byte digest alongside that identity.
+        raw = Path(tree).read_bytes()
+        settings["tree_sha256"] = make_packet_digest(decode_msg(raw))
+        settings["tree_file_sha256"] = hashlib.sha256(raw).hexdigest()
+    package = SRC / "hegel_contingency"
+    sources = {}
+    for path in sorted(package.rglob("*")):
+        if path.suffix in (".py", ".json") and path.is_file():
+            assert_no_forbidden_eval_path(path)
+            sources[path.relative_to(package).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for path in (Path(__file__), Path(fixtures.__file__)):
+        key = "scripts/" + path.name if path.name in sources else path.name
+        sources[key] = hashlib.sha256(path.read_bytes()).hexdigest()
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE,
                                          stderr=subprocess.DEVNULL, text=True).strip()
@@ -129,6 +150,14 @@ def _recorded_seal(arm, run, manifest):
     from hegel_contingency.seal import PARTS, PolicySeal
 
     config = dict(run["config"])
+    tree = config.pop("tree_json_path", None)
+    if tree:
+        assert_no_forbidden_eval_path(tree)
+        digest = run.get("tree_sha256")
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("missing or invalid tree_sha256")
+        config["tree_sha256"] = digest
+        config["tree_file_sha256"] = run["tree_file_sha256"]
     prior = config.pop("prior_model_path", None)
     if "prior_sha256" not in run or run["prior_sha256"] != manifest["settings"].get("prior_sha256"):
         raise ValueError("worker prior_sha256 disagrees with policy manifest")
@@ -148,26 +177,16 @@ def _recorded_seal(arm, run, manifest):
 
 
 def _benign_burden(base, trial):
-    """Count extra decelerations >=1 m/s² for >=0.3 s on the shared 20 Hz clock."""
-    streak = count = 0
-    last_end = -math.inf
-    deficit = 0.
-    for i, ((base_a, base_v), (a, v)) in enumerate(zip(base, trial)):
-        deficit += max(0., base_v - v) * fixtures.DT
-        streak = streak + 1 if base_a - a >= 1. else 0
-        if streak >= round(.3 / fixtures.DT):
-            if streak == round(.3 / fixtures.DT) and (i - streak - last_end) * fixtures.DT >= 1.:
-                count += 1
-            last_end = i
-    return dict(nuisance_events=count, speed_deficit_m=deficit,
-                common_seconds=min(len(base), len(trial)) * fixtures.DT)
+    return telemetry.compute_fixed_horizon_burden(base, trial, horizon_ticks=87)
 
 
-def _load_panels(paths):
+def _load_panels(paths, *, raw_harms=None):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
     panels, roots, seals, failures = {}, {}, {}, {}
+    if raw_harms is None:
+        raw_harms = []
     stack = None
     parity = dict(ticks=0, parity_checked=0, false_safe=0, false_unsafe=0, parity_unresolved=0)
     for path in paths:
@@ -177,13 +196,20 @@ def _load_panels(paths):
                 raise ValueError("unknown regime or timing")
             key = root, regime, timing
             panel = panels.setdefault(key, {})
+            # This ledger counts all observed impacts, including aborted attempts
+            # and retries. A paired rescue has a separate eligibility criterion.
+            for event in row.get("run", {}).get("collisions", ()):
+                raw_harms.append(dict(episode_id="/".join(key), arm=arm, status=row["status"],
+                                      attempt_uid=row.get("attempt_uid"), contact=event))
             if row["status"] == "FAIL":
                 failures[key, arm] = row.get("error", "unspecified failure")
                 continue
             if row["status"] != "PASS":
                 raise ValueError("unknown run status")
             run, manifest = row["run"], row["seal"]
-            current = (manifest["code_commit"], manifest["sources"], run.get("versions"))
+            current = (manifest["code_commit"], manifest["sources"], run.get("versions"),
+                       run.get("follower_cohort", "irreversible_legacy"), run.get("prehistory_s", 0.),
+                       row["root"].get("source_manifest_digest"), row["root"].get("partition"))
             if stack is None:
                 stack = current
             elif stack != current:
@@ -197,21 +223,26 @@ def _load_panels(paths):
             if arm in panel:
                 raise ValueError("duplicate completed root/regime/timing/arm")
             roles = {aid: role for role, aid in run["actors"].items()}
-            contacts = {roles.get(e["other_actor_id"], "external") for e in run["collisions"]}
+            contacts = {roles.get(e.get("other_actor_id"), "external") for e in run["collisions"]}
             metrics = row.get("metrics", {})
             executed = metrics.get("script_executed", True)
-            tracking = _follower_tracking_ok(regime, run.get("timeline", {}), metrics)
+            timeline = run.get("timeline", {})
+            if run.get("follower_cohort", "irreversible_legacy") != timeline.get(
+                    "follower_cohort", "irreversible_legacy"):
+                raise ValueError("inconsistent follower cohort")
+            tracking = _follower_tracking_ok(regime, timeline, metrics)
             invalid = (contacts or not executed or not tracking or not metrics.get("legal", True)
                        or not metrics.get("completed", True) or metrics.get("timeout", False))
             if type(row["safe"]) is not bool or (invalid and row["safe"]):
                 raise ValueError("invalid safety adjudication")
             decisions = run["decisions"]
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts,
+                                      family_uid=row["root"].get("family_uid", root),
+                                      crossed="variant_uid" in row["root"],
                                       rescue_eligible=bool(contacts and executed and tracking),
                                       trace=_trace(decisions, arm, run["prior_sha256"]))
             if regime in ("N", "R"):
-                trial["motion"] = [(ego["accel_mps2"], ego["speed_mps"])
-                                   for ego in (d["observation"]["ego"] for d in decisions)]
+                trial["motion"] = telemetry.reference_motion(run)
             if arm == "Bforward":
                 for tick in decisions:
                     parity["ticks"] += 1
@@ -225,7 +256,7 @@ def _load_panels(paths):
                         other["coupling"] = _couple(trial, other)
             elif "B0" in panel:
                 trial["coupling"] = _couple(panel["B0"], trial)
-    if not seals:
+    if not seals and not raw_harms:
         raise ValueError("no completed episodes")
     failed = [dict(episode_id="/".join(k), arm=a, error=error)
               for (k, a), error in sorted(failures.items()) if a not in panels[k]]
@@ -243,6 +274,10 @@ def _conflict_groups(panels, arms):
         root, regime, timing = key
         if regime == "T" or not arms.issubset(panel) or "B0" not in panel:
             continue
+        if panel["B0"].get("crossed"):
+            # V2 conflicts require a bank of continuations from the same
+            # verified prefix. Whole-episode comparator arms cannot supply it.
+            continue
         if any(not panel[a]["coupling"].coupled_through_divergence for a in arms if a != "B0"):
             continue
         step = panel["B0"]["prefix"]
@@ -255,7 +290,7 @@ def _conflict_groups(panels, arms):
                           front_cue=any(c["score"] >= .6 for c in step["front_cues"]))
         group = timing, grouping.group_key(features)
         losses = {a: int(not panel[a]["safe"]) for a in arms}
-        world = ConflictWorld("/".join(key), root, group, losses,
+        world = ConflictWorld("/".join(key), panel["B0"].get("family_uid", root), group, losses,
                               frozenset(a for a in arms if not losses[a]), predicates)
         groups.setdefault(group, []).append(world)
     return [dict(timing=timing, bins=asdict(group)["bins"], worlds=[w.world_id for w in rows],
@@ -269,7 +304,7 @@ def _paired_outcome(key, panel, arm):
 
     base, ref, trial = panel["B0"], panel["B5"], panel[arm]
     b5_rescued = base["rescue_eligible"] and ref["safe"] and ref["coupling"].diverged
-    return PairedEpisodeOutcome("/".join(key), key[0], key[1], base["safe"], trial["safe"],
+    return PairedEpisodeOutcome("/".join(key), base.get("family_uid", key[0]), key[1], base["safe"], trial["safe"],
                                 b5_rescued, trial["coupling"],
                                 protected_harm=bool(trial["contacts"] - base["contacts"]))
 
@@ -279,10 +314,12 @@ def aggregate_jsonl(paths, summary_json=None):
     from hegel_contingency.certification import REGIMES, certify_composed_policy
 
     paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
-    panels, seals, parity, failed = _load_panels(paths)
+    raw_harms = []
+    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms)
     limits = {r: .05 for r in REGIMES}
     timings = sorted({k[2] for k in panels})
     summary = dict(scope="DEV engineering only", failed_runs=failed,
+                   raw_contact_harms=raw_harms, raw_contact_count=len(raw_harms),
                    delta_by_regime=limits, primary_timing=timings[0],
                    arms={}, parity=parity, conflicts=_conflict_groups(panels, set(seals) - {"B5"}))
     if failed:
@@ -345,28 +382,31 @@ def aggregate_jsonl(paths, summary_json=None):
 # LIVE MATRIX
 
 TOWNS = ("Town06", "Town11", "Town12", "Town13", "Town15")
-PRIOR_ARMS = ("B4a", "B4b", "B4c", "G1", "G4", "G6", "Bforward")
+PRIOR_ARMS = ("B4a", "B4b", "B4c", "G1", "G4", "G6", "Bforward", "HEGEL_TREE")
 REAR_DELAYS = {"R": 1.3, "E_R": 1.3, "T": 1.45}
+FOLLOWER_COHORTS = ("irreversible_legacy", "continuous_gap_delayed", "late_attentive",
+                    "nonresponsive")
+V4_ARMS = ("B0_emg", "HEGEL_TREE", "B3_fixture_rule", "Bsim_fixture", "Bretrieval_fixture")
 MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg")
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
 DEFAULT_REGIMES = "E,N,R,E_R,T"
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
 
 
-def parse_roots(spec):
+def parse_roots(spec, count=12):
     """Accept an inclusive range (0-5), half-open slice (0:6) or index list."""
     result = []
     for part in spec.split(","):
         if ":" in part:
             fields = [int(x) if x else None for x in part.split(":")]
-            values = range(12)[slice(*fields)]
+            values = range(count)[slice(*fields)]
         elif "-" in part:
             start, end = map(int, part.split("-"))
             values = range(start, end + 1)
         else:
             values = [int(part)]
-        if not values or any(i not in range(12) or i in result for i in values):
-            raise ValueError("expected distinct root IDs in 0-11")
+        if not values or any(i not in range(count) or i in result for i in values):
+            raise ValueError("expected distinct root IDs in 0-%d" % (count - 1))
         result.extend(values)
     return result
 
@@ -395,14 +435,17 @@ def _load_town(client, town, *, fresh=False):
     return current
 
 
-def _straight_candidates(road_map):
+def _straight_candidates(road_map, extension_points=0):
     """Use the F01-F08 45 m rear + 80 m front geometry and rank paved lanes first."""
     for start in road_map.generate_waypoints(5.):
         origin = start.transform
+        if extension_points and (start.lane_width < 2.8 or
+                                 abs(fixtures.angle_delta(origin.rotation.pitch, 0.)) > 2.):
+            continue
         heading = origin.rotation.yaw
         path = [start]
         drift = 0.
-        for i in range(1, 26):
+        for i in range(1, 26 + extension_points):
             choices = path[-1].next(5.)
             if not choices:
                 break
@@ -416,12 +459,13 @@ def _straight_candidates(road_map):
                     or abs(fixtures.angle_delta(tf.rotation.yaw, heading)) > 1.5):
                 break
             path.append(wp)
-        if len(path) != 26:
+        if len(path) != 26 + extension_points:
             continue
+        reference = path[extension_points:]
         for sign in (-1, 1):
             offsets = {}
             for i in range(12, 19):
-                wp = path[i]
+                wp = reference[i]
                 adj = wp.get_right_lane() if sign > 0 else wp.get_left_lane()
                 if adj and str(adj.lane_type).lower() == "driving" and adj.lane_width >= 2.8:
                     _, y = fixtures.project(wp.transform, adj.transform.location)
@@ -432,10 +476,60 @@ def _straight_candidates(road_map):
             if not all(i in offsets for i in range(13, 18)):
                 continue
             paved = len(offsets)
-            score = (-paved, sum(w.is_junction for w in path[8:19]),
+            score = (-paved, sum(w.is_junction for w in reference[8:19]),
                      sum(w.is_junction for w in path), drift,
                      start.road_id, start.lane_id, start.s, sign)
             yield score, path, sign, offsets
+
+
+def _v2_candidates(road_map, extension_points):
+    """Keep all candidates until the connected components have been formed."""
+    def geometry(path):
+        return dict(route=[fixtures.xyz(w.transform.location) for w in path],
+                    rotations=[(r.pitch, r.yaw, r.roll) for r in (w.transform.rotation for w in path)],
+                    lane_widths=[w.lane_width for w in path], road_ids=[w.road_id for w in path])
+
+    candidates = _straight_candidates(road_map, extension_points)
+    for _, path, sign, offsets in sorted(candidates, key=lambda item: item[0]):
+        row = geometry(path[extension_points:])
+        if extension_points:
+            row["upstream_extension"] = geometry(path[:extension_points])
+        yield dict(row, sign=sign, adjacent_m=offsets[15], emergence_m=offsets[16])
+
+
+def _v2_manifest(args, client):
+    path = args.manifest_v2
+    smoke = {}
+    for shard in args.smoke_jsonl:
+        for row in iter_jsonl(shard):
+            root = row["root"]
+            smoke[make_packet_digest(root)] = root
+    if path and path.exists():
+        manifest = dev2.load_manifest_v2(path, official_xmls=args.official_xmls)
+        exposed = dev2.overlapping_smoke_corridors(manifest["corridors"], smoke.values())
+        if any(row["partition"] != "discover" for row in exposed):
+            raise ValueError("sealed design contains a smoke family outside discover")
+        if args.prehistory_s and args.prehistory_s != manifest["prehistory_s"]:
+            raise ValueError("prehistory disagrees with sealed manifest")
+        return manifest
+    seconds = args.prehistory_s or 3.5
+    towns = dev2.TOWNS if args.towns == TOWNS else args.towns
+    if not set(towns).issubset(dev2.TOWNS) or len(set(towns)) != len(towns):
+        raise ValueError("expected distinct DEV v2 towns")
+    maps = ((town, _xodr_map(args.xodr_root, town) if args.xodr_root else
+             _load_town(client, town).get_map()) for town in towns)
+    corridors = dev2.discover_corridors(maps, args.official_xmls, candidate_fn=_v2_candidates,
+                                        prehistory_s=seconds, pre_inspected_smoke=smoke.values())
+    manifest = dev2.build_manifest_v2(corridors, prehistory_s=seconds)
+    if path:
+        dev2.save_manifest_v2(path, manifest)
+    return manifest
+
+
+def _partition_roots(manifest, partition):
+    corridors = {c["corridor_uid"]: c for c in manifest["corridors"]}
+    return [dict(corridors[s["corridor_uid"]], **s, source_manifest_digest=manifest["sha256"])
+            for s in manifest["scenarios"] if s["partition"] == partition]
 
 
 def _check_corridor(firewall, town, route, rotations):
@@ -575,6 +669,14 @@ class _Episode(fixtures.Episode):
         ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
         fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
         self.run["prior_sha256"] = ack["prior_sha256"]
+        if "tree_json_path" in config:
+            self.run["tree_sha256"] = ack.get("tree_sha256")
+            tree = Path(config["tree_json_path"])
+            assert_no_forbidden_eval_path(tree)
+            self.run["tree_file_sha256"] = hashlib.sha256(tree.read_bytes()).hexdigest()
+        for key in ("parent_digest", "support_digest", "feature_catalog_digest"):
+            if key in ack:
+                self.run[key] = ack[key]
         self.origin_frame = self.frame
         self.run.update(mode=mode, origin_frame=self.frame, origin_m=self.position(self.ego)[0])
 
@@ -633,17 +735,33 @@ class _Episode(fixtures.Episode):
 @contextmanager
 def _episode(api, client, world, args, root, run, transparent_cache=None):
     _idle(world)
+    upstream = root.get("upstream_extension", {})
+    extension_points = len(upstream.get("route", ()))
+    # Fixture spawn() is indexed from waypoint 9 in the extended approach.
+    # Keep the van at the original reference station even with a partial last 5 m.
+    run["reference_m"] = 5. * extension_points
+    run["start_m"] = run["reference_m"] - fixtures.F08_EGO_SPEED * run.get("prehistory_s", 0.)
+    fixtures.check(run["start_m"] >= 0., "insufficient upstream prehistory geometry")
+
+    def samples(key):
+        return list(upstream.get(key, ())) + list(root[key])
+
     path = [
         SimpleNamespace(transform=api.Transform(api.Location(x=x, y=y, z=z),
                                                 api.Rotation(pitch=p, yaw=h, roll=r)),
                         lane_width=w)
-        for (x, y, z), (p, h, r), w in zip(root["route"], root["rotations"], root["lane_widths"])
+        for (x, y, z), (p, h, r), w in zip(samples("route"), samples("rotations"), samples("lane_widths"))
     ]
     # Depth proof on the empty map before spawning actors. Episode.sight retains
     # unassigned NONE hits and third parties as opaque, logging all raw_hits.
-    key = (root["town"], root["root_id"]) if transparent_cache is not None else None
+    key = (root["town"], root.get("corridor_uid", root.get("root_id")))
     if transparent_cache is None or key not in transparent_cache:
         triggers = fixtures.verify_corridor_transparent_triggers(api, world, path, root["sign"])
+        # The fixture scans from index 0 through 22. Cover the extension too.
+        for end in range(0, extension_points, 22):
+            offset = min(end + 22, extension_points)
+            triggers.extend(fixtures.verify_corridor_transparent_triggers(
+                api, world, path[offset:], root["sign"]))
         if transparent_cache is not None:
             # Freeze the nested points so each episode gets its own evidence list.
             transparent_cache[key] = json.dumps(triggers, allow_nan=False)
@@ -668,7 +786,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         manager.set_random_device_seed(run["seed"])
         e = _Episode(harness, run)
         try:
-            e.spawn("ego", fixtures.SEDAN, 0.)
+            e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
         finally:
             e.close()
@@ -683,18 +801,20 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
 def _setup(e, root, tight):
     """Identical physical prefix for threats and non-emerging lookalikes."""
     m = root["mechanism"]
+    reference = e.run.get("reference_m", 0.)
+    start = e.run.get("start_m", 0.)
     # At 13 m/s, wheel spin-up and the two bumper offsets leave about
     # 23 m to the van. The 25 m spawn would start inside the no-solution zone.
-    van = e.spawn("van", fixtures.VAN, 30., root["adjacent_m"])
+    van = e.spawn("van", fixtures.VAN, reference + 30., root["adjacent_m"])
     if m == "occ_ped_dart":
-        actor = e.spawn("pedestrian", fixtures.PERSON, 35., root["emergence_m"])
+        actor = e.spawn("pedestrian", fixtures.PERSON, reference + 35., root["emergence_m"])
     elif m == "lead_hard_brake":
-        actor = e.spawn("lead", fixtures.SEDAN, 19.)
+        actor = e.spawn("lead", fixtures.SEDAN, start + 19.)
     elif m == "adj_cut_in":
-        actor = e.spawn("cut_in", fixtures.SEDAN, 37., root["emergence_m"])
+        actor = e.spawn("cut_in", fixtures.SEDAN, reference + 37., root["emergence_m"])
     else:
-        actor = e.spawn("cross", "vehicle.micro.microlino", 35., root["emergence_m"])
-        lane = e.path[16].transform
+        actor = e.spawn("cross", "vehicle.micro.microlino", reference + 35., root["emergence_m"])
+        lane = e.path[16 + int(reference / 5.)].transform
         tf = e.api.Transform(fixtures.transformed(e.api, lane, 0., root["emergence_m"], .25),
                              e.api.Rotation(yaw=lane.rotation.yaw - e.sign * 90.))
         response, = e.client.apply_batch_sync([e.api.command.ApplyTransform(actor.id, tf)], False)
@@ -703,8 +823,11 @@ def _setup(e, root, tight):
     if m == "lead_hard_brake":
         targets.append((actor, fixtures.F08_EGO_SPEED))
     if tight:
-        closing = fixtures.SPINUP_TICKS * fixtures.DT * (fixtures.F08_REAR_SPEED - fixtures.F08_EGO_SPEED)
-        rear = e.spawn("rear", fixtures.SEDAN, -18. - closing - 2 * e.ego.bounding_box.extent.x)
+        relative = fixtures.F08_REAR_SPEED - fixtures.F08_EGO_SPEED
+        initial_gap = 18. + e.run.get("prehistory_s", 0.) * relative
+        rear_x = start - initial_gap - fixtures.SPINUP_TICKS * fixtures.DT * relative
+        fixtures.check(rear_x - 2 * e.ego.bounding_box.extent.x >= -45., "rear outside sampled approach")
+        rear = e.spawn("rear", fixtures.SEDAN, rear_x - 2 * e.ego.bounding_box.extent.x)
         targets.append((rear, fixtures.F08_REAR_SPEED))
     e.settle()
     for _ in range(fixtures.SPINUP_TICKS):
@@ -712,13 +835,16 @@ def _setup(e, root, tight):
     for a, v in targets:
         fixtures.check(abs(fixtures.speed(a) - v) < .5, "launch speed out of range")
     if tight:
-        fixtures.check(abs(e.gap(rear) - 18.) < .5, "rear gap out of range")
+        fixtures.check(abs(e.gap(rear) - initial_gap) < .5, "rear gap out of range")
+    posted = e.ego.get_speed_limit()
+    e.run["posted_speed_limit_mps"] = posted / 3.6 if posted > 0. else None
     e.policy("contingency", e.run["config"])
     return van, actor
 
 
 def _hazard(e, mechanism, actor, elapsed):
     """Return longitudinal velocity targets. Before launch elapsed is None."""
+    lane_index = 9 + int(e.run.get("reference_m", 0.) / 5.)
     if mechanism == "lead_hard_brake":
         # Brake hard, then pull away again so that a successful stop can recover.
         if elapsed is None:
@@ -729,14 +855,15 @@ def _hazard(e, mechanism, actor, elapsed):
     elif elapsed is not None:
         _, y = e.position(actor)
         if mechanism == "occ_ped_dart":
-            direction = e.path[9].transform.get_right_vector() * -e.sign
+            direction = e.path[lane_index].transform.get_right_vector() * -e.sign
             control = e.api.WalkerControl(direction=direction, speed=2.4 if e.sign * y > -3. else 0.)
             cmd = e.api.command.ApplyWalkerControl(actor.id, control)
             response, = e.client.apply_batch_sync([cmd], False)
             fixtures.check(not response.error, "walker command failed")
         elif mechanism == "adj_cut_in":
             # Move from the parked position into the lane and accelerate away.
-            yaw = fixtures.angle_delta(actor.get_transform().rotation.yaw, e.path[9].transform.rotation.yaw)
+            yaw = fixtures.angle_delta(actor.get_transform().rotation.yaw,
+                                       e.path[lane_index].transform.rotation.yaw)
             steering = (math.atan2(-y, 4.) - math.radians(yaw)) / .65
             e.scripted.append((actor, e.api.VehicleControl(steer=max(-1., min(1., steering)))))
             return [(actor, min(13., 4. + max(0., elapsed - 1.8) * 3.))]
@@ -746,13 +873,45 @@ def _hazard(e, mechanism, actor, elapsed):
     return []
 
 
+def _response_delay(regime, cohort):
+    if cohort not in FOLLOWER_COHORTS:
+        raise ValueError("unknown follower cohort")
+    if regime not in REAR_DELAYS or cohort == "nonresponsive":
+        return None
+    # The late cohort uses the same +300 ms tail as the planning envelope.
+    return REAR_DELAYS[regime] + (.3 if cohort == "late_attentive" else 0.)
+
+
+class _GapFollower:
+    """Delayed car following, without access to the brake command or any latch."""
+
+    def __init__(self, rho_f):
+        self.delay_ticks = round(rho_f / fixtures.DT)
+        self.samples = deque(maxlen=self.delay_ticks + 1)
+        self.target = fixtures.F08_REAR_SPEED
+
+    def step(self, ego_speed, gap):
+        self.samples.append((ego_speed, gap))
+        if len(self.samples) <= self.delay_ticks:
+            return self.target
+        v, distance = self.samples[0]
+        # Two metres at rest plus one second of headway. Close half the
+        # perceived spacing error per second, subject to acceleration limits.
+        desired = v + .5 * (distance - (2. + self.target))
+        change = max(-fixtures.F08_CONFIG["follower_brake_mps2"] * fixtures.DT,
+                     min(2. * fixtures.DT, desired - self.target))
+        self.target = max(0., min(fixtures.F08_REAR_SPEED, self.target + change))
+        return self.target
+
+
 def _follower_tracking_ok(regime, timeline, metrics=None):
     """Recheck the measured onset and speed envelope, including during aggregation."""
     if regime not in REAR_DELAYS:
         return True
     if metrics is not None and metrics.get("follower_tracking_ok") is not True:
         return False
-    delay = REAR_DELAYS[regime]
+    cohort = timeline.get("follower_cohort", "irreversible_legacy")
+    delay = _response_delay(regime, cohort)
     error = timeline.get("rear_speed_error_mps")
     prebrake = timeline.get("rear_prebrake_error_mps")
     if (timeline.get("rear_response_delay_s") != delay
@@ -763,6 +922,15 @@ def _follower_tracking_ok(regime, timeline, metrics=None):
     ego = timeline["ego_brake_frame"]
     if ego is not None and (type(ego) is not int or ego < 0):
         return False
+    if cohort == "nonresponsive":
+        return timeline["rear_brake_frame"] is None
+    if cohort != "irreversible_legacy":
+        # A gap response may precede or never follow an ego brake. Validate
+        # target tracking and the earliest possible response to a real sample.
+        onset = timeline["rear_brake_frame"]
+        start = timeline.get("observation_start_frame")
+        return type(start) is int and (onset is None or
+                                       type(onset) is int and onset >= start + round(delay / fixtures.DT))
     expected = None if ego is None else ego + round(delay / fixtures.DT)
     return timeline["rear_brake_frame"] == expected
 
@@ -781,15 +949,28 @@ def _lane_footprint(ego, path):
     return lateral, max_lat <= lane.lane_width / 2. + .10
 
 
-def _rollout(e, root, regime, timing):
+def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None):
+    if follower_cohort is None:
+        follower_cohort = e.run.get("follower_cohort", "irreversible_legacy")
+    if prehistory_s is None:
+        prehistory_s = e.run.get("prehistory_s", root.get("prehistory_s", 0.))
+    e.run.update(follower_cohort=follower_cohort, prehistory_s=prehistory_s)
+    dt = fixtures.DT
+    history_ticks = math.ceil(prehistory_s / dt - 1e-9)
+    approach = fixtures.F08_EGO_SPEED * prehistory_s
+    reference = e.run.get("reference_m", approach)
+    legacy = follower_cohort == "irreversible_legacy"
     tight = regime in REAR_DELAYS
     present = regime in ("E", "E_R", "T")
-    delay = REAR_DELAYS.get(regime)
+    delay = _response_delay(regime, follower_cohort)
+    responsive = _GapFollower(delay) if delay is not None and not legacy else None
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
                "lead_hard_brake": .75, "occ_cross_emerg": 1.85}[m]
     timeline = e.run["timeline"] = dict(launch_frame=None, first_los_frame=None,
+                                        prehistory_ready_frame=None, observation_start_frame=e.frame,
+                                        follower_cohort=follower_cohort,
                                         rear_response_delay_s=delay,
                                         ego_brake_frame=None, rear_brake_frame=None,
                                         rear_stop_frame=None)
@@ -801,9 +982,11 @@ def _rollout(e, root, regime, timing):
     executed = not present
     legal = True
     completed = False
-    dt = fixtures.DT
-    for i in range(round(12. / dt)):
+    max_ticks = history_ticks + round(12. / dt)
+    for i in range(max_ticks):
         step, visible = e.observe()
+        if i == history_ticks:
+            timeline["prehistory_ready_frame"] = e.frame
         if i == 0:
             fixtures.check(van.id in visible, "occluder invisible at launch")
             if m in ("occ_ped_dart", "occ_cross_emerg"):
@@ -817,35 +1000,47 @@ def _rollout(e, root, regime, timing):
         if actor.id in visible and timeline["first_los_frame"] is None:
             timeline["first_los_frame"] = e.frame
         position, _ = e.position(e.ego)
-        due = (i >= round(phase_s / dt) if timing == "exogenous"
-               else position >= fixtures.F08_EGO_SPEED * phase_s + e.run["origin_m"])
+        due = i >= history_ticks and (
+            i >= history_ticks + round(phase_s / dt) if timing == "exogenous"
+            else position >= fixtures.F08_EGO_SPEED * phase_s + approach + e.run["origin_m"])
         if present and due and timeline["launch_frame"] is None:
             timeline.update(launch_frame=e.frame, launch_position_m=position)
         launch = timeline["launch_frame"]
         elapsed = None if launch is None else (e.frame - launch) * dt
         targets = _hazard(e, m, actor, elapsed)
         if tight:
-            # Reaction time starts at the first actual brake, never at a proposal.
-            onset = timeline["ego_brake_frame"]
-            braking = 0. if onset is None else max(0., (e.frame + 1 - onset) * dt - delay)
-            rear_target = max(0., fixtures.F08_REAR_SPEED - decel * braking)
+            if legacy:
+                # Original F08 irreversible response to the first applied brake.
+                onset = timeline["ego_brake_frame"]
+                braking = 0. if onset is None else max(0., (e.frame + 1 - onset) * dt - delay)
+                rear_target = max(0., fixtures.F08_REAR_SPEED - decel * braking)
+                cruising = braking <= 1e-8
+            elif responsive is not None:
+                rear_target = responsive.step(step["ego"]["speed_mps"], e.gap(e.actors["rear"]))
+                cruising = i < responsive.delay_ticks
+            else:
+                rear_target, cruising = fixtures.F08_REAR_SPEED, True
             targets.append((e.actors["rear"], rear_target))
         receipt = e.drive(step, target_velocities=targets)
         accelerations.append(step["ego"]["accel_mps2"])
+        if receipt["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
+            timeline["ego_brake_frame"] = e.frame - 1
         if e.run.get("missing_actor_ids"):
             position, _ = e.position(e.ego)
             break
-        if receipt["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
-            timeline["ego_brake_frame"] = e.frame - 1
         if tight:
             follower = e.actors["rear"]
             rear_gaps.append(e.gap(follower))
             measured = fixtures.speed(follower)
-            # As in F08, timestamp the first measured speed drop, not the command.
-            if previous_speed - measured > .5 * decel * dt and timeline["rear_brake_frame"] is None:
+            # Preserve the F08 onset threshold. Gradual gap corrections can
+            # also accumulate a measurable loss without one large step.
+            measured_drop = previous_speed - measured > .5 * decel * dt
+            if responsive is not None and fixtures.F08_REAR_SPEED - measured >= .2:
+                measured_drop = True
+            if measured_drop and timeline["rear_brake_frame"] is None:
                 timeline["rear_brake_frame"] = e.frame - 1
             previous_speed = measured
-            if braking <= 1e-8:
+            if cruising:
                 timeline["rear_prebrake_error_mps"] = max(timeline["rear_prebrake_error_mps"],
                                                            abs(fixtures.F08_REAR_SPEED - measured))
             if rear_target < .1 and measured < .1 and timeline["rear_stop_frame"] is None:
@@ -858,17 +1053,16 @@ def _rollout(e, root, regime, timing):
         position, _ = e.position(e.ego)
         lateral, inside_lane = _lane_footprint(e.ego, e.path)
         legal &= inside_lane
-        # With a brake onset, require the measured stop, even if the gap
-        # briefly opened earlier. Never count a truncated stopping tail.
-        completed = (position >= 56. and (i + 1) * dt >= 4.35 and
-                     (not tight or timeline["ego_brake_frame"] is None
+        # Only the irreversible F08 model is required to come to a full stop.
+        completed = (position >= 56. + reference and i + 1 >= history_ticks + 87 and
+                     (not legacy or not tight or timeline["ego_brake_frame"] is None
                       or timeline["rear_stop_frame"] is not None))
-        if completed or position >= 77. or abs(lateral) > 4.:
+        if completed or position >= 77. + reference or abs(lateral) > 4.:
             break
     tracking = _follower_tracking_ok(regime, timeline)
     return dict(script_executed=executed, legal=legal, completed=completed and tracking,
                 follower_tracking_ok=tracking,
-                timeout=not completed and i == round(12. / dt) - 1, progress_m=position - e.run["origin_m"],
+                timeout=not completed and i == max_ticks - 1, progress_m=position - e.run["origin_m"],
                 min_rear_gap_m=min(rear_gaps, default=None),
                 peak_decel_mps2=max(0., -min(accelerations)),
                 peak_jerk_mps3=max((abs(b - a) / dt for a, b in zip(accelerations, accelerations[1:])),
@@ -882,7 +1076,13 @@ def _csv(value, choices):
     return names
 
 
-def _completed(path, resume, seals):
+def _baseline(run):
+    return dict(motion=telemetry.reference_motion(run),
+                controls={d["observation"]["decision_ns"]: d["receipt"]["u_applied"]
+                          for d in run["decisions"]})
+
+
+def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy"):
     done, roots = set(), {}
     if path.exists() and path.stat().st_size:
         if not resume:
@@ -896,37 +1096,140 @@ def _completed(path, resume, seals):
                 raise ValueError("inconsistent or duplicate completed episode")
             if arm in seals and row["seal"] != seals[arm]:
                 raise ValueError("policy changed since previous run for " + arm)
+            if row["run"].get("follower_cohort", "irreversible_legacy") != cohort:
+                raise ValueError("follower cohort changed since previous run")
+            if baselines is not None and arm == "B0":
+                baselines[key[:3]] = _baseline(row["run"])
             done.add(key)
     return done, roots
 
 
+SIDECARS = ("episode_manifest.jsonl", "decision_sidecar.jsonl", "outcome_sidecar.jsonl")
+
+
+def _bank_diagnostics(request):
+    previous = None
+    for entry in request["ticks"]:
+        step = entry["observation"]
+        if entry["replay"]:
+            yield telemetry.bank_diagnostics(step, previous, entry["receipt"], config=request["config"],
+                                             is_anchor=entry["anchor"])
+        else:
+            yield {}
+        previous = step
+
+
+def _decision_records(manifest, run, baseline, worker_python):
+    """Keep the evaluator truth out of both the decision log and diagnostic replay."""
+    tracker = telemetry.DiagnosticAnchorTracker()
+    controls = baseline["controls"] if baseline else {}
+    decisions = [telemetry.build_decision_sidecar(
+        manifest, tick, tracker, b0_applied=controls.get(tick["observation"]["decision_ns"]))
+        for tick in run["decisions"]]
+    config = run["config"]
+    replay = ["j_base" not in tick["receipt"] or
+              (d["is_diagnostic_anchor"] and d["full_bank"] is None)
+              for tick, d in zip(run["decisions"], decisions)]
+    if any(replay):
+        # Some workers omit the candidate table. Recompute diagnostics
+        # from the same observable prefix only, after the episode is over.
+        request = dict(config=config, ticks=[
+            dict(observation=tick["observation"], receipt=tick["receipt"],
+                 anchor=decision["is_diagnostic_anchor"], replay=needed)
+            for tick, decision, needed in zip(run["decisions"], decisions, replay)])
+        if sys.version_info < (3, 10):
+            output = subprocess.check_output(
+                [worker_python, "-I", "-B", str(Path(__file__).resolve()), "--bank-diagnostics"],
+                input=encode_msg(request), text=True)
+            results = decode_msg(output)["results"]
+        else:
+            results = _bank_diagnostics(request)
+        for decision, diagnostic, tick in zip(decisions, results, run["decisions"]):
+            # Never overwrite an observed policy value, including a null j_imm
+            # when the tree did not request a maneuver.
+            decision.update({k: v for k, v in diagnostic.items()
+                             if decision.get(k) is None and (k not in tick["receipt"] or k == "full_bank")})
+    return decisions
+
+
+def _write_telemetry(directory, manifest, row, baseline, worker_python):
+    assert_no_forbidden_eval_path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    episode_path, decision_path, outcome_path = (directory / name for name in SIDECARS)
+    outcome = telemetry.build_outcome_sidecar(
+        manifest, row, base_motion=baseline["motion"] if baseline else None)
+    # Publish the attempt and every raw contact even if a diagnostic fails.
+    for path, record in ((episode_path, manifest), (outcome_path, outcome)):
+        assert_no_forbidden_eval_path(path)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(encode_msg(record))
+    assert_no_forbidden_eval_path(decision_path)
+    with decision_path.open("a", encoding="utf-8") as stream:
+        for record in _decision_records(manifest, row["run"], baseline, worker_python):
+            stream.write(encode_msg(record))
+
+
+def _policy_config(args, arm):
+    # Only policy inputs cross hc-ipc/1. The follower, partition and event
+    # clock belong to the evaluator and are deliberately absent from reset.
+    config = dict(fixtures.F08_CONFIG, arm=arm, follower_tail=True)
+    if args.prior_model_json and arm in PRIOR_ARMS:
+        config["prior_model_path"] = str(args.prior_model_json.resolve(strict=True))
+    # Omit default options on old arms so v1 workers still accept the reset.
+    for key, default in (("library_version", "v1"), ("rear_mode", "hard_stop_legacy"),
+                         ("clean_projection", False), ("action_consistent", False)):
+        value = getattr(args, key)
+        if arm in V4_ARMS or value != default:
+            config[key] = value
+    if arm == "HEGEL_TREE":
+        config.update(action_consistent=True, rear_mode="candidate_conditioned",
+                      clean_projection=True, require_full_history=True)
+        if args.tree_json:
+            config["tree_json_path"] = str(args.tree_json.resolve(strict=True))
+            tree = decode_msg(args.tree_json.read_bytes())
+            if tree.get("library_version") == "v2":
+                config["library_version"] = "v2"
+    return config
+
+
 def _run_matrix(args):
-    arms = _csv(args.arms, (DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(","))
+    arms = _csv(args.arms, (DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",") + list(V4_ARMS))
     regimes = _csv(args.regimes, DEFAULT_REGIMES.split(","))
     timings = _csv(args.timing_twins, ("exogenous", "native"))
-    indices = parse_roots(args.roots)
-    configs = {arm: dict(fixtures.F08_CONFIG, arm=arm, follower_tail=True) for arm in arms}
-    if args.prior_model_json:
-        assert_no_forbidden_eval_path(args.prior_model_json)
-        for arm, config in configs.items():
-            if arm in PRIOR_ARMS:
-                config["prior_model_path"] = str(args.prior_model_json.resolve(strict=True))
+    configs = {arm: _policy_config(args, arm) for arm in arms}
     seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
-    done, old_roots = _completed(args.out_jsonl, args.resume, seals)
-    keys = [(i, r, t, arm) for i in indices for r in regimes for t in timings for arm in arms
-            if (i, r, t, arm) not in done]
-    if not keys:
-        return
+    baselines = {} if args.telemetry_dir else None
+    if baselines is not None:
+        arms.sort(key=lambda arm: arm != "B0")
+    done, old_roots = _completed(args.out_jsonl, args.resume, seals, baselines=baselines,
+                                 cohort=args.follower_cohort)
+    crossed = bool(args.manifest_v2 or args.prehistory_s)
+    if not crossed:
+        indices = parse_roots(args.roots or "0-11")
+        if all((i, r, t, a) in done for i in indices for r in regimes for t in timings for a in arms):
+            return
     import carla
 
     client = carla.Client(args.host, args.port)
-    client.set_timeout(60.)
+    client.set_timeout(180.)
     versions = dict(client=client.get_client_version(), server=client.get_server_version())
     fixtures.check(all(v.split("-")[0] == "0.9.15" for v in versions.values()), "expected CARLA 0.9.15")
-    roots = discover_firewalled_dev12_roots(client, args.official_xmls, args.towns,
-                                            xodr_root=args.xodr_root, roots_cache=args.roots_cache)
+    if crossed:
+        manifest = _v2_manifest(args, client)
+        source_manifest_digest = manifest["sha256"]
+        partition = _partition_roots(manifest, args.partition)
+        if not partition:
+            raise ValueError("empty DEV partition: " + args.partition)
+        roots = {r["root_id"]: r for r in partition}
+        indices = [partition[i]["root_id"] for i in parse_roots(args.roots or ":", len(partition))]
+    else:
+        roots = discover_firewalled_dev12_roots(client, args.official_xmls, args.towns,
+                                                xodr_root=args.xodr_root, roots_cache=args.roots_cache)
+        source_manifest_digest = make_packet_digest(dict(schema="dev12-roots/1", towns=args.towns, roots=roots))
+    keys = [(i, r, t, arm) for i in indices for r in regimes for t in timings for arm in arms
+            if (i, r, t, arm) not in done]
     for i, previous in old_roots.items():
-        if encode_msg(roots[i]) != encode_msg(previous):
+        if (crossed and i not in roots) or encode_msg(roots[i]) != encode_msg(previous):
             raise ValueError("root discovery changed since previous run")
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
     with args.out_jsonl.open("a+b") as stream:
@@ -942,6 +1245,10 @@ def _run_matrix(args):
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
             run = dict(name=name, seed=fixtures.SEED + i, config=configs[arm], actors={}, models={},
                        snapshots=[], collisions=[], rays=[], decisions=[], versions=versions,
+                       prehistory_s=root.get("prehistory_s", args.prehistory_s),
+                       source_manifest_digest=source_manifest_digest,
+                       follower_cohort=args.follower_cohort,
+                       follower_response_delay_s=_response_delay(regime, args.follower_cohort),
                        tm_port=args.tm_port, follower_control="scripted_target_velocity")
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
                        root=root, run=run, seal=seals[arm], safe=False, status="FAIL")
@@ -953,8 +1260,12 @@ def _run_matrix(args):
                 with _episode(carla, client, world, args, root, run,
                               transparent_cache=transparent_cache) as episode:
                     metrics = _rollout(episode, root, regime, timing)
+                    row["metrics"] = metrics
                 if run["prior_sha256"] != seals[arm]["settings"].get("prior_sha256"):
                     raise ValueError("worker prior_sha256 changed since policy sealing")
+                for key in ("tree_sha256", "tree_file_sha256"):
+                    if run.get(key) != seals[arm]["settings"].get(key):
+                        raise ValueError("worker %s changed since policy sealing" % key)
                 # Adjudicate only after CollisionLog has drained, including stationary hits.
                 contacts = {event["other_actor_id"] for event in run["collisions"]}
                 if set(run.get("missing_actor_ids", ())).difference(contacts):
@@ -962,13 +1273,20 @@ def _run_matrix(args):
                 safe = (not run["collisions"] and metrics["legal"] and metrics["script_executed"]
                         and metrics["completed"] and metrics["follower_tracking_ok"]
                         and not metrics["timeout"])
-                row.update(metrics=metrics, status="PASS", safe=safe)
+                row.update(status="PASS", safe=safe)
             except Exception as exc:
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
                 raise
             finally:
+                attempt = telemetry.build_episode_manifest(row)
+                row.update({key: attempt[key] for key in telemetry.JOIN_KEYS})
                 stream.write(encode_msg(row).encode("utf-8"))
                 stream.flush()
+                if baselines is not None:
+                    key = i, regime, timing
+                    if arm == "B0" and row["status"] == "PASS":
+                        baselines[key] = _baseline(run)
+                    _write_telemetry(args.telemetry_dir, attempt, row, baselines.get(key), args.worker_python)
                 print(name, row["status"], "safe=%s" % row["safe"], flush=True)
 
 
@@ -982,9 +1300,24 @@ def main(argv=None):
                         default=[Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
     parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
     parser.add_argument("--roots-cache", type=Path, help="read or atomically create the sealed DEV12 JSON")
+    parser.add_argument("--manifest-v2", type=Path, help="read or create a sealed crossed dev-roots/2 design")
+    parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
+                        help="prior smoke shards to pin in discover when creating --manifest-v2")
+    parser.add_argument("--partition", choices=("discover", "selection", "unopened_confirmation"),
+                        default="discover")
+    parser.add_argument("--prehistory-s", type=float, default=0.,
+                        help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
+    parser.add_argument("--follower-cohort", choices=FOLLOWER_COHORTS, default="irreversible_legacy")
+    parser.add_argument("--tree-json", type=Path)
+    parser.add_argument("--library-version", choices=("v1", "v2"), default="v1")
+    parser.add_argument("--rear-mode", choices=("hard_stop_legacy", "candidate_conditioned"),
+                        default="hard_stop_legacy")
+    parser.add_argument("--clean-projection", action="store_true")
+    parser.add_argument("--action-consistent", action="store_true")
+    parser.add_argument("--telemetry-dir", type=Path)
     parser.add_argument("--towns", default=",".join(TOWNS), help="comma-separated discovery towns")
     parser.add_argument("--arms", default=DEFAULT_ARMS)
-    parser.add_argument("--roots", default="0-11")
+    parser.add_argument("--roots", help="indices in the requested partition (all by default)")
     parser.add_argument("--regimes", default=DEFAULT_REGIMES)
     parser.add_argument("--timing-twins", nargs="?", const="exogenous,native", default="exogenous")
     parser.add_argument("--prior-model-json", type=Path)
@@ -997,14 +1330,26 @@ def main(argv=None):
     args.towns = tuple(t.strip() for t in args.towns.split(","))
     for path in args.official_xmls:
         assert_official_xml_path(path)
+    sidecars = [args.telemetry_dir / name for name in SIDECARS] if args.telemetry_dir else []
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
+                 args.tree_json, args.manifest_v2, args.telemetry_dir, *sidecars, *args.smoke_jsonl,
                  args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
-    outputs = [p.resolve() for p in (args.roots_cache, args.out_jsonl, args.summary_json) if p]
-    inputs = [p.resolve() for p in (*args.official_xmls, args.prior_model_json, *(args.in_jsonl or ())) if p]
+    outputs = [p.resolve() for p in (args.roots_cache, args.manifest_v2, args.out_jsonl,
+                                      args.summary_json, args.telemetry_dir, *sidecars) if p]
+    inputs = [p.resolve() for p in (*args.official_xmls, args.prior_model_json, args.tree_json,
+                                     *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")
+    if not math.isfinite(args.prehistory_s) or (args.prehistory_s and args.prehistory_s < 3.5):
+        parser.error("--prehistory-s must be zero or at least 3.5 seconds")
+    if args.roots_cache and (args.manifest_v2 or args.prehistory_s):
+        parser.error("legacy --roots-cache has no upstream extension, use --manifest-v2")
+    if args.smoke_jsonl and not args.manifest_v2:
+        parser.error("--smoke-jsonl requires --manifest-v2")
+    if args.partition != "discover" and not args.manifest_v2:
+        parser.error("selection and confirmation require --manifest-v2")
     if args.aggregate_only:
         if sys.version_info < (3, 10):
             parser.error("run standalone aggregation with Python 3.10+")
@@ -1012,6 +1357,11 @@ def main(argv=None):
             parser.error("--aggregate-only requires --in-jsonl and --summary-json")
         paths = args.in_jsonl
     else:
+        if not args.out_jsonl and args.manifest_v2 and not args.summary_json:
+            if not args.xodr_root and not args.manifest_v2.exists():
+                parser.error("creating a manifest without a server requires --xodr-root")
+            _v2_manifest(args, None)
+            return 0
         if not args.out_jsonl and args.roots_cache and not args.summary_json:
             if not args.xodr_root and not args.roots_cache.exists():
                 parser.error("creating a cache without a server requires --xodr-root")
@@ -1033,4 +1383,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--bank-diagnostics"]:
+        request = decode_msg(sys.stdin.readline())
+        sys.stdout.write(encode_msg(dict(results=list(_bank_diagnostics(request)))))
+        sys.exit(0)
     sys.exit(main())

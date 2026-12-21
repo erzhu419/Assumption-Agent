@@ -60,13 +60,21 @@ class FrozenGrouping:
 
 @dataclass(frozen=True, slots=True)
 class ConflictWorld:
-    """Omitted policies are physically infeasible in this world."""
+    """A common-prefix continuation experiment for one world.
+
+    Legacy rows use acceptable_policies for intersection and all recorded
+    losses for regret. Omitted policies are physically infeasible there.
+    With explicit states, FEASIBLE determines both sets and missing entries
+    in the group's policy bank are UNTESTED. A recorded failure may have a
+    finite loss for comparison with the incumbent, but cannot be selected.
+    """
     world_id: str
     root_id: str
     group_key: Hashable
     losses_by_policy: Mapping[str, float]
     acceptable_policies: frozenset[str]
     predicates: Mapping[str, bool]
+    policy_states: Mapping[str, str] | None = None
 
     def __post_init__(self):
         if (not _name(self.world_id) or not _name(self.root_id) or self.group_key is None
@@ -76,15 +84,32 @@ class ConflictWorld:
         losses = dict(self.losses_by_policy)
         acceptable = frozenset(self.acceptable_policies)
         predicates = dict(self.predicates)
-        if (not losses or any(not _name(p) or not _finite(v) for p, v in losses.items())
+        if ((not losses and self.policy_states is None)
+                or any(not _name(p) or not _finite(v) for p, v in losses.items())
                 or isinstance(self.acceptable_policies, str)
                 or not acceptable <= losses.keys()):
             raise ValueError("finite losses required for all acceptable policies")
         if any(not _name(p) or type(v) is not bool for p, v in predicates.items()):
             raise ValueError("named Boolean observables required")
+        if self.policy_states is not None:
+            if not isinstance(self.policy_states, Mapping):
+                raise ValueError("expected a policy state mapping")
+            states = dict(self.policy_states)
+            if any(not _name(p) or s not in ("FEASIBLE", "INFEASIBLE", "UNTESTED")
+                   for p, s in states.items()):
+                raise ValueError("invalid continuation policy or state")
+            if any(s == "FEASIBLE" and p not in losses for p, s in states.items()):
+                raise ValueError("finite losses required for all FEASIBLE policies")
+            object.__setattr__(self, "policy_states", MappingProxyType(states))
         object.__setattr__(self, "losses_by_policy", MappingProxyType(losses))
         object.__setattr__(self, "acceptable_policies", acceptable)
         object.__setattr__(self, "predicates", MappingProxyType(predicates))
+
+    @property
+    def feasible_policies(self) -> frozenset[str]:
+        if self.policy_states is None:
+            return self.acceptable_policies
+        return frozenset(p for p, s in self.policy_states.items() if s == "FEASIBLE")
 
 
 def _group(worlds):
@@ -100,17 +125,41 @@ def _group(worlds):
     return rows
 
 
+def _states(world):
+    return getattr(world, "policy_states", None)
+
+
+def _feasible(world):
+    return world.feasible_policies if hasattr(world, "feasible_policies") else world.acceptable_policies
+
+
+def _untested(rows):
+    explicit = [s for w in rows if (s := _states(w)) is not None]
+    if not explicit:
+        return frozenset()
+    bank = set().union(*explicit, *(w.losses_by_policy for w in rows))
+    if not bank:
+        raise ValueError("expected a nonempty continuation policy bank")
+    # Once a panel declares evidence states, a legacy row can only vouch
+    # for the policies it actually recorded.
+    return frozenset(p for p in bank if any(
+        p not in w.losses_by_policy if _states(w) is None
+        else _states(w).get(p, "UNTESTED") == "UNTESTED" for w in rows))
+
+
 def _regret(rows):
-    best = [min(w.losses_by_policy.values()) for w in rows]
-    common = set(rows[0].losses_by_policy)
-    for w in rows[1:]:
-        common.intersection_update(w.losses_by_policy)
-    return min((max(w.losses_by_policy[p] - b for w, b in zip(rows, best))
-                for p in common), default=inf)
+    candidates = [w.losses_by_policy if _states(w) is None else _feasible(w)
+                  for w in rows]
+    common = set(candidates[0]).intersection(*candidates[1:])
+    if not common:
+        return inf
+    best = [min(w.losses_by_policy[p] for p in ps) for w, ps in zip(rows, candidates)]
+    return min(max(w.losses_by_policy[p] - b for w, b in zip(rows, best))
+               for p in common)
 
 
 def compute_minimax_regret(worlds: Sequence[ConflictWorld]) -> float:
-    """Worst regret of the best shared policy, infinite if none is feasible."""
+    """Regret on known feasible actions, infinite if none is verified shared."""
     return _regret(_group(worlds))
 
 
@@ -122,21 +171,37 @@ class JointConflict:
     joint_conflict: bool
     higher_order_only: bool
     witness_world_ids: tuple[str, ...]
+    untested_policies: frozenset[str] = frozenset()
+    conflict_status: str = "RESOLVED"
+
+    @property
+    def unresolved_policies(self) -> frozenset[str]:
+        return self.untested_policies
 
 
 def detect_joint_conflict(worlds: Sequence[ConflictWorld], epsilon: float = 0.) -> JointConflict:
-    """The full frozen group witnesses either an empty intersection or excess regret."""
+    """Require complete evidence to witness empty intersection or excess regret.
+
+    In an incomplete bank, intersection and regret describe verified options
+    only. Even infinite observed regret cannot establish a conflict there.
+    """
     if not _finite(epsilon) or epsilon < 0:
         raise ValueError("expected nonnegative finite tolerance")
     rows = _group(worlds)
-    edges = tuple((a.world_id, b.world_id) for a, b in combinations(rows, 2)
-                  if a.acceptable_policies.isdisjoint(b.acceptable_policies))
-    common = frozenset.intersection(*(w.acceptable_policies for w in rows))
+    untested = _untested(rows)
+    feasible = {w.world_id: _feasible(w) for w in rows}
+    common = frozenset.intersection(*feasible.values())
     regret = _regret(rows)
+    if untested:
+        return JointConflict((), common, regret, False, False, (),
+                             untested, "INCOMPLETE_EVIDENCE")
+    edges = tuple((a, b) for a, b in combinations(feasible, 2)
+                  if feasible[a].isdisjoint(feasible[b]))
     conflict = not common or regret > epsilon
     return JointConflict(edges, common, regret, conflict,
                          len(rows) >= 3 and not edges and not common,
-                         tuple(w.world_id for w in rows) if conflict else ())
+                         tuple(feasible) if conflict else (),
+                         conflict_status="CONFLICT" if conflict else "RESOLVED")
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,10 +224,15 @@ def _gains(rows, names, weights):
             or any(not _finite(v) or v <= 0 for v in weights.values())):
         raise ValueError("one positive finite weight per world required")
     total = fsum(weights.values())
+    incomplete = bool(_untested(rows))
     before = _regret(rows)
     for name in names:
         if any(name not in w.predicates for w in rows):
             raise ValueError(f"incomplete observable {name}")
+        if incomplete:
+            # An untried shared action may eliminate all apparent split gain.
+            yield PredicateSplit(name, 0.)
+            continue
         branches = []
         for b in (False, True):
             branch = [w for w in rows if w.predicates[name] == b]
