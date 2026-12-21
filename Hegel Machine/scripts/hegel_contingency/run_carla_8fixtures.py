@@ -231,7 +231,84 @@ def attribute_none_hit(ego, target_actor, other_actors, point, transparent_trigg
     return None
 
 
-def verify_corridor_transparent_triggers(api, world, path, sign):
+def cast_ray_global(api, world, start, end, origin_offset=(0., 0.)):
+    """Work around CARLA 0.9.15 LargeMap CastRay omitting GlobalToLocal on inputs.
+
+    CARLA 0.9.15 converts cast_ray outputs via LocalToGlobalLocation but passes
+    inputs directly to UE4 LineTraceMultiByChannel in local tile coordinates.
+    Subtracting the verified tile origin (0, 0 on non-LargeMap towns) restores
+    exact global raycasts with returned hit locations already in global coords.
+    """
+    ox, oy = origin_offset
+    if ox == 0. and oy == 0.:
+        return world.cast_ray(start, end)
+    return world.cast_ray(
+        api.Location(x=start.x - ox, y=start.y - oy, z=start.z),
+        api.Location(x=end.x - ox, y=end.y - oy, z=end.z),
+    )
+
+
+def detect_largemap_ray_origin_at_point(api, world, loc):
+    """Detect active CARLA LargeMap tile origin offset using ground_projection parity."""
+    if (not hasattr(world, "ground_projection") or not hasattr(world, "cast_ray")
+            or not all(isinstance(getattr(loc, k, None), (int, float)) for k in ("x", "y", "z"))):
+        return (0., 0.)
+    gp = world.ground_projection(api.Location(x=loc.x, y=loc.y, z=loc.z + 2.), 10.)
+    if gp is None:
+        return (0., 0.)
+    target = getattr(gp, "location", None)
+    if not all(isinstance(getattr(target, k, None), (int, float)) for k in ("x", "y", "z")):
+        return (0., 0.)
+
+    def _hits_target(ox, oy):
+        a = api.Location(x=target.x - ox, y=target.y - oy, z=target.z + 2.)
+        b = api.Location(x=target.x - ox, y=target.y - oy, z=target.z - 2.)
+        for h in world.cast_ray(a, b):
+            if (abs(h.location.x - target.x) < .25 and abs(h.location.y - target.y) < .25
+                    and abs(h.location.z - target.z) < 2.):
+                return True
+        return False
+
+    if _hits_target(0., 0.):
+        return (0., 0.)
+    bx = round(target.x / 1000.) * 1000.
+    by = round(target.y / 1000.) * 1000.
+    for dx in (0., -1000., 1000., -2000., 2000.):
+        for dy in (0., -1000., 1000., -2000., 2000.):
+            if _hits_target(bx + dx, by + dy):
+                return (float(bx + dx), float(by + dy))
+    return (0., 0.)
+
+
+def detect_largemap_ray_origin(api, world, actor):
+    """Detect active CARLA LargeMap tile origin offset verified directly on actor."""
+    if not hasattr(world, "cast_ray") or not hasattr(actor, "get_location") or not hasattr(api, "Location"):
+        return (0., 0.)
+    loc = actor.get_location()
+    if not all(isinstance(getattr(loc, k, None), (int, float)) for k in ("x", "y", "z")):
+        return (0., 0.)
+
+    def _hits_actor(ox, oy):
+        a = api.Location(x=loc.x - ox, y=loc.y - oy, z=loc.z + 3.)
+        b = api.Location(x=loc.x - ox, y=loc.y - oy, z=loc.z - 2.)
+        for h in world.cast_ray(a, b):
+            if (abs(h.location.x - loc.x) < .35 and abs(h.location.y - loc.y) < .35
+                    and abs(h.location.z - loc.z) < 2.5 and compatible_label(actor, str(h.label))):
+                return True
+        return False
+
+    if _hits_actor(0., 0.):
+        return (0., 0.)
+    bx = round(loc.x / 1000.) * 1000.
+    by = round(loc.y / 1000.) * 1000.
+    for dx in (0., -1000., 1000., -2000., 2000.):
+        for dy in (0., -1000., 1000., -2000., 2000.):
+            if _hits_actor(bx + dx, by + dy):
+                return (float(bx + dx), float(by + dy))
+    return detect_largemap_ray_origin_at_point(api, world, loc)
+
+
+def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0., 0.)):
     """Optically verify empty-road NONE map trigger volumes via CARLA depth camera.
 
     Only NONE hits present on the completely empty road whose rendered depth pixel
@@ -244,10 +321,10 @@ def verify_corridor_transparent_triggers(api, world, path, sign):
     for dy in (0., sign * 1.0, sign * 2.0, sign * 3.0, sign * 3.8):
         p_start = transformed(api, path[0].transform, 0., dy, 1.15)
         p_end = transformed(api, path[22].transform, 0., dy, 1.15)
-        for h in world.cast_ray(p_start, p_end):
+        for h in cast_ray_global(api, world, p_start, p_end, ray_origin):
             if str(h.label) == "NONE":
                 raw_candidates.append((p_start, h.location))
-        for h in world.cast_ray(p_end, p_start):
+        for h in cast_ray_global(api, world, p_end, p_start, ray_origin):
             if str(h.label) == "NONE":
                 raw_candidates.append((p_end, h.location))
     # Deduplicate candidate points on a 0.5 m grid.
@@ -309,6 +386,9 @@ class Episode:
         self.client = getattr(harness, "client", None)
         self.path, self.sign = harness.path, harness.sign
         self.transparent_triggers = getattr(harness, "transparent_triggers", ())
+        raw_origin = getattr(harness, "ray_origin", (0., 0.))
+        self.ray_origin = (tuple(raw_origin) if isinstance(raw_origin, (tuple, list))
+                           and len(raw_origin) == 2 else (0., 0.))
         self.worker_python = harness.args.worker_python
         self.actors = {}
         self.frame = None
@@ -334,6 +414,8 @@ class Episode:
         bp = self.blueprints.find(model)
         if bp.has_attribute("is_invincible"):
             bp.set_attribute("is_invincible", "false")
+        if role == "ego" and bp.has_attribute("role_name"):
+            bp.set_attribute("role_name", "hero")
         actor = self.world.try_spawn_actor(bp, self.api.Transform(loc, a.rotation))
         check(actor is not None, "blocked spawn for " + role)
         self.actors[role] = actor
@@ -451,7 +533,15 @@ class Episode:
             # NONE return stays in `solid` and blocks visibility conservatively.
             others = [a for a in self.actors.values() if a.id not in (self.ego.id, actor.id)]
             raw, skipped, solid = [], [], []
-            for p in self.world.cast_ray(origin, ray_end):
+            ray_origin = getattr(self, "ray_origin", (0., 0.))
+            ray_hits = cast_ray_global(self.api, self.world, origin, ray_end, ray_origin)
+            if not ray_hits:
+                refreshed = detect_largemap_ray_origin(self.api, self.world, self.ego)
+                if refreshed != ray_origin:
+                    self.ray_origin = refreshed
+                    self.run["largemap_ray_origin"] = list(refreshed)
+                    ray_hits = cast_ray_global(self.api, self.world, origin, ray_end, refreshed)
+            for p in ray_hits:
                 record = dict(label=str(p.label), point=xyz(p.location),
                               distance_m=origin.distance(p.location))
                 raw.append(record)

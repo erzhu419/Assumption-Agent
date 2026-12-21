@@ -1170,6 +1170,44 @@ class OnlineLoopTests(unittest.TestCase):
                 self.assertEqual((out / (name + "_0.json")).read_bytes(),
                                  (out / (name + "_1.json")).read_bytes())
 
+    def test_largemap_ray_origin_detection_and_global_cast_ray(self):
+        from types import SimpleNamespace
+        fixtures = matrix.fixtures
+
+        class Loc:
+            def __init__(self, x=0., y=0., z=0.):
+                self.x, self.y, self.z = float(x), float(y), float(z)
+
+        api = SimpleNamespace(Location=Loc)
+        ego_global = Loc(1750.7, 5434.2, 368.3)
+        tile_origin = (1000.0, 5000.0)
+
+        class LargeMapWorld:
+            def ground_projection(self, loc, _dist):
+                return SimpleNamespace(location=Loc(loc.x, loc.y, 368.3))
+
+            def cast_ray(self, a, b):
+                # Replicates CARLA 0.9.15 LargeMap CastRay bug: expects local inputs,
+                # returns global hit coordinates (+tile_origin).
+                gx = a.x + tile_origin[0]
+                gy = a.y + tile_origin[1]
+                if abs(gx - ego_global.x) < 1.0 and abs(gy - ego_global.y) < 1.0:
+                    return [SimpleNamespace(label="Car", location=Loc(gx, gy, ego_global.z + 0.5))]
+                return []
+
+        ego = SimpleNamespace(type_id="vehicle.lincoln.mkz_2020", get_location=lambda: ego_global)
+        world = LargeMapWorld()
+        detected = fixtures.detect_largemap_ray_origin(api, world, ego)
+        self.assertEqual(detected, tile_origin)
+        detected_pt = fixtures.detect_largemap_ray_origin_at_point(api, world, ego_global)
+        self.assertEqual(detected_pt, tile_origin)
+        # Global cast_ray with zero offset misses; with detected offset hits exact global coords.
+        self.assertEqual(fixtures.cast_ray_global(api, world, ego_global, ego_global, (0., 0.)), [])
+        hits = fixtures.cast_ray_global(api, world, ego_global, ego_global, detected)
+        self.assertEqual(len(hits), 1)
+        self.assertAlmostEqual(hits[0].location.x, ego_global.x)
+        self.assertAlmostEqual(hits[0].location.y, ego_global.y)
+
 
 if __name__ == "__main__":
     unittest.main()

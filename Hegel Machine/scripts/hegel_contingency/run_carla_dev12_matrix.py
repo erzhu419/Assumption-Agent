@@ -1068,43 +1068,19 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
                         lane_width=w)
         for (x, y, z), (p, h, r), w in zip(samples("route"), samples("rotations"), samples("lane_widths"))
     ]
-    # Depth proof on the empty map before spawning actors. Episode.sight retains
-    # unassigned NONE hits and third parties as opaque, logging all raw_hits.
-    key = (root["town"], root.get("corridor_uid", root.get("root_id")))
-    if transparent_cache is None or key not in transparent_cache:
-        triggers = fixtures.verify_corridor_transparent_triggers(api, world, path, root["sign"])
-        # The fixture scans from index 0 through 22. Cover the extension too.
-        for end in range(0, extension_points, 22):
-            offset = min(end + 22, extension_points)
-            triggers.extend(fixtures.verify_corridor_transparent_triggers(
-                api, world, path[offset:], root["sign"]))
-        if transparent_cache is not None:
-            # Freeze the nested points so each episode gets its own evidence list.
-            transparent_cache[key] = json.dumps(triggers, allow_nan=False)
-    else:
-        triggers = json.loads(transparent_cache[key])
-    run["verified_transparent_triggers"] = triggers
-    harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
-                              sign=root["sign"], transparent_triggers=triggers)
-    previous = world.get_settings()
-    settings = world.get_settings()
-    settings.synchronous_mode = settings.substepping = True
-    settings.fixed_delta_seconds = fixtures.DT
-    settings.max_substep_delta_time = .01
-    settings.max_substeps = 10
-    if isinstance(getattr(settings, "tile_stream_distance", None), (int, float)):
-        settings.tile_stream_distance = max(float(settings.tile_stream_distance), 3000.)
-    if isinstance(getattr(settings, "actor_active_distance", None), (int, float)):
-        settings.actor_active_distance = max(float(settings.actor_active_distance), 2000.)
-    # Stream LargeMap tiles around the corridor midpoint (covering rear, ego, and van)
-    # BEFORE entering synchronous mode and spawning vehicles.
+    # Stream LargeMap tiles around the corridor midpoint BEFORE checking empty-road
+    # triggers or spawning actors. Use Bench2Drive's verified 650 m streaming radius
+    # to avoid RenderThread stalls on Town12/Town13 while covering the full corridor.
     route_points = samples("route")
+    empty_ray_origin = (0., 0.)
     if hasattr(world, "get_spectator") and route_points:
         mid_settings = world.get_settings()
+        if isinstance(getattr(mid_settings, "spectator_as_ego", None), bool):
+            mid_settings.spectator_as_ego = True
         if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
-            mid_settings.tile_stream_distance = max(float(mid_settings.tile_stream_distance), 3000.)
+            mid_settings.tile_stream_distance = 650.
         if isinstance(getattr(mid_settings, "actor_active_distance", None), (int, float)):
-            mid_settings.actor_active_distance = max(float(mid_settings.actor_active_distance), 2000.)
+            mid_settings.actor_active_distance = 650.
         world.apply_settings(mid_settings)
         ax, ay, az = route_points[len(route_points) // 2]
         world.get_spectator().set_transform(api.Transform(
@@ -1112,6 +1088,40 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         if hasattr(world, "wait_for_tick"):
             for _ in range(5):
                 world.wait_for_tick()
+        empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
+            api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
+    # Depth proof on the empty map before spawning actors. Episode.sight retains
+    # unassigned NONE hits and third parties as opaque, logging all raw_hits.
+    key = (root["town"], root.get("corridor_uid", root.get("root_id")))
+    if transparent_cache is None or key not in transparent_cache:
+        triggers = fixtures.verify_corridor_transparent_triggers(
+            api, world, path, root["sign"], ray_origin=empty_ray_origin)
+        # The fixture scans from index 0 through 22. Cover the extension too.
+        for end in range(0, extension_points, 22):
+            offset = min(end + 22, extension_points)
+            triggers.extend(fixtures.verify_corridor_transparent_triggers(
+                api, world, path[offset:], root["sign"], ray_origin=empty_ray_origin))
+        if transparent_cache is not None:
+            # Freeze the nested points so each episode gets its own evidence list.
+            transparent_cache[key] = json.dumps(triggers, allow_nan=False)
+    else:
+        triggers = json.loads(transparent_cache[key])
+    run["verified_transparent_triggers"] = triggers
+    harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
+                              sign=root["sign"], transparent_triggers=triggers,
+                              ray_origin=empty_ray_origin)
+    previous = world.get_settings()
+    settings = world.get_settings()
+    settings.synchronous_mode = settings.substepping = True
+    settings.fixed_delta_seconds = fixtures.DT
+    settings.max_substep_delta_time = .01
+    settings.max_substeps = 10
+    if isinstance(getattr(settings, "spectator_as_ego", None), bool):
+        settings.spectator_as_ego = False
+    if isinstance(getattr(settings, "tile_stream_distance", None), (int, float)):
+        settings.tile_stream_distance = 650.
+    if isinstance(getattr(settings, "actor_active_distance", None), (int, float)):
+        settings.actor_active_distance = 650.
     manager = None
     try:
         world.apply_settings(settings)
@@ -1167,6 +1177,9 @@ def _setup(e, root, tight):
         rear = e.spawn("rear", fixtures.SEDAN, rear_x - 2 * e.ego.bounding_box.extent.x)
         targets.append((rear, fixtures.F08_REAR_SPEED))
     e.settle()
+    if hasattr(e, "world") and hasattr(e, "api"):
+        e.ray_origin = fixtures.detect_largemap_ray_origin(e.api, e.world, e.ego)
+        e.run["largemap_ray_origin"] = list(e.ray_origin)
     for _ in range(fixtures.SPINUP_TICKS):
         e.tick([(a, e.api.VehicleControl()) for a, _ in targets], targets)
     for a, v in targets:
