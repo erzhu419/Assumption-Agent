@@ -302,6 +302,8 @@ def verify_corridor_transparent_triggers(api, world, path, sign):
 
 
 class Episode:
+    min_speed_limit_mps = 0.0
+
     def __init__(self, harness, run):
         self.api, self.world, self.run = harness.api, harness.world, run
         self.client = getattr(harness, "client", None)
@@ -504,7 +506,7 @@ class Episode:
         state = dict(speed_mps=speed(ego), accel_mps2=acc.x * fwd.x + acc.y * fwd.y,
                      yaw_rad=math.radians(tf.rotation.yaw),
                      lateral_offset_m=project(near.transform, tf.location)[1],
-                     speed_limit_mps=(limit if limit > 0 else 50.) / 3.6,
+                     speed_limit_mps=max(self.min_speed_limit_mps, (limit if limit > 0 else 50.) / 3.6),
                      curvature_inv_m=bend, red_light_stop_dist_m=stop)
         candidates, visible = [], set()
         for actor in self.actors.values():

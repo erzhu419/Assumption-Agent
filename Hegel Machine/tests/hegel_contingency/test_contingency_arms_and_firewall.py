@@ -17,7 +17,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from hegel_contingency.contingency_arms import (
-    ALL_ARMS, UnifiedContingencyExecutor, UnifiedPolicyWorkerServer, observation_to_scene_geometry,
+    ALL_ARMS, UnifiedContingencyExecutor, UnifiedPolicyWorkerServer, _imminent_visible_threat,
+    observation_to_scene_geometry,
 )
 from hegel_contingency.contracts import Command
 from hegel_contingency.firewall import (
@@ -54,7 +55,8 @@ def load_runner():
     return module
 
 
-def step(i=0, *, gap=25., rear=None, hazard=None, side=(), v=13., a=0., y=0., limit=13.):
+def step(i=0, *, gap=25., rear=None, hazard=None, hazard_y=0., hazard_speed=0.,
+         side=(), v=13., a=0., y=0., limit=13.):
     ego = dict(speed_mps=v, accel_mps2=a, yaw_rad=0., lateral_offset_m=y, speed_limit_mps=limit,
                curvature_inv_m=0., red_light_stop_dist_m=None)
     front, cues = [], []
@@ -63,7 +65,7 @@ def step(i=0, *, gap=25., rear=None, hazard=None, side=(), v=13., a=0., y=0., li
         if gap <= 30.:
             cues.append(dict(kind="occluder", score=1. - .4 * gap / 30.))
     if hazard is not None:
-        front.append(dict(kind="pedestrian", gap_m=hazard, lateral_m=0., speed_mps=0.))
+        front.append(dict(kind="pedestrian", gap_m=hazard, lateral_m=hazard_y, speed_mps=hazard_speed))
     back = [] if rear is None else [dict(kind="vehicle", gap_m=rear, speed_mps=14., lateral_m=0.)]
     return make_step(i * 50_000_000, ego, front, back, list(side), [[10., -y]], cues)
 
@@ -371,6 +373,73 @@ class PolicyTests(unittest.TestCase):
         self.assertAlmostEqual(ramp["u_applied"]["steer"], first["u_applied"]["steer"] * .75)
         self.assertEqual(drive(server, step(2, gap=None, side=side))["phase"], "PHYSICAL_FALLBACK")
 
+    def test_parked_van_does_not_veto_lane_keeping(self):
+        base = Command(0., .0005, 0.)
+        van = [dict(kind="occluder", gap_m=0., speed_mps=0., lateral_m=3.5)]
+        start = TrackSObservation.from_step(step())
+        alongside = TrackSObservation.from_step(step(1, side=van))
+        for arm, shift in (("B4b", 0.), ("B5", -.4), ("B5", .4)):
+            with self.subTest(arm=arm, shift=shift):
+                executor = UnifiedContingencyExecutor(arm, CONFIG)
+                # Mirror the initial occlusion to select a right shift before the side fills.
+                front = dict(start.visible_front_tracks[0], lateral_m=-3.5 if shift > 0. else 3.5)
+                first = executor.evaluate(replace(start, visible_front_tracks=(front,)), base)
+                executor.advance(first.u_selected)
+                self.assertEqual(executor.preparation.contract.lateral, shift)
+                row = executor.evaluate(alongside, base)
+                self.assertGreater(row.u_proposed.steer, 0.)
+                if shift > 0.:
+                    self.assertEqual(row.arbitration_reason, "side_blocked")
+                    self.assertEqual(row.u_selected, base)
+                else:
+                    self.assertEqual(row.arbitration_reason, "preventive_braking")
+                    self.assertEqual(row.u_selected, row.u_proposed)
+                    executor.advance(row.u_selected)
+                    clear = TrackSObservation.from_step(step(2, gap=None, side=van))
+                    ramp = executor.evaluate(clear, Command(0., 0., 0.))
+                    self.assertEqual(ramp.arbitration_reason, "recovery_handoff")
+
+    def test_visible_crossing_emergency_brake(self):
+        crossing = dict(gap=9., hazard=15.5, hazard_y=2.4, hazard_speed=2.4)
+        inactive = drive(worker("G6", thresholds={"gamma_d": 1.}), step(**crossing))
+        self.assertEqual(inactive["u_applied"], inactive["u_base"])
+        for arm in ("G6", "B5", "B0", "B2"):
+            for rear in (None, 18.):
+                with self.subTest(arm=arm, rear=rear):
+                    server = worker(arm)
+                    for i, gap in ((0, 25.), (32, 9.5)):
+                        benign = drive(server, step(i, gap=gap))
+                        self.assertLess(benign["u_applied"]["brake"], 1.)
+                    # On first sight hc-ipc/1 gives scalar speed. The pedestrian is
+                    # moving inward at 2.4 m/s, outside Track S's 2 m lateral gate.
+                    row = drive(server, step(33, rear=rear, **crossing))
+                    self.assertEqual(row["u_base"]["brake"], 0.)
+                    if arm in ("B0", "B2"):
+                        self.assertLess(row["u_applied"]["brake"], 1.)
+                    elif rear is not None:
+                        self.assertEqual(row["arbitration_reason"], "rear_gap_reject")
+                        self.assertEqual(row["u_applied"], row["u_base"])
+                    else:
+                        self.assertEqual(row["u_applied"]["brake"], 1.)
+                        self.assertEqual(row["u_applied"]["throttle"], 0.)
+                        self.assertLess(row["u_applied"]["steer"], 0.)
+
+    def test_visible_threat_corridor_and_crossing_bounds(self):
+        obs = TrackSObservation.from_step(step(gap=5.))
+        self.assertFalse(_imminent_visible_threat(obs, None))
+        previous = TrackSObservation.from_step(step(hazard=16., hazard_y=2.28, hazard_speed=2.4))
+        outward = TrackSObservation.from_step(step(1, hazard=15.5, hazard_y=2.4, hazard_speed=2.4))
+        self.assertFalse(_imminent_visible_threat(outward, previous))
+        parked = dict(kind="vehicle", gap_m=6., lateral_m=3., speed_mps=0.)
+        for gap, y, vy, imminent in ((28., 1.8, 0., True), (28.1, 0., 0., False),
+                                     (15.5, 2.4, -2.4, True), (15.5, -2.4, 2.4, True),
+                                     (15.5, 2.4, 2.4, False), (15.5, 2.4, -.2, False),
+                                     (15.5, 3.6, -3., False)):
+            with self.subTest(gap=gap, y=y, vy=vy):
+                actor = dict(kind="pedestrian", gap_m=gap, lateral_m=y, speed_mps=abs(vy), v_y=vy)
+                scene = replace(obs, visible_front_tracks=obs.visible_front_tracks + (parked, actor))
+                self.assertEqual(_imminent_visible_threat(scene, None), imminent)
+
     def test_guard_thresholds_and_external_front_prior(self):
         narrow = dict(guard_config=dict(enter=.01, exit=.05))
         self.assertFalse(drive(worker("G6", **narrow), step())["trigger_activate"])
@@ -418,7 +487,7 @@ class MatrixTests(unittest.TestCase):
         cls.runner = load_runner()
 
     def test_evaluator_python38_and_inherited_integrity(self):
-        for path in (RUNNER, SRC / "firewall.py"):
+        for path in (RUNNER, Path(self.runner.fixtures.__file__), SRC / "firewall.py"):
             tree = ast.parse(path.read_text(), feature_version=(3, 8))
             self.assertFalse(any(isinstance(node, (ast.BitOr, ast.Match)) for node in ast.walk(tree)))
         for method in ("sight", "observe", "drive", "close"):
@@ -428,6 +497,32 @@ class MatrixTests(unittest.TestCase):
             self.runner.parse_roots("0-5,5")
         with self.assertRaises(ValueError):
             self.runner.parse_roots("12")
+
+    def test_dev12_speed_limit_floor_at_launch(self):
+        fixtures, dev = self.runner.fixtures, self.runner._Episode
+        self.assertIs(dev.observe, fixtures.Episode.observe)
+        self.assertEqual(dev.min_speed_limit_mps, fixtures.F08_EGO_SPEED)
+        self.assertEqual(fixtures.Episode.min_speed_limit_mps, 0.)
+        start = self.road_map().generate_waypoints(5.)[0]
+        start.transform.location.distance = lambda point: point.x
+        start.transform.get_forward_vector = lambda: SimpleNamespace(x=1., y=0.)
+        ego = Mock()
+        ego.get_transform.return_value = start.transform
+        ego.get_velocity.return_value = SimpleNamespace(x=fixtures.F08_EGO_SPEED, y=0., z=0.)
+        ego.get_acceleration.return_value = SimpleNamespace(x=0., y=0.)
+        ego.is_at_traffic_light.return_value = False
+        harness = Mock(path=start.next(5.))
+        for cls, kmh, expected in ((fixtures.Episode, 30., 30. / 3.6), (dev, 30., fixtures.F08_EGO_SPEED),
+                                   (dev, 0., 50. / 3.6), (dev, 60., 60. / 3.6)):
+            with self.subTest(cls=cls, kmh=kmh):
+                episode = cls(harness, dict(name="launch"))
+                episode.ego = ego
+                episode.origin_frame = episode.frame = 0
+                ego.get_speed_limit.return_value = kmh
+                message, _ = episode.observe()
+                self.assertEqual(message["ego"]["speed_limit_mps"], expected)
+                if cls is dev:
+                    self.assertEqual(drive(worker("B0"), message)["u_applied"]["brake"], 0.)
 
     def test_b1_cli_blocks_evaluation_paths_before_collection(self):
         for option, path in (("--official-xmls", "halos_eval_only/routes.xml"),
@@ -530,10 +625,14 @@ class MatrixTests(unittest.TestCase):
         client.load_world.assert_called_once_with("Town06")
         client.get_client_version.return_value = client.get_server_version.return_value = "0.9.15"
         api = SimpleNamespace(Client=lambda *_: client)
-        roots = [dict(town=t, mechanism="occ_ped_dart") for t in ("Town06", "Town12") * 2]
+        roots = [dict(root_id=i, town=t, mechanism="occ_ped_dart")
+                 for i, t in enumerate(("Town06", "Town12") * 2)]
+        cache_sizes = []
 
-        def episode(api, client, current, args, root, run):
+        def episode(api, client, current, args, root, run, *, transparent_cache):
             self.assertEqual(current, root["town"])
+            cache_sizes.append(len(transparent_cache))
+            transparent_cache[current, root["root_id"]] = "[]"
             e = SimpleNamespace(worker_python=sys.executable, run=run, frame=0, ego=None,
                                 position=lambda _: (0., 0.))
             worker_client = SimpleNamespace(request=UnifiedPolicyWorkerServer().handle)
@@ -554,10 +653,42 @@ class MatrixTests(unittest.TestCase):
             self.runner.main(["--out-jsonl", str(out), "--roots", "0-3", "--arms", "B0,G6",
                               "--regimes", "N", "--prior-model-json", str(path)])
             self.assertEqual([c.args[1] for c in load.call_args_list], ["Town06", "Town12"])
+            self.assertEqual(cache_sizes, [0, 1, 1, 2] * 2)
             rows = list(self.runner.iter_jsonl(out))
             self.assertEqual([r["root_id"] for r in rows], [0, 0, 2, 2, 1, 1, 3, 3])
             self.assertIsNone(rows[0]["run"]["prior_sha256"])
             self.assertEqual(rows[1]["run"]["prior_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_transparent_trigger_proof_per_town_and_root(self):
+        api, client, world, args = Mock(), Mock(), Mock(), Mock()
+        world.get_settings.side_effect = lambda: SimpleNamespace(synchronous_mode=False)
+        world.get_actors.return_value = []
+        proof = [dict(point=[1., 2., 3.], camera_dist_m=4., rendered_depth_m=10.)]
+
+        def collect(town, root_id, cache=None):
+            root = dict(town=town, root_id=root_id, sign=1, route=[(0., 0., 0.)],
+                        rotations=[(0., 0., 0.)], lane_widths=[3.5])
+            run = dict(name="test", seed=419)
+            with self.runner._episode(api, client, world, args, root, run, transparent_cache=cache) as e:
+                self.assertEqual(e.transparent_triggers, run["verified_transparent_triggers"])
+            return run["verified_transparent_triggers"]
+
+        with patch.object(self.runner._Episode, "spawn"), \
+                patch.object(self.runner.fixtures, "verify_corridor_transparent_triggers",
+                             side_effect=[proof, [], [], [], []]) as verify:
+            cache = {}
+            first = collect("Town06", 0, cache)
+            first[0]["point"][0] = -1.
+            second = collect("Town06", 0, cache)
+            self.assertEqual(second, [dict(point=[1., 2., 3.], camera_dist_m=4., rendered_depth_m=10.)])
+            verify.assert_called_once()
+            for _ in range(2):
+                self.assertEqual(collect("Town06", 1, cache), [])
+                self.assertEqual(collect("Town12", 0, cache), [])
+            self.assertEqual(verify.call_count, 3)
+            for _ in range(2):
+                collect("Town06", 0)
+            self.assertEqual(verify.call_count, 5)
 
     def scripted_rollout(self, regime, timing="exogenous", *, actual_delay=None, early_drop=0.,
                          lateral=0., yaw=0.):

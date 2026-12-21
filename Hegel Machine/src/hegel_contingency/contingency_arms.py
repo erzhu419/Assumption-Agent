@@ -22,6 +22,7 @@ if __name__ == "__main__":
 import numpy as np
 
 from .boundary import minimum_rear_gap
+from .contracts import Command
 from .firewall import assert_no_forbidden_eval_path
 from .guard import ManeuverPhase, RegularizedKnowledgeGuard, SupportRegion
 from .ipc_protocol import SCHEMA_VERSION, decode_msg, encode_msg, validate_request
@@ -84,6 +85,22 @@ def _lateral_velocity(track, obs, previous):
     if y and track.get("kind") in ("pedestrian", "cyclist", "cut_in"):
         return -math.copysign(speed, y)
     return 0.
+
+
+def _imminent_visible_threat(obs, previous):
+    """A revealed actor within 28 m occupies or will enter the corridor within 2 s."""
+    for track in obs.visible_front_tracks:
+        if track.get("kind") == "occluder" or track["gap_m"] > 28.:
+            continue
+        y = track.get("lateral_m", 0.)
+        if abs(y) <= 1.8:
+            return True
+        if abs(y) <= 3.5:
+            vy = _lateral_velocity(track, obs, previous)
+            # Test first entry, even if the actor crosses both edges in 2 s.
+            if y * vy < -.3 and (abs(y) - 1.8) / abs(vy) <= 2.:
+                return True
+    return False
 
 
 def _tail(config, follower_tail):
@@ -348,6 +365,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             guard=asdict(self.guard) if self.guard else None, follower_tail=follower_tail,
             model=self.model.digest if self.model else None, prior_sha256=self.prior_sha256))
         self.active_region = self.previous = self.preparation = None
+        self._recovery_side = 0.
         self._front_history = []
         self._clear_telemetry()
 
@@ -496,11 +514,25 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                     self.config)
         elif prep:
             proposed = prep.command(obs, base_plan, self.config)
-        side = prep.contract.lateral if prep and ramp is None else 0.
-        side_ok = self._side_clear(obs, side) and self._side_clear(obs, proposed.steer)
+        # At reveal the lattice's emergency brake takes over longitudinal control.
+        protecting = (machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)
+                      or candidate is not None)
+        if (self.arm not in _HEURISTIC and rear_ok and protecting
+                and _imminent_visible_threat(obs, self.previous)):
+            proposed = Command(0., proposed.steer, 1.)
+
+        delta_steer = proposed.steer - base_plan.steer
+        side = prep.contract.lateral if prep else 0.
+        if ramp is not None:
+            # Even a sub-threshold ramp can still carry an active lateral shift.
+            side = self._recovery_side if self._recovery_side * delta_steer > 0. else 0.
+        side_ok = self._side_clear(obs, side) and (
+            abs(delta_steer) <= 1e-3 or self._side_clear(obs, delta_steer)
+        )
         physical_ok = (rear_ok and side_ok) or (prep is None and ramp is None)
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
+        self._recovery_side = side if phase != ManeuverPhase.PHYSICAL_FALLBACK else 0.
         selected, reason = base_plan, "base"
         self.preparation = None
         if phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED):
@@ -511,7 +543,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             selected, reason = proposed, "recovery_handoff"
         elif phase == ManeuverPhase.PHYSICAL_FALLBACK:
             reason = "rear_gap_reject" if not rear_ok else "side_blocked"
-            if not self._side_clear(obs, base_plan.steer):
+            if abs(base_plan.steer) > 1e-3 and not self._side_clear(obs, base_plan.steer):
                 selected = replace(base_plan, steer=0.)
         elif not rear_ok:
             reason = "rear_gap_reject"
@@ -521,7 +553,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      trigger=self.trigger_activate, trigger_reason=self.trigger_reason,
                      vop_d=self.vop_d, vop_b0=self.vop_b0, raw_shrinkage=self.raw_shrinkage,
                      preparation=asdict(prep) if prep else None, last_applied=asdict(self.last_applied),
-                     recovery={**asdict(machine), "phase": phase.value},
+                     recovery={**asdict(machine), "phase": phase.value, "side": self._recovery_side},
                      previous_front=asdict(self.previous) if self.previous else None)
         self.previous = obs
         return self._offer(obs, base_plan, proposed, selected, reason, guard, state)

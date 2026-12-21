@@ -567,6 +567,8 @@ def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_
 class _Episode(fixtures.Episode):
     """Reuse the validated sensors, actuator feedback, raw rays and collision log."""
 
+    min_speed_limit_mps = fixtures.F08_EGO_SPEED
+
     def policy(self, mode, config):
         self.worker = WorkerProcessClient(self.worker_python, WORKER_SCRIPT)
         # WorkerProcessClient calls validate_request for reset, step, feedback and close.
@@ -629,7 +631,7 @@ class _Episode(fixtures.Episode):
 
 
 @contextmanager
-def _episode(api, client, world, args, root, run):
+def _episode(api, client, world, args, root, run, transparent_cache=None):
     _idle(world)
     path = [
         SimpleNamespace(transform=api.Transform(api.Location(x=x, y=y, z=z),
@@ -639,7 +641,14 @@ def _episode(api, client, world, args, root, run):
     ]
     # Depth proof on the empty map before spawning actors. Episode.sight retains
     # unassigned NONE hits and third parties as opaque, logging all raw_hits.
-    triggers = fixtures.verify_corridor_transparent_triggers(api, world, path, root["sign"])
+    key = (root["town"], root["root_id"]) if transparent_cache is not None else None
+    if transparent_cache is None or key not in transparent_cache:
+        triggers = fixtures.verify_corridor_transparent_triggers(api, world, path, root["sign"])
+        if transparent_cache is not None:
+            # Freeze the nested points so each episode gets its own evidence list.
+            transparent_cache[key] = json.dumps(triggers, allow_nan=False)
+    else:
+        triggers = json.loads(transparent_cache[key])
     run["verified_transparent_triggers"] = triggers
     harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
                               sign=root["sign"], transparent_triggers=triggers)
@@ -927,6 +936,7 @@ def _run_matrix(args):
                 stream.write(b"\n")  # valid final object without newline
         # Stable grouping preserves the requested regime, timing and arm order per root.
         current_town = None
+        transparent_cache = {}
         for i, regime, timing, arm in sorted(keys, key=lambda k: roots[k[0]]["town"]):
             root = roots[i]
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
@@ -939,7 +949,9 @@ def _run_matrix(args):
                 if current_town != root["town"]:
                     current_town = root["town"]
                     world = _load_town(client, current_town, fresh=True)
-                with _episode(carla, client, world, args, root, run) as episode:
+                    transparent_cache.clear()
+                with _episode(carla, client, world, args, root, run,
+                              transparent_cache=transparent_cache) as episode:
                     metrics = _rollout(episode, root, regime, timing)
                 if run["prior_sha256"] != seals[arm]["settings"].get("prior_sha256"):
                     raise ValueError("worker prior_sha256 changed since policy sealing")

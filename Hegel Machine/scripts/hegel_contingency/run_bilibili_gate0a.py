@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
@@ -22,9 +24,13 @@ import json
 from math import isfinite
 import os
 from pathlib import Path
+import queue
 import re
 import subprocess
 import sys
+from tempfile import TemporaryFile
+from threading import Event
+from time import monotonic
 
 import numpy as np
 
@@ -40,6 +46,8 @@ COCO = {0: "vru", 1: "vru", 3: "vru", 2: "vehicle", 5: "heavy_occluder", 7: "hea
 POSITION_EDGES = (2., 2.5, 3., 3.5, 4., 5., 6.5, 8.5, 11.)
 _EDIT_BLOCKLIST = {"JUMP_CUT", "INTERSTITIAL_CARD", "REPLAY", "FREEZE", "DIGITAL_ZOOM"}
 _BVID = re.compile(r"BV[A-Za-z0-9]{10}(?![A-Za-z0-9])")
+_SEEK_GAP = 180
+_PTS_TOLERANCE = .004
 
 
 def parse_args(argv=None):
@@ -52,9 +60,13 @@ def parse_args(argv=None):
     parser.add_argument("--out-dir", type=Path, default=ROOT / "exp/gate0a")
     parser.add_argument("--device", default="cuda:1")
     parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--decode-workers", type=int, default=6,
+                        help="parallel video decoders (1 disables prefetch)")
     parser.add_argument("--caliper", type=float, default=.35)
     parser.add_argument("--max-pairs", type=int, default=0, help="smoke cap (0 selects all)")
     args = parser.parse_args(argv)
+    if args.decode_workers < 1:
+        parser.error("--decode-workers must be at least 1")
     if (args.batch_size < 1 or args.max_pairs < 0
             or not isfinite(args.caliper) or args.caliper < 0):
         parser.error("check batch size, pair cap and matching caliper")
@@ -359,8 +371,8 @@ def _resolve_video(paths, row):
 
 
 @lru_cache(maxsize=None)
-def packet_times(path):
-    """Read packet metadata only. MP4 has one video sample per access unit."""
+def _packet_index(path):
+    """Index non-discarded MP4 samples and their keyframes in presentation order."""
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
            "stream=time_base:packet=pts,flags", "-of", "json", str(path)]
     result = subprocess.run(cmd, check=True, capture_output=True, text=True)
@@ -368,11 +380,16 @@ def packet_times(path):
         raise ValueError(f"packet errors in {path}: {result.stderr[:250]}")
     index = json.loads(result.stdout)
     num, den = map(int, index["streams"][0]["time_base"].split("/"))
-    times = sorted(int(p["pts"]) * num / den for p in index["packets"]
-                   if "D" not in p.get("flags", ""))
-    if not times or any(a >= b for a, b in zip(times, times[1:])):
+    packets = sorted((int(p["pts"]) * num / den, "K" in p.get("flags", ""))
+                     for p in index["packets"] if "D" not in p.get("flags", ""))
+    pts = np.asarray([t for t, _ in packets])
+    if not len(pts) or np.any(pts[1:] <= pts[:-1]):
         raise ValueError(f"missing or ambiguous video timestamps in {path}")
-    return np.asarray(times)
+    return pts, np.flatnonzero([key for _, key in packets])
+
+
+def packet_times(path):
+    return _packet_index(path)[0]
 
 
 def frame_indices(pts, t_decision, clean_start=0.):
@@ -389,7 +406,7 @@ def frame_indices(pts, t_decision, clean_start=0.):
     return indices
 
 
-def _decode_batches(path, indices, batch_size):
+def _decode_batches_sequential(path, targets, batch_size):
     """One sequential decoder per episode. Retrieve only selected causal frames."""
     import cv2
 
@@ -398,10 +415,10 @@ def _decode_batches(path, indices, batch_size):
     try:
         if not cap.isOpened():
             raise OSError(f"cannot open {path}")
-        for i in range(max(indices) + 1):
+        for i in range(max(targets) + 1):
             if not cap.grab():
                 raise OSError(f"video truncated in {path} before frame {i}")
-            if i in indices:
+            if i in targets:
                 ok, image = cap.retrieve()
                 if not ok:
                     raise OSError(f"decode failed in {path} at frame {i}")
@@ -413,6 +430,104 @@ def _decode_batches(path, indices, batch_size):
             yield images
     finally:
         cap.release()
+
+
+def _seek_frames(path, indices, pts, keyframes, batch_size):
+    """Yield whole verified clusters. Stop at the first unreliable timestamp."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if not cap.isOpened():
+            return
+        previous = -float("inf")
+        start = 0
+        while start < len(indices):
+            end = start + 1
+            while end < len(indices) and indices[end] - indices[end - 1] <= _SEEK_GAP:
+                end += 1
+            k = bisect_right(keyframes, indices[start]) - 1
+            if k < 0:
+                return
+            keyframe = int(keyframes[k])
+            position = indices[start - 1] if start else 0
+            if keyframe - position > _SEEK_GAP:
+                if not cap.set(cv2.CAP_PROP_POS_MSEC, float(pts[keyframe]) * 1000.0):
+                    return
+                position = keyframe
+
+            # A dense cluster can span a whole video. Spill only the excess
+            # prefix so at most one batch (or one 16-frame window) stays in RAM.
+            spill_end = end - max(16, batch_size)
+            with TemporaryFile() if spill_end > start else nullcontext() as spool:
+                cluster = []
+                cursor = start
+                # Forward grabs must also cover the gap up to the keyframe.
+                for _ in range(indices[end - 1] - position + 30):
+                    if not cap.grab():
+                        return
+                    pos_s = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                    target = indices[cursor]
+                    delta = pos_s - pts[target]
+                    if not isfinite(pos_s) or pos_s <= previous or delta > _PTS_TOLERANCE:
+                        return
+                    previous = pos_s
+                    if abs(delta) > _PTS_TOLERANCE:
+                        continue
+                    ok, image = cap.retrieve()
+                    if not ok:
+                        return
+                    if cursor < spill_end:
+                        np.save(spool, image, allow_pickle=False)
+                    else:
+                        cluster.append((target, image))
+                    cursor += 1
+                    if cursor == end:
+                        break
+                else:
+                    return
+                if spool is not None:
+                    spool.seek(0)
+                    for i in range(start, spill_end):
+                        yield indices[i], np.load(spool, allow_pickle=False)
+                yield from cluster
+            start = end
+    except (cv2.error, OSError):
+        return
+    finally:
+        cap.release()
+
+
+def _decode_batches(path, targets, batch_size):
+    """Seek sparse targets by PTS and recover any unverified suffix by frame count."""
+    if not len(targets):
+        return
+    last = max(targets)
+    pts, keyframes = (), ()
+    if last > _SEEK_GAP and Path(path).exists():
+        try:
+            pts, keyframes = _packet_index(path)
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, LookupError, ArithmeticError):
+            # Only seeking is optional. Grid construction still requires packet_times.
+            pass
+    if not len(keyframes) or last >= len(pts):
+        yield from _decode_batches_sequential(path, targets, batch_size)
+        return
+
+    indices = sorted(targets)
+    verified = 0
+    batch = []
+    for frame in _seek_frames(path, indices, pts, keyframes, batch_size):
+        batch.append(frame)
+        verified += 1
+        if len(batch) == batch_size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+        del batch
+    if verified < len(indices):
+        yield from _decode_batches_sequential(path, set(indices[verified:]), batch_size)
 
 
 def _boxes(result):
@@ -453,6 +568,72 @@ def _restore(cache, pending):
     cache.seek(0, os.SEEK_END)
 
 
+def _video_batches(path, keys, pending, batch_size):
+    pts = packet_times(path)
+    targets = defaultdict(list)
+    rejected = set()
+    for key in keys:
+        row = pending[key][0]
+        grid = frame_indices(pts, row["t_decision"], row["clean_start"])
+        if grid is None:
+            rejected.update(r["pair_id"] for r in pending[key])
+            continue
+        for j, index in enumerate(grid):
+            targets[index].append((key, j))
+    if rejected:
+        yield path, (), targets, rejected
+    if targets:
+        for batch in _decode_batches(path, targets, batch_size):
+            yield path, batch, targets, ()
+            del batch
+
+
+def _prefetch_batches(videos, pending, args):
+    """Preserve per-video order while overlapping CPU decoding with inference."""
+    if len(videos) <= 1 or args.decode_workers == 1:
+        for path, keys in sorted(videos.items()):
+            yield from _video_batches(path, keys, pending, args.batch_size)
+        return
+
+    ready = queue.Queue(maxsize=max(4, args.decode_workers))
+    stopped = Event()
+
+    def send(item):
+        while not stopped.is_set():
+            try:
+                ready.put(item, timeout=.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def produce(path, keys):
+        if stopped.is_set():
+            return
+        try:
+            for item in _video_batches(path, keys, pending, args.batch_size):
+                if not send(item):
+                    return
+                del item
+        finally:
+            # Even an empty or failed video must wake the consumer.
+            send((path, None, None, ()))
+
+    with ThreadPoolExecutor(max_workers=args.decode_workers) as pool:
+        try:
+            futures = {path: pool.submit(produce, path, keys)
+                       for path, keys in sorted(videos.items())}
+            while futures:
+                item = ready.get()
+                if item[1] is None:
+                    futures.pop(item[0]).result()
+                else:
+                    yield item
+        finally:
+            # Unblock producers on inference, cache or worker errors before joining.
+            stopped.set()
+
+
 def extract_detections(rows, args):
     """Attach detections in place. Exclude whole pairs if a clean PTS grid is unavailable."""
     paths = episode_paths(args.mp4_dir)
@@ -475,25 +656,18 @@ def extract_detections(rows, args):
         videos = defaultdict(list)
         for key, copies in pending.items():
             videos[_resolve_video(paths, copies[0])].append(key)
-        for path, keys in sorted(videos.items()):
-            pts = packet_times(path)
-            targets = defaultdict(list)
-            windows = defaultdict(list)
-            borders = defaultdict(list)
-            for key in keys:
-                row = pending[key][0]
-                grid = frame_indices(pts, row["t_decision"], row["clean_start"])
-                if grid is None:
-                    rejected.update(r["pair_id"] for r in pending[key])
+        windows = defaultdict(list)
+        borders = defaultdict(list)
+        cached = 0
+        started = monotonic()
+        with closing(_prefetch_batches(videos, pending, args)) as batches:
+            for path, batch, targets, rejected_pairs in batches:
+                rejected.update(rejected_pairs)
+                if not batch:
                     continue
-                for j, index in enumerate(grid):
-                    targets[index].append((key, j))
-            if not targets:
-                continue
-            if detector is None:
-                from ultralytics import YOLO
-                detector = YOLO(str(args.yolo_weights))
-            for batch in _decode_batches(path, targets, args.batch_size):
+                if detector is None:
+                    from ultralytics import YOLO
+                    detector = YOLO(str(args.yolo_weights))
                 results = detector.predict([image for _, image in batch], device=args.device,
                                            classes=list(COCO), batch=args.batch_size, verbose=False)
                 for (i, image), result in zip(batch, results, strict=True):
@@ -501,10 +675,13 @@ def extract_detections(rows, args):
                     border = _hud_border(image)
                     for key, j in targets[i]:
                         frames = windows[key]
+                        if len(frames) != j:
+                            raise ValueError(f"out-of-order window in {path} at frame {i}")
                         frames.append(FrameDetections(j, boxes))
                         borders[key].append(border)
                         if j == 15:
-                            hud = np.mean(borders[key], axis=0).tolist()
+                            hud = np.mean(borders.pop(key), axis=0).tolist()
+                            del windows[key]
                             item = dict(key=key, frames=[f.to_dict() for f in frames], hud_border=hud)
                             cache.write((json.dumps(item, allow_nan=False) + "\n").encode())
                             cache.flush()
@@ -512,6 +689,11 @@ def extract_detections(rows, args):
                             for row in pending[key]:
                                 row["frames"] = frames
                                 row["hud_border"] = hud
+                            cached += 1
+                            if cached % 250 == 0:
+                                rate = cached / (monotonic() - started)
+                                print(f"[gate0a] cached {cached}/{len(pending)} windows ({rate:.1f} win/s)",
+                                      file=sys.stderr, flush=True)
     rows[:] = [r for r in rows if r["pair_id"] not in rejected]
     return sorted(rejected)
 

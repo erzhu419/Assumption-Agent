@@ -1,12 +1,14 @@
 """Offline Gate 0A contracts. No detector, GPU, network or external video."""
 from collections import Counter
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 import importlib.util
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import math
 from pathlib import Path
 import sys
+from threading import Barrier, Event, current_thread, main_thread
 import timeit
 from types import SimpleNamespace
 import unittest
@@ -587,6 +589,215 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(raw, rows)
             self.assertEqual(len(cache.getvalue().splitlines()), 2)
             decode.assert_called_once()
+
+    def test_packet_index_sorts_keyframes_with_pts_and_probes_once(self):
+        cli = self.cli
+        self.addCleanup(cli._packet_index.cache_clear)
+        packets = [dict(pts=90, flags="K_"), dict(pts=30), dict(pts=60, flags="KD"),
+                   dict(pts=0, flags="K_")]
+        index = dict(streams=[dict(time_base="1/1000")], packets=packets)
+        result = SimpleNamespace(stdout=json.dumps(index), stderr="")
+        with patch.object(cli.subprocess, "run", return_value=result) as probe:
+            times = cli.packet_times("reordered.mp4")
+            pts, keys = cli._packet_index("reordered.mp4")
+            self.assertIs(pts, times)
+            np.testing.assert_array_equal(pts, [0., .03, .09])
+            np.testing.assert_array_equal(keys, [0, 2])
+            probe.assert_called_once()
+            self.assertIn("stream=time_base:packet=pts,flags", probe.call_args.args[0])
+            packets.append(dict(pts=30, flags="K_"))
+            result.stdout = json.dumps(index)
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                cli.packet_times("duplicate.mp4")
+
+    def test_short_or_unindexed_video_uses_sequential_decoder(self):
+        cli = self.cli
+        path = Path(__file__)
+        with patch.object(cli, "_decode_batches_sequential", return_value=["sequential"]) as slow, \
+                patch.object(cli, "_packet_index", side_effect=[OSError(), (np.arange(200), [])]) as probe:
+            self.assertEqual(list(cli._decode_batches(path, {180}, 1)), ["sequential"])
+            probe.assert_not_called()
+            for target in (181, 182):
+                self.assertEqual(list(cli._decode_batches(path, {target}, 1)), ["sequential"])
+                slow.assert_called_with(path, {target}, 1)
+            self.assertEqual(probe.call_count, 2)
+
+    def test_verified_keyframe_seek_and_cluster_fallback(self):
+        cli = self.cli
+        pts = np.arange(900) / 30 + (np.arange(900) // 11) * .003
+        keys = np.array([0, 210, 390, 570, 801])
+        dense = list(range(801, 819))
+        targets = [211, 391, 590, 593, *dense]
+
+        class Capture:
+            def __init__(self, drift=0.):
+                self.i = -1
+                self.drift = drift
+                self.seeks = []
+                self.retrieved = []
+                self.released = False
+
+            def isOpened(self):
+                return True
+
+            def set(self, prop, ms):
+                self.seeks.append((prop, ms))
+                # A seek can land earlier than requested. Frame counting would be wrong.
+                self.i = int(np.argmin(abs(pts * 1000 - ms))) - 3
+                return True
+
+            def grab(self):
+                self.i += 1
+                return self.i < len(pts)
+
+            def get(self, prop):
+                if self.drift == "stalled" and self.i == 818:
+                    return pts[817] * 1000
+                return pts[self.i] * 1000 + (self.drift if self.i == 818 else 0.)
+
+            def retrieve(self):
+                self.retrieved.append(self.i)
+                return True, self.i
+
+            def release(self):
+                self.released = True
+
+        for drift in (0., 3.9, 5., -5., "stalled"):
+            fast, sequential = Capture(drift), Capture()
+            captures = iter((fast, sequential))
+            cv2 = SimpleNamespace(CAP_PROP_POS_MSEC=7, VideoCapture=lambda path: next(captures), error=RuntimeError)
+            with self.subTest(drift=drift), patch.dict(sys.modules, cv2=cv2), \
+                    patch.object(cli, "TemporaryFile", side_effect=BytesIO) as spool, \
+                    patch.object(cli, "_packet_index", return_value=(pts, keys)):
+                batches = list(cli._decode_batches(Path(__file__), set(targets), 2))
+                spool.assert_called_once()
+                self.assertEqual([x for batch in batches for x in batch], [(i, i) for i in targets])
+                self.assertTrue(all(0 < len(batch) <= 2 for batch in batches))
+                # The middle cluster's keyframe is only 179 frames ahead.
+                self.assertEqual(fast.seeks, [(7, pts[i] * 1000) for i in (210, 801)])
+                self.assertTrue(fast.released)
+                failed = drift not in (0., 3.9)
+                self.assertEqual(fast.retrieved, targets[:-1] if failed else targets)
+                self.assertEqual(fast.i, 819 if drift == -5. else 818)
+                # Even a full batch from the failed cluster must be discarded.
+                self.assertEqual(sequential.retrieved, dense if failed else [])
+                self.assertEqual(sequential.released, failed)
+
+    @contextmanager
+    def _mock_videos(self, decode, predict):
+        cli = self.cli
+        cache = BytesIO()
+        paths = {i: Path(f"{i}.mp4") for i in (1, 2)}
+        source = SimpleNamespace(st_size=100, st_mtime_ns=29)
+        detector = SimpleNamespace(predict=predict)
+
+        def fsync(fd):
+            self.assertIs(current_thread(), main_thread())
+
+        with patch.object(cli, "episode_paths", return_value=paths), \
+                patch.object(cli, "packet_times", return_value=np.arange(121) / 30), \
+                patch.object(cli, "_decode_batches", decode), patch.object(cli, "_boxes", return_value=()), \
+                patch.object(Path, "open", return_value=nullcontext(cache)), patch.object(Path, "mkdir"), \
+                patch.object(Path, "stat", return_value=source), patch.object(cache, "fileno", return_value=0), \
+                patch.object(cli.os, "fsync", side_effect=fsync) as sync, \
+                patch.object(Path, "read_bytes", return_value=b"weights"), \
+                patch.dict(sys.modules, ultralytics=SimpleNamespace(YOLO=lambda p: detector)):
+            args = cli.parse_args(["--decode-workers", "2", "--batch-size", "2"])
+            rows = [dict(ep=i, t_decision=3.8, record_id=str(i), pair_id="pair", clean_start=0.)
+                    for i in paths]
+            yield rows, args, cache, sync
+
+    def test_parallel_decode_cache_recovery(self):
+        cli = self.cli
+        self.assertEqual(cli.parse_args([]).decode_workers, 6)
+        with patch.object(sys, "stderr"), self.assertRaises(SystemExit):
+            cli.parse_args(["--decode-workers", "0"])
+        barrier = Barrier(2, timeout=5)
+
+        def decode(path, targets, size):
+            self.assertIsNot(current_thread(), main_thread())
+            barrier.wait()
+            image = np.full((8, 8, 3), 85 * int(path.stem), dtype=np.uint8)
+            indices = sorted(targets)
+            for i in range(0, len(indices), size):
+                yield [(j, image) for j in indices[i:i+size]]
+
+        def predict(images, **kwargs):
+            self.assertIs(current_thread(), main_thread())
+            self.assertEqual((kwargs["batch"], kwargs["device"]), (2, "cuda:1"))
+            return [None] * len(images)
+
+        with self._mock_videos(decode, predict) as (rows, args, cache, sync):
+            rows.append(dict(rows[0], pair_id="reuse"))
+            raw = [dict(r) for r in rows]
+            self.assertEqual(cli.extract_detections(rows, args), [])
+            for row in rows:
+                self.assertEqual([f.frame_index for f in row["frames"]], list(range(16)))
+                self.assertAlmostEqual(row["hud_border"][0], row["ep"] / 3)
+            complete = cache.getvalue()
+            self.assertEqual(len(complete.splitlines()), 2)
+            cache.write(b'{"interrupted":')
+            with patch.object(cli, "_decode_batches") as retry:
+                self.assertEqual(cli.extract_detections(raw, args), [])
+                retry.assert_not_called()
+            self.assertEqual(raw, rows)
+            self.assertEqual(cache.getvalue(), complete)
+            self.assertEqual(sync.call_count, 2)
+
+    def test_one_decode_worker_and_progress(self):
+        cli = self.cli
+
+        def decode(path, targets, size):
+            self.assertIs(current_thread(), main_thread())
+            for i in sorted(targets):
+                yield [(i, np.zeros((8, 8, 3)))]
+
+        with self._mock_videos(decode, lambda images, **kw: [None]) as (rows, args, cache, sync), \
+                patch.object(cli, "monotonic", side_effect=[10., 12.]), \
+                patch.object(sys, "stderr", StringIO()) as progress:
+            args.decode_workers = 1
+            rows = [dict(rows[i % 2], record_id=str(i)) for i in range(251)]
+            self.assertEqual(cli.extract_detections(rows, args), [])
+            self.assertEqual(sync.call_count, 251)
+            self.assertEqual(progress.getvalue(), "[gate0a] cached 250/251 windows (125.0 win/s)\n")
+
+    def test_parallel_worker_exception_propagates(self):
+        barrier = Barrier(2, timeout=5)
+
+        def decode(path, targets, size):
+            barrier.wait()
+            if path.stem == "1":
+                raise OSError("truncated video")
+            for i in sorted(targets):
+                yield [(i, np.zeros((8, 8, 3)))]
+
+        with self._mock_videos(decode, lambda images, **kw: [None] * len(images)) as (rows, args, cache, _):
+            with self.assertRaisesRegex(OSError, "truncated video"):
+                self.cli.extract_detections(rows, args)
+            for line in cache.getvalue().splitlines():
+                self.assertEqual(len(json.loads(line)["frames"]), 16)
+
+    def test_parallel_detector_failure_unblocks_full_queue(self):
+        full = Event()
+
+        def decode(path, targets, size):
+            if path.stem == "2":
+                self.assertTrue(full.wait(timeout=5))
+                return
+            for j, i in enumerate(sorted(targets)):
+                if j == 5:
+                    full.set()
+                yield [(i, None)]
+
+        def predict(images, **kwargs):
+            self.assertTrue(full.wait(timeout=5))
+            raise RuntimeError("detector failed")
+
+        with self._mock_videos(decode, predict) as (rows, args, cache, sync):
+            with self.assertRaisesRegex(RuntimeError, "detector failed"):
+                self.cli.extract_detections(rows, args)
+            sync.assert_not_called()
+            self.assertEqual(cache.getvalue(), b"")
 
     def test_hud_bounds_and_actual_grid(self):
         cli = self.cli
