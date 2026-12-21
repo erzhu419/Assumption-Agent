@@ -1149,6 +1149,18 @@ def _setup(e, root, tight):
     e.settle()
     for _ in range(fixtures.SPINUP_TICKS):
         e.tick([(a, e.api.VehicleControl()) for a, _ in targets], targets)
+    if tight and abs(e.gap(rear) - initial_gap) >= .35:
+        delta = e.gap(rear) - initial_gap
+        tf = rear.get_transform()
+        fwd = tf.get_forward_vector()
+        shifted = e.api.Transform(
+            e.api.Location(x=tf.location.x + delta * fwd.x,
+                           y=tf.location.y + delta * fwd.y,
+                           z=tf.location.z + delta * fwd.z + .05),
+            tf.rotation)
+        response, = e.client.apply_batch_sync([e.api.command.ApplyTransform(rear.id, shifted)], False)
+        fixtures.check(not response.error, "cannot align rear launch gap")
+        e.tick([(a, e.api.VehicleControl()) for a, _ in targets], targets)
     for a, v in targets:
         fixtures.check(abs(fixtures.speed(a) - v) < .5, "launch speed out of range")
     if tight:
@@ -1320,7 +1332,10 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
         if i == 0:
-            fixtures.check(van.id in visible, "occluder invisible at launch")
+            if m == "lead_hard_brake":
+                fixtures.check(actor.id in visible, "lead vehicle invisible at launch")
+            else:
+                fixtures.check(van.id in visible, "occluder invisible at launch")
             if m in ("occ_ped_dart", "occ_cross_emerg"):
                 # Absence of a semantic return cannot prove occlusion.
                 rays = [r for r in e.run["rays"] if r["frame"] == e.frame and r["actor_id"] == actor.id]
