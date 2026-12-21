@@ -345,14 +345,13 @@ class _VisibleText(HTMLParser):
                "summary", "figure", "figcaption", "address", "fieldset", "legend", "form", "hr",
                "dialog", "menu", "hgroup", "search", "center", "dir"}
     _hidden = {"script", "style", "template", "head"}
-    _pre_inline = {"a", "span", "b", "strong", "i", "em", "del", "s", "u", "mark", "ins"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
         self.length = 0
         self.inline_boundaries: set[int] = set()
-        self.pre = False
+        self.pre_depth = 0
         self.hidden = None
 
     def _append(self, data):
@@ -363,10 +362,8 @@ class _VisibleText(HTMLParser):
         if self.parts and not self.parts[-1].endswith("\n"):
             self._append("\n")
 
-    def _inline_boundary(self, tag):
-        # CommonMark wraps fenced code in <pre><code> without a visible break.
-        if not self.pre or tag in self._pre_inline:
-            self.inline_boundaries.add(self.length)
+    def _inline_boundary(self):
+        self.inline_boundaries.add(self.length)
 
     def handle_starttag(self, tag, attrs):
         if self.hidden:
@@ -376,37 +373,39 @@ class _VisibleText(HTMLParser):
         elif tag in self._blocks:
             self._boundary()
             if tag == "pre":
-                self.pre = True
+                self.pre_depth += 1
         elif tag == "br":
             self._append("\n")
-        elif tag == "img":
-            # Include fallback text that can be displayed in place of the image.
-            self.inline_boundaries.add(self.length)
-            self.handle_data(dict(attrs).get("alt") or "")
-            self.inline_boundaries.add(self.length)
         else:
-            self._inline_boundary(tag)
+            self._inline_boundary()
+            if tag == "img":
+                # Include fallback text that can be displayed in place of the image.
+                self.handle_data(dict(attrs).get("alt") or "")
+                self._inline_boundary()
 
     def handle_endtag(self, tag):
         if self.hidden:
-            if tag == self.hidden:
-                self.hidden = None
-        elif tag in self._blocks:
+            if tag != self.hidden:
+                return
+            self.hidden = None
+        if tag in self._blocks:
             self._boundary()
             if tag == "pre":
-                self.pre = False
-        elif tag != "br" and tag not in self._hidden:
-            self._inline_boundary(tag)
+                self.pre_depth = max(0, self.pre_depth - 1)
+        elif tag != "br":
+            self._inline_boundary()
 
     def handle_comment(self, data):
-        if not self.hidden and not self.pre:
-            self.inline_boundaries.add(self.length)
+        if not self.hidden:
+            self._inline_boundary()
+
+    handle_pi = handle_decl = handle_comment
 
     def handle_data(self, data):
         if self.hidden:
             return
         # The renderer itself emits a newline after block tags and hard breaks.
-        if not self.pre and (not self.parts or self.parts[-1].endswith("\n")):
+        if not self.pre_depth and (not self.parts or self.parts[-1].endswith("\n")):
             data = data.removeprefix("\n")
         if data:
             self._append(data)
@@ -438,7 +437,8 @@ def _require_directives(text, expected, result_keys, binding_keys):
     """Scan even inline contradictions. Only complete assignment lines authorize a release."""
     names = {key.casefold(): key for key in expected}
     keys = rf"(?ai:{'|'.join(expected)})"
-    assignment = re.compile(rf"({keys})\s*([=:—–])\s*([^\s,;|]*)")
+    suffix = re.compile(r"\s*([=:—–])\s*([^\s,;|]*)")
+    assignment = re.compile(rf"({keys}){suffix.pattern}")
     # A value can run directly into another assignment. Look ahead so no
     # candidate consumes the next key, even when both lie in the same word.
     scan = re.compile(rf"(?=({assignment.pattern}))")
@@ -450,6 +450,17 @@ def _require_directives(text, expected, result_keys, binding_keys):
                     or (visible[pos - 1].islower() and visible[pos].isupper())
                     or pos in boundaries):
                 yield match[2], match[3], match[4]
+        # Raw HTML blocks can leave emphasis literal, e.g. P0_**COUNT**.
+        # Check these keys only at markup boundaries and only for contradictions.
+        if "*" in visible:
+            marked = re.compile(r"(?a)\w+(\*{1,2})\w+\1\w*")
+            limit = max(map(len, names)) + 4  # Up to two asterisks on each side.
+            for pos in sorted(boundaries):
+                match = marked.match(visible, pos, pos + limit)
+                if match and (field := suffix.match(visible, match.end())):
+                    key = match[0].replace("*", "")
+                    if key.casefold() in names:
+                        yield key, field[1], field[2]
 
     lines, visible, boundaries = _render_commonmark_visible(text)
     # Masking is only needed for documents that contain encoded underscores.

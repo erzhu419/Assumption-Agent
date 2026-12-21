@@ -911,30 +911,6 @@ def _scalar_source(expr, depth=0):
     return f"({prefix}{head} {' '.join(_scalar_source(arg, depth) for arg in args)})"
 
 
-def _nat_offsets(term):
-    """Split an open Nat expression into its base and outermost-first closed shifts."""
-    offsets = []
-    while True:
-        _, name, _, args = _threshold_spine(term)
-        if name == "Nat.succ" and len(args) == 1:
-            term = args[0]
-            offsets.append("1")
-            continue
-        if _nat_binary_head(name, args) != "<NAT_ADD>":
-            break
-        left, right = args[-2:]
-        left_closed = _closed_expr(left)
-        if left_closed == _closed_expr(right):
-            break
-        inner, offset = (right, left) if left_closed else (left, right)
-        try:
-            offsets.append(_scalar_source(offset))
-        except ValueError:
-            break  # Retain an operand that cannot be replayed as part of the base.
-        term = inner
-    return term, offsets
-
-
 def _nat_test(op, left, right, imports):
     # The worker removes the equality from this conjunction only when the
     # kernel finds its operands definitionally equal.
@@ -945,50 +921,85 @@ def _nat_test(op, left, right, imports):
         return False
 
 
-def _cancel_offsets(offsets, cut, imports):
-    """Only remove the prefix whose cumulative shift fits within the closed cut."""
+def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str]]:
+    """Collect open summands and replayable closed shifts, preserving multiplicity."""
+    _, name, _, args = _threshold_spine(term)
+    if _closed_expr(term):
+        try:
+            return [], [_scalar_source(term)]
+        except ValueError:
+            return [term], []
+    if name == "Nat.succ" and len(args) == 1:
+        terms, offsets = _flatten_nat_sum(args[0], imports)
+        return terms, offsets + ["1"]
+    head = _nat_binary_head(name, args)
+    if head == "<NAT_ADD>":
+        left, left_offsets = _flatten_nat_sum(args[-2], imports)
+        right, right_offsets = _flatten_nat_sum(args[-1], imports)
+        return left + right, left_offsets + right_offsets
+    if name == "Nat.pred" and len(args) == 1:
+        inner, sub = args[0], "1"
+    elif head == "<NAT_SUB>" and _closed_expr(args[-1]):
+        try:
+            inner, sub = args[-2], _scalar_source(args[-1])
+        except ValueError:
+            return [term], []
+    else:
+        return [term], []
+
+    # Truncated subtraction distributes over the open sum only when the
+    # closed shifts alone cover the subtrahend.
+    terms, offsets = _flatten_nat_sum(inner, imports)
+    if offsets:
+        total = " + ".join(offsets)
+        if _nat_test("ble", sub, total, imports):
+            return terms, [] if _nat_test("beq", total, sub, imports) else [f"({total}) - ({sub})"]
+    # Keep the outer operation. Visiting its operand will still erase a
+    # proved zero shift, e.g. pred (x + 0) becomes pred x.
+    return [term], []
+
+
+def _nat_sum_base(terms, visit):
+    if not terms:
+        return "<NAT_CONST>"
+    if len(terms) == 1:
+        return visit(terms[0], scalar=True)
+    return "<NAT_SUM>", *sorted((visit(t, scalar=True) for t in terms), key=repr)
+
+
+def _cancel_offsets(base, offsets, cut, imports):
+    """Compare the entire shift with the cut before erasing scalar magnitudes."""
     if not offsets:
-        return []
-    try:
-        scalar = _scalar_source(cut)
-    except ValueError:
-        return offsets
-    for i in range(len(offsets)):
-        if not _nat_test("ble", " + ".join(offsets[:i + 1]), scalar, imports):
-            return offsets[i:]
-    return []
+        return base
+    if cut is not None:
+        total = " + ".join(offsets)
+        if _nat_test("ble", total, cut, imports):
+            return base
+        if _nat_test("ble", f"({cut}) + 1", total, imports):
+            return "<NAT_POS_ADD>", base
+    # The worker could not establish which side of the boundary applies.
+    return "<NAT_ADD>", base, tuple(offsets)
 
 
 def _residual_shape(base, offsets, imports):
-    """Erase the magnitude of a proved positive shift, never the zero boundary."""
-    if not offsets:
-        return base
-    remaining = " + ".join(offsets)
-    if _nat_test("beq", remaining, "0", imports):
-        return base
-    if _nat_test("ble", "1", remaining, imports):
-        return "<NAT_POS_ADD>", base
-    # An opaque offset is neither proved zero nor proved positive.
-    return "<NAT_ADD>", base, tuple(offsets)
+    return _cancel_offsets(base, offsets, "0", imports)
 
 
 def _comparison_operands(left, right, imports, visit):
     """Normalize both sides together before erasing the scalar thresholds."""
-    left_closed, right_closed = _closed_expr(left), _closed_expr(right)
-    if left_closed and right_closed:
-        return "<NAT_CONST>", "<NAT_CONST>"
-    if left_closed or right_closed:
-        term, cut = (right, left) if left_closed else (left, right)
-        base, offsets = _nat_offsets(term)
-        remaining = _cancel_offsets(offsets, cut, imports)
-        shape = _residual_shape(visit(base, scalar=True), remaining, imports)
-        return ("<NAT_CONST>", shape) if left_closed else (shape, "<NAT_CONST>")
-
-    lhs, left_offsets = _nat_offsets(left)
-    rhs, right_offsets = _nat_offsets(right)
-    a, b = visit(lhs, scalar=True), visit(rhs, scalar=True)
+    lhs, left_offsets = _flatten_nat_sum(left, imports)
+    rhs, right_offsets = _flatten_nat_sum(right, imports)
+    a, b = _nat_sum_base(lhs, visit), _nat_sum_base(rhs, visit)
+    if a == "<NAT_CONST>" and b == "<NAT_CONST>":
+        return a, b
     if not left_offsets and not right_offsets:
         return a, b
+    # A closed operand either contributed one scalar source or survived as
+    # an opaque leaf. Only an open sum can default its missing offset to zero.
+    if a == "<NAT_CONST>":
+        return a, _cancel_offsets(b, right_offsets, left_offsets[0] if left_offsets else None, imports)
+    if b == "<NAT_CONST>":
+        return _cancel_offsets(a, left_offsets, right_offsets[0] if right_offsets else None, imports), b
     lsum = " + ".join(left_offsets) or "0"
     rsum = " + ".join(right_offsets) or "0"
     if _nat_test("beq", lsum, rsum, imports):
@@ -1043,10 +1054,10 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     if nat_result and _closed_expr(expr):
         return "<NAT_CONST>"
     head = _nat_binary_head(name, args)
-    if head == "<NAT_ADD>" or (name == "Nat.succ" and len(args) == 1):
-        base, offsets = _nat_offsets(expr)
-        if offsets:
-            return _residual_shape(visit(base, scalar=True), offsets, imports)
+    if head in ("<NAT_ADD>", "<NAT_SUB>") or (name in ("Nat.succ", "Nat.pred") and len(args) == 1):
+        terms, offsets = _flatten_nat_sum(expr, imports)
+        if offsets or terms != [expr]:
+            return _residual_shape(_nat_sum_base(terms, visit), offsets, imports)
     if head:
         return head, visit(args[-2], scalar=True), visit(args[-1], scalar=True)
 
