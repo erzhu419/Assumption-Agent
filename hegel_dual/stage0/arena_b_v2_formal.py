@@ -884,26 +884,35 @@ def _scalar_source(expr, depth=0):
 
 
 def _cancel_successors(term, cut, imports):
-    """Cancel only as many successors as the closed cut contains."""
+    """Peel Nat offsets only while their sum is provably within the closed cut."""
     if not _closed_expr(cut) or _closed_expr(term):
         return term
-    _, head, _, args = _threshold_spine(term)
-    if head != "Nat.succ":
-        return term
+    acc = None
     try:
         scalar = _scalar_source(cut)
-        n = 1
-        while head == "Nat.succ":
+        while True:
+            _, head, _, args = _threshold_spine(term)
+            if head == "Nat.succ" and len(args) == 1:
+                inner, step = args[0], "1"
+            elif ((head == "Nat.add" and len(args) == 2)
+                  or (head == "HAdd.hAdd" and len(args) == 6 and _expr_spine(args[2])[1] == "Nat")):
+                left, right = args[-2:]
+                left_closed = _closed_expr(left)
+                if left_closed == _closed_expr(right):
+                    break
+                inner, offset = (right, left) if left_closed else (left, right)
+                step = _scalar_source(offset)
+            else:
+                break
+            acc = step if acc is None else f"({acc} + {step})"
             # The worker removes the equality from this conjunction only
             # when the kernel finds its operands definitionally equal.
-            probe = f"Nat.ble {n} {scalar} = true ∧ True"
+            probe = f"Nat.ble ({acc}) ({scalar}) = true ∧ True"
             if _expr_spine(maps.canonical_batteries_claim(probe, imports))[1] != "True":
                 break
-            term = args[0]
-            n += 1
-            _, head, _, args = _threshold_spine(term)
+            term = inner
     except ValueError:
-        # Preserve every successor whose cancellation is unknown.
+        # Preserve every offset whose cancellation is unknown.
         pass
     return term
 
@@ -923,7 +932,7 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     if (name == "Nat.zero" or tag == "Lean.Expr.lit" and fields[0].startswith("(Lean.Literal.natVal ")):
         return "<NAT_CONST>"
 
-    if ((name, len(args)) in (("Eq", 3), ("LE.le", 4), ("LT.lt", 4))
+    if ((name, len(args)) in (("Eq", 3), ("LE.le", 4), ("LT.lt", 4), ("GE.ge", 4), ("GT.gt", 4))
             and _expr_spine(args[0])[1] == "Nat"):
         lhs, rhs = args[-2:]
         args = (*args[:-2], _cancel_successors(lhs, rhs, imports), _cancel_successors(rhs, lhs, imports))

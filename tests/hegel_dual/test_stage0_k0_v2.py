@@ -488,7 +488,8 @@ def test_release_accepts_clean_commonmark_documents(tmp_path, go):
     commit = f"https://github.com/example/project/commit/{auth.git_head}"
     report.write_text(
         f"# Review of [commit]({commit})\n\n> **git_head**: [`{auth.git_head}`]({commit})\n\n"
-        "| Check | Result |\n| --- | --- |\n| Audit | `P0_COUNT = 0` |\n\n"
+        "Earlier review recorded PREVIOUS_P0_COUNT = 1.\n\n"
+        "| Check | Result |\n| --- | --- |\n| Prior | `PREVIOUS_P0_COUNT = 1` |\n| Audit | `P0_COUNT = 0` |\n\n"
         '<!-- P0_COUNT: 1 -->\n\n[P0_COUNT](#audit) = [0](url "review")\n'
         "*P1_COUNT* = 0\n__P2_COUNT__ = 0\nVERDICT = APPROVE_FOR_TIER2_TURN6\n")
     ruling.write_text(
@@ -510,6 +511,8 @@ def test_commonmark_visible_text_preserves_code_and_block_boundaries():
             "```text\n**P0_COUNT**\n\n  &lowbar;\n```\n\n    one\n    two\n")
     assert v2_manifest._render_commonmark_visible_lines(text) == [
         "Status", "P0_COUNT: 1", "a", "b", "c", "**P0_COUNT**", "", "  &lowbar;", "one", "two"]
+    assert v2_manifest._render_commonmark_visible_lines(
+        "<pre>LABEL<code>P0_COUNT</code>: 1</pre>", separate_inline=True) == ["LABELP0_COUNT: 1"]
 
 
 def _synthetic_build_inputs(tmp_path, monkeypatch):
@@ -2124,6 +2127,15 @@ def _commonmark_contradictions():
 
 @pytest.mark.parametrize("fault", [
     *_commonmark_contradictions(),
+    "ruling:<dl><dt>LABEL</dt><dd>K0_V2_PRODUCTION_CENSUS: HOLD</dd></dl>",
+    "<dl><dt>STATUS</dt><dd>P0_COUNT: 1</dd></dl>",
+    "ruling:<details open><summary>LABEL</summary>K0_V2_PRODUCTION_CENSUS: HOLD</details>",
+    "<details><summary>NOTE</summary>VERDICT: FIX_BEFORE_TIER2_TURN6</details>",
+    "ruling:LABEL[K0_V2_PRODUCTION_CENSUS](https://example.org/x): HOLD",
+    "ruling:LABEL`K0_V2_PRODUCTION_CENSUS`: HOLD",
+    "LABEL[P0_COUNT](https://example.org/x): 1", "LABEL`P0_COUNT`: 1",
+    "**LABEL**[P0_COUNT](https://example.org/x): 1", "<strong>LABEL</strong>P0_COUNT: 1",
+    "ruling:K0_*V2*_PRODUCTION_CENSUS: HOLD",
     'ruling:<a href="ruling">K0_V2_PRODUCTION_CENSUS</a> — HOLD',
     "ruling:[manifest_sha256](https://example.org/a(b(c))) – " + "0"*64,
     "ruling:\n\n```text\nK0_V2_PRODUCTION_CENSUS: HOLD\n```",
@@ -2861,6 +2873,27 @@ def test_v2_inspected_equality_cuts_share_one_primary_in_both_orders(tmp_path, m
         assert totals["secondary_ladder_variants"] == len(_EQUALITY_CUTS) - 2
 
 
+@pytest.mark.parametrize(("source", "comparisons"), [
+    ("x = 4", ("x + 1 = 2", "x + 1 = 1 + 1", "1 + x = 2", "Nat.succ x = 2")),
+    # At x = 0 each inequality fails, so the projection genuinely loses information.
+    ("x = 0", ("x + 1 ≥ 2", "x + 1 ≥ 1 + 1")),
+    ("x = 0", ("x + 1 > 2", "x + 1 > 1 + 1")),
+])
+def test_v2_additive_cuts_share_one_primary_in_both_orders(
+        tmp_path, monkeypatch, v2_kernel, source, comparisons):
+    declarations = [f"theorem baseEq (x : Nat) (h : {source}) : {source} := h"]
+    for i, comparison in enumerate(comparisons):
+        body = f"{source} ∧ {comparison}"
+        declarations.append(f"theorem cut{i} (x : Nat) (h : {body}) : {body} := h")
+    goals = _inspect_synthetic_declarations("\n".join(declarations))
+    for totals, events in _inspected_formal_runs(tmp_path, monkeypatch, v2_kernel, goals):
+        assert {e["target_origin"]["client"] for e in events if e["record_type"] == "target_lookup"} == {
+            f"cut{i}" for i in range(len(comparisons))}
+        assert totals["opportunities_total"] == totals["distinct_witnesses"] == 1
+        assert totals["per_rule_kind"] == {"CONJ_PROJ_LEFT": 1}
+        assert totals["secondary_ladder_variants"] == len(comparisons) - 1
+
+
 @pytest.mark.parametrize("variant", ["predecessor", "successor", "reordered"])
 def test_v2_equivalent_inspected_targets_share_one_primary(tmp_path, monkeypatch, v2_kernel, variant):
     if variant == "reordered":
@@ -2886,7 +2919,7 @@ theorem wrapped (x : Nat) (h : x = 4 ∧ {cut}) : x = 4 ∧ {cut} := h
                     if e["record_type"] == "origin_ledger"}) == 2
 
 
-@pytest.mark.parametrize("op", ["=", "≤", "<"])
+@pytest.mark.parametrize("op", ["=", "≤", "<", "≥", ">"])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_v2_successor_cancellation_stops_at_zero(v2_planned_pairs, op, reverse):
     demand = v2_planned_pairs[0].target
@@ -2900,6 +2933,14 @@ def test_v2_successor_cancellation_stops_at_zero(v2_planned_pairs, op, reverse):
     assert shape("Nat.succ (Nat.succ x)", "1") == shape("Nat.succ x", "0")
     assert shape("Nat.succ x", "0") != shape("x", "0")
     assert shape("Nat.succ x", "Nat.min 2 0") != shape("x", "0")
+    assert shape("x + 1", "0") != shape("x", "0")
+    assert shape("x + 0", "0") == shape("x", "0")
+    assert shape("Nat.add (1 + 1) x", "2") == shape("x", "0")
+    assert shape("Nat.add x 2", "1") != shape("x", "0")
+    assert shape("Nat.succ (Nat.add x 2)", "2") == shape("Nat.add x 2", "1")
+    assert shape("Nat.succ (Nat.add x 2)", "3") == shape("x", "0")
+    assert shape("1 + (x + 2)", "3") == shape("x", "0")
+    assert shape("x + x", "2") != shape("x", "0")
     assert shape("id (Nat.pred (Nat.succ (id x)))", "2") == shape("x", "2")
 
 
@@ -2910,9 +2951,9 @@ def test_v2_successor_cancellation_preserves_indexed_carriers(v2_planned_pairs, 
     def shape(size, body):
         return formal._threshold_shape(replace(demand, claim=f"∀ v : {carrier} {size}, {body}"))
 
-    wrapped = f"Nat.succ ({term}) = Nat.max 1 2"
-    assert shape(2, wrapped) == shape(2, f"{term} = 1")
-    assert shape(2, wrapped) != shape(3, wrapped)
+    for wrapped in (f"Nat.succ ({term}) = Nat.max 1 2", f"{term} + 1 = 2"):
+        assert shape(2, wrapped) == shape(2, f"{term} = 1")
+        assert shape(2, wrapped) != shape(3, wrapped)
 
 
 def test_v2_nat_positions_without_signature_reflection(v2_planned_pairs, monkeypatch):

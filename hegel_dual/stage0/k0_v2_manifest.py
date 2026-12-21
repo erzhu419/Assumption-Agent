@@ -337,14 +337,19 @@ def _document(path, expected):
 
 
 class _VisibleText(HTMLParser):
-    """Keep inline text contiguous and preserve literal newlines inside code blocks."""
+    """Preserve code blocks and optionally separate adjacent inline elements."""
 
     _blocks = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr",
-               "ul", "ol", "table", "section", "article"}
+               "td", "th", "ul", "ol", "table", "thead", "tbody", "tfoot", "caption", "section",
+               "article", "header", "footer", "nav", "aside", "main", "dl", "dt", "dd", "details",
+               "summary", "figure", "figcaption", "address", "fieldset", "legend", "form", "hr"}
+    _inline = {"a", "code", "span", "b", "strong", "i", "em", "del", "s", "u", "mark", "small",
+               "sub", "sup", "kbd", "samp", "var", "q", "cite", "abbr", "time", "label"}
 
-    def __init__(self):
+    def __init__(self, *, separate_inline=False):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.separate_inline = separate_inline
         self.pre = False
         self.hidden = None
 
@@ -361,8 +366,10 @@ class _VisibleText(HTMLParser):
             self._boundary()
             if tag == "pre":
                 self.pre = True
-        elif tag in ("br", "hr"):
+        elif tag == "br":
             self.parts.append("\n")
+        elif self.separate_inline and not self.pre and tag in self._inline:
+            self.parts.append(" ")
         elif tag == "img":
             # Include fallback text that can be displayed in place of the image.
             self.handle_data(dict(attrs).get("alt") or "")
@@ -371,12 +378,12 @@ class _VisibleText(HTMLParser):
         if self.hidden:
             if tag == self.hidden:
                 self.hidden = None
-        elif tag in ("td", "th"):
-            self.parts.append(" ")
         elif tag in self._blocks:
             self._boundary()
             if tag == "pre":
                 self.pre = False
+        elif self.separate_inline and not self.pre and tag in self._inline:
+            self.parts.append(" ")
 
     def handle_data(self, data):
         if self.hidden:
@@ -388,14 +395,14 @@ class _VisibleText(HTMLParser):
             self.parts.append(data)
 
 
-def _render_commonmark_visible_lines(text: str) -> list[str]:
+def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False) -> list[str]:
     # Custody path resolution must work even without user-site packages.
     try:
         from markdown_it import MarkdownIt
     except ImportError as error:
         raise ValueError("CommonMark renderer unavailable") from error
 
-    parser = _VisibleText()
+    parser = _VisibleText(separate_inline=separate_inline)
     parser.feed(MarkdownIt("commonmark").render(text))
     parser.close()
     return "".join(parser.parts).splitlines()
@@ -410,10 +417,13 @@ def _require_directives(text, expected, result_keys, binding_keys):
     assignment = re.compile(rf"(?:\b|(?<=[a-z])(?=[A-Z]))({keys})\s*([=:—–])\s*([^\s,;|]*)")
     lines = _render_commonmark_visible_lines(text)
     visible = "\n".join(lines)
-    for match in assignment.finditer(visible):
-        key = names[match[1].casefold()]
-        if match[3].rstrip(".,;)]") != expected[key]:
-            raise ValueError(f"contradictory {key}")
+    # Inline markup can split a key or separate it from an uppercase label.
+    separated_visible = "\n".join(_render_commonmark_visible_lines(text, separate_inline=True))
+    for view in (visible, separated_visible):
+        for match in assignment.finditer(view):
+            key = names[match[1].casefold()]
+            if match[3].rstrip(".,;)]") != expected[key]:
+                raise ValueError(f"contradictory {key}")
 
     # A second escaped separator, strike markers or an intervening autolink can
     # obscure a directive. Such ambiguous text cannot support authorization.
