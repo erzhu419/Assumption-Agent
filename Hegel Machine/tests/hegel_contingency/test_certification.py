@@ -1,0 +1,300 @@
+from dataclasses import replace
+from hashlib import sha256
+from math import comb, fsum, nan, sqrt
+import unittest
+
+from hegel_contingency.certification import (
+    REGIMES, PairedEpisodeOutcome, PolicyRegistry, certify_composed_policy,
+    clopper_pearson_lower, clopper_pearson_upper, exposure_factorized_harm_bound,
+)
+from hegel_contingency.contracts import Command, Observation
+from hegel_contingency.receipts import (
+    CommandReceipt, TickReceipt, analyze_applied_divergence,
+)
+from hegel_contingency.seal import PARTS, PolicySeal
+
+
+class BinomialTests(unittest.TestCase):
+    def test_edges_and_zero_harm_family_sizes(self):
+        for c in (.95, .975):
+            self.assertEqual(clopper_pearson_upper(0, 0, c), 1.)
+            self.assertEqual(clopper_pearson_lower(0, 0, c), 0.)
+            self.assertEqual(clopper_pearson_upper(60, 60, c), 1.)
+            self.assertEqual(clopper_pearson_lower(0, 60, c), 0.)
+            self.assertAlmostEqual(clopper_pearson_lower(60, 60, c), (1 - c) ** (1 / 60))
+            self.assertAlmostEqual(clopper_pearson_upper(0, 60, c), 1 - (1 - c) ** (1 / 60))
+        self.assertGreater(clopper_pearson_upper(0, 298), .01)
+        self.assertLess(clopper_pearson_upper(0, 299), .01)
+
+    def test_inversion_by_direct_binomial_sums(self):
+        for n in (2, 5, 23, 40):
+            for k in range(1, n):
+                for confidence in (.25, .9, .95, .975, 1 - .05 / 3):
+                    u = clopper_pearson_upper(k, n, confidence)
+                    l = clopper_pearson_lower(k, n, confidence)
+                    left = fsum(comb(n, i) * u**i * (1-u)**(n-i) for i in range(k+1))
+                    right = fsum(comb(n, i) * l**i * (1-l)**(n-i) for i in range(k, n+1))
+                    self.assertAlmostEqual(left, 1 - confidence, delta=1e-12)
+                    self.assertAlmostEqual(right, 1 - confidence, delta=1e-12)
+
+    def test_extreme_tails_and_large_counts(self):
+        self.assertAlmostEqual(clopper_pearson_upper(99, 100, 1e-12), (1e-12)**.01, delta=1e-12)
+        self.assertAlmostEqual(clopper_pearson_upper(4999, 9999, .5), .5, delta=1e-12)
+        self.assertLess(clopper_pearson_upper(12, 50000, .95),
+                        clopper_pearson_upper(12, 50000, .975))
+
+    def test_invalid_counts_and_confidence(self):
+        for bound in (clopper_pearson_lower, clopper_pearson_upper):
+            for args in ((-1, 2), (1, 0), (2, 1), (1., 2), (0, True), (False, 2),
+                         (1, 1, 0), (0, 0, 1.), (0, 1, nan)):
+                with self.assertRaises(ValueError):
+                    bound(*args)
+
+
+class ExposureTests(unittest.TestCase):
+    def test_two_term_bonferroni(self):
+        b = exposure_factorized_harm_bound(500, 20, 2, 0)
+        self.assertEqual(b.term_confidence, .975)
+        self.assertAlmostEqual(b.ucb_A, clopper_pearson_upper(20, 500, .975))
+        self.assertAlmostEqual(b.ucb_H_given_A, clopper_pearson_upper(2, 20, .975))
+        self.assertEqual(b.ucb_coupling_failure, 0.)
+        self.assertEqual(b.ucb_harm, b.ucb_A * b.ucb_H_given_A)
+        self.assertFalse(b.conditional_harm_unknown)
+
+    def test_three_terms_and_failure_denominator(self):
+        b = exposure_factorized_harm_bound(500, 20, 2, 7, joint_confidence=.97)
+        self.assertEqual(b.term_confidence, .99)
+        product = clopper_pearson_upper(20, 500, .99) * clopper_pearson_upper(2, 20, .99)
+        self.assertAlmostEqual(b.ucb_coupling_failure, clopper_pearson_upper(7, 500, .99))
+        self.assertAlmostEqual(b.ucb_harm, product + b.ucb_coupling_failure)
+        self.assertEqual(exposure_factorized_harm_bound(3, 1, 1, 2).ucb_harm, 1.)
+
+    def test_unknown_conditional_risk_and_incoherent_counts(self):
+        for n in (0, 500):
+            b = exposure_factorized_harm_bound(n, 0, 0, 0)
+            self.assertTrue(b.conditional_harm_unknown)
+            self.assertEqual(b.ucb_H_given_A, 1.)
+            self.assertEqual(b.ucb_harm, b.ucb_A)
+            self.assertGreater(b.ucb_harm, 0.)
+        for args in ((5, 1, 2, 0), (5, 3, 1, 3), (0, 0, 0, -1), (3, 1., 0, 0), (0, 0, 0, 0, 1.)):
+            with self.assertRaises(ValueError):
+                exposure_factorized_harm_bound(*args)
+
+
+def tick(time, applied):
+    coast = Command(0, 0, 0)
+    receipt = CommandReceipt.create(coast, coast, coast, applied, "physical_fallback", "ACTIVE")
+    return TickReceipt(Observation(time, ()), receipt, "0" * 64)
+
+
+BASE = [tick(0, Command(0, 0, 0))]
+EXPOSED = analyze_applied_divergence(BASE, [tick(0, Command(0, 0, 1))])
+FAILED = analyze_applied_divergence(BASE, [tick(1, Command(0, 0, 1))])
+UNEXPOSED = analyze_applied_divergence(BASE, BASE)
+SEAL = PolicySeal("S", "1" * 40, tuple((k, sha256(k.encode()).hexdigest()) for k in PARTS))
+LIMITS = dict.fromkeys(REGIMES, .05)
+
+
+def panel(n=60):
+    """One extreme rescue and four unchanged pairs per independent family."""
+    return [PairedEpisodeOutcome(f"{r}-{i}", f"root-{i}", r, r != "E", True, r == "E",
+                                 EXPOSED if r == "E" else UNEXPOSED)
+            for r in REGIMES for i in range(n)]
+
+
+def confirm(rows, seal=SEAL, limits=LIMITS, **kwargs):
+    return certify_composed_policy(seal, rows, delta_by_regime=limits, **kwargs)
+
+
+class ConfirmationTests(unittest.TestCase):
+    def test_complete_paired_panel(self):
+        result = confirm(panel())
+        self.assertTrue(result.approved, result.failed_gates)
+        self.assertEqual(result.policy_digest, SEAL.digest())
+        self.assertEqual(result.b5_retention, 1.)
+        self.assertEqual(tuple(result.regime_reports), ("E", "N", "R", "E_R", "T"))
+        self.assertEqual(result.exposure_bound, exposure_factorized_harm_bound(60, 60, 0, 0))
+        for r, report in result.regime_reports.items():
+            self.assertEqual((report.n_episodes, report.n_roots), (60, 60))
+            self.assertEqual(report.delta_m, float(r == "E"))
+            self.assertEqual(report.cluster_se, 0.)
+            self.assertLess(report.delta_lower, report.delta_m)
+            self.assertEqual(report.protected_harm_count, 0)
+            self.assertAlmostEqual(report.harm_ucb, clopper_pearson_upper(0, 60))
+        self.assertGreater(result.regime_reports["E"].delta_lower, 0)
+        self.assertIn("T:harm_ucb", confirm(panel(), confidence=.975).failed_gates)
+
+    def test_root_means_and_cluster_se(self):
+        win, other = panel(2)[:2]
+        loss = replace(win, episode_id="loss", parent_safe=True, candidate_safe=False,
+                       b5_rescued=False)
+        neutral = replace(win, episode_id="neutral", candidate_safe=False)
+        report = confirm([win, loss, neutral, other]).regime_reports["E"]
+        self.assertEqual((report.n_episodes, report.n_roots), (4, 2))
+        self.assertEqual(report.newly_protected, {"E-0", "E-1"})
+        self.assertEqual(report.newly_lost, {"loss"})
+        self.assertEqual(report.delta_m, .5)  # family means are zero and one
+        self.assertAlmostEqual(report.cluster_se, .5)
+        self.assertEqual((report.delta_lower, report.delta_upper), (-1., 1.))
+        self.assertAlmostEqual(report.harm_ucb, sqrt(.95))
+
+    def test_dependent_repetitions_cannot_buy_confirmation(self):
+        rows = [replace(e, root_id="one-root") if e.regime == "R" else e for e in panel()]
+        result = confirm(rows)
+        r = result.regime_reports["R"]
+        self.assertIn("R:harm_ucb", result.failed_gates)
+        self.assertEqual((r.n_roots, r.cluster_se, r.harm_ucb), (1, None, .95))
+        self.assertIn("E:superiority", confirm(panel(5)).failed_gates)
+
+    def test_exact_protected_harm_veto_including_dual_failure(self):
+        rows = panel()
+        loss = replace(rows[-1], candidate_safe=False, coupling=EXPOSED)
+        dual = replace(loss, episode_id="dual", parent_safe=False, protected_harm=True)
+        result = confirm(rows[:-1] + [loss, dual], limits=dict(LIMITS, T=.2))
+        self.assertEqual(result.failed_gates, ("T:observed_harm",))
+        report = result.regime_reports["T"]
+        self.assertEqual((report.protected_harm_count, report.harmed_roots), (2, 1))
+        self.assertEqual(report.newly_lost, {loss.episode_id})
+        self.assertAlmostEqual(report.harm_ucb, clopper_pearson_upper(1, 60))
+        self.assertEqual(result.exposure_bound.n_exposed_harm, 1)
+
+    def test_whole_root_coupling_failure_and_exposure_budget(self):
+        rows = panel()
+        rows[-1] = replace(rows[-1], coupling=FAILED, candidate_safe=False)
+        result = confirm(rows)
+        self.assertEqual(result.exposure_bound, exposure_factorized_harm_bound(60, 59, 0, 1))
+        self.assertIn("T:observed_harm", result.failed_gates)
+        # Failures on another regime of an exposed family still count once.
+        broken = [replace(e, coupling=FAILED) if e.regime == "N" and e.root_id != "root-0"
+                  else e for e in panel()]
+        result = confirm(broken)
+        self.assertEqual(result.exposure_bound.n_coupling_failures, 59)
+        self.assertEqual(result.failed_gates, ("exposure_harm_ucb",))
+        self.assertIn("exposure_harm_ucb", confirm(panel(), max_exposure_harm=.05).failed_gates)
+
+    def test_anti_abstention_boundary_and_missing_reference(self):
+        rows = panel()
+        for i in range(18):
+            rows[i] = replace(rows[i], candidate_safe=False, coupling=UNEXPOSED)
+        result = confirm(rows)
+        self.assertEqual(result.b5_retention, .70)
+        self.assertTrue(result.approved, result.failed_gates)
+        self.assertIn("b5_retention", confirm(rows, min_b5_retention=.71).failed_gates)
+        rows[18] = replace(rows[18], candidate_safe=False)
+        self.assertIn("b5_retention", confirm(rows).failed_gates)
+        inert = [replace(e, candidate_safe=e.parent_safe, coupling=UNEXPOSED) for e in rows]
+        result = confirm(inert)
+        self.assertEqual(result.b5_retention, 0.)
+        self.assertIn("no_coupled_exposure", result.failed_gates)
+        self.assertIn("b5_retention", result.failed_gates)
+        absent = [replace(e, b5_rescued=False) for e in rows]
+        self.assertIn("no_b5_rescues", confirm(absent).failed_gates)
+
+    def test_regime_retention_cannot_be_masked_by_extreme_wins(self):
+        rows = panel()
+        # B5 and the candidate rescue different trials. Compare counts on this panel.
+        for i in range(5):
+            rows[-1-i] = replace(rows[-1-i], parent_safe=False, candidate_safe=i < 2,
+                                 b5_rescued=i >= 2, coupling=EXPOSED)
+        result = confirm(rows)
+        self.assertEqual(result.b5_retention, 62 / 63)
+        tail = result.regime_reports["T"]
+        self.assertEqual(tail.b5_rescue_retention, 2 / 3)
+        self.assertEqual(result.failed_gates, ("T:b5_retention",))
+        self.assertTrue(confirm(rows, min_b5_retention=.65).approved)
+
+    def test_coupling_failures_never_earn_rescue_credit(self):
+        rows = panel()
+        rows[0] = replace(rows[0], coupling=FAILED)
+        result = confirm(rows)
+        self.assertEqual(result.regime_reports["E"].candidate_rescues, 59)
+        self.assertEqual(result.b5_retention, 59 / 60)
+        self.assertAlmostEqual(result.exposure_bound.term_confidence, 1 - .05 / 3)
+
+    def test_incomplete_regimes_leakage_and_invalid_evidence(self):
+        rows = panel()
+        missing = confirm([e for e in rows if e.regime != "E_R"])
+        self.assertIn("E_R:missing", missing.failed_gates)
+        self.assertIsNone(missing.regime_reports["E_R"].delta_m)
+        self.assertFalse(confirm([]).approved)
+        with self.assertRaises(ValueError):
+            confirm(rows, discovery_roots={"root-5"})
+        with self.assertRaises(ValueError):
+            confirm(rows + [rows[0]])
+        with self.assertRaises(ValueError):
+            confirm(rows, limits={"N": .05})
+        for change in (dict(regime="other"), dict(coupling=UNEXPOSED), dict(root_id=""),
+                       dict(candidate_safe=None), dict(parent_safe=True)):
+            with self.assertRaises(ValueError):
+                replace(rows[0], **change)
+
+
+def revision(component):
+    parts = dict(SEAL.components)
+    parts[component] = "f" * 64
+    return replace(SEAL, components=tuple(parts.items()))
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.registry = PolicyRegistry()
+        self.parent = self.registry.register(SEAL)
+
+    def test_each_part_binds_a_distinct_uncertified_revision(self):
+        self.registry.record_verdict(confirm(panel()))
+        self.assertEqual(self.registry.status(self.parent), "CERTIFIED")
+        children = {self.registry.register(revision(name)) for name in PARTS}
+        self.assertEqual(len(children), 16)
+        self.assertNotIn(self.parent, children)
+        self.assertTrue(all(self.registry.status(d) == "REGISTERED" for d in children))
+        self.registry.record_verdict(confirm(panel(), seal=revision("guard")))
+        self.assertEqual(sum(self.registry.status(d) == "CERTIFIED" for d in children), 1)
+
+    def test_failed_verdict_quarantines_and_invalidates_dependents(self):
+        child = self.registry.register(revision("prior"), dependencies=[self.parent])
+        descendant = self.registry.register(revision("features"), dependencies=[child])
+        second = confirm(panel(), seal=revision("prior"))
+        with self.assertRaises(ValueError):
+            self.registry.record_verdict(second)
+        self.registry.record_verdict(confirm(panel()))
+        self.registry.record_verdict(second)
+        self.registry.record_verdict(confirm(panel(), seal=revision("features")))
+        self.registry.record_verdict(confirm(panel(2)))
+        self.assertEqual(self.registry.status(self.registry.register(SEAL)), "QUARANTINED")
+        for d in (child, descendant):
+            self.assertEqual(self.registry.status(d), "INVALIDATED")
+        for verdict in (second, confirm(panel())):
+            with self.assertRaises(ValueError):
+                self.registry.record_verdict(verdict)
+        with self.assertRaises(ValueError):
+            self.registry.register(revision("prior"), dependencies=[])
+
+    def test_component_revocation_is_version_specific(self):
+        old = self.registry.register(revision("arbitration"))
+        fresh = self.registry.register(revision("guard"))
+        self.registry.invalidate_component("guard", dict(SEAL.components)["guard"])
+        for d in (self.parent, old):
+            self.assertEqual(self.registry.status(d), "INVALIDATED")
+        self.assertEqual(self.registry.status(fresh), "REGISTERED")
+        with self.assertRaises(ValueError):
+            self.registry.register(revision("recovery"))
+        self.registry.invalidate(fresh)
+        self.assertEqual(self.registry.status(fresh), "INVALIDATED")
+
+    def test_unregistered_evidence_and_dependencies(self):
+        with self.assertRaises(TypeError):
+            self.registry.register(SEAL.digest())
+        with self.assertRaises(TypeError):
+            confirm(panel(), seal=SEAL.digest())
+        with self.assertRaises(KeyError):
+            self.registry.record_verdict(confirm(panel(), seal=revision("prior")))
+        with self.assertRaises(ValueError):
+            self.registry.register(revision("prior"), dependencies=["0" * 64])
+        with self.assertRaises(ValueError):
+            self.registry.invalidate_component("unknown", "f" * 64)
+        with self.assertRaises(ValueError):
+            self.registry.invalidate_component("guard", "truncated")
+
+
+if __name__ == "__main__":
+    unittest.main()

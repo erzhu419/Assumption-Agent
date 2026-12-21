@@ -1,0 +1,211 @@
+"""Offline conflict discovery within a single frozen physical group.
+
+The caller supplies predecision observables and freezes the bins and predicate
+definitions before discovery. Hidden outcomes belong only in the loss table.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections.abc import Hashable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from itertools import combinations
+from math import fsum, inf, isfinite
+from numbers import Real
+from types import MappingProxyType
+
+
+def _name(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _finite(value):
+    return isinstance(value, Real) and not isinstance(value, bool) and isfinite(value)
+
+
+@dataclass(frozen=True, slots=True)
+class _GroupKey:
+    bins: tuple[tuple[str, tuple[float, ...], int], ...]
+    twin_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenGrouping:
+    """Fixed, left-inclusive bins. Keys bind both cut points and bin indices."""
+    bin_edges: Mapping[str, Sequence[float]]
+
+    def __post_init__(self):
+        if not self.bin_edges or not all(map(_name, self.bin_edges)):
+            raise ValueError("named physical dimensions required")
+        edges = {}
+        for name in sorted(self.bin_edges):
+            cuts = tuple(self.bin_edges[name])
+            if (not cuts or not all(map(_finite, cuts))
+                    or any(a >= b for a, b in zip(cuts, cuts[1:]))):
+                raise ValueError("expected strictly increasing finite cuts")
+            edges[name] = cuts
+        object.__setattr__(self, "bin_edges", MappingProxyType(edges))
+
+    def group_key(self, features: Mapping[str, float], *, twin_id: str | None = None) -> _GroupKey:
+        """Give exact-history twins a shared ID to keep their panel separate."""
+        if twin_id is not None and not _name(twin_id):
+            raise ValueError("invalid twin ID")
+        bins = []
+        for name, cuts in self.bin_edges.items():
+            value = features.get(name)
+            if not _finite(value):
+                raise ValueError(f"missing or invalid physical feature {name}")
+            bins.append((name, cuts, bisect_right(cuts, value)))
+        return _GroupKey(tuple(bins), twin_id)
+
+
+@dataclass(frozen=True, slots=True)
+class ConflictWorld:
+    """Omitted policies are physically infeasible in this world."""
+    world_id: str
+    root_id: str
+    group_key: Hashable
+    losses_by_policy: Mapping[str, float]
+    acceptable_policies: frozenset[str]
+    predicates: Mapping[str, bool]
+
+    def __post_init__(self):
+        if (not _name(self.world_id) or not _name(self.root_id) or self.group_key is None
+                or isinstance(self.group_key, str) and not _name(self.group_key)):
+            raise ValueError("world, root and frozen group required")
+        hash(self.group_key)
+        losses = dict(self.losses_by_policy)
+        acceptable = frozenset(self.acceptable_policies)
+        predicates = dict(self.predicates)
+        if (not losses or any(not _name(p) or not _finite(v) for p, v in losses.items())
+                or isinstance(self.acceptable_policies, str)
+                or not acceptable <= losses.keys()):
+            raise ValueError("finite losses required for all acceptable policies")
+        if any(not _name(p) or type(v) is not bool for p, v in predicates.items()):
+            raise ValueError("named Boolean observables required")
+        object.__setattr__(self, "losses_by_policy", MappingProxyType(losses))
+        object.__setattr__(self, "acceptable_policies", acceptable)
+        object.__setattr__(self, "predicates", MappingProxyType(predicates))
+
+
+def _group(worlds):
+    rows = tuple(sorted(worlds, key=lambda w: w.world_id))
+    if not rows or len({w.world_id for w in rows}) != len(rows):
+        raise ValueError("expected nonempty group of unique worlds")
+    key = rows[0].group_key
+    if any(w.group_key != key for w in rows):
+        raise ValueError("mixed physical groups")
+    if isinstance(key, _GroupKey) and key.twin_id is not None:
+        if any(w.predicates != rows[0].predicates for w in rows):
+            raise ValueError("an observable split separated identical histories")
+    return rows
+
+
+def _regret(rows):
+    best = [min(w.losses_by_policy.values()) for w in rows]
+    common = set(rows[0].losses_by_policy)
+    for w in rows[1:]:
+        common.intersection_update(w.losses_by_policy)
+    return min((max(w.losses_by_policy[p] - b for w, b in zip(rows, best))
+                for p in common), default=inf)
+
+
+def compute_minimax_regret(worlds: Sequence[ConflictWorld]) -> float:
+    """Worst regret of the best shared policy, infinite if none is feasible."""
+    return _regret(_group(worlds))
+
+
+@dataclass(frozen=True, slots=True)
+class JointConflict:
+    pairwise_edges: tuple[tuple[str, str], ...]
+    joint_intersection: frozenset[str]
+    minimax_regret: float
+    joint_conflict: bool
+    higher_order_only: bool
+    witness_world_ids: tuple[str, ...]
+
+
+def detect_joint_conflict(worlds: Sequence[ConflictWorld], epsilon: float = 0.) -> JointConflict:
+    """The full frozen group witnesses either an empty intersection or excess regret."""
+    if not _finite(epsilon) or epsilon < 0:
+        raise ValueError("expected nonnegative finite tolerance")
+    rows = _group(worlds)
+    edges = tuple((a.world_id, b.world_id) for a, b in combinations(rows, 2)
+                  if a.acceptable_policies.isdisjoint(b.acceptable_policies))
+    common = frozenset.intersection(*(w.acceptable_policies for w in rows))
+    regret = _regret(rows)
+    conflict = not common or regret > epsilon
+    return JointConflict(edges, common, regret, conflict,
+                         len(rows) >= 3 and not edges and not common,
+                         tuple(w.world_id for w in rows) if conflict else ())
+
+
+@dataclass(frozen=True, slots=True)
+class PredicateSplit:
+    predicate: str
+    gain: float
+    confirmation_gain: float | None = None
+
+    @property
+    def confirmed(self) -> bool | None:
+        if self.confirmation_gain is None:
+            return None
+        return self.gain > 0 and self.confirmation_gain > 0
+
+
+def _gains(rows, names, weights):
+    if weights is None:
+        weights = {w.world_id: 1. for w in rows}
+    if (set(weights) != {w.world_id for w in rows}
+            or any(not _finite(v) or v <= 0 for v in weights.values())):
+        raise ValueError("one positive finite weight per world required")
+    total = fsum(weights.values())
+    before = _regret(rows)
+    for name in names:
+        if any(name not in w.predicates for w in rows):
+            raise ValueError(f"incomplete observable {name}")
+        branches = []
+        for b in (False, True):
+            branch = [w for w in rows if w.predicates[name] == b]
+            if branch:
+                mass = fsum(weights[w.world_id] for w in branch) / total
+                branches.append((mass, _regret(branch)))
+        if before == inf:
+            # An unresolved infinite regret offers no demonstrated improvement.
+            gain = 0. if any(after == inf for _, after in branches) else inf
+        else:
+            # Subtract first so unchanged branches contribute exactly zero.
+            gain = fsum(mass * (before - after) for mass, after in branches)
+        yield PredicateSplit(name, gain)
+
+
+def rank_predicate_splits(
+    worlds: Sequence[ConflictWorld],
+    weights: Mapping[str, float] | None = None,
+    *,
+    confirmation: Sequence[ConflictWorld] | None = None,
+    confirmation_weights: Mapping[str, float] | None = None,
+    top_k: int = 1,
+) -> tuple[PredicateSplit, ...]:
+    """Rank by discovery gain, then measure only the frozen top k on fresh roots.
+
+    Weights are relative masses keyed by world ID, uniform if omitted.
+    Confirmation can establish positive gain but never changes the ranking.
+    """
+    if type(top_k) is not int or top_k <= 0:
+        raise ValueError("expected positive top_k")
+    rows = _group(worlds)
+    names = set().union(*(w.predicates for w in rows))
+    ranked = sorted(_gains(rows, names, weights), key=lambda s: (-s.gain, s.predicate))
+    if confirmation is None:
+        if confirmation_weights is not None:
+            raise ValueError("confirmation weights require confirmation worlds")
+    else:
+        held = _group(confirmation)
+        if (held[0].group_key != rows[0].group_key
+                or {w.root_id for w in rows}.intersection(w.root_id for w in held)
+                or {w.world_id for w in rows}.intersection(w.world_id for w in held)):
+            raise ValueError("confirmation requires the same group and disjoint worlds and roots")
+        selected = (s.predicate for s in ranked[:top_k])
+        for i, check in enumerate(_gains(held, selected, confirmation_weights)):
+            ranked[i] = replace(ranked[i], confirmation_gain=check.gain)
+    return tuple(ranked)
