@@ -1068,13 +1068,18 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
                         lane_width=w)
         for (x, y, z), (p, h, r), w in zip(samples("route"), samples("rotations"), samples("lane_widths"))
     ]
-    # Stream LargeMap tiles around the corridor midpoint BEFORE checking empty-road
-    # triggers or spawning actors. Use Bench2Drive's verified 650 m streaming radius
-    # to avoid RenderThread stalls on Town12/Town13 while covering the full corridor.
+    # Stream LargeMap tiles around the corridor midpoint in FIXED-DT synchronous
+    # mode (avoiding variable wall-clock async frames that leave fractional PhysX
+    # substep residuals across episodes) BEFORE checking triggers or spawning ego.
     route_points = samples("route")
     empty_ray_origin = (0., 0.)
+    previous = world.get_settings()
     if hasattr(world, "get_spectator") and route_points:
         mid_settings = world.get_settings()
+        mid_settings.synchronous_mode = mid_settings.substepping = True
+        mid_settings.fixed_delta_seconds = fixtures.DT
+        mid_settings.max_substep_delta_time = .01
+        mid_settings.max_substeps = 10
         if isinstance(getattr(mid_settings, "spectator_as_ego", None), bool):
             mid_settings.spectator_as_ego = True
         if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
@@ -1086,20 +1091,19 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         world.get_spectator().set_transform(api.Transform(
             api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
         sx, sy, sz = route_points[0]
-        if hasattr(world, "wait_for_tick"):
+        if hasattr(world, "tick"):
             for _ in range(5):
-                world.wait_for_tick()
+                world.tick()
             # On LargeMaps (Town12/Town13), wait until UE4 streams in the road
             # collision mesh at both midpoint and start before spawning ego.
             if hasattr(world, "ground_projection"):
                 mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
                 start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
-                for _ in range(60):
+                for _ in range(80):
                     if (world.ground_projection(mid_loc, 10.) is not None
                             and world.ground_projection(start_loc, 10.) is not None):
                         break
-                    world.wait_for_tick()
-                    time.sleep(.05)
+                    world.tick()
         empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
             api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
     # Depth proof on the empty map before spawning actors. Episode.sight retains
@@ -1122,7 +1126,6 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
                               sign=root["sign"], transparent_triggers=triggers,
                               ray_origin=empty_ray_origin)
-    previous = world.get_settings()
     settings = world.get_settings()
     settings.synchronous_mode = settings.substepping = True
     settings.fixed_delta_seconds = fixtures.DT
@@ -1137,6 +1140,8 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     manager = None
     try:
         world.apply_settings(settings)
+        if hasattr(world, "tick"):
+            world.tick()
         world.reset_all_traffic_lights()
         world.set_pedestrians_seed(run["seed"])
         manager = client.get_trafficmanager(args.tm_port)
