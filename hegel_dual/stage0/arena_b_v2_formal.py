@@ -795,6 +795,11 @@ def _constant_signature(name, imports):
     return args[0] if head == "Eq" and len(args) == 3 else None
 
 
+# Visiting even a non-scalar child can erase a captured numeral. Distinguish
+# a function value from a fully applied expression with no Nat operands.
+_PARTIAL_APPLICATION = (frozenset(), False)
+
+
 def _nat_positions(signature, args):
     """Read Nat domains and the result of a possibly polymorphic application."""
     def is_nat(typ, supplied):
@@ -813,6 +818,8 @@ def _nat_positions(signature, args):
         if is_nat(fields[1], i):
             positions.add(i)
         signature = fields[2]
+    if _expr_spine(signature)[0] == "Lean.Expr.forallE":
+        return _PARTIAL_APPLICATION
     return positions, is_nat(signature, len(args))
 
 
@@ -844,6 +851,11 @@ _NAT_RELATIONS = {
     "Nat.le": (2, "<NAT_LE>"), "LE.le": (4, "<NAT_LE>"), "GE.ge": (4, "<NAT_LE>"),
     "Nat.lt": (2, "<NAT_LT>"), "LT.lt": (4, "<NAT_LT>"), "GT.gt": (4, "<NAT_LT>"),
 }
+_NAT_BOOL_COMPARISONS = {
+    "Nat.ble": (2, "<NAT_BLE>"), "Nat.blt": (2, "<NAT_BLT>"), "Nat.beq": (2, "<NAT_BEQ>"),
+}
+_NAT_ARITIES = {name: arity for ops in (_NAT_BINARY, _NAT_RELATIONS, _NAT_BOOL_COMPARISONS)
+                for name, (arity, _) in ops.items()} | {"Nat.succ": 1, "Nat.pred": 1}
 
 
 def _builtin_nat_positions(name, args):
@@ -861,7 +873,7 @@ def _builtin_nat_positions(name, args):
             return {n - 2, n - 1}, True
     if name in ("Nat.succ", "Nat.pred"):
         return {0}, n == 1
-    if name in ("Nat.ble", "Nat.blt", "Nat.beq") and n == 2:
+    if name in _NAT_BOOL_COMPARISONS and n == 2:
         return {0, 1}, False
     if name == "id" and n >= 2 and nat(0):
         return {n - 1}, True
@@ -921,42 +933,49 @@ def _nat_test(op, left, right, imports):
         return False
 
 
-def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str]]:
-    """Collect open summands and replayable closed shifts, preserving multiplicity."""
+def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str], list[str]]:
+    """Collect open summands and either an additive or a truncated subtractive shift."""
+    def summand(child):
+        terms, positive, negative = _flatten_nat_sum(child, imports)
+        # Addition cannot cross a truncated subtraction: (0 - 1) + 1 = 1.
+        return ([child], []) if negative else (terms, positive)
+
     _, name, _, args = _threshold_spine(term)
     if _closed_expr(term):
         try:
-            return [], [_scalar_source(term)]
+            return [], [_scalar_source(term)], []
         except ValueError:
-            return [term], []
+            return [term], [], []
     if name == "Nat.succ" and len(args) == 1:
-        terms, offsets = _flatten_nat_sum(args[0], imports)
-        return terms, offsets + ["1"]
+        terms, offsets = summand(args[0])
+        return terms, offsets + ["1"], []
     head = _nat_binary_head(name, args)
     if head == "<NAT_ADD>":
-        left, left_offsets = _flatten_nat_sum(args[-2], imports)
-        right, right_offsets = _flatten_nat_sum(args[-1], imports)
-        return left + right, left_offsets + right_offsets
+        left, left_offsets = summand(args[-2])
+        right, right_offsets = summand(args[-1])
+        return left + right, left_offsets + right_offsets, []
     if name == "Nat.pred" and len(args) == 1:
         inner, sub = args[0], "1"
     elif head == "<NAT_SUB>" and _closed_expr(args[-1]):
         try:
             inner, sub = args[-2], _scalar_source(args[-1])
         except ValueError:
-            return [term], []
+            return [term], [], []
     else:
-        return [term], []
+        return [term], [], []
 
-    # Truncated subtraction distributes over the open sum only when the
-    # closed shifts alone cover the subtrahend.
-    terms, offsets = _flatten_nat_sum(inner, imports)
-    if offsets:
-        total = " + ".join(offsets)
-        if _nat_test("ble", sub, total, imports):
-            return terms, [] if _nat_test("beq", total, sub, imports) else [f"({total}) - ({sub})"]
-    # Keep the outer operation. Visiting its operand will still erase a
-    # proved zero shift, e.g. pred (x + 0) becomes pred x.
-    return [term], []
+    terms, positive, negative = _flatten_nat_sum(inner, imports)
+    if negative:
+        # (a - b) - c = a - (b + c) even when the inner subtraction truncates.
+        return terms, [], negative if _nat_test("beq", sub, "0", imports) else negative + [sub]
+    total = " + ".join(positive) or "0"
+    if _nat_test("ble", sub, total, imports):
+        if _nat_test("beq", total, sub, imports):
+            return terms, [], []
+        return terms, [f"({total}) - ({sub})"], []
+    if _nat_test("ble", f"({total}) + 1", sub, imports):
+        return terms, [], [f"({sub}) - ({total})"]
+    return [term], [], []
 
 
 def _nat_sum_base(terms, visit):
@@ -985,21 +1004,40 @@ def _residual_shape(base, offsets, imports):
     return _cancel_offsets(base, offsets, "0", imports)
 
 
+def _subtraction_shape(base, negative, imports, cut=None):
+    if not negative:
+        return base
+    total = " + ".join(negative)
+    if _nat_test("beq", total, "0", imports):
+        return base
+    if not _nat_test("ble", "1", total, imports):
+        return "<NAT_SUB>", base, tuple(negative)
+    # At a positive cut, comparing x - d with c amounts to comparing x with
+    # c + d. At zero the entire interval x ≤ d can map to the boundary.
+    if cut is not None and _nat_test("ble", "1", cut, imports):
+        return base
+    return "<NAT_POS_SUB>", base
+
+
 def _comparison_operands(left, right, imports, visit):
     """Normalize both sides together before erasing the scalar thresholds."""
-    lhs, left_offsets = _flatten_nat_sum(left, imports)
-    rhs, right_offsets = _flatten_nat_sum(right, imports)
+    lhs, left_offsets, left_sub = _flatten_nat_sum(left, imports)
+    rhs, right_offsets, right_sub = _flatten_nat_sum(right, imports)
     a, b = _nat_sum_base(lhs, visit), _nat_sum_base(rhs, visit)
     if a == "<NAT_CONST>" and b == "<NAT_CONST>":
         return a, b
-    if not left_offsets and not right_offsets:
-        return a, b
     # A closed operand either contributed one scalar source or survived as
     # an opaque leaf. Only an open sum can default its missing offset to zero.
+    left_cut = left_offsets[0] if a == "<NAT_CONST>" and left_offsets else None
+    right_cut = right_offsets[0] if b == "<NAT_CONST>" and right_offsets else None
+    a = _subtraction_shape(a, left_sub, imports, right_cut)
+    b = _subtraction_shape(b, right_sub, imports, left_cut)
+    if not left_offsets and not right_offsets:
+        return a, b
     if a == "<NAT_CONST>":
-        return a, _cancel_offsets(b, right_offsets, left_offsets[0] if left_offsets else None, imports)
+        return a, _cancel_offsets(b, right_offsets, left_cut, imports)
     if b == "<NAT_CONST>":
-        return _cancel_offsets(a, left_offsets, right_offsets[0] if right_offsets else None, imports), b
+        return _cancel_offsets(a, left_offsets, right_cut, imports), b
     lsum = " + ".join(left_offsets) or "0"
     rsum = " + ".join(right_offsets) or "0"
     if _nat_test("beq", lsum, rsum, imports):
@@ -1013,9 +1051,11 @@ def _comparison_operands(left, right, imports, visit):
 
 def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=()):
     """Erase scalar Nat cuts after normalizing their enclosing comparison."""
+    tag, name, fields, args = _threshold_spine(expr)
+    if len(args) < _NAT_ARITIES.get(name, 0):
+        return expr  # A partial application such as Nat.add 1 is still a function.
     if nat_operand and _closed_expr(expr):
         return "<NAT_CONST>"
-    tag, name, fields, args = _threshold_spine(expr)
     if name in ("Vector", "Fin"):
         return expr
     if name == "OfNat.ofNat":
@@ -1029,9 +1069,6 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     def visit(node, scope=domains, scalar=False):
         return _canonicalize_thresholds(node, imports=imports, nat_operand=scalar, domains=scope)
 
-    operator = _NAT_BINARY.get(name) or _NAT_RELATIONS.get(name)
-    if operator and len(args) < operator[0]:
-        return expr  # A partial application such as Nat.add 1 is still a function.
     positions = _builtin_nat_positions(name, args)
     if positions and name in _NAT_RELATIONS:
         head = _NAT_RELATIONS[name][1]
@@ -1050,12 +1087,16 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
             signature = domains[int(fields[0])]
         if signature:
             positions = _nat_positions(signature, args)
+            if positions is _PARTIAL_APPLICATION:
+                return expr
     nat_args, nat_result = positions or (set(), False)
     if nat_result and _closed_expr(expr):
         return "<NAT_CONST>"
     head = _nat_binary_head(name, args)
     if head in ("<NAT_ADD>", "<NAT_SUB>") or (name in ("Nat.succ", "Nat.pred") and len(args) == 1):
-        terms, offsets = _flatten_nat_sum(expr, imports)
+        terms, offsets, negative = _flatten_nat_sum(expr, imports)
+        if negative:
+            return _subtraction_shape(_nat_sum_base(terms, visit), negative, imports)
         if offsets or terms != [expr]:
             return _residual_shape(_nat_sum_base(terms, visit), offsets, imports)
     if head:

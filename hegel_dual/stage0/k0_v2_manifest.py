@@ -345,6 +345,9 @@ class _VisibleText(HTMLParser):
                "summary", "figure", "figcaption", "address", "fieldset", "legend", "form", "hr",
                "dialog", "menu", "hgroup", "search", "center", "dir"}
     _hidden = {"script", "style", "template", "head"}
+    _void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+             "param", "source", "track", "wbr"}
+    _hidden_style = re.compile(r"(?i)\b(?:display\s*:\s*none|visibility\s*:\s*hidden)\b")
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -352,25 +355,46 @@ class _VisibleText(HTMLParser):
         self.length = 0
         self.inline_boundaries: set[int] = set()
         self.pre_depth = 0
-        self.hidden = None
+        self.hidden_tag: str | None = None
+        self.hidden_depth: int = 0
+        self.hidden_breaks: set[int] = set()
 
     def _append(self, data):
         self.parts.append(data)
         self.length += len(data)
 
-    def _boundary(self):
+    def _boundary(self, *, hidden=False):
         if self.parts and not self.parts[-1].endswith("\n"):
+            if hidden:
+                self.hidden_breaks.add(self.length)
             self._append("\n")
+        elif not hidden:
+            self.hidden_breaks.discard(self.length - 1)
 
     def _inline_boundary(self):
         self.inline_boundaries.add(self.length)
 
+    def _hidden_boundary(self, tag):
+        if tag in self._blocks:
+            self._boundary(hidden=True)
+        else:
+            self._inline_boundary()
+
     def handle_starttag(self, tag, attrs):
-        if self.hidden:
+        if self.hidden_depth:
+            if tag == self.hidden_tag and tag not in self._void:
+                self.hidden_depth += 1
             return
-        if tag in self._hidden:
-            self.hidden = tag
-        elif tag in self._blocks:
+        if tag in self._hidden or any(
+            k == "hidden" or (k == "style" and v and self._hidden_style.search(v)) for k, v in attrs
+        ):
+            if tag in self._void:
+                self._hidden_boundary(tag)
+            else:
+                self.hidden_tag = tag
+                self.hidden_depth = 1
+            return
+        if tag in self._blocks:
             self._boundary()
             if tag == "pre":
                 self.pre_depth += 1
@@ -384,34 +408,46 @@ class _VisibleText(HTMLParser):
                 self._inline_boundary()
 
     def handle_endtag(self, tag):
-        if self.hidden:
-            if tag != self.hidden:
+        if tag in self._void:
+            return
+        if self.hidden_depth:
+            if tag != self.hidden_tag:
                 return
-            self.hidden = None
+            self.hidden_depth -= 1
+            if not self.hidden_depth:
+                self.hidden_tag = None
+                self._hidden_boundary(tag)
+            return
         if tag in self._blocks:
             self._boundary()
             if tag == "pre":
                 self.pre_depth = max(0, self.pre_depth - 1)
-        elif tag != "br":
+        else:
             self._inline_boundary()
 
     def handle_comment(self, data):
-        if not self.hidden:
+        if not self.hidden_depth:
             self._inline_boundary()
 
     handle_pi = handle_decl = handle_comment
 
     def handle_data(self, data):
-        if self.hidden:
+        if self.hidden_depth:
             return
         # The renderer itself emits a newline after block tags and hard breaks.
-        if not self.pre_depth and (not self.parts or self.parts[-1].endswith("\n")):
-            data = data.removeprefix("\n")
+        if (not self.pre_depth and data.startswith("\n")
+                and (not self.parts or self.parts[-1].endswith("\n"))):
+            self.hidden_breaks.discard(self.length - 1)
+            data = data[1:]
         if data:
             self._append(data)
 
+    def visible(self):
+        visible = "".join(self.parts)
+        return visible.splitlines(), visible, frozenset(self.inline_boundaries)
 
-def _render_commonmark_visible(text: str) -> tuple[list[str], str, frozenset[int]]:
+
+def _parse_commonmark(text: str) -> _VisibleText:
     # Custody path resolution must work even without user-site packages.
     try:
         from markdown_it import MarkdownIt
@@ -421,8 +457,11 @@ def _render_commonmark_visible(text: str) -> tuple[list[str], str, frozenset[int
     parser = _VisibleText()
     parser.feed(MarkdownIt("commonmark").render(text))
     parser.close()
-    visible = "".join(parser.parts)
-    return visible.splitlines(), visible, frozenset(parser.inline_boundaries)
+    return parser
+
+
+def _render_commonmark_visible(text: str) -> tuple[list[str], str, frozenset[int]]:
+    return _parse_commonmark(text).visible()
 
 
 def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False) -> list[str]:
@@ -431,6 +470,30 @@ def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False
         return lines
     offsets = [0, *sorted(boundaries), len(visible)]
     return " ".join(visible[a:b] for a, b in zip(offsets, offsets[1:])).splitlines()
+
+
+def _strip_inline_markers(visible: str, boundaries: frozenset[int], *, hidden_breaks=frozenset(),
+                          prefixes=None) -> tuple[str, frozenset[int]]:
+    """Preserve markup offsets, even inside removed runs and at end of text."""
+    markers = re.compile(r"[*`~]+|__+")
+    if not hidden_breaks and not markers.search(visible):
+        return visible, boundaries
+    width = max(map(len, prefixes)) if prefixes else 0
+    stripped, remapped, skip = [], set(), 0
+    for i in range(len(visible) + 1):
+        if i in boundaries or i in hidden_breaks:
+            remapped.add(len(stripped))
+        if i == len(visible) or i < skip or i in hidden_breaks:
+            continue
+        if marker := markers.match(visible, i):
+            skip = marker.end()
+            if visible[i] == "_" and (skip - i) % 2:
+                # A pair of markers can abut the key's own separator.
+                if prefixes is None or (width and "".join(stripped[-width:]).casefold().endswith(prefixes)):
+                    skip -= 1
+        else:
+            stripped.append(visible[i])
+    return "".join(stripped), frozenset(remapped)
 
 
 def _require_directives(text, expected, result_keys, binding_keys):
@@ -450,28 +513,32 @@ def _require_directives(text, expected, result_keys, binding_keys):
                     or (visible[pos - 1].islower() and visible[pos].isupper())
                     or pos in boundaries):
                 yield match[2], match[3], match[4]
-        # Raw HTML blocks can leave emphasis literal, e.g. P0_**COUNT**.
-        # Check these keys only at markup boundaries and only for contradictions.
-        if "*" in visible:
-            marked = re.compile(r"(?a)\w+(\*{1,2})\w+\1\w*")
-            limit = max(map(len, names)) + 4  # Up to two asterisks on each side.
-            for pos in sorted(boundaries):
-                match = marked.match(visible, pos, pos + limit)
-                if match and (field := suffix.match(visible, match.end())):
-                    key = match[0].replace("*", "")
-                    if key.casefold() in names:
-                        yield key, field[1], field[2]
 
-    lines, visible, boundaries = _render_commonmark_visible(text)
+    def check_contradictions(visible, boundaries, assignments=None):
+        for raw_key, separator, raw_value in directives(visible, boundaries):
+            key = names[raw_key.casefold()]
+            if raw_value.rstrip(".,;)]") != expected[key]:
+                raise ValueError(f"contradictory {key}")
+            if assignments is not None:
+                assignments.append((raw_key, separator, raw_value))
+
+    parser = _parse_commonmark(text)
+    lines, visible, boundaries = parser.visible()
     # Masking is only needed for documents that contain encoded underscores.
     masked = re.sub(r"\\_|&(?:#0*95|#[xX]0*5[fF]|lowbar);", "?", text)
     assignments = [] if masked != text else None
-    for raw_key, separator, raw_value in directives(visible, boundaries):
-        key = names[raw_key.casefold()]
-        if raw_value.rstrip(".,;)]") != expected[key]:
-            raise ValueError(f"contradictory {key}")
-        if assignments is not None:
-            assignments.append((raw_key, separator, raw_value))
+    check_contradictions(visible, boundaries, assignments)
+    # Strip literal markers and synthetic hidden block breaks only for this scan.
+    # In ___P0___COUNT___, only the middle run follows a key prefix ending at
+    # a separator. Check that reading as well as removing all three runs.
+    readings = [()]
+    if "___" in visible:
+        readings.append(tuple(key[:i] for key in names for i, ch in enumerate(key) if ch == "_"))
+    for prefixes in readings:
+        stripped, remapped = _strip_inline_markers(
+            visible, boundaries, hidden_breaks=parser.hidden_breaks, prefixes=prefixes)
+        if stripped != visible:
+            check_contradictions(stripped, remapped)
 
     # A second escaped separator, strike markers or an intervening autolink can
     # obscure a directive. Such ambiguous text cannot support authorization.
