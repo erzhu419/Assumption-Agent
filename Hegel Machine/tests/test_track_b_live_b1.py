@@ -2637,14 +2637,25 @@ def test_each_absolute_source_tightens_independently_of_relative_duration(case):
     fake.session.deadline_remaining_s = 56.
     fake.session.expires_at = (fake.start + timedelta(seconds=85)).isoformat()
     record = sealed(case, passed=True).private
-    # The relative cutoff wins initially. It remains fixed at t_open + 56,
-    # while the absolute limit can become tighter after an offset change.
-    assert record["provider_deadline"]["source"] == "deadline_remaining_s"
-    observed = datetime.fromisoformat(record["submit_checked_utc"])
+    # A correction before handle return changes only absolute projections.
+    # At and after return both endpoints must follow every independent pair.
+    boot = record["provider_deadline"]
+    assert boot["source"] == "deadline_remaining_s"
+    assert boot["monotonic_cutoff"] == record["t_open"] + 56.
+
+    def shifted(gate, offset):
+        samples = [dict(s, utc=(datetime.fromisoformat(s["utc"]) + timedelta(seconds=offset)).isoformat())
+                   for s in record[f"{gate}_clock_samples"]]
+        return dict(record, **{f"{gate}_checked_utc": samples[-1]["utc"], f"{gate}_clock_samples": samples})
+
     for offset, expected in [(0, 181.24), (2, 181.24), (5, 180.)]:
-        changed = dict(record, submit_checked_utc=(observed + timedelta(seconds=offset)).isoformat())
+        changed = shifted("open", offset)
         assert live._effective_cleanup_ts(changed) == pytest.approx(expected)
         assert live._effective_deadline_ts(changed) == pytest.approx(expected - live.CLEANUP)
+        changed = shifted("submit", offset)
+        assert live._effective_cleanup_ts(changed) == pytest.approx(181.24 - offset)
+        assert live._effective_deadline_ts(changed) == pytest.approx(181.24 - offset - live.CLEANUP)
+        assert changed["provider_deadline"]["monotonic_cutoff"] == record["t_open"] + 56.
 
 
 def test_cleanup_intersects_relative_utc_endpoint_from_handle(case):
@@ -4429,7 +4440,7 @@ def test_mime_structured_header_exception_is_local(monkeypatch):
     assert [part["raw_csv_utf8"] for part in reader.parts] == ["a\n1", "b\n2"]
 
 
-@pytest.mark.parametrize("site", ["parameter", "signal", "header", "fields"])
+@pytest.mark.parametrize("site", ["parameter", "signal", "header", "fields", "swallowed", "translated"])
 def test_mime_timeout_releases_before_local_recovery(case, sdk_http, monkeypatch, site):
     sdk_http.multipart_end = ("--B1\r\nContent-Type: text/plain\r\n"
                               f"Content-Disposition: attachment; filename=note\r\n\r\n{CANARY}\r\n--B1--\r\n")
@@ -4439,19 +4450,26 @@ def test_mime_timeout_releases_before_local_recovery(case, sdk_http, monkeypatch
         armed = signal.getitimer(signal.ITIMER_REAL)[0] > 0
         attempts.append((sdk_http.calls.copy(), armed))
         if len(attempts) == 1:
-            if site == "signal":
+            if site in ("signal", "swallowed", "translated"):
                 assert armed and callable(signal.getsignal(signal.SIGALRM))
                 signal.raise_signal(signal.SIGALRM)
                 pytest.fail("SDK alarm did not interrupt extraction")
             raise TimeoutError(CANARY)
 
-    if site == "header":
+    if site in ("header", "swallowed", "translated"):
         policy = type(live.mime_policy.default)
         parse = policy.header_fetch_parse
 
         def fetch(self, name, raw):
             if name.lower() == "content-disposition":
-                inspect()
+                try:
+                    inspect()
+                except TimeoutError:
+                    # A nested parser can consume the signal or replace its exception.
+                    if site == "translated":
+                        raise ValueError(CANARY) from None
+                    if site != "swallowed":
+                        raise
             return parse(self, name, raw)
 
         monkeypatch.setattr(policy, "header_fetch_parse", fetch)
@@ -4496,21 +4514,13 @@ def test_watchdog_timeout_uses_frozen_diagnostic_class():
 
 
 @pytest.mark.parametrize("error", [TimeoutError, live._WatchdogTimeout])
-def test_capture_fallbacks_propagate_timeout(monkeypatch, error):
+def test_capture_fallbacks_propagate_timeout(case, sdk_timer, monkeypatch, error):
     def interrupt(*args, **kwargs):
+        assert live._watchdog_active()
         raise error(CANARY)
 
     monkeypatch.setattr(live, "_verify_numeric_csv", interrupt)
     monkeypatch.setattr(live, "_csv_surplus", interrupt)
-    with pytest.raises(error):
-        live._frame_csv(SimpleNamespace(to_csv=interrupt), {}, index=False)
-    with pytest.raises(error):
-        live._quarantined_part(live._csv_part(0, "x\n1\n"))
-    with pytest.raises(error):
-        live._lossless_frame(b"", None, {})
-    with pytest.raises(error):
-        live._csv_roundtrip_verified(b"", dict(raw_filename=live._CSV))
-
     message = live._mime_message("Content-Type: text/csv; charset=utf-8\r\n\r\nx", set())
     payload = SimpleNamespace(decode=interrupt)
 
@@ -4519,8 +4529,272 @@ def test_capture_fallbacks_propagate_timeout(monkeypatch, error):
             return payload
 
     message.get_payload = lambda: Text("x")
-    with pytest.raises(error):
-        live._mime_csv_payloads(message, set())
+    operations = (
+        lambda: live._frame_csv(SimpleNamespace(to_csv=interrupt), {}, index=False),
+        lambda: live._quarantined_part(live._csv_part(0, "x\n1\n")),
+        lambda: live._lossless_frame(b"", None, {}),
+        lambda: live._csv_roundtrip_verified(b"", dict(raw_filename=live._CSV)),
+        lambda: live._mime_csv_payloads(message, set()),
+    )
+    for operation in operations:
+        with pytest.raises(live._ProviderFailure) as failure:
+            case.fake.call(operation)
+        assert failure.value.fields["error_class"] == "TimeoutError"
+
+
+@pytest.mark.parametrize("site,error", [
+    ("serialize", ValueError), ("serialize", TimeoutError), ("verify", ValueError),
+    ("verify", TimeoutError), ("roundtrip", TimeoutError), ("finalize", TimeoutError), ("width", TimeoutError),
+])
+def test_disarmed_capture_keeps_typed_sdk_part(case, sdk_http, monkeypatch, site, error):
+    owner, name = {"serialize": (pd.DataFrame, "to_csv"), "width": (live, "_csv_surplus"),
+                   "finalize": (live._SdkCsvReader, "finalize_custody")}.get(site, (live, "_verify_numeric_csv"))
+    original, faults = getattr(owner, name), []
+
+    def fail(*args, **kwargs):
+        if "stop" in sdk_http.calls and (site != "roundtrip" or kwargs.get("frame") is None):
+            faults.append(signal.getitimer(signal.ITIMER_REAL))
+            if site == "width":
+                # Disk replay checks the width of every successfully parsed part.
+                monkeypatch.setattr(owner, name, original)
+            raise error(CANARY)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, fail)
+    public, record = checked_sdk(case)
+    assert faults == [(0., 0.)] and sdk_http.calls == ["open", "batch", "stop"]
+    assert case.fake.calls[-2:] == ["account", "history"] and public["reconciled"]
+    assert not public["passed"] and record["response_received"] and record["schema"]["quarantined"]
+    assert record["raw_filename"] == live._QUARANTINE and not record["csv_roundtrip_verified"]
+    if error is TimeoutError:
+        assert record["capture_interrupted"] and record["local_errors"]["capture"]["error_class"] == "TimeoutError"
+    manifest = read(case.out / live._MANIFEST)
+    for binding in (record["schema"], manifest):
+        assert binding["csv_part_row_counts"] == [228]
+        assert binding["csv_part_sha256s"] == [sha256(sdk_http.parts[0].encode()).hexdigest()]
+    part, = read(case.out / live._QUARANTINE)["csv_parts"]
+    assert part["raw_csv_utf8"] == sdk_http.parts[0] and len(part["typed_rows"]) == 228
+    if site == "roundtrip":
+        for filename in (live._CSV, live._QUARANTINE):
+            assert manifest["sha256"][filename] == sha256((case.out / filename).read_bytes()).hexdigest()
+        (case.out / live._CSV).write_bytes(b"changed")
+        with pytest.raises(ValueError, match="synced CSV|custody"):
+            live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+
+
+@pytest.mark.parametrize("filename,error", [(live._CSV, TimeoutError), (live._QUARANTINE, OSError)])
+def test_raw_sync_fault_never_certifies_capture(case, sdk_http, monkeypatch, filename, error):
+    if filename == live._QUARANTINE:
+        sdk_http.multipart_end = ""
+    target, sync = case.out / filename, os.fsync
+
+    def fail(fd):
+        if target.exists() and os.path.samestat(target.stat(), os.fstat(fd)):
+            raise error("unsynced raw file")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(error, match="unsynced raw file"):
+        case.run()
+    assert sdk_http.calls == ["open", "batch", "stop"] and case.fake.calls[-2:] == ["account", "history"]
+    assert not (case.out / live._MANIFEST).exists() and not (case.root / "transition-1.json").exists()
+    assert read(case.root / "transition-0.json")["state"]["gross_reserved"] == 90
+    with pytest.raises(ValueError, match="transitions"):
+        live.verify_b1_sealed_bundle(case.out, case.root, knots_loader=case.knots_loader)
+
+
+def _fire_sdk_alarm():
+    """Deliver the installed handler synchronously after a mock one-shot expiry."""
+    signal.setitimer(signal.ITIMER_REAL, 0.)
+    signal.getsignal(signal.SIGALRM)(signal.SIGALRM, None)
+    pytest.fail("watchdog handler did not raise")
+
+
+def test_sdk_csv_reader_rechecks_alarm_before_touching_stream(case, sdk_timer):
+    reads = []
+
+    def after_parser():
+        with pytest.raises(TimeoutError):
+            _fire_sdk_alarm()
+        stream = SimpleNamespace(getvalue=lambda: reads.append(True))
+        live._SdkCsvReader().read_csv(stream)
+
+    with pytest.raises(live._ProviderFailure) as failure:
+        case.fake.call(after_parser)
+    assert failure.value.fields["error_class"] == "TimeoutError"
+    assert not reads and not live._watchdog_active()
+
+
+@pytest.mark.parametrize("stage,outcome", [
+    ("open", "return"), ("batch", "return"), ("batch", "translate"),
+    ("batch", "interrupt"), ("stop", "return"), ("batch", "normal"),
+])
+def test_sdk_alarm_survives_library_boundary(case, sdk_http, sdk_timer, monkeypatch, stage, outcome):
+    from causalchamber.lab.chamber import Batch
+
+    owner, name = {"open": (case.fake._lab, "new_session"), "batch": (Batch, "submit"),
+                   "stop": (Session, "stop")}[stage]
+    original, alarms = getattr(owner, name), []
+
+    def wrapped(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if outcome != "normal":
+            try:
+                _fire_sdk_alarm()
+            except TimeoutError:
+                alarms.append(live._watchdog_fired())
+                if outcome == "translate":
+                    raise LabError(503, CANARY, "req_1", "scheduler_1") from None
+                if outcome == "interrupt":
+                    raise KeyboardInterrupt(CANARY) from None
+        return result
+
+    monkeypatch.setattr(owner, name, wrapped)
+    public, record = checked_sdk(case)
+    assert not live._watchdog_fired() and not live._watchdog_active()
+    assert sdk_http.calls == (["open", "stop"] if stage == "open" else ["open", "batch", "stop"])
+    if outcome == "normal":
+        assert not alarms and public["passed"] and record["interruption"] is None
+        return
+    assert alarms == [True] and not public["passed"]
+    diagnostic = record["interruption"]["diagnostic"]
+    assert diagnostic["error_class"] == ("KeyboardInterrupt" if outcome == "interrupt" else "TimeoutError")
+    assert diagnostic["http_status"] is None and not any(diagnostic["private"].values())
+    if stage != "stop":
+        assert record["close_interruption"] is None
+    if stage == "open":
+        assert record["t_open"] is not None and record["recovery_observation"] is None
+    elif stage == "batch":
+        _check_failed_parts(case, sdk_http, public, record, ["parsed"])
+    else:
+        assert record["close_interruption"] == record["interruption"]
+
+
+@pytest.mark.parametrize("fault", [
+    "none", "already_fired", "inspection", "swallowed", "translated", "arming", "timeout", "replacement",
+])
+def test_known_cleanup_alarm_during_fallback_keeps_one_stop(case, sdk_http, sdk_timer, monkeypatch, fault):
+    fake = case.fake
+    fake.close = .25
+    utc, read_timer, stop = fake.utc_now, signal.getitimer, fake.stop
+    entries = []
+
+    def inspect(which):
+        monkeypatch.setattr(signal, "getitimer", read_timer)
+        if fault == "inspection":
+            _fire_sdk_alarm()
+        if fault in ("swallowed", "translated"):
+            try:
+                _fire_sdk_alarm()
+            except TimeoutError:
+                if fault == "translated":
+                    raise RuntimeError(CANARY) from None
+                return 1., 0.  # An obsolete reading cannot clear a delivered alarm.
+        if fault in ("arming", "timeout"):
+            sdk_timer.expiry = 0.
+        return read_timer(which)
+
+    def fail_utc():
+        fake.utc_now = utc
+        monkeypatch.setattr(signal, "getitimer", inspect)
+        if fault in ("already_fired", "replacement"):
+            with pytest.raises(TimeoutError):
+                _fire_sdk_alarm()
+        raise ValueError(CANARY)
+
+    def arm():
+        if len(sdk_timer.cleanup) == 1:
+            fake.utc_now = fail_utc
+        elif len(sdk_timer.cleanup) == 2:
+            if fault in ("arming", "replacement"):
+                _fire_sdk_alarm()
+            if fault == "timeout":
+                raise TimeoutError(CANARY)
+
+    def release():
+        entries.append((read_timer(signal.ITIMER_REAL)[0], live._watchdog_fired()))
+        return stop()
+
+    sdk_timer.on_cleanup, fake.stop = arm, release
+    public, record = checked_sdk(case)
+    assert fake._cleanup_attempted and sdk_http.calls == ["open", "batch", "stop"]
+    assert entries == [(6. if fault == "none" else 1., False)]
+    assert not public["reconciled"] and not public["passed"] and record["close_interruption"] is None
+    assert record["local_errors"]["close_invoke_utc"]["error_class"] == (
+        "ValueError" if fault == "none" else "TimeoutError")
+
+
+@pytest.mark.parametrize("failure", [OSError, RuntimeError])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_cleanup_timer_installation_failure_is_terminal(case, sdk_http, sdk_timer, fallback, failure):
+    fake = case.fake
+    utc = fake.utc_now
+
+    def fail_utc():
+        fake.utc_now = utc
+        sdk_timer.expiry = 0.
+        raise ValueError(CANARY)
+
+    def arm():
+        if fallback and len(sdk_timer.cleanup) == 1:
+            fake.utc_now = fail_utc
+            return
+        raise failure(CANARY)
+
+    sdk_timer.on_cleanup = arm
+    public, record = checked_sdk(case)
+    assert sdk_timer.cleanup == ([6., 1.] if fallback else [6.])
+    assert fake._cleanup_attempted and sdk_http.calls == ["open", "batch"]
+    assert not public["passed"] and not public["reconciled"]
+    assert record["close_interruption"]["diagnostic"]["error_class"] == failure.__name__
+
+
+@pytest.mark.parametrize("source", ["raw", "combined", "unbuffered", "getlist"])
+def test_content_type_alarm_preserves_only_buffered_bytes(case, sdk_http, sdk_timer, monkeypatch, source):
+    import requests
+
+    send, fields = requests.adapters.HTTPAdapter.send, live._header_fields
+    wrong = "multipart/mixed; boundary=other"
+    sdk_http.multipart_end = f"--B1\r\nContent-Type: text/plain\r\n\r\n{CANARY}\r\n--B1--\r\n"
+    reads = []
+
+    def getlist(name):
+        reads.append(sdk_http.calls.copy())
+        if source == "getlist":
+            _fire_sdk_alarm()
+        return [sdk_http.content_type if source == "raw" else wrong]
+
+    def reply(*args, **kwargs):
+        response = send(*args, **kwargs)
+        if sdk_http.calls == ["open", "batch"]:
+            response.raw = SimpleNamespace(headers=SimpleNamespace(getlist=getlist),
+                                           read=lambda *a, **kw: pytest.fail("unexpected provider read"))
+            if source == "raw":
+                response.headers["Content-Type"] = wrong
+            if source == "unbuffered":
+                response._content_consumed = False
+        return response
+
+    def split(raw, delimiter, **kwargs):
+        if delimiter == "," and source != "getlist":
+            monkeypatch.setattr(live, "_header_fields", fields)
+            _fire_sdk_alarm()
+        return fields(raw, delimiter, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    monkeypatch.setattr(live, "_header_fields", split)
+    monkeypatch.setattr(pd, "read_csv", lambda *a, **kw: pytest.fail("CSV parse after alarm"))
+    public, record = checked_sdk(case)
+    assert reads == [["open", "batch"]] and sdk_http.calls == ["open", "batch", "stop"]
+    assert not public["passed"] and record["interruption"]["diagnostic"]["error_class"] == "TimeoutError"
+    reader = case.fake._last_csv_reader
+    assert reader._raw_pending is reader._raw_buffer is reader._raw_multipart is None
+    if source == "unbuffered":
+        assert not reader.parts and record["schema"]["csv_part_count"] == 0
+    else:
+        part, = _check_failed_parts(case, sdk_http, public, record, ["inspection_failed"])
+        assert part["parse_error"] == "TimeoutError"
+        assert ("DuplicateContentTypeDefect" in record["schema"]["envelope_defects"]) is (source != "getlist")
 
 
 @pytest.mark.parametrize("declaration,compatible", [
@@ -5199,11 +5473,13 @@ def test_cleanup_clock_fault_preserves_claim_and_trace(case, sdk_http, sdk_timer
     if read_number == 1:
         assert reads == ["mono"]
     assert not public["passed"] and not public["reconciled"] and record["close_interruption"] is None
-    assert record["clock_errors"] == ["close_invoke_utc" if read_number == "utc" else "close_invoke"]
+    phase = {"utc": "close_invoke_utc", 3: "cleanup_watchdog"}.get(read_number, "close_invoke")
+    assert record["clock_errors"] == [phase]
     assert record["deferred_interrupt"] is (error is KeyboardInterrupt)
-    assert record["t_close_invoke_utc"] is None
+    # A failed trailing sample cannot erase the leading pair.
+    assert record["t_close_invoke_utc"] == (record["t_close_start_utc"] if read_number == 3 else None)
     assert record["t_close_invoke_anchor"] == record["t_close_invoke"] == (
-        record["t_close_start"] if read_number == "utc" else None)
+        record["t_close_start"] if read_number in ("utc", 3) else None)
     assert read(case.out / live._BILLING)["refund"] == 10
 
 
@@ -5395,8 +5671,12 @@ def test_inferred_stop_requires_both_release_checks(
     assert first == dict(anchor=obs["observed_at"], at=obs["observed_at"], utc=obs["observed_utc"])
     assert last["anchor"] == first["at"] + arm_delay
     assert last["at"] == last["anchor"] + read_delay
-    assert datetime.fromisoformat(last["utc"]) == datetime.fromisoformat(first["utc"]) + timedelta(
-        seconds=arm_delay + utc_step)
+    # An expired leading endpoint withdraws before reading UTC.
+    if arm_delay >= .75:
+        assert last["utc"] is None
+    else:
+        assert datetime.fromisoformat(last["utc"]) == datetime.fromisoformat(first["utc"]) + timedelta(
+            seconds=arm_delay + utc_step)
     assert sdk_http.calls == (["open", "stop"] if authorized else ["open"])
     assert not public["passed"] and public["reconciled"] is authorized
     assert public["opening_uncertain"] is not authorized
@@ -5410,11 +5690,12 @@ def test_inferred_stop_requires_both_release_checks(
         assert obs["release_decision_at"] is obs["stopped_session_id"] is None
         assert "cleanup_session_id" not in record and record["close_interruption"] is None
         assert all(value is None for key, value in record.items() if key.startswith("t_close_"))
+    incomplete = dict(last, utc=None) if last["utc"] else dict(first, utc=None)
     for edit in (dict(release_outcome="not_eligible"), dict(release_reason="clock_error"),
                  dict(release_decision_at=last["at"] + .125),
                  dict(release_checks=[first, dict(last, anchor=first["at"] - .125)]),
                  dict(release_checks=[first, dict(last, at=last["anchor"] - .125)]),
-                 dict(release_checks=[first, dict(last, utc=None)])):
+                 dict(release_checks=[first, incomplete])):
         with pytest.raises(ValueError):
             _replay_rehashed_trace(case, dict(record, recovery_observation=dict(obs, **edit)))
 
@@ -5675,3 +5956,368 @@ def test_cleanup_shortening_never_arms_submicrosecond_timer(case, sdk_http, sdk_
     else:
         assert sdk_http.calls == ["open", "stop"]
         assert sdk_timer.cleanup == pytest.approx([.5, .25000025])
+
+
+def _mock_release_window(case, sdk_http, *, inferred, lifetime):
+    fake = case.fake
+    fake.boot, fake.close = 25.25, .125
+    _mock_unused(fake, sdk_http, 0.)
+    if inferred:
+        del sdk_http.opening["session_id"]
+    end = fake.start + timedelta(seconds=fake.boot + lifetime)
+    sdk_http.opening["expires_on"] = end.timestamp()
+    return fake
+
+
+def test_initial_cleanup_observation_can_withdraw_before_arming(case, sdk_http, sdk_timer):
+    fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=.75)
+    clock = fake.clock
+
+    def delay_entry():
+        if fake._cleanup_attempted:
+            fake.clock = clock
+            fake.now += .75
+        return clock()
+
+    fake.clock = delay_entry
+    public, record = checked_sdk(case)
+    obs = record["recovery_observation"]
+    first, last = obs["release_checks"]
+    assert last == dict(anchor=first["at"] + .75, at=first["at"] + .75, utc=None)
+    assert obs["release_reason"] == "expired" and obs["release_outcome"] == "withdrawn"
+    assert public["opening_uncertain"] and not public["reconciled"]
+    assert sdk_http.calls == ["open"] and not sdk_timer.cleanup
+
+
+@pytest.mark.parametrize("delay", [.125, .75])
+@pytest.mark.parametrize("fault", ["utc", "after", "inspection", "post"])
+def test_inferred_lapse_preempts_next_observation_fault(case, sdk_http, sdk_timer, monkeypatch, delay, fault):
+    """Reach the limit at the leading sample, UTC read or trailing sample independently."""
+    fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=.75)
+    clock, utc, read_timer = fake.clock, fake.utc_now, signal.getitimer
+    samples = []
+
+    def observe(key):
+        if not (fake._cleanup_attempted and sdk_timer.expiry and sdk_http.calls == ["open"]):
+            return
+        if key == "mono":
+            key = "before" if not samples else "post" if "inspection" in samples else "after"
+        first = key not in samples
+        samples.append(key)
+        if first and key == fault:
+            raise ValueError(CANARY)
+        if key == "before":
+            if fault == "utc":
+                fake.now += delay
+            elif fault == "after":
+                fake.start += timedelta(seconds=delay)
+        if key == "after" and fault in ("inspection", "post"):
+            fake.now += delay
+
+    fake.clock = lambda: observe("mono") or clock()
+    fake.utc_now = lambda: observe("utc") or utc()
+    monkeypatch.setattr(signal, "getitimer", lambda which: observe("inspection") or read_timer(which))
+    public, record = checked_sdk(case)
+    obs = record["recovery_observation"]
+    assert not public["passed"] and not public["reconciled"]
+    if delay < .75:
+        assert fault in samples and sdk_http.calls == ["open", "stop"]
+        assert obs["release_outcome"] == "authorized" and record["clock_errors"]
+        assert record["local_errors"][record["clock_errors"][0]]["error_class"] == "ValueError"
+    else:
+        assert fault not in samples and sdk_http.calls == ["open"]
+        assert public["opening_uncertain"] and obs["release_outcome"] == "withdrawn"
+        assert obs["release_reason"] == "expired" and "cleanup_session_id" not in record
+        last = obs["release_checks"][-1]
+        assert last["at"] == obs["snapshot_at"] + (0. if fault == "after" else delay)
+        assert (last["utc"] is None) is (fault == "utc")
+        assert record["t_close_invoke"] is None and record["close_interruption"] is None
+
+
+@pytest.mark.parametrize("phase", ["dispatch", "verify", "history", "wrapper", "arm", "known_arm"])
+@pytest.mark.parametrize("lag,inside", [(.25, False), (.250001, False), (.5, True)])
+def test_first_activity_survives_a_single_lagged_utc_pair(
+        case, sdk_http, sdk_timer, monkeypatch, phase, lag, inside):
+    """A delay inside one UTC bracket must not create a second independent pair."""
+    inferred = phase in ("history", "wrapper", "arm")
+    fake = _mock_release_window(case, sdk_http, inferred=inferred, lifetime=89.75)
+    sdk_http.opening["started_on"] = (fake.start + timedelta(seconds=25)).timestamp()
+    paused = []
+
+    def pause():
+        if paused:
+            return
+        now = fake.utc_now
+        paused.append(now())
+        if not inside:
+            fake.now += lag
+
+        def delayed():
+            fake.utc_now = now
+            if inside:
+                fake.now += lag
+            return paused[0]
+
+        fake.utc_now = delayed
+
+    if phase == "dispatch":
+        log = live._log
+
+        def after_log(fd, event, **fields):
+            log(fd, event, **fields)
+            if event == "dispatch":
+                pause()
+
+        monkeypatch.setattr(live, "_log", after_log)
+    elif phase == "verify":
+        sdk_timer.on_read = lambda gate: gate == "submit" and pause()
+    elif phase == "history":
+        fake.change_history = lambda rows: pause() or rows
+    elif phase == "wrapper":
+        close = live._close
+
+        def before_close(*args):
+            pause()
+            return close(*args)
+
+        monkeypatch.setattr(live, "_close", before_close)
+    else:
+        sdk_timer.on_cleanup = pause
+
+    public, record = checked_sdk(case)
+    valid = inside or lag <= .25
+    assert paused and public["reconciled"] is valid
+    if inferred:
+        obs = record["recovery_observation"]
+        assert public["opening_uncertain"] is not valid
+        assert sdk_http.calls == (["open", "stop"] if valid else ["open"])
+        if valid:
+            assert obs["release_outcome"] == "authorized" and obs["stopped_session_id"] == SID
+        elif phase == "history":
+            assert obs["release_outcome"] == "not_eligible" and not obs["release_checks"]
+        else:
+            assert obs["release_outcome"] == "withdrawn" and obs["release_reason"] == "chronology"
+            assert len(obs["release_checks"]) == (1 if phase == "wrapper" else 2)
+            # Removing only the start contradiction must invalidate the recorded withdrawal.
+            earlier = dict(record["opening_timing"], started_on=(fake.start + timedelta(seconds=24)).timestamp())
+            with pytest.raises(ValueError):
+                _replay_rehashed_trace(case, dict(record, opening_timing=earlier))
+    else:
+        assert sdk_http.calls == (["open", "batch", "stop"] if valid or phase == "known_arm" else ["open", "stop"])
+        assert public["passed"] is valid
+        if not valid and phase != "known_arm":
+            assert record["breach"] == "dispatch" and record["t_send"] is None
+
+
+@pytest.mark.parametrize("jump,wall,breach", [
+    (2.5, 49., None), (2.5, 49.000001, "receive_deadline"), (3., 44.5, "dispatch"),
+])
+def test_relative_deadline_keeps_earliest_dispatch_projection(
+        case, sdk_http, sdk_timer, monkeypatch, jump, wall, breach):
+    fake = _mock_release_window(case, sdk_http, inferred=False, lifetime=62.)
+    fake.wall = wall
+    create, log, utc = fake._lab.new_session, live._log, fake.utc_now
+
+    def attach(*args, **kwargs):
+        session = create(*args, **kwargs)
+        session.deadline_remaining_s = 58.
+        return session
+
+    def adjust():
+        # The later submission sample sees identical UTC after half a second of work.
+        fake.utc_now = utc
+        stamp = utc() + timedelta(seconds=jump)
+        fake.now += .5
+        fake.start += timedelta(seconds=jump - .5)
+        return stamp
+
+    def dispatch(fd, event, **fields):
+        log(fd, event, **fields)
+        if event == "dispatch":
+            fake.utc_now = adjust
+
+    fake._lab.new_session = attach
+    monkeypatch.setattr(live, "_log", dispatch)
+    public, record = checked_sdk(case)
+    original = record["t_open"] + 58.
+    assert record["provider_deadline"]["monotonic_cutoff"] == original
+    assert live._effective_cleanup_ts(record) == original - jump
+    assert record["breach"] == breach and public["passed"] is (breach is None)
+    if breach == "dispatch":
+        assert sdk_http.calls == ["open", "stop"]
+    else:
+        assert sdk_http.calls == ["open", "batch", "stop"]
+        assert record["t_send"] == record["t_dispatch_check"] + .5
+        assert record["dispatch_checked_utc"] == record["submit_checked_utc"]
+        gate, seconds = sdk_timer.arms[-1]
+        assert gate == "submit" and record["t_send"] + seconds <= original - jump - live.CLEANUP
+        if breach is None:
+            # Tightening just the dispatch observations invalidates equality at receipt.
+            shifted = (datetime.fromisoformat(record["dispatch_checked_utc"]) + timedelta(microseconds=1)).isoformat()
+            samples = [dict(sample, utc=shifted) for sample in record["submit_clock_samples"]]
+            altered = dict(record, dispatch_checked_utc=shifted, submit_checked_utc=shifted,
+                           submit_clock_samples=samples)
+            assert not live._receipt_in_time(altered)
+            with pytest.raises(ValueError):
+                _replay_rehashed_trace(case, altered)
+
+
+@pytest.mark.parametrize("offset,history_lag,settled,matched", [
+    (0., 0., True, True), (.000001, 0., True, False), (0., .000001, True, False),
+    (.000001, 0., False, True),
+])
+def test_full_refund_uses_fresh_settlement_evidence(case, sdk_http, sdk_timer, offset, history_lag, settled, matched):
+    fake, create = case.fake, case.fake._lab.new_session
+    fake.boot, fake.refund = 25.25, 90
+    start = fake.start + timedelta(seconds=fake.boot + offset)
+    sdk_http.opening.update(started_on=start.timestamp(), expires_on=(start + timedelta(seconds=90)).timestamp())
+
+    def lose_handle(*args, **kwargs):
+        create(*args, **kwargs)
+        fake.active.clear()
+        fake.wallet += fake.refund
+        raise TimeoutError(CANARY)
+
+    def history(rows):
+        fake.change_history = lambda rows: rows
+        fake.now += .5
+        fake.start -= timedelta(seconds=history_lag)
+        # In the control the matching pair first appears after discovery.
+        return rows if settled else fake.prior.copy()
+
+    fake._lab.new_session, fake.change_history = lose_handle, history
+    public, record = checked_sdk(case)
+    obs = record["recovery_observation"]
+    assert sdk_http.calls == ["open"] and obs["active_sessions"] == []
+    assert obs["wallet_credits"] == 484 and len(obs["fresh_transactions"]) == (2 if settled else 0)
+    assert public["opening_uncertain"] is not matched and public["reconciled"] is matched
+    billing = read(case.out / live._BILLING)
+    assert (billing["charge"], billing["refund"], billing["net_debit"]) == (90, 90, 0)
+    assert read(case.root / "transition-1.json")["state"]["gross_reserved"] == 90
+    if matched and settled:
+        late = dict(record["opening_timing"], started_on=(start + timedelta(microseconds=1)).timestamp())
+        with pytest.raises(ValueError):
+            _replay_rehashed_trace(case, dict(record, opening_timing=late))
+
+
+@pytest.mark.parametrize("origin", [100., 1000., 1e6])
+@pytest.mark.parametrize("phase,microseconds", [
+    *((phase, us) for phase in ("initial", "rearm", "utc") for us in (1, 2)),
+    *(("rearm", us) for us in (.25, .5, .75)),
+])
+def test_inferred_resolution_is_origin_independent(case, sdk_http, sdk_timer, monkeypatch, origin, phase, microseconds):
+    # Fractional residuals come from elapsed monotonic time. UTC has whole microseconds.
+    shift = 0. if phase == "initial" else .5
+    lifetime = shift + (microseconds * 1e-6 if microseconds >= 1 else 0.)
+    fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=lifetime)
+    monkeypatch.setattr(type(fake), "START_CLOCK", origin)
+    fake.now = origin
+
+    def install():
+        sdk_timer.on_cleanup = lambda: None
+        if phase == "utc":
+            fake.start += timedelta(seconds=shift)
+        elif phase == "rearm":
+            fake.now += shift - (microseconds * 1e-6 if microseconds < 1 else 0.)
+
+    sdk_timer.on_cleanup = install
+    public, record = checked_sdk(case)
+    obs = record["recovery_observation"]
+    assert not public["passed"] and all(seconds > 1e-6 for seconds in sdk_timer.cleanup)
+    if microseconds > 1:
+        assert sdk_http.calls == ["open", "stop"] and obs["release_outcome"] == "authorized"
+        assert 0 < sdk_timer.cleanup[-1] <= microseconds * 1e-6 + 1e-10
+    else:
+        assert sdk_http.calls == ["open"] and obs["release_outcome"] == "withdrawn"
+        assert obs["release_reason"] == "expired" and public["opening_uncertain"]
+        if phase == "initial":
+            assert not sdk_timer.cleanup
+        later = dict(record["opening_timing"], expires_on=record["opening_timing"]["expires_on"] + .125)
+        with pytest.raises(ValueError):
+            _replay_rehashed_trace(case, dict(record, opening_timing=later))
+
+
+@pytest.mark.parametrize("mode", ["short_initial_fault", "expired_timer_after_arm"])
+def test_inferred_cleanup_fallback_never_exceeds_remaining_or_rearms_expired_timer(case, sdk_http, sdk_timer, mode):
+    fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=.25)
+    clock, utc = fake.clock, fake.utc_now
+    faulted = []
+
+    if mode == "short_initial_fault":
+        def fail_first_clock():
+            if fake._cleanup_attempted and not faulted:
+                faulted.append(True)
+                raise ValueError(CANARY)
+            return clock()
+
+        fake.clock = fail_first_clock
+    else:
+        def expire_and_fail_utc():
+            if fake._cleanup_attempted and sdk_timer.cleanup and not faulted:
+                faulted.append(True)
+                sdk_timer.expiry = 0.
+                raise ValueError(CANARY)
+            return utc()
+
+        fake.utc_now = expire_and_fail_utc
+
+    public, record = checked_sdk(case)
+    assert faulted and not public["passed"] and not public["reconciled"]
+    obs = record["recovery_observation"]
+    if mode == "short_initial_fault":
+        assert sdk_http.calls == ["open", "stop"] and obs["release_outcome"] == "authorized"
+        assert sdk_timer.cleanup == [pytest.approx(.25)]
+    else:
+        assert sdk_http.calls == ["open"] and obs["release_outcome"] == "withdrawn"
+        assert obs["release_reason"] == "expired" and public["opening_uncertain"]
+        assert sdk_timer.cleanup == [pytest.approx(.25)]
+
+
+def test_zero_net_full_refund_enforces_snapshot_chronology_when_recovery_history_fails(case, sdk_http, sdk_timer):
+    fake = case.fake
+    fake.boot, fake.refund = 25.25, 90
+    start = fake.start + timedelta(seconds=26.)
+    sdk_http.opening.update(started_on=start.timestamp(), expires_on=(start + timedelta(seconds=90)).timestamp())
+    create = fake._lab.new_session
+    failed = []
+
+    def lost(*args, **kwargs):
+        create(*args, **kwargs)
+        fake.active.clear()
+        fake.wallet += fake.refund
+        raise TimeoutError("lost handle")
+
+    def fail_recovery_history(rows):
+        if not failed:
+            failed.append(True)
+            fake.now += 2.
+            raise ValueError("transient recovery transactions fault")
+        return rows
+
+    fake._lab.new_session = lost
+    fake.change_history = fail_recovery_history
+    public, record = checked_sdk(case)
+    obs = record["recovery_observation"]
+    assert failed and obs["fresh_transactions"] is None and obs["wallet_credits"] == 484
+    assert not public["passed"] and not public["reconciled"] and public["opening_uncertain"]
+    assert sdk_http.calls == ["open"]
+
+
+def test_opening_watchdog_with_stale_prior_session_id_stays_uncertain(case, sdk_http, sdk_timer):
+    fake = case.fake
+    fake.prior = [dict(PRIOR, session_id=SID)]
+    create = fake._lab.new_session
+
+    def late_stale(*args, **kwargs):
+        session = create(*args, **kwargs)
+        try:
+            signal.getsignal(signal.SIGALRM)(signal.SIGALRM, None)
+        except TimeoutError:
+            pass
+        return session
+
+    fake._lab.new_session = late_stale
+    public, record = checked_sdk(case)
+    assert sdk_http.calls == ["open", "stop"]
+    assert not public["passed"] and not public["reconciled"] and public["opening_uncertain"]
+    assert record["interruption"]["diagnostic"]["error_class"] == "TimeoutError"
