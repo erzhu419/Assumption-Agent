@@ -210,6 +210,31 @@ def test_k1_large_twin_prepays_each_candidate_and_never_denies_by_exhaustion(mon
     assert k1._twin(ledger, "B", 9, True).answers == (False, "UNKNOWN")
 
 
+def test_k1_feasible_control_prepays_nested_assignment_replay(monkeypatch):
+    req, env = k1.repacking_fixture("feasible", {1: (1, 2), 2: (1, 2), 3: (1, 2, 3)})
+    verify = k1.b.verify_repacking_assignment
+    checks = []
+
+    def observe(*args):
+        checks.append(ledger.receipts[-1])
+        return verify(*args)
+
+    monkeypatch.setattr(k1.b, "verify_repacking_assignment", observe)
+    ledger = WorkLedger(10)
+    with pytest.raises(BudgetExceededError):
+        k1._check_assignment(req, env, ledger)
+    assert ledger.remaining == 0 and checks[-1].cumulative == 9
+    assert ledger.receipts[-1].detail == "assignment replay through CNF embedding"
+    before_nested = checks.copy()
+    checks.clear()
+    ledger = WorkLedger(12)
+    assert k1._check_assignment(req, env, ledger)
+    assert checks[:-1] == before_nested and checks[-1].cumulative == 11
+    assert checks[-1].detail == "nested direct assignment replay for CNF embedding"
+    assert len({r.cumulative for r in checks}) == len(checks)
+    assert all(r.category == "verification" and r.units == 1 for r in checks)
+
+
 @pytest.mark.parametrize("arena", ["A", "B"])
 def test_k2_transition_utility_and_full_denominator(arena):
     report = k2.run_k2_synthetic(arena)
@@ -505,6 +530,42 @@ def test_k2_cnf_builds_match_individual_compilation_debits_through_transport(mon
     assert report.spent - sum(c.spent for c in report.clients) == k2.B_SETUP_CAP == 71
 
 
+@pytest.mark.parametrize("arm", (k2.TRANSITION, k2.ENLARGED))
+def test_k2_each_transport_checks_one_prepaid_projection_within_deadline(arm, monkeypatch):
+    client_work = k2._ClientWork
+    witness = k2.b.RepackingBridge.witness.fget
+    windows, checks = [], []
+
+    def open_window(*args):
+        windows.append(client_work(*args))
+        return windows[-1]
+
+    def observe(bridge):
+        if windows:  # Setup separately prices the initial strictness checks.
+            work = windows[-1]
+            name = bridge.target.client_id
+            checks.append(name)
+            debits = [r for r in work.ledger.receipts if r.cumulative > work.start
+                      and r.detail == f"{name} Lean projection"]
+            assert len(debits) == 1 and debits[0].category == "verification" and debits[0].units == 1
+        return witness(bridge)
+
+    monkeypatch.setattr(k2, "_ClientWork", open_window)
+    monkeypatch.setattr(k2.b.RepackingBridge, "witness", property(observe))
+    report = k2._repacking(arm)
+    assert tuple(checks) == report.downstream_uses == ("west", "north")
+    assert all(c.fresh and c.spent == c.work_cap == k2.B_CLIENT_CAP == 5 for c in report.clients[1:])
+
+
+def test_k2_standalone_denial_rejects_invalid_projection_before_lean(monkeypatch):
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    east = next(k2._requests(source, env))
+    encoded = k2.b.encode_repacking_to_cnf(source, env)
+    proof = k2.b.generate_synthetic_lrat_proof(encoded)
+    monkeypatch.setattr(k2.b, "_lean_refutation", lambda *_: pytest.fail("generated invalid transport"))
+    assert k2.b.verify_cnf_unsat_lean435(encoded, proof, bridge=east)["reason"] == "INVALID_BRIDGE"
+
+
 def test_k2_target_plan_replays_cached_support_on_every_fresh_ledger(monkeypatch):
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     bridges = tuple(k2._requests(source, env))
@@ -542,7 +603,8 @@ def test_k2_setup_cannot_borrow_client_capacity_after_preview(monkeypatch):
     assert ledger.spent <= 71 and ledger.remaining >= 15
 
 
-def test_k2_strengthened_west_with_interchangeable_channel_11_fails_freshness(monkeypatch):
+@pytest.mark.parametrize("collapsed", (False, True), ids=("original-west", "collapsed-west"))
+def test_k2_strengthened_west_with_interchangeable_channel_11_fails_freshness(monkeypatch, collapsed):
     original = k2._requests
 
     def duplicate(source, env):
@@ -556,6 +618,12 @@ def test_k2_strengthened_west_with_interchangeable_channel_11_fails_freshness(mo
         north = replace(north, target=replace(north.target, active_domains=domains),
                         env_target=replace(north.env_target, domains=domains, interference=bans),
                         mapping=replace(north.mapping, channel_maps=bands))
+        if collapsed:
+            domains = {1: (7,), 2: (7, 8), 3: (7, 8)}
+            target, graph = k2.repacking_fixture("west", domains)
+            bands = {s: {c: c - 6 for c in cs} for s, cs in domains.items()}
+            west = replace(west, target=target, env_target=graph,
+                           mapping=replace(west.mapping, channel_maps=bands))
         return east, west, north
 
     monkeypatch.setattr(k2, "_requests", duplicate)
@@ -568,18 +636,25 @@ def test_k2_strengthened_west_with_interchangeable_channel_11_fails_freshness(mo
 
 
 @pytest.mark.parametrize("arm", k2.K2_ARMS)
-@pytest.mark.parametrize("auxiliary", ("deletion", "branch"))
+@pytest.mark.parametrize("auxiliary", ("deletion", "twin", "dominated", "branch"))
 def test_k2_no_client_utility_for_auxiliary_requests(arm, auxiliary, monkeypatch):
     original = k2._requests
 
     def substitute(source, env):
         east, west, north = original(source, env)
-        if auxiliary == "deletion":
+        if auxiliary != "branch":
             aid = k2.b._restrict(source, (1, 2))
             assert aid.is_proof_aid
             # A reconstructed request may omit the flag. The signed deletion
             # set must independently prevent it from entering the denominator.
             east = replace(east, target=replace(aid, is_proof_aid=False), env_target=env)
+            if auxiliary in ("twin", "dominated"):
+                domains = {1: (1, 2, 3), 2: (1, 2)}
+                bans = k2.b._validate(aid, env) + (((1, 3), (2, 1)),)
+                if auxiliary == "dominated":
+                    bans += (((1, 3), (2, 2)),)
+                graph = k2.b.RepackingEnvironment((1, 2), domains, bans, env.policy_id)
+                east = replace(east, target=replace(east.target, active_domains=domains), env_target=graph)
         else:
             branch = k2.b.condition_repacking(east.target, east.env_target, 1, 7)
             east = replace(east, target=branch)
@@ -587,7 +662,9 @@ def test_k2_no_client_utility_for_auxiliary_requests(arm, auxiliary, monkeypatch
 
     monkeypatch.setattr(k2, "_requests", substitute)
     monkeypatch.setattr(k2, "_search", lambda *_: pytest.fail("proof aid entered client search"))
-    with pytest.raises(ValueError, match="proof aids are not clients"):
+    message = ("proof aids are not clients" if auxiliary == "branch"
+               else "one-deletion proof aids are not clients")
+    with pytest.raises(ValueError, match=message):
         k2._repacking(arm)
 
 

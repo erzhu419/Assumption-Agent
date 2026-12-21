@@ -208,7 +208,7 @@ def _check_assignment(req, env, ledger):
     if not b.verify_repacking_assignment(req, env, solution):
         raise ValueError("missing constructive witness")
     ledger.charge("verification", detail="assignment replay through CNF embedding")
-    if not b.verify_semantic_to_cnf_embedding(req, env, encoded, solution):
+    if not b.verify_semantic_to_cnf_embedding(req, env, encoded, solution, prepay=ledger.charge):
         raise ValueError("invalid CNF embedding")
     choices = "\n".join(f"  | {s} => {solution[s]}" for s in req.active_stations)
     domains = [(s, list(channels)) for s, channels in encoded.domains]

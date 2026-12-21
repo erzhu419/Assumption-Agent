@@ -228,23 +228,21 @@ def _requests(source, env):
 
 
 def _same_application(left, right):
-    q, forms, env = left
-    r, variants, other = right
-    if any(getattr(q, field) == getattr(r, field)
+    forms, env = left
+    variants, other = right
+    if any(getattr(forms[0], field) == getattr(variants[0], field)
            for field in ("client_id", "trajectory_id", "profile_id", "request_id")):
         return True
     return any(b._isomorphic(a, env, z, other, containment=True) or
                b._isomorphic(z, other, a, env, containment=True)
-               for first, second in zip(forms, variants, strict=True)
-               for (a, _), (z, _) in product(first, second))
+               for a, z in zip(forms, variants, strict=True))
 
 
 def _target_plan(bridges, ledger):
     """Freeze freshness before lookup, independent of which memory arm runs.
 
-    Compare both containment directions after dropping riders and merging
-    choices with the same forbidden neighbours. A relabelled restriction
-    still embeds, even if the proposed projections differ.
+    Compare both containment directions on reduced full graphs and supports.
+    A relabelled restriction still embeds even if the proposed maps differ.
     """
     seen, plan = [], []
     for bridge in bridges:
@@ -256,9 +254,9 @@ def _target_plan(bridges, ledger):
         q, env = bridge.target, bridge.env_target
         core = b._station_support(q, env, ledger.charge)
         ledger.charge("indexing", detail=f"{q.client_id} compare obstruction supports")
-        # Strengthening can split an old twin class. Compare each endpoint's
-        # raw and normalized forms independently, on both full and core graphs.
-        current = (q, (b._channel_forms(q, env), b._channel_forms(core, env)), env)
+        full = b._reduce_dominated(q, env)[0]
+        support = full if core is q else b._reduce_dominated(core, env)[0]
+        current = ((full, support), env)
         plan.append((True, not any(_same_application(current, prior) for prior in seen)))
         seen.append(current)
     return tuple(plan)
@@ -272,11 +270,19 @@ def _require_client(request, env, obstruction=None):
         return
     # The verified one-deletion witnesses give the exact remaining station
     # sets, including any fixed background. New identifiers confer no credit.
+    def forms(q, graph):
+        return q, b._collapse_channels(q, graph)[0], b._reduce_dominated(q, graph)[0]
+
+    candidates = None
     for remaining in obstruction.deletions.values():
-        if len(remaining) == len(request.active_stations):
-            aid = b._restrict(obstruction.request, remaining, obstruction.env)
-            if b._isomorphic(aid, obstruction.env, request, env):
-                raise ValueError("K2 one-deletion proof aids are not clients")
+        if len(remaining) != len(request.active_stations):
+            continue
+        if candidates is None:
+            candidates = forms(request, env)
+        aid = b._restrict(obstruction.request, remaining, obstruction.env)
+        if any(b._isomorphic(a, obstruction.env, r, env)
+               for a, r in zip(forms(aid, obstruction.env), candidates, strict=True)):
+            raise ValueError("K2 one-deletion proof aids are not clients")
 
 
 def _search(request, env, work):

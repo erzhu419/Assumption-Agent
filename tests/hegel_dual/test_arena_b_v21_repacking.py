@@ -639,12 +639,181 @@ def test_station_renaming_selects_same_obstruction_and_deduplicates_credit():
         result["trace_path"].unlink()
 
 
+def strengthened_triangle(n, pairs, extra=()):
+    q, env = clique(n)
+    source = external(q, f"source-{n}")
+    bans = tuple(((u, c), (v, c)) for u, v in pairs for c in (1, 2)) + extra
+    domains = dict.fromkeys(q.active_stations, (11, 12))
+    target = external(q, f"target-{n}", active_domains=domains)
+    stronger = tuple(((u, c + 10), (v, d + 10)) for (u, c), (v, d) in bans)
+    other = replace(env, domains=domains, interference=stronger + (((2, 11), (3, 12)),))
+    mapping = replace(identity(q), channel_maps={s: {11: 1, 12: 2} for s in q.active_stations})
+    return b.RepackingBridge(source, target, replace(env, interference=bans), other, mapping)
+
+
+@pytest.mark.parametrize("count, kind, credits", [
+    (2, "STRICT_PROJECTION_TRANSPORT", 1),
+    (1, "RENAMED_DUPLICATE", 0),
+])
+def test_extendable_station_preserves_obstruction_and_credit(count, kind, credits):
+    pairs = ((1, 2), (1, 3), (2, 3), (2, 4), (3, 4))
+    extra = (((1, 1), (2, 2)), ((1, 1), (3, 2)))[:count]
+    first = strengthened_triangle(4, pairs, extra)
+    padded = strengthened_triangle(5, pairs + ((4, 5),), extra)
+    result = b.run_synthetic_repacking_session((first, padded), offline_auditor=lambda _: True)
+    try:
+        for bridge in (first, padded):
+            assert bridge.prepare_support().active_stations == (1, 2, 3)
+            assert bridge.witness == ((2, 1), (3, 2))
+            assert bridge.kind == kind
+        assert result["counters"]["credited_certificates"] == credits
+        assert result["credited"] == ((first.bridge_id,) if credits else ())
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_local_extension_precedes_ambiguous_deletion_and_prepays_both_denials(monkeypatch):
+    pairs = ((1, 2), (1, 3), (2, 3), (2, 4), (3, 4))
+    bridge = strengthened_triangle(4, pairs, (((1, 1), (2, 2)),))
+    # Station 5 sorts last. Only the invalid assignment 2=4=1 blocks all
+    # three channels, so the separate worst-case bounds are inconclusive.
+    domains = dict(bridge.source.active_domains) | {5: (1, 2, 3)}
+    bans = (((2, 1), (5, 1)), ((2, 1), (5, 2)), ((2, 2), (5, 3)),
+            ((4, 1), (5, 3)), ((4, 2), (5, 2)))
+    q = replace(bridge.source, active_stations=tuple(domains), active_domains=domains)
+    env = replace(bridge.env_source, stations=tuple(domains), domains=domains,
+                  interference=bridge.env_source.interference + bans)
+    assert b._canonical_graph(q, env)[1] == (1, 4, 3, 2, 5)
+    charges, checked = [], []
+    verify = b.verify_cnf_unsat_lean435
+
+    def replay(encoded, proof):
+        checked.append((encoded.request.active_stations, charges[-1]))
+        return verify(encoded, proof)
+
+    monkeypatch.setattr(b, "verify_cnf_unsat_lean435", replay)
+    core = b.obstruction_support(q, env, prepay=lambda category, detail: charges.append((category, detail)))
+    assert core.active_stations == (1, 2, 3)
+    assert checked == [((1, 2, 3, 4), ("verification", f"{q.request_id} certify deletion 5")),
+                       ((1, 2, 3), ("verification", f"{q.request_id} certify deletion 4"))]
+
+
+def same_target_bridges():
+    pairs = ((1, 2), (1, 3), (2, 3))
+    first = strengthened_triangle(3, pairs)
+    second = strengthened_triangle(4, pairs + ((3, 4),))
+    return replace(first, target=second.target, env_target=second.env_target), second
+
+
+def test_emitted_deletion_probe_cannot_receive_primary_credit():
+    first, second = same_target_bridges()
+    probes = {}
+
+    def capture(q, env):
+        probes[q.active_stations] = q
+        return b.solve_synthetic_repacking(q, env)
+
+    b.find_minimal_obstruction((), first.target, first.env_target, capture)
+    probe = probes[(1, 2, 3)]
+    bridge = replace(first, target=probe)
+    assert probe.is_proof_aid and bridge.kind == "STRICT_PROJECTION_TRANSPORT"
+    assert not bridge.independent and not bridge.primary_credit
+    source_probe = b._restrict(second.source, probe.active_stations)
+    assert not replace(first, source=source_probe, env_source=second.env_source).independent
+    result = b.run_synthetic_repacking_session((bridge,), offline_auditor=lambda _: True)
+    try:
+        counts = result["counters"]
+        assert counts["valid_maps"] == 1 and counts["unique_independent_client_pairs"] == 0
+        assert counts["novel_target_exclusions"] == counts["credited_certificates"] == 0
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_settled_target_defers_second_support_verification_until_after_seal(monkeypatch):
+    first, second = same_target_bridges()
+    seal, verify = b._seal, b.verify_cnf_unsat_lean435
+    witness = b.RepackingBridge.witness.fget
+    observed = []
+
+    def record_seal(events):
+        path, data = seal(events)
+        observed.append(json.loads(data.splitlines()[-1])["event"])
+        return path, data
+
+    def record_witness(bridge):
+        if bridge is second:
+            observed.append("witness")
+        return witness(bridge)
+
+    def record_verification(encoded, *args, **kwargs):
+        if encoded.request.request_id == second.source.request_id:
+            observed.append(encoded.request.active_stations)
+        return verify(encoded, *args, **kwargs)
+
+    monkeypatch.setattr(b, "_seal", record_seal)
+    monkeypatch.setattr(b.RepackingBridge, "witness", property(record_witness))
+    monkeypatch.setattr(b, "verify_cnf_unsat_lean435", record_verification)
+    result = b.run_synthetic_repacking_session((first, second), offline_auditor=lambda _: True)
+    try:
+        assert observed[:3] == ["phase2_trace_sealed", "witness", (1, 2, 3)]
+        assert [json.loads(line)["event"] for line in result["sealed_trace"].splitlines()] == [
+            "schedule_bound", "paired_attempt", "knowledge_settled", "skipped", "phase2_trace_sealed"]
+        assert result["counters"]["valid_maps"] == result["counters"]["strict_bridges"] == 2
+        assert result["credited"] == (first.bridge_id,)
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_dominated_channel_reduction_is_synchronous_and_reaches_a_fixed_point():
+    q, env = clique(4)
+    # Both endpoints of the first edge must lose channel 1 simultaneously.
+    # At station 3 the two choices become twins only after 4 loses channel 1.
+    bans = (((1, 1), (2, 1)), ((3, 1), (4, 1)), ((3, 2), (2, 1)))
+    env = replace(env, interference=bans)
+    reduced, representatives = b._reduce_dominated(q, env)
+    assert reduced.active_domains == {1: (2,), 2: (2,), 3: (1,), 4: (2,)}
+    assert representatives == {(s, c): reduced.active_domains[s][0]
+                               for s in q.active_stations for c in (1, 2)}
+    assert b._reduce_dominated(reduced, env)[0] == reduced
+
+
+def test_dominated_representatives_preserve_simultaneous_assignments():
+    q, env = clique(2, (1, 2, 3, 4))
+    # Both 4s can be assigned together. Replacing either by 1 becomes
+    # possible only after deleting the other 4, and (1, 1) is forbidden.
+    bans = env.interference[:3] + (((1, 4), (2, 1)), ((1, 4), (2, 2)),
+                                  ((1, 1), (2, 4)), ((1, 3), (2, 4)))
+    env = replace(env, interference=bans)
+    reduced, representatives = b._reduce_dominated(q, env)
+    assert representatives[1, 4] == 2 and representatives[2, 4] == 3
+    for row in graph_assignments(q):
+        if b.verify_repacking_assignment(q, env, row):
+            mapped = {s: representatives[s, c] for s, c in row.items()}
+            assert b.verify_repacking_assignment(reduced, env, mapped)
+
+
+def test_multiple_minimal_dominators_do_not_make_containment_depend_on_channel_order():
+    base, env = clique()
+    extra = tuple(((1, 3), (s, c)) for s in (2, 3) for c in (1, 2))
+    for first, second in ((1, 2), (2, 1)):
+        source = replace(base, active_domains=dict(base.active_domains) | {1: (1, 2, 3)})
+        target = external(base, active_domains=dict(base.active_domains) | {1: (first, 3)})
+        # In the source, either surviving channel can replace 3. The target
+        # uses 3 for the second band, so the first band must keep its own ID.
+        shared = (((2, 1), (3, 1)), ((2, 2), (3, 2)), ((1, first), (2, 1)), ((1, first), (3, 1)))
+        left = replace(env, domains=source.active_domains, interference=shared + extra +
+                       (((1, second), (2, 2)), ((1, second), (3, 2))))
+        right = replace(env, domains=target.active_domains, interference=shared +
+                        (((1, 3), (2, 2)), ((1, 3), (3, 2)), ((2, 1), (3, 2))))
+        assert b._channel_baseline(source, target, left, right) == "SYNTACTIC_INCLUSION"
+
+
 def test_independent_target_twins_preserve_syntactic_inclusion():
-    source, env = clique()
-    domains = dict(source.active_domains) | {1: (1, 2, 3)}
-    source = replace(source, active_domains=domains)
-    bans = env.interference + (((1, 3), (2, 1)), ((1, 3), (3, 1)))
-    env = replace(env, domains=domains, interference=bans)
+    base, triangle = clique()
+    domains = dict(base.active_domains) | {1: (1, 2, 3)}
+    source = replace(base, active_domains=domains)
+    bans = triangle.interference + (((1, 3), (2, 1)), ((1, 3), (3, 1)))
+    env = replace(triangle, domains=domains, interference=bans)
     stronger = bans + (((1, 3), (2, 2)), ((2, 1), (3, 2)))
     original = b.RepackingBridge(source, external(source), env, replace(env, interference=stronger),
                                  identity(source))
@@ -655,11 +824,16 @@ def test_independent_target_twins_preserve_syntactic_inclusion():
     channels = dict(original.mapping.channel_maps) | {1: {1: 1, 2: 2, 3: 3, 4: 3}}
     duplicate = replace(original, target=target, env_target=other,
                         mapping=replace(original.mapping, channel_maps=channels))
-    assert original.kind == duplicate.kind == "SYNTACTIC_INCLUSION"
-    assert not original.primary_credit and not duplicate.primary_credit
-    result = b.run_synthetic_repacking_session((original, duplicate), offline_auditor=lambda _: True)
+    channels = channels | {1: {1: 1, 2: 2, 3: 1, 4: 1}}
+    collapsed = replace(duplicate, source=base, env_source=triangle, target=external(target, "collapsed"),
+                        mapping=replace(duplicate.mapping, channel_maps=channels))
+    assert duplicate.witness == collapsed.witness == ((2, 1), (3, 2))
+    cases = (original, duplicate, collapsed)
+    for bridge in cases:
+        assert bridge.kind == "SYNTACTIC_INCLUSION" and not bridge.primary_credit
+    result = b.run_synthetic_repacking_session(cases, offline_auditor=lambda _: True)
     try:
-        assert [r["kind"] for r in result["competing_baseline_ledger"]] == ["SYNTACTIC_INCLUSION"] * 2
+        assert [r["kind"] for r in result["competing_baseline_ledger"]] == ["SYNTACTIC_INCLUSION"] * 3
         assert not result["credited"] and result["counters"]["credited_certificates"] == 0
     finally:
         result["trace_path"].unlink()

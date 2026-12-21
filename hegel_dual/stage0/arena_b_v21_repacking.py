@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from itertools import chain, combinations, permutations, product
+from math import prod
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
@@ -268,7 +269,9 @@ def _authentic(encoded):
     return True
 
 
-def verify_semantic_to_cnf_embedding(req, env, encoded, assignment) -> bool:
+def verify_semantic_to_cnf_embedding(req, env, encoded, assignment, *, prepay=None) -> bool:
+    if prepay is not None:
+        prepay("verification", detail="nested direct assignment replay for CNF embedding")
     if not verify_repacking_assignment(req, env, assignment) or not _authentic(encoded):
         return False
     if encoded.request != req or encoded.environment != env:
@@ -462,15 +465,16 @@ def verify_cnf_unsat_lean435(encoded_cnf, lrat_actions, *, timeout=30.0, bridge=
     """Authorize only an authenticated semantic denial, never a solver status."""
     if not _authentic(encoded_cnf) or not _well_formed(lrat_actions, encoded_cnf):
         return dict(verified=False, reason="INVALID_CERTIFICATE", axioms=[])
+    if bridge is not None and (bridge.source != encoded_cnf.request
+                               or bridge.env_source != encoded_cnf.environment
+                               or not bridge.witness):
+        return dict(verified=False, reason="INVALID_BRIDGE", axioms=[])
     source, size = _lean_refutation(encoded_cnf, lrat_actions)
     source += _semantic_bridge(encoded_cnf)
     # A transport replay extends precisely the source declaration sequence.
     denial_hash = sha256(source.encode()).hexdigest()
     names = (_LRAT + ".check_sound", "cnf_unsat", "semantic_to_cnf", "repacking_unsat")
     if bridge is not None:
-        if (bridge.source != encoded_cnf.request or bridge.env_source != encoded_cnf.environment
-                or not bridge.witness):
-            return dict(verified=False, reason="INVALID_BRIDGE", axioms=[])
         source += _lean_projection(bridge)
         names += ("transport", "target_unsat")
     report = _kernel(source, names, timeout=timeout)
@@ -849,6 +853,14 @@ def _structurally_feasible(q, env):
     return True
 
 
+def _channel_neighbors(q, env):
+    neighbors = {(s, c): set() for s, cs in q.active_domains.items() for c in cs}
+    for a, b in _validate(q, env):
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+    return neighbors
+
+
 def _canonical_graph(q, env, *, fixed_order=None, tie_break=None, background=()):
     """Exact code and a minimizing station order for a small synthetic graph.
 
@@ -857,10 +869,7 @@ def _canonical_graph(q, env, *, fixed_order=None, tie_break=None, background=())
     tie, so branch only on those stations and orderings of their tied rows.
     Raw IDs break ties only after the entire graph code agrees.
     """
-    neighbors = {(s, c): set() for s, cs in q.active_domains.items() for c in cs}
-    for a, b in _validate(q, env):
-        neighbors[a].add(b)
-        neighbors[b].add(a)
+    neighbors = _channel_neighbors(q, env)
 
     def extend(order, cells):
         if len(order) == len(q.active_stations):
@@ -890,47 +899,84 @@ def _canonical_graph(q, env, *, fixed_order=None, tie_break=None, background=())
     return code, order
 
 
-def _station_support(q, env, prepay, *, tie_break=None):
-    """Minimize the support in canonical order, probing original domains.
+def _unconditionally_extendable(q, env, u):
+    """Can every locally valid assignment of the neighbors extend to u?"""
+    neighbors = _channel_neighbors(q, env)
+    blocked = {}
+    for c in q.active_domains[u]:
+        for cell in neighbors[u, c]:
+            blocked.setdefault(cell, set()).add(c)
+    stations = sorted({s for s, _ in blocked})
+    worst = sum(max(len(blocked.get((s, c), ())) for c in q.active_domains[s])
+                for s in stations)
+    if worst < len(q.active_domains[u]):
+        return True
+    domains = [q.active_domains[s] for s in stations]
+    if prod(map(len, domains)) > 4096:
+        return False  # Leave larger neighborhoods to ordinary deletion probes.
+    for values in product(*domains):
+        choices = tuple(zip(stations, values))
+        if any(a in neighbors[b] for a, b in combinations(choices, 2)):
+            continue
+        forbidden = set().union(*(blocked.get(cell, ()) for cell in choices))
+        if len(forbidden) == len(q.active_domains[u]):
+            return False
+    return True
 
-    When nothing is removed the original request still requires its own
-    checked denial. Every smaller candidate retained as UNSAT needs Lean.
-    """
-    simple, _ = _collapse_channels(q, env)
-    _, order = _canonical_graph(simple, env, tie_break=tie_break)
-    core = q
-    for u in order:
-        if prepay is not None:
-            prepay("verification", detail=f"{q.request_id} structural deletion {u}")
-        reduced = _restrict(core, (s for s in core.active_stations if u != s), env)
-        if _structurally_feasible(reduced, env):
-            continue
-        if prepay is not None:
-            prepay("minimization", detail=f"{q.request_id} probe deletion {u}")
-        answer = solve_synthetic_repacking(reduced, env, prepay=prepay)
-        if isinstance(answer, dict):
+
+def _station_support(q, env, prepay, *, tie_break=None):
+    """Strip extendable stations first and certify each smaller UNSAT graph."""
+    required = set()
+
+    def candidates(core):
+        simple, _ = _collapse_channels(core, env)
+        secondary = tie_break(core) if tie_break else None
+        _, order = _canonical_graph(simple, env, tie_break=secondary)
+        ambiguous = []
+        for u in order:
+            if u in required:
+                continue
             if prepay is not None:
-                prepay("verification", detail=f"{q.request_id} replay deletion witness {u}")
-            if not verify_repacking_assignment(reduced, env, answer):
-                raise ValueError("invalid deletion witness")
-            continue
-        if prepay is not None:
-            prepay("compilation", detail=f"{q.request_id} encode deletion {u}")
-        encoded = encode_repacking_to_cnf(reduced, env)
-        if prepay is not None:
-            prepay("verification", detail=f"{q.request_id} certify deletion {u}")
-        if not verify_cnf_unsat_lean435(encoded, answer)["verified"]:
-            raise ValueError("unverified obstruction support")
-        core = reduced
-    return core
+                prepay("verification", detail=f"{q.request_id} structural deletion {u}")
+            reduced = _restrict(core, (s for s in core.active_stations if u != s), env)
+            if _structurally_feasible(reduced, env):
+                required.add(u)
+            elif _unconditionally_extendable(simple, env, u):
+                yield u, reduced
+            else:
+                ambiguous.append((u, reduced))
+        yield from ambiguous
+
+    core = q
+    while True:
+        for u, reduced in candidates(core):
+            if prepay is not None:
+                prepay("minimization", detail=f"{q.request_id} probe deletion {u}")
+            answer = solve_synthetic_repacking(reduced, env, prepay=prepay)
+            if isinstance(answer, dict):
+                if prepay is not None:
+                    prepay("verification", detail=f"{q.request_id} replay deletion witness {u}")
+                if not verify_repacking_assignment(reduced, env, answer):
+                    raise ValueError("invalid deletion witness")
+                # SAT witnesses restrict to every subsequent sub-instance.
+                required.add(u)
+                continue
+            if prepay is not None:
+                prepay("compilation", detail=f"{q.request_id} encode deletion {u}")
+            encoded = encode_repacking_to_cnf(reduced, env)
+            if prepay is not None:
+                prepay("verification", detail=f"{q.request_id} certify deletion {u}")
+            if not verify_cnf_unsat_lean435(encoded, answer)["verified"]:
+                raise ValueError("unverified obstruction support")
+            core = reduced
+            break  # Rebuild both labelings before probing the next deletion.
+        else:
+            return core
 
 
 def _collapse_channels(q, env):
     """Identify interchangeable choices by their exact active forbidden neighbors."""
-    neighbors = {(s, c): set() for s, values in q.active_domains.items() for c in values}
-    for a, b in _validate(q, env):
-        neighbors[a].add(b)
-        neighbors[b].add(a)
+    neighbors = _channel_neighbors(q, env)
     representatives, domains = {}, {}
     for s, values in q.active_domains.items():
         labels = {}
@@ -938,6 +984,32 @@ def _collapse_channels(q, env):
             representatives[s, c] = labels.setdefault(frozenset(neighbors[s, c]), c)
         domains[s] = tuple(labels.values())
     return _with_domains(q, domains, env), representatives
+
+
+def _reduce_dominated(q, env, *, all_representatives=False):
+    """Collapse twins and remove strictly worse choices to a fixed point."""
+    representatives = {(s, c): (c,) for s, cs in q.active_domains.items() for c in cs}
+    while True:
+        simple, twins = _collapse_channels(q, env)
+        neighbors = _channel_neighbors(simple, env)
+        # All stations see the same snapshot. Removing a choice may expose
+        # new twins or a new strict inclusion only in the next round.
+        domains = {}
+        for s, cs in simple.active_domains.items():
+            domains[s] = tuple(d for d in cs if not any(
+                neighbors[s, c] < neighbors[s, d] for c in cs))
+        # Compose only replacements valid before this round's deletions.
+        # Several incomparable minima can dominate the same choice.
+        for (s, original), choices in representatives.items():
+            banned = [neighbors[s, twins[s, c]] for c in choices]
+            representatives[s, original] = tuple(
+                c for c in domains[s] if any(neighbors[s, c] <= bans for bans in banned))
+        if domains == simple.active_domains:
+            break
+        q = _with_domains(simple, domains, env)
+    if all_representatives:
+        return simple, representatives
+    return simple, {cell: choices[0] for cell, choices in representatives.items()}
 
 
 def _with_domains(q, domains, env):
@@ -1098,33 +1170,29 @@ def _baseline(source, target, env_source, env_target):
     return None
 
 
-def _channel_forms(q, env):
-    """Keep original IDs as well as the independent twin quotient."""
-    simple, representatives = _collapse_channels(q, env)
-    if simple == q:
-        return ((q, representatives),)
-    return ((q, {(s, c): c for s, c in representatives}), (simple, representatives))
-
-
 def _channel_baseline(source, target, env_source, env_target):
-    # A stronger target can split a source twin class. Comparing only the
-    # two quotients loses the original inclusion in that case.
-    for (q, left), (r, right) in product(_channel_forms(source, env_source),
-                                         _channel_forms(target, env_target)):
-        kind = _baseline(q, r, env_source, env_target)
-        if kind:
-            return kind
-        if q == source and r == target:
-            continue
-        # The least ID of a twin class may change. Accept any original ID
-        # common to the two classes as a representative of both.
-        shared = {((s, left[s, c]), (s, right[s, c])) for s, c in left.keys() & right.keys()}
-        if _isomorphic(q, env_source, r, env_target, containment=True, compatible=shared):
-            if all(s in r.active_domains and len(cs) == len(r.active_domains[s])
-                   for s, cs in q.active_domains.items()):
-                return "SYNTACTIC_INCLUSION"
-            return "ELEMENTARY_CONTAINMENT"
-    return None
+    # A target can split a twin class by strengthening just one copy.
+    # Only exact twins may be collapsed when testing arbitrary renamings.
+    simple, _ = _collapse_channels(source, env_source)
+    other, _ = _collapse_channels(target, env_target)
+    kind = _baseline(simple, other, env_source, env_target)
+    if kind in ("IDENTICAL_QUERY", "RENAMED_DUPLICATE"):
+        return kind
+    if not source.active_domains.keys() <= target.active_domains.keys():
+        return None
+    q, left = _reduce_dominated(source, env_source, all_representatives=True)
+    r, right = _reduce_dominated(target, env_target, all_representatives=True)
+    if kind and q == simple and r == other:
+        return kind
+    # Containment must preserve station IDs. A shared original channel ID
+    # may have different representatives at the two endpoints.
+    shared = {((s, x), (s, y)) for s, c in left.keys() & right.keys()
+              for x, y in product(left[s, c], right[s, c])}
+    if not _isomorphic(q, env_source, r, env_target, containment=True, compatible=shared):
+        return None
+    if all(len(cs) == len(r.active_domains[s]) for s, cs in q.active_domains.items()):
+        return "SYNTACTIC_INCLUSION"
+    return "ELEMENTARY_CONTAINMENT"
 
 
 def _core_baseline(core, target, env_source, env_target):
@@ -1160,21 +1228,22 @@ class RepackingBridge:
 
     def prepare_support(self, prepay=None):
         """Each paid preparation replays all probes, even after a free preview."""
-        if prepay is not None or self._core is None:
+        def tie_break(core):
             # Break source automorphisms by the image graph. A malformed
             # proposal must still allow independent checks of the source.
             try:
-                image = self._mapped_core(self.source)
-                image, _ = _collapse_channels(image, self.env_target)
+                image, _ = _collapse_channels(self._mapped_core(core), self.env_target)
             except (AttributeError, KeyError, TypeError, ValueError):
-                image = None
+                return None
 
             def target_code(order):
                 mapped = tuple(self.mapping.station_map[s] for s in order)
                 return _canonical_graph(image, self.env_target, fixed_order=mapped)[0]
 
-            core = _station_support(self.source, self.env_source, prepay,
-                                    tie_break=target_code if image is not None else None)
+            return target_code
+
+        if prepay is not None or self._core is None:
+            core = _station_support(self.source, self.env_source, prepay, tie_break=tie_break)
             object.__setattr__(self, "_core", core)
         return self._core
 
@@ -1213,13 +1282,15 @@ class RepackingBridge:
     def kind(self):
         # A bad proposal cannot conceal an independently available cache hit.
         try:
-            baseline = _baseline(self.source, self.target, self.env_source, self.env_target)
-            if baseline:
+            baseline = _channel_baseline(self.source, self.target, self.env_source, self.env_target)
+            if baseline == "IDENTICAL_QUERY":
                 return baseline
             core = self.prepare_support()
-            baseline = _core_baseline(core, self.target, self.env_source, self.env_target)
-            if not baseline and core != self.source:
-                baseline = _channel_baseline(self.source, self.target, self.env_source, self.env_target)
+            # A renaming of removable stations must not hide direct inclusion
+            # of the certified obstruction in the target.
+            has_subsets = len(core.active_stations) < len(self.target.active_stations)
+            if core != self.source or (has_subsets and not baseline):
+                baseline = _core_baseline(core, self.target, self.env_source, self.env_target) or baseline
             if baseline:
                 return baseline
             gap = self.witness
@@ -1231,6 +1302,8 @@ class RepackingBridge:
 
     @property
     def independent(self):
+        if self.source.is_proof_aid or self.target.is_proof_aid:
+            return False
         return all(getattr(self.source, field) != getattr(self.target, field)
                    for field in ("request_id", "client_id", "trajectory_id", "profile_id"))
 
@@ -1276,11 +1349,11 @@ def repacking_source_refutation(req, env, encoded, lrat_actions, context_digest,
 
 def repacking_target_exclusion(bridge, state, witness_id, encoded_src, lrat_actions) -> VerifierReceipt | None:
     """Rebind and recheck a live source denial. A result covers one residual only."""
-    if not bridge.witness or not bridge.independent:
+    if not bridge.independent:
         return None
     source, target = bridge.claims
     if any(c not in state.claims or ContextRecord(c.context_id, c.context_id) not in state.contexts
-           for c in bridge.claims):
+           for c in (source, target)):
         return None
     evidence = next((e for e in state.evidence if e.evidence_id == witness_id), None)
     if not evidence or evidence.claim_id != source.claim_id or evidence.status != S.T_MINUS_C0:
@@ -1333,6 +1406,9 @@ def _seal(events):
     return path, data
 
 
+_UNCOMPUTED = object()
+
+
 def run_synthetic_repacking_session(schedule, *, offline_auditor):
     """One paired episode per attempted bridge. Auditing starts only after fsync.
 
@@ -1345,14 +1421,15 @@ def run_synthetic_repacking_session(schedule, *, offline_auditor):
     keys = tuple(bridge.bridge_id for bridge in plan)
     events = [dict(event="schedule_bound", schedule=keys)]
     settled, successful, proven = set(), set(), set()
-    gaps = []
+    gaps = [_UNCOMPUTED] * len(plan)
     for index, bridge in enumerate(plan):
         key = keys[index]
-        gap = bridge.witness
-        gaps.append(gap)
         source, target = bridge.claims
-        if (not gap or not bridge.independent or target.claim_id in settled
-                or target.claim_id in proven):
+        if not bridge.independent or target.claim_id in settled or target.claim_id in proven:
+            events.append(dict(event="skipped", index=index, bridge=key))
+            continue
+        gaps[index] = bridge.witness
+        if not gaps[index]:
             events.append(dict(event="skipped", index=index, bridge=key))
             continue
         audit = _online_attempt(bridge)
@@ -1368,7 +1445,8 @@ def run_synthetic_repacking_session(schedule, *, offline_auditor):
     baseline, pairs, credited = [], set(), {}
     valid = strict = 0
     for index, bridge in enumerate(plan):
-        key, gap = keys[index], gaps[index]
+        key = keys[index]
+        gap = bridge.witness if gaps[index] is _UNCOMPUTED else gaps[index]
         kind = bridge.kind
         if gap is not None:
             valid += 1
