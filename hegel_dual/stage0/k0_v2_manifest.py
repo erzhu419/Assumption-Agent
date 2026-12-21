@@ -7,6 +7,7 @@ or predictor fit participates in the partition or prospective power audit.
 from __future__ import annotations
 
 import errno
+import html
 import json
 import os
 import pwd
@@ -335,26 +336,62 @@ def _document(path, expected):
     return raw.decode("utf-8")
 
 
-_INLINE_MARKUP = re.compile(r"[*`]|(?i:</?(?:b|strong|i|em|code)\s*>)")
-_FLANKING_UNDERSCORES = re.compile(r"(?<!\w)_+(?=[^\W_])|(?<=[^\W_])_+(?!\w)")
+_PUNCTUATION_ESCAPE = re.compile(r"""\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
+_ENCODED_DIRECTIVE = re.compile(r"\\_|&(?:amp;)?(?:#|lowbar;)", re.IGNORECASE)
+_LINK_SUFFIX = r"\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\])"
+_LINK = re.compile(rf"!?\[([^\[\]]*){_LINK_SUFFIX}")
+_REFERENCE_DEFINITION = re.compile(r"""^\[([^\[\]]+)\]:\s*\S+(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?$""")
+_SHORTCUT_LINK = re.compile(r"!?\[([^\[\]]+)\]")
+# The tag pattern also removes URL autolinks such as <https://example.com>.
+_INLINE_MARKUP = re.compile(r"[*`~]|</?[A-Za-z][^>]*>|<!--.*?-->")
+_CONTAINER = re.compile(r"^(?:>\s*|(?:#{1,6}|[-+*]|\d+[.)])\s+)+")
+_FLANKING_UNDERSCORES = re.compile(r"(?<!\w)_+(?=[^\s_])|(?<=[^\s_])_+(?!\w)")
+
+
+def _decode_markdown(text):
+    return _PUNCTUATION_ESCAPE.sub(r"\1", html.unescape(html.unescape(text)))
 
 
 def _plain_markdown_line(line):
-    """Remove inline markup and container prefixes without splitting identifiers."""
-    line = _INLINE_MARKUP.sub("", line).strip()
-    line = re.sub(r"^(?:>\s*|[-+]\s+|\d+[.)]\s+)+", "", line)
-    return _FLANKING_UNDERSCORES.sub("", line).strip()
+    """Expose directive text inside nested wrappers, preserving internal underscores."""
+    line = _decode_markdown(line).strip()
+    while True:
+        plain = _LINK.sub(r"\1", line)
+        plain = _CONTAINER.sub("", _INLINE_MARKUP.sub("", plain).strip())
+        plain = _FLANKING_UNDERSCORES.sub("", plain).strip()
+        if plain == line:
+            return plain
+        line = plain
 
 
 def _require_directives(text, expected, result_keys, binding_keys):
     """Scan even inline contradictions. Only complete assignment lines authorize a release."""
     names = {key.casefold(): key for key in expected}
+    fragments = {part for key in names for part in key.split("_")}
+    references = set()
+    lines = []
+    for raw in text.splitlines():
+        line = _plain_markdown_line(raw)
+        compact = "".join(raw.split()).casefold()
+        if _ENCODED_DIRECTIVE.search(compact):
+            rendered = "".join(line.split()).casefold()
+            if any(part in compact or part in rendered for part in fragments):
+                raise ValueError("encoded release directive")
+        # A reference definition supplies a destination, never a result or binding.
+        if definition := _REFERENCE_DEFINITION.fullmatch(line):
+            references.add(definition[1].casefold())
+            line = ""
+        lines.append(line)
+    if references:
+        def shortcut(match):
+            return match[1] if match[1].casefold() in references else match[0]
+
+        lines = [_SHORTCUT_LINK.sub(shortcut, line) for line in lines]
     # Raw markup can mark a word boundary even when the rendered text joins words.
     assignment = re.compile(
-        rf"\b((?ai:{'|'.join(expected)}))(?:{_INLINE_MARKUP.pattern})*\s*([=:—–])\s*(\S*)")
-    # Scan across soft line breaks in both views, including references to the other tier.
-    lines = [_plain_markdown_line(line) for line in text.splitlines()]
-    for view in (text, "\n".join(lines)):
+        rf"\b((?ai:{'|'.join(expected)}))(?:{_INLINE_MARKUP.pattern}|{_LINK_SUFFIX})*\s*([=:—–])\s*(\S*)")
+    # Retain link boundaries while decoding separators in e.g. Updated[P0_COUNT](url)\: 1.
+    for view in (text, _decode_markdown(text), "\n".join(lines)):
         for match in assignment.finditer(view):
             key = names[match[1].casefold()]
             if _plain_markdown_line(match[3]).rstrip(".,;)]") != expected[key]:

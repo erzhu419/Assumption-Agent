@@ -483,7 +483,7 @@ def _samples(xs):
 
 
 def _positive_samples(xs):
-    # Only abstract domain and guard obligations use this constructor tape.
+    # Only the abstract carrier obligation uses this constructor tape.
     if not xs:
         yield ()
         return
@@ -502,7 +502,7 @@ def _positive_samples(xs):
 
 
 def _exists(imports, session, xs, body, witness=None):
-    """Check a guard or a carrier without access to either endpoint."""
+    """Check the specialization carrier without access to either endpoint."""
     goal = _close(xs, body, "∃")
     if witness is not None:
         return session.check(imports, goal, witness)
@@ -532,13 +532,20 @@ def _proper_slice(mapping, session, witness):
 
 
 def _proper_guard(mapping, session, witness):
+    """Compare guard structure only. Phase 3 proves separation after receipt replay."""
     xs, body = _spine(mapping.source)
     guard, *rest = _split(body, "→")
     equality = _relation(guard, "=")
-    if not rest or _strip(guard) == "True" or (equality and _strip(equality[0]) == _strip(equality[1])):
+    if (witness is not None or not rest or _strip(guard) in ("True", "False")
+            or equality and _strip(equality[0]) == _strip(equality[1])):
         return False
-    return (_exists(mapping.imports, session, xs, f"¬ ({guard})", witness)
-            and _exists(mapping.imports, session, xs, guard))
+    premise, *excluded = (session.canonical(mapping.imports, _close(xs, term))
+                          for term in (guard, "True", "False", " → ".join(rest)))
+    if not premise or not all(excluded) or premise in excluded:
+        return False
+    # Reject the empty Nat interval x < 0 syntactically, without probing x.
+    name, args = _predicate_spine(premise)
+    return not (name == "LT.lt" and _expr_spine(args[0])[1] == "Nat" and _order_term(args[-1]) == "0")
 
 
 def _proper_projection(mapping, session):
@@ -551,14 +558,19 @@ def _proper_projection(mapping, session):
     return bool(omitted and kept and truth and omitted not in (kept, truth))
 
 
+def _predicate_spine(expr):
+    tag, name, fields, args = _expr_spine(expr)
+    while tag == "Lean.Expr.forallE":
+        tag, name, fields, args = _expr_spine(fields[2])
+    return name, args
+
+
 def _canonical_equality(mapping, session):
     """Read the carrier and terms from the kernel's proof-free serialization."""
     expr = session.canonical(mapping.imports, mapping.target)
     if not expr:
         raise ValueError("unavailable equality")
-    tag, name, fields, args = _expr_spine(expr)
-    while tag == "Lean.Expr.forallE":
-        tag, name, fields, args = _expr_spine(fields[2])
+    name, args = _predicate_spine(expr)
     if name != "Eq" or len(args) != 3:
         raise ValueError("expected equality")
     return args
@@ -804,6 +816,41 @@ def _nat_positions(signature, args):
     return positions, is_nat(signature, len(args))
 
 
+_NAT_BINARY = {
+    "Nat.add", "Nat.sub", "Nat.mul", "Nat.div", "Nat.mod", "Nat.pow", "Nat.max", "Nat.min",
+    "Nat.gcd", "Nat.lcm", "Nat.shiftLeft", "Nat.shiftRight", "Nat.land", "Nat.lor", "Nat.xor",
+}
+_NAT_COMPARISONS = {"Nat.ble", "Nat.blt", "Nat.beq", "Nat.le", "Nat.lt"}
+_HETEROGENEOUS_OPS = {
+    "HAdd.hAdd", "HSub.hSub", "HMul.hMul", "HDiv.hDiv", "HMod.hMod", "HPow.hPow",
+    "HShiftLeft.hShiftLeft", "HShiftRight.hShiftRight", "HAnd.hAnd", "HOr.hOr", "HXor.hXor",
+}
+
+
+def _builtin_nat_positions(name, args):
+    """Read Nat inputs and result directly from the elaborated application."""
+    def nat(i):
+        return _expr_spine(args[i])[1] == "Nat"
+
+    n = len(args)
+    if name in ("Eq", "Ne") and n == 3 and nat(0):
+        return {1, 2}, False
+    if name in ("LE.le", "LT.lt", "GE.ge", "GT.gt", "Max.max", "Min.min") and n >= 4 and nat(0):
+        return {n - 2, n - 1}, name in ("Max.max", "Min.min")
+    if name in _HETEROGENEOUS_OPS and n == 6 and nat(2):
+        return {i + 4 for i in (0, 1) if nat(i)}, True
+    if name in ("Nat.succ", "Nat.pred"):
+        return {0}, n == 1
+    if name in _NAT_BINARY or name in _NAT_COMPARISONS:
+        # A partial application such as Nat.add 1 is still a function.
+        return {0, 1}, n == 2 and name in _NAT_BINARY
+    if name == "id" and n >= 2 and nat(0):
+        return {n - 1}, True
+    if name in ("ite", "dite") and n >= 5 and nat(0):
+        return {3, 4}, True
+    return None
+
+
 def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=()):
     """Erase closed Nat values by operand type, without reducing their terms."""
     if nat_operand and _closed_expr(expr):
@@ -819,16 +866,18 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     if (name == "Nat.zero" or tag == "Lean.Expr.lit" and fields[0].startswith("(Lean.Literal.natVal ")):
         return "<NAT_CONST>"
 
-    nat_args = set()
-    signature = None
-    if name and args:
-        signature = _constant_signature(name, imports)
-    elif tag == "Lean.Expr.bvar" and args:
-        signature = domains[int(fields[0])]
-    if signature:
-        nat_args, nat_result = _nat_positions(signature, args)
-        if nat_result and _closed_expr(expr):
-            return "<NAT_CONST>"
+    positions = _builtin_nat_positions(name, args)
+    if positions is None and args:
+        signature = None
+        if name:
+            signature = _constant_signature(name, imports)
+        elif tag == "Lean.Expr.bvar":
+            signature = domains[int(fields[0])]
+        if signature:
+            positions = _nat_positions(signature, args)
+    nat_args, nat_result = positions or (set(), False)
+    if nat_result and _closed_expr(expr):
+        return "<NAT_CONST>"
 
     def visit(node, scope=domains, scalar=False):
         return _canonicalize_thresholds(node, imports=imports, nat_operand=scalar, domains=scope)
@@ -856,10 +905,15 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
 
 
 def _threshold_shape(demand):
-    # The generated proposition (not the original theorem) is the endpoint.
-    # Canonicalization has already validated its type and alpha-normalized it.
-    normal = maps.canonical_batteries_claim(demand.claim, demand.trace.proper_imports)
-    return _canonicalize_thresholds(normal, imports=demand.trace.proper_imports)
+    # Keep the proposition under id during elaboration. Otherwise the worker
+    # cancels matching successors in "succ x = succ t" before we can erase t,
+    # but leaves the left operand intact in "succ x = 2".
+    imports = demand.trace.proper_imports
+    wrapped = maps.canonical_batteries_claim(f"@id Prop ({demand.claim})", imports)
+    _, name, _, args = _expr_spine(wrapped)
+    if name != "id" or len(args) != 2:
+        raise ValueError("missing elaborated threshold proposition")
+    return _canonicalize_thresholds(args[1], imports=imports)
 
 
 def formal_ladder_key(pair):

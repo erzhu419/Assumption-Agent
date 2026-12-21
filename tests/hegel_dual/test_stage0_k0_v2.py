@@ -469,6 +469,18 @@ def test_release_markdown_wrappers_preserve_identifiers_and_result_block(tmp_pat
         path, auth.git_head, auth.manifest_sha256, auth.tier1_report_sha256)
 
 
+def test_release_link_destinations_and_definitions_are_not_directives():
+    expected = dict(git_head="e"*40, K0_V2_PRODUCTION_CENSUS="GO")
+    text = (f"> 1. [git_head][head]: {expected['git_head']}\n"
+            "### [**K0_V2_PRODUCTION_CENSUS**](https://example.com/a(b)) = GO\n"
+            "\n[head]: https://example.com/head\n")
+    v2_manifest._require_directives(text, expected, {"K0_V2_PRODUCTION_CENSUS"}, {"git_head"})
+    with pytest.raises(ValueError, match="missing release"):
+        v2_manifest._require_directives("[git_head]: " + expected["git_head"] + "\n"
+                                        "K0_V2_PRODUCTION_CENSUS = GO\n", expected,
+                                        {"K0_V2_PRODUCTION_CENSUS"}, {"git_head"})
+
+
 def _synthetic_build_inputs(tmp_path, monkeypatch):
     panel, prior = v2_manifest, v2_manifest.prior
     labels = {f"{s}-{i}": s for s in ("D1", "D2", "Eval") for i in range(8)}
@@ -977,6 +989,8 @@ def test_v2_constructive_planner_all_six(rule, v2_planned_pairs, v2_kernel):
      "fun hB => hB (Fin.last 0)"),
     ("UNIV_SPECIALIZE", "0 = 3", "∀ (x : Nat), 0 = 3", "fun hB => hB 0"),
     ("GUARD_DROP", "∀ (x : Nat), True → x = 3", "∀ (x : Nat), x = 3", "fun hB x _ => hB x"),
+    ("GUARD_DROP", "∀ (x : Nat), False → x = 3", "∀ (x : Nat), x = 3", "fun hB x _ => hB x"),
+    ("GUARD_DROP", "∀ (x : Nat), (@Eq Nat x 3) → x = 3", "∀ (x : Nat), x = 3", "fun hB x _ => hB x"),
     ("GUARD_DROP", "∀ (x : Nat), x = x → x = 3", "∀ (x : Nat), x = 3", "fun hB x _ => hB x"),
     ("CONJ_PROJ_LEFT", "1 = 3", "1 = 3 ∧ True", "fun hB => And.left hB"),
     ("CONJ_PROJ_RIGHT", "1 = 3", "1 = 3 ∧ 1 = 3", "fun hB => And.right hB"),
@@ -991,6 +1005,14 @@ def test_v2_constructive_planner_all_six(rule, v2_planned_pairs, v2_kernel):
 def test_v2_reversible_or_vacuous_schema_rejected(v2_kernel, kind, src, tgt, proof):
     mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, src, tgt, proof, kind)
     assert not formal.verify_structural_properness(mapping, v2_kernel)[0]
+
+
+def test_v2_guard_rejects_supplied_witness_without_query(v2_kernel, monkeypatch):
+    mapping = formal_maps.BatteriesPositiveMap(
+        _B_IMPORTS, "∀ x : Nat, x < 5 → x = 3", "∀ x : Nat, x = 3", "fun hB x _ => hB x", "GUARD_DROP")
+    monkeypatch.setattr(v2_kernel, "check", lambda *args, **kwargs: pytest.fail("guard proof query"))
+    assert formal._proper_guard(mapping, v2_kernel, None)
+    assert not formal._proper_guard(mapping, v2_kernel, "⟨5, by decide⟩")
 
 
 @pytest.mark.parametrize(("module", "carrier", "wrapper"), [
@@ -2072,6 +2094,26 @@ def test_budget_slice_loss_commitments_and_finite_draws_share_paid_tape(budget, 
     "ruling:_VERDICT_: FIX_BEFORE_TIER2_TURN6", "<b>K0_V2_PRODUCTION_CENSUS</b>: HOLD",
     "P0_COUNT = 0, _P0_COUNT_: 1", "ruling:__K0_V2_PRODUCTION_CENSUS__\n: __HOLD__",
     "Updated`P0_COUNT`: 1", "ruling:K0_V2_PRODUCTION_**CENSUS**: HOLD",
+    r"ruling:K0\_V2\_PRODUCTION\_CENSUS: HOLD", r"ruling:__K0\_V2\_PRODUCTION\_CENSUS__: HOLD",
+    r"ruling:K0_V2_PRODUCTION_CENSUS\: HOLD", "ruling:K0_V2_PRODUCTION_CENSUS&colon; HOLD",
+    "ruling:[K0_V2_PRODUCTION_CENSUS](#ruling): HOLD",
+    r"P0\_COUNT: 1", r"VERDICT\: FIX_BEFORE_TIER2_TURN6",
+    r"ruling:K0_V2_PRODUCTION_CENSUS\= HOLD", "ruling:K0&#95;V2&#95;PRODUCTION&#95;CENSUS: HOLD",
+    "ruling:K0&#x5f;V2&#x5f;PRODUCTION&#x5f;CENSUS: HOLD",
+    "ruling:K0&lowbar;V2&lowbar;PRODUCTION&lowbar;CENSUS&equals; HOLD",
+    "ruling:[K0_V2_PRODUCTION_CENSUS](https://example.com): HOLD",
+    "ruling:[K0_V2_PRODUCTION_CENSUS][r]: HOLD\n\n[r]: https://example.com",
+    'ruling:<span class="status">K0_V2_PRODUCTION_CENSUS</span>: HOLD',
+    "ruling:![K0_V2_PRODUCTION_CENSUS](image.png): HOLD",
+    "ruling:K0_V2_PRODUCTION_CENSUS<https://example.com>: HOLD",
+    "ruling:> ### 1. ~~[**K0_V2_PRODUCTION_CENSUS**][r]~~\n: HOLD\n\n[r]: #ruling",
+    "P1&#95;COUNT: 1", "P2_COUNT&equals; 1", "VERDICT&amp;colon; FIX_BEFORE_TIER2_TURN6",
+    "[P0_COUNT](#audit): 1", "[VERDICT][ref]: FIX_BEFORE_TIER2_TURN6\n\n[ref]: #audit",
+    r"Updated[P0_COUNT](#audit)\: 1", "Updated[P1_COUNT](#audit)&colon; 1",
+    "[P2_COUNT]: 1\n\n[P2_COUNT]: #audit", "P0_COUNT _:_ 1", "P1_COUNT<!---->: 1",
+    "![git_head](head.svg): " + "0"*40, "ruling:[manifest_sha256][ref]: " + "0"*64 + "\n\n[ref]: #m",
+    # Even agreeing directives must fail closed when their identifiers are encoded.
+    r"P0\_COUNT = 0", "P1&#95;COUNT = 0", "P2&lowbar;COUNT = 0",
 ])
 def test_actual_audit_pid_and_ruling_must_clear_before_reservation(tmp_path, monkeypatch, fault):
     manifest, kwargs = _release(tmp_path, monkeypatch)
@@ -2107,16 +2149,16 @@ def test_actual_audit_pid_and_ruling_must_clear_before_reservation(tmp_path, mon
         report.write_text(report.read_text().replace("P2_COUNT", "Unrelated section\nP2_COUNT"))
     elif fault.startswith("ruling:"):
         ruling.write_text(ruling.read_text() + "Updated ruling " + fault.removeprefix("ruling:"))
-    elif ":" in fault or "=" in fault:
-        report.write_text(report.read_text() + "Superseding review " + fault)
     elif fault == "parent_link":
         alias = tmp_path / "linked"
         alias.symlink_to(tmp_path, target_is_directory=True)
         record["tier1_report_path"] = str(alias / report.name)
-    else:
+    elif fault in ("report_link", "ruling_link"):
         target = report if fault == "report_link" else ruling
         saved = target.rename(tmp_path / "original")
         target.symlink_to(saved)
+    else:
+        report.write_text(report.read_text() + "Superseding review " + fault)
     record["tier1_report_sha256"] = kwargs["tier1_report_sha256"] = sha256(report.read_bytes()).hexdigest()
     record["tier2_ruling_sha256"] = sha256(ruling.read_bytes()).hexdigest()
     path.write_text(json.dumps(record))
@@ -2560,10 +2602,10 @@ theorem orderA (x : Nat) (h : x*x ≤ x) : x*x ≤ x := h
 theorem orderB (x : Nat) (h : x*x = x) : x*x = x := h
 theorem predA (x : Nat) (h : Nat.pred x = Nat.pred (x*x)) : Nat.pred x = Nat.pred (x*x) := h
 theorem predB (x : Nat) (h : x = x*x) : x = x*x := h
-theorem predZero (x : Nat) (h : Nat.pred x = Nat.pred Nat.zero) : Nat.pred x = Nat.pred Nat.zero := h
+theorem predZero (x : Nat) (h : x = Nat.zero) : Nat.pred x = Nat.pred Nat.zero := congrArg Nat.pred h
 theorem eqZero (x : Nat) (h : x = Nat.zero) : x = Nat.zero := h
 theorem predThree (x : Nat) (h : Nat.pred x = Nat.pred 3) : Nat.pred x = Nat.pred 3 := h
-theorem leTwo (x : Nat) (h : x ≤ 2) : x ≤ 2 := h
+theorem leTwo (x : Nat) (h : x = 2) : x ≤ 2 := Nat.le_of_eq h
 theorem eqTwo (x : Nat) (h : x = 2) : x = 2 := h
 theorem redundantOrder (x : Nat) (h : x ≤ 2 ∧ x ≤ 4) : x ≤ 2 ∧ x ≤ 4 := h
 theorem guardedTwo (x : Nat) (h : 2 ≤ x) (_ : x < 5) : 2 ≤ x := h
@@ -2609,25 +2651,27 @@ def test_v2_posthoc_instantiated_properness_all_six(
     manifest, kwargs = _release(tmp_path, monkeypatch)
     manifest["arena_a"] = dict(selected=[])
     planning_queries = set()
+    joins = []
     check = v2_kernel.check
 
     def observe(imports, statement, proof, *, positive=False):
-        if not positive:
+        run = census._ACTIVE.get()
+        if run and run.phase == "PLANNING" and not positive:
             planning_queries.add(statement)
         return check(imports, statement, proof, positive=positive)
 
     def prepare(run):
         assert run.phase == "PLANNING"
-        with monkeypatch.context() as patch:
-            patch.setattr(v2_kernel, "check", observe)
-            inventory = tuple(d for name in (source, target) for d in _formal_demands(goals[name], v2_kernel)
-                              if d.trace.rule == "DROP_HYP" and (rule != "GUARD_DROP" or d.trace.ast_path == (3, 2)))
-            pair, = (p for p in formal.plan_v2_formal_pairs(inventory, v2_kernel) if p.rule == rule)
-            assert pair.source.origin.client == source and pair.target.origin.client == target
-            assert formal.verify_structural_properness(pair.mapping, v2_kernel) == (True, "PROPER")
+        inventory = tuple(d for name in (source, target) for d in _formal_demands(goals[name], v2_kernel))
+        pairs = formal.plan_v2_formal_pairs(inventory, v2_kernel, audit=joins)
+        # Exercise every join before isolating the intended pair for its credit check.
+        pair, = (p for p in pairs if p.rule == rule and p.source.origin.client == source
+                 and p.source.trace.rule == p.target.trace.rule == "DROP_HYP")
+        assert pair.target.origin.client == target
         plan = census._Plan(inventory, (pair,), ())
         return nullcontext((census._Plan((), (), ()), plan, v2_kernel))
 
+    monkeypatch.setattr(v2_kernel, "check", observe)
     monkeypatch.setattr(census, "_prepare_plans", prepare)
     issued = []
     replay = formal.v2_formal_target_exclusion
@@ -2650,16 +2694,16 @@ def test_v2_posthoc_instantiated_properness_all_six(
     assert result["b_status"] == "COMPLETED", events[-1]
     assert len(issued) == 1
     pair = issued[0][1][0]
+    carrier = "∃ (u : Nat) (v : Nat), u ≠ v"
+    collision = "∃ (u v : Nat), u ≠ v ∧ Nat.pred u = Nat.pred v"
+    assert planning_queries <= {carrier, collision}
     if rule == "CONGR_ARG":
-        assert planning_queries == {"∃ (u v : Nat), u ≠ v ∧ Nat.pred u = Nat.pred v"}
+        assert collision in planning_queries
     elif rule == "UNIV_SPECIALIZE":
-        assert planning_queries == {"∃ (u : Nat) (v : Nat), u ≠ v"}
-    elif rule == "GUARD_DROP":
-        xs, body = formal._spine(pair.source.claim)
-        guard = next(formal._split(body, "→"))
-        assert planning_queries == {formal._close(xs, h, "∃") for h in (guard, f"¬ ({guard})")}
-    else:
-        assert not planning_queries
+        assert carrier in planning_queries
+    if target in ("eqZero", "eqTwo"):
+        assert any(j["rule_kind"] == "GUARD_DROP" and j["target_key"] == pair.target.key
+                   and j["rejection_reason"] == "PROPERNESS_UNPROVED" for j in joins)
     gate, = (e for e in events if e["record_type"] == "instantiated_properness")
     assert gate["receipt"]["receipt_id"] == issued[0][0].receipt_id
     assert gate["verified"] is strict and gate["sep_prop"].startswith("∃ ")
@@ -2674,19 +2718,89 @@ def test_v2_posthoc_instantiated_properness_all_six(
         assert gate["rejection_reason"] == "UNPROVED_INSTANTIATED_PROPERNESS"
 
 
-def test_v2_arithmetic_threshold_spellings_share_one_credit(v2_planned_pairs):
+_EQUALITY_CUTS = ("2", "Nat.succ (Nat.succ Nat.zero)", "1 + 1", "Nat.max 1 2",
+                  "Nat.min 2 3", "1 + (id 1)", "1 <<< 1")
+
+
+@pytest.mark.parametrize(("relation", "cuts"), [
+    ("x ≤", ("1", "2", "Nat.succ Nat.zero", "Nat.succ (Nat.succ Nat.zero)", "1 + 1")),
+    ("Nat.succ x =", _EQUALITY_CUTS),
+])
+def test_v2_arithmetic_threshold_spellings_share_one_credit(v2_planned_pairs, relation, cuts):
     pair = next(p for p in v2_planned_pairs if p.rule == "CONJ_PROJ_LEFT")
     a = replace(pair.source, claim="∀ x : Nat, x = 4")
     rows = []
-    for i, cut in enumerate(("1", "2", "Nat.succ Nat.zero", "Nat.succ (Nat.succ Nat.zero)", "1 + 1")):
-        b = replace(pair.target, claim=f"∀ x : Nat, x = 4 ∧ x ≤ {cut}")
+    for i, cut in enumerate(cuts):
+        b = replace(pair.target, claim=f"∀ x : Nat, x = 4 ∧ {relation} {cut}")
         ladder = formal.formal_ladder_key(replace(pair, source=a, target=b))
         row = _incidence(_B_MODULE, i, ladder=ladder, rule=pair.rule)
         row.update(source_semantic_key=formal_maps.claim_id(a.claim),
                    target_semantic_key=formal_maps.claim_id(b.claim))
         rows.append(row)
     ledger, totals = _ledger(rows)
-    assert totals["opportunities_total"] == 1 and len(ledger.secondary_ladders) == 4
+    reverse, reversed_totals = _ledger(reversed(rows))
+    assert totals == reversed_totals
+    assert ledger.semantic_ledger == reverse.semantic_ledger
+    assert ledger.secondary_ladders == reverse.secondary_ladders
+    assert totals["opportunities_total"] == 1 and len(ledger.secondary_ladders) == len(cuts) - 1
+
+
+def test_v2_inspected_equality_cuts_share_one_primary_in_both_orders(tmp_path, monkeypatch, v2_kernel):
+    declarations = ["theorem eqFour (x : Nat) (h : x = 4) : x = 4 := h"]
+    for i, cut in enumerate(_EQUALITY_CUTS):
+        body = f"x = 4 ∧ Nat.succ x = ({cut})"
+        declarations.append(f"theorem cut{i} (x : Nat) (h : {body}) : {body} := h")
+    goals = _inspect_synthetic_declarations("\n".join(declarations))
+
+    def prepare(run):
+        assert run.phase == "PLANNING"
+        inventory = tuple(d for goal in goals.values() for d in _formal_demands(goal, v2_kernel))
+        pairs = formal.plan_v2_formal_pairs(inventory, v2_kernel)
+        assert {p.target.origin.client for p in pairs if p.rule == "CONJ_PROJ_LEFT"} == {
+            f"cut{i}" for i in range(len(_EQUALITY_CUTS))}
+        if reverse:
+            inventory, pairs = inventory[::-1], pairs[::-1]
+        return nullcontext((census._Plan((), (), ()), census._Plan(inventory, pairs, ()), v2_kernel))
+
+    ledgers = []
+    for reverse in (False, True):
+        root = tmp_path / str(reverse)
+        root.mkdir()
+        manifest, kwargs = _release(root, monkeypatch)
+        manifest["arena_a"] = dict(selected=[])
+        monkeypatch.setattr(census, "_prepare_plans", prepare)
+        result = census.run_v2_one_shot_census(**kwargs)
+        events = _events(kwargs)
+        assert result["b_status"] == "COMPLETED", events[-1]
+        totals = result["arena_b"]
+        assert totals["opportunities_total"] == totals["distinct_witnesses"] == 1
+        # The worker already identifies 1 + 1 and 1 + (id 1) as the same target.
+        assert sum(e.get("rejection_reason") == "TARGET_ALREADY_SETTLED" for e in events) == 1
+        assert totals["secondary_ladder_variants"] == len(_EQUALITY_CUTS) - 2
+        ledgers.append(next(e for e in events if e["record_type"] == "semantic_ledger"
+                            and e["phase"] == "arena_b"))
+    assert ledgers[0] == ledgers[1]
+
+
+def test_v2_nat_positions_without_signature_reflection(v2_planned_pairs, monkeypatch):
+    demand = v2_planned_pairs[0].target
+    monkeypatch.setattr(formal, "_constant_signature", lambda *_: None)
+
+    def shape(term):
+        return formal._threshold_shape(replace(demand, claim=f"∀ x : Nat, {term}"))
+
+    for op in ("=", "≠", "≤", "<", "≥", ">"):
+        assert shape(f"Nat.succ x {op} List.length [true, false]") == shape(f"Nat.succ x {op} 2")
+    for term in ("x + {}", "x <<< {}", "Nat.gcd x {}", "max x {}", "min x {}",
+                 "if x = 3 then {} else x", "Nat.ble x {}"):
+        literal = term.format("2")
+        closed = term.format("(List.length [true, false])")
+        assert shape(f"({literal}) = ({literal})") == shape(f"({closed}) = ({literal})")
+    assert shape("Nat.add 1 = Nat.add x") != shape("Nat.mul 1 = Nat.add x")
+
+
+def test_v2_arithmetic_thresholds_preserve_indices_and_open_terms(v2_planned_pairs):
+    a = v2_planned_pairs[0].source
 
     def shape(domain, expr):
         return formal._threshold_shape(replace(a, claim=f"∀ x : {domain}, x = x ∧ 0 ≤ ({expr})"))
