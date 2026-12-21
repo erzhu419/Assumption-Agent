@@ -990,12 +990,13 @@ def test_k3_one_selector_sees_no_labels_and_handles_negative_controls(experiment
         trial = k3._Trial(group.arena, int(group.group_id[-1]))
         views.clear()
         assert k3.verify_link_dependence(group.arms[k3._FULL], trial)
-        assert len(views) == 10
-        for offset in (0, 5):
-            live, *invalid = views[offset:offset + 5]
+        assert len(views) == 15
+        assert views[:10:2] == views[1:10:2]  # Full and masked see the same five offers.
+        for block, expected in ((views[:10:2], 1), (views[10:], 0)):
+            live, *invalid = block
             assert live.usable_negative_link
             assert invalid == [replace(live, usable_negative_link=None)] * 4
-            assert select(live) == int(offset == 0)
+            assert select(live) == expected
             assert all(select(view) == 0 for view in invalid)
 
     trial = k3._Trial("A", 0)
@@ -1007,6 +1008,55 @@ def test_k3_one_selector_sees_no_labels_and_handles_negative_controls(experiment
     full, flat, masked = views
     assert full == flat and full.usable_negative_link
     assert masked == replace(full, usable_negative_link=None)
+
+
+def test_k3_link_check_replays_each_offer_on_fresh_paid_ledgers(experiment, monkeypatch):
+    trial = k3._Trial("A", 0)
+    arms = experiment.groups[0].arms
+    train = k3._train
+    ledgers = {}
+
+    def observe(trial, guard, evidence, arm, work, *, link_condition_override):
+        assert not work.receipts and work.budget == arms[arm].budget
+        ledgers[arm, link_condition_override] = work
+        result = train(trial, guard, evidence, arm, work, link_condition_override=link_condition_override)
+        expected = arms[k3._FULL if link_condition_override == "present" else k3._MASK]
+        assert result == (expected.queries, expected.decisions, expected.link_id, expected.engine_trace)
+        assert work.receipts == expected.receipts[:len(work.receipts)]
+        assert work.breakdown["probe"] == 4
+        return result
+
+    monkeypatch.setattr(k3, "_train", observe)
+    assert k3.verify_link_dependence(arms[k3._FULL], trial)
+    conditions = ("present", "absent", "stale", "wrong_scope", "shuffled")
+    assert set(ledgers) == {(arm, condition) for arm in (k3._FULL, k3._MASK) for condition in conditions}
+    assert len(set(ledgers.values())) == 10
+
+
+@pytest.mark.parametrize("discard_return", (False, True), ids=("bypass", "discard-return"))
+def test_k3_rejects_arm_routing_at_online_dispatch(experiment, monkeypatch, discard_return):
+    def route_by_arm(arm, view):
+        if arm == k3._OPEN:
+            return k3._open_schedule(view)
+        if discard_return:
+            k3.select_round2_query(view)
+        return int(arm in (k3._FULL, k3._FLAT))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(k3, "_dispatch_round2", route_by_arm)
+        routed = k3.run_k3_synthetic()
+        for group in experiment.groups:
+            assert k3.verify_causal_trace(group) is False
+
+    assert routed.causal_chain_verified is False
+    assert {g.group_id for g in routed.groups} == {
+        "synthetic/A/0", "synthetic/A/1", "synthetic/B/0", "synthetic/B/1"}
+    for group, original in zip(routed.groups, experiment.groups, strict=True):
+        assert group.arms == original.arms and group.open_loop_invariance_verified
+        assert group.trace == replace(original.trace, link_dependence_verified=False)
+        assert group.trace.link_dependence_verified is False
+        assert group.trace.causal_chain_verified is False
+        assert k3.verify_causal_trace(group) is False
 
 
 @pytest.mark.parametrize("index", (0, 1))

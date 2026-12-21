@@ -485,6 +485,21 @@ def _needs_extension(arena, observed):
     return len(set(observed)) >= 3
 
 
+def _link_offer(checked: CheckedLink, condition: str) -> CheckedLink | None:
+    """Vary only the offer, leaving the verified frontier intact."""
+    if condition == "present":
+        return checked
+    if condition == "absent":
+        return None
+    if condition == "stale":
+        return replace(checked, live=False)
+    if condition == "wrong_scope":
+        return replace(checked, target_claim="other")
+    if condition == "shuffled":
+        return replace(checked, map_receipt="unrelated")
+    raise ValueError("unknown link condition")
+
+
 def _gate(menu, first, transition, checked, offered):
     """Expose only an exact live match to the verifier's current frontier."""
     usable = None
@@ -515,6 +530,10 @@ def _select_withheld(view: RedactedDiscoveryView):
 def _open_schedule(view: Round2View):
     """The precommitted first menu slot, regardless of certified access."""
     return 0
+
+
+def _dispatch_round2(arm, view: Round2View) -> int:
+    return _open_schedule(view) if arm == _OPEN else select_round2_query(view)
 
 
 def _alternative(arm, trial, evidence, pair, first, work):
@@ -617,7 +636,8 @@ def _read_round2(checkpoint, second, work):
     return Decision(_FIT, () if second.value is None else (_Q1,), summary, fitted)
 
 
-def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True):
+def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True,
+           link_condition_override: str | None = None):
     if arm == _REFIT:
         # Pay the entire collection invoice, including the adaptive policy,
         # without carrying that policy or its training archive into the fit.
@@ -658,9 +678,13 @@ def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True):
         if arm == _HIDE:
             slot = _select_withheld(RedactedDiscoveryView(first.query_id, trial.menu))
         else:
-            offered = None if arm == _MASK or (arm == _OPEN and not open_access) else checked
+            condition = link_condition_override
+            if condition is None:
+                masked = arm == _MASK or (arm == _OPEN and not open_access)
+                condition = "absent" if masked else "present"
+            offered = _link_offer(checked, condition)
             view = _gate(trial.menu, first, evidence.transition, checked, offered)
-            slot = _open_schedule(view) if arm == _OPEN else select_round2_query(view)
+            slot = _dispatch_round2(arm, view)
     else:
         slot, link = _alternative(arm, trial, evidence, pair, first, work)
     name = trial.menu[slot]
@@ -738,29 +762,41 @@ def _evaluate(trial, guard, policy, work):
 
 
 def verify_link_dependence(full, trial, audit=None):
-    """Cross the actual selector with five offers on each of two fixed histories."""
+    """Check the paid Round-2 probe under each offer for each fixed arm."""
     if audit is None:
         audit = WorkLedger(full.budget)
     receipt = next(e.observation.receipt for e in full.engine_trace if e.action.op == "REUSE_WITNESS")
     checked = CheckedLink(receipt.claim_id, receipt.witness_id, receipt.receipt_id, cached=True)
     if not receipt.verified or checked.map_receipt != full.link_id:
         return False
-    offers = {
-        "present": checked, "absent": None, "stale": replace(checked, live=False),
-        "wrong_scope": replace(checked, target_claim="other"),
-        "shuffled": replace(checked, map_receipt="unrelated"),
-    }
+    guard = trial.partition()
+    evidence = _discover(trial, guard, full.budget)
+    if evidence.transition != full.transition:
+        return False
+
+    valid = True
+    for condition in _LINK_CONDITIONS:
+        audit.charge("policy_update", detail=f"paired link test {condition}")
+        expected = trial.menu[1 if condition == "present" else 0]
+        for arm in (_FULL, _MASK):
+            work = WorkLedger(full.budget)
+            queries, _, link, events = _train(trial, guard, evidence, arm, work,
+                                              link_condition_override=condition)
+            if (queries[0] != full.queries[0] or link != full.link_id
+                    or events[:-1] != full.engine_trace[:-1]
+                    or queries[1].query_id != expected or events[-1].action.probe_slot != expected):
+                valid = False
+
     # An affine first response / binary conflict requires no extension, even
     # with access. The selector receives neither condition nor history label.
     control = (1, 3, 5) if trial.arena == "A" else (1, 2)
-    first = full.queries[0]
-    decisions = []
-    for history in (first, replace(first, value=tuple(map(Fraction, control)))):
-        for condition in _LINK_CONDITIONS:
-            audit.charge("policy_update", detail=f"paired link test {condition}")
-            view = _gate(trial.menu, history, full.transition, checked, offers[condition])
-            decisions.append(select_round2_query(view))
-    return decisions == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    history = replace(full.queries[0], value=tuple(map(Fraction, control)))
+    for condition in _LINK_CONDITIONS:
+        audit.charge("policy_update", detail=f"paired link test {condition}")
+        view = _gate(trial.menu, history, full.transition, checked, _link_offer(checked, condition))
+        if select_round2_query(view) != 0:
+            valid = False
+    return valid
 
 
 def _expected_checkpoint(arena, world):
