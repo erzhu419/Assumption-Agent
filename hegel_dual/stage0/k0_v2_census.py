@@ -601,6 +601,9 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
                 previous = None
             if previous and lag_predecessors is not None:
                 lag_predecessors[identity] = previous[0]
+                if (isinstance(lag_predecessors, panel.LagPredecessors) and day is not None
+                        and previous[0][-1] + 1 < identity[-1]):
+                    lag_predecessors.calendar_days[previous[0], identity] = (previous[2].isoformat(), key[1])
         if phase == "identities":
             projection.append(identity)
             continue

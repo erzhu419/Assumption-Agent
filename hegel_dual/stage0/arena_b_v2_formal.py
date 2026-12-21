@@ -812,14 +812,17 @@ def _closed_expr(expr, depth=0):
     return next(_loose_bvars(expr, depth), None) is None
 
 
-def _constant_signature(name, imports):
+def _constant_signature(name, imports, levels=()):
     """Ask the proof-free worker for the type of a bare constant, with no client operands."""
     if not re.fullmatch(r"[\w.']+", name):
         return None
     # The first implicit argument of Eq is the exact inferred type. The
     # worker caches this declaration-only query in its proper import session.
+    # Use the occurrence's actual universes when classifying Sort 0 positions.
+    suffix = ".{" + ",".join(str(_level_source(u)) for u in levels) + "}" if levels else ""
+    term = f"(@_root_.{name}{suffix})"
     try:
-        reflected = maps.canonical_batteries_claim(f"@Eq _ (@{name}) (@{name})", imports)
+        reflected = maps.canonical_batteries_claim(f"@Eq _ {term} {term}", imports)
     except ValueError:
         return None
     _, head, _, args = _expr_spine(reflected)
@@ -1527,83 +1530,189 @@ class _OutsideCertifiedFragment(ValueError):
     """No separation certificate is defined for this endpoint."""
 
 
-def _validate_prenex_endpoints(mapping, session, *, allow_custom=False):
-    """Check the entire scoped expression before permitting separation credit."""
+class _UnsupportedQuantifier(ValueError):
+    """Structural abstention takes precedence even with a constructive reverse."""
+
+
+_FORBIDDEN_DICTIONARIES = frozenset({
+    "LE", "LT", "OfNat", "LE.mk", "LT.mk", "OfNat.mk", "LE.opposite", "LT.opposite",
+})
+
+
+def _rebind_expr(expr, argument=None, *, lift=0, depth=0):
+    """Instantiate the innermost free binder, or lift free indices into a larger scope."""
+    if "Lean.Expr.bvar" not in expr:
+        return expr
+    tag, *fields = _split(_strip(expr))
+    if tag == "Lean.Expr.bvar":
+        index = int(fields[0])
+        if index < depth:
+            return expr
+        if argument is not None and index == depth:
+            return _rebind_expr(argument, lift=depth)
+        return f"(Lean.Expr.bvar {index + lift - int(argument is not None)})"
+    # Only the body sees an extra binder. Preserve every other field verbatim.
+    body = {"Lean.Expr.forallE": 2, "Lean.Expr.lam": 2, "Lean.Expr.letE": 3}.get(tag)
+    for i, field in enumerate(fields):
+        if field.startswith("(Lean.Expr."):
+            fields[i] = _rebind_expr(field, argument, lift=lift, depth=depth + (i == body))
+    return f"({tag} {' '.join(fields)})"
+
+
+def _validate_certified_formula(expr):
+    tag, name, _, args = _expr_spine(expr)
+    if (tag != "Lean.Expr.forallE" and name not in _CERTIFIED_ATOMS
+            and _CONNECTIVES.get(name) != len(args)):
+        raise _OutsideCertifiedFragment("uncertified predicate")
+
+
+def _check_standard_dictionaries(expr, imports, session, *, allow_custom=False):
+    """Audit each actual parameter and result in its enclosing kernel telescope."""
     def telescope(scope):
         return tuple((f"v{i}", _scalar_source(d, i)) for i, d in enumerate(scope))
 
     def is_proposition(domain, scope):
-        # The inferred type argument of Eq gives the sort of the domain.
-        # Closing over earlier locals preserves Prop by impredicativity,
-        # even for open predicates, reducible aliases and dependent indices.
+        # Closing over earlier locals preserves Prop by impredicativity.
         term = _close(telescope(scope), _scalar_source(domain, len(scope)))
-        probe = session.canonical(mapping.imports, f"({term}) = ({term})")
+        probe = session.canonical(imports, f"({term}) = ({term})")
         if probe:
             _, head, _, args = _expr_spine(probe)
             if head == "Eq" and len(args) == 3:
                 tag, _, fields, _ = _expr_spine(args[0])
                 if tag == "Lean.Expr.sort":
                     return _level_source(fields[0]) == 0
-        raise ValueError("unsupported nested quantifier")
+        raise _OutsideCertifiedFragment("unresolved binder domain")
 
-    def check_instance(name, args, scope):
-        if name == "OfNat.ofNat":
-            standard = len(args) == 3 and _kernel_constant(args[2], "instOfNatNat", (args[1],))
-        else:
-            standard = len(args) >= 2 and _kernel_constant(args[1], _NAT_ORDER_INSTANCES[name])
-        if standard:
-            return
-        # Aliases and open type expressions can still reduce to Nat in scope.
-        carrier = _expr_spine(args[0])[1]
-        if carrier == "Nat" or (carrier not in _CONSTRUCTORS and _domains_defeq(
-                mapping.imports, telescope(scope), _scalar_source(args[0], len(scope)), "Nat", session)):
-            raise _OutsideCertifiedFragment("nonstandard Nat instance")
+    def function_type(signature, scope):
+        tag, _, fields, _ = _expr_spine(signature)
+        if tag != "Lean.Expr.forallE":
+            # Reducible function aliases such as DecidableEq Nat need one
+            # kernel eta expansion to expose the next parameter and codomain.
+            typ = _scalar_source(signature, len(scope))
+            eta = f"(fun (g : {typ}) y => @g y)"
+            query = _close(telescope(scope), f"@Eq _ {eta} {eta}")
+            head, args = _predicate_spine(_endpoint_expr(query, imports, session))
+            if head != "Eq" or len(args) != 3:
+                raise _OutsideCertifiedFragment("unresolved function type")
+            outer_tag, _, outer, _ = _expr_spine(args[0])
+            if outer_tag != "Lean.Expr.forallE" or 0 in _loose_bvars(outer[2]):
+                raise _OutsideCertifiedFragment("dependent function alias")
+            tag, _, fields, _ = _expr_spine(_rebind_expr(outer[2], lift=-1))
+            if tag != "Lean.Expr.forallE":
+                raise _OutsideCertifiedFragment("unresolved application")
+        return fields[1], fields[2]
 
-    def visit(expr, scope, *, formula=False, prefix=False):
-        tag, name, fields, args = _expr_spine(expr)
-        # Existentials can be applications of a partially applied predicate
-        # with no binder node at all. Inspect heads as well as implicit arguments.
-        if name in ("Exists", "Sigma", "PSigma", "Subtype"):
-            raise ValueError("unsupported nested quantifier")
-        if not allow_custom:
-            # An indirect consumer need not contain a comparison at all.
-            # Even id applied to a dictionary exposes its type as an implicit
-            # argument. Inspect the whole spine, including binder types.
-            if name in ("LE.mk", "LT.mk", "OfNat.mk", "LE", "LT", "OfNat"):
-                raise _OutsideCertifiedFragment("explicit order or numeral dictionary")
-            if args and (name in _NAT_ORDER_INSTANCES or name == "OfNat.ofNat"):
-                check_instance(name, args, scope)
-        connective = name in _CONNECTIVES and len(args) == _CONNECTIVES[name]
-        prop_equality = (name in ("Eq", "Ne") and len(args) == 3
-                         and _expr_spine(args[0])[0] == "Lean.Expr.sort"
-                         and _level_source(_expr_spine(args[0])[2][0]) == 0)
-        for i, arg in enumerate(args):
-            visit(arg, scope, formula=connective or (prop_equality and i > 0))
+    @lru_cache(maxsize=256)
+    def alias_kind(typ, scope):
+        # A caller and its argument can agree on the same reducible alias,
+        # so checking just one syntactic head on either side is insufficient.
+        if _closed_expr(typ):
+            scope = ()
+        xs = telescope(scope)
+        source = _scalar_source(typ, len(scope))
+        for kind in ("Prop", "LE Nat", "LT Nat"):
+            if _domains_defeq(imports, xs, source, kind, session):
+                return kind
+        # With an opaque index there is no syntactic n or P to certify.
+        intro = "fun" + " _" * len(xs) + " => " if xs else ""
+        for binder, head in (("Nat", "OfNat Nat"), ("Prop", "Decidable")):
+            goal = _close(xs, f"∃ i : {binder}, ({source}) = {head} i")
+            if session.check(imports, goal, intro + "⟨_, rfl⟩"):
+                raise _OutsideCertifiedFragment("unresolved indexed dictionary alias")
+
+    def check_type(node, typ, scope):
+        tag, name, fields, params = _expr_spine(typ)
+        if tag == "Lean.Expr.sort" and _level_source(fields[0]) == 0:
+            _validate_certified_formula(node)
+        elif name == "Decidable" and len(params) == 1:
+            visit(params[0], scope, formula=True)
+        elif name in ("LE", "LT", "OfNat"):
+            carrier = _expr_spine(params[0])[1]
+            if carrier == "Nat" or (carrier not in _CONSTRUCTORS and _domains_defeq(
+                    imports, telescope(scope), _scalar_source(params[0], len(scope)), "Nat", session)):
+                instance = {"LE": "instLENat", "LT": "instLTNat", "OfNat": "instOfNatNat"}[name]
+                if not _kernel_constant(node, instance, params[1:]):
+                    raise _OutsideCertifiedFragment("nonstandard Nat instance")
+        elif name and name not in _CONSTRUCTORS and name not in _CERTIFIED_ATOMS and name not in _CONNECTIVES:
+            kind = alias_kind(typ, scope)
+            if kind == "Prop":
+                _validate_certified_formula(node)
+            elif kind and not _kernel_constant(node, "instLENat" if kind == "LE Nat" else "instLTNat"):
+                raise _OutsideCertifiedFragment("nonstandard Nat instance")
+        elif tag not in ("Lean.Expr.const", "Lean.Expr.forallE", "Lean.Expr.sort"):
+            raise _OutsideCertifiedFragment("unresolved dependent type")
+
+    @lru_cache(maxsize=512)
+    def visit(node, scope, *, formula=False, prefix=False):
+        tag, *fields = _split(_strip(node))
         if tag == "Lean.Expr.forallE":
             domain, body = fields[1:3]
             premise = is_proposition(domain, scope)
-            visit(domain, scope, formula=premise)
             if (premise and 0 in _loose_bvars(body)) or (not premise and not prefix):
-                raise ValueError("unsupported nested quantifier")
+                raise _UnsupportedQuantifier("unsupported nested quantifier")
+            visit(domain, scope, formula=premise)
             visit(body, (*scope, domain), formula=True, prefix=not premise)
             return
         if tag == "Lean.Expr.lam":
             visit(fields[1], scope)
             visit(fields[2], (*scope, fields[1]))
-        elif tag == "Lean.Expr.letE":
-            visit(fields[1], scope)
-            visit(fields[2], scope)
-            visit(fields[3], (*scope, fields[1]))
-        elif tag in ("Lean.Expr.proj", "Lean.Expr.mdata"):
-            metadata = tag == "Lean.Expr.mdata" and not args
-            visit(fields[-1], scope, formula=metadata and formula, prefix=metadata and prefix)
-            if metadata:
+            return
+        if tag == "Lean.Expr.app":
+            # Recurse on the function too, so every partial application and
+            # the bare head are checked before substituting the next operand.
+            fn, arg = fields
+            signature = visit(fn, scope)
+            visit(arg, scope)
+            if allow_custom:
                 return
-        if formula and not allow_custom and not connective and name not in _CERTIFIED_ATOMS:
-            raise _OutsideCertifiedFragment("uncertified predicate")
+            if not signature:
+                raise _OutsideCertifiedFragment("unresolved application head")
+            domain, body = function_type(signature, scope)
+            check_type(arg, domain, scope)
+            typ = _rebind_expr(body, arg)
+        elif tag == "Lean.Expr.const":
+            name = fields[0].removeprefix("`")
+            if name in ("Exists", "Sigma", "PSigma", "Subtype"):
+                raise _UnsupportedQuantifier("unsupported nested quantifier")
+            if allow_custom:
+                return
+            if name in _FORBIDDEN_DICTIONARIES:
+                raise _OutsideCertifiedFragment("explicit order or numeral dictionary")
+            levels = tuple(_split(fields[1][1:-1], ","))
+            typ = _constant_signature(name, imports, levels)
+            if not typ:
+                raise _OutsideCertifiedFragment("unresolved constant signature")
+        elif tag == "Lean.Expr.bvar":
+            if allow_custom:
+                return
+            index = int(fields[0])
+            typ = _rebind_expr(scope[-1 - index], lift=index + 1)
+        elif tag in ("Lean.Expr.lit", "Lean.Expr.sort"):
+            return
+        elif tag == "Lean.Expr.proj" and allow_custom:
+            visit(fields[-1], scope)
+            return
+        else:
+            # The pinned worker eliminates letE and metadata before replay.
+            raise _OutsideCertifiedFragment("unsupported kernel expression")
+        if formula:
+            _validate_certified_formula(node)
+        check_type(node, typ, scope)
+        return typ
 
+    try:
+        visit(expr, (), formula=True, prefix=True)
+    except (_UnsupportedQuantifier, _OutsideCertifiedFragment):
+        raise
+    except (IndexError, TypeError, ValueError, RecursionError) as exc:
+        raise _OutsideCertifiedFragment("unresolved application type") from exc
+
+
+def _validate_prenex_endpoints(mapping, session, *, allow_custom=False):
+    """Check both scoped expressions before permitting separation credit."""
     for prop in (mapping.source, mapping.target):
-        visit(_endpoint_expr(prop, mapping.imports, session), (), formula=True, prefix=True)
+        expr = _endpoint_expr(prop, mapping.imports, session)
+        _check_standard_dictionaries(expr, mapping.imports, session, allow_custom=allow_custom)
 
 
 def _domains_defeq(imports, xs, left, right, session):
@@ -1732,6 +1841,10 @@ def _reverse_facts(body, env, proof, standard_order=None):
 _REVERSE_CANDIDATE_LIMIT = 256
 
 
+class _ReverseBudgetExhausted(ValueError):
+    """The next distinct proof would exceed the per-goal search limit."""
+
+
 def _opaque_introductions(candidates):
     """Enumerate ordered pairs as their later premise becomes available."""
     earlier = []
@@ -1746,8 +1859,8 @@ def _opaque_introductions(candidates):
 
 
 def _reverse_steps(facts, goal, env, standard_order=None, *, nat_antisymmetry=True,
-                   with_steps=False, opaque_intro=False):
-    """Bound distinct terms submitted to Lean, including opaque compositions."""
+                   with_steps=False, opaque_intro=False, assembled=(), submitted=None):
+    """Charge direct, opaque and recursively assembled proofs to one goal."""
     candidates = _reverse_candidates(facts, goal, env, standard_order, nat_antisymmetry)
     if opaque_intro:
         # Interleave single terms and pairs so neither stream can exhaust
@@ -1755,13 +1868,19 @@ def _reverse_steps(facts, goal, env, standard_order=None, *, nat_antisymmetry=Tr
         singles, premises = tee(candidates)
         candidates = (term for batch in zip_longest(singles, _opaque_introductions(premises))
                       for term in batch if term is not None)
-    seen = set()
-    for proof, steps in candidates:
-        if proof in seen:
+    # Canonicalization may permute binders. Suppress duplicate terms within
+    # this spelling, but share the budget across all spellings of the goal.
+    local = set()
+    if submitted is None:
+        submitted = set()
+    for proof, steps in chain(candidates, assembled):
+        if proof in local:
             continue
-        if len(seen) >= _REVERSE_CANDIDATE_LIMIT:
-            raise ValueError("reverse candidate budget exceeded")
-        seen.add(proof)
+        local.add(proof)
+        if proof not in submitted:
+            if len(submitted) >= _REVERSE_CANDIDATE_LIMIT:
+                raise _ReverseBudgetExhausted("reverse candidate budget exceeded")
+            submitted.add(proof)
         yield (proof, steps) if with_steps else proof
 
 
@@ -1925,10 +2044,24 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
         except ValueError:
             return None
 
-    def solve(goal):
+    submitted_per_goal = defaultdict(set)
+
+    def assemble(op, a, b):
+        if op == "∧" and (p := solve(a)) and (q := solve(b)):
+            steps = p[1] + q[1]
+            if steps > 1:
+                raise ValueError("reverse transitivity budget exceeded")
+            yield f"(And.intro {p[0]} {q[0]})", steps
+        if op == "→" and (p := solve(b)):
+            yield f"(fun _ => {p[0]})", p[1]
+
+    def solve(goal, *, root=False):
         op, a, b = _positive_parts(goal, target_order)
-        closed = _close(xs, goal)
+        closed = mapping.target if root else _close(xs, goal)
         implication = f"({mapping.source}) → ({closed})"
+        key = session.canonical(mapping.imports, implication)
+        if not key:
+            raise ValueError("unavailable reverse goal")
         nat_antisymmetry = True
         goal_env = env
         if op == "=":
@@ -1945,23 +2078,14 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
                     goal_env[_strip(term)] = value
         for proof, steps in _reverse_steps(facts, goal, goal_env, target_order,
                                            nat_antisymmetry=nat_antisymmetry, with_steps=True,
-                                           opaque_intro=op is None):
+                                           opaque_intro=op is None, assembled=assemble(op, a, b),
+                                           submitted=submitted_per_goal[key]):
             if session.check(mapping.imports, implication, intro + proof):
                 return proof, steps
-        if op == "∧":
-            if (p := solve(a)) and (q := solve(b)):
-                steps = p[1] + q[1]
-                if steps > 1:
-                    raise ValueError("reverse transitivity budget exceeded")
-                return f"(And.intro {p[0]} {q[0]})", steps
-        if op == "→" and (p := solve(b)):
-            return f"(fun _ => {p[0]})", p[1]
         return None
 
-    if result := solve(target):
-        proof = intro + result[0]
-        if session.check(mapping.imports, f"({mapping.source}) → ({mapping.target})", proof):
-            return proof
+    if result := solve(target, root=True):
+        return intro + result[0]
     return None
 
 
@@ -2242,6 +2366,7 @@ def _admissible_transition_guard(guard, variables, binder_domains):
     excluded = {"Bool", "Bool.true", "Bool.false", "decide", "Decidable.decide", "BEq", "BEq.beq",
                 "List.contains", "List.elem", "List.mem", "List.Mem", "Membership", "Membership.mem",
                 "Function.const", "Or", "And", "Eq", "Ne", "Not", "List.Perm", "Iff", "ite", "dite",
+                *_FORBIDDEN_DICTIONARIES,
                 # Only the fully checked applications below may use these constants.
                 "OfNat.ofNat", *_NAT_ORDER_INSTANCES, *projections}
 
@@ -2250,6 +2375,12 @@ def _admissible_transition_guard(guard, variables, binder_domains):
         # type argument can itself be an application of a lambda.
         if term[0] == "app":
             name = _head(term)
+            if name in _SIZE_INDICES:
+                if len(term[2]) != _SIZE_INDICES[name] + 1:
+                    return True
+                index = term[2][-1]
+                if not ((index[0] == "var" and index[1] in binder_domains) or _guard_numeral(index)):
+                    return True
             if name == "OfNat.ofNat":
                 return not _guard_numeral(term)
             if name in _NAT_ORDER_INSTANCES:
@@ -2267,7 +2398,9 @@ def _admissible_transition_guard(guard, variables, binder_domains):
             return term[1] in excluded or contains_encoding(term[3])
         return _head(term) in excluded
 
-    if any(map(contains_encoding, args)):
+    # Check the original domains before substituting constructors. Projection
+    # indices must also match these domains exactly in operand() above.
+    if any(map(contains_encoding, chain(binder_domains.values(), args))):
         return False
 
     if op == "List.Perm" and len(args) == 3 and len(variables) == 2:
@@ -2359,6 +2492,14 @@ def _replay_transition_ast(candidate, theorem, imports, session):
     binder_domains = {v: d for v, d, prop in binders[:-1] if not prop}
     variables = binder_domains.keys() - subst.keys()
     if not binders or not _admissible_transition_guard(binders[-1][1], variables, binder_domains):
+        return False
+    # Re-elaborate the entire specialized guard in its telescope, preserving
+    # implicit arguments and any dictionary-valued subterm of a domain.
+    xs = tuple((v, _render(d, subst)) for v, d in binder_domains.items() if v in variables)
+    guard = _close(xs, _render(binders[-1][1], subst))
+    try:
+        _check_standard_dictionaries(_endpoint_expr(guard, imports, session), imports, session)
+    except (IndexError, TypeError, ValueError):
         return False
 
     def replay(node, path, drop):

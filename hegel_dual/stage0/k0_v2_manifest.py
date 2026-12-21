@@ -13,12 +13,13 @@ import pwd
 import re
 import secrets
 import stat
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
@@ -60,7 +61,7 @@ POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "ae68461163882d72106730a7f4707466d50cdfe971f76fc7aacafda8a152a3d1"
+SPEC_SHA256 = "ea0a0f93f260f952d0615505df3e66cd35f2177fdaabaf219ef5434d7bdeaf81"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -68,6 +69,7 @@ _PREDICTOR = "frozen zero predictor"
 _LOSS = "min(1, abs(y_scored - f_0(x_scored)) / S_rank)"
 _MISSINGNESS = "post-exclusion records only, eligibility fixed before shuffling, no replacement probes"
 _LAGGED = frozenset(("6", "7", "R1"))
+_CALENDAR_LAGGED = ("7", "R1")
 # Freeze S in the same displayed units as the response. The prospective
 # engineering envelope is independent of all measured extrema.
 NORMALIZATION_SCALES = MappingProxyType({
@@ -142,20 +144,40 @@ def partition_evidence_views(rows, *, excluded_clients=frozenset()) -> dict[str,
     return {K0_C0_WITNESS_VIEW: frozenset(witness), CONFIRMATION_STAT_VIEW: frozenset(confirmation)}
 
 
-def _valid_history_ordinals(rank, buffer, score, *, ordinal_only=False):
-    """Only calendar-lagged units can have interleaved parser ordinals."""
-    if rank == "6" or ordinal_only:
-        return buffer[-1] + 1 == score[-1]
-    return buffer[-1] < score[-1]
+class LagPredecessors(dict[RowIdentity, RowIdentity]):
+    """Keep the two screened dates alongside each interleaved history link."""
+
+    def __init__(self):
+        super().__init__()
+        self.calendar_days: dict[tuple[RowIdentity, RowIdentity], tuple[str, str]] = {}
 
 
-def _blocks(views, excluded_clients, lag_predecessors):
+def _valid_history(buffer, score, source, days):
+    """Replay the same adjacency rule before selection and at writer admission."""
+    if buffer[:4] != score[:4] or buffer[-1] >= score[-1]:
+        return False
+    if buffer[-1] + 1 == score[-1]:
+        return days is None
+    if (buffer[0] not in _CALENDAR_LAGGED or not isinstance(days, (tuple, list))
+            or len(days) != 2 or any(type(d) is not str for d in days)):
+        return False
+    # The roster has already authenticated and strictly ordered each unit's mask.
+    calendar = source.get("eligible_dates", {}).get(buffer[3], [])
+    first, second = days
+    i = bisect_left(calendar, first)
+    return (calendar[i:i+2] == [first, second]
+            and date.fromisoformat(second) - date.fromisoformat(first) == timedelta(days=1))
+
+
+def _blocks(views, excluded_clients, lag_predecessors, *, sources=None, calendar_days=None):
     """Thin consecutive windows on original parser order, before view filtering.
 
     Raw replay supplies exact temporal links across interleaved units and
     missing dates. In an ordinal-only fixture require adjacent row indices.
     """
     confirmation = views[CONFIRMATION_STAT_VIEW]
+    calendar_days = calendar_days or {}
+    sources = sources or {}
     units = defaultdict(list)
     ordered = sorted(confirmation | views[K0_C0_WITNESS_VIEW])
     for (rank, split, client, _), group in groupby(ordered, key=lambda row: row[:4]):
@@ -169,9 +191,9 @@ def _blocks(views, excluded_clients, lag_predecessors):
                 continue
             if stride == 2:
                 buffer, score = block
-                if not _valid_history_ordinals(rank, buffer, score, ordinal_only=lag_predecessors is None):
-                    continue
                 if lag_predecessors is not None and lag_predecessors.get(score) != buffer:
+                    continue
+                if not _valid_history(buffer, score, sources.get(rank, {}), calendar_days.get((buffer, score))):
                     continue
             units[rank, split].append(block)
     return units
@@ -235,16 +257,19 @@ def _alternative_laws():
             for law, weights in prior._LAWS.items()}
 
 
+def _population_scope(rank, split):
+    return dict(project_rank=rank, split=split, view=CONFIRMATION_STAT_VIEW,
+                order="unit_id, parser_row_index", stride=2 if rank in _LAGGED else 1)
+
+
 def _prepare_allocation(bundle, selected, *, arena_a_roster, available, inventory_digest,
-                        m_j=1, cost_plan=_PAID):
+                        calendar_predecessors=None, m_j=1, cost_plan=_PAID):
     """Bind an ordered cohort and the allocation that owns its threshold."""
     j, bundle_id = bundle["j"], bundle["id"]
     rank, split, client = bundle["group"], bundle["split"], bundle["client"]
     n = cost_plan.max_probes
     spec = ARENA_A_V2_SPECS[rank]
-    stride = 2 if rank in _LAGGED else 1
-    scope = dict(project_rank=rank, split=split, view=CONFIRMATION_STAT_VIEW,
-                 order="unit_id, parser_row_index", stride=stride)
+    scope = _population_scope(rank, split)
     ids = [_digest((PROTOCOL_VERSION, scope, block)) for block in selected]
     clients = Counter(block[0][2] for block in selected)
     roles = (["HISTORY_BUFFER_ONLY", "SCORED"] if rank in _LAGGED else ["SCORED"])
@@ -256,8 +281,9 @@ def _prepare_allocation(bundle, selected, *, arena_a_roster, available, inventor
     # Bind the schedule to response-free commitments only. The manifest
     # authenticates response-bearing archive digests separately.
     roster_digest = _digest(arena_a_roster)
+    proofs = {} if calendar_predecessors is None else calendar_predecessors
     commitment = _digest((PROTOCOL_VERSION, j, bundle_id, scope, ids, predictor_digest, loss,
-                          _MISSINGNESS, roster_digest, available, inventory_digest))
+                          _MISSINGNESS, roster_digest, available, inventory_digest, proofs))
     valid = len(selected) == n and n >= prior._POPULATION_SIZE
     checks = {}
     for law in (*prior._LAWS, "finite_population"):
@@ -275,6 +301,7 @@ def _prepare_allocation(bundle, selected, *, arena_a_roster, available, inventor
         represented_clients_in_selected=sorted(clients),
         population_scope=scope, eligible_blocks_available=available,
         eligible_blocks_sha256=inventory_digest, N_eligible=prior._POPULATION_SIZE,
+        calendar_predecessors=proofs,
         block_ids=ids, block_rows={key: [list(r) for r in block]
                                    for key, block in zip(ids, selected, strict=True)},
         block_roles={key: [dict(role=role, identity=list(r))
@@ -307,6 +334,21 @@ def _replay_arena_a_roster(arena_a, *, roster_only=False) -> _ArenaARoster:
             raise ValueError
         sources = {rank: {"bundles": dict(arena_a["sources"][rank]["bundles"])}
                    for rank in selected}
+        for rank in _CALENDAR_LAGGED:
+            source = arena_a["sources"][rank]
+            if "eligible_dates" in source or "eligible_dates_sha256" in source:
+                mask = deepcopy(source["eligible_dates"])
+                _validate_calendar_mask(mask)
+                if source["eligible_dates_sha256"] != _digest(mask):
+                    raise ValueError("calendar mask digest mismatch")
+                sources[rank].update(eligible_dates=mask, eligible_dates_sha256=source["eligible_dates_sha256"])
+                if roster_only and "calendar_predecessors_sha256" in source:
+                    pins = source["calendar_predecessors_sha256"]
+                    if (not isinstance(pins, dict) or not pins or any(
+                            split not in ("D1", "D2", "Eval") or not re.fullmatch("[0-9a-f]{64}", pin)
+                            for split, pin in pins.items())):
+                        raise ValueError("invalid calendar predecessor commitments")
+                    sources[rank]["calendar_predecessors_sha256"] = dict(pins)
         if any(type(client) is not str or not client.strip() or split not in ("D1", "D2", "Cal", "Eval")
                for source in sources.values() for client, split in source["bundles"].items()):
             raise ValueError
@@ -353,17 +395,34 @@ def _prepare_deterministic_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m
             yield identity
 
     views = partition_evidence_views(owned_rows(), excluded_clients=roster.excluded)
-    blocks = _blocks(views, roster.excluded, lag_predecessors)
+    calendar_days = lag_predecessors.calendar_days if isinstance(lag_predecessors, LagPredecessors) else {}
+    blocks = _blocks(views, roster.excluded, lag_predecessors, sources=sources, calendar_days=calendar_days)
     n = cost_plan.max_probes
-    cases = []
+    # Pin the screened block-to-day assignments in the common roster before
+    # deriving any tapes. A different adjacent pair in the same mask cannot
+    # then be substituted by recomputing just the individual case.
+    record = dict(roster.record, sources={rank: dict(source) for rank, source in sources.items()})
+    cohorts = []
     for j in prior._CASES:
         b = roster.statistical[j]
         rank, split = b["group"], b["split"]
         eligible = sorted(blocks[rank, split], key=lambda block: block[0][3:])
-        cases.append(_prepare_allocation(b, eligible[:n], arena_a_roster=roster.record, available=len(eligible),
-                                         inventory_digest=_digest(eligible), m_j=m_j, cost_plan=cost_plan))
+        proofs = {}
+        if rank in _CALENDAR_LAGGED:
+            scope = _population_scope(rank, split)
+            for block in eligible[:n]:
+                if days := calendar_days.get(tuple(block)):
+                    proofs[_digest((PROTOCOL_VERSION, scope, block))] = list(days)
+            if proofs:
+                source = record["sources"][rank]
+                source.setdefault("calendar_predecessors_sha256", {})[split] = _digest(proofs)
+        cohorts.append((b, eligible, proofs))
+    cases = [_prepare_allocation(b, eligible[:n], arena_a_roster=record, available=len(eligible),
+                                 calendar_predecessors=proofs, inventory_digest=_digest(eligible),
+                                 m_j=m_j, cost_plan=cost_plan)
+             for b, eligible, proofs in cohorts]
     return dict(
-        arena_a_roster=roster.record, arena_a_roster_sha256=roster.sha256,
+        arena_a_roster=record, arena_a_roster_sha256=_digest(record),
         evidence_views={view: dict(count=len(records), sha256=_digest(sorted(records)))
                         for view, records in views.items()},
         cases=cases, **_power_terms(cost_plan))
@@ -443,17 +502,21 @@ def _validate_replayed_case(case, cost_plan, roster: _ArenaARoster) -> bytes:
             or len(ids) != cost_plan.max_probes or len(set(ids)) != len(ids)):
         raise ValueError
     selected = [case["block_rows"][key] for key in ids]
-    selected_digest = _digest(selected)
-    if available > 0 and inventory_digest == _digest([]):
-        raise ValueError("empty eligible inventory digest for nonempty cohort")
-    if available == len(selected) and inventory_digest != selected_digest:
+    if available == len(selected) and inventory_digest != _digest(selected):
         raise ValueError("eligible inventory digest mismatch")
-    if available > len(selected) and inventory_digest == selected_digest:
+    if available > len(selected) and any(
+            inventory_digest == _digest(selected[:k]) for k in range(len(selected) + 1)):
         raise ValueError("eligible inventory digest equals strict prefix")
-    owners = roster.record["sources"][rank]["bundles"]
+    source = roster.record["sources"][rank]
+    owners = source["bundles"]
+    proofs = case["calendar_predecessors"]
+    if (not isinstance(proofs, dict)
+            or source.get("calendar_predecessors_sha256", {}).get(split) != (_digest(proofs) if proofs else None)):
+        raise ValueError
+    required_proofs = set()
     seen = set()
     last_index = {}
-    for block in selected:
+    for key, block in zip(ids, selected, strict=True):
         if len(block) != (2 if rank in _LAGGED else 1):
             raise ValueError
         for row in block:
@@ -465,12 +528,17 @@ def _validate_replayed_case(case, cost_plan, roster: _ArenaARoster) -> bytes:
                 raise ValueError
             seen.add(row[4])
             last_index[owner] = row[4]
-        if rank in _LAGGED and not _valid_history_ordinals(rank, *block):
-            raise ValueError
-    if selected != sorted(selected, key=lambda block: block[0][3:]):
+        if rank in _LAGGED:
+            days = proofs.get(key)
+            if not _valid_history(*block, source, days):
+                raise ValueError("invalid confirmation history")
+            if days is not None:
+                required_proofs.add(key)
+    if proofs.keys() != required_proofs or selected != sorted(selected, key=lambda block: block[0][3:]):
         raise ValueError
     allocation = _prepare_allocation(bundle, selected, arena_a_roster=roster.record,
-                                     available=available, inventory_digest=inventory_digest)
+                                     calendar_predecessors=proofs, available=available,
+                                     inventory_digest=inventory_digest)
     snapshot = canonical_json(case)
     if (allocation["status"] != "PASS"
             or canonical_json(_finalize_allocation(allocation, entropy)) != snapshot):
@@ -482,14 +550,16 @@ class _V2Ownership(NamedTuple):
     parser_rows: frozenset[tuple[str, int]]
     client_splits: Mapping[tuple[str, str], str]
     bundle_ids: frozenset[str]
+    eligible_digests: frozenset[str]
     entropy: str
     arena_a_roster_sha256: str
 
 
 def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_ids=(),
-                           entropy=None, arena_a_roster_sha256=None) -> _V2Ownership:
+                           eligible_digests=(), entropy=None, arena_a_roster_sha256=None) -> _V2Ownership:
     """Extend detached ownership records with complete authenticated parent cases."""
     rows, splits, bundles = set(parser_rows), dict(client_splits), set(bundle_ids)
+    inventories = set(eligible_digests)
 
     def claim(rank, client, split):
         if splits.setdefault((rank, client), split) != split:
@@ -508,6 +578,9 @@ def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_id
         if case["bundle_id"] in bundles:
             raise ValueError("repeated v2 allocation bundle")
         bundles.add(case["bundle_id"])
+        if case["eligible_blocks_sha256"] in inventories:
+            raise ValueError("repeated v2 eligible inventory digest")
+        inventories.add(case["eligible_blocks_sha256"])
         for client in (case["nominal_bundle_client_id"], *case["represented_clients_in_selected"]):
             claim(case["project_rank"], client, case["split"])
         for block in case["block_rows"].values():
@@ -517,7 +590,7 @@ def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_id
                     raise ValueError("repeated v2 parser row")
                 rows.add((rank, index))
     return _V2Ownership(frozenset(rows), MappingProxyType(splits), frozenset(bundles),
-                        entropy, arena_a_roster_sha256)
+                        frozenset(inventories), entropy, arena_a_roster_sha256)
 
 
 def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple[
@@ -545,8 +618,7 @@ def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple
         audit = json.loads(snapshot)
         witness = audit["evidence_views"][K0_C0_WITNESS_VIEW]
         confirmation = audit["evidence_views"][CONFIRMATION_STAT_VIEW]
-        if (witness["count"] > 0 and confirmation["count"] > 0
-                and witness["sha256"] == confirmation["sha256"]):
+        if witness["count"] > 0 and witness["sha256"] == confirmation["sha256"]:
             raise ValueError("identical commitments for disjoint nonempty evidence views")
         terms = _power_terms(_PAID)
         if (audit["verdict"] != "PASS" or audit["randomization_mode"] != INDEPENDENT_ENTROPY_COMMITTED
@@ -568,13 +640,20 @@ def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple
         # buffers. Even the unselected eligible blocks need rows in this view.
         eligible_rows = sum(case["eligible_blocks_available"] * case["population_scope"]["stride"]
                             for case in audit["cases"])
-        if count == 0 or count < max(len(ownership.parser_rows), eligible_rows):
-            raise ValueError
-        if count == len(ownership.parser_rows):
-            rows = sorted(row for case in audit["cases"] for block in case["block_rows"].values()
-                          for row in block)
-            if confirmation["sha256"] != _digest(rows):
-                raise ValueError
+        # Ownership replay has already established uniqueness of the selected rows.
+        case_rows = [sorted(row for block in case["block_rows"].values() for row in block)
+                     for case in audit["cases"]]
+        selected = sorted(row for group in case_rows for row in group)
+        if (count == 0 or count < max(len(selected), eligible_rows)
+                or (count == len(selected)) != (confirmation["sha256"] == _digest(selected))):
+            raise ValueError("inconsistent confirmation inventory")
+        n, digest = witness["count"], witness["sha256"]
+        if n == 1 and any(digest == _digest([row]) for row in selected):
+            raise ValueError("confirmation row committed as witness")
+        if 1 < n <= len(selected) and (
+                digest in (_digest(selected[:n]), _digest(selected[-n:]))
+                or any(digest == _digest(group) for group in case_rows)):
+            raise ValueError("confirmation subset committed as witness")
         return snapshot, MappingProxyType(schedules), ownership
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise ValueError("invalid v2 schedule audit") from exc
@@ -582,7 +661,11 @@ def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple
 
 def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
                           lag_predecessors=None, randomization_entropy_hex: str | None = None) -> dict:
-    """Replay all 20 allocations. Without independent entropy the plan is descriptive."""
+    """Replay all 20 allocations. Without independent entropy the plan is descriptive.
+
+    Pass LagPredecessors populated by _row_identities to retain screened
+    calendar evidence. Plain identity mappings require consecutive ordinals.
+    """
     if randomization_entropy_hex is not None:
         _validate_entropy(randomization_entropy_hex)
     plan = _prepare_deterministic_plan(cost_plan, arena_a=arena_a, rows=rows, m_j=m_j,
@@ -909,6 +992,16 @@ def verify_release_authorization(path, git_head, manifest_sha256, tier1_report_s
         git_head, manifest_sha256, tier1_report_sha256)
 
 
+def _validate_calendar_mask(mask):
+    if not isinstance(mask, dict) or not mask:
+        raise ValueError("invalid eligibility mask units")
+    for unit, days in mask.items():
+        if (type(unit) is not str or not unit or not isinstance(days, list) or not days
+                or days != sorted(set(days))
+                or any(type(d) is not str or date.fromisoformat(d).isoformat() != d for d in days)):
+            raise ValueError("invalid eligibility day")
+
+
 def _eligibility_payload(arena_a, masks, screening_digest):
     """Bind only the three screened calendar projections and their provenance."""
     if not isinstance(masks, dict) or masks.keys() != set(_CALENDAR_RANKS):
@@ -921,13 +1014,9 @@ def _eligibility_payload(arena_a, masks, screening_digest):
         if (not receipts or len(archives[rank]) != len(receipts)
                 or not all(re.fullmatch("[0-9a-f]{64}", r["sha256"]) for r in receipts)):
             raise ValueError("invalid eligibility archive receipts")
-        if not isinstance(mask, dict) or not mask or len(mask) != source["units"]:
+        _validate_calendar_mask(mask)
+        if len(mask) != source["units"]:
             raise ValueError("invalid eligibility mask units")
-        for unit, days in mask.items():
-            if (not unit or not isinstance(days, list) or not days
-                    or days != sorted(set(days))
-                    or any(date.fromisoformat(d).isoformat() != d for d in days)):
-                raise ValueError("invalid eligibility day")
         rows = sum(map(len, mask.values()))
         if rows != source["rows"] or rows != sum(s["rows"] for s in source["splits"].values()):
             raise ValueError("eligibility mask count mismatch")
@@ -1060,7 +1149,7 @@ def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str
         b["member_sha256"] = members
     b["exposed_m0_targets"] = sorted(_exposed_m0_targets())
     b["exposed_m0_targets_sha256"] = _digest(b["exposed_m0_targets"])
-    predecessors = {}
+    predecessors = LagPredecessors()
     rows = tuple(_row_identities(INPUT_ROOT, a, lag_predecessors=predecessors))
     plan = _prepare_deterministic_plan(arena_a=a, rows=rows, lag_predecessors=predecessors)
     # Keep archive pins out of both tapes. Bind the complete assignment here,
