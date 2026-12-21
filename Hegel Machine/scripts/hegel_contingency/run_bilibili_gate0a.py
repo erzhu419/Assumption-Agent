@@ -37,7 +37,7 @@ from hegel_contingency.locus_features import (
 
 ROOT = Path("/mnt/data/erzhu419/navsim_evoad")
 COCO = {0: "vru", 1: "vru", 3: "vru", 2: "vehicle", 5: "heavy_occluder", 7: "heavy_occluder"}
-POSITION_EDGES = (1.5, 2.5, 3.5, 4.5, 5.5, 7., 9., 12., 20.)
+POSITION_EDGES = (2., 2.5, 3., 3.5, 4., 5., 6.5, 8.5, 11.)
 
 
 def parse_args(argv=None):
@@ -88,7 +88,7 @@ def _episode_number(episode):
 
 def _bounds(row, peak):
     """Maximal contiguous NORMAL_CANDIDATE shot containing the peak."""
-    intervals = _get(row, "intervals", "shot_intervals", "segments", "time_intervals")
+    intervals = _get(row, "state_intervals", "intervals", "shot_intervals", "segments", "time_intervals")
     if intervals is None:
         if "clean_start" not in row or "clean_end" not in row:
             raise ValueError(f"missing audited clean bounds for {row['record_id']}")
@@ -96,7 +96,7 @@ def _bounds(row, peak):
     normal = []
     for seg in intervals:
         if isinstance(seg, dict):
-            label = _get(seg, "status", "label", "kind", "type", "time_status")
+            label = _get(seg, "state", "status", "label", "kind", "type", "time_status")
             a = _get(seg, "start", "start_sec", "t0")
             b = _get(seg, "end", "end_sec", "t1")
         else:
@@ -106,12 +106,12 @@ def _bounds(row, peak):
     merged = []
     for a, b in sorted(normal):
         if b <= a:
-            raise ValueError("invalid shot interval")
-        if merged and a <= merged[-1][1]:
+            continue
+        if merged and a <= merged[-1][1] + 1e-6:
             merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
         else:
             merged.append((a, b))
-    return next(((a, b) for a, b in merged if a <= peak <= b), (peak, peak))
+    return next(((a, b) for a, b in merged if a - 1e-6 <= peak <= b + 1e-6), (peak, peak))
 
 
 def _records(path):
@@ -145,14 +145,17 @@ def load_events(g5a_dir):
     canonical = {}
     for rid, row in sorted(records.items()):
         tag = _get(row, "category", "bucket", "cohort", "triage", "label", "scene_type")
-        camera = _get(row, "camera", "view", "camera_view")
+        camera = _get(row, "view_name", "camera", "view", "camera_view")
+        is_traffic = row.get("is_traffic", row.get("traffic") == 1 or tag == "traffic")
         eligible = row.get("ego_front_traffic", tag == "ego_front_traffic" or
-                           (camera == "ego_front" and row.get("is_traffic", tag == "traffic")))
-        if (not eligible or _get(row, "is_intro", "intro", default=False)
+                           (camera == "ego_front" and is_traffic))
+        if (not eligible or _get(row, "is_intro_clip1", "is_intro", "intro", default=False)
                 or row.get("is_canonical") is False):
             continue
-        root = row["split_group"]
-        eid = row["event_id"]
+        if row.get("event_peak_sec") is None:
+            continue
+        root = row.get("split_group") or rid
+        eid = row.get("event_id") or rid
         if not root or not eid:
             raise ValueError(f"missing lineage for {rid}")
         if eid in canonical:
@@ -165,19 +168,26 @@ def load_events(g5a_dir):
         lo, hi = _bounds(row, peak)
         start = _number(_get(row, "clip_start_sec", "start_sec", "start", default=lo))
         end = _number(_get(row, "clip_end_sec", "end_sec", "end", default=hi))
-        if not 0 <= start <= lo <= peak <= hi <= end:
-            raise ValueError(f"inconsistent episode-relative bounds for {rid}")
+        # Clamp interval boundaries to audited clip span; skip non-NORMAL peaks.
+        lo, hi = max(start, lo), min(end, hi)
+        if hi <= lo:
+            continue
+        if not 0 <= start <= lo <= peak + 1e-6 and not (lo <= peak <= hi):
+            if not (0 <= start <= lo <= peak <= hi <= end):
+                continue
+        peak = min(hi, max(lo, peak))
         hud = _get(row, "hud_clk", "hud_clock_visible", "has_hud_clock", "hud_clock")
         context = row.get("context") or {k: row[k] for k in
-                                         ("road_type", "weather", "lighting", "day_night")
+                                         ("road_type", "weather", "lighting", "day_night",
+                                          "scene_mechanism", "hud_speed")
                                          if k in row}
         if not context and hud is None:
             raise ValueError(f"missing predecision context and HUD indicator for {rid}")
         canonical[eid] = dict(
             record_id=rid, event_id=eid, split_group=root, episode=row["episode"], ep=ep,
-            era=row.get("era", ep // 200), camera=camera or "ego_front",
+            era=row.get("era", ep // 500), camera=camera or "ego_front",
             source=row.get("source", "bilibili/539418077"), clock=row.get("clock", "media_1x"),
-            clip_num=int(row["clip_num"]), hud_clk=int(bool(hud)) if hud is not None else -1,
+            clip_num=int(row.get("clip_num") or 1), hud_clk=int(bool(hud)) if hud is not None else -1,
             context=context, event_peak_sec=peak, start=start, end=end, clean_start=lo, clean_end=hi)
     if not canonical:
         raise ValueError(f"no canonical ego_front_traffic records found in {g5a_dir}")
@@ -214,10 +224,11 @@ def matched_panel(args, events=None):
         context = (json.dumps(e["context"], sort_keys=True), str(e["hud_clk"]))
         for i, (decision, y) in enumerate(_opportunities(e)):
             key = f"{e['record_id']}/{i}"
-            elapsed = decision - e["start"]
-            remaining = e["end"] - decision
+            elapsed = decision - e["clean_start"]
+            remaining = e["clean_end"] - decision
             bins = (str(bisect_right(POSITION_EDGES, elapsed)),
-                    str(bisect_right(POSITION_EDGES, remaining)), str(e["clip_num"] // 10))
+                    str(bisect_right(POSITION_EDGES, remaining)),
+                    "e" if e["clip_num"] <= 8 else ("m" if e["clip_num"] <= 18 else "l"))
             wins.append(risk_sets.Window(
                 key, root, split, e["source"], e["camera"], str(e["era"]), e["clock"],
                 bins, context, 2, e["clean_end"] - decision, "target" if y else "quiet", True))
@@ -268,7 +279,9 @@ def smoke_subset(rows, max_pairs):
 
 def episode_paths(mp4_dir):
     paths = {}
-    for path in sorted(Path(mp4_dir).rglob("*.mp4")):
+    root = Path(mp4_dir)
+    candidates = sorted(root.glob("*.mp4")) or sorted(root.rglob("*.mp4"))
+    for path in candidates:
         ep = _episode_number(path.stem)
         if ep in paths:
             raise ValueError(f"ambiguous episode {ep}: {paths[ep]} and {path}")

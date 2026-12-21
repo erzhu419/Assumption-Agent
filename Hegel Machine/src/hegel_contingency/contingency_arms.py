@@ -28,6 +28,9 @@ from .lattice import (
     BASE, GRID, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary, OccluderBox,
     PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
 )
+from .locus_features import (
+    B3ResidualModel, extract_causal_locus_tensor, track_s_history_to_frames,
+)
 from .receipts import CommandReceipt, canonical_digest
 from .track_s import (
     DT, FrontPriorModel, PolicyWorkerServer, TrackSConfig, TrackSContingencyExecutor,
@@ -179,12 +182,18 @@ def _retrieval_prior(f):
 
 
 class _ResidualPrior:
-    """Standardized linear residual on the frozen B3 logit, evaluated locally."""
+    """B3 residual prior supporting both legacy linear JSON and b3-residual/1 exports."""
 
     def __init__(self, path):
         assert_no_forbidden_eval_path(path)
-        model = decode_msg(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
+        model = decode_msg(text)
         self.digest = canonical_digest(model)
+        if model.get("schema") == "b3-residual/1":
+            self._locus_model = B3ResidualModel.from_json(text)
+            self.names = ()
+            return
+        self._locus_model = None
         weights = model.get("weights", model.get("coef"))
         if isinstance(weights, dict):
             self.names = tuple(weights)
@@ -201,7 +210,16 @@ class _ResidualPrior:
                 or np.any(self.scale <= 0)):
             raise ValueError("invalid B3 residual model")
 
-    def score(self, features):
+    def score(self, features, history=()):
+        if self._locus_model is not None:
+            if not history:
+                raise ValueError("b3-residual/1 prior requires causal front history")
+            # Sample 10 Hz (every 2nd 20 Hz tick) ending at the current tick, padding warmup with earliest.
+            sampled = history[::-2][:16][::-1]
+            if len(sampled) < 16:
+                sampled = [sampled[0]] * (16 - len(sampled)) + list(sampled)
+            frames = track_s_history_to_frames(sampled)
+            return float(self._locus_model.score(extract_causal_locus_tensor(frames)))
         try:
             x = np.array([features[key] for key in self.names])
         except KeyError as exc:
@@ -310,6 +328,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             guard=asdict(self.guard) if self.guard else None, follower_tail=follower_tail,
             model=self.model.digest if self.model else None))
         self.active_region = self.previous = self.preparation = None
+        self._front_history = []
         self._clear_telemetry()
 
     def _clear_telemetry(self):
@@ -332,7 +351,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return _sim_prior(features)
         if self.arm == "Bretrieval":
             return _retrieval_prior(features)
-        return self.model.score(features) if self.model else features["b3_score"]
+        return self.model.score(features, self._front_history) if self.model else features["b3_score"]
 
     def _heuristic(self, obs, features):
         cue = bool(features["occluder"] or any(c["kind"] == "occluder" for c in obs.front_cues))
@@ -403,6 +422,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                     controller_memory_digest=controller_memory_digest)
         obs = observation
         self._clear_telemetry()
+        self._front_history.append({
+            "visible_front_tracks": [dict(t) for t in obs.visible_front_tracks],
+            "front_cues": [dict(c) for c in obs.front_cues],
+        })
+        if len(self._front_history) > 32:
+            self._front_history.pop(0)
         features, ttc = _features(obs)
         self.front_prior_score = self._prior(features)
         self.rear_min_gap_m = self._rear_gap(obs)

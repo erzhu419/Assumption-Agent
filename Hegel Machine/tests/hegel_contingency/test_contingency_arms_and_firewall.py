@@ -449,6 +449,29 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(arm["certification"]["exposure_bound"]["n_coupling_failures"], 1)
         self.assertIn("b5_retention", arm["certification"]["failed_gates"])
 
+    def test_gate0a_b3_residual_schema_bridge_to_g6(self):
+        from tempfile import TemporaryDirectory
+        import numpy as np
+        from hegel_contingency.locus_features import B3ResidualModel, B3RuleSpec, temporal_features
+        from hegel_contingency.contingency_arms import UnifiedPolicyWorkerServer
+
+        dim = len(temporal_features(np.zeros((16, 6, 24))))
+        model = B3ResidualModel(B3RuleSpec(), "temporal_residual", 1.0, 0.2,
+                                np.zeros(dim, dtype=float), 1.0, "dev")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b3_residual_model.json"
+            path.write_text(model.to_json(), encoding="utf-8")
+            server = UnifiedPolicyWorkerServer()
+            reply = server.handle(dict(cmd="reset", episode_id="bridge-1", mode="contingency",
+                                       config=dict(arm="G6", prior_model_path=str(path))))
+            self.assertTrue(reply["ok"])
+            for i in range(4):
+                msg = step(i, gap=24. - i * .5)
+                out = server.handle(msg)
+                self.assertTrue(out["ok"])
+                self.assertTrue(0. <= out["front_prior_score"] <= 1.)
+                server.handle(dict(cmd="feedback", applied=out["u_selected"]))
+
 
 if __name__ == "__main__":
     unittest.main()

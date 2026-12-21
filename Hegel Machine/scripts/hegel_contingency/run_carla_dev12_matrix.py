@@ -34,7 +34,16 @@ def policy_seal(arm, config):
         settings["prior_sha256"] = hashlib.sha256(Path(prior).read_bytes()).hexdigest()
     files = sorted((SRC / "hegel_contingency").glob("*.py")) + [Path(__file__), Path(fixtures.__file__)]
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE,
+                                         stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        import os
+        stamp = HERE / ".code_commit"
+        commit = (os.environ.get("HEGEL_CODE_COMMIT") or
+                  (stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""))
+        if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit.lower()):
+            raise RuntimeError("missing git checkout or valid 40-hex HEGEL_CODE_COMMIT/.code_commit")
     return dict(code_commit=commit, settings=settings, sources=sources)
 
 
