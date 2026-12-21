@@ -94,10 +94,12 @@ def revoke_dependency(state: CoreState, dependency_id: str) -> CoreState:
 
 def update_context(state: CoreState, context_id: str, digest: str) -> CoreState:
     contexts = {c.context_id: c for c in state.contexts}
-    if contexts[context_id].digest == digest:
-        return state
-    contexts[context_id] = ContextRecord(context_id, digest)
-    state = replace(state, contexts=tuple(contexts.values()))
+    current = contexts.get(context_id)
+    if current is not None:
+        if current.digest == digest:
+            return state
+        contexts[context_id] = ContextRecord(context_id, digest)
+        state = replace(state, contexts=tuple(contexts.values()))
     return _expire(state, {e.evidence_id for e in state.evidence if not _current(state, e)})
 
 

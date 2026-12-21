@@ -222,11 +222,15 @@ def test_stage0_without_replacement_coherent_population(tmp_path):
     from hegel_dual.stage0.authority import INDEPENDENT_ENTROPY_COMMITTED, derive_committed_rng_tape
 
     frozen = sha256(b"precommitted predictor").hexdigest()
+    eligible = ("a", "b", "c", "d")
+    context = (None, "generic_finite_population", 1, "fixed")
+    commitment = admission.canonical_semantic_hash(("generic_finite_commitment", 1, "fixed", eligible, frozen))
     plan = CoherentFinitePopulationDesign(
         ("a", "missing", "b", "c", "d"), frozen, null_p=Fraction(1, 2), unavailable_blocks=("missing",),
         randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
-        randomization_entropy_hex="05"*32, commitment_digest="a"*64,
-        rng_tape=derive_committed_rng_tape(("a", "b", "c", "d"), frozen, "a"*64, "05"*32),
+        test_index=1, variant_id="fixed", schedule_purpose="generic_finite_population", tape_context=context,
+        randomization_entropy_hex="02"*32, commitment_digest=commitment,
+        rng_tape=derive_committed_rng_tape(eligible, frozen, commitment, "02"*32, tape_context=context),
         committed_losses={"a": 0, "b": 1, "c": Fraction(1, 2), "d": 0},
     )
     assert plan.N_eligible == 4 and plan.eligible_blocks == ("a", "b", "c", "d")
@@ -412,10 +416,14 @@ def _finite_contract():
     from hegel_dual.stage0.authority import INDEPENDENT_ENTROPY_COMMITTED, derive_committed_rng_tape
 
     blocks = ("c", "a", "b")
+    context = ("generic", "generic_finite_population", 1, "fixed")
+    commitment = admission.canonical_semantic_hash(("generic_finite_commitment", 1, "fixed", blocks, "frozen"))
     plan = CoherentFinitePopulationDesign(
         blocks, "frozen", null_p=Fraction(1, 10), randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
-        randomization_entropy_hex="ab"*32, commitment_digest="b"*64,
-        rng_tape=derive_committed_rng_tape(blocks, "frozen", "b"*64, "ab"*32),
+        test_index=1, variant_id="fixed", schedule_purpose="generic_finite_population",
+        protocol_version="generic", tape_context=context,
+        randomization_entropy_hex="ab"*32, commitment_digest=commitment,
+        rng_tape=derive_committed_rng_tape(blocks, "frozen", commitment, "ab"*32, tape_context=context),
         committed_losses={k: Fraction(1, 5) for k in blocks})
     d = replace(_stage0_contract("stage0:" + str(uuid4()), blocks), reveal_order=plan.reveal_order)
     return d, plan
@@ -1173,11 +1181,14 @@ def test_p0_07_exact_subthreshold_loss_matches_runtime(tmp_path, z):
     assert power == admission.prospective_crossing_power({z: 1}, n=1, p=p, stake=100)
     assert power.n == 1 and power.terminal_wealth == wealth < power.threshold == 40
     assert power.power == 0 and power.status == "HOLD"
+    context = (None, "generic_finite_population", 1, "fixed")
+    commitment = admission.canonical_semantic_hash(("generic_finite_commitment", 1, "fixed", ("a",), "frozen"))
     plan = CoherentFinitePopulationDesign(
         ("a",), "frozen", null_p=p, committed_losses={"a": z},
         randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
-        randomization_entropy_hex="cd"*32, commitment_digest="c"*64,
-        rng_tape=derive_committed_rng_tape(("a",), "frozen", "c"*64, "cd"*32))
+        test_index=1, variant_id="fixed", schedule_purpose="generic_finite_population", tape_context=context,
+        randomization_entropy_hex="cd"*32, commitment_digest=commitment,
+        rng_tape=derive_committed_rng_tape(("a",), "frozen", commitment, "cd"*32, tape_context=context))
     d = replace(_stage0_contract("stage0:" + str(uuid4()), ("a",)), null_p=p, stake_rule=100)
     with _writer(d, tmp_path) as writer:
         writer.allocate(d, design=plan)

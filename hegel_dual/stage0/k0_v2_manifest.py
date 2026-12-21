@@ -33,7 +33,7 @@ from ..core.betting import alpha_spend
 from . import CostPlan, k0_3_manifest as prior
 from .arena_a_v2_models import ARENA_A_V2_SPECS
 from .authority import (
-    DETERMINISTIC_DESCRIPTIVE, INDEPENDENT_ENTROPY_COMMITTED,
+    DETERMINISTIC_DESCRIPTIVE, INDEPENDENT_ENTROPY_COMMITTED, V2_ESTIMAND_SCOPE,
     CoherentFinitePopulationDesign, canonical_reveal_order, derive_committed_rng_tape,
 )
 from .k0_admission import _exposed_m0_targets, prospective_crossing_power
@@ -58,7 +58,7 @@ POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "5a039434e3eeb6b8a704dbd810831f43ad7e1c7f01808fb8542163f069d59362"
+SPEC_SHA256 = "1a5ba02e95ad8c9de442cac024bd72a864265bc7eb9387b9237735d12c5f4b30"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -199,7 +199,9 @@ def _schedule_provenance(case, population, purpose, entropy):
         mode = INDEPENDENT_ENTROPY_COMMITTED
         tape = derive_committed_rng_tape(population, case["predictor_digest"], commitment,
                                          entropy, tape_context=context)
-    return dict(randomization_mode=mode, randomization_entropy_hex=entropy,
+    return dict(protocol_version=PROTOCOL_VERSION, schedule_purpose=purpose,
+                test_index=case["j"], variant_id=case["bundle_id"],
+                randomization_mode=mode, randomization_entropy_hex=entropy,
                 commitment_digest=commitment, tape_context=context, rng_tape=tape)
 
 
@@ -217,6 +219,64 @@ def _finite_alternative(case, entropy):
                 N_eligible=design.N_eligible, predictor_digest=design.predictor_digest,
                 **provenance, reveal_order=list(design.reveal_order),
                 committed_losses={key: str(z) for key, z in design.committed_losses})
+
+
+def _alternative_laws():
+    return {law: {str(z): str(mass) for z, mass in weights.items()}
+            for law, weights in prior._LAWS.items()}
+
+
+def _prepare_allocation(bundle, selected, *, available, inventory_digest, m_j=1, cost_plan=_PAID):
+    """Bind an ordered cohort and the allocation that owns its threshold."""
+    j, bundle_id = bundle["j"], bundle["id"]
+    rank, split, client = bundle["group"], bundle["split"], bundle["client"]
+    n = cost_plan.max_probes
+    spec = ARENA_A_V2_SPECS[rank]
+    stride = 2 if rank in _LAGGED else 1
+    scope = dict(project_rank=rank, split=split, view=CONFIRMATION_STAT_VIEW,
+                 order="unit_id, parser_row_index", stride=stride)
+    ids = [_digest((PROTOCOL_VERSION, scope, block)) for block in selected]
+    clients = Counter(block[0][2] for block in selected)
+    roles = (["HISTORY_BUFFER_ONLY", "SCORED"] if rank in _LAGGED else ["SCORED"])
+    predictor = _predictor_spec(rank)
+    predictor_digest = _digest(predictor)
+    loss = dict(formula=_LOSS, project_rank=rank, response=spec.response,
+                response_unit=spec.response_unit, scale=str(NORMALIZATION_SCALES[rank]),
+                score_index=-1, roles=roles, arithmetic="exact rational")
+    # Bind the schedule to response-free commitments only. The manifest
+    # authenticates response-bearing archive digests separately.
+    commitment = _digest((PROTOCOL_VERSION, j, bundle_id, scope, ids, predictor_digest, loss, _MISSINGNESS))
+    valid = len(selected) == n and n >= prior._POPULATION_SIZE
+    checks = {}
+    for law in (*prior._LAWS, "finite_population"):
+        c = _crossing(law, j, m_j, cost_plan)
+        checks[law] = dict(n=c.n, threshold=int(c.threshold), power=str(c.power),
+                           lower_bound=str(c.lower_bound), status=c.status)
+    passed = valid and cost_plan == _PAID and m_j == 1 and all(
+        v["status"] == "PASS" for v in checks.values())
+    return dict(
+        j=j, bundle_id=bundle_id, client_id=client, project_rank=rank, split=split,
+        cohort_scope="PROJECT_SPLIT_CONFIRMATION_PREFIX",
+        estimand_scope=V2_ESTIMAND_SCOPE,
+        nominal_bundle_client_id=client, nominal_client_blocks_in_selected=clients[client],
+        represented_clients_in_selected=sorted(clients),
+        population_scope=scope, eligible_blocks_available=available,
+        eligible_blocks_sha256=inventory_digest, N_eligible=prior._POPULATION_SIZE,
+        block_ids=ids, block_rows={key: [list(r) for r in block]
+                                   for key, block in zip(ids, selected, strict=True)},
+        block_roles={key: [dict(role=role, identity=list(r))
+                           for role, r in zip(roles, block, strict=True)]
+                     for key, block in zip(ids, selected, strict=True)},
+        m_j=m_j, alpha_j=str(alpha_spend(j, m_j)), p_j=str(prior._P), stake=str(prior._STAKE),
+        predictor_digest=predictor_digest, predictor_spec=predictor, predictor_spec_sha256=predictor_digest,
+        bounded_loss=_LOSS, loss_spec=loss, loss_spec_sha256=_digest(loss),
+        normalization_scales={k: str(v) for k, v in NORMALIZATION_SCALES.items()},
+        missingness=_MISSINGNESS, commitment_digest=commitment, sampling="without replacement",
+        hypothetical_alternatives={**_alternative_laws(), "finite_population": {
+            "counts": {str(z): count for z, count in prior._FINITE_COUNTS.items()}}},
+        measured_commitments=dict(losses_observed=0, committed_losses={}),
+        required_probes=n, schedule_feasible=valid, cost_plan=asdict(cost_plan),
+        checks=checks, status="PASS" if passed else "HOLD")
 
 
 def _prepare_deterministic_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
@@ -245,94 +305,142 @@ def _prepare_deterministic_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m
         raise ValueError("one statistical allocation required for every j in 1..20")
     owners = Counter((b["group"], b["split"]) for b in bundles)
     n = cost_plan.max_probes
-    alternatives = {law: {str(z): str(mass) for z, mass in weights.items()}
-                    for law, weights in prior._LAWS.items()}
     cases = []
     for b in sorted(bundles, key=lambda b: b["j"]):
-        rank, split, j = b["group"], b["split"], b["j"]
+        rank, split = b["group"], b["split"]
         if (owners[rank, split] != 1 or split not in ("D1", "D2", "Eval")
                 or rank not in arena_a["sources"] or rank not in ARENA_A_V2_SPECS
                 or arena_a["sources"][rank]["bundles"].get(b["client"]) != split
                 or (rank, b["client"]) in excluded):
             raise ValueError("invalid statistical allocation owner or split")
-        spec = ARENA_A_V2_SPECS[rank]
-        stride = 2 if rank in _LAGGED else 1
-        scope = dict(project_rank=rank, split=split, view=CONFIRMATION_STAT_VIEW,
-                     order="unit_id, parser_row_index", stride=stride)
         eligible = sorted(blocks[rank, split], key=lambda block: block[0][3:])
-        selected = eligible[:n]
-        ids = [_digest((PROTOCOL_VERSION, scope, block)) for block in selected]
-        clients = Counter(block[0][2] for block in selected)
-        roles = (["HISTORY_BUFFER_ONLY", "SCORED"] if rank in _LAGGED else ["SCORED"])
-        predictor = _predictor_spec(rank)
-        predictor_digest = _digest(predictor)
-        loss = dict(formula=_LOSS, project_rank=rank, response=spec.response,
-                    response_unit=spec.response_unit, scale=str(NORMALIZATION_SCALES[rank]),
-                    score_index=-1, roles=roles, arithmetic="exact rational")
-        # Bind the schedule to response-free commitments only. The manifest
-        # authenticates response-bearing archive digests separately.
-        commitment = _digest((scope, ids, predictor_digest, loss, _MISSINGNESS))
-        valid = len(selected) == n and n >= prior._POPULATION_SIZE
-        checks = {}
-        for law in (*prior._LAWS, "finite_population"):
-            c = _crossing(law, j, m_j, cost_plan)
-            checks[law] = dict(n=c.n, threshold=int(c.threshold), power=str(c.power),
-                               lower_bound=str(c.lower_bound), status=c.status)
-        passed = valid and cost_plan == _PAID and m_j == 1 and all(
-            v["status"] == "PASS" for v in checks.values())
-        cases.append(dict(
-            j=j, bundle_id=b["id"], client_id=b["client"], project_rank=rank, split=split,
-            cohort_scope="PROJECT_SPLIT_CONFIRMATION_PREFIX",
-            estimand_scope="split_prefix_confirmation_cohort_not_client_specific",
-            nominal_bundle_client_id=b["client"], nominal_client_blocks_in_selected=clients[b["client"]],
-            represented_clients_in_selected=sorted(clients),
-            population_scope=scope, eligible_blocks_available=len(eligible),
-            eligible_blocks_sha256=_digest(eligible), N_eligible=prior._POPULATION_SIZE,
-            block_ids=ids, block_rows={key: [list(r) for r in block]
-                                       for key, block in zip(ids, selected, strict=True)},
-            block_roles={key: [dict(role=role, identity=list(r))
-                               for role, r in zip(roles, block, strict=True)]
-                         for key, block in zip(ids, selected, strict=True)},
-            m_j=m_j, alpha_j=str(alpha_spend(j, m_j)), p_j=str(prior._P), stake=str(prior._STAKE),
-            predictor_digest=predictor_digest, predictor_spec=predictor, predictor_spec_sha256=predictor_digest,
-            bounded_loss=_LOSS, loss_spec=loss, loss_spec_sha256=_digest(loss),
-            normalization_scales={k: str(v) for k, v in NORMALIZATION_SCALES.items()},
-            missingness=_MISSINGNESS, commitment_digest=commitment, sampling="without replacement",
-            hypothetical_alternatives={**alternatives, "finite_population": {
-                "counts": {str(z): count for z, count in prior._FINITE_COUNTS.items()}}},
-            measured_commitments=dict(losses_observed=0, committed_losses={}),
-            required_probes=n, schedule_feasible=valid, cost_plan=asdict(cost_plan),
-            checks=checks, status="PASS" if passed else "HOLD"))
+        cases.append(_prepare_allocation(b, eligible[:n], available=len(eligible),
+                                         inventory_digest=_digest(eligible), m_j=m_j, cost_plan=cost_plan))
     return dict(
         evidence_views={view: dict(count=len(records), sha256=_digest(sorted(records)))
                         for view, records in views.items()},
+        cases=cases, **_power_terms(cost_plan))
+
+
+def _power_terms(cost_plan):
+    n = cost_plan.max_probes
+    return dict(
         applies_to="all arms", cost_plan=asdict(cost_plan), n=n, predictor=_PREDICTOR,
         paid_action_schedule=dict(fixed_unit="episode initialization and frozen-predictor registration",
                                   fixed_cost=cost_plan.fixed_cost, probes=n, probe_cost=cost_plan.probe_cost,
                                   free_fits=0, free_checks=0, free_recovery_probes=0,
                                   zero_spare_capacity=cost_plan == _PAID),
-        alternatives=alternatives, cases=cases)
+        alternatives=_alternative_laws())
+
+
+def _finalize_allocation(case, entropy):
+    inferential = entropy is not None
+    ids = case["block_ids"]
+    provenance = _schedule_provenance(case, ids, "k0_v2_paid", entropy)
+    order = list(canonical_reveal_order(ids, provenance["rng_tape"]))
+    return dict(
+        case, **provenance, reveal_order=order,
+        inferential_finite_population_allowed=inferential,
+        finite_population=_finite_alternative(case, entropy),
+        paid_probes=[dict(slot=i, block_id=key, cost=case["cost_plan"]["probe_cost"])
+                     for i, key in enumerate(order, start=1)],
+        status=case["status"] if inferential else "HOLD")
 
 
 def _finalize_power_plan(plan, entropy):
     """Permute only the already committed cohorts. Never repeat row selection."""
     inferential = entropy is not None
     mode = INDEPENDENT_ENTROPY_COMMITTED if inferential else DETERMINISTIC_DESCRIPTIVE
-    cases = []
-    for case in plan["cases"]:
-        ids = case["block_ids"]
-        provenance = _schedule_provenance(case, ids, "k0_v2_paid", entropy)
-        order = list(canonical_reveal_order(ids, provenance["rng_tape"]))
-        cases.append(dict(
-            case, **provenance, reveal_order=order,
-            inferential_finite_population_allowed=inferential,
-            finite_population=_finite_alternative(case, entropy),
-            paid_probes=[dict(slot=i, block_id=key, cost=plan["cost_plan"]["probe_cost"])
-                         for i, key in enumerate(order, start=1)],
-            status=case["status"] if inferential else "HOLD"))
+    cases = [_finalize_allocation(case, entropy) for case in plan["cases"]]
     return dict(plan, randomization_mode=mode, randomization_entropy_hex=entropy,
                 inferential_finite_population_allowed=inferential, cases=cases,
                 verdict="PASS" if all(c["status"] == "PASS" for c in cases) else "HOLD")
+
+
+def _scheduled_bundle(j, client):
+    """Reconstruct the S- owner from every second intervened slot in prior._assign."""
+    if type(j) is not int or j not in prior._CASES or type(client) is not str or not client.strip():
+        raise ValueError("invalid schedule owner")
+    groups = sorted(ARENA_A_V2_SPECS, key=lambda g: (_digest(("A", "group", g)), g))
+    slots = [(g, s) for g in groups for s in ("D1", "D1", "D2", "D2", "Eval")]
+    rank, split = slots[2 * j - 1]
+    return dict(j=j, group=rank, split=split, client=client,
+                id=_digest(("A", rank, split, client, "intervened")))
+
+
+def _authenticated_v2_schedule(schedule: Mapping, cost_plan: CostPlan) -> bytes:
+    """Replay both schedules from the selected rows and retain a detached case.
+
+    Full inventory and archive authentication belongs to manifest verification.
+    Here each block, allocation commitment, tape and order must replay from the
+    frozen case itself, independently of the supplied design.
+    """
+    try:
+        if not isinstance(schedule, Mapping) or cost_plan != _PAID:
+            raise ValueError
+        snapshot = canonical_json(dict(schedule))
+        case = json.loads(snapshot)
+        entropy = case["randomization_entropy_hex"]
+        _validate_entropy(entropy)
+        bundle = _scheduled_bundle(case["j"], case["client_id"])
+        rank, split = bundle["group"], bundle["split"]
+        available, inventory_digest = case["eligible_blocks_available"], case["eligible_blocks_sha256"]
+        ids = case["block_ids"]
+        if (type(available) is not int or available < cost_plan.max_probes
+                or not re.fullmatch("[0-9a-f]{64}", inventory_digest)
+                or len(ids) != cost_plan.max_probes or len(set(ids)) != len(ids)):
+            raise ValueError
+        selected = [case["block_rows"][key] for key in ids]
+        seen = set()
+        last_index = {}
+        for block in selected:
+            if len(block) != (2 if rank in _LAGGED else 1):
+                raise ValueError
+            for row in block:
+                owner = tuple(row[:4])
+                if (row[:2] != [rank, split] or row[:4] != block[0][:4]
+                        or row_view(row) != CONFIRMATION_STAT_VIEW or row[4] in seen
+                        or row[4] <= last_index.get(owner, -1)):
+                    raise ValueError
+                seen.add(row[4])
+                last_index[owner] = row[4]
+        if selected != sorted(selected, key=lambda block: block[0][3:]):
+            raise ValueError
+        if available == len(selected) and inventory_digest != _digest(selected):
+            raise ValueError
+        allocation = _prepare_allocation(bundle, selected, available=available, inventory_digest=inventory_digest)
+        if (allocation["status"] != "PASS"
+                or canonical_json(_finalize_allocation(allocation, entropy)) != snapshot):
+            raise ValueError
+        return snapshot
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise ValueError("invalid v2 allocation schedule") from exc
+
+
+def _authenticated_v2_schedules(power_audit: Mapping, cost_plan: CostPlan) -> dict[int, bytes]:
+    """Authenticate a complete, ordered audit with one common entropy draw."""
+    try:
+        terms = _power_terms(_PAID)
+        if (not isinstance(power_audit, Mapping) or power_audit["verdict"] != "PASS"
+                or power_audit["randomization_mode"] != INDEPENDENT_ENTROPY_COMMITTED
+                or power_audit["inferential_finite_population_allowed"] is not True
+                or canonical_json({key: power_audit[key] for key in terms}) != canonical_json(terms)):
+            raise ValueError
+        entropy = power_audit["randomization_entropy_hex"]
+        _validate_entropy(entropy)
+        schedules = {}
+        seen = set()
+        for j, record in zip(prior._CASES, power_audit["cases"], strict=True):
+            snapshot = _authenticated_v2_schedule(record, cost_plan)
+            case = json.loads(snapshot)
+            rows = {(row[0], row[4]) for block in case["block_rows"].values() for row in block}
+            if case["j"] != j or case["randomization_entropy_hex"] != entropy or seen.intersection(rows):
+                raise ValueError
+            seen.update(rows)
+            schedules[j] = snapshot
+        return schedules
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("invalid v2 schedule audit") from exc
 
 
 def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,

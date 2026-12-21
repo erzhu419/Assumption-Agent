@@ -21,6 +21,7 @@ from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock, get_ident
+from types import MappingProxyType
 from uuid import uuid4
 from weakref import finalize
 
@@ -38,6 +39,9 @@ _CLAIMED_EXPERIMENT_IDS: set[str] = set()
 _CLAIM_LOCK = Lock()
 INDEPENDENT_ENTROPY_COMMITTED = "INDEPENDENT_ENTROPY_COMMITTED"
 DETERMINISTIC_DESCRIPTIVE = "DETERMINISTIC_DESCRIPTIVE"
+V2_ESTIMAND_SCOPE = "split_prefix_confirmation_cohort_not_client_specific"
+_GENERIC_PURPOSE = "generic_finite_population"
+_V2_PURPOSES = ("k0_v2_paid", "k0_v2_finite")
 _INVALID_RANDOMIZATION = (
     "inferential finite-population design requires authenticated randomization commitment and derived tape"
 )
@@ -48,12 +52,16 @@ def derive_committed_rng_tape(eligible_blocks, predictor_digest, commitment_dige
     """Bind a purpose-specific permutation to the exact ordered eligible population."""
     if (any(type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value)
             for value in (commitment_digest, randomization_entropy_hex))
-            or type(tape_context) not in (tuple, list)
-            or any(type(item) not in (str, int) for item in tape_context)):
+            or type(tape_context) not in (tuple, list)):
+        raise ValueError(_INVALID_RANDOMIZATION)
+    context = tuple(tape_context)
+    # Generic designs may explicitly omit a protocol version.
+    parts = context[1:] if len(context) == 4 and context[:2] == (None, _GENERIC_PURPOSE) else context
+    if any(type(item) not in (str, int) for item in parts):
         raise ValueError(_INVALID_RANDOMIZATION)
     return canonical_semantic_hash((
         "coherent_finite_rng_tape", tuple(eligible_blocks), predictor_digest,
-        commitment_digest, randomization_entropy_hex, tuple(tape_context),
+        commitment_digest, randomization_entropy_hex, context,
     ))
 
 
@@ -98,7 +106,11 @@ class CoherentFinitePopulationDesign:
     randomization_mode: str = DETERMINISTIC_DESCRIPTIVE
     randomization_entropy_hex: str | None = None
     commitment_digest: str | None = None
-    tape_context: tuple[str | int, ...] = ()
+    tape_context: tuple[str | int | None, ...] = ()
+    test_index: int | None = None
+    variant_id: str | None = None
+    schedule_purpose: str | None = None
+    protocol_version: str | None = None
     eligible_blocks: tuple[str, ...] = field(init=False)
     reveal_order: tuple[str, ...] = field(init=False)
 
@@ -125,9 +137,26 @@ class CoherentFinitePopulationDesign:
             raise ValueError("empty eligible population or unknown unavailable block")
         object.__setattr__(self, "eligible_blocks", eligible)
         if self.randomization_mode == INDEPENDENT_ENTROPY_COMMITTED:
+            context = (self.protocol_version, self.schedule_purpose, self.test_index, self.variant_id)
+            if (type(self.test_index) is not int or self.test_index < 1
+                    or type(self.variant_id) is not str or not self.variant_id.strip()
+                    or type(self.schedule_purpose) is not str
+                    or self.schedule_purpose not in (*_V2_PURPOSES, _GENERIC_PURPOSE)
+                    or type(self.tape_context) not in (tuple, list)
+                    or tuple(self.tape_context) != context
+                    or tuple(map(type, self.tape_context)) != tuple(map(type, context))):
+                raise ValueError(_INVALID_RANDOMIZATION)
+            if self.schedule_purpose == _GENERIC_PURPOSE:
+                if (self.protocol_version not in (None, "generic")
+                        or self.commitment_digest != canonical_semantic_hash((
+                            "generic_finite_commitment", self.test_index, self.variant_id,
+                            eligible, self.predictor_digest))):
+                    raise ValueError(_INVALID_RANDOMIZATION)
+            elif self.protocol_version != "v2.0":
+                raise ValueError(_INVALID_RANDOMIZATION)
             expected = derive_committed_rng_tape(
                 eligible, self.predictor_digest, self.commitment_digest,
-                self.randomization_entropy_hex, tape_context=self.tape_context)
+                self.randomization_entropy_hex, tape_context=context)
             if type(self.rng_tape) is not str or self.rng_tape != expected:
                 raise ValueError(_INVALID_RANDOMIZATION)
         elif type(self.rng_tape) is not str or not self.rng_tape.strip():
@@ -194,6 +223,7 @@ class SingleWriterStage0Authority:
         self._episodes: dict[str, PairedExecution] = {}
         self._tests: dict[int, PairedExecution] = {}
         self._designs: dict[int, CoherentFinitePopulationDesign] = {}
+        self._registered_schedules: Mapping[int, bytes] = MappingProxyType({})
         self._descriptor_digests: dict[int, str] = {}
         self._descriptor_snapshots: dict[int, str] = {}
         self._design_snapshots: dict[int, tuple[str, str]] = {}
@@ -424,8 +454,53 @@ class SingleWriterStage0Authority:
                 self._episodes[episode_id] = PairedExecution(
                     replace(initial, allocation=self._registry), cost_plan=self._cost_plan)
 
+    def register_v2_schedules(self, power_audit: Mapping) -> None:
+        """Pin the complete paid and hypothetical audit before any allocations."""
+        from .k0_v2_manifest import _authenticated_v2_schedules
+
+        with self._locked():
+            if self._registered_schedules or self._tests:
+                raise ValueError("v2 schedules must be registered once before allocation")
+            records = _authenticated_v2_schedules(power_audit, self._cost_plan)
+            self._registered_schedules = MappingProxyType(records)
+
+    def _verify_v2_schedule(self, d, design, schedule):
+        from .k0_v2_manifest import _authenticated_v2_schedule
+
+        snapshot = self._registered_schedules.get(d.test_index)
+        if schedule is not None:
+            supplied = _authenticated_v2_schedule(schedule, self._cost_plan)
+            if snapshot is not None and snapshot != supplied:
+                raise ValueError("supplied schedule differs from registered audit")
+            snapshot = supplied
+        if snapshot is None:
+            raise ValueError("authenticated v2 allocation schedule required")
+        case = json.loads(snapshot)
+        if any(old.schedule_purpose in _V2_PURPOSES and
+               old.randomization_entropy_hex != case["randomization_entropy_hex"]
+               for old in self._designs.values()):
+            raise ValueError("v2 schedules must share the same committed entropy")
+        finite = design.schedule_purpose == "k0_v2_finite"
+        record = case["finite_population"] if finite else case
+        population = record["eligible_blocks"] if finite else case["block_ids"]
+        fields = ("protocol_version", "schedule_purpose", "test_index", "variant_id",
+                  "predictor_digest", "randomization_mode", "randomization_entropy_hex",
+                  "commitment_digest", "rng_tape")
+        if (any(getattr(design, name) != record[name] for name in fields)
+                or (d.test_index, d.variant_id, d.family_size, d.estimand, d.null_p, d.stake_rule)
+                != (case["j"], case["bundle_id"], case["m_j"], case["estimand_scope"],
+                    Fraction(case["p_j"]), Fraction(case["stake"]))
+                or (d.bound, d.units) != (1, "fraction")
+                or design.raw_blocks != tuple(population) or design.unavailable_blocks
+                or design.tape_context != tuple(record["tape_context"])
+                or design.reveal_order != tuple(record["reveal_order"])
+                or finite and {k: str(v) for k, v in design.committed_losses} != record["committed_losses"]):
+            raise ValueError("descriptor and design must bind the authenticated v2 schedule")
+
     def allocate(self, descriptor: StatisticalTestDescriptor, *, episode_id: str = "default",
-                 design: CoherentFinitePopulationDesign | None = None) -> None:
+                 design: CoherentFinitePopulationDesign | None = None,
+                 schedule: Mapping | None = None) -> None:
+        """For v2 pass the entire matching power-audit case or register the audit first."""
         with self._locked():
             if type(descriptor) is not StatisticalTestDescriptor or episode_id not in self._episodes:
                 raise ValueError("registered episode and descriptor required")
@@ -442,14 +517,22 @@ class SingleWriterStage0Authority:
                    for plan in self._designs.values()):
                 raise ValueError("unavailable block reused")
             size = None
+            # A descriptor for the v2 cohort cannot silently fall back to
+            # unbounded or generic inference when provenance is omitted.
+            v2_required = (d.estimand == V2_ESTIMAND_SCOPE or schedule is not None
+                           or bool(self._registered_schedules))
+            if design is None and v2_required:
+                raise ValueError("v2 schedule requires an inferential design")
             if design is not None:
                 if type(design) is not CoherentFinitePopulationDesign:
                     raise ValueError("expected a coherent finite-population design")
                 if design.randomization_mode != INDEPENDENT_ENTROPY_COMMITTED:
                     raise ValueError("finite-population inference requires independent committed entropy")
-                # Re-derive the tape from the submitted provenance at admission,
-                # including the population reconstructed from raw and missing IDs.
+                # Recheck the context, generic commitment and tape even when
+                # the caller modified a frozen design after construction.
                 validated = replace(design)
+                if (validated.test_index, validated.variant_id) != (d.test_index, d.variant_id):
+                    raise ValueError("schedule allocation index or variant does not match the descriptor")
                 if (design != validated
                         or (d.block_universe, d.reveal_order, d.null_p)
                         != (design.eligible_blocks, design.reveal_order, design.null_p)
@@ -458,6 +541,10 @@ class SingleWriterStage0Authority:
                                for old in self._registry.descriptors.values())):
                     raise ValueError("descriptor must bind the coherent eligible population")
                 design = validated
+                if design.schedule_purpose in _V2_PURPOSES:
+                    self._verify_v2_schedule(d, design, schedule)
+                elif v2_required:
+                    raise ValueError("generic design cannot authorize a v2 schedule")
                 size = design.N_eligible
             j = d.test_index
             snapshot, finite = canonical_json(d), canonical_json(design)

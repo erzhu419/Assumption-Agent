@@ -587,12 +587,23 @@ def _canonical_equality(mapping, session):
     return args
 
 
+def _kernel_constant(expr, expected, arguments=()):
+    """Match a monomorphic constant with exactly the specified arguments."""
+    _, name, fields, args = _expr_spine(expr)
+    return name == expected and fields[-1] == "[]" and args == arguments
+
+
+def _standard_nat_literal(params):
+    return (len(params) == 3 and _kernel_constant(params[0], "Nat")
+            and _kernel_constant(params[2], "instOfNatNat", (params[1],)))
+
+
 def _order_term(expr):
     """Recognize literal zero and peel neutral syntax without solving any goal."""
     tag, name, fields, args = _expr_spine(expr)
     if name == "Nat.zero" or (tag == "Lean.Expr.lit" and fields == ["(Lean.Literal.natVal 0)"]):
         return "0"
-    if name == "OfNat.ofNat" and _expr_spine(args[0])[1] == "Nat":
+    if name == "OfNat.ofNat" and _standard_nat_literal(args):
         return _order_term(args[1])
     if name == "id":
         return _order_term(args[-1])
@@ -777,23 +788,28 @@ def _expr_spine(text):
     return tag, name, fields, tuple(reversed(args))
 
 
-def _closed_expr(expr, depth=0):
-    """Check for loose de Bruijn indices in the worker's scoped Expr repr."""
+def _loose_bvars(expr, depth=0):
+    """Yield free de Bruijn indices relative to the root of this subtree."""
     if "Lean.Expr.bvar" not in expr:
-        return True
+        return
     tag, _, fields, args = _expr_spine(expr)
     if tag == "Lean.Expr.bvar" and int(fields[0]) >= depth:
-        return False
+        yield int(fields[0]) - depth
     if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
-        if not (_closed_expr(fields[1], depth) and _closed_expr(fields[2], depth + 1)):
-            return False
-    if tag == "Lean.Expr.letE":
-        if not (_closed_expr(fields[1], depth) and _closed_expr(fields[2], depth)
-                and _closed_expr(fields[3], depth + 1)):
-            return False
-    if tag in ("Lean.Expr.proj", "Lean.Expr.mdata") and not _closed_expr(fields[-1], depth):
-        return False
-    return all(_closed_expr(arg, depth) for arg in args)
+        yield from _loose_bvars(fields[1], depth)
+        yield from _loose_bvars(fields[2], depth + 1)
+    elif tag == "Lean.Expr.letE":
+        yield from _loose_bvars(fields[1], depth)
+        yield from _loose_bvars(fields[2], depth)
+        yield from _loose_bvars(fields[3], depth + 1)
+    elif tag in ("Lean.Expr.proj", "Lean.Expr.mdata"):
+        yield from _loose_bvars(fields[-1], depth)
+    for arg in args:
+        yield from _loose_bvars(arg, depth)
+
+
+def _closed_expr(expr, depth=0):
+    return next(_loose_bvars(expr, depth), None) is None
 
 
 def _constant_signature(name, imports):
@@ -862,6 +878,10 @@ _NAT_BINARY = {
     for arity, name in zip((2, 5 if head == "<NAT_POW>" else 4, 6), aliases)
 }
 _NAT_DIRECT = {head: name for name, (arity, head) in _NAT_BINARY.items() if arity == 2}
+_NAT_ORDER_INSTANCES = {
+    "LE.le": "instLENat", "GE.ge": "instLENat",
+    "LT.lt": "instLTNat", "GT.gt": "instLTNat",
+}
 _NAT_RELATIONS = {
     "Eq": (3, "<NAT_EQ>"), "Ne": (3, "<NAT_NE>"),
     "Nat.le": (2, "<NAT_LE>"), "LE.le": (4, "<NAT_LE>"), "GE.ge": (4, "<NAT_LE>"),
@@ -1427,7 +1447,16 @@ def _pointwise_separation(mapping):
     return xs, _close(xs, body, "∃")
 
 
-def _positive_parts(body):
+def _standard_nat_relation(name, args):
+    if name not in _NAT_RELATIONS or len(args) != _NAT_ARITIES[name]:
+        return False
+    if name in ("Nat.le", "Nat.lt"):
+        return True
+    return (_kernel_constant(args[0], "Nat")
+            and (name in ("Eq", "Ne") or _kernel_constant(args[1], _NAT_ORDER_INSTANCES[name])))
+
+
+def _positive_parts(body, standard_order=None):
     """Read a single connective in surface or inspector syntax, preserving precedence."""
     body = _strip(body)
     if body.startswith(("∀", "forall ")):
@@ -1447,22 +1476,88 @@ def _positive_parts(body):
         return "∧", *args
     if (head, len(args)) in (("@Eq", 3), ("Eq", 2)):
         return "=", *args[-2:]
-    if head.lstrip("@") in ("LE.le", "GE.ge", "Nat.le") and len(args) >= 2:
-        return ("≤", args[-1], args[-2]) if head.endswith("GE.ge") else ("≤", *args[-2:])
-    for op in ("=", "≤", "≥"):
-        if pair := _relation(body, op):
-            return ("≤", *reversed(pair)) if op == "≥" else (op, *pair)
-    return None, None, None
+    name = head.removeprefix("@")
+    if name in ("Nat.le", "Nat.lt") and len(args) == 2:
+        a, b = args
+    elif name in _NAT_ORDER_INSTANCES and len(args) == 4:
+        # Inspector syntax exposes the instance, including any custom order.
+        explicit = tuple(_strip(arg).removeprefix("@") for arg in args[:2])
+        if explicit != ("Nat", _NAT_ORDER_INSTANCES[name]) and not (standard_order and standard_order(body)):
+            return None, None, None
+        a, b = args[-2:]
+    else:
+        if pair := _relation(body, "="):
+            return "=", *pair
+        if head in _NAT_ORDER_INSTANCES and len(args) == 2:
+            a, b = args
+        else:
+            for op, name in (("≤", "LE.le"), ("≥", "GE.ge"), ("<", "LT.lt"), (">", "GT.gt")):
+                if pair := _relation(body, op):
+                    a, b = pair
+                    break
+            else:
+                return None, None, None
+        if standard_order and not standard_order(body):
+            return None, None, None
+    if name in ("GE.ge", "GT.gt"):
+        a, b = b, a
+    if name in ("Nat.lt", "LT.lt", "GT.gt"):
+        a = f"(Nat.succ ({a}))"
+    return "≤", a, b
 
 
-def _validate_reverse_target(body):
-    """Inspect formula positions only. A term like @id can carry a function type."""
-    op, left, right = _positive_parts(body)
-    if op == "∀":
-        raise ValueError("unsupported nested reverse quantifier")
-    if op in ("∧", "→"):
-        _validate_reverse_target(left)
-        _validate_reverse_target(right)
+def _endpoint_expr(prop, imports, session):
+    # Shield the original binder order and all premises from normalProp.
+    reflected = session.canonical(imports, f"({prop}) = True")
+    if reflected:
+        _, name, _, args = _expr_spine(reflected)
+        if name == "Eq" and len(args) == 3:
+            return args[1]
+    raise ValueError("unavailable kernel endpoint")
+
+
+def _validate_prenex_endpoints(mapping, session):
+    """Only the outer telescope may quantify data or bind dependent variables."""
+    def is_proposition(domain, scope):
+        # The inferred type argument of Eq gives the sort of the domain.
+        # Closing over earlier locals preserves Prop by impredicativity,
+        # even for open predicates, reducible aliases and dependent indices.
+        xs = tuple((f"v{i}", _scalar_source(d, i)) for i, d in enumerate(scope))
+        term = _close(xs, _scalar_source(domain, len(scope)))
+        probe = session.canonical(mapping.imports, f"({term}) = ({term})")
+        if probe:
+            _, head, _, args = _expr_spine(probe)
+            if head == "Eq" and len(args) == 3:
+                tag, _, fields, _ = _expr_spine(args[0])
+                if tag == "Lean.Expr.sort":
+                    return _level_source(fields[0]) == 0
+        raise ValueError("unsupported nested quantifier")
+
+    def visit(expr, scope, prefix=False):
+        if "Lean.Expr.forallE" not in expr:
+            return
+        tag, _, fields, args = _expr_spine(expr)
+        for arg in args:
+            visit(arg, scope)
+        if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
+            domain, body = fields[1:3]
+            visit(domain, scope)
+            if tag == "Lean.Expr.forallE":
+                quantified = 0 in _loose_bvars(body) or not is_proposition(domain, scope)
+                if quantified and not prefix:
+                    raise ValueError("unsupported nested quantifier")
+                visit(body, (*scope, domain), quantified)
+            else:
+                visit(body, (*scope, domain))
+        elif tag == "Lean.Expr.letE":
+            visit(fields[1], scope)
+            visit(fields[2], scope)
+            visit(fields[3], (*scope, fields[1]))
+        elif tag in ("Lean.Expr.proj", "Lean.Expr.mdata"):
+            visit(fields[-1], scope)
+
+    for prop in (mapping.source, mapping.target):
+        visit(_endpoint_expr(prop, mapping.imports, session), (), True)
 
 
 def _domains_defeq(imports, xs, left, right, session):
@@ -1483,7 +1578,6 @@ def _reverse_instances(mapping, session):
     """Up to 256 Cartesian instances, including permutations and diagonals."""
     ys, source = _spine(mapping.source)
     xs, target = _spine(mapping.target)
-    _validate_reverse_target(target)
     text = f"{mapping.source} {mapping.target}"
     # Generate data only from a fixed vocabulary. Never splice an arbitrary
     # term from a theorem into a proof or use an endpoint denial.
@@ -1525,26 +1619,43 @@ def _reverse_atom(term, env):
         return None
     term = _strip(term)
     if term in env:
-        return env[term]
+        value = env[term]
+        # A Nat.pred instance can also supply a successor of a literal.
+        if not value.isdecimal() and not re.fullmatch(r"\(Nat\.succ \d+\)", value):
+            return value
+        term = _strip(value)
     if term == "Nat.zero":
         return "0"
     if term.isdecimal():
-        return term
-    if match := re.fullmatch(r"@OfNat.ofNat Nat \(nat_lit (\d+)\) .+", term):
-        return match[1]
+        return term.lstrip("0") or "0"
+    if match := re.fullmatch(r"@OfNat\.ofNat Nat \(nat_lit (\d+)\) (.+)", term):
+        instance = _strip(match[2]).removeprefix("@")
+        if instance == f"instOfNatNat (nat_lit {match[1]})":
+            return match[1].lstrip("0") or "0"
+        return None
+    if match := re.fullmatch(r"@?Nat\.succ\s+(.+)", term):
+        arg = _reverse_atom(match[1], env)
+        if arg is None:
+            return None
+        if not arg.isdecimal():
+            return f"(Nat.succ {arg})"
+        try:
+            return str(int(arg) + 1)
+        except ValueError:  # Beyond the runtime's decimal conversion limit.
+            return None
     return None
 
 
-def _reverse_facts(body, env, proof):
-    op, a, b = _positive_parts(body)
+def _reverse_facts(body, env, proof, standard_order=None):
+    op, a, b = _positive_parts(body, standard_order)
     yield op, _reverse_atom(a, env), _reverse_atom(b, env), proof
     if op == "∧":
-        yield from _reverse_facts(a, env, f"(And.left {proof})")
-        yield from _reverse_facts(b, env, f"(And.right {proof})")
+        yield from _reverse_facts(a, env, f"(And.left {proof})", standard_order)
+        yield from _reverse_facts(b, env, f"(And.right {proof})", standard_order)
 
 
-def _reverse_steps(facts, goal, env):
-    op, a, b = _positive_parts(goal)
+def _reverse_steps(facts, goal, env, standard_order=None):
+    op, a, b = _positive_parts(goal, standard_order)
     left, right = _reverse_atom(a, env), _reverse_atom(b, env)
 
     def match(u, v):
@@ -1553,24 +1664,40 @@ def _reverse_steps(facts, goal, env):
     def fits(x, y):
         return match(x, left) and match(y, right)
 
+    def chains(links):
+        # Only join facts whose outer endpoints can match this goal.
+        tails = [(z, q) for z, w, q in links if match(w, right)]
+        for x, y, p in links:
+            if match(x, left):
+                for z, q in tails:
+                    if match(y, z):
+                        yield p, q
+
     equalities, orders = [], []
-    for kind, x, y, proof in facts:
-        if kind == op and (op not in ("=", "≤") or fits(x, y)):
+    opaque = op is None or (op in ("=", "≤") and None in (left, right))
+    for kind, x, y, proof in dict.fromkeys(facts):
+        if opaque or kind is None or (kind == op and (op not in ("=", "≤") or fits(x, y))):
             yield proof
         if kind == "=":
-            equalities.extend(((x, y, proof), (y, x, f"(Eq.symm {proof})")))
+            symmetric = f"(Eq.symm {proof})"
+            equalities.extend(((x, y, proof), (y, x, symmetric)))
+            if op == "=" and fits(y, x):
+                yield symmetric
         if kind == "≤":
             orders.append((x, y, proof))
     if op not in ("=", "≤"):
         return
-    for x, y, p in equalities:
-        if fits(x, y):
-            yield p if op == "=" else f"(Nat.le_of_eq {p})"
-        if match(x, left):
-            for z, w, q in equalities:
-                if match(y, z) and match(w, right):
-                    eq = f"(Eq.trans {p} {q})"
-                    yield eq if op == "=" else f"(Nat.le_of_eq {eq})"
+    if op == "≤":
+        for x, y, p in equalities:
+            weak = f"(Nat.le_of_eq {p})"
+            orders.append((x, y, weak))
+            if fits(x, y):
+                yield weak
+        for p, q in chains(orders):
+            yield f"(Nat.le_trans {p} {q})"
+    for p, q in chains(equalities):
+        eq = f"(Eq.trans {p} {q})"
+        yield eq if op == "=" else f"(Nat.le_of_eq {eq})"
     if op == "=":
         for x, y, p in orders:
             if fits(x, y):
@@ -1592,25 +1719,40 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
         xs, target, ys, source, instances = _reverse_instances(mapping, session)
     except (ValueError, IndexError, TypeError):
         return None
+
+    def surface_order(scope):
+        # Infix notation hides the carrier and selected type-class instance.
+        # Reflect it under its original binders before using it for pruning.
+        @lru_cache(maxsize=64)
+        def standard(body):
+            try:
+                expr = _endpoint_expr(_close(scope, body), mapping.imports, session)
+            except ValueError:
+                return False
+            name, args = _predicate_spine(expr)
+            return name in _NAT_ORDER_INSTANCES and _standard_nat_relation(name, args)
+        return standard
+
+    source_order, target_order = surface_order(ys), surface_order(xs)
     env = {x: f"r{i}" for i, (x, _) in enumerate(xs)}
     intro = "fun h" + "".join(f" {v}" for v in env.values()) + " => "
     facts = []
     for args in instances:
         local = {y: arg for (y, _), arg in zip(ys, args, strict=True)}
         application = "(h " + " ".join(args) + ")" if args else "h"
-        facts.extend(_reverse_facts(source, local, application))
+        facts.extend(_reverse_facts(source, local, application, source_order))
 
     def solve(goal):
         implication = f"({mapping.source}) → ({_close(xs, goal)})"
-        op, a, b = _positive_parts(goal)
+        for proof in _reverse_steps(facts, goal, env, target_order):
+            if session.check(mapping.imports, implication, intro + proof):
+                return proof
+        op, a, b = _positive_parts(goal, target_order)
         if op == "∧":
             if (p := solve(a)) and (q := solve(b)):
                 return f"(And.intro {p} {q})"
         if op == "→" and (p := solve(b)):
             return f"(fun _ => {p})"
-        for proof in _reverse_steps(facts, goal, env):
-            if session.check(mapping.imports, implication, intro + proof):
-                return proof
         return None
 
     if body := solve(target):
@@ -1625,7 +1767,7 @@ def _order_formula(expr, constants):
     tag, name, fields, args = _expr_spine(expr)
     if tag == "Lean.Expr.forallE":
         body = _order_formula(fields[2], constants)
-        if _expr_spine(fields[1])[1] == "Nat":
+        if _kernel_constant(fields[1], "Nat"):
             return lambda env, model, le: all(body((x, *env), model, le) for x in model[0])
         premise = _order_formula(fields[1], constants)
         # Push a dummy de Bruijn slot for the implication's proof binder.
@@ -1633,16 +1775,16 @@ def _order_formula(expr, constants):
     if name == "And":
         a, b = (_order_formula(arg, constants) for arg in args)
         return lambda env, model, le: a(env, model, le) and b(env, model, le)
-    if name not in _NAT_RELATIONS:
+    if not _standard_nat_relation(name, args):
         raise ValueError("outside the order fragment")
 
     def operand(term):
         tag, symbol, parts, params = _expr_spine(term)
         if tag == "Lean.Expr.bvar" and not params:
             return lambda env, model: env[int(parts[0])]
-        if symbol == "OfNat.ofNat" and _expr_spine(params[0])[1] == "Nat":
+        if symbol == "OfNat.ofNat" and _standard_nat_literal(params):
             return operand(params[1])
-        if symbol == "Nat.zero":
+        if symbol == "Nat.zero" and not params:
             value = 0
         elif tag == "Lean.Expr.lit" and (m := re.fullmatch(r"\(Lean.Literal.natVal (\d+)\)", parts[0])):
             value = int(m[1])
@@ -1672,12 +1814,10 @@ def _order_countermodel(mapping, session):
     constants = {0}
     formulas = []
     for prop in (mapping.source, mapping.target):
-        # The outer equality preserves the original forall/implication tree
-        # through the worker's equivalence and binder normalization.
-        canonical = session.canonical(mapping.imports, f"({prop}) = True")
-        if not canonical:
+        try:
+            expr = _endpoint_expr(prop, mapping.imports, session)
+        except ValueError:
             return False
-        expr = _expr_spine(canonical)[-1][-2]
         try:
             formulas.append(_order_formula(expr, constants))
         except ValueError:
@@ -1722,9 +1862,10 @@ class FormalSeparation:
 def certify_instantiated_nonreversibility(pair, session) -> FormalSeparation:
     """Bounded offline separation after the Phase-2 denial has been sealed."""
     mapping = pair.mapping
-    if reverse := find_constructive_reverse_alias(mapping, session):
-        return FormalSeparation(False, rejection_reason="CONSTRUCTIVE_REVERSE_ALIAS", reverse_proof=reverse)
     try:
+        _validate_prenex_endpoints(mapping, session)
+        if reverse := find_constructive_reverse_alias(mapping, session):
+            return FormalSeparation(False, rejection_reason="CONSTRUCTIVE_REVERSE_ALIAS", reverse_proof=reverse)
         _reverse_instances(mapping, session)  # Unsupported or over-budget searches cannot confer credit.
         xs, sep_prop = _pointwise_separation(mapping)
     except (IndexError, TypeError, ValueError):
@@ -1854,23 +1995,56 @@ def _guard_numeral(term, *, zero_only=False):
     return term[0] == "nat" and (term[1] == "0" if zero_only else term[1].isdecimal())
 
 
-def _admissible_transition_guard(guard, variables):
+def _admissible_transition_guard(guard, variables, binder_domains):
     """Match the scoped guard itself, including implicit arguments, before proof search."""
-    if len(variables) not in (1, 2) or guard[0] != "app":
+    if len(variables) not in (1, 2) or not variables <= binder_domains.keys() or guard[0] != "app":
         return False
     op, args = _head(guard), guard[2]
     if op == "Not" and len(args) == 1 and args[0][0] == "app" and _head(args[0]) == "Eq":
         op, args = "Ne", args[0][2]
-    # Even a direct predicate must not contain an encoding in a type or index.
+    nat = ["const", "Nat"]
+    projections = {"Fin.val": ("Fin", 1), "List.length": ("List", 1),
+                   "Batteries.AssocList.length": ("Batteries.AssocList", 2)}
+
+    def input_var(term, domain):
+        if term[0] == "var" and term[1] in variables and binder_domains[term[1]] == domain:
+            return term[1]
+
+    def operand(term):
+        if term[0] == "app" and _head(term) in projections:
+            carrier, arity = projections[_head(term)]
+            if len(term[2]) == arity + 1:
+                # Compare the entire scoped domain before specialization. Even
+                # a definitionally equal replacement can hide a predicate.
+                return input_var(term[2][-1], ["app", ["const", carrier], term[2][:-1]])
+        return input_var(term, nat)
+
+    def standard_order(name, params):
+        return len(params) == 4 and params[:2] == [nat, ["const", _NAT_ORDER_INSTANCES[name]]]
+
+    # An index may itself carry an encoding, even when the binder matches.
     excluded = {"Bool", "Bool.true", "Bool.false", "decide", "Decidable.decide", "BEq", "BEq.beq",
-                "List.contains", "List.elem", "List.mem", "Membership.mem",
-                "Or", "And", "Eq", "Iff", "ite", "dite"}
+                "List.contains", "List.elem", "List.mem", "List.Mem", "Membership", "Membership.mem",
+                "Function.const", "Or", "And", "Eq", "Ne", "Not", "List.Perm", "Iff", "ite", "dite",
+                # Only the fully checked applications below may use these constants.
+                "OfNat.ofNat", *_NAT_ORDER_INSTANCES, *projections}
 
     def contains_encoding(term):
         # The inspector's path walker omits application heads. An implicit
         # type argument can itself be an application of a lambda.
         if term[0] == "app":
-            return contains_encoding(term[1]) or any(map(contains_encoding, term[2]))
+            name = _head(term)
+            if name == "OfNat.ofNat":
+                return not _guard_numeral(term)
+            if name in _NAT_ORDER_INSTANCES:
+                if not standard_order(name, term[2]):
+                    return True
+            elif name in projections:
+                if not operand(term):
+                    return True
+            elif contains_encoding(term[1]):
+                return True
+            return any(map(contains_encoding, term[2]))
         if term[0] in ("forall", "fun"):
             return contains_encoding(term[2]) or contains_encoding(term[3])
         if term[0] == "proj":
@@ -1880,28 +2054,20 @@ def _admissible_transition_guard(guard, variables):
     if any(map(contains_encoding, args)):
         return False
 
-    def operand(term):
-        projections = {"Fin.val": 2, "List.length": 2, "Batteries.AssocList.length": 3}
-        if term[0] == "app" and projections.get(_head(term)) == len(term[2]):
-            term = term[2][-1]
-        return term[1] if term[0] == "var" and term[1] in variables else None
-
     if op == "List.Perm" and len(args) == 3 and len(variables) == 2:
-        return all(t[0] == "var" for t in args[1:]) and {t[1] for t in args[1:]} == variables
+        domain = ["app", ["const", "List"], args[:1]]
+        return {input_var(t, domain) for t in args[1:]} == variables
     if op == "Ne" and len(args) == 3 and len(variables) == 1:
         typ, left, right = args
-        if not operand(left):
-            left, right = right, left
-        if not operand(left):
-            return False
-        if typ == ["const", "Nat"]:
-            return _guard_numeral(right, zero_only=True)
-        return (left[0] == "var" and typ[0] == "app"
+        sides = ((left, right), (right, left))
+        if typ == nat:
+            return any(operand(u) and _guard_numeral(c, zero_only=True) for u, c in sides)
+        return (typ[0] == "app"
                 and _head(typ) in ("List", "Batteries.AssocList", "RBTree.RBNode")
-                and right == ["app", ["const", _head(typ) + ".nil"], typ[2]])
-    if op in ("LT.lt", "GT.gt", "LE.le", "GE.ge"):
-        instance = "instLTNat" if op in ("LT.lt", "GT.gt") else "instLENat"
-        if len(args) != 4 or args[:2] != [["const", "Nat"], ["const", instance]]:
+                and any(input_var(u, typ) and c == ["app", ["const", _head(typ) + ".nil"], typ[2]]
+                        for u, c in sides))
+    if op in _NAT_ORDER_INSTANCES:
+        if not standard_order(op, args):
             return False
     elif op not in ("Nat.lt", "Nat.le") or len(args) != 2:
         return False
@@ -1934,8 +2100,9 @@ def _reserved_candidate(theorem):
     xs = tuple((v, _render(d, subst)) for v, d, _ in binders[:-1] if v not in subst)
     if len(xs) not in (1, 2) or len({d for _, d in xs}) != 1:
         return None
-    variables = set(dict(xs))
-    if (not _admissible_transition_guard(guard, variables)
+    binder_domains = {v: d for v, d, prop in binders[:-1] if not prop}
+    variables = binder_domains.keys() - subst.keys()
+    if (not _admissible_transition_guard(guard, variables, binder_domains)
             or any(_free_vars(term) - subst.keys() != variables for term in (guard, conclusion))):
         return None
     x, domain = xs[0]
@@ -1973,8 +2140,9 @@ def _replay_transition_ast(candidate, theorem, imports, session):
     """Rebuild both propositions from the original telescope and check rfl."""
     subst = dict(candidate.binder_substitutions)
     binders, _ = _telescope(theorem.expr)
-    variables = {name for name, _, _ in binders[:-1]} - subst.keys()
-    if not binders or not _admissible_transition_guard(binders[-1][1], variables):
+    binder_domains = {v: d for v, d, prop in binders[:-1] if not prop}
+    variables = binder_domains.keys() - subst.keys()
+    if not binders or not _admissible_transition_guard(binders[-1][1], variables, binder_domains):
         return False
 
     def replay(node, path, drop):
