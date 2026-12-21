@@ -544,6 +544,11 @@ MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg"
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
 DEFAULT_REGIMES = "E,N,R,E_R,T"
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
+MAX_T0_RETRIES = 6
+
+
+class _PhysXT0Mismatch(RuntimeError):
+    pass
 
 
 def parse_roots(spec, count=12):
@@ -1068,18 +1073,13 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
                         lane_width=w)
         for (x, y, z), (p, h, r), w in zip(samples("route"), samples("rotations"), samples("lane_widths"))
     ]
-    # Stream LargeMap tiles around the corridor midpoint in FIXED-DT synchronous
-    # mode (avoiding variable wall-clock async frames that leave fractional PhysX
-    # substep residuals across episodes) BEFORE checking triggers or spawning ego.
+    # Stream LargeMap tiles around the corridor midpoint BEFORE checking empty-road
+    # triggers or spawning actors. Use Bench2Drive's verified 650 m streaming radius
+    # to avoid RenderThread stalls on Town12/Town13 while covering the full corridor.
     route_points = samples("route")
     empty_ray_origin = (0., 0.)
-    previous = world.get_settings()
     if hasattr(world, "get_spectator") and route_points:
         mid_settings = world.get_settings()
-        mid_settings.synchronous_mode = mid_settings.substepping = True
-        mid_settings.fixed_delta_seconds = fixtures.DT
-        mid_settings.max_substep_delta_time = .01
-        mid_settings.max_substeps = 10
         if isinstance(getattr(mid_settings, "spectator_as_ego", None), bool):
             mid_settings.spectator_as_ego = True
         if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
@@ -1091,19 +1091,23 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         world.get_spectator().set_transform(api.Transform(
             api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
         sx, sy, sz = route_points[0]
-        if hasattr(world, "tick"):
+        if hasattr(world, "wait_for_tick"):
             for _ in range(5):
-                world.tick()
+                world.wait_for_tick()
             # On LargeMaps (Town12/Town13), wait until UE4 streams in the road
             # collision mesh at both midpoint and start before spawning ego.
             if hasattr(world, "ground_projection"):
                 mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
                 start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
-                for _ in range(80):
+                for _ in range(60):
                     if (world.ground_projection(mid_loc, 10.) is not None
                             and world.ground_projection(start_loc, 10.) is not None):
                         break
-                    world.tick()
+                    world.wait_for_tick()
+                    time.sleep(.05)
+                # Allow 5 extra async ticks for PhysX mesh cooking to finish cleanly.
+                for _ in range(5):
+                    world.wait_for_tick()
         empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
             api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
     # Depth proof on the empty map before spawning actors. Episode.sight retains
@@ -1126,11 +1130,14 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
                               sign=root["sign"], transparent_triggers=triggers,
                               ray_origin=empty_ray_origin)
+    previous = world.get_settings()
     settings = world.get_settings()
     settings.synchronous_mode = settings.substepping = True
     settings.fixed_delta_seconds = fixtures.DT
     settings.max_substep_delta_time = .01
     settings.max_substeps = 10
+    if isinstance(getattr(settings, "deterministic_ragdolls", None), bool):
+        settings.deterministic_ragdolls = True
     if isinstance(getattr(settings, "spectator_as_ego", None), bool):
         settings.spectator_as_ego = False
     if isinstance(getattr(settings, "tile_stream_distance", None), (int, float)):
@@ -1140,8 +1147,6 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     manager = None
     try:
         world.apply_settings(settings)
-        if hasattr(world, "tick"):
-            world.tick()
         world.reset_all_traffic_lights()
         world.set_pedestrians_seed(run["seed"])
         manager = client.get_trafficmanager(args.tm_port)
@@ -1336,7 +1341,7 @@ def _corridor_observation(episode):
     return step, visible
 
 
-def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None):
+def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None, expected_t0_obs=None):
     if follower_cohort is None:
         follower_cohort = e.run.get("follower_cohort", "irreversible_legacy")
     if prehistory_s is None:
@@ -1375,6 +1380,8 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     max_ticks = history_ticks + round(12. / dt)
     for i in range(max_ticks):
         step, visible = _corridor_observation(e)
+        if i == 0 and expected_t0_obs is not None and encode_msg(step) != expected_t0_obs:
+            raise _PhysXT0Mismatch("t=0 observation differed from frozen initial state")
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
         if van.id in visible and i <= history_ticks:
@@ -1516,7 +1523,26 @@ def _baseline(run):
                           for d in run["decisions"]})
 
 
-def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy"):
+def _freeze_b0_t0(t0_ref, row):
+    """A resumed B0 must agree with any previously frozen initial observation."""
+    decisions = row.get("run", {}).get("decisions")
+    if decisions:
+        key = int(row["root_id"]), row["regime"], row["timing"]
+        observation = encode_msg(decisions[0]["observation"])
+        if t0_ref.setdefault(key, observation) != observation:
+            raise ValueError("conflicting B0 t=0 observations for %r" % (key,))
+
+
+def _load_t0_reference(path):
+    """Freeze only the initial observation of each completed B0 episode."""
+    t0_ref = {}
+    for row in iter_jsonl(path):
+        if row.get("status") == "PASS" and row.get("arm") == "B0":
+            _freeze_b0_t0(t0_ref, row)
+    return t0_ref
+
+
+def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None):
     done, roots = set(), {}
     if path.exists() and path.stat().st_size:
         if not resume:
@@ -1532,8 +1558,11 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                 raise ValueError("policy changed since previous run for " + arm)
             if row["run"].get("follower_cohort", "irreversible_legacy") != cohort:
                 raise ValueError("follower cohort changed since previous run")
-            if baselines is not None and arm == "B0":
-                baselines[key[:3]] = _baseline(row["run"])
+            if arm == "B0":
+                if t0_ref is not None:
+                    _freeze_b0_t0(t0_ref, row)
+                if baselines is not None:
+                    baselines[key[:3]] = _baseline(row["run"])
             done.add(key)
     return done, roots
 
@@ -1658,6 +1687,23 @@ def _new_run(args, root, name, regime, config, versions, source_manifest_digest)
                tm_port=args.tm_port, follower_control="scripted_target_velocity")
 
 
+def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, versions,
+                           manifest_digest, config, transparent_cache):
+    """Accept the first exact repeat across at most three independent wheel settles."""
+    seen = set()
+    name = "%02d/%s/%s/B0" % (root["root_id"], regime, timing)
+    for _ in range(3):
+        run = _new_run(args, root, name, regime, config, versions, manifest_digest)
+        with _episode(carla, client, world, args, root, run, transparent_cache=transparent_cache) as e:
+            _setup(e, root, regime in REAR_DELAYS)
+            step, _ = _corridor_observation(e)
+        observation = encode_msg(step)
+        if observation in seen:
+            return observation
+        seen.add(observation)
+    return None
+
+
 def _is_safe(metrics, collisions):
     return (not collisions and metrics["legal"] and metrics["script_executed"]
             and metrics["completed"] and metrics["follower_tracking_ok"] and not metrics["timeout"])
@@ -1759,14 +1805,22 @@ def _run_continuations(args):
             if current_town != root["town"]:
                 current_town = root["town"]
                 world = _load_town(client, current_town, fresh=True)
+            expected_t0 = encode_msg(trace[0]["observation"])
             for policy in selected:
                 branch_config = dict(config, continuation_policy=policy, continuation_anchor=tick)
-                run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
-                               versions, manifest["sha256"])
-                with _episode(carla, client, world, args, root, run) as episode:
-                    episode.anchor_prefix = trace[:tick]
-                    metrics = _rollout(episode, root, regime, timing)
-                    rear_samples = getattr(episode, "_rear_samples", ())
+                for retries in range(MAX_T0_RETRIES):
+                    run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
+                                   versions, manifest["sha256"])
+                    run["physx_t0_retries"] = retries
+                    try:
+                        with _episode(carla, client, world, args, root, run) as episode:
+                            episode.anchor_prefix = trace[:tick]
+                            metrics = _rollout(episode, root, regime, timing, expected_t0_obs=expected_t0)
+                            rear_samples = getattr(episode, "_rear_samples", ())
+                        break
+                    except _PhysXT0Mismatch:
+                        if retries + 1 == MAX_T0_RETRIES:
+                            raise
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, settings)
                 branch = run["decisions"]
@@ -1787,22 +1841,23 @@ def _run_continuations(args):
                            timing=timing, scenario_id=root["root_id"], library_version=version,
                            source_manifest_digest=manifest["sha256"], tree_sha256=run["tree_sha256"],
                            safe=safe, metrics=metrics, collisions=run["collisions"], actors=run["actors"],
-                           versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort)
+                           versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort,
+                           physx_t0_retries=run["physx_t0_retries"])
                 stream.write(encode_msg(row))
                 stream.flush()
 
 
 def _run_matrix(args):
     arms = _csv(args.arms, (DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",") + list(V4_ARMS))
+    arms.sort(key=lambda arm: arm != "B0")
     regimes = _csv(args.regimes, DEFAULT_REGIMES.split(","))
     timings = _csv(args.timing_twins, ("exogenous", "native"))
     configs = {arm: _policy_config(args, arm) for arm in arms}
     seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
     baselines = {} if args.telemetry_dir else None
-    if baselines is not None:
-        arms.sort(key=lambda arm: arm != "B0")
+    t0_ref = _load_t0_reference(args.t0_reference_jsonl) if args.t0_reference_jsonl else {}
     done, old_roots = _completed(args.out_jsonl, args.resume, seals, baselines=baselines,
-                                 cohort=args.follower_cohort)
+                                 cohort=args.follower_cohort, t0_ref=t0_ref)
     crossed = bool(args.manifest_v2 or args.prehistory_s)
     if not crossed:
         indices = parse_roots(args.roots or "0-11")
@@ -1832,13 +1887,15 @@ def _run_matrix(args):
             stream.seek(-1, 2)
             if stream.read(1) != b"\n":
                 stream.write(b"\n")  # valid final object without newline
-        # Stable grouping preserves the requested regime, timing and arm order per root.
+        # Stable grouping keeps B0 first and preserves the other arms' order per root.
         current_town = None
         transparent_cache = {}
         for i, regime, timing, arm in sorted(keys, key=lambda k: roots[k[0]]["town"]):
             root = roots[i]
+            key = i, regime, timing
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
-            run = _new_run(args, root, name, regime, configs[arm], versions, source_manifest_digest)
+            run_args = (args, root, name, regime, configs[arm], versions, source_manifest_digest)
+            run = _new_run(*run_args)
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
                        root=root, run=run, seal=seals[arm], safe=False, status="FAIL")
             try:
@@ -1846,24 +1903,41 @@ def _run_matrix(args):
                     current_town = root["town"]
                     world = _load_town(client, current_town, fresh=True)
                     transparent_cache.clear()
-                with _episode(carla, client, world, args, root, run,
-                              transparent_cache=transparent_cache) as episode:
-                    metrics = _rollout(episode, root, regime, timing)
-                    rear_samples = getattr(episode, "_rear_samples", ())
-                    row["metrics"] = metrics
+                expected_t0 = t0_ref.get(key)
+                if (expected_t0 is None and arm == "B0" and root["town"] in ("Town12", "Town13")
+                        and hasattr(world, "get_spectator")):
+                    expected_t0 = _canonical_largemap_t0(
+                        carla, client, world, args, root, regime, timing, versions,
+                        source_manifest_digest, configs[arm], transparent_cache)
+                    if expected_t0 is not None:
+                        t0_ref[key] = expected_t0
+                for retries in range(MAX_T0_RETRIES):
+                    run["physx_t0_retries"] = retries
+                    try:
+                        with _episode(carla, client, world, args, root, run,
+                                      transparent_cache=transparent_cache) as episode:
+                            metrics = _rollout(episode, root, regime, timing, expected_t0_obs=expected_t0)
+                            rear_samples = getattr(episode, "_rear_samples", ())
+                            row["metrics"] = metrics
+                        break
+                    except _PhysXT0Mismatch:
+                        if retries + 1 == MAX_T0_RETRIES:
+                            raise
+                        run = row["run"] = _new_run(*run_args)
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, seals[arm]["settings"])
+                if arm == "B0" and key not in t0_ref:
+                    _freeze_b0_t0(t0_ref, row)
                 row.update(status="PASS", safe=safe)
             except Exception as exc:
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
                 raise
             finally:
                 attempt = telemetry.build_episode_manifest(row)
-                row.update({key: attempt[key] for key in telemetry.JOIN_KEYS})
+                row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
                 stream.write(encode_msg(row).encode("utf-8"))
                 stream.flush()
                 if baselines is not None:
-                    key = i, regime, timing
                     if arm == "B0" and row["status"] == "PASS":
                         baselines[key] = _baseline(run)
                     _write_telemetry(args.telemetry_dir, attempt, row, baselines.get(key), args.worker_python)
@@ -1900,6 +1974,8 @@ def main(argv=None):
     parser.add_argument("--clean-projection", action="store_true")
     parser.add_argument("--action-consistent", action="store_true")
     parser.add_argument("--telemetry-dir", type=Path)
+    parser.add_argument("--t0-reference-jsonl", type=Path, default=None,
+                        help="match initial observations from a frozen B0 matrix shard")
     parser.add_argument("--towns", default=",".join(TOWNS), help="comma-separated discovery towns")
     parser.add_argument("--arms", default=DEFAULT_ARMS)
     parser.add_argument("--roots", help="indices in the requested partition (all by default)")
@@ -1928,7 +2004,7 @@ def main(argv=None):
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
                  args.leaf_support_json, args.continuation_request_json, args.continuation_out_jsonl,
                  args.tree_json, args.manifest_v2, args.telemetry_dir, *sidecars, *args.smoke_jsonl,
-                 args.summary_json, *(args.in_jsonl or ())):
+                 args.t0_reference_jsonl, args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
     outputs = [p.resolve() for p in (args.roots_cache, args.manifest_v2, args.out_jsonl,
@@ -1936,7 +2012,7 @@ def main(argv=None):
                                       args.telemetry_dir, *sidecars) if p]
     inputs = [p.resolve() for p in (*args.official_xmls, args.prior_model_json, args.tree_json,
                                      args.leaf_support_json, args.continuation_request_json,
-                                     *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
+                                     args.t0_reference_jsonl, *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")
     if not math.isfinite(args.prehistory_s) or (args.prehistory_s and args.prehistory_s < 3.5):

@@ -275,7 +275,7 @@ class DiscoverPanel:
             cmd += ["--continuation-request-json", str(request), "--continuation-out-jsonl", str(path)]
             self.cost += sum(len(r["policies"]) for r in requests)
         else:
-            cmd += ["--out-jsonl", str(path)]
+            cmd += ["--out-jsonl", str(path), "--t0-reference-jsonl", str(args.b0_b5_shard)]
             self.cost += len(self.keys)
         if not args.dry_run_replay:
             subprocess.run(cmd, check=True)

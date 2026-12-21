@@ -1,7 +1,7 @@
 """Offline DEV v2 discovery, evaluator and continuation regressions."""
 import ast
 from collections import Counter
-from contextlib import nullcontext, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -472,6 +472,149 @@ def logged_tick(arm):
     return dict(frame=150, observation=step, receipt=receipt, offered_trace=offer["trace_digest"])
 
 
+class PhysXT0Tests(unittest.TestCase):
+    @staticmethod
+    def step(tick=0, offset=0.):
+        seed = logged_tick("B0")["observation"]
+        return make_step(tick * 50_000_000, dict(seed["ego"], lateral_offset_m=offset),
+                         seed["visible_front_tracks"], [], [], seed["route_waypoints_local"], seed["front_cues"])
+
+    def test_reference_uses_only_passing_b0_initial_observations(self):
+        first = self.step()
+        row = dict(root_id="3", regime="N", timing="native", arm="B0", status="PASS",
+                   run=dict(decisions=[dict(observation=first), None]))
+        rows = [row, dict(row, root_id=4, arm="B5", run=None),
+                dict(row, root_id=5, status="FAIL", run=None), dict(row, root_id=6, run=dict(decisions=[]))]
+        with TemporaryDirectory() as folder:
+            shard = Path(folder) / "reference.jsonl"
+            shard.write_text("".join(map(matrix.encode_msg, rows)))
+            self.assertEqual(matrix._load_t0_reference(shard), {(3, "N", "native"): matrix.encode_msg(first)})
+
+    @contextmanager
+    def episodes(self, folder, *observations):
+        """Run the evaluator and workers in process, scripting only the simulator frames."""
+        attempts = []
+        manifest = folder / "manifest.json"
+        dev.save_manifest_v2(manifest, design(1))
+        xmls = [folder / "main.xml", folder / "val.xml"]
+        for path, xml in zip(xmls, official_xmls()):
+            path.write_text(xml.read())
+        cli = ["--manifest-v2", str(manifest), "--official-xmls", *map(str, xmls), "--roots", "0", "--regimes", "N"]
+
+        def episode(api, client, world, args, root, run, *, transparent_cache=None):
+            steps = observations[len(attempts)]
+            e = matrix._BranchEpisode(SimpleNamespace(api=api, world=world, args=args, path=[], sign=1), run)
+            attempts.append(e)
+            e.frame = 0
+            e.ego = SimpleNamespace(get_control=lambda: e.actual)
+            e.observe = lambda: (steps[e.frame], {1})
+            # End the rollout at the corridor boundary after the scripted frames.
+            e.position = lambda _: (150. if e.frame == len(steps) else 0., 0.)
+
+            def advance(controls, targets):
+                e.actual = controls[0][1]
+                e.frame += 1
+
+            e.tick = advance
+            return nullcontext(e)
+
+        def setup(e, root, tight):
+            e.policy("contingency", e.run["config"])
+            return SimpleNamespace(id=1), SimpleNamespace(id=2)
+
+        def worker(python, script):
+            server = UnifiedPolicyWorkerServer() if script == matrix.WORKER_SCRIPT else matrix._tree_worker()
+            return SimpleNamespace(request=server.handle)
+
+        api = SimpleNamespace(VehicleControl=SimpleNamespace)
+        with patch.object(matrix, "_connect", return_value=(api, None, {})), patch.object(matrix, "_load_town"), \
+                patch.object(matrix, "_episode", side_effect=episode), patch.object(matrix, "_setup", side_effect=setup), \
+                patch.object(matrix, "_lane_footprint", return_value=(0., True)), \
+                patch.object(matrix, "WorkerProcessClient", side_effect=worker), redirect_stdout(io.StringIO()):
+            yield cli, attempts
+
+    def test_matrix_retries_before_drive_and_writes_only_the_passing_run(self):
+        first = self.step()
+        with TemporaryDirectory() as temp, self.episodes(Path(temp), [self.step(offset=2. ** -12)], [first]) as data:
+            cli, attempts = data
+            shard, out = Path(temp) / "reference.jsonl", Path(temp) / "matrix.jsonl"
+            shard.write_text(matrix.encode_msg(dict(root_id=0, regime="N", timing="exogenous", status="PASS",
+                                                   arm="B0", run=dict(decisions=[dict(observation=first)]))))
+            matrix.main(cli + ["--arms", "B5", "--t0-reference-jsonl", str(shard), "--out-jsonl", str(out)])
+            row, = matrix.iter_jsonl(out)
+            rejected, accepted = attempts
+            self.assertIsNot(rejected.run, accepted.run)
+            self.assertEqual((rejected.frame, rejected.run["decisions"]), (0, []))
+            self.assertEqual((row["status"], row["run"]["physx_t0_retries"]), ("PASS", 1))
+            self.assertEqual(row["run"]["decisions"][0]["observation"], first)
+            self.assertNotIn("t0_reference_jsonl", row["seal"]["settings"])
+
+    def test_b0_runs_first_and_couples_arms_across_resume_without_telemetry(self):
+        first, jitter = [self.step()], [self.step(offset=2. ** -12)]
+        with TemporaryDirectory() as temp, self.episodes(Path(temp), first, jitter, first, jitter, first) as data:
+            cli, attempts = data
+            out = Path(temp) / "matrix.jsonl"
+            cli += ["--out-jsonl", str(out)]
+            matrix.main(cli + ["--arms", "B5,B0"])
+            matrix.main(cli + ["--resume", "--arms", "B1"])
+            self.assertEqual([e.frame for e in attempts], [1, 0, 1, 0, 1])
+            self.assertEqual([(r["arm"], r["run"]["physx_t0_retries"]) for r in matrix.iter_jsonl(out)],
+                             [("B0", 0), ("B5", 1), ("B1", 1)])
+            panels, _, _, _ = matrix._load_panels([out])
+            for arm in ("B5", "B1"):
+                self.assertTrue(panels["0", "N", "exogenous"][arm]["coupling"].coupled_through_divergence)
+            conflicting = {(0, "N", "exogenous"): matrix.encode_msg(jitter[0])}
+            with self.assertRaisesRegex(ValueError, "conflicting B0 t=0"):
+                matrix._completed(out, True, {}, t0_ref=conflicting)
+
+    def test_continuation_retries_only_at_tick_zero_and_verifies_the_prefix(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE
+
+        steps = [self.step(tick) for tick in range(3)]
+        early = [self.step(offset=2. ** -12)]
+        late = [steps[0], self.step(1, offset=2. ** -12)]
+        with TemporaryDirectory() as temp, self.episodes(Path(temp), steps, early, steps, late) as data:
+            cli, attempts = data
+            tree, incumbent, request, output = [Path(temp) / name for name in
+                                               ("tree.json", "incumbent.jsonl", "request.json", "branches.jsonl")]
+            tree.write_text(json.dumps(EMPTY_TREE))
+            cli += ["--tree-json", str(tree), "--arms", "HEGEL_TREE"]
+            matrix.main(cli + ["--out-jsonl", str(incumbent)])
+            row, = matrix.iter_jsonl(incumbent)
+            trace = row["run"]["decisions"]
+            request.write_text(matrix.encode_msg(dict(root_id=0, regime="N", timing="exogenous", policies=["PASS"],
+                                                     anchor_tick=2, anchor_trace_decisions=trace)))
+            cli += ["--continuation-request-json", str(request), "--continuation-out-jsonl"]
+            matrix.main(cli + [str(output)])
+            branch, = matrix.iter_jsonl(output)
+            _, rejected, accepted = attempts
+            self.assertIsNot(rejected.run, accepted.run)
+            self.assertEqual((rejected.frame, rejected.run["decisions"]), (0, []))
+            self.assertEqual(branch["physx_t0_retries"], 1)
+            self.assertEqual(branch["prefix_digest"], bank.verify_common_prefix(trace, branch["branch_trace"], 2))
+            with self.assertRaisesRegex(ValueError, "common prefix observation mismatch at tick 1"):
+                matrix.main(cli + [str(Path(temp) / "late.jsonl")])
+            self.assertEqual([e.frame for e in attempts], [3, 0, 3, 1])
+
+    def test_largemap_probes_ignore_one_outlier_and_never_drive(self):
+        first, jitter = self.step(), self.step(offset=2. ** -12)
+        root = dict(root_id=0, town="Town12")
+        args = SimpleNamespace(prehistory_s=0., tm_port=8000, follower_cohort="irreversible_legacy")
+        for samples in ((jitter, first, first), (first, jitter, first), (first, first)):
+            probes = [Mock() for _ in samples]
+            for e, step in zip(probes, samples):
+                e.observe.return_value = (step, set())
+            with patch.object(matrix, "_episode", side_effect=[nullcontext(e) for e in probes]), \
+                    patch.object(matrix, "_setup") as setup:
+                actual = matrix._canonical_largemap_t0(None, None, Mock(), args, root, "N", "exogenous",
+                                                      {}, "digest", {"arm": "B0"}, {})
+            self.assertEqual(actual, matrix.encode_msg(first))
+            self.assertEqual(setup.call_count, len(samples))
+            for e in probes:
+                e.observe.assert_called_once_with()
+                e.drive.assert_not_called()
+
+
 class TelemetryTests(unittest.TestCase):
     def test_canonical_leaf_identity_including_root_and_unknown_route(self):
         tree, support = "a" * 64, "b" * 64
@@ -926,7 +1069,8 @@ class MatrixIntegrityTests(unittest.TestCase):
                 e.tick = advance
                 return nullcontext(e)
 
-            def rollout(e, root, regime, timing):
+            def rollout(e, root, regime, timing, *, expected_t0_obs):
+                self.assertEqual(expected_t0_obs, matrix.encode_msg(steps[0]))
                 e.run["timeline"] = {}
                 e.policy("contingency", e.run["config"])
                 for step in steps:
