@@ -208,16 +208,26 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
     def select():
         if step not in args.eval_steps:
             return
-        if training.rank() == 0:
-            folder = args.ckpt_dir / f"step_{step}"
-            arm.export(bundle, folder / "adapter", "rloo", digest)
+        folder = args.ckpt_dir / f"step_{step}"
+        # Preserve each rank's sampling stream across both export and DEV inference.
+        rng = training.rng_state(bundle.device)
+        was_training = bundle.model.training
+        try:
+            with training.sync_errors():
+                if training.rank() == 0:
+                    arm.export(bundle, folder / "adapter", "rloo", digest)
+            training.barrier()
+            bundle.model.eval()
             profile = g1_eval.InferenceProfile(precision=args.precision, seed=args.seed,
-                                             max_turns=args.max_turns,
-                                             max_new_tokens=args.max_new_tokens)
+                                               max_turns=args.max_turns,
+                                               max_new_tokens=args.max_new_tokens)
             g1_eval.evaluate(manifest, arm.name, output_dir=folder, profile=profile,
                              model=bundle, split=Split.DEV, trained_arms=frozenset({arm.name}),
-                             flat_memory_bank=arm.bank, adapter_path=folder / "adapter")
-        training.barrier()
+                             flat_memory_bank=arm.bank, adapter_path=folder / "adapter",
+                             distributed_eval=training.world_size() > 1)
+        finally:
+            bundle.model.train(was_training)
+            training.restore_rng(rng, bundle.device)
 
     if not args.resume_from:
         select()

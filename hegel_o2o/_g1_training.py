@@ -10,6 +10,7 @@ import random
 import re
 import tempfile
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
 from fractions import Fraction
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
 
 
 _FLAT_MEMORY_STAGES = ("sft_flat_memory", "rloo_flat_memory")
+_LOCAL_EVAL_SETUP = ContextVar("local_eval_setup", default=False)
 
 
 def checkpoint_config(stamp):
@@ -123,6 +125,8 @@ def device():
 def world_size():
     import torch.distributed as dist
 
+    if _LOCAL_EVAL_SETUP.get():
+        return 1
     return dist.get_world_size() if dist.is_initialized() else 1
 
 
@@ -149,34 +153,64 @@ def gather(value):
 
 
 @contextmanager
+def sync_errors():
+    """Propagate rank-local failures before peers enter the next collective."""
+    if world_size() == 1:
+        yield
+        return
+    try:
+        yield
+    except (Exception, SystemExit) as exc:
+        gather(f"{type(exc).__name__}: {exc}")
+        raise
+    for worker, error in enumerate(gather(None)):
+        if error is not None:
+            raise ValueError(f"Rank {worker} failed: {error}")
+
+
+@contextmanager
+def local_eval_setup():
+    """Keep loader collectives and training-only DDP out of rank-local inference setup."""
+    with sync_errors():
+        token = _LOCAL_EVAL_SETUP.set(True)
+        try:
+            yield
+        finally:
+            # Restore the group before sync_errors exchanges the per-rank status.
+            _LOCAL_EVAL_SETUP.reset(token)
+
+
+@contextmanager
 def distributed(*, rendezvous=None):
-    """One rank per card. Long DEV evaluations can run on rank zero alone."""
+    """One rank per card, with a long timeout for uneven evaluation workloads."""
     import torch
     import torch.distributed as dist
 
     local = device()
     deterministic = torch.are_deterministic_algorithms_enabled()
     warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
-    if local.type == "cuda":
-        # The uninterrupted and resumed backwards must choose the same reductions.
-        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-        torch.use_deterministic_algorithms(True)
-        torch.cuda.set_device(local)
-    created = int(os.environ.get("WORLD_SIZE", 1)) > 1 and not dist.is_initialized()
-    if created:
-        options = {}
-        if rendezvous:
-            options.update(init_method=rendezvous, rank=int(os.environ["RANK"]),
-                           world_size=int(os.environ["WORLD_SIZE"]))
-        dist.init_process_group("nccl" if local.type == "cuda" else "gloo",
-                                timeout=timedelta(hours=6), **options)
+    create = int(os.environ.get("WORLD_SIZE", 1)) > 1 and not dist.is_initialized()
     try:
+        if local.type == "cuda":
+            # The uninterrupted and resumed backwards must choose the same reductions.
+            os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+            torch.use_deterministic_algorithms(True)
+            torch.cuda.set_device(local)
+        if create:
+            options = {}
+            if rendezvous:
+                options.update(init_method=rendezvous, rank=int(os.environ["RANK"]),
+                               world_size=int(os.environ["WORLD_SIZE"]))
+            dist.init_process_group("nccl" if local.type == "cuda" else "gloo",
+                                    timeout=timedelta(hours=6), **options)
         yield
     finally:
-        if created:
-            dist.destroy_process_group()
-        if local.type == "cuda":
-            torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
+        try:
+            if create and dist.is_initialized():
+                dist.destroy_process_group()
+        finally:
+            if local.type == "cuda":
+                torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
 
 
 def seed_all(seed):
@@ -223,14 +257,20 @@ def write_json(path, data):
                        encoding="utf-8")
 
 
-def load_manifest(path, expected_digest=None):
+def ensure_manifest(path):
+    """Publish a missing release on rank zero before workers start local reads."""
     path = Path(path)
     if rank() == 0 and not path.exists():
         manifest = build_release_manifest()
         with atomic_file(path) as tmp:
             save_release_manifest(manifest, tmp)
-    barrier()
-    manifest = load_release_manifest(path)
+
+
+def load_manifest(path, expected_digest=None):
+    if not _LOCAL_EVAL_SETUP.get():
+        ensure_manifest(path)
+        barrier()
+    manifest = load_release_manifest(Path(path))
     digest = manifest.manifest_digest()
     if len(set(gather(digest))) != 1:
         raise SplitCustodyError("Workers loaded different frozen releases")

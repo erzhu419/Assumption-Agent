@@ -6,8 +6,10 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from collections import defaultdict
 from collections.abc import Mapping
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from itertools import combinations
@@ -15,6 +17,7 @@ from pathlib import Path
 from random import Random
 from statistics import fmean
 
+from . import _g1_training as training
 from ._g1_model import TokenBudgetError, adapter_metadata
 from ._g1_rivals import (
     MEMORY_OPS, RIVAL_ARMS, RIVAL_INSTRUCTIONS, FlatMemoryBank, RivalSession,
@@ -22,14 +25,14 @@ from ._g1_rivals import (
 )
 from ._g1_training import atomic_file, load_manifest, weights_sha256, write_json
 from .canary import DEFAULT_MODEL
-from .g1_data import _plain, dev_families, iter_split
+from .g1_data import _plain, dev_families, iter_split, load_release_manifest
 from .g1_env import (
     EpisodeOutcome, LiveDeterministicScheduler, PublicReferenceSolver, make_episode, score_sealed_episode,
     serialize_episode_prompt,
 )
 from .kernel import HegelKernel
 from .manifest import Split, SplitCustodyError, _assignment, family_hash
-from .types import ActionVerb, EpisodeState, parse_wire_actions
+from .types import ActionVerb, EpisodeState, FrozenMap, _unique, parse_wire_actions
 
 
 @dataclass(frozen=True)
@@ -395,21 +398,23 @@ def _run_parent(spec, arm, profile, model, split, allow_locked_pilot, trained_ar
     raw.update(arm=arm, parent_id=spec.parent_id, split=spec.split.value,
                domain=spec.domain, regime=spec.regime,
                sentinel_bearing=any(o.untouched_sentinel for o in spec.obligations_spec))
-    crossover = complement = None
     if spec.regime == "demand_twin":
         # Change only the two public weights. The second trace is diagnostic and
         # does not count as an independent parent or alter the mean utility.
         _, raw["demand_swap"], other = run(_swap_demand(spec))
         high = max(spec.obligations_spec, key=lambda o: o.weight).query[1]
-        crossover = bits[:1] == [high] and other[:1] == [1 - high]
-        raw["demand_swap_crossover"] = crossover
+        raw["demand_swap_crossover"] = bits[:1] == [high] and other[:1] == [1 - high]
     if spec.regime == "xor_twin":
         # A lucky answer without the two complementary purchases is not evidence.
-        complement = set(bits) == {0, 1} and outcome.delivery_accuracy == 1
-        raw["xor_complement_accuracy"] = complement
+        raw["xor_complement_accuracy"] = set(bits) == {0, 1} and outcome.delivery_accuracy == 1
+    return _result(outcome, raw), raw
+
+
+def _result(outcome, raw):
     turns = raw["turns"]
     capped = sum(t.get("stop_reason") == "max_new_tokens" for t in turns)
-    return _Result(spec.domain, spec.regime, outcome, crossover, complement, len(turns), capped), raw
+    return _Result(raw["domain"], raw["regime"], outcome, raw.get("demand_swap_crossover"),
+                   raw.get("xor_complement_accuracy"), len(turns), capped)
 
 
 def _evaluation_bank(manifest, *, adapter=None, path=None, expected_sha256=None):
@@ -429,12 +434,8 @@ def _evaluation_bank(manifest, *, adapter=None, path=None, expected_sha256=None)
             else FlatMemoryBank())
 
 
-def evaluate_arms(manifest, arms, *, output_dir, profile=None, model=None,
-                  split=Split.DEV, allow_locked_pilot=False,
-                  trained_arms: frozenset[str] | None = None,
-                  adapter_path=None,
-                  flat_memory_bank: FlatMemoryBank | None = None):
-    """Run matched arms and retain one raw record per primary parent and arm."""
+def _prepare_evaluation(manifest, arms, *, profile, model, split, allow_locked_pilot,
+                        trained_arms, adapter_path, flat_memory_bank):
     _check_eval_split(split, allow_locked_pilot)
     parents = dev_families(manifest) if split is Split.DEV else tuple(
         iter_split(manifest, split, allow_locked=allow_locked_pilot))
@@ -499,102 +500,346 @@ def evaluate_arms(manifest, arms, *, output_dir, profile=None, model=None,
         elif expected_bank is not None and flat_memory_bank.bank_sha256() != expected_bank:
             raise ValueError("Adapter and flat memory bank SHA-256 mismatch")
         metadata["flat_memory_bank_sha256"] = flat_memory_bank.bank_sha256()
-    path = Path(output_dir)
+
+    def run(arm, indices):
+        for i in indices:
+            row, raw = _run_parent(parents[i], arm, profile, model, split, allow_locked_pilot,
+                                   trained_arms, flat_memory_bank)
+            yield i, row, raw
+
+    return arms, metadata, parents, run
+
+
+def _trace_line(raw):
+    return json.dumps(raw, ensure_ascii=False, allow_nan=False) + "\n"
+
+
+def _summarize_arm(arm, rows, stream):
+    results, paired = [], {}
+    operations = dict.fromkeys((*MEMORY_OPS, "invalid"), 0)
+    for row, raw in rows:
+        results.append(row)
+        paired[raw["parent_id"]] = row.outcome
+        if arm == "flat_memory":
+            for turn in raw["turns"]:
+                operations[turn["mem_op"] if turn["mem_op_valid"] else "invalid"] += 1
+        stream.write(_trace_line(raw))
+    summary = _metrics(results)
+    if arm == "flat_memory":
+        summary["flat_memory_ops"] = operations
+    for field in ("domain", "regime"):
+        groups = defaultdict(list)
+        for result in results:
+            groups[getattr(result, field)].append(result)
+        summary["per_" + field] = {key: _metrics(rows) for key, rows in groups.items()}
+    return summary, paired
+
+
+def _write_evaluation(output_dir, arms, metadata, rows_for_arm, *, distributed=False):
+    """Use the same ordered, streaming reduction for local, gathered and merged traces."""
+    writer = not distributed or training.rank() == 0
+    sync = training.sync_errors if distributed else nullcontext
     summaries, paired = {}, {}
-    with atomic_file(path / "raw_traces.jsonl") as tmp, tmp.open("w", encoding="utf-8") as stream:
+    # Synchronize open, each arm, and publication failures before peers advance.
+    with sync(), ExitStack() as files:
+        with sync():
+            if writer:
+                path = Path(output_dir)
+                tmp = files.enter_context(atomic_file(path / "raw_traces.jsonl"))
+                stream = files.enter_context(tmp.open("w", encoding="utf-8"))
         for arm in arms:
-            results = []
-            paired[arm] = {}
-            operations = dict.fromkeys((*MEMORY_OPS, "invalid"), 0)
-            for spec in parents:
-                row, raw = _run_parent(spec, arm, profile, model, split, allow_locked_pilot,
-                                       trained_arms, flat_memory_bank)
-                results.append(row)
-                paired[arm][spec.parent_id] = row.outcome
-                if arm == "flat_memory":
-                    for turn in raw["turns"]:
-                        operations[turn["mem_op"] if turn["mem_op_valid"] else "invalid"] += 1
-                stream.write(json.dumps(raw, ensure_ascii=False, allow_nan=False) + "\n")
-            summary = _metrics(results)
-            if arm == "flat_memory":
-                summary["flat_memory_ops"] = operations
-            for field in ("domain", "regime"):
-                groups = defaultdict(list)
-                for result in results:
-                    groups[getattr(result, field)].append(result)
-                summary["per_" + field] = {key: _metrics(rows) for key, rows in groups.items()}
-            summaries[arm] = summary
-    if len(arms) == 1:
-        report = dict(metadata, arm=arms[0], **summaries[arms[0]])
-    else:
-        intervals = {f"{a} - {b}": list(paired_family_bootstrap_ci(paired[a], paired[b]))
-                     for a, b in combinations(arms, 2)}
-        report = dict(metadata, arms=summaries, paired_family_bootstrap_ci=intervals)
-    write_json(path / "eval_summary.json", report)
+            with sync():
+                rows = rows_for_arm(arm)
+                if writer:
+                    summaries[arm], paired[arm] = _summarize_arm(arm, rows, stream)
+    report = None
+    with sync():
+        if writer:
+            report = _report(arms, metadata, summaries, paired)
+            write_json(path / "eval_summary.json", report)
+    if distributed:
+        training.barrier()
     return report
+
+
+def _report(arms, metadata, summaries, paired):
+    if len(arms) == 1:
+        return dict(metadata, arm=arms[0], **summaries[arms[0]])
+    intervals = {f"{a} - {b}": list(paired_family_bootstrap_ci(paired[a], paired[b]))
+                 for a, b in combinations(arms, 2)}
+    return dict(metadata, arms=summaries, paired_family_bootstrap_ci=intervals)
+
+
+def evaluate_arms(manifest, arms, *, output_dir, profile=None, model=None,
+                  split=Split.DEV, allow_locked_pilot=False,
+                  trained_arms: frozenset[str] | None = None,
+                  adapter_path=None,
+                  flat_memory_bank: FlatMemoryBank | None = None,
+                  distributed_eval: bool = False):
+    """Run matched arms. In distributed mode only rank zero publishes and returns the report."""
+    world = training.world_size() if distributed_eval else 1
+    if world > 1 and any(other != trained_arms for other in training.gather(trained_arms)):
+        raise ValueError("Caller-supplied trained_arms differ across ranks")
+    with training.sync_errors() if world > 1 else nullcontext():
+        arms, metadata, parents, run = _prepare_evaluation(
+            manifest, arms, profile=profile, model=model, split=split, allow_locked_pilot=allow_locked_pilot,
+            trained_arms=trained_arms, adapter_path=adapter_path, flat_memory_bank=flat_memory_bank)
+        if world > 1:
+            # CLI models are loaded locally, so also check the initial reference weights here.
+            identity = json.dumps([arms, metadata, getattr(model, "reference_sha256", None)],
+                                  sort_keys=True, allow_nan=False)
+    if world == 1:
+        def rows_for_arm(arm):
+            return ((row, raw) for _, row, raw in run(arm, range(len(parents))))
+
+        return _write_evaluation(output_dir, arms, metadata, rows_for_arm)
+
+    import torch.distributed as dist
+
+    if len(set(training.gather(identity))) != 1:
+        raise ValueError("Evaluation arms, profile, manifest, split or model differ across ranks")
+    rank = training.rank()
+
+    def gather_arm(arm):
+        with training.sync_errors():
+            local = list(run(arm, range(rank, len(parents), world)))
+        shards = [None] * world if rank == 0 else None
+        dist.gather_object(local, shards, dst=0)
+        if rank == 0:
+            rows = sorted((item for shard in shards for item in shard), key=lambda item: item[0])
+            if [i for i, _, _ in rows] != list(range(len(parents))):
+                raise ValueError("Missing or duplicate distributed evaluation parent")
+            return ((row, raw) for _, row, raw in rows)
+
+    return _write_evaluation(output_dir, arms, metadata, gather_arm, distributed=True)
 
 
 def evaluate(manifest, arm="reference", *, output_dir, profile=None, model=None,
              split=Split.DEV, allow_locked_pilot=False,
              trained_arms: frozenset[str] | None = None,
              adapter_path=None,
-             flat_memory_bank: FlatMemoryBank | None = None):
+             flat_memory_bank: FlatMemoryBank | None = None,
+             distributed_eval: bool = False):
     return evaluate_arms(manifest, (arm,), output_dir=output_dir, profile=profile, model=model,
                          split=split, allow_locked_pilot=allow_locked_pilot,
                          trained_arms=trained_arms, adapter_path=adapter_path,
-                         flat_memory_bank=flat_memory_bank)
+                         flat_memory_bank=flat_memory_bank, distributed_eval=distributed_eval)
+
+
+def _write_shard(manifest, arms, output_dir, shard_index, num_shards, **options):
+    arms, metadata, parents, run = _prepare_evaluation(manifest, arms, **options)
+    path = Path(output_dir) / f"shard_{shard_index}_of_{num_shards}"
+    indices = range(shard_index, len(parents), num_shards)
+    digest = hashlib.sha256()
+    with atomic_file(path.with_suffix(".jsonl")) as tmp, tmp.open("wb") as stream:
+        for arm in arms:
+            for _, _, raw in run(arm, indices):
+                line = _trace_line(raw).encode("utf-8")
+                digest.update(line)
+                stream.write(line)
+    # Retain the actual manifest order, including for custom and non-DEV releases.
+    header = dict(metadata, arms=list(arms), parent_ids=[p.parent_id for p in parents],
+                  shard_index=shard_index, num_shards=num_shards, traces_sha256=digest.hexdigest())
+    write_json(path.with_suffix(".json"), header)
+    return header
+
+
+def _shard_headers(paths):
+    if isinstance(paths, (str, os.PathLike)):
+        paths = [paths]
+    for path in map(Path, paths):
+        if path.is_dir():
+            files = sorted(path.glob("shard_*_of_*.json"))
+            if not files:
+                raise ValueError(f"No evaluation shards in {path}")
+            yield from files
+        elif path.suffix in (".json", ".jsonl"):
+            yield path.with_suffix(".json")
+        else:
+            raise ValueError(f"Expected a shard directory, JSON or JSONL file: {path}")
+
+
+def _shard_outcome(raw):
+    # _plain serializes exact quantities as strings. Rehydrate them before
+    # computing coverage, subgroup means and paired bootstrap intervals.
+    fields = raw["outcome"].copy()
+    fields["state"] = EpisodeState(fields["state"])
+    for key in ("net_utility", "delivery_accuracy", "total_cost"):
+        fields[key] = Fraction(fields[key])
+    for key in ("utilities", "violations"):
+        fields[key] = FrozenMap({k: Fraction(v) for k, v in fields[key].items()})
+    fields["mechanism_activations"] = FrozenMap(fields["mechanism_activations"])
+    cls = _AblationOutcome if raw["arm"] in ABLATION_ARMS else EpisodeOutcome
+    return cls(**fields)
+
+
+def _read_shards(paths):
+    shards = {}
+    for path in _shard_headers(paths):
+        header = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        index, count = header.pop("shard_index"), header["num_shards"]
+        digest = header.pop("traces_sha256")
+        if type(index) is not int or type(count) is not int or not 0 <= index < count:
+            raise ValueError("Invalid evaluation shard index or count")
+        if index in shards:
+            raise ValueError(f"Duplicate evaluation shard {index}")
+        # Type-sensitive comparison matters for the per-parent seed string.
+        identity = json.dumps(header, sort_keys=True, allow_nan=False)
+        if not shards:
+            metadata, expected = header, identity
+        elif identity != expected:
+            raise ValueError("Evaluation shard metadata mismatch")
+        shards[index] = path.with_suffix(".jsonl"), digest
+    if not shards or len(shards) != metadata.pop("num_shards"):
+        raise ValueError("Missing evaluation shards")
+    arms, parents = metadata.pop("arms"), metadata.pop("parent_ids")
+    split = Split(metadata["split"])
+    if (not arms or len(arms) != len(set(arms)) or not set(arms) <= set(ARMS)
+            or not parents or len(parents) != len(set(parents))
+            or split not in (Split.DEV, Split.LOCKED_PILOT, Split.CONFIRM)
+            or any(_assignment(family_hash(p)) is not split for p in parents)):
+        raise ValueError("Invalid evaluation shard arms, split or parent order")
+    if (not metadata["manifest_digest"]
+            or bool(metadata["adapter_sha256"]) != bool(metadata["trained_arms"])
+            or ("flat_memory" in arms and not metadata["flat_memory_bank_sha256"])
+            or asdict(InferenceProfile(**metadata["profile"])) != metadata["profile"]):
+        raise ValueError("Incomplete evaluation shard metadata")
+    return shards, arms, parents, metadata
+
+
+def merge_eval_shards(shard_dirs_or_files, output_dir, *, manifest=None, expected_manifest_digest=None):
+    """Interleave complete strided shard pairs in manifest order without loading a model."""
+    try:
+        shards, arms, parents, metadata = _read_shards(shard_dirs_or_files)
+        split = metadata["split"]
+        if expected_manifest_digest is not None and metadata["manifest_digest"] != expected_manifest_digest:
+            raise ValueError("Evaluation shard manifest digest mismatch")
+        if manifest is not None and (
+                manifest.manifest_digest() != metadata["manifest_digest"] or
+                parents != [p.parent_id for p in manifest.families if p.split.value == split]):
+            raise ValueError("Evaluation shards differ from supplied manifest")
+        with ExitStack() as files:
+            streams = {i: files.enter_context(path.open("rb")) for i, (path, _) in shards.items()}
+            digests = {i: hashlib.sha256() for i in shards}
+
+            def rows_for_arm(arm):
+                for i, parent in enumerate(parents):
+                    index = i % len(shards)
+                    line = streams[index].readline()
+                    digests[index].update(line)
+                    raw = json.loads(line, object_pairs_hook=_unique)
+                    if (raw["arm"], raw["parent_id"], raw["split"]) != (arm, parent, split):
+                        raise ValueError("Wrong or duplicate evaluation shard parent, arm or split")
+                    yield _result(_shard_outcome(raw), raw), raw
+                if arm == arms[-1]:
+                    for index, stream in streams.items():
+                        if stream.read(1) or digests[index].hexdigest() != shards[index][1]:
+                            raise ValueError(f"Extra or corrupted traces in evaluation shard {index}")
+
+            return _write_evaluation(output_dir, arms, metadata, rows_for_arm)
+    except (FileNotFoundError, KeyError, TypeError, AttributeError, ZeroDivisionError) as exc:
+        raise ValueError(f"Missing or malformed evaluation shard: {exc}") from exc
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest-path", required=True)
+    parser.add_argument("--manifest-path")
     parser.add_argument("--manifest-digest")
     parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--arm", action="append", choices=ARMS, help="Repeat for paired evaluation")
-    parser.add_argument("--split", type=Split, default=Split.DEV)
-    parser.add_argument("--allow-locked-pilot", action="store_true")
-    parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--adapter")
-    parser.add_argument("--flat-memory-bank", type=Path)
-    parser.add_argument("--expected-digests", type=Path, help="JSON file of pinned SHA-256 digests")
-    parser.add_argument("--precision", choices=("auto", "bf16", "fp16"), default="auto")
-    parser.add_argument("--temperature", type=float, default=0.8)
-    parser.add_argument("--greedy", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--max-turns", type=int, default=12)
-    parser.add_argument("--max-new-tokens", type=int, default=384)
+    parser.add_argument("--merge-shards", nargs="+", type=Path, metavar="PATH",
+                        help="Merge shard directories or files without running inference")
+    # An explicitly supplied default (including --greedy or --seed 0) still conflicts with merge.
+    run = parser.add_argument_group("Evaluation", argument_default=argparse.SUPPRESS)
+    run.add_argument("--distributed", action="store_true", help="Automatic under torchrun")
+    run.add_argument("--shard-index", type=int, help="Zero-based manual shard index")
+    run.add_argument("--num-shards", type=int, help="Total number of independent evaluation shards")
+    run.add_argument("--arm", action="append", choices=ARMS, help="Repeat for paired evaluation")
+    run.add_argument("--split", type=Split)
+    run.add_argument("--allow-locked-pilot", action="store_true")
+    run.add_argument("--model")
+    run.add_argument("--adapter")
+    run.add_argument("--flat-memory-bank", type=Path)
+    run.add_argument("--expected-digests", type=Path, help="JSON file of pinned SHA-256 digests")
+    run.add_argument("--precision", choices=("auto", "bf16", "fp16"))
+    run.add_argument("--temperature", type=float)
+    run.add_argument("--greedy", action=argparse.BooleanOptionalAction)
+    run.add_argument("--seed", type=int)
+    run.add_argument("--max-turns", type=int)
+    run.add_argument("--max-new-tokens", type=int)
     args = parser.parse_args(argv)
-    _check_eval_split(args.split, args.allow_locked_pilot)
-    arms = args.arm or ["reference"]
-    policies = {_policy_arm(a) for a in arms}
-    if "hegel_o2o" in policies and not args.adapter:
-        parser.error("hegel_o2o and its evaluation ablations require --adapter")
-    trained_arms = _TRAINABLE.intersection(policies) if args.adapter else frozenset()
-    if len(trained_arms) > 1:
-        parser.error("A single --adapter cannot serve multiple trained arms")
-    manifest = load_manifest(args.manifest_path, args.manifest_digest)
-    stamp = {}
-    if trained_arms:
-        stamp = adapter_metadata(args.adapter, arm=next(iter(trained_arms)),
-                                 manifest_digest=manifest.manifest_digest())
-    bank = None
-    if "flat_memory" in arms:
-        bank = _evaluation_bank(manifest, adapter=args.adapter, path=args.flat_memory_bank,
-                                expected_sha256=stamp["flat_memory_bank_sha256"] if trained_arms else None)
-    profile = InferenceProfile(args.precision, args.temperature, args.greedy, args.seed,
-                               args.max_turns, args.max_new_tokens)
-    model = None
-    if set(arms) - PUBLIC_POLICIES.keys():
-        from ._g1_model import load_model
-        expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
-        model = load_model(args.model, adapter=args.adapter, precision=args.precision,
-                           expected_digests=expected, expected_stage=stamp.get("stage"),
-                           flat_memory_bank_path=args.flat_memory_bank,
-                           expected_manifest_digest=stamp.get("manifest_digest"))
-    report = evaluate_arms(manifest, arms, output_dir=args.output_dir, profile=profile, model=model,
-                           split=args.split, allow_locked_pilot=args.allow_locked_pilot,
-                           trained_arms=trained_arms, adapter_path=args.adapter, flat_memory_bank=bank)
-    print(json.dumps(report, sort_keys=True, allow_nan=False))
+    torchrun = int(os.environ.get("WORLD_SIZE", 1)) > 1
+    if args.merge_shards:
+        if torchrun:
+            parser.error("--merge-shards cannot be used with torchrun")
+        for key, value in vars(args).items():
+            if key not in {"manifest_path", "manifest_digest", "output_dir", "merge_shards"}:
+                flag = "no-greedy" if key == "greedy" and not value else key.replace("_", "-")
+                parser.error(f"--merge-shards cannot be used with --{flag}")
+        manifest = load_release_manifest(args.manifest_path) if args.manifest_path else None
+        report = merge_eval_shards(args.merge_shards, args.output_dir, manifest=manifest,
+                                   expected_manifest_digest=args.manifest_digest)
+    else:
+        if not args.manifest_path:
+            parser.error("--manifest-path is required for evaluation")
+        defaults = dict(distributed=False, shard_index=None, num_shards=None, arm=None, split=Split.DEV,
+                        allow_locked_pilot=False, model=DEFAULT_MODEL, adapter=None, flat_memory_bank=None,
+                        expected_digests=None, **asdict(InferenceProfile()))
+        args = argparse.Namespace(**(defaults | vars(args)))
+        distributed = args.distributed or torchrun or training.world_size() > 1
+        manual = args.shard_index is not None or args.num_shards is not None
+        if manual and distributed:
+            parser.error("Choose only one of torchrun and manual sharding")
+        if manual and (args.shard_index is None or args.num_shards is None
+                       or not 0 <= args.shard_index < args.num_shards):
+            parser.error("Require 0 <= --shard-index < --num-shards")
+        with training.distributed() if distributed else nullcontext():
+            report = _run_cli(parser, args, distributed)
+    if report is not None:
+        print(json.dumps(report, sort_keys=True, allow_nan=False))
+
+
+def _run_cli(parser, args, distributed):
+    parallel = distributed and training.world_size() > 1
+    with training.sync_errors() if parallel else nullcontext():
+        _check_eval_split(args.split, args.allow_locked_pilot)
+        arms = args.arm or ["reference"]
+        policies = {_policy_arm(a) for a in arms}
+        if "hegel_o2o" in policies and not args.adapter:
+            parser.error("hegel_o2o and its evaluation ablations require --adapter")
+        trained_arms = _TRAINABLE.intersection(policies) if args.adapter else frozenset()
+        if len(trained_arms) > 1:
+            parser.error("A single --adapter cannot serve multiple trained arms")
+        if parallel:
+            training.ensure_manifest(args.manifest_path)
+
+    local = training.local_eval_setup if parallel else nullcontext
+    with local():
+        manifest = load_manifest(args.manifest_path, args.manifest_digest)
+        stamp = {}
+        if trained_arms:
+            stamp = adapter_metadata(args.adapter, arm=next(iter(trained_arms)),
+                                     manifest_digest=manifest.manifest_digest())
+        bank = None
+        if "flat_memory" in arms:
+            bank = _evaluation_bank(manifest, adapter=args.adapter, path=args.flat_memory_bank,
+                                    expected_sha256=stamp["flat_memory_bank_sha256"] if trained_arms else None)
+        profile = InferenceProfile(args.precision, args.temperature, args.greedy, args.seed,
+                                   args.max_turns, args.max_new_tokens)
+        neural = bool(set(arms) - PUBLIC_POLICIES.keys())
+        expected = json.loads(args.expected_digests.read_text()) if neural and args.expected_digests else None
+    with local():
+        model = None
+        if neural:
+            from ._g1_model import load_model
+            model = load_model(args.model, adapter=args.adapter, precision=args.precision,
+                               expected_digests=expected, expected_stage=stamp.get("stage"),
+                               flat_memory_bank_path=args.flat_memory_bank,
+                               expected_manifest_digest=stamp.get("manifest_digest"))
+    options = dict(profile=profile, model=model, split=args.split, allow_locked_pilot=args.allow_locked_pilot,
+                   trained_arms=trained_arms, adapter_path=args.adapter, flat_memory_bank=bank)
+    if args.shard_index is not None:
+        return _write_shard(manifest, arms, args.output_dir, args.shard_index, args.num_shards, **options)
+    return evaluate_arms(manifest, arms, output_dir=args.output_dir, distributed_eval=distributed, **options)
 
 
 if __name__ == "__main__":
