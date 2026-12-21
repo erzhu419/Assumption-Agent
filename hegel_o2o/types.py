@@ -438,9 +438,12 @@ def _body(action: WireAction) -> dict:
     return body
 
 
-def format_wire_action(action: WireAction) -> str:
+def format_wire_action(action: WireAction, *, compact: bool = False) -> str:
     tag = action.verb.value
-    body = json.dumps(_body(action), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    obj = _body(action)
+    if compact and isinstance(action.payload, LiftCandidate) and action.payload.mode == "schema_lift":
+        obj["artifact"] = action.payload.artifact.to_compact()
+    body = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return f"<{tag}>{body}</{tag}>"
 
 
@@ -466,7 +469,8 @@ def _parse(verb: ActionVerb, body: dict) -> WireAction:
         artifact = body["artifact"]
         if body["mode"] == "schema_lift":
             from .schema_lift import SchemaAST
-            artifact = SchemaAST.from_dict(artifact)
+            artifact = (SchemaAST.from_compact(artifact) if type(artifact) is list
+                        else SchemaAST.from_dict(artifact))
         payload = LiftCandidate(body["mode"], artifact)
     elif verb == ActionVerb.ASSUME:
         payload = body["claim"]

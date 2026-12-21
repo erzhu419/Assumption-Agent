@@ -304,6 +304,44 @@ class SchemaAST:
     def to_dict(self) -> dict:
         return {"root": _encode(self.root), "old_fields": list(self.old_fields)}
 
+    def to_compact(self) -> list:
+        """Positional wire spelling of the same closed AST, omitting trailing defaults."""
+        def pack(value):
+            if isinstance(value, Expr):
+                args = list(fields(value))
+                while args and getattr(value, args[-1].name) == args[-1].default:
+                    args.pop()
+                return {type(value).__name__: [pack(getattr(value, f.name)) for f in args]}
+            if isinstance(value, tuple):
+                return [pack(v) for v in value]
+            return _encode(value)
+
+        return [list(self.old_fields), pack(self.root)]
+
+    @classmethod
+    def from_compact(cls, data: list) -> SchemaAST:
+        """Expand positional arguments before applying the usual host validator."""
+        from dataclasses import MISSING
+
+        def expand(item, depth=0):
+            _require(depth <= 100, "Oversized wire data")
+            if type(item) is list:
+                _require(len(item) <= 32, "Oversized sequence")
+                return [expand(v, depth + 1) for v in item]
+            if not isinstance(item, Mapping) or set(item) == {"fraction"}:
+                return item
+            _require(len(item) == 1, "Malformed compact operation")
+            op, args = next(iter(item.items()))
+            _require(op in _NODES and type(args) is list, "Invalid operation")
+            params = fields(_NODES[op])
+            _require(len(args) <= len(params) and all(
+                f.default is not MISSING for f in params[len(args):]), "Wrong arity")
+            return {"op": op, **{f.name: expand(args[i], depth + 1) if i < len(args)
+                                  else f.default for i, f in enumerate(params)}}
+
+        _require(len(data) == 2, "Invalid compact schema")
+        return cls.from_dict({"old_fields": data[0], "root": expand(data[1])})
+
     @classmethod
     def from_dict(cls, data: Mapping) -> SchemaAST:
         _require(isinstance(data, Mapping) and set(data) == {"root", "old_fields"} and

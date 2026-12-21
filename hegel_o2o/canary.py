@@ -437,7 +437,7 @@ def _load_base(path, dtype, **options):
         return AutoModelForCausalLM.from_pretrained(path, torch_dtype=dtype, **options)
 
 
-def _prepare(args, report, device, dtype):
+def _prepare_qlora(args, report, device, dtype):
     """Load a single NF4 base, preserving the checkpoint's exact skip list."""
     import bitsandbytes as bnb
     import torch
@@ -529,7 +529,13 @@ def _prepare(args, report, device, dtype):
                   trainable_parameters=sum(p.numel() for p in trainable.values()))
     if tied() != was_tied or (base.config.tie_word_embeddings and not tied()) or not trainable:
         raise RuntimeError("Broken embedding tying or missing trainable adapter")
+    return model, trainable, tokenizer, quantized
 
+
+def _prepare(args, report, device, dtype):
+    import torch
+
+    model, trainable, tokenizer, quantized = _prepare_qlora(args, report, device, dtype)
     prompt = tokenizer.encode("Check the contract, then select the next legal action.\n")
     prefix = torch.tensor([prompt * math.ceil(args.prefix_len / len(prompt))], device=device)[:, :args.prefix_len]
     return model, trainable, prefix, quantized

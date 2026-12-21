@@ -236,6 +236,9 @@ class CounterfactualForkReplay:
         self._cache = {q: task.tests[q.name][simulator._world] for q in cached_queries
                        if q in self._view.probes}
         self._pairs = 0
+        self._start_snapshot(mu)
+
+    def _start_snapshot(self, mu):
         # Fork now to freeze globals, helper defaults, classes and closure cells
         # together. Only descendants of this snapshot ever invoke the policy.
         context = get_context("fork")
