@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import combinations, product
+from itertools import combinations
 from statistics import median
 
 from ..adapters import PairedExecution
@@ -15,7 +15,7 @@ from ..core.schema import (
 )
 from ..stage0 import arena_a_v2_models as a
 from ..stage0 import arena_b_v21_repacking as b
-from .accounting import BudgetExceededError, WorkLedger, WorkReceipt
+from .accounting import BudgetExceededError, WorkLedger, WorkReceipt, bind_affine_denial
 
 
 def affine_claim(name: str, guard=(0, 2)):
@@ -66,7 +66,12 @@ def repacking_fixture(name: str, domains):
 
 def paid_commit(pair: PairedExecution, ledger: WorkLedger, action, obs, token):
     """Mirror the engine's exact price and compare both transitions at commit."""
-    units = 1 if certified_map(pair.state, action) else WORK_UNITS[action.op]
+    units = WORK_UNITS[action.op]
+    if action.op == "REUSE_WITNESS" and any(
+            r.receipt_id == action.guard_id for r in pair.state.certified_maps):
+        ledger.charge("indexing", detail=f"{token}/check cached authorization")
+        if certified_map(pair.state, action):
+            units = 1
     if units > pair.state.budget.remaining:
         raise BudgetExceededError("paired episode exhausted")
     category = "probe" if action.op == "REQUEST_PROBE" else "verification"
@@ -95,14 +100,20 @@ class TwinResult:
                 and self.answers == (self.truth if self.resolvable else ("UNKNOWN", "UNKNOWN")))
 
 
-def _diagnose(arena, name, prefix, response):
+def _diagnose(ledger, arena, name, prefix, response):
     """Classify an observed finite instance. No hard receipt from search failure."""
+    ledger.charge("discovery", detail=f"{name}/bind observed instance")
     if arena == "A":
         claim, rows = affine_fixture(name, (*prefix, response))
+        ledger.charge("discovery", detail=f"{name}/affine search")
         cert = a.find_farkas_certificate(claim, rows)
-        if cert and a.verify_farkas_certificate(claim, cert, {r.row_id: r for r in rows})["verified"]:
-            return False
+        if cert:
+            ledger.charge("verification", detail=f"{name}/Farkas replay")
+            if a.verify_farkas_certificate(claim, cert, {r.row_id: r for r in rows})["verified"]:
+                return False
+        ledger.charge("compilation", detail=f"{name}/affine inequalities")
         matrix, bounds = a.reconstruct_linear_system(claim, rows)
+        ledger.charge("verification", detail=f"{name}/constructive affine fit")
         intercept, slope = prefix[0], prefix[1] - prefix[0]
         if all(i * intercept + j * slope <= z for (i, j), z in zip(matrix, bounds, strict=True)):
             return True
@@ -110,8 +121,19 @@ def _diagnose(arena, name, prefix, response):
     domains = {1: prefix[:2], 2: prefix[:2], 3: response}
     domains.update({c + 2: (c,) for c in prefix[2:]})
     req, env = repacking_fixture(name, domains)
-    return any(b.verify_repacking_assignment(req, env, dict(zip(req.active_stations, values)))
-               for values in product(*req.active_domains.values()))
+    # Check the pigeonhole premise against the actual graph. This diagnostic
+    # never issues hard evidence, even when it proves no assignment exists.
+    ledger.charge("verification", detail=f"{name}/diagnostic pigeonhole bound")
+    channels = set().union(*req.active_domains.values())
+    bans = set(env.interference)
+    if len(channels) < len(req.active_stations) and all(
+            ((u, c), (v, c)) in bans for u, v in combinations(req.active_stations, 2)
+            for c in req.active_domains[u] if c in req.active_domains[v]):
+        return False
+    ledger.charge("discovery", detail=f"{name}/dispatch assignment search")
+    solution = b.solve_synthetic_repacking(req, env, prepay=ledger.charge)
+    ledger.charge("verification", detail=f"{name}/replay positive assignment")
+    return True if b.verify_repacking_assignment(req, env, solution) else "UNKNOWN"
 
 
 def _twin(ledger, arena, index, resolvable):
@@ -164,20 +186,26 @@ def _twin(ledger, arena, index, resolvable):
             else:
                 visible = json.loads(event.observation.payload)
                 response = Fraction(visible) if arena == "A" else tuple(visible)
-                answer = _diagnose(arena, name, prefix, response)
+                answer = _diagnose(ledger, arena, name, prefix, response)
         answers.append(answer)
+        ledger.charge("verification", detail=f"{name}/twin parity")
         mismatches += canonical_json(pair.state) != canonical_json(pair.flat.snapshot())
     return TwinResult(name, resolvable, tuple(preprobe), truth, tuple(answers),
                       leaks, unsupported, mismatches)
 
 
-def _check_assignment(req, env):
+def _check_assignment(req, env, ledger):
     """Check one SAT witness directly, via the embedding and with Lean 4.35."""
-    solution = b.solve_synthetic_repacking(req, env)
+    ledger.charge("discovery", detail="dispatch feasible control search")
+    solution = b.solve_synthetic_repacking(req, env, prepay=ledger.charge)
+    ledger.charge("compilation", detail="compile feasible assignment CNF")
     encoded = b.encode_repacking_to_cnf(req, env)
-    if not (b.verify_repacking_assignment(req, env, solution)
-            and b.verify_semantic_to_cnf_embedding(req, env, encoded, solution)):
+    ledger.charge("verification", detail="direct assignment replay")
+    if not b.verify_repacking_assignment(req, env, solution):
         raise ValueError("missing constructive witness")
+    ledger.charge("verification", detail="assignment replay through CNF embedding")
+    if not b.verify_semantic_to_cnf_embedding(req, env, encoded, solution):
+        raise ValueError("invalid CNF embedding")
     choices = "\n".join(f"  | {s} => {solution[s]}" for s in req.active_stations)
     domains = [(s, list(channels)) for s, channels in encoded.domains]
     source = f"""prelude
@@ -189,6 +217,7 @@ def domains : List (Nat × List Nat) := {domains}
 def bans : List ((Nat × Nat) × (Nat × Nat)) := {list(encoded.interference)}
 theorem valid : (∀ d ∈ domains, choice d.1 ∈ d.2) ∧
     (∀ e ∈ bans, choice e.1.1 = e.1.2 → choice e.2.1 ≠ e.2.2) := by decide"""
+    ledger.charge("verification", detail="Lean assignment verification")
     report = b._kernel(source, ("valid",))
     if not report["verified"]:
         raise ValueError("Lean rejected synthetic assignment", report["reason"])
@@ -198,6 +227,7 @@ theorem valid : (∀ d ∈ domains, choice d.1 ∈ d.2) ∧
 def _physical_case(ledger):
     ledger.charge("discovery", detail="affine finite-record bridge")
     mapping, rows, initial = affine_bridge("synthetic-k1", (0, 1, 3))
+    ledger.charge("verification", detail="strict design separation")
     if not a.verify_design_separation(mapping, (0, 1, 2))["verified"]:
         raise ValueError("missing strict model implication")
     ledger.charge("minimization", detail="extract three-point Farkas witness")
@@ -205,15 +235,12 @@ def _physical_case(ledger):
     ledger.charge("indexing", detail="index authenticated witness")
     index = {row.row_id: row for row in rows}
     ledger.charge("verification", detail="replay Farkas multipliers")
-    context = initial.contexts[0]
-    source = a.source_model_refutation(mapping.source, cert, index, context.digest)
+    source, transport = bind_affine_denial(initial, mapping, cert, index)
 
-    def transport(state, witness):
-        return a.target_model_exclusion(mapping, state, witness, cert, index)
-
-    ledger.charge("verification", detail="exact feasible counter-control")
+    ledger.charge("compilation", detail="feasible counter-control inequalities")
     feasible, positive_rows = affine_fixture("synthetic-linear", (0, 1, 2))
     matrix, bounds = a.reconstruct_linear_system(feasible, positive_rows)
+    ledger.charge("verification", detail="exact feasible counter-control")
     if not all(slope <= z for (_, slope), z in zip(matrix, bounds, strict=True)):
         raise ValueError("cannot verify y=x")
     positive = VerifierReceipt(digest(positive_rows), a.model_class_claim_id(feasible),
@@ -228,25 +255,29 @@ def _station_case(ledger):
     mapping = b.RepackingProjectionMap({s: s for s in req.active_stations},
                                        {1: {1: 1}, 2: {1: 1, 3: 2}, 3: {1: 1, 3: 2}})
     bridge = b.classify_repacking_bridge(req, target, env, other, mapping)
+    bridge.prepare_support(ledger.charge)
+    ledger.charge("verification", detail="check strict projection")
     if not bridge.primary_credit:
         raise ValueError("expected strict projection")
     for u in req.active_stations:
         ledger.charge("minimization", detail=f"one-deletion check/{u}")
         reduced, graph = repacking_fixture("proof-aid", {s: d for s, d in req.active_domains.items() if s != u})
-        if not b.verify_repacking_assignment(reduced, graph, b.solve_synthetic_repacking(reduced, graph)):
+        solution = b.solve_synthetic_repacking(reduced, graph, prepay=ledger.charge)
+        ledger.charge("verification", detail=f"replay one-deletion assignment/{u}")
+        if not b.verify_repacking_assignment(reduced, graph, solution):
             raise ValueError("nonminimal obstruction")
-    ledger.charge("compilation", detail="semantic CNF and LRAT")
+    ledger.charge("compilation", detail="semantic CNF")
     encoded = b.encode_repacking_to_cnf(req, env)
-    proof = b.generate_synthetic_lrat_proof(encoded)
+    ledger.charge("compilation", detail="emit LRAT")
+    proof = b.generate_synthetic_lrat_proof(encoded, prepay=ledger.charge)
     ledger.charge("verification", detail="Lean source refutation")
     source = b.repacking_source_refutation(req, env, encoded, proof, env.semantic_digest)
 
     def transport(state, witness):
         return b.repacking_target_exclusion(bridge, state, witness, encoded, proof)
 
-    ledger.charge("verification", detail="Lean assignment and CNF embedding")
     feasible, graph = repacking_fixture("feasible", {1: (1, 2), 2: (1, 2), 3: (1, 2, 3)})
-    positive = VerifierReceipt(_check_assignment(feasible, graph), b._claim(feasible, graph).claim_id,
+    positive = VerifierReceipt(_check_assignment(feasible, graph, ledger), b._claim(feasible, graph).claim_id,
                                graph.semantic_digest, S.T_PLUS_CERT, verified=True)
     return bridge.initial_state(), source, transport, positive
 
@@ -267,7 +298,9 @@ def _transport(ledger, arena):
 
     sat = attempt(positive)
     denial = attempt(source)
-    ledger.charge("compilation", detail="compile and verify target exclusion")
+    ledger.charge("compilation", detail="compile target exclusion")
+    ledger.charge("verification", detail="verify implication and live dependencies")
+    ledger.charge("verification", detail="replay source proof for transport")
     receipt = apply(pair.state, denial.evidence_id)
     if receipt is None:
         raise ValueError("unverified target exclusion")
@@ -278,8 +311,10 @@ def _transport(ledger, arena):
     ledger.charge("invalidation", detail="revoke source and expire descendants")
     pair.state = revoke_dependency(pair.state, denial.evidence_id)
     pair.flat = flat_revoke_dependency(pair.flat, denial.evidence_id)
+    ledger.charge("verification", detail="invalidation parity")
     pair.compare()
     stale = paid_commit(pair, ledger, action, obs, "stale")
+    ledger.charge("verification", detail="check stale authorization and parity")
     authorizations = (int(stale.verdict != "TRANSPORT_REFUSED") + len(pair.state.certified_maps)
                       + sum(e.status != S.STALE for e in pair.state.evidence
                             if e.evidence_id in (denial.evidence_id, live.evidence_id)))
@@ -305,26 +340,32 @@ def _predictions(ledger):
     scale = max(ys) - min(ys)
     results = []
     for x in (Fraction(1, 2), Fraction(1), Fraction(3)):
-        ledger.charge("compilation", detail=f"weights at x={x}")
+        ledger.charge("compilation", detail=f"hinge weights at x={x}")
         # Hinge interpolation weights and the centered affine least-squares row.
         bend = max(0, x - 1)
         hinge = (1 - x + bend, x - 2 * bend, bend)
+        ledger.charge("compilation", detail=f"affine weights at x={x}")
         affine = tuple(Fraction(1, 3) + (x - 1) * (i - 1) / 2 for i in range(3))
 
         def fit(weights):
             return sum(w * y for w, y in zip(weights, ys, strict=True))
 
         for tier, weights in (("hinge", hinge), ("affine", affine)):
+            ledger.charge("verification", detail=f"support and influence/{tier}")
             if 0 <= x <= 2 and sum(w * w for w in weights) <= Fraction(81, 100):
                 break
         else:
             tier = "median"
         ledger.charge("policy_update", detail=f"predict/{tier}")
         estimate = median(ys) if tier == "median" else fit(weights)
-        ledger.charge("verification", detail="uncapped MAE, forced hinge and median shadows")
+        ledger.charge("verification", detail="forced hinge shadow")
+        shadow = fit(hinge)
+        ledger.charge("verification", detail="median shadow")
+        baseline = median(ys)
+        ledger.charge("verification", detail="uncapped MAE")
         truth = x + bend
         results.append(Prediction(x, tier, estimate, truth, abs(estimate - truth) / scale,
-                                  abs(fit(hinge) - truth) / scale, abs(median(ys) - truth) / scale))
+                                  abs(shadow - truth) / scale, abs(baseline - truth) / scale))
     return tuple(results)
 
 
@@ -373,7 +414,7 @@ class K1SyntheticReport:
                              self.unauthorized_reads, self.unsupported_replay_values)))
 
 
-def run_k1_synthetic(arena: str, budget: int = 256) -> K1SyntheticReport:
+def run_k1_synthetic(arena: str, budget: int = 512) -> K1SyntheticReport:
     if arena not in ("A", "B"):
         raise ValueError("expected A or B")
     ledger = WorkLedger(budget)

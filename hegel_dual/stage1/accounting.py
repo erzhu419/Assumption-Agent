@@ -1,10 +1,14 @@
 """Integer work, disjoint identities and the training/deployment boundary."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from itertools import combinations
 
-from ..stage0 import CostPlan
+from ..core.engine import _live
+from ..core.schema import (
+    ContextRecord, EvidenceStatus as S, VerifierReceipt, canonical_semantic_hash as digest,
+)
+from ..stage0 import CostPlan, arena_a_v2_models as a
 
 COST_CATEGORIES = (
     "discovery", "minimization", "compilation", "verification",
@@ -68,6 +72,47 @@ class WorkLedger:
         item = WorkReceipt(category, units, detail, self.spent + units)
         self._items.append(item)
         return item
+
+
+def bind_affine_denial(initial, mapping, cert, index):
+    """Bind a synthetic Farkas receipt and its transport to discovery versions.
+
+    The frozen v2.0 source checker signs the rows, but its transport adapter
+    would derive both endpoint versions from the later application state.
+    Replay that same checker here with the original, versioned envelope.
+    """
+    if type(mapping) is not a.ModelClassPositiveMap:
+        raise ValueError("expected a model-class map")
+    claims = {c.claim_id: c for c in initial.claims}
+    endpoints = tuple(claims[a.model_class_claim_id(m)] for m in (mapping.source, mapping.target))
+    deps = tuple(("claim:" + c.claim_id, c.claim_version) for c in endpoints)
+    context = next(c.digest for c in initial.contexts if c.context_id == endpoints[0].context_id)
+    if any(type(c.claim_version) is not str or not c.claim_version.strip()
+           or ContextRecord(c.context_id, context) not in initial.contexts for c in endpoints):
+        raise ValueError("unbound affine endpoint")
+    index = dict(index)
+
+    def refute():
+        receipt = a.source_model_refutation(mapping.source, cert, index, context)
+        if receipt is None:
+            return None
+        return replace(receipt, receipt_id=digest((receipt.receipt_id, deps)), dependencies=deps)
+
+    def transport(state, witness):
+        evidence = next((e for e in state.evidence if e.evidence_id == witness), None)
+        if (not evidence or evidence.status is not S.T_MINUS_C0 or evidence.claim_id != endpoints[0].claim_id
+                or any(c not in state.claims or ContextRecord(c.context_id, context) not in state.contexts
+                       for c in endpoints)):
+            return None
+        dependencies = ((witness, evidence.version), *deps)
+        if not _live(state, dependencies) or not mapping.verify() or evidence.receipt != refute():
+            return None
+        key = digest((mapping.rule_kind, dependencies, evidence.receipt.receipt_id))
+        return VerifierReceipt(key, endpoints[1].claim_id, context, S.T_MINUS_C0, verified=True,
+                               dependencies=dependencies, witness_id=witness, translation_checked=True,
+                               entailment_checked=True, neg_rechecked=True, direction="TARGET_IMPLIES_SOURCE")
+
+    return refute(), transport
 
 
 class PartitionViolationError(ValueError):

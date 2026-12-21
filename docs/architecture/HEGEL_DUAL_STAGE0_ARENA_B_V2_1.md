@@ -1,6 +1,6 @@
 # Hegel-Dual Stage 0 · Arena B v2.1 · Station repacking with Lean-checked certificates
 
-**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9**
+**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 24 synthetic amendments**
 
 ```text
 K0_V2_JOINT_VERDICT = HOLD_PERMANENT
@@ -69,6 +69,8 @@ $$
 
 Condition on a legal partial assignment $b$ of pivots, remove their stations and propagate all incident bans. For the resulting $r=q\mid b$, $F(r)$ means precisely that $b$ extends to a solution of $q$. An inconsistent pivot path has no extension. Excluding $r$ excludes only that path. Root refutation requires a separate proof or certified exhaustive branch coverage.
 
+Each synthetic branch carries an immutable root request and its `root_request_digest`. Bind the root digest, exact environment digest and ordered pivots in `branch_digest`. Replay every pivot from the root, checking membership in its current domain, removing its station and propagating every ban. Require equality with the complete submitted residual, including identity, stations, domains and path, before encoding, verifying an assignment, admitting a map or issuing a receipt. A deletion probe on a residual deletes non-pivots from a separate proof-aid root and replays the same path.
+
 Before denial lookup, commit both independent requests, environment digests, branch paths, normalized residuals, context, endpoint versions, ordered schedule and the positive map. For source $A$ and target $B$, certify an injection $i:S_A\hookrightarrow S_B$ and total maps
 
 $$
@@ -80,7 +82,9 @@ Check exact keys, domain membership and all target pairs against each active sou
 
 **Local structural strictness** requires a concrete source assignment on a relevant singleton or pair that satisfies its induced local constraints and lies outside the projection of the corresponding target-local allowed set. Verify this before any outcome lookup and require dependence on an active constraint or genuine pivot. Global infeasibility at both endpoints supplies no such witness.
 
-The [synthetic checker](../../hegel_dual/stage0/arena_b_v21_repacking.py) represents policies completely by finite domains and bans. It requires an explicit ordered policy translation on any change, then rechecks every pair. For strict eligibility it conservatively requires a target edge for each source edge and connected support on all mapped stations from bans with actual forbidden preimages. Every additional target station must touch the image. A disconnected satisfiable component therefore cannot supply the only gap. This sufficient test may abstain on sound implications. No real-data frequency is known.
+The [synthetic checker](../../hegel_dual/stage0/arena_b_v21_repacking.py) represents policies completely by finite domains and bans. It requires an explicit ordered policy translation on any change, then rechecks every pair. For strict eligibility it conservatively requires a target edge for each source edge and connected support on all mapped stations from bans with actual forbidden preimages. Every additional target station must touch the image. Then repeat the local witness test on the deletion-minimal source support and its mapped target stations. A connected rider cannot supply the gap. For each deletion, prove feasibility by an extension bound or a checked assignment, or remove the station only on a Lean-checked LRAT contradiction. The extension bound removes a station with more choices than remaining neighbors if each neighbor choice forbids at most one of its choices. Count the allowed pairs directly at two remaining stations. An unreduced source still needs its original checked refutation for credit.
+
+Merge channels with identical forbidden neighbors on the induced support. Keep all target preimages when testing the gap. Repeat the four baseline tests on the minimized source, independently checking target subsets and interchangeable channel representatives. Deduplicate credits by exact station and per-station channel isomorphism of both normalized obstruction supports. This sufficient test may abstain on sound implications. No real-data frequency is known.
 
 Maintain a separate **competing baseline ledger** with zero primary credit for each of the following. Check for simpler explanations independently of the proposed map.
 
@@ -169,7 +173,7 @@ A two-station conflict already admits a binary prohibition. Arbitrary Boolean cl
 
 Replay the committed source proof and exact positive map. Bind the receipt to context, proof, map, source evidence ID and version and both claim versions. Require live dependencies in CoreEngine and Flat-Exact before use. In Phase 2 record `knowledge_settled` immediately upon verified exclusion of the precise milestone. Skip later attempts on settled targets. Complete the online trace and work accounting, append `phase2_trace_sealed` binding the audit prefix and sync it to disk. Only then may an offline auditor replay structural strictness, classify baseline hits and allocate credit. No scoring decision can reopen a target or affect online work.
 
-Report separate counts of raw expansions, valid maps, unique independent client pairs, strict bridges, proven source denials, novel target exclusions and credited certificates. Record baseline hits separately by class. Deduplicate semantic obstructions across cosmetic variants. Retain failures and zero-count groups in denominators. A conditional rate with zero trials is undefined.
+Report separate counts of raw expansions, valid maps, unique independent client pairs, strict bridges, proven source denials, novel target exclusions and credited certificates. A failed preservation check, including a missing required interference edge, contributes to neither valid maps nor independent pairs. Record independently available baseline hits by class and flag the proposed map's validity. Verified non-strict implications without a simpler baseline enter as `NON_STRICT_PROJECTION` with zero primary credit. Deduplicate semantic obstructions across cosmetic variants. Retain failures and zero-count groups in denominators. A conditional rate with zero trials is undefined.
 
 | Mandatory synthetic negative control | Required observation |
 |---|---|

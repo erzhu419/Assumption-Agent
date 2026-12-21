@@ -24,7 +24,7 @@ from ..stage0 import arena_a_v2_models as a
 from ..stage0 import arena_b_v21_repacking as b
 from .accounting import (
     COST_CATEGORIES, BudgetExceededError, DeployableDescendantPolicy, PartitionGuard,
-    WorkLedger, WorkReceipt,
+    WorkLedger, WorkReceipt, bind_affine_denial,
 )
 from .k1_synthetic import affine_bridge, paid_commit
 from .k2_synthetic import verify_conflict_transition, verify_hinge_transition
@@ -36,8 +36,10 @@ K3_ARMS = (
     "masked_recursion", "value_withheld_probes",
 )
 _FULL, _SOLVER, _LOCAL, _FLAT, _STRONG, _OPEN, _REPLAY, _ROUTE, _REFIT, _MASK, _HIDE = K3_ARMS
-K3_BUDGET = 80
+K3_BUDGET = 256
 _Q0, _UPDATE, _Q1, _FIT = range(4)  # indices in a common online event clock
+# Evaluator-only potential responses. Columns are routine and extension.
+_ORIENTATIONS = ((1, 0), (0, 1))
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,13 @@ class Probe:
     idx: int
     query_id: str
     value: tuple[Fraction, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class RedactedDiscoveryView:
+    """The complete input available to the response-free collector."""
+    first_query_id: str
+    menu: tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -101,6 +110,7 @@ class CausalAttributionTrace:
     decision_summary: str
     unseen_client_outcome_delta: Fraction
     causal_chain_verified: bool
+    replay_receipts: tuple[WorkReceipt, ...]
 
 
 @dataclass(frozen=True)
@@ -131,18 +141,28 @@ class _Trial:
 
     @property
     def source(self):
-        return f"{self.name}/source"
+        return self.row_id(self.source_query)
+
+    @property
+    def source_query(self):
+        return f"{self.arena}/source"
 
     @property
     def menu(self):
-        return (f"{self.name}/routine", f"{self.name}/extension")
+        return (f"{self.arena}/routine", f"{self.arena}/extension")
+
+    def row_id(self, query_id):
+        """Resolve a public slot to an immutable, group-local row for the guard."""
+        if query_id not in (self.source_query, *self.menu):
+            raise ValueError("outside the precommitted query menu")
+        return f"{self.name}/{query_id.split('/')[-1]}"
 
     @property
     def clients(self):
         return tuple(f"{self.name}/unseen/{i}" for i in range(3))
 
     def partition(self):
-        adaptive = {self.source, self.source + "/peer", *self.menu}
+        adaptive = {self.source, self.source + "/peer", *map(self.row_id, self.menu)}
         if self.arena == "A":
             adaptive.update(f"{self.source}/{i}" for i in range(3))
         return PartitionGuard({self.name + "/witness"}, {self.name + "/confirm"},
@@ -209,28 +229,29 @@ def _physical_source(trial, guard, ledger):
         guard.require_adaptive(f"{trial.source}/{x}")
     ys = tuple(_current(trial.index, x, False) for x in grid)
     mapping, rows, initial = affine_bridge(trial.source, ys)
-    ledger.charge("verification", detail="strict affine design and hinge O1-O5")
+    ledger.charge("verification", detail="strict affine design")
     if not a.verify_design_separation(mapping, grid)["verified"]:
         raise ValueError("invalid affine map")
+    ledger.charge("verification", detail="hinge O1-O5")
     proof = verify_hinge_transition(grid, 1)
     ledger.charge("minimization", detail="exact affine contradiction support")
     cert = a.find_farkas_certificate(mapping.source, rows)
     ledger.charge("indexing", detail="index Farkas rows")
     index = {row.row_id: row for row in rows}
-    ledger.charge("verification", detail="verify source and deletion fits")
-    receipt = a.source_model_refutation(mapping.source, cert, index, initial.contexts[0].digest)
-    # Each child of the failed affine search is a two-point refit.
-    history = ((1, receipt is None),) + tuple(
-        (0, a.find_farkas_certificate(mapping.source, pair) is None)
-        for pair in combinations(rows, 2))
-
-    def transport(state, witness):
-        return a.target_model_exclusion(mapping, state, witness, cert, index)
+    ledger.charge("verification", detail="verify versioned Farkas source")
+    receipt, transport = bind_affine_denial(initial, mapping, cert, index)
+    history = [(1, receipt is None)]
+    for pair in combinations(rows, 2):
+        ledger.charge("minimization", detail=f"affine deletion fit {pair[0].row_id} {pair[1].row_id}")
+        history.append((0, a.find_farkas_certificate(mapping.source, pair) is None))
 
     def solve(work):
         work.charge("indexing", detail="affine minimal-core inequality cache")
+        work.charge("compilation", detail="source linear system")
         left, bounds = a.reconstruct_linear_system(mapping.source, rows)
+        work.charge("compilation", detail="target linear system")
         right, limits = a.reconstruct_linear_system(mapping.target, rows)
+        work.charge("verification", detail="check pooled inequality containment")
         if set(zip(left, bounds, strict=True)) <= set(zip(right, limits, strict=True)):
             return True
         work.charge("discovery", detail="direct pooled feasibility")
@@ -238,12 +259,14 @@ def _physical_source(trial, guard, ledger):
         work.charge("verification", detail="direct Farkas replay")
         return a.verify_farkas_certificate(mapping.target, witness, index)["verified"]
 
-    return initial, ys, receipt, proof, history, transport, solve
+    return initial, ys, receipt, proof, tuple(history), transport, solve
 
 
 def _station_source(trial, ledger):
     ledger.charge("discovery", detail="bind independent odd cycle and projected demand")
     bridge = _cycle_bridge(trial)
+    bridge.prepare_support(ledger.charge)
+    ledger.charge("verification", detail="check strict cycle projection")
     if not bridge.primary_credit:
         raise ValueError("unqualified cycle projection")
     q, env = bridge.source, bridge.env_source
@@ -262,17 +285,20 @@ def _station_source(trial, ledger):
     def solve(work):
         work.charge("indexing", detail="SATFC minimal-core containment lookup")
         target, other = bridge.target, bridge.env_target
+        work.charge("verification", detail="check repacking containment")
         if _containment(q, env, target, other):
             return True
         work.charge("discovery", detail="exact search on cache miss")
-        result = b.solve_synthetic_repacking(target, other)
-        work.charge("verification", detail="verify independent solver proof")
+        result = b.solve_synthetic_repacking(target, other, prepay=work.charge)
         if isinstance(result, dict):
+            work.charge("verification", detail="verify independent solver assignment")
             if not b.verify_repacking_assignment(target, other, result):
                 raise ValueError("invalid solver assignment")
             return False
         work.charge("compilation", detail="solver CNF")
-        if not b.verify_cnf_unsat_lean435(b.encode_repacking_to_cnf(target, other), result)["verified"]:
+        cnf = b.encode_repacking_to_cnf(target, other)
+        work.charge("verification", detail="verify independent solver proof")
+        if not b.verify_cnf_unsat_lean435(cnf, result)["verified"]:
             raise ValueError("uncertified solver denial")
         return True
 
@@ -288,6 +314,7 @@ def _discover(trial, guard, budget):
     result = (_physical_source(trial, guard, work) if trial.arena == "A"
               else _station_source(trial, work))
     initial, values, source, proof, history, transport, solve = result
+    work.charge("verification", detail="check discovery obligations and source receipt")
     checks = tuple(proof[f"O{i}"] for i in range(1, 6))
     if source is None or not proof["verified"] or not all(checks):
         raise ValueError("unqualified discovery")
@@ -301,7 +328,7 @@ def _path_request(trial, name, length, forced, leaves=0):
     at the first station depends on the parity of the entire path.
     """
     stations = tuple(range(length + leaves))
-    channels = (1, 2 + trial.index)
+    channels = (1, 2)
     domains = dict.fromkeys(stations, channels)
     links = [(j, j + 1) for j in range(length - 1)]
     links.extend((j + 1, length + j) for j in range(leaves))
@@ -316,6 +343,11 @@ def _path_request(trial, name, length, forced, leaves=0):
     if forced is not None:
         bad_end = (1 - forced + length - 1) % 2
         bans.append(((length - 2, channels[1 - bad_end]), (length - 1, channels[bad_end])))
+    if leaves:
+        # The common pre-fit priority 0 is a real, unproductive choice on
+        # both asymmetric clients. It forces adjacent stations to agree.
+        domains[0] = (0, *channels)
+        bans.extend(((0, 0), (s, 1)) for s in (1, 2))
     env = b.RepackingEnvironment(stations, domains, tuple(bans), trial.name)
     q = b.RepackingRequest(name, name, trial.name, name, name, stations, domains, (), trial.name)
     return q, env
@@ -326,8 +358,10 @@ def _observe(trial, slot, work):
     if trial.arena == "A":
         x = Fraction(2 * slot)
         return x, _current(trial.index, x, True)
-    q, env = _path_request(trial, trial.menu[slot], 2 + trial.index + slot, slot)
-    answer = b.solve_synthetic_repacking(q, env)
+    work.charge("discovery", detail="dispatch calibration search")
+    q, env = _path_request(trial, trial.row_id(trial.menu[slot]), 2 + trial.index + slot,
+                           _ORIENTATIONS[trial.index][slot])
+    answer = b.solve_synthetic_repacking(q, env, prepay=work.charge)
     work.charge("verification", detail="check calibration assignment")
     if not b.verify_repacking_assignment(q, env, answer):
         raise ValueError("invalid calibration solution")
@@ -350,7 +384,8 @@ def _probe(pair, work, name, read, withheld):
 
 
 def _link(pair, work, evidence, witness):
-    work.charge("verification", detail="replay live source and target implication")
+    work.charge("verification", detail="verify target implication")
+    work.charge("verification", detail="replay live source denial")
     denial = evidence.transport(pair.state, witness)
     if denial is None:
         raise ValueError("missing target certificate")
@@ -358,6 +393,7 @@ def _link(pair, work, evidence, witness):
     event = paid_commit(pair, work, action, ObservationRecord(receipt=denial), "transport")
     work.charge("indexing", detail="live negative frontier")
     link = negative_frontier(pair.state, denial.claim_id, witness, denial.receipt_id).get("checked_neg_link")
+    work.charge("verification", detail="check frontier parity")
     row = pair.flat.maps_tbl.get((denial.receipt_id, denial.claim_id, witness))
     if (event.verdict != S.T_MINUS_C0 or not link or row != denial
             or pair.flat.evidence_tbl[event.evidence_id].status != S.T_MINUS_C0):
@@ -378,21 +414,24 @@ def _needs_extension(arena, observed):
     return len(set(observed)) >= 3
 
 
-def _route(arm, trial, evidence, pair, first, work, witness):
-    """Return the selected menu index and the independently checked link, if any."""
-    if arm in (_FULL, _FLAT, _MASK, _HIDE):
-        core, flat = _link(pair, work, evidence, witness)
-        link = flat if arm == _FLAT else core
-        # Only a checked exclusion can retire the routine follow-up in P000.
-        view = VisibleFeatures(prior_offered=True, claim_id=link.target_claim,
-                               checked_neg_link=link, unprobed_slot=trial.menu[0])
-        view = mask_training_view(view, int(arm != _MASK))
-        choice = flat_select_action("P000", view) if arm == _FLAT else P000(view)
-        if choice != flat_select_action("P000", view) or choice != P000(view):
-            raise ValueError("controller parity failure")
-        extend = (choice.op == "REUSE_WITNESS" and all(evidence.transition)
-                  and _needs_extension(trial.arena, first.value))
-        return int(extend), link.map_receipt
+def _route(arm, view, *, link=None, first=None, transition=()):
+    """Recursive controller. The evaluator retains both engines and proof closures."""
+    if arm == _HIDE:
+        if type(view) is not RedactedDiscoveryView or link or first or transition:
+            raise ValueError("unexpected input to withheld collector")
+        return 0
+    features = VisibleFeatures(prior_offered=True, claim_id=link.target_claim,
+                               checked_neg_link=link, unprobed_slot=view.menu[0])
+    features = mask_training_view(features, int(arm != _MASK))
+    core, flat = P000(features), flat_select_action("P000", features)
+    if core != flat:
+        raise ValueError("controller parity failure")
+    choice = flat if arm == _FLAT else core
+    return int(choice.op == "REUSE_WITNESS" and all(transition)
+               and _needs_extension(view.arena, first.value))
+
+
+def _alternative(arm, trial, evidence, pair, first, work):
     if arm == _SOLVER:
         return int(evidence.solve(work)), None
     if arm == _LOCAL:
@@ -429,7 +468,7 @@ def _route(arm, trial, evidence, pair, first, work, witness):
 
 def _initial(arena, first):
     if arena == "B":
-        return DeployableDescendantPolicy("B", preferred_channel=1)
+        return DeployableDescendantPolicy("B", preferred_channel=0)
     if first.value is None:
         return DeployableDescendantPolicy("A", (Fraction(0),) * 3)
     lo, mid, hi = first.value
@@ -471,21 +510,34 @@ def _train(trial, guard, evidence, arm, work, shared=None):
         # without carrying that policy or its training archive into the fit.
         pool, invoice, events = shared
         for query in pool:
-            guard.require_adaptive(query.query_id)
-        for item in invoice:
-            work.charge(item.category, item.units, detail=item.detail)
+            guard.require_adaptive(trial.row_id(query.query_id))
+        # Rebill each event at its independently computed price, in place
+        # in the collector invoice. No event can run on a missing charge.
         replay = PairedExecution(evidence.initial)
-        for event in events:
-            if replay.commit(event.action, event.observation, event.rng_token) != event:
-                raise ValueError("unsupported collector replay")
-        _expire(replay, next(e.action.witness_id for e in events if e.action.op == "REUSE_WITNESS"))
+        pending = iter(events)
+        event = next(pending, None)
+        for item in invoice[:-2]:  # _expire issues the last two charges
+            if event is not None and item.detail == f"{event.rng_token}/{event.action.op}":
+                actual = paid_commit(replay, work, event.action, event.observation, event.rng_token)
+                if actual != event:
+                    raise ValueError("unsupported collector replay")
+                event = next(pending, None)
+            else:
+                work.charge(item.category, item.units, detail=item.detail)
+        if event is not None:
+            raise ValueError("missing collector payment")
+        witness = next(e.action.witness_id for e in events if e.action.op == "REUSE_WITNESS")
+        _expire(replay, witness, work)
+        if work.receipts != invoice:
+            raise ValueError("collector invoice mismatch")
         work.charge("policy_update", detail="one batch fit on paid pool")
         fit = Decision(_FIT, (_Q0, _Q1), "one-shot fit", _refit(trial.arena, pool))
         return pool, (fit,), None, replay.state.audit
 
     pair = PairedExecution(evidence.initial)
-    value = _probe(pair, work, trial.source, lambda: evidence.value, arm == _HIDE)
-    first = Probe(_Q0, trial.source, value)
+    guard.require_adaptive(trial.source)
+    value = _probe(pair, work, trial.source_query, lambda: evidence.value, arm == _HIDE)
+    first = Probe(_Q0, trial.source_query, value)
     for item in evidence.prices[1:]:  # _probe already charged the first block
         work.charge(item.category, item.units, detail=item.detail)
     source = paid_commit(pair, work, ActionTuple("ATTEMPT_CANDIDATE", evidence.source.claim_id),
@@ -493,16 +545,26 @@ def _train(trial, guard, evidence, arm, work, shared=None):
     if source.verdict != S.T_MINUS_C0:
         raise ValueError("source refusal")
     work.charge("compilation", detail="install verified basis or membership memory")
-    work.charge("policy_update", detail="round one and acquisition")
+    work.charge("policy_update", detail="round one fit")
     checkpoint = _initial(trial.arena, first)
-    slot, link = _route(arm, trial, evidence, pair, first, work, source.evidence_id)
+    work.charge("policy_update", detail="select round two acquisition")
+    if arm in (_FULL, _FLAT, _MASK, _HIDE):
+        core, flat = _link(pair, work, evidence, source.evidence_id)
+        checked = flat if arm == _FLAT else core
+        link = checked.map_receipt
+        work.charge("verification", detail="check controller inputs and parity")
+        if arm == _HIDE:
+            slot = _route(arm, RedactedDiscoveryView(first.query_id, trial.menu))
+        else:
+            slot = _route(arm, trial, link=checked, first=first, transition=evidence.transition)
+    else:
+        slot, link = _alternative(arm, trial, evidence, pair, first, work)
     name = trial.menu[slot]
     acquire = Decision(_UPDATE, () if value is None else (_Q0,), f"query {name}", checkpoint)
-    guard.require_adaptive(name)
+    guard.require_adaptive(trial.row_id(name))
     answer = _probe(pair, work, name, lambda: _observe(trial, slot, work), arm == _HIDE)
     second = Probe(_Q1, name, answer)
-    work.charge("invalidation", detail="expire acquisition evidence before deployment")
-    _expire(pair, source.evidence_id)
+    _expire(pair, source.evidence_id, work)
     work.charge("policy_update", detail="round two fit")
     fitted = _update(checkpoint, second)
     summary = ("withheld" if answer is None else
@@ -511,9 +573,11 @@ def _train(trial, guard, evidence, arm, work, shared=None):
     return (first, second), (acquire, fit), link, pair.state.audit
 
 
-def _expire(pair, witness):
+def _expire(pair, witness, work):
+    work.charge("invalidation", detail="expire acquisition evidence before deployment")
     pair.state = revoke_dependency(pair.state, witness)
     pair.flat = flat_revoke_dependency(pair.flat, witness)
+    work.charge("verification", detail="check invalidation parity")
     pair.compare()
     if pair.state.cached_maps:
         raise ValueError("stale map")
@@ -527,7 +591,10 @@ def _search(q, env, policy, work):
         nonlocal left
         if not residual.active_stations:
             return dict(residual.branch_path)
+        if not left:
+            return None
         pivot = residual.active_stations[0]
+        work.charge("policy_update", detail=f"{q.client_id} channel order at {pivot}")
         for channel in policy.channel_order(residual.active_domains[pivot]):
             if not left:
                 return None
@@ -555,31 +622,60 @@ def _evaluate(trial, guard, policy, work):
     for i, name in enumerate(trial.clients):
         guard.require_unseen(name)
         if trial.arena == "A":
-            work.charge("verification", detail=f"{name} prediction and scaled loss")
+            work.charge("policy_update", detail=f"{name} inference")
             x = (Fraction(1, 2), Fraction(3, 2), Fraction(7, 4))[i]
             gain = Fraction(3 + i + trial.index, 2)
             prediction = policy.predict(x, gain)
+            work.charge("verification", detail=f"{name} scaled loss")
             results.append(-abs(prediction - gain * _current(trial.index, x, True)) / gain)
         else:
             # New branched graphs, including a symmetric request. Every solve
             # needs a concrete, independently checked original assignment.
-            q, env = _path_request(trial, name, 4 + i + trial.index, None if i == 0 else 1, i)
+            orientation = None if i == 0 else _ORIENTATIONS[trial.index][1]
+            q, env = _path_request(trial, name, 4 + i + trial.index, orientation, i)
             results.append(_search(q, env, policy, work))
     return tuple(results)
 
 
-def _attribution(arms):
+def _attribution(arms, trial):
+    """Rebuild the proof-bearing prefix and all arms on fresh ledgers.
+
+    No supplied observation, receipt, menu choice or policy drives replay.
+    """
     full, masked, hidden = (arms[k] for k in (_FULL, _MASK, _HIDE))
+    audit = WorkLedger(full.budget)
+
+    def failed():
+        return CausalAttributionTrace(-1, "", (), -1, "", Fraction(0), False, audit.receipts)
+
+    audit.charge("verification", detail="check complete arm schedule and caps")
+    if tuple(arms) != K3_ARMS or any(a.budget != full.budget or not a.receipts for a in arms.values()):
+        return failed()
+    guard = trial.partition()
+    replay = _execute(trial, guard, full.budget)
+    for name, expected in replay.items():
+        # PairedExecution has independently derived evidence IDs, versions,
+        # receipt dependencies, engine charges and cumulative event spend.
+        audit.charge("verification", len(expected.engine_trace), detail=f"{name} ordered events")
+        audit.charge("verification", detail=f"{name} invoice, decisions and unseen scores")
+        supplied = arms[name]
+        if supplied != expected or canonical_json(supplied) != canonical_json(expected):
+            return failed()
+
+    audit.charge("verification", detail="locate first divergence and first reader")
     different = next((x for x, y in zip(full.queries, masked.queries, strict=True)
                       if x.query_id != y.query_id), None)
     if different is None:
-        return CausalAttributionTrace(-1, "", (), -1, "", Fraction(0), False)
+        return failed()
     reader = next((d for d in full.decisions if different.idx in d.reads), None)
     delta = full.utility - masked.utility
     # Intervention on the actual reader. Erasing the answer must change
     # the fitted checkpoint, with an observed change on matched clients.
     before = full.decisions[0].policy
+    audit.charge("policy_update", detail="erase the differing response and replay its reader")
     erased = _update(before, Probe(different.idx, different.query_id, None))
+    erased_scores = _evaluate(trial, guard, erased, audit)
+    audit.charge("verification", detail="check matched causal contrast")
     verified = bool(
         full.link_id and full.link_id == masked.link_id and len(full.transition) == 5
         and all(full.transition) and full.transition == masked.transition
@@ -588,50 +684,30 @@ def _attribution(arms):
         and different.idx == _Q1 and full.queries[0].idx == _Q0
         and full.decisions[0].summary == f"query {different.query_id}"
         and full.decisions[0].reads == (_Q0,)
-        and before == masked.decisions[0].policy == _initial(before.arena, full.queries[0])
+        and before == masked.decisions[0].policy
         and masked.queries[1].query_id == hidden.queries[1].query_id
         and all(q.value is None for q in hidden.queries)
         and not any(d.reads for d in hidden.decisions)
         and reader and reader.idx == _FIT and reader.reads == (_Q1,)
-        and reader.policy == _update(before, different) != erased
-        and masked.policy == _update(before, masked.queries[1]) == erased and delta != 0)
+        and reader.policy == full.policy != erased and full.policy != masked.policy
+        and erased_scores == masked.client_utilities and delta != 0)
     return CausalAttributionTrace(different.idx, different.query_id, different.value or (),
                                   reader.idx if reader else -1, reader.summary if reader else "",
-                                  delta, verified)
+                                  delta, verified, audit.receipts)
 
 
 def verify_causal_trace(group: K3GroupReport) -> bool:
-    """Offline replay of the observed values, fitted policies and original client outcomes."""
-    trials = (_Trial(group.arena, i) for i in range(2))
-    trial = next((t for t in trials if t.name == group.group_id), None)
-    if not trial or trial.arena not in ("A", "B") or trial.partition() != group.partitions:
-        return False
+    """Replay all eleven online histories against the evaluator's fixed fixtures."""
     try:
-        replay = _attribution(group.arms)
-        if not replay.causal_chain_verified or replay != group.trace:
+        if group.arena not in ("A", "B"):
             return False
-        for name in (_FULL, _MASK, _HIDE):
-            report = group.arms[name]
-            first, second = report.queries
-            probes = tuple(e for e in report.engine_trace if e.action.op == "REQUEST_PROBE")
-            if first.query_id != trial.source or len(probes) != 2:
-                return False
-            if any(e.action.probe_slot != q.query_id or e.verdict != S.OBS_RAW
-                   or e.observation.payload != canonical_json(q.value)
-                   for e, q in zip(probes, report.queries, strict=True)):
-                return False
-            if not any(e.action.op == "REUSE_WITNESS" and e.verdict == S.T_MINUS_C0
-                       and e.action.guard_id == report.link_id for e in report.engine_trace):
-                return False
-            audit = WorkLedger(report.budget)
-            slot = trial.menu.index(second.query_id)
-            if name != _HIDE:
-                audit.charge("probe", 2, detail="offline query replay")
-                if _observe(trial, slot, audit) != second.value:
-                    return False
-            if _evaluate(trial, group.partitions, report.policy, audit) != report.client_utilities:
-                return False
-        return True
+        trials = (_Trial(group.arena, i) for i in range(2))
+        trial = next((t for t in trials if t.name == group.group_id), None)
+        if not trial or trial.partition() != group.partitions or not group.trace.causal_chain_verified:
+            return False
+        replay = _attribution(group.arms, trial)
+        return (replay.causal_chain_verified and replay == group.trace
+                and canonical_json(replay) == canonical_json(group.trace))
     except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, AttributeError, BudgetExceededError):
         return False
 
@@ -649,14 +725,19 @@ def _collect(trial, guard, budget):
     return training, evidence.transition
 
 
-def _run_group(trial, budget):
-    guard = trial.partition()
+def _execute(trial, guard, budget):
     training, transition = _collect(trial, guard, budget)
     arms = {}
     for arm, (work, queries, decisions, link, events) in training.items():
         scores = _evaluate(trial, guard, decisions[-1].policy, work)
         arms[arm] = K3ArmReport(budget, work.receipts, queries, decisions, transition, link, events, scores)
-    return K3GroupReport(trial.arena, trial.name, guard, arms, _attribution(arms))
+    return arms
+
+
+def _run_group(trial, budget):
+    guard = trial.partition()
+    arms = _execute(trial, guard, budget)
+    return K3GroupReport(trial.arena, trial.name, guard, arms, _attribution(arms, trial))
 
 
 def run_k3_synthetic(*, offline_auditor="all-accept", budget=K3_BUDGET) -> K3SyntheticReport:

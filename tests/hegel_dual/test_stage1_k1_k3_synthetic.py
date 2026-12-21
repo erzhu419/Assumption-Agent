@@ -136,15 +136,78 @@ def test_k1_denies_unfunded_observation_before_reveal():
 def test_k1_one_false_exclusion_fails_even_at_nine_of_ten(monkeypatch):
     diagnose = k1._diagnose
 
-    def faulty(arena, name, prefix, response):
+    def faulty(ledger, arena, name, prefix, response):
         if name == "synthetic-A-0-probe":
             return False
-        return diagnose(arena, name, prefix, response)
+        return diagnose(ledger, arena, name, prefix, response)
 
     monkeypatch.setattr(k1, "_diagnose", faulty)
     report = k1.run_k1_synthetic("A")
     assert report.resolvable_separated == 9
     assert report.false_hard_exclusions == 1 and not report.passed
+
+
+@pytest.mark.parametrize("stage", ("K1", "K3"))
+@pytest.mark.parametrize("endpoint", (0, 1), ids=("source", "target"))
+def test_affine_discovery_versions_expire_in_both_engines(stage, endpoint):
+    if stage == "K1":
+        initial, receipt, transport, _ = k1._physical_case(WorkLedger(64))
+    else:
+        trial = k3._Trial("A", 0)
+        discovery = k3._discover(trial, trial.partition(), k3.K3_BUDGET)
+        initial, receipt, transport = discovery.initial, discovery.source, discovery.transport
+    expected = tuple(("claim:" + c.claim_id, c.claim_version) for c in initial.claims)
+    assert receipt.dependencies == expected
+    pair = PairedExecution(initial)
+    attempt = ActionTuple("ATTEMPT_CANDIDATE", receipt.claim_id)
+    obs = k1.ObservationRecord(receipt=receipt)
+    source = pair.commit(attempt, obs, "source")
+    assert source.verdict == "T_MINUS_C0"
+    live = transport(pair.state, source.evidence_id)
+    assert live.dependencies == ((source.evidence_id, pair.state.evidence[-1].version), *expected)
+    changed = replace(initial.claims[endpoint], claim_version="changed")
+    claims = tuple(changed if i == endpoint else c for i, c in enumerate(initial.claims))
+    pair.state = replace(pair.state, claims=claims)
+    pair.flat.claims_tbl[changed.claim_id] = changed
+    pair.compare()
+    assert transport(pair.state, source.evidence_id) is None
+    reuse = ActionTuple("REUSE_WITNESS", live.claim_id, source.evidence_id, live.receipt_id)
+    assert pair.commit(reuse, k1.ObservationRecord(receipt=live), "stale").verdict == "TRANSPORT_REFUSED"
+    assert not pair.state.certified_maps and not pair.flat.maps_tbl
+    before = PairedExecution(replace(initial, claims=claims))
+    assert before.commit(attempt, obs, "stale source").verdict == "PROMOTION_DENIED"
+
+
+def test_k1_large_twin_prepays_each_candidate_and_never_denies_by_exhaustion(monkeypatch):
+    verify = k1.b.verify_repacking_assignment
+    checks = []
+
+    def observe(*args):
+        checks.append(ledger.receipts[-1])
+        return verify(*args)
+
+    monkeypatch.setattr(k1.b, "verify_repacking_assignment", observe)
+    ledger = WorkLedger(13)
+    with pytest.raises(BudgetExceededError):
+        k1._twin(ledger, "B", 9, True)
+    assert not checks
+    assert any("diagnostic pigeonhole bound" in item.detail for item in ledger.receipts)
+    ledger = WorkLedger(128)
+    assert k1._twin(ledger, "B", 9, True).answers == (False, True)
+    assert len(checks) == len({r.cumulative for r in checks}) > 1
+    assert all(r.category == "verification" and r.units == 1 and "assignment" in r.detail
+               for r in checks)
+    # Stop immediately before the final candidate. No check runs on credit.
+    ledger = WorkLedger(checks[-2].cumulative - 1)
+    expected = checks[:-2]
+    checks.clear()
+    with pytest.raises(BudgetExceededError):
+        k1._twin(ledger, "B", 9, True)
+    assert checks == expected and ledger.remaining == 0
+    # Even a malformed solver returning no witness cannot turn SAT into a denial.
+    monkeypatch.setattr(k1.b, "solve_synthetic_repacking", lambda *a, **kw: ())
+    ledger = WorkLedger(128)
+    assert k1._twin(ledger, "B", 9, True).answers == (False, "UNKNOWN")
 
 
 @pytest.mark.parametrize("arena", ["A", "B"])
@@ -162,6 +225,8 @@ def test_k2_transition_utility_and_full_denominator(arena):
     assert report.net_deltas[k2.ENLARGED] < 0  # Initial enlargement saves a compilation.
     for name, arm in report.arms.items():
         assert arm.budget == full.budget
+        cap = k2.A_CLIENT_CAP if arena == "A" else k2.B_CLIENT_CAP
+        assert all(c.spent <= c.work_cap == cap for c in arm.clients)
         assert arm.spent == sum(r.units for r in arm.receipts) == sum(arm.breakdown.values())
         assert arm.spent <= arm.budget
         assert all(arm.breakdown[c] for c in
@@ -209,6 +274,8 @@ def test_all_eleven_arms_have_matched_work_and_unseen_denominators(experiment):
     seen = set()
     for group in experiment.groups:
         guard = group.partitions
+        trial = k3._Trial(group.arena, int(group.group_id.split("/")[-1]))
+        assert guard == trial.partition()
         ids = guard.adaptive | guard.unseen | guard.confirmation | guard.witness
         assert seen.isdisjoint(ids)
         seen.update(ids)
@@ -225,7 +292,7 @@ def test_all_eleven_arms_have_matched_work_and_unseen_denominators(experiment):
             assert set(arm.breakdown) == set(COST_CATEGORIES) and all(arm.breakdown.values())
             assert arm.breakdown["probe"] == 4
             assert len(arm.client_utilities) == len(guard.unseen) == 3
-            assert len(arm.queries) == 2 and all(q.query_id in guard.adaptive for q in arm.queries)
+            assert len(arm.queries) == 2 and all(trial.row_id(q.query_id) in guard.adaptive for q in arm.queries)
             assert all(arm.transition) and len(arm.transition) == 5
             assert type(arm.policy.archive) is ArchiveSealedView
             with pytest.raises(ArchiveAccessViolationError):
@@ -286,7 +353,7 @@ def test_independent_responders_and_failed_chain(experiment):
     assert k3._needs_extension("B", (1, 2, 3))
     group = experiment.groups[0]
     arms = group.arms | {"masked_recursion": group.arms["hegel_dual_full"]}
-    assert not k3._attribution(arms).causal_chain_verified
+    assert not k3._attribution(arms, k3._Trial("A", 0)).causal_chain_verified
     bridge = k3._cycle_bridge(k3._Trial("B", 0))
     src, env = bridge.source, bridge.env_source
     assert k3._containment(src, env, src, env)
@@ -305,3 +372,244 @@ def test_offline_auditors_never_change_the_sealed_online_bytes(experiment):
         assert other.phase2_trace_sealed == experiment.phase2_trace_sealed
         assert other.online_bytes == wire
         assert sum(other.offline_credits) == (0 if mode == "all-reject" else 2)
+
+
+def test_k2_renamed_west_fails_fresh_use_gate_even_with_two_paid_denials(monkeypatch):
+    original = k2._requests
+
+    def with_duplicate(source, env):
+        east, west, _ = original(source, env)
+        renamed = replace(west.target, request_id="north", client_id="north",
+                          trajectory_id="north", profile_id="north")
+        return east, west, replace(west, target=renamed)
+
+    monkeypatch.setattr(k2, "_requests", with_duplicate)
+    report = k2.run_k2_synthetic("B")
+    assert not report.passed
+    for name, arm in report.arms.items():
+        assert [c.work_cap for c in arm.clients] == [5, 5, 5]
+        assert [c.spent for c in arm.clients] == [2, 5, 5]
+        if name in (k2.TRANSITION, k2.ENLARGED):
+            assert arm.utility == 1
+            assert arm.downstream_uses == ("west",)
+
+
+def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    _, west, north = k2._requests(source, env)
+    assert k2._target_plan((west, north), WorkLedger(32)) == ((True, True), (True, True))
+    assert len(west.witness) == 1 and len(north.witness) == 2
+
+    def variant(second, third, extra=()):
+        domains = {1: (7,), 2: second, 3: third}
+        bands = {s: {c: 1 + (c - 7) % 2 for c in choices} for s, choices in domains.items()}
+        edges = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
+                      for x in domains[s] for y in domains[t] if bands[s][x] == bands[t][y])
+        return replace(north, target=replace(north.target, active_domains=domains),
+                       env_target=replace(north.env_target, domains=domains, interference=edges + extra),
+                       mapping=replace(north.mapping, channel_maps=bands))
+
+    for other in (
+        variant((7, 8, 9, 10), (7, 8, 9)),  # The original extra equivalent channel.
+        variant((7, 8, 9, 10), (7, 8)),     # Incomparable sizes before quotienting.
+        variant((7, 8, 9), (7, 8, 9), (((2, 7), (3, 8)),)),  # Stronger bans.
+        variant((9, 10, 11), (9, 10, 11)),  # Renamed frequencies.
+        west,  # Exact repetition, including its bridge ID.
+    ):
+        for pair in ((west, other), (other, west)):
+            assert k2._target_plan(pair, WorkLedger(32)) == ((True, True), (True, False))
+
+
+def test_k2_client_deadline_retains_earlier_unused_units():
+    for arm in k2.run_k2_synthetic("A").arms.values():
+        assert [(c.work_cap, c.spent) for c in arm.clients] == [(6, 6), (6, 6)]
+
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    ledger = WorkLedger(15)
+    results = []
+    for bridge in k2._requests(source, env):
+        work = k2._ClientWork(ledger, k2.B_CLIENT_CAP)
+        work.charge("indexing")
+        results.append(k2._search(bridge.target, bridge.env_target, work))
+    assert [c.spent for c in results] == [2, 5, 5]
+    assert ledger.remaining == 3 and work.remaining == 0
+    with pytest.raises(BudgetExceededError, match="deadline"):
+        work.charge("verification")
+    assert ledger.remaining == 3
+
+
+def test_causal_replay_rejects_unpaid_reordered_and_unsupported_histories():
+    group = k3._run_group(k3._Trial("A", 0), 80)
+    assert k3.verify_causal_trace(group)
+    full = group.arms[k3._FULL]
+    first, source, reuse, second = full.engine_trace
+
+    def observation(event, **changes):
+        return replace(event, observation=replace(event.observation, **changes))
+
+    def rejected(**changes):
+        altered = replace(full, **changes)
+        assert not k3.verify_causal_trace(replace(group, arms=group.arms | {k3._FULL: altered}))
+
+    rejected(receipts=())
+    rejected(engine_trace=tuple(replace(e, charged=0) for e in full.engine_trace))
+    rejected(engine_trace=(first, second, source, reuse))
+    rejected(engine_trace=(first, source, observation(reuse, receipt=None), second))
+    rejected(engine_trace=(first, observation(source, receipt=None), reuse, second))
+    rejected(engine_trace=(first, source, replace(reuse, spent=reuse.spent - 1), second))
+    rejected(engine_trace=(first, source, replace(reuse, evidence_id="other"), second))
+    for endpoint in (0, 1):
+        receipt = source.observation.receipt
+        deps = list(receipt.dependencies)
+        deps[endpoint] = (deps[endpoint][0], "stale")
+        altered = observation(source, receipt=replace(receipt, dependencies=tuple(deps)))
+        rejected(engine_trace=(first, altered, reuse, second))
+    rejected(engine_trace=(observation(first, payload="[]"), source, reuse, second))
+    rejected(engine_trace=(first, source, reuse, observation(second, payload="[]")))
+    rejected(receipts=full.receipts[1:])
+    rejected(receipts=(replace(full.receipts[0], cumulative=0), *full.receipts[1:]))
+    rejected(receipts=(replace(full.receipts[0], category="indexing"), *full.receipts[1:]))
+    rejected(decisions=(replace(full.decisions[0], reads=()), full.decisions[1]))
+    for name, arm in group.arms.items():
+        altered = replace(arm, receipts=arm.receipts[:-1])
+        assert not k3.verify_causal_trace(replace(group, arms=group.arms | {name: altered}))
+    assert not k3.verify_causal_trace(replace(group, trace=replace(group.trace, replay_receipts=())))
+
+
+def test_k3_calibration_predebits_even_the_last_candidate(monkeypatch):
+    trial = k3._Trial("B", 1)
+    guard = trial.partition()
+    evidence = k3._discover(trial, guard, k3.K3_BUDGET)
+    verify = k3.b.verify_repacking_assignment
+    calls = []
+
+    def observed(*args):
+        calls.append(work.receipts[-1])
+        return verify(*args)
+
+    monkeypatch.setattr(k3.b, "verify_repacking_assignment", observed)
+    work = WorkLedger(35)
+    with pytest.raises(BudgetExceededError):
+        k3._train(trial, guard, evidence, k3._FULL, work)
+    assert not calls
+    for slot in (0, 1):
+        work = WorkLedger(k3.K3_BUDGET)
+        k3._observe(trial, slot, work)
+        assert len(calls) == len({r.cumulative for r in calls}) > 2
+        assert all(r.category == "verification" and "assignment" in r.detail for r in calls)
+        expected = calls[:-2]
+        work = WorkLedger(calls[-2].cumulative - 1)
+        calls.clear()
+        with pytest.raises(BudgetExceededError):
+            k3._observe(trial, slot, work)
+        assert calls == expected and not work.remaining
+        calls.clear()
+
+
+def test_k3_each_source_deletion_fit_is_prepaid(monkeypatch):
+    trial = k3._Trial("A", 0)
+    find = k3.a.find_farkas_certificate
+    fits = []
+
+    def observe(claim, rows, **kwargs):
+        if len(rows) == 2 and all(r.row_id.startswith(trial.source) for r in rows):
+            fits.append(work.receipts[-1])
+        return find(claim, rows, **kwargs)
+
+    monkeypatch.setattr(k3.a, "find_farkas_certificate", observe)
+    work = WorkLedger(k3.K3_BUDGET)
+    k3._physical_source(trial, trial.partition(), work)
+    assert len(fits) == len({r.cumulative for r in fits}) == 3
+    assert all(r.units == 1 and "affine deletion fit" in r.detail for r in fits)
+    expected = tuple(fits)
+    for n, receipt in enumerate(expected):
+        fits.clear()
+        work = WorkLedger(receipt.cumulative - 1)
+        with pytest.raises(BudgetExceededError):
+            k3._physical_source(trial, trial.partition(), work)
+        assert tuple(fits) == expected[:n] and work.remaining == 0
+
+
+def test_withheld_controller_receives_only_structural_query_ids(monkeypatch):
+    trial = k3._Trial("A", 0)
+    guard = trial.partition()
+    evidence = k3._discover(trial, guard, k3.K3_BUDGET)
+    assert evidence.value and evidence.source.status == "T_MINUS_C0"
+    seen = []
+    route = k3._route
+
+    def inspect(arm, view, *args, **kwargs):
+        assert arm == k3._HIDE and not args and not kwargs
+        assert type(view) is k3.RedactedDiscoveryView
+        assert view.__slots__ == ("first_query_id", "menu")
+        assert not hasattr(view, "__dict__")
+        assert view.first_query_id == trial.source_query and view.menu == trial.menu
+        assert all(type(item) is str for item in (view.first_query_id, *view.menu))
+        seen.append(view)
+        return route(arm, view)
+
+    monkeypatch.setattr(k3, "_route", inspect)
+    queries, decisions, _, _ = k3._train(trial, guard, evidence, k3._HIDE, WorkLedger(k3.K3_BUDGET))
+    assert len(seen) == 1 and all(q.value is None for q in queries)
+    assert not any(d.reads for d in decisions)
+
+
+def test_k3_query_ids_alone_cannot_recover_balanced_channel_priorities(experiment):
+    groups = [group for group in experiment.groups if group.arena == "B"]
+    assert len(groups) == 2
+    for name in k3.K3_ARMS:
+        if name == k3._HIDE:
+            continue
+        reports = [group.arms[name] for group in groups]
+        assert len({tuple(q.query_id for q in arm.queries) for arm in reports}) == 1
+        assert {a.policy.preferred_channel for a in reports} == {1, 2}
+        assert all(a.policy.preferred_channel == a.queries[1].value[0] for a in reports)
+
+    # Exhaust both possible choices on the identical full query schedule.
+    # The evaluator pays the original collection invoice. Only public IDs
+    # reach the control fit, even when either priority is chosen in hindsight.
+    def id_only(query_ids, priority):
+        assert query_ids == ("B/source", "B/extension")
+        return DeployableDescendantPolicy("B", preferred_channel=priority)
+
+    for priority in (1, 2):
+        scores = []
+        for i, group in enumerate(groups):
+            trial = k3._Trial("B", i)
+            arm = group.arms[k3._FULL]
+            work = WorkLedger(arm.budget)
+            for item in arm.receipts:
+                if item.detail == "round two fit":
+                    break
+                work.charge(item.category, item.units, detail=item.detail)
+            work.charge("policy_update", detail="query ID only fit")
+            policy = id_only(tuple(q.query_id for q in arm.queries), priority)
+            assert [r.cumulative for r in work.receipts if r.category == "probe"] == [
+                r.cumulative for r in arm.receipts if r.category == "probe"]
+            scores.extend(k3._evaluate(trial, group.partitions, policy, work))
+            assert arm.utility == 1
+        assert sum(scores) / len(scores) == Fraction(2, 3)
+
+
+def test_solver_dispatch_propagation_and_channel_order_stop_before_overdraft(monkeypatch):
+    def unpaid(*args, **kwargs):
+        pytest.fail("dispatched an unpaid operation")
+
+    request, env = k1.repacking_fixture("test", dict.fromkeys((1, 2, 3), (1, 2)))
+    with monkeypatch.context() as m:
+        m.setattr(k1.b, "solve_synthetic_repacking", unpaid)
+        with pytest.raises(BudgetExceededError):
+            k1._diagnose(WorkLedger(2), "B", "test", (0, 1), (0, 1, 2))
+        with pytest.raises(BudgetExceededError):
+            k2.verify_conflict_transition(request, env, WorkLedger(0))
+    with monkeypatch.context() as m:
+        m.setattr(k3.b, "_propagate", unpaid)
+        # One dispatch, eight candidate checks, CNF and proof compilation.
+        ledger = WorkLedger(11)
+        with pytest.raises(BudgetExceededError):
+            k2.verify_conflict_transition(request, env, ledger)
+        assert ledger.remaining == 0
+    with monkeypatch.context() as m:
+        m.setattr(DeployableDescendantPolicy, "channel_order", unpaid)
+        with pytest.raises(BudgetExceededError):
+            k3._search(request, env, DeployableDescendantPolicy("B", preferred_channel=1), WorkLedger(0))

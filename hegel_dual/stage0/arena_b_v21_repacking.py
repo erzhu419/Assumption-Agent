@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from itertools import combinations, permutations, product
 from pathlib import Path
@@ -95,6 +95,9 @@ class RepackingRequest:
     active_domains: Domains
     branch_path: tuple[Choice, ...]
     policy_id: str
+    root_request: RepackingRequest | None = None
+    root_request_digest: str | None = None
+    branch_digest: str | None = None
 
     def __post_init__(self):
         _labels(self.request_id, self.client_id, self.regime_id, self.trajectory_id,
@@ -112,10 +115,20 @@ class RepackingRequest:
     def semantic_digest(self):
         return digest((self.request_id, self.client_id, self.regime_id, self.trajectory_id,
                        self.profile_id, tuple(self.active_domains.items()), self.branch_path,
-                       self.policy_id))
+                       self.policy_id, self.root_request_digest, self.branch_digest))
 
 
 def _validate(req, env):
+    root = req.root_request
+    if req.branch_path:
+        if (type(root) is not RepackingRequest or root.branch_path
+                or req.root_request_digest != root.semantic_digest):
+            raise ValueError("missing or altered branch root")
+        _validate(root, env)
+        if _replay(root, env, req.branch_path) != req:
+            raise ValueError("branch differs from root replay")
+    elif any(x is not None for x in (root, req.root_request_digest, req.branch_digest)):
+        raise ValueError("root carries branch provenance")
     active = {(v, c) for v, domain in req.active_domains.items() for c in domain}
     if (req.policy_id != env.policy_id
             or any(c not in env.domains.get(s, ()) for s, c in active.union(req.branch_path))):
@@ -127,10 +140,28 @@ def _validate(req, env):
     return tuple((a, b) for a, b in env.interference if a in active and b in active)
 
 
-def _restrict(req, stations):
+def _restrict(req, stations, env=None):
     stations = _ids(stations)
-    return replace(req, active_stations=stations,
-                   active_domains={s: req.active_domains[s] for s in stations})
+    if req.branch_path:
+        # A proof aid is a distinct request. Keep every pivot and delete only
+        # the requested non-pivots from its root, then replay that same path.
+        _validate(req, env)
+        root = _restrict(req.root_request, (*stations, *(s for s, _ in req.branch_path)))
+        return _replay(root, env, req.branch_path)
+    return replace(req, active_stations=stations, active_domains={s: req.active_domains[s] for s in stations})
+
+
+def _replay(root, env, path):
+    domains = root.active_domains
+    forbidden = set(env.interference)
+    for pivot, channel in path:
+        if channel not in domains.get(pivot, ()):
+            raise ValueError("invalid pivot")
+        domains = {s: tuple(c for c in values if _edge((pivot, channel), (s, c)) not in forbidden)
+                   for s, values in domains.items() if s != pivot}
+    return replace(root, active_stations=tuple(domains), active_domains=domains,
+                   branch_path=path, root_request=root, root_request_digest=root.semantic_digest,
+                   branch_digest=digest((root.semantic_digest, env.semantic_digest, path)))
 
 
 def condition_repacking(req, env, pivot, channel):
@@ -138,12 +169,7 @@ def condition_repacking(req, env, pivot, channel):
     _validate(req, env)
     if not _nat(pivot) or not _nat(channel) or channel not in req.active_domains.get(pivot, ()):
         raise ValueError("invalid pivot")
-    choice = (pivot, channel)
-    forbidden = set(env.interference)
-    domains = {s: tuple(c for c in values if _edge(choice, (s, c)) not in forbidden)
-               for s, values in req.active_domains.items() if s != pivot}
-    return replace(req, active_stations=tuple(domains), active_domains=domains,
-                   branch_path=(*req.branch_path, choice))
+    return _replay(req.root_request or req, env, (*req.branch_path, (pivot, channel)))
 
 
 def verify_repacking_assignment(req, env, assignment) -> bool:
@@ -247,7 +273,7 @@ def _propagate(clauses, decisions):
             return tuple(hints), pivot
 
 
-def generate_synthetic_lrat_proof(encoded_cnf) -> tuple[LRATAction, ...]:
+def generate_synthetic_lrat_proof(encoded_cnf, *, prepay=None) -> tuple[LRATAction, ...]:
     """DPLL with decision nogoods. An empty result supplies no denial."""
     if not _authentic(encoded_cnf):
         raise ValueError("unauthenticated CNF")
@@ -256,6 +282,8 @@ def generate_synthetic_lrat_proof(encoded_cnf) -> tuple[LRATAction, ...]:
 
     def refute(prefix):
         while True:
+            if prepay is not None:
+                prepay("discovery", detail=f"DPLL propagation {prefix}")
             hints, pivot = _propagate(clauses, prefix)
             if pivot is None:
                 # Assuming the negation of this clause reproduces the trail.
@@ -581,17 +609,24 @@ class ObstructionFailure(ValueError):
         self.charges = len(probes)
 
 
-def solve_synthetic_repacking(request, env):
+def solve_synthetic_repacking(request, env, *, prepay=None):
     """Small deterministic oracle. A verdict alone is never a certificate."""
     stations = request.active_stations
     for values in product(*(request.active_domains[s] for s in stations)):
+        if prepay is not None:
+            prepay("verification", detail=f"{request.request_id} test assignment {values}")
         assignment = dict(zip(stations, values))
         if verify_repacking_assignment(request, env, assignment):
             return assignment
-    return generate_synthetic_lrat_proof(encode_repacking_to_cnf(request, env))
+    if prepay is not None:
+        prepay("compilation", detail=f"{request.request_id} encode CNF")
+    encoded = encode_repacking_to_cnf(request, env)
+    if prepay is not None:
+        prepay("compilation", detail=f"{request.request_id} emit LRAT")
+    return generate_synthetic_lrat_proof(encoded, prepay=prepay)
 
 
-def find_minimal_obstruction(background, request, env, solver=solve_synthetic_repacking):
+def find_minimal_obstruction(background, request, env, solver=None, *, prepay=None):
     """Probe the full request, then try removing each optional station once.
 
     The solver returns an assignment dict or an LRAT action tuple. Unknown
@@ -604,16 +639,33 @@ def find_minimal_obstruction(background, request, env, solver=solve_synthetic_re
     probes = []
 
     def probe(optional):
-        q = _restrict(request, tuple(sorted((*bg, *optional))))
+        q = _restrict(request, tuple(sorted((*bg, *optional))), env)
         probes.append(DeletionProbe(q.active_stations, None))
         try:
-            answer = solver(q, env)
+            if solver is None:
+                if prepay is not None:
+                    category = "discovery" if q.active_stations == request.active_stations else "minimization"
+                    prepay(category, detail=f"solve {q.active_stations}")
+                answer = solve_synthetic_repacking(q, env, prepay=prepay)
+            else:
+                answer = solver(q, env)
         except TimeoutError as exc:
             raise ObstructionFailure("solver timeout", probes) from exc
-        if isinstance(answer, dict) and verify_repacking_assignment(q, env, answer):
+        if isinstance(answer, dict):
+            if prepay is not None:
+                prepay("verification", detail=f"check deletion assignment {q.active_stations}")
+            if not verify_repacking_assignment(q, env, answer):
+                raise ObstructionFailure("unverified solver answer", probes)
             answer = dict(answer)
-        elif not (isinstance(answer, tuple) and answer and
-                  verify_cnf_unsat_lean435(encode_repacking_to_cnf(q, env), answer)["verified"]):
+        elif isinstance(answer, tuple) and answer:
+            if prepay is not None:
+                prepay("compilation", detail=f"reconstruct obstruction CNF {q.active_stations}")
+            encoded = encode_repacking_to_cnf(q, env)
+            if prepay is not None:
+                prepay("verification", detail=f"check obstruction proof {q.active_stations}")
+            if not verify_cnf_unsat_lean435(encoded, answer)["verified"]:
+                raise ObstructionFailure("unverified solver answer", probes)
+        else:
             raise ObstructionFailure("unverified solver answer", probes)
         probes[-1] = DeletionProbe(q.active_stations, answer)
         return answer
@@ -679,7 +731,7 @@ def _accepts(scope, table, face):
     return bool(table & (1 << row))
 
 
-def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_cases=()):
+def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_cases=(), prepay=None):
     """Replay a charged certificate. A memory item is (scope, truth-table mask).
 
     A core case pairs a tuple of optional stations with an assignment including
@@ -693,7 +745,7 @@ def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_case
         answers = iter(obstruction.probes)
         # Recompute the minimizer, including its full dispatch order. A claimed
         # proof, witness or probe count is never an authority.
-        replay = find_minimal_obstruction(bg, q, env, lambda *_: next(answers).answer)
+        replay = find_minimal_obstruction(bg, q, env, lambda *_: next(answers).answer, prepay=prepay)
         if replay != obstruction:
             return failed
     except (StopIteration, AttributeError, KeyError, TypeError, ValueError):
@@ -711,10 +763,12 @@ def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_case
     o2 = h in g2  # The replay above verified LRAT for exactly B ∪ H.
 
     def check(r, assignment):
-        return verify_repacking_assignment(_restrict(q, tuple(sorted((*bg, *r)))), env, assignment)
+        if prepay is not None:
+            prepay("verification", detail=f"face assignment {r}")
+        return verify_repacking_assignment(_restrict(q, tuple(sorted((*bg, *r))), env), env, assignment)
 
     o3 = True
-    for r in new:
+    for r in sorted(new):
         missing = next(s for s in h if s not in r)
         restricted = {s: replay.deletions[missing][s] for s in (*bg, *r)}
         if not check(r, restricted):
@@ -731,6 +785,92 @@ def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_case
                 table_count=len(tables), sound_count=len(sound),
                 rejecting_count=sum(not _accepts(*item, h) for item in sound),
                 accepted=tuple(sorted(new)), arbitrary_boolean_expressible=boolean_guard)
+
+
+def _structurally_feasible(q, env):
+    """Sufficient test for a deletion, without searching any assignments.
+
+    A station with fewer incident neighbors than channels can always be
+    extended when each neighbor choice forbids at most one of its channels.
+    For the last two stations count the allowed pairs directly.
+    """
+    edges = _validate(q, env)
+    remaining = set(q.active_stations)
+    while len(remaining) > 2:
+        for u in sorted(remaining):
+            neighbors = [b for edge in edges for a, b in (edge, edge[::-1]) if a[0] == u]
+            if (len(set(neighbors)) == len(neighbors)
+                    and len({s for s, _ in neighbors}) < len(q.active_domains[u])):
+                remaining.remove(u)
+                edges = tuple(e for e in edges if u not in (e[0][0], e[1][0]))
+                break
+        else:
+            return False
+    if len(remaining) == 2:
+        u, v = remaining
+        return len(edges) < len(q.active_domains[u]) * len(q.active_domains[v])
+    return True
+
+
+def _station_support(q, env, prepay):
+    """Minimize the support of a prospective denial in fixed station order.
+
+    When nothing is removed the original request still requires its own
+    checked denial. Every smaller candidate retained as UNSAT needs Lean.
+    """
+    _validate(q, env)
+    core = q
+    for u in q.active_stations:
+        if prepay is not None:
+            prepay("verification", detail=f"{q.request_id} structural deletion {u}")
+        reduced = _restrict(core, (s for s in core.active_stations if u != s), env)
+        if _structurally_feasible(reduced, env):
+            continue
+        if prepay is not None:
+            prepay("minimization", detail=f"{q.request_id} probe deletion {u}")
+        answer = solve_synthetic_repacking(reduced, env, prepay=prepay)
+        if isinstance(answer, dict):
+            if prepay is not None:
+                prepay("verification", detail=f"{q.request_id} replay deletion witness {u}")
+            if not verify_repacking_assignment(reduced, env, answer):
+                raise ValueError("invalid deletion witness")
+            continue
+        if prepay is not None:
+            prepay("compilation", detail=f"{q.request_id} encode deletion {u}")
+        encoded = encode_repacking_to_cnf(reduced, env)
+        if prepay is not None:
+            prepay("verification", detail=f"{q.request_id} certify deletion {u}")
+        if not verify_cnf_unsat_lean435(encoded, answer)["verified"]:
+            raise ValueError("unverified obstruction support")
+        core = reduced
+    return core
+
+
+def _collapse_channels(q, env):
+    """Identify interchangeable choices by their exact active forbidden neighbors."""
+    neighbors = {(s, c): set() for s, values in q.active_domains.items() for c in values}
+    for a, b in _validate(q, env):
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+    representatives, domains = {}, {}
+    for s, values in q.active_domains.items():
+        labels = {}
+        for c in values:
+            representatives[s, c] = labels.setdefault(frozenset(neighbors[s, c]), c)
+        domains[s] = tuple(labels.values())
+    if domains != q.active_domains:
+        if q.branch_path:
+            root = q.root_request
+            root = replace(root, active_domains=dict(root.active_domains) | domains)
+            q = _replay(root, env, q.branch_path)
+        else:
+            q = replace(q, active_domains=domains)
+    return q, representatives
+
+
+def obstruction_support(q, env, *, prepay=None):
+    """Return the normalized support for comparing certified obstructions."""
+    return _collapse_channels(_station_support(q, env, prepay), env)[0]
 
 
 # Projection certificates and the independent containment ledger.
@@ -757,7 +897,7 @@ class RepackingProjectionMap:
         return {s: self.channel_maps[s][assignment[t]] for s, t in self.station_map.items()}
 
 
-def _projection(source, target, env_source, env_target, mapping):
+def _local_projection(source, target, env_source, env_target, mapping):
     """Check implication before any denial lookup. Return a local gap or ().
 
     None means invalid. An empty witness can only support a competing baseline.
@@ -787,7 +927,7 @@ def _projection(source, target, env_source, env_target, mapping):
     target_edges = {frozenset((u, v)) for (u, _), (v, _) in right}
     if any(frozenset((i[u], i[v])) not in target_edges for (u, _), (v, _) in left):
         # Even a vacuously avoided constraint cannot certify a missing edge.
-        return ()
+        return None
     for u, v in combinations(a, 2):
         image = set()
         for x, y in product(b[i[u]], b[i[v]]):
@@ -819,16 +959,22 @@ def _projection(source, target, env_source, env_target, mapping):
     return gap if seen == a.keys() and touched == b.keys() else ()
 
 
+def _projection(source, target, env_source, env_target, mapping):
+    """Return None for invalid, () for non-strict, or a core-local witness."""
+    return RepackingBridge(source, target, env_source, env_target, mapping).witness
+
+
 def verify_projection_map(source, target, env_source, env_target, mapping) -> bool:
     """Strict structural admission. Baseline quarantine is a separate test."""
     return bool(_projection(source, target, env_source, env_target, mapping))
 
 
-def _isomorphic(q, env, r, other):
-    """Exact backtracking on small graphs, independent of the proposed map."""
+def _isomorphic(q, env, r, other, *, containment=False, compatible=None):
+    """Exact renaming, optionally allowing stronger obligations in r."""
     a, b = q.active_domains, r.active_domains
     left, right = set(_validate(q, env)), set(_validate(r, other))
-    if (sorted(map(len, a.values())) != sorted(map(len, b.values())) or len(left) != len(right)):
+    if len(a) > len(b) or (not containment and (
+            sorted(map(len, a.values())) != sorted(map(len, b.values())) or len(left) != len(right))):
         return False
 
     def extend(remaining, available, cells):
@@ -836,11 +982,15 @@ def _isomorphic(q, env, r, other):
             return True
         u, *rest = remaining
         for v in available:
-            if len(a[u]) != len(b[v]):
+            if len(a[u]) < len(b[v]) or (not containment and len(a[u]) != len(b[v])):
                 continue
-            for ordering in permutations(b[v]):
-                delta = {(u, c): (v, d) for c, d in zip(a[u], ordering)}
-                if all((_edge(x, y) in left) == (_edge(px, py) in right)
+            for ordering in permutations(a[u], len(b[v])):
+                delta = {(u, c): (v, d) for c, d in zip(ordering, b[v])}
+                if compatible is not None and not delta.items() <= compatible:
+                    continue
+                # With equal edge counts, preserving bans in one direction
+                # under a bijection gives equality automatically.
+                if all(_edge(x, y) not in left or _edge(px, py) in right
                        for x, px in delta.items() for y, py in cells.items()):
                     if extend(rest, tuple(t for t in available if t != v), cells | delta):
                         return True
@@ -866,6 +1016,28 @@ def _baseline(source, target, env_source, env_target):
     return None
 
 
+def _core_baseline(core, target, env_source, env_target):
+    """Check competing explanations independently of the proposed injection."""
+    direct = _baseline(core, target, env_source, env_target)
+    if direct:
+        return direct
+    source, left = _collapse_channels(core, env_source)
+    for stations in combinations(target.active_stations, len(core.active_stations)):
+        subset = _restrict(target, stations, env_target)
+        simple, right = _collapse_channels(subset, env_target)
+        kind = _baseline(source, simple, env_source, env_target)
+        if kind:
+            return kind
+        if core == source and subset == simple:
+            continue
+        # A duplicated channel with a smaller ID can change the chosen class
+        # representative. Look for *any* common original ID per matched class.
+        shared = {((s, left[s, c]), (s, right[s, c])) for s, c in left.keys() & right.keys()}
+        if _isomorphic(source, env_source, simple, env_target, containment=True, compatible=shared):
+            return "ELEMENTARY_CONTAINMENT"
+    return None
+
+
 def _claim(req, env):
     # Neither client_id nor request_id alone can distinguish a root from a branch.
     key = digest(("F", req.semantic_digest, env.semantic_digest))
@@ -879,19 +1051,54 @@ class RepackingBridge:
     env_source: RepackingEnvironment
     env_target: RepackingEnvironment
     mapping: RepackingProjectionMap
+    _core: RepackingRequest | None = field(default=None, init=False, compare=False,
+                                           repr=False, metadata={"wire": False})
+
+    def prepare_support(self, prepay=None):
+        """Memoize only on this immutable bridge. A replacement starts fresh."""
+        if self._core is None:
+            object.__setattr__(self, "_core", _station_support(self.source, self.env_source, prepay))
+        return self._core
+
+    def _mapped_core(self, core):
+        return _restrict(self.target, (self.mapping.station_map[u] for u in core.active_stations),
+                         self.env_target)
 
     @property
     def witness(self):
-        return _projection(self.source, self.target, self.env_source, self.env_target, self.mapping)
+        # Check all original obligations first, including any later deleted.
+        gap = _local_projection(self.source, self.target, self.env_source, self.env_target, self.mapping)
+        if not gap:
+            return gap
+        try:
+            core, representatives = _collapse_channels(self.prepare_support(), self.env_source)
+        except ValueError:
+            return None
+        target = self._mapped_core(core)
+        stations = {u: self.mapping.station_map[u] for u in core.active_stations}
+        # Keep all target preimages. Dropping interchangeable target choices
+        # before computing the image could manufacture a missing source pair.
+        channels = {u: {x: representatives[u, c] for x, c in self.mapping.channel_maps[u].items()}
+                    for u in stations}
+        reduced = RepackingProjectionMap(stations, channels, self.mapping.policy_translation)
+        return _local_projection(core, target, self.env_source, self.env_target, reduced)
 
     @property
     def kind(self):
         # A bad proposal cannot conceal an independently available cache hit.
         try:
             baseline = _baseline(self.source, self.target, self.env_source, self.env_target)
+            if baseline:
+                return baseline
+            baseline = _core_baseline(self.prepare_support(), self.target, self.env_source, self.env_target)
+            if baseline:
+                return baseline
+            gap = self.witness
+            if gap is None:
+                return "INVALID"
         except ValueError:
             return "INVALID"
-        return baseline or ("STRICT_PROJECTION_TRANSPORT" if self.witness else "INVALID")
+        return "STRICT_PROJECTION_TRANSPORT" if gap else "NON_STRICT_PROJECTION"
 
     @property
     def independent(self):
@@ -1026,24 +1233,30 @@ def run_synthetic_repacking_session(schedule, *, offline_auditor):
     valid = strict = 0
     for index, (bridge, key, gap) in enumerate(plan):
         kind = bridge.kind
-        if kind == "INVALID":
-            continue
         if gap is not None:
             valid += 1
             if bridge.independent:
                 pairs.add(tuple(sorted((bridge.source.client_id, bridge.target.client_id))))
+        if kind == "INVALID":
+            continue
         if kind != "STRICT_PROJECTION_TRANSPORT":
-            baseline.append(dict(index=index, bridge=key, kind=kind, primary_credit=False))
+            baseline.append(dict(index=index, bridge=key, kind=kind, valid_map=gap is not None,
+                                 primary_credit=False))
             continue
         strict += 1
         if index not in successful or not gap or offline_auditor(bridge) is not True:
             continue
-        if not any(_isomorphic(bridge.source, bridge.env_source, prev.source, prev.env_source)
-                   and _isomorphic(bridge.target, bridge.env_target, prev.target, prev.env_target)
-                   for prev in credited):
-            credited.append(bridge)
+        core = _collapse_channels(bridge.prepare_support(), bridge.env_source)[0]
+        try:
+            target = obstruction_support(bridge._mapped_core(core), bridge.env_target)
+        except ValueError:
+            continue
+        if not any(_isomorphic(core, bridge.env_source, src, prev.env_source)
+                   and _isomorphic(target, bridge.env_target, dst, prev.env_target)
+                   for prev, src, dst in credited):
+            credited.append((bridge, core, target))
     return dict(trace_path=path, sealed_trace=data, competing_baseline_ledger=tuple(baseline),
-                credited=tuple(b.bridge_id for b in credited),
+                credited=tuple(b.bridge_id for b, _, _ in credited),
                 counters=dict(raw_expansions=len(plan), valid_maps=valid,
                               unique_independent_client_pairs=len(pairs), strict_bridges=strict,
                               proven_source_denials=len(proven), novel_target_exclusions=len(settled),
