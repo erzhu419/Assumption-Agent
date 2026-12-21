@@ -1,0 +1,202 @@
+"""hc-ipc/1. Shared stdlib-only wire format for the 3.8 evaluator and 3.10+ worker.
+
+Every decision carries one frame of speed (ego), front (tracks and cues),
+rear, lidar (side tracks) and route payloads. Times are episode-relative ns.
+Tracks contain gap_m (unsigned bumper gap), speed_mps and optionally
+lateral_m and kind (vehicle, occluder or pedestrian). Local y is rightward.
+Cues contain kind (occluder, crossing or hazard) and score in [0, 1].
+Use make_step to bind these payloads to the five Packet records.
+
+A step response is the offer before actuation. Send the observed Command
+back in feedback for the final four controls, trace and next memory digest.
+"""
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+import hashlib
+import json
+import math
+from pathlib import Path
+import subprocess
+
+
+SCHEMA_VERSION = "hc-ipc/1"
+_EGO = ("speed_mps", "accel_mps2", "yaw_rad", "lateral_offset_m", "speed_limit_mps",
+        "curvature_inv_m", "red_light_stop_dist_m")
+_TRACKS = ("visible_front_tracks", "visible_rear_tracks", "visible_side_tracks")
+_LISTS = _TRACKS + ("packets", "route_waypoints_local", "front_cues")
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def encode_msg(obj):
+    if type(obj) is not dict:
+        raise ValueError("expected a JSON object")
+    return _canonical(obj) + "\n"
+
+
+def _object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate wire key")
+    return obj
+
+
+def _number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("expected a finite number")
+    return value
+
+
+def decode_msg(line):
+    obj = json.loads(line, object_pairs_hook=_object, parse_constant=_number,
+                     parse_float=lambda s: _number(float(s)))
+    if type(obj) is not dict:
+        raise ValueError("expected a JSON object")
+    return obj
+
+
+def make_packet_digest(payload):
+    return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+
+
+def _channels(step):
+    return {"speed": step["ego"],
+            "front": {"tracks": step["visible_front_tracks"], "cues": step["front_cues"]},
+            "rear": step["visible_rear_tracks"], "lidar": step["visible_side_tracks"],
+            "route": step["route_waypoints_local"]}
+
+
+def make_step(decision_ns, ego, visible_front_tracks, visible_rear_tracks,
+              visible_side_tracks, route_waypoints_local, front_cues):
+    """Synchronous, zero simulated latency. Wall time is recorded separately."""
+    step = dict(cmd="step", decision_ns=decision_ns, ego=ego,
+                visible_front_tracks=visible_front_tracks, visible_rear_tracks=visible_rear_tracks,
+                visible_side_tracks=visible_side_tracks, route_waypoints_local=route_waypoints_local,
+                front_cues=front_cues)
+    step["packets"] = [
+        dict(sensor=name, capture_ns=decision_ns, arrival_ns=decision_ns,
+             digest=make_packet_digest(payload))
+        for name, payload in _channels(step).items()
+    ]
+    return step
+
+
+def _fields(obj, required, optional=()):
+    if type(obj) is not dict or not set(required) <= obj.keys() <= set(required + optional):
+        raise ValueError("missing or undeclared wire field")
+
+
+def validate_step(step):
+    """Allowlist nested features and bind packet hashes. Worker validates time via Observation."""
+    _fields(step, ("cmd", "decision_ns", "ego") + _LISTS)
+    if step["cmd"] != "step" or any(type(step[key]) is not list for key in _LISTS):
+        raise ValueError("invalid step")
+    ego = step["ego"]
+    _fields(ego, _EGO)
+    for key, value in ego.items():
+        if key == "red_light_stop_dist_m" and value is None:
+            continue
+        if _number(value) < 0 and key in ("speed_mps", "speed_limit_mps", "red_light_stop_dist_m"):
+            raise ValueError("negative ego speed or distance")
+    for channel in _TRACKS:
+        for track in step[channel]:
+            _fields(track, ("gap_m", "speed_mps"), ("kind", "lateral_m"))
+            if min(_number(track["gap_m"]), _number(track["speed_mps"])) < 0:
+                raise ValueError("negative gap or track speed")
+            _number(track.get("lateral_m", 0))
+            if track.get("kind", "vehicle") not in ("vehicle", "pedestrian", "occluder"):
+                raise ValueError("invalid track kind")
+    for cue in step["front_cues"]:
+        _fields(cue, ("kind", "score"))
+        if cue["kind"] not in ("occluder", "crossing", "hazard") or not 0 <= _number(cue["score"]) <= 1:
+            raise ValueError("invalid front cue")
+    for point in step["route_waypoints_local"]:
+        if type(point) is not list or len(point) != 2:
+            raise ValueError("expected local waypoint [x,y]")
+        _number(point[0])
+        _number(point[1])
+    channels = _channels(step)
+    for packet in step["packets"]:
+        _fields(packet, ("sensor", "capture_ns", "arrival_ns", "digest"))
+        sensor = packet["sensor"]
+        if sensor not in channels or packet["digest"] != make_packet_digest(channels.pop(sensor)):
+            raise ValueError("unexpected packet or payload digest mismatch")
+    if channels:
+        raise ValueError("missing observation packet")
+
+
+class WorkerProcessClient:
+    """One outstanding RPC. On timeout discard the whole pipe to prevent stale replies."""
+
+    def __init__(self, worker_python, worker_script=None, timeout=10.0):
+        if _number(timeout) <= 0:
+            raise ValueError("expected positive timeout")
+        if worker_script is None:
+            worker_script = (Path(__file__).resolve().parents[2] / "scripts" /
+                             "hegel_contingency" / "track_s_worker.py")
+        self.timeout = timeout
+        # -I discards the evaluator's PYTHONPATH (including any CARLA egg).
+        self.process = subprocess.Popen(
+            [str(worker_python), "-I", "-B", "-u", str(worker_script)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self._io = ThreadPoolExecutor(max_workers=1)
+        self._closed = False
+
+    def _exchange(self, line):
+        self.process.stdin.write(line)
+        self.process.stdin.flush()
+        reply = self.process.stdout.readline()
+        if not reply.endswith("\n"):
+            raise EOFError("worker terminated without a complete reply")
+        return decode_msg(reply)
+
+    def request(self, message, timeout=None):
+        if self._closed:
+            raise RuntimeError("worker closed")
+        limit = self.timeout if timeout is None else _number(timeout)
+        if limit <= 0:
+            raise ValueError("expected positive timeout")
+        # The deadline covers blocked writes as well as incomplete JSON lines.
+        future = self._io.submit(self._exchange, encode_msg(message))
+        try:
+            reply = future.result(timeout=limit)
+        except FutureTimeout as exc:
+            self._finish(kill=True)
+            raise TimeoutError("policy worker timed out") from exc
+        except BaseException:
+            self._finish(kill=True)
+            raise
+        if reply.get("ok") is not True:
+            raise RuntimeError(reply.get("error", "worker rejected message"))
+        if message["cmd"] == "shutdown":
+            self._finish()
+        return reply
+
+    def _finish(self, kill=False):
+        self._closed = True
+        if kill and self.process.poll() is None:
+            self.process.kill()
+        try:
+            self.process.wait(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        finally:
+            self._io.shutdown(wait=True)
+            self.process.stdin.close()
+            self.process.stdout.close()
+
+    def close(self):
+        if not self._closed:
+            try:
+                self.request({"cmd": "shutdown"})
+            finally:
+                if not self._closed:
+                    self._finish(kill=True)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
