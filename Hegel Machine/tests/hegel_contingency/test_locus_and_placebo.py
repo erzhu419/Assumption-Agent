@@ -266,6 +266,31 @@ class ModelAndProbeTests(unittest.TestCase):
         self.assertGreater(p["delta_ap"], p["permuted_delta_ap"])
         self.assertEqual(sum(p["stratum_sizes"]), 40)
 
+    def test_a6_tied_b3_permutation_keeps_duplicate_windows_together(self):
+        roots = [r for r in self.rows if r["split"] == "holdout"][:4]
+        self.assertEqual(len({r["split_group"] for r in roots}), 4)
+        self.assertEqual([r["y"] for r in roots], [0, 1, 0, 1])
+        self.assertEqual(len({b3_logit(r["tensor"]) for r in roots}), 1)
+        for copies in (2, 1, 3):
+            rows = [r for r in roots for _ in range(copies)]
+            result = probes.probe_b3_stratified_residual_permutation(rows, self.model, n_boot=0)
+            self.assertEqual(result["stratum_sizes"], [4])
+            self.assertEqual(result["n_perm"], 24)
+            self.assertEqual(result["p_value"], 1/6)
+            self.assertEqual(result["p_value_ap"], 1/6)
+            self.assertEqual(result["status"], "FAIL")
+
+    def test_a6_deciles_weight_each_root_once(self):
+        # Unequal numbers of windows, with B3 values spanning several bins per root.
+        rows = [dict(split_group=str(i), y=i % 2, b3=i+offset)
+                for i in range(20) for offset in ((-10, 10) if i % 2 else (-10, 0, 10))]
+        b = np.array([r["b3"] for r in rows], float)
+        delta = np.array([r["y"] for r in rows], float)
+        with patch.object(probes, "_components", return_value=(b, b, delta)):
+            result = probes.probe_b3_stratified_residual_permutation(rows, n_boot=0, n_perm=20)
+        self.assertEqual(result["stratum_sizes"], [2] * 10)
+        self.assertFalse(result["exact"])
+
     def test_repost_holdout(self):
         p = probes.probe_repost_component_holdout(self.rows, self.model, n_boot=20,
                                                  chronological_rows=self.rows,
@@ -298,6 +323,191 @@ class RunnerTests(unittest.TestCase):
         with patch.object(sys, "path", sys.path.copy()):
             spec.loader.exec_module(cls.cli)
 
+    @staticmethod
+    def record(i, episode, peak):
+        return dict(record_id=str(i), event_id=str(i), split_group=str(i), episode=episode,
+                    view_name="ego_front", traffic=1, is_intro_clip1=False, hud_clk=1,
+                    clip_num=3, era=0, clean_start=0., clean_end=13., event_peak_sec=peak)
+
+    def load(self, records):
+        with patch.object(Path, "rglob", return_value=[Path("1a.jsonl")]), \
+                patch.object(self.cli, "_records", return_value=records):
+            return self.cli.load_events("g5a")
+
+    def test_a1_identical_histories_on_one_causal_grid(self):
+        cli = self.cli
+        args = cli.parse_args([])
+        records = [self.record(i, 2*i, (7.4, 7.6, 8.5, 8.5)[i % 4]) for i in range(400)]
+        events = self.load(records)
+        cases = Counter(t for _, _, t, y in cli._labeled_opportunities(events) if y)
+        self.assertEqual(cases, {5.5: 200, 6.5: 200})
+        # Every original peak lies in the closed exclusion interval at BOTH times.
+        with patch.object(cli, "write_json"), self.assertRaisesRegex(ValueError, "no N2 matches"):
+            cli.matched_panel(args, events)
+
+        # Add eligible controls with the same 13 s history to measure held-out AUROC.
+        donors = [self.record(400+i, 2*i+1, 10.5) for i in range(400)]
+        with patch.object(cli, "write_json"):
+            panel = cli.matched_panel(args, self.load(records + donors))
+        self.assertEqual(len(panel), 800)
+        self.assertEqual(probes.probe_position_only(panel, n_boot=0)["status"], "PASS")
+        pts = [i/10 for i in range(131)]
+        stream = []
+        for t in pts:
+            x = .48 if t == 4.7 else .32
+            stream.append([DetectionBox(x - .02, .4, x + .02, .61, "vru", .9)])
+        for row in panel:
+            idx = cli.frame_indices(pts, row["t_decision"])
+            frames = [FrameDetections(j, stream[k]) for j, k in enumerate(idx)]
+            row["tensor"] = extract_causal_locus_tensor(frames)
+        for case, quiet in zip(panel[::2], panel[1::2]):
+            self.assertEqual(case["t_decision"], quiet["t_decision"])
+        model = B3ResidualModel.fit(*training(panel), dev=training(panel, "dev"))
+        x, y, _ = training(panel, "holdout")
+        self.assertEqual(probes.auroc(y, [model.logit(t) for t in x]), .5)
+
+    def test_a2_missing_lineage_cannot_create_independent_splits(self):
+        records = [self.record(i, 1, 7.5) for i in (0, 9)]
+        self.assertEqual([self.cli._split(r["record_id"]) for r in records], ["train", "holdout"])
+        with self.assertRaisesRegex(ValueError, "lineage"):
+            self.load([{k: v for k, v in r.items() if k not in ("split_group", "event_id")}
+                       for r in records])
+        for key in ("split_group", "event_id"):
+            for value in (None, "", " \t", 9):
+                broken = [dict(r, **{key: value}) for r in records]
+                if value is None:
+                    for r in broken:
+                        del r[key]
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "lineage"):
+                    self.load(broken)
+
+    def test_a3_all_episode_peaks_exclude_quiet_windows(self):
+        peaks = [(1, 7.5), (1, 8.5), (2, 7.5), (4, 8.5)]
+        events = self.load([self.record(i, ep, p) for i, (ep, p) in enumerate(peaks)])
+        labels = [(e["ep"], t, y) for e, _, t, y in self.cli._labeled_opportunities(events)]
+        self.assertIn((1, 5.5, 1), labels)
+        self.assertNotIn((1, 5.5, 0), labels)
+        # The 8.5 s peak alone already excludes 5.5 s under the new guard.
+        # A later event would supply this quiet window unless the first peak is indexed.
+        later = dict(events[1], event_peak_sec=10.5)
+        for siblings in ([later], [later, events[0]], [events[0], later]):
+            quiet = [t for e, _, t, y in self.cli._labeled_opportunities(siblings)
+                     if e is later and not y]
+            self.assertEqual(5.5 in quiet, len(siblings) == 1)
+
+    def test_grid_origin_followup_and_closed_quiet_guard(self):
+        def windows(peak, end):
+            event = dict(self.record(1, 1, peak), ep=1, clean_start=.17, clean_end=end)
+            return [(float(t), y) for _, _, t, y in self.cli._labeled_opportunities([event])]
+
+        self.assertEqual(windows(3.67, 4.17), [(1.67, 1)])
+        self.assertEqual(windows(3.67, 4.169), [])
+        self.assertEqual(windows(3.92, 4.67), [])  # Two equally close grid points.
+        for peak in (1.17, 5.17):
+            self.assertNotIn((1.67, 0), windows(peak, 6.17))
+        for peak in (1.169, 5.171):
+            self.assertIn((1.67, 0), windows(peak, 6.17))
+        quiet = [t for t, y in windows(13.17, 13.17) if not y]
+        self.assertEqual(len(set(quiet)), 8)
+        self.assertTrue(all(round((t - 1.67) * 2, 9).is_integer() for t in quiet))
+
+        # 4.1 - 1.6 rounds below 2.5 in binary floating point.
+        events = self.load([dict(self.record(i, i, p), clean_start=.1, clean_end=4.1)
+                            for i, p in enumerate((3.6, .5))])
+        with patch.object(self.cli, "write_json"):
+            pair = self.cli.matched_panel(self.cli.parse_args([]), events)
+        self.assertEqual([r["remaining"] for r in pair], [2.5, 2.5])
+
+    def audit_clocks(self, events, readings, pts):
+        with patch.object(Path, "glob", return_value=[Path("hud/a.jsonl")]), \
+                patch.object(self.cli, "_records", return_value=readings), \
+                patch.object(self.cli, "episode_paths", return_value={1: Path("0001.mp4")}), \
+                patch.object(self.cli, "packet_times", return_value=pts):
+            return self.cli.audit_hud_clocks("g5b", events, "mp4")
+
+    def test_a4_outside_peak_never_clamped_to_last_ocr(self):
+        bad = dict(self.record("bad", 1, 10.), clean_end=7., clip_end_sec=13.)
+        clip = dict(self.record("clip", 1, 10.), clip_end_sec=7.)
+        early = dict(self.record("early", 1, 1.), clean_start=2.)
+        valid = dict(self.record("valid", 1, 7.), clean_end=7.)
+        events = self.load([bad, clip, early, valid])
+        self.assertEqual([e["record_id"] for e in events], ["valid"])
+        frames = [dict(t=i+d, clock_sec=i) for i in range(7) for d in (0., .99)]
+        frames.append(dict(t=7., clock_sec=7))
+        readings = [dict(record_id=rid, frames=frames) for rid in ("bad", "valid")]
+        audit = self.audit_clocks(events, readings, [i/30 for i in range(211)])
+        self.assertNotIn("bad", audit["records"])
+        self.assertEqual(audit["records"]["valid"]["status"], "grid_ok")
+        near = self.load([dict(bad, event_peak_sec=7.0000005)])
+        self.assertEqual(near[0]["event_peak_sec"], 7.0000005)
+
+    def test_a5_exact_80_ms_ocr_matches_physical_grid(self):
+        samples = [(0., 0), (7.16, 8), (16.16, 16)]
+        events = self.load([dict(self.record("r", 1, 10.), clean_end=16.16)])
+        readings = [dict(record_id="r", t=t, clock_sec=c) for t, c in samples]
+        report = self.audit_clocks(events, readings, [i/50 for i in range(809)])
+        row = report["records"]["r"]
+        self.assertEqual(row["width_s"], .08)
+        self.assertTrue(row["rate_ok"])
+        self.assertEqual(row["status"], "grid_ok")
+        self.assertFalse(self.cli._clock_fit([(0., 0), (7.161, 8), (16.161, 16)])["rate_ok"])
+
+    def test_b1_all_gate0a_directories_checked_before_io(self):
+        with patch.object(self.cli, "load_events") as load:
+            for option in ("--g5a-dir", "--mp4-dir", "--g5b-dir", "--cache-dir", "--out-dir"):
+                for marker in ("halos_eval_only", "bench2drive220"):
+                    with self.subTest(option=option, marker=marker), \
+                            self.assertRaisesRegex(ValueError, "FIREWALL_VIOLATION"):
+                        self.cli.main([option, f"data/{marker}/nested"])
+            load.assert_not_called()
+
+    def test_episode_1899_bvid_resolution_and_separate_peak_tables(self):
+        cli = self.cli
+        a, b = "BV12PLg65EPe", "BV1BR7r6tEqK"
+        files = [Path(f"1899_{v}.mp4") for v in (a, b)]
+        with patch.object(Path, "glob", return_value=files):
+            paths = cli.episode_paths("mp4")
+        events = self.load([dict(self.record(1, 1899, 7.5), bvid=a),
+                            self.record(2, f"1899_{b}", 10.5)])
+        self.assertEqual([cli._resolve_video(paths, e) for e in events], files)
+        self.assertEqual(cli._resolve_video(paths, dict(ep=1899, record_id=f"{b}_clip2")), files[1])
+        with self.assertRaisesRegex(ValueError, "ambiguous episode"):
+            cli._resolve_video(paths, dict(ep=1899))
+        labels = [(e["bvid"], y) for e, _, t, y in cli._labeled_opportunities(events) if t == 5.5]
+        self.assertCountEqual(labels, [(a, 1), (b, 0)])
+
+        rows = [dict(e, t_decision=5.5, pair_id="pair") for e in events]
+        stat = SimpleNamespace(st_size=100, st_mtime_ns=29)
+        with patch.object(cli, "episode_paths", return_value=paths), \
+                patch.object(cli, "packet_times", return_value=[]) as packets, \
+                patch.object(Path, "open", return_value=BytesIO()), patch.object(Path, "mkdir"), \
+                patch.object(Path, "stat", return_value=stat), patch.object(Path, "read_bytes", return_value=b""):
+            self.assertEqual(cli.extract_detections(rows, cli.parse_args([])), ["pair"])
+            self.assertCountEqual([c.args[0] for c in packets.call_args_list], files)
+
+        frames = [dict(t=i+d, clock_sec=i) for i in range(12) for d in (0., .99)]
+        readings = [dict(record_id=e["record_id"], frames=frames) for e in events]
+        with patch.object(cli, "episode_paths", return_value=paths), \
+                patch.object(Path, "glob", return_value=[Path("hud/a.jsonl")]), \
+                patch.object(cli, "_records", return_value=readings), \
+                patch.object(cli, "packet_times", return_value=[i/30 for i in range(361)]) as packets:
+            report = cli.audit_hud_clocks("g5b", events, "mp4")
+            self.assertEqual(report["physical_grid_survivors"], 2)
+            self.assertEqual([c.args[0] for c in packets.call_args_list], files)
+
+    def test_g5a_non_edit_peak_walk_and_edit_blocklist(self):
+        normal = "NORMAL_CANDIDATE"
+        spans = [(0, 1, normal), (1, 2, "JUMP_CUT"), (2, 4, normal), (4, 6, normal),
+                 (6, 7, "EVENT_PEAK"), (7, 8, normal), (8, 9, "OTHER"), (9, 11, normal)]
+        record = self.record("r", 1, 6.5)
+        record["state_intervals"] = [dict(start_sec=a, end_sec=b, state=s) for a, b, s in spans]
+        event, = self.load([record])
+        self.assertEqual((event["clean_start"], event["clean_end"]), (2., 8.))
+        for edit in ("JUMP_CUT", "INTERSTITIAL_CARD", "REPLAY", "FREEZE", "DIGITAL_ZOOM"):
+            record["state_intervals"][4]["state"] = edit
+            with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, "no canonical"):
+                self.load([record])
+
     def test_canonical_matching_and_reuse(self):
         cli = self.cli
         args = cli.parse_args([])
@@ -323,7 +533,8 @@ class RunnerTests(unittest.TestCase):
             self.assertNotEqual(case["split_group"], quiet["split_group"])
             for field in ("elapsed", "remaining"):
                 self.assertLessEqual(abs(case[field] - quiet[field]), .35)
-            self.assertLessEqual(quiet["t_decision"] + 3, quiet["event_peak_sec"])
+            t = quiet["t_decision"]
+            self.assertFalse(t - .5 <= quiet["event_peak_sec"] <= t + 3.5)
         self.assertEqual(len(cli.smoke_subset(panel, 5)), 10)
         self.assertEqual(probes.probe_position_only(panel, n_boot=10)["status"], "PASS")
 

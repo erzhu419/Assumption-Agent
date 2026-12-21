@@ -9,6 +9,7 @@ predictions together. They condition on the fitted models and OOF scores.
 from __future__ import annotations
 
 from collections import Counter
+from itertools import permutations, product
 from math import ceil, isfinite
 
 import numpy as np
@@ -406,9 +407,21 @@ def probe_time_order_destruction(rows, model=None, *, seed=0, n_boot=200):
     return _report(result, result["delta_auroc"] > 0 and result["delta_auroc_drop"] > 0)
 
 
+def _root_permutations(blocks, n_perm, rng):
+    """Enumerate within-stratum assignments when they fit the draw budget."""
+    total = 1
+    for block in blocks:
+        for k in range(2, len(block) + 1):
+            total *= k
+            if total > n_perm:
+                draws = (tuple(rng.permutation(b) for b in blocks) for _ in range(n_perm))
+                return False, draws
+    return True, product(*(permutations(b) for b in blocks))
+
+
 def probe_b3_stratified_residual_permutation(rows, model=None, *, seed=0,
                                               n_boot=200, n_perm=200):
-    """One-sided conditional randomization test, keeping tied B3 scores together."""
+    """Permute root mean residuals within strata of root mean B3 on holdout."""
     if n_perm < 1:
         raise ValueError("positive permutation count required")
     rows = _held(rows)
@@ -418,23 +431,32 @@ def probe_b3_stratified_residual_permutation(rows, model=None, *, seed=0,
     b, fixed, delta = _components(rows, model)
     full = fixed + delta
     result = _estimates(groups, lambda i: _lift(y[i], b[i], full[i]), "delta_auroc", seed, n_boot)
-    bins = np.searchsorted(np.quantile(b, np.arange(1, 10) / 10), b)
+    _, membership, counts = np.unique(groups, return_inverse=True, return_counts=True)
+    root_b = np.bincount(membership, weights=b) / counts
+    root_delta = np.bincount(membership, weights=delta) / counts
+    # Keep ties together. Use one pool if deciles would average fewer than two roots.
+    edges = np.quantile(root_b, np.arange(1, 10) / 10) if len(root_b) >= 20 else []
+    bins = np.searchsorted(edges, root_b)
     strata = [np.flatnonzero(bins == k) for k in np.unique(bins)]
-    rng = np.random.default_rng(seed)
-    null = np.empty((n_perm, 2))
-    for j in range(n_perm):
-        shuffled = delta.copy()
-        for idx in strata:
-            shuffled[idx] = rng.permutation(delta[idx])
-        null[j] = _metrics(y, fixed + shuffled)
-    null -= [result["b3_auroc"], result["b3_ap"]]
+    exact, draws = _root_permutations([root_delta[s] for s in strata], n_perm,
+                                      np.random.default_rng(seed))
+    shuffled = np.empty_like(root_delta)
+    null = []
+    for draw in draws:
+        for idx, values in zip(strata, draw):
+            shuffled[idx] = values
+        # Apply one shift per root, retaining its within-root window differences.
+        null.append(_metrics(y, full + (shuffled - root_delta)[membership]))
+    null = np.asarray(null) - [result["b3_auroc"], result["b3_ap"]]
+    # Exhaustive permutations already include the observed assignment.
+    correction = 0 if exact else 1
     for name, values in zip(("delta_auroc", "delta_ap"), null.T):
         result["permuted_" + name] = float(values.mean())
         result["null_interval_" + name] = np.quantile(values, [.025, .975]).tolist()
-        p = (1 + int((values >= result[name]).sum())) / (n_perm + 1)
+        p = (correction + int((values >= result[name]).sum())) / (len(null) + correction)
         result["p_value" if name == "delta_auroc" else "p_value_ap"] = p
-    result.update(n_perm=n_perm, stratum_sizes=[len(s) for s in strata])
-    return _report(result, result["delta_auroc"] > 0 and result["p_value"] <= .05)
+    result.update(n_perm=len(null), exact=exact, stratum_sizes=[len(s) for s in strata])
+    return _report(result, result["delta_auroc"] > 0 and result["p_value"] < .05)
 
 
 def _disjoint(rows):
