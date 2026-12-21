@@ -1,4 +1,4 @@
-"""Paired development admission and learning curves for frozen tree snapshots.
+"""Paired admission, engineering screening and release of frozen tree snapshots.
 
 Development admission does not run or replace independent release certification.
 """
@@ -11,7 +11,10 @@ from enum import Enum
 from math import fsum, inf, isfinite
 from numbers import Real
 
-from .certification import REGIMES
+from .certification import (
+    REGIMES, CertificationVerdict, ExposureBoundResult, RegimeCertificationReport,
+)
+from .contracts import _digest
 
 
 class PromotionStatus(str, Enum):
@@ -77,7 +80,7 @@ class DualLedgerEntry:
     vs_parent: ComparisonLedger
     vs_b0: ComparisonLedger
     lost_protected_win_ids: frozenset[str]
-    delta_target_residual: float
+    delta_target_residual: float | None
     delta_c_n: float | None
     delta_c_r: float | None
     support_ok: bool
@@ -85,6 +88,7 @@ class DualLedgerEntry:
     b5_rescue_ids: frozenset[str]
     c_n: float | None
     c_r: float | None
+    root_ids: frozenset[str] = frozenset()
 
     @property
     def new_protected_harm(self) -> int:
@@ -118,14 +122,26 @@ class DualLedgerEntry:
         return self.d_e - lambda_n * self.c_n - lambda_r * self.c_r
 
 
-def _index(outcomes):
+def _index(outcomes, *, allow_empty=False):
+    if outcomes is None:
+        raise ValueError("missing development panel")
     rows = {}
     for row in outcomes:
         if type(row) is not DevEpisodeOutcome or row.episode_id in rows:
             raise ValueError("expected unique development episodes")
         rows[row.episode_id] = row
-    if not rows:
+    if not rows and not allow_empty:
         raise ValueError("empty development panel")
+    return rows
+
+
+def _paired_index(reference, outcomes, *, allow_missing=False):
+    rows = _index(outcomes, allow_empty=allow_missing)
+    if (not allow_missing and rows.keys() != reference.keys()) or any(
+            key not in reference
+            or (row.root_id, row.regime) != (reference[key].root_id, reference[key].regime)
+            for key, row in rows.items()):
+        raise ValueError("expected identical paired episode, root and regime assignments")
     return rows
 
 
@@ -155,44 +171,60 @@ def _compare(reference, candidate) -> ComparisonLedger:
     return ComparisonLedger(frozenset(wins), frozenset(losses), frozenset(harms | losses), d_e)
 
 
+def frozen_b5_rescue_ids(
+    b0_outcomes: Iterable[DevEpisodeOutcome], b5_outcomes: Iterable[DevEpisodeOutcome],
+) -> frozenset[str]:
+    """Collect verified, harm-free B5 wins before examining the candidate."""
+    b0 = _index(b0_outcomes)
+    return _compare(b0, _paired_index(b0, b5_outcomes)).wins
+
+
 def evaluate_dev_promotion(
     parent_outcomes: Iterable[DevEpisodeOutcome], candidate_outcomes: Iterable[DevEpisodeOutcome],
-    b0_outcomes: Iterable[DevEpisodeOutcome], *, b5_rescue_ids: Iterable[str],
+    b0_outcomes: Iterable[DevEpisodeOutcome], *, b5_rescue_ids: Iterable[str] | None = None,
+    b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
     support_ok: bool, panel_complete: bool, eps_n: float = .05, eps_r: float = .05,
 ) -> DualLedgerEntry:
     """Evaluate one paired edit. Only development admission can be earned here.
 
     The caller supplies development roots only and declares completeness
     against the frozen panel. A score requires E, N and R observations.
-    All three arms must cover the same episodes.
+    Supply the frozen B5 panel or a previously frozen set of rescue IDs.
+    Missing candidate rows receive no rescue credit and veto admission.
     """
     if type(support_ok) is not bool or type(panel_complete) is not bool:
         raise ValueError("expected explicit support and panel checks")
     if not _nonnegative(eps_n) or not _nonnegative(eps_r):
         raise ValueError("invalid burden tolerances")
-    parent, candidate, b0 = map(_index, (parent_outcomes, candidate_outcomes, b0_outcomes))
-    for arm in (parent, candidate):
-        if arm.keys() != b0.keys() or any(
-                (row.root_id, row.regime) != (b0[key].root_id, b0[key].regime)
-                for key, row in arm.items()):
-            raise ValueError("expected identical paired episode, root and regime assignments")
-    if isinstance(b5_rescue_ids, str):
-        raise ValueError("expected a collection of frozen B5 rescue IDs")
-    b5 = frozenset(b5_rescue_ids)
-    if any(key not in b0 or b0[key].safe for key in b5):
+    b0 = _index(b0_outcomes)
+    parent = _paired_index(b0, parent_outcomes)
+    candidate = _paired_index(b0, candidate_outcomes, allow_missing=True)
+    if isinstance(b5_rescue_ids, str) or (b5_rescue_ids is None and b5_outcomes is None):
+        raise ValueError("expected B5 outcomes or frozen B5 rescue IDs")
+    supplied = None if b5_rescue_ids is None else frozenset(b5_rescue_ids)
+    if supplied is not None and any(key not in b0 or b0[key].safe for key in supplied):
         raise ValueError("B5 rescues must be frozen B0 failures")
+    if b5_outcomes is not None:
+        b5 = _paired_index(b0, b5_outcomes)
+        rescues = _compare(b0, b5).wins
+        if supplied is not None and supplied != rescues:
+            raise ValueError("supplied rescue IDs disagree with frozen B5 outcomes")
+        panel_complete = panel_complete and all(e.verified for e in b5.values())
+    else:
+        rescues = supplied
 
     vs_parent, vs_b0 = _compare(parent, candidate), _compare(b0, candidate)
     lost = _compare(b0, parent).wins - vs_b0.wins
     delta = _root_mean(candidate, lambda e: e.residual - parent[e.episode_id].residual)
-    panel_complete = (panel_complete and {"E", "N", "R"} <= {e.regime for e in b0.values()}
+    panel_complete = (panel_complete and candidate.keys() == b0.keys()
+                      and {"E", "N", "R"} <= {e.regime for e in b0.values()}
                       and all(e.verified for arm in (parent, candidate, b0) for e in arm.values()))
     failed = []
     if vs_parent.protected_harms:
         failed.append("new_protected_harm")
     if lost:
         failed.append("lost_protected_wins")
-    if delta >= 0:
+    if delta is None or delta >= 0:
         failed.append("delta_target_residual")
 
     def burden(regime, tolerance):
@@ -207,12 +239,100 @@ def evaluate_dev_promotion(
     if not support_ok:
         failed.append("support_ok")
     if not panel_complete:
-        failed.append("panel_complete")
+        failed.append("incomplete_panel")
     if vs_b0.protected_harms:
         failed.append("b0_protected_harm")
     status = PromotionStatus.REJECTED if failed else PromotionStatus.ADMITTED_FOR_DEV
     return DualLedgerEntry(status, tuple(failed), vs_parent, vs_b0, lost, delta, delta_n, delta_r,
-                           support_ok, panel_complete, b5, c_n, c_r)
+                           support_ok, panel_complete, rescues, c_n, c_r,
+                           frozenset(e.root_id for e in b0.values()))
+
+
+def evaluate_engineering_screen(
+    dev_entry: DualLedgerEntry, selection_outcomes: Iterable[DevEpisodeOutcome],
+    confirmation_outcomes: Iterable[DevEpisodeOutcome], b0_confirm: Iterable[DevEpisodeOutcome],
+    b5_confirm: Iterable[DevEpisodeOutcome], *, min_b5_retention: float = .70,
+    eps_n: float = .05, eps_r: float = .05,
+) -> PromotionStatus:
+    """Screen an admitted policy on separate selection and confirmation roots.
+
+    Selection must cover E/N/R. On the five-regime confirmation panel require
+    a positive observed E improvement, bounded N/R burden and B5 retention
+    within each regime with rescues. Release still requires independent inference.
+    """
+    if (not _nonnegative(min_b5_retention) or not .70 <= min_b5_retention <= 1
+            or not _nonnegative(eps_n) or not _nonnegative(eps_r)):
+        raise ValueError("invalid engineering screen tolerances")
+    if (type(dev_entry) is not DualLedgerEntry
+            or dev_entry.status is not PromotionStatus.ADMITTED_FOR_DEV
+            or dev_entry.failed_gates or not dev_entry.support_ok
+            or not dev_entry.panel_complete or not dev_entry.root_ids):
+        return PromotionStatus.REJECTED
+    try:
+        selection = _index(selection_outcomes)
+        b0 = _index(b0_confirm)
+        candidate = _paired_index(b0, confirmation_outcomes)
+        b5 = _paired_index(b0, b5_confirm)
+    except ValueError:
+        return PromotionStatus.REJECTED
+    selected = {e.root_id for e in selection.values()}
+    confirmed = {e.root_id for e in b0.values()}
+    if (dev_entry.root_ids & (selected | confirmed) or selected & confirmed
+            or not {"E", "N", "R"} <= {e.regime for e in selection.values()}
+            or {e.regime for e in b0.values()} != set(REGIMES)
+            or any(not e.verified for arm in (selection, b0, candidate, b5) for e in arm.values())
+            or any(e.protected_harm for arm in (selection, candidate) for e in arm.values())):
+        return PromotionStatus.REJECTED
+
+    ledger = _compare(b0, candidate)
+    rescues = _compare(b0, b5).wins
+    if ledger.protected_harms or ledger.d_e <= 0 or not rescues:
+        return PromotionStatus.REJECTED
+    for regime in REGIMES:
+        ids = {key for key in rescues if b0[key].regime == regime}
+        if ids and len(ids & ledger.wins) / len(ids) < min_b5_retention:
+            return PromotionStatus.REJECTED
+    for regime, limit in (("N", eps_n), ("R", eps_r)):
+        delta = _root_mean(candidate, lambda e: e.burden - b0[e.episode_id].burden, regime)
+        if delta > limit:
+            return PromotionStatus.REJECTED
+    return PromotionStatus.PASSED_ENGINEERING_SCREEN
+
+
+def evaluate_release_certification(
+    screen_entry: PromotionStatus, certificate: CertificationVerdict,
+) -> PromotionStatus:
+    """Require an approved independent verdict after engineering screening.
+
+    The caller pairs the screen status with its frozen policy's certificate.
+    """
+    if (screen_entry is not PromotionStatus.PASSED_ENGINEERING_SCREEN
+            or type(certificate) is not CertificationVerdict or certificate.approved is not True
+            or certificate.failed_gates != () or type(certificate.regime_reports) is not dict
+            or set(certificate.regime_reports) != set(REGIMES)
+            or type(certificate.exposure_bound) is not ExposureBoundResult
+            or certificate.exposure_bound.conditional_harm_unknown):
+        return PromotionStatus.REJECTED
+    try:
+        _digest(certificate.policy_digest)
+    except ValueError:
+        return PromotionStatus.REJECTED
+    # Reports are held in a mutable dictionary even on a frozen verdict.
+    rescues = retained = 0
+    for regime, report in certificate.regime_reports.items():
+        if (type(report) is not RegimeCertificationReport or report.regime != regime
+                or not 0 < report.n_roots <= report.n_episodes
+                or report.protected_harm_count or report.newly_lost
+                or not 0 <= report.harm_ucb <= report.delta_limit <= 1
+                or regime == "E" and not report.delta_lower > 0
+                or not 0 <= report.retained_b5_rescues <= report.b5_rescues <= report.n_episodes
+                or report.b5_rescues and report.b5_rescue_retention < .70):
+            return PromotionStatus.REJECTED
+        rescues += report.b5_rescues
+        retained += report.retained_b5_rescues
+    if not rescues or certificate.b5_retention != retained / rescues:
+        return PromotionStatus.REJECTED
+    return PromotionStatus.CERTIFIED_WITHIN_SCOPE
 
 
 def compute_aulc(checkpoints: Sequence[tuple[float, float]], *, normalize: bool = False) -> float:

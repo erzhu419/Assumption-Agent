@@ -64,9 +64,9 @@ class ConflictWorld:
 
     Legacy rows use acceptable_policies for intersection and all recorded
     losses for regret. Omitted policies are physically infeasible there.
-    With explicit states, FEASIBLE determines both sets and missing entries
-    in the group's policy bank are UNTESTED. A recorded failure may have a
-    finite loss for comparison with the incumbent, but cannot be selected.
+    With explicit states, FEASIBLE determines the regret set. Selection also
+    requires acceptance. Missing states in a declared bank are UNTESTED.
+    A recorded failure may have a finite loss for comparison with the incumbent.
     """
     world_id: str
     root_id: str
@@ -108,8 +108,37 @@ class ConflictWorld:
     @property
     def feasible_policies(self) -> frozenset[str]:
         if self.policy_states is None:
-            return self.acceptable_policies
+            return frozenset(self.losses_by_policy)
         return frozenset(p for p, s in self.policy_states.items() if s == "FEASIBLE")
+
+
+def _policy_panel(worlds, policy_universe):
+    """Freeze the same arm set for conflict, regret and subsequent split scoring."""
+    if policy_universe is not None:
+        if (not isinstance(policy_universe, (set, frozenset)) or not policy_universe
+                or not all(map(_name, policy_universe))):
+            raise ValueError("expected a nonempty set of named continuation policies")
+        policy_universe = frozenset(policy_universe)
+    for w in worlds:
+        # A continuation bank explicitly accounts for unrun arms. Its loss
+        # table contains only measured feasible actions and may be empty.
+        states = getattr(w, "status_by_policy", None)
+        if states is None:
+            if policy_universe is None:
+                yield w
+                continue
+            states = getattr(w, "policy_states", None)
+        losses, acceptable = w.losses_by_policy, w.acceptable_policies
+        if states is None:
+            # A legacy loss table vouches only for measured arms.
+            states = dict.fromkeys(losses, "FEASIBLE")
+        bank = policy_universe if policy_universe is not None else frozenset(states)
+        # A narrower request must never erase an explicit unknown.
+        bank = bank.union(p for p, s in states.items() if s == "UNTESTED")
+        yield ConflictWorld(w.world_id, w.root_id, w.group_key,
+                            {p: losses[p] for p in bank if p in losses},
+                            frozenset(acceptable) & bank, w.predicates,
+                            {p: states.get(p, "UNTESTED") for p in bank})
 
 
 def _group(worlds):
@@ -179,7 +208,8 @@ class JointConflict:
         return self.untested_policies
 
 
-def detect_joint_conflict(worlds: Sequence[ConflictWorld], epsilon: float = 0.) -> JointConflict:
+def detect_joint_conflict(worlds: Sequence[ConflictWorld], epsilon: float = 0., *,
+                          policy_universe: frozenset[str] | None = None) -> JointConflict:
     """Require complete evidence to witness empty intersection or excess regret.
 
     In an incomplete bank, intersection and regret describe verified options
@@ -187,20 +217,20 @@ def detect_joint_conflict(worlds: Sequence[ConflictWorld], epsilon: float = 0.) 
     """
     if not _finite(epsilon) or epsilon < 0:
         raise ValueError("expected nonnegative finite tolerance")
-    rows = _group(worlds)
+    rows = _group(_policy_panel(worlds, policy_universe))
     untested = _untested(rows)
-    feasible = {w.world_id: _feasible(w) for w in rows}
-    common = frozenset.intersection(*feasible.values())
+    acceptable = {w.world_id: _feasible(w) & w.acceptable_policies for w in rows}
+    common = frozenset.intersection(*acceptable.values())
     regret = _regret(rows)
     if untested:
         return JointConflict((), common, regret, False, False, (),
                              untested, "INCOMPLETE_EVIDENCE")
-    edges = tuple((a, b) for a, b in combinations(feasible, 2)
-                  if feasible[a].isdisjoint(feasible[b]))
+    edges = tuple((a, b) for a, b in combinations(acceptable, 2)
+                  if acceptable[a].isdisjoint(acceptable[b]))
     conflict = not common or regret > epsilon
     return JointConflict(edges, common, regret, conflict,
                          len(rows) >= 3 and not edges and not common,
-                         tuple(feasible) if conflict else (),
+                         tuple(acceptable) if conflict else (),
                          conflict_status="CONFLICT" if conflict else "RESOLVED")
 
 

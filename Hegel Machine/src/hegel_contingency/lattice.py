@@ -9,15 +9,16 @@ twin. Emergency brake slew is outside this ideal model.
 
 Physical occupancy starts at onset even when the actor is hidden. Follower
 delay runs from the scene origin by default. With candidate_evidence it
-runs from the first observed braking of each policy, including the emergency
-override for pure lateral shifts. All policies face every realization.
+runs from the first observed braking of each policy. The same trajectories
+must also clear the delayed proportional gap controller at 20 Hz.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import lru_cache
-from math import inf, isfinite, nextafter, sqrt
+from math import ceil, inf, isfinite, nextafter, sqrt
 from sys import float_info
 from types import MappingProxyType
 from typing import Mapping, NamedTuple
@@ -30,6 +31,7 @@ from . import boundary
 DELAYS = (0., .25, .5, 1.)
 BASE = "base"
 _SENSOR_PERIOD = .02
+_FOLLOWER_DT = .05
 # Treat roundoff at exact contact as contact, and at the required buffer
 # as equality. This does not expand or join the inverse speed components.
 _ROUND_OFF_M = 1.e-10
@@ -110,6 +112,7 @@ class RearFollowerState:
     buffer_m: float = 2.
     ensemble: tuple[tuple[float, float], ...] = ()
     evidence_delay_fn: str = "origin"
+    prior_history: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self):
         _finite(self.gap0, self.v_f, self.buffer_m)
@@ -118,6 +121,7 @@ class RearFollowerState:
         if self.evidence_delay_fn not in ("origin", "candidate_evidence"):
             raise ValueError("invalid follower evidence clock")
         object.__setattr__(self, "ensemble", tuple(tuple(p) for p in self.ensemble))
+        object.__setattr__(self, "prior_history", tuple(tuple(p) for p in self.prior_history))
         for b, rho in self.realizations:
             _finite(b, rho)
             if b <= 0 or rho < 0:
@@ -134,6 +138,7 @@ def continuous_gap_follower_step(
 ) -> tuple[float, float]:
     """Advance one tick and return (signed bumper gap in m, rear speed in m/s).
 
+    This legacy headway controller is distinct from the CARLA replay below.
     The caller supplies observations from rho_f seconds ago. Bound the desired
     speed by the delayed space available for headway and equal-rate braking:
     v*rho_f + v²/(2*b_f) <= delayed_gap_m - min_gap_m + delayed_v_ego²/(2*b_f).
@@ -154,6 +159,66 @@ def continuous_gap_follower_step(
     return gap_m + (v_ego - v_rear - .5*dv)*dt, v_rear + dv
 
 
+def continuous_gap_follower_min_gap(ego_x_samples, ego_v_samples, rear_gap0, rear_v0, rho_f,
+                                    follower_brake_mps2, dt=.05, prior_history=None):
+    """Replay CARLA's delayed gap controller on one trajectory or a batch of rows.
+
+    Samples start at t=0 and include all ego braking. Beyond the last sample
+    the ego holds its terminal speed. History contains (ego speed, bumper gap)
+    pairs, oldest first, ending one tick before t=0. Missing approach samples
+    use the initial state. The new target speed applies to the entire next tick.
+    """
+    _finite(rear_gap0, rear_v0, rho_f, follower_brake_mps2, dt)
+    x, v = np.asarray(ego_x_samples, float), np.asarray(ego_v_samples, float)
+    if (x.shape != v.shape or x.ndim not in (1, 2) or not x.size or min(dt, follower_brake_mps2) <= 0.
+            or min(rear_v0, rho_f) < 0. or not np.isfinite(x).all() or not np.isfinite(v).all()
+            or (v < 0.).any()):
+        raise ValueError("invalid delayed follower inputs")
+    single = x.ndim == 1
+    x, v = np.atleast_2d(x, v)
+    delay = round(rho_f / dt)
+    history = deque(maxlen=delay + 1)
+    if prior_history is not None:
+        for speed, distance in prior_history:
+            _finite(speed, distance)
+            if speed < 0.:
+                raise ValueError("invalid follower history")
+            history.append((speed, distance))
+    approach = (v[:, 0], rear_gap0)
+    gap = np.full(len(x), rear_gap0, float)
+    target = np.full_like(gap, rear_v0)
+    minimum = gap.copy()
+    last = x.shape[1] - 1
+    terminal = v[:, -1]
+    settled = np.zeros(len(x), bool)
+    # A stopped ego may still be closing with the follower for many ticks.
+    # Fail closed on a non-settling tail instead of accepting a truncated run.
+    for k in range(last + delay + 4096):
+        history.append((v[:, min(k, last)], gap))
+        speed, distance = history[0] if len(history) > delay else approach
+        desired = speed + .5 * (distance - (2. + target))
+        change = np.clip(desired - target, -follower_brake_mps2 * dt, 2. * dt)
+        target = np.clip(target + change, 0., rear_v0)
+        advance = x[:, k+1] - x[:, k] if k < last else terminal * dt
+        delta = advance - dt * target
+        gap = gap + delta
+        # Freeze each completed row independently of the other policies.
+        np.minimum(minimum, gap, out=minimum, where=~settled)
+        if k + 1 >= last:
+            settled |= (target == 0.) | ((target <= terminal) & (delta >= 0.))
+            if k >= last + delay:
+                # With small delays the approach to equilibrium can be asymptotic.
+                limit = 2. + terminal
+                converged = (np.abs(gap-limit) < 1.e-12) & (np.abs(target-terminal) < 1.e-12)
+                minimum = np.where(converged & ~settled, np.minimum(minimum, limit), minimum)
+                settled |= converged
+            if settled.all():
+                break
+    else:
+        minimum[~settled] = -inf
+    return float(minimum[0]) if single else minimum
+
+
 @dataclass(frozen=True, slots=True)
 class SceneGeometry:
     ego: KinematicEnvelope
@@ -162,14 +227,20 @@ class SceneGeometry:
     occluder: OccluderBox | None = None
     T: float = 2.5
     additional_rears: tuple[RearFollowerState, ...] = ()
+    extra_solids: tuple[OccluderBox, ...] = ()
 
     def __post_init__(self):
         _finite(self.T)
         if self.T <= 0:
             raise ValueError("T must be positive")
         object.__setattr__(self, "additional_rears", tuple(self.additional_rears))
+        object.__setattr__(self, "extra_solids", tuple(self.extra_solids))
         if self.additional_rears and self.rear is None:
             raise ValueError("additional followers require a primary rear track")
+
+    @property
+    def solids(self):
+        return tuple(box for box in (self.occluder, *self.extra_solids) if box is not None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,7 +348,13 @@ def _profiles(contracts, delays, T, sigma, budget):
 
 
 def _quintic(u):
-    return u**3 * (10 + u * (-15 + 6*u))
+    return np.clip(u**3 * (10 + u * (-15 + 6*u)), 0., 1.)
+
+
+def _on_road(e, low, high):
+    pad = .5 * e.width + e.pos_margin_y
+    return ((low >= e.y_min + pad - _ROUND_OFF_M)
+            & (high <= e.y_max - pad + _ROUND_OFF_M))
 
 
 def _prefix(e, T, start, duration, dv, t):
@@ -285,6 +362,11 @@ def _prefix(e, T, start, duration, dv, t):
     x = t - start
     u = np.clip(x / duration, 0., 1.)
     integral = duration * u**4 * (2.5 + u * (-3 + u)) + np.maximum(x - duration, 0.)
+    if np.any(start < 0.):
+        # A suffix's clock is shifted, but its position origin is the current
+        # measured ego centre. Remove the integral already travelled.
+        u0 = np.clip(-start / duration, 0., 1.)
+        integral -= duration * u0**4 * (2.5 + u0 * (-3 + u0)) + np.maximum(-start - duration, 0.)
     h = np.minimum(t, T)
     return (e.v0 * t + e.a0 * h * (t - .5*h) - dv * integral,
             e.v0 + e.a0 * h - dv * _quintic(u))
@@ -298,9 +380,7 @@ def _dynamics(scene, p):
         u = .5 * (1 + np.sqrt(1 - np.sqrt(np.minimum(1., e.a0 / np.maximum(p.peak, e.a0)))))
         v = e.v0 + e.a0 * (p.start + u*p.duration) - p.dv * _quintic(u)
         v_min = np.minimum(v_min, v)
-    pad = .5 * e.width + e.pos_margin_y
-    road = ((e.y0 + np.minimum(p.lat, 0.) >= e.y_min + pad)
-            & (e.y0 + np.maximum(p.lat, 0.) <= e.y_max - pad))
+    road = _on_road(e, e.y0 + np.minimum(p.lat, 0.), e.y0 + np.maximum(p.lat, 0.))
     dynamics = ((v_min >= 0.) & (e.a0 <= e.max_accel)
                 & (e.a0 - p.peak >= -e.max_decel) & (p.jerk <= e.j_max))
     return road, dynamics
@@ -452,17 +532,35 @@ def _front_windows(scene, p):
     o = scene.obstacle
     i, first, last = _lateral_windows(scene, p, o)
     faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
-    box = scene.occluder
-    if box is None:
-        return i, first, last, faces
-    # The occluder is already present at t=0, regardless of the target's
-    # occupancy window. Its forbidden speed bands must also enter the union.
-    solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
-    j, entry, departure = _lateral_windows(scene, p, solid)
-    other = np.array([[box.s_lo - pad], [box.s_hi + pad]])
-    faces = np.hstack((faces.repeat(len(i), axis=1), other.repeat(len(j), axis=1)))
-    return (np.concatenate((i, j)), np.concatenate((first, entry)),
-            np.concatenate((last, departure)), faces)
+    if not scene.solids:
+        return i, first, last, faces, len(i)
+    # Keep the solid windows after the hazard windows to reuse their exact
+    # swept intervals in the benign twin, where only the hazard is absent.
+    windows = [(i, first, last, faces.repeat(len(i), axis=1))]
+    for box in scene.solids:
+        solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
+        j, entry, departure = _lateral_windows(scene, p, solid)
+        other = np.array([[box.s_lo - pad], [box.s_hi + pad]])
+        windows.append((j, entry, departure, other.repeat(len(j), axis=1)))
+    return (*(np.concatenate(parts, axis=-1) for parts in zip(*windows)), len(i))
+
+
+def _benign_hits(scene, p, windows, positions):
+    """Sweep the unbraked continuation through every stationary solid."""
+    i, first, last, faces, start = windows
+    hit = np.zeros(len(p.dv), bool)
+    if start == len(i):
+        return hit
+    i, first, last = i[start:], first[start:], last[start:]
+    near, far = faces[:, start:]
+    x0 = positions(i, first)
+    x1 = positions(i, np.minimum(last, scene.T))
+    # At T the benign reference coasts indefinitely along its final heading.
+    moving = scene.ego.v0 + scene.ego.a0 * scene.T - p.dv[i] > 0.
+    x1 = np.where(np.isinf(last) & moving, inf, x1)
+    overlap = (x0 <= far + _ROUND_OFF_M) & (x1 >= near - _ROUND_OFF_M)
+    hit[i[overlap]] = True
+    return hit
 
 
 def _complement(forbidden):
@@ -478,7 +576,7 @@ def _complement(forbidden):
     return tuple(allowed)
 
 
-def _backward_front(scene, p, r, x, v):
+def _backward_front(scene, p, r, x, v, windows):
     """Invert both corridor faces, conditioned on each policy's reveal time.
 
     For t >= r write s(t) = x - v*r + displacement(v,t,b,r), v = v0 + c.
@@ -487,7 +585,7 @@ def _backward_front(scene, p, r, x, v):
     The returned components concern front geometry alone, holding r fixed.
     """
     e = scene.ego
-    i, first, last, distance = _front_windows(scene, p)
+    i, first, last, distance, _ = windows
     margin = np.full(len(r), inf)
     intervals = [((0., inf),)] * len(r)
     if not len(i):
@@ -533,25 +631,29 @@ def _travel(v, b, rho, t):
     return v * np.minimum(t, rho) + u * (v - .5*b*u)
 
 
-def _follower_brake_times(scene, p, r):
+def _follower_brake_times(scene, p, r, evidence_age=None):
     """Pair each ensemble brake rate with its per-policy brake start times."""
     rear = scene.rear
     observed = np.zeros_like(r)
     if rear.evidence_delay_fn == "candidate_evidence":
         # The first applied deceleration of at least 0.5 m/s² occurs on
         # the rising branch of peak*16*u²*(1-u)² - a0, or at the emergency
-        # override r. A pure shift supplies no longitudinal evidence.
+        # override r. Initial deceleration also applies to base and pure shifts.
         observed = r.copy()
         threshold = scene.ego.a0 + .5
-        if threshold <= 0.:
-            # Already braking when the trajectory starts. Preempted rows
-            # retain the same clock as the no-preparation continuation.
-            observed[(p.dv > 0.) & (p.start + 1.e-12 < r)] = 0.
+        if evidence_age is not None:
+            observed.fill(-evidence_age)
+        elif threshold <= 0.:
+            observed.fill(0.)
         else:
             crossed = p.peak >= threshold
             u = .5 * (1. - np.sqrt(1. - np.sqrt(threshold / p.peak[crossed])))
-            observed[crossed] = np.minimum(r[crossed], p.start[crossed] + u*p.duration[crossed])
-    return tuple((bf, observed + rho) for bf, rho in rear.realizations)
+            first = p.start[crossed] + u*p.duration[crossed]
+            last = p.start[crossed] + (1.-u)*p.duration[crossed]
+            # An elapsed portion of the planned curve is not observed braking.
+            # Without a measured onset only the remaining profile can qualify.
+            observed[crossed] = np.minimum(r[crossed], np.where(last < 0., inf, np.maximum(first, 0.)))
+    return tuple((bf, np.maximum(0., observed + rho)) for bf, rho in rear.realizations)
 
 
 def _prefix_minimum(scene, p, r, rear, bf, rf, gap):
@@ -613,14 +715,27 @@ def _prefix_minimum(scene, p, r, rear, bf, rf, gap):
         np.minimum.at(gap, idx, rear.gap0 + pos - _travel(vf, bf, rf[idx], t))
 
 
-def _backward_rear(scene, p, r, x, v):
+def _follower_ticks(stops):
+    # Include one stationary observation even when the last stop is off-grid.
+    return np.arange(ceil(stops.max() / _FOLLOWER_DT) + 1) * _FOLLOWER_DT
+
+
+def _continuous_rear(rear, gap, positions, speeds):
+    for bf, rho in rear.realizations:
+        replay = continuous_gap_follower_min_gap(
+            positions, speeds, rear.gap0, rear.v_f, rho, bf, _FOLLOWER_DT, rear.prior_history)
+        gap = np.minimum(gap, replay)
+    return gap
+
+
+def _backward_rear(scene, p, r, x, v, evidence_age=None):
     """Vectorized edge and relative-velocity extrema through *both* stops."""
     e, rear = scene.ego, scene.rear
     worst = np.full(len(r), inf)
     if rear is None:
         return worst
     be, vf = e.max_decel, rear.v_f
-    for bf, rf in _follower_brake_times(scene, p, r):
+    for bf, rf in _follower_brake_times(scene, p, r, evidence_age):
         gap = np.minimum(rear.gap0, rear.gap0 + x - _travel(vf, bf, rf, r))
         final = rear.gap0 + x + .5*v*v/be - vf*(rf + .5*vf/bf)
         gap = np.minimum(gap, final)
@@ -645,7 +760,49 @@ def _backward_rear(scene, p, r, x, v):
                     g, (v[0], be, 0.), (v_tail, bf, max(0., rf[0]-r[0])))
                 gap[0] = min(gap[0], tail)
         worst = np.minimum(worst, gap)
+    if rear.evidence_delay_fn == "candidate_evidence":
+        ticks = _follower_ticks(r + v/be)
+        t = np.minimum(ticks, r[:, None])
+        pos, vel = _prefix(e, scene.T, p.start[:, None], p.duration[:, None], p.dv[:, None], t)
+        tail = np.clip(ticks - r[:, None], 0., v[:, None]/be)
+        pos += tail * (v[:, None] - .5*be*tail)
+        vel = np.maximum(0., vel - be*tail)
+        worst = _continuous_rear(rear, worst, pos, vel)
     return worst
+
+
+def committed_rear_gap(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
+                       initial_accel: float, evidence_age: float | None = None,
+                       override_s: float | None = None) -> float:
+    """Re-anchor the owned quintic at the measured state without restarting it.
+
+    Recompute visibility from here without postponing the original emergency
+    override. Keep elapsed braking evidence and the original profile duration.
+    """
+    if not 0. < elapsed_s < scene.T or scene.rear is None:
+        return -inf
+    p = _profiles((GRID[0], contract), (0.,), scene.T, 0., None)
+    p = replace(p, start=p.start - elapsed_s)
+    u = min(1., elapsed_s / p.duration[1])
+    drop = contract.delta_v * _quintic(u)
+    decel = contract.delta_v * 30. * u**2 * (1.-u)**2 / p.duration[1]
+    # The accelerometer already includes the quintic contribution. Remove it
+    # once and never assume more reference acceleration than was committed.
+    ego = replace(scene.ego, v0=scene.ego.v0 + drop,
+                  a0=min(initial_accel, scene.ego.a0 + decel),
+                  y0=scene.ego.y0 - contract.lateral * _quintic(u))
+    suffix = replace(scene, ego=ego, T=scene.T-elapsed_s, additional_rears=())
+    switch = _reveals(suffix, p)[1] + ego.sigma + ego.rho
+    if override_s is not None:
+        switch = min(switch, max(0., override_s - elapsed_s))
+    if not isfinite(switch):
+        return -inf
+    r = np.full_like(p.dv, switch)
+    x, v = _prefix(ego, suffix.T, p.start, p.duration, p.dv, r)
+    if v[1] < 0.:
+        return -inf
+    return min(float(_backward_rear(replace(suffix, rear=rear), p, r, x, v, evidence_age)[1])
+               for rear in (scene.rear, *scene.additional_rears))
 
 
 def _rear_events(scene, p, r, stops, bf, rf, speed):
@@ -677,7 +834,7 @@ def _rear_events(scene, p, r, stops, bf, rf, speed):
     return np.concatenate((edges.ravel(), hi))
 
 
-def _forward(scene, p, r, dt, max_steps):
+def _forward(scene, p, r, dt, max_steps, windows):
     """Integrate speeds on the forward grid, independently of the inverse
     map, the prefix position primitive, and the scalar rear oracle.
     """
@@ -687,13 +844,15 @@ def _forward(scene, p, r, dt, max_steps):
     v = np.maximum(0., e.v0 + e.a0*np.minimum(scene.T, r) - p.dv*_quintic(fraction))
     stops = r + v/br
 
-    def speed(t, idx=np.s_[:, None]):
+    def nominal_speed(t, idx=np.s_[:, None]):
         u = np.clip((t-p.start[idx])/p.duration[idx], 0., 1.)
-        nominal = e.v0 + e.a0*np.minimum(t, scene.T) - p.dv[idx]*_quintic(u)
-        brake = np.maximum(0., v[idx] - br*(t-r[idx]))
-        return np.where(t < r[idx], nominal, brake)
+        return e.v0 + e.a0*np.minimum(t, scene.T) - p.dv[idx]*_quintic(u)
 
-    i, first, last, distance = _front_windows(scene, p)
+    def speed(t, idx=np.s_[:, None]):
+        brake = np.maximum(0., v[idx] - br*(t-r[idx]))
+        return np.where(t < r[idx], nominal_speed(t, idx), brake)
+
+    i, first, last, distance, solid_start = windows
     events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset],
               first, last[np.isfinite(last)]]
     if isfinite(o.t_clear):
@@ -704,6 +863,10 @@ def _forward(scene, p, r, dt, max_steps):
     end = events.max()
     if end > dt * max_steps:
         return None
+    conditioned = rear is not None and rear.evidence_delay_fn == "candidate_evidence"
+    if conditioned:
+        ticks = _follower_ticks(stops)
+        events = np.concatenate((events, ticks))
     times = np.unique(np.concatenate((np.arange(0., end, dt), events)))
 
     # All changes of segment are grid nodes. Three-point Gauss-Legendre
@@ -711,16 +874,25 @@ def _forward(scene, p, r, dt, max_steps):
     step = np.diff(times)
     mid = times[:-1] + .5*step
     offset = sqrt(.6)*.5*step
-    ds = step * (5*(speed(mid-offset) + speed(mid+offset)) + 8*speed(mid)) / 18
-    s = np.empty((len(r), len(times)))
-    s[:, 0] = 0.
-    np.cumsum(ds, axis=1, out=s[:, 1:])
+
+    def integrate(velocity):
+        ds = step * (5*(velocity(mid-offset) + velocity(mid+offset)) + 8*velocity(mid)) / 18
+        positions = np.zeros((len(r), len(times)))
+        np.cumsum(ds, axis=1, out=positions[:, 1:])
+        return positions
+
+    s = integrate(speed)
+    benign_hit = np.zeros(len(r), bool)
+    if solid_start < len(i):
+        benign_s = integrate(nominal_speed)
+        benign_hit = _benign_hits(scene, p, windows,
+                                  lambda idx, t: benign_s[idx, np.searchsorted(times, t)])
     # Check every sample directly, independently of the crossing solver.
     pad = .5*e.width + e.pos_margin_y
     dx = .5*e.length + e.pos_margin_s
     u = np.clip((times-p.start[:, None])/p.duration[:, None], 0., 1.)
     y = e.y0 + p.lat[:, None] * _quintic(u)
-    road = (y.min(axis=1) >= e.y_min+pad) & (y.max(axis=1) <= e.y_max-pad)
+    road = _on_road(e, y.min(axis=1), y.max(axis=1))
 
     def sampled_clearance(box, relative_y, active):
         overlap = (active & (relative_y >= box.y_lo-pad-_ROUND_OFF_M)
@@ -729,8 +901,8 @@ def _forward(scene, p, r, dt, max_steps):
 
     front = sampled_clearance(o, y - o.v_y*(times-o.t_onset),
                               (times >= o.t_onset) & (times <= o.t_clear))
-    if scene.occluder is not None:
-        front = np.minimum(front, sampled_clearance(scene.occluder, y, True))
+    for box in scene.solids:
+        front = np.minimum(front, sampled_clearance(box, y, True))
     # Sweep the integrated longitudinal trajectory across each closed
     # lateral window. Its endpoints are grid nodes even for grazing contact.
     # Nonnegative speed makes the swept interval exact through both stops.
@@ -746,7 +918,10 @@ def _forward(scene, p, r, dt, max_steps):
         follower[:, 0] = 0.
         np.cumsum(.5*step*(vf[:, 1:]+vf[:, :-1]), axis=1, out=follower[:, 1:])
         gap = np.minimum(gap, (rear.gap0 + s - follower).min(axis=1))
-    return front, gap, road, stops, s[:, np.searchsorted(times, scene.T)]
+    if conditioned:
+        gap = _continuous_rear(rear, gap, s[:, np.searchsorted(times, ticks)],
+                               np.maximum(0., speed(ticks)))
+    return front, gap, road, stops, s[:, np.searchsorted(times, scene.T)], benign_hit
 
 
 def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
@@ -779,19 +954,22 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
     road, dynamics = _dynamics(scene, p)
     base_distance = e.v0 * scene.T + .5*e.a0*scene.T**2
     loss = p.dv * (scene.T - p.start - .5*p.duration)
+    windows = _front_windows(scene, p)
     if dt is None:
         x, v = _prefix(e, scene.T, p.start, p.duration, p.dv, r)
         v = np.maximum(0., v)
         stops = r + v/e.max_decel
         tau = np.clip(scene.T - r, 0., v/e.max_decel)
         travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*e.max_decel*tau))
-        front, intervals = _backward_front(scene, p, r, x, v)
+        front, intervals = _backward_front(scene, p, r, x, v, windows)
+        benign_hit = _benign_hits(scene, p, windows, lambda idx, t: _prefix(
+            e, scene.T, p.start[idx], p.duration[idx], p.dv[idx], t)[0])
         gap = _backward_rear(scene, p, r, x, v)
     else:
-        result = _forward(scene, p, r, dt, max_steps)
+        result = _forward(scene, p, r, dt, max_steps, windows)
         if result is None:
             return unresolved(0, "rollout_budget")
-        front, gap, contained, stops, travel = result
+        front, gap, contained, stops, travel, benign_hit = result
         road &= contained
         intervals = [()] * n
 
@@ -803,26 +981,12 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
     progress = np.clip(1. - loss / max(base_distance, 1.e-12), 0., 1.)
     comfort = np.maximum(0., 1. - p.jerk / e.j_max)
     benign = .5 * (comfort + progress)
-    # A solid stationary occluder remains physically present in the benign twin.
-    if scene.occluder is not None:
-        box = scene.occluder
-        dx = .5 * e.length + e.pos_margin_s
-        solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
-        oi, first, last = _lateral_windows(scene, p, solid)
-        if len(oi):
-            s_first, _ = _prefix(e, scene.T, p.start[oi], p.duration[oi], p.dv[oi], first)
-            finite_last = np.isfinite(last)
-            t_last = np.where(finite_last, last, scene.T)
-            s_last, v_last = _prefix(e, scene.T, p.start[oi], p.duration[oi], p.dv[oi], t_last)
-            s_last = np.where((~finite_last) & (v_last > 0.), inf, s_last)
-            hit = (s_first <= box.s_hi + dx + _ROUND_OFF_M) & (s_last >= box.s_lo - dx - _ROUND_OFF_M)
-            if hit.any():
-                benign[oi[hit]] = 0.
+    benign[benign_hit] = 0.
     retained = np.clip(travel / max(base_distance, 1.e-12), 0., 1.)
     score = (.50*np.clip(front/10., 0., 1.) + .20*np.clip(rear/8., 0., 1.)
              + .15*comfort + .15*retained)
     safe = ((front > _ROUND_OFF_M) & (rear >= -_ROUND_OFF_M)
-            & (gap > _ROUND_OFF_M) & road & dynamics)
+            & (gap > _ROUND_OFF_M) & road & dynamics & ~benign_hit)
     rows = []
     for i in range(n):
         if not known[i]:
@@ -835,7 +999,8 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
         else:
             status = Feasibility.PHYSICALLY_INFEASIBLE
             reason = ("dynamics" if not dynamics[i] else "road" if not road[i]
-                      else "front" if front[i] <= _ROUND_OFF_M else "rear")
+                      else "front" if front[i] <= _ROUND_OFF_M
+                      else "benign_solid" if benign_hit[i] else "rear")
         rows.append(PolicyEvaluation(*p.identities[i], status, reason,
                                      float(score[i]) if safe[i] else 0., float(benign[i]),
                                      float(reveal[i]), float(front[i]), float(gap[i]),

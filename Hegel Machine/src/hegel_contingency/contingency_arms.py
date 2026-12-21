@@ -6,6 +6,7 @@ are deliberately absent from the interface.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import math
@@ -22,23 +23,25 @@ if __name__ == "__main__":
 import numpy as np
 
 from .boundary import minimum_rear_gap
-from .contracts import Command
+from .contracts import Command, _digest
 from .firewall import assert_no_forbidden_eval_path
 from .guard import ManeuverPhase, RegularizedKnowledgeGuard, SupportRegion
 from .ipc_protocol import SCHEMA_VERSION, decode_msg, encode_msg, validate_request
 from .lattice import (
     BASE, GRID, GRID_V2, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary, OccluderBox,
     PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
-    evaluate_backward_library,
+    committed_rear_gap, evaluate_backward_library,
 )
 from .locus_features import (
     B3ResidualModel, bind_front_history, extract_causal_locus_tensor, track_s_history_to_frames,
 )
 from .receipts import CommandReceipt, canonical_digest
+from .seal import PolicySeal
 from .track_s import (
     DT, FrontPriorModel, PolicyWorkerServer, TrackSConfig, TrackSContingencyExecutor,
     TrackSObservation, TrackSPlanner, _clip, _pursuit,
 )
+from .tree_identity import canonical_leaf_uid
 from .triggers import (
     ARMS, TriggerInputs, TriggerThresholds, evaluate_action_consistent_trigger, evaluate_trigger,
 )
@@ -67,6 +70,7 @@ _NO_REAR = ("B4a", "B4c")
 _LONGITUDINAL = tuple(q for q in GRID if q.lateral == 0.)
 _GRID = {q.contract_id: q for q in GRID_V2}
 _HORIZON = 2.5
+_TICK_NS = round(DT * 1e9)
 
 
 def _closest(tracks):
@@ -152,7 +156,21 @@ def observation_to_scene_geometry(
                             y0=state["lateral_offset_m"], max_decel=config.ego_brake_mps2,
                             rho=config.ego_delay_s)
     visible, van = _front(observation)
-    box = None
+
+    # The primary box gates line of sight only for a hidden actor. An already
+    # visible actor is revealed now, but every parked box still blocks motion.
+    def solid(track):
+        s = ego.length / 2 + track["gap_m"]
+        y = ego.y0 + track.get("lateral_m", 0.)
+        length = 5.5 if track.get("kind") == "occluder" else 4.5
+        return OccluderBox(s, s + length, y - 1., y + 1.)
+
+    primary = van if visible is None else None
+    box = solid(primary) if primary is not None else None
+    extra_solids = tuple(
+        solid(t) for t in observation.visible_front_tracks if t is not primary and (
+            t.get("kind") == "occluder" or (t.get("kind", "vehicle") == "vehicle" and t["speed_mps"] == 0.))
+    )
     if visible is not None:
         kind = visible.get("kind", "vehicle")
         length, radius = {"pedestrian": (.8, .4), "cyclist": (1.8, .5)}.get(kind, (4.5, 1.))
@@ -163,10 +181,8 @@ def observation_to_scene_geometry(
         # including an immediate stop at the currently observed near face.
         vx = math.sqrt(max(0., visible["speed_mps"]**2 - vy**2))
         obstacle = CorridorObstacle(s, s + length + vx * _HORIZON, y - radius, y + radius, v_y=vy)
-    elif van is not None:
-        s = ego.length / 2 + van["gap_m"]
+    elif box is not None:
         y = ego.y0 + van.get("lateral_m", 0.)
-        box = OccluderBox(s, s + 5.5, y - 1., y + 1.)
         # Unseen pedestrian starts immediately beyond the van, crosses from
         # its far lateral edge through the near edge at walking speed.
         sign = math.copysign(1., y)
@@ -186,7 +202,7 @@ def observation_to_scene_geometry(
         if rear_mode == "candidate_conditioned":
             additional_rears = tuple(replace(rear, gap0=t["gap_m"], v_f=t["speed_mps"])
                                      for t in observation.visible_rear_tracks if t is not follower)
-    return SceneGeometry(ego, obstacle, rear, box, _HORIZON, additional_rears)
+    return SceneGeometry(ego, obstacle, rear, box, _HORIZON, additional_rears, extra_solids)
 
 
 def _features(obs):
@@ -371,7 +387,7 @@ def _best_now(library: NestedPolicyLibrary, prior: float | None):
 
 def _quintic(u):
     t = max(0., min(1., u))
-    return t**3 * (10. + t * (-15. + 6. * t))
+    return max(0., min(1., t**3 * (10. + t * (-15. + 6. * t))))
 
 
 def _limit_accel(base, accel, config):
@@ -389,6 +405,8 @@ class _Preparation:
     v0: float
     a0: float
     y0: float
+    braking_ns: int | None = None
+    override_s: float | None = None
 
     def command(self, obs, base, config):
         # Track the same absolute reference as lattice._prefix. Average
@@ -408,6 +426,50 @@ class _Preparation:
         return command
 
 
+def _leaf_authority(compiled, support):
+    """Freeze eligible actions at reset. A split has no implicit parent action.
+
+    A support document binds tree_sha256 and compiled_bytecode_digest to
+    'leaves' keyed by path or UID. Optional 'ancestors' use the same keys
+    and counts plus a separately calibrated 'action' in the tree grammar.
+    """
+    from .tree_compile import action_masks
+
+    if (not isinstance(support, dict) or compiled is None
+            or support.get("tree_sha256") != compiled.tree_sha256
+            or support.get("compiled_bytecode_digest") != compiled.compiled_bytecode_digest):
+        raise ValueError("leaf support must match tree_sha256 and compiled_bytecode_digest")
+    leaves = support.get("leaves", support)
+    ancestors = support.get("ancestors", leaves)
+    if not isinstance(leaves, dict) or not isinstance(ancestors, dict):
+        raise ValueError("expected leaf support mappings")
+
+    def eligible(bank, path):
+        uid = canonical_leaf_uid(compiled.tree_sha256, path)
+        if uid in bank and path in bank:
+            raise ValueError("duplicate support for the same path and UID")
+        row = bank.get(uid, bank.get(path))
+        if (isinstance(row, dict) and row.get("eligible") is True
+                and type(row.get("n_families")) is int and row["n_families"] >= 4
+                and type(row.get("n_towns")) is int and row["n_towns"] >= 2):
+            return row
+        return None
+
+    actions = {}
+    for path in compiled.leaf_paths:
+        if eligible(leaves, path):
+            actions[path] = (path, None)
+            continue
+        for depth in reversed(range(len(path))):
+            parent = path[:depth]
+            row = eligible(ancestors, parent)
+            if row and "action" in row:
+                masks = action_masks(row["action"], library_version=compiled.library_version)
+                actions[path] = (parent, masks)
+                break
+    return actions
+
+
 class _TreePolicy:
     """Load and compile once per episode. The router has no actuator access."""
 
@@ -425,6 +487,31 @@ class _TreePolicy:
         self.ownership = tree_runtime.ManeuverOwnershipTracker()
 
 
+@dataclass(frozen=True, slots=True)
+class TreeAuthority:
+    """Authority recorded by the worker and replayable without its local files."""
+
+    settings_digest: str
+    authority_mode: str
+    compiled_bytecode_digest: str | None
+    leaf_support_digest: str | None
+
+    def __post_init__(self):
+        _digest(self.settings_digest)
+        if self.authority_mode not in ("CALIBRATED_GUARD", "DISCOVER_PRIOR_PROBE"):
+            raise ValueError("unknown tree authority mode")
+        for digest in (self.compiled_bytecode_digest, self.leaf_support_digest):
+            if digest is not None:
+                _digest(digest)
+
+    def bind_policy_seal(self, policy: PolicySeal) -> PolicySeal:
+        parts = dict(policy.components)
+        parts["guard"] = canonical_digest(dict(
+            guard=parts["guard"], settings=self.settings_digest, authority_mode=self.authority_mode,
+            compiled_bytecode_digest=self.compiled_bytecode_digest, leaf_support_digest=self.leaf_support_digest))
+        return replace(policy, components=tuple(parts.items()))
+
+
 class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     """One instance per episode. Only applied feedback changes planner memory."""
 
@@ -432,14 +519,30 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                  thresholds=None, guard_config=None, follower_tail=False,
                  action_consistent: bool = False, rear_mode: str = "hard_stop_legacy",
                  library_version: str = "v1", clean_projection: bool = False,
-                 require_full_history: bool = False, tree_json_path: str | Path | None = None):
+                 require_full_history: bool = False, tree_json_path: str | Path | None = None,
+                 leaf_support_path: str | Path | None = None, leaf_support: dict | None = None,
+                 discover_prior_probe: bool = False, allow_learned_residual: bool = False):
         if (arm not in ALL_ARMS or rear_mode not in ("hard_stop_legacy", "candidate_conditioned")
                 or library_version not in ("v1", "v2")
                 or any(type(v) is not bool for v in (follower_tail, action_consistent,
-                                                      clean_projection, require_full_history))):
+                                                      clean_projection, require_full_history,
+                                                      discover_prior_probe, allow_learned_residual))):
             raise ValueError("invalid arm or execution options")
+        if action_consistent and arm not in ("G6", "HEGEL_TREE"):
+            raise ValueError("action_consistent is only valid for G6 and HEGEL_TREE")
         if tree_json_path is not None and arm != "HEGEL_TREE":
             raise ValueError("tree_json_path requires HEGEL_TREE")
+        if arm != "HEGEL_TREE" and (leaf_support_path is not None or leaf_support is not None
+                                   or discover_prior_probe or allow_learned_residual):
+            raise ValueError("tree authority options require HEGEL_TREE")
+        if arm == "HEGEL_TREE" and prior_model_path is not None and not allow_learned_residual:
+            raise ValueError("HEGEL_TREE disables learned linear residual by default; "
+                             "set allow_learned_residual=True for explicit ablation")
+        if leaf_support_path is not None:
+            if leaf_support is not None:
+                raise ValueError("supply only one of leaf_support_path and leaf_support")
+            assert_no_forbidden_eval_path(leaf_support_path)
+            leaf_support = decode_msg(Path(leaf_support_path).read_bytes())
         super().__init__("base" if arm == "B0" else "contingency", config)
         self.arm = arm
         self.policy = arm = _ALIASES.get(arm, arm)
@@ -449,8 +552,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.clean_projection = tree_arm or clean_projection
         self.require_full_history = tree_arm or require_full_history
         self.tree = _TreePolicy(tree_json_path, library_version) if tree_json_path is not None else None
+        if self.tree:
+            self.tree.compiled.verify_identity()
         self.tree_sha256 = self.tree.compiled.tree_sha256 if self.tree else None
         self.library_version = self.tree.compiled.library_version if self.tree else library_version
+        self.compiled_bytecode_digest = self.tree.compiled.compiled_bytecode_digest if self.tree else None
+        self.authority_mode = "DISCOVER_PRIOR_PROBE" if discover_prior_probe else "CALIBRATED_GUARD"
+        self._authority = {}
+        if leaf_support is not None:
+            self._authority = _leaf_authority(self.tree.compiled if self.tree else None, leaf_support)
+        self.leaf_support_digest = canonical_digest(leaf_support) if leaf_support is not None else None
         self.grid = GRID_V2 if self.library_version == "v2" else GRID
         self.common_monitor = (self.action_consistent or self.rear_mode == "candidate_conditioned"
                                or self.clean_projection or self.require_full_history
@@ -474,12 +585,28 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                             require_full_history=self.require_full_history,
                             library_version=self.library_version, tree_sha256=self.tree_sha256,
                             tree_file_sha256=self.tree.file_sha256 if self.tree else None)
+        if tree_arm:
+            settings.update(self.authority_settings(), allow_learned_residual=allow_learned_residual)
         self.settings_digest = canonical_digest(settings)
         self.active_region = self.previous = self.preparation = None
         self._recovery_side = 0.
         self._front_history = []
+        max_delay = config.follower_delay_s + (.3 if follower_tail else 0.)
+        self._rear_history = deque(maxlen=round(max_delay / DT))
         self.owner_leaf = None
         self._clear_telemetry()
+
+    def authority_settings(self):
+        if self.arm != "HEGEL_TREE":
+            return {}
+        return dict(authority_mode=self.authority_mode, compiled_bytecode_digest=self.compiled_bytecode_digest,
+                    leaf_support_digest=self.leaf_support_digest)
+
+    def bind_policy_seal(self, policy: PolicySeal) -> PolicySeal:
+        """Bind the deployed tree's authority to the existing guard component."""
+        if self.arm != "HEGEL_TREE":
+            return policy
+        return TreeAuthority(self.settings_digest, **self.authority_settings()).bind_policy_seal(policy)
 
     def _clear_telemetry(self):
         self.trigger_activate = False
@@ -488,6 +615,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.trigger_reason = "no_locus"
         self.trigger_status = "PASS"
         self.node_path = self.route_status = self.mask = None
+        self.leaf_uid = self.authority_path = None
         self.history_ready = self.emergency_active = False
         self.history_valid_count = 0
         self.j_base = self.j_imm = self.j_000 = self.j_025 = self.j_050 = self.w_wait_full = None
@@ -507,8 +635,22 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return min((minimum_rear_gap(t["gap_m"], ego, (t["speed_mps"], b, delay))[0]
                     for t in obs.visible_rear_tracks for b, delay in variants), default=None)
 
+    def _record_rear(self, obs, scene):
+        """Bind only consecutive 20 Hz samples of an unambiguous rear track."""
+        single = len(obs.visible_rear_tracks) == 1 and _fresh(obs, "rear") and _fresh(obs, "speed")
+        if not single or not self.previous or obs.decision_ns - self.previous.decision_ns != _TICK_NS:
+            self._rear_history.clear()
+        if single:
+            if scene is not None:
+                scene = replace(scene, rear=replace(scene.rear, prior_history=tuple(self._rear_history)))
+            self._rear_history.append((obs.ego["speed_mps"], obs.visible_rear_tracks[0]["gap_m"]))
+        return scene
+
     def telemetry(self):
+        tree = (dict(leaf_uid=self.leaf_uid, authority_path=self.authority_path, **self.authority_settings())
+                if self.arm == "HEGEL_TREE" else {})
         return dict(tree_sha256=self.tree_sha256, node_path=self.node_path, owner_leaf=self.owner_leaf,
+                    **tree,
                     route_status=self.route_status, mask=self.mask, trigger_status=self.trigger_status,
                     history_ready=self.history_ready, history_valid_count=self.history_valid_count,
                     hard_stop_rear_gap_m=self.hard_stop_rear_gap_m, rear_margin_m=self.rear_margin_m,
@@ -592,8 +734,22 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.snapshot = runtime.quantize_snapshot(raw)
         route = runtime.route(self.tree.compiled, self.snapshot, self._sign)
         self.node_path, self.mask, self.route_status = route.path, route.mask, route.status
-        return replace(self.thresholds, gamma_b=max(self.thresholds.gamma_b, route.gamma_b_bp / 10_000),
-                       gamma_d=max(self.thresholds.gamma_d, route.gamma_d_bp / 10_000))
+        if route.status != "UNKNOWN":
+            self.leaf_uid = canonical_leaf_uid(self.tree_sha256, route.path)
+        if route.status != "REQUEST":
+            return self.thresholds
+        self.authority_path = route.path
+        gamma_b, gamma_d = route.gamma_b_bp, route.gamma_d_bp
+        if self.authority_mode == "CALIBRATED_GUARD":
+            self.authority_path, masks = self._authority.get(route.path, (None, None))
+            if masks is not None:
+                # Never give an unsupported child's mask or thresholds to its parent.
+                self.mask, gamma_b, gamma_d = masks[self._sign + 1], masks[3], masks[4]
+            if self.authority_path is None or not self.mask:
+                self.mask, self.route_status = 0, "UNSUPPORTED_LEAF_PASS"
+                return self.thresholds
+        return replace(self.thresholds, gamma_b=max(self.thresholds.gamma_b, gamma_b / 10_000),
+                       gamma_d=max(self.thresholds.gamma_d, gamma_d / 10_000))
 
     def _lattice(self, obs, scene, guard, ttc):
         if scene is None:
@@ -702,6 +858,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return True
         else:
             q = prep.contract
+            elapsed = (obs.decision_ns - prep.start_ns) / 1e9
+            if elapsed > 0. and scene is not None:
+                age = None if prep.braking_ns is None else (obs.decision_ns - prep.braking_ns) / 1e9
+                gap = committed_rear_gap(scene, q, elapsed, prep.a0, age, prep.override_s)
+                self.rear_feasible = False
+                if math.isfinite(gap):
+                    self.rear_min_gap_m = gap
+                    self.rear_margin_m = gap - (scene.rear.buffer_m + scene.ego.pos_margin_s)
+                    self.rear_feasible = self.rear_margin_m >= 0. and gap > 0.
+                return self.rear_feasible
             row = self._immediate.get(q.contract_id)
             if self.policy in _HEURISTIC and scene and not self.action_consistent:
                 row = evaluate_backward_library(scene, (GRID[0], q), (0.,))[1]
@@ -732,6 +898,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.front_prior_score = self._prior(features, tensor)
         scene = observation_to_scene_geometry(obs, self.config, follower_tail=self.follower_tail,
                                               previous=self.previous, rear_mode=self.rear_mode)
+        if self.rear_mode == "candidate_conditioned":
+            scene = self._record_rear(obs, scene)
+            state["rear_history"] = scene.rear.prior_history if scene and scene.rear else ()
         guard = "ACTIVE" if scene else "OUT"
         if self.guard:
             category = ("visible",) if features["visible"] else ("occluded",) if scene else ("none",)
@@ -744,7 +913,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             candidate = self._lattice(obs, scene, guard, ttc)
         uses_prior = (self.action_consistent or self.policy in _GUARDED + _UNGUARDED_G6
                       or self.policy in ("B3", "G1", "G4"))
-        if self.require_full_history and uses_prior and not self.history_ready:
+        if self.route_status == "UNSUPPORTED_LEAF_PASS":
+            self.trigger_reason = "unsupported_leaf"
+        elif self.require_full_history and uses_prior and not self.history_ready:
             self.trigger_activate = False
             self.trigger_status, self.trigger_reason = "PASS", "history_not_ready"
             candidate = None
@@ -761,9 +932,21 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         prep = self.preparation
         if machine.phase == ManeuverPhase.BASE and candidate and guard == "ACTIVE":
             ego = obs.ego
+            row = self._immediate.get(candidate.contract_id)
+            override_s = None
+            if row and self.rear_mode == "candidate_conditioned" and math.isfinite(row.reveal_time):
+                override_s = row.reveal_time + scene.ego.sigma + scene.ego.rho
             prep = _Preparation(candidate, obs.decision_ns, ego["speed_mps"],
                                 ego["accel_mps2"] if not heuristic else 0.,
-                                ego["lateral_offset_m"])
+                                ego["lateral_offset_m"], override_s=override_s)
+        if (prep and self.rear_mode == "candidate_conditioned" and prep.braking_ns is None
+                and _fresh(obs, "speed")):
+            previous = self.previous
+            speed_drop = (previous and previous.decision_ns >= prep.start_ns and _fresh(previous, "speed")
+                          and obs.decision_ns - previous.decision_ns == _TICK_NS
+                          and previous.ego["speed_mps"] - obs.ego["speed_mps"] >= .5 * DT)
+            if obs.ego["accel_mps2"] <= -.5 or speed_drop:
+                prep = replace(prep, braking_ns=obs.decision_ns)
         complete = bool(prep and obs.decision_ns - prep.start_ns >= _HORIZON * 1e9
                         and not heuristic)
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
@@ -802,7 +985,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
         if self.tree:
-            self.owner_leaf = self.tree.ownership.update(phase.value, self.node_path)
+            self.owner_leaf = self.tree.ownership.update(phase.value, self.authority_path)
         self._recovery_side = side if phase != ManeuverPhase.PHYSICAL_FALLBACK else 0.
         selected, reason = base_plan, "base"
         self.preparation = None
@@ -831,10 +1014,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      prior=self.front_prior_score, rear_min_gap_m=self.rear_min_gap_m, side_clear=side_ok,
                      trigger=self.trigger_activate, trigger_reason=self.trigger_reason,
                      vop_d=self.vop_d, vop_b0=self.vop_b0, raw_shrinkage=self.raw_shrinkage,
-                     preparation=asdict(prep) if prep else None, last_applied=asdict(self.last_applied),
+                     preparation={k: v for k, v in asdict(prep).items() if v is not None} if prep else None,
+                     last_applied=asdict(self.last_applied),
                      recovery={**asdict(machine), "phase": phase.value, "side": self._recovery_side},
                      previous_front=asdict(self.previous) if self.previous else None)
         self.previous = obs
+        # CommandReceipt has a fixed guard vocabulary. Keep OUT in its trace
+        # and expose the specific cause on both worker responses.
+        if self.route_status == "UNSUPPORTED_LEAF_PASS":
+            guard = "OUT"
         return self._offer(obs, base_plan, proposed, selected, reason, guard, state)
 
 
@@ -848,7 +1036,8 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
             arm = options.pop("arm", "B0" if message["mode"] == "base" else "G6")
             keys = ("prior_model_path", "thresholds", "guard_config", "follower_tail",
                     "action_consistent", "rear_mode", "library_version", "clean_projection",
-                    "require_full_history", "tree_json_path")
+                    "require_full_history", "tree_json_path", "leaf_support", "leaf_support_path",
+                    "discover_prior_probe", "allow_learned_residual")
             extra = {k: options.pop(k) for k in keys if k in options}
             config = TrackSConfig(**options)
             executor = UnifiedContingencyExecutor(arm, config, **extra)
@@ -860,7 +1049,8 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
             self._last_ns = -1
             return dict(ok=True, schema=SCHEMA_VERSION, arm=arm, prior_sha256=executor.prior_sha256,
                         tree_file_sha256=executor.tree.file_sha256 if executor.tree else None,
-                        tree_sha256=executor.tree_sha256, library_version=executor.library_version)
+                        tree_sha256=executor.tree_sha256, library_version=executor.library_version,
+                        **executor.authority_settings())
         if isinstance(message, dict) and message.get("cmd") == "step":
             self._start = perf_counter_ns()
         else:
@@ -870,6 +1060,8 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
     def _response(self, receipt):
         e = self.executor
         reply = super()._response(receipt)
+        if e.route_status == "UNSUPPORTED_LEAF_PASS":
+            reply.update(command_guard_state=receipt.guard_state, guard_state="INSUFFICIENT_SUPPORT")
         if e.arm not in ("B0", "B0_emg"):
             reply["controller_memory_digest"] = canonical_digest(dict(
                 planner=reply["controller_memory_digest"],

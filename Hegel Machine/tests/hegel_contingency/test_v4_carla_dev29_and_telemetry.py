@@ -30,11 +30,11 @@ with patch.object(sys, "path", sys.path.copy()):
 
 
 def official_xmls(y=-1000.):
-    def xml(offset):
+    def xml(offset, count):
         return io.StringIO("<routes>" + "".join(
-            '<route town="%s"><waypoint x="0" y="%s"/></route>' % (town, offset)
-            for town in dev.TOWNS) + "</routes>")
-    return [xml(-2000.), xml(y)]
+            '<route town="%s"><waypoint x="%d" y="%s"/></route>' %
+            (dev.TOWNS[i % len(dev.TOWNS)], i, offset) for i in range(count)) + "</routes>")
+    return [xml(-2000., 220), xml(y, 4)]
 
 
 def corridor(i, *, samples=36):
@@ -56,6 +56,38 @@ class ManifestTests(unittest.TestCase):
                 self.assertNotIn("|", source)
                 self.assertFalse(any(isinstance(n, (ast.BitOr, ast.Match)) for n in ast.walk(tree)))
         self.assertIs(matrix._Episode.observe, matrix.fixtures.Episode.observe)
+
+    def test_town06_highway_prehistory_uses_corridor_speed_and_keeps_raw_posting(self):
+        from hegel_contingency.track_s import TrackSObservation, TrackSPlanner
+
+        def point(x):
+            return SimpleNamespace(x=x, y=0., z=0., distance=lambda other: abs(x - other.x))
+
+        def transform(x):
+            return SimpleNamespace(location=point(x), rotation=SimpleNamespace(yaw=0.),
+                                   get_forward_vector=lambda: point(1.))
+
+        e = object.__new__(matrix._Episode)
+        e.run = dict(prehistory_s=3.5, config=dict(arm="B0"))
+        e.ego = SimpleNamespace(get_speed_limit=lambda: 90., get_transform=lambda: transform(0.),
+                                is_at_traffic_light=lambda: False, get_acceleration=lambda: point(0.),
+                                get_velocity=lambda: point(13.))
+        e.actors = {"ego": e.ego}
+        e.api = SimpleNamespace(VehicleControl=Mock())
+        e.path = [SimpleNamespace(transform=transform(x)) for x in range(0, 35, 5)]
+        e.spawn, e.settle, e.tick, e.policy = Mock(), Mock(), Mock(), Mock()
+        matrix._setup(e, dict(town="Town06", mechanism="occ_ped_dart", adjacent_m=3.5, emergence_m=3.5), False)
+        e.origin_frame = 100
+        planner = TrackSPlanner()
+        for i in range(70):
+            e.frame = e.origin_frame + i
+            step, _ = matrix._corridor_observation(e)
+            obs = TrackSObservation.from_step(step)
+            self.assertEqual(planner.target_speed(obs), 13.)
+            command = planner.propose(obs)
+            self.assertEqual(command.throttle, 0.)
+            planner.apply_feedback(command)
+        self.assertEqual(e.run["posted_speed_limit_mps"], 25.)
 
     def test_transitive_graph_and_smoke_pins(self):
         def line(y, road, town="Town06"):
@@ -140,6 +172,22 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "FIREWALL_VIOLATION"):
             dev.load_manifest_v2("bench2drive220/sealed.json")
 
+    def test_xml_content_identity_counts_and_explicit_synthetic_override(self):
+        tiny = '<routes><route town="Town06"><waypoint x="0" y="-1000"/></route></routes>'
+        for pair, error in (([official_xmls()[0], official_xmls()[0]], "distinct"),
+                            ([io.StringIO(tiny), io.StringIO(tiny)], "distinct"),
+                            ([official_xmls()[0], io.StringIO(tiny)], "route counts"),
+                            ([official_xmls()[1], official_xmls(-1200.)[1]], "route counts"),
+                            ([official_xmls()[0], io.StringIO(" ")], "empty")):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                dev.build_manifest_v2([corridor(0)], official_xmls=pair)
+        pair = [io.StringIO(tiny), io.StringIO(tiny)]
+        data = dev.build_manifest_v2([corridor(0)], official_xmls=pair, allow_synthetic_xml=True)
+        self.assertEqual(data["corridors"][0]["firewall"]["official_routes_checked"], 2)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            dev.build_manifest_v2([corridor(0)], official_xmls=[io.StringIO(tiny), io.StringIO("")],
+                                  allow_synthetic_xml=True)
+
     def test_discovery_marks_overlapping_legacy_smoke(self):
         def candidates(road_map, extension_points):
             self.assertEqual(extension_points, 10)
@@ -182,9 +230,12 @@ def control(brake=0.):
 
 
 class ContinuationTests(unittest.TestCase):
+    def trace(self):
+        return [dict(tick=i, observation_digest=make_packet_digest(i), u_applied=control(),
+                     controller_memory_digest=make_packet_digest(["memory", i])) for i in range(4)]
+
     def test_prefix_is_bitwise_and_excludes_the_branch_tick(self):
-        trace = [dict(tick=i, observation_digest=make_packet_digest(i), u_applied=control(),
-                      controller_memory_digest=make_packet_digest(["memory", i])) for i in range(4)]
+        trace = self.trace()
         branch = deepcopy(trace)
         branch[-1]["u_applied"]["brake"] = 1.
         digest = bank.verify_common_prefix(trace, branch, 3)
@@ -200,6 +251,81 @@ class ContinuationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bank.verify_common_prefix(trace, trace[:2], 3)
 
+    def test_verified_records_check_every_branch_before_recording_outcomes(self):
+        trace = self.trace()
+        branches = {p: deepcopy(trace) for p in bank.CONTINUATION_BANK}
+        outcomes = {p: dict(status=bank.INFEASIBLE) for p in branches}
+
+        def build(tick=3):
+            return bank.build_verified_continuation_records(
+                trace, branches, world_id="w", root_id="root", anchor_tick=tick, outcomes=outcomes)
+
+        with patch.object(bank, "verify_common_prefix", wraps=bank.verify_common_prefix) as verify:
+            records = build()
+            self.assertEqual(verify.call_count, len(branches))
+        self.assertEqual({r.prefix_digest for r in records}, {bank.verify_common_prefix(trace, trace, 3)})
+        with self.assertRaisesRegex(ValueError, "missing common prefix"):
+            build(5)
+        with patch.dict(outcomes["PASS"], prefix_digest="a" * 64):
+            with self.assertRaisesRegex(ValueError, "outcome"):
+                build()
+        branches["FULL_ADMISSIBLE"][2]["u_applied"] = control(.5)
+        with patch.object(bank, "ContinuationRecord") as constructor:
+            with self.assertRaisesRegex(ValueError, "tick 2"):
+                build()
+            constructor.assert_not_called()
+
+    def test_versioned_actions_and_discover_diagnoses(self):
+        from hegel_contingency.tree_compile import action_masks
+        from hegel_contingency.tree_revision import ResidualClass, diagnose_leaf_residuals
+
+        pure = "PURE_LAT_AWAY_EARLY"
+        self.assertIs(bank.CONTINUATION_BANK, bank.CONTINUATION_BANK_V2)
+        self.assertEqual(bank.CONTINUATION_BANK_V1, tuple(p for p in bank.CONTINUATION_BANK if p != pure))
+        self.assertEqual(bank.continuation_action(pure), dict(mode="PREP", dv="ZERO", lat="AWAY",
+                                                             duration="EARLY", gate="STANDARD"))
+        with self.assertRaises(ValueError):
+            bank.continuation_action(pure, "v1")
+
+        def world(name, policy=None, heavy=0, *, acceptable=True, **overrides):
+            features = dict(group_key="leaf", partition="discover", regime="E_R", current_loss=1.,
+                            library_version=version, heavy=heavy)
+            features.update(overrides)
+            outcomes = {p: (dict(status=bank.FEASIBLE, loss=.2, acceptable=acceptable) if p == policy
+                            else dict(status=bank.INFEASIBLE)) for p in policies}
+            records = bank.build_verified_continuation_records(
+                self.trace(), {p: self.trace() for p in policies}, world_id=name, root_id="root",
+                anchor_tick=2, outcomes=outcomes)
+            predicate = Mock(return_value={})
+            row, = bank.build_conflict_worlds_from_continuations(records, {name: features}, predicate)
+            predicate.assert_called_once_with({"heavy": heavy})
+            self.assertEqual(tuple(row.to_conflict_world().policy_states), policies)
+            return row.to_revision_world(features={"heavy": heavy})
+
+        for version, size in (("v1", 6), ("v2", 7)):
+            policies = bank.continuation_policies(version)
+            self.assertEqual(len(policies), size)
+            for p in policies:
+                action_masks(bank.continuation_action(p, version), library_version=version)
+            rejected = world("a", "PASS", acceptable=False)
+            self.assertEqual(rejected.target_loss, 1.)
+            self.assertEqual(rejected.feasible_policies, {"PASS"})
+            self.assertFalse(rejected.acceptable_policies)
+            self.assertIsNone(diagnose_leaf_residuals("", [rejected]).residual_class)
+            first = world("a", "PASS")
+            self.assertEqual(first.acceptable_policies, {"PASS"})
+            for rows, expected in (([first], ResidualClass.CLASS_A_REPLACE),
+                                   ([first, world("b", "LIGHT_ZERO_FULL", 1)], ResidualClass.CLASS_B_SPLIT),
+                                   ([first, world("b", "LIGHT_ZERO_FULL")], ResidualClass.CLASS_C_INFO_LIMIT),
+                                   ([world("a")], ResidualClass.CLASS_D_LIBRARY_LIMIT)):
+                diagnosis = diagnose_leaf_residuals("", rows)
+                self.assertEqual(diagnosis.residual_class, expected)
+                self.assertEqual((diagnosis.partition, diagnosis.regimes), ("discover", ("E_R",)))
+                self.assertEqual(diagnosis, diagnose_leaf_residuals("", rows, library_version=version))
+            for extra in (dict(partition="selection"), dict(regime="T"), dict(current_loss=float("nan"))):
+                with self.assertRaises(ValueError):
+                    world("sealed", **extra)
+
     def test_untested_cannot_prove_a_conflict(self):
         from hegel_contingency.conflict import detect_joint_conflict
         prefix = bank.verify_common_prefix([], [], 0)
@@ -212,8 +338,10 @@ class ContinuationTests(unittest.TestCase):
         incomplete = world()
         self.assertEqual(len(incomplete.status_by_policy), 7)
         self.assertEqual(incomplete.status_by_policy["LIGHT_ZERO_FULL"], bank.UNTESTED)
-        with self.assertRaisesRegex(ValueError, "UNTESTED"):
-            detect_joint_conflict([incomplete])
+        for projection in (incomplete, incomplete.to_conflict_world(), incomplete.to_revision_world()):
+            conflict = detect_joint_conflict([projection])
+            self.assertEqual(conflict.conflict_status, "INCOMPLETE_EVIDENCE")
+            self.assertFalse(conflict.joint_conflict)
         records.append(bank.ContinuationRecord("w", "root", 0, "c" * 64, "LIGHT_ZERO_FULL", bank.INFEASIBLE))
         with self.assertRaisesRegex(ValueError, "prefix"):
             world()
@@ -285,6 +413,30 @@ class RolloutTests(unittest.TestCase):
                 follower.step(13., 20.)
             self.assertEqual(follower.target, 14.)
 
+    def test_burden_includes_preparation_and_keeps_full_post_history_window(self):
+        def motion(preparation=(), steering=(), tail=False):
+            decisions = []
+            for tick in range(157):
+                brake = tick in preparation
+                ego = dict(accel_mps2=-2. if brake else 0.,
+                           speed_mps=11. if brake or tail and tick == 156 else 13.)
+                applied = dict(control(.5 if brake else 0.), steer=-.2 if tick in steering else 0.)
+                decisions.append(dict(observation=dict(ego=ego), receipt=dict(u_applied=applied)))
+            return telemetry.reference_motion(dict(prehistory_s=3.5, decisions=decisions))
+
+        base = motion()
+        burden = matrix._benign_burden(base, motion(range(6), range(6), tail=True))
+        self.assertEqual((burden["prehistory_ticks"], burden["horizon_ticks"]), (70, 157))
+        self.assertEqual(burden["nuisance_events"], 1)
+        self.assertAlmostEqual(burden["prehistory_speed_deficit_m"], .6)
+        self.assertAlmostEqual(burden["speed_deficit_m"], .7)
+        self.assertAlmostEqual(burden["prehistory_extra_brake_s"], .15)
+        self.assertAlmostEqual(burden["prehistory_steer_delta_s"], .06)
+        lateral = matrix._benign_burden(base, motion(steering=range(6)))
+        self.assertEqual(lateral["speed_deficit_m"], 0.)
+        self.assertAlmostEqual(lateral["prehistory_steer_delta_s"], .06)
+        self.assertEqual(matrix._benign_burden(base, motion(range(67, 73)))["nuisance_events"], 1)
+
     def test_burden_cannot_improve_by_terminating_early(self):
         reference = [(0., 13.)] * 87
         stopped = [(-2., 11.)] * 12 + [(0., 0.)] * 75
@@ -312,6 +464,20 @@ def logged_tick(arm):
 
 
 class TelemetryTests(unittest.TestCase):
+    def test_canonical_leaf_identity_including_root_and_unknown_route(self):
+        tree, support = "a" * 64, "b" * 64
+        manifest = telemetry.build_episode_manifest(
+            seal=dict(settings=dict(tree_sha256=tree, leaf_support_sha256=support)))
+        self.assertEqual(manifest["support_digest"], support)
+        for path, status in (("", "PASS"), ("101", "REQUEST"), ("1", "UNKNOWN")):
+            receipt = dict(node_path=path, route_status=status, leaf_uid="stale",
+                           snapshot=dict(heavy=1), occluder_sign=-1)
+            decision = telemetry.build_decision_sidecar(manifest, decision_ns=0, receipt=receipt)
+            expected = hashlib.sha256(("hc-leaf-uid/1:%s:%s" % (tree, path)).encode("utf-8")).hexdigest()
+            self.assertEqual(decision["leaf_uid"], None if status == "UNKNOWN" else expected)
+            self.assertEqual(decision["snapshot"], receipt["snapshot"])
+            self.assertEqual(decision["occluder_sign"], -1)
+
     def test_diagnostic_anchors_and_causal_allowlist(self):
         episode = telemetry.build_episode_manifest(root_id=3, mechanism="adj_cut_in",
                                                    regime="N", timing="native", prehistory_s=3.5)
@@ -326,6 +492,7 @@ class TelemetryTests(unittest.TestCase):
                                                      decision_ns=i * 50_000_000, b0_applied=base)
         first = log(69)
         self.assertFalse(first["history_ready"])
+        self.assertEqual(first["command_guard_state"], "ACTIVE")
         self.assertEqual(set(first["anchor_reasons"]), {
             "first_leaf_entry", "first_guard_activation", "first_trigger_crossing",
             "first_non_base_proposal", "first_divergence_from_b0", "first_emergency_brake"})
@@ -433,11 +600,504 @@ class TelemetryTests(unittest.TestCase):
             for row in rows:
                 self.assertEqual(row["root"]["partition"], "selection")
                 config = row["run"]["config"]
-                self.assertTrue(config["clean_projection"] and config["action_consistent"])
+                self.assertTrue(config["clean_projection"])
+                self.assertEqual(config.get("action_consistent", False), row["arm"] == "HEGEL_TREE")
                 self.assertEqual(config["library_version"], "v2")
                 self.assertEqual(config["rear_mode"], "candidate_conditioned")
                 self.assertFalse(set(config).intersection({"regime", "timing", "mechanism", "follower_cohort"}))
             self.assertEqual({p.name for p in (root / "telemetry").iterdir()}, set(matrix.SIDECARS))
+
+
+class MatrixIntegrityTests(unittest.TestCase):
+    def test_tree_library_inherits_only_when_cli_option_is_omitted(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE
+
+        with TemporaryDirectory() as folder, patch.object(matrix, "_run_matrix") as run:
+            tree = Path(folder) / "tree.json"
+            cli = ["--out-jsonl", str(Path(folder) / "out.jsonl"), "--tree-json", str(tree)]
+
+            def config(*options):
+                matrix.main([*cli, *options])
+                return matrix._policy_config(run.call_args.args[0], "HEGEL_TREE")
+
+            tree.write_text(json.dumps(EMPTY_TREE))
+            self.assertEqual(config()["library_version"], "v1")
+            self.assertEqual(config("--library-version", "v2")["library_version"], "v2")
+            tree.write_text(json.dumps(dict(EMPTY_TREE, library_version="v2")))
+            self.assertEqual(config()["library_version"], "v2")
+            self.assertNotIn("library_version", matrix._policy_config(run.call_args.args[0], "B0"))
+            self.assertEqual(config("--library-version", "v2")["library_version"], "v2")
+            with self.assertRaisesRegex(ValueError, "conflicts with document tag"):
+                config("--library-version", "v1")
+            tree.write_text(json.dumps(dict(EMPTY_TREE, library_version="v1")))
+            with self.assertRaisesRegex(ValueError, "only v2"):
+                config()
+
+    def test_separate_tree_and_comparator_options(self):
+        with TemporaryDirectory() as folder:
+            support = Path(folder) / "leaf_support.json"
+            support.write_text("{}")
+            args = SimpleNamespace(prior_model_json=None, library_version="v1", clean_projection=False,
+                                   rear_mode="hard_stop_legacy", action_consistent=True, tree_json=None,
+                                   leaf_support_json=support, discover_prior_probe=True, partition="discover")
+            for arm in matrix.DEFAULT_ARMS.split(",") + list(matrix.V4_ARMS):
+                config = matrix._policy_config(args, arm)
+                self.assertEqual(config.get("action_consistent", False), arm in ("G6", "HEGEL_TREE"))
+                self.assertEqual("leaf_support_path" in config, arm == "HEGEL_TREE")
+                self.assertEqual("discover_prior_probe" in config, arm == "HEGEL_TREE")
+            config = matrix._policy_config(args, "HEGEL_TREE")
+            self.assertEqual(config["leaf_support_path"], str(support.resolve()))
+            sealed = matrix.policy_seal("HEGEL_TREE", config)
+            self.assertEqual(sealed["settings"]["leaf_support_sha256"], hashlib.sha256(b"{}").hexdigest())
+            support.write_text("{ }")
+            self.assertNotEqual(matrix.policy_seal("HEGEL_TREE", config), sealed)
+        for partition in ("selection", "unopened_confirmation"):
+            with self.assertRaisesRegex(ValueError, "discover_prior_probe is forbidden outside discover partition"):
+                matrix.main(["--partition", partition, "--discover-prior-probe"])
+
+    def test_missing_candidate_keeps_full_rescues_and_blocks_otherwise_approved_panel(self):
+        from hegel_contingency.certification import REGIMES
+        from hegel_contingency.receipts import EpisodeCouplingOutcome
+        from hegel_contingency.seal import PARTS, PolicySeal
+
+        seal = PolicySeal("S", "1" * 40, tuple((p, "a" * 64) for p in PARTS))
+        seals = dict.fromkeys(("B0", "B5", "G6"), seal)
+        changed = EpisodeCouplingOutcome(True, True, 0, None, "applied_divergence")
+        step = logged_tick("B0")["observation"]
+        panels = {}
+        for i in range(100):
+            for regime in REGIMES:
+                hit = regime == "E"
+                base = dict(safe=not hit, rescue_eligible=hit, prefix=step, crossed=True,
+                            contacts={"van"} if hit else set())
+                trial = dict(safe=True, coupling=changed, contacts=set())
+                panels[str(i), regime, "exogenous"] = dict(B0=base, B5=trial, G6=trial)
+        with patch.object(matrix, "_load_panels", return_value=(panels, seals, {}, [])), \
+                redirect_stdout(io.StringIO()):
+            complete = matrix.aggregate_jsonl("full")
+            self.assertTrue(complete["arms"]["G6"]["certification"]["approved"])
+            self.assertTrue(complete["conflicts"])
+            del panels["0", "E", "exogenous"]["G6"]
+            result = matrix.aggregate_jsonl("missing")["arms"]["G6"]["certification"]
+        self.assertFalse(result["approved"])
+        self.assertFalse(result["panel_complete"])
+        self.assertEqual(result["panel_b5_rescues"], 100)
+        self.assertEqual(result["regime_reports"]["E"]["b5_rescues"], 100)
+        self.assertEqual(result["b5_retention"], .99)
+        self.assertIn("panel_incomplete", result["failed_gates"])
+
+    def test_unsupported_leaf_preserves_guard_evidence_and_policy_seal(self):
+        from hegel_contingency.seal import PARTS, PolicySeal
+
+        with TemporaryDirectory() as temp:
+            tree = Path(temp) / "tree.json"
+            action = bank.continuation_action("FULL_ADMISSIBLE")
+            tree.write_text(json.dumps(dict(schema="hegel-tree/1", root=dict(leaf=action))))
+            config = dict(arm="HEGEL_TREE", tree_json_path=str(tree))
+            manifest = matrix.policy_seal("HEGEL_TREE", config)
+            worker = matrix._tree_worker()
+            ack = worker.handle(dict(cmd="reset", mode="contingency", episode_id="dev", config=config))
+            step = logged_tick("B0")["observation"]
+            offer = worker.handle(step)
+            final = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        tick = dict(receipt=final, observation=step, offered_trace=offer["trace_digest"])
+        run = dict(ack, config=config, decisions=[tick])
+        parts = tuple((key, hashlib.sha256(matrix.encode_msg(
+            dict(part=key, manifest=manifest)).encode()).hexdigest()) for key in PARTS)
+        base = PolicySeal("S", manifest["code_commit"], parts)
+        replay = matrix._recorded_seal("HEGEL_TREE", run, manifest)
+        self.assertEqual(replay, worker.executor.bind_policy_seal(base))
+        self.assertNotEqual(replay, base)
+        sidecar = telemetry.build_decision_sidecar(telemetry.build_episode_manifest(run=run), tick)
+        for record in offer, final, sidecar:
+            self.assertEqual((record["guard_state"], record["command_guard_state"], record["mask"]),
+                             ("INSUFFICIENT_SUPPORT", "OUT", 0))
+            self.assertEqual(record["leaf_uid"], final["leaf_uid"])
+        verified, = matrix._trace([tick], "HEGEL_TREE", None, ack["tree_sha256"])
+        self.assertEqual(verified.receipt.guard_state, "OUT")
+        for field, value in (("guard_state", "OUT"), ("command_guard_state", "ACTIVE"),
+                             ("command_guard_state", None), ("leaf_uid", "a" * 64),
+                             ("settings_digest", "b" * 64), ("authority_mode", "DISCOVER_PRIOR_PROBE")):
+            changed = final.copy()
+            if value is None:
+                del changed[field]
+            else:
+                changed[field] = value
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(ValueError):
+                    matrix._trace([dict(tick, receipt=changed)], "HEGEL_TREE")
+                changed["decision_state_digest"] = matrix._tree_decision_digest(changed)
+                with self.assertRaises(ValueError):
+                    matrix._trace([dict(tick, receipt=changed)], "HEGEL_TREE")
+
+    def test_continuation_keeps_incumbent_leaf_and_support(self):
+        from hegel_contingency.tree_compile import compile_tree
+
+        skip = dict(leaf=dict(mode="PASS"))
+        doc = dict(schema="hegel-tree/1", root=dict(test=dict(feature="heavy", ge=1), no=skip, yes=skip))
+        compiled = compile_tree(doc)
+        step = logged_tick("B0")["observation"]
+        with TemporaryDirectory() as temp:
+            tree, support = (Path(temp) / name for name in ("tree.json", "support.json"))
+            tree.write_text(json.dumps(doc))
+            config = dict(arm="HEGEL_TREE", tree_json_path=str(tree), leaf_support_path=str(support),
+                          continuation_policy="FULL_ADMISSIBLE", continuation_anchor=0)
+            for center, status in ((1, "REQUEST"), (0, "UNSUPPORTED_LEAF_PASS")):
+                leaf = dict(status="ACTIVE_ELIGIBLE", eligible=True, n_towns=2, n_distinct_towns=2,
+                            n_families=4, n_independent_roots=4, category=["tree"], dimensions=["heavy"],
+                            center=[center], covariance=[[.01]], shrinkage=.2)
+                support.write_text(json.dumps(dict(tree_sha256=compiled.tree_sha256, leaves={"1": leaf},
+                                                   compiled_bytecode_digest=compiled.compiled_bytecode_digest)))
+                worker = matrix._tree_worker()
+                worker.handle(dict(cmd="reset", mode="contingency", episode_id="dev", config=config))
+                offer = worker.handle(step)
+                final = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+                self.assertEqual((final["node_path"], final["raw_route_status"], final["route_status"]),
+                                 ("1", "REQUEST", status))
+                self.assertEqual(final["mask"], final["raw_mask"] if center else 0)
+                if not center:
+                    self.assertEqual(final["guard_state"], "INSUFFICIENT_SUPPORT")
+                tick = dict(receipt=final, observation=step, offered_trace=offer["trace_digest"])
+                matrix._trace([tick], "HEGEL_TREE", None, compiled.tree_sha256)
+                metrics = dict(completed=True, legal=True, script_executed=True,
+                               follower_tracking_ok=True, timeout=False)
+                outcome = matrix._continuation_outcome(True, metrics, [], anchor_receipt=final)
+                if center:
+                    self.assertEqual(outcome["status"], bank.FEASIBLE)
+                else:
+                    self.assertEqual(outcome, dict(status=bank.UNTESTED, loss=None, acceptable=None))
+                    with self.assertRaisesRegex(ValueError, "guard state"):
+                        matrix._continuation_outcome(True, metrics, [], anchor_receipt=dict(final, mask=1))
+                    with self.assertRaisesRegex(ValueError, "safety"):
+                        matrix._continuation_outcome(True, metrics, [{}], anchor_receipt=final)
+
+    def test_isolated_worker_binds_tree_fields_through_feedback(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE
+
+        with TemporaryDirectory() as temp:
+            tree = Path(temp) / "tree.json"
+            tree.write_text(json.dumps(EMPTY_TREE))
+            config = dict(arm="HEGEL_TREE", tree_json_path=str(tree))
+            with matrix.WorkerProcessClient(sys.executable, SCRIPT) as worker:
+                ack = worker.request(dict(cmd="reset", mode="contingency", episode_id="dev", config=config))
+                step = logged_tick("B0")["observation"]
+                offer = worker.request(step)
+                final = worker.request(dict(cmd="feedback", applied=offer["u_selected"]))
+        tick = dict(receipt=final, observation=step, offered_trace=offer["trace_digest"])
+        self.assertEqual(len(matrix._trace([tick], "HEGEL_TREE", None, ack["tree_sha256"])), 1)
+        for key, change in dict(tree_sha256="b" * 64, node_path="0", mask=5, owner_leaf="1",
+                                selected_contract_id="dv1/y0/full", snapshot={"heavy": 0}).items():
+            edited = deepcopy(tick)
+            edited["receipt"][key] = change
+            with self.subTest(field=key):
+                with self.assertRaisesRegex(ValueError, "decision_state_digest"):
+                    matrix._trace([edited], "HEGEL_TREE")
+                edited["receipt"]["decision_state_digest"] = matrix._tree_decision_digest(edited["receipt"])
+                with self.assertRaisesRegex(ValueError, "worker trace"):
+                    matrix._trace([edited], "HEGEL_TREE")
+
+
+    def test_continuation_cli_replays_actual_controls_and_verifies_every_arm(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE
+        from hegel_contingency.tree_compile import action_masks
+
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            tree, manifest, request, output = [directory / name for name in
+                                               ("tree.json", "manifest.json", "request.json", "branches.jsonl")]
+            tree.write_text(json.dumps(EMPTY_TREE))
+            design_data = design(1)
+            dev.save_manifest_v2(manifest, design_data)
+            xmls = [directory / "main.xml", directory / "val.xml"]
+            for path, data in zip(xmls, official_xmls()):
+                path.write_text(data.read())
+            cli = ["--manifest-v2", str(manifest), "--tree-json", str(tree), "--library-version", "v2",
+                   "--discover-prior-probe",
+                   "--official-xmls", *map(str, xmls), "--continuation-request-json", str(request),
+                   "--continuation-out-jsonl", str(output)]
+            seed = logged_tick("B0")["observation"]
+            steps = [make_step(i * 50000000, seed["ego"], seed["visible_front_tracks"], [], [],
+                               seed["route_waypoints_local"], seed["front_cues"]) for i in range(2)]
+            incumbent = matrix._tree_worker()
+            config = dict(matrix.fixtures.F08_CONFIG, arm="HEGEL_TREE", follower_tail=True,
+                          tree_json_path=str(tree), library_version="v2", discover_prior_probe=True)
+            incumbent.handle(dict(cmd="reset", episode_id="episode", mode="contingency", config=config))
+            trace = []
+            for step in steps:
+                offer = incumbent.handle(step)
+                final = incumbent.handle(dict(cmd="feedback", applied=control(.125)))
+                trace.append(dict(observation=step, receipt=final, offered_trace=offer["trace_digest"]))
+            self.assertNotEqual(trace[0]["receipt"]["u_selected"], control(.125))
+            anchor = dict(root_id=0, partition="discover", regime="E", timing="exogenous",
+                          anchor_tick=1, anchor_trace_decisions=trace)
+            for change in (dict(partition="selection"), dict(partition="unopened_confirmation"),
+                           dict(regime="T"), dict(policies=["UNKNOWN"]), dict(anchor_tick=2)):
+                request.write_text(json.dumps(dict(anchor, **change)))
+                with self.assertRaises(ValueError):
+                    matrix.main(cli)
+            request.write_text(json.dumps(anchor))
+            dispatched = []
+
+            def episode(api, client, world, args, root, run):
+                e = object.__new__(matrix._BranchEpisode)
+                e.run, e.frame = run, 0
+                e.api = SimpleNamespace(VehicleControl=SimpleNamespace)
+                e.ego = SimpleNamespace(get_control=lambda: e.actual)
+                e.worker_python = sys.executable
+                e.position = lambda _: (0., 0.)
+
+                def advance(controls, targets):
+                    e.actual = controls[0][1]
+                    if not e.frame:
+                        dispatched.append(vars(e.actual))
+                    e.frame += 1
+
+                e.tick = advance
+                return nullcontext(e)
+
+            def rollout(e, root, regime, timing):
+                e.run["timeline"] = {}
+                e.policy("contingency", e.run["config"])
+                for step in steps:
+                    e.drive(step)
+                return dict(completed=True, legal=True, script_executed=True, follower_tracking_ok=True,
+                            timeout=False)
+
+            def client(*_):
+                return SimpleNamespace(request=matrix._tree_worker().handle)
+
+            with patch.object(matrix, "_connect", return_value=(None, None, {})), \
+                    patch.object(matrix, "_load_town"), patch.object(matrix, "_episode", side_effect=episode), \
+                    patch.object(matrix, "_rollout", side_effect=rollout), \
+                    patch.object(matrix, "WorkerProcessClient", side_effect=client):
+                self.assertEqual(matrix.main(cli), 0)
+            rows = list(matrix.iter_jsonl(output))
+            self.assertEqual(tuple(row["policy"] for row in rows), bank.CONTINUATION_BANK_V2)
+            self.assertEqual(dispatched, [control(.125)] * 7)
+            for row in rows:
+                branch = row["branch_trace"]
+                matrix._trace(branch, "HEGEL_TREE", None, row["tree_sha256"])
+                self.assertEqual(row["prefix_digest"], bank.verify_common_prefix(trace, branch, 1))
+                self.assertEqual(row["root_id"], design_data["corridors"][0]["family_uid"])
+                self.assertIsNone(branch[0]["receipt"]["continuation_policy"])
+                after = branch[1]["receipt"]
+                self.assertEqual(after["continuation_policy"], row["policy"])
+                self.assertEqual(after["authority_mode"], "DISCOVER_PRIOR_PROBE")
+                masks = action_masks(bank.continuation_action(row["policy"]), library_version="v2")
+                self.assertEqual(after["mask"], masks[after["occluder_sign"] + 1])
+
+
+class OnlineLoopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "online", SCRIPT.with_name("run_v4_online_hegel_loop.py"))
+        cls.loop = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", sys.path.copy()):
+            spec.loader.exec_module(cls.loop)
+
+    def test_support_counts_physical_families_and_requires_distinct_towns(self):
+        from hegel_contingency.guard import SupportSample
+        from hegel_contingency.tree_schema import EMPTY_TREE
+        samples = [SupportSample(str(i), ("tree",), "", (i, 0.)) for i in range(4)]
+        towns = {str(i): "Town06" for i in range(4)}
+
+        def leaf():
+            return self.loop._fit_support(EMPTY_TREE, samples * 4, towns, "v2")["leaves"][""]
+
+        self.assertEqual(leaf()["status"], "SHADOW_SPARSE")
+        towns["0"] = "Town12"
+        self.assertEqual(leaf()["status"], "ACTIVE_ELIGIBLE")
+        self.assertEqual(leaf()["n_independent_roots"], 4)
+
+    def test_split_uses_measured_actions_and_only_authorized_witnesses(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE, tree_digest
+        from hegel_contingency.tree_revision import diagnose_leaf_residuals
+
+        loop = self.loop
+        for version in ("v1", "v2"):
+            tree = EMPTY_TREE if version == "v1" else dict(EMPTY_TREE, library_version="v2")
+            group = (tree_digest(tree), "")
+            action = "FIRM_ZERO_EARLY" if version == "v1" else "PURE_LAT_AWAY_EARLY"
+            evidence, worlds = [], []
+            for i, feasible in enumerate(("PASS", action)):
+                name = "%d/E/exogenous" % i
+                rows = [bank.ContinuationRecord(name, str(i), 0, "a" * 64, p, bank.FEASIBLE, 0., True)
+                        if p == feasible else bank.ContinuationRecord(name, str(i), 0, "a" * 64, p, bank.INFEASIBLE)
+                        for p in bank.continuation_policies(version)]
+                snapshot = dict(heavy=i)
+                features = dict(group_key=group, library_version=version, regime="E",
+                                partition="discover", snapshot=snapshot, current_loss=1.)
+                world, = bank.build_conflict_worlds_from_continuations(rows, {name: features}, lambda _: {})
+                worlds.append(world.to_revision_world(features=snapshot))
+                evidence.append(dict(features, world_id=name, records=[vars(row) for row in rows]))
+            diagnosis = diagnose_leaf_residuals("", worlds)
+            self.assertEqual(diagnosis.residual_class.value, "CLASS_B_SPLIT")
+            proposer = loop._proposer(SimpleNamespace(rounds=1, library_version=version,
+                                                       proposer_backend="deterministic"))
+            with self.assertRaisesRegex(ValueError, "unbound"):
+                loop._propose(proposer, tree, [diagnosis], evidence[:1], version)
+            result = loop._propose(proposer, tree, [diagnosis], evidence, version)
+            self.assertEqual(proposer.provenance[-1]["patch"]["evidence"], diagnosis.evidence_digest)
+            self.assertEqual(result["root"]["no"]["leaf"], {"mode": "PASS"})
+            self.assertEqual(result["root"]["yes"]["leaf"], bank.continuation_action(action, version))
+            self.assertEqual(result["root"]["test"], dict(feature="heavy", ge=1))
+            self.assertTrue(proposer.exhausted)
+            self.assertIsNone(loop._propose(proposer, tree, [diagnosis], evidence, version))
+
+    def test_codex_backend_sees_actual_v2_tree_and_rejects_stale_parent(self):
+        from hegel_contingency.tree_schema import tree_digest
+        from hegel_contingency.tree_revision import diagnose_leaf_residuals
+
+        loop = self.loop
+        tree = dict(schema="hegel-tree/1", library_version="v2",
+                    root=dict(leaf=bank.continuation_action("PURE_LAT_AWAY_EARLY")))
+        group = (tree_digest(tree), "")
+        records = [bank.ContinuationRecord("w", "family", 0, "a" * 64, policy, bank.FEASIBLE,
+                                           float(policy != "PASS"), policy == "PASS")
+                   for policy in bank.CONTINUATION_BANK_V2]
+        features = dict(group_key=group, partition="discover", regime="N", current_loss=1., library_version="v2")
+        world, = bank.build_conflict_worlds_from_continuations(records, {"w": features}, lambda _: {})
+        diagnosis = diagnose_leaf_residuals("", [world.to_revision_world()])
+        evidence = [dict(features, world_id="w", records=[vars(r) for r in records])]
+        calls = []
+
+        def backend(prompt):
+            payload = json.loads(prompt.splitlines()[-1])
+            self.assertEqual(payload["tree"], tree)
+            self.assertEqual(payload["parent"], tree_digest(tree))
+            self.assertNotIn("family", prompt)
+            calls.append(payload)
+            return json.dumps(dict(schema="tree-patch/1", library_version="v2", op="REPLACE",
+                                   parent="0" * 64 if len(calls) == 1 else payload["parent"],
+                                   evidence=payload["allowed_evidence"][0], target="", action=dict(mode="PASS")))
+
+        stub = SimpleNamespace(_codex_cli=backend, MODEL="test")
+        with patch.dict(sys.modules, run_offline_t0_synthesis=stub):
+            proposer = loop._proposer(SimpleNamespace(rounds=1, library_version="v2", proposer_backend="codex_cli"))
+            candidate = loop._propose(proposer, tree, [diagnosis], evidence, "v2")
+        self.assertEqual(candidate["root"]["leaf"], {"mode": "PASS"})
+        self.assertEqual(proposer.total_patches, 2)
+        log = proposer.provenance[-1]
+        self.assertEqual(log["tree_sha256"], tree_digest(candidate))
+        self.assertEqual(log["patch"]["evidence"], diagnosis.evidence_digest)
+        self.assertEqual(log["bound_evidence_sha256"], loop.canonical_digest(
+            dict(witness=loop._json(diagnosis), evidence=evidence)))
+
+    def test_dry_run_refines_one_discover_failure_and_reuses_admitted_tree(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE
+        loop = self.loop
+        with TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            out = tmp / "results"
+            xmls = [tmp / name for name in ("routes.xml", "val.xml")]
+            for path, data in zip(xmls, official_xmls()):
+                path.write_text(data.read())
+            data = design(4)
+            dev.save_manifest_v2(tmp / "manifest.json", data)
+            roots = matrix._partition_roots(data, "discover")[::4]
+            (tmp / "tree.json").write_text(json.dumps(dict(EMPTY_TREE, library_version="v2")))
+            (tmp / "frozen.jsonl").touch()
+            args = loop.parse_args([
+                "--init-tree-json", str(tmp / "tree.json"), "--arm-name", "empty",
+                "--b0-b5-shard", str(tmp / "frozen.jsonl"), "--manifest-v2", str(tmp / "manifest.json"),
+                "--official-xmls", *map(str, xmls), "--out-dir", str(out),
+                "--roots", "0,4,8,12", "--rounds", "2", "--dry-run-replay"])
+            ego = logged_tick("B0")["observation"]["ego"]
+            van = dict(gap_m=25., lateral_m=3.5, kind="occluder", speed_mps=0.)
+
+            def trace(config, rescue):
+                worker = matrix._tree_worker() if config["arm"] == loop.ARM else UnifiedPolicyWorkerServer()
+                ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="dev"))
+                ticks = []
+                for i in range(31):
+                    step = make_step(i * 50_000_000, ego, [van] if i == 30 else [], [], [], [[10., 0.]], [])
+                    offer = worker.handle(step)
+                    applied = control(.5) if i == 30 and rescue else control()
+                    final = worker.handle(dict(cmd="feedback", applied=applied))
+                    ticks.append(dict(observation=step, receipt=final, offered_trace=offer["trace_digest"]))
+                return ack, ticks
+
+            metrics = dict(script_executed=True, legal=True, completed=True, timeout=False,
+                           follower_tracking_ok=True)
+            hit = [dict(other_actor_id=7)]
+            versions = dict(client="0.9.15", server="0.9.15")
+            timeline = dict(rear_response_delay_s=1.3, rear_speed_error_mps=0., rear_prebrake_error_mps=0.,
+                            ego_brake_frame=None, rear_brake_frame=None)
+
+            def rows(path):
+                stem = path.stem
+                candidate = stem.startswith("candidate") or stem == "incumbent_1"
+                for arm in (("B0", "B5") if stem == "frozen" else (loop.ARM,)):
+                    config = dict(matrix.fixtures.F08_CONFIG, arm=arm, follower_tail=True)
+                    if arm == loop.ARM:
+                        tree = "candidate_0" if stem.startswith("candidate") else "T_1" if candidate else "T_0"
+                        config.update(tree_json_path=str(out / (tree + ".json")), library_version="v2")
+                        if stem.endswith("probe"):
+                            config.update(discover_prior_probe=True)
+                        else:
+                            support = "candidate_0_support" if tree == "candidate_0" else "leaf_support_" + tree[-1]
+                            config.update(leaf_support_path=str(out / (support + ".json")))
+                    if stem == "continuations_0":
+                        request, = json.loads((out / "continuations_0_request.json").read_text())["requests"]
+                        self.assertEqual(request["anchor_tick"], 30)
+                        for policy in request["policies"]:
+                            safe = policy == "PURE_LAT_AWAY_EARLY"
+                            _, branch = trace(dict(config, continuation_policy=policy, continuation_anchor=30), safe)
+                            digest = bank.verify_common_prefix(request["anchor_trace_decisions"], branch, 30)
+                            yield dict(world_id=request["world_id"], root_id=roots[0]["family_uid"],
+                                       policy=policy, prefix_digest=digest, anchor_tick=30, branch_trace=branch,
+                                       scenario_id=0, follower_cohort="irreversible_legacy", versions=versions,
+                                       timeline=timeline,
+                                       tree_sha256=request["tree_sha256"], source_manifest_digest=data["sha256"],
+                                       partition="discover", regime="E", timing="exogenous", library_version="v2",
+                                       safe=safe, metrics=metrics, collisions=[] if safe else hit,
+                                       status="FEASIBLE" if safe else "INFEASIBLE",
+                                       loss=0. if safe else None, acceptable=True if safe else None)
+                        return
+                    seal = matrix.policy_seal(arm, config)
+                    ack, ticks = trace(config, candidate or arm == "B5")
+                    for root in roots:
+                        for regime in loop.REGIMES:
+                            failed = (root == roots[0] and regime == "E" and arm != "B5" and not candidate)
+                            run = dict(ack, seed=matrix.fixtures.SEED + root["root_id"], actors=dict(van=7),
+                                       config=config, source_manifest_digest=data["sha256"], prehistory_s=3.5,
+                                       follower_cohort="irreversible_legacy", timeline=timeline, versions=versions,
+                                       collisions=hit if failed else [], decisions=ticks if regime == "E" else ticks[:1])
+                            yield dict(root_id=root["root_id"], root=root, regime=regime, arm=arm,
+                                       mechanism=root["mechanism"], timing="exogenous", safe=not failed,
+                                       status="PASS", metrics=metrics, run=run, seal=seal)
+
+            with patch.object(loop.matrix, "iter_jsonl", side_effect=rows):
+                result = loop.run_loop(args)
+            self.assertEqual(result["rounds"][0]["status"], "ADMITTED_FOR_DEV")
+            self.assertEqual(result["rounds"][1]["status"], "NO_ADMISSIBLE_PROPOSAL")
+            self.assertEqual(result["b5_rescue_ids"], ["0/E/exogenous"])
+            self.assertEqual((out / "T_1.json").read_bytes(), (out / "T_2.json").read_bytes())
+            self.assertEqual(json.loads((out / "T_1.json").read_bytes())["root"]["leaf"]["dv"], "ZERO")
+            self.assertGreater(result["AULC"], result["V_k"][0])
+            reference = next(rows(args.b0_b5_shard))
+            for override in (dict(regime="T"), dict(partition="selection"),
+                             dict(root=dict(roots[0], partition="unopened_confirmation"))):
+                with patch.object(loop.matrix, "iter_jsonl", return_value=[dict(reference, **override)]):
+                    with self.assertRaisesRegex(ValueError, "outside sealed Discover"):
+                        loop.DiscoverPanel(args)
+
+            def harmful_candidate(path):
+                for row in rows(path):
+                    if path.stem == "candidate_0" and row["root_id"] == 0 and row["regime"] == "E_R":
+                        row["safe"] = False
+                        row["run"]["collisions"] = hit
+                    yield row
+
+            out = args.out_dir = tmp / "veto"
+            args.rounds = 1
+            with patch.object(loop.matrix, "iter_jsonl", side_effect=harmful_candidate):
+                result = loop.run_loop(args)
+            self.assertEqual(result["rounds"][0]["status"], "REJECTED")
+            for name in ("T", "leaf_support"):
+                self.assertEqual((out / (name + "_0.json")).read_bytes(),
+                                 (out / (name + "_1.json")).read_bytes())
 
 
 if __name__ == "__main__":

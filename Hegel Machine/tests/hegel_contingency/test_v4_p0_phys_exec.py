@@ -1,5 +1,7 @@
 """Offline V4 regressions for the pinned trigger, physical and sensor probes."""
 from dataclasses import asdict, replace
+import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -7,19 +9,25 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hegel_contingency import contingency_arms as arms
+from hegel_contingency import contingency_arms as arms, locus_features
 from hegel_contingency.ipc_protocol import make_step
 from hegel_contingency.lattice import (
     BASE, GRID, GRID_V2, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary,
     OccluderBox, PolicyEvaluation, RearFollowerState, SceneGeometry, build_28_candidate_lattice_v2,
-    build_nested_delay_library, continuous_gap_follower_step, evaluate_backward_library,
+    build_nested_delay_library, committed_rear_gap, compare_backward_vs_forward, continuous_gap_follower_min_gap,
+    continuous_gap_follower_step, evaluate_backward_library,
     evaluate_forward_library, recompute_reveal_time,
 )
 from hegel_contingency.locus_features import (
     B3ResidualModel, B3RuleSpec, DetectionBox, FrameDetections, extract_bound_front_snapshot,
-    temporal_features, track_s_history_to_frames,
+    quantize_bp, temporal_features, track_s_history_to_frames,
 )
+from hegel_contingency.offline_synthesis import CausalPrefixView
+from hegel_contingency.receipts import canonical_digest
+from hegel_contingency.seal import PARTS, PolicySeal
 from hegel_contingency.track_s import TrackSConfig, TrackSObservation
+from hegel_contingency.tree_compile import compile_tree
+from hegel_contingency.tree_runtime import quantize_snapshot
 from hegel_contingency.triggers import (
     TriggerInputs, evaluate_action_consistent_trigger, evaluate_trigger,
 )
@@ -30,23 +38,23 @@ SAFE = Feasibility.FEASIBLE
 CONDITIONED = "candidate_conditioned"
 
 
-def step(i=0, *, van=23., speed=13., rear=None, actor=None, side=()):
-    ego = dict(speed_mps=speed, accel_mps2=0., yaw_rad=0., lateral_offset_m=0.,
+def step(i=0, *, van=23., speed=13., rear=None, actor=None, side=(), vr=14., accel=0., van_y=3.5):
+    ego = dict(speed_mps=speed, accel_mps2=accel, yaw_rad=0., lateral_offset_m=0.,
                speed_limit_mps=speed, curvature_inv_m=0., red_light_stop_dist_m=None)
     front, cues = [], []
     if van is not None:
-        front.append(dict(kind="occluder", gap_m=van, lateral_m=3.5, speed_mps=0.))
+        front.append(dict(kind="occluder", gap_m=van, lateral_m=van_y, speed_mps=0.))
         cues.append(dict(kind="occluder", score=1. - .4 * van / 30.))
     if actor:
         front.append(actor)
-    back = [] if rear is None else [dict(kind="vehicle", gap_m=rear, speed_mps=14.)]
+    back = [] if rear is None else [dict(kind="vehicle", gap_m=rear, speed_mps=vr)]
     return make_step(i * 50_000_000, ego, front, back, list(side), [[10., 0.]], cues)
 
 
 def worker(arm="G6", **options):
     server = arms.UnifiedPolicyWorkerServer()
     server.handle(dict(cmd="reset", episode_id="v4", mode="contingency",
-                       config=dict(arm=arm, **asdict(CONFIG), **options)))
+                       config=dict(asdict(CONFIG), arm=arm, **options)))
     return server
 
 
@@ -66,13 +74,13 @@ def scene4655():
     return SceneGeometry(ego, actor, rear, T=2.209770138709787)
 
 
-def table(now=.4, later=.95, delayed_id=GRID[3].contract_id, delay=.25):
-    rows = (PolicyEvaluation(BASE, BASE, 0., SAFE, "verified", .5),
+def table(now=.4, later=.95, delayed_id=GRID[3].contract_id, delay=.25, base=.5):
+    rows = (PolicyEvaluation(BASE, BASE, 0., SAFE, "verified", base),
             PolicyEvaluation("now", GRID[3].contract_id, 0., SAFE, "verified", now),
             PolicyEvaluation("later", delayed_id, delay, SAFE, "verified", later))
     pools = {d: {r.policy_id: (r.contract_id, r.utility) for r in rows
                  if r.contract_id == BASE or r.delay_s >= d} for d in (0., .25, .5, 1.)}
-    return NestedPolicyLibrary(tuple(q.contract_id for q in GRID), pools, .5, delay, evaluations=rows)
+    return NestedPolicyLibrary(tuple(q.contract_id for q in GRID), pools, base, delay, evaluations=rows)
 
 
 class ActionTests(unittest.TestCase):
@@ -117,6 +125,13 @@ class ActionTests(unittest.TestCase):
         self.assertFalse(evaluate_action_consistent_trigger(table(.55, .5), 1.).activate)
         self.assertFalse(evaluate_action_consistent_trigger(replace(bank, complete=False), 1.).activate)
 
+    def test_rounded_threshold_ties_defer(self):
+        for base, reason in ((.09, "insufficient_base_gain"), (.02, "insufficient_delay_gain")):
+            bank = table(.14, .09, delay=.5, base=base)
+            result = evaluate_action_consistent_trigger(bank, 1.)
+            self.assertEqual((result.activate, result.status, result.reason), (False, "DEFER", reason))
+        self.assertTrue(evaluate_action_consistent_trigger(table(.140001, .09, delay=.5, base=.09), 1.).activate)
+
 
 class PhysicsTests(unittest.TestCase):
     def parity(self, scene):
@@ -140,13 +155,109 @@ class PhysicsTests(unittest.TestCase):
         rows = self.parity(scene)
         for q, row in zip(GRID_V2[25:], rows[25:29], strict=True):
             self.assertEqual(q.delta_v, 0.)
-            self.assertEqual(row.status, SAFE)
-            self.assertGreaterEqual(row.rear_margin, 0.)
+            self.assertEqual(row.status, Feasibility.PHYSICALLY_INFEASIBLE)
+            self.assertLess(row.rear_gap, 0.)
             self.assertEqual(row.reveal_time, recompute_reveal_time(scene, q))
             r = row.reveal_time + CONFIG.ego_delay_s
-            # Both-stop minimum, with no brake evidence before r.
+            # The constant-rate evidence model alone misses the collision.
             expected = 18. + 17.*r + 17.**2/12. - 14.*(r + 1.6) - 14.**2/10. - 2.1
-            self.assertAlmostEqual(row.rear_margin, expected)
+            self.assertGreater(expected, 0.)
+
+    def test_delayed_follower_contacts_through_both_stops(self):
+        # The two orderings of rear speed and rear gap in the 17 m/s probe
+        # both collide. With v_r=18 the constant-rate model binds first.
+        for v, van, vr, gap, index, expected in (
+            (13., 25., 14., 18., 9, -5.49404819776),
+            (17., 45., 18., 14., 25, -19.27666666667),
+            (17., 45., 14., 18., 25, -5.94666666667),
+            (13., 25., 14., 24., 9, -6.03502),
+            (13., 25., 13., 18., 9, -5.16057375),
+        ):
+            with self.subTest(v=v, vr=vr, gap=gap):
+                msg = step(van=van, rear=gap, speed=v, vr=vr)
+                scene = arms.observation_to_scene_geometry(TrackSObservation.from_step(msg), CONFIG,
+                                                           rear_mode=CONDITIONED)
+                row = self.parity(scene)[index]
+                self.assertEqual((row.status, row.reason), (Feasibility.PHYSICALLY_INFEASIBLE, "rear"))
+                self.assertGreater(row.front_margin, 0.)
+                self.assertLess(row.rear_margin, 0.)
+                self.assertAlmostEqual(row.rear_gap, expected)
+                self.assertNotIn(row.policy_id, build_nested_delay_library(scene, GRID_V2).pools[0.])
+
+    def test_delayed_follower_uses_prior_and_continues_after_ego_stop(self):
+        # One delayed high-speed sample keeps the follower coasting for a tick.
+        # Then it loses .25 m/s each tick, including after the last ego sample.
+        args = ([0., 0.], [0., 0.], 1., 1., .05, 5.)
+        self.assertAlmostEqual(continuous_gap_follower_min_gap(*args), 1. - .05*(.75+.5+.25))
+        self.assertAlmostEqual(continuous_gap_follower_min_gap(*args, prior_history=[(2., 8.)]),
+                               1. - .05*(1.+.75+.5+.25))
+
+    def test_negative_initial_acceleration_is_evidence_on_every_row(self):
+        # Here the constant-rate bound is tighter than the proportional replay.
+        scene = SceneGeometry(KinematicEnvelope(a0=-1.), CorridorObstacle(100., 101., -1., 1., 1.8),
+                              RearFollowerState(18., 19., 5., 1.3))
+        origin = self.parity(scene)
+        conditioned = self.parity(replace(scene, rear=replace(scene.rear, evidence_delay_fn="candidate_evidence")))
+        for original, actual in zip(origin, conditioned, strict=True):
+            self.assertAlmostEqual(actual.rear_gap, original.rear_gap, msg=original.policy_id)
+
+    def test_quintic_boundary_parity(self):
+        scene = SceneGeometry(KinematicEnvelope(v0=13., y0=.4, sigma=.05),
+                              CorridorObstacle(100., 101., -1., 1., 1.8), T=2.7)
+        result = compare_backward_vs_forward(scene, GRID_V2)
+        self.assertEqual(result.compared, 113)
+        result.assert_exact_parity()
+
+    def test_visible_pedestrian_does_not_remove_van(self):
+        pedestrian = dict(kind="pedestrian", gap_m=17., lateral_m=1.2, speed_mps=0.)
+        obs = TrackSObservation.from_step(step(van=9., van_y=-2.1, actor=pedestrian))
+        box = OccluderBox(11.25, 16.75, -3.1, -1.1)
+        scene = arms.observation_to_scene_geometry(obs, CONFIG)
+        self.assertEqual(scene.solids, (box,))
+        row = self.parity(scene)[25]
+        self.assertEqual((row.reveal_time, row.status), (0., Feasibility.PHYSICALLY_INFEASIBLE))
+        self.assertAlmostEqual(row.front_margin, -6.28)
+        other = dict(obs.visible_front_tracks[0], gap_m=5., lateral_m=4.)
+        multiple = replace(obs, visible_front_tracks=(other, *obs.visible_front_tracks))
+        many = arms.observation_to_scene_geometry(multiple, CONFIG)
+        self.assertEqual(len(many.solids), 2)
+        self.assertAlmostEqual(self.parity(many)[25].front_margin, -6.28)
+        leaf = dict(mode="PREP", dv="ZERO", lat="ANY", duration="EARLY", gate="STANDARD")
+        tree = dict(schema="hegel-tree/1", library_version="v2", root=dict(leaf=leaf))
+        with patch.object(Path, "read_bytes", return_value=json.dumps(tree).encode()):
+            server = worker("HEGEL_TREE", discover_prior_probe=True, tree_json_path="tree.json",
+                            library_version="v2")
+        for i in range(16):
+            result = drive(server, step(i*2, van=9., van_y=-2.1, actor=pedestrian))
+        self.assertEqual(result["route_status"], "REQUEST")
+        self.assertFalse(result["trigger_activate"])
+        self.assertIsNone(result["selected_contract_id"])
+        self.assertTrue(result["emergency_active"])
+
+    def test_stationary_vehicle_remains_solid_in_benign_twin(self):
+        vehicle = dict(kind="vehicle", gap_m=25., lateral_m=1.2, speed_mps=0.)
+        obs = TrackSObservation.from_step(step(van=None, actor=vehicle))
+        scene = arms.observation_to_scene_geometry(obs, CONFIG)
+        row = self.parity(scene)[27]
+        self.assertGreater(row.front_margin, 0.)
+        self.assertEqual((row.status, row.reason), (Feasibility.PHYSICALLY_INFEASIBLE, "benign_solid"))
+
+    def test_benign_solid_collision_excluded_from_every_pool(self):
+        box = OccluderBox(30., 35., 1.2, 3.2)
+        scene = SceneGeometry(KinematicEnvelope(v0=13.), CorridorObstacle(13.25, 14.25, -2., -.8, .4),
+                              occluder=box)
+        for test in (scene, replace(scene, occluder=None, extra_solids=(box,))):
+            for forward in (False, True):
+                bank = build_nested_delay_library(test, GRID_V2, forward=forward)
+                row = bank.evaluations[27]
+                self.assertEqual(row.contract_id, "dv0/y0.4/early")
+                self.assertGreater(row.front_margin, 0.)
+                self.assertEqual((row.status, row.reason, row.benign_utility),
+                                 (Feasibility.PHYSICALLY_INFEASIBLE, "benign_solid", 0.))
+                self.assertFalse(any(row.policy_id in pool for pool in bank.pools.values()))
+                decision = evaluate_action_consistent_trigger(bank, .85, mask=(1 << 24) | (1 << 26))
+                self.assertFalse(decision.activate)
+                self.assertIsNone(decision.contract_id)
 
     def test_pure_shift_grazing_contact_and_opening(self):
         scene = SceneGeometry(KinematicEnvelope(v0=10.), CorridorObstacle(33., 34., -.4, 3., 1.),
@@ -175,25 +286,60 @@ class PhysicsTests(unittest.TestCase):
         rows = self.parity(scene)[1:29]
         self.assertFalse(any(r.status == SAFE for r in rows))
         best = max(r.rear_margin for r in rows if r.front_margin > 0.)
-        self.assertAlmostEqual(best, -.4899579430028)
+        self.assertAlmostEqual(best, -11.32916404271222)
         options = dict(follower_tail=True, rear_mode=CONDITIONED, library_version="v2",
                        action_consistent=True)
         rejected = drive(worker(**options), msg)
         self.assertIsNone(rejected["selected_contract_id"])
         self.assertIsNone(rejected["rear_feasible"])
-        # With two more metres in front, the same tight rear admits a gentle
-        # verified preparation even though the hard-stop test still fails.
+        # The delayed follower at 1.3 s still collides two metres farther out.
+        self.assertIsNone(drive(worker(**options), step(van=25., rear=18.))["selected_contract_id"])
+        # A quicker response can preserve a 1 m buffer even when an immediate
+        # hard stop would be struck from behind.
+        options.update(follower_tail=False, follower_delay_s=.8, rear_buffer_m=1.)
         server = worker(**options)
-        gentle = drive(server, step(van=25., rear=18.))
+        msg = step(van=25., rear=18., vr=17.)
+        scene = arms.observation_to_scene_geometry(TrackSObservation.from_step(msg), server.executor.config,
+                                                   rear_mode=CONDITIONED)
+        self.assertEqual(self.parity(scene)[9].status, SAFE)
+        gentle = drive(server, msg)
         self.assertEqual(gentle["selected_contract_id"], "dv1/y0/early")
-        self.assertAlmostEqual(gentle["rear_margin_m"], .7556718100517315)
+        self.assertAlmostEqual(gentle["rear_margin_m"], .12194979073183)
         self.assertTrue(gentle["rear_feasible"])
-        self.assertEqual(gentle["hard_stop_rear_gap_m"], legacy["hard_stop_rear_gap_m"])
+        self.assertLess(gentle["hard_stop_rear_gap_m"], 0.)
         # A deteriorating rear track rechecks the owned row, even on a trigger miss.
-        unsafe = drive(server, step(1, van=25., rear=15.))
+        unsafe = drive(server, step(1, van=25., rear=15., vr=19.))
         self.assertLess(unsafe["rear_margin_m"], 0.)
         self.assertEqual(unsafe["arbitration_reason"], "rear_gap_reject")
         self.assertEqual(unsafe["phase"], "PHYSICAL_FALLBACK")
+
+    def test_committed_quintic_uses_only_remaining_suffix_at_half_second(self):
+        server = worker(action_consistent=True, library_version="v2", rear_mode=CONDITIONED,
+                        follower_delay_s=.8, rear_buffer_m=1.)
+        # Original reference, sampled every 50 ms. The constant-rate follower
+        # is still at its approach speed over this first half second.
+        for i in range(11):
+            t = i * .05
+            u = t / 1.5
+            x = 13.*t - 1.5*u**4*(2.5 - 3*u + u**2)
+            v = 13. - u**3*(10 - 15*u + 6*u**2)
+            a = -20.*u**2*(1.-u)**2
+            msg = step(i, van=32.-x, rear=18.+x-17.*t, vr=17., speed=v, accel=a)
+            row = drive(server, msg)
+            self.assertTrue(row["rear_feasible"])
+            self.assertEqual(row["selected_contract_id"], "dv1/y0/early")
+        self.assertEqual(row["phase"], "COMMITTED")
+        self.assertLess(server.executor._immediate["dv1/y0/early"].rear_margin, 0.)
+        self.assertAlmostEqual(row["rear_margin_m"], .10373582503978)
+
+    def test_suffix_only_credits_observed_braking(self):
+        cfg = replace(CONFIG, follower_delay_s=.8, rear_buffer_m=1.)
+        obs = TrackSObservation.from_step(step(32, van=32., speed=12., rear=16., vr=18.))
+        scene = arms.observation_to_scene_geometry(obs, cfg, rear_mode=CONDITIONED)
+        # At 1.6 s the early profile has ended. A missed brake cannot be
+        # credited just because its scheduled onset is now in the past.
+        self.assertLess(committed_rear_gap(scene, GRID[9], 1.6, 0.), 0.)
+        self.assertGreater(committed_rear_gap(scene, GRID[9], 1.6, 0., evidence_age=1.), 1.1)
 
     def test_continuous_follower_releases_after_one_tick(self):
         gap, speed = 18.9, 13.
@@ -214,6 +360,22 @@ class PhysicsTests(unittest.TestCase):
 
 
 class FrontChannelTests(unittest.TestCase):
+    def test_offline_and_runtime_edge_cut_match(self):
+        self.assertEqual([quantize_bp(v) for v in (-.1, .00005, .93495, 1.1)], [0, 1, 9350, 10000])
+        for invalid in (True, "0.5", float("nan"), float("inf"), -float("inf")):
+            with self.assertRaises(ValueError):
+                quantize_bp(invalid)
+            self.assertEqual(quantize_snapshot({"overlap_bp": invalid}), {})
+        self.assertEqual(quantize_bp(10**400), 10000)
+        frames = track_s_history_to_frames([step(2*i) for i in range(16)], clean_projection=True)
+        tensor = locus_features.extract_causal_locus_tensor(frames)
+        for edge, expected in ((.15005, 8500), (.06505, 9350), (.02505, 9750)):
+            tensor[-1, 0, locus_features.FEATURE_INDEX["near_occluder_edge"]] = edge
+            offline = CausalPrefixView.from_tensor(tensor).front
+            raw, _ = locus_features._bound_front_snapshot(tensor, 16)
+            self.assertEqual(offline["edge_proximity_bp"], expected)
+            self.assertEqual(quantize_snapshot(raw)["edge_proximity_bp"], expected)
+
     def test_one_van_cold_start_and_missing_derivatives(self):
         msg = step()
         front = {k: msg[k] for k in ("visible_front_tracks", "front_cues")}
@@ -272,6 +434,102 @@ class FrontChannelTests(unittest.TestCase):
         self.assertFalse(row["history_ready"] or row["trigger_activate"])
 
 
+class AuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.prep = dict(mode="PREP", dv="ANY", lat="ANY", duration="ANY", gate="STANDARD")
+        skip = dict(leaf=dict(mode="PASS"))
+        right = dict(test=dict(feature="left_clear", ge=1), no=skip, yes=dict(leaf=self.prep))
+        tree = dict(schema="hegel-tree/1", library_version="v2",
+                    root=dict(test=dict(feature="heavy", ge=1), no=skip, yes=right))
+        compiled = compile_tree(tree)
+        digest = canonical_digest(dict(schema="hc-compiled-tree/1", tree_sha256=compiled.tree_sha256,
+                                       library_version="v2", code=compiled.bytecode))
+        self.assertEqual(digest, compiled.compiled_bytecode_digest)
+        self.binding = dict(tree_sha256=compiled.tree_sha256, compiled_bytecode_digest=digest)
+        self.uid = hashlib.sha256(f"hc-leaf-uid/1:{compiled.tree_sha256}:11".encode()).hexdigest()
+        self.eligible = dict(eligible=True, n_families=4, n_towns=2)
+        self.files = {"tree.json": json.dumps(tree).encode()}
+
+    def reset(self, *, library_version="v2", **options):
+        server = arms.UnifiedPolicyWorkerServer()
+        config = dict(arm="HEGEL_TREE", tree_json_path="tree.json", library_version=library_version,
+                      **asdict(CONFIG), **options)
+        with patch.object(Path, "read_bytes", lambda path: self.files[path.name]):
+            ack = server.handle(dict(cmd="reset", episode_id="tree", mode="contingency", config=config))
+        for key, value in self.binding.items():
+            self.assertEqual(ack[key], value)
+        return server, ack
+
+    def test_tagged_v2_tree_rejects_explicit_v1_at_reset(self):
+        with self.assertRaisesRegex(ValueError, "conflicts with document tag"):
+            self.reset(library_version="v1")
+
+    def ready(self, **options):
+        server, ack = self.reset(**options)
+        for i in range(15):
+            drive(server, step(2*i, van=25.))
+        offer = server.handle(step(30, van=25.))
+        final = server.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        self.assertEqual(offer["guard_state"], final["guard_state"])
+        for receipt in (offer, final):
+            self.assertEqual((receipt["leaf_uid"], receipt["history_valid_count"]), (self.uid, 16))
+            for key in (*self.binding, "authority_mode"):
+                self.assertEqual(receipt[key], ack[key])
+        return server.executor, final
+
+    def test_unsupported_leaf_pass_and_explicit_discovery_probe(self):
+        default, row = self.ready()
+        self.assertEqual(row["authority_mode"], "CALIBRATED_GUARD")
+        self.assertEqual((row["route_status"], row["guard_state"], row["trigger_reason"]),
+                         ("UNSUPPORTED_LEAF_PASS", "INSUFFICIENT_SUPPORT", "unsupported_leaf"))
+        self.assertEqual((row["mask"], row["trigger_activate"], row["selected_contract_id"]),
+                         (0, False, None))
+        self.assertEqual(row["u_selected"], row["u_base"])
+        probe, row = self.ready(discover_prior_probe=True)
+        self.assertEqual((row["authority_mode"], row["owner_leaf"]), ("DISCOVER_PRIOR_PROBE", "11"))
+        self.assertTrue(row["trigger_activate"])
+        seal = PolicySeal("S", "a"*40, tuple((name, "0"*64) for name in PARTS))
+        self.assertNotEqual(default.bind_policy_seal(seal).digest(), probe.bind_policy_seal(seal).digest())
+
+    def test_leaf_binding_counts_and_nearest_verified_ancestor(self):
+        for key in self.binding:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "leaf support"):
+                self.reset(leaf_support={**self.binding, key: "0"*64, "leaves": {"11": self.eligible}})
+        for change in (dict(eligible=False), dict(eligible=1), dict(n_families=3), dict(n_towns=1)):
+            bank = dict(self.binding, leaves={"11": dict(self.eligible, **change)})
+            with self.subTest(change=change):
+                _, row = self.ready(leaf_support=bank)
+                self.assertEqual((row["mask"], row["guard_state"]), (0, "INSUFFICIENT_SUPPORT"))
+        for key in (self.uid, "11"):
+            _, row = self.ready(leaf_support=dict(self.binding, leaves={key: self.eligible}))
+            self.assertEqual((row["authority_mode"], row["owner_leaf"]), ("CALIBRATED_GUARD", "11"))
+        bank = dict(self.binding, leaves={}, ancestors={
+            "": dict(self.eligible, action=self.prep),
+            "1": dict(self.eligible, action=dict(self.prep, lat="ZERO"))})
+        self.files["support.json"] = json.dumps(bank).encode()
+        _, row = self.ready(leaf_support_path="support.json")
+        self.assertEqual((row["node_path"], row["owner_leaf"], row["authority_path"]), ("11", "1", "1"))
+        self.assertEqual(row["selected_contract_id"], "dv3/y0/full")
+
+    def test_learned_residual_requires_explicit_ablation(self):
+        with self.assertRaisesRegex(ValueError, "HEGEL_TREE disables learned linear residual by default"):
+            self.reset(prior_model_path="prior.json")
+        data = b'{"weights":{"speed_mps":-0.001}}'
+        self.files["prior.json"] = data
+        _, row = self.ready(prior_model_path="prior.json", allow_learned_residual=True)
+        self.assertEqual(row["prior_sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(row["guard_state"], "INSUFFICIENT_SUPPORT")
+
+    def test_action_consistency_cannot_change_comparator_identity(self):
+        for arm in sorted(set(arms.ALL_ARMS.names) - {"G6", "HEGEL_TREE"}):
+            with self.subTest(arm=arm), self.assertRaisesRegex(
+                    ValueError, "action_consistent is only valid for G6 and HEGEL_TREE"):
+                worker(arm, action_consistent=True)
+        for arm in ("B1", "B1+", "B2", "B3"):
+            self.assertEqual(drive(worker(arm), step())["trigger_reason"], "heuristic")
+        self.assertEqual(drive(worker("B5"), step(van=25.))["trigger_reason"], "earliest_feasible")
+
+
 class ExecutorTests(unittest.TestCase):
     def test_common_monitor_and_untouched_base(self):
         for speed, gap, expected in ((13., 23., False), (14., 8., False), (12.5, 23., False),
@@ -311,20 +569,23 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(r["false_safe"] + r["false_unsafe"] + r["parity_unresolved"], [])
 
     def test_tree_adapter_uses_full_bank_and_retains_owner(self):
-        # Supply only the optional compiler/runtime boundary before the streams merge.
-        # Real sensor projections, verifier rows, triggers and recovery run unchanged.
+        # Control the routed request while exercising the real verifier and recovery.
         runtime, ownership = Mock(), Mock(can_start=True)
         runtime.quantize_snapshot.side_effect = lambda raw: {k: round(v) for k, v in raw.items()}
         runtime.route.return_value = SimpleNamespace(path="1", mask=1 << 19, gamma_b_bp=500,
                                                      gamma_d_bp=500, status="REQUEST")
         ownership.update.side_effect = lambda phase, path: None if phase == "BASE" else "1"
+        root = dict(test=dict(feature="heavy", ge=1), no=dict(leaf=dict(mode="PASS")),
+                    yes=dict(leaf=dict(mode="PREP", dv="FIRM", lat="AWAY", duration="FULL", gate="STANDARD")))
+        compiled = compile_tree(dict(schema="hegel-tree/1", library_version="v2", root=root))
         tree = SimpleNamespace(runtime=runtime, ownership=ownership, file_sha256="b"*64,
-                               compiled=SimpleNamespace(library_version="v2", tree_sha256="a"*64))
+                               compiled=compiled)
         with patch.object(arms, "_TreePolicy", return_value=tree):
-            server = worker("HEGEL_TREE", tree_json_path="tree.json")
+            server = worker("HEGEL_TREE", tree_json_path="tree.json", discover_prior_probe=True,
+                            library_version="v2")
         for i in range(16):
             row = drive(server, step(2*i, van=25.))
-        self.assertEqual(row["tree_sha256"], "a"*64)
+        self.assertEqual(row["tree_sha256"], compiled.tree_sha256)
         self.assertEqual((row["owner_leaf"], row["node_path"], row["route_status"]), ("1", "1", "REQUEST"))
         self.assertEqual(row["selected_contract_id"], GRID_V2[20].contract_id)
         raw = runtime.quantize_snapshot.call_args.args[0]
@@ -358,7 +619,7 @@ class ExecutorTests(unittest.TestCase):
                 dict(kind="vehicle", gap_m=19., speed_mps=21.)]
         msg = make_step(0, msg["ego"], msg["visible_front_tracks"], rear, [],
                         msg["route_waypoints_local"], msg["front_cues"])
-        result = drive(worker("Bforward", rear_mode=CONDITIONED, action_consistent=True), msg)
+        result = drive(worker("Bforward", rear_mode=CONDITIONED), msg)
         self.assertFalse(result["trigger_activate"])
         self.assertEqual(result["u_selected"], result["u_base"])
         self.assertEqual(result["false_safe"] + result["false_unsafe"], [])

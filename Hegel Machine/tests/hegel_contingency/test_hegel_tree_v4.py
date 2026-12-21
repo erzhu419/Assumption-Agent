@@ -8,23 +8,30 @@ from time import perf_counter_ns
 import unittest
 from unittest.mock import patch
 
+from hegel_contingency import continuation_bank
+from hegel_contingency.certification import REGIMES, PairedEpisodeOutcome, certify_composed_policy
 from hegel_contingency.conflict import ConflictWorld, detect_joint_conflict, rank_predicate_splits
 from hegel_contingency.guard import ManeuverPhase, SupportSample
 from hegel_contingency.lattice import GRID
-from hegel_contingency.receipts import canonical_digest
+from hegel_contingency.receipts import EpisodeCouplingOutcome, canonical_digest
 from hegel_contingency.seal import PARTS, PolicySeal
 from hegel_contingency.tree_compile import (
-    GRID24, GRID28, PASS, action_masks, apply_patch, compile_tree,
+    GRID24, GRID28, PASS, action_masks, apply_patch, compile_tree, compiled_bytecode_digest,
 )
-from hegel_contingency.tree_guard import LeafSupportStatus, calibrate_radii, fit_leaf_guards
+from hegel_contingency.tree_guard import (
+    LeafGuardSample, LeafSupportStatus, TreeGuardTable, calibrate_radii, fit_leaf_guards,
+)
 from hegel_contingency.tree_promotion import (
     DevEpisodeOutcome, PromotionStatus, compute_aulc, evaluate_dev_promotion,
+    evaluate_engineering_screen, evaluate_release_certification, frozen_b5_rescue_ids,
 )
 from hegel_contingency.tree_provenance import (
-    TreeExecutionSeal, TreePathReceipt, TreeProvenanceSeal, compute_source_manifest, summarize_smoke,
+    TreeExecutionSeal, TreePathReceipt, TreeProvenanceSeal, audit_cold_start,
+    canonical_leaf_uid, compute_source_manifest, summarize_smoke, verify_tree_path_receipt,
 )
 from hegel_contingency.tree_revision import (
-    ContinuationWorld, ResidualClass, diagnose_leaf_residuals,
+    CONTINUATION_BANK_V1, CONTINUATION_BANK_V2, ContinuationWorld, ResidualClass,
+    diagnose_leaf_residuals,
 )
 from hegel_contingency.tree_runtime import ManeuverOwnershipTracker, quantize_snapshot, route
 from hegel_contingency.tree_schema import (
@@ -51,6 +58,19 @@ def full_depth():
     for i, name in enumerate(("heavy", "emerged", "left_clear")):
         tree = revise(tree, split(tree, "1" * i, name))
     return compile_tree(tree)
+
+
+def history_ticks(count=31):
+    """20 Hz decisions, each with a fresh front view and a 10 Hz rolling history."""
+    ticks = []
+    for i in range(count):
+        stamp = i * 50_000_000
+        packet = dict(sensor="front", capture_ns=stamp, arrival_ns=stamp, digest=EVIDENCE)
+        receipt = dict(prior_sha256=None, history_valid_count=min(16, i // 2 + 1),
+                       history_ready=i >= 30, trigger_activate=False)
+        ticks.append(dict(observation=dict(decision_ns=stamp, packets=[packet]),
+                          frame=i, receipt=receipt))
+    return ticks
 
 
 class ReferenceCases(unittest.TestCase):
@@ -143,13 +163,11 @@ class ReferenceCases(unittest.TestCase):
         self.assertEqual(c.bytecode_sha256, canonical_digest(c.bytecode))
 
     def test_summary(self):
-        control = {"brake": 0}
-        ticks = [dict(observation=dict(decision_ns=i * 50_000_000), frame=i, applied_frame=i + 1,
-                      receipt=dict(u_base=control, u_applied=control, prior_sha256=None))
-                 for i in range(40)]
+        ticks = history_ticks(40)
         run = dict(prior_sha256=None, decisions=ticks, timeline=dict(launch_frame=19))
         info = summarize_smoke(dict(status="PASS", arm="G6", run=run))
         self.assertEqual(info["first_full_clock_frame"], 30)
+        self.assertEqual(info["first_history_ready_frame"], 30)
         self.assertEqual(info["flags"], ["launch_before_full_history", "no_G6_video_file"])
         self.assertIn("failed_attempt", summarize_smoke(dict(status="FAIL"))["flags"])
 
@@ -215,6 +233,35 @@ class CompilerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_tree(tagged, library_version="v3")
 
+    def test_compiled_identity_and_explicit_version_mismatch(self):
+        action = dict(PREP, dv="ANY", lat="ANY", duration="ANY")
+        tree = dict(EMPTY_TREE, root={"leaf": action})
+        for version, mask in (("v1", 0xffffff), ("v2", 0xfffffff)):
+            compiled = compile_tree(tree, library_version=version)
+            self.assertEqual(route(compiled, {}).mask, mask)
+            expected = canonical_digest(dict(schema="hc-compiled-tree/1",
+                                             tree_sha256=tree_digest(tree), library_version=version,
+                                             code=[list(row) for row in compiled.bytecode]))
+            self.assertEqual(compiled_bytecode_digest(tree, library_version=version), expected)
+            self.assertEqual(compiled.compiled_bytecode_digest, expected)
+        for doc in (tree, EMPTY_TREE):  # PASS has identical code in both versions.
+            self.assertNotEqual(compiled_bytecode_digest(doc),
+                                compiled_bytecode_digest(doc, library_version="v2"))
+        tagged = dict(tree, library_version="v2")
+        self.assertEqual(compiled_bytecode_digest(tagged),
+                         compiled_bytecode_digest(tagged, library_version="v2"))
+        for fn in (validate_tree, compile_tree, compiled_bytecode_digest):
+            with self.assertRaises(ValueError):
+                fn(tagged, library_version="v1")
+            with self.assertRaises(ValueError):
+                fn(dict(tree, library_version="v1"), library_version="v2")
+        with self.assertRaises(ValueError):
+            revise(EMPTY_TREE, dict(split(), library_version="v2"), library_version="v1")
+        priority = revise(EMPTY_TREE, split(feature="priority_bp", ge=5000))
+        for options in (dict(offline=True), dict(allow_priority=False)):
+            with self.assertRaises(ValueError):
+                compiled_bytecode_digest(priority, **options)
+
     def test_v2_proposal_cannot_widen_a_sibling_mask(self):
         any_speed = dict(PREP, dv="ANY")
         parent = revise(EMPTY_TREE, dict(split(), yes=any_speed))
@@ -247,10 +294,38 @@ class CompilerTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_basis_points_match_offline_at_half_ties_and_edges(self):
+        from hegel_contingency.offline_synthesis import _quantize_front
+        for feature in ("edge_proximity_bp", "overlap_bp", "vop500_bp", "priority_bp"):
+            for value, expected in ((.935, 9350), (.93495, 9350), (1 / 32, 313),
+                                    (-1e-8, 0), (1.01, 10000)):
+                self.assertEqual(quantize_snapshot({feature: value}), {feature: expected})
+        c = compile_tree(revise(EMPTY_TREE, split(feature="edge_proximity_bp", ge=9350)))
+        for edge in (.065, .06505):
+            offline = _quantize_front({"near_occluder_edge": edge})
+            self.assertEqual(offline, {"edge_proximity_bp": 9350})
+            live = quantize_snapshot({"edge_proximity_bp": 1 - edge})
+            self.assertEqual(live, offline)
+            self.assertEqual(route(c, live, 1).path, "1")
+
     def test_edge_complement_has_one_rounding_step(self):
         for edge, cut in ((.15005, 8500), (.06505, 9350), (.02505, 9750)):
             self.assertEqual(quantize_snapshot({"near_occluder_edge": edge}),
                              {"edge_proximity_bp": cut})
+
+    def test_translated_locus_uses_the_same_raw_complement_in_both_paths(self):
+        from hegel_contingency.locus_features import (
+            DetectionBox, FrameDetections, extract_bound_front_snapshot,
+        )
+        from hegel_contingency.offline_synthesis import CausalPrefixView
+
+        boxes = [DetectionBox(.52, .25, .58, .85, "vru"),
+                 DetectionBox(.1, .3, .48495, .7, "heavy_occluder")]
+        frames = [FrameDetections(i, boxes) for i in range(16)]
+        raw, _ = extract_bound_front_snapshot(frames)
+        self.assertEqual(raw["edge_proximity_bp"], 1 - ((.52 + .58) / 2 - .48495))
+        self.assertEqual(quantize_snapshot(raw), CausalPrefixView.from_frames(frames).front)
+        self.assertEqual(quantize_snapshot(raw)["edge_proximity_bp"], 9350)
 
     def test_exact_rounding_and_unavailable_inputs(self):
         raw = dict(is_heavy_occluder=1, near_occluder_edge=.125, overlap_bp=1 / 32,
@@ -259,9 +334,9 @@ class RuntimeTests(unittest.TestCase):
                    vop500_bp={"value": .5, "stale": True}, town_id=5)
         # .0005 is slightly above the half tie in binary64. Scaling first loses this.
         self.assertEqual(quantize_snapshot(raw), dict(heavy=1, edge_proximity_bp=8750,
-                         overlap_bp=312, priority_bp=938, expansion_milli=1, rear_ref_mm=-62))
+                         overlap_bp=313, priority_bp=938, expansion_milli=1, rear_ref_mm=-62))
         c = compile_tree(revise(EMPTY_TREE, split(feature="priority_bp", ge=5000)))
-        for value in (None, True, nan, inf, -1e-8, 1.01, "1", {"value": 1., "fresh": False},
+        for value in (None, True, nan, inf, "1", {"value": 1., "fresh": False},
                       {"value": .7, "valid": False}, {"stale": True, "value": 1.}):
             self.assertEqual(route(c, quantize_snapshot({"priority_bp": value})).status, "UNKNOWN")
 
@@ -312,6 +387,10 @@ class RuntimeTests(unittest.TestCase):
 
 class EvidenceTests(unittest.TestCase):
     @staticmethod
+    def diagnose(path, rows, **kwargs):
+        return diagnose_leaf_residuals(path, rows, policy_universe=frozenset("abc"), **kwargs)
+
+    @staticmethod
     def world(name, feasible, rear, **kwargs):
         states = {p: "FEASIBLE" if p in feasible else "INFEASIBLE" for p in "abc"}
         return ContinuationWorld(name, "root-" + name, "anchor", {p: 0. for p in feasible},
@@ -329,7 +408,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(result.unresolved_policies, {"a"})
             self.assertFalse(result.joint_conflict or result.witness_world_ids or result.pairwise_edges)
             self.assertEqual(rank_predicate_splits(rows)[0].gain, 0.)
-            self.assertIsNone(diagnose_leaf_residuals("1", rows).residual_class)
+            self.assertIsNone(self.diagnose("1", rows).residual_class)
         self.assertEqual(detect_joint_conflict([a, b]).conflict_status, "CONFLICT")
         with self.assertRaises(ValueError):
             replace(a, policy_states={"a": "MAYBE"})
@@ -346,37 +425,36 @@ class EvidenceTests(unittest.TestCase):
     def test_a_shared_action_requires_a_strict_improvement(self):
         a = self.world("1", "ab", -1, target_loss=1.)
         b = self.world("2", "bc", 0, target_loss=0.)
-        result = diagnose_leaf_residuals("01", [a, b])
+        result = self.diagnose("01", [a, b])
         self.assertEqual(result.residual_class, ResidualClass.CLASS_A_REPLACE)
         self.assertEqual(result.replacement_policy, "b")
         tied = replace(a, target_loss=0.)
-        self.assertIsNone(diagnose_leaf_residuals("01", [tied, b]).residual_class)
+        self.assertIsNone(self.diagnose("01", [tied, b]).residual_class)
 
     def test_b_requires_positive_observable_gain(self):
         a = self.world("1", "a", -1)
         b = self.world("2", "b", 0)
-        result = diagnose_leaf_residuals("", [a, b])
+        result = self.diagnose("", [a, b])
         self.assertEqual(result.residual_class, ResidualClass.CLASS_B_SPLIT)
         self.assertEqual(result.best_split.predicate, "rear_ref_mm>=0")
         self.assertGreater(result.best_split.gain, 0)
         # Different snapshots within one bin are neither legal splits nor twins.
         for features in ({"rear_ref_mm": -2}, {}):
-            self.assertIsNone(diagnose_leaf_residuals("", [a, replace(b, features=features)])
-                              .residual_class)
+            self.assertIsNone(self.diagnose("", [a, replace(b, features=features)]).residual_class)
         with self.assertRaises(ValueError):
             replace(b, features={"heavy": 2})
 
     def test_c_indistinguishable_worlds(self):
         a, b = self.world("1", "a", 0), self.world("2", "b", 0)
         for rows in ([a, b], [replace(w, features=None, twin_id="identical") for w in (a, b)]):
-            result = diagnose_leaf_residuals("00", rows)
+            result = self.diagnose("00", rows)
             self.assertEqual(result.residual_class, ResidualClass.CLASS_C_INFO_LIMIT)
             self.assertEqual(result.witness_world_ids, ("1", "2"))
             self.assertIsNone(result.best_split)
 
     def test_c_joint_twin_conflict_with_no_pairwise_edge(self):
         rows = [self.world(str(i), actions, 1000) for i, actions in enumerate(("ab", "ac", "bc"))]
-        diagnosis = diagnose_leaf_residuals("1", rows)
+        diagnosis = self.diagnose("1", rows)
         self.assertTrue(diagnosis.conflict.higher_order_only)
         self.assertEqual(diagnosis.residual_class, ResidualClass.CLASS_C_INFO_LIMIT)
         self.assertEqual(diagnosis.witness_world_ids, ("0", "1", "2"))
@@ -384,22 +462,168 @@ class EvidenceTests(unittest.TestCase):
     def test_d_verified_library_exhaustion_only(self):
         failed = self.world("1", "", 0)
         rows = [failed, self.world("2", "a", 1)]
-        diagnosis = diagnose_leaf_residuals("1", rows)
+        diagnosis = self.diagnose("1", rows)
         self.assertEqual(diagnosis.residual_class, ResidualClass.CLASS_D_LIBRARY_LIMIT)
         self.assertFalse(diagnosis.v2_resolves)
-        self.assertTrue(diagnose_leaf_residuals("1", rows, v2_feasible_worlds={"1"}).v2_resolves)
+        self.assertTrue(self.diagnose("1", rows, v2_feasible_worlds={"1"}).v2_resolves)
         uncertain = replace(failed, policy_states=dict(failed.policy_states, a="UNTESTED"))
-        self.assertIsNone(diagnose_leaf_residuals("1", [uncertain]).residual_class)
+        self.assertIsNone(self.diagnose("1", [uncertain]).residual_class)
+
+    def test_omitted_arms_never_prove_exhaustion(self):
+        w = ContinuationWorld("w", "r", "g", {"PASS": 1}, frozenset(), {},
+                              {"PASS": "INFEASIBLE"})
+        diagnosis = diagnose_leaf_residuals("", [w])
+        self.assertIsNone(diagnosis.residual_class)
+        result = detect_joint_conflict([w], policy_universe=CONTINUATION_BANK_V2)
+        self.assertEqual(diagnosis.conflict, result)
+        self.assertEqual(result.conflict_status, "INCOMPLETE_EVIDENCE")
+        self.assertFalse(result.joint_conflict)
+        self.assertEqual(result.untested_policies, CONTINUATION_BANK_V2 - {"PASS"})
+        self.assertEqual(len(result.untested_policies), 6)
+        other = replace(w, world_id="x", policy_states=dict.fromkeys(
+            CONTINUATION_BANK_V2, "INFEASIBLE"))
+        self.assertEqual(diagnose_leaf_residuals("", [other, w]).conflict.untested_policies,
+                         result.untested_policies)
+        with self.assertRaises(ValueError):
+            diagnose_leaf_residuals("", [w], policy_universe=frozenset())
+
+    def test_every_arm_verified_infeasible_without_losses(self):
+        self.assertEqual(CONTINUATION_BANK_V2, frozenset(continuation_bank.CONTINUATION_BANK))
+        for version, bank in (("v2", CONTINUATION_BANK_V2), ("v1", CONTINUATION_BANK_V1)):
+            states = dict.fromkeys(bank, "INFEASIBLE")
+            world = ContinuationWorld("w", "r", "g", {}, frozenset(), {}, states)
+            conflict = detect_joint_conflict([world], policy_universe=bank)
+            self.assertEqual(conflict.conflict_status, "CONFLICT")
+            self.assertTrue(conflict.joint_conflict)
+            self.assertEqual(conflict.joint_intersection, frozenset())
+            self.assertFalse(conflict.untested_policies)
+            result = diagnose_leaf_residuals("", [world], library_version=version)
+            self.assertEqual(result.residual_class, ResidualClass.CLASS_D_LIBRARY_LIMIT)
+            self.assertEqual(result.witness_world_ids, ("w",))
+        # The six V1 failures say nothing about the seventh, pure lateral arm.
+        partial = diagnose_leaf_residuals("", [world])
+        self.assertIsNone(partial.residual_class)
+        self.assertEqual(partial.conflict.untested_policies, {"PURE_LAT_AWAY_EARLY"})
+
+    def test_unacceptable_can_still_be_physically_feasible(self):
+        states = dict.fromkeys(CONTINUATION_BANK_V2, "INFEASIBLE")
+        states["PASS"] = "FEASIBLE"
+        w = ContinuationWorld("w", "r", "g", {"PASS": 0.}, frozenset(), {}, states,
+                              target_loss=1.)
+        diagnosis = diagnose_leaf_residuals("", [w])
+        self.assertEqual(w.feasible_policies, {"PASS"})
+        self.assertEqual(diagnosis.conflict.minimax_regret, 0.)
+        self.assertFalse(diagnosis.conflict.joint_intersection)
+        self.assertIsNone(diagnosis.residual_class)
+        self.assertIsNone(diagnosis.replacement_policy)
+
+    def test_sealed_and_unverified_witnesses_cannot_influence_revisions(self):
+        a, b = self.world("a", "a", -1), self.world("b", "b", 1)
+        for fields in (dict(partition="confirmation"), dict(partition="selection"),
+                       dict(partition=None), dict(regime="T"), dict(regime="unverified")):
+            with self.assertRaisesRegex(ValueError, "SEALED_WITNESS_VIOLATION"):
+                self.diagnose("", [a, replace(b, **fields)])
+        with self.assertRaisesRegex(ValueError, "expected records"):
+            continuation_bank.ContinuationWorld("w", "r", 0, EVIDENCE, "g", {}, {})
+        # A projection without provenance is rejected even before classifying its unknowns.
+        bank = ConflictWorld("w", "r", "g", {}, frozenset(), {}, {"PASS": "UNTESTED"})
+        with self.assertRaisesRegex(ValueError, "SEALED_WITNESS_VIOLATION"):
+            diagnose_leaf_residuals("", [bank])
+
+    def test_foreign_continuation_records_and_discover_metadata(self):
+        def bank(arms):
+            records = {p: continuation_bank.ContinuationRecord(
+                "w", "r", 0, EVIDENCE, p, "INFEASIBLE") for p in arms}
+            return continuation_bank.ContinuationWorld("w", "r", 0, EVIDENCE, "g", {}, records,
+                                                       partition="discover", regime="E_R")
+
+        partial = diagnose_leaf_residuals("", [bank(["PASS"])])
+        self.assertIsNone(partial.residual_class)
+        self.assertEqual(partial.conflict.conflict_status, "INCOMPLETE_EVIDENCE")
+        complete = bank(CONTINUATION_BANK_V2)
+        result = diagnose_leaf_residuals("", [complete])
+        self.assertEqual(result.residual_class, ResidualClass.CLASS_D_LIBRARY_LIMIT)
+        self.assertEqual(result.regimes, ("E_R",))
+        self.assertEqual(result.evidence_digest, canonical_digest((
+            "discover", ["E_R"], "", "CLASS_D_LIBRARY_LIMIT", ("w",), None)))
+        self.assertEqual(diagnose_leaf_residuals("", [complete.to_revision_world()]), result)
+        for fields in (dict(partition="confirmation"), dict(regime="T")):
+            with self.assertRaises(ValueError):
+                replace(complete, **fields)
+            with self.assertRaisesRegex(ValueError, "SEALED_WITNESS_VIOLATION"):
+                diagnose_leaf_residuals("", [replace(complete.to_revision_world(), **fields)])
+
+    def test_evidence_digest_is_canonical_and_binds_the_split(self):
+        a = self.world("a", "a", -1, regime="R")
+        b = self.world("b", "b", 1, regime="N")
+        result = self.diagnose("1", [a, b])
+        self.assertEqual((result.partition, result.regimes), ("discover", ("N", "R")))
+        self.assertEqual(result.best_split.gain, inf)
+        self.assertEqual(result.evidence_digest, self.diagnose("1", [b, a]).evidence_digest)
+        for path, rows in (("0", [a, b]), ("1", [a, replace(b, regime="E")]),
+                           ("1", [a, replace(b, world_id="c")]),
+                           ("1", [replace(a, features={"heavy": 0}),
+                                  replace(b, features={"heavy": 1})])):
+            self.assertNotEqual(result.evidence_digest, self.diagnose(path, rows).evidence_digest)
+        with self.assertRaises(ValueError):
+            replace(result, evidence_digest="0" * 64)
 
 
 class LeafGuardTests(unittest.TestCase):
     def setUp(self):
+        self.compiled = full_depth()
         self.samples = [SupportSample(str(i), ("front",), "10", (float(i),)) for i in range(4)]
         self.towns = {"0": "A", "1": "B", "2": "A", "3": "B"}
 
     def fit(self, samples, **kwargs):
-        return fit_leaf_guards(samples, training_roots=self.towns, root_to_town=self.towns,
-                               **kwargs)["10"]
+        return fit_leaf_guards(samples, compiled=self.compiled, training_roots=self.towns,
+                               root_to_town=self.towns, **kwargs)["10"]
+
+    def test_scenario_variants_are_not_independent_corridors(self):
+        records = [dict(root_id=str(i), category=("front",), region_id="10", point=(i,),
+                        family_uid=f"corridor-{i % 2}") for i in range(4)]
+        for samples in (records, [LeafGuardSample(**r) for r in records]):
+            entry = self.fit(samples, min_roots=1, min_towns=1)
+            self.assertEqual((entry.n_families, entry.n_towns), (2, 2))
+            self.assertEqual(entry.n_independent_roots, 2)
+            self.assertFalse(entry.eligible)
+            self.assertIsNone(entry.region)
+        for uid in ("", None, " "):
+            with self.assertRaises(ValueError):
+                self.fit([dict(records[0], family_uid=uid), *records[1:]])
+        with self.assertRaises(ValueError):
+            self.fit([*records, dict(records[0], family_uid="other")])
+
+    def test_family_weighted_fit_and_disjoint_calibration(self):
+        samples = [LeafGuardSample(str(i), ("front",), "10", (i,), f"c{i}") for i in range(4)]
+        self.towns["4"] = "A"
+        entry = self.fit([*samples, replace(samples[0], root_id="4")])
+        self.assertTrue(entry.eligible)
+        self.assertEqual(entry.region.independent_roots, 4)
+        self.assertEqual(tuple(entry.region.center), (1.5,))
+        with self.assertRaisesRegex(ValueError, "families"):
+            calibrate_radii(entry, [replace(samples[0], root_id="5")], calibration_roots={"5"})
+        self.towns = dict.fromkeys(self.towns, "A")
+        self.assertFalse(self.fit(samples, min_towns=1).eligible)
+
+    def test_guard_table_bound_to_tree_code_and_terminal_path(self):
+        options = dict(training_roots=self.towns, root_to_town=self.towns)
+        tree = revise(EMPTY_TREE, split())
+        tree = revise(tree, split(tree, "1", "emerged"))
+        compiled = compile_tree(tree)
+        table = fit_leaf_guards(self.samples, compiled=compiled, **options)
+        self.assertIsInstance(table, TreeGuardTable)
+        table.verify(compiled)
+        for report in (table, table["10"]):
+            self.assertEqual(report.tree_sha256, tree_digest(tree))
+            self.assertEqual(report.compiled_bytecode_digest, compiled_bytecode_digest(tree))
+        self.assertEqual(table["10"].leaf_uid, canonical_leaf_uid(tree_digest(tree), "10"))
+        for other in (self.compiled, compile_tree(tree, library_version="v2"),
+                      replace(compiled, bytecode=compiled.bytecode[:-1])):
+            with self.assertRaises(ValueError):
+                table.verify(other)
+        with self.assertRaises(ValueError):
+            self.fit([replace(self.samples[0], region_id="1")])
 
     def test_sparse_roots_and_towns(self):
         sparse = self.fit(self.samples[:3] * 5)
@@ -441,6 +665,7 @@ class PromotionTests(unittest.TestCase):
         self.b0 = [DevEpisodeOutcome(k, "root-" + k, regime, regime != "E")
                    for k, regime in zip("123nr", ("E", "E", "E", "N", "R"))]
         self.parent = [replace(self.b0[0], safe=True), *self.b0[1:]]
+        self.b5 = [replace(e, safe=True) if e.episode_id in {"1", "3"} else e for e in self.b0]
         self.candidate = self.parent.copy()
         self.candidate[1] = replace(self.parent[1], safe=True)
         self.candidate[3] = replace(self.parent[3], burden=.05)
@@ -448,6 +673,49 @@ class PromotionTests(unittest.TestCase):
 
     def evaluate(self, **kwargs):
         return evaluate_dev_promotion(self.parent, self.candidate, self.b0, **(self.options | kwargs))
+
+    def test_frozen_b5_is_derived_and_checked_before_candidate_comparison(self):
+        ids = frozen_b5_rescue_ids(iter(self.b0), iter(reversed(self.b5)))
+        self.assertIsInstance(ids, frozenset)
+        self.assertEqual(ids, {"1", "3"})
+        result = self.evaluate(b5_rescue_ids=None, b5_outcomes=iter(self.b5))
+        self.assertEqual(result, self.evaluate(b5_outcomes=self.b5))
+        self.assertEqual(result.b5_retention, .5)
+        for bad in (set(), {"1"}, {"1", "2", "3"}, {"missing"}):
+            with self.assertRaises(ValueError):
+                self.evaluate(b5_outcomes=self.b5, b5_rescue_ids=bad)
+        with self.assertRaises(ValueError):
+            self.evaluate(b5_rescue_ids={"missing"})
+        for panel in (self.b5[:-1], self.b5 + [self.b5[0]],
+                      [replace(self.b5[0], root_id="other"), *self.b5[1:]],
+                      [replace(self.b5[0], regime="R"), *self.b5[1:]]):
+            with self.assertRaises(ValueError):
+                self.evaluate(b5_outcomes=panel)
+            with self.assertRaises(ValueError):
+                frozen_b5_rescue_ids(self.b0, panel)
+
+    def test_incomplete_candidate_cannot_inflate_retention_or_earn_admission(self):
+        self.candidate.pop(2)  # Omit the B5 rescue that the candidate did not retain.
+        for kwargs in ({}, dict(b5_outcomes=self.b5, b5_rescue_ids=None)):
+            result = self.evaluate(**kwargs)
+            self.assertEqual(result.status, PromotionStatus.REJECTED)
+            self.assertFalse(result.panel_complete)
+            self.assertIn("incomplete_panel", result.failed_gates)
+            self.assertEqual(result.b5_rescue_ids, {"1", "3"})
+            self.assertEqual(result.retained_b5_rescue_ids, {"1"})
+            self.assertEqual(result.b5_retention, .5)
+            self.assertEqual(result.safety_score(), -inf)
+        self.candidate.clear()
+        result = self.evaluate()
+        self.assertEqual((result.status, result.b5_retention), (PromotionStatus.REJECTED, 0.))
+
+    def test_unverified_or_harmful_b5_trials_cannot_earn_rescue_credit(self):
+        self.b5[0] = replace(self.b5[0], protected_harm=True)
+        self.b5[2] = replace(self.b5[2], verified=False)
+        self.assertEqual(frozen_b5_rescue_ids(self.b0, self.b5), frozenset())
+        result = self.evaluate(b5_rescue_ids=None, b5_outcomes=self.b5)
+        self.assertEqual(result.status, PromotionStatus.REJECTED)
+        self.assertIn("incomplete_panel", result.failed_gates)
 
     def test_two_ledgers_and_frozen_denominator(self):
         result = self.evaluate()
@@ -468,7 +736,9 @@ class PromotionTests(unittest.TestCase):
 
     def test_gates_and_panel_pairing(self):
         self.assertEqual(self.evaluate(support_ok=False).status, PromotionStatus.REJECTED)
-        self.assertIn("panel_complete", self.evaluate(panel_complete=False).failed_gates)
+        incomplete = self.evaluate(panel_complete=False)
+        self.assertIn("incomplete_panel", incomplete.failed_gates)
+        self.assertEqual(incomplete.status, PromotionStatus.REJECTED)
         self.assertIn("delta_c_n", self.evaluate(eps_n=.049).failed_gates)
         self.candidate[4] = replace(self.parent[4], burden=.051)
         self.assertIn("delta_c_r", self.evaluate().failed_gates)
@@ -477,6 +747,8 @@ class PromotionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate(b5_rescue_ids={"n"})
         self.candidate.pop()
+        self.assertEqual(self.evaluate().status, PromotionStatus.REJECTED)
+        self.candidate[0] = replace(self.candidate[0], episode_id="outside")
         with self.assertRaises(ValueError):
             self.evaluate()
 
@@ -494,7 +766,7 @@ class PromotionTests(unittest.TestCase):
         self.candidate[2] = replace(self.b0[2], protected_harm=True, verified=False)
         result = self.evaluate()
         self.assertEqual(result.new_protected_harm, 1)
-        self.assertIn("panel_complete", result.failed_gates)
+        self.assertIn("incomplete_panel", result.failed_gates)
         self.assertEqual(result.safety_score(), -inf)
 
     def test_missing_regime_and_inherited_b0_harm(self):
@@ -511,6 +783,72 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual(result.vs_b0.protected_harms, {"r"})
         self.assertIn("b0_protected_harm", result.failed_gates)
         self.assertEqual(result.safety_score(), -inf)
+
+    def screen_panel(self):
+        selection = [DevEpisodeOutcome("s-" + r, "selection", r, True) for r in ("E", "N", "R")]
+        b0 = [DevEpisodeOutcome("c-" + r, "confirmation", r, r != "E") for r in REGIMES]
+        candidate = [replace(e, safe=True) for e in b0]
+        return dict(dev_entry=self.evaluate(b5_outcomes=self.b5), selection_outcomes=selection,
+                    confirmation_outcomes=candidate, b0_confirm=b0, b5_confirm=candidate)
+
+    def test_engineering_screen_requires_independent_complete_panels(self):
+        panel = self.screen_panel()
+        self.assertEqual(evaluate_engineering_screen(**panel),
+                         PromotionStatus.PASSED_ENGINEERING_SCREEN)
+        selection, candidate = panel["selection_outcomes"], panel["confirmation_outcomes"]
+        for changes in (
+                dict(dev_entry=self.evaluate(panel_complete=False)),
+                dict(selection_outcomes=selection[:-1]),
+                dict(selection_outcomes=[replace(s, root_id=root) for s, root in
+                                         zip(selection, ("root-1", "s", "s"))]),
+                dict(selection_outcomes=[replace(s, root_id="confirmation") for s in selection]),
+                dict(confirmation_outcomes=candidate[:-1]),
+                dict(b5_confirm=candidate[:-1]),
+                dict(confirmation_outcomes=panel["b0_confirm"]),
+                dict(confirmation_outcomes=[replace(e, verified=e.regime != "E") for e in candidate]),
+                dict(confirmation_outcomes=[replace(e, protected_harm=e.regime == "T")
+                                            for e in candidate]),
+                dict(confirmation_outcomes=[replace(e, safe=e.regime != "N") for e in candidate]),
+                dict(confirmation_outcomes=[replace(e, burden=.06) for e in candidate])):
+            with self.subTest(changes=changes.keys()):
+                self.assertEqual(evaluate_engineering_screen(**(panel | changes)),
+                                 PromotionStatus.REJECTED)
+
+    def test_engineering_screen_cannot_mask_lost_b5_rescues(self):
+        panel = self.screen_panel()
+        extra = [DevEpisodeOutcome(str(i), "other", "E", True) for i in range(4)]
+        tail = DevEpisodeOutcome("tail", "other", "T", True)
+        panel["b0_confirm"] += [replace(e, safe=False) for e in [*extra, tail]]
+        panel["b5_confirm"] = [*panel["b5_confirm"], *extra, tail]
+        panel["confirmation_outcomes"] = [*panel["confirmation_outcomes"], *extra,
+                                          replace(tail, safe=False)]
+        # Overall retention is 5/6, but the T rescue was lost.
+        self.assertEqual(evaluate_engineering_screen(**panel), PromotionStatus.REJECTED)
+        panel["confirmation_outcomes"][-1] = tail
+        self.assertEqual(evaluate_engineering_screen(**panel),
+                         PromotionStatus.PASSED_ENGINEERING_SCREEN)
+
+    def test_release_requires_the_screen_and_an_approved_independent_certificate(self):
+        screen = evaluate_engineering_screen(**self.screen_panel())
+        seal = PolicySeal("S", "1" * 40, tuple((name, EVIDENCE) for name in PARTS))
+        coupled = EpisodeCouplingOutcome(True, True, 0, None, "applied_divergence")
+        trials = [PairedEpisodeOutcome(f"{r}-{i}", f"release-{i}", r, r != "E",
+                                       True, r == "E", coupled)
+                  for r in REGIMES for i in range(60)]
+        limits = dict.fromkeys(REGIMES, .05)
+        certificate = certify_composed_policy(seal, trials, delta_by_regime=limits)
+        self.assertTrue(certificate.approved, certificate.failed_gates)
+        self.assertEqual(evaluate_release_certification(screen, certificate),
+                         PromotionStatus.CERTIFIED_WITHIN_SCOPE)
+        for status in (PromotionStatus.ADMITTED_FOR_DEV, PromotionStatus.REJECTED):
+            self.assertEqual(evaluate_release_certification(status, certificate),
+                             PromotionStatus.REJECTED)
+        failed = certify_composed_policy(seal, [e for e in trials if e.regime != "T"],
+                                         delta_by_regime=limits)
+        self.assertIn("T:missing", failed.failed_gates)
+        for invalid in (None, {"approved": True}, failed, replace(failed, approved=True),
+                        replace(certificate, regime_reports={})):
+            self.assertEqual(evaluate_release_certification(screen, invalid), PromotionStatus.REJECTED)
 
     def test_aulc_uneven_budget(self):
         points = [(0., 0.), (2., 1.), (8., .5)]
@@ -543,6 +881,122 @@ class ProvenanceTests(unittest.TestCase):
         self.assertNotEqual(changed.bind(policy).digest(), bound.digest())
         with self.assertRaises(ValueError):
             TreeExecutionSeal.create(self.compiled, tree=EMPTY_TREE, **self.parts)
+
+    def test_seal_freezes_library_even_when_masks_are_identical(self):
+        first = TreeExecutionSeal.create(self.compiled, **self.parts)
+        v2 = compile_tree(self.tree, library_version="v2")
+        second = TreeExecutionSeal.create(v2, **self.parts)
+        self.assertEqual(first.bytecode_sha256, second.bytecode_sha256)
+        self.assertEqual(first.compiled_bytecode_digest, compiled_bytecode_digest(self.tree))
+        self.assertNotEqual(first.compiled_bytecode_digest, second.compiled_bytecode_digest)
+        self.assertEqual((first.library_version, second.library_version), ("v1", "v2"))
+        self.assertNotEqual(first.digest(), second.digest())
+        for changed in (replace(v2, library_version="v1"), replace(v2, tree_sha256=EVIDENCE),
+                        replace(v2, compiled_bytecode_digest=first.compiled_bytecode_digest)):
+            with self.assertRaises(ValueError):
+                TreeExecutionSeal.create(changed, **self.parts)
+
+    def test_every_path_receipt_field_is_bound_on_replay(self):
+        compiled, snapshot = self.compiled, {"heavy": 1}
+        contract = GRID[2].contract_id
+        receipt = TreePathReceipt.create(compiled, route(compiled, snapshot, 1),
+                                         owner_leaf="1", selected_contract_id=contract)
+        uid = sha256(f"hc-leaf-uid/1:{compiled.tree_sha256}:1".encode("utf-8")).hexdigest()
+        self.assertEqual(canonical_leaf_uid(compiled.tree_sha256, "1"), uid)
+        self.assertEqual((receipt.leaf_path, receipt.leaf_uid), ("1", uid))
+        self.assertTrue(verify_tree_path_receipt(receipt, compiled, snapshot, 1))
+        receipt.verify(compiled, snapshot, 1, owner_leaf="1", selected_contract_id=contract)
+        for key, value in dict(tree_sha256=EVIDENCE, compiled_bytecode_digest=EVIDENCE,
+                               node_path="0", leaf_path="0", leaf_uid=EVIDENCE, mask=0,
+                               owner_leaf=None, selected_contract_id=GRID[8].contract_id,
+                               route_status="PASS", predicate_trace=(), receipt_digest=EVIDENCE).items():
+            with self.subTest(field=key), self.assertRaises(AssertionError):
+                verify_tree_path_receipt(replace(receipt, **{key: value}), compiled, snapshot, 1)
+        with self.assertRaises(AssertionError):
+            verify_tree_path_receipt(receipt, compiled, snapshot, -1)
+        with self.assertRaises(AssertionError):
+            verify_tree_path_receipt(receipt, compile_tree(self.tree, library_version="v2"),
+                                     snapshot, 1)
+        with self.assertRaises(AssertionError):
+            receipt.verify(compiled, snapshot, 1, owner_leaf="1", selected_contract_id=GRID[8].contract_id)
+        for feedback in (dict(owner_leaf=None), dict(selected_contract_id=GRID[8].contract_id)):
+            with self.assertRaises(AssertionError):
+                verify_tree_path_receipt(receipt, compiled, snapshot | feedback, 1)
+        with self.assertRaises(ValueError):
+            TreePathReceipt.create(compiled, route(compiled, snapshot, 1), owner_leaf="0")
+        with self.assertRaises(ValueError):
+            TreePathReceipt.create(compiled, route(compiled, snapshot, 1), "1", GRID[1].contract_id)
+        # The owner and selection persist after the route has crossed a threshold.
+        other = {"heavy": 0}
+        held = TreePathReceipt.create(compiled, route(compiled, other), "1", contract)
+        self.assertEqual((held.leaf_path, held.owner_leaf), ("0", "1"))
+        self.assertTrue(verify_tree_path_receipt(held, compiled, other, 0))
+
+    def test_root_leaf_and_unknown_have_distinct_provenance(self):
+        root = compile_tree(EMPTY_TREE)
+        receipt = TreePathReceipt.create(root, route(root, {}))
+        self.assertEqual(receipt.leaf_path, "")
+        self.assertEqual(receipt.leaf_uid, canonical_leaf_uid(root.tree_sha256, ""))
+        stopped = TreePathReceipt.create(self.compiled, route(self.compiled, {}))
+        self.assertEqual(stopped.node_path, "")
+        self.assertIsNone(stopped.leaf_path)
+        self.assertIsNone(stopped.leaf_uid)
+
+    def test_unsupported_terminal_retains_identity_and_both_guard_states(self):
+        from hegel_contingency.tree_telemetry import build_decision_sidecar, build_episode_manifest
+
+        manifest = build_episode_manifest(tree_sha256=self.compiled.tree_sha256)
+        receipt = dict(node_path="1", route_status="UNSUPPORTED_LEAF_PASS",
+                       guard_state="INSUFFICIENT_SUPPORT", command_guard_state="OUT")
+        decision = build_decision_sidecar(manifest, decision_ns=0, receipt=receipt)
+        self.assertEqual(decision["leaf_uid"], canonical_leaf_uid(self.compiled.tree_sha256, "1"))
+        self.assertEqual(decision["guard_state"], "INSUFFICIENT_SUPPORT")
+        self.assertEqual(decision["command_guard_state"], "OUT")
+        with self.assertRaises(ValueError):
+            build_decision_sidecar(manifest, decision_ns=0, receipt=dict(receipt, node_path="123"))
+
+    def test_cold_start_needs_a_verified_history_even_after_a_full_clock_window(self):
+        lineage = TreeProvenanceSeal(None, EVIDENCE, EVIDENCE, EVIDENCE)
+        ticks = history_ticks()
+        ticks[-1]["receipt"]["trigger_activate"] = True
+        run = dict(prior_sha256=None, decisions=ticks, timeline=dict(launch_frame=30))
+        row = dict(status="PASS", arm="HEGEL_TREE", run=run)
+        self.assertEqual(summarize_smoke(row)["flags"], [])
+        bound = lineage.with_cold_start_audit(ticks)
+        self.assertNotEqual(bound.digest(), lineage.digest())
+        for ready, count in ((False, 16), (True, 15), (1, 16), (True, None)):
+            ticks[-1]["receipt"].update(history_ready=ready, history_valid_count=count)
+            result = summarize_smoke(row)
+            self.assertEqual(result["first_full_clock_frame"], 30)
+            self.assertIsNone(result["first_history_ready_frame"])
+            self.assertIn("activation_before_full_history", result["flags"])
+            self.assertIn("launch_before_full_history", result["flags"])
+            with self.assertRaises(ValueError):
+                lineage.with_cold_start_audit(ticks)
+
+    def test_stale_missing_and_nonfront_packets_cannot_fill_history(self):
+        for missing in ([], [dict(sensor="front", capture_ns=0, arrival_ns=400_000_000)],
+                        [dict(sensor="front", capture_ns=400_000_000)],
+                        [dict(sensor="front", capture_ns=400_000_000, arrival_ns=400_000_000.)],
+                        [dict(sensor="rear", capture_ns=400_000_000, arrival_ns=400_000_000)]):
+            ticks = history_ticks()
+            ticks[8]["observation"]["packets"] = missing
+            result = audit_cold_start(ticks)
+            self.assertIn("no_verified_front_history", result["flags"])
+            self.assertIn("unverified_history_ready", result["flags"])
+
+    def test_activation_is_checked_on_each_tick_even_if_readiness_recovers(self):
+        for early in (dict(trigger_activate=True), dict(prior_active=True),
+                      dict(route_status="REQUEST"), dict(owner_leaf="")):
+            ticks = history_ticks()
+            ticks[10]["receipt"].update(early)
+            result = audit_cold_start(ticks)
+            self.assertEqual(result["first_history_ready_frame"], 30)
+            self.assertIn("activation_before_full_history", result["flags"])
+        ticks = history_ticks(33)
+        ticks[-1]["observation"]["packets"] = []
+        ticks[-1]["receipt"].update(trigger_activate=True, history_ready=False)
+        self.assertIn("activation_before_full_history", audit_cold_start(ticks)["flags"])
 
     def test_nested_json_asset_changes_execution_identity(self):
         # Simulate a package with two identically named assets without writing fixtures.

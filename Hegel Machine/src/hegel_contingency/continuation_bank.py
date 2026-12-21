@@ -1,9 +1,9 @@
-"""Common-prefix evidence for offline continuation experiments.
+"""Common-prefix evidence for Discover continuation experiments.
 
 The evaluator can verify traces and assemble three-state tables on Python 3.8.
-Only the optional projection to the original conflict module needs Python 3.10.
+Only projection to conflict analysis or tree revision needs Python 3.10.
 """
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from hmac import compare_digest
 from math import isfinite
@@ -15,13 +15,42 @@ from typing import Callable, Hashable, Iterable, Mapping, Optional, Sequence, Tu
 from .ipc_protocol import encode_msg, validate_feedback
 
 
-CONTINUATION_BANK = (
+CONTINUATION_BANK_V1 = (
+    "PASS", "LIGHT_ZERO_FULL", "FIRM_ZERO_EARLY", "LIGHT_AWAY_FULL",
+    "FIRM_AWAY_EARLY", "FULL_ADMISSIBLE",
+)
+CONTINUATION_BANK_V2 = (
     "PASS", "LIGHT_ZERO_FULL", "FIRM_ZERO_EARLY", "LIGHT_AWAY_FULL",
     "FIRM_AWAY_EARLY", "PURE_LAT_AWAY_EARLY", "FULL_ADMISSIBLE",
 )
+CONTINUATION_BANK = CONTINUATION_BANK_V2
 FEASIBLE = "FEASIBLE"
 INFEASIBLE = "INFEASIBLE"
 UNTESTED = "UNTESTED"
+DISCOVER_REGIMES = ("E", "N", "R", "E_R")
+
+
+def continuation_policies(library_version: str) -> Tuple[str, ...]:
+    if library_version == "v1":
+        return CONTINUATION_BANK_V1
+    if library_version == "v2":
+        return CONTINUATION_BANK_V2
+    raise ValueError("unknown continuation library_version")
+
+
+def continuation_action(policy: str, library_version: str = "v2") -> dict:
+    """Translate a bank ID into the same action used by the tree compiler."""
+    if policy not in continuation_policies(library_version):
+        raise ValueError("continuation policy outside requested library")
+    if policy == "PASS":
+        return dict(mode="PASS")
+    if policy == "FULL_ADMISSIBLE":
+        dv, lat, duration = "ANY", "ANY", "ANY"
+    elif policy == "PURE_LAT_AWAY_EARLY":
+        dv, lat, duration = "ZERO", "AWAY", "EARLY"
+    else:
+        dv, lat, duration = policy.split("_")
+    return dict(mode="PREP", dv=dv, lat=lat, duration=duration, gate="STANDARD")
 
 
 def _check_digest(value, name):
@@ -84,6 +113,11 @@ def _name(value):
     return type(value) is str and bool(value.strip())
 
 
+def _require_discover(partition, regime):
+    if partition != "discover" or regime not in DISCOVER_REGIMES:
+        raise ValueError("continuations require a Discover E/N/R/E_R world")
+
+
 @dataclass(frozen=True)
 class ContinuationRecord:
     """One bank arm at a world anchor, bound to verify_common_prefix's digest.
@@ -115,9 +149,40 @@ class ContinuationRecord:
             raise ValueError("only feasible continuations can carry outcomes")
 
 
+def build_verified_continuation_records(
+    anchor_trace: Sequence[Mapping],
+    branch_traces: Mapping[str, Sequence[Mapping]],
+    *,
+    world_id: str,
+    root_id: str,
+    anchor_tick: int,
+    outcomes: Mapping[str, Mapping],
+) -> Tuple[ContinuationRecord, ...]:
+    """Verify every replay before recording any outcome.
+
+    The two mappings must describe the same nonempty subset of the bank.
+    Outcomes supply status and, for feasible branches, loss and acceptable.
+    Only the observed prefix can supply the digest.
+    """
+    if (not isinstance(branch_traces, Mapping) or not branch_traces
+            or not isinstance(outcomes, Mapping) or outcomes.keys() != branch_traces.keys()
+            or not set(branch_traces).issubset(CONTINUATION_BANK)):
+        raise ValueError("expected one trace and outcome per requested continuation policy")
+    prefixes = {policy: verify_common_prefix(anchor_trace, branch_traces[policy], anchor_tick)
+                for policy in CONTINUATION_BANK if policy in branch_traces}
+    records = []
+    for policy, digest in prefixes.items():
+        outcome = outcomes[policy]
+        if (not isinstance(outcome, Mapping) or "status" not in outcome
+                or set(outcome) - {"status", "loss", "acceptable"}):
+            raise ValueError("invalid continuation outcome")
+        records.append(ContinuationRecord(world_id, root_id, anchor_tick, digest, policy, **outcome))
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class ContinuationWorld:
-    """Keep unknown arms visible while guarding the legacy two-state interface."""
+    """Measured outcomes and explicit unknowns for exactly one library."""
     world_id: str
     root_id: str
     anchor_tick: int
@@ -125,37 +190,79 @@ class ContinuationWorld:
     group_key: Hashable
     predicates: Mapping[str, bool]
     records: Mapping[str, ContinuationRecord]
+    partition: str = "discover"
+    regime: str = "E"
+    library_version: str = "v2"
+    current_loss: Optional[float] = None
+
+    def __post_init__(self):
+        _check_anchor(self.anchor_tick)
+        _require_discover(self.partition, self.regime)
+        if self.current_loss is not None and (type(self.current_loss) not in (int, float)
+                                              or not isfinite(self.current_loss)):
+            raise ValueError("expected finite current_loss")
+        policies = continuation_policies(self.library_version)
+        records = dict(self.records)
+        if not records or not set(records).issubset(policies):
+            raise ValueError("expected records from the requested continuation library")
+        if any(not isinstance(r, ContinuationRecord) or p != r.policy or r.world_id != self.world_id
+               or r.root_id != self.root_id or r.anchor_tick != self.anchor_tick
+               or r.prefix_digest != self.prefix_digest for p, r in records.items()):
+            raise ValueError(f"inconsistent policy, world, root, anchor or prefix in {self.world_id}")
+        object.__setattr__(self, "records", MappingProxyType(records))
+        object.__setattr__(self, "predicates", MappingProxyType(dict(self.predicates)))
 
     @property
     def status_by_policy(self):
         return MappingProxyType({p: self.records[p].status if p in self.records else UNTESTED
-                                 for p in CONTINUATION_BANK})
+                                 for p in continuation_policies(self.library_version)})
 
-    def _require_complete(self):
-        statuses = self.status_by_policy.values()
-        if UNTESTED in statuses:
-            raise ValueError(f"UNTESTED policies in world {self.world_id}")
-        if FEASIBLE not in statuses:
-            raise ValueError("ConflictWorld needs at least one feasible policy")
+    @property
+    def policy_states(self):
+        return self.status_by_policy
+
+    @property
+    def target_loss(self):
+        return self.current_loss
+
+    @property
+    def outcome_digest(self):
+        """Bind each action to its measured outcome, anchor and Discover attribution."""
+        data = dict(partition=self.partition, regime=self.regime, library_version=self.library_version,
+                    current_loss=self.current_loss, records={p: asdict(r) for p, r in self.records.items()})
+        return sha256(encode_msg(data).encode("utf-8")).hexdigest()
+
+    @property
+    def feasible_policies(self):
+        return frozenset(p for p, r in self.records.items() if r.status == FEASIBLE)
 
     @property
     def losses_by_policy(self):
-        self._require_complete()
         return MappingProxyType({p: r.loss for p, r in self.records.items() if r.status == FEASIBLE})
 
     @property
     def acceptable_policies(self):
-        self._require_complete()
         return frozenset(p for p, r in self.records.items() if r.acceptable)
 
-    def to_conflict_world(self):
-        """Project a fully observed bank for the Python 3.10+ conflict analyzer."""
-        self._require_complete()
+    def _conflict_fields(self):
         if sys.version_info < (3, 10):
             raise RuntimeError("conflict analysis requires Python 3.10 or newer")
-        from .conflict import ConflictWorld
-        return ConflictWorld(self.world_id, self.root_id, self.group_key, self.losses_by_policy,
-                             self.acceptable_policies, self.predicates)
+        return dict(world_id=self.world_id, root_id=self.root_id, group_key=self.group_key,
+                    losses_by_policy=self.losses_by_policy, acceptable_policies=self.acceptable_policies,
+                    predicates=self.predicates, policy_states=self.status_by_policy)
+
+    def to_conflict_world(self):
+        # The ConflictWorld subclass preserves provenance even without an incumbent.
+        return self.to_revision_world()
+
+    def to_revision_world(self, *, features=None, twin_id=None):
+        """Use the incumbent's loss as the replacement target, never as a bank arm."""
+        fields = self._conflict_fields()
+        from .tree_revision import ContinuationWorld as RevisionWorld
+        return RevisionWorld(**fields, features=features, twin_id=twin_id,
+                             target_loss=self.current_loss, partition=self.partition,
+                             regime=self.regime, library_version=self.library_version,
+                             outcome_digest=self.outcome_digest)
 
 
 def build_conflict_worlds_from_continuations(
@@ -166,7 +273,9 @@ def build_conflict_worlds_from_continuations(
     """Assemble one bank per world with a single root, anchor and verified prefix.
 
     Supply each world's frozen group_key and predecision observables in
-    group_features[world_id]. The predicate receives only those observables.
+    group_features[world_id]. Metadata (partition, regime, library_version
+    and current_loss or its target_loss alias) is stripped before evaluating
+    observable predicates. A world must have one regime.
     Missing arms remain UNTESTED, including when only one arm was recorded.
     """
     banks = {}
@@ -183,10 +292,17 @@ def build_conflict_worlds_from_continuations(
     worlds = []
     for world_id, bank in sorted(banks.items()):
         first = next(iter(bank.values()))
-        if any(r.root_id != first.root_id or r.anchor_tick != first.anchor_tick
-               or r.prefix_digest != first.prefix_digest for r in bank.values()):
-            raise ValueError(f"inconsistent root, anchor or prefix in world {world_id}")
         features = dict(group_features[world_id])
+        if "regimes" in features:
+            raise ValueError("expected a single regime per continuation world")
+        _require_discover(features.get("partition", "discover"), features.get("regime", "E"))
+        if "target_loss" in features:
+            target = features.pop("target_loss")
+            current = features.setdefault("current_loss", target)
+            if type(current) is not type(target) or current != target:
+                raise ValueError("inconsistent target_loss and current_loss")
+        metadata = {k: features.pop(k) for k in ("partition", "regime", "library_version", "current_loss")
+                    if k in features}
         key = features.pop("group_key", None)
         if key is None or isinstance(key, str) and not _name(key):
             raise ValueError("missing frozen group_key")
@@ -195,6 +311,5 @@ def build_conflict_worlds_from_continuations(
         if any(not _name(k) or type(v) is not bool for k, v in predicates.items()):
             raise ValueError("expected named Boolean predicates")
         worlds.append(ContinuationWorld(world_id, first.root_id, first.anchor_tick,
-                                        first.prefix_digest, key, MappingProxyType(predicates),
-                                        MappingProxyType(bank)))
+                                        first.prefix_digest, key, predicates, bank, **metadata))
     return tuple(worlds)

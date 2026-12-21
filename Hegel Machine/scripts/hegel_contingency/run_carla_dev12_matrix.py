@@ -8,6 +8,13 @@ without --out-jsonl. Each shard rechecks cached corridors against its XMLs.
 Use --manifest-v2 instead of --roots-cache for a crossed panel. Its --roots
 are scenario indices within --partition. The default selects all scenarios
 in discover. Use a separate --telemetry-dir per shard.
+
+--continuation-request-json and --continuation-out-jsonl replay a Discover
+anchor under the same --tree-json and worker settings. Supply one object or
+{"requests":[...]} with root_id (manifest scenario ID), regime, timing,
+anchor_tick and anchor_trace_decisions (raw decisions including the anchor).
+Optional policies default to the entire selected library. Each output row
+includes the verified record, raw branch trace and post-drain measurements.
 """
 import argparse
 from collections import deque
@@ -30,7 +37,9 @@ SRC = HERE.parents[1] / "src"
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(HERE))
 import run_carla_8fixtures as fixtures
+from hegel_contingency import continuation_bank as bank
 from hegel_contingency import dev_manifest_v2 as dev2
+from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
 from hegel_contingency.firewall import (
     OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
@@ -47,6 +56,10 @@ def policy_seal(arm, config):
     if prior:
         assert_no_forbidden_eval_path(prior)
         settings["prior_sha256"] = hashlib.sha256(Path(prior).read_bytes()).hexdigest()
+    support = settings.pop("leaf_support_path", None)
+    if support:
+        assert_no_forbidden_eval_path(support)
+        settings["leaf_support_sha256"] = hashlib.sha256(Path(support).read_bytes()).hexdigest()
     tree = settings.pop("tree_json_path", None)
     if tree:
         assert_no_forbidden_eval_path(tree)
@@ -88,7 +101,40 @@ def iter_jsonl(path):
                     raise ValueError("%s:%d: %s" % (path, number, exc)) from exc
 
 
-def _trace(decisions, arm, prior_sha256=None):
+_TREE_AUTHORITY_FIELDS = ("settings_digest", "authority_mode", "compiled_bytecode_digest", "leaf_support_digest")
+
+
+def _tree_decision_digest(receipt):
+    """Bind the worker's opaque state and the public routing evidence in the offer."""
+    from hegel_contingency.receipts import canonical_digest
+
+    fields = ("executor_state_digest", "tree_sha256", "node_path", "mask", "owner_leaf",
+              "selected_contract_id", "route_status", "snapshot", "occluder_sign", "history_ready",
+              "emergency_active", "j_base", "phase", "support_digest", "discover_prior_probe",
+              "continuation_policy", "leaf_support_state", "raw_mask", "raw_route_status",
+              "authority_path", "leaf_uid", "guard_state", "trigger_activate", "trigger_reason",
+              "trigger_status") + _TREE_AUTHORITY_FIELDS
+    if any(key not in receipt for key in fields):
+        raise ValueError("missing tree decision evidence")
+    if "command_guard_state" in receipt:
+        fields += ("command_guard_state",)
+    return canonical_digest({key: receipt[key] for key in fields})
+
+
+def _unsupported_request(receipt):
+    """Recognize a denied leaf request only with a consistent, fail-closed receipt."""
+    if receipt.get("route_status") != "UNSUPPORTED_LEAF_PASS":
+        return False
+    if (receipt.get("raw_route_status") != "REQUEST" or type(receipt.get("raw_mask")) is not int
+            or receipt["raw_mask"] <= 0 or type(receipt.get("mask")) is not int or receipt["mask"] != 0
+            or receipt.get("guard_state") != "INSUFFICIENT_SUPPORT" or receipt.get("command_guard_state") != "OUT"
+            or receipt.get("trigger_activate") is not False or receipt.get("trigger_status") != "PASS"
+            or receipt.get("trigger_reason") != "unsupported_leaf"):
+        raise ValueError("inconsistent unsupported leaf guard state")
+    return True
+
+
+def _trace(decisions, arm, prior_sha256=None, tree_sha256=None):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
@@ -97,6 +143,7 @@ def _trace(decisions, arm, prior_sha256=None):
     if not decisions:
         raise ValueError("empty episode")
     trace, seen, last_ns = [], set(), -1
+    authority = None
     for tick in decisions:
         step, final = tick["observation"], tick["receipt"]
         if final.get("arm") != arm:
@@ -106,6 +153,15 @@ def _trace(decisions, arm, prior_sha256=None):
             raise ValueError("logged observation disagrees with worker receipt")
         if "prior_sha256" not in final or final["prior_sha256"] != prior_sha256:
             raise ValueError("feedback prior disagrees with worker reset")
+        if arm == "HEGEL_TREE":
+            if tree_sha256 is not None and final.get("tree_sha256") != tree_sha256:
+                raise ValueError("feedback tree disagrees with worker reset")
+            if final.get("decision_state_digest") != _tree_decision_digest(final):
+                raise ValueError("tree routing fields disagree with decision_state_digest")
+            current = tuple(final[key] for key in _TREE_AUTHORITY_FIELDS)
+            if authority is not None and current != authority:
+                raise ValueError("tree authority changed within trace")
+            authority = current
         if (not tick.get("offered_trace") or not final.get("decision_state_digest")
                 or not final.get("front_history_digest")):
             raise ValueError("missing offer or causal digest")
@@ -113,8 +169,13 @@ def _trace(decisions, arm, prior_sha256=None):
         packets = tuple(Packet(**p) for p in step["packets"])
         seen.update((p.sensor, p.capture_ns) for p in packets)
         controls = [Command(**final[k]) for k in ("u_base", "u_proposed", "u_selected", "u_applied")]
-        receipt = CommandReceipt(*controls, final["arbitration_reason"], final["guard_state"],
-                                 final["trace_digest"])
+        # The worker reports why authority was denied separately from the
+        # fixed command vocabulary. Both states are bound to the offer.
+        command_guard = final.get("command_guard_state", final["guard_state"])
+        unsupported = arm == "HEGEL_TREE" and _unsupported_request(final)
+        if not unsupported and command_guard != final["guard_state"]:
+            raise ValueError("command guard disagrees with policy guard")
+        receipt = CommandReceipt(*controls, final["arbitration_reason"], command_guard, final["trace_digest"])
         bindings = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256")}
         # Before actuation the worker provisionally records the selected command.
         offer = replace(receipt, u_applied=receipt.u_selected, trace_digest=tick["offered_trace"])
@@ -150,6 +211,13 @@ def _recorded_seal(arm, run, manifest):
     from hegel_contingency.seal import PARTS, PolicySeal
 
     config = dict(run["config"])
+    support = config.pop("leaf_support_path", None)
+    if support:
+        assert_no_forbidden_eval_path(support)
+        digest = run.get("support_digest")
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("missing or invalid support_digest")
+        config["leaf_support_sha256"] = digest
     tree = config.pop("tree_json_path", None)
     if tree:
         assert_no_forbidden_eval_path(tree)
@@ -173,14 +241,27 @@ def _recorded_seal(arm, run, manifest):
     # Bind every component to the entire frozen stack, independent of outcomes.
     components = tuple((part, hashlib.sha256(encode_msg(
         dict(part=part, manifest=manifest)).encode()).hexdigest()) for part in PARTS)
-    return PolicySeal("S", manifest["code_commit"], components)
+    seal = PolicySeal("S", manifest["code_commit"], components)
+    if arm == "HEGEL_TREE":
+        from hegel_contingency.contingency_arms import TreeAuthority
+
+        if any(key not in run for key in _TREE_AUTHORITY_FIELDS):
+            raise ValueError("missing worker tree authority")
+        authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS})
+        probe = config.get("discover_prior_probe", False)
+        if ((authority.authority_mode == "DISCOVER_PRIOR_PROBE") is not probe
+                or (authority.compiled_bytecode_digest is not None) != bool(tree)
+                or (authority.leaf_support_digest is not None) != bool(support or config.get("leaf_support"))):
+            raise ValueError("worker tree authority disagrees with policy manifest")
+        seal = authority.bind_policy_seal(seal)
+    return seal
 
 
 def _benign_burden(base, trial):
     return telemetry.compute_fixed_horizon_burden(base, trial, horizon_ticks=87)
 
 
-def _load_panels(paths, *, raw_harms=None):
+def _load_panels(paths, *, raw_harms=None, on_row=None):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
@@ -191,6 +272,8 @@ def _load_panels(paths, *, raw_harms=None):
     parity = dict(ticks=0, parity_checked=0, false_safe=0, false_unsafe=0, parity_unresolved=0)
     for path in paths:
         for row in iter_jsonl(path):
+            if on_row is not None:
+                on_row(row)
             root, regime, timing, arm = str(row["root_id"]), row["regime"], row["timing"], row["arm"]
             if regime not in REGIMES or timing not in ("exogenous", "native"):
                 raise ValueError("unknown regime or timing")
@@ -236,11 +319,17 @@ def _load_panels(paths, *, raw_harms=None):
             if type(row["safe"]) is not bool or (invalid and row["safe"]):
                 raise ValueError("invalid safety adjudication")
             decisions = run["decisions"]
+            if arm == "HEGEL_TREE" and any(
+                    d["receipt"].get("support_digest") != run.get("support_digest")
+                    or d["receipt"].get("discover_prior_probe") != run["config"].get("discover_prior_probe", False)
+                    or any(d["receipt"].get(k) != run[k] for k in _TREE_AUTHORITY_FIELDS)
+                    or d["receipt"].get("continuation_policy") is not None for d in decisions):
+                raise ValueError("tree receipt disagrees with sealed policy")
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts,
                                       family_uid=row["root"].get("family_uid", root),
                                       crossed="variant_uid" in row["root"],
                                       rescue_eligible=bool(contacts and executed and tracking),
-                                      trace=_trace(decisions, arm, run["prior_sha256"]))
+                                      trace=_trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256")))
             if regime in ("N", "R"):
                 trial["motion"] = telemetry.reference_motion(run)
             if arm == "Bforward":
@@ -274,10 +363,6 @@ def _conflict_groups(panels, arms):
         root, regime, timing = key
         if regime == "T" or not arms.issubset(panel) or "B0" not in panel:
             continue
-        if panel["B0"].get("crossed"):
-            # V2 conflicts require a bank of continuations from the same
-            # verified prefix. Whole-episode comparator arms cannot supply it.
-            continue
         if any(not panel[a]["coupling"].coupled_through_divergence for a in arms if a != "B0"):
             continue
         step = panel["B0"]["prefix"]
@@ -293,7 +378,8 @@ def _conflict_groups(panels, arms):
         world = ConflictWorld("/".join(key), panel["B0"].get("family_uid", root), group, losses,
                               frozenset(a for a in arms if not losses[a]), predicates)
         groups.setdefault(group, []).append(world)
-    return [dict(timing=timing, bins=asdict(group)["bins"], worlds=[w.world_id for w in rows],
+    return [dict(scope="whole-episode comparator diagnostic", timing=timing,
+                 bins=asdict(group)["bins"], worlds=[w.world_id for w in rows],
                  conflict=asdict(detect_joint_conflict(rows)),
                  splits=[asdict(s) for s in rank_predicate_splits(rows)])
             for (timing, group), rows in groups.items()]
@@ -318,6 +404,12 @@ def aggregate_jsonl(paths, summary_json=None):
     panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms)
     limits = {r: .05 for r in REGIMES}
     timings = sorted({k[2] for k in panels})
+    # Freeze B5 rescues before considering candidate coverage, separately for
+    # each clock. Retain the regime to keep the marginal denominators fixed too.
+    panel_b5_rescues = {timing: [k for k, p in panels.items()
+                                if k[2] == timing and "B0" in p and "B5" in p
+                                and _paired_outcome(k, p, "B5").b5_rescued]
+                        for timing in timings}
     summary = dict(scope="DEV engineering only", failed_runs=failed,
                    raw_contact_harms=raw_harms, raw_contact_count=len(raw_harms),
                    delta_by_regime=limits, primary_timing=timings[0],
@@ -349,17 +441,28 @@ def aggregate_jsonl(paths, summary_json=None):
                 rows.append(pair)
             verdict = certify_composed_policy(seals[arm], rows, delta_by_regime=limits,
                                               min_b5_retention=.70, coupling_guaranteed_by_design=False)
-            reports[timing] = asdict(verdict)
-            # A missing candidate must not silently shrink the B5 denominator.
-            # Keep the observed-pair certificate and report coverage separately.
-            reports[timing]["panel_complete"] = not absent
-            reports[timing]["panel_b5_rescues"] = sum(
-                _paired_outcome(k, p, "B5").b5_rescued for k, p in panels.items()
-                if k[2] == timing and "B0" in p and "B5" in p)
+            report = reports[timing] = asdict(verdict)
+            rescues = panel_b5_rescues[timing]
+            replicated = sum(r.retained_b5_rescues for r in verdict.regime_reports.values())
+            ratio = replicated / len(rescues) if rescues else 0.
+            failed_gates = list(verdict.failed_gates)
+            if absent:
+                failed_gates.append("panel_incomplete")
+            if rescues:
+                failed_gates = [g for g in failed_gates if g != "no_b5_rescues"]
+                if ratio < .70 and "b5_retention" not in failed_gates:
+                    failed_gates.append("b5_retention")
+            for regime, stats in report["regime_reports"].items():
+                count = stats["b5_rescues"] = sum(k[1] == regime for k in rescues)
+                gate = regime + ":b5_retention"
+                if count and stats["retained_b5_rescues"] / count < .70 and gate not in failed_gates:
+                    failed_gates.append(gate)
+            report.update(panel_complete=not absent, panel_b5_rescues=len(rescues),
+                          b5_retention=ratio, approved=verdict.approved and not failed_gates,
+                          failed_gates=failed_gates)
             missing.extend(absent)
             stats = verdict.regime_reports.values()
-            retained = "%d/%d" % (sum(r.retained_b5_rescues for r in stats),
-                                  sum(r.b5_rescues for r in stats))
+            retained = "%d/%d" % (replicated, len(rescues))
             print("%-11s %-10s %6d %7d %4d %6d %11s %10.4f" % (
                 arm, timing, len(rows), len(absent), sum(r.candidate_rescues for r in stats),
                 sum(len(r.newly_lost) for r in stats), retained, verdict.exposure_bound.ucb_harm))
@@ -658,23 +761,154 @@ def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_
     return roots
 
 
+class _TreeRouter:
+    """Worker-side routing only. Leave trigger, actuator and ownership checks intact."""
+
+    def __init__(self, executor, support, policy, anchor):
+        from hegel_contingency import tree_compile, tree_runtime, tree_schema
+        from hegel_contingency.guard import RegularizedKnowledgeGuard, SupportRegion
+
+        self.runtime = tree_runtime
+        self.quantize_snapshot = tree_runtime.quantize_snapshot
+        self.policy, self.anchor = policy, anchor
+        self.branch = self.raw = self.active = self.state = None
+        self.guards = None
+        if policy is not None:
+            if type(anchor) is not int or anchor < 0:
+                raise ValueError("invalid continuation anchor")
+            action = bank.continuation_action(policy, executor.library_version)
+            self.branch = tree_compile.compile_tree(
+                dict(schema="hegel-tree/1", root=dict(leaf=action)), library_version=executor.library_version)
+        if support is not None:
+            if (support["tree_sha256"] != executor.tree_sha256
+                    or support["compiled_bytecode_digest"] != executor.compiled_bytecode_digest
+                    or not set(support["leaves"]).issubset(executor.tree.compiled.leaf_paths)):
+                raise ValueError("leaf support belongs to a different tree")
+            self.guards = {}
+            for path, entry in support["leaves"].items():
+                if entry["status"] != "ACTIVE_ELIGIBLE":
+                    continue
+                dims = tuple(entry["dimensions"])
+                if (entry.get("eligible") is not True
+                        or entry.get("n_families") != entry["n_independent_roots"]
+                        or entry.get("n_towns") != entry["n_distinct_towns"]
+                        or not set(dims).issubset(tree_schema.CUTS) or entry["n_independent_roots"] < 4
+                        or entry["n_distinct_towns"] < 2 or entry["category"] != ["tree"]):
+                    raise ValueError("invalid active leaf support")
+                region = SupportRegion(("tree",), entry["center"], path or "root",
+                                       entry["n_independent_roots"], entry["shrinkage"], entry["covariance"])
+                self.guards[path] = RegularizedKnowledgeGuard(dims, (region,))
+
+    def route(self, compiled, obs, sign):
+        self.state = None
+        result = self.runtime.route(compiled, obs, sign)
+        if self.branch is not None and self.tick >= self.anchor and result.status != "UNKNOWN":
+            # Substitute the request, preserving the incumbent path, its
+            # calibrated support, and any maneuver already in progress.
+            action = self.runtime.route(self.branch, obs, sign)
+            result = replace(result, status=action.status, mask=action.mask,
+                             gamma_b_bp=action.gamma_b_bp, gamma_d_bp=action.gamma_d_bp)
+        self.raw = result
+        if self.guards is not None:
+            guard = self.guards.get(result.path)
+            self.state = "OUT"
+            if guard and result.status != "UNKNOWN":
+                self.state, self.active, _ = guard.assess(("tree",), obs, self.active)
+            else:
+                self.active = None
+            if result.status == "REQUEST" and self.state != "ACTIVE":
+                return replace(result, mask=0, status="UNSUPPORTED_LEAF_PASS")
+        return result
+
+
+def _tree_worker():
+    """Extend the isolated unified worker with verifiable public decision fields."""
+    from hegel_contingency.contingency_arms import UnifiedPolicyWorkerServer
+    from hegel_contingency.receipts import CommandReceipt
+
+    class TreeWorker(UnifiedPolicyWorkerServer):
+        def handle(self, message):
+            if message.get("cmd") == "reset":
+                config = message["config"].copy()
+                support_path = config.pop("leaf_support_path", None)
+                self.probe = config.get("discover_prior_probe", False)
+                policy = config.pop("continuation_policy", None)
+                anchor = config.pop("continuation_anchor", None)
+                if (config.get("arm") != "HEGEL_TREE" or type(self.probe) is not bool
+                        or (support_path or policy) and not config.get("tree_json_path")):
+                    raise ValueError("expected a configured tree for support or continuations")
+                self.support_digest = None
+                if support_path is not None:
+                    if "leaf_support" in config:
+                        raise ValueError("supply only one support document")
+                    # Read once so the receipt, guard and executor bind the same bytes.
+                    assert_no_forbidden_eval_path(support_path)
+                    data = Path(support_path).read_bytes()
+                    self.support_digest = hashlib.sha256(data).hexdigest()
+                    config["leaf_support"] = decode_msg(data)
+                ack = super().handle(dict(message, config=config))
+                self.router = _TreeRouter(self.executor, config.get("leaf_support"), policy, anchor)
+                if self.executor.tree:
+                    self.executor.tree.runtime = self.router
+                return dict(ack, support_digest=self.support_digest, settings_digest=self.executor.settings_digest)
+            if message.get("cmd") == "step":
+                self.router.tick = self.planner.memory.tick_count
+            return super().handle(message)
+
+        def _response(self, receipt):
+            reply = super()._response(receipt)
+            router, e = self.router, self.executor
+            reply.update(executor_state_digest=reply["decision_state_digest"], settings_digest=e.settings_digest,
+                         snapshot=e.snapshot, occluder_sign=e._sign,
+                         raw_mask=router.raw.mask if router.raw else e.mask,
+                         raw_route_status=router.raw.status if router.raw else e.route_status,
+                         leaf_support_state=router.state, support_digest=self.support_digest,
+                         discover_prior_probe=self.probe, continuation_policy=(
+                             router.policy if router.branch and router.tick >= router.anchor else None))
+            reply["decision_state_digest"] = _tree_decision_digest(reply)
+            if self.pending is not None:
+                # Feedback binds _offered_trace to the applied control and next memory.
+                offer = CommandReceipt.create(
+                    receipt.u_base, receipt.u_proposed, receipt.u_selected, receipt.u_applied,
+                    receipt.arbitration_reason, receipt.guard_state,
+                    causal_state=dict(e.bindings, decision_state_digest=reply["decision_state_digest"]))
+                self._offered_trace = reply["trace_digest"] = offer.trace_digest
+            return reply
+
+    return TreeWorker()
+
+
+def _serve_tree_worker():
+    sys.modules["carla"] = None
+    worker = _tree_worker()
+    for line in sys.stdin:
+        try:
+            message = decode_msg(line)
+            reply = worker.handle(message)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+            reply = dict(ok=False, error=str(exc))
+        sys.stdout.write(encode_msg(reply))
+        sys.stdout.flush()
+        if reply["ok"] and message["cmd"] == "shutdown":
+            return
+
+
 class _Episode(fixtures.Episode):
     """Reuse the validated sensors, actuator feedback, raw rays and collision log."""
 
-    min_speed_limit_mps = fixtures.F08_EGO_SPEED
+    min_speed_limit_mps = base_speed_limit_mps = fixtures.F08_EGO_SPEED
 
     def policy(self, mode, config):
-        self.worker = WorkerProcessClient(self.worker_python, WORKER_SCRIPT)
+        script = Path(__file__).resolve() if config["arm"] == "HEGEL_TREE" else WORKER_SCRIPT
+        self.worker = WorkerProcessClient(self.worker_python, script)
         # WorkerProcessClient calls validate_request for reset, step, feedback and close.
         ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
         fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
         self.run["prior_sha256"] = ack["prior_sha256"]
         if "tree_json_path" in config:
             self.run["tree_sha256"] = ack.get("tree_sha256")
-            tree = Path(config["tree_json_path"])
-            assert_no_forbidden_eval_path(tree)
-            self.run["tree_file_sha256"] = hashlib.sha256(tree.read_bytes()).hexdigest()
-        for key in ("parent_digest", "support_digest", "feature_catalog_digest"):
+            self.run["tree_file_sha256"] = ack["tree_file_sha256"]
+        for key in ("parent_digest", "support_digest", "feature_catalog_digest") + _TREE_AUTHORITY_FIELDS:
             if key in ack:
                 self.run[key] = ack[key]
         self.origin_frame = self.frame
@@ -732,6 +966,38 @@ class _Episode(fixtures.Episode):
                 - abs(c) * box.extent.x - abs(s) * box.extent.y)
 
 
+class _BranchEpisode(_Episode):
+    """Replay measured prefix commands, then use the ordinary fixture driver."""
+
+    def drive(self, step=None, target_velocities=()):
+        replay = getattr(self, "anchor_prefix", ())
+        index = len(self.run["decisions"])
+        if index >= len(replay):
+            return super().drive(step, target_velocities)
+        # Rebuild the incumbent's controller memory from live observations and
+        # sensor feedback. Dispatch exactly the previously *applied* command.
+        expected = replay[index]
+        if encode_msg(step) != encode_msg(expected["observation"]):
+            raise ValueError("common prefix observation mismatch at tick %d" % index)
+        frame = self.frame
+        start = time.monotonic_ns()
+        offer = self.worker.request(step)
+        latency = time.monotonic_ns() - start
+        if offer["trace_digest"] != expected["offered_trace"]:
+            raise ValueError("incumbent offer mismatch at tick %d" % index)
+        applied = expected["receipt"]["u_applied"]
+        self.tick([(self.ego, self.api.VehicleControl(**applied))], target_velocities)
+        actual = fixtures.command(self.ego)
+        final = self.worker.request(dict(cmd="feedback", applied=actual))
+        if (encode_msg(actual) != encode_msg(applied) or encode_msg(final["u_applied"]) != encode_msg(actual)
+                or final["trace_digest"] != expected["receipt"]["trace_digest"]):
+            raise ValueError("common prefix feedback mismatch at tick %d" % index)
+        self.run["decisions"].append(dict(frame=frame, applied_frame=self.frame, observation=step,
+                                          policy_ns=latency, offered_trace=offer["trace_digest"],
+                                          receipt=final))
+        return final
+
+
 @contextmanager
 def _episode(api, client, world, args, root, run, transparent_cache=None):
     _idle(world)
@@ -784,7 +1050,8 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         manager = client.get_trafficmanager(args.tm_port)
         manager.set_synchronous_mode(True)
         manager.set_random_device_seed(run["seed"])
-        e = _Episode(harness, run)
+        cls = _BranchEpisode if "continuation_policy" in run.get("config", {}) else _Episode
+        e = cls(harness, run)
         try:
             e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
@@ -838,6 +1105,7 @@ def _setup(e, root, tight):
         fixtures.check(abs(e.gap(rear) - initial_gap) < .5, "rear gap out of range")
     posted = e.ego.get_speed_limit()
     e.run["posted_speed_limit_mps"] = posted / 3.6 if posted > 0. else None
+    e.run["controller_speed_limit_mps"] = _Episode.base_speed_limit_mps
     e.policy("contingency", e.run["config"])
     return van, actor
 
@@ -949,6 +1217,20 @@ def _lane_footprint(ego, path):
     return lateral, max_lat <= lane.lane_width / 2. + .10
 
 
+def _corridor_observation(episode):
+    step, visible = episode.observe()
+    # The fixture applies a floor, but the upstream geometry and launch
+    # clock also assume a cruise ceiling. Rebind the changed speed packet.
+    ceiling = _Episode.base_speed_limit_mps
+    if step["ego"].get("speed_limit_mps", ceiling) <= ceiling:
+        return step, visible
+    step["ego"]["speed_limit_mps"] = ceiling
+    for packet in step["packets"]:
+        if packet["sensor"] == "speed":
+            packet["digest"] = make_packet_digest(step["ego"])
+    return step, visible
+
+
 def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None):
     if follower_cohort is None:
         follower_cohort = e.run.get("follower_cohort", "irreversible_legacy")
@@ -984,7 +1266,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     completed = False
     max_ticks = history_ticks + round(12. / dt)
     for i in range(max_ticks):
-        step, visible = e.observe()
+        step, visible = _corridor_observation(e)
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
         if i == 0:
@@ -1175,21 +1457,181 @@ def _policy_config(args, arm):
     config = dict(fixtures.F08_CONFIG, arm=arm, follower_tail=True)
     if args.prior_model_json and arm in PRIOR_ARMS:
         config["prior_model_path"] = str(args.prior_model_json.resolve(strict=True))
+    tree = None
+    if arm == "HEGEL_TREE" and args.tree_json:
+        assert_no_forbidden_eval_path(args.tree_json)
+        config["tree_json_path"] = str(args.tree_json.resolve(strict=True))
+        tree = tree_schema.parse(args.tree_json.read_bytes())
+    # Only an omitted CLI option inherits the tree tag. Explicit V1 stays pinned.
+    requested = tree_schema._AUTO_LIBRARY if args.library_version is None else args.library_version
+    version = tree_schema._version(requested, tree)
     # Omit default options on old arms so v1 workers still accept the reset.
-    for key, default in (("library_version", "v1"), ("rear_mode", "hard_stop_legacy"),
-                         ("clean_projection", False), ("action_consistent", False)):
+    if arm in V4_ARMS or version != "v1":
+        config["library_version"] = version
+    for key, default in (("rear_mode", "hard_stop_legacy"), ("clean_projection", False)):
         value = getattr(args, key)
         if arm in V4_ARMS or value != default:
             config[key] = value
+    if arm == "G6" and args.action_consistent:
+        config["action_consistent"] = True
     if arm == "HEGEL_TREE":
         config.update(action_consistent=True, rear_mode="candidate_conditioned",
                       clean_projection=True, require_full_history=True)
-        if args.tree_json:
-            config["tree_json_path"] = str(args.tree_json.resolve(strict=True))
-            tree = decode_msg(args.tree_json.read_bytes())
-            if tree.get("library_version") == "v2":
-                config["library_version"] = "v2"
+        if getattr(args, "discover_prior_probe", False):
+            if args.partition != "discover":
+                raise ValueError("discover_prior_probe is forbidden outside discover partition")
+            config["discover_prior_probe"] = True
+        if getattr(args, "leaf_support_json", None):
+            config["leaf_support_path"] = str(args.leaf_support_json.resolve(strict=True))
     return config
+
+
+def _connect(args):
+    import carla
+
+    client = carla.Client(args.host, args.port)
+    client.set_timeout(180.)
+    versions = dict(client=client.get_client_version(), server=client.get_server_version())
+    fixtures.check(all(v.split("-")[0] == "0.9.15" for v in versions.values()), "expected CARLA 0.9.15")
+    return carla, client, versions
+
+
+def _new_run(args, root, name, regime, config, versions, source_manifest_digest):
+    return dict(name=name, seed=fixtures.SEED + root["root_id"], config=config, actors={}, models={},
+               snapshots=[], collisions=[], rays=[], decisions=[], versions=versions,
+               prehistory_s=root.get("prehistory_s", args.prehistory_s),
+               source_manifest_digest=source_manifest_digest,
+               follower_cohort=args.follower_cohort,
+               follower_response_delay_s=_response_delay(regime, args.follower_cohort),
+               tm_port=args.tm_port, follower_control="scripted_target_velocity")
+
+
+def _is_safe(metrics, collisions):
+    return (not collisions and metrics["legal"] and metrics["script_executed"]
+            and metrics["completed"] and metrics["follower_tracking_ok"] and not metrics["timeout"])
+
+
+def _adjudicate(run, metrics, settings):
+    if run["prior_sha256"] != settings.get("prior_sha256"):
+        raise ValueError("worker prior_sha256 changed since policy sealing")
+    if run.get("support_digest") != settings.get("leaf_support_sha256"):
+        raise ValueError("worker support_digest changed since policy sealing")
+    for key in ("tree_sha256", "tree_file_sha256"):
+        if run.get(key) != settings.get(key):
+            raise ValueError("worker %s changed since policy sealing" % key)
+    # Adjudicate only after CollisionLog has drained, including stationary hits.
+    contacts = {event["other_actor_id"] for event in run["collisions"]}
+    if set(run.get("missing_actor_ids", ())).difference(contacts):
+        raise RuntimeError("missing actor without corresponding raw collision")
+    return _is_safe(metrics, run["collisions"])
+
+
+def _continuation_outcome(safe, metrics, collisions, *, anchor_receipt=None):
+    """Separate a demonstrated physical failure from missing or costly evidence."""
+    if type(safe) is not bool or safe != _is_safe(metrics, collisions):
+        raise ValueError("continuation safety disagrees with rollout")
+    # A blocked action at the anchor was never tested. A subsequent veto is
+    # part of the observed trajectory and cannot erase a measured outcome.
+    denied = anchor_receipt is not None and _unsupported_request(anchor_receipt)
+    if denied or not metrics["script_executed"] or not metrics["follower_tracking_ok"]:
+        return dict(status=bank.UNTESTED, loss=None, acceptable=None)
+    if collisions or not metrics["legal"]:
+        return dict(status=bank.INFEASIBLE, loss=None, acceptable=None)
+    return dict(status=bank.FEASIBLE, loss=float(not safe), acceptable=safe)
+
+
+def _verify_incumbent(trace, settings, worker_python):
+    if any(d["receipt"].get("continuation_policy") is not None
+           or d["receipt"].get("support_digest") != settings.get("leaf_support_sha256")
+           or d["receipt"].get("discover_prior_probe") != settings.get("discover_prior_probe", False)
+           or d["observation"]["decision_ns"] != i * 50000000 for i, d in enumerate(trace)):
+        raise ValueError("anchor is not an incumbent tree trace")
+    _verify_worker_trace(trace, settings, worker_python)
+
+
+def _verify_worker_trace(trace, settings, worker_python):
+    request = dict(decisions=trace, arm="HEGEL_TREE", prior_sha256=settings.get("prior_sha256"),
+                   tree_sha256=settings["tree_sha256"])
+    if sys.version_info >= (3, 10):
+        _trace(**request)
+    else:
+        subprocess.run([worker_python, "-I", "-B", str(Path(__file__).resolve()), "--verify-anchor"],
+                       input=encode_msg(request), text=True, check=True)
+
+
+def _run_continuations(args):
+    data = decode_msg(args.continuation_request_json.read_bytes())
+    requests = data.get("requests", [data])
+    regimes = _csv(args.regimes, ("E", "N", "R", "E_R"))
+    if (args.partition != "discover" or data.get("partition", "discover") != "discover"
+            or "regime" in data and data["regime"] not in regimes
+            or not isinstance(requests, list) or not requests
+            or any(not isinstance(r, dict) or r.get("partition", "discover") != "discover"
+                   or r.get("regime") not in regimes or r.get("timing") not in ("exogenous", "native")
+                   for r in requests)):
+        raise ValueError("continuations require Discover E/N/R/E_R anchors")
+    if not args.manifest_v2 or not args.manifest_v2.is_file() or not args.tree_json:
+        raise ValueError("continuations require a sealed --manifest-v2 and incumbent --tree-json")
+    manifest = _v2_manifest(args, None)
+    partition = _partition_roots(manifest, "discover")
+    roots = {partition[i]["root_id"]: partition[i]
+             for i in parse_roots(args.roots or ":", len(partition))}
+    config = _policy_config(args, "HEGEL_TREE")
+    settings = policy_seal("HEGEL_TREE", config)["settings"]
+    version = config["library_version"]
+    policies = bank.continuation_policies(version)
+    jobs = {}
+    for request in requests:
+        rid, tick = request["root_id"], request["anchor_tick"]
+        trace = request["anchor_trace_decisions"]
+        selected = request.get("policies", list(policies))
+        world_id = request.get("world_id", "%s/%s/%s/%s" % (rid, request["regime"], request["timing"], tick))
+        if (type(rid) is not int or rid not in roots or type(tick) is not int or tick < 0
+                or not isinstance(trace, list) or len(trace) <= tick or not isinstance(world_id, str)
+                or not world_id.strip() or world_id in jobs or request.get("library_version", version) != version
+                or request.get("tree_sha256", settings["tree_sha256"]) != settings["tree_sha256"]
+                or not isinstance(selected, list) or not selected or any(p not in policies for p in selected)
+                or len(set(selected)) != len(selected)):
+            raise ValueError("invalid Discover anchor, incumbent or continuation bank")
+        _verify_incumbent(trace[:tick + 1], settings, args.worker_python)
+        jobs[world_id] = (roots[rid], request["regime"], request["timing"], tick, trace, selected)
+
+    output = args.continuation_out_jsonl
+    output.parent.mkdir(parents=True, exist_ok=True)
+    carla, client, versions = _connect(args)
+    with output.open("x", encoding="utf-8") as stream:
+        for world_id, (root, regime, timing, tick, trace, selected) in jobs.items():
+            for policy in selected:
+                # A clean world and fresh worker for every independent branch.
+                world = _load_town(client, root["town"], fresh=True)
+                branch_config = dict(config, continuation_policy=policy, continuation_anchor=tick)
+                run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
+                               versions, manifest["sha256"])
+                with _episode(carla, client, world, args, root, run) as episode:
+                    episode.anchor_prefix = trace[:tick]
+                    metrics = _rollout(episode, root, regime, timing)
+                safe = _adjudicate(run, metrics, settings)
+                branch = run["decisions"]
+                _verify_worker_trace(branch, settings, args.worker_python)
+                if (len(branch) <= tick or branch[tick]["receipt"]["observation_digest"]
+                        != trace[tick]["receipt"]["observation_digest"]
+                        or any(branch[tick]["receipt"][k] != trace[tick]["receipt"][k]
+                               for k in _TREE_AUTHORITY_FIELDS)
+                        or any(d["receipt"].get("continuation_policy") != (policy if i >= tick else None)
+                               for i, d in enumerate(branch))):
+                    raise ValueError("branch did not reach the requested decision on the same observation")
+                outcome = _continuation_outcome(safe, metrics, run["collisions"],
+                                                anchor_receipt=branch[tick]["receipt"])
+                record, = bank.build_verified_continuation_records(
+                    trace, {policy: branch}, world_id=world_id, root_id=root["family_uid"],
+                    anchor_tick=tick, outcomes={policy: outcome})
+                row = dict(asdict(record), branch_trace=branch, partition="discover", regime=regime,
+                           timing=timing, scenario_id=root["root_id"], library_version=version,
+                           source_manifest_digest=manifest["sha256"], tree_sha256=run["tree_sha256"],
+                           safe=safe, metrics=metrics, collisions=run["collisions"], actors=run["actors"],
+                           versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort)
+                stream.write(encode_msg(row))
+                stream.flush()
 
 
 def _run_matrix(args):
@@ -1208,12 +1650,7 @@ def _run_matrix(args):
         indices = parse_roots(args.roots or "0-11")
         if all((i, r, t, a) in done for i in indices for r in regimes for t in timings for a in arms):
             return
-    import carla
-
-    client = carla.Client(args.host, args.port)
-    client.set_timeout(180.)
-    versions = dict(client=client.get_client_version(), server=client.get_server_version())
-    fixtures.check(all(v.split("-")[0] == "0.9.15" for v in versions.values()), "expected CARLA 0.9.15")
+    carla, client, versions = _connect(args)
     if crossed:
         manifest = _v2_manifest(args, client)
         source_manifest_digest = manifest["sha256"]
@@ -1243,13 +1680,7 @@ def _run_matrix(args):
         for i, regime, timing, arm in sorted(keys, key=lambda k: roots[k[0]]["town"]):
             root = roots[i]
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
-            run = dict(name=name, seed=fixtures.SEED + i, config=configs[arm], actors={}, models={},
-                       snapshots=[], collisions=[], rays=[], decisions=[], versions=versions,
-                       prehistory_s=root.get("prehistory_s", args.prehistory_s),
-                       source_manifest_digest=source_manifest_digest,
-                       follower_cohort=args.follower_cohort,
-                       follower_response_delay_s=_response_delay(regime, args.follower_cohort),
-                       tm_port=args.tm_port, follower_control="scripted_target_velocity")
+            run = _new_run(args, root, name, regime, configs[arm], versions, source_manifest_digest)
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
                        root=root, run=run, seal=seals[arm], safe=False, status="FAIL")
             try:
@@ -1261,18 +1692,7 @@ def _run_matrix(args):
                               transparent_cache=transparent_cache) as episode:
                     metrics = _rollout(episode, root, regime, timing)
                     row["metrics"] = metrics
-                if run["prior_sha256"] != seals[arm]["settings"].get("prior_sha256"):
-                    raise ValueError("worker prior_sha256 changed since policy sealing")
-                for key in ("tree_sha256", "tree_file_sha256"):
-                    if run.get(key) != seals[arm]["settings"].get(key):
-                        raise ValueError("worker %s changed since policy sealing" % key)
-                # Adjudicate only after CollisionLog has drained, including stationary hits.
-                contacts = {event["other_actor_id"] for event in run["collisions"]}
-                if set(run.get("missing_actor_ids", ())).difference(contacts):
-                    raise RuntimeError("missing actor without corresponding raw collision")
-                safe = (not run["collisions"] and metrics["legal"] and metrics["script_executed"]
-                        and metrics["completed"] and metrics["follower_tracking_ok"]
-                        and not metrics["timeout"])
+                safe = _adjudicate(run, metrics, seals[arm]["settings"])
                 row.update(status="PASS", safe=safe)
             except Exception as exc:
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
@@ -1309,7 +1729,12 @@ def main(argv=None):
                         help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
     parser.add_argument("--follower-cohort", choices=FOLLOWER_COHORTS, default="irreversible_legacy")
     parser.add_argument("--tree-json", type=Path)
-    parser.add_argument("--library-version", choices=("v1", "v2"), default="v1")
+    parser.add_argument("--leaf-support-json", type=Path)
+    parser.add_argument("--discover-prior-probe", action="store_true")
+    parser.add_argument("--continuation-request-json", type=Path)
+    parser.add_argument("--continuation-out-jsonl", type=Path)
+    parser.add_argument("--library-version", choices=("v1", "v2"),
+                        help="pin the action library (default: inherit tree tag, otherwise v1)")
     parser.add_argument("--rear-mode", choices=("hard_stop_legacy", "candidate_conditioned"),
                         default="hard_stop_legacy")
     parser.add_argument("--clean-projection", action="store_true")
@@ -1318,7 +1743,7 @@ def main(argv=None):
     parser.add_argument("--towns", default=",".join(TOWNS), help="comma-separated discovery towns")
     parser.add_argument("--arms", default=DEFAULT_ARMS)
     parser.add_argument("--roots", help="indices in the requested partition (all by default)")
-    parser.add_argument("--regimes", default=DEFAULT_REGIMES)
+    parser.add_argument("--regimes")
     parser.add_argument("--timing-twins", nargs="?", const="exogenous,native", default="exogenous")
     parser.add_argument("--prior-model-json", type=Path)
     parser.add_argument("--out-jsonl", type=Path)
@@ -1327,18 +1752,28 @@ def main(argv=None):
     parser.add_argument("--aggregate-only", action="store_true")
     parser.add_argument("--in-jsonl", nargs="+", type=Path)
     args = parser.parse_args(argv)
+    continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
+    if args.regimes is None:
+        args.regimes = "E,N,R,E_R" if continuation else DEFAULT_REGIMES
+    if args.discover_prior_probe and args.partition != "discover":
+        raise ValueError("discover_prior_probe is forbidden outside discover partition")
+    if continuation and args.partition != "discover":
+        raise ValueError("continuations are forbidden outside discover partition")
     args.towns = tuple(t.strip() for t in args.towns.split(","))
     for path in args.official_xmls:
         assert_official_xml_path(path)
     sidecars = [args.telemetry_dir / name for name in SIDECARS] if args.telemetry_dir else []
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
+                 args.leaf_support_json, args.continuation_request_json, args.continuation_out_jsonl,
                  args.tree_json, args.manifest_v2, args.telemetry_dir, *sidecars, *args.smoke_jsonl,
                  args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
     outputs = [p.resolve() for p in (args.roots_cache, args.manifest_v2, args.out_jsonl,
-                                      args.summary_json, args.telemetry_dir, *sidecars) if p]
+                                      args.continuation_out_jsonl, args.summary_json,
+                                      args.telemetry_dir, *sidecars) if p]
     inputs = [p.resolve() for p in (*args.official_xmls, args.prior_model_json, args.tree_json,
+                                     args.leaf_support_json, args.continuation_request_json,
                                      *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")
@@ -1350,6 +1785,12 @@ def main(argv=None):
         parser.error("--smoke-jsonl requires --manifest-v2")
     if args.partition != "discover" and not args.manifest_v2:
         parser.error("selection and confirmation require --manifest-v2")
+    if continuation:
+        if (not args.continuation_request_json or not args.continuation_out_jsonl
+                or args.out_jsonl or args.summary_json or args.aggregate_only or args.resume):
+            parser.error("use --continuation-request-json and --continuation-out-jsonl as a separate run")
+        _run_continuations(args)
+        return 0
     if args.aggregate_only:
         if sys.version_info < (3, 10):
             parser.error("run standalone aggregation with Python 3.10+")
@@ -1383,6 +1824,13 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--verify-anchor"]:
+        _trace(**decode_msg(sys.stdin.readline()))
+        sys.exit(0)
+    # WorkerProcessClient starts an isolated script without CLI arguments.
+    if sys.flags.isolated and len(sys.argv) == 1:
+        _serve_tree_worker()
+        sys.exit(0)
     if sys.argv[1:] == ["--bank-diagnostics"]:
         request = decode_msg(sys.stdin.readline())
         sys.stdout.write(encode_msg(dict(results=list(_bank_diagnostics(request)))))

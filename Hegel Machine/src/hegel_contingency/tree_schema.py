@@ -4,10 +4,6 @@ from __future__ import annotations
 import json
 import re
 
-from .contracts import _digest
-from .receipts import canonical_digest
-
-
 FRONT = frozenset(("heavy", "overlap_bp", "edge_proximity_bp", "expansion_milli",
                    "closing_milli", "emerged"))
 CUTS = {
@@ -19,6 +15,9 @@ CUTS = {
 }
 EMPTY_TREE = {"schema": "hegel-tree/1", "root": {"leaf": {"mode": "PASS"}}}
 _LIMIT = 16384
+# An omitted option inherits a document tag, otherwise it defaults to V1.
+# An explicit V1 option must never accept a V2 document.
+_AUTO_LIBRARY = object()
 _DV = {"v1": ("LIGHT", "FIRM", "ANY"), "v2": ("ZERO", "LIGHT", "FIRM", "ANY")}
 _LAT = ("ZERO", "AWAY", "ANY")
 _DURATION = ("EARLY", "FULL", "ANY")
@@ -51,17 +50,23 @@ def parse(raw: bytes) -> dict:
 
 
 def tree_digest(obj) -> str:
+    # Keep parsing and version resolution independent of Python 3.10 worker types.
+    from .receipts import canonical_digest
+
     return canonical_digest(obj)
 
 
 def _version(library_version, obj=None):
-    if type(library_version) is not str or library_version not in _DV:
+    if library_version is not _AUTO_LIBRARY and (
+            type(library_version) is not str or library_version not in _DV):
         raise ValueError("unknown action library")
     if type(obj) is dict and "library_version" in obj:
         if obj["library_version"] != "v2":
             raise ValueError("only v2 trees and patches carry a library tag")
+        if library_version == "v1":
+            raise ValueError("action library conflicts with document tag")
         return "v2"
-    return library_version
+    return "v1" if library_version is _AUTO_LIBRARY else library_version
 
 
 def _fields(obj, *names):
@@ -114,7 +119,7 @@ def _snapshot(obj):
         raise ValueError("excessive nesting or cyclic proposal") from exc
 
 
-def validate_tree(obj, *, library_version="v1") -> dict:
+def validate_tree(obj, *, library_version=_AUTO_LIBRARY) -> dict:
     tree = _snapshot(obj)
     version = _version(library_version, tree)
     tag = ("library_version",) if "library_version" in tree else ()
@@ -134,7 +139,9 @@ def validate_tree(obj, *, library_version="v1") -> dict:
     return tree
 
 
-def validate_patch(obj, *, library_version="v1") -> dict:
+def validate_patch(obj, *, library_version=_AUTO_LIBRARY) -> dict:
+    from .contracts import _digest
+
     patch = _snapshot(obj)
     version = _version(library_version, patch)
     common = ["schema", "parent", "target", "evidence", "op"]

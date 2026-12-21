@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
-from math import exp, hypot, isfinite, log
+from math import exp, floor, hypot, isfinite, log
 from numbers import Real
 from pathlib import Path
 
@@ -35,6 +35,14 @@ FEATURE_NAMES = (
 FEATURE_INDEX = {k: i for i, k in enumerate(FEATURE_NAMES)}
 _SHAPE = (16, MAX_LOCI, len(FEATURE_NAMES))
 _EDGE = .065
+
+
+def quantize_bp(value: float) -> int:
+    """Clamp a finite fraction to [0, 1] and round half up to basis points."""
+    # Saturate integers without converting an unbounded Python int to binary64.
+    if type(value) is int:
+        return 10000 if value >= 1 else 0
+    return floor(max(0., min(1., _number(value))) * 10000. + .5)
 
 
 def _number(value):

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, is_dataclass
 from hashlib import sha256
-from itertools import product
 import json
 import re
 
+from .continuation_bank import DISCOVER_REGIMES
 from .receipts import canonical_digest
+from .tree_compile import compile_tree, apply_patch
+from .tree_schema import EMPTY_TREE, CUTS, FRONT, parse, validate_tree, validate_patch, tree_digest
 
 
 def _require(condition, message="invalid tree or patch"):
@@ -34,135 +36,6 @@ def _predicate(test, features):
              "undeclared predicate")
 
 
-try:
-    from .tree_schema import EMPTY_TREE, CUTS, FRONT, parse, validate_tree, validate_patch, tree_digest
-    from .tree_compile import compile_tree, apply_patch
-except ModuleNotFoundError as exc:
-    # Standalone Stream A only. Never bypass an installed compiler's missing dependency.
-    if exc.name != __package__ + ".tree_schema":
-        raise
-    EMPTY_TREE = {"schema": "hegel-tree/1", "root": {"leaf": {"mode": "PASS"}}}
-    CUTS = dict(heavy=[1], overlap_bp=[1000, 3000, 6000], edge_proximity_bp=[8500, 9350, 9750],
-                expansion_milli=[100, 250, 500], closing_milli=[25, 50, 100], emerged=[1],
-                priority_bp=[5000, 7500, 9000], rear_ref_mm=[0, 1000, 3000],
-                left_clear=[1], right_clear=[1], vop500_bp=[250, 500, 1000])
-    FRONT = frozenset(("heavy", "overlap_bp", "edge_proximity_bp", "expansion_milli",
-                       "closing_milli", "emerged"))
-    tree_digest = canonical_digest
-
-    def parse(raw):
-        def unique(pairs):
-            _require(len(dict(pairs)) == len(pairs), "duplicate key")
-            return dict(pairs)
-
-        def reject(_):
-            raise ValueError("noninteger number")
-
-        _require(type(raw) is bytes and len(raw) <= 16384, "expected <=16 KiB of UTF-8")
-        try:
-            return json.loads(raw.decode(), object_pairs_hook=unique,
-                              parse_float=reject, parse_constant=reject)
-        except RecursionError as error:
-            raise ValueError("excessive nesting") from error
-
-    def _action(a):
-        if a == {"mode": "PASS"}:
-            return
-        _keys(a, "mode", "dv", "lat", "duration", "gate")
-        _require(a["mode"] == "PREP" and a["dv"] in ("LIGHT", "FIRM", "ANY")
-                 and a["lat"] in ("ZERO", "AWAY", "ANY")
-                 and a["duration"] in ("EARLY", "FULL", "ANY")
-                 and a["gate"] in ("STANDARD", "STRICT"))
-
-    def validate_patch(patch):
-        p = parse(json.dumps(patch, allow_nan=False).encode())
-        common = ("schema", "parent", "target", "evidence", "op")
-        _require(isinstance(p, dict) and p.get("schema") == "tree-patch/1")
-        if p.get("op") == "REPLACE":
-            _keys(p, *common, "action")
-            _action(p["action"])
-        else:
-            _keys(p, *common, "test", "no", "yes")
-            _require(p["op"] == "SPLIT")
-            _predicate(p["test"], CUTS)
-            _action(p["no"])
-            _action(p["yes"])
-        _digest(p["parent"])
-        _digest(p["evidence"])
-        _address(p["target"])
-        return p
-
-    def validate_tree(tree):
-        def visit(n):
-            if isinstance(n, dict) and "leaf" in n:
-                _keys(n, "leaf")
-                _action(n["leaf"])
-            else:
-                _keys(n, "test", "no", "yes")
-                _predicate(n["test"], CUTS)
-                visit(n["no"])
-                visit(n["yes"])
-
-        t = parse(json.dumps(tree, allow_nan=False).encode())
-        _keys(t, "schema", "root")
-        _require(t["schema"] == "hegel-tree/1")
-        visit(t["root"])
-        return t
-
-    def _masks(a):
-        if a["mode"] == "PASS":
-            return (0,) * 5
-        grid = tuple(product(("LIGHT", "LIGHT", "FIRM", "FIRM"), (-1, 0, 1), ("EARLY", "FULL")))
-        bits = tuple(sum(1 << i for i, (v, y, d) in enumerate(grid)
-                         if a["dv"] in ("ANY", v) and a["duration"] in ("ANY", d)
-                         and (a["lat"] == "ANY" or (a["lat"] == "ZERO" and not y)
-                              or (a["lat"] == "AWAY" and s*y < 0))) for s in (-1, 0, 1))
-        return bits + (500 if a["gate"] == "STANDARD" else 1000,) * 2
-
-    def compile_tree(tree, *, offline=False, allow_priority=True):
-        code = []
-
-        def visit(n, path, used):
-            pc = len(code)
-            if "leaf" in n:
-                code.append(("L", path, _masks(n["leaf"])))
-            else:
-                f = n["test"]["feature"]
-                _require(len(path) < (2 if offline else 3) and f not in used, "depth or repeat")
-                _require((not offline or f in FRONT) and (allow_priority or f != "priority_bp"))
-                code.append(None)
-                code[pc] = ("P", path, f, n["test"]["ge"],
-                            visit(n["no"], path + "0", used | {f}),
-                            visit(n["yes"], path + "1", used | {f}))
-            return pc
-
-        visit(validate_tree(tree)["root"], "", set())
-        _require(len(code) <= (5 if offline else 11), "leaf cap")
-        return tuple(code)
-
-    def apply_patch(tree, patch, *, allowed_evidence, offline=False, allow_priority=True):
-        compile_tree(tree, offline=offline, allow_priority=allow_priority)
-        p = validate_patch(patch)
-        _require(p["parent"] == tree_digest(tree) and not isinstance(allowed_evidence, str)
-                 and p["evidence"] in allowed_evidence,
-                 "stale parent or unauthorized evidence")
-        result = validate_tree(tree)  # Detach even aliased Python subtrees.
-        node = result["root"]
-        for bit in p["target"]:
-            _require("leaf" not in node, "path below leaf")
-            node = node["yes" if bit == "1" else "no"]
-        _require("leaf" in node, "expected leaf")
-        if p["op"] == "REPLACE":
-            _require(node["leaf"] != p["action"], "no change")
-            node["leaf"] = p["action"]
-        else:
-            _require(p["yes"] != p["no"], "vacuous split")
-            node.clear()
-            node.update(test=p["test"], no={"leaf": p["no"]}, yes={"leaf": p["yes"]})
-        compile_tree(result, offline=offline, allow_priority=allow_priority)
-        return result
-
-
 SUMMARY_FIELDS = ("edge_proximity", "corridor_overlap", "expansion", "lateral_convergence",
                   "partial_emergence", "local_density", "occluder_persistence")
 
@@ -184,33 +57,67 @@ def _check_counts(obj, *names):
     _require(all(type(obj[k]) is int and obj[k] >= 0 for k in names), "invalid counts")
 
 
+def _evidence(values):
+    _require(values is not None and not isinstance(values, str), "expected evidence collection")
+    values = tuple(values)
+    _require(values, "missing evidence")
+    for value in values:
+        _digest(value)
+    return frozenset(values)
+
+
+def _check_library(obj, library_version):
+    # The compiler supports explicit upgrades. Proposals must stay in one library.
+    _require(type(obj) is dict and library_version in ("v1", "v2")
+             and obj.get("library_version", "v1") == library_version,
+             "action library mismatch")
+
+
+def _check_discover(partition, regimes, regime=None):
+    _require(partition == "discover" and isinstance(regimes, (list, tuple, set, frozenset))
+             and regimes and all(isinstance(r, str) and r in DISCOVER_REGIMES for r in regimes),
+             "expected explicit Discover partition and regimes")
+    _require(regime is None or regime in regimes, "inconsistent witness regime")
+
+
 def _witness(witness):
     """Project Stream D ResidualDiagnosis without copying world IDs, losses or policy names.
 
     Only Discover diagnoses may cross this boundary. Raw evaluation rows and
     arbitrary prose are never prompt inputs.
     """
-    if is_dataclass(witness):
+    if type(witness) is dict:
+        item = witness.copy()
+        _check_discover(item.pop("partition", None), item.pop("regimes", None))
+    else:
+        _require(is_dataclass(witness) and not isinstance(witness, type), "expected a witness")
+        _check_discover(getattr(witness, "partition", None), getattr(witness, "regimes", None),
+                        getattr(witness, "regime", None))
+        conflict = getattr(witness, "conflict", None)
+        if conflict is not None:
+            _require(getattr(conflict, "conflict_status", None) in ("CONFLICT", "RESOLVED")
+                     and not getattr(conflict, "untested_policies", ()), "incomplete continuation evidence")
         classes = {"CLASS_A_REPLACE": "A", "CLASS_B_SPLIT": "B"}
         kind = classes.get(getattr(witness, "residual_class", None))
-        _require(kind is not None and not hasattr(witness, "regime"), "expected Discover A/B")
-        ids = witness.witness_world_ids
-        _require(not any(re.search(r"(?:^|[^A-Za-z0-9])T(?:$|[^A-Za-z0-9])", uid) for uid in ids),
-                 "confirmation witnesses are sealed")
-        item = {"class": kind, "target": witness.leaf_path, "count": len(ids)}
-        if kind == "B" and witness.best_split is not None:
-            match = re.fullmatch(r"([a-z0-9_]+)>=(\d+)", witness.best_split.predicate)
+        _require(kind is not None, "expected Discover A/B")
+        ids = getattr(witness, "witness_world_ids", ())
+        _require(isinstance(ids, (tuple, list)), "expected witness IDs")
+        item = {"class": kind, "target": getattr(witness, "leaf_path", None), "count": len(ids),
+                "evidence_digest": getattr(witness, "evidence_digest", None)}
+        split = getattr(witness, "best_split", None)
+        if kind == "B" and split is not None:
+            match = re.fullmatch(r"([a-z0-9_]+)>=(\d+)", getattr(split, "predicate", ""))
             _require(match, "unrecognized split")
             item["test"] = {"feature": match[1], "ge": int(match[2])}
-    else:
-        item = witness
-    _require(type(item) is dict, "expected a witness")
+    fields = ("class", "target", "count", "evidence_digest")
     if "test" in item:
-        _keys(item, "class", "target", "count", "test")
+        _keys(item, *fields, "test")
         _require(item["class"] == "B")
         _predicate(item["test"], CUTS)
+        item["test"] = item["test"].copy()
     else:
-        _keys(item, "class", "target", "count")
+        _keys(item, *fields)
+    _digest(item["evidence_digest"])
     _require(item["class"] in ("A", "B"), "expected Class A/B")
     _check_counts(item, "count")
     _require(item["count"] > 0, "empty witness")
@@ -222,12 +129,15 @@ class ProposalPromptBuilder:
     """Closed prompt schemas. No caller-supplied free text, metadata or paths."""
 
     @staticmethod
-    def _prompt(tree, allowed_evidence, offline, allow_priority, instruction, **context):
-        compile_tree(tree, offline=offline, allow_priority=allow_priority)
-        _require("library_version" not in tree, "expected the original action library")
-        _require(allowed_evidence and not isinstance(allowed_evidence, str), "missing evidence")
-        for value in allowed_evidence:
-            _digest(value)
+    def _prompt(tree, allowed_evidence, offline, allow_priority, instruction, library_version, **context):
+        _check_library(tree, library_version)
+        compile_tree(tree, offline=offline, allow_priority=allow_priority,
+                     library_version=library_version)
+        dv = "LIGHT/FIRM/ANY"
+        if library_version == "v2":
+            dv = "ZERO/" + dv
+            instruction += (' Include "library_version":"v2" in the patch. '
+                            'Use dv="ZERO" with lat="AWAY" for pure lateral preparation.')
         cuts = {k: v for k, v in CUTS.items() if (not offline or k in FRONT)
                 and (k != "priority_bp" or allow_priority)}
         payload = dict(tree=tree, parent=tree_digest(tree), allowed_evidence=sorted(allowed_evidence),
@@ -241,13 +151,15 @@ class ProposalPromptBuilder:
             "For op SPLIT include test {\"feature\":name,\"ge\":integer_cut} from cuts and two "
             "distinct actions in no and yes. Never repeat a feature on a path. "
             "For op REPLACE include a changed action in action. "
-            "An action is {\"mode\":\"PASS\"} or an object with mode PREP, dv LIGHT/FIRM/ANY, "
-            "lat ZERO/AWAY/ANY, duration EARLY/FULL/ANY and gate STANDARD/STRICT. "
+            'An action is {"mode":"PASS"} or an object with mode PREP, '
+            f"dv {dv}, lat ZERO/AWAY/ANY, duration EARLY/FULL/ANY and gate STANDARD/STRICT. "
             "Preparation only requests further checks.\n" +
             json.dumps(payload, sort_keys=True, allow_nan=False, separators=(",", ":")))
 
     @classmethod
-    def offline(cls, tree, *, allowed_evidence, clusters=(), candidates=(), text_only=False):
+    def offline(cls, tree, *, allowed_evidence, clusters=(), candidates=(), text_only=False,
+                library_version: str = "v1"):
+        allowed_evidence = _evidence(allowed_evidence)
         clusters, candidates = tuple(clusters), tuple(candidates)
         _require(not text_only or (not clusters and not candidates), "text-only arm received data")
         for cluster in clusters:
@@ -273,23 +185,38 @@ class ProposalPromptBuilder:
             instruction = ("Use the precursor clusters and matched controls. Choose one supported "
                            "SPLIT, copying its target, test and evidence. Direction names the branch "
                            "enriched for incidents. Contrast it with the other branch.")
-        return cls._prompt(tree, allowed_evidence, True, False, instruction,
+        return cls._prompt(tree, allowed_evidence, True, False, instruction, library_version,
                            clusters=clusters, candidates=candidates)
 
     @classmethod
-    def online(cls, tree, *, allowed_evidence, witnesses=(), allow_priority=False):
-        clean = [_witness(w) for w in witnesses]
+    def online(cls, tree, *, allowed_evidence, witnesses=(), allow_priority=False,
+               library_version: str = "v1"):
+        prompt, _ = cls._online_request(tree, _evidence(allowed_evidence), witnesses,
+                                        allow_priority, library_version)
+        return prompt
+
+    @classmethod
+    def _online_request(cls, tree, allowed, witnesses, allow_priority, library_version):
+        """Bind the prompt and subsequent patch checks to the same validated witnesses."""
+        clean = tuple(_witness(w) for w in witnesses)
+        _require(clean and {w["evidence_digest"] for w in clean} == allowed,
+                 "evidence must match Discover witnesses exactly")
         _require(allow_priority or not any(w.get("test", {}).get("feature") == "priority_bp"
                                            for w in clean), "priority disabled")
-        return cls._prompt(tree, allowed_evidence, False, allow_priority,
-                           "Repair a Discover witness. For A use REPLACE to address missed rescue. "
-                           "For B use SPLIT to separate conflicting requests.", witnesses=clean)
+        instruction = ("Repair a Discover witness. Copy its target and use its evidence_digest "
+                       "as evidence. For A use REPLACE to address missed rescue. "
+                       "For B use SPLIT to separate conflicting requests.")
+        prompt = cls._prompt(tree, allowed, False, allow_priority, instruction, library_version,
+                             witnesses=clean)
+        return prompt, clean
 
 
-def _heuristic(tree, allowed, clusters, candidates, witnesses):
+def _heuristic(tree, allowed, clusters, candidates, witnesses, library_version):
     """A reproducible baseline. Its response goes through the same parser and budget."""
     base = dict(schema="tree-patch/1", parent=tree_digest(tree), evidence=min(allowed),
                 target="", op="SPLIT")
+    if library_version == "v2":
+        base["library_version"] = "v2"
     prep = dict(mode="PREP", lat="ZERO", dv="LIGHT", duration="FULL", gate="STRICT")
     direction = "yes"
     if candidates:
@@ -301,10 +228,13 @@ def _heuristic(tree, allowed, clusters, candidates, witnesses):
             prep.update(dv="FIRM", duration="EARLY")
     elif witnesses:
         first = witnesses[0]
-        base.update(target=first["target"])
+        base.update(target=first["target"], evidence=first["evidence_digest"])
         if first["class"] == "A":
             return dict(base, op="REPLACE", action=prep)
         base.update(test=first.get("test", dict(feature="rear_ref_mm", ge=1000)))
+        if library_version == "v2" and base["test"]["feature"] == "rear_ref_mm":
+            lateral = dict(prep, dv="ZERO", lat="AWAY", duration="EARLY")
+            return dict(base, no=lateral, yes=prep)
     elif "leaf" in tree["root"]:
         base.update(test=dict(feature="expansion_milli", ge=250))
     else:
@@ -322,7 +252,7 @@ def _check_binding(patch, candidates, witnesses):
             all(patch[key] == c[key] for key in ("evidence", "target", "test"))
             for c in candidates), "unsupported split")
     if witnesses:
-        _require(any(w["target"] == patch["target"] and
+        _require(any(w["evidence_digest"] == patch["evidence"] and w["target"] == patch["target"] and
                      patch["op"] == ("REPLACE" if w["class"] == "A" else "SPLIT")
                      and ("test" not in w or patch.get("test") == w["test"])
                      for w in witnesses), "unwitnessed revision")
@@ -349,22 +279,22 @@ class SchemeAProposer:
                 or self._slots >= self.budget.max_rounds * self.budget.max_accepted_per_round)
 
     def propose(self, tree, *, allowed_evidence, offline=False, clusters=(), candidates=(),
-                text_only=False, witnesses=(), allow_priority=False):
+                text_only=False, witnesses=(), allow_priority=False, library_version: str = "v1"):
         """Return the revised tree, or None for a rejected or exhausted attempt."""
         if self.exhausted:
             return None
-        _require(not isinstance(allowed_evidence, str), "expected evidence collection")
-        allowed = frozenset(allowed_evidence)
+        allowed = _evidence(allowed_evidence)
         clusters, candidates = tuple(clusters), tuple(candidates)
-        witnesses = tuple(_witness(w) for w in witnesses)
+        witnesses = tuple(witnesses)
         if offline:
             _require(not witnesses, "online witnesses in offline arm")
             prompt = ProposalPromptBuilder.offline(tree, allowed_evidence=allowed, clusters=clusters,
-                                                   candidates=candidates, text_only=text_only)
+                                                   candidates=candidates, text_only=text_only,
+                                                   library_version=library_version)
         else:
             _require(not (clusters or candidates or text_only), "offline data in online arm")
-            prompt = ProposalPromptBuilder.online(tree, allowed_evidence=allowed,
-                                                  witnesses=witnesses, allow_priority=allow_priority)
+            prompt, witnesses = ProposalPromptBuilder._online_request(
+                tree, allowed, witnesses, allow_priority, library_version)
         round_no, slot = divmod(self._slots, self.budget.max_accepted_per_round)
         self.total_patches += 1
         self._attempt += 1
@@ -376,7 +306,8 @@ class SchemeAProposer:
         self.provenance.append(log)
         try:
             if self.llm_callable is None:
-                response = json.dumps(_heuristic(tree, allowed, clusters, candidates, witnesses),
+                response = json.dumps(_heuristic(tree, allowed, clusters, candidates, witnesses,
+                                                 library_version),
                                       sort_keys=True, separators=(",", ":"))
             else:
                 response = self.llm_callable(prompt)
@@ -387,12 +318,13 @@ class SchemeAProposer:
             patch = parse(raw)
             log["validation_status"] = "INVALID_PATCH"
             log["patch_digest"] = canonical_digest(patch)
-            validate_patch(patch)
-            _require("library_version" not in patch, "undeclared action library")
+            _check_library(patch, library_version)
+            validate_patch(patch, library_version=library_version)
             log.update(validation_status="REJECTED", patch=patch)
-            revised = apply_patch(tree, patch, allowed_evidence=allowed,
-                                  offline=offline, allow_priority=allow_priority)
             _check_binding(patch, candidates, witnesses)
+            revised = apply_patch(tree, patch, allowed_evidence=allowed,
+                                  offline=offline, allow_priority=allow_priority,
+                                  library_version=library_version)
             log.update(validation_status="ACCEPTED", tree_sha256=tree_digest(revised))
             return revised
         except (ValueError, TypeError, KeyError, RecursionError, OverflowError):

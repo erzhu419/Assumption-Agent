@@ -6,12 +6,17 @@ order, precede route[0] and belong to the same firewall and family checks.
 """
 from collections import Counter, defaultdict
 from contextlib import contextmanager
+from hashlib import sha256
+from io import BytesIO
 import math
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .firewall import OfficialFirewall, assert_no_forbidden_eval_path, normalize_town
+from .firewall import (
+    OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
+    parse_official_route_xml,
+)
 from .ipc_protocol import decode_msg, encode_msg, make_packet_digest
 
 
@@ -29,15 +34,36 @@ def _extension_points(seconds):
     return math.ceil(13. * seconds / 5.)
 
 
-def _firewall(official_xmls):
+def _official_bytes(source):
+    """Hash and parse the same bytes, including when given an open stream."""
+    stream = hasattr(source, "read")
+    name = getattr(source, "name", None) if stream else source
+    if isinstance(name, (str, bytes, os.PathLike)):
+        assert_official_xml_path(name)
+    data = source.read() if stream else Path(source).read_bytes()
+    if not data or not data.strip():
+        raise ValueError("empty official route XML")
+    return data.encode("utf-8") if isinstance(data, str) else data
+
+
+def _firewall(official_xmls, *, allow_synthetic_xml=False):
     sources = tuple(official_xmls)
-    if len(sources) != 2 or sources[0] is sources[1]:
+    if len(sources) != 2:
         raise ValueError("both official Bench2Drive XMLs required")
-    if (all(not hasattr(s, "read") for s in sources)
-            and Path(sources[0]).resolve() == Path(sources[1]).resolve()):
-        raise ValueError("expected two distinct official XMLs")
-    # OfficialFirewall restricts the XML exception to the exclusion parser.
-    firewall = OfficialFirewall(sources, min_clearance_m=150.)
+    if type(allow_synthetic_xml) is not bool:
+        raise ValueError("allow_synthetic_xml must be a boolean")
+    documents = tuple(_official_bytes(source) for source in sources)
+    if not allow_synthetic_xml and len({sha256(data).digest() for data in documents}) != 2:
+        raise ValueError("expected two distinct official XML SHA-256 digests")
+    firewall = OfficialFirewall([BytesIO(data) for data in documents], min_clearance_m=150.)
+    if not allow_synthetic_xml:
+        # One source must cover Bench2Drive220, with a separate multi-route
+        # validation set. Count parsed routes, independent of XML file order.
+        first = sum(map(len, parse_official_route_xml(BytesIO(documents[0])).values()))
+        total = sum(map(len, firewall.routes.values()))
+        smaller, larger = sorted((first, total - first))
+        if smaller < 2 or larger < 220:
+            raise ValueError("implausible official route counts for Bench2Drive220 and validation")
     return firewall, make_packet_digest(dict(firewall.routes))
 
 
@@ -237,9 +263,9 @@ def deduplicate_corridors(corridors, *, max_corridors=29, pre_inspected_smoke=()
 
 
 def discover_corridors(road_maps, official_xmls, *, candidate_fn, max_corridors=29, prehistory_s=3.5,
-                       pre_inspected_smoke=()):
+                       pre_inspected_smoke=(), allow_synthetic_xml=False):
     """Check best-first candidates and pin families overlapping old DEV12 smoke rows."""
-    exclusion = _firewall(official_xmls)
+    exclusion = _firewall(official_xmls, allow_synthetic_xml=allow_synthetic_xml)
     extension_points = _extension_points(prehistory_s)
     accepted, seen = [], set()
     for town, road_map in road_maps:
@@ -319,9 +345,11 @@ def build_crossed_scenarios(corridors, *, prehistory_s=3.5):
 
 
 def build_manifest_v2(corridors, *, prehistory_s=3.5, pre_inspected_smoke=(),
-                      reopened_confirmation_families=(), official_xmls=None, max_corridors=29):
+                      reopened_confirmation_families=(), official_xmls=None, max_corridors=29,
+                      allow_synthetic_xml=False):
     """Seal independently auditable geometry and its dependent crossed design."""
-    exclusion = _firewall(official_xmls) if official_xmls is not None else None
+    exclusion = (_firewall(official_xmls, allow_synthetic_xml=allow_synthetic_xml)
+                 if official_xmls is not None else None)
     rows = [_checked_corridor(row, prehistory_s, exclusion) for row in corridors]
     if len({r["firewall"]["official_routes_sha256"] for r in rows}) != 1:
         raise ValueError("expected one official firewall for all corridors")
@@ -338,14 +366,15 @@ def build_manifest_v2(corridors, *, prehistory_s=3.5, pre_inspected_smoke=(),
     return decode_msg(encode_msg(data))
 
 
-def _verify(data, official_xmls=None):
+def _verify(data, official_xmls=None, *, allow_synthetic_xml=False):
     if (data.get("schema") != SCHEMA
             or data.get("sha256") != make_packet_digest({k: v for k, v in data.items() if k != "sha256"})):
         raise ValueError("invalid dev-roots/2 manifest seal")
     try:
         expected = build_manifest_v2(data["corridors"], prehistory_s=data["prehistory_s"],
                                      reopened_confirmation_families=data["reopened_confirmation_families"],
-                                     official_xmls=official_xmls, max_corridors=len(data["corridors"]))
+                                     official_xmls=official_xmls, max_corridors=len(data["corridors"]),
+                                     allow_synthetic_xml=allow_synthetic_xml)
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ValueError("invalid corridor manifest") from exc
     if data["sha256"] != expected["sha256"]:
@@ -366,10 +395,11 @@ def reopen_confirmation_families(manifest, family_uids):
                              reopened_confirmation_families=ledger.union(opened))
 
 
-def load_manifest_v2(path, *, official_xmls=None):
+def load_manifest_v2(path, *, official_xmls=None, allow_synthetic_xml=False):
     """Verify both seals. Pass the two XMLs for a live geometry recheck."""
     assert_no_forbidden_eval_path(path)
-    return _verify(decode_msg(Path(path).read_text(encoding="utf-8")), official_xmls)
+    return _verify(decode_msg(Path(path).read_text(encoding="utf-8")), official_xmls,
+                   allow_synthetic_xml=allow_synthetic_xml)
 
 
 @contextmanager

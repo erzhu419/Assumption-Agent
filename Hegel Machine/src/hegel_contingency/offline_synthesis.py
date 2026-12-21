@@ -5,14 +5,16 @@ from collections import Counter
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
-from fractions import Fraction
-from math import isfinite
+import math
+import re
 from types import MappingProxyType
 
 import numpy as np
 
 from .locus_features import FEATURE_INDEX, MAX_LOCI, extract_causal_locus_tensor
 from .receipts import canonical_digest
+from .tree_identity import canonical_leaf_uid
+from .tree_runtime import quantize_snapshot
 from . import tree_proposer as dsl
 
 
@@ -20,7 +22,8 @@ FORBIDDEN_EXECUTABLE_FIELDS = frozenset((
     "scene_mechanism", "contact_type", "outcome", "t_critical", "event_peak_sec",
     "bvid", "episode", "clip_num", "record_id", "elapsed", "remaining", "hud_clock",
     "hud_speed", "town", "regime", "mechanism", "script_id", "trigger_clock",
-    "ep", "pair_id", "split_group", "event_id", "future_frames", "future_boxes",
+    "ep", "video_key", "pair_id", "split", "split_group", "event_id", "partition_root",
+    "source_evidence", "future_frames", "future_boxes",
     "filename", "actor_id", "t_decision", "y",
 ))
 
@@ -55,11 +58,72 @@ def _check_annotation_split(value):
             _check_annotation_split(nested)
 
 
-def lineage_components(rows):
-    """Return component digests in row order. Also used for the mixed Gate 0A manifest.
+BVID_PATTERN = re.compile(r"BV[A-Za-z0-9]{10}(?![A-Za-z0-9])")
 
-    Link both ends of a match before deduplication, so reusing even one control
-    joins all corresponding cases. Distinct ID namespaces must not alias.
+
+def physical_bvid(row):
+    """G5a may store a case-sensitive BVID in a media or record name."""
+    for key in ("bvid", "BVID", "video_key", "clip_id", "episode", "record_id"):
+        match = BVID_PATTERN.search(str(row.get(key, "")))
+        if match:
+            return match[0]
+    return None
+
+
+def _video_id(value):
+    if value is None:
+        return None
+    if type(value) not in (str, int) or not str(value).strip():
+        raise ValueError("invalid video identity")
+    value = str(value).strip()
+    match = re.fullmatch(r"(?:ep(?:isode)?[:_-]?)?(\d+)", value, re.I)
+    return int(match[1]) if match else value
+
+
+def physical_video_keys(rows):
+    """Resolve numeric aliases only when they identify a unique upload.
+
+    Two BVIDs can legitimately share an episode number. A legacy row lacking
+    a BVID must not silently form a third, independent video in that case.
+    """
+    videos, aliases = [], {}
+    for row in rows:
+        ep = _video_id(row.get("ep", row.get("episode")))
+        if isinstance(ep, str):
+            # Older panels may contain media names such as 0001_BV... .
+            match = re.match(r"^(?:ep(?:isode)?[:_-]?)?(\d+)(?:\D|$)", ep, re.I)
+            if match:
+                ep = int(match[1])
+        key = _video_id(row.get("video_key"))
+        if ep is None and isinstance(key, int):
+            ep = key
+        bvid = physical_bvid(row) or _video_id(row.get("bvid"))
+        if bvid is None and isinstance(key, str):
+            bvid = key
+        if bvid is not None and ep is not None:
+            aliases.setdefault(ep, set()).add(bvid)
+        videos.append((ep, bvid))
+    keys = []
+    for ep, bvid in videos:
+        ids = aliases.get(ep, ())
+        if bvid is None and len(ids) > 1:
+            raise ValueError(f"ambiguous episode {ep}: BVID required")
+        keys.append(bvid if bvid is not None else next(iter(ids), ep))
+    return keys
+
+
+def physical_window(video_key, t_decision):
+    if video_key is None or t_decision is None or not math.isfinite(float(t_decision)):
+        raise ValueError("invalid physical window")
+    return video_key, round(float(t_decision), 4)
+
+
+def lineage_roots(rows):
+    """Return the smallest split group per connected component, before splitting.
+
+    A video is indivisible. This includes every pair of overlapping windows
+    [t - 1.5, t + 3.5] (decision times less than 5 seconds apart), even when
+    the records, cache keys and pair memberships are all different.
     """
     rows = list(rows)
     parent = list(range(len(rows)))
@@ -71,34 +135,55 @@ def lineage_components(rows):
         return i
 
     seen = {}
-    for i, row in enumerate(rows):
-        if row.get("split") not in ("train", "dev", "holdout"):
-            raise ValueError("unrecognized split")
+    aliases = {"partition_root": "split_group", "repost_component_id": "repost_component",
+               "video_key": "video"}
+    for i, (row, video) in enumerate(zip(rows, physical_video_keys(rows), strict=True)):
         if not isinstance(row.get("split_group"), str) or not row["split_group"].strip():
             raise ValueError("missing split_group")
-        for key in ("split_group", "event_id", "record_id", "pair_id", "control_id",
-                    "window_id", "proposer_id", "detection_key"):
-            value = row.get(key)
+        if "partition_root" in row and not isinstance(row["partition_root"], str):
+            raise ValueError("invalid partition root")
+        for key in ("split_group", "partition_root", "event_id", "record_id", "pair_id",
+                    "control_id", "window_id", "proposer_id", "detection_key",
+                    "repost_component", "repost_component_id", "video_key", "video"):
+            value = video if key == "video" else row.get(key)
             if value is None:
                 continue
             if type(value) not in (str, int) or not str(value).strip():
                 raise ValueError("invalid lineage ID")
-            other = seen.setdefault((key, str(value)), i)
-            if rows[other]["split"] != row["split"]:
-                raise ValueError("connected source lineage crosses splits")
+            namespace = aliases.get(key, key)
+            other = seen.setdefault((namespace, str(value)), i)
             parent[root(i)] = root(other)
-    groups = {}
+    minima = {}
     for i, row in enumerate(rows):
-        groups.setdefault(root(i), set()).add(row["split_group"])
+        group = row["split_group"]
+        component = root(i)
+        minima[component] = min(minima.get(component, group), group, row.get("partition_root", group))
+    return [minima[root(i)] for i in range(len(rows))]
+
+
+def lineage_components(rows):
+    """Validate the entire panel before selecting train or collapsing any windows."""
+    rows = list(rows)
+    roots = lineage_roots(rows)
+    splits = {}
+    groups = {}
+    for root, row in zip(roots, rows, strict=True):
+        split = row.get("split")
+        if split not in ("train", "dev", "holdout"):
+            raise ValueError("unrecognized split")
+        if splits.setdefault(root, split) != split:
+            raise ValueError("CROSS_PARTITION_VIDEO_LEAKAGE")
+        groups.setdefault(root, set()).add(row["split_group"])
     digests = {r: canonical_digest(sorted(g)) for r, g in groups.items()}
-    return [digests[root(i)] for i in range(len(rows))]
+    return [digests[root] for root in roots]
 
 
 def build_connected_components(rows):
     rows = list(rows)
+    components = lineage_components(rows)
     for row in rows:
         _train(row)
-    return lineage_components(rows)
+    return components
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,25 +201,12 @@ class SourceEvidenceView:
         return cls({k: v for k, v in row.items() if k not in ("frames", "tensor", "prefix")})
 
 
-try:
-    from .tree_runtime import quantize_snapshot as _quantize_front
-except ModuleNotFoundError as exc:
-    if exc.name != __package__ + ".tree_runtime":
-        raise
-
-    def _quantize_front(raw):
-        # Complement the exact binary64 value before rounding at a half basis point.
-        snapshot = dict(heavy=raw["is_heavy_occluder"], emerged=raw["sudden_emergence_flag"])
-        if 0 <= raw["in_corridor_overlap"] <= 1:
-            snapshot["overlap_bp"] = round(10000 * Fraction(raw["in_corridor_overlap"]))
-        if 0 <= raw["near_occluder_edge"] <= 1:
-            snapshot["edge_proximity_bp"] = round(10000 * (1 - Fraction(raw["near_occluder_edge"])))
-        for key, source in (("expansion_milli", "dlogh_dt"), ("closing_milli", "corridor_closing_rate")):
-            if source in raw:
-                value = round(1000 * Fraction(raw[source]))
-                if abs(value) <= 2147483647:
-                    snapshot[key] = value
-        return snapshot
+def _quantize_front(raw):
+    """Apply the live quantizer to the front-only executable inputs."""
+    front = quantize_snapshot(raw)
+    if not front.keys() <= dsl.FRONT:
+        raise ValueError("expected front features only")
+    return front
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +218,7 @@ class CausalPrefixView:
     def __post_init__(self):
         assert_causal_prefix_clean((self.summary, self.front))
         if (set(self.summary) != set(dsl.SUMMARY_FIELDS) or not set(self.front) <= dsl.FRONT
-                or any(type(v) not in (int, float) or not isfinite(v) for v in self.summary.values())
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in self.summary.values())
                 or any(type(v) is not int or abs(v) > 2147483647
                        or (k in ("heavy", "emerged") and v not in (0, 1))
                        or (k.endswith("_bp") and not 0 <= v <= 10000)
@@ -189,9 +261,9 @@ class CausalPrefixView:
         if slots.size:
             row = x[-1, slots[0]]
             raw = dict(is_heavy_occluder=int(row[f["is_heavy_occluder"]]),
-                       sudden_emergence_flag=int(row[f["sudden_emergence_flag"]]),
                        in_corridor_overlap=float(row[f["in_corridor_overlap"]]),
-                       near_occluder_edge=float(row[f["near_occluder_edge"]]))
+                       near_occluder_edge=float(row[f["near_occluder_edge"]]),
+                       sudden_emergence_flag=int(row[f["sudden_emergence_flag"]]))
             link = row[f["previous_slot"]]
             if link.is_integer() and 1 <= link <= MAX_LOCI and present[-2, int(link) - 1]:
                 raw.update(dlogh_dt=float(row[f["dlogh_dt"]]),
@@ -274,13 +346,16 @@ class _Window:
 def _prepare(rows, components):
     """Collapse reused windows only after linking every pair membership."""
     windows, sources = {}, set()
-    for row, group in zip(rows, components, strict=True):
+    for row, group, video in zip(rows, components, physical_video_keys(rows), strict=True):
         source = SourceEvidenceView.from_row(row).record
         y = source.get("y")
         if type(y) is not int or y not in (0, 1):
             raise ValueError("expected a binary training label")
         prefix = CausalPrefixView.from_row(row)
-        identity = source.get("proposer_id") or source.get("detection_key") or source.get("window_id")
+        if video is not None and "t_decision" in source:
+            identity = physical_window(video, source["t_decision"])
+        else:
+            identity = source.get("proposer_id") or source.get("detection_key") or source.get("window_id")
         if identity is None:
             identity = (source.get("record_id") or source.get("event_id") or source["split_group"],
                         source.get("t_decision"))
@@ -412,6 +487,7 @@ def _candidates(tree, windows, folds, membership, clusters, minimum, audit):
 
 def _ledgers(tree, windows, membership, clusters):
     ledgers = []
+    tree_sha256 = dsl.tree_digest(tree)
     paths = [_route(tree["root"], w.prefix) for w in windows]
     for path, node, _ in _leaves(tree["root"]):
         members = [w for w, p in zip(windows, paths) if p == path]
@@ -428,7 +504,7 @@ def _ledgers(tree, windows, membership, clusters):
             hypothesis = (f"Request {action['dv']} slowing with {action['lat']} lateral options "
                           f"and {action['duration']} duration under the {action['gate']} gate.")
         ledgers.append(OfflineEvidenceLedger(
-            leaf_uid=canonical_digest((dsl.tree_digest(tree), path)),
+            leaf_uid=canonical_leaf_uid(tree_sha256, path),
             source_cluster_digest=clusters[modal]["digest"],
             prefix_support_digest=canonical_digest([w.digest for w in members if w.y]),
             control_support_digest=canonical_digest([w.digest for w in members if not w.y]),
@@ -448,7 +524,8 @@ def _propose_slot(proposer, tree, **kwargs):
     return None
 
 
-def synthesize_t0_video(train_rows, proposer=None, *, n_clusters=3, seed=0, min_group_support=30):
+def synthesize_t0_video(train_rows, proposer=None, *, n_clusters=3, seed=0, min_group_support=30,
+                        library_version: str = "v1"):
     """Return a sealed prior, one separate ledger per leaf and a replayable audit.
 
     The candidate catalog is predeclared. Held-out signs test each fixed split
@@ -467,19 +544,21 @@ def synthesize_t0_video(train_rows, proposer=None, *, n_clusters=3, seed=0, min_
     manifest = [dict(component_id=g, fold=folds[g], windows=counts[g]) for g in sorted(counts)]
     proposer = proposer or dsl.SchemeAProposer()
     audit = []
-    tree = synthesize_t0_empty()
+    tree = synthesize_t0_empty(library_version=library_version)
     for _ in range(2):
         candidates = _candidates(tree, windows, folds, membership, clusters, min_group_support, audit)
         if not candidates:
             break
-        revised = _propose_slot(proposer, tree, clusters=list(clusters.values()), candidates=candidates,
+        revised = _propose_slot(proposer, tree, library_version=library_version,
+                                clusters=list(clusters.values()), candidates=candidates,
                                 allowed_evidence={c["evidence"] for c in candidates})
         if revised is None:
             break
         tree = revised
     assert_causal_prefix_clean(tree)
-    compiled = dsl.compile_tree(tree, offline=True)
+    compiled = dsl.compile_tree(tree, offline=True, library_version=library_version)
     provenance = dict(schema="hegel-t0/1", split="train", seed=seed, n_clusters=n_clusters,
+                      library_version=library_version,
                       min_group_support=min_group_support, folds=5, required_consistency=4,
                       scalar_prior_enabled=False, components=manifest, clusters=list(clusters.values()),
                       budget=asdict(proposer.budget), model_id=proposer.model_id,
@@ -496,7 +575,8 @@ def synthesize_t0_permuted(t0_video, seed=0):
     """Rotate by a nonzero amount. With two or three leaves this prevents an
     identity shuffle whenever the action multiset contains distinct entries.
     """
-    dsl.compile_tree(t0_video, offline=True)
+    library_version = t0_video.get("library_version", "v1")
+    dsl.compile_tree(t0_video, offline=True, library_version=library_version)
     tree = deepcopy(t0_video)
     leaves = [node for _, node, _ in _leaves(tree["root"])]
     if len(leaves) > 1:
@@ -504,24 +584,30 @@ def synthesize_t0_permuted(t0_video, seed=0):
         shift = int(np.random.default_rng(seed).integers(1, len(actions)))
         for i, node in enumerate(leaves):
             node["leaf"] = actions[(i + shift) % len(actions)]
-    dsl.compile_tree(tree, offline=True)
+    dsl.compile_tree(tree, offline=True, library_version=library_version)
     return tree
 
 
-def synthesize_t0_text_only(proposer=None):
+def synthesize_t0_text_only(proposer=None, *, library_version: str = "v1"):
     """Use the same two offline edit slots and DSL with no source evidence."""
     proposer = proposer or dsl.SchemeAProposer()
-    tree = synthesize_t0_empty()
+    tree = synthesize_t0_empty(library_version=library_version)
     for slot in range(2):
         authority = canonical_digest(dict(arm="text_only", slot=slot, parent=dsl.tree_digest(tree)))
-        revised = _propose_slot(proposer, tree, text_only=True, allowed_evidence={authority})
+        revised = _propose_slot(proposer, tree, text_only=True, allowed_evidence={authority},
+                                library_version=library_version)
         if revised is None:
             break
         tree = revised
-    dsl.compile_tree(tree, offline=True)
+    dsl.compile_tree(tree, offline=True, library_version=library_version)
     return tree
 
 
-def synthesize_t0_empty():
-    return deepcopy(dsl.EMPTY_TREE)
+def synthesize_t0_empty(*, library_version: str = "v1"):
+    tree = deepcopy(dsl.EMPTY_TREE)
+    if library_version == "v2":
+        tree["library_version"] = library_version
+    elif library_version != "v1":
+        raise ValueError("unknown action library")
+    return tree
 

@@ -37,6 +37,7 @@ def parse_args(argv=None):
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--proposer-backend", choices=("deterministic", "codex_cli"),
                         default="deterministic")
+    parser.add_argument("--library-version", choices=("v1", "v2"), default="v1")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--n-clusters", type=int, default=3)
     parser.add_argument("--min-group-support", type=int, default=30)
@@ -93,33 +94,54 @@ def _records(path):
 
 
 def _attach_narratives(rows, source, path, filename):
+    """Join source annotations only through a verified, unambiguous train record."""
+    train = {}
+    for row in rows:
+        rid = row.get("record_id")
+        lineage = (row.get("split_group"), row.get("event_id"))
+        if (row.get("split") != "train"
+                or not all(isinstance(x, str) and x.strip() for x in (rid, *lineage))
+                or train.setdefault(rid, lineage) != lineage):
+            raise ValueError("invalid train record lineage")
     paths = sorted(path.rglob(filename)) if path.is_dir() else [path]
     if not paths:
         raise ValueError(f"no {filename} under {path}")
-    train = {row["record_id"]: row for row in rows}
     evidence = {}
     for file in paths:
         for item in _records(file):
             rid = item.get("record_id")
             if rid not in train:
                 continue
-            for key in ("split", "split_group", "event_id"):
-                if key in item and item[key] != train[rid][key]:
+            for key, expected in zip(("split_group", "event_id"), train[rid]):
+                if item.get(key) != expected:
                     raise ValueError(f"{source} {key} disagrees with train panel")
-            evidence.setdefault(rid, []).append(item)
+            # The historical 1b split predates Gate 0A's video components.
+            # It must never select records or become part of the evidence seal.
+            annotation = dict(item)
+            if source == "g5a":
+                annotation.pop("split", None)
+            evidence.setdefault(rid, []).append(annotation)
     for row in rows:
         if row["record_id"] in evidence:
             row.setdefault("source_evidence", {})[source] = evidence[row["record_id"]]
 
 
+def _window(row):
+    if "video_key" in row:
+        return offline_synthesis.physical_window(row["video_key"], row["t_decision"])
+    return row["record_id"], row["t_decision"], row["event_id"], row["split_group"]
+
+
 def _train_rows(args, panel):
+    panel = list(panel)
     offline_synthesis.lineage_components(panel)
     train = []
     labels = defaultdict(list)
-    wanted, window_keys = {}, {}
+    wanted, window_keys = defaultdict(list), {}
     fields = ("record_id", "t_decision", "split", "split_group", "event_id", "pair_id",
-              "proposer_id", "control_id", "window_id", "y", "detection_key")
-    for row in panel:
+              "partition_root", "repost_component", "repost_component_id", "proposer_id",
+              "control_id", "window_id", "y", "detection_key")
+    for row, video in zip(panel, offline_synthesis.physical_video_keys(panel), strict=True):
         if row["split"] != "train":
             continue
         status = row.get("status", "evaluated")
@@ -128,14 +150,21 @@ def _train_rows(args, panel):
         key = row.get("detection_key")
         if status != "evaluated" or not isinstance(key, str) or not key.strip():
             raise ValueError("missing evaluated detection_key. Regenerate the Gate 0A panel")
-        window = (row["record_id"], row["t_decision"])
-        if window_keys.setdefault(window, key) != key:
+        member = {field: row[field] for field in fields if field in row}
+        if video is not None:
+            member["video_key"] = video
+        # Before gate0a/2, different record IDs could have separate cache
+        # entries for the same frames. Check their contents after the join.
+        record_window = (row["record_id"], row["t_decision"])
+        if window_keys.setdefault(record_window, key) != key:
             raise ValueError("multiple detection_keys for one train window")
-        owner = wanted.setdefault(key, row)
-        if any(owner[k] != row[k] for k in ("record_id", "t_decision", "event_id", "split_group", "y")):
-            raise ValueError("one detection_key identifies conflicting windows")
+        if wanted[key]:
+            owner = wanted[key][0]
+            if _window(owner) != _window(member) or owner["y"] != member["y"]:
+                raise ValueError("one detection_key identifies conflicting windows")
+        wanted[key].append(member)
         labels[row["pair_id"]].append(row["y"])
-        train.append({field: row[field] for field in fields if field in row})
+        train.append(member)
     if not train:
         raise ValueError("no evaluated train windows")
     if any(sorted(pair) != [0, 1] for pair in labels.values()):
@@ -149,16 +178,25 @@ def _train_rows(args, panel):
             continue
         if key in frames:
             raise ValueError("duplicate train detection_key in causal cache")
-        for field in ("record_id", "event_id", "split_group", "split", "t_decision"):
-            if field in item and item[field] != wanted[key][field]:
-                raise ValueError(f"causal cache {field} disagrees with train panel")
+        identity = ("record_id", "event_id", "split_group", "split", "video_key")
+        if not any(all(item[k] == row.get(k) for k in identity if k in item) for row in wanted[key]):
+            raise ValueError("causal cache identity disagrees with train panel")
+        if "t_decision" in item:
+            owner = wanted[key][0]
+            if _window(dict(owner, t_decision=item["t_decision"])) != _window(owner):
+                raise ValueError("causal cache t_decision disagrees with train panel")
         frames[key] = tuple(FrameDetections.from_dict(f) for f in item["frames"])
         if [f.frame_index for f in frames[key]] != list(range(16)):
             raise ValueError("invalid cached frame sequence")
     if wanted.keys() != frames.keys():
         raise ValueError("missing train detection_key in causal cache")
+    windows = {}
     for row in train:
-        row["frames"] = frames[row["detection_key"]]
+        entry = (row["y"], frames[row["detection_key"]])
+        shared = windows.setdefault(_window(row), entry)
+        if entry != shared:
+            raise ValueError("conflicting data for a reused window")
+        row["frames"] = shared[1]
     if args.g5a:
         _attach_narratives(train, "g5a", args.g5a, "1b.jsonl")
     if args.g5b:
@@ -193,13 +231,13 @@ def main(argv=None):
     backend = dict(llm_callable=_codex_cli, model_id=MODEL) if args.proposer_backend == "codex_cli" else {}
     video, ledger, provenance = offline_synthesis.synthesize_t0_video(
         train, tree_proposer.SchemeAProposer(**backend), n_clusters=args.n_clusters,
-        seed=args.seed, min_group_support=args.min_group_support)
+        seed=args.seed, min_group_support=args.min_group_support, library_version=args.library_version)
     text = tree_proposer.SchemeAProposer(**backend)
     trees = dict(video=video, permuted=offline_synthesis.synthesize_t0_permuted(video, seed=args.seed),
-                 text_only=offline_synthesis.synthesize_t0_text_only(text),
-                 empty=offline_synthesis.synthesize_t0_empty())
+                 text_only=offline_synthesis.synthesize_t0_text_only(text, library_version=args.library_version),
+                 empty=offline_synthesis.synthesize_t0_empty(library_version=args.library_version))
     for tree in trees.values():
-        tree_proposer.compile_tree(tree, offline=True)
+        tree_proposer.compile_tree(tree, offline=True, library_version=args.library_version)
     artifacts = {f"t0_{arm}.json": _encode(tree) for arm, tree in trees.items()}
     artifacts["t0_evidence_ledger.json"] = _encode([asdict(entry) for entry in ledger])
     provenance.update(matching=matching, narrative_train_records=narrative_records,

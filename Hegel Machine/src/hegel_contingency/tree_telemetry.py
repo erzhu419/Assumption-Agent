@@ -9,21 +9,24 @@ from math import ceil, fsum, inf, isfinite
 from uuid import uuid4
 
 from .ipc_protocol import make_packet_digest
+from .tree_identity import canonical_leaf_uid
 
 
 HZ = 20
 DT = 1. / HZ
+leaf_uid = canonical_leaf_uid
 JOIN_KEYS = ("episode_uid", "attempt_uid", "family_uid", "corridor_uid", "variant_uid", "twin_uid")
 _COMPONENTS = ("revision", "policy", "tree", "parent", "prior", "support", "feature_catalog",
                "follower_model", "source_manifest")
 _DECISION_FIELDS = (
-    "history_ready", "history_valid_count", "node_path", "leaf_uid", "owner_leaf", "route_status", "mask",
+    "history_ready", "history_valid_count", "snapshot", "occluder_sign",
+    "node_path", "leaf_uid", "owner_leaf", "route_status", "mask",
     "trigger_status", "w_wait_full", "rear_margin_m", "emergency_active",
     "diagnostic_scope", "j_base", "j_imm", "j_000", "j_025", "j_050", "vop_b0", "vop_d",
     "front_prior_score", "raw_shrinkage", "hard_stop_rear_gap_m", "rear_feasible",
     "u_base", "u_proposed", "u_selected", "u_applied", "arbitration_reason", "plan_ms",
     "observation_digest", "controller_memory_digest", "decision_state_digest",
-    "front_history_digest", "trace_digest", "guard_state", "trigger_activate",
+    "front_history_digest", "trace_digest", "guard_state", "command_guard_state", "trigger_activate",
     "trigger_reason", "selected_contract_id", "phase",
 )
 _OUTCOME_FIELDS = (
@@ -64,6 +67,8 @@ def build_episode_manifest(row=None, *, attempt_uid=None, track="S", **fields):
     for component in _COMPONENTS:
         key = component + "_digest"
         manifest[key] = _first(key, *sources) or _first(component + "_sha256", *sources)
+    if manifest["support_digest"] is None:
+        manifest["support_digest"] = _first("leaf_support_sha256", *sources)
     if manifest["revision_digest"] is None:
         manifest["revision_digest"] = manifest["code_commit"]
     if manifest["policy_digest"] is None and seal:
@@ -151,12 +156,16 @@ def build_decision_sidecar(manifest, tick=None, tracker=None, *, b0_applied=None
                     decision_ns=ns, tick=ns // 50_000_000)
     for key in _DECISION_FIELDS:
         decision[key] = deepcopy(_first(key, receipt, tick))
+    if "command_guard_state" not in receipt and "command_guard_state" not in tick:
+        decision["command_guard_state"] = decision["guard_state"]
     if decision["history_ready"] is None and manifest.get("prehistory_s") is not None:
         decision["history_ready"] = ns >= round(manifest["prehistory_s"] * 1e9)
-    # The root leaf has an empty path. UNKNOWN stops at an internal node.
-    if (decision["leaf_uid"] is None and decision["node_path"] is not None
-            and decision["route_status"] in ("PASS", "REQUEST") and manifest.get("tree_digest")):
-        decision["leaf_uid"] = make_packet_digest([manifest["tree_digest"], decision["node_path"]])
+    # An unsupported leaf is still terminal. UNKNOWN stops at an internal node.
+    tree_sha256 = manifest.get("tree_digest") or _first("tree_sha256", receipt, tick, manifest)
+    if tree_sha256 and decision["node_path"] is not None:
+        terminal = decision["route_status"] in ("PASS", "REQUEST", "UNSUPPORTED_LEAF_PASS")
+        decision["leaf_uid"] = (canonical_leaf_uid(tree_sha256, decision["node_path"])
+                                if terminal else None)
     if decision["hard_stop_rear_gap_m"] is None:
         decision["hard_stop_rear_gap_m"] = receipt.get("rear_min_gap_m")
     if tracker is None:
@@ -252,19 +261,40 @@ def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor):
     return result
 
 
+class _ReferenceMotion(list):
+    """Keep the reference clock and applied prehistory commands with the samples."""
+
+    def __init__(self, decisions, prehistory_ticks):
+        super().__init__((ego["accel_mps2"], ego["speed_mps"]) for ego in
+                         (d["observation"]["ego"] for d in decisions))
+        self.prehistory_ticks = prehistory_ticks
+        self.prehistory_controls = [d.get("receipt", {}).get("u_applied") or {}
+                                    for d in decisions[:prehistory_ticks]]
+
+
 def reference_motion(run):
-    """Return post-prehistory ego (acceleration, speed) pairs on the reference clock."""
+    """Return ego (acceleration, speed) pairs from tick zero, including preparation."""
     seconds = run.get("prehistory_s", 0.)
     if not isfinite(seconds) or seconds < 0.:
         raise ValueError("invalid prehistory_s")
-    start = ceil(seconds * HZ - 1e-9)
-    return [(ego["accel_mps2"], ego["speed_mps"]) for ego in
-            (d["observation"]["ego"] for d in run.get("decisions", ())[start:])]
+    return _ReferenceMotion(run.get("decisions", ()), ceil(seconds * HZ - 1e-9))
+
+
+def _control_delta(base, trial, key, magnitude):
+    """Integrate matched applied controls. Steering can change without speed loss."""
+    pairs = zip(getattr(base, "prehistory_controls", ()), getattr(trial, "prehistory_controls", ()))
+    deltas = [right[key] - left[key] for left, right in pairs if key in left and key in right]
+    if any(not isfinite(d) for d in deltas):
+        raise ValueError("invalid applied control")
+    return fsum(magnitude(d) for d in deltas) * DT if deltas else None
 
 
 def compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=87):
     """Compare two 20 Hz (acceleration, speed) traces over a fixed reference span.
 
+    Count the whole approach before the fixed post-prehistory window. This
+    preserves both ends of the window and merges braking across its boundary.
+    Plain lists of pairs are legacy traces with no prehistory.
     Hold the last B0 speed if its trace ends. Charge each missing trial tick
     the full reference distance with a 1 m/s floor, even at a stopped B0.
     Only paired accelerations can establish nuisance events. Flag censoring
@@ -272,6 +302,10 @@ def compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=87):
     """
     if type(horizon_ticks) is not int or horizon_ticks < 1:
         raise ValueError("horizon_ticks must be a positive integer")
+    prehistory = getattr(base_motion, "prehistory_ticks", 0)
+    if prehistory != getattr(trial_motion, "prehistory_ticks", 0):
+        raise ValueError("mismatched prehistory clocks")
+    horizon_ticks += prehistory
     base, trial = base_motion[:horizon_ticks], trial_motion[:horizon_ticks]
     for motion in (base, trial):
         for a, v in motion:
@@ -298,6 +332,9 @@ def compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=87):
                 count += 1
             last_end = i
     return dict(nuisance_events=count, nuisance_censored=common < horizon_ticks,
+                prehistory_ticks=prehistory, prehistory_speed_deficit_m=fsum(deficits[:prehistory]),
+                prehistory_extra_brake_s=_control_delta(base_motion, trial_motion, "brake", lambda d: max(0., d)),
+                prehistory_steer_delta_s=_control_delta(base_motion, trial_motion, "steer", abs),
                 speed_deficit_m=fsum(deficits), observed_speed_deficit_m=fsum(deficits[:common]),
                 imputed_speed_deficit_m=fsum(deficits[common:len(trial)]),
                 noncompletion_penalty_m=fsum(deficits[len(trial):]),

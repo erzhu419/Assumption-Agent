@@ -102,12 +102,6 @@ class ActionConsistentDecision:
 _ZERO_SHIFT = frozenset(q.contract_id for q in GRID_V2 if q.lateral == 0.)
 
 
-def _strict_gain(utility: float, reference: float, minimum: float, margin: float) -> bool:
-    # Roundoff can turn a tie into a gain in one of the two equivalent
-    # comparisons (e.g. .90 - .85 > .05). Defer to the tie in that case.
-    return utility - reference > minimum + margin and reference < utility - minimum - margin
-
-
 def evaluate_action_consistent_trigger(
     library: NestedPolicyLibrary, prior: float, *,
     mask: int | Collection[str] | None = None,
@@ -159,14 +153,21 @@ def evaluate_action_consistent_trigger(
         reason = "guard_inactive"
     elif u_imm is None:
         reason = "no_immediate_contract"
-    elif not _strict_gain(u_imm, w_wait_full, eps_exec, margin):
+    elif u_imm - w_wait_full <= eps_exec + margin + _TIE_EPS:
         status, reason = "DEFER", "delayed_option_superior"
-    elif not _strict_gain(u_imm, u_b0, thresholds.gamma_b, margin):
-        reason = "insufficient_base_gain"
-    elif not _strict_gain(u_imm, j_050_full, thresholds.gamma_d, margin):
-        reason = "insufficient_delay_gain"
     else:
-        status, reason = "ACTIVATE", "threshold_met"
+        # Defer a tie even when binary subtraction rounds the gain up.
+        for gain, threshold, reason in (
+            (vop_b0, thresholds.gamma_b, "insufficient_base_gain"),
+            (vop_d, thresholds.gamma_d, "insufficient_delay_gain"),
+        ):
+            excess = gain - threshold - margin
+            if excess <= _TIE_EPS:
+                if excess >= -_TIE_EPS:
+                    status = "DEFER"
+                break
+        else:
+            status, reason = "ACTIVATE", "threshold_met"
     return ActionConsistentDecision(status == "ACTIVATE", status, contract_id, u_imm, u_b0,
                                     j_050_full, w_wait_full, vop_b0, vop_d, reason)
 

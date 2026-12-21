@@ -4,7 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .receipts import canonical_digest
-from .tree_schema import FRONT, _check_action, _version, tree_digest, validate_patch, validate_tree
+from .tree_schema import (
+    FRONT, _AUTO_LIBRARY, _check_action, _version, tree_digest, validate_patch, validate_tree,
+)
 
 
 GRID24 = tuple((dv, y, d) for dv in (500, 1000, 2000, 3000)
@@ -35,6 +37,11 @@ def action_masks(action, *, library_version="v1") -> tuple[int, int, int, int, i
     return (*masks, *GATES[action["gate"]])
 
 
+def _compiled_digest(tree_sha256, version, code):
+    return canonical_digest({"schema": "hc-compiled-tree/1", "tree_sha256": tree_sha256,
+                             "library_version": version, "code": [list(row) for row in code]})
+
+
 @dataclass(frozen=True, slots=True)
 class CompiledTree:
     bytecode: tuple
@@ -44,9 +51,20 @@ class CompiledTree:
     offline: bool
     allow_priority: bool
     leaf_paths: tuple[str, ...]
+    compiled_bytecode_digest: str
+
+    def verify_identity(self) -> None:
+        """Check imported compiler output before using it for a guard or receipt."""
+        _version(self.library_version)
+        if (canonical_digest(self.bytecode) != self.bytecode_sha256
+                or _compiled_digest(self.tree_sha256, self.library_version, self.bytecode)
+                != self.compiled_bytecode_digest
+                or tuple(row[1] for row in self.bytecode if row[0] == "L") != self.leaf_paths):
+            raise ValueError("stale compiled tree identity")
 
 
-def compile_tree(tree, *, offline=False, allow_priority=True, library_version="v1") -> CompiledTree:
+def compile_tree(tree, *, offline=False, allow_priority=True,
+                 library_version=_AUTO_LIBRARY) -> CompiledTree:
     if type(offline) is not bool or type(allow_priority) is not bool:
         raise ValueError("expected Boolean compiler options")
     tree = validate_tree(tree, library_version=library_version)
@@ -77,22 +95,33 @@ def compile_tree(tree, *, offline=False, allow_priority=True, library_version="v
 
     visit(tree["root"], "", set())
     bytecode = tuple(code)
-    return CompiledTree(bytecode, tree_digest(tree), canonical_digest(bytecode),
-                        version, offline, allow_priority, tuple(paths))
+    tree_sha256 = tree_digest(tree)
+    return CompiledTree(bytecode, tree_sha256, canonical_digest(bytecode), version,
+                        offline, allow_priority, tuple(paths),
+                        _compiled_digest(tree_sha256, version, bytecode))
+
+
+def compiled_bytecode_digest(tree, *, offline=False, allow_priority=True,
+                             library_version=_AUTO_LIBRARY) -> str:
+    """Bind the AST, resolved action library and code. Untagged trees default to V1."""
+    return compile_tree(tree, offline=offline, allow_priority=allow_priority,
+                        library_version=library_version).compiled_bytecode_digest
 
 
 def apply_patch(tree, patch, *, allowed_evidence, offline=False, allow_priority=True,
-                library_version="v1") -> dict:
+                library_version=_AUTO_LIBRARY) -> dict:
     """Validate the parent and the full edited tree before returning a detached AST."""
     new = validate_tree(tree, library_version=library_version)
     parent = compile_tree(new, offline=offline, allow_priority=allow_priority,
                           library_version=library_version)
-    patch = validate_patch(patch, library_version=parent.library_version)
+    # A tagged patch can opt into V2 only when the caller has not pinned V1.
+    option = "v2" if parent.library_version == "v2" else library_version
+    patch = validate_patch(patch, library_version=option)
     if patch["parent"] != parent.tree_sha256:
         raise ValueError("stale tree")
     if isinstance(allowed_evidence, str) or patch["evidence"] not in allowed_evidence:
         raise ValueError("unregistered evidence")
-    version = _version(parent.library_version, patch)
+    version = _version(option, patch)
     if version == "v2":
         new["library_version"] = version
     node = new["root"]

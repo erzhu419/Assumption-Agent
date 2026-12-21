@@ -6,6 +6,7 @@ from fractions import Fraction
 from math import isfinite
 import re
 
+from .locus_features import quantize_bp
 from .tree_compile import CompiledTree
 from .tree_schema import CUTS
 
@@ -53,13 +54,12 @@ def quantize_snapshot(raw_features: dict) -> dict[str, int]:
             continue
         if type(value) not in (int, float) or (type(value) is float and not isfinite(value)):
             continue
-        bp = feature.endswith("_bp")
-        if bp and not 0 <= value <= 1:
-            continue
-        exact = Fraction(value)
-        if key == "near_occluder_edge":
-            exact = 1 - exact
-        integer = round(exact * (10000 if bp else 1000))
+        if feature.endswith("_bp"):
+            if key == "near_occluder_edge":
+                value = 1 - value
+            integer = quantize_bp(value)
+        else:
+            integer = round(Fraction(value) * 1000)
         if _valid(feature, integer):
             snapshot[feature] = integer
     return snapshot
