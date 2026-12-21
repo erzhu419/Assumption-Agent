@@ -62,6 +62,7 @@ SDK_VERSION = "1.0.0"
 EXPECTED_INITIAL_WALLET, B1_GROSS_CAP, MIN_WALLET_AFTER = 484, 90, 394
 B1_REQUEST_HARD_CAP_S, B1_CLEANUP_RESERVE_S, B1_PREOPEN_S = 54., CLEANUP, PREOPEN
 _TIMER_RESOLUTION_S = 1e-6  # ITIMER_REAL uses a microsecond timeval.
+_ENTRY_GUARD_S = 1e-3  # Leave room for the scalar checks and Python call itself.
 _BOOKED_END = "opening.started_on+booked_duration"
 DEFAULT_CAMPAIGN_DIR = PILOT_DIR / "bridge_b255_live_b1"
 _CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
@@ -582,8 +583,11 @@ def _sdk_http(on_response=None):
         if 300 <= response.status_code < 400:
             try:
                 response.close()
-            finally:
-                raise _Redirect(response.status_code)
+            except TimeoutError:
+                raise
+            except Exception:
+                raise _Redirect(response.status_code) from None
+            raise _Redirect(response.status_code)
         if on_response is not None and response.status_code == 200:
             on_response(response)
         return response
@@ -605,13 +609,22 @@ def _sdk_http(on_response=None):
             api.requests = original
 
 
+class _WatchdogTimeout(TimeoutError):
+    """Distinguish the SDK alarm from recoverable parser failures."""
+
+
+def _r56_exception(exc):
+    # The frozen diagnostic allowlist matches exact exception class names.
+    return TimeoutError() if isinstance(exc, _WatchdogTimeout) else exc
+
+
 class _ProviderFailure(Exception):
     """Drop SDK text at the adapter boundary while retaining the R56 fields."""
 
     def __init__(self, exc):
         from .remote_pilot import _transport_diagnostic
 
-        fields = _transport_diagnostic(exc, 0.)
+        fields = _transport_diagnostic(_r56_exception(exc), 0.)
         if isinstance(exc, _Redirect):
             fields.update(error_class="HTTPError", http_status=exc.status)
         super().__init__(fields["error_class"])
@@ -710,6 +723,7 @@ def _content_types(response):
 
 _MIME_ATTRIBUTE = r"[!#$&+.^_`{|}~a-zA-Z0-9-]"
 _MIME_NAME = re.compile(rf"({_MIME_ATTRIBUTE}+)(?:\*([0-9]+))?(\*)?")
+_RFC2046_BOUNDARY = re.compile(r"^[0-9A-Za-z'()+_,-./:=? ]{0,69}[0-9A-Za-z'()+_,-./:=?]$")
 
 
 def _mime_parameter_value(sections):
@@ -742,6 +756,8 @@ def _mime_parameters(raw, defects):
     """Keep every independent declaration, including conflicting values."""
     try:
         fields = _header_fields(re.sub(r"\r?\n([ \t])", r"\1", raw), ";", strip_comments=True)
+    except TimeoutError:
+        raise
     except Exception:
         defects.add("InvalidHeaderDefect")
         return []
@@ -759,14 +775,23 @@ def _mime_parameters(raw, defects):
         if index is None:
             declarations.append((key, [("0", extended, value)]))
         else:
-            continued.setdefault(key, []).append((index, extended, value))
-    declarations.extend(continued.items())
+            occurrences = continued.setdefault(key, {}).setdefault(index, set())
+            if occurrences:
+                defects.add("InvalidHeaderDefect")
+            occurrences.add((extended, value))
+    # Repeated sections invalidate the header. Recover their octets only
+    # when every copy agrees before unquoting or decoding.
+    for key, sections in continued.items():
+        if all(len(pairs) == 1 for pairs in sections.values()):
+            declarations.append((key, [(index, *next(iter(pairs))) for index, pairs in sections.items()]))
     if len({key for key, _ in declarations}) != len(declarations):
         defects.add("InvalidHeaderDefect")
     parameters = []
     for key, sections in declarations:
         try:
             parameters.append((key, _mime_parameter_value(sections)))
+        except TimeoutError:
+            raise
         except Exception:
             defects.add("InvalidHeaderDefect")
     return parameters
@@ -778,6 +803,8 @@ def _mime_message(source, defects):
     def fetch(name, raw):
         try:
             return mime_policy.default.header_fetch_parse(name, raw)
+        except TimeoutError:
+            raise
         except Exception:
             defects.add("InvalidHeaderDefect")
             return raw.partition(";")[0].strip()
@@ -809,6 +836,8 @@ def _mime_csv_payloads(message, defects):
                         charsets.add(charset)
                 elif header == "content-transfer-encoding":
                     encodings.append(str(value).strip().lower())
+            except TimeoutError:
+                raise
             except Exception:
                 defects.add("InvalidHeaderDefect")
                 if header == "content-type":
@@ -826,6 +855,8 @@ def _mime_csv_payloads(message, defects):
             for charset in charsets:
                 try:
                     compatible = charset and literal.decode(charset, errors="strict") == payload
+                except TimeoutError:
+                    raise
                 except Exception:
                     # Codecs can raise other errors, including warnings promoted to errors.
                     compatible = False
@@ -846,13 +877,19 @@ def _mime_csv_payloads(message, defects):
 
 
 def _outer_boundaries(message, defects):
-    candidates = []
+    candidates = set()
     for name, raw in message.raw_items():
-        if name.lower() == "content-type":
-            candidates.extend(value.rstrip() for key, value in _mime_parameters(raw, defects) if key == "boundary")
-    if len(candidates) > 1 or "" in candidates:
-        defects.add("InvalidHeaderDefect")
-    return set(candidates) - {""}
+        if name.lower() != "content-type":
+            continue
+        for key, value in _mime_parameters(raw, defects):
+            if key != "boundary":
+                continue
+            if not _RFC2046_BOUNDARY.fullmatch(value) or candidates:
+                defects.add("InvalidHeaderDefect")
+            candidate = value.rstrip()
+            if candidate and "\r" not in value and "\n" not in value:
+                candidates.add(candidate)
+    return candidates
 
 
 def _recover_boundary_csv(candidates, text, defects):
@@ -945,6 +982,8 @@ class _SdkCsvReader:
                 self._raw_multipart = content_type, declarations, _decode_buffer(raw, encoding)
             if self._raw_multipart is not None and not self.extracted:
                 self._extract_from_raw()
+        except TimeoutError:
+            raise
         except (Exception, KeyboardInterrupt) as exc:
             # Keep any available prefix even if extraction fails again.
             self.envelope_complete = False
@@ -1011,45 +1050,114 @@ def _sdk_csv_evidence():
         chamber.pd = original
 
 
-def _prepare_cleanup(adapter, initial, cutoff):
-    """Observe the last pre-stop bracket and shorten the running watchdog if needed."""
-    before = utc = None
-    try:
-        sample = adapter.clock()
-        require(finite(sample) and sample >= initial, "invalid B1 stop clock")
-        before = sample
-        utc = _utc(adapter.utc_now())
+def _prepare_invocation(adapter, initial, limit, cutoff, before_invoke):
+    """Rearm within the admitted window until the gate can enter or must refuse."""
+    arm_clock, armed_seconds = initial, limit
+    max_tightenings = 8
+    overhead, abs_cutoff = 0., cutoff
+    for attempt in range(max_tightenings + 1):
+        started = adapter.clock()
+        require(started >= initial, "invalid B1 invocation clock")
+        gate = before_invoke(started)
+        if len(gate) == 2:
+            gate = (*gate, 0.)
+        if len(gate) == 3:
+            gate = (*gate, None)
+        mark_invoked, window, min_work, verify_at = gate
+        abs_cutoff = min(abs_cutoff, started + window)
+        # Each arm starts no earlier than arm_clock. The countdown
+        # read before 'after' can only bound expiry from above.
+        min_expiry = arm_clock + armed_seconds - _TIMER_RESOLUTION_S
+        armed, _ = signal.getitimer(signal.ITIMER_REAL)
         after = adapter.clock()
-        require(finite(after) and after >= before, "invalid B1 stop clock")
-        cutoff_at = getattr(adapter, "_cleanup_cutoff_at", None)
-        if cutoff_at is not None:
-            cutoff = min(cutoff, cutoff_at(before, utc))
-        for _ in range(3):
-            remaining = cutoff - after
-            want = min(CLEANUP, remaining) if remaining > 0 else 1.
-            armed, _ = signal.getitimer(signal.ITIMER_REAL)
-            if 0 < armed <= want:
-                break
-            signal.setitimer(signal.ITIMER_REAL, want)
-            post = adapter.clock()
-            require(finite(post) and post >= after, "invalid B1 stop clock")
-            after = post
-        adapter._last_cleanup_invoke_anchor = before
-        adapter._last_cleanup_invoke = after
-        adapter._last_cleanup_invoke_utc = utc.isoformat()
-    except (Exception, KeyboardInterrupt) as exc:
-        adapter._cleanup_clock_error = exc
-        if before is not None and utc is None:
-            # Only a failed UTC read leaves a usable single monotonic stamp.
-            adapter._last_cleanup_invoke_anchor = adapter._last_cleanup_invoke = before
-        # The original claim still owns this release, even if its timer
-        # expired during observation. Do not repeat the stop operation.
-        if isinstance(exc, TimeoutError):
-            try:
-                if not signal.getitimer(signal.ITIMER_REAL)[0]:
-                    signal.setitimer(signal.ITIMER_REAL, 1.)
-            except (Exception, KeyboardInterrupt) as fault:
-                adapter._cleanup_clock_error = fault
+        left = abs_cutoff - after
+        if not (after >= started and window > 0 and left > 0 and armed > 0
+                and finite(min_work) and min_work >= 0):
+            raise TimeoutError("B1 SDK watchdog")
+        armed_expiry = after + armed
+        min_remaining = min_expiry - after
+        if armed_expiry <= abs_cutoff and min_remaining > 0 and min_remaining >= min_work:
+            if verify_at is None and armed < min_work:
+                raise TimeoutError("insufficient B1 watchdog duration")
+            rearm = (verify_at(after, armed, abs_cutoff, min_expiry)
+                     if verify_at is not None else None)
+            if rearm is None:
+                mark_invoked()
+                return min(limit, armed)
+            after, tighter_cutoff = rearm
+            abs_cutoff = min(abs_cutoff, tighter_cutoff)
+            left = abs_cutoff - after
+            if not left > 0:
+                raise TimeoutError("B1 SDK watchdog")
+        if attempt == max_tightenings:
+            raise TimeoutError("B1 watchdog failed to converge")
+        # A tighter UTC budget is already reflected in left.
+        # Use the original countdown observation here, before verification.
+        install_overhead = max(0., armed_expiry - (arm_clock + armed_seconds))
+        overhead = max(overhead, install_overhead)
+        slack = min(1e-3, left * .01)
+        next_seconds = left - overhead - slack
+        if next_seconds <= _TIMER_RESOLUTION_S or next_seconds < min_work:
+            raise TimeoutError("B1 SDK watchdog")
+        arm_clock, armed_seconds = after, next_seconds
+        signal.setitimer(signal.ITIMER_REAL, armed_seconds)
+
+
+class _InferredReleaseWithdrawn(Exception):
+    """The ID was eligible at discovery but authority lapsed before stop."""
+
+    def __init__(self, reason, check_bracket=None):
+        super().__init__(reason)
+        self.reason, self.check_bracket = reason, check_bracket
+
+
+def _prepare_cleanup(adapter, initial, initial_limit, cutoff, *, inferred=False):
+    """Observe the last pre-stop bracket and shorten the running watchdog if needed."""
+    before = adapter.clock()
+    require(finite(before) and before >= initial, "invalid B1 stop clock")
+    try:
+        utc = _utc(adapter.utc_now())
+    except (Exception, KeyboardInterrupt):
+        # A failed UTC read still leaves one usable monotonic stamp.
+        adapter._last_cleanup_invoke_anchor = adapter._last_cleanup_invoke = before
+        raise
+    stamp = utc.isoformat()
+    after = adapter.clock()
+    require(finite(after) and after >= before, "invalid B1 stop clock")
+    cutoff_at = getattr(adapter, "_cleanup_cutoff_at", None)
+    if cutoff_at is not None:
+        cutoff = min(cutoff, cutoff_at(before, utc))
+
+    arm_clock, armed_seconds = initial, initial_limit
+    overhead, max_adjustments, converged = 0., 8, False
+    for attempt in range(max_adjustments + 1):
+        armed, _ = signal.getitimer(signal.ITIMER_REAL)
+        post = adapter.clock()
+        require(finite(post) and post >= after, "invalid B1 stop clock")
+        after = post
+        remaining = cutoff - after
+        expired_res = remaining <= _TIMER_RESOLUTION_S
+        want = min(CLEANUP, remaining) if not expired_res else 1.
+        if not (inferred and expired_res) and 0 < armed <= want:
+            converged = True
+            break
+        if attempt == max_adjustments or (inferred and expired_res):
+            break
+        install_overhead = max(0., (after + armed) - (arm_clock + armed_seconds))
+        overhead = max(overhead, install_overhead)
+        arm_clock = after
+        armed_seconds = want - overhead if not expired_res and want - overhead > _TIMER_RESOLUTION_S else want
+        signal.setitimer(signal.ITIMER_REAL, armed_seconds)
+
+    adapter._last_cleanup_invoke_anchor = before
+    adapter._last_cleanup_invoke = after
+    adapter._last_cleanup_invoke_utc = stamp
+    if inferred:
+        adapter._cleanup_inferred_check(dict(anchor=before, at=after, utc=stamp), utc, cutoff, converged)
+    if not converged:
+        adapter._cleanup_clock_error = TimeoutError("B1 cleanup watchdog failed to converge")
+        if armed <= 0:
+            signal.setitimer(signal.ITIMER_REAL, 1.)
     return cutoff
 
 
@@ -1081,14 +1189,19 @@ class LiveB1ChamberAdapter:
 
     def call(self, operation, *args, cleanup=False, retain_late=False, before_invoke=None, on_response=None, **kwargs):
         """One POSIX watchdog around the entire SDK operation, including streamed reads."""
+        inferred = cleanup and getattr(self, "_cleanup_inferred_check", None) is not None
         if threading.current_thread() is not threading.main_thread() or any(signal.getitimer(signal.ITIMER_REAL)):
+            if inferred:
+                raise _InferredReleaseWithdrawn("watchdog")
             raise RuntimeError("B1 requires the main thread and an unused ITIMER_REAL")
         if signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, set()):
+            if inferred:
+                raise _InferredReleaseWithdrawn("watchdog")
             raise RuntimeError("B1 requires unblocked SIGALRM")
         cutoff = self.cleanup_ts if cleanup else self.deadline_ts
 
         def expired(*_):
-            raise TimeoutError("B1 SDK watchdog")
+            raise _WatchdogTimeout("B1 SDK watchdog")
 
         result = None
         invoked = False
@@ -1100,76 +1213,48 @@ class LiveB1ChamberAdapter:
                     if cleanup:
                         self._last_cleanup_invoke = self._last_cleanup_invoke_utc = None
                         self._last_cleanup_invoke_anchor = self._cleanup_clock_error = None
+                        initial, limit = None, 1.
                         try:
-                            initial = self.clock()
-                            require(finite(initial), "invalid B1 cleanup clock")
+                            sample = self.clock()
+                            require(finite(sample), "invalid B1 cleanup clock")
+                            initial = sample
+                            remaining = cutoff - initial
+                            if remaining <= _TIMER_RESOLUTION_S or cutoff <= initial + _TIMER_RESOLUTION_S:
+                                if inferred:
+                                    raise _InferredReleaseWithdrawn("expired")
+                                cutoff = min(cutoff, initial)
+                            else:
+                                limit = min(CLEANUP, remaining)
+                            signal.setitimer(signal.ITIMER_REAL, limit)
+                            cutoff = _prepare_cleanup(self, initial, limit, cutoff, inferred=inferred)
+                            invoked = True
+                        except _InferredReleaseWithdrawn:
+                            raise
                         except (Exception, KeyboardInterrupt) as exc:
+                            if inferred and isinstance(exc, TimeoutError):
+                                raise _InferredReleaseWithdrawn("expired") from exc
+                            # The single claim is still ours. Keep a running
+                            # watchdog or install a bounded fallback before entry.
                             self._cleanup_clock_error = exc
-                            initial = None
-                        # Still attempt a bounded release after a missed cutoff.
-                        remaining = cutoff - initial if initial is not None else 0.
-                        remaining = min(CLEANUP, remaining) if remaining > 0 else 1.
+                            try:
+                                if not signal.getitimer(signal.ITIMER_REAL)[0]:
+                                    signal.setitimer(signal.ITIMER_REAL, 1.)
+                            except (Exception, KeyboardInterrupt) as fault:
+                                if inferred:
+                                    reason = "expired" if isinstance(fault, TimeoutError) else "watchdog"
+                                    raise _InferredReleaseWithdrawn(reason) from fault
+                                raise
+                            invoked = True
                     else:
                         initial = self.clock()
                         remaining = cutoff - initial
-                    if not remaining > 0:
-                        raise TimeoutError("B1 deadline reached")
-                    limit = armed_seconds = min(B1_REQUEST_HARD_CAP_S, remaining)
-                    signal.setitimer(signal.ITIMER_REAL, limit)
-                    if before_invoke is not None:
-                        arm_clock = initial
-                        max_tightenings = 8
-                        overhead, abs_cutoff = 0., cutoff
-                        for attempt in range(max_tightenings + 1):
-                            started = self.clock()
-                            require(started >= initial, "invalid B1 invocation clock")
-                            gate = before_invoke(started)
-                            if len(gate) == 2:
-                                gate = (*gate, 0.)
-                            if len(gate) == 3:
-                                gate = (*gate, None)
-                            mark_invoked, window, min_work, verify_at = gate
-                            abs_cutoff = min(abs_cutoff, started + window)
-                            # Each arm starts no earlier than arm_clock. The countdown
-                            # read before 'after' can only bound expiry from above.
-                            min_expiry = arm_clock + armed_seconds - _TIMER_RESOLUTION_S
-                            armed, _ = signal.getitimer(signal.ITIMER_REAL)
-                            after = self.clock()
-                            left = abs_cutoff - after
-                            if not (after >= started and window > 0 and left > 0 and armed > 0
-                                    and finite(min_work) and min_work >= 0):
-                                raise TimeoutError("B1 SDK watchdog")
-                            armed_expiry = after + armed
-                            min_remaining = min_expiry - after
-                            if armed_expiry <= abs_cutoff and min_remaining > 0 and min_remaining >= min_work:
-                                if verify_at is None and armed < min_work:
-                                    raise TimeoutError("insufficient B1 watchdog duration")
-                                rearm = (verify_at(after, armed, abs_cutoff, min_expiry)
-                                         if verify_at is not None else None)
-                                if rearm is None:
-                                    mark_invoked()
-                                    limit = min(limit, armed)
-                                    break
-                                after, tighter_cutoff = rearm
-                                abs_cutoff = min(abs_cutoff, tighter_cutoff)
-                                left = abs_cutoff - after
-                                if not left > 0:
-                                    raise TimeoutError("B1 SDK watchdog")
-                            if attempt == max_tightenings:
-                                raise TimeoutError("B1 watchdog failed to converge")
-                            # A tighter UTC budget is already reflected in left.
-                            # Use the original countdown observation here, before verification.
-                            install_overhead = max(0., armed_expiry - (arm_clock + armed_seconds))
-                            overhead = max(overhead, install_overhead)
-                            slack = min(1e-3, left * .01)
-                            next_seconds = left - overhead - slack
-                            if next_seconds <= 0 or next_seconds < min_work:
-                                raise TimeoutError("B1 SDK watchdog")
-                            arm_clock, armed_seconds = after, next_seconds
-                            signal.setitimer(signal.ITIMER_REAL, armed_seconds)
-                    if cleanup and initial is not None:
-                        cutoff = _prepare_cleanup(self, initial, cutoff)
-                    invoked = True
+                        if not remaining > _TIMER_RESOLUTION_S:
+                            raise TimeoutError("B1 deadline reached")
+                        limit = min(B1_REQUEST_HARD_CAP_S, remaining)
+                        signal.setitimer(signal.ITIMER_REAL, limit)
+                        if before_invoke is not None:
+                            limit = _prepare_invocation(self, initial, limit, cutoff, before_invoke)
+                        invoked = True
                     result = operation(*args, **kwargs)
                 finally:
                     try:
@@ -1333,6 +1418,8 @@ def _frame_csv(frame, schema, *, index):
     try:
         with np.errstate(invalid="ignore"):
             return frame.to_csv(index=index).encode("utf-8")
+    except TimeoutError:
+        raise
     except (Exception, KeyboardInterrupt) as exc:
         # A broken label or cell must not prevent the ordered typed snapshot.
         if isinstance(exc, KeyboardInterrupt):
@@ -1365,6 +1452,8 @@ def _quarantined_part(part):
     elif data["status"] == "unvisited":
         try:
             data["csv_surplus_fields"] = _csv_surplus(data["raw_csv_utf8"])
+        except TimeoutError:
+            raise
         except (Exception, KeyboardInterrupt) as exc:
             # A later successful inspection cannot reconstruct a transient
             # interruption. Keep it separate from the SDK's single failure.
@@ -1450,12 +1539,27 @@ def seal_and_convert_b1_response(response, *, seal=None, csv_parts=None, envelop
                                  for image in images]
         else:
             payload["images"] = bridge_replay._snapshot(images)
+    width_timeout = None
     if observed:
-        payload["csv_parts"] = [_quarantined_part(part) for part in csv_parts]
+        payload["csv_parts"] = []
+        for part in csv_parts:
+            try:
+                data = _quarantined_part(part)
+            except TimeoutError as exc:
+                if part["status"] != "unvisited":
+                    raise
+                # Release is complete. Preserve the unparsed tail before
+                # reporting this separate local interruption to _capture.
+                width_timeout = exc
+                data = dict(part, width_error=_csv_part_error(exc))
+                data.pop("frame")
+            payload["csv_parts"].append(data)
     schema.update(_part_summary(csv_parts) if observed else _memory_summary(schema))
     raw = canonical(payload)
     if seal is not None:
         seal(_QUARANTINE, raw, schema)
+    if width_timeout is not None:
+        raise width_timeout
     return dict(raw_bytes=raw, raw_filename=_QUARANTINE, schema=schema,
                 rows=[{"quarantined_response": payload}])
 
@@ -1603,11 +1707,18 @@ def _project(instant, mono, utc):
     return mono + (instant - _utc(utc)).total_seconds()
 
 
-def _open_anchors(record):
-    for sample in record.get("open_clock_samples") or ():
+def _gate_anchors(record, gate):
+    # Each UTC observation projects from its own leading monotonic sample.
+    samples = record.get(f"{gate}_clock_samples") or ()
+    for sample in samples:
         yield sample["mono"], sample["utc"]
-    if record.get("open_checked_utc") is not None:
-        yield record["t_open_invoke"], record["open_checked_utc"]
+    stamp = record.get(f"{gate}_checked_utc")
+    if stamp is not None and (not samples or samples[-1]["utc"] != stamp):
+        yield record[f"t_{gate}_invoke"], stamp
+
+
+def _open_anchors(record):
+    yield from _gate_anchors(record, "open")
 
 
 def _provider_anchors(record, *, include_recv=False, include_close_start=False):
@@ -1617,10 +1728,7 @@ def _provider_anchors(record, *, include_recv=False, include_close_start=False):
         yield record["t_open"], record["t_open_utc"]
     if record.get("dispatch_checked_utc") is not None:
         yield record["t_dispatch_check"], record["dispatch_checked_utc"]
-    for sample in record.get("submit_clock_samples") or ():
-        yield sample["mono"], sample["utc"]
-    if record.get("submit_checked_utc") is not None:
-        yield record["t_submit_invoke"], record["submit_checked_utc"]
+    yield from _gate_anchors(record, "submit")
     # A failed receipt clock copies the previous monotonic stamp for elapsed
     # accounting only. Pairing it with later UTC would invent a clock jump.
     if include_recv and record.get("t_recv_utc") is not None and "receive" not in record.get("clock_errors", ()):
@@ -1631,6 +1739,9 @@ def _provider_anchors(record, *, include_recv=False, include_close_start=False):
             yield recovery["snapshot_at"], recovery["snapshot_utc"]
         if recovery.get("observed_utc") is not None:
             yield recovery.get("observed_anchor_at", recovery["observed_at"]), recovery["observed_utc"]
+        for check in recovery.get("release_checks") or ():
+            if check["utc"] is not None:
+                yield check["anchor"], check["utc"]
         if record.get("t_close_start_utc") is not None:
             yield record["t_close_start"], record["t_close_start_utc"]
         if record.get("t_close_invoke_utc") is not None:
@@ -1652,11 +1763,8 @@ def _grant_valid(record, expiry, mono, utc):
 
 
 def _project_start(start, anchors):
-    """A repeated UTC stamp brackets one observation. Use its earliest possible time."""
-    earliest = {}
-    for mono, utc in anchors:
-        earliest[utc] = min(mono, earliest.get(utc, mono))
-    return max(_project(start, mono, utc) for utc, mono in earliest.items())
+    """Independent observations constrain start even when their UTC values coincide."""
+    return max(_project(start, mono, utc) for mono, utc in anchors)
 
 
 def _start_fits_booking(record, start):
@@ -1689,6 +1797,8 @@ def _session_interval(record, *, discovery):
             booked_end = start + timedelta(seconds=B1_GROSS_CAP)
             end = min(end, booked_end) if end is not None else booked_end
         return start, end
+    except TimeoutError:
+        raise
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -1696,16 +1806,16 @@ def _session_interval(record, *, discovery):
 def _first_active_observation(record):
     if record["t_open"] is not None:
         observed = (record["provider_deadline"] or {}).get("observed_utc")
-        return record["t_open"], observed or record.get("t_open_utc")
+        return record["t_open"], record.get("t_open_utc") or observed
     recovery = record["recovery_observation"]
     if recovery and recovery.get("active_sessions"):
         return recovery["snapshot_at"], recovery["snapshot_utc"]
     return None, None
 
 
-def _lifetime_limits(record, explicit_end=None, *, include_close_start=True):
+def _lifetime_limits(record, explicit_end=None, *, include_recv=True, include_close_start=True):
     """Project explicit limits from booking, but activity only from its first observation."""
-    anchors = _provider_anchors(record, include_recv=True, include_close_start=include_close_start)
+    anchors = _provider_anchors(record, include_recv=include_recv, include_close_start=include_close_start)
     active_at, active_utc = _first_active_observation(record)
     cutoff = active_at + B1_GROSS_CAP if active_at is not None else math.inf
     end = explicit_end
@@ -1746,6 +1856,12 @@ def _unused_fits(record, start, end, refund):
     if end is not None and utc is None:
         return False
     limit, cutoff = _lifetime_limits(record, end)
+    # Refunds depend on the actual provider lifetime. The synthetic stress
+    # charge in cleanup_ts limits the runner's work, not the provider's refund.
+    if record["provider_deadline"] is not None:
+        provider_end, provider_cutoff = _provider_limits(record, include_recv=True, include_close_start=True)
+        limit = min(limit, provider_end) if limit is not None else provider_end
+        cutoff = min(cutoff, provider_cutoff)
     maximum = min(B1_GROSS_CAP, cutoff - mono)
     if utc is not None and limit is not None:
         maximum = min(maximum, (limit - _utc(utc)).total_seconds())
@@ -1759,12 +1875,14 @@ def _unused_fits(record, start, end, refund):
 def _session_covers_activity(record, refund=None, *, discovery=False):
     """Reconstruct discovery using only evidence available before the stop."""
     recovery = record["recovery_observation"]
+    if recovery and recovery.get("release_outcome") == "withdrawn":
+        return False
     active = recovery and recovery["active_sessions"]
     interval = _session_interval(record, discovery=discovery)
     if interval is None:
         return False
     start, end = interval
-    if not discovery and not _close_invoke_in_order(record):
+    if not discovery and ("cleanup_watchdog" in record["local_errors"] or not _close_invoke_in_order(record)):
         return False
     if not discovery and recovery:
         for key in ("t_close_start", "t_close_invoke", "t_close_end"):
@@ -1799,8 +1917,7 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
         snapshot_at, snapshot = recovery["snapshot_at"], _utc(recovery["snapshot_utc"])
         if start is not None and (start > snapshot or mono_start > snapshot_at):
             return False
-    # During replay of an inferred release, the SDK stop sample did not
-    # exist at the ownership decision. Never use it to reconstruct that gate.
+    # Only the pre-invocation checks belong to the ownership proof.
     anchors = dict(record, t_close_invoke_utc=None) if discovery else record
     # Check the receipt reserve with evidence from that phase. Later stop
     # samples further restrict release and refunds, without repricing receipt.
@@ -1811,11 +1928,12 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
     if end is not None and (end <= _utc(record["open_checked_utc"]) or mono_end <= record["t_open_invoke"]
                             or ((active or discovery) and (end <= observed or mono_end <= observed_mono))):
         return False
+    if recovery:
+        for check in recovery.get("release_checks") or ():
+            if (check["utc"] is None or end is None or not observed <= _utc(check["utc"]) < end
+                    or check["at"] >= mono_end):
+                return False
     if discovery:
-        if recovery and record["t_close_start"] is not None:
-            stamp = record["t_close_start_utc"]
-            return (stamp is not None and observed <= _utc(stamp) < end
-                    and recovery["release_decision_at"] < mono_end)
         return True
     for mono_key, utc_key, reserve in (("t_send", "submit_checked_utc", CLEANUP),
                                        ("t_recv", "t_recv_utc", CLEANUP),
@@ -1908,32 +2026,42 @@ def _session_cutoffs(record):
     return cleanup, cleanup - CLEANUP, budget
 
 
-def _effective_cleanup_ts(record, *, include_recv=False, include_close_start=False):
-    """Tighten the original budget without moving a relative timer's origin."""
-    cutoff = record["cleanup_ts"]
+def _provider_limits(record, *, include_recv, include_close_start):
+    """Intersect all independent source limits, including handle-only attributes."""
     evidence = record["provider_deadline"]
-    if evidence is not None:
-        for source, raw in evidence["sources"].items():
-            if source == "deadline_remaining_s":
-                cutoff = min(cutoff, record["t_open"] + raw)
-                if include_close_start:
-                    # The duration starts at handle return. Its UTC endpoint
-                    # can tighten cleanup only through observations since then.
-                    end = _deadline_instant(source, raw, _utc(evidence["observed_utc"]))
-                    for mono, utc in _provider_anchors(record, include_recv=include_recv, include_close_start=True):
-                        if mono >= record["t_open"]:
-                            cutoff = min(cutoff, _project(end, mono, utc))
-            else:
-                end = _deadline_instant(source, raw, _utc(evidence["observed_utc"]))
-                projections = _provider_projections(record, end, include_recv=include_recv,
-                                                    include_close_start=include_close_start)
-                cutoff = min(cutoff, min(projections))
+    require(evidence["sources"], "missing authoritative provider deadline")
+    observed = _utc(evidence["observed_utc"])
+    limit, cutoff = None, math.inf
+    for source, raw in evidence["sources"].items():
+        end = _deadline_instant(source, raw, observed)
+        limit = end if limit is None else min(limit, end)
+        if source == "deadline_remaining_s":
+            cutoff = min(cutoff, record["t_open"] + raw)
+            if include_close_start:
+                # The relative duration begins only at handle return.
+                for mono, utc in _provider_anchors(record, include_recv=include_recv, include_close_start=True):
+                    if mono >= record["t_open"]:
+                        cutoff = min(cutoff, _project(end, mono, utc))
+        else:
+            projections = _provider_projections(record, end, include_recv=include_recv,
+                                                include_close_start=include_close_start)
+            cutoff = min(cutoff, min(projections))
+    return limit, cutoff
+
+
+def _effective_cleanup_ts(record, *, include_recv=False, include_close_start=False):
+    """Tighten the original budget using just the observations available at this phase."""
+    cutoff = record["cleanup_ts"]
+    if record["provider_deadline"] is not None:
+        _, provider = _provider_limits(record, include_recv=include_recv, include_close_start=include_close_start)
+        cutoff = min(cutoff, provider)
+    interval = None
     if include_close_start:
         # A lost handle can still have a provider expiry or a known start.
         interval = _session_interval(record, discovery=True)
-        _, lifetime = _lifetime_limits(record, interval[1] if interval is not None else None)
-        cutoff = min(cutoff, lifetime)
-    return cutoff
+    _, lifetime = _lifetime_limits(record, interval[1] if interval is not None else None,
+                                    include_recv=include_recv, include_close_start=include_close_start)
+    return min(cutoff, lifetime)
 
 
 def _effective_deadline_ts(record):
@@ -1959,6 +2087,12 @@ def _admit_submission(record, allowance, started, checked_utc):
     return _submission_window(record, admission, started, checked_utc)
 
 
+def _dispatch_expiry(record):
+    evidence = record["provider_deadline"]
+    active_utc = record.get("t_open_utc") or evidence["observed_utc"]
+    return min(_utc(evidence["provider_deadline_utc"]), _utc(active_utc) + timedelta(seconds=B1_GROSS_CAP))
+
+
 def _submission_window(record, admission, started, checked_utc, *, cutoff=math.inf):
     """Reprice only elapsed host time against the invariant zero-spend admission."""
     spent = started - record["t_open"]
@@ -1969,7 +2103,7 @@ def _submission_window(record, admission, started, checked_utc, *, cutoff=math.i
         start = datetime.fromtimestamp(record["opening_timing"]["started_on"], UTC)
         require(checked_utc >= start and started >= _project_start(start, _provider_anchors(record)),
                 "B1 session has not started")
-    utc_left = (_utc(evidence["provider_deadline_utc"]) - checked_utc).total_seconds()
+    utc_left = (_dispatch_expiry(record) - checked_utc).total_seconds()
     # The monotonic cutoff already reserves cleanup. Reserve it once on
     # the absolute clock as well, retaining the outstanding host charge.
     deadline = _effective_deadline_ts(record) if "cleanup_ts" in record else record["deadline_ts"]
@@ -1984,7 +2118,7 @@ def _receipt_in_time(record):
     if record["t_recv_utc"] is None:
         return False
     received = _utc(record["t_recv_utc"])
-    expiry = _utc(record["provider_deadline"]["provider_deadline_utc"])
+    expiry = _dispatch_expiry(record)
     return (record["t_recv"] <= min(_effective_deadline_ts(record), record["t_send"] + B1_REQUEST_HARD_CAP_S)
             and received >= _utc(record["submit_checked_utc"])
             and (expiry - received).total_seconds() >= CLEANUP)
@@ -2032,7 +2166,7 @@ def _release_in_time(record):
 
 def _event(exc, phase, elapsed):
     event = asdict(bridge_replay.interruption_event(
-        "B1", exc, request=0 if phase == "request" else None, phase=phase, elapsed_s=elapsed))
+        "B1", _r56_exception(exc), request=0 if phase == "request" else None, phase=phase, elapsed_s=elapsed))
     if isinstance(exc, _ProviderFailure):
         event["diagnostic"].update(exc.fields)
     return event
@@ -2120,13 +2254,17 @@ def _record_cleanup_invoke(adapter, record):
             record["t_close_invoke_anchor"] = anchor
             record["last_clock"] = record["t_close_invoke"] = mono
             phase = "close_invoke_utc"
-        if error is not None:
+        if error is not None and utc is None:
             adapter._cleanup_clock_error = None
             raise error
         start = record["t_close_start_utc"]
         require(mono is not None and utc is not None and (start is None or _utc(utc) >= _utc(start)),
                 "inconsistent B1 stop clock")
         record["t_close_invoke_utc"] = utc
+        if error is not None:
+            phase = "cleanup_watchdog"
+            adapter._cleanup_clock_error = None
+            raise error
     except (Exception, KeyboardInterrupt) as exc:
         record["clock_errors"].append(phase)
         _local_failure(record, phase, exc)
@@ -2142,6 +2280,17 @@ def _close(adapter, stop, record):
         observed = dict(record, t_close_invoke_anchor=mono, t_close_invoke_utc=utc.isoformat())
         return _effective_cleanup_ts(observed, include_recv=True, include_close_start=True)
 
+    def check_inferred(bracket, utc, cutoff, converged):
+        if bracket["anchor"] < decision:
+            raise _InferredReleaseWithdrawn("clock_error")
+        if utc < earliest_utc:
+            raise _InferredReleaseWithdrawn("clock_error", bracket)
+        if utc >= end_utc or cutoff - bracket["at"] <= _TIMER_RESOLUTION_S:
+            raise _InferredReleaseWithdrawn("expired", bracket)
+        if not converged:
+            raise _InferredReleaseWithdrawn("watchdog", bracket)
+        recovery["release_checks"].append(bracket)
+
     release = not inferred
     try:
         try:
@@ -2153,29 +2302,49 @@ def _close(adapter, stop, record):
             stamp = record["t_close_start_utc"] = _sample_utc(
                 adapter, record, "close_start_utc", previous=recovery["observed_utc"] if inferred else None)
             if inferred:
-                decision = recovery["release_decision_at"] = _sample(adapter, record, "recovery_release")
+                decision = _sample(adapter, record, "recovery_release")
+                recovery["release_checks"].append(dict(anchor=start, at=decision, utc=stamp))
                 clock_fault = any(key.startswith(("recovery", "close_start")) for key in record["clock_errors"])
-                if clock_fault or not _session_covers_activity(record, discovery=True):
-                    # This was a final ownership check, not a stop attempt.
-                    del record["cleanup_session_id"], recovery["release_decision_at"]
-                    record.update(t_close_start=None, t_close_start_utc=None, opening_uncertain=True)
-                    if stamp is not None:
-                        recovery.update(observed_anchor_at=start, observed_utc=stamp)
-                    recovery["observed_at"] = decision
-                    if clock_fault:
-                        recovery["errors"]["clock"] = "ValueError"
-                    return
-                release = True
+                if clock_fault:
+                    raise _InferredReleaseWithdrawn("clock_error")
+                if not _session_covers_activity(record, discovery=True):
+                    raise _InferredReleaseWithdrawn("expired")
+                earliest_utc = _utc(stamp)
+                _, explicit_end = _session_interval(record, discovery=True)
+                end_utc, _ = _lifetime_limits(record, explicit_end)
+                adapter._cleanup_inferred_check = check_inferred
             tight = _effective_cleanup_ts(record, include_recv=True, include_close_start=True)
             adapter.cleanup_ts = min(adapter.cleanup_ts, tight)
             adapter._cleanup_cutoff_at = cutoff_at
+            release = True
         finally:
             if release:
                 record["stop_response"] = _project_stop_response(stop())
+    except _InferredReleaseWithdrawn as exc:
+        if exc.check_bracket is not None:
+            recovery["release_checks"].append(exc.check_bracket)
+            record["last_clock"] = exc.check_bracket["at"]
+        if isinstance(exc.__cause__, TimeoutError):
+            # An alarm can arrive after a still-live bracket but before the
+            # invocation mark. Keep the observed bracket and the alarm.
+            record["clock_errors"].append("cleanup_watchdog")
+            _local_failure(record, "cleanup_watchdog", exc.__cause__)
+        if exc.reason == "clock_error":
+            recovery["errors"]["clock"] = "ValueError"
+            if not clock_fault:
+                record["clock_errors"].append("recovery_invoke")
+                _local_failure(record, "recovery_invoke", ValueError("invalid B1 release clock"))
+        recovery.update(release_outcome="withdrawn", release_reason=exc.reason, release_decision_at=None)
+        del record["cleanup_session_id"]
+        record.update(t_close_start=None, t_close_start_utc=None, opening_uncertain=True)
+        return
     except BaseException as exc:
         error = exc
     finally:
         adapter._cleanup_cutoff_at = None
+        adapter._cleanup_inferred_check = None
+    if inferred:
+        recovery.update(release_outcome="authorized", release_decision_at=recovery["release_checks"][-1]["at"])
     _record_cleanup_invoke(adapter, record)
     end = record["t_close_end"] = _sample(adapter, record, "close_end")
     record["t_close_end_utc"] = _sample_utc(adapter, record, "close_end_utc", previous=record["t_close_invoke_utc"])
@@ -2225,12 +2394,12 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         record["opening_invoked"] = True
         step = "opening"
 
-    def stamp_open(started, checked):
+    def stamp_open(started, stamp):
         nonlocal phase_start
         phase_start = record["t0"] = record["t_open_invoke"] = started
         record["actual_preopen_s"] = started - record["t_start"]
         timing["preopen_s"] = max(PREOPEN, record["actual_preopen_s"])
-        record["open_checked_utc"] = checked.isoformat()
+        record["open_checked_utc"] = stamp
 
     def observe(gate, mono, *, setup=False):
         """Keep the observation even if it causes this gate to refuse entry."""
@@ -2247,38 +2416,62 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         if gate == "submit":
             record.update(t_submit_invoke=mono, submit_checked_utc=pair["utc"])
         elif not setup:
-            stamp_open(mono, checked)
+            stamp_open(mono, pair["utc"])
         require(checked >= _utc(previous), "inconsistent B1 invocation clock")
         require(_grant_valid(record, expiry, mono, checked), "expired B1 grant")
         return checked
 
-    def timer_verifier(cutoff_at, min_work, *, booking=False):
+    def timer_verifier(min_work, *, booking=False):
         gate = "open" if booking else "submit"
         samples = record[f"{gate}_clock_samples"]
 
         def verify_at(after, armed, abs_cutoff, min_expiry):
-            # Bracket one UTC observation. Pair its value with both endpoints
-            # so pricing, grant checks and replay all charge the entire pause.
-            bound, checked = cutoff_at(after)
-            cutoff = min(abs_cutoff, bound)
-            post = adapter.clock()
-            require(finite(post) and finite(post - record["t_start"]), "invalid invocation clock")
-            if post != after:
-                # A final reversal is retained as refusal evidence only.
-                samples.append(dict(mono=post, utc=checked.isoformat()))
-            require(post >= after, "invalid invocation clock")
-            record["last_clock"] = post
-            if booking:
-                stamp_open(post, checked)
-            else:
-                record.update(t_submit_invoke=post, submit_checked_utc=checked.isoformat())
-            require(_grant_valid(record, expiry, post, checked), "expired B1 grant")
+            # Finish all pricing, UTC arithmetic and anchor scans inside
+            # the observation bracket, including on every watchdog rearm.
+            checked = observe(gate, after)
+            sample = samples[-1]
             if booking:
                 price = _admit_open(timing, allowance)
                 require(B1_GROSS_CAP - (timing["preopen_s"] - PREOPEN) >= price["remaining_s"],
                         "remaining work violates cap or deadline")
+                max_open_mono = record["t_start"] + PREOPEN + (B1_GROSS_CAP - price["remaining_s"])
+                cutoff = min(abs_cutoff, record["deadline_ts"])
             else:
-                _submission_window(record, admission, post, checked, cutoff=cutoff)
+                left = _submission_window(record, admission, after, checked, cutoff=abs_cutoff)
+                cutoff = min(abs_cutoff, after + left)
+                t_open, deadline_ts = record["t_open"], record["deadline_ts"]
+                max_host_mono = t_open + host_allowance("B1")
+                min_start_mono = -math.inf
+                if "started_on" in record["opening_timing"]:
+                    start = datetime.fromtimestamp(record["opening_timing"]["started_on"], UTC)
+                    min_start_mono = _project_start(start, _provider_anchors(record))
+                utc_left_cap = (_dispatch_expiry(record) - checked).total_seconds() - CLEANUP
+                req_base, host_left = admission["remaining_s"], admission["host_left_s"]
+            grant_mono_limit = min(_project(expiry, m, u) for m, u in _grant_anchors(record))
+
+            # From here to SDK entry use only bounded scalar checks and stamps.
+            post = adapter.clock()
+            require(finite(post) and finite(post - record["t_start"]), "invalid invocation clock")
+            if post < after:
+                samples.append(dict(mono=post, utc=sample["utc"]))
+                raise ValueError("invalid invocation clock")
+            if post > after:
+                sample["after"] = post
+            record["last_clock"] = post
+            if booking:
+                stamp_open(post, sample["utc"])
+            else:
+                record["t_submit_invoke"] = post
+            require(post + _ENTRY_GUARD_S < grant_mono_limit, "expired B1 grant")
+            if booking:
+                require(post <= max_open_mono, "remaining work violates cap or deadline")
+            else:
+                spent = post - t_open
+                require(0 <= spent <= max_host_mono - t_open and post < deadline_ts and post >= min_start_mono,
+                        "late B1 dispatch")
+                window = min(cutoff - post, utc_left_cap)
+                required = req_base - min(spent, host_left)
+                require(window > 0 and window >= required - CLEANUP, "insufficient B1 request window")
             require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before invocation")
             # The countdown was read no later than 'after'. Only its lower
             # bound loses the time spent inside the verification bracket.
@@ -2292,17 +2485,11 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
     def before_open(started):
         observe("open", started)
         price = _admit_open(timing, allowance)
-
-        def open_cutoff(mono):
-            checked = observe("open", mono)
-            # The stress price is fixed. Recompute the available preopening budget.
-            require(B1_GROSS_CAP - (timing["preopen_s"] - PREOPEN) >= price["remaining_s"],
-                    "remaining work violates cap or deadline")
-            require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before booking")
-            return record["deadline_ts"], checked
-
-        cutoff, _ = open_cutoff(adapter.clock())
-        return mark_open, cutoff - started, 0., timer_verifier(open_cutoff, 0., booking=True)
+        observe("open", adapter.clock())
+        require(B1_GROSS_CAP - (timing["preopen_s"] - PREOPEN) >= price["remaining_s"],
+                "remaining work violates cap or deadline")
+        require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before booking")
+        return mark_open, record["deadline_ts"] - started, 0., timer_verifier(0., booking=True)
 
     def mark_submit():
         nonlocal phase, phase_start, step
@@ -2315,17 +2502,13 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
                 "changed B1 deadline")
         checked = observe("submit", started)
         window = _admit_submission(record, allowance, started, checked)
-
-        def submit_cutoff(mono):
-            checked = observe("submit", mono)
-            left = _submission_window(record, admission, mono, checked)
-            require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before dispatch")
-            return mono + left, checked
-
-        bound, _ = submit_cutoff(adapter.clock())
-        cutoff = min(started + window, bound)
+        mono = adapter.clock()
+        checked = observe("submit", mono)
+        left = _submission_window(record, admission, mono, checked)
+        require(not cancel["interrupted"] and not record["deferred_interrupt"], "cancelled before dispatch")
+        cutoff = min(started + window, mono + left)
         min_work = admission["remaining_s"] - CLEANUP - admission["host_left_s"]
-        return mark_submit, cutoff - started, min_work, timer_verifier(submit_cutoff, min_work)
+        return mark_submit, cutoff - started, min_work, timer_verifier(min_work)
 
     try:
         # The intent fsync is itself part of the measured pre-opening cost.
@@ -2536,7 +2719,8 @@ def _recover_opening(adapter, record, prior):
     observation = record["recovery_observation"] = dict(
         wallet_credits=None, active_sessions=None, active_experiment_count=None,
         snapshot_at=None, snapshot_utc=None, observed_anchor_at=None, observed_at=None, observed_utc=None,
-        fresh_transactions=None, stopped_session_id=None, errors={})
+        fresh_transactions=None, stopped_session_id=None, errors={}, release_checks=[],
+        release_outcome="not_eligible", release_reason=None, release_decision_at=None)
     errors = observation["errors"]
     try:
         try:
@@ -2577,13 +2761,16 @@ def _recover_opening(adapter, record, prior):
 def _error_class(exc):
     from .remote_pilot import _transport_error_class
 
-    return exc.fields["error_class"] if isinstance(exc, _ProviderFailure) else _transport_error_class(exc)
+    if isinstance(exc, _ProviderFailure):
+        return exc.fields["error_class"]
+    return _transport_error_class(_r56_exception(exc))
 
 
 def _before_postflight(record):
     # The finalizer also runs if the session failed before initializing its trace.
     recovery = record.get("recovery_observation") or {}
-    return (record.get("t_close_end_utc") or recovery.get("observed_utc") or recovery.get("snapshot_utc")
+    last_check = next((c["utc"] for c in reversed(recovery.get("release_checks", ())) if c["utc"]), None)
+    return (record.get("t_close_end_utc") or last_check or recovery.get("observed_utc") or recovery.get("snapshot_utc")
             or record.get("t_open_utc") or record.get("open_checked_utc") or record["preflight_utc"])
 
 
@@ -2643,7 +2830,9 @@ def _valid_gate_samples(record, gate):
     previous = _utc(utc)
     endpoint = None
     for i, sample in enumerate(samples):
-        if (type(sample) is not dict or sample.keys() != {"mono", "utc"} or not finite(sample["mono"])
+        if (type(sample) is not dict or sample.keys() not in ({"mono", "utc"}, {"mono", "after", "utc"})
+                or not finite(sample["mono"])
+                or ("after" in sample and (not finite(sample["after"]) or sample["after"] <= sample["mono"]))
                 or type(sample["utc"]) is not str or sample == endpoint):
             return False
         try:
@@ -2653,18 +2842,72 @@ def _valid_gate_samples(record, gate):
         if sample["utc"] != checked.isoformat():
             return False
         if sample["mono"] < mono or checked < previous:
-            if not refused or i != len(samples) - 1:
+            if not refused or i != len(samples) - 1 or "after" in sample:
                 return False
             if sample["mono"] < mono:
                 # The failed monotonic check leaves elapsed time at the last valid stamp.
                 break
         endpoint = sample
-        mono, previous = sample["mono"], checked
+        mono, previous = sample.get("after", sample["mono"]), checked
     if endpoint is None:
         return invoke is stamp is None
     if gate == "open" and refused and invoke is stamp is None:
         return len(samples) == 1 and mono == record["t0"]  # Refused before the SDK watchdog callback.
-    return finite(invoke) and endpoint == dict(mono=invoke, utc=stamp)
+    return finite(invoke) and invoke == endpoint.get("after", endpoint["mono"]) and stamp == endpoint["utc"]
+
+
+def _valid_release_checks(record):
+    """Bind the history bracket, wrapper decision and optional SDK decision in order."""
+    recovery = record["recovery_observation"]
+    if (type(recovery) is not dict or not {
+            "observed_anchor_at", "observed_at", "observed_utc", "release_checks", "release_outcome",
+            "release_reason", "release_decision_at", "errors"} <= recovery.keys()
+            or not finite(recovery["observed_anchor_at"]) or not finite(recovery["observed_at"])
+            or type(recovery["release_checks"]) is not list or type(recovery["errors"]) is not dict):
+        return False
+    checks, decision = recovery["release_checks"], recovery["release_decision_at"]
+    outcome, reason = recovery["release_outcome"], recovery["release_reason"]
+    local = record["local_errors"]
+    authorized = outcome == "authorized"
+    if (outcome not in ("authorized", "withdrawn", "not_eligible")
+            or authorized != ("cleanup_session_id" in record)
+            or authorized != (record["t_close_start"] is not None)
+            or (outcome == "not_eligible") != (not checks) or len(checks) > 2):
+        return False
+    if outcome == "withdrawn":
+        if (reason not in ("clock_error", "expired", "watchdog")
+                or (reason == "clock_error") != ("clock" in recovery["errors"])):
+            return False
+    elif reason is not None:
+        return False
+    previous, stamp = recovery["observed_at"], recovery["observed_utc"]
+    for i, check in enumerate(checks):
+        if (type(check) is not dict or check.keys() != {"anchor", "at", "utc"}
+                or not finite(check["anchor"]) or not finite(check["at"])
+                or not previous <= check["anchor"] <= check["at"] or stamp is None):
+            return False
+        utc = check["utc"]
+        if utc is None:
+            if i or "close_start_utc" not in local:
+                return False
+        elif (type(utc) is not str or _utc(utc).isoformat() != utc
+              or (_utc(utc) < _utc(stamp) and not (i and "recovery_invoke" in local))):
+            return False
+        previous, stamp = check["at"], utc
+    if not authorized:
+        return (decision is None and record["close_interruption"] is None
+                and record["t_close_invoke_anchor"] is record["t_close_invoke"] is record["t_close_end"] is None
+                and finite(record["t_capture_start"]) and previous <= record["t_capture_start"])
+    if (not finite(decision) or decision != previous or not finite(record["t_close_end"])
+            or decision > record["t_close_end"] or checks[0]["anchor"] != record["t_close_start"]
+            or checks[0]["utc"] != record["t_close_start_utc"]):
+        return False
+    if len(checks) == 2:
+        return checks[-1] == dict(anchor=record["t_close_invoke_anchor"], at=record["t_close_invoke"],
+                                  utc=record["t_close_invoke_utc"])
+    # Direct adapters and a one-shot setup clock failure have no second UTC proof.
+    return (record["t_close_invoke_utc"] is None and
+            (record["t_close_invoke_anchor"] is None or decision <= record["t_close_invoke_anchor"]))
 
 
 def _consistent_clock(record):
@@ -2679,7 +2922,7 @@ def _consistent_clock(record):
             or (evidence is not None and opened != evidence["observed_utc"])):
         return False
     recovery = record["recovery_observation"]
-    if recovery is not None and not finite(recovery.get("observed_anchor_at")):
+    if recovery is not None and not _valid_release_checks(record):
         return False
     if ("t_close_start_utc" not in record or (record["t_close_start_utc"] is not None) !=
             (record["t_close_start"] is not None and "close_start_utc" not in record["local_errors"])):
@@ -2782,6 +3025,7 @@ def _manifest(fd, record, intent):
 def _seal(fd, intent, record, replayed, cancel=None):
     billing = _billing(record)
     _log(fd, "closed", interruption=record["interruption"], close_interruption=record["close_interruption"],
+         recovery_sha256=digest(record["recovery_observation"]),
          t_close_invoke_anchor=record["t_close_invoke_anchor"],
          t_close_invoke=record["t_close_invoke"], t_close_invoke_utc=record["t_close_invoke_utc"],
          reconciled=billing["matched"], frozen=True)
@@ -2834,24 +3078,43 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
         observed = recovery["observed_utc"]
         active = recovery["active_sessions"]
         until = record["t_close_start"] if record["t_close_start"] is not None else record["t_capture_start"]
-        decision = recovery.get("release_decision_at")
         clock_fault = any(key.startswith("recovery") or key.startswith("close_start") for key in local)
+        release_fault = bool({"close_start", "close_start_utc", "recovery_release", "recovery_invoke"} & local.keys())
         require(finite(recovery["snapshot_at"]) and finite(recovery["observed_anchor_at"])
                 and finite(recovery["observed_at"])
                 and record["t0"] <= recovery["snapshot_at"] <= recovery["observed_anchor_at"]
                 <= recovery["observed_at"] <= until
-                and ((decision is None and "cleanup_session_id" not in record)
-                     or (finite(decision) and "cleanup_session_id" in record and until <= decision
-                         <= (record["t_close_invoke_anchor"] if record["t_close_invoke_anchor"] is not None
-                             else record["t_close_end"])))
                 and (snapshot is None) == ("recovery_snapshot_utc" in local)
                 and (observed is None) == ("recovery_utc" in local)
                 and (snapshot is None or _utc(snapshot) >= _utc(record["open_checked_utc"]))
                 and (observed is None or _utc(observed) >= _utc(snapshot or record["open_checked_utc"]))
                 and ("clock" in recovery["errors"]) == clock_fault
+                and (not clock_fault or recovery["errors"]["clock"] == "ValueError")
+                and (recovery["release_reason"] == "clock_error") == release_fault
                 and (active is None or (type(active) is list and all(
                     type(row) is dict and row == _session_observation(row) for row in active))),
                 "unbound B1 recovery observation")
+        # Reconstruct initial eligibility without the later decision or any
+        # post-discovery clock fault. A withdrawal requires an eligible ID.
+        errors = recovery["errors"].copy()
+        if recovery["release_reason"] == "clock_error":
+            errors.pop("clock")
+        history = dict(recovery, release_checks=[], release_outcome="not_eligible", release_reason=None,
+                       release_decision_at=None, errors=errors)
+        discovered = dict(record, recovery_observation=history, t_close_start=None, t_close_start_utc=None,
+                          t_close_invoke_utc=None)
+        owner = _recovery_owner(discovered, record["preflight_transactions"])
+        require((owner is None) == (recovery["release_outcome"] == "not_eligible"),
+                "unbound B1 recovery eligibility")
+        checks = recovery["release_checks"]
+        if len(checks) == 2:
+            wrapper = dict(discovered, recovery_observation=dict(history, release_checks=checks[:1]))
+            require(_session_covers_activity(wrapper, discovery=True), "unproven B1 wrapper decision")
+            if not release_fault:
+                limit = _effective_cleanup_ts(record, include_recv=True, include_close_start=True)
+                expired = limit - checks[-1]["at"] <= _TIMER_RESOLUTION_S or "cleanup_watchdog" in local
+                require(expired == (recovery["release_reason"] == "expired"),
+                        "unbound B1 release expiry")
     postflight = record["postflight_utc"]
     require((postflight is None) == ("postflight_utc" in local)
             and (postflight is None or _utc(postflight) >= _utc(_before_postflight(record))),
@@ -2931,6 +3194,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and events[-2]["raw_sdk_sha256"] == record["raw_sdk_sha256"]
             and events[-2]["schema"] == record["schema"]
             and events[-1]["interruption"] == record["interruption"]
+            and events[-1].get("recovery_sha256") == digest(recovery)
             and events[-1]["t_close_invoke_anchor"] == record["t_close_invoke_anchor"]
             and events[-1]["t_close_invoke"] == record["t_close_invoke"]
             and events[-1]["t_close_invoke_utc"] == record["t_close_invoke_utc"]
@@ -3232,6 +3496,8 @@ def _lossless_frame(raw, frame, schema):
     """Check SDK serialization against source cells before choosing the file format."""
     try:
         _verify_numeric_csv(raw, dict(schema=schema), frame=frame)
+    except TimeoutError:
+        raise
     except Exception:
         return False
     return True
@@ -3277,6 +3543,8 @@ def _csv_roundtrip_verified(raw, record):
         return False
     try:
         _verify_numeric_csv(raw, record)
+    except TimeoutError:
+        raise
     except Exception:
         # In particular, object columns can lose a NumPy scalar's precision
         # in CSV. Preserve the observations and seal a failed decision.
