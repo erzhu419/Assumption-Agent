@@ -1,0 +1,503 @@
+"""Cycle 22. Only constructed graphs and solver traces, including the controls."""
+
+import json
+from dataclasses import replace
+from hashlib import sha256
+from itertools import combinations, product
+
+import pytest
+
+from hegel_dual.adapters import PairedExecution
+from hegel_dual.controls.flat_exact import flat_revoke_dependency, flat_update_context
+from hegel_dual.core.engine import revoke_dependency, update_context
+from hegel_dual.core.schema import ActionTuple, EvidenceStatus as S, ObservationRecord
+from hegel_dual.stage0 import arena_b_v21_repacking as b
+
+
+def clique(n=3, channels=(1, 2)):
+    stations = tuple(range(1, n + 1))
+    domains = dict.fromkeys(stations, channels)
+    edges = tuple(((u, c), (v, c)) for u, v in combinations(stations, 2) for c in channels)
+    env = b.RepackingEnvironment(stations, domains, edges, "fixed")
+    req = b.RepackingRequest("request", "client", "regime", "trajectory", "profile",
+                             stations, domains, (), env.policy_id)
+    return req, env
+
+
+def external(req, name="target", **kwargs):
+    return replace(req, request_id=name, client_id=name, trajectory_id=name, profile_id=name, **kwargs)
+
+
+def identity(req):
+    return b.RepackingProjectionMap({u: u for u in req.active_stations},
+                                   {u: {c: c for c in d} for u, d in req.active_domains.items()})
+
+
+def branch_case():
+    source, env = clique()
+    base, triangle = clique(3, (1, 2, 3))
+    domains = dict(base.active_domains) | {4: (0, 1)}
+    bans = tuple(((4, 0), choice) for choice in ((1, 2), (1, 3), (2, 2), (3, 2)))
+    other = b.RepackingEnvironment(tuple(domains), domains, triangle.interference + bans, "fixed")
+    root = external(base, active_stations=tuple(domains), active_domains=domains)
+    target = b.condition_repacking(root, other, 4, 0)
+    mapping = b.RepackingProjectionMap({1: 1, 2: 2, 3: 3},
+                                       {1: {1: 1}, 2: {1: 1, 3: 2}, 3: {1: 1, 3: 2}})
+    return b.classify_repacking_bridge(source, target, env, other, mapping), root
+
+
+def graph_assignments(req):
+    return (dict(zip(req.active_stations, row)) for row in product(*req.active_domains.values()))
+
+
+def test_graph_normalization_assignment_and_authenticated_embedding():
+    q, env = clique(3, (1, 2, 3))
+    edges = tuple((b_, a) for a, b_ in reversed(env.interference)) + env.interference
+    env2 = replace(env, interference=edges, stations=(3, 1, 2))
+    assert env.semantic_digest == env2.semantic_digest
+    with pytest.raises(TypeError):
+        q.active_domains[1] = (9,)
+    with pytest.raises(ValueError):
+        replace(q, active_domains=dict(q.active_domains) | {1: ()})
+    with pytest.raises(ValueError):
+        replace(env, interference=(((1, 1), (1, 2)),))
+    with pytest.raises(ValueError):
+        b.encode_repacking_to_cnf(replace(q, active_domains=dict(q.active_domains) | {1: (8,)}), env)
+    encoded = b.encode_repacking_to_cnf(q, env)
+    assert encoded == b.encode_repacking_to_cnf(q, env2)
+    assert len(encoded.variables) == len(encoded.var_of) == 9
+    assert len(encoded.clauses) == 3 + 9 + 9
+    assert all(encoded.choice_of[n] == pair for pair, n in encoded.var_of.items())
+    assert encoded.bijection_sha256 == b.digest(tuple(encoded.choice_of.items()))
+    valid = [x for x in graph_assignments(q) if b.verify_repacking_assignment(q, env, x)]
+    assert len(valid) == 6
+    assert all(b.verify_semantic_to_cnf_embedding(q, env, encoded, x) for x in valid)
+    for bad in ({1: 1}, {1: True, 2: 2, 3: 3}, {1: 1, 2: 1, 3: 2},
+                {1: 1, 2: 2, 3: 3, 4: 1}, {1: 1, 2: 2, 3: 4}):
+        assert not b.verify_repacking_assignment(q, env, bad)
+        assert not b.verify_semantic_to_cnf_embedding(q, env, encoded, bad)
+    assert not b.generate_synthetic_lrat_proof(encoded)
+    assert not b.verify_semantic_to_cnf_embedding(external(q), env, encoded, valid[0])
+
+
+def test_cnf_tampering_fails_before_kernel(monkeypatch):
+    q, env = clique()
+    encoded = b.encode_repacking_to_cnf(q, env)
+    actions = b.generate_synthetic_lrat_proof(encoded)
+    monkeypatch.setattr(b, "_kernel", lambda *_a, **_kw: pytest.fail("reached Lean"))
+    for altered in (replace(encoded, variables=encoded.variables[::-1]),
+                    replace(encoded, bijection_sha256="0" * 64),
+                    replace(encoded, domains=encoded.domains[:-1]),
+                    replace(encoded, interference=encoded.interference[:-1]),
+                    replace(encoded, clauses=encoded.clauses[:-1]),
+                    replace(encoded, clauses=((True, 2), *encoded.clauses[1:]))):
+        assert not b.verify_cnf_unsat_lean435(altered, actions)["verified"]
+        with pytest.raises(ValueError):
+            b.generate_synthetic_lrat_proof(altered)
+    assert b.repacking_source_refutation(q, env, encoded, actions, "wrong context") is None
+    assert b.repacking_source_refutation(external(q), env, encoded, actions, env.semantic_digest) is None
+
+
+def test_qualify_checker_and_enforce_axiom_boundary():
+    result = b.qualify_lean435_lrat_checker()
+    assert result["verified"] and "4.35.0" in result["version"]
+    assert set(result["axioms"]) == {"propext", "Classical.choice", "Quot.sound"}
+    assert not result["production_authorized"]
+    # Check the rejection path with an isolated, deliberately untrusted theorem.
+    bad = b._kernel("import Init\naxiom extra : False\ntheorem injected : False := extra",
+                    ("injected",))
+    assert not bad["verified"] and bad["reason"] == "AXIOMS" and bad["axioms"] == ["extra"]
+
+
+@pytest.mark.parametrize("n", [3, 4, 6, 8])
+def test_lrat_qualification_scaling(n):
+    q, env = clique(n)
+    encoded = b.encode_repacking_to_cnf(q, env)
+    actions = b.generate_synthetic_lrat_proof(encoded)
+    assert actions == b.generate_synthetic_lrat_proof(encoded)
+    assert len(actions) >= 2 and actions[0].clause and not actions[-1].clause
+    report = b.verify_cnf_unsat_lean435(encoded, actions)
+    assert report["verified"], report
+    assert report["theorem_axioms"].keys() == {
+        "Std.Tactic.BVDecide.LRAT.check_sound", "cnf_unsat", "semantic_to_cnf", "repacking_unsat"}
+    assert all(set(deps) <= {"propext", "Classical.choice", "Quot.sound"}
+               for deps in report["theorem_axioms"].values())
+    assert not {"sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler"}.intersection(report["axioms"])
+    assert report["wall_seconds"] > 0 and 0 < report["proof_bytes"] < report["source_bytes"]
+    print(json.dumps(dict(stations=n, clauses=len(encoded.clauses),
+                          **{k: report[k] for k in ("steps", "proof_bytes", "source_bytes",
+                                                   "wall_seconds", "axioms")})))
+
+
+def test_deeper_dpll_refutation_and_semantic_theorem():
+    q, env = clique(4, (1, 2, 3))
+    encoded = b.encode_repacking_to_cnf(q, env)
+    actions = b.generate_synthetic_lrat_proof(encoded)
+    assert any(len(a.clause) >= 2 for a in actions)
+    result = b.verify_cnf_unsat_lean435(encoded, actions)
+    assert result["verified"], result
+
+
+def test_branch_transport_checks_all_tuples_and_excludes_only_residual():
+    bridge, root = branch_case()
+    source, target, env, other = bridge.source, bridge.target, bridge.env_source, bridge.env_target
+    assert target.active_domains == {1: (1,), 2: (1, 3), 3: (1, 3)}
+    assert b.verify_projection_map(source, target, env, other, bridge.mapping)
+    assert bridge.witness == ((1, 2),)
+    assert bridge.kind == "STRICT_PROJECTION_TRANSPORT" and bridge.primary_credit
+    xs, ys = list(graph_assignments(source)), list(graph_assignments(target))
+    assert (len(xs), len(ys)) == (8, 4)
+    for y in ys:
+        x = bridge.mapping.project(y)
+        assert x in xs and x[1] != 2
+        for u, v in combinations(x, 2):
+            assert y[u] == y[v] or x[u] != x[v]
+    assert not any(b.verify_repacking_assignment(target, other, y) for y in ys)
+    alternate = b.condition_repacking(root, other, 4, 1)
+    solutions = [y for y in graph_assignments(alternate) if b.verify_repacking_assignment(alternate, other, y)]
+    assert len(solutions) == 6 and all(b.verify_repacking_assignment(root, other, y | {4: 1})
+                                       for y in solutions)
+    with pytest.raises(ValueError):
+        b.encode_repacking_to_cnf(replace(alternate, branch_path=target.branch_path), other)
+    state = bridge.initial_state()
+    root_claim = b._claim(root, other)
+    alt_claim = b._claim(alternate, other)
+    pair = PairedExecution(replace(state, claims=(*state.claims, root_claim, alt_claim)))
+    witness, receipt, action = certify(pair, bridge)
+    for claim in (root_claim, alt_claim):
+        refused = pair.commit(replace(action, claim_id=claim.claim_id),
+                              ObservationRecord(receipt=receipt), "wrong scope")
+        assert refused.verdict == "TRANSPORT_REFUSED"
+    event = pair.commit(action, ObservationRecord(receipt=receipt), "branch")
+    assert event.verdict == S.T_MINUS_C0 and event.action.witness_id == witness
+    assert tuple(e.claim_id for e in pair.state.evidence) == tuple(c.claim_id for c in bridge.claims)
+    assert receipt.direction == "TARGET_IMPLIES_SOURCE"
+    pair.compare()
+
+
+def test_missing_target_edge_and_changed_policy():
+    bridge, _ = branch_case()
+    a, t, s, e, m = (bridge.source, bridge.target, bridge.env_source, bridge.env_target, bridge.mapping)
+    missing = replace(e, interference=tuple(edge for edge in e.interference
+                                            if {v for v, _ in edge} != {2, 3}))
+    assert not b.verify_projection_map(a, t, s, missing, m)
+    one = replace(e, interference=tuple(edge for edge in e.interference if edge != ((2, 3), (3, 3))))
+    assert not b.verify_projection_map(a, t, s, one, m)
+    changed = replace(e, policy_id="changed")
+    assert not b.verify_projection_map(a, t, s, changed, m)
+    new = replace(t, policy_id="changed")
+    assert not b.verify_projection_map(a, new, s, changed, m)
+    scoped = replace(m, policy_translation=("changed", "fixed"))
+    assert b.verify_projection_map(a, new, s, changed, scoped)
+    assert not b.verify_projection_map(a, new, s, replace(one, policy_id="changed"), scoped)
+
+
+def test_reversed_inclusion_partial_noninjective_extra_and_vacuous_maps():
+    bridge, _ = branch_case()
+    a, t, s, e, m = (bridge.source, bridge.target, bridge.env_source, bridge.env_target, bridge.mapping)
+    reverse = replace(m, channel_maps={u: {1: 1, 2: 3} for u in a.active_stations})
+    assert not b.verify_projection_map(t, a, e, s, reverse)
+    for bad in (replace(m, station_map={1: 1, 2: 2, 3: 2}),
+                replace(m, station_map={1: 1, 2: 2, 3: 3, 4: 4}),
+                replace(m, channel_maps=dict(m.channel_maps) | {1: {1: 1, 2: 1}}),
+                replace(m, channel_maps=dict(m.channel_maps) | {2: {1: 1}}),
+                replace(m, channel_maps=dict(m.channel_maps) | {2: {1: 1, 3: 4}})):
+        assert not b.verify_projection_map(a, t, s, e, bad)
+    assert not b.verify_projection_map(a, t, replace(s, interference=()), e, m)
+    assert not replace(bridge, target=replace(t, profile_id=a.profile_id)).primary_credit
+    assert not replace(bridge, target=replace(t, trajectory_id=a.trajectory_id)).primary_credit
+    isolated = replace(e, stations=(*e.stations, 5), domains=dict(e.domains) | {5: (1,)})
+    rider = replace(t, active_stations=(*t.active_stations, 5),
+                    active_domains=dict(t.active_domains) | {5: (1,)})
+    assert not b.verify_projection_map(a, rider, s, isolated, m)
+
+
+def certify(pair, bridge):
+    src, dst = bridge.claims
+    enc = b.encode_repacking_to_cnf(bridge.source, bridge.env_source)
+    actions = b.generate_synthetic_lrat_proof(enc)
+    denial = b.repacking_source_refutation(bridge.source, bridge.env_source, enc, actions, src.context_id)
+    event = pair.commit(ActionTuple("ATTEMPT_CANDIDATE", src.claim_id),
+                        ObservationRecord(receipt=denial), "direct")
+    assert event.verdict == S.T_MINUS_C0
+    witness = event.evidence_id
+    receipt = b.repacking_target_exclusion(bridge, pair.state, witness, enc, actions)
+    assert receipt.verified and receipt.neg_rechecked
+    assert dict(receipt.dependencies) == {
+        witness: pair.state.evidence[0].version,
+        "claim:" + src.claim_id: src.claim_version, "claim:" + dst.claim_id: dst.claim_version}
+    return witness, receipt, ActionTuple("REUSE_WITNESS", dst.claim_id, witness, bridge.bridge_id)
+
+
+@pytest.fixture(scope="module")
+def signed_bridge():
+    bridge, _ = branch_case()
+    pair = PairedExecution(bridge.initial_state())
+    return bridge, pair, certify(pair, bridge)
+
+
+@pytest.mark.parametrize("change", ["source", "target", "revoke", "context"])
+def test_both_engines_refuse_prechecked_stale_transport(signed_bridge, change):
+    bridge, original, (witness, receipt, action) = signed_bridge
+    pair = PairedExecution(bridge.initial_state())
+    paid = original.state.audit[0]
+    pair.commit(paid.action, paid.observation, paid.rng_token)
+    if change == "revoke":
+        pair.state = revoke_dependency(pair.state, witness)
+        pair.flat = flat_revoke_dependency(pair.flat, witness)
+    elif change == "context":
+        key = bridge.claims[1].context_id
+        pair.state = update_context(pair.state, key, "changed")
+        pair.flat = flat_update_context(pair.flat, key, "changed")
+    else:
+        index = int(change == "target")
+        claims = list(pair.state.claims)
+        claims[index] = replace(claims[index], claim_version="mutated")
+        pair.state = replace(pair.state, claims=tuple(claims))
+        pair.flat = replace(pair.flat, claims_tbl={c.claim_id: c for c in claims})
+    pair.compare()
+    encoded = b.encode_repacking_to_cnf(bridge.source, bridge.env_source)
+    actions = b.generate_synthetic_lrat_proof(encoded)
+    assert b.repacking_target_exclusion(bridge, pair.state, witness, encoded, actions) is None
+    event = pair.commit(action, ObservationRecord(receipt=receipt), "stale")
+    assert event.verdict == pair.flat.log_tbl[1].verdict == "TRANSPORT_REFUSED"
+    assert len(pair.state.evidence) == 1
+
+
+def test_core_verdict_timeout_and_corrupt_proof_cannot_create_knowledge(monkeypatch):
+    bridge, _ = branch_case()
+    q, env = bridge.source, bridge.env_source
+    encoded = b.encode_repacking_to_cnf(q, env)
+    actions = b.generate_synthetic_lrat_proof(encoded)
+    last = actions[-1]
+    bad = (None, "UNKNOWN", "UNSAT", {"core": (1, 2, 3)}, (), actions[:-1],
+           actions + (last,), (*actions[:-1], replace(last, hints=last.hints[::-1])),
+           (*actions[:-1], replace(last, hints=last.hints + (1,))),
+           (*actions[:-1], replace(last, clause_id=0)))
+    for evidence in bad + (actions,):
+        if evidence == actions:
+            monkeypatch.setattr(b.lean, "_run", lambda *_a, **_kw: b.lean._Result(-9, "", "TIMEOUT", True))
+        pair = PairedExecution(bridge.initial_state())
+        receipt = b.repacking_source_refutation(q, env, encoded, evidence, env.semantic_digest)
+        assert receipt is None
+        event = pair.commit(ActionTuple("ATTEMPT_CANDIDATE", bridge.claims[0].claim_id),
+                            ObservationRecord(receipt=receipt), "failed")
+        assert event.verdict == S.UNKNOWN and not pair.state.evidence and not pair.flat.evidence_tbl
+
+
+def test_corrupt_hint_is_rejected_by_lean_independently():
+    q, env = clique()
+    encoded = b.encode_repacking_to_cnf(q, env)
+    a, last = b.generate_synthetic_lrat_proof(encoded)
+    source, _ = b._lean_refutation(encoded, (a, replace(last, hints=(1,))))
+    report = b._kernel(source, ("cnf_unsat",))
+    assert not report["verified"] and report["reason"] == "KERNEL"
+
+
+def test_four_baselines_quarantined_even_with_alternative_map():
+    q, env = clique()
+    same = external(q, "identical")
+    renamed, other = clique(3, (3, 4))
+    renaming = replace(identity(q), channel_maps={s: {3: 1, 4: 2} for s in q.active_stations})
+    larger, large_env = clique(4)
+    narrow = external(q, "narrow", active_domains={1: (1,), 2: (1, 2), 3: (1, 2)})
+    swap = replace(identity(q), channel_maps={1: {1: 2}, 2: {1: 2, 2: 1}, 3: {1: 2, 2: 1}})
+    cases = (b.RepackingBridge(q, same, env, env, identity(q)),
+             b.RepackingBridge(q, external(renamed, "renamed"), env, other, renaming),
+             b.RepackingBridge(q, external(larger, "larger"), env, large_env, identity(q)),
+             b.RepackingBridge(q, narrow, env, env, swap))
+    expected = ["IDENTICAL_QUERY", "RENAMED_DUPLICATE", "SYNTACTIC_INCLUSION",
+                "ELEMENTARY_CONTAINMENT"]
+    assert [c.kind for c in cases] == expected
+    assert all(not c.primary_credit for c in cases)
+    result = b.run_synthetic_repacking_session(cases, offline_auditor=lambda _: True)
+    try:
+        assert [row["kind"] for row in result["competing_baseline_ledger"]] == expected
+        assert result["counters"]["credited_certificates"] == 0 and not result["credited"]
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_online_trace_sealed_before_offline_audit_and_replays_identically(monkeypatch):
+    first, _ = branch_case()
+    target = external(first.target, "second", active_domains={1: (1,), 2: (1,), 3: (1, 3)})
+    second = replace(first, target=target, mapping=replace(
+        first.mapping, channel_maps={1: {1: 1}, 2: {1: 1}, 3: {1: 1, 3: 2}}))
+    assert second.primary_credit
+    sealed, traces, counts = [], [], []
+    seal = b._seal
+
+    def observe(events):
+        path, data = seal(events)
+        assert path.read_bytes() == data
+        sealed.append(path)
+        return path, data
+
+    monkeypatch.setattr(b, "_seal", observe)
+    for accept in (lambda _: True, lambda _: False, lambda x: x.target.client_id == "second"):
+        calls = []
+
+        def auditor(bridge):
+            assert len(sealed) == len(traces) + 1
+            assert json.loads(sealed[-1].read_bytes().splitlines()[-1])["event"] == "phase2_trace_sealed"
+            calls.append(bridge.bridge_id)
+            return accept(bridge)
+
+        result = b.run_synthetic_repacking_session((first, first, second), offline_auditor=auditor)
+        try:
+            trace = result["sealed_trace"]
+            assert trace == result["trace_path"].read_bytes()
+            assert calls == [first.bridge_id, second.bridge_id]
+            traces.append(trace)
+            counts.append(result["counters"]["credited_certificates"])
+        finally:
+            result["trace_path"].unlink()
+    assert counts == [2, 0, 1] and traces[0] == traces[1] == traces[2]
+    events = list(map(json.loads, traces[0].splitlines()))
+    assert [e["event"] for e in events] == [
+        "schedule_bound", "paired_attempt", "knowledge_settled", "skipped",
+        "paired_attempt", "knowledge_settled", "phase2_trace_sealed"]
+    assert events[-1]["prefix_sha256"] == sha256(b"".join(traces[0].splitlines(True)[:-1])).hexdigest()
+    assert result["counters"] == dict(raw_expansions=3, valid_maps=3, unique_independent_client_pairs=2,
+                                      strict_bridges=3, proven_source_denials=1, novel_target_exclusions=2,
+                                      credited_certificates=1)
+
+
+def test_obstruction_memory_transition():
+    req, env = clique()
+    faces = [r for n in range(4) for r in combinations(req.active_stations, n)]
+    feasible = {}
+    for r in faces:
+        q = b._restrict(req, r)
+        for channels in product((1, 2), repeat=len(r)):
+            assignment = dict(zip(r, channels))
+            if b.verify_repacking_assignment(q, env, assignment):
+                feasible[r] = assignment
+                break
+    assert len(faces) == 8 and set(feasible) == set(faces[:-1])
+    conflict = b.find_minimal_obstruction((), req, env)
+    assert conflict.stations == (1, 2, 3)
+    assert conflict.charges == 4
+    assert [p.stations for p in conflict.probes] == [(1, 2, 3), (2, 3), (1, 3), (1, 2)]
+    assert all(b.verify_repacking_assignment(b._restrict(req, p.stations), env,
+                                             conflict.deletions[i])
+               for i, p in enumerate(conflict.probes[1:], 1))
+    report = b.verify_repacking_transition_o1_o5(
+        conflict, old_memory=(((1,), 3), ((1, 3), 15)), core_cases=feasible.items())
+    assert report["verified"] and all(report[f"O{i}"] for i in range(1, 6))
+    assert report["o5_axioms"] is not None and not report["o5_axioms"]
+    assert (report["table_count"], report["sound_count"], report["rejecting_count"]) == (60, 6, 0)
+    assert set(report["accepted"]) == set(feasible)
+    assert report["arbitrary_boolean_expressible"]
+
+
+def test_transition_replays_old_memory_cores_and_charged_probes():
+    req, env = clique()
+    conflict = b.find_minimal_obstruction((), req, env)
+    report = b.verify_repacking_transition_o1_o5(
+        conflict, old_memory=(((1, 2), 7),), core_cases=(((1, 2), {1: 2, 2: 2}),))
+    assert not report["O1"] and not report["O4"] and not report["verified"]
+    for bad in (replace(conflict, probes=conflict.probes[:-1]),
+                replace(conflict, deletions={**conflict.deletions, 2: {1: 1, 3: 1}}),
+                replace(conflict, actions=())):
+        assert not b.verify_repacking_transition_o1_o5(bad)["verified"]
+
+
+def test_charged_minimization_keeps_background_and_drops_late_rider():
+    req, env = clique(5, (1, 2, 3, 4))
+    req = replace(req, active_domains={1: (3,), 2: (1, 2), 3: (1, 2), 4: (1, 2), 5: (4,)})
+    seen = []
+
+    def solve(q, environment):
+        assert q.client_id == req.client_id and q.policy_id == req.policy_id
+        seen.append(q.active_stations)
+        return b.solve_synthetic_repacking(q, environment)
+
+    conflict = b.find_minimal_obstruction((1,), req, env, solve)
+    assert seen == [(1, 2, 3, 4, 5), (1, 3, 4, 5), (1, 2, 4, 5), (1, 2, 3, 5), (1, 2, 3, 4)]
+    assert conflict.charges == len(seen) and conflict.stations == (2, 3, 4)
+    assert all(assignment[1] == 3 and 5 not in assignment for assignment in conflict.deletions.values())
+    assert b.verify_repacking_transition_o1_o5(conflict)["verified"]
+    with pytest.raises(b.ObstructionFailure) as error:
+        b.find_minimal_obstruction((), req, env, lambda *_: "UNKNOWN")
+    assert error.value.charges == 1
+
+
+def test_binary_conflict_fails_o5():
+    req, env = clique(2, (1,))
+    conflict = b.find_minimal_obstruction((), req, env)
+    assert len(conflict.stations) == 2 and len(conflict.deletions) == 2
+    report = b.verify_repacking_transition_o1_o5(conflict)
+    assert report["rejecting_count"] == 1
+    assert not report["O2"] and not report["O5"] and not report["verified"]
+
+
+def test_strict_pair_gap_under_station_permutation_and_channel_collapse():
+    source, env = clique()
+    # Each map is onto. Only the new binary ban creates a local gap.
+    station_map = {1: 9, 2: 8, 3: 7}
+    channels = {u: {4: 1, 5: 2, 6: 2} for u in station_map}
+    mapping = b.RepackingProjectionMap(station_map, channels)
+    domains = dict.fromkeys((7, 8, 9), (4, 5, 6))
+    edges = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
+                  for x, y in product(domains[s], domains[t]) if (x == 4) == (y == 4))
+    extra = (((9, 4), (8, 5)), ((9, 4), (8, 6)))
+    other = b.RepackingEnvironment(tuple(domains), domains, edges + extra, env.policy_id)
+    target = external(source, active_stations=tuple(domains), active_domains=domains)
+    bridge = b.classify_repacking_bridge(source, target, env, other, mapping)
+    assert bridge.primary_credit and bridge.witness == ((1, 1), (2, 2))
+    # A surviving preimage removes strictness, a removed necessary ban breaks implication.
+    assert not replace(bridge, env_target=replace(other, interference=edges + extra[:1])).witness
+    assert replace(bridge, env_target=replace(other, interference=edges[1:] + extra)).witness is None
+
+
+def test_disconnected_rider_cannot_manufacture_strictness():
+    q, env = clique(5)
+    edges = tuple(edge for edge in env.interference
+                  if (edge[0][0] <= 3) == (edge[1][0] <= 3))
+    env = replace(env, interference=edges)
+    domains = dict(q.active_domains) | {4: (3,), 5: (3, 4)}
+    target = external(q, active_domains=domains)
+    other = replace(env, domains=domains, interference=edges[:6] + (((4, 3), (5, 3)),))
+    mapping = replace(identity(q), channel_maps=dict(identity(q).channel_maps) |
+                      {4: {3: 1}, 5: {3: 1, 4: 2}})
+    assert not b.verify_projection_map(q, target, env, other, mapping)
+    assert not b.classify_repacking_bridge(q, target, env, other, mapping).primary_credit
+
+
+def test_already_proven_target_is_not_novel_and_bad_map_does_not_hide_cache_hit():
+    first, _ = branch_case()
+    wide, env = clique(3, (1, 2, 3))
+    # A valid strict projection onto a source with one extra channel.
+    earlier = b.RepackingBridge(external(wide, "wide"), first.source, env,
+                                first.env_source, identity(first.source))
+    assert earlier.witness
+    bad = replace(earlier, mapping=b.RepackingProjectionMap({}, {}))
+    assert bad.kind == "ELEMENTARY_CONTAINMENT" and bad.witness is None
+    result = b.run_synthetic_repacking_session((first, earlier, bad), offline_auditor=lambda _: True)
+    try:
+        assert [json.loads(line)["event"] for line in result["sealed_trace"].splitlines()] == [
+            "schedule_bound", "paired_attempt", "knowledge_settled", "skipped", "skipped",
+            "phase2_trace_sealed"]
+        assert result["counters"]["valid_maps"] == 2
+        assert result["counters"]["novel_target_exclusions"] == 1
+        assert len(result["competing_baseline_ledger"]) == 2
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_lean_transport_rechecks_constraint_preservation_independently():
+    bridge, _ = branch_case()
+    encoded = b.encode_repacking_to_cnf(bridge.source, bridge.env_source)
+    proof = b.generate_synthetic_lrat_proof(encoded)
+    checked = b.verify_cnf_unsat_lean435(encoded, proof, bridge=bridge)
+    assert checked["verified"] and {"transport", "target_unsat"} <= checked["theorem_axioms"].keys()
+    # Exercise the Lean side directly, bypassing the earlier Python rejection.
+    env = bridge.env_target
+    altered = replace(env, interference=tuple(edge for edge in env.interference
+                                              if edge != ((2, 3), (3, 3))))
+    broken = replace(bridge, env_target=altered)
+    source, _ = b._lean_refutation(encoded, proof)
+    direct = b._kernel(source + b._semantic_bridge(encoded) + b._lean_projection(broken),
+                       ("transport", "target_unsat"))
+    assert not direct["verified"] and direct["reason"] == "KERNEL"

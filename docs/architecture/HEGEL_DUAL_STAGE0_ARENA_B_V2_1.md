@@ -1,0 +1,186 @@
+# Hegel-Dual Stage 0 · Arena B v2.1 · Station repacking with Lean-checked certificates
+
+**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9**
+
+```text
+K0_V2_JOINT_VERDICT = HOLD_PERMANENT
+ARENA_A_V2_STATUS = K0_OPPORTUNITY_PASS_FROZEN
+ARENA_B_BATTERIES_STATUS = RETIRED_NEGATIVE_RESULT
+ARENA_B_V21_DIRECTION = B2_STATION_REPACKING_LEAN_CHECKED
+B_V21_STATUS = DESIGN_ONLY
+SEQUENCING = OPTION_3B_SYNTHETIC_ONLY
+K1_K3_UNLOCK = HOLD
+LIVE_LLM_SPEND = ZERO
+```
+
+Only synthetic graphs, requests and solver traces are in scope. This document authorizes no benchmark acquisition, outcome access, client matching on real data, custody reservation, production census or real K1–K3 run. A synthetic certificate earns zero study credit.
+
+## 1. Immutable lineage and sequential qualification
+
+The [Turn 9 decision, §§1–3](../../workflow/05_handoff/attachments_turn9_k0_v2_census_results/Hegel_Dual_T9_K0_Adjudication_and_B21_Design.md) and [append-only erratum 13a](../../workflow/05_handoff/13a_stage0_k0_v2_turn9_erratum.md) identify the sealed [K0 v2.0](HEGEL_DUAL_STAGE0_K0_V2_0.md) record.
+
+| Reference | Frozen identifier |
+|---|---|
+| Revision | `c3832ce123a1a23affb31e86c5a2f8c368c3344b` |
+| `manifest_sha256` | `f4d0e02f07c573be13184365b5c14d3a725a594ee4456f48e6a658e577c0f6b1` |
+| `k0_v2_census_report.json` SHA-256 | `aa58f4b25ea4886732e71e0e390144b78dd36f0a38b64c6a0ec90f2a1cd8e60d` |
+
+**A remains frozen at 49 / 4 / 8 / 1** in the order opportunities, groups, unmodified opportunities and binary transition indicator. Three reserved Eval projects (Sandia PV-IV-EL, Concrete, CAMELS-GB) support the single indicator. The 49 credits come from one rule and ten unordered client pairs. Cluster by project and dependency lineage. Retain all eight projects, splits, interventions, statistical allocations, entropy and exclusions, including 47 zero-credit repeated-coordinate denials. The earlier admission exception involved protected measurements for three projects. Some Eval covariate summaries are known. Preserve the exposure ledger, keep Eval responses, confirmation losses and CTMR targets sealed and make no fresh confirmation claim for this development panel.
+
+**The five-family Batteries construction is retired.** Its 113 authenticated types yielded 253 demands and 2,782 neighbor expansions before canonicalization and matching (erratum 13a). Zero joins reached witness testing, so conditional transport success is undefined. Five separate reserved clients yielded zero transitions. These results concern the frozen sampler, partition and join rule alone.
+
+Any later combined eligibility decision must disclose **sequential qualification**. B2 was proposed after observing the joint failure. Carry A forward by reference and report a separately authorized B-only result under its own version. Never rerun, rewrite or reverse either predecessor. The frozen A confirmation schedule uses all 51 units. Any future adaptive study needs its own lawful disjoint data partition, equal budgets and Tier-2 release.
+
+## 2. Prospective amendments to [V1](HEGEL_DUAL_STAGE0_PROTOCOL_V1.md) §§1.2, 1.4 and 3
+
+### §1.2 · Admission before nomination
+
+The [UBC SATFC collections](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC/) contain simulated requests grounded in spectrum allocation. Actual auction requests are private. The [benchmark description](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC/papers/satfc_benchmark.pdf) exposes aggregate outcome distributions. Record that exposure. The following acquisition order applies only to a future, separately authorized admission custodian.
+
+1. Pin the documentation and a specific [SATFC development revision](https://github.com/newmanne/SATFC/tree/development), its GPL-3.0 code license, attribution and FCCSimulator semantics. Verify data rights separately. Authenticate the November 2015 FCC `Domain.csv` and `Interference_Paired.csv` (reported inventory of 2,990 stations and 2,575,466 OET-69 constraints).
+2. Reconcile the schema, identities and lineage metadata, then process the four published 10,000-CNF frames in fixed order, `cacm`, `feasibility_checker`, `multiple_stages`, `scoring`. Only the five predeclared feasibility-checker treatments are candidates for primary evaluation. Other collections cannot replace failures. Use the complete declared frame with selection by provenance and identity alone.
+3. Inside isolation seal raw identifiers, answer-encoding paths and filenames, solver labels, `Result`, `CPUTime`, `WallTime`, `Greedy`, retained assignments (including `extra_cacm_problem_info.csv`'s `assignment`) and all outcome proxies. Export only allowlisted outcome-free schema and inventory under opaque IDs. Freeze URLs, revisions, licenses, archive, member, parser and canonical SHA-256s, policy, masks, folds, counts, costs and exclusions before scoring. No pair search or preview of opportunities occurs at admission.
+4. Require original query identity, chronological trajectory, profile ancestry, active stations, explicit per-request domains, interference model and clearing policy. Authenticate a bijection between semantic station-channel objects and assignment variables, with both directions replayed against the instance and the FCC tables. Reconstruct and compare the clauses under that map. Any auxiliary variables or preprocessing require a checked translation. `SATCompressor.java` may use a fresh `CompressionBijection<>()` without a comment dictionary. Matching integer IDs or equisatisfiability cannot identify objects. **STOP before production** if anonymous variables cannot be certified.
+
+### §1.4 · Sampling, blinding and gates
+
+A client is one genuine external repacking request. Branches, deletion probes, seeds, retries and alternative encodings add no clients. Primary transfers require independent external origins and independent traces. Within-trajectory reuse is diagnostic only.
+
+Use five leave-one-treatment-out folds only if provenance, chronology and independence survive admission. These are generator treatments in **one domain**. Generating solver can confound selection, so hide its label from learners and compare arms on identical frozen streams. Never compare outcomes on incompatible populations. Group connected components of shared profiles, repeated trajectories, dependencies and near-duplicates before assigning folds. Separate Cal, D1, D2, nested tuning, corruption generators, Eval and reserved uses. Stop if grouping leaks across folds or if the original five-independent-lineages requirement remains binding.
+
+Retain at least 40 matched base bundles (at least eight per regime, each possibly a frozen sequence of real requests), each in isolated Valid, Scope, Corrupt and None conditions. Each Corrupt bundle needs an independent evaluator-held certificate for the false prior. Outside that denominator retain at least ten unmodified natural streams, ten impossible no-probe twins, ten resolvable twins, reserved transition clients and disjoint fresh utility clients. Require identical pre-probe actions and 10/10 impossible twins remaining UNKNOWN, at least 9/10 resolvable twins separated within budget, and zero parity mismatches, stale authorizations, false hard exclusions, hidden reads or unsupported replay values.
+
+A future blinded B-only census must meet **10 / 3 / 2 / 1** at minimum. Require ten qualifying nonidentity opportunities across at least three regimes, including at least two on unmodified streams. The final bit is one only if authentic obstructions pass all five obligations in at least two distinct reserved regimes. An independent custodian returns aggregate eligibility alone.
+
+### §3 · Search and scoring
+
+Replace theorem search with neutral deterministic generation of residual feasibility demands from the authenticated client. Freeze truthful priors and independent gold certificates before learning. A deliberately false prior is an intervention and supplies no natural credit. Provide symmetric SAT and UNSAT search under the same fixed caps. A solve requires an independently verified assignment or a complete infeasibility certificate **for the original request**. Count timeouts, unknowns, unsupported translations and missing certificates as unsolved in the full denominator.
+
+Retain all V1 arms and thresholds, with regime replacing family subject to approval. Include local-only search, equality caching, CTMR-style control, paid no-information probes, Flat-Exact, tuned Flat-Strong and equally funded solvers with [SATFC containment caching](https://www.cs.ubc.ca/~kevinlb/papers/2016-AAAI-SATFC.pdf), decomposition, minimization, incremental reuse and unrestricted conflict learning. Charge discovery, all probes, translation, compilation, verification, lookup, storage, replay and invalidation. Keep fixed, sham and enlarged-from-start comparisons and require utility on at least two fresh downstream clients at K2. Static reuse alone cannot establish recursive improvement.
+
+## 3. Exact residual transport
+
+Let an environment fix stations, finite domains, channel policy and symmetric forbidden co-assignments. A request $q$ restricts these to $S_q$ and $D_q(v)$. Write $L_q(u,v)$ for the allowed pairs in $D_q(u)\times D_q(v)$ after removing forbidden pairs. An absent edge allows the entire product. Define
+
+$$
+ F(q) \iff \exists x\in\prod_{v\in S_q}D_q(v),\quad
+ \forall u\ne v\in S_q,\ (x(u),x(v))\in L_q(u,v).
+$$
+
+Condition on a legal partial assignment $b$ of pivots, remove their stations and propagate all incident bans. For the resulting $r=q\mid b$, $F(r)$ means precisely that $b$ extends to a solution of $q$. An inconsistent pivot path has no extension. Excluding $r$ excludes only that path. Root refutation requires a separate proof or certified exhaustive branch coverage.
+
+Before denial lookup, commit both independent requests, environment digests, branch paths, normalized residuals, context, endpoint versions, ordered schedule and the positive map. For source $A$ and target $B$, certify an injection $i:S_A\hookrightarrow S_B$ and total maps
+
+$$
+ p_v:D_B(i(v))\to D_A(v),\qquad
+ (p_u\times p_v)\big[L_B(i(u),i(v))\big]\subseteq L_A(u,v)\quad(u\ne v).
+$$
+
+Check exact keys, domain membership and all target pairs against each active source constraint, including absent target edges. Reject empty domains, incompatible policy semantics, unused riders and vacuous dependencies. Any policy change needs a certified translation over all allowed values and pairs. For any solution $y$ of $B$, $x(v)=p_v(y(i(v)))$ belongs to $D_A(v)$ and satisfies every pair by the inclusion. Hence $F(B)\Rightarrow F(A)$ and a live proof of $\neg F(A)$ gives $\neg F(B)$.
+
+**Local structural strictness** requires a concrete source assignment on a relevant singleton or pair that satisfies its induced local constraints and lies outside the projection of the corresponding target-local allowed set. Verify this before any outcome lookup and require dependence on an active constraint or genuine pivot. Global infeasibility at both endpoints supplies no such witness.
+
+The [synthetic checker](../../hegel_dual/stage0/arena_b_v21_repacking.py) represents policies completely by finite domains and bans. It requires an explicit ordered policy translation on any change, then rechecks every pair. For strict eligibility it conservatively requires a target edge for each source edge and connected support on all mapped stations from bans with actual forbidden preimages. Every additional target station must touch the image. A disconnected satisfiable component therefore cannot supply the only gap. This sufficient test may abstain on sound implications. No real-data frequency is known.
+
+Maintain a separate **competing baseline ledger** with zero primary credit for each of the following. Check for simpler explanations independently of the proposed map.
+
+| Class | Competing explanation |
+|---|---|
+| `IDENTICAL_QUERY` | Same normalized semantic question |
+| `RENAMED_DUPLICATE` | Isomorphism by renaming stations or channels |
+| `SYNTACTIC_INCLUSION` | Direct inclusion of the source obligations |
+| `ELEMENTARY_CONTAINMENT` | The target contains the source stations with domains narrowed and source constraints retained on surviving channels under the same semantics |
+
+Only a `STRICT_PROJECTION_TRANSPORT` beyond these cases is eligible. A relabeling, collapse or pivot-induced restriction needs both the exact implication and local witness. Credit additionally requires a checked live denial and a novel target exclusion.
+
+**Branch control.** For three pairwise unequal stations use source domains $\{1,2\}$ and target residual domains $\{1\},\{1,3\},\{1,3\}$. The identity station map with $1\mapsto1$ and $3\mapsto2$ preserves every allowed pair across all four target tuples. Source station one can locally choose 2 outside the image. A source contradiction excludes this branch. The alternate branch with $\{1,2,3\}$ at each station has six solutions, so a root denial would be false.
+
+## 4. Proof boundary
+
+Order the semantic pairs deterministically, number them bijectively and authenticate the map, inverse, request, environment and exact clauses. With $X_{vc}$ denoting station $v$ selecting channel $c$, emit one positive disjunction per active station, $\neg X_{vc}\lor\neg X_{vd}$ for distinct channels of that station, and $\neg X_{uc}\lor\neg X_{vd}$ for every active forbidden pair. Regenerate these objects before verification. Independently check SAT witnesses for exactly one assignment per active station, membership in both domains and absence of every forbidden pair.
+
+The required direction is
+
+$$
+ \forall\gamma,\quad \mathrm{ValidRepacking}(\gamma)\Rightarrow
+ \mathrm{Sat}(\mathrm{cnf},\mathrm{encodeAssign}(\gamma)),\qquad
+ \mathrm{encodeAssign}(\gamma)(X_{vc})=[\gamma(v)=c].
+$$
+
+Membership proves each positive clause, single-valuedness proves mutual exclusion and interference safety proves the remaining clauses. Thus CNF unsatisfiability refutes semantic existence. Require this bridge in Lean on the synthetic instances. A proof in the reverse direction alone would leave a false exclusion possible.
+
+For transport, replay the exact source declarations and prove `transport` and `target_unsat` in the same file. The former proves that every valid target assignment pulls back to a valid source assignment. Lean checks domain membership and the full forbidden-pair preimage condition on the finite tables, including both edge orientations. The latter applies the source contradiction to this pullback. Bind each claim to its exact residual domains and ordered branch path. A different path needs a distinct receipt.
+
+Run a fresh isolated `bwrap` process with Lean 4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`). Submit only evaluator-generated definitions of the authenticated CNF, integer LRAT actions with exact ordered hints, semantic statements and proofs. Require pure kernel reduction of the [standard checker](https://github.com/leanprover/lean4/blob/v4.35.0/src/Std/Tactic/BVDecide/LRAT/Checker.lean).
+
+```lean
+theorem cnf_unsat : cnf.Unsat :=
+  Std.Tactic.BVDecide.LRAT.check_sound lratProof cnf (by with_unfolding_all rfl)
+```
+
+The deterministic synthetic DPLL emitter negates a conflicting decision prefix to form each learned clause. Its hints reproduce the unit trail under the negation of that clause. Require consecutive one-based clause IDs, exact unit steps, a final conflict and exactly one terminal `addEmpty`. Check these conditions independently before kernel replay.
+
+For a one-based dense variable $v$, the Lean atom is $s(v-1)$ where $s(i)=2^{64}i$. The signed LRAT literal has magnitude $s(v-1)+1$ and unchanged sign. Lean translates **both** dense inputs, leaving clause IDs and hints unchanged. With consecutive atoms the checker's hash indexing can stall on the opaque platform word size. Under $s$ the table hashes reduce to zero while keys remain distinct by natural-number equality. Division by $2^{64}$ is a left inverse. Lean proves the assignment pullback along $s$ and applies `CNF.sat_relabel` to the dense semantic embedding. Full unfolding enables reflexivity without compiled evaluation.
+
+Inspect `#print axioms` transitively for the checker soundness theorem and resulting proofs. The synthetic LRAT ceiling is exactly the set `[propext, Classical.choice, Quot.sound]` reported for `check_sound`. Reject unexpected or missing reports and all use of `native_decide`, `Lean.ofReduceBool`, `Lean.trustCompiler` or `sorryAx`. Bare cores, solver verdicts, invalid hints, UNKNOWN and timeouts authorize no `T-_C0` entry.
+
+**Request for Tier-2 Turn 10.** Explicitly re-adjudicate whether these three axioms are admissible for LRAT-backed certificates in B2. The inherited production requirement remains `[]`. Pending approval or an empty-axiom replacement, production is on HOLD. O5 independently requires `[]`. Before any release pin the import closure and establish affordability of end-to-end kernel replay under the common budget.
+
+### Synthetic qualification record
+
+One [qualification run](../../tests/hegel_dual/test_arena_b_v21_repacking.py) used two channels and pairwise inequality on complete graphs. Each proof has one `addRup` and one `addEmpty`. The LRAT column counts UTF-8 bytes of the dense Lean action array. File size includes the semantic proof and axiom queries. Wall time covers executable pin checks, process isolation, elaboration, kernel checking and axiom inspection. It excludes Python proof search.
+
+| Stations | Clauses | LRAT bytes | Lean file bytes | Wall seconds |
+|---:|---:|---:|---:|---:|
+| 3 | 12 | 80 | 4,396 | 0.835 |
+| 4 | 20 | 96 | 4,920 | 0.815 |
+| 6 | 42 | 125 | 6,377 | 1.042 |
+| 8 | 72 | 153 | 8,397 | 1.729 |
+
+All four kernel checks passed within the stated three-axiom ceiling. These graphs share a three-station obstruction. The measurements characterize small certificate replay only. Larger minimal obstructions, archive translation and production budgets remain unqualified.
+
+## 5. Transition in persistent membership memory
+
+Fix background stations $B$, domains, interference and policy before search. For a failed reserved request with additional stations $T$, write $F_B(R)=F(B\cup R)$ for $R\subseteq T$. Deleting stations preserves feasibility by restriction. Abstain if this monotonicity is unavailable.
+
+Start with $T$ and visit stations in a fixed order. Charge the initial check and every probe. Delete a station only on checked infeasibility of the remainder. Otherwise retain it with a checked SAT assignment for the remainder. Abort on missing evidence. Later deletions restrict earlier feasible witnesses, so a single pass yields an inclusion-minimal obstruction $H$. Recheck $\neg F_B(H)$ by Lean LRAT and independently verify assignments for every $F_B(H\setminus\{s\})$. Require $|H|\ge3$. All probes and one-deletion requests are proof aids with zero client or downstream-use credit.
+
+On the face $R\subseteq H$, let $x_i=[i\in R]$. The old language permits only conjunctions of unary and binary predicates on the original bits, without auxiliaries. Let $G_2$ conjoin all such predicates valid on every feasible vector. Define
+
+$$
+ G_H(x)=\neg\bigwedge_{i\in H}x_i,\quad
+ G_{\rm new}=G_2\land G_H,\quad
+ P(G)=\forall R\subseteq H,\ G(x_R)\Rightarrow F_B(R).
+$$
+
+| Obligation | Required certificate |
+|---|---|
+| O1 · Preservation | Embed all old items unchanged and replay their certificates. Since $G_{\rm new}\Rightarrow G_2$, $P(G_2)\Rightarrow P(G_{\rm new})$. |
+| O2 · Old failure | Every proper subset is feasible by restriction. Every sound local predicate accepts the full vector by O5, yet Lean refutes $F_B(H)$. Thus $P(G_2)$ fails. |
+| O3 · New attainment | Every accepted $R$ omits some $s$. Restrict the checked assignment for $B\cup(H\setminus\{s\})$ to $B\cup R$ and verify it. This proves $P(G_{\rm new})$ on this face. |
+| O4 · Nonvacuity | Exhibit two distinct accepted nonempty requests and replay every previously committed feasible core case with acceptance preserved. |
+| O5 · Separation | For each predicate choose $s$ outside its scope of at most two bits. Deleting $s$ leaves its input identical to the all-ones input. Accepting all one-deletion vectors forces acceptance of the full vector, also for any conjunction. Require a constructive Lean `Init` proof with zero axioms. Reject $\lvert H\rvert\le2$. |
+
+**Memory control.** With empty background, three pairwise unequal stations and two channels, exactly seven of eight subsets are feasible. The $3\cdot 4+\binom32\cdot16=60$ unary and binary tables include six accepting all seven. None of those six rejects the triple. The ternary prohibition classifies all eight correctly.
+
+A two-station conflict already admits a binary prohibition. Arbitrary Boolean closure also expresses $G_H$ directly for every size. Check this control explicitly and claim no separation against general conflict memory or the unchanged SAT solver. Keep the enlarged-from-start and unrestricted conflict-learning baselines. Any use outside this face requires a separately verified bridge.
+
+## 6. Sealing, accounting and stop rules
+
+Replay the committed source proof and exact positive map. Bind the receipt to context, proof, map, source evidence ID and version and both claim versions. Require live dependencies in CoreEngine and Flat-Exact before use. In Phase 2 record `knowledge_settled` immediately upon verified exclusion of the precise milestone. Skip later attempts on settled targets. Complete the online trace and work accounting, append `phase2_trace_sealed` binding the audit prefix and sync it to disk. Only then may an offline auditor replay structural strictness, classify baseline hits and allocate credit. No scoring decision can reopen a target or affect online work.
+
+Report separate counts of raw expansions, valid maps, unique independent client pairs, strict bridges, proven source denials, novel target exclusions and credited certificates. Record baseline hits separately by class. Deduplicate semantic obstructions across cosmetic variants. Retain failures and zero-count groups in denominators. A conditional rate with zero trials is undefined.
+
+| Mandatory synthetic negative control | Required observation |
+|---|---|
+| 1. Remove a necessary target interference edge | Reject the map on the newly allowed pair. |
+| 2. Change channel policy without valid projection | Reject transport. |
+| 3. Reverse the domain inclusion | Reject the invalid direction. |
+| 4. Mutate either claim version or revoke evidence | Both engines return `TRANSPORT_REFUSED`. |
+| 5. Offer identical, renamed, syntactically included or elementary containment cases | Record baseline hits only, with zero primary credit. |
+| 6. Time out or return UNKNOWN | No hard denial. |
+| 7. Submit a bare core or corrupt LRAT hints | No hard denial. |
+| 8. Offer a minimal two-station conflict | O5 fails. |
+| 9. Toggle offline auditors among all-accept, all-reject and mixed | Sealed online Phase-2 traces are byte-identical. |
+
+Stop before production on missing lineage, unverifiable mapping, leakage, failed independence, inadequate budgets, unapproved trust dependencies or any integrity failure. A missed census minimum means HOLD. If only containment works, report the cache result and stop the stronger claim. If full-cost solver controls eliminate the gain, stop the RSI claim. No replacement of hard cases or second benchmark under the same study identifier is permitted after observing failures.

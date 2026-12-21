@@ -1,0 +1,1050 @@
+"""Prospective B2 station repacking. Synthetic inputs only, no admission or custody.
+
+Station and channel IDs are natural numbers. DIMACS variables and LRAT clause
+IDs are one-based. Lean relabels zero-based atoms and signed literals together.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from itertools import combinations, permutations, product
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from types import MappingProxyType
+
+from ..adapters import PairedExecution, lean435_verifier as lean
+from ..core.engine import _live
+from ..core.schema import (
+    ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
+    ObservationRecord, VerifierReceipt, canonical_json, canonical_semantic_hash as digest,
+)
+
+Choice = tuple[int, int]
+Edge = tuple[Choice, Choice]
+Domains = Mapping[int, tuple[int, ...]]
+Clause = tuple[int, ...]
+
+
+def _nat(value):
+    return type(value) is int and value >= 0
+
+
+def _ids(values):
+    items = tuple(values)
+    if not all(map(_nat, items)) or len(items) != len(set(items)):
+        raise ValueError("expected distinct natural numbers")
+    return tuple(sorted(items))
+
+
+def _domains(stations, domains):
+    if _ids(domains) != stations:
+        raise ValueError("domain keys must be exactly the station set")
+    result = {s: _ids(domains[s]) for s in stations}
+    if not all(result.values()):
+        raise ValueError("empty station domain")
+    return MappingProxyType(result)
+
+
+def _edge(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+def _labels(*values):
+    if any(type(x) is not str or not x.strip() for x in values):
+        raise ValueError("expected nonempty identifiers")
+
+
+@dataclass(frozen=True)
+class RepackingEnvironment:
+    stations: tuple[int, ...]
+    domains: Domains
+    interference: tuple[Edge, ...]
+    policy_id: str
+
+    def __post_init__(self):
+        _labels(self.policy_id)
+        stations = _ids(self.stations)
+        domains = _domains(stations, self.domains)
+        edges = set()
+        for (u, c), (v, d) in self.interference:
+            if (not all(map(_nat, (u, c, v, d))) or u == v
+                    or c not in domains.get(u, ()) or d not in domains.get(v, ())):
+                raise ValueError("invalid interference endpoint")
+            edges.add(_edge((u, c), (v, d)))
+        object.__setattr__(self, "stations", stations)
+        object.__setattr__(self, "domains", domains)
+        object.__setattr__(self, "interference", tuple(sorted(edges)))
+
+    @property
+    def semantic_digest(self):
+        return digest(("B2-v2.1", self.policy_id, tuple(self.domains.items()), self.interference))
+
+
+@dataclass(frozen=True)
+class RepackingRequest:
+    request_id: str
+    client_id: str
+    regime_id: str
+    trajectory_id: str
+    profile_id: str
+    active_stations: tuple[int, ...]
+    active_domains: Domains
+    branch_path: tuple[Choice, ...]
+    policy_id: str
+
+    def __post_init__(self):
+        _labels(self.request_id, self.client_id, self.regime_id, self.trajectory_id,
+                self.profile_id, self.policy_id)
+        stations = _ids(self.active_stations)
+        path = tuple((s, c) for s, c in self.branch_path)
+        _ids((*stations, *(s for s, _ in path)))
+        if not all(_nat(c) for _, c in path):
+            raise ValueError("invalid branch channel")
+        object.__setattr__(self, "active_stations", stations)
+        object.__setattr__(self, "active_domains", _domains(stations, self.active_domains))
+        object.__setattr__(self, "branch_path", path)
+
+    @property
+    def semantic_digest(self):
+        return digest((self.request_id, self.client_id, self.regime_id, self.trajectory_id,
+                       self.profile_id, tuple(self.active_domains.items()), self.branch_path,
+                       self.policy_id))
+
+
+def _validate(req, env):
+    active = {(v, c) for v, domain in req.active_domains.items() for c in domain}
+    if (req.policy_id != env.policy_id
+            or any(c not in env.domains.get(s, ()) for s, c in active.union(req.branch_path))):
+        raise ValueError("request outside environment")
+    for a, b in env.interference:
+        if ((a in req.branch_path and (b in active or b in req.branch_path))
+                or (b in req.branch_path and a in active)):
+            raise ValueError("inconsistent or unpropagated branch")
+    return tuple((a, b) for a, b in env.interference if a in active and b in active)
+
+
+def _restrict(req, stations):
+    stations = _ids(stations)
+    return replace(req, active_stations=stations,
+                   active_domains={s: req.active_domains[s] for s in stations})
+
+
+def condition_repacking(req, env, pivot, channel):
+    """Fix one active choice and propagate all its incident bans."""
+    _validate(req, env)
+    if not _nat(pivot) or not _nat(channel) or channel not in req.active_domains.get(pivot, ()):
+        raise ValueError("invalid pivot")
+    choice = (pivot, channel)
+    forbidden = set(env.interference)
+    domains = {s: tuple(c for c in values if _edge(choice, (s, c)) not in forbidden)
+               for s, values in req.active_domains.items() if s != pivot}
+    return replace(req, active_stations=tuple(domains), active_domains=domains,
+                   branch_path=(*req.branch_path, choice))
+
+
+def verify_repacking_assignment(req, env, assignment) -> bool:
+    """Check a complete assignment directly on the graph, independently of SAT."""
+    try:
+        _validate(req, env)
+        return (isinstance(assignment, Mapping) and _ids(assignment) == req.active_stations
+                and all(_nat(c) and c in req.active_domains[s] and c in env.domains[s]
+                        for s, c in assignment.items())
+                and all(assignment.get(u) != a or assignment.get(v) != b
+                        for (u, a), (v, b) in env.interference))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+@dataclass(frozen=True)
+class EncodedRepackingCNF:
+    request: RepackingRequest
+    environment: RepackingEnvironment
+    domains: tuple[tuple[int, tuple[int, ...]], ...]
+    interference: tuple[Edge, ...]
+    variables: tuple[Choice, ...]
+    bijection_sha256: str
+    clauses: tuple[Clause, ...]
+
+    @property
+    def var_of(self):
+        return {pair: i for i, pair in enumerate(self.variables, 1)}
+
+    @property
+    def choice_of(self):
+        return dict(enumerate(self.variables, 1))
+
+    @property
+    def semantic_digest(self):
+        return digest((self.request.semantic_digest, self.environment.semantic_digest,
+                       self.bijection_sha256, self.clauses))
+
+
+def encode_repacking_to_cnf(req, env) -> EncodedRepackingCNF:
+    edges = _validate(req, env)
+    domains = tuple(req.active_domains.items())
+    variables = tuple((s, c) for s, values in domains for c in values)
+    var = {pair: i for i, pair in enumerate(variables, 1)}
+    alo = tuple(tuple(var[s, c] for c in values) for s, values in domains)
+    amo = tuple((-a, -b) for clause in alo for a, b in combinations(clause, 2))
+    conflicts = tuple((-var[a], -var[b]) for a, b in edges)
+    return EncodedRepackingCNF(req, env, domains, edges, variables,
+                               digest(tuple(enumerate(variables, 1))), alo + amo + conflicts)
+
+
+def _authentic(encoded):
+    if (type(encoded) is not EncodedRepackingCNF or type(encoded.request) is not RepackingRequest
+            or type(encoded.environment) is not RepackingEnvironment):
+        return False
+    try:
+        expected = encode_repacking_to_cnf(encoded.request, encoded.environment)
+    except ValueError:
+        return False
+    # Python's True == 1 must not admit an alternate wire representation.
+    return (encoded == expected and encoded.semantic_digest == expected.semantic_digest
+            and digest((encoded.domains, encoded.interference, encoded.variables)) ==
+            digest((expected.domains, expected.interference, expected.variables)))
+
+
+def verify_semantic_to_cnf_embedding(req, env, encoded, assignment) -> bool:
+    if not verify_repacking_assignment(req, env, assignment) or not _authentic(encoded):
+        return False
+    if encoded.request != req or encoded.environment != env:
+        return False
+    valuation = {i: assignment[s] == c for i, (s, c) in encoded.choice_of.items()}
+    return all(any(valuation[abs(lit)] == (lit > 0) for lit in clause)
+               for clause in encoded.clauses)
+
+
+@dataclass(frozen=True)
+class LRATAction:
+    clause_id: int
+    clause: Clause  # Empty iff the final addEmpty action.
+    hints: tuple[int, ...]
+
+
+def _propagate(clauses, decisions):
+    """Return the exact unit/conflict trail and a free atom, or 0 for SAT."""
+    trail = set(decisions)
+    hints = []
+    while True:
+        pivot = 0
+        for index, clause in enumerate(clauses, 1):
+            if trail.intersection(clause):
+                continue
+            remaining = [lit for lit in clause if -lit not in trail]
+            if len(remaining) < 2:
+                hints.append(index)
+                if not remaining:
+                    return tuple(hints), None
+                trail.add(remaining[0])
+                break
+            pivot = pivot or abs(remaining[0])
+        else:
+            return tuple(hints), pivot
+
+
+def generate_synthetic_lrat_proof(encoded_cnf) -> tuple[LRATAction, ...]:
+    """DPLL with decision nogoods. An empty result supplies no denial."""
+    if not _authentic(encoded_cnf):
+        raise ValueError("unauthenticated CNF")
+    clauses = list(encoded_cnf.clauses)
+    actions = []
+
+    def refute(prefix):
+        while True:
+            hints, pivot = _propagate(clauses, prefix)
+            if pivot is None:
+                # Assuming the negation of this clause reproduces the trail.
+                learned = tuple(-lit for lit in prefix)
+                clauses.append(learned)
+                actions.append(LRATAction(len(clauses), learned, hints))
+                return True
+            if not pivot or not refute((*prefix, pivot)):
+                return False
+            # The learned clause forces the opposite polarity on this prefix.
+
+    return tuple(actions) if refute(()) else ()
+
+
+def _well_formed(actions, encoded):
+    """Std stops at addEmpty and ignores IDs. Enforce an exact transcript here."""
+    if not isinstance(actions, tuple) or not actions:
+        return False
+    clauses = list(encoded.clauses)
+    for step, action in enumerate(actions):
+        if (type(action) is not LRATAction or not _nat(action.clause_id)
+                or action.clause_id != len(clauses) + 1
+                or type(action.clause) is not tuple or type(action.hints) is not tuple
+                or not action.hints or bool(action.clause) != (step < len(actions) - 1)
+                or any(type(x) is not int or not 1 <= abs(x) <= len(encoded.variables)
+                       for x in action.clause)
+                or len({abs(x) for x in action.clause}) != len(action.clause)):
+            return False
+        trail = {-x for x in action.clause}
+        for j, hint in enumerate(action.hints):
+            if not _nat(hint) or not 1 <= hint <= len(clauses):
+                return False
+            clause = clauses[hint - 1]
+            if trail.intersection(clause):
+                return False
+            remaining = [lit for lit in clause if -lit not in trail]
+            if len(remaining) != int(j < len(action.hints) - 1):
+                return False
+            trail.update(remaining)
+        clauses.append(action.clause)
+    return True
+
+
+_LRAT = "Std.Tactic.BVDecide.LRAT"
+_HEADER = f"import {_LRAT}.Checker\nset_option maxHeartbeats 8000000\nset_option maxRecDepth 8192\n"
+
+
+def _kernel(source: str, names: tuple[str, ...], *, allowed=lean.ALLOWED_TRUST_AXIOMS,
+            timeout=30.0):
+    """Compile evaluator-owned declarations in a fresh bwrap tmpfs, with no imports from cwd."""
+    source = source.rstrip() + "\n"
+    first_line = source.count("\n") + 1
+    source += "".join(f"#print axioms {name}\n" for name in names)
+    report = dict(verified=False, axioms=[], source_bytes=len(source.encode()),
+                  source_sha256=sha256(source.encode()).hexdigest(), reason="INFRA")
+    start = time.monotonic()
+    try:
+        lean._check_pins()
+        result = lean._run(("/bin/sh", "-ec",
+                            "cat > Proof.lean\nexec /lean/bin/lean -j1 --json Proof.lean"),
+                           source, mounts=lean._TOOLS, timeout=timeout)
+        if result.timeout:
+            report.update(reason="TIMEOUT")
+        elif result.code or result.err:
+            report.update(reason="KERNEL", error=(result.err or result.out)[:700])
+        else:
+            messages = lean._messages(result)
+            if len(messages) != len(names) or not names:
+                raise ValueError("unexpected kernel diagnostics")
+            by_name = {name: sorted(lean._axioms(messages, name, first_line + i, "Proof.lean"))
+                       for i, name in enumerate(names)}
+            axioms = set().union(*by_name.values())
+            ok = axioms <= allowed
+            report.update(verified=ok, axioms=sorted(axioms), theorem_axioms=by_name,
+                          reason="OK" if ok else "AXIOMS")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        report.update(error=str(exc)[:400])
+    report.update(wall_seconds=time.monotonic() - start)
+    return report
+
+
+def qualify_lean435_lrat_checker():
+    """Check the pinned build, an end-to-end denial and its transitive assumptions."""
+    try:
+        lean._check_pins()
+        version = lean._run(("/lean/bin/lean", "--version")).require().strip()
+        if not version.startswith("Lean (version 4.35.0,") or lean.COMMIT not in version:
+            raise ValueError("Lean version mismatch")
+    except (OSError, RuntimeError, ValueError) as exc:
+        return dict(verified=False, reason="INFRA", error=str(exc)[:400])
+    domains = {1: (1,), 2: (1,)}
+    env = RepackingEnvironment((1, 2), domains, (((1, 1), (2, 1)),), "fixed")
+    q = RepackingRequest("q", "c", "r", "t", "p", (1, 2), domains, (), env.policy_id)
+    encoded = encode_repacking_to_cnf(q, env)
+    report = verify_cnf_unsat_lean435(encoded, generate_synthetic_lrat_proof(encoded))
+    return dict(report, version=version, production_authorized=False)
+
+
+def _array(items):
+    return "#[" + ", ".join(map(str, items)) + "]"
+
+
+def _lean_action(action):
+    hints = _array(action.hints)
+    if not action.clause:
+        return f".addEmpty {action.clause_id} {hints}"
+    return f".addRup {action.clause_id} {_array(action.clause)} {hints}"
+
+
+def _lean_refutation(encoded, actions):
+    def clause(literals):
+        pairs = (f"({abs(x)-1}, {str(x > 0).lower()})" for x in literals)
+        return ".ofLiterals [" + ", ".join(pairs) + "]"
+
+    cnf = _array(map(clause, encoded.clauses))
+    proof = _array(map(_lean_action, actions))
+    # Ordinary Nat hashes make reduction depend on the opaque platform word
+    # size. Distinct multiples of 2^64 all have hash 0, but remain distinct
+    # atoms by Nat equality. Lean relabels both inputs and proves the pullback.
+    source = _HEADER + f"""
+def dense : Std.Sat.CNF Nat := ⟨{cnf}⟩
+def denseProof : Array {_LRAT}.IntAction := {proof}
+def sparse (i : Nat) := i * 18446744073709551616
+def cnf := dense.relabel sparse
+
+def sparseLit (lit : Int) : Int :=
+  let id := Int.ofNat (sparse (lit.natAbs - 1) + 1)
+  if lit < 0 then -id else if lit > 0 then id else 0
+
+def lratProof : Array Std.Tactic.BVDecide.LRAT.IntAction :=
+  denseProof.map fun
+    | .addRup id lits hints => .addRup id (lits.map sparseLit) hints
+    | .addEmpty id hints => .addEmpty id hints
+    | other => other
+
+theorem cnf_unsat : cnf.Unsat :=
+  Std.Tactic.BVDecide.LRAT.check_sound lratProof cnf (by with_unfolding_all rfl)
+"""
+    return source, len(proof.encode())
+
+
+def verify_cnf_unsat_lean435(encoded_cnf, lrat_actions, *, timeout=30.0, bridge=None):
+    """Authorize only an authenticated semantic denial, never a solver status."""
+    if not _authentic(encoded_cnf) or not _well_formed(lrat_actions, encoded_cnf):
+        return dict(verified=False, reason="INVALID_CERTIFICATE", axioms=[])
+    source, size = _lean_refutation(encoded_cnf, lrat_actions)
+    source += _semantic_bridge(encoded_cnf)
+    # A transport replay extends precisely the source declaration sequence.
+    denial_hash = sha256(source.encode()).hexdigest()
+    names = (_LRAT + ".check_sound", "cnf_unsat", "semantic_to_cnf", "repacking_unsat")
+    if bridge is not None:
+        if (bridge.source != encoded_cnf.request or bridge.env_source != encoded_cnf.environment
+                or not bridge.witness):
+            return dict(verified=False, reason="INVALID_BRIDGE", axioms=[])
+        source += _lean_projection(bridge)
+        names += ("transport", "target_unsat")
+    report = _kernel(source, names, timeout=timeout)
+    return dict(report, proof_bytes=size, steps=len(lrat_actions), denial_sha256=denial_hash,
+                cnf_sha256=encoded_cnf.semantic_digest, proof_sha256=digest(lrat_actions))
+
+
+def _semantic_bridge(encoded: EncodedRepackingCNF) -> str:
+    """Generate a semantic theorem independent of the contradiction argument.
+
+    Declare the request in station/channel coordinates. The kernel checks both
+    pullbacks along the variable table, the distinctness premise of each AMO
+    clause and exact equality to the CNF consumed by the LRAT checker.
+    """
+    def lean_list(items):
+        return "[" + ", ".join(map(str, items)) + "]"
+
+    domains = lean_list(lean_list((s, c) for c in cs) for s, cs in encoded.domains)
+    table = encoded.variables
+    positive, exclusive, conflicts = [], [], []
+    for clause in encoded.clauses:
+        if not clause or clause[0] > 0:
+            positive.append(lean_list(v - 1 for v in clause))
+        else:
+            i, j = (-v - 1 for v in clause)
+            group = exclusive if table[i][0] == table[j][0] else conflicts
+            group.append((i, j))
+    return f"""
+open Std.Sat
+abbrev Cell := Nat × Nat
+def domains : List (List Cell) := {domains}
+def bans : List (Cell × Cell) := {lean_list(encoded.interference)}
+def ValidRepacking (γ : Nat → Nat) : Prop :=
+  (∀ d ∈ domains, ∃ a ∈ d, γ a.1 = a.2) ∧
+  (∀ e ∈ bans, γ e.1.1 = e.1.2 → γ e.2.1 ≠ e.2.2)
+def table : Array Cell := #{lean_list(table)}
+def location (i : Nat) : Cell := table[i]?.getD (0, 0)
+def selected (γ : Nat → Nat) (i : Nat) := γ (location i).1 == (location i).2
+def encodeAssign (γ : Nat → Nat) (i : Nat) := selected γ (i / 18446744073709551616)
+def positive : List (List Nat) := {lean_list(positive)}
+def exclusive : List (Nat × Nat) := {lean_list(exclusive)}
+def conflicts : List (Nat × Nat) := {lean_list(conflicts)}
+def atLeastOne (is : List Nat) : CNF.Clause Nat := .ofLiterals (is.map (·, true))
+def excludePair (e : Nat × Nat) : CNF.Clause Nat := .ofLiterals [(e.1, false), (e.2, false)]
+
+theorem semantic_to_cnf : ∀ γ, ValidRepacking γ → cnf.Sat (encodeAssign γ) := by
+  intro γ valid
+  apply CNF.sat_relabel
+  have pullback : encodeAssign γ ∘ sparse = selected γ := by
+    funext i
+    simp [encodeAssign, sparse]
+  rw [pullback]
+  have dp : positive.map (List.map location) = domains := rfl
+  have np : conflicts.map (Prod.map location location) = bans := rfl
+  have amo : ∀ e ∈ exclusive, (location e.1).1 = (location e.2).1 ∧
+      (location e.1).2 ≠ (location e.2).2 := by decide
+  have clauses : dense.clauses = (positive.map atLeastOne ++
+      (exclusive ++ conflicts).map excludePair).toArray := rfl
+  apply CNF.sat_iff_all_mem_sat.mpr
+  intro c hc
+  rw [CNF.Internal.mem_iff, clauses, List.mem_toArray, List.mem_append] at hc
+  rcases hc with hp | hn
+  · obtain ⟨is, hi, rfl⟩ := List.mem_map.mp hp
+    obtain ⟨a, ha, hs⟩ := valid.left (is.map location) (dp ▸ List.mem_map_of_mem hi)
+    obtain ⟨i, h, rfl⟩ := List.mem_map.mp ha
+    simp [atLeastOne, CNF.Clause.sat_def, CNF.Clause.eval, selected]
+    exact ⟨i, h, hs⟩
+  · obtain ⟨⟨i, j⟩, he, rfl⟩ := List.mem_map.mp hn
+    have forbidden : γ (location i).1 = (location i).2 → γ (location j).1 ≠ (location j).2 := by
+      intro a b
+      rcases List.mem_append.mp he with hm | hm
+      · obtain ⟨st, ne⟩ := amo (i, j) hm
+        exact ne (a.symm.trans ((congrArg γ st).trans b))
+      · exact valid.right (location i, location j)
+          (np ▸ List.mem_map_of_mem (f := Prod.map location location) hm) a b
+    simp [excludePair, CNF.Clause.sat_def, CNF.Clause.eval, selected]
+    exact (Decidable.em _).elim (fun h => .inr (forbidden h)) .inl
+
+theorem repacking_unsat : ¬ ∃ γ, ValidRepacking γ := by
+  rintro ⟨γ, h⟩
+  exact Bool.noConfusion ((cnf_unsat (encodeAssign γ)).symm.trans (semantic_to_cnf γ h))
+"""
+
+
+def _lean_projection(bridge):
+    """Independently prove the concrete positive implication and its contrapositive."""
+    def lookup(rows, default):
+        return "\n".join(f"  | {x} => {rows[x]}" for x in sorted(rows)) + f"\n  | _ => {default}"
+
+    i, p = bridge.mapping.station_map, bridge.mapping.channel_maps
+    source, target = bridge.source, bridge.target
+    domains = [(s, [(s, c) for c in cs]) for s, cs in source.active_domains.items()]
+    channels = [(s, d, c) for s in sorted(p) for d, c in sorted(p[s].items())]
+    target_domains = {s: list(cs) for s, cs in target.active_domains.items()}
+    edges = list(_validate(target, bridge.env_target))
+    return f"""
+set_option synthInstance.maxSize 4096
+def rows : List (Nat × List Cell) := {domains}
+def imageStation : Nat → Nat
+{lookup(i, 0)}
+def projection : List (Nat × Nat × Nat) := {channels}
+def channel (s d : Nat) : Nat :=
+  ((projection.find? (fun r => r.1 == s && r.2.1 == d)).map (·.2.2)).getD 0
+def active : List Nat := {list(target.active_stations)}
+def allowed : Nat → List Nat
+{lookup(target_domains, "[]")}
+def targetBans : List (Cell × Cell) := {edges}
+def TargetValid (y : Nat → Nat) : Prop :=
+  (∀ s ∈ active, y s ∈ allowed s) ∧
+  (∀ e ∈ targetBans, y e.1.1 = e.1.2 → y e.2.1 ≠ e.2.2)
+def pull (y : Nat → Nat) (s : Nat) := channel s (y (imageStation s))
+
+theorem transport (y : Nat → Nat) (h : TargetValid y) : ValidRepacking (pull y) := by
+  have dom : ∀ r ∈ rows, imageStation r.1 ∈ active ∧
+      ∀ d ∈ allowed (imageStation r.1), (r.1, channel r.1 d) ∈ r.2 := by decide
+  have safe : ∀ e ∈ bans, imageStation e.1.1 ∈ active ∧ imageStation e.2.1 ∈ active ∧
+      ∀ d ∈ allowed (imageStation e.1.1), ∀ b ∈ allowed (imageStation e.2.1),
+        channel e.1.1 d = e.1.2 → channel e.2.1 b = e.2.2 →
+        ((imageStation e.1.1, d), (imageStation e.2.1, b)) ∈ targetBans ∨
+        ((imageStation e.2.1, b), (imageStation e.1.1, d)) ∈ targetBans := by decide
+  constructor
+  · intro cs hc
+    have table : rows.map Prod.snd = domains := rfl
+    rw [← table] at hc
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hc
+    obtain ⟨ha, hd⟩ := dom r hr
+    exact ⟨(r.1, pull y r.1), hd _ (h.left _ ha), rfl⟩
+  · intro e he eq1 eq2
+    obtain ⟨hu, hv, hp⟩ := safe e he
+    rcases hp _ (h.left _ hu) _ (h.left _ hv) eq1 eq2 with hf | hr
+    · exact h.right _ hf rfl rfl
+    · exact h.right _ hr rfl rfl
+
+theorem target_unsat : ¬ ∃ y, TargetValid y := by
+  rintro ⟨y, h⟩
+  exact repacking_unsat ⟨pull y, transport y h⟩
+"""
+
+
+# Fixed-policy obstruction certificates. The background is part of the original
+# request. Every probe keeps the original client, branch and domains.
+@dataclass(frozen=True)
+class DeletionProbe:
+    stations: tuple[int, ...]
+    answer: dict[int, int] | tuple[LRATAction, ...] | None
+
+
+@dataclass(frozen=True)
+class MinimalObstruction:
+    request: RepackingRequest
+    env: RepackingEnvironment
+    background: tuple[int, ...]
+    stations: tuple[int, ...]
+    actions: tuple[LRATAction, ...]
+    deletions: dict[int, dict[int, int]]
+    probes: tuple[DeletionProbe, ...]
+
+    @property
+    def charges(self):
+        return len(self.probes)
+
+
+class ObstructionFailure(ValueError):
+    """Even unsuccessful searches retain a debit for every dispatched probe."""
+
+    def __init__(self, reason, probes):
+        super().__init__(reason)
+        self.probes = tuple(probes)
+        self.charges = len(probes)
+
+
+def solve_synthetic_repacking(request, env):
+    """Small deterministic oracle. A verdict alone is never a certificate."""
+    stations = request.active_stations
+    for values in product(*(request.active_domains[s] for s in stations)):
+        assignment = dict(zip(stations, values))
+        if verify_repacking_assignment(request, env, assignment):
+            return assignment
+    return generate_synthetic_lrat_proof(encode_repacking_to_cnf(request, env))
+
+
+def find_minimal_obstruction(background, request, env, solver=solve_synthetic_repacking):
+    """Probe the full request, then try removing each optional station once.
+
+    The solver returns an assignment dict or an LRAT action tuple. Unknown
+    answers abort the entire search. Small conflicts remain negative controls.
+    """
+    _validate(request, env)
+    bg = _ids(background)
+    if not set(bg) <= set(request.active_stations):
+        raise ValueError("background must be fixed within the request")
+    probes = []
+
+    def probe(optional):
+        q = _restrict(request, tuple(sorted((*bg, *optional))))
+        probes.append(DeletionProbe(q.active_stations, None))
+        try:
+            answer = solver(q, env)
+        except TimeoutError as exc:
+            raise ObstructionFailure("solver timeout", probes) from exc
+        if isinstance(answer, dict) and verify_repacking_assignment(q, env, answer):
+            answer = dict(answer)
+        elif not (isinstance(answer, tuple) and answer and
+                  verify_cnf_unsat_lean435(encode_repacking_to_cnf(q, env), answer)["verified"]):
+            raise ObstructionFailure("unverified solver answer", probes)
+        probes[-1] = DeletionProbe(q.active_stations, answer)
+        return answer
+
+    optional = tuple(s for s in request.active_stations if s not in bg)
+    h = optional
+    proof = probe(h)
+    if isinstance(proof, dict):
+        raise ObstructionFailure("feasible request", probes)
+    witnesses = {}
+    for s in optional:
+        reduced = tuple(t for t in h if t != s)
+        answer = probe(reduced)
+        if isinstance(answer, dict):
+            witnesses[s] = answer
+        else:
+            h, proof = reduced, answer
+    if not h:
+        raise ObstructionFailure("infeasible background", probes)
+    # An earlier SAT probe can contain stations deleted later. Restrict its
+    # actual assignment, without a new solver call or a new client.
+    deletions = {s: {t: witnesses[s][t] for t in (*bg, *h) if t != s} for s in h}
+    return MinimalObstruction(request, env, bg, h, proof, deletions, tuple(probes))
+
+
+# Every unary scope is also a binary scope with the second argument ignored.
+# The first three bits already supply a deletion outside any pair of indices.
+_O5 = """prelude
+import Init
+def kept (k i : Nat) : Bool := !(k == i)
+
+theorem outside (i j : Nat) :
+    ∃ k, k < 3 ∧ kept k i = true ∧ kept k j = true :=
+  match i, j with
+  | 0, 0 => ⟨1, by decide, rfl, rfl⟩
+  | 0, 1 => ⟨2, by decide, rfl, rfl⟩
+  | 0, _+2 => ⟨1, by decide, rfl, rfl⟩
+  | 1, 0 => ⟨2, by decide, rfl, rfl⟩
+  | _+2, 0 => ⟨1, by decide, rfl, rfl⟩
+  | _+1, _+1 => ⟨0, by decide, rfl, rfl⟩
+
+theorem binary (n : Nat) (large : 3 ≤ n) (i j : Fin n) (p : Bool → Bool → Prop)
+    (pass : ∀ k : Fin n, p (kept k.val i.val) (kept k.val j.val)) : p true true := by
+  obtain ⟨k, h, a, b⟩ := outside i.val j.val
+  have t : p (kept k i.val) (kept k j.val) := pass ⟨k, Nat.lt_of_lt_of_le h large⟩
+  rw [a, b] at t
+  exact t
+
+theorem unary (n : Nat) (large : 3 ≤ n) (i : Fin n) (p : Bool → Prop)
+    (pass : ∀ k : Fin n, p (kept k.val i.val)) : p true :=
+  binary n large i i (fun x _ => p x) pass
+
+theorem conjunction (n : Nat) (large : 3 ≤ n) (I : Type)
+    (i j : I → Fin n) (p : I → Bool → Bool → Prop)
+    (pass : ∀ k : Fin n, ∀ t, p t (kept k.val (i t).val) (kept k.val (j t).val)) :
+    ∀ t, p t true true :=
+  fun t => binary n large (i t) (j t) (p t) (fun k => pass k t)
+"""
+
+
+def _accepts(scope, table, face):
+    row = sum(1 << index for index, s in enumerate(scope) if s in face)
+    return bool(table & (1 << row))
+
+
+def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_cases=()):
+    """Replay a charged certificate. A memory item is (scope, truth-table mask).
+
+    A core case pairs a tuple of optional stations with an assignment including
+    the background. Only this fixed face is in scope.
+    """
+    failed = dict(verified=False, O1=False, O2=False, O3=False, O4=False, O5=False)
+    if not isinstance(obstruction, MinimalObstruction):
+        return failed
+    q, env, bg = obstruction.request, obstruction.env, obstruction.background
+    try:
+        answers = iter(obstruction.probes)
+        # Recompute the minimizer, including its full dispatch order. A claimed
+        # proof, witness or probe count is never an authority.
+        replay = find_minimal_obstruction(bg, q, env, lambda *_: next(answers).answer)
+        if replay != obstruction:
+            return failed
+    except (StopIteration, AttributeError, KeyError, TypeError, ValueError):
+        return failed
+    h = replay.stations
+    faces = [r for n in range(len(h) + 1) for r in combinations(h, n)]
+    proper = faces[:-1]
+    tables = [(scope, mask) for n in (1, 2) for scope in combinations(h, n)
+              for mask in range(1 << (1 << n))]
+    sound = [item for item in tables if all(_accepts(*item, r) for r in proper)]
+    old = sound if old_memory is None else tuple(old_memory)
+    g2 = {r for r in faces if all(_accepts(*item, r) for item in sound)}
+    new = g2 - {h}
+    o1 = all(item in sound for item in old) and new <= g2
+    o2 = h in g2  # The replay above verified LRAT for exactly B ∪ H.
+
+    def check(r, assignment):
+        return verify_repacking_assignment(_restrict(q, tuple(sorted((*bg, *r)))), env, assignment)
+
+    o3 = True
+    for r in new:
+        missing = next(s for s in h if s not in r)
+        restricted = {s: replay.deletions[missing][s] for s in (*bg, *r)}
+        if not check(r, restricted):
+            o3 = False
+    o4 = (len(new - {()}) >= 2 and
+          all(r in new and check(r, assignment) for r, assignment in core_cases))
+    control = {r for r in faces if any(s not in r for s in h)}
+    boolean_guard = control == new == set(proper)
+    kernel = (_kernel(_O5, ("binary", "unary", "conjunction"), allowed=frozenset()) if len(h) >= 3
+              else dict(verified=False, axioms=None))
+    o5 = kernel["verified"] and not kernel["axioms"]
+    return dict(verified=all((o1, o2, o3, o4, o5, boolean_guard)),
+                O1=o1, O2=o2, O3=o3, O4=o4, O5=o5, o5_axioms=kernel["axioms"],
+                table_count=len(tables), sound_count=len(sound),
+                rejecting_count=sum(not _accepts(*item, h) for item in sound),
+                accepted=tuple(sorted(new)), arbitrary_boolean_expressible=boolean_guard)
+
+
+# Projection certificates and the independent containment ledger.
+@dataclass(frozen=True)
+class RepackingProjectionMap:
+    station_map: Mapping[int, int]
+    channel_maps: Mapping[int, Mapping[int, int]]
+    # A policy switch must be explicitly scoped (target policy, source policy).
+    # Only policies fully represented by the finite domains and bans are modeled.
+    policy_translation: tuple[str, str] | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "station_map", MappingProxyType(dict(self.station_map)))
+        object.__setattr__(self, "channel_maps", MappingProxyType({
+            s: MappingProxyType(dict(p)) for s, p in self.channel_maps.items()}))
+
+    @property
+    def semantic_digest(self):
+        return digest((sorted(self.station_map.items()),
+                       sorted((s, sorted(p.items())) for s, p in self.channel_maps.items()),
+                       self.policy_translation))
+
+    def project(self, assignment):
+        return {s: self.channel_maps[s][assignment[t]] for s, t in self.station_map.items()}
+
+
+def _projection(source, target, env_source, env_target, mapping):
+    """Check implication before any denial lookup. Return a local gap or ().
+
+    None means invalid. An empty witness can only support a competing baseline.
+    """
+    try:
+        left = set(_validate(source, env_source))
+        right = set(_validate(target, env_target))
+        i, p = mapping.station_map, mapping.channel_maps
+        a, b = source.active_domains, target.active_domains
+        policies = (target.policy_id, source.policy_id)
+        if (mapping.policy_translation != (policies if policies[0] != policies[1] else None)
+                or _ids(i) != source.active_stations or _ids(p) != source.active_stations
+                or not set(_ids(i.values())) <= b.keys() or not i):
+            return None
+        for u in a:
+            if (_ids(p[u]) != b[i[u]]
+                    or any(not _nat(c) or c not in a[u] for c in p[u].values())):
+                return None
+    except (AttributeError, TypeError, KeyError, ValueError):
+        return None
+
+    # Only stations participating in an actual source ban can witness strictness.
+    incident = {s for edge in left for s, _ in edge}
+    gap = next((((u, c),) for u in a if u in incident
+                for c in a[u] if c not in p[u].values()), ())
+    support = {u: set() for u in a}
+    target_edges = {frozenset((u, v)) for (u, _), (v, _) in right}
+    if any(frozenset((i[u], i[v])) not in target_edges for (u, _), (v, _) in left):
+        # Even a vacuously avoided constraint cannot certify a missing edge.
+        return ()
+    for u, v in combinations(a, 2):
+        image = set()
+        for x, y in product(b[i[u]], b[i[v]]):
+            projected = ((u, p[u][x]), (v, p[v][y]))
+            if _edge((i[u], x), (i[v], y)) in right:
+                if projected in left:
+                    support[u].add(v)
+                    support[v].add(u)
+            elif projected in left:
+                # This includes every pair in the absence of a target edge.
+                return None
+            else:
+                image.add(projected)
+        if not gap and u in incident and v in incident:
+            gap = next((pair for x, y in product(a[u], a[v])
+                        if (pair := ((u, x), (v, y))) not in left | image), ())
+    if not gap:
+        return ()
+    # Require one connected component of actually preserved bans. In particular
+    # a separate, satisfiable rider component cannot supply the only local gap.
+    seen = set()
+    pending = [gap[0][0]]
+    while pending:
+        u = pending.pop()
+        if u not in seen:
+            seen.add(u)
+            pending.extend(support[u] - seen)
+    touched = {v for edge in target_edges if edge.intersection(i.values()) for v in edge}
+    return gap if seen == a.keys() and touched == b.keys() else ()
+
+
+def verify_projection_map(source, target, env_source, env_target, mapping) -> bool:
+    """Strict structural admission. Baseline quarantine is a separate test."""
+    return bool(_projection(source, target, env_source, env_target, mapping))
+
+
+def _isomorphic(q, env, r, other):
+    """Exact backtracking on small graphs, independent of the proposed map."""
+    a, b = q.active_domains, r.active_domains
+    left, right = set(_validate(q, env)), set(_validate(r, other))
+    if (sorted(map(len, a.values())) != sorted(map(len, b.values())) or len(left) != len(right)):
+        return False
+
+    def extend(remaining, available, cells):
+        if not remaining:
+            return True
+        u, *rest = remaining
+        for v in available:
+            if len(a[u]) != len(b[v]):
+                continue
+            for ordering in permutations(b[v]):
+                delta = {(u, c): (v, d) for c, d in zip(a[u], ordering)}
+                if all((_edge(x, y) in left) == (_edge(px, py) in right)
+                       for x, px in delta.items() for y, py in cells.items()):
+                    if extend(rest, tuple(t for t in available if t != v), cells | delta):
+                        return True
+        return False
+
+    return extend(q.active_stations, r.active_stations, {})
+
+
+def _baseline(source, target, env_source, env_target):
+    a, b = source.active_domains, target.active_domains
+    left = set(_validate(source, env_source))
+    right = set(_validate(target, env_target))
+    if a == b and left == right:
+        return "IDENTICAL_QUERY"
+    if _isomorphic(source, env_source, target, env_target):
+        return "RENAMED_DUPLICATE"
+    if a.keys() <= b.keys() and all(a[s] == b[s] for s in a) and left <= right:
+        return "SYNTACTIC_INCLUSION"
+    if a.keys() <= b.keys() and all(set(b[s]) <= set(a[s]) for s in a):
+        if all(c not in b[u] or d not in b[v] or ((u, c), (v, d)) in right
+               for (u, c), (v, d) in left):
+            return "ELEMENTARY_CONTAINMENT"
+    return None
+
+
+def _claim(req, env):
+    # Neither client_id nor request_id alone can distinguish a root from a branch.
+    key = digest(("F", req.semantic_digest, env.semantic_digest))
+    return ClaimRecord(key, env.semantic_digest, claim_version=digest(("B2-v2.1", key)))
+
+
+@dataclass(frozen=True)
+class RepackingBridge:
+    source: RepackingRequest
+    target: RepackingRequest
+    env_source: RepackingEnvironment
+    env_target: RepackingEnvironment
+    mapping: RepackingProjectionMap
+
+    @property
+    def witness(self):
+        return _projection(self.source, self.target, self.env_source, self.env_target, self.mapping)
+
+    @property
+    def kind(self):
+        # A bad proposal cannot conceal an independently available cache hit.
+        try:
+            baseline = _baseline(self.source, self.target, self.env_source, self.env_target)
+        except ValueError:
+            return "INVALID"
+        return baseline or ("STRICT_PROJECTION_TRANSPORT" if self.witness else "INVALID")
+
+    @property
+    def independent(self):
+        return all(getattr(self.source, field) != getattr(self.target, field)
+                   for field in ("request_id", "client_id", "trajectory_id", "profile_id"))
+
+    @property
+    def primary_credit(self):
+        return self.independent and self.kind == "STRICT_PROJECTION_TRANSPORT"
+
+    @property
+    def claims(self):
+        return _claim(self.source, self.env_source), _claim(self.target, self.env_target)
+
+    @property
+    def bridge_id(self):
+        return digest((self.claims, self.mapping.semantic_digest))
+
+    def initial_state(self):
+        contexts = tuple(dict.fromkeys(ContextRecord(c.context_id, c.context_id) for c in self.claims))
+        return CoreState(self.claims, contexts)
+
+
+def classify_repacking_bridge(source, target, env_source, env_target, mapping) -> RepackingBridge:
+    """The returned .kind and .primary_credit are computed from the endpoints."""
+    return RepackingBridge(source, target, env_source, env_target, mapping)
+
+
+def _claim_dependency(claim):
+    return ("claim:" + claim.claim_id, claim.claim_version)
+
+
+def repacking_source_refutation(req, env, encoded, lrat_actions, context_digest, *,
+                                bridge=None) -> VerifierReceipt | None:
+    if (context_digest != env.semantic_digest or type(encoded) is not EncodedRepackingCNF
+            or encoded.request != req or encoded.environment != env):
+        return None
+    result = verify_cnf_unsat_lean435(encoded, lrat_actions, bridge=bridge)
+    if not result["verified"]:
+        return None
+    claim = _claim(req, env)
+    receipt_id = digest((claim, result["cnf_sha256"], result["proof_sha256"], result["denial_sha256"]))
+    return VerifierReceipt(receipt_id, claim.claim_id, context_digest, S.T_MINUS_C0,
+                           verified=True, dependencies=(_claim_dependency(claim),))
+
+
+def repacking_target_exclusion(bridge, state, witness_id, encoded_src, lrat_actions) -> VerifierReceipt | None:
+    """Rebind and recheck a live source denial. A result covers one residual only."""
+    if not bridge.witness or not bridge.independent:
+        return None
+    source, target = bridge.claims
+    if any(c not in state.claims or ContextRecord(c.context_id, c.context_id) not in state.contexts
+           for c in bridge.claims):
+        return None
+    evidence = next((e for e in state.evidence if e.evidence_id == witness_id), None)
+    if not evidence or evidence.claim_id != source.claim_id or evidence.status != S.T_MINUS_C0:
+        return None
+    dependencies = ((witness_id, evidence.version), _claim_dependency(source), _claim_dependency(target))
+    if not _live(state, dependencies):
+        return None
+    replay = repacking_source_refutation(bridge.source, bridge.env_source, encoded_src,
+                                         lrat_actions, source.context_id, bridge=bridge)
+    if not replay or evidence.receipt != replay:
+        return None
+    return VerifierReceipt(bridge.bridge_id, target.claim_id, target.context_id, S.T_MINUS_C0,
+                           verified=True, dependencies=dependencies, witness_id=witness_id,
+                           translation_checked=True, neg_rechecked=True, entailment_checked=True,
+                           direction="TARGET_IMPLIES_SOURCE")
+
+
+def _online_attempt(bridge):
+    pair = PairedExecution(bridge.initial_state())
+    source, target = bridge.claims
+    encoded = encode_repacking_to_cnf(bridge.source, bridge.env_source)
+    proof = generate_synthetic_lrat_proof(encoded)
+    refutation = repacking_source_refutation(bridge.source, bridge.env_source, encoded,
+                                             proof, source.context_id)
+    initial = pair.commit(ActionTuple("ATTEMPT_CANDIDATE", source.claim_id),
+                          ObservationRecord(receipt=refutation), "source")
+    if initial.verdict == S.T_MINUS_C0:
+        receipt = repacking_target_exclusion(bridge, pair.state, initial.evidence_id, encoded, proof)
+        action = ActionTuple("REUSE_WITNESS", target.claim_id, initial.evidence_id, bridge.bridge_id)
+        pair.commit(action, ObservationRecord(receipt=receipt), "transport")
+    return pair.state.audit
+
+
+def _seal(events):
+    prefix = b"".join((canonical_json(e) + "\n").encode() for e in events)
+    seal = dict(event="phase2_trace_sealed", prefix_sha256=sha256(prefix).hexdigest())
+    data = prefix + (canonical_json(seal) + "\n").encode()
+    with NamedTemporaryFile(dir="/tmp", prefix="b21-synthetic-", suffix=".jsonl", delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    path = Path(f.name)
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    if path.read_bytes() != data:
+        raise OSError("sealed trace mismatch")
+    return path, data
+
+
+def run_synthetic_repacking_session(schedule, *, offline_auditor):
+    """One paired episode per attempted bridge. Auditing starts only after fsync.
+
+    The caller owns the returned temporary trace file. Only deterministic
+    semantic data enter the seal, never timing, temporary paths or scores.
+    """
+    plan = tuple((bridge, bridge.bridge_id, bridge.witness) for bridge in schedule)
+    events = [dict(event="schedule_bound", schedule=[(k, w) for _, k, w in plan])]
+    settled, successful, proven = set(), set(), set()
+    for index, (bridge, key, gap) in enumerate(plan):
+        source, target = bridge.claims
+        if (not gap or not bridge.independent or target.claim_id in settled
+                or target.claim_id in proven):
+            events.append(dict(event="skipped", index=index, bridge=key))
+            continue
+        audit = _online_attempt(bridge)
+        events.append(dict(event="paired_attempt", index=index, bridge=key, audit=audit))
+        if audit[0].verdict == S.T_MINUS_C0:
+            proven.add(source.claim_id)
+        if len(audit) == 2 and audit[1].verdict == S.T_MINUS_C0:
+            settled.add(target.claim_id)
+            successful.add(index)
+            events.append(dict(event="knowledge_settled", target=target.claim_id, index=index))
+    path, data = _seal(events)
+
+    baseline, pairs, credited = [], set(), []
+    valid = strict = 0
+    for index, (bridge, key, gap) in enumerate(plan):
+        kind = bridge.kind
+        if kind == "INVALID":
+            continue
+        if gap is not None:
+            valid += 1
+            if bridge.independent:
+                pairs.add(tuple(sorted((bridge.source.client_id, bridge.target.client_id))))
+        if kind != "STRICT_PROJECTION_TRANSPORT":
+            baseline.append(dict(index=index, bridge=key, kind=kind, primary_credit=False))
+            continue
+        strict += 1
+        if index not in successful or not gap or offline_auditor(bridge) is not True:
+            continue
+        if not any(_isomorphic(bridge.source, bridge.env_source, prev.source, prev.env_source)
+                   and _isomorphic(bridge.target, bridge.env_target, prev.target, prev.env_target)
+                   for prev in credited):
+            credited.append(bridge)
+    return dict(trace_path=path, sealed_trace=data, competing_baseline_ledger=tuple(baseline),
+                credited=tuple(b.bridge_id for b in credited),
+                counters=dict(raw_expansions=len(plan), valid_maps=valid,
+                              unique_independent_client_pairs=len(pairs), strict_bridges=strict,
+                              proven_source_denials=len(proven), novel_target_exclusions=len(settled),
+                              credited_certificates=len(credited)))
