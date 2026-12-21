@@ -802,25 +802,26 @@ _PARTIAL_APPLICATION = (frozenset(), False)
 
 def _nat_positions(signature, args):
     """Read Nat domains and the result of a possibly polymorphic application."""
-    def is_nat(typ, supplied):
+    def resolve(typ, supplied):
         tag, name, fields, params = _expr_spine(typ)
-        # A domain such as α in Eq, id or ite refers to an earlier type argument.
-        if tag == "Lean.Expr.bvar" and not params and int(fields[0]) < supplied:
-            typ = args[supplied - 1 - int(fields[0])]
-            name = _expr_spine(typ)[1]
-        return name == "Nat"
+        # A type argument can itself be a function. Follow only earlier binders.
+        while tag == "Lean.Expr.bvar" and not params and int(fields[0]) < supplied:
+            supplied -= 1 + int(fields[0])
+            tag, name, fields, params = _expr_spine(args[supplied])
+        return tag, name, fields
 
     positions = set()
     for i in range(len(args)):
-        tag, _, fields, _ = _expr_spine(signature)
+        tag, _, fields = resolve(signature, i)
         if tag != "Lean.Expr.forallE":
             return positions, False
-        if is_nat(fields[1], i):
+        if resolve(fields[1], i)[1] == "Nat":
             positions.add(i)
         signature = fields[2]
-    if _expr_spine(signature)[0] == "Lean.Expr.forallE":
+    tag, name, _ = resolve(signature, len(args))
+    if tag == "Lean.Expr.forallE":
         return _PARTIAL_APPLICATION
-    return positions, is_nat(signature, len(args))
+    return positions, name == "Nat"
 
 
 # The last two arguments are operands only at full arity. Pow has a
@@ -894,8 +895,11 @@ def _nat_binary_head(name, args):
 def _threshold_spine(expr):
     """Expose reversible wrappers even in subterms the worker leaves intact."""
     tag, name, fields, args = _expr_spine(expr)
-    if name == "id" and len(args) == 2:
-        return _threshold_spine(args[1])
+    while name == "id" and len(args) >= 2:
+        if len(args) == 2:
+            return _threshold_spine(args[1])
+        tag, name, fields, prefix = _expr_spine(args[1])
+        args = prefix + args[2:]
     if name == "Nat.pred" and len(args) == 1:
         _, head, _, inner = _threshold_spine(args[0])
         if head == "Nat.succ" and len(inner) == 1:
@@ -935,10 +939,22 @@ def _nat_test(op, left, right, imports):
 
 def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str], list[str]]:
     """Collect open summands and either an additive or a truncated subtractive shift."""
-    def summand(child):
-        terms, positive, negative = _flatten_nat_sum(child, imports)
+    return _flatten_nat_node(term, imports, {})
+
+
+def _flatten_nat_node(term, imports, subtractions):
+    def summand(child, flattened):
+        terms, positive, negative = flattened
         # Addition cannot cross a truncated subtraction: (0 - 1) + 1 = 1.
-        return ([child], []) if negative else (terms, positive)
+        # Keep its decomposition for a later cancelling outer subtraction.
+        if negative:
+            subtractions[child] = terms, negative
+            return [child], []
+        return terms, positive
+
+    def is_zero(terms, positive, negative):
+        return (not terms and not negative and positive
+                and _nat_test("beq", " + ".join(positive), "0", imports))
 
     _, name, _, args = _threshold_spine(term)
     if _closed_expr(term):
@@ -947,12 +963,18 @@ def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str], list[str]]:
         except ValueError:
             return [term], [], []
     if name == "Nat.succ" and len(args) == 1:
-        terms, offsets = summand(args[0])
+        terms, offsets = summand(args[0], _flatten_nat_node(args[0], imports, subtractions))
         return terms, offsets + ["1"], []
     head = _nat_binary_head(name, args)
     if head == "<NAT_ADD>":
-        left, left_offsets = summand(args[-2])
-        right, right_offsets = summand(args[-1])
+        lhs = _flatten_nat_node(args[-2], imports, subtractions)
+        rhs = _flatten_nat_node(args[-1], imports, subtractions)
+        if is_zero(*lhs):
+            return rhs
+        if is_zero(*rhs):
+            return lhs
+        left, left_offsets = summand(args[-2], lhs)
+        right, right_offsets = summand(args[-1], rhs)
         return left + right, left_offsets + right_offsets, []
     if name == "Nat.pred" and len(args) == 1:
         inner, sub = args[0], "1"
@@ -964,11 +986,18 @@ def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str], list[str]]:
     else:
         return [term], [], []
 
-    terms, positive, negative = _flatten_nat_sum(inner, imports)
+    terms, positive, negative = _flatten_nat_node(inner, imports, subtractions)
     if negative:
         # (a - b) - c = a - (b + c) even when the inner subtraction truncates.
         return terms, [], negative if _nat_test("beq", sub, "0", imports) else negative + [sub]
     total = " + ".join(positive) or "0"
+    if (len(terms) == 1 and positive and terms[0] in subtractions
+            and _nat_test("ble", total, sub, imports)):
+        # ((x - a) + b) - c = x - (a + (c - b)) when c ≥ b, even for x < a.
+        base, prior = subtractions[terms[0]]
+        if not _nat_test("beq", sub, total, imports):
+            prior = prior + [f"({sub}) - ({total})"]
+        return base, [], prior
     if _nat_test("ble", sub, total, imports):
         if _nat_test("beq", total, sub, imports):
             return terms, [], []
@@ -1070,15 +1099,14 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
         return _canonicalize_thresholds(node, imports=imports, nat_operand=scalar, domains=scope)
 
     positions = _builtin_nat_positions(name, args)
-    if positions and name in _NAT_RELATIONS:
-        head = _NAT_RELATIONS[name][1]
+    if positions and (comparison := _NAT_RELATIONS.get(name) or _NAT_BOOL_COMPARISONS.get(name)):
         left, right = args[-2:]
         if name in ("GE.ge", "GT.gt"):
             left, right = right, left
         operands = _comparison_operands(left, right, imports, visit)
-        if name in ("Eq", "Ne"):
+        if name in ("Eq", "Ne", "Nat.beq"):
             operands = tuple(sorted(operands, key=repr))
-        return head, *operands
+        return comparison[1], *operands
     if positions is None and args:
         signature = None
         if name:

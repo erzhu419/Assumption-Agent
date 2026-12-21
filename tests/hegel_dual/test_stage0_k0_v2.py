@@ -14,6 +14,7 @@ from dataclasses import asdict, replace
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
+from time import perf_counter
 from zipfile import ZipFile, ZipInfo
 
 import pytest
@@ -514,11 +515,14 @@ def test_release_preserves_partial_hash_emphasis_and_longer_identifiers(tmp_path
     report, ruling = Path(auth.tier1_report_path), Path(auth.tier2_ruling_path)
     commit = binding.format(head[:7]) + head[7:]
     text = report.read_text().replace(f"git_head = {head}", commit)
-    report.write_text(text + "\nPREVIOUS_P0_COUNT = 1\n**PREVIOUS_P0_COUNT = 1**\n"
+    history = ("\nPREVIOUS_P0_COUNT = 1\n_PREVIOUS_P0_COUNT_ = 1\n\n"
+               "<pre>LABEL<code>PREVIOUS_P0_**COUNT** = 1</code></pre>\n"
+               "<pre>LABEL<code>PREVIOUS_P0____COUNT___ = 1</code></pre>\n"
+               "<pre>LABEL<code>_PREVIOUS_P0_COUNT_ = 1</code></pre>\n\n")
+    report.write_text(text + history + "**PREVIOUS_P0_COUNT = 1**\n"
                       "`PREVIOUS_P0_COUNT = 1`\n[PREVIOUS_P0_COUNT = 1](url)\n"
-                      "\n```text\nPREVIOUS_P0_COUNT = 1\nP0_COUNT = 0\n```\n"
-                      "\n<pre>LABEL<code>PREVIOUS_P0_**COUNT** = 1</code></pre>\n")
-    ruling.write_text(ruling.read_text().replace(f"git_head = {head}", commit) +
+                      "\n```text\nPREVIOUS_P0_COUNT = 1\nP0_COUNT = 0\n```\n")
+    ruling.write_text(ruling.read_text().replace(f"git_head = {head}", commit) + history +
                       '\n<pre>LABEL<kbd>PREVIOUS_K0_V2_***PRODUCTION_CENSUS*** = HOLD</kbd></pre>\n'
                       '<span hidden>K0_V2_PRODUCTION_CENSUS = HOLD</span>\n')
     auth = replace(auth, tier1_report_sha256=sha256(report.read_bytes()).hexdigest(),
@@ -564,18 +568,18 @@ def test_pre_depth_preserves_newlines_and_all_invisible_markup_boundaries():
     assert boundaries == {visible.index(c) for c in "DEFGHIJ"}
 
 
-@pytest.mark.parametrize("literal, plain", [
-    ("PREVIOUS_P0_**COUNT** = 1", "PREVIOUS_P0_COUNT = 1"),
-    ("***P0_****COUNT*** = 1", "P0_COUNT = 1"),
-    ("__P0___COUNT__ = 1", "P0_COUNT = 1"),
+@pytest.mark.parametrize("literal", [
+    "PREVIOUS_P0_**COUNT** = 1", "***P0_****COUNT*** = 1", "__P0___COUNT__ = 1",
+    "___P0____C__O__UNT___ = 1",
 ])
-def test_literal_markers_remap_only_existing_inline_boundaries(literal, plain):
-    text = f"<pre>LABEL<code>{literal}</code></pre>"
-    _, visible, boundaries = v2_manifest._render_commonmark_visible(text)
-    assert boundaries == {len("LABEL"), len("LABEL" + literal)}
-    stripped, remapped = v2_manifest._strip_inline_markers(visible, boundaries)
-    assert stripped == f"LABEL{plain}\n"
-    assert remapped == {len("LABEL"), len("LABEL" + plain)}
+def test_hidden_break_remapping_preserves_literal_markers_and_real_newlines(literal):
+    split = literal.index("P0_") + 3
+    text = f"<pre>LABEL<code>{literal[:split]}<div hidden>junk</div>{literal[split:]}</code>\nEND</pre>"
+    parser = v2_manifest._parse_commonmark(text)
+    _, visible, boundaries = parser.visible()
+    joined, remapped = v2_manifest._remove_hidden_breaks(visible, boundaries, parser.hidden_breaks)
+    assert joined == f"LABEL{literal}\nEND\n"
+    assert remapped == {len("LABEL"), len("LABEL") + split, len("LABEL" + literal)}
 
 
 def test_hidden_inline_content_preserves_only_the_visible_boundary():
@@ -588,6 +592,7 @@ def test_hidden_inline_content_preserves_only_the_visible_boundary():
 
 @pytest.mark.parametrize("literal, key, value", [
     ("P0_**COUNT**", "P0_COUNT", "0"),
+    ("P0____COUNT___", "P0_COUNT", "0"),
     ("P0_<div hidden>junk</div>COUNT", "P0_COUNT", "0"),
     ("***K0_V2_***`PRODUCTION_CENSUS`", "K0_V2_PRODUCTION_CENSUS", "GO"),
 ])
@@ -595,6 +600,19 @@ def test_literal_emphasis_inside_pre_cannot_authorize_a_result(literal, key, val
     text = f"<pre><code>{literal} = {value}</code></pre>"
     with pytest.raises(ValueError, match="missing release"):
         v2_manifest._require_directives(text, {key: value}, {key}, set())
+
+
+def test_fuzzy_key_long_runs_and_failed_word_match_are_fast():
+    def check(text):
+        v2_manifest._require_directives(text, {"P0_COUNT": "0"}, {"P0_COUNT"}, set())
+
+    run = "_" * 500
+    check("P0_COUNT = 0\n\n<pre>P0_C_OUNT = 1\nP0****COUNT = 1</pre>")
+    start = perf_counter()
+    check(f"P0_COUNT = 0\n\n<pre>{run}P0_C{run}XUNT = 1</pre>")
+    with pytest.raises(ValueError, match="contradictory P0_COUNT"):
+        check(f"<pre>P0{run}COUNT___ = 1</pre>")
+    assert perf_counter() - start < 0.05
 
 
 def _synthetic_build_inputs(tmp_path, monkeypatch):
@@ -2225,7 +2243,41 @@ def _commonmark_contradictions():
             yield f"{prefix}\n\n<pre>LABEL{markup}{directive}</pre>"
 
 
+_RAW_HTML_BOUNDARIES = (
+    "<code>{}</code>", "<kbd>{}</kbd>", "<samp>{}</samp>", '<a href="#">{}</a>',
+    "<span>{}</span>", "<ins>{}</ins>", "<!-- -->{}", "<script></script>{}",
+)
+_FUZZY_CONTRADICTIONS = (
+    ("P0_COUNT", "P0____COUNT___ = 1"),
+    ("P0_COUNT", "P0__COUNT__ = 1"),
+    ("P0_COUNT", "___P0____C__O__UNT___ = 1"),
+    ("P0_COUNT", "NOTE__<em>__P0____COUNT___</em> = 1"),
+    ("P0_COUNT", "P0__<div hidden>junk</div>__COUNT___ = 1"),
+    ("P0_COUNT", "P0____C<div hidden>junk</div>OUNT___ = 1"),
+    ("P1_COUNT", "P1___________COUNT___ = 1"),
+    ("P2_COUNT", "P2**_`__~_*COUNT** = 1"),
+    ("VERDICT", "___VER____DICT___ = HOLD"),
+    ("git_head", "git____head___ = " + "0"*40),
+    ("manifest_sha256", "manifest____sha256___ = " + "0"*64),
+    ("K0_V2_PRODUCTION_CENSUS", "K0____V2____PRODUCTION____CENSUS___ = HOLD"),
+    ("K0_V2_PRODUCTION_CENSUS", "K0____V2____PRODUCTION___CENSUS___ = HOLD"),
+    ("K0_V2_PRODUCTION_CENSUS", "K0____V2____PRO<div hidden>junk</div>DUCTION____CENSUS___ = HOLD"),
+)
+
+
+@pytest.mark.parametrize("key, directive", _FUZZY_CONTRADICTIONS)
+def test_fuzzy_contradictions_identify_the_exact_directive(key, directive):
+    expected = dict.fromkeys((name for name, _ in _FUZZY_CONTRADICTIONS), "ok")
+    with pytest.raises(ValueError, match=f"^contradictory {key}$"):
+        v2_manifest._require_directives(f"<pre>LABEL<code>{directive}</code></pre>", expected, {key}, set())
+
+
 def _literal_and_hidden_contradictions():
+    for prefix in ("", "ruling:"):
+        for _, directive in _FUZZY_CONTRADICTIONS:
+            for wrapper in _RAW_HTML_BOUNDARIES:
+                yield f"{prefix}\n\n<pre>LABEL{wrapper.format(directive)}</pre>"
+
     for prefix, left, right, value in (
         ("", "P0_", "COUNT", "1"),
         ("ruling:", "K0_V2_", "PRODUCTION_CENSUS", "HOLD"),
@@ -2235,10 +2287,7 @@ def _literal_and_hidden_contradictions():
             f"*{left}*`{right}`", f"***{left}***`{right}`", f"__{left}__{right}__", f"~~{left}~~{right}",
             f"___{left}__{right}___", f"___{left}____{right[:2]}___{right[2:]}___",
         ):
-            for wrapper in (
-                "<code>{}</code>", "<kbd>{}</kbd>", "<samp>{}</samp>", '<a href="#">{}</a>',
-                "<span>{}</span>", "<ins>{}</ins>", "<!-- -->{}", "<script></script>{}",
-            ):
+            for wrapper in _RAW_HTML_BOUNDARIES:
                 directive = wrapper.format(f"{key} = {value}")
                 yield f"{prefix}\n\n<pre>LABEL{directive}</pre>"
 
@@ -3031,6 +3080,11 @@ def _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, source, comparisons):
     ("x = 4", ("x = 0", "x - 0 = 0", "Nat.sub x 0 = 0", "Nat.sub (x + 0) 0 = 0"), 0),
     ("x = 4", ("Nat.pred x = 0", "x - 1 = 0", "Nat.sub (x + 1) 2 = 0", "Nat.pred (x - 0) = 0"), 0),
     ("x = 4", ("Nat.pred x = 1", "x - 1 = 1", "x = 2"), 0),
+    ("x = 4", ("x - 1 = 1", "(x - 1) + 0 = 1"), 0),
+    ("x = 4", ("Nat.pred (Nat.pred x) = 0", "Nat.pred (Nat.pred x + 0) = 0"), 0),
+    ("x = 4", ("x - 2 = 0", "((x - 1) + 2) - 3 = 0"), 0),
+    *(("x = 4", (f"Nat.{op} x 1 = true", f"Nat.{op} (x + 1) 2 = true"), 0)
+      for op in ("ble", "blt", "beq")),
     # The worker already identifies the first, third and fourth targets.
     ("x = 4", ("Nat.pred (x + 1) = 0", "Nat.pred (Add.add x 1) = 0",
                "Nat.pred (Nat.succ x) = 0", "x = 0"), 2),
@@ -3057,8 +3111,11 @@ def test_v2_additive_cuts_share_one_primary_in_both_orders(
 
 @pytest.mark.parametrize("comparisons", [
     ("x = 0", "Nat.pred x = 0", "(x - 1) + 1 = 0"),
+    ("Nat.ble (x + 1) 0 = true", "Nat.ble x 0 = true"),
     *((f"List.map (Nat.{op} 1) [x] = []", f"List.map (Nat.{op} 2) [x] = []")
       for op in ("ble", "blt", "beq")),
+    *((f"List.map ({fn.format(1)}) [x] = []", f"List.map ({fn.format(2)}) [x] = []")
+      for fn in ("id (Nat.add {})", "id (Nat.ble {})", "id Nat.add {}")),
 ])
 def test_v2_inspected_zero_boundaries_and_partial_comparisons_stay_distinct(
         tmp_path, monkeypatch, v2_kernel, comparisons):
@@ -3131,10 +3188,22 @@ def test_v2_truncated_subtraction_respects_closed_cut_and_operand_order(v2_plann
         boundary = shape("Nat.pred x", "0", reverse)
         assert boundary != shape("x", "0", reverse)
         assert shape("(x - 1) + 1", "0", reverse) != shape("x", "0", reverse)
+        assert shape("((x - 1) + 2) - 1", "0", reverse) == shape("(x - 1) + 1", "0", reverse)
         for term in ("x - 1", "Nat.sub x 1", "Sub.sub x 1", "HSub.hSub x 1",
+                     "0 + (x - 1)", "(x - 1) + (2 - 2)", "((x - 1) + 2) - 2",
+                     "((x - 1) + 2) - 3", "Nat.pred ((x - 1) + 1)",
                      "Nat.sub (x + 1) 2", "Nat.pred (Nat.pred x)", "(x - 1) - 0", "(x - 1) - 1"):
             assert shape(term, "0", reverse) == boundary
             assert shape(term, "1", reverse) == shape("x", "2", reverse)
+
+
+def test_v2_polymorphic_result_can_supply_more_binders(v2_kernel):
+    signature = formal._constant_signature("id", _B_IMPORTS)
+    binary = formal._constant_signature("Nat.add", _B_IMPORTS)
+    args = (binary, "(Lean.Expr.const `Nat.add [])", "(Lean.Expr.bvar 0)", "(Lean.Expr.bvar 1)")
+    assert formal._nat_positions(signature, args[:2]) is formal._PARTIAL_APPLICATION
+    assert formal._nat_positions(signature, args[:3]) is formal._PARTIAL_APPLICATION
+    assert formal._nat_positions(signature, args) == ({2, 3}, True)
 
 
 def test_v2_partial_applications_preserve_captured_nat_arguments(v2_planned_pairs):
@@ -3158,10 +3227,15 @@ def test_v2_nat_comparison_aliases_and_two_open_offsets(v2_planned_pairs):
         return formal._threshold_shape(replace(demand, claim=f"∀ x : Nat, {body}"))
 
     assert shape("x + 1 = 2") == shape("2 = Add.add x 1")
+    assert shape("id (Nat.add 1) x = 2") == shape("id Nat.add x 1 = 2") == shape("x = 1")
     assert shape("x + 1 ≠ 2") == shape("2 ≠ Nat.succ x") != shape("2 = Nat.succ x")
     assert shape("Nat.le 2 (x + 1)") == shape("2 ≤ x + 1") == shape("x + 1 ≥ 2")
     assert shape("Nat.lt 2 (x + 1)") == shape("2 < x + 1") == shape("x + 1 > 2")
     assert shape("0 < Nat.succ x") != shape("0 ≤ Nat.succ x")
+    assert shape("Nat.beq x 1 = true") == shape("Nat.beq 2 (x + 1) = true")
+    for op in ("ble", "blt"):
+        assert shape(f"Nat.{op} x 1 = true") != shape(f"Nat.{op} 1 x = true")
+        assert shape(f"Nat.{op} x 0 = true") != shape(f"Nat.{op} (x + 1) 0 = true")
     for op in ("=", "≠", "≤", "<", "≥", ">"):
         plain = shape(f"x {op} x * x")
         assert shape(f"Nat.succ (x + 1) {op} Add.add (x * x) (1 + 1)") == plain

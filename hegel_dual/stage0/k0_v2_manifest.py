@@ -472,28 +472,30 @@ def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False
     return " ".join(visible[a:b] for a, b in zip(offsets, offsets[1:])).splitlines()
 
 
-def _strip_inline_markers(visible: str, boundaries: frozenset[int], *, hidden_breaks=frozenset(),
-                          prefixes=None) -> tuple[str, frozenset[int]]:
-    """Preserve markup offsets, even inside removed runs and at end of text."""
-    markers = re.compile(r"[*`~]+|__+")
-    if not hidden_breaks and not markers.search(visible):
-        return visible, boundaries
-    width = max(map(len, prefixes)) if prefixes else 0
-    stripped, remapped, skip = [], set(), 0
+def _remove_hidden_breaks(visible, boundaries, hidden_breaks):
+    """Join across hidden blocks while retaining their visible boundary."""
+    stripped, remapped = [], set()
     for i in range(len(visible) + 1):
         if i in boundaries or i in hidden_breaks:
             remapped.add(len(stripped))
-        if i == len(visible) or i < skip or i in hidden_breaks:
-            continue
-        if marker := markers.match(visible, i):
-            skip = marker.end()
-            if visible[i] == "_" and (skip - i) % 2:
-                # A pair of markers can abut the key's own separator.
-                if prefixes is None or (width and "".join(stripped[-width:]).casefold().endswith(prefixes)):
-                    skip -= 1
-        else:
+        if i < len(visible) and i not in hidden_breaks:
             stripped.append(visible[i])
     return "".join(stripped), frozenset(remapped)
+
+
+def _fuzzy_key_regex(expected_keys):
+    """Match each key through literal emphasis, keeping its separators mandatory."""
+    markers = r"[*`~_]"
+    # Inside a word an underscore must have an underscore neighbour. Consume
+    # one character per step, with disjoint alternatives even on long runs.
+    gap = r"(?:[*`~]|_(?=_)|(?<=_)_(?!_))*"
+    separator = r"[*`~]*_[*`~_]*"
+    branches = []
+    for key in expected_keys:
+        words = (gap.join(map(re.escape, word)) for word in key.split("_"))
+        branches.append(rf"(?P<{key}>{separator.join(words)})")
+    # Try a leading run only once. Its internal boundaries are checked below.
+    return re.compile(rf"(?<!{markers}){markers}*(?ai:{'|'.join(branches)}){markers}*(?=\s*[=:—–])")
 
 
 def _require_directives(text, expected, result_keys, binding_keys):
@@ -502,25 +504,24 @@ def _require_directives(text, expected, result_keys, binding_keys):
     keys = rf"(?ai:{'|'.join(expected)})"
     suffix = re.compile(r"\s*([=:—–])\s*([^\s,;|]*)")
     assignment = re.compile(rf"({keys}){suffix.pattern}")
-    # A value can run directly into another assignment. Look ahead so no
-    # candidate consumes the next key, even when both lie in the same word.
-    scan = re.compile(rf"(?=({assignment.pattern}))")
-
-    def directives(visible, boundaries):
-        for match in scan.finditer(visible):
-            pos = match.start()
-            if (pos == 0 or not re.match(r"[A-Za-z0-9_]", visible[pos - 1])
-                    or (visible[pos - 1].islower() and visible[pos].isupper())
-                    or pos in boundaries):
-                yield match[2], match[3], match[4]
+    scan = _fuzzy_key_regex(expected)
 
     def check_contradictions(visible, boundaries, assignments=None):
-        for raw_key, separator, raw_value in directives(visible, boundaries):
-            key = names[raw_key.casefold()]
+        def at_boundary(pos):
+            return (pos == 0 or not re.match(r"[A-Za-z0-9_]", visible[pos - 1])
+                    or (visible[pos - 1].islower() and visible[pos].isupper())
+                    or pos in boundaries)
+
+        for match in scan.finditer(visible):
+            key = match.lastgroup
+            if not any(at_boundary(pos) for pos in range(match.start(), match.start(key) + 1)):
+                continue
+            # Read values separately so they cannot consume a subsequent key.
+            separator, raw_value = suffix.match(visible, match.end()).groups()
             if raw_value.rstrip(".,;)]") != expected[key]:
                 raise ValueError(f"contradictory {key}")
             if assignments is not None:
-                assignments.append((raw_key, separator, raw_value))
+                assignments.append((match[key], separator, raw_value))
 
     parser = _parse_commonmark(text)
     lines, visible, boundaries = parser.visible()
@@ -528,17 +529,8 @@ def _require_directives(text, expected, result_keys, binding_keys):
     masked = re.sub(r"\\_|&(?:#0*95|#[xX]0*5[fF]|lowbar);", "?", text)
     assignments = [] if masked != text else None
     check_contradictions(visible, boundaries, assignments)
-    # Strip literal markers and synthetic hidden block breaks only for this scan.
-    # In ___P0___COUNT___, only the middle run follows a key prefix ending at
-    # a separator. Check that reading as well as removing all three runs.
-    readings = [()]
-    if "___" in visible:
-        readings.append(tuple(key[:i] for key in names for i, ch in enumerate(key) if ch == "_"))
-    for prefixes in readings:
-        stripped, remapped = _strip_inline_markers(
-            visible, boundaries, hidden_breaks=parser.hidden_breaks, prefixes=prefixes)
-        if stripped != visible:
-            check_contradictions(stripped, remapped)
+    if parser.hidden_breaks:
+        check_contradictions(*_remove_hidden_breaks(visible, boundaries, parser.hidden_breaks))
 
     # A second escaped separator, strike markers or an intervening autolink can
     # obscure a directive. Such ambiguous text cannot support authorization.
@@ -550,7 +542,9 @@ def _require_directives(text, expected, result_keys, binding_keys):
     # so escapes in comments, destinations or ordinary prose do not interfere.
     if assignments is not None:
         _, literal, literal_boundaries = _render_commonmark_visible(masked)
-        if assignments != list(directives(literal, literal_boundaries)):
+        literal_assignments = []
+        check_contradictions(literal, literal_boundaries, literal_assignments)
+        if assignments != literal_assignments:
             raise ValueError("encoded release directive")
 
     bindings, block = set(), set()
