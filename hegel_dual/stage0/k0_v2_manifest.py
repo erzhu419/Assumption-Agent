@@ -357,28 +357,17 @@ class _VisibleText(HTMLParser):
         self.pre_depth = 0
         self.hidden_tag: str | None = None
         self.hidden_depth: int = 0
-        self.hidden_breaks: set[int] = set()
 
     def _append(self, data):
         self.parts.append(data)
         self.length += len(data)
 
-    def _boundary(self, *, hidden=False):
+    def _boundary(self):
         if self.parts and not self.parts[-1].endswith("\n"):
-            if hidden:
-                self.hidden_breaks.add(self.length)
             self._append("\n")
-        elif not hidden:
-            self.hidden_breaks.discard(self.length - 1)
 
     def _inline_boundary(self):
         self.inline_boundaries.add(self.length)
-
-    def _hidden_boundary(self, tag):
-        if tag in self._blocks:
-            self._boundary(hidden=True)
-        else:
-            self._inline_boundary()
 
     def handle_starttag(self, tag, attrs):
         if self.hidden_depth:
@@ -389,7 +378,7 @@ class _VisibleText(HTMLParser):
             k == "hidden" or (k == "style" and v and self._hidden_style.search(v)) for k, v in attrs
         ):
             if tag in self._void:
-                self._hidden_boundary(tag)
+                self._inline_boundary()
             else:
                 self.hidden_tag = tag
                 self.hidden_depth = 1
@@ -416,7 +405,7 @@ class _VisibleText(HTMLParser):
             self.hidden_depth -= 1
             if not self.hidden_depth:
                 self.hidden_tag = None
-                self._hidden_boundary(tag)
+                self._inline_boundary()
             return
         if tag in self._blocks:
             self._boundary()
@@ -437,7 +426,6 @@ class _VisibleText(HTMLParser):
         # The renderer itself emits a newline after block tags and hard breaks.
         if (not self.pre_depth and data.startswith("\n")
                 and (not self.parts or self.parts[-1].endswith("\n"))):
-            self.hidden_breaks.discard(self.length - 1)
             data = data[1:]
         if data:
             self._append(data)
@@ -470,17 +458,6 @@ def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False
         return lines
     offsets = [0, *sorted(boundaries), len(visible)]
     return " ".join(visible[a:b] for a, b in zip(offsets, offsets[1:])).splitlines()
-
-
-def _remove_hidden_breaks(visible, boundaries, hidden_breaks):
-    """Join across hidden blocks while retaining their visible boundary."""
-    stripped, remapped = [], set()
-    for i in range(len(visible) + 1):
-        if i in boundaries or i in hidden_breaks:
-            remapped.add(len(stripped))
-        if i < len(visible) and i not in hidden_breaks:
-            stripped.append(visible[i])
-    return "".join(stripped), frozenset(remapped)
 
 
 def _fuzzy_key_regex(expected_keys):
@@ -523,14 +500,11 @@ def _require_directives(text, expected, result_keys, binding_keys):
             if assignments is not None:
                 assignments.append((match[key], separator, raw_value))
 
-    parser = _parse_commonmark(text)
-    lines, visible, boundaries = parser.visible()
+    lines, visible, boundaries = _render_commonmark_visible(text)
     # Masking is only needed for documents that contain encoded underscores.
     masked = re.sub(r"\\_|&(?:#0*95|#[xX]0*5[fF]|lowbar);", "?", text)
     assignments = [] if masked != text else None
     check_contradictions(visible, boundaries, assignments)
-    if parser.hidden_breaks:
-        check_contradictions(*_remove_hidden_breaks(visible, boundaries, parser.hidden_breaks))
 
     # A second escaped separator, strike markers or an intervening autolink can
     # obscure a directive. Such ambiguous text cannot support authorization.

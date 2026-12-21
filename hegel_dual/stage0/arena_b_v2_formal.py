@@ -907,6 +907,15 @@ def _threshold_spine(expr):
     return tag, name, fields, args
 
 
+def _canonical_partial(expr):
+    tag, _, fields, args = _threshold_spine(expr)
+    if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
+        fields[1:3] = map(_canonical_partial, fields[1:3])
+    elif tag == "Lean.Expr.proj":
+        fields[-1] = _canonical_partial(fields[-1])
+    return tag, tuple(fields), tuple(_canonical_partial(a) for a in args)
+
+
 def _scalar_source(expr, depth=0):
     """Restore a closed operand in the worker's own import context."""
     tag, name, fields, args = _expr_spine(expr)
@@ -1050,6 +1059,18 @@ def _subtraction_shape(base, negative, imports, cut=None):
 
 def _comparison_operands(left, right, imports, visit):
     """Normalize both sides together before erasing the scalar thresholds."""
+    def against_cut(base, terms, positive, negative, cut):
+        if cut is not None and positive and not negative and len(terms) == 1:
+            total_pos = " + ".join(positive)
+            if _nat_test("ble", total_pos, cut, imports):
+                # Only the remaining cut can move a truncated subtraction off zero.
+                inner_t, inner_pos, inner_neg = _flatten_nat_sum(terms[0], imports)
+                if inner_neg and not inner_pos:
+                    rem_cut = f"({cut}) - ({total_pos})"
+                    return _subtraction_shape(_nat_sum_base(inner_t, visit), inner_neg, imports, cut=rem_cut)
+                return base
+        return _cancel_offsets(base, positive, cut, imports)
+
     lhs, left_offsets, left_sub = _flatten_nat_sum(left, imports)
     rhs, right_offsets, right_sub = _flatten_nat_sum(right, imports)
     a, b = _nat_sum_base(lhs, visit), _nat_sum_base(rhs, visit)
@@ -1064,9 +1085,9 @@ def _comparison_operands(left, right, imports, visit):
     if not left_offsets and not right_offsets:
         return a, b
     if a == "<NAT_CONST>":
-        return a, _cancel_offsets(b, right_offsets, left_cut, imports)
+        return a, against_cut(b, rhs, right_offsets, right_sub, left_cut)
     if b == "<NAT_CONST>":
-        return _cancel_offsets(a, left_offsets, right_cut, imports), b
+        return against_cut(a, lhs, left_offsets, left_sub, right_cut), b
     lsum = " + ".join(left_offsets) or "0"
     rsum = " + ".join(right_offsets) or "0"
     if _nat_test("beq", lsum, rsum, imports):
@@ -1082,7 +1103,7 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     """Erase scalar Nat cuts after normalizing their enclosing comparison."""
     tag, name, fields, args = _threshold_spine(expr)
     if len(args) < _NAT_ARITIES.get(name, 0):
-        return expr  # A partial application such as Nat.add 1 is still a function.
+        return _canonical_partial(expr)
     if nat_operand and _closed_expr(expr):
         return "<NAT_CONST>"
     if name in ("Vector", "Fin"):
@@ -1116,7 +1137,7 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
         if signature:
             positions = _nat_positions(signature, args)
             if positions is _PARTIAL_APPLICATION:
-                return expr
+                return _canonical_partial(expr)
     nat_args, nat_result = positions or (set(), False)
     if nat_result and _closed_expr(expr):
         return "<NAT_CONST>"

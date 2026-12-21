@@ -572,14 +572,33 @@ def test_pre_depth_preserves_newlines_and_all_invisible_markup_boundaries():
     "PREVIOUS_P0_**COUNT** = 1", "***P0_****COUNT*** = 1", "__P0___COUNT__ = 1",
     "___P0____C__O__UNT___ = 1",
 ])
-def test_hidden_break_remapping_preserves_literal_markers_and_real_newlines(literal):
+def test_hidden_blocks_preserve_literal_markers_and_real_newlines(literal):
     split = literal.index("P0_") + 3
     text = f"<pre>LABEL<code>{literal[:split]}<div hidden>junk</div>{literal[split:]}</code>\nEND</pre>"
-    parser = v2_manifest._parse_commonmark(text)
-    _, visible, boundaries = parser.visible()
-    joined, remapped = v2_manifest._remove_hidden_breaks(visible, boundaries, parser.hidden_breaks)
-    assert joined == f"LABEL{literal}\nEND\n"
-    assert remapped == {len("LABEL"), len("LABEL") + split, len("LABEL" + literal)}
+    lines, visible, boundaries = v2_manifest._render_commonmark_visible(text)
+    assert lines == [f"LABEL{literal}", "END"]
+    assert visible == f"LABEL{literal}\nEND\n"
+    assert boundaries == {len("LABEL"), len("LABEL") + split, len("LABEL" + literal)}
+
+
+def test_hidden_elements_only_mark_inline_boundaries():
+    hidden = "<div hidden>junk</div>"
+    for gap in (hidden, "<hr hidden>", "<br hidden>", '<section style="visibility:hidden">x</section>'):
+        lines, visible, boundaries = v2_manifest._render_commonmark_visible(f"NOTE{gap}P0_COUNT = 1")
+        assert lines == ["NOTEP0_COUNT = 1"]
+        assert visible == "NOTEP0_COUNT = 1\n"
+        assert boundaries == {4}
+    assert v2_manifest._render_commonmark_visible_lines(f"<p>A</p>{hidden}<p>B</p>") == ["A", "B"]
+
+
+@pytest.mark.parametrize("gap", ["<span hidden>junk</span>", "<div hidden>junk</div>"])
+def test_hidden_markup_preserves_complete_assignments_and_contradictions(gap):
+    text = f"<pre><code>P0_{gap}COUNT = 0</code></pre>"
+    assert v2_manifest._render_commonmark_visible_lines(text) == ["P0_COUNT = 0"]
+    v2_manifest._require_directives(text, {"P0_COUNT": "0"}, {"P0_COUNT"}, set())
+    for directive in (f"P0_{gap}COUNT = 1", f"NOTE{gap}P0_COUNT = 1"):
+        with pytest.raises(ValueError, match="^contradictory P0_COUNT$"):
+            v2_manifest._require_directives(directive, {"P0_COUNT": "0"}, {"P0_COUNT"}, set())
 
 
 def test_hidden_inline_content_preserves_only_the_visible_boundary():
@@ -593,7 +612,7 @@ def test_hidden_inline_content_preserves_only_the_visible_boundary():
 @pytest.mark.parametrize("literal, key, value", [
     ("P0_**COUNT**", "P0_COUNT", "0"),
     ("P0____COUNT___", "P0_COUNT", "0"),
-    ("P0_<div hidden>junk</div>COUNT", "P0_COUNT", "0"),
+    ("P0_<div hidden>junk</div>**COUNT**", "P0_COUNT", "0"),
     ("***K0_V2_***`PRODUCTION_CENSUS`", "K0_V2_PRODUCTION_CENSUS", "GO"),
 ])
 def test_literal_emphasis_inside_pre_cannot_authorize_a_result(literal, key, value):
@@ -2292,6 +2311,7 @@ def _literal_and_hidden_contradictions():
                 yield f"{prefix}\n\n<pre>LABEL{directive}</pre>"
 
         for hidden in (
+            "<div hidden>junk</div>",
             "<span hidden>junk</span>", "<span hidden><span>nested</span></span>",
             "<span hidden><span>nested</span>junk</span>",
             '<div hidden="until-found">junk</div>', '<span style="display:none">junk</span>',
@@ -2300,6 +2320,34 @@ def _literal_and_hidden_contradictions():
             for key in (f"{left}{hidden}{right}", f"NOTE{hidden}{left}{right}"):
                 yield f"{prefix}{key} = {value}"
                 yield f"{prefix}\n\n<pre>{key} = {value}</pre>"
+
+
+@pytest.mark.parametrize("gap", [
+    "", "<span hidden>junk</span>", "<div hidden>junk</div>", "<section hidden>junk</section>",
+    '<div style="display:none">junk</div>',
+])
+@pytest.mark.parametrize("document, key", [
+    *(("tier1_report", key) for key in ("P0_COUNT", "P1_COUNT", "P2_COUNT", "VERDICT", "git_head")),
+    *(("tier2_ruling", key) for key in ("git_head", "manifest_sha256", "K0_V2_PRODUCTION_CENSUS")),
+])
+def test_historical_prefix_cannot_supply_current_directive(tmp_path, monkeypatch, document, key, gap):
+    _, kwargs = _release(tmp_path, monkeypatch)
+    path = kwargs["authorization_path"]
+    record = json.loads(path.read_bytes())
+    evidence = Path(record[f"{document}_path"])
+    prefix = "PREVIOUS_" if document == "tier1_report" else "OLD_"
+    original = evidence.read_text()
+    evidence.write_text(original.replace(key, prefix + gap + key))
+    assert v2_manifest._render_commonmark_visible_lines(evidence.read_text()) == (
+        original.replace(key, prefix + key).splitlines())
+    record[f"{document}_sha256"] = sha256(evidence.read_bytes()).hexdigest()
+    kwargs["tier1_report_sha256"] = record["tier1_report_sha256"]
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="missing release"):
+        v2_manifest._authenticate_documents(v2_manifest.ReleaseAuthorization(**record))
+    assert census.run_v2_one_shot_census(**kwargs) == dict(
+        verdict="HOLD", reason="RELEASE_AUTHORIZATION_REQUIRED")
+    assert not _slot(kwargs).exists() and not list(kwargs["root"].iterdir())
 
 
 @pytest.mark.parametrize("fault", [
@@ -3081,6 +3129,12 @@ def _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, source, comparisons):
     ("x = 4", ("Nat.pred x = 0", "x - 1 = 0", "Nat.sub (x + 1) 2 = 0", "Nat.pred (x - 0) = 0"), 0),
     ("x = 4", ("Nat.pred x = 1", "x - 1 = 1", "x = 2"), 0),
     ("x = 4", ("x - 1 = 1", "(x - 1) + 0 = 1"), 0),
+    ("x = 4", ("x - 1 = 1", "(x - 1) + 1 = 2"), 0),
+    ("x = 4", ("x - 1 = 0", "(x - 1) + 1 = 1"), 0),
+    ("x = 4", ("Nat.ble (x - 1) 1 = true", "Nat.ble ((x - 1) + 1) 2 = true"), 0),
+    ("x = 4", ("Nat.ble (x - 1) 0 = true", "Nat.ble ((x - 1) + 1) 1 = true"), 0),
+    *(("x = 4", (f"List.map (Nat.{op} 1) [x] = []", f"List.map (id (Nat.{op} 1)) [x] = []",
+                 f"List.map (id Nat.{op} 1) [x] = []"), 0) for op in ("add", "ble")),
     ("x = 4", ("Nat.pred (Nat.pred x) = 0", "Nat.pred (Nat.pred x + 0) = 0"), 0),
     ("x = 4", ("x - 2 = 0", "((x - 1) + 2) - 3 = 0"), 0),
     *(("x = 4", (f"Nat.{op} x 1 = true", f"Nat.{op} (x + 1) 2 = true"), 0)
@@ -3111,9 +3165,11 @@ def test_v2_additive_cuts_share_one_primary_in_both_orders(
 
 @pytest.mark.parametrize("comparisons", [
     ("x = 0", "Nat.pred x = 0", "(x - 1) + 1 = 0"),
+    ("(x - 1) + 1 = 0", "x - 1 = 0"),
+    ("Nat.ble (x - 1) 0 = true", "Nat.ble x 0 = true"),
     ("Nat.ble (x + 1) 0 = true", "Nat.ble x 0 = true"),
     *((f"List.map (Nat.{op} 1) [x] = []", f"List.map (Nat.{op} 2) [x] = []")
-      for op in ("ble", "blt", "beq")),
+      for op in ("add", "ble", "blt", "beq")),
     *((f"List.map ({fn.format(1)}) [x] = []", f"List.map ({fn.format(2)}) [x] = []")
       for fn in ("id (Nat.add {})", "id (Nat.ble {})", "id Nat.add {}")),
 ])
@@ -3187,7 +3243,9 @@ def test_v2_truncated_subtraction_respects_closed_cut_and_operand_order(v2_plann
     for reverse in (False, True):
         boundary = shape("Nat.pred x", "0", reverse)
         assert boundary != shape("x", "0", reverse)
-        assert shape("(x - 1) + 1", "0", reverse) != shape("x", "0", reverse)
+        assert shape("(x - 1) + 1", "0", reverse) not in (boundary, shape("x", "0", reverse))
+        assert shape("(x - 1) + 1", "1", reverse) == boundary
+        assert shape("(x - 1) + 1", "2", reverse) == shape("x", "2", reverse)
         assert shape("((x - 1) + 2) - 1", "0", reverse) == shape("(x - 1) + 1", "0", reverse)
         for term in ("x - 1", "Nat.sub x 1", "Sub.sub x 1", "HSub.hSub x 1",
                      "0 + (x - 1)", "(x - 1) + (2 - 2)", "((x - 1) + 2) - 2",
@@ -3206,6 +3264,19 @@ def test_v2_polymorphic_result_can_supply_more_binders(v2_kernel):
     assert formal._nat_positions(signature, args) == ({2, 3}, True)
 
 
+@pytest.mark.parametrize("op", ["Nat.add", "Nat.ble"])
+def test_v2_bare_partial_applications_strip_id_and_keep_numerals(v2_kernel, op):
+    def partial(term):
+        eq = formal_maps.canonical_batteries_claim(f"({term}) = {op} 0", _B_IMPORTS)
+        left = formal._expr_spine(eq)[-1][-2]
+        return formal._canonicalize_thresholds(left, imports=_B_IMPORTS)
+
+    plain = partial(f"{op} 1")
+    assert isinstance(plain, tuple)
+    assert plain == partial(f"id ({op} 1)") == partial(f"id {op} 1") == partial(f"{op} (id 1)")
+    assert plain != partial(f"{op} 2")
+
+
 def test_v2_partial_applications_preserve_captured_nat_arguments(v2_planned_pairs):
     demand = v2_planned_pairs[0].target
 
@@ -3216,6 +3287,7 @@ def test_v2_partial_applications_preserve_captured_nat_arguments(v2_planned_pair
                   "∀ x : Nat, List.map (List.take {}) [[x]] = []",
                   "∀ x : Nat, List.map (Nat.add {}) [x] = []"):
         assert shape(claim.format(1)) != shape(claim.format(2))
+        assert shape(claim.format(1)) == shape(claim.format("(id 1)"))
     applied = "∀ (f : Nat → Nat → Nat) (x : Nat), f {} x = 0"
     assert shape(applied.format(1)) == shape(applied.format(2))
 
