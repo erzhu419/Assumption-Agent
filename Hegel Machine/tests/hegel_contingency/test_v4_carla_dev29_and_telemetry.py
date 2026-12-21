@@ -1208,6 +1208,24 @@ class OnlineLoopTests(unittest.TestCase):
         self.assertAlmostEqual(hits[0].location.x, ego_global.x)
         self.assertAlmostEqual(hits[0].location.y, ego_global.y)
 
+    def test_finalize_rear_tracking_excludes_post_impact_bounce_only(self):
+        tl = dict(follower_cohort="continuous_gap_delayed", rear_response_delay_s=1.3,
+                  observation_start_frame=100, ego_brake_frame=150, rear_brake_frame=140,
+                  rear_speed_error_mps=4.8, rear_prebrake_error_mps=0.02)
+        run = dict(actors=dict(rear=77), timeline=tl,
+                   collisions=[dict(frame=160, other_actor_id=77)])
+        metrics = dict(completed=False, follower_tracking_ok=False, legal=True,
+                       script_executed=True, timeout=False)
+        samples = [(120, 0.02, True, 0.02), (159, 0.12, False, 0.4), (160, 4.8, False, 6.0)]
+        matrix._finalize_rear_tracking(run, metrics, "E_R", samples)
+        self.assertTrue(metrics["follower_tracking_ok"])
+        self.assertEqual(run["timeline"]["rear_collision_frame"], 160)
+        self.assertAlmostEqual(run["timeline"]["rear_speed_error_mps"], 0.12)
+        # Pre-impact follower malfunction MUST still fail tracking.
+        bad_samples = [(120, 0.02, True, 0.02), (158, 1.25, False, 1.2), (160, 4.8, False, 6.0)]
+        matrix._finalize_rear_tracking(run, metrics, "E_R", bad_samples)
+        self.assertFalse(metrics["follower_tracking_ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

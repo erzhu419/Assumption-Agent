@@ -1343,6 +1343,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         previous_speed = fixtures.speed(e.actors["rear"])
         decel = fixtures.F08_CONFIG["follower_brake_mps2"]
         timeline.update(rear_speed_error_mps=0., rear_prebrake_error_mps=0.)
+    rear_samples = []
     accelerations, rear_gaps = [], []
     executed = not present
     legal = True
@@ -1422,8 +1423,10 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                                                            abs(fixtures.F08_REAR_SPEED - measured))
             if rear_target < .1 and measured < .1 and timeline["rear_stop_frame"] is None:
                 timeline["rear_stop_frame"] = e.frame
-            timeline["rear_speed_error_mps"] = max(timeline["rear_speed_error_mps"],
-                                                    abs(rear_target - measured))
+            speed_err = abs(rear_target - measured)
+            pre_err = abs(fixtures.F08_REAR_SPEED - measured)
+            rear_samples.append((e.frame, speed_err, cruising, pre_err))
+            timeline["rear_speed_error_mps"] = max(timeline["rear_speed_error_mps"], speed_err)
         if elapsed is not None:
             executed = executed or (fixtures.speed(actor) < 8. if m == "lead_hard_brake"
                                     else e.sign * e.position(actor)[1] < 1.5)
@@ -1436,6 +1439,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                       or timeline["rear_stop_frame"] is not None))
         if completed or position >= 77. + reference or abs(lateral) > 4.:
             break
+    e._rear_samples = rear_samples
     tracking = _follower_tracking_ok(regime, timeline)
     return dict(script_executed=executed, legal=legal, completed=completed and tracking,
                 follower_tracking_ok=tracking,
@@ -1444,6 +1448,37 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                 peak_decel_mps2=max(0., -min(accelerations)),
                 peak_jerk_mps3=max((abs(b - a) / dt for a, b in zip(accelerations, accelerations[1:])),
                                   default=0.))
+
+
+def _finalize_rear_tracking(run, metrics, regime, rear_samples):
+    """Evaluate rear-follower tracking strictly before any physical rear-end collision.
+
+    An actual rear-end impact transfers momentum instantaneously, causing a large
+    post-impact speed error on the follower. Checking tracking fidelity strictly
+    before the first recorded rear-actor collision keeps safe=False (collision)
+    while preventing real rear-end crashes from being misclassified as unverified
+    follower malfunctions.
+    """
+    if regime not in REAR_DELAYS or not rear_samples:
+        return
+    rear_id = run.get("actors", {}).get("rear")
+    if rear_id is None:
+        return
+    first_coll = min(
+        (c["frame"] for c in run.get("collisions", ()) if c.get("other_actor_id") == rear_id),
+        default=None,
+    )
+    if first_coll is None:
+        return
+    pre = [s for s in rear_samples if s[0] < first_coll]
+    timeline = run["timeline"]
+    timeline["rear_collision_frame"] = first_coll
+    timeline["rear_speed_error_mps"] = max((s[1] for s in pre), default=0.)
+    timeline["rear_prebrake_error_mps"] = max((s[3] for s in pre if s[2]), default=0.)
+    tracking = _follower_tracking_ok(regime, timeline)
+    metrics["follower_tracking_ok"] = tracking
+    if not tracking:
+        metrics["completed"] = False
 
 
 def _csv(value, choices):
@@ -1709,6 +1744,8 @@ def _run_continuations(args):
                 with _episode(carla, client, world, args, root, run) as episode:
                     episode.anchor_prefix = trace[:tick]
                     metrics = _rollout(episode, root, regime, timing)
+                    rear_samples = getattr(episode, "_rear_samples", ())
+                _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, settings)
                 branch = run["decisions"]
                 _verify_worker_trace(branch, settings, args.worker_python)
@@ -1790,7 +1827,9 @@ def _run_matrix(args):
                 with _episode(carla, client, world, args, root, run,
                               transparent_cache=transparent_cache) as episode:
                     metrics = _rollout(episode, root, regime, timing)
+                    rear_samples = getattr(episode, "_rear_samples", ())
                     row["metrics"] = metrics
+                _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, seals[arm]["settings"])
                 row.update(status="PASS", safe=safe)
             except Exception as exc:
