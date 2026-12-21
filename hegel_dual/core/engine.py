@@ -28,6 +28,7 @@ def _current(state: CoreState, evidence: EvidenceRecord) -> bool:
 def _live(state: CoreState, dependencies: Versions) -> bool:
     """Check the complete upstream closure again, even for prechecked maps."""
     sources = {e.evidence_id: e for e in state.evidence}
+    claims = {f"claim:{c.claim_id}": c.claim_version for c in state.claims}
     external = dict(state.external_versions)
     pending = list(dependencies)
     seen = set()
@@ -35,6 +36,10 @@ def _live(state: CoreState, dependencies: Versions) -> bool:
         key, version = pending.pop()
         if key in state.revoked or not version:
             return False
+        if key.startswith("claim:"):
+            if claims.get(key) != version:
+                return False
+            continue
         if key in external:
             if external[key] != version:
                 return False

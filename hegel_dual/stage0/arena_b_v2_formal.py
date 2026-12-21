@@ -7,40 +7,161 @@ The only joins are between independently replayed client obligations.
 
 from __future__ import annotations
 
+import json
 import re
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
-from itertools import permutations
+from functools import lru_cache
+from hashlib import sha256
+from itertools import islice, permutations, product
+from pathlib import Path
 
+from ..core.engine import _live
 from ..core.schema import VerifierReceipt, canonical_semantic_hash as digest
 from . import k0_3_census as inspector
 from . import structural_maps as maps
 from .k0_3_census import _free_vars, _head, _telescope, _walk
+from .k0_admission import _BUILD, _stage_sources
+from .k0_catalog import ARENA_B_CLASSES
 from .structural_maps import BATTERIES_IMPORTS, BATTERIES_RULES, BatteriesPositiveMap
 
 
 @dataclass(frozen=True)
 class _Theorem(inspector._Theorem):
-    """The v1 type hash is a hash of Lean's rendering, not its scoped Expr."""
+    """Retain the original receipt-bound rendering for independent AST replay."""
 
     ast_digest: str
+    type_text: str
 
 
-def _inspected_theorem(t):
+def _inspected_theorem(t, type_text):
     # Only bind at the inspector boundary, after the slot, declaration name
     # and original rendered ci.type have passed the admission receipt check.
-    return _Theorem(t.name, t.module, t.receipt, t.digest, t.expr,
-                    digest((t.module, t.name, t.receipt, t.digest, t.expr)))
+    if sha256(type_text.encode()).hexdigest() != t.digest:
+        raise ValueError("inspected type text mismatch")
+    type_digest = digest(type_text)
+    return _Theorem(t.name, t.module, t.receipt, type_digest, t.expr,
+                    digest((t.module, t.name, t.receipt, type_digest, t.expr)), type_text)
 
 
 def inspect_types(session, details):
-    return {key: _inspected_theorem(t)
-            for key, t in inspector._inspect_types(session, details).items()}
+    """Replay K0-2 receipts before discarding the inspector's location fields."""
+    # The historical Python reader discards ci.type's text. Consume the
+    # unchanged inspector wire format here, in the same isolated build.
+    candidates = {f.candidates[0].module: f.candidates[0] for f in ARENA_B_CLASSES}
+    expected = {}
+    script = [inspector._INSPECTOR]
+    build, marker, _ = _BUILD.partition('build "$1"')
+    if not marker:
+        raise ValueError("missing isolated build recipe")
+    for detail in details:
+        module = detail["module"]
+        if module not in candidates:
+            raise ValueError("unknown solution module")
+        receipts = dict(detail["challenge_receipts"])
+        names = [n for n, split in detail["bundles"] if split in ("D1", "D2", "Eval")]
+        expected.update({(module, n): receipts[n] for n in names})
+        script.append(f'#eval inspect `{module} {json.dumps(names, ensure_ascii=False)}')
+        build += "build " + module.replace(".", "/") + ".lean\n"
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        if _stage_sources(session._release, "batteries-4.35.0/", "Batteries", root):
+            raise ValueError("missing pinned sources")
+        (root / "Types.lean").write_text("\n".join(script), encoding="utf-8")
+        lean = maps.lean
+        output = lean._run(("/bin/sh", "-ec", build + "lean -j1 Types.lean"),
+                           mounts=lean._TOOLS + ("--ro-bind", temp, "/src"), timeout=240).require()
+    goals = {}
+    for line in output.splitlines():
+        mod, row, col, name, typ, expr = json.loads(line)
+        receipt = digest((candidates[mod], maps.BATTERIES_SHA256, (), lean.COMMIT,
+                          ("Init",), (row, col, name, typ)))
+        if receipt != expected.pop((mod, name), None):
+            raise ValueError("theorem type receipt mismatch")
+        t = inspector._Theorem(name, mod, receipt, sha256(typ.encode()).hexdigest(), expr)
+        goals[mod, name] = _inspected_theorem(t, typ)
+    if expected:
+        raise ValueError("incomplete authenticated theorem inventory")
+    return goals
 
 
-def _authenticated(t):
-    return (type(t) is _Theorem and t.module in inspector._PROPER and bool(t.receipt)
-            and t.ast_digest == digest((t.module, t.name, t.receipt, t.digest, t.expr)))
+@lru_cache(maxsize=256)
+def _type_proposition(type_text, prefix="v"):
+    """Independently read Lean 4.35's fully applied Expr.dbgToString grammar."""
+    # The scoped inspector instantiates universe parameters at zero. Strip
+    # only universe annotations, retaining all ordinary literal arguments.
+    text = re.sub(r"\bSort\.\{[^\W\d]\w*\}", "Prop", type_text)
+    text = re.sub(r"\.\{[^{}]*\}", "", text).replace("->", "→").replace("=>", "⇒")
+
+    def parse(term, scope, depth):
+        term = _strip(term)
+        if term.startswith(("let ", "have ")):
+            # The inspector instantiates letE before emitting its scoped tree.
+            # Resolve the value in its defining scope, even under shadowing.
+            binding, *tail = _split(term, ";")
+            lhs, assign, value = binding.partition(":=")
+            name, colon, _ = lhs.split(" ", 1)[1].partition(":")
+            if not (assign and colon and tail and name.strip()):
+                raise ValueError("unsupported local definition")
+            local = {**scope, name.strip(): (value, scope)}
+            return parse(";".join(tail), local, depth)
+        if term.startswith(("forall ", "fun ")):
+            kind, rest = term.split(" ", 1)
+            sep = "," if kind == "forall" else "⇒"
+            head, *tail = _split(rest, sep)
+            if not tail:
+                raise ValueError("missing binder body")
+            binders = []
+            for group in _split(head):
+                name, colon, domain = group[1:-1].partition(":")
+                if not colon or group[0] not in "([{":
+                    raise ValueError("unsupported type binder")
+                variable = f"{prefix}{depth}"
+                binders.append((variable, parse(domain, scope, depth)))
+                scope = {**scope, name.strip(): variable}
+                depth += 1
+            body = parse(sep.join(tail), scope, depth)
+            for name, domain in reversed(binders):
+                body = [kind, name, domain, body]
+            return body
+        first, *more = _split(term, "→")
+        if more:
+            return ["forall", f"{prefix}{depth}", parse(first, scope, depth),
+                    parse("→".join(more), scope, depth + 1)]
+        head, *args = _split(term)
+        if args:
+            return ["app", parse(head, scope, depth), [parse(arg, scope, depth) for arg in args]]
+        if head in scope:
+            local = scope[head]
+            if isinstance(local, str):
+                return ["var", local]
+            value, captured = local
+            return parse(value, captured, depth)
+        if head in ("Type", "Prop"):
+            return ["sort", "1" if head == "Type" else "0"]
+        return ["nat" if head.isdecimal() else "const", head]
+
+    return _render(parse(text, {}, 0), {})
+
+
+def _authenticated(t, session=None):
+    try:
+        if (type(t) is not _Theorem or t.module not in inspector._PROPER or not t.receipt
+                or type(t.type_text) is not str or digest(t.type_text) != t.digest
+                or t.ast_digest != digest((t.module, t.name, t.receipt, t.digest, t.expr))):
+            return False
+        original = _type_proposition(t.type_text)
+        replay = _render(t.expr, {})
+        if original != replay:
+            return False
+        if session is None:
+            return True
+        imports = (inspector._PROPER[t.module],)
+        expected = session.canonical(imports, _type_proposition(t.type_text, prefix="arg"))
+        return bool(expected) and expected == session.canonical(imports, replay)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
 
 
 @dataclass(frozen=True)
@@ -212,22 +333,22 @@ def _derivations(theorem):
             yield emit("GENERALIZE_TERM", path + subpath, (_render(term, types), ty), goal)
 
 
-def validate_client_demand(theorem_ast, trace, claim_prop) -> bool:
+def validate_client_demand(theorem_ast, trace, claim_prop, session=None) -> bool:
     """Replay a specific frozen step against the actual type, including all indices."""
     if type(trace) is not DerivationTrace or type(claim_prop) is not str:
         return False
     try:
-        return (maps._batteries_prop(claim_prop)
+        return (_authenticated(theorem_ast, session) and maps._batteries_prop(claim_prop)
                 and any(trace == t and claim_prop == p for t, p in _derivations(theorem_ast))
                 and bool(maps.canonical_batteries_claim(claim_prop, trace.proper_imports)))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
 
 
-def validate_semantic_fidelity(theorem_ast, trace, claim_prop) -> bool:
+def validate_semantic_fidelity(theorem_ast, trace, claim_prop, session=None) -> bool:
     # Exact replay is stricter than looking for familiar operator substrings.
     # In particular a changed index or new projection changes the rendered goal.
-    return validate_client_demand(theorem_ast, trace, claim_prop)
+    return validate_client_demand(theorem_ast, trace, claim_prop, session)
 
 
 def _origin_matches(origin, theorem):
@@ -244,7 +365,7 @@ def _key(session, imports, prop):
 
 def derive_authentic_subgoals(theorem_ast, origin, session):
     """Retain only independently replayable propositions in the solution-free environment."""
-    if not _authenticated(theorem_ast) or not _origin_matches(origin, theorem_ast):
+    if not _authenticated(theorem_ast, session) or not _origin_matches(origin, theorem_ast):
         raise ValueError("theorem provenance mismatch")
     seen = set()
     for trace, prop in _derivations(theorem_ast):
@@ -584,7 +705,7 @@ def _neighbors(demand):
 
 def _authentic(demand, session):
     return (_origin_matches(demand.origin, demand.theorem)
-            and validate_semantic_fidelity(demand.theorem, demand.trace, demand.claim)
+            and validate_semantic_fidelity(demand.theorem, demand.trace, demand.claim, session)
             and demand.key == _key(session, demand.trace.proper_imports, demand.claim))
 
 
@@ -671,13 +792,33 @@ def _expr_spine(text):
     return tag, name, fields, tuple(reversed(args))
 
 
-def _mask_thresholds(expr):
-    """Walk the elaborated goal, including implication domains and lambdas."""
+def _closed_nat(expr):
+    """Recognize closed Nat arithmetic without evaluating large powers."""
     tag, name, fields, args = _expr_spine(expr)
-    if ((tag == "Lean.Expr.lit" and fields[0].startswith("(Lean.Literal.natVal "))
-            or name == "Nat.zero"
-            or (name == "OfNat.ofNat" and len(args) == 3 and _expr_spine(args[0])[1] == "Nat")):
+    if tag == "Lean.Expr.lit":
+        return fields[0].startswith("(Lean.Literal.natVal ")
+    if name == "Nat.zero":
+        return not args
+    if name == "OfNat.ofNat" and len(args) == 3:
+        return (_expr_spine(args[0])[1] == "Nat" and _expr_spine(args[1])[0] == "Lean.Expr.lit"
+                and _expr_spine(args[2])[1] == "instOfNatNat")
+    if name in ("Nat.succ", "Nat.pred"):
+        return len(args) == 1 and _closed_nat(args[0])
+    if name in ("HAdd.hAdd", "HSub.hSub", "HMul.hMul", "HDiv.hDiv", "HMod.hMod", "HPow.hPow"):
+        if (len(args) != 6 or any(_expr_spine(t)[1] != "Nat" for t in args[:3])
+                or "Lean.Expr.bvar" in args[3]):
+            return False
+        args = args[-2:]
+    elif name not in ("Nat.add", "Nat.sub", "Nat.mul", "Nat.div", "Nat.mod", "Nat.pow"):
+        return False
+    return len(args) == 2 and all(_closed_nat(arg) for arg in args)
+
+
+def _canonicalize_thresholds(expr):
+    """Walk the elaborated goal, including implication domains and lambdas."""
+    if _closed_nat(expr):
         return "<NAT_CONST>"
+    tag, name, fields, args = _expr_spine(expr)
     if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
         binder, domain, body, info = fields
         # An implication is a forall over a proposition. Its premise is a
@@ -685,17 +826,17 @@ def _mask_thresholds(expr):
         domain_tag, predicate, _, _ = _expr_spine(domain)
         if domain_tag == "Lean.Expr.forallE" or predicate in (
                 "And", "Or", "Iff", "Not", "Eq", "Ne", "LE.le", "LT.lt", "GE.ge", "GT.gt"):
-            domain = _mask_thresholds(domain)
-        fields = (binder, domain, _mask_thresholds(body), info)
+            domain = _canonicalize_thresholds(domain)
+        fields = (binder, domain, _canonicalize_thresholds(body), info)
     elif tag == "Lean.Expr.proj":
-        fields[-1] = _mask_thresholds(fields[-1])
+        fields[-1] = _canonicalize_thresholds(fields[-1])
     # Keep complete carriers and literal instances of non-Nat types. Preserve
     # explicit size parameters even when introduced implicitly by elaboration.
     if name in ("Vector", "Fin", "OfNat.ofNat"):
         return expr
     sizes = {"Vector": 1, "Fin": 0}
     index = sizes.get(name.partition(".")[0]) if name else None
-    return (tag, tuple(fields), tuple(a if i == index else _mask_thresholds(a)
+    return (tag, tuple(fields), tuple(a if i == index else _canonicalize_thresholds(a)
                                     for i, a in enumerate(args)))
 
 
@@ -703,7 +844,7 @@ def _threshold_shape(demand):
     # The generated proposition (not the original theorem) is the endpoint.
     # Canonicalization has already validated its type and alpha-normalized it.
     normal = maps.canonical_batteries_claim(demand.claim, demand.trace.proper_imports)
-    return _mask_thresholds(normal)
+    return _canonicalize_thresholds(normal)
 
 
 def formal_ladder_key(pair):
@@ -728,12 +869,72 @@ def v2_formal_target_exclusion(pair, state, witness_id, proof, session, manifest
         matches = [c for c in state.claims if c.claim_id == maps.claim_id(demand.claim)]
         if len(matches) != 1 or not matches[0].claim_version:
             return None
-        endpoints.extend((matches[0].claim_id, matches[0].claim_version))
+        endpoints.append((f"claim:{matches[0].claim_id}", matches[0].claim_version))
+    dependencies = (*receipt.dependencies, *endpoints)
+    if not _live(state, dependencies):
+        return None
     application = maps._contravariant_application(m, proof)
     binding = (a.origin, b.origin, a.theorem_type_digest, b.theorem_type_digest, a.key, b.key,
-               m.imports, _TOOLCHAIN, pair.rule, pair.proof, receipt.dependencies, digest(application),
-               receipt.context_digest, tuple(endpoints))
-    return replace(receipt, receipt_id=digest(binding))
+               m.imports, _TOOLCHAIN, pair.rule, pair.proof, dependencies, digest(application),
+               receipt.context_digest)
+    return replace(receipt, receipt_id=digest(binding), dependencies=dependencies)
+
+
+def _pointwise_separation(mapping):
+    """Align both endpoint predicates on the very same target arguments."""
+    xs, target = _spine(mapping.target)
+    ys, source = _spine(mapping.source)
+    retained = xs
+    if mapping.rule_kind == "UNIV_SPECIALIZE":
+        # The proof spine binds the remaining parameters in source order.
+        # A specialized middle binder can shift every later local ID.
+        intro, _, app = mapping.proof.partition("=>")
+        bound = intro.split()[2:]
+        head, *args = _split(_strip(app).removeprefix("@"))
+        if (head != "hB" or len(args) != len(xs) or len(bound) + 1 != len(xs)
+                or [arg for arg in args if arg in bound] != bound):
+            raise ValueError("ambiguous specialization")
+        retained = tuple(x for x, arg in zip(xs, args, strict=True) if arg in bound)
+    elif mapping.rule_kind in ("CONJ_PROJ_LEFT", "CONJ_PROJ_RIGHT"):
+        left, right = _relation(target, "∧")
+        target = right if mapping.rule_kind == "CONJ_PROJ_LEFT" else left
+    elif mapping.rule_kind not in ("GUARD_DROP", "EQ_TO_LE", "CONGR_ARG"):
+        raise ValueError("unsupported rule")
+    # Keep the actual guarded, ordered (including Eq.symm), or wrapped
+    # source predicate. Never search independent tuples for its operands.
+    subst = {y: x for (y, _), (x, _) in zip(ys, retained, strict=True)}
+    body = f"({_instantiate(source, subst)}) ∧ ¬ ({target})"
+    return xs, _close(xs, body, "∃")
+
+
+def certify_instantiated_nonreversibility(pair, session) -> tuple[bool, str, str | None]:
+    """Offline auditor gate, invoked only after contravariant receipt replay."""
+    mapping = pair.mapping
+    try:
+        xs, sep_prop = _pointwise_separation(mapping)
+    except (IndexError, TypeError, ValueError):
+        return False, "", None
+    grid = []
+    for _, domain in xs:
+        values = _values(domain)
+        if values == _CONSTRUCTORS["Fin"]:
+            values = tuple(f"⟨{i}, by decide⟩" for i in range(3))
+        grid.append(values)
+    # Search every Nat pair in the fixed constructor set. Higher arities
+    # have the same bounded budget and abstain on exhaustion.
+    for args in islice(product(*grid), 64):
+        proof = "⟨" + ", ".join((*args, "by decide")) + "⟩" if args else "by decide"
+        if session.check(mapping.imports, sep_prop, proof):
+            return True, sep_prop, proof
+    return False, sep_prop, None
+
+
+def audit_v2_formal_target_exclusion(pair, state, witness_id, proof, session, manifest_digest):
+    """Standalone auditor replay awards credit only after both checks succeed."""
+    receipt = v2_formal_target_exclusion(pair, state, witness_id, proof, session, manifest_digest)
+    if receipt is None or not certify_instantiated_nonreversibility(pair, session)[0]:
+        return None
+    return receipt
 
 
 @dataclass(frozen=True)
@@ -775,12 +976,32 @@ def _guard_obligation(candidate, imports, session):
     return session.check(imports, f"({candidate.guard_witness_prop}) = ({expected})", "rfl")
 
 
-def verify_v2_formal_transition(candidate, imports, session) -> dict:
+def _nonidentity_source(theorem, imports, session):
+    if session is None or not _authenticated(theorem, session):
+        return False
+    prop = _render(theorem.expr, {})
+    if session.check(imports, prop, "by intros; rfl"):
+        return False
+    # Some reflexive theorem types are themselves in the M0 quarantine.
+    # Compare propositions by kernel definitional equality as a second veto.
+    binders, conclusion = _telescope(theorem.expr)
+    if _head(conclusion) == "Eq":
+        reflexive = _replace_at(theorem.expr, (3,) * len(binders) + (2,), conclusion[2][-2])
+        if session.check(imports, f"({prop}) = ({_render(reflexive, {})})", "rfl"):
+            return False
+    return True
+
+
+def verify_v2_formal_transition(candidate, imports, session, source_theorem=None) -> dict:
     """Require a proper, nonempty guard and all four zero-axiom proofs."""
     if (type(candidate) is not FormalTransitionCandidate or not maps._proper_imports(imports)
             or type(candidate.family) is not str or candidate.family not in inspector._PROPER
             or tuple(imports) != (inspector._PROPER[candidate.family],)):
         return {"verified": False, "obligations": {}}
+    if source_theorem is not None and (
+            not _nonidentity_source(source_theorem, imports, session)
+            or source_theorem.module != candidate.family or _reserved_candidate(source_theorem) != candidate):
+        return {"verified": False, "obligations": {}, "rejection_reason": "INVALID_TRANSITION_SOURCE"}
     c = candidate
     checks = (
         (f"({c.old_prop}) → ({c.new_prop})", c.embedding_proof),
@@ -883,7 +1104,9 @@ def _reserved_candidate(theorem):
     return None
 
 
-def formal_transitions(arena, goals):
+def formal_transitions(arena, goals, session=None):
+    if session is None:
+        session = maps._ACTIVE.get()
     result = []
     for item in arena["transition_clients"]:
         group, client = item["group"], item["client"]
@@ -894,7 +1117,8 @@ def formal_transitions(arena, goals):
                 or (group, client) != (theorem.module, theorem.name)):
             raise ValueError("invalid formal transition origin")
         origin = inspector._Origin(group, "Eval", client, "reserved", item["id"], theorem.receipt)
+        imports = (inspector._PROPER[group],)
         candidate = _reserved_candidate(theorem)
-        if candidate is not None:
-            result.append((origin, (inspector._PROPER[group],), candidate))
+        if candidate is not None and _nonidentity_source(theorem, imports, session):
+            result.append((origin, imports, candidate))
     return tuple(result)

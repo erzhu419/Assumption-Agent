@@ -127,9 +127,7 @@ class ModelClassClaim:
                 or self.covariate_unit not in _UNITS or self.response_unit not in _UNITS
                 or type(self.guard) is not tuple or len(self.guard) != 2):
             raise ValueError("invalid model descriptor")
-        if self.project_id in ARENA_A_V2_SPECS:
-            validate_arena_a_question_spec(
-                self.project_id, self.covariate, self.response, self.response_time_index)
+        self._validate_project()
         lo, hi = map(_exact, self.guard)
         tol = _exact(self.tolerance)
         if hi < lo or tol < 0:
@@ -144,13 +142,17 @@ class ModelClassClaim:
         elif self.family_param is not None:
             raise ValueError("unexpected model parameter")
 
-    def authorized(self):
+    def _validate_project(self):
         if self.project_id in ARENA_A_V2_SPECS:
-            try:
-                validate_arena_a_question_spec(
-                    self.project_id, self.covariate, self.response, self.response_time_index)
-            except ValueError:
-                return False
+            validate_arena_a_question_spec(
+                self.project_id, self.covariate, self.response, self.response_time_index,
+                population=self.population, covariate_unit=self.covariate_unit, response_unit=self.response_unit)
+
+    def authorized(self):
+        try:
+            self._validate_project()
+        except ValueError:
+            return False
         return self.population.authorized() and self.claim_scope_class == "EXACT_FINITE_RECORD"
 
     def wire(self):
@@ -472,6 +474,11 @@ def _curvature_witnesses(family, points, tol):
                 yield (first, mid, last), weights
 
 
+def _capped_witness_sample(rows, limit):
+    """Order by structural row identity alone. Archive provenance can encode Eval outcomes."""
+    return sorted(rows, key=lambda r: (sha256(r.row_id.encode()).digest(), r.row_id))[:limit]
+
+
 def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCertificate | None:
     """Scan all repetitions, then use the first capped row IDs in hash order.
 
@@ -509,9 +516,8 @@ def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCer
 
     family = claim.model_family
     _, param, tol = claim.normalized()
-    sample = sorted(index.values(), key=lambda r: (sha256(r.row_id.encode()).digest(), r.row_id))
     selected = defaultdict(list)
-    for row in sample[:max_records_cap]:
+    for row in _capped_witness_sample(index.values(), max_records_cap):
         selected[row.client_id if local else ""].append((*_point(claim, row), row))
     for points in selected.values():
         points.sort(key=lambda p: (p[0], p[2].row_id))
@@ -560,7 +566,8 @@ def target_model_exclusion(mapping, state: CoreState, witness_id, cert, record_i
             or any(ContextRecord(c.context_id, source.context_digest) not in state.contexts
                    for c in (a, b))):
         return None
-    deps = ((source.evidence_id, source.version),)
+    deps = ((source.evidence_id, source.version), (f"claim:{a.claim_id}", a.claim_version),
+            (f"claim:{b.claim_id}", b.claim_version))
     if not _live(state, deps):
         return None
     replay = source_model_refutation(mapping.source, cert, record_index, source.context_digest)
@@ -648,7 +655,8 @@ ARENA_A_V2_SPECS = MappingProxyType({
 })
 
 
-def validate_arena_a_question_spec(project_id, covariate, response, response_time_index=None):
+def validate_arena_a_question_spec(project_id, covariate, response, response_time_index=None, *,
+                                   population=None, covariate_unit=None, response_unit=None):
     rank = str(project_id)
     if rank == "6" and (covariate != "rms_mag_prev" or response_time_index == "same_window"):
         raise ValueError("mechanical sum-of-squares identity forbidden")
@@ -656,6 +664,11 @@ def validate_arena_a_question_spec(project_id, covariate, response, response_tim
     if (spec is None or (covariate, response) != (spec.covariate, spec.response)
             or response_time_index is not None and response_time_index != spec.response_time_index):
         raise ValueError("question outside frozen project specification")
+    if population is not None and rank == "6" and "wconfid" not in dict(population.condition_filter):
+        raise ValueError("Fan claims require a single wconfid")
+    if population is not None or covariate_unit is not None or response_unit is not None:
+        _conversion(covariate_unit, spec.covariate_unit)
+        _conversion(response_unit, spec.response_unit)
     return True
 
 

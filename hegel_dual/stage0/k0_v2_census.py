@@ -227,6 +227,8 @@ class _RawAsset:
         return self.path.name
 
     def open(self, mode="rb", **kwargs):
+        if mode not in ("rb", "r") or (mode == "rb" and kwargs):
+            raise ValueError("raw assets require explicit 'r' for text decoding")
         # Authenticate the exact snapshot used by each decoder, even when a
         # path changed after the initial inventory check. Hold one file at
         # a time so the gauge archive need not fit in memory as a whole.
@@ -278,7 +280,7 @@ def _header(stream, delimiter=","):
 def _sandia_rows(assets, splits):
     files = {p.name: p for p in assets.values()}
     modules = {}
-    with files["AnonDB.csv"].open(encoding="utf-8-sig", newline="") as stream:
+    with files["AnonDB.csv"].open("r", encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             names = (row["Make"].strip(), row["Model"].strip())
             model = "_".join(_canonical_id(v) for v in names if v)
@@ -429,7 +431,7 @@ def _beijing_rows(path):
                 fields = {"Station_Cluster": i // 4, "Year": stamp.year, "Month": stamp.month,
                           "Day": stamp.day, "PM2.5": partial(_cell, hourly[stamp], header.index("PM2.5")),
                           "TEMP_lag_24h": partial(_cell, hourly[stamp - timedelta(days=1)], header.index("TEMP"))}
-                yield ParsedRow(fields, f"{i // 4}:{stamp.year}", station, False)
+                yield ParsedRow(fields, f"{i // 4}:{stamp.year}", station, stamp.month in (11, 12, 1, 2))
 
 
 def _camels_rows(files):
@@ -459,7 +461,7 @@ def _camels_rows(files):
                           precipitation_cehgear_lag_1d=partial(_cell, previous, header.index("precipitation_cehgear")),
                           discharge_spec_lag_1d=partial(_cell, previous, header.index("discharge_spec")),
                           discharge_spec=partial(_cell, current, header.index("discharge_spec")))
-            yield ParsedRow(fields, region, gauge, False)
+            yield ParsedRow(fields, region, gauge, target.month in (11, 12, 1, 2, 3))
 
 
 def _daily_peak(block, column):
@@ -490,7 +492,7 @@ def _electricity_rows(path):
                     cluster = clusters[client]
                     if day.year == 2011 + years[cluster]:
                         fields = dict(Timestamp=day.isoformat(), Load_kW=partial(_daily_peak, block, column))
-                        yield ParsedRow(fields, f"cluster_{cluster}", client, False)
+                        yield ParsedRow(fields, f"cluster_{cluster}", client, day.month in (6, 7, 8, 12, 1, 2))
             previous_day = day
 
 
@@ -539,25 +541,29 @@ def _field(row, name):
 def _screened(root, arena, rank, phase, *, lag_predecessors=None):
     """Authenticate ownership and counts before dereferencing any measurement.
 
-    The frozen split and counts come from the pinned screening JSON. For
-    response-dependent exclusions (missing labels or pre-activation days),
-    only a frozen date mask or an exact match with the full response-free
-    candidate universe is safe. Never infer exclusions by inspecting labels.
+    The frozen split and counts come from the pinned screening JSON. Replay
+    calendar exclusions solely from the authenticated admission export.
     """
     if phase not in ("identities", "strata", "reserved", "evidence"):
         raise ValueError("unknown evidence projection")
     source = arena["sources"][rank]
+    mask = source.get("eligible_dates")
+    if rank in panel._CALENDAR_RANKS:
+        if not mask or panel._digest(mask) != source.get("eligible_dates_sha256"):
+            raise ValueError("missing or altered frozen eligibility mask")
+    elif mask is not None:
+        raise ValueError("unexpected frozen eligibility mask")
     assets = _assets(root, source)
     clients = {c.client: c.split for c in prior._clients(arena)
                if c.group == rank and c.split in ("D1", "D2")}
     reserved = {c["client"] for c in arena["transition_clients"] if c["group"] == rank}
     spec = models.ARENA_A_V2_SPECS[rank]
     transition = _EXOGENOUS_TRANSITION_SPECS[rank]
-    mask = source.get("eligible_dates")
     dates = {(unit, day) for unit, days in (mask or {}).items() for day in days}
-    if mask is not None and (rank not in ("7", "8", "R1") or len(dates) != sum(map(len, mask.values()))):
+    if mask is not None and len(dates) != sum(map(len, mask.values())):
         raise ValueError("invalid frozen eligibility mask")
-    counts, seen, histories = Counter(), set(), {}
+    counts, challenges, seen = Counter(), Counter(), set()
+    histories, spans = {}, {}
     projection, pending = [], []
     index = 0
     for row in _archive_rows(rank, assets, source, phase):
@@ -571,6 +577,11 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
         if (split not in ("D1", "D2", "Cal", "Eval") or clients.get(client, split) != split
                 or client in reserved and split != "Eval"):
             raise ValueError("unknown or reassigned screened client")
+        if mask is not None:
+            challenges[split] += row.challenge
+            day = key[1]
+            first, last = spans.get(split, (day, day))
+            spans[split] = min(day, first), max(day, last)
         identity = rank, split, client, row.unit_id, index
         counts[split] += 1
         seen.add(client)
@@ -609,6 +620,13 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
         pending.append((identity, row, conditions, previous))
 
     split_rows = {s: d["rows"] for s, d in source["splits"].items()}
+    groups = Counter(source["bundles"].values())
+    for split, span in spans.items():
+        summary = source["splits"].get(split, {})
+        calendar = dict(first=span[0], last=span[1], groups=groups[split],
+                        challenge=challenges[split], core=counts[split] - challenges[split])
+        if any(summary[key] != value for key, value in calendar.items() if key in summary):
+            raise ValueError("unexpected frozen eligibility mask split")
     if (dates or seen != source["bundles"].keys() or index != source["rows"]
             or any(type(v) is not int or v < 0 for v in (source["rows"], *split_rows.values()))
             or counts != Counter(split_rows)):
@@ -626,11 +644,11 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
         else:
             x, link = _field(row, spec.covariate), row.fields.get("sweep_position")
         provenance = ("v2.0", source["raw_set_sha256"], transform, identity, link)
-        row_id = canonical_semantic_hash(provenance)
+        row_id = canonical_semantic_hash(("v2_row", *identity))
         record = models.ExactRecord(row_id, client, x, _field(row, spec.response), conditions,
                                     project_id=rank, split=split, evidence_view_id=panel.K0_C0_WITNESS_VIEW,
                                     covariate_unit=spec.covariate_unit, response_unit=spec.response_unit,
-                                    transform_digest=row_id)
+                                    transform_digest=canonical_semantic_hash(provenance))
         projection.append((provenance, record))
     return projection
 
@@ -746,8 +764,16 @@ def _prepare_plans(run):
         inventory = formal.formal_inventory(b, goals, session)
         joins = []
         proofs = _Plan(inventory, formal.plan_v2_formal_pairs(inventory, session, audit=joins),
-                       formal.formal_transitions(b, goals), tuple(joins))
+                       formal.formal_transitions(b, goals, session), tuple(joins))
         yield physical, proofs, session
+
+
+def canonical_pair_key(pair):
+    """Use the same causal order for plan commitment, witness search and settlement."""
+    a, b = pair.source, pair.target
+    return (a.origin.stream_kind != "unmodified", a.origin.group, a.origin.split,
+            a.key, b.key, pair.rule, a.origin.client, b.origin.client,
+            a.origin.bundle_id, b.origin.bundle_id)
 
 
 def _commitment(plan):
@@ -755,7 +781,8 @@ def _commitment(plan):
     candidates = [d.wire() if isinstance(d, _PhysicalDemand) else d for d in plan.inventory]
     positions = {id(d): i for i, d in enumerate(plan.inventory)}
     joins = [dict(source=positions[id(p.source)], target=positions[id(p.target)],
-                  rule=p.rule, proof=getattr(p, "proof", None)) for p in plan.pairs]
+                  rule=p.rule, proof=getattr(p, "proof", None))
+             for p in sorted(plan.pairs, key=canonical_pair_key)]
     return semantic(dict(inventory=candidates, pair_plan=joins, transitions=plan.transitions,
                          joinable_candidates=plan.joins))
 
@@ -770,7 +797,7 @@ class _Custodian:
         self.sequence = 0
         self.log = None
         self.hasher = sha256()
-        self.settled_targets: set[tuple[str, str, str] | tuple[str, str, str, str]] = set()
+        self.settled_targets: set[tuple[str, str]] = set()
         self.ledgers = {}
         self.release_current = None
 
@@ -829,12 +856,6 @@ class _Custodian:
         self.sync()
 
 
-def _settlement_keys(demand):
-    origin = demand.origin
-    return {(origin.group, origin.client, demand.key),
-            (origin.group, origin.split, origin.stream_kind, demand.key)}
-
-
 def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None):
     """The target lookup can only follow a durable, live source settlement."""
     a, b = pair.source, pair.target
@@ -853,8 +874,9 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
     settled = run.write("source_settled", order=i, denial=denial, witness=witness,
                         source_origin=a.origin, source_semantic_key=a.key)
     run.sync()
-    run.settled_targets.update(_settlement_keys(a))
-    known = not run.settled_targets.isdisjoint(_settlement_keys(b))
+    run.settled_targets.add((a.origin.group, a.key))
+    target = (b.origin.group, b.key)
+    known = target in run.settled_targets
     lookup = run.write("target_lookup", order=i, source_settled_seq=settled,
                        target_origin=b.origin, target_semantic_key=b.key,
                        rejection_reason="TARGET_ALREADY_SETTLED" if known else None)
@@ -867,18 +889,28 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
         receipt = formal.v2_formal_target_exclusion(
             pair, state, denial.receipt_id, witness, session, run.digest)
         target_id = maps.claim_id(b.claim)
+    dependencies = ((denial.receipt_id, state.evidence[0].version),
+                    *((f"claim:{c.claim_id}", c.claim_version) for c in state.claims))
     if (receipt is None or receipt.claim_id != target_id or not receipt.verified
             or receipt.status != EvidenceStatus.T_MINUS_C0 or not receipt.neg_rechecked
             or not receipt.translation_checked or not receipt.entailment_checked
-            or receipt.dependencies != ((denial.receipt_id, state.evidence[0].version),)):
+            or receipt.dependencies != dependencies):
         raise ValueError("contravariant replay failed")
+    # The receipt settles the target. Strictness only governs offline credit.
+    run.settled_targets.add(target)
+    if records is None:
+        verified, proposition, proof = formal.certify_instantiated_nonreversibility(pair, session)
+        run.write("instantiated_properness", order=i, receipt=receipt, sep_prop=proposition,
+                  witness_proof=proof, verified=verified,
+                  rejection_reason=None if verified else "UNPROVED_INSTANTIATED_PROPERNESS")
+        if not verified:
+            return
     row = ledger.add(
         source_origin=a.origin, target_origin=b.origin, source_semantic_key=a.key, target_semantic_key=b.key,
         demand_ladder_key=ladder, rule_kind=pair.rule, derivation_trace=(a.trace, b.trace),
         source_settled_seq=settled, target_lookup_seq=lookup,
         witness_digest=(canonical_semantic_hash(witness) if records is not None
                         else formal.witness_digest(a, witness)))
-    run.settled_targets.update(_settlement_keys(b))
     run.write("origin_ledger", order=i, incidence=row, receipt=receipt)
 
 
@@ -907,7 +939,7 @@ def _evaluate_a(run, plan):
             reserved[key].append(value)
 
     cached = {}
-    for i, pair in enumerate(plan.pairs):
+    for i, pair in enumerate(sorted(plan.pairs, key=canonical_pair_key)):
         a = pair.source
         if not pair.mapping.verify():
             raise ValueError("committed physical map no longer verifies")
@@ -961,7 +993,7 @@ def _evaluate_b(run, plan, session):
         accounting[key]["candidates"] = count
     for join in plan.joins:
         accounting[join["family"], join["rule_kind"]]["joinable_pairs"] += 1
-    for i, pair in enumerate(plan.pairs):
+    for i, pair in enumerate(sorted(plan.pairs, key=canonical_pair_key)):
         counts = accounting[pair.source.origin.group, pair.rule]
         counts["accepted_maps"] += 1
         if not formal.verify_structural_properness(pair.mapping, session)[0]:

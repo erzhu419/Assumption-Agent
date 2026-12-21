@@ -17,12 +17,14 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
+from datetime import date
 from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
 from itertools import groupby
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from types import MappingProxyType
 from zipfile import ZipFile
 
@@ -45,11 +47,13 @@ def authoritative_custody_dir() -> Path:
 DEFAULT_V2_CUSTODY_DIR = authoritative_custody_dir()
 LOCK_FILE = "k0_v2_census_oneshot.lock"
 MANIFEST_FILE = "k0_v2_frozen_panel_manifest.json"
+ELIGIBILITY_MASKS_FILE = "k0_v2_eligibility_masks.json"
+_CALENDAR_RANKS = ("7", "8", "R1")
 POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "34e8e841f4d0857e7ac5b1aa7f5e5946d9909e0f1c9ceeea8581ea73682e60f1"
+SPEC_SHA256 = "8d5d53d916d67565509b212c9b1ed5ac21fa6db99730ad6fe78d6dd1edefffa8"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -213,17 +217,13 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
         rank, split, j = b["group"], b["split"], b["j"]
         source = arena_a["sources"][rank]
         spec = ARENA_A_V2_SPECS[rank]
-        archive_hashes = sorted(asset["receipt"]["sha256"] for asset in source["assets"])
-        if not archive_hashes or not all(re.fullmatch("[0-9a-f]{64}", h) for h in archive_hashes):
-            raise ValueError("missing frozen raw archive digest")
-        scope = dict(project_rank=rank, split=split, raw_archive_sha256s=archive_hashes,
-                     view=CONFIRMATION_STAT_VIEW, order="client_id, unit_id, parser_row_index",
-                     excluded_clients=sorted(c for g, c in excluded if g == rank),
-                     stride=2 if rank in _LAGGED else 1)
-        eligible = blocks[rank, split]
+        stride = 2 if rank in _LAGGED else 1
+        scope = dict(project_rank=rank, split=split, view=CONFIRMATION_STAT_VIEW,
+                     order="unit_id, parser_row_index", stride=stride)
+        eligible = sorted(blocks[rank, split], key=lambda block: block[0][3:])
         selected = eligible[:n]
-        ids = [_digest((scope, block)) for block in selected]
-        tape = _digest((PROTOCOL_VERSION, j, b["id"], archive_hashes, selected))
+        ids = [_digest((PROTOCOL_VERSION, scope, block)) for block in selected]
+        tape = _digest((PROTOCOL_VERSION, "k0_v2_without_replacement", j, b["id"], selected))
         order = ids.copy()
         random.Random(tape).shuffle(order)
         roles = (["HISTORY_BUFFER_ONLY", "SCORED"] if rank in _LAGGED else ["SCORED"])
@@ -335,27 +335,41 @@ def _document(path, expected):
     return raw.decode("utf-8")
 
 
-def _require_statement(text, key, value):
-    # A conflicting second assignment must never be hidden by a later approval.
-    assignments = re.findall(rf"(?m)^[ \t]*{key}[ \t]*=[ \t]*(.*)$", text)
-    if [v.strip() for v in assignments] != [value]:
-        raise ValueError(f"missing or contradictory {key}")
-
-
-def _require_binding(text, key, values, *, explicit=False):
-    if not any(re.search(rf"(?<![0-9a-zA-Z]){value}(?![0-9a-zA-Z])", text) for value in values):
-        raise ValueError(f"missing {key} binding")
-    bindings = re.findall(rf"(?im)^[ \t]*`?{key}`?[ \t]*[=:][ \t]*(\S+)", text)
-    if (explicit and len(bindings) != 1) or any(value.strip("`") not in values for value in bindings):
-        raise ValueError(f"missing or contradictory {key} binding")
+def _require_directives(text, expected, result_keys):
+    """Scan even inline contradictions. Only complete assignment lines authorize a release."""
+    names = {key.casefold(): key for key in expected}
+    assignment = re.compile(rf"\b((?ai:{'|'.join(expected)}))\s*([=:—–])\s*(\S*)")
+    # Preserve word boundaries around Markdown and scan across soft line breaks.
+    plain = text.replace("**", " ").replace("`", " ")
+    for match in assignment.finditer(plain):
+        key = names[match[1].casefold()]
+        if match[3].rstrip(".,;)]") != expected[key]:
+            raise ValueError(f"contradictory {key}")
+    bindings, block = set(), set()
+    complete = False
+    for line in plain.splitlines():
+        field = assignment.fullmatch(re.sub(r"^[-+*]\s+", "", line.strip()))
+        if not field or field[2] not in ("=", ":"):
+            block.clear()
+            continue
+        key = names[field[1].casefold()]
+        if field[3] != expected[key]:
+            block.clear()
+            continue
+        if key not in result_keys:
+            bindings.add(key)
+        elif field[2] == "=" and field[1] == key:
+            block.add(key)
+            if block == result_keys:
+                complete = True
+    if not complete or bindings != expected.keys() - result_keys:
+        raise ValueError("missing release result block or explicit binding")
 
 
 def _authenticate_documents(record):
     report = _document(record.tier1_report_path, record.tier1_report_sha256)
-    for key in ("P0_COUNT", "P1_COUNT", "P2_COUNT"):
-        _require_statement(report, key, "0")
-    _require_statement(report, "VERDICT", "APPROVE_FOR_TIER2_TURN6")
-    _require_binding(report, "git_head", (record.git_head, record.git_head[:9]))
+    result = dict(P0_COUNT="0", P1_COUNT="0", P2_COUNT="0", VERDICT="APPROVE_FOR_TIER2_TURN6")
+    _require_directives(report, dict(result, git_head=record.git_head), set(result))
     pid = record.tier1_audit_pid
     if type(pid) is not int or pid <= 1:
         raise ValueError("invalid audit process")
@@ -367,9 +381,8 @@ def _authenticate_documents(record):
     else:
         raise ValueError("audit is still active")
     ruling = _document(record.tier2_ruling_path, record.tier2_ruling_sha256)
-    _require_statement(ruling, "K0_V2_PRODUCTION_CENSUS", "GO")
-    _require_binding(ruling, "git_head", (record.git_head,), explicit=True)
-    _require_binding(ruling, "manifest_sha256", (record.manifest_sha256,), explicit=True)
+    _require_directives(ruling, dict(K0_V2_PRODUCTION_CENSUS="GO", git_head=record.git_head,
+                                     manifest_sha256=record.manifest_sha256), {"K0_V2_PRODUCTION_CENSUS"})
 
 
 def _release_snapshot(path, fd=None):
@@ -405,7 +418,111 @@ def verify_release_authorization(path, git_head, manifest_sha256, tier1_report_s
         git_head, manifest_sha256, tier1_report_sha256)
 
 
-def _build():
+def _eligibility_payload(arena_a, masks, screening_digest):
+    """Bind only the three screened calendar projections and their provenance."""
+    if not isinstance(masks, dict) or masks.keys() != set(_CALENDAR_RANKS):
+        raise ValueError("invalid eligibility mask ranks")
+    archives = {}
+    for rank, mask in masks.items():
+        source = arena_a["sources"][rank]
+        receipts = [asset["receipt"] for asset in source["assets"]]
+        archives[rank] = {r["url"]: r["sha256"] for r in receipts}
+        if (not receipts or len(archives[rank]) != len(receipts)
+                or not all(re.fullmatch("[0-9a-f]{64}", r["sha256"]) for r in receipts)):
+            raise ValueError("invalid eligibility archive receipts")
+        if not isinstance(mask, dict) or not mask or len(mask) != source["units"]:
+            raise ValueError("invalid eligibility mask units")
+        for unit, days in mask.items():
+            if (not unit or not isinstance(days, list) or not days
+                    or days != sorted(set(days))
+                    or any(date.fromisoformat(d).isoformat() != d for d in days)):
+                raise ValueError("invalid eligibility day")
+        rows = sum(map(len, mask.values()))
+        if rows != source["rows"] or rows != sum(s["rows"] for s in source["splits"].values()):
+            raise ValueError("eligibility mask count mismatch")
+    return dict(protocol_version=PROTOCOL_VERSION, source_screening_sha256=screening_digest,
+                raw_archive_sha256s=archives, masks=masks, masks_sha256=_digest(masks))
+
+
+def _admission_dates(input_root, rank, source):
+    """Replay one frozen K0-2 table inside the admission-only custodian."""
+    from .arena_a_parsers import parse_arena_a
+    from .k0_admission import _table_hash, assign_bundles
+    from .k0_v2_census import _assets, _target_day
+    from .run_k0_2_arena_a import _summarize
+
+    paths = {url: asset.path for url, asset in _assets(input_root, source).items()}
+    rows = tuple(parse_arena_a(rank, paths)["measurements"])
+    if _table_hash(rows) != source["table_sha256"] or len(rows) != source["rows"]:
+        raise ValueError("K0-2 admission table mismatch")
+    periods, mask = {}, defaultdict(list)
+    for row in rows:
+        day = _target_day(rank, row.fields)
+        mask[row.unit_id].append(day.isoformat())
+        period = day.year
+        if rank == "8":
+            period += day.month >= 10
+        elif rank == "R1":
+            period = day.year * 4 + (day.month - 1) // 3
+        first, last = periods.get(row.group_id, (period, period))
+        periods[row.group_id] = min(first, period), max(last, period)
+    bundles = assign_bundles(rank, periods, periods=periods)
+    summary = _summarize(rank, rows, bundles)
+    if any(summary[key] != source[key] for key in ("bundles", "splits", "rows", "units")):
+        raise ValueError("K0-2 admission split mismatch")
+    return {unit: sorted(days) for unit, days in mask.items()}
+
+
+def export_k0_2_eligibility_masks(input_root=INPUT_ROOT, output_path=ROOT / ELIGIBILITY_MASKS_FILE,
+                                 *, screening=None):
+    """Admission only. This is the sole response-reading path for calendar exclusions."""
+    input_root, output_path = Path(input_root), Path(output_path)
+    if os.path.lexists(output_path):
+        raise FileExistsError(output_path)
+    if screening is None:
+        digest = prior._INPUTS[prior._A]
+        screening = json.loads(prior._pinned(input_root / prior._A, digest))
+        for name, key in (("arena_a_parsers", "parser"), ("k0_admission", "admission"),
+                          ("run_k0_2_arena_a", "runner")):
+            prior._pinned(Path(__file__).with_name(name + ".py"), screening[key + "_sha256"])
+    else:
+        # An injected screening owns its canonical digest, never the production pin.
+        digest = _digest(screening)
+    masks = {rank: _admission_dates(input_root, rank, screening["sources"][rank])
+             for rank in _CALENDAR_RANKS}
+    payload = _eligibility_payload(screening, masks, digest)
+    output_path.parent.mkdir(mode=0o700, exist_ok=True)
+    directory = os.open(output_path.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        # Publish a fully durable inode with an atomic, exclusive hard link.
+        with NamedTemporaryFile(dir=output_path.parent) as temporary:
+            os.fchmod(temporary.fileno(), 0o600)
+            temporary.write(canonical_json(payload))
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            os.link(temporary.name, output_path.name, dst_dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return payload
+
+
+def load_v2_eligibility_masks(masks_path, arena_a):
+    """Verify a canonical admission export without reopening any response table."""
+    try:
+        with _open_regular(masks_path) as fd:
+            raw = _read_snapshot(fd, masks_path, 64 << 20)
+        payload = json.loads(raw, object_pairs_hook=_unique_fields)
+        digest = arena_a.get("source_screening_sha256") or _digest(arena_a)
+        expected = _eligibility_payload(arena_a, payload["masks"], digest)
+        if raw != canonical_json(expected):
+            raise ValueError("eligibility mask authentication failed")
+        return expected
+    except (OSError, KeyError, TypeError, ValueError, RecursionError) as error:
+        raise ValueError("missing or invalid frozen eligibility mask") from error
+
+
+def _build(root=ROOT, eligibility_masks_path=None):
     """Replay the immutable admission and deterministic assignments without a census."""
     from .k0_v2_census import _row_identities, enumerator_spec
 
@@ -420,6 +537,13 @@ def _build():
                       ("run_k0_2_arena_a", "runner")):
         if closure[f"hegel_dual/stage0/{name}.py"] != a[f"{key}_sha256"]:
             raise ValueError("admission implementation changed")
+    if eligibility_masks_path is None:
+        eligibility_masks_path = Path(root) / ELIGIBILITY_MASKS_FILE
+    # _screenings authenticates the original file before enriching its metadata.
+    a["source_screening_sha256"] = prior._INPUTS[prior._A]
+    payload = load_v2_eligibility_masks(eligibility_masks_path, a)
+    for rank, mask in payload["masks"].items():
+        a["sources"][rank].update(eligible_dates=mask, eligible_dates_sha256=_digest(mask))
     prior._assign("A", a)
     prior._assign("B", b)
     archive = prior._pinned(INPUT_ROOT / b["archive"], b["archive_sha256"])
@@ -439,6 +563,7 @@ def _build():
     audit = compute_v2_power_plan(arena_a=a, rows=rows, lag_predecessors=predecessors)
     manifest = dict(
         protocol_version=PROTOCOL_VERSION, git_head=head, code_closure_sha256=closure,
+        eligibility_masks_sha256=_digest(payload),
         protocol_sha256={**prior._PROTOCOL, PROTOCOL_VERSION: SPEC_SHA256},
         inputs_sha256=dict(prior._INPUTS), arena_a=a, arena_b=b, enumerator=enumerator_spec(),
         evidence_views=audit["evidence_views"], cost_plan=audit["cost_plan"],
@@ -463,7 +588,7 @@ def freeze_v2_panel_manifest(root=ROOT) -> dict:
         files = (POWER_FILE, MANIFEST_FILE, LOCK_FILE, REPORT_FILE, AUDITOR_FILE)
         if any(os.path.lexists(root / f) for f in files):
             raise FileExistsError("panel or census already exists")
-        manifest = _build()
+        manifest = _build(root)
         if not os.path.samestat(os.fstat(directory), root.lstat()):
             raise ValueError("panel directory replaced")
         prior._publish(directory, POWER_FILE, manifest["power_audit"])
@@ -478,7 +603,7 @@ def verify_v2_panel_manifest(root=ROOT) -> dict:
     """Compare both exact files against an independent replay, including the Git closure."""
     root = Path(root)
     serialized = (root / MANIFEST_FILE).read_bytes()
-    expected = _build()
+    expected = _build(root)
     if ((root / POWER_FILE).read_bytes() != canonical_json(expected["power_audit"])
             or serialized != canonical_json(expected)):
         raise ValueError("v2.0 panel or prospective power audit mismatch")
