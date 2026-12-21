@@ -32,6 +32,7 @@ DELAYS = (0., .25, .5, 1.)
 BASE = "base"
 _SENSOR_PERIOD = .02
 _FOLLOWER_DT = .05
+_FOLLOWER_CRUISE_MPS = 14.  # F08_REAR_SPEED in the CARLA fixtures
 # Treat roundoff at exact contact as contact, and at the required buffer
 # as equality. This does not expand or join the inverse speed components.
 _ROUND_OFF_M = 1.e-10
@@ -187,10 +188,15 @@ def continuous_gap_follower_min_gap(ego_x_samples, ego_v_samples, rear_gap0, rea
     approach = (v[:, 0], rear_gap0)
     gap = np.full(len(x), rear_gap0, float)
     target = np.full_like(gap, rear_v0)
+    # A slow or stopped follower can accelerate again. Each row must give
+    # the same replay in isolation and when batched with faster policies.
+    cruise = np.maximum(v.max(axis=1), max(rear_v0, _FOLLOWER_CRUISE_MPS))
     minimum = gap.copy()
     last = x.shape[1] - 1
     terminal = v[:, -1]
+    limit = 2. + terminal
     settled = np.zeros(len(x), bool)
+    nonclosing_ticks = np.zeros(len(x), int)
     # A stopped ego may still be closing with the follower for many ticks.
     # Fail closed on a non-settling tail instead of accepting a truncated run.
     for k in range(last + delay + 4096):
@@ -198,20 +204,23 @@ def continuous_gap_follower_min_gap(ego_x_samples, ego_v_samples, rear_gap0, rea
         speed, distance = history[0] if len(history) > delay else approach
         desired = speed + .5 * (distance - (2. + target))
         change = np.clip(desired - target, -follower_brake_mps2 * dt, 2. * dt)
-        target = np.clip(target + change, 0., rear_v0)
+        target = np.clip(target + change, 0., cruise)
+        if k >= last + delay:
+            # Small delays can approach equilibrium asymptotically. Remove
+            # roundoff at the limit, without skipping the nonclosing ticks.
+            converged = (np.abs(gap-limit) < 1.e-12) & (np.abs(target-terminal) < 1.e-12)
+            np.copyto(target, terminal, where=converged)
+            np.minimum(minimum, limit, out=minimum, where=converged & ~settled)
         advance = x[:, k+1] - x[:, k] if k < last else terminal * dt
         delta = advance - dt * target
         gap = gap + delta
         # Freeze each completed row independently of the other policies.
         np.minimum(minimum, gap, out=minimum, where=~settled)
-        if k + 1 >= last:
-            settled |= (target == 0.) | ((target <= terminal) & (delta >= 0.))
-            if k >= last + delay:
-                # With small delays the approach to equilibrium can be asymptotic.
-                limit = 2. + terminal
-                converged = (np.abs(gap-limit) < 1.e-12) & (np.abs(target-terminal) < 1.e-12)
-                minimum = np.where(converged & ~settled, np.minimum(minimum, limit), minimum)
-                settled |= converged
+        if k >= last:
+            # A momentary stop can precede acceleration on delayed samples.
+            nonclosing = (target <= terminal) & (delta >= 0.)
+            nonclosing_ticks = np.where(nonclosing, nonclosing_ticks + 1, 0)
+            settled |= nonclosing_ticks >= delay + 2
             if settled.all():
                 break
     else:
@@ -771,16 +780,14 @@ def _backward_rear(scene, p, r, x, v, evidence_age=None):
     return worst
 
 
-def committed_rear_gap(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
-                       initial_accel: float, evidence_age: float | None = None,
-                       override_s: float | None = None) -> float:
+def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s):
     """Re-anchor the owned quintic at the measured state without restarting it.
 
     Recompute visibility from here without postponing the original emergency
-    override. Keep elapsed braking evidence and the original profile duration.
+    override. Keep the original profile duration.
     """
-    if not 0. < elapsed_s < scene.T or scene.rear is None:
-        return -inf
+    if not 0. < elapsed_s < scene.T:
+        return None
     p = _profiles((GRID[0], contract), (0.,), scene.T, 0., None)
     p = replace(p, start=p.start - elapsed_s)
     u = min(1., elapsed_s / p.duration[1])
@@ -796,11 +803,46 @@ def committed_rear_gap(scene: SceneGeometry, contract: PreventiveContract, elaps
     if override_s is not None:
         switch = min(switch, max(0., override_s - elapsed_s))
     if not isfinite(switch):
-        return -inf
+        return None
     r = np.full_like(p.dv, switch)
     x, v = _prefix(ego, suffix.T, p.start, p.duration, p.dv, r)
     if v[1] < 0.:
+        return None
+    return suffix, p, r, x, v
+
+
+def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
+                            initial_accel: float, initial_y: float,
+                            override_s: float | None = None) -> bool | None:
+    """Sweep the owned suffix through current front geometry and benign solids."""
+    profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s)
+    if profile is None:
+        return None
+    suffix, p, r, x, v = profile
+    # Cover both the measured offset and the absolute reference still tracked
+    # by the controller, even if the lateral motion has lagged the quintic.
+    if contract.lateral:
+        offset = .5 * (initial_y - suffix.ego.y0)
+        ego = replace(suffix.ego, y0=suffix.ego.y0 + offset,
+                      pos_margin_y=suffix.ego.pos_margin_y + abs(offset))
+        suffix = replace(suffix, ego=ego)
+    windows = _front_windows(suffix, p)
+    margin, _ = _backward_front(suffix, p, r, x, v, windows)
+    solid_hit = _benign_hits(suffix, p, windows, lambda idx, t: _prefix(
+        suffix.ego, suffix.T, p.start[idx], p.duration[idx], p.dv[idx], t)[0])
+    return bool(margin[1] <= _ROUND_OFF_M or solid_hit[1])
+
+
+def committed_rear_gap(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
+                       initial_accel: float, evidence_age: float | None = None,
+                       override_s: float | None = None) -> float:
+    """Evaluate delayed followers against the measured remaining profile."""
+    if scene.rear is None:
         return -inf
+    profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s)
+    if profile is None:
+        return -inf
+    suffix, p, r, x, v = profile
     return min(float(_backward_rear(replace(suffix, rear=rear), p, r, x, v, evidence_age)[1])
                for rear in (scene.rear, *scene.additional_rears))
 

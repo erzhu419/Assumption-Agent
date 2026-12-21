@@ -46,6 +46,16 @@ def _official_bytes(source):
     return data.encode("utf-8") if isinstance(data, str) else data
 
 
+def _route_identity(document):
+    """Ignore XML spelling and route order, preserving ordered points within a route."""
+    towns = parse_official_route_xml(BytesIO(document))
+    normalized = {
+        town: sorted(tuple((x or 0., y or 0.) for x, y in route) for route in routes)
+        for town, routes in towns.items()
+    }
+    return make_packet_digest(normalized), sum(map(len, towns.values()))
+
+
 def _firewall(official_xmls, *, allow_synthetic_xml=False):
     sources = tuple(official_xmls)
     if len(sources) != 2:
@@ -55,15 +65,16 @@ def _firewall(official_xmls, *, allow_synthetic_xml=False):
     documents = tuple(_official_bytes(source) for source in sources)
     if not allow_synthetic_xml and len({sha256(data).digest() for data in documents}) != 2:
         raise ValueError("expected two distinct official XML SHA-256 digests")
-    firewall = OfficialFirewall([BytesIO(data) for data in documents], min_clearance_m=150.)
     if not allow_synthetic_xml:
+        identities, counts = zip(*map(_route_identity, documents))
+        if len(set(identities)) != 2:
+            raise ValueError("expected two distinct official XML parsed-route digests")
         # One source must cover Bench2Drive220, with a separate multi-route
         # validation set. Count parsed routes, independent of XML file order.
-        first = sum(map(len, parse_official_route_xml(BytesIO(documents[0])).values()))
-        total = sum(map(len, firewall.routes.values()))
-        smaller, larger = sorted((first, total - first))
+        smaller, larger = sorted(counts)
         if smaller < 2 or larger < 220:
             raise ValueError("implausible official route counts for Bench2Drive220 and validation")
+    firewall = OfficialFirewall([BytesIO(data) for data in documents], min_clearance_m=150.)
     return firewall, make_packet_digest(dict(firewall.routes))
 
 

@@ -58,26 +58,29 @@ def _check_annotation_split(value):
             _check_annotation_split(nested)
 
 
-BVID_PATTERN = re.compile(r"BV[A-Za-z0-9]{10}(?![A-Za-z0-9])")
+BVID_PATTERN = re.compile(r"BV[A-Za-z0-9]{10}")
 
 
 def physical_bvid(row):
     """G5a may store a case-sensitive BVID in a media or record name."""
-    for key in ("bvid", "BVID", "video_key", "clip_id", "episode", "record_id"):
+    for key in ("bvid", "BVID", "clip_id", "episode", "record_id", "media", "filename", "video_key"):
         match = BVID_PATTERN.search(str(row.get(key, "")))
         if match:
             return match[0]
     return None
 
 
-def _video_id(value):
-    if value is None:
-        return None
-    if type(value) not in (str, int) or not str(value).strip():
-        raise ValueError("invalid video identity")
-    value = str(value).strip()
-    match = re.fullmatch(r"(?:ep(?:isode)?[:_-]?)?(\d+)", value, re.I)
-    return int(match[1]) if match else value
+def physical_episode(row):
+    """Parse the episode number from an integer, a legacy key or a media basename."""
+    for field in ("ep", "episode", "video_key", "filename", "media", "clip_id", "bvid", "BVID"):
+        value = row.get(field)
+        if type(value) not in (str, int) or not str(value).strip():
+            continue
+        name = re.split(r"[/\\]", str(value).strip())[-1]
+        match = re.match(r"^(?:ep(?:isode)?[:_-]?)?(\d+)(?:\D|$)", name, re.I)
+        if match:
+            return int(match[1])
+    return None
 
 
 def physical_video_keys(rows):
@@ -88,18 +91,8 @@ def physical_video_keys(rows):
     """
     videos, aliases = [], {}
     for row in rows:
-        ep = _video_id(row.get("ep", row.get("episode")))
-        if isinstance(ep, str):
-            # Older panels may contain media names such as 0001_BV... .
-            match = re.match(r"^(?:ep(?:isode)?[:_-]?)?(\d+)(?:\D|$)", ep, re.I)
-            if match:
-                ep = int(match[1])
-        key = _video_id(row.get("video_key"))
-        if ep is None and isinstance(key, int):
-            ep = key
-        bvid = physical_bvid(row) or _video_id(row.get("bvid"))
-        if bvid is None and isinstance(key, str):
-            bvid = key
+        ep = physical_episode(row)
+        bvid = physical_bvid(row)
         if bvid is not None and ep is not None:
             aliases.setdefault(ep, set()).add(bvid)
         videos.append((ep, bvid))
@@ -108,7 +101,8 @@ def physical_video_keys(rows):
         ids = aliases.get(ep, ())
         if bvid is None and len(ids) > 1:
             raise ValueError(f"ambiguous episode {ep}: BVID required")
-        keys.append(bvid if bvid is not None else next(iter(ids), ep))
+        fallback = f"ep:{ep}" if ep is not None else None
+        keys.append(bvid if bvid is not None else next(iter(ids), fallback))
     return keys
 
 
@@ -119,7 +113,7 @@ def physical_window(video_key, t_decision):
 
 
 def lineage_roots(rows):
-    """Return the smallest split group per connected component, before splitting.
+    """Audit lineage on a frozen panel and group linked observations for synthesis.
 
     A video is indivisible. This includes every pair of overlapping windows
     [t - 1.5, t + 3.5] (decision times less than 5 seconds apart), even when
@@ -144,7 +138,9 @@ def lineage_roots(rows):
             raise ValueError("invalid partition root")
         for key in ("split_group", "partition_root", "event_id", "record_id", "pair_id",
                     "control_id", "window_id", "proposer_id", "detection_key",
-                    "repost_component", "repost_component_id", "video_key", "video"):
+                    "repost_component", "repost_component_id", "video_key", "video", "episode"):
+            if key == "episode" and video is not None:
+                continue  # Different uploads can share an episode number.
             value = video if key == "video" else row.get(key)
             if value is None:
                 continue

@@ -248,33 +248,41 @@ def evaluate_dev_promotion(
                            frozenset(e.root_id for e in b0.values()))
 
 
+@dataclass(frozen=True, slots=True)
+class EngineeringScreenEntry:
+    status: PromotionStatus
+    policy_digest: str | None = None
+
+
 def evaluate_engineering_screen(
     dev_entry: DualLedgerEntry, selection_outcomes: Iterable[DevEpisodeOutcome],
     confirmation_outcomes: Iterable[DevEpisodeOutcome], b0_confirm: Iterable[DevEpisodeOutcome],
     b5_confirm: Iterable[DevEpisodeOutcome], *, min_b5_retention: float = .70,
-    eps_n: float = .05, eps_r: float = .05,
-) -> PromotionStatus:
+    eps_n: float = .05, eps_r: float = .05, policy_digest: str | None = None,
+) -> EngineeringScreenEntry:
     """Screen an admitted policy on separate selection and confirmation roots.
 
     Selection must cover E/N/R. On the five-regime confirmation panel require
     a positive observed E improvement, bounded N/R burden and B5 retention
-    within each regime with rescues. Release still requires independent inference.
+    within each regime with rescues. A screen without a frozen policy digest
+    is diagnostic only and cannot authorize release.
     """
     if (not _nonnegative(min_b5_retention) or not .70 <= min_b5_retention <= 1
             or not _nonnegative(eps_n) or not _nonnegative(eps_r)):
         raise ValueError("invalid engineering screen tolerances")
+    rejected = EngineeringScreenEntry(PromotionStatus.REJECTED, policy_digest)
     if (type(dev_entry) is not DualLedgerEntry
             or dev_entry.status is not PromotionStatus.ADMITTED_FOR_DEV
             or dev_entry.failed_gates or not dev_entry.support_ok
             or not dev_entry.panel_complete or not dev_entry.root_ids):
-        return PromotionStatus.REJECTED
+        return rejected
     try:
         selection = _index(selection_outcomes)
         b0 = _index(b0_confirm)
         candidate = _paired_index(b0, confirmation_outcomes)
         b5 = _paired_index(b0, b5_confirm)
     except ValueError:
-        return PromotionStatus.REJECTED
+        return rejected
     selected = {e.root_id for e in selection.values()}
     confirmed = {e.root_id for e in b0.values()}
     if (dev_entry.root_ids & (selected | confirmed) or selected & confirmed
@@ -282,32 +290,32 @@ def evaluate_engineering_screen(
             or {e.regime for e in b0.values()} != set(REGIMES)
             or any(not e.verified for arm in (selection, b0, candidate, b5) for e in arm.values())
             or any(e.protected_harm for arm in (selection, candidate) for e in arm.values())):
-        return PromotionStatus.REJECTED
+        return rejected
 
     ledger = _compare(b0, candidate)
     rescues = _compare(b0, b5).wins
     if ledger.protected_harms or ledger.d_e <= 0 or not rescues:
-        return PromotionStatus.REJECTED
+        return rejected
     for regime in REGIMES:
         ids = {key for key in rescues if b0[key].regime == regime}
         if ids and len(ids & ledger.wins) / len(ids) < min_b5_retention:
-            return PromotionStatus.REJECTED
+            return rejected
     for regime, limit in (("N", eps_n), ("R", eps_r)):
         delta = _root_mean(candidate, lambda e: e.burden - b0[e.episode_id].burden, regime)
         if delta > limit:
-            return PromotionStatus.REJECTED
-    return PromotionStatus.PASSED_ENGINEERING_SCREEN
+            return rejected
+    return EngineeringScreenEntry(PromotionStatus.PASSED_ENGINEERING_SCREEN, policy_digest)
 
 
 def evaluate_release_certification(
-    screen_entry: PromotionStatus, certificate: CertificationVerdict,
+    screen_entry: EngineeringScreenEntry, certificate: CertificationVerdict,
 ) -> PromotionStatus:
-    """Require an approved independent verdict after engineering screening.
-
-    The caller pairs the screen status with its frozen policy's certificate.
-    """
-    if (screen_entry is not PromotionStatus.PASSED_ENGINEERING_SCREEN
+    """Require an approved independent verdict for the screened policy."""
+    if (type(screen_entry) is not EngineeringScreenEntry
+            or screen_entry.status is not PromotionStatus.PASSED_ENGINEERING_SCREEN
             or type(certificate) is not CertificationVerdict or certificate.approved is not True
+            or type(screen_entry.policy_digest) is not str or not screen_entry.policy_digest
+            or screen_entry.policy_digest != certificate.policy_digest
             or certificate.failed_gates != () or type(certificate.regime_reports) is not dict
             or set(certificate.regime_reports) != set(REGIMES)
             or type(certificate.exposure_bound) is not ExposureBoundResult

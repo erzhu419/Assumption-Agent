@@ -113,7 +113,11 @@ def _attach_narratives(rows, source, path, filename):
             if rid not in train:
                 continue
             for key, expected in zip(("split_group", "event_id"), train[rid]):
-                if item.get(key) != expected:
+                # Ground annotations may carry null lineage. The G5a ledger
+                # supplies the original record binding and must still agree.
+                if source == "g5a" and item.get(key) is None:
+                    raise ValueError(f"{source} missing {key}")
+                if item.get(key) is not None and item[key] != expected:
                     raise ValueError(f"{source} {key} disagrees with train panel")
             # The historical 1b split predates Gate 0A's video components.
             # It must never select records or become part of the evidence seal.
@@ -179,6 +183,12 @@ def _train_rows(args, panel):
         if key in frames:
             raise ValueError("duplicate train detection_key in causal cache")
         identity = ("record_id", "event_id", "split_group", "split", "video_key")
+        if item.get("video_key") is not None:
+            # Earlier caches stored integer episodes rather than ep:N.
+            video, = offline_synthesis.physical_video_keys([{"video_key": item["video_key"]}])
+            if video is None:
+                raise ValueError("invalid causal cache video_key")
+            item = dict(item, video_key=video)
         if not any(all(item[k] == row.get(k) for k in identity if k in item) for row in wanted[key]):
             raise ValueError("causal cache identity disagrees with train panel")
         if "t_decision" in item:

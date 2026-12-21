@@ -793,7 +793,7 @@ class PromotionTests(unittest.TestCase):
 
     def test_engineering_screen_requires_independent_complete_panels(self):
         panel = self.screen_panel()
-        self.assertEqual(evaluate_engineering_screen(**panel),
+        self.assertEqual(evaluate_engineering_screen(**panel).status,
                          PromotionStatus.PASSED_ENGINEERING_SCREEN)
         selection, candidate = panel["selection_outcomes"], panel["confirmation_outcomes"]
         for changes in (
@@ -811,7 +811,7 @@ class PromotionTests(unittest.TestCase):
                 dict(confirmation_outcomes=[replace(e, safe=e.regime != "N") for e in candidate]),
                 dict(confirmation_outcomes=[replace(e, burden=.06) for e in candidate])):
             with self.subTest(changes=changes.keys()):
-                self.assertEqual(evaluate_engineering_screen(**(panel | changes)),
+                self.assertEqual(evaluate_engineering_screen(**(panel | changes)).status,
                                  PromotionStatus.REJECTED)
 
     def test_engineering_screen_cannot_mask_lost_b5_rescues(self):
@@ -823,24 +823,28 @@ class PromotionTests(unittest.TestCase):
         panel["confirmation_outcomes"] = [*panel["confirmation_outcomes"], *extra,
                                           replace(tail, safe=False)]
         # Overall retention is 5/6, but the T rescue was lost.
-        self.assertEqual(evaluate_engineering_screen(**panel), PromotionStatus.REJECTED)
+        self.assertEqual(evaluate_engineering_screen(**panel).status, PromotionStatus.REJECTED)
         panel["confirmation_outcomes"][-1] = tail
-        self.assertEqual(evaluate_engineering_screen(**panel),
+        self.assertEqual(evaluate_engineering_screen(**panel).status,
                          PromotionStatus.PASSED_ENGINEERING_SCREEN)
 
-    def test_release_requires_the_screen_and_an_approved_independent_certificate(self):
-        screen = evaluate_engineering_screen(**self.screen_panel())
+    def release_panel(self):
         seal = PolicySeal("S", "1" * 40, tuple((name, EVIDENCE) for name in PARTS))
         coupled = EpisodeCouplingOutcome(True, True, 0, None, "applied_divergence")
         trials = [PairedEpisodeOutcome(f"{r}-{i}", f"release-{i}", r, r != "E",
                                        True, r == "E", coupled)
                   for r in REGIMES for i in range(60)]
-        limits = dict.fromkeys(REGIMES, .05)
+        return seal, trials, dict.fromkeys(REGIMES, .05)
+
+    def test_release_requires_the_screen_and_an_approved_independent_certificate(self):
+        seal, trials, limits = self.release_panel()
+        screen = evaluate_engineering_screen(**self.screen_panel(), policy_digest=seal.digest())
         certificate = certify_composed_policy(seal, trials, delta_by_regime=limits)
         self.assertTrue(certificate.approved, certificate.failed_gates)
         self.assertEqual(evaluate_release_certification(screen, certificate),
                          PromotionStatus.CERTIFIED_WITHIN_SCOPE)
-        for status in (PromotionStatus.ADMITTED_FOR_DEV, PromotionStatus.REJECTED):
+        for status in (PromotionStatus.ADMITTED_FOR_DEV, PromotionStatus.REJECTED,
+                       PromotionStatus.PASSED_ENGINEERING_SCREEN):
             self.assertEqual(evaluate_release_certification(status, certificate),
                              PromotionStatus.REJECTED)
         failed = certify_composed_policy(seal, [e for e in trials if e.regime != "T"],
@@ -849,6 +853,20 @@ class PromotionTests(unittest.TestCase):
         for invalid in (None, {"approved": True}, failed, replace(failed, approved=True),
                         replace(certificate, regime_reports={})):
             self.assertEqual(evaluate_release_certification(screen, invalid), PromotionStatus.REJECTED)
+
+    def test_release_rejects_unbound_screen_and_different_approved_policy(self):
+        seal, trials, limits = self.release_panel()
+        other = replace(seal, code_commit="2" * 40)
+        screen = evaluate_engineering_screen(**self.screen_panel(), policy_digest=seal.digest())
+        self.assertEqual(screen.policy_digest, seal.digest())
+        other_cert = certify_composed_policy(other, trials, delta_by_regime=limits)
+        self.assertTrue(other_cert.approved)
+        self.assertNotEqual(screen.policy_digest, other_cert.policy_digest)
+        self.assertEqual(evaluate_release_certification(screen, other_cert), PromotionStatus.REJECTED)
+        for unbound in (evaluate_engineering_screen(**self.screen_panel()),
+                        evaluate_engineering_screen(**self.screen_panel(), policy_digest="")):
+            self.assertEqual(unbound.status, PromotionStatus.PASSED_ENGINEERING_SCREEN)
+            self.assertEqual(evaluate_release_certification(unbound, other_cert), PromotionStatus.REJECTED)
 
     def test_aulc_uneven_budget(self):
         points = [(0., 0.), (2., 1.), (8., .5)]

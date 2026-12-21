@@ -25,7 +25,7 @@ from hegel_contingency.firewall import (
     OfficialFirewall, assert_no_forbidden_eval_path, parse_official_route_xml,
 )
 from hegel_contingency.ipc_protocol import SCHEMA_VERSION, WorkerProcessClient, encode_msg, make_step
-from hegel_contingency.lattice import GRID, build_nested_delay_library, recompute_reveal_time
+from hegel_contingency.lattice import GRID, Feasibility, build_nested_delay_library, recompute_reveal_time
 from hegel_contingency.locus_features import (
     B3ResidualModel, B3RuleSpec, temporal_features, track_s_history_to_frames,
 )
@@ -56,12 +56,12 @@ def load_runner():
 
 
 def step(i=0, *, gap=25., rear=None, hazard=None, hazard_y=0., hazard_speed=0.,
-         side=(), v=13., a=0., y=0., limit=13.):
+         side=(), v=13., a=0., y=0., limit=13., van_y=3.5):
     ego = dict(speed_mps=v, accel_mps2=a, yaw_rad=0., lateral_offset_m=y, speed_limit_mps=limit,
                curvature_inv_m=0., red_light_stop_dist_m=None)
     front, cues = [], []
     if gap is not None:
-        front.append(dict(kind="occluder", gap_m=gap, lateral_m=3.5-y, speed_mps=0.))
+        front.append(dict(kind="occluder", gap_m=gap, lateral_m=van_y-y, speed_mps=0.))
         if gap <= 30.:
             cues.append(dict(kind="occluder", score=1. - .4 * gap / 30.))
     if hazard is not None:
@@ -354,6 +354,62 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(a["selected_contract_id"], b["selected_contract_id"])
             self.assertEqual(b["parity_checked"], 97)
             self.assertEqual(b["false_safe"] + b["false_unsafe"] + b["parity_unresolved"], [])
+
+    def _tree_preparing_left(self, y=0.):
+        leaf = dict(mode="PREP", dv="ANY", lat="ANY", duration="ANY", gate="STANDARD")
+        tree = dict(schema="hegel-tree/1", library_version="v2", root=dict(leaf=leaf))
+        with patch.object(Path, "read_bytes", return_value=json.dumps(tree).encode()):
+            server = worker("HEGEL_TREE", library_version="v2", tree_json_path="tree.json",
+                            discover_prior_probe=True)
+        for tick in range(31):
+            row = drive(server, step(tick, y=y))
+        self.assertEqual((row["phase"], row["selected_contract_id"]), ("PREPARING", "dv3/y-0.4/full"))
+        self.assertLess(row["u_selected"]["steer"], 0.)
+        return server
+
+    def test_tree_vetoes_new_solid_during_preparation_and_commit(self):
+        for tick, y, actor in ((31, 0., None), (32, .1, 17.)):
+            with self.subTest(tick=tick):
+                server = self._tree_preparing_left(y)
+                if tick == 32:
+                    self.assertEqual(drive(server, step(31, y=y))["phase"], "COMMITTED")
+                row = drive(server, step(tick, y=y, van_y=y-2.1, gap=9., hazard=actor, hazard_y=1.2))
+                owned = server.executor._immediate["dv3/y-0.4/full"]
+                self.assertEqual(owned.status, Feasibility.PHYSICALLY_INFEASIBLE)
+                self.assertLess(owned.front_margin, 0.)
+                self.assertEqual(row["phase"], "PHYSICAL_FALLBACK")
+                self.assertIsNone(row["selected_contract_id"])
+                self.assertEqual(row["u_applied"]["steer"], 0.)
+                if actor is None:
+                    self.assertEqual(row["arbitration_reason"], "physical_veto")
+                else:
+                    # Even the base plan steers into the van. Keep the emergency brake.
+                    self.assertLess(row["u_base"]["steer"], 0.)
+                    self.assertEqual(row["u_applied"]["brake"], 1.)
+
+    def test_tree_rechecks_the_remaining_lateral_suffix(self):
+        # One second into the shift, the owned quintic sweeps the near van.
+        # Restarting from zero would reach it only after passing its far face.
+        for van_y, expected in ((-2.11, "PHYSICAL_FALLBACK"), (-3.5, "COMMITTED")):
+            with self.subTest(van_y=van_y):
+                server = self._tree_preparing_left()
+                self.assertEqual(drive(server, step(31))["phase"], "COMMITTED")
+                row = drive(server, step(50, v=14., gap=.5, van_y=van_y, hazard=17., hazard_y=1.2))
+                restarted = server.executor._immediate["dv3/y-0.4/full"]
+                self.assertEqual(restarted.status, Feasibility.FEASIBLE)
+                self.assertEqual(row["phase"], expected)
+                self.assertEqual(row["u_applied"]["steer"] == 0., expected == "PHYSICAL_FALLBACK")
+
+    def test_tree_does_not_repeat_an_almost_completed_shift(self):
+        server = self._tree_preparing_left()
+        self.assertEqual(drive(server, step(31))["phase"], "COMMITTED")
+        # At 2 s the owned profile has only 23 mm left. A new 400 mm shift
+        # from the measured position would hit the van on the left.
+        y = -.376832
+        row = drive(server, step(70, gap=9., y=y, van_y=y-2.1))
+        self.assertLess(server.executor._immediate["dv3/y-0.4/full"].front_margin, 0.)
+        self.assertEqual(row["phase"], "COMMITTED")
+        self.assertGreaterEqual(row["u_applied"]["steer"], 0.)
 
     def test_side_blockage_and_recovery_preemption(self):
         side = [dict(kind="vehicle", gap_m=1., speed_mps=13., lateral_m=-2.5)]

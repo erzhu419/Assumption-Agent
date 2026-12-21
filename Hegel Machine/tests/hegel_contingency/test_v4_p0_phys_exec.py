@@ -169,9 +169,9 @@ class PhysicsTests(unittest.TestCase):
         for v, van, vr, gap, index, expected in (
             (13., 25., 14., 18., 9, -5.49404819776),
             (17., 45., 18., 14., 25, -19.27666666667),
-            (17., 45., 14., 18., 25, -5.94666666667),
+            (17., 45., 14., 18., 25, -9.05467621424),
             (13., 25., 14., 24., 9, -6.03502),
-            (13., 25., 13., 18., 9, -5.16057375),
+            (13., 25., 13., 18., 9, -5.54700619555),
         ):
             with self.subTest(v=v, vr=vr, gap=gap):
                 msg = step(van=van, rear=gap, speed=v, vr=vr)
@@ -185,12 +185,36 @@ class PhysicsTests(unittest.TestCase):
                 self.assertNotIn(row.policy_id, build_nested_delay_library(scene, GRID_V2).pools[0.])
 
     def test_delayed_follower_uses_prior_and_continues_after_ego_stop(self):
-        # One delayed high-speed sample keeps the follower coasting for a tick.
+        # One delayed high-speed sample accelerates the follower for a tick.
         # Then it loses .25 m/s each tick, including after the last ego sample.
         args = ([0., 0.], [0., 0.], 1., 1., .05, 5.)
         self.assertAlmostEqual(continuous_gap_follower_min_gap(*args), 1. - .05*(.75+.5+.25))
         self.assertAlmostEqual(continuous_gap_follower_min_gap(*args, prior_history=[(2., 8.)]),
-                               1. - .05*(1.+.75+.5+.25))
+                               1. - .05*(1.1+.85+.6+.35+.1))
+
+    def test_stopped_follower_resumes_during_ego_acceleration_then_collides(self):
+        # Independent _GapFollower replay with 26 identical approach samples.
+        for gap, expected in ((4.185986, -1.20509971703), (4.186, -1.20510296875)):
+            with self.subTest(gap=gap):
+                rear = RearFollowerState(gap, 0., 5., 1.3, evidence_delay_fn="candidate_evidence",
+                                         prior_history=((3.9, gap),) * 26)
+                scene = SceneGeometry(KinematicEnvelope(v0=3.9, a0=3.),
+                                      CorridorObstacle(60., 61., -1., 1., 4.), rear)
+                row = self.parity(scene)[25]
+                self.assertEqual(row.contract_id, "dv0/y-0.4/early")
+                self.assertEqual((row.status, row.reason), (Feasibility.PHYSICALLY_INFEASIBLE, "rear"))
+                self.assertGreater(row.front_margin, 0.)
+                self.assertAlmostEqual(row.rear_gap, expected)
+                self.assertLess(row.rear_margin, 0.)
+                self.assertNotIn(row.policy_id, build_nested_delay_library(scene, GRID_V2).pools[0.])
+
+    def test_delayed_sample_can_restart_follower_after_both_have_stopped(self):
+        # Only the last queued observation calls for acceleration. A replay
+        # ending on either of the first two stationary ticks misses 5 mm.
+        history = [(0., 1.), (0., 1.), (3., 10.)]
+        gap = continuous_gap_follower_min_gap([0., 0.], [0., 0.], 1., 0., .15, 5.,
+                                             prior_history=history)
+        self.assertAlmostEqual(gap, 1. - .05 * .1)
 
     def test_negative_initial_acceleration_is_evidence_on_every_row(self):
         # Here the constant-rate bound is tighter than the proportional replay.

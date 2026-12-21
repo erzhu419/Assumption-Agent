@@ -30,7 +30,7 @@ from .ipc_protocol import SCHEMA_VERSION, decode_msg, encode_msg, validate_reque
 from .lattice import (
     BASE, GRID, GRID_V2, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary, OccluderBox,
     PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
-    committed_rear_gap, evaluate_backward_library,
+    committed_front_contact, committed_rear_gap, evaluate_backward_library,
 )
 from .locus_features import (
     B3ResidualModel, bind_front_history, extract_causal_locus_tensor, track_s_history_to_frames,
@@ -878,6 +878,22 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self.rear_feasible = row.rear_margin >= 0.
         return self.rear_feasible
 
+    def _front_solid_check(self, obs, scene, prep):
+        """Veto demonstrated front contact even when a different leaf now routes."""
+        if (not self.common_monitor or prep is None or scene is None
+                or self.machine.phase not in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)):
+            return True
+        elapsed = (obs.decision_ns - prep.start_ns) / 1e9
+        contact = committed_front_contact(scene, prep.contract, elapsed, prep.a0, prep.y0, prep.override_s)
+        if contact is not None:
+            return not contact
+        # An immediate row restarts the quintic. Only use it when the owned
+        # suffix could not be evaluated. Unresolved rows carry a sentinel -inf.
+        row = self._immediate.get(prep.contract.contract_id)
+        if row is None or row.status != Feasibility.PHYSICALLY_INFEASIBLE:
+            return True
+        return row.front_margin >= 0. and row.reason not in ("front", "occluder", "solid", "benign_solid")
+
     def evaluate(self, observation, base_plan, *, controller_memory_digest=None):
         obs = observation
         state = dict(schema=SCHEMA_VERSION, settings=self.settings_digest,
@@ -951,6 +967,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                         and not heuristic)
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
         rear_ok = self._rear_check(obs, scene, prep, ramp is not None)
+        front_ok = self._front_solid_check(obs, scene, prep)
         proposed = base_plan
         if ramp is not None:
             # Interpolate signed acceleration to avoid simultaneous throttle
@@ -981,7 +998,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         )
         if self.common_monitor and side and not _fresh(obs, "lidar"):
             side_ok = False
-        physical_ok = (rear_ok and side_ok) or (prep is None and ramp is None)
+        physical_ok = (rear_ok and front_ok and side_ok) or (prep is None and ramp is None)
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
         if self.tree:
@@ -996,8 +1013,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         elif phase == ManeuverPhase.RECOVERING:
             selected, reason = proposed, "recovery_handoff"
         elif phase == ManeuverPhase.PHYSICAL_FALLBACK:
-            reason = "rear_gap_reject" if not rear_ok else "side_blocked"
-            if abs(base_plan.steer) > 1e-3 and not self._side_clear(obs, base_plan.steer):
+            reason = "physical_veto" if not front_ok else "side_blocked"
+            if not rear_ok:
+                reason = "rear_gap_reject"
+            into_solid = not front_ok and base_plan.steer * prep.contract.lateral > 0.
+            if into_solid or (abs(base_plan.steer) > 1e-3 and not self._side_clear(obs, base_plan.steer)):
                 selected = replace(base_plan, steer=0.)
         elif not rear_ok:
             reason = "rear_gap_reject"

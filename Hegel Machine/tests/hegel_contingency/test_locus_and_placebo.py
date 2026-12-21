@@ -414,7 +414,7 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(all(round((t - 1.67) * 2, 9).is_integer() for t in quiet))
 
         # 4.1 - 1.6 rounds below 2.5 in binary floating point.
-        events = self.load([dict(self.record(i, i, p), clean_start=.1, clean_end=4.1)
+        events = self.load([dict(self.record(i, i + 1, p), clean_start=.1, clean_end=4.1)
                             for i, p in enumerate((3.6, .5))])
         with patch.object(self.cli, "write_json"):
             pair = self.cli.matched_panel(self.cli.parse_args([]), events)

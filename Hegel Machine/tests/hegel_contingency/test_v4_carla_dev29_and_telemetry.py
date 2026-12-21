@@ -188,6 +188,15 @@ class ManifestTests(unittest.TestCase):
             dev.build_manifest_v2([corridor(0)], official_xmls=[io.StringIO(tiny), io.StringIO("")],
                                   allow_synthetic_xml=True)
 
+    def test_duplicate_parsed_routes_cannot_stand_in_for_validation(self):
+        xml = official_xmls()[0].read()
+        routes = xml.removeprefix("<routes>").removesuffix("</routes>").split("</route>")[:-1]
+        reordered = "<routes>" + "".join(r + "</route>" for r in reversed(routes)) + "</routes>"
+        reordered = reordered.replace("Town06", "town6_Opt").replace('x="0"', 'x="-0.0"')
+        for kind, copy in (("whitespace", xml + "\n"), ("reordered", reordered)):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "distinct.*parsed-route"):
+                dev.build_manifest_v2([corridor(0)], official_xmls=(io.StringIO(xml), io.StringIO(copy)))
+
     def test_discovery_marks_overlapping_legacy_smoke(self):
         def candidates(road_map, extension_points):
             self.assertEqual(extension_points, 10)
@@ -655,7 +664,8 @@ class MatrixIntegrityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "discover_prior_probe is forbidden outside discover partition"):
                 matrix.main(["--partition", partition, "--discover-prior-probe"])
 
-    def test_missing_candidate_keeps_full_rescues_and_blocks_otherwise_approved_panel(self):
+    @staticmethod
+    def _rescue_panel(roots):
         from hegel_contingency.certification import REGIMES
         from hegel_contingency.receipts import EpisodeCouplingOutcome
         from hegel_contingency.seal import PARTS, PolicySeal
@@ -665,13 +675,17 @@ class MatrixIntegrityTests(unittest.TestCase):
         changed = EpisodeCouplingOutcome(True, True, 0, None, "applied_divergence")
         step = logged_tick("B0")["observation"]
         panels = {}
-        for i in range(100):
+        for i in roots:
             for regime in REGIMES:
                 hit = regime == "E"
                 base = dict(safe=not hit, rescue_eligible=hit, prefix=step, crossed=True,
                             contacts={"van"} if hit else set())
                 trial = dict(safe=True, coupling=changed, contacts=set())
                 panels[str(i), regime, "exogenous"] = dict(B0=base, B5=trial, G6=trial)
+        return panels, seals
+
+    def test_missing_candidate_keeps_full_rescues_and_blocks_otherwise_approved_panel(self):
+        panels, seals = self._rescue_panel(range(100))
         with patch.object(matrix, "_load_panels", return_value=(panels, seals, {}, [])), \
                 redirect_stdout(io.StringIO()):
             complete = matrix.aggregate_jsonl("full")
@@ -685,6 +699,63 @@ class MatrixIntegrityTests(unittest.TestCase):
         self.assertEqual(result["regime_reports"]["E"]["b5_rescues"], 100)
         self.assertEqual(result["b5_retention"], .99)
         self.assertIn("panel_incomplete", result["failed_gates"])
+
+    def test_missing_whole_cells_cannot_turn_60_of_120_rescues_into_an_approval(self):
+        panels, seals = self._rescue_panel(range(120))
+        expected_ids = ["/".join(k) for k in panels]
+        with patch.object(matrix, "_load_panels", return_value=(panels, seals, {}, [])), \
+                redirect_stdout(io.StringIO()):
+            full = matrix.aggregate_jsonl("full")["arms"]["G6"]["certification"]
+            self.assertTrue(full["approved"])
+            self.assertEqual(full["panel_b5_rescues"], 120)
+            for root in range(60):
+                del panels[str(root), "E", "exogenous"]
+            arm = matrix.aggregate_jsonl("dropped")["arms"]["G6"]
+            # Even if all remaining rescues are retained, none of the 60
+            # missing B0/B5 baselines can be assumed to have been observed.
+            report = arm["certification"]
+            self.assertEqual(report["panel_b5_rescues"], 60)
+            self.assertFalse(report["panel_complete"])
+            self.assertFalse(report["approved"])
+            self.assertEqual(report["failed_gates"], ["panel_incomplete"])
+            self.assertEqual(len(arm["missing_pairs"]), 60)
+            self.assertIn(dict(episode_id="0/E/exogenous", missing=["B0", "B5", "G6"]), arm["missing_pairs"])
+
+            for key in tuple(panels):
+                if int(key[0]) < 60:
+                    del panels[key]
+            arm = matrix.aggregate_jsonl("roots", expected_episode_ids=expected_ids)["arms"]["G6"]
+            self.assertEqual(len(arm["missing_pairs"]), 300)
+            self.assertFalse(arm["certification"]["approved"])
+
+    def test_aggregate_only_checks_wholly_missing_partition_roots_and_timing(self):
+        manifest = design()
+        roots = [r["root_id"] for r in matrix._partition_roots(manifest, "selection")]
+        panels, seals = self._rescue_panel(roots[:-1])
+        panels = {k: v for k, v in panels.items() if k[1] in ("E", "N")}
+        with TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), \
+                patch.object(matrix, "_load_panels", return_value=(panels, seals, {}, [])):
+            path, summary = Path(temp) / "sealed.json", Path(temp) / "summary.json"
+            dev.save_manifest_v2(path, manifest)
+            matrix.main(["--aggregate-only", "--in-jsonl", "subset.jsonl", "--summary-json", str(summary),
+                         "--manifest-v2", str(path), "--partition", "selection", "--regimes", "E,N",
+                         "--timing-twins"])
+            arm = json.loads(summary.read_text())["arms"]["G6"]
+            missing = {m["episode_id"] for m in arm["missing_pairs"]}
+            wanted = {"%s/%s/native" % (r, regime) for r in roots for regime in ("E", "N")}
+            wanted.update("%s/%s/exogenous" % (roots[-1], regime) for regime in ("E", "N"))
+            self.assertEqual(missing, wanted)
+            for report in arm["by_timing"].values():
+                self.assertFalse(report["panel_complete"])
+                self.assertFalse(report["approved"])
+                self.assertIn("panel_incomplete", report["failed_gates"])
+
+    def test_aggregate_rejects_wrong_manifest_root(self):
+        manifest = design(1)
+        root = matrix._partition_roots(manifest, "discover")[0]
+        row = dict(root_id=0, root=root, mechanism=root["mechanism"], run=dict(source_manifest_digest="wrong"))
+        with patch.object(matrix, "iter_jsonl", return_value=[row]), self.assertRaisesRegex(ValueError, "manifest"):
+            matrix.aggregate_jsonl("wrong", expected_manifest=manifest)
 
     def test_unsupported_leaf_preserves_guard_evidence_and_policy_seal(self):
         from hegel_contingency.seal import PARTS, PolicySeal

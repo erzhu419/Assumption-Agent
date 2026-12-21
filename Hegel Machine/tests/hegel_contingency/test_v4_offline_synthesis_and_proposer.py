@@ -74,7 +74,7 @@ class Gate0ATests(unittest.TestCase):
         self.assertIn("physical_grid_survivors | 5 ", report)
 
     def panel(self, end, *options):
-        records = [dict(record_id=str(i), event_id=str(i), split_group=str(i), episode=i,
+        records = [dict(record_id=str(i), event_id=str(i), split_group=str(i), episode=i + 1,
                         ego_front_traffic=True, clean_start=.1, clean_end=end, event_peak_sec=peak,
                         context=dict(lighting_prefix="day", scene_mechanism=i, hud_speed=10 * i))
                    for i, peak in enumerate((3.6, .5))]
@@ -121,18 +121,21 @@ class Gate0ATests(unittest.TestCase):
         self.assertEqual(baseline[1]["t_decision"], 1.6)
         # On a separate video a held-out peak cannot change any train match.
         with patch.object(gate, "_labeled_opportunities", wraps=gate._labeled_opportunities) as label:
-            self.assertEqual(match(case, quiet, event("9", 3, 1.2)), baseline)
+            self.assertEqual(match(case, quiet, event("9", 6, 1.2)), baseline)
             self.assertCountEqual([{e["split"] for e in c.args[0]} for c in label.call_args_list],
                                   [{"train"}, {"holdout"}])
-        # On the control's video the original 1.2 s peak would veto t=1.6.
-        # Both records must already be held out, even with a harmless peak.
+        # On the control's video both records remain in train. Only the
+        # overlapping peak can veto the t=1.6 quiet window.
         for peak in (1.2, .4):
             with patch.object(gate, "_labeled_opportunities", wraps=gate._labeled_opportunities) as label:
-                with self.assertRaisesRegex(ValueError, "no N2 matches"):
-                    match(case, quiet, dict(extra, event_peak_sec=peak))
+                if peak == 1.2:
+                    with self.assertRaisesRegex(ValueError, "no N2 matches"):
+                        match(case, quiet, extra)
+                else:
+                    self.assertEqual(len(match(case, quiet, dict(extra, event_peak_sec=peak))), 2)
                 self.assertEqual({e["record_id"]: e["split"] for call in label.call_args_list
                                   for e in call.args[0]},
-                                 {"case": "train", "donor": "holdout", "9": "holdout"})
+                                 {"case": "train", "donor": "train", "9": "train"})
         with self.assertRaisesRegex(ValueError, "^CROSS_PARTITION_VIDEO_LEAKAGE$"):
             list(gate._labeled_opportunities([dict(quiet, split="train"), dict(extra, split="holdout")]))
 
@@ -140,18 +143,116 @@ class Gate0ATests(unittest.TestCase):
         gate = self.gate
         events = [dict(record_id=str(i), split_group=root, event_id=eid, episode=ep,
                        ego_front_traffic=True, clean_start=0, clean_end=5, event_peak_sec=3.5)
-                  for i, (root, eid, ep) in enumerate([("9", "x", 1), ("c", "x", 2),
-                                                       ("donor", "y", 2), ("t", "z", 3)])]
+                  for i, (root, eid, ep) in enumerate([("9", "x", 1), ("c", "x", 9),
+                                                       ("donor", "y", 9), ("t", "z", 3)])]
         events[1]["is_canonical"] = False
         events[2]["repost_component"] = events[3]["repost_component_id"] = "reposted"
+        # The lineage audit still links the whole chain. Only the duplicate
+        # copies lose eligibility when the video hashes disagree.
+        self.assertEqual(set(synth.lineage_roots(events)), {"9"})
         with patch.object(Path, "rglob", return_value=[Path("1b.jsonl")]), \
                 patch.object(gate, "_records", return_value=events):
             canonical = gate.load_events("synthetic")
-        self.assertEqual(len(canonical), 3)
+        self.assertEqual(sum(e.get("eligible_for_matching", True) for e in canonical), 3)
         for source in (canonical, reversed(canonical), events):
             frozen = gate.partition_events(source)
-            self.assertEqual({e["partition_root"] for e in frozen}, {"9"})
-            self.assertEqual({e["split"] for e in frozen}, {"holdout"})
+            self.assertTrue(all(e["partition_root"] == e["split_group"] for e in frozen))
+            self.assertEqual({e["record_id"]: (e["split"], e["eligible_for_matching"]) for e in frozen},
+                             {"0": ("train", True), "1": ("holdout", False),
+                              "2": ("holdout", False), "3": ("train", True)})
+
+    def test_episode_spellings_share_a_physical_window_and_bvid_takes_priority(self):
+        gate = self.gate
+        rows = [dict(episode=value, split_group=str(i), event_id=str(i), t_decision=2.)
+                for i, value in enumerate(("ep_1", "0001", 1, "1", "ep0001.mp4"))]
+        rows.extend([dict(rows[0], episode=None, filename="/data/0001.mp4"),
+                     dict(rows[0], episode=None, media="ep_1.mp4")])
+        self.assertEqual(synth.physical_video_keys(rows), ["ep:1"] * len(rows))
+        self.assertEqual({r["split"] for r in gate.partition_events(rows)}, {"train"})
+        self.assertEqual(len({gate.opaque_proposer_id(row) for row in rows}), 1)
+        for check in (gate.assert_partition_disjoint, synth.lineage_components):
+            with self.assertRaisesRegex(ValueError, "CROSS_PARTITION_VIDEO_LEAKAGE"):
+                check([dict(rows[0], split="train"), dict(rows[1], split="holdout")])
+        bvid = "BV12PLg65EPe"
+        for field in ("bvid", "BVID", "clip_id", "episode", "record_id", "media", "filename"):
+            with self.subTest(field=field):
+                row = dict(rows[0], episode=" ")
+                row[field] = f"/video/recording_{bvid}_clip4.mp4"
+                self.assertEqual(synth.physical_video_keys([row]), [bvid])
+        self.assertEqual(synth.physical_video_keys([dict(record_id="234")]), [None])
+        records = [dict(record_id=str(i), episode="", filename=f"video_BV{i:010d}.mp4",
+                        split_group=str(i), event_id=str(i), ego_front_traffic=True,
+                        clean_start=.1, clean_end=4.1, event_peak_sec=peak)
+                   for i, peak in ((1, 3.6), (2, .5))]
+        with patch.object(Path, "rglob", return_value=[Path("1b.jsonl")]), \
+                patch.object(gate, "_records", return_value=records), patch.object(gate, "write_json"):
+            panel = gate.matched_panel(gate.parse_args([]))
+        self.assertEqual([row["video_key"] for row in panel], ["BV0000000001", "BV0000000002"])
+        self.assertEqual(gate.placebo_suite.probe_position_only(panel)["status"], "DIAGNOSTIC")
+
+    def test_repeated_incident_on_one_upload_keeps_each_quiet_window_veto(self):
+        gate = self.gate
+        event = dict(record_id="a", split_group="a", event_id="a", episode="ep_1",
+                     ego_front_traffic=True, clean_start=.1, clean_end=4.1, event_peak_sec=3.6)
+        repeat = dict(event, record_id="b", episode="0001", clean_start=10.1, clean_end=14.1,
+                      event_peak_sec=13.6)
+        quiet = dict(repeat, record_id="c", split_group="c", event_id="c", event_peak_sec=10.5)
+        with patch.object(Path, "rglob", return_value=[Path("1a.jsonl")]), \
+                patch.object(gate, "_records", return_value=[event, repeat, quiet]):
+            rows = gate.partition_events(gate.load_events("synthetic"))
+        labels = [(e["record_id"], y) for e, _, _, y in gate._labeled_opportunities(rows)]
+        self.assertEqual(labels, [("a", 1)])
+
+    def test_cross_split_reposts_only_veto_local_quiet_windows(self):
+        gate = self.gate
+
+        def clip(rid, episode, peak, start=0):
+            return dict(record_id=rid, split_group=rid, event_id=rid, episode=episode,
+                        ego_front_traffic=True, clean_start=start + .1, clean_end=start + 4.1,
+                        event_peak_sec=start + peak)
+
+        for field in ("split_group", "event_id"):
+            records = [clip("original", 1, 3.6), clip("train-quiet", 2, .5),
+                       dict(clip("repost", 9, 3.6), **{field: "original"}),
+                       clip("nearby", 9, .5), clip("second", 9, 3.6, 10),
+                       clip("holdout-quiet", 18, .5, 10)]
+            with self.subTest(field=field), TemporaryDirectory() as tmp:
+                args = gate.parse_args(["--out-dir", tmp])
+                with patch.object(Path, "rglob", return_value=[Path("1b.jsonl")]), \
+                        patch.object(gate, "_records", return_value=records):
+                    events = gate.load_events("synthetic")
+                frozen = gate.partition_events(reversed(events))
+                self.assertEqual([e["record_id"] for e in frozen if not e["eligible_for_matching"]],
+                                 ["repost"])
+                labels = {e["record_id"] for e, *_ in gate._labeled_opportunities(frozen)}
+                self.assertEqual(labels, {"original", "train-quiet", "second", "holdout-quiet"})
+                gate.matched_panel(args, events)
+                rows = json.loads((Path(tmp) / "matched_panel.json").read_text())["rows"]
+                self.assertEqual({r["record_id"]: r["split"] for r in rows},
+                                 {"original": "train", "train-quiet": "train",
+                                  "second": "holdout", "holdout-quiet": "holdout"})
+                self.assertEqual({r[field] for r in rows if r["split"] == "train"}
+                                 & {r[field] for r in rows if r["split"] == "holdout"}, set())
+                with self.assertRaisesRegex(ValueError, "CROSS_PARTITION_VIDEO_LEAKAGE"):
+                    gate.assert_partition_disjoint([rows[0], dict(rows[-1], **{field: rows[0][field]})])
+
+    def test_controls_must_differ_by_video_and_group_with_reuse_per_group(self):
+        gate = self.gate
+        args = gate.parse_args([])
+
+        def event(rid, ep, start, y):
+            return dict(record_id=rid, event_id=rid, split_group=rid, ep=ep,
+                        event_peak_sec=start + (3.5 if y else .5), clean_start=start,
+                        clean_end=start + 4, era=0, source="s", camera="c", clock="t", clip_num=1)
+
+        cases = [event(str(i), 1, i * 10, True) for i in range(5)]
+        donors = [event("a", 2, 0, False), event("b", 2, 10, False)]
+        with patch.object(gate, "write_json"):
+            with self.assertRaisesRegex(ValueError, "no N2 matches"):
+                gate.matched_panel(args, [cases[0], dict(donors[0], split_group="0"),
+                                          event("same-video", 1, 10, False)])
+            rows = gate.matched_panel(args, cases + donors)
+        self.assertCountEqual([r["split_group"] for r in rows if not r["y"]], ["a", "a", "b", "b"])
 
     def test_duplicate_physical_windows_restore_one_legacy_cache_key(self):
         gate = self.gate
@@ -256,6 +357,20 @@ class Gate0ATests(unittest.TestCase):
         with self.assertRaises(ValueError):
             attach(item)
 
+    def test_g5b_null_lineage_attaches_only_by_verified_train_record(self):
+        cli = script("run_offline_t0_synthesis")
+        row = training_rows()[0]
+        item = dict(record_id=row["record_id"], split_group=None, event_id=None, t_critical=3.)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ground.jsonl"
+            path.write_text(json.dumps(item) + "\n" + json.dumps(dict(item, record_id="unknown")))
+            cli._attach_narratives([row], "g5b", Path(tmp), path.name)
+            self.assertEqual(row["source_evidence"]["g5b"], [item])
+            for field in ("event_id", "split_group"):
+                path.write_text(json.dumps(dict(item, **{field: "other"})))
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                    cli._attach_narratives([row], "g5b", Path(tmp), path.name)
+
     def test_cli_reused_video_window_keeps_both_pairs_and_one_vote(self):
         cli = script("run_offline_t0_synthesis")
         panel = training_rows()[:4]
@@ -268,7 +383,7 @@ class Gate0ATests(unittest.TestCase):
         with patch.object(cli, "_records", return_value=cache):
             train = cli._train_rows(args, panel)
             self.assertEqual(len(train), 4)
-            self.assertEqual(train[1]["video_key"], 42)
+            self.assertEqual(train[1]["video_key"], "ep:42")
             self.assertIs(train[1]["frames"], train[3]["frames"])
             _, _, audit = synth.synthesize_t0_video(train)
             self.assertEqual([r["windows"] for r in audit["components"]], [3])
@@ -282,6 +397,11 @@ class Gate0ATests(unittest.TestCase):
                 cli._train_rows(args, panel)
             cache[1]["video_key"] = 17
             with self.assertRaisesRegex(ValueError, "causal cache"):
+                cli._train_rows(args, panel)
+            # An unparseable key must never alias a panel with no video metadata.
+            del panel[0]["video_key"]
+            cache[0]["video_key"] = "unrecognized.mp4"
+            with self.assertRaisesRegex(ValueError, "invalid causal cache video_key"):
                 cli._train_rows(args, panel)
 
     def test_codex_backend_uses_isolated_read_only_sessions(self):

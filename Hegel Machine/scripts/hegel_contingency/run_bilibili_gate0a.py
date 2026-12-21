@@ -40,8 +40,8 @@ from hegel_contingency.locus_features import (
     B3ResidualModel, B3RuleSpec, DetectionBox, FrameDetections, extract_causal_locus_tensor,
 )
 from hegel_contingency.offline_synthesis import (
-    BVID_PATTERN as _BVID, lineage_components, lineage_roots, physical_bvid as _bvid,
-    physical_video_keys, physical_window,
+    BVID_PATTERN as _BVID, lineage_components, physical_bvid as _bvid,
+    physical_episode, physical_video_keys, physical_window,
 )
 
 
@@ -104,11 +104,10 @@ def _number(value):
 
 
 def _episode_number(episode):
-    # G1 files are named 0001_BV..., while a ledger may simply use 1.
-    m = re.match(r"^(?:ep(?:isode)?[_-]?)?(\d+)(?:\D|$)", str(episode), re.I)
-    if not m:
+    number = physical_episode({"episode": episode})
+    if number is None:
         raise ValueError(f"unrecognized episode: {episode!r}")
-    return int(m[1])
+    return number
 
 
 def _bounds(row, peak):
@@ -196,7 +195,7 @@ def _match_context(row, legacy):
 
 
 def load_events(g5a_dir, *, legacy_match_context=False):
-    """Read G5a, merging 1b updates by record before canonical event deduplication."""
+    """Merge 1b updates and deduplicate events on each physical video."""
     paths = [p for p in Path(g5a_dir).rglob("*.json*")
              if p.suffix in (".json", ".jsonl") and "dev_ep1990" not in str(p)]
     records = {}
@@ -210,7 +209,7 @@ def load_events(g5a_dir, *, legacy_match_context=False):
                     record.update(raw[key])
             record.update({k: v for k, v in raw.items() if not isinstance(v, dict)
                            or k not in ("audit", "scenario", "triage")})
-    canonical, lineage = {}, []
+    candidates = []
     for rid, row in sorted(records.items()):
         tag = _get(row, "category", "bucket", "cohort", "triage", "label", "scene_type")
         camera = _get(row, "view_name", "camera", "view", "camera_view")
@@ -222,22 +221,21 @@ def load_events(g5a_dir, *, legacy_match_context=False):
         root, eid = row.get("split_group"), row.get("event_id")
         if not all(isinstance(x, str) and x.strip() for x in (root, eid)):
             raise ValueError(f"missing lineage for {rid}: split_group and event_id must be nonempty strings")
-        # A repost discarded by canonical event selection may still bridge
-        # two groups or videos. Retain its identity, never its outcome.
-        identity = dict(record_id=rid, event_id=eid, split_group=root,
-                        episode=row.get("episode"), bvid=_bvid(row) or row.get("bvid"))
-        if identity["episode"] is not None:
-            identity["ep"] = _episode_number(identity["episode"])
+        if row.get("event_peak_sec") is None:
+            continue
+        ep = physical_episode(row)
+        identity = dict(record_id=rid, event_id=eid, split_group=root, ep=ep,
+                        episode=row.get("episode"), bvid=_bvid(row))
         for key in ("video_key", "repost_component", "repost_component_id"):
             if row.get(key) is not None:
                 identity[key] = row[key]
-        lineage.append(identity)
-        if row.get("is_canonical") is False or row.get("event_peak_sec") is None:
-            continue
-        if eid in canonical and not row.get("is_canonical"):
-            continue
-        ep = identity["ep"]
         peak = _number(row["event_peak_sec"])
+        if row.get("is_canonical") is False:
+            # Discarded copies still veto quiet windows on their own video.
+            candidates.append(dict(identity, event_peak_sec=peak, eligible_for_matching=False))
+            continue
+        if ep is None and identity["bvid"] is None:
+            raise ValueError(f"unrecognized episode for {rid}")
         lo, hi = _bounds(row, peak)
         start = _number(_get(row, "clip_start_sec", "start_sec", "start", default=lo))
         end = _number(_get(row, "clip_end_sec", "end_sec", "end", default=hi))
@@ -249,28 +247,44 @@ def load_events(g5a_dir, *, legacy_match_context=False):
         context = _match_context(row, legacy_match_context)
         if legacy_match_context and not context and hud is None:
             raise ValueError(f"missing predecision context and HUD indicator for {rid}")
-        canonical[eid] = dict(
+        candidates.append(dict(
             identity,
-            era=row.get("era", ep // 500), camera=camera or "ego_front",
+            era=row.get("era", ep // 500 if ep is not None else "unknown"), camera=camera or "ego_front",
             source=row.get("source", "bilibili/539418077"), clock=row.get("clock", "media_1x"),
             clip_num=int(row.get("clip_num") or 1), hud_clk=int(bool(hud)) if hud is not None else -1,
-            context=context, event_peak_sec=peak, start=start, end=end, clean_start=lo, clean_end=hi)
+            context=context, event_peak_sec=peak, start=start, end=end, clean_start=lo, clean_end=hi))
+    canonical, vetoes = {}, []
+    for event, video in zip(candidates, physical_video_keys(candidates), strict=True):
+        key = event["event_id"], video
+        event.update(video_key=video, partition_root=event["split_group"])
+        if not event.get("eligible_for_matching", True):
+            vetoes.append(event)
+        elif key not in canonical:
+            canonical[key] = event
+        else:
+            if records[event["record_id"]].get("is_canonical"):
+                canonical[key], event = event, canonical[key]
+            # A montage can replay the same incident at a second timestamp.
+            if event["event_peak_sec"] != canonical[key]["event_peak_sec"]:
+                vetoes.append(dict(event, eligible_for_matching=False))
     if not canonical:
         raise ValueError(f"no canonical ego_front_traffic records found in {g5a_dir}")
-    for item, root, video in zip(lineage, lineage_roots(lineage), physical_video_keys(lineage), strict=True):
-        event = canonical.get(item["event_id"])
-        if event and event["record_id"] == item["record_id"]:
-            event.update(partition_root=root, video_key=video)
-    return list(canonical.values())
+    return [*canonical.values(), *vetoes]
 
 
-def _split(root):
-    percentile = int(sha256(root.encode()).hexdigest(), 16) % 100
+def _split(video_key):
+    percentile = int(sha256(video_key.encode()).hexdigest(), 16) % 100
     return "train" if percentile < 70 else "dev" if percentile < 85 else "holdout"
 
 
+def _repost_keys(row):
+    for field in ("split_group", "event_id", "record_id", "repost_component", "repost_component_id"):
+        if row.get(field) is not None:
+            yield ("repost_component" if field == "repost_component_id" else field, row[field])
+
+
 def assert_partition_disjoint(rows):
-    """Require exactly one recognized split per physical video."""
+    """Check every physical video and the lineage of every matchable observation."""
     rows = list(rows)
     seen = {}
     for row, video in zip(rows, physical_video_keys(rows), strict=True):
@@ -278,17 +292,33 @@ def assert_partition_disjoint(rows):
         if video is None or split not in ("train", "dev", "holdout"):
             raise ValueError("missing physical video or partition")
         for key in (video, row.get("video_key")):
-            if key is not None and seen.setdefault(str(key), split) != split:
+            if key is not None and seen.setdefault(("video", str(key)), split) != split:
                 raise ValueError("CROSS_PARTITION_VIDEO_LEAKAGE")
+        if row.get("eligible_for_matching", True):
+            for key in _repost_keys(row):
+                if seen.setdefault(key, split) != split:
+                    raise ValueError("CROSS_PARTITION_VIDEO_LEAKAGE")
 
 
 def partition_events(events):
-    """Freeze one split per connected component before inspecting any peak."""
+    """Hash videos independently. Reposts can veto matches but never move videos."""
     events = list(events)
-    roots = lineage_roots(events)
-    splits = {root: _split(root) for root in sorted(set(roots))}
-    rows = [dict(e, video_key=video, partition_root=root, split=splits[root])
-            for e, video, root in zip(events, physical_video_keys(events), roots, strict=True)]
+    videos = physical_video_keys(events)
+    if None in videos:
+        raise ValueError("missing physical video")
+    splits = {video: _split(video) for video in set(videos)}
+    rows, owners = [], {}
+    for event, video in zip(events, videos, strict=True):
+        group = event.get("split_group")
+        if not isinstance(group, str) or not group.strip():
+            raise ValueError("missing split_group")
+        rows.append(dict(event, video_key=video, partition_root=group, split=splits[video]))
+        for key in _repost_keys(event):
+            owners[key] = min(owners.get(key, video), video)
+    for row in rows:
+        row["eligible_for_matching"] = (
+            row.get("eligible_for_matching", True) and row.get("is_canonical") is not False
+            and all(row["split"] == splits[owners[key]] for key in _repost_keys(row)))
     assert_partition_disjoint(rows)
     return rows
 
@@ -333,6 +363,8 @@ def _labeled_opportunities(events, *, full_exclusion_followup=False):
     for peaks in episode_peaks.values():
         peaks.sort()
     for e, video_key in keyed:
+        if not e.get("eligible_for_matching", True):
+            continue
         opportunities = _opportunities(e, episode_peaks[video_key],
                                        full_exclusion_followup=full_exclusion_followup)
         for i, (decision, y) in enumerate(opportunities):
@@ -341,9 +373,7 @@ def _labeled_opportunities(events, *, full_exclusion_followup=False):
 
 def opaque_proposer_id(row):
     """Identify a causal window independently of pair order, label and control reuse."""
-    video = row.get("video_key")
-    if video is None:
-        video, = physical_video_keys([row])
+    video, = physical_video_keys([row])
     if video is not None:
         identity = ("gate0a/window/2", *physical_window(video, row["t_decision"]))
     else:
@@ -409,7 +439,9 @@ def _matched_partition(args, events):
         wins.append(risk_sets.Window(
             key, root, split, e["source"], e["camera"], str(e["era"]), e["clock"],
             bins, context, 2, remaining, "target" if y else "quiet", True))
-        data[key] = dict(e, split=split, t_decision=float(decision), elapsed=elapsed,
+        # BVID-only uploads have no numeric episode for the position audit.
+        ep = physical_episode(e)
+        data[key] = dict(e, ep=ep if ep is not None else -1, split=split, t_decision=float(decision), elapsed=elapsed,
                          remaining=remaining, y=y)
     pools = risk_sets.pools(wins, guard=.5)
     used = Counter()
@@ -419,15 +451,19 @@ def _matched_partition(args, events):
         candidates = []
         for other in pools[key]["n2"]:
             quiet = data[other]
-            if used[quiet["partition_root"]] >= 2:
+            if (case["video_key"] == quiet["video_key"]
+                    or case["split_group"] == quiet["split_group"]
+                    or used[quiet["split_group"]] >= 2):
                 continue
             dist = max(abs(case[k] - quiet[k]) for k in ("elapsed", "remaining"))
             if dist <= args.caliper + 1e-9:
+                ep_dist = (abs(case["ep"] - quiet["ep"]) if min(case["ep"], quiet["ep"]) >= 0
+                           else float("inf"))
                 candidates.append((dist, abs(case["clip_num"] - quiet["clip_num"]),
-                                   abs(case["ep"] - quiet["ep"]), other))
+                                   ep_dist, other))
         if candidates:
             quiet = data[min(candidates)[-1]]
-            used[quiet["partition_root"]] += 1
+            used[quiet["split_group"]] += 1
             rows.extend(dict(x, pair_id=key, proposer_id=opaque_proposer_id(x), status="pending")
                         for x in (case, quiet))
     return rows
@@ -502,7 +538,7 @@ def _resolve_video(paths, row):
     bvid = _bvid(row)
     if bvid:
         return paths.get(bvid)
-    ep = _get(row, "ep", "video_key")
+    ep = physical_episode(row)
     if ep in paths and paths[ep] is None:
         raise ValueError(f"ambiguous episode {ep}: BVID required")
     return paths.get(ep)
@@ -814,7 +850,7 @@ def extract_detections(rows, args):
     for row, video in zip(rows, physical_video_keys(rows), strict=True):
         # Bare decoder requests predate the panel and have no verified video
         # identity. Gate 0A panel rows always carry a physical video_key.
-        panel = isinstance(video, str) or any(
+        panel = _bvid(row) is not None or any(
             k in row for k in ("video_key", "bvid", "episode", "event_id", "split_group", "split"))
         if panel:
             row["video_key"] = video
@@ -1070,6 +1106,8 @@ def main(argv=None):
         firewall.assert_no_forbidden_eval_path(path)
     events = load_events(args.g5a_dir, legacy_match_context=args.legacy_match_context)
     panel = matched_panel(args, events)
+    # Only the local quiet-window veto consumes quarantined peak records.
+    events = [e for e in partition_events(events) if e["eligible_for_matching"]]
     position = placebo_suite.probe_position_only(panel)
     report = dict(schema="bilibili-gate0a/1", canonical_events=len(events),
                   matched_pairs=len(panel)//2, position_gate=position,

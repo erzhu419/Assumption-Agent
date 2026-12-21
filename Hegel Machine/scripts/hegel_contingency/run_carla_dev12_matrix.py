@@ -3,6 +3,8 @@
 Use separate ports and JSONL files for each --roots shard. The Python 3.8
 evaluator sends only hc-ipc/1 observations to an isolated Python 3.11 worker.
 Merge the shards with --aggregate-only --in-jsonl shard1.jsonl shard2.jsonl.
+Pass --manifest-v2 and --partition when merging to detect wholly absent roots.
+The declared --regimes and --timing-twins must cover the intended panel.
 To prepare a cache without a server, supply --xodr-root and --roots-cache
 without --out-jsonl. Each shard rechecks cached corridors against its XMLs.
 Use --manifest-v2 instead of --roots-cache for a crossed panel. Its --roots
@@ -21,6 +23,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 import hashlib
+from itertools import product
 import json
 import math
 from pathlib import Path
@@ -395,15 +398,62 @@ def _paired_outcome(key, panel, arm):
                                 protected_harm=bool(trial["contacts"] - base["contacts"]))
 
 
-def aggregate_jsonl(paths, summary_json=None):
-    """DEV engineering diagnostics. Never pool native timing into the primary panel."""
+def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
+    """Include entirely missing cells even when neither baseline has a row."""
+    from hegel_contingency.certification import REGIMES
+
+    if isinstance(regimes, str):
+        regimes = _csv(regimes, REGIMES)
+    if isinstance(timings, str):
+        timings = _csv(timings, ("exogenous", "native"))
+    expected = set(panels)
+    for episode in expected_episode_ids or ():
+        root, regime, timing = episode.rsplit("/", 2) if isinstance(episode, str) else episode
+        if not str(root).strip() or regime not in REGIMES or timing not in ("exogenous", "native"):
+            raise ValueError("invalid expected episode ID")
+        expected.add((str(root), regime, timing))
+    roots = set(declared).union(k[0] for k in expected)
+    required = regimes if declared and regimes else REGIMES
+    regimes = set(required).union(k[1] for k in expected)
+    timings = sorted(set(timings or ()).union(k[2] for k in expected))
+    if not regimes.issubset(REGIMES) or set(timings).difference(("exogenous", "native")):
+        raise ValueError("unknown expected regime or timing")
+    return sorted(product(roots, regimes)), timings
+
+
+def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expected_manifest=None,
+                    partition="discover", regimes=None, timings=None):
+    """Check each timing separately against a crossed DEV panel.
+
+    Expected IDs can be root/regime/timing strings or triples. Without a
+    sealed design, require all five regimes for every observed root. A v2
+    design (path or verified document) also covers completely missing roots.
+    """
     from hegel_contingency.certification import REGIMES, certify_composed_policy
 
     paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
+    declared, check_root = {}, None
+    if expected_manifest is not None:
+        if isinstance(expected_manifest, dict):
+            manifest = dev2._verify(expected_manifest)
+        else:
+            if summary_json and Path(expected_manifest).resolve() == Path(summary_json).resolve():
+                raise ValueError("summary cannot overwrite the expected manifest")
+            manifest = dev2.load_manifest_v2(expected_manifest)
+        declared = {str(r["root_id"]): r for r in _partition_roots(manifest, partition)}
+        if not declared:
+            raise ValueError("empty DEV partition: " + partition)
+
+        def check_root(row):
+            root = declared.get(str(row["root_id"]))
+            if (root is None or row["root"] != root or row["mechanism"] != root["mechanism"]
+                    or row["run"].get("source_manifest_digest") != manifest["sha256"]):
+                raise ValueError("episode outside expected manifest partition")
+
     raw_harms = []
-    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms)
+    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms, on_row=check_root)
     limits = {r: .05 for r in REGIMES}
-    timings = sorted({k[2] for k in panels})
+    cells, timings = _expected_cells(panels, declared, expected_episode_ids, regimes, timings)
     # Freeze B5 rescues before considering candidate coverage, separately for
     # each clock. Retain the regime to keep the marginal denominators fixed too.
     panel_b5_rescues = {timing: [k for k, p in panels.items()
@@ -422,9 +472,9 @@ def aggregate_jsonl(paths, summary_json=None):
         burden = {}
         for timing in timings:
             rows, absent = [], []
-            for key, panel in sorted(panels.items()):
-                if key[2] != timing:
-                    continue
+            for root, regime in cells:
+                key = root, regime, timing
+                panel = panels.get(key, {})
                 needed = sorted({"B0", "B5", arm} - panel.keys())
                 if needed:
                     absent.append(dict(episode_id="/".join(key), missing=needed))
@@ -1744,7 +1794,7 @@ def main(argv=None):
     parser.add_argument("--arms", default=DEFAULT_ARMS)
     parser.add_argument("--roots", help="indices in the requested partition (all by default)")
     parser.add_argument("--regimes")
-    parser.add_argument("--timing-twins", nargs="?", const="exogenous,native", default="exogenous")
+    parser.add_argument("--timing-twins", nargs="?", const="exogenous,native")
     parser.add_argument("--prior-model-json", type=Path)
     parser.add_argument("--out-jsonl", type=Path)
     parser.add_argument("--summary-json", type=Path)
@@ -1753,6 +1803,8 @@ def main(argv=None):
     parser.add_argument("--in-jsonl", nargs="+", type=Path)
     args = parser.parse_args(argv)
     continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
+    if args.timing_twins is None and not args.aggregate_only:
+        args.timing_twins = "exogenous"
     if args.regimes is None:
         args.regimes = "E,N,R,E_R" if continuation else DEFAULT_REGIMES
     if args.discover_prior_probe and args.partition != "discover":
@@ -1815,11 +1867,15 @@ def main(argv=None):
         _run_matrix(args)
     if args.summary_json:
         if sys.version_info < (3, 10):
+            design = (["--manifest-v2", str(args.manifest_v2), "--partition", args.partition]
+                      if args.manifest_v2 else [])
             subprocess.run([args.worker_python, "-I", "-B", "-u", str(Path(__file__).resolve()),
                             "--aggregate-only", "--in-jsonl", *map(str, paths),
+                            *design, "--regimes", args.regimes, "--timing-twins", args.timing_twins,
                             "--summary-json", str(args.summary_json)], check=True)
         else:
-            aggregate_jsonl(paths, args.summary_json)
+            aggregate_jsonl(paths, args.summary_json, expected_manifest=args.manifest_v2,
+                            partition=args.partition, regimes=args.regimes, timings=args.timing_twins)
     return 0
 
 
