@@ -985,6 +985,7 @@ def test_git_no_legacy_edits():
                    "docs/architecture/HEGEL_DUAL_STAGE0_K0_ADDENDUM_V1_3.md",
                    "docs/architecture/HEGEL_DUAL_STAGE0_K0_ADDENDUM_V1_4.md",
                    "docs/architecture/HEGEL_DUAL_STAGE0_K0_V2_0.md",
+                   "docs/architecture/HEGEL_DUAL_STAGE1_K1_K3_SYNTHETIC_PROTOCOL_V1.md",
                    "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_B_V2_1.md"))
     paths = git("diff", "--name-only", "60ccfe5b4")
     assert all(p in locked or p.startswith(("hegel_dual/", "tests/hegel_dual/")) for p in paths)

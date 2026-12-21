@@ -1,0 +1,168 @@
+"""Integer work, disjoint identities and the training/deployment boundary."""
+
+from dataclasses import dataclass, field
+from fractions import Fraction
+from itertools import combinations
+
+from ..stage0 import CostPlan
+
+COST_CATEGORIES = (
+    "discovery", "minimization", "compilation", "verification",
+    "indexing", "invalidation", "probe", "policy_update",
+)
+
+
+class BudgetExceededError(RuntimeError):
+    """A charge must succeed before the operation is dispatched."""
+
+
+@dataclass(frozen=True, slots=True)
+class WorkReceipt:
+    category: str
+    units: int
+    detail: str
+    cumulative: int
+
+
+class WorkLedger:
+    """One arm, one cap. Failed operations retain their prepayment."""
+
+    __slots__ = ("_budget", "_items")
+
+    def __init__(self, budget: int):
+        if type(budget) is not int or budget < 0:
+            raise BudgetExceededError("expected a nonnegative integer cap")
+        self._budget = budget
+        self._items: list[WorkReceipt] = []
+
+    @property
+    def budget(self) -> int:
+        return self._budget
+
+    @property
+    def receipts(self) -> tuple[WorkReceipt, ...]:
+        return tuple(self._items)
+
+    @property
+    def spent(self) -> int:
+        return self._items[-1].cumulative if self._items else 0
+
+    @property
+    def remaining(self) -> int:
+        return self.budget - self.spent
+
+    @property
+    def breakdown(self) -> dict[str, int]:
+        totals = dict.fromkeys(COST_CATEGORIES, 0)
+        for item in self._items:
+            totals[item.category] += item.units
+        return totals
+
+    def charge(self, category: str, units: int = 1, *, detail: str | None = None) -> WorkReceipt:
+        if detail is None:
+            detail = category
+        if (type(category) is not str or category not in COST_CATEGORIES
+                or type(units) is not int or not 0 < units <= self.remaining
+                or type(detail) is not str or not detail.strip()):
+            raise BudgetExceededError("invalid, unpriced or unaffordable action")
+        item = WorkReceipt(category, units, detail, self.spent + units)
+        self._items.append(item)
+        return item
+
+
+class PartitionViolationError(ValueError):
+    verdict = "HOLD"
+
+
+_VIEWS = ("K0_C0_WITNESS_VIEW", "CONFIRMATION_STAT_VIEW",
+          "ADAPTIVE_DISCOVERY_VIEW", "UNSEEN_EVAL_VIEW")
+
+
+@dataclass(frozen=True, slots=True)
+class PartitionGuard:
+    """Check all identities before dispatch. The confirmation descriptor is read-only."""
+
+    witness: frozenset[str]
+    confirmation: frozenset[str]
+    adaptive: frozenset[str]
+    unseen: frozenset[str]
+    plan: CostPlan = CostPlan(51, 1, 2)
+    blocks: int = 25
+    borrowed: int = 0
+
+    def __post_init__(self):
+        if (type(self.plan) is not CostPlan or self.plan != CostPlan(51, 1, 2)
+                or type(self.blocks) is not int or self.blocks != self.plan.max_probes
+                or self.plan.fixed_cost + self.blocks * self.plan.probe_cost != self.plan.budget
+                or type(self.borrowed) is not int or self.borrowed != 0):
+            raise PartitionViolationError("HOLD: confirmation is frozen with zero slack")
+        fields = ("witness", "confirmation", "adaptive", "unseen")
+        for key in fields:
+            ids = getattr(self, key)
+            if (type(ids) not in (set, frozenset, tuple, list) or not ids
+                    or any(type(x) is not str or not x or x != x.strip() for x in ids)
+                    or len(ids) != len(set(ids))):
+                raise PartitionViolationError(f"HOLD: invalid or missing {key} identities")
+            object.__setattr__(self, key, frozenset(ids))
+        views = zip(_VIEWS, (getattr(self, key) for key in fields), strict=True)
+        for (name, left), (other, right) in combinations(views, 2):
+            if not left.isdisjoint(right):
+                raise PartitionViolationError(f"HOLD: {name} overlaps {other}")
+
+    def require_adaptive(self, row_id: str) -> None:
+        if type(row_id) is not str or row_id not in self.adaptive:
+            raise PartitionViolationError("HOLD: outside ADAPTIVE_DISCOVERY_VIEW")
+
+    def require_unseen(self, row_id: str) -> None:
+        if type(row_id) is not str or row_id not in self.unseen:
+            raise PartitionViolationError("HOLD: outside UNSEEN_EVAL_VIEW")
+
+
+class ArchiveAccessViolationError(PermissionError):
+    """A deployed policy cannot request raw records, replay trees or proofs."""
+
+
+@dataclass(frozen=True, slots=True)
+class ArchiveSealedView:
+    """A tombstone with no backing object, loader, path or record identifiers."""
+
+    def read(self, *args, **kwargs):
+        raise ArchiveAccessViolationError("training archive detached")
+
+    __getitem__ = __iter__ = __len__ = get = keys = values = items = read
+
+    @property
+    def records(self):
+        return self.read()
+
+
+@dataclass(frozen=True, slots=True)
+class DeployableDescendantPolicy:
+    """Closed schema. Only coefficients or a channel priority cross the boundary."""
+
+    arena: str
+    coefficients: tuple[Fraction, ...] = ()
+    preferred_channel: int | None = None
+    archive: ArchiveSealedView = field(default_factory=ArchiveSealedView, init=False)
+
+    def __post_init__(self):
+        if (type(self.arena) is not str or self.arena not in ("A", "B")
+                or type(self.coefficients) is not tuple
+                or any(type(x) is not Fraction for x in self.coefficients)
+                or (self.arena == "A" and (len(self.coefficients) != 3
+                                           or self.preferred_channel is not None))
+                or (self.arena == "B" and (self.coefficients
+                                           or type(self.preferred_channel) is not int
+                                           or self.preferred_channel < 0))):
+            raise ArchiveAccessViolationError("only typed deployment parameters may leave training")
+
+    def predict(self, x: Fraction, gain: Fraction = Fraction(1)) -> Fraction:
+        if self.arena != "A":
+            raise ValueError("expected physical policy")
+        offset, slope, bend = self.coefficients
+        return gain * (offset + slope * x + bend * max(0, x - 1))
+
+    def channel_order(self, domain: tuple[int, ...]) -> tuple[int, ...]:
+        if self.arena != "B":
+            raise ValueError("expected repacking policy")
+        return tuple(sorted(domain, key=lambda c: (c != self.preferred_channel, c)))
