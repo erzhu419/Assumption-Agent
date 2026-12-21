@@ -1,0 +1,847 @@
+"""Offline straight-road contingency policies in SI units.
+
+Ego starts at s=0 (vehicle centre). At d + sigma a quintic changes the
+reference speed and lateral position. The reference has acceleration a0
+until the common terminal time T and then coasts. Observation overrides
+longitudinal control at reveal + sigma + rho with the ideal uniform brake
+of boundary.py. The jerk limits apply to preparation, including the benign
+twin. Emergency brake slew is outside this ideal model.
+
+Physical occupancy starts at onset even when the actor is hidden. A follower
+reacts on the same absolute clock as ego. All policies face every realization.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from enum import Enum
+from functools import lru_cache
+from math import inf, isfinite, nextafter, sqrt
+from sys import float_info
+from types import MappingProxyType
+from typing import Mapping, NamedTuple
+
+import numpy as np
+
+from . import boundary
+
+
+DELAYS = (0., .25, .5, 1.)
+BASE = "base"
+# Treat roundoff at exact contact as contact, and at the required buffer
+# as equality. This does not expand or join the inverse speed components.
+_ROUND_OFF_M = 1.e-10
+
+
+class Feasibility(str, Enum):
+    FEASIBLE = "FEASIBLE"
+    PHYSICALLY_INFEASIBLE = "PHYSICALLY_INFEASIBLE"
+    SEARCH_UNRESOLVED = "SEARCH_UNRESOLVED"
+
+
+def _finite(*values):
+    if not all(isfinite(v) for v in values):
+        raise ValueError("nonfinite physical input")
+
+
+@dataclass(frozen=True, slots=True)
+class KinematicEnvelope:
+    v0: float = 13.
+    y0: float = 0.
+    a0: float = 0.
+    length: float = 4.5
+    width: float = 1.8
+    sigma: float = 0.
+    rho: float = .3
+    max_decel: float = 6.
+    max_accel: float = 3.
+    j_max: float = 10.
+    pos_margin_s: float = .1
+    pos_margin_y: float = .1
+    y_min: float = -1.8
+    y_max: float = 1.8
+
+    def __post_init__(self):
+        _finite(self.v0, self.y0, self.a0, self.length, self.width, self.sigma,
+                self.rho, self.max_decel, self.max_accel, self.j_max, self.pos_margin_s,
+                self.pos_margin_y, self.y_min, self.y_max)
+        if (min(self.length, self.width, self.max_decel, self.max_accel, self.j_max) <= 0
+                or min(self.v0, self.sigma, self.rho, self.pos_margin_s, self.pos_margin_y) < 0
+                or self.y_min >= self.y_max):
+            raise ValueError("invalid kinematic envelope")
+
+
+@dataclass(frozen=True, slots=True)
+class OccluderBox:
+    s_lo: float
+    s_hi: float
+    y_lo: float
+    y_hi: float
+
+    def __post_init__(self):
+        _finite(self.s_lo, self.s_hi, self.y_lo, self.y_hi)
+        if self.s_lo >= self.s_hi or self.y_lo >= self.y_hi:
+            raise ValueError("expected a finite, positive-area box")
+
+
+@dataclass(frozen=True, slots=True)
+class CorridorObstacle(OccluderBox):
+    """Occupied rectangle at onset, translating laterally until t_clear."""
+
+    t_onset: float = 0.
+    v_y: float = 0.
+    t_clear: float = inf
+
+    def __post_init__(self):
+        OccluderBox.__post_init__(self)
+        _finite(self.t_onset, self.v_y)
+        if self.t_onset < 0 or not self.t_clear >= self.t_onset:
+            raise ValueError("invalid occupancy window")
+
+
+@dataclass(frozen=True, slots=True)
+class RearFollowerState:
+    gap0: float
+    v_f: float
+    b_f: float
+    rho_f: float
+    buffer_m: float = 2.
+    ensemble: tuple[tuple[float, float], ...] = ()
+
+    def __post_init__(self):
+        _finite(self.gap0, self.v_f, self.buffer_m)
+        if min(self.gap0, self.v_f, self.buffer_m) < 0:
+            raise ValueError("invalid gap, speed or rear buffer")
+        object.__setattr__(self, "ensemble", tuple(tuple(p) for p in self.ensemble))
+        for b, rho in self.realizations:
+            _finite(b, rho)
+            if b <= 0 or rho < 0:
+                raise ValueError("invalid follower braking or delay")
+
+    @property
+    def realizations(self):
+        return ((self.b_f, self.rho_f),) + self.ensemble
+
+
+@dataclass(frozen=True, slots=True)
+class SceneGeometry:
+    ego: KinematicEnvelope
+    obstacle: CorridorObstacle
+    rear: RearFollowerState | None = None
+    occluder: OccluderBox | None = None
+    T: float = 2.5
+
+    def __post_init__(self):
+        _finite(self.T)
+        if self.T <= 0:
+            raise ValueError("T must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class PreventiveContract:
+    contract_id: str
+    delta_v: float
+    lateral: float
+    duration_fraction: float
+
+    def __post_init__(self):
+        _finite(self.delta_v, self.lateral, self.duration_fraction)
+        if (not self.contract_id or self.delta_v < 0 or not 0 < self.duration_fraction <= 1
+                or (self.contract_id == BASE and (self.delta_v or self.lateral))):
+            raise ValueError("invalid preventive contract")
+
+
+def build_24_candidate_lattice() -> tuple[PreventiveContract, ...]:
+    """B0 plus 4 reductions x 3 shifts x 2 fractions of remaining time.
+
+    At d=sigma=0 and T=2.5 the profiles last 1.5 or 2.5 s. Short profiles
+    hold their target through T. Positive reductions avoid duplicating B0.
+    """
+    contracts = tuple(
+        PreventiveContract(f"dv{dv:g}/y{lat:g}/{shape}", dv, lat, fraction)
+        for dv in (.5, 1., 2., 3.) for lat in (-.4, 0., .4)
+        for shape, fraction in (("early", .6), ("full", 1.))
+    )
+    assert len(contracts) == 24
+    return (PreventiveContract(BASE, 0., 0., 1.),) + contracts
+
+
+GRID = build_24_candidate_lattice()
+
+
+class PolicyEvaluation(NamedTuple):
+    """Verdict for a single policy, with signed margins in metres.
+
+    speed_intervals contains the front-only inverse components for the
+    backward calculation. Bforward never constructs an inverse map.
+    """
+
+    policy_id: str
+    contract_id: str
+    delay_s: float
+    status: Feasibility
+    reason: str
+    utility: float = 0.
+    benign_utility: float = 0.
+    reveal_time: float = inf
+    front_margin: float = -inf
+    rear_gap: float = -inf
+    rear_margin: float = -inf
+    speed_intervals: tuple[tuple[float, float], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Profiles:
+    """Only the immutable grid layout is cached. Scene-dependent work is fresh."""
+
+    identities: tuple[tuple[str, str, float], ...]
+    start: np.ndarray
+    duration: np.ndarray
+    dv: np.ndarray
+    lat: np.ndarray
+    peak: np.ndarray
+    jerk: np.ndarray
+
+
+@lru_cache(maxsize=32, typed=True)
+def _profiles(contracts, delays, T, sigma, budget):
+    if (not contracts or contracts[0].contract_id != BASE
+            or len({c.contract_id for c in contracts}) != len(contracts)):
+        raise ValueError("expected unique contracts starting with base")
+    if (not delays or delays[0] != 0 or not all(map(isfinite, delays))
+            or tuple(sorted(set(delays))) != delays
+            or not delays[-1] + sigma < T):
+        raise ValueError("delays must increase from zero with time to act before T")
+    if budget is not None and (type(budget) is not int or budget < 0):
+        raise ValueError("budget must be a nonnegative candidate count")
+    rows = [(contracts[0], 0.)] + [(c, d) for d in delays for c in contracts[1:]]
+    identities = tuple((BASE if c.contract_id == BASE else f"{c.contract_id}@{float(d)}",
+                        c.contract_id, d) for c, d in rows)
+    start, fraction, dv, lat = np.array([
+        (d + sigma, c.duration_fraction, c.delta_v, c.lateral) for c, d in rows
+    ], float)[:budget].T
+    duration = (T - start) * fraction
+    peak = 1.875 * dv / duration
+    # Peak Q'' for longitudinal speed, Q''' for lateral displacement.
+    jerk = np.maximum((10 / sqrt(3)) * dv / duration**2, 60 * abs(lat) / duration**3)
+    for a in (start, duration, dv, lat, peak, jerk):
+        a.flags.writeable = False
+    return _Profiles(identities, start, duration, dv, lat, peak, jerk)
+
+
+def _quintic(u):
+    return u**3 * (10 + u * (-15 + 6*u))
+
+
+def _prefix(e, T, start, duration, dv, t):
+    """Return position and speed before the emergency branch, including coasting."""
+    x = t - start
+    u = np.clip(x / duration, 0., 1.)
+    integral = duration * u**4 * (2.5 + u * (-3 + u)) + np.maximum(x - duration, 0.)
+    h = np.minimum(t, T)
+    return (e.v0 * t + e.a0 * h * (t - .5*h) - dv * integral,
+            e.v0 + e.a0 * h - dv * _quintic(u))
+
+
+def _dynamics(scene, p):
+    e = scene.ego
+    # For positive base acceleration the speed minimum may precede T.
+    v_min = np.minimum(e.v0, e.v0 + e.a0 * scene.T - p.dv)
+    if e.a0 > 0:
+        u = .5 * (1 + np.sqrt(1 - np.sqrt(np.minimum(1., e.a0 / np.maximum(p.peak, e.a0)))))
+        v = e.v0 + e.a0 * (p.start + u*p.duration) - p.dv * _quintic(u)
+        v_min = np.minimum(v_min, v)
+    pad = .5 * e.width + e.pos_margin_y
+    road = ((e.y0 + np.minimum(p.lat, 0.) >= e.y_min + pad)
+            & (e.y0 + np.maximum(p.lat, 0.) <= e.y_max - pad))
+    dynamics = ((v_min >= 0.) & (e.a0 <= e.max_accel)
+                & (e.a0 - p.peak >= -e.max_decel) & (p.jerk <= e.j_max))
+    return road, dynamics
+
+
+def _reveals(scene, p):
+    """First clear line of sight on the common 50 Hz sensor clock.
+
+    Clip the ray to both longitudinal faces of the occluder. Only the
+    pre-observation trajectory is used. A still-hidden target after the
+    bounded sensor search is unresolved, never evidence of clearance.
+    """
+    o = scene.obstacle
+    if scene.occluder is None:
+        return np.full(p.dv.shape, o.t_onset, float)
+    result = np.full(len(p.dv), inf)
+    pending = np.arange(len(result))
+    # Keep the common short sightline query small. Later frames are
+    # computed only for policies whose rays were blocked in every frame.
+    for first in range(0, 1501, 64):
+        t = o.t_onset + np.arange(first, min(first + 64, 1501)) * .02
+        t = t[t <= o.t_clear]
+        if not len(t):
+            break
+        clear = _visible(scene, p, pending, t)
+        seen = clear.any(axis=1)
+        result[pending[seen]] = t[clear.argmax(axis=1)[seen]]
+        pending = pending[~seen]
+        if not len(pending):
+            break
+    return result
+
+
+def _visible(scene, p, idx, t):
+    e, o, box = scene.ego, scene.obstacle, scene.occluder
+    start, length = p.start[idx, None], p.duration[idx, None]
+    x, _ = _prefix(e, scene.T, start, length, p.dv[idx, None], t)
+    y = e.y0 + p.lat[idx, None] * _quintic(np.clip((t-start)/length, 0., 1.))
+    target_x = .5 * (o.s_lo + o.s_hi)
+    target_y = .5 * (o.y_lo + o.y_hi) + o.v_y * (t - o.t_onset)
+    # The sight segment, parameterized by u in [0, 1], must intersect
+    # both box slabs at the same u. Handle vertical rays explicitly.
+    dx = target_x - x
+    slope = np.where(dx == 0, 1., dx)
+    u1, u2 = (box.s_lo - x) / slope, (box.s_hi - x) / slope
+    left = np.where(dx == 0, 0., np.maximum(0., np.minimum(u1, u2)))
+    right = np.where(dx == 0, 1., np.minimum(1., np.maximum(u1, u2)))
+    y1, y2 = y + left * (target_y - y), y + right * (target_y - y)
+    clear = ((left > right) | (np.minimum(y1, y2) > box.y_hi)
+             | (np.maximum(y1, y2) < box.y_lo)
+             | ((dx == 0) & ((x < box.s_lo) | (x > box.s_hi))))
+    return clear
+
+
+def recompute_reveal_time(scene: SceneGeometry, contract: PreventiveContract = GRID[0],
+                          delay_s: float = 0.) -> float:
+    """First observable frame, or +inf for an exhausted visibility search."""
+    grid = GRID[:1] if contract.contract_id == BASE else (GRID[0], contract)
+    delays = (0., delay_s) if delay_s else (0.,)
+    return float(_reveals(scene, _profiles(grid, delays, scene.T, scene.ego.sigma, None))[-1])
+
+
+def _lateral_windows(scene, p):
+    """Return policy indices and all closed times of lateral overlap.
+
+    Relative lateral velocity is l*30*u²*(1-u)²/L - v_y. Its at most two
+    zeros split the quintic into monotone pieces. Retain every component.
+    """
+    e, o = scene.ego, scene.obstacle
+    a, b, vy = o.t_onset, o.t_clear, o.v_y
+    pad = .5 * e.width + e.pos_margin_y + _ROUND_OFF_M
+    lo, hi = o.y_lo - pad, o.y_hi + pad
+    final = e.y0 + p.lat
+    # Often preparation is over before onset, or every footprint
+    # intersects the lateral band throughout the remaining preparation.
+    travel = vy * max(0., min(scene.T, b) - a)
+    inside = (min(e.y0, final.min()) - max(0., travel) >= lo
+              and max(e.y0, final.max()) - min(0., travel) <= hi)
+    if a >= scene.T or inside:
+        if vy:
+            t1, t2 = a + (final - lo) / vy, a + (final - hi) / vy
+            first = np.maximum(a, np.minimum(t1, t2))
+            last = np.minimum(b, np.maximum(t1, t2))
+        else:
+            first = np.where((lo <= final) & (final <= hi), a, inf)
+            last = np.full_like(final, b)
+        idx = np.flatnonzero((first <= last) & np.isfinite(first))
+        return idx, first[idx], last[idx]
+
+    # Past T only the actor moves. Replace an infinite endpoint during
+    # root finding, then restore it for persistent stationary occupancy.
+    end = max(a, scene.T)
+    if vy:
+        end = max(end, a + max(((final - lo) / vy).max(), ((final - hi) / vy).max()) + 1)
+    end = min(b, end)
+    rate = vy * p.duration / np.where(p.lat == 0., 1., 30*p.lat)
+    half = .5 * np.sqrt(1 - np.sqrt(np.clip(16*rate, 0., 1.)))
+    start, L = p.start, p.duration
+    edges = np.array([np.full_like(L, a), start, start + (.5-half)*L,
+                      start + (.5+half)*L, start + L, np.full_like(L, end)])
+    edges = np.clip(edges, a, end)
+    y = e.y0 + p.lat * _quintic(np.clip((edges-start)/L, 0., 1.)) - vy*(edges-a)
+    low, high = np.minimum(y[:-1], y[1:]), np.maximum(y[:-1], y[1:])
+    k, i = np.nonzero((low <= hi) & (high >= lo) &
+                      ((edges[:-1] < edges[1:]) | (a == end)))
+    left, right = edges[k, i], edges[k+1, i]
+    y1, y2 = y[k, i], y[k+1, i]
+    rising = y1 < y2
+
+    def crossing(target, outside, default, entering):
+        if not outside.any():
+            return default
+        j = i[outside]
+        l, h = left[outside], right[outside]
+        up, z = rising[outside], target[outside]
+        # Linear coast and hold segments have an exact inverse.
+        curved = (k[outside] != 0) & (k[outside] != 4) & (p.lat[j] != 0.)
+        t = l + (z-y1[outside]) * (h-l) / (y2[outside]-y1[outside])
+        if curved.any():
+            j = j[curved]
+            l, h, up, z = l[curved], h[curved], up[curved], z[curved]
+            s, d, offset = start[j], L[j], p.lat[j]
+            for _ in range(42):
+                mid = .5 * (l + h)
+                value = e.y0 + offset * _quintic((mid-s)/d) - vy*(mid-a)
+                before = (value < z) == up
+                l, h = np.where(before, mid, l), np.where(before, h, mid)
+            t[curved] = l if entering else h
+        out = default.copy()
+        out[outside] = t
+        return out
+
+    first = crossing(np.where(rising, lo, hi), (y1 < lo) | (y1 > hi), left, True)
+    last = crossing(np.where(rising, hi, lo), (y2 < lo) | (y2 > hi), right, False)
+    if not vy:
+        last[last == end] = b
+    return i, first, last
+
+
+def _complement(forbidden):
+    """Closed representable speed components. Touching the obstacle is unsafe."""
+    allowed = []
+    left = 0.
+    for lo, hi in boundary.interval_union(forbidden):
+        if lo > left:
+            allowed.append((left, nextafter(lo, -inf)))
+        left = nextafter(hi, inf)
+    if left < inf:
+        allowed.append((left, inf))
+    return tuple(allowed)
+
+
+def _backward_front(scene, p, r, x, v):
+    """Invert both corridor faces, conditioned on each policy's reveal time.
+
+    For t >= r write s(t) = x - v*r + displacement(v,t,b,r), v = v0 + c.
+    Before r, s(t) is affine in v0. Each lateral window therefore excludes
+    [yield threshold at exit, pass threshold at entry] in initial speed.
+    The returned components concern front geometry alone, holding r fixed.
+    """
+    e, o = scene.ego, scene.obstacle
+    i, first, last = _lateral_windows(scene, p)
+    margin = np.full(len(r), inf)
+    intervals = [((0., inf),)] * len(r)
+    if not len(i):
+        return margin, intervals
+    pad = .5*e.length + e.pos_margin_s
+    distance = np.array([[o.s_lo - pad], [o.s_hi + pad]])
+    t = np.array([last, first])
+    br = e.max_decel
+    speed, switch, pos = v[i], r[i], x[i]
+    net = distance - pos + speed * switch
+    # At infinity the stopped branch is exact. A finite horizon long
+    # enough to stop at the requested distance yields that same inverse.
+    h = np.where(np.isinf(t), switch + np.sqrt(2*np.maximum(net, 0.)/br) + 1., t)
+    inv = boundary.inverse_speed(np.maximum(net, 0.), np.where(h > 0, h, 1.), br, switch)
+    cut = np.where(net < 0, -inf, inv + (e.v0 - speed))
+    u = np.clip(t-switch, 0., speed/br)
+    s = pos + u*(speed - .5*br*u)
+    before = t < switch
+    if before.any():
+        prefix, _ = _prefix(e, scene.T, p.start[i], p.duration[i], p.dv[i],
+                            np.minimum(t, switch))
+        cut = np.where(before, e.v0 + (distance-prefix)/np.where(t > 0, t, 1.), cut)
+        s = np.where(before, prefix, s)
+    # At t=0 the position is independent of speed. Equality counts as contact.
+    cut[0, (last == 0) & (distance[0, 0] <= 0)] = -inf
+    cut[0, (last == 0) & (distance[0, 0] > 0)] = inf
+    cut[1, (first == 0) & (distance[1, 0] >= 0)] = inf
+    cut[1, (first == 0) & (distance[1, 0] < 0)] = -inf
+    clearance = np.maximum(distance[0, 0] - s[0], s[1] - distance[1, 0])
+    # A crossing can produce several forbidden bands for one policy.
+    np.minimum.at(margin, i, clearance)
+    bands = {}
+    for idx, lo, hi in zip(i.tolist(), cut[0].tolist(), cut[1].tolist()):
+        if hi >= max(0., lo) and lo < inf:
+            bands.setdefault(idx, []).append((max(0., lo), min(hi, float_info.max)))
+    for idx, blocked in bands.items():
+        intervals[idx] = _complement(blocked)
+        if not any(lo <= e.v0 <= hi for lo, hi in intervals[idx]):
+            margin[idx] = min(0., margin[idx])
+    return margin, intervals
+
+
+def _travel(v, b, rho, t):
+    u = np.clip(t - rho, 0., v / b)
+    return v * np.minimum(t, rho) + u * (v - .5*b*u)
+
+
+def _prefix_minimum(scene, p, r, rear, bf, rf, gap):
+    """Check minima before ego's uniform braking starts.
+
+    While the follower coasts or brakes, relative speed is c + A*t - dv*Q.
+    Only increasing pieces can give an interior minimum. Bracket their roots
+    analytically and bisect only those lying inside the smooth transition.
+    """
+    e, vf = scene.ego, rear.v_f
+    if e.a0 and (r > scene.T).any():
+        # After T the nominal acceleration vanishes. The constant-speed
+        # suffix has a single possible minimum during follower braking.
+        speed = e.v0 + e.a0*scene.T - p.dv
+        root = rf + (vf-speed)/bf
+        for t in (np.minimum(r, scene.T), np.minimum(r, np.maximum(scene.T, root))):
+            pos, _ = _prefix(e, scene.T, p.start, p.duration, p.dv, t)
+            gap[:] = np.minimum(gap, rear.gap0 + pos - _travel(vf, bf, rf, t))
+        r = np.minimum(r, scene.T)
+    for left, right, A, c in (
+        (0., np.minimum(r, rf), e.a0, e.v0 - vf),
+        (rf, np.minimum(r, rf + vf/bf), e.a0 + bf, e.v0 - vf - bf*rf),
+    ):
+        if A <= 0 or left >= right.max():
+            continue
+        l = max(left, -c / A)
+        h = np.minimum(right, (p.dv - c) / A)
+        if not (h >= l).any():
+            continue
+        # Narrow each bracket to a single increasing piece when relative
+        # acceleration changes sign inside the quintic.
+        low = np.full_like(h, l)
+        high = h
+        idx = np.arange(len(r))
+        split = (p.peak > A) & (h >= l)
+        if split.any():
+            half = .5 * np.sqrt(1 - np.sqrt(A / p.peak[split]))
+            a = p.start[split] + (.5-half)*p.duration[split]
+            b = p.start[split] + (.5+half)*p.duration[split]
+            idx = np.concatenate((idx, idx[split]))
+            low = np.concatenate((low, np.maximum(l, b)))
+            high = np.concatenate((h, h[split]))
+            high[np.flatnonzero(split)] = np.minimum(h[split], a)
+        valid = high >= low
+        idx, low, high = idx[valid], low[valid], high[valid]
+        start, length, dv = p.start[idx], p.duration[idx], p.dv[idx]
+        t = np.where(high >= start+length, high, low)
+        curved = (low > start) & (high < start+length)
+        if curved.any():
+            lo, hi = low[curved], high[curved]
+            s, L, delta = start[curved], length[curved], dv[curved]
+            for _ in range(30):
+                mid = .5 * (lo + hi)
+                closing = c + A*mid < delta * _quintic((mid-s)/L)
+                lo, hi = np.where(closing, mid, lo), np.where(closing, hi, mid)
+            t[curved] = hi
+        pos, _ = _prefix(e, scene.T, start, length, dv, t)
+        np.minimum.at(gap, idx, rear.gap0 + pos - _travel(vf, bf, rf, t))
+
+
+def _backward_rear(scene, p, r, x, v):
+    """Vectorized edge and relative-velocity extrema through *both* stops."""
+    e, rear = scene.ego, scene.rear
+    worst = np.full(len(r), inf)
+    if rear is None:
+        return worst
+    be, vf = e.max_decel, rear.v_f
+    for bf, rf in rear.realizations:
+        gap = np.minimum(rear.gap0, rear.gap0 + x - _travel(vf, bf, rf, r))
+        final = rear.gap0 + x + .5*v*v/be - vf*(rf + .5*vf/bf)
+        gap = np.minimum(gap, final)
+        # Once ego brakes, only simultaneous braking with bf > be can
+        # produce an interior minimum. After either stop the gap is monotone.
+        if bf > be:
+            t = (vf + bf*rf - v - be*r) / (bf-be)
+            valid = (t >= np.maximum(r, rf)) & (t <= np.minimum(r+v/be, rf+vf/bf))
+            g = rear.gap0 + x + _travel(v, be, 0., t-r) - _travel(vf, bf, rf, t)
+            gap = np.where(valid, np.minimum(gap, g), gap)
+        _prefix_minimum(scene, p, r, rear, bf, rf, gap)
+        # Anchor B0 to the independent frozen scalar oracle for every
+        # realization. With nonzero a0 only the post-switch suffix is uniform.
+        if e.a0 == 0:
+            gap[0], _ = boundary.minimum_rear_gap(
+                rear.gap0, (e.v0, be, r[0]), (vf, bf, rf))
+        else:
+            g = rear.gap0 + x[0] - _travel(vf, bf, rf, r[0])
+            if g >= 0:
+                tail, _ = boundary.minimum_rear_gap(
+                    g, (v[0], be, 0.), (max(0., vf-bf*max(0., r[0]-rf)), bf, max(0., rf-r[0])))
+                gap[0] = min(gap[0], tail)
+        worst = np.minimum(worst, gap)
+    return worst
+
+
+def _forward(scene, p, r, dt, max_steps):
+    """Integrate speeds on the forward grid, independently of the inverse
+    map, the prefix position primitive, and the scalar rear oracle.
+    """
+    e, o, rear = scene.ego, scene.obstacle, scene.rear
+    br = e.max_decel
+    fraction = np.clip((r-p.start)/p.duration, 0., 1.)
+    v = np.maximum(0., e.v0 + e.a0*np.minimum(scene.T, r) - p.dv*_quintic(fraction))
+    stops = r + v/br
+    events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset]]
+    if rear is not None:
+        events.extend([rf, rf + rear.v_f/bf] for bf, rf in rear.realizations)
+    pad = .5*e.width + e.pos_margin_y
+    # Include exact lateral entry/exit events after preparation, even when
+    # a narrow band sweeps across a stationary ego long after both stops.
+    if o.v_y:
+        for edge in (o.y_lo - pad, o.y_hi + pad):
+            events.append(np.clip(o.t_onset + (e.y0+p.lat-edge)/o.v_y,
+                                  o.t_onset, o.t_clear))
+    end = max(max(a) for a in events)
+    if end > dt * max_steps:
+        return None
+    times = np.unique(np.concatenate([np.arange(0., end, dt), *events,
+                                      [min(o.t_clear, end)]]))
+    start, L, dv = p.start[:, None], p.duration[:, None], p.dv[:, None]
+
+    def speed(t):
+        nominal = e.v0 + e.a0*np.minimum(t, scene.T) - dv*_quintic(np.clip((t-start)/L, 0., 1.))
+        brake = np.maximum(0., v[:, None] - br*(t-r[:, None]))
+        return np.where(t < r[:, None], nominal, brake)
+
+    # All changes of segment are grid nodes. Three-point Gauss-Legendre
+    # integrates each quintic velocity exactly up to floating-point error.
+    step = np.diff(times)
+    mid = times[:-1] + .5*step
+    offset = sqrt(.6)*.5*step
+    ds = step * (5*(speed(mid-offset) + speed(mid+offset)) + 8*speed(mid)) / 18
+    s = np.empty((len(r), len(times)))
+    s[:, 0] = 0.
+    np.cumsum(ds, axis=1, out=s[:, 1:])
+    t = times[None, :]
+    y = e.y0 + p.lat[:, None] * _quintic(np.clip((t-start)/L, 0., 1.))
+    relative = y - o.v_y*(t-o.t_onset)
+    overlap = ((t >= o.t_onset) & (t <= o.t_clear)
+               & (relative >= o.y_lo-pad-_ROUND_OFF_M)
+               & (relative <= o.y_hi+pad+_ROUND_OFF_M))
+    dx = .5*e.length + e.pos_margin_s
+    front = np.where(overlap, np.maximum(o.s_lo-dx-s, s-o.s_hi-dx), inf).min(axis=1)
+    gap = np.full(len(r), inf)
+    if rear is not None:
+        for bf, rf in rear.realizations:
+            vf = np.maximum(0., rear.v_f - bf*np.maximum(0., times-rf))
+            follower = np.empty_like(times)
+            follower[0] = 0.
+            np.cumsum(.5*step*(vf[1:]+vf[:-1]), out=follower[1:])
+            gap = np.minimum(gap, (rear.gap0 + s - follower).min(axis=1))
+    # Verify lateral containment directly on the forward grid as well.
+    road = (y.min(axis=1) >= e.y_min+pad) & (y.max(axis=1) <= e.y_max-pad)
+    return front, gap, road, stops, s[:, np.searchsorted(times, scene.T)]
+
+
+def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
+    e = scene.ego
+    p = _profiles(tuple(contracts), tuple(delays), scene.T, e.sigma, budget)
+    n = len(p.dv)
+
+    def unresolved(start, reason):
+        return tuple(PolicyEvaluation(*key, Feasibility.SEARCH_UNRESOLVED, reason)
+                     for key in p.identities[start:])
+
+    if not n:
+        return unresolved(0, "candidate_budget")
+    reveal = _reveals(scene, p)
+    known = np.isfinite(reveal)
+    r = np.where(known, reveal, 0.) + e.sigma + e.rho
+    # A reactive override before the first preventive command leaves
+    # precisely the base continuation. It cannot extend a deadline.
+    preempted = (r <= p.start) & (np.arange(n) != 0)
+    if preempted.any():
+        p = replace(p, lat=np.where(preempted, 0., p.lat))
+    road, dynamics = _dynamics(scene, p)
+    base_distance = e.v0 * scene.T + .5*e.a0*scene.T**2
+    loss = p.dv * (scene.T - p.start - .5*p.duration)
+    if dt is None:
+        x, v = _prefix(e, scene.T, p.start, p.duration, p.dv, r)
+        v = np.maximum(0., v)
+        stops = r + v/e.max_decel
+        tau = np.clip(scene.T - r, 0., v/e.max_decel)
+        travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*e.max_decel*tau))
+        front, intervals = _backward_front(scene, p, r, x, v)
+        gap = _backward_rear(scene, p, r, x, v)
+    else:
+        result = _forward(scene, p, r, dt, max_steps)
+        if result is None:
+            return unresolved(0, "rollout_budget")
+        front, gap, contained, stops, travel = result
+        road &= contained
+        intervals = [()] * n
+
+    dynamics &= (p.lat == 0.) | (stops >= p.start+p.duration)
+    rear = gap - (scene.rear.buffer_m + e.pos_margin_s if scene.rear else 0.)
+    # Fixed scoring rule, independent of which pool later uses the policy.
+    # Safety is worst-case over the follower ensemble. Progress compares
+    # distance at the same absolute time T against benign B0.
+    progress = np.clip(1. - loss / max(base_distance, 1.e-12), 0., 1.)
+    comfort = np.maximum(0., 1. - p.jerk / e.j_max)
+    benign = .5 * (comfort + progress)
+    retained = np.clip(travel / max(base_distance, 1.e-12), 0., 1.)
+    score = (.50*np.clip(front/10., 0., 1.) + .20*np.clip(rear/8., 0., 1.)
+             + .15*comfort + .15*retained)
+    safe = ((front > _ROUND_OFF_M) & (rear >= -_ROUND_OFF_M)
+            & (gap > _ROUND_OFF_M) & road & dynamics)
+    rows = []
+    for i in range(n):
+        if not known[i]:
+            rows.append(PolicyEvaluation(*p.identities[i], Feasibility.SEARCH_UNRESOLVED,
+                                         "visibility_budget"))
+            continue
+        if safe[i]:
+            status = Feasibility.FEASIBLE
+            reason = "base_override" if preempted[i] else "verified"
+        else:
+            status = Feasibility.PHYSICALLY_INFEASIBLE
+            reason = ("dynamics" if not dynamics[i] else "road" if not road[i]
+                      else "front" if front[i] <= _ROUND_OFF_M else "rear")
+        rows.append(PolicyEvaluation(*p.identities[i], status, reason,
+                                     float(score[i]) if safe[i] else 0., float(benign[i]),
+                                     float(reveal[i]), float(front[i]), float(gap[i]),
+                                     float(rear[i]), intervals[i]))
+    return tuple(rows) + unresolved(n, "candidate_budget")
+
+
+def evaluate_backward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
+                              budget: int | None = None) -> tuple[PolicyEvaluation, ...]:
+    """Verify the full grid, or a deterministic prefix of the candidate budget."""
+    return _evaluate(scene, contracts, delays, budget)
+
+
+def evaluate_forward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
+                             budget: int | None = None, dt: float = .02,
+                             max_steps: int = 10000) -> tuple[PolicyEvaluation, ...]:
+    """Bforward on the identical policy IDs. Exhausted rollouts are unresolved."""
+    if not isfinite(dt) or dt <= 0 or type(max_steps) is not int or max_steps < 1:
+        raise ValueError("invalid rollout step or step budget")
+    return _evaluate(scene, contracts, delays, budget, dt, max_steps)
+
+
+@dataclass(frozen=True, slots=True)
+class ParityReport:
+    compared: int
+    backward_feasible: int
+    forward_feasible: int
+    false_safe: tuple[str, ...]
+    false_unsafe: tuple[str, ...]
+    unresolved: tuple[str, ...]
+
+    def assert_no_false_safe(self):
+        if self.false_safe or self.unresolved:
+            raise AssertionError(f"false-safe={self.false_safe}, unresolved={self.unresolved}")
+
+
+def compare_backward_vs_forward(scene: SceneGeometry, contracts=GRID, delays=DELAYS,
+                                *, budget=None, dt=.02, max_steps=10000) -> ParityReport:
+    contracts, delays = tuple(contracts), tuple(delays)
+    backward = evaluate_backward_library(scene, contracts, delays, budget=budget)
+    forward = evaluate_forward_library(scene, contracts, delays, budget=budget,
+                                       dt=dt, max_steps=max_steps)
+    false_safe, false_unsafe, unresolved = [], [], []
+    nb = nf = 0
+    for b, f in zip(backward, forward, strict=True):
+        if b.policy_id != f.policy_id:
+            raise AssertionError("policy budget mismatch")
+        if Feasibility.SEARCH_UNRESOLVED in (b.status, f.status):
+            unresolved.append(b.policy_id)
+            continue
+        safe_b, safe_f = b.status == Feasibility.FEASIBLE, f.status == Feasibility.FEASIBLE
+        nb += safe_b
+        nf += safe_f
+        if safe_b != safe_f:
+            (false_safe if safe_b else false_unsafe).append(b.policy_id)
+    return ParityReport(len(backward)-len(unresolved), nb, nf, tuple(false_safe),
+                        tuple(false_unsafe), tuple(unresolved))
+
+
+Pool = Mapping[str, tuple[str, float]]
+
+
+@dataclass(frozen=True, slots=True)
+class NestedPolicyLibrary:
+    """Immutable fixed-grid frontiers. Direct construction also supports fixtures.
+
+    A fixture without separate benign scores uses its supplied scores in
+    both worlds. Generated policies use the same physical support at all
+    priors, and mix the hazard and benign utilities *before* maximization.
+    """
+
+    contracts: tuple[str, ...]
+    pools: Mapping[float, Pool]
+    base_utility: float
+    latest_feasible_delay: float | None = None
+    complete: bool = True
+    benign_utilities: Mapping[str, float] = field(default_factory=dict)
+    base_benign: float | None = None
+    evaluations: tuple[PolicyEvaluation, ...] = ()
+    T: float | None = None
+
+    def __post_init__(self):
+        grid = tuple(self.contracts)
+        if (not grid or len(set(grid)) != len(grid) or 0. not in self.pools
+                or type(self.complete) is not bool
+                or not 0. <= self.base_utility <= 1.):
+            raise ValueError("invalid fixed grid or base utility")
+        pools = {}
+        previous = None
+        for delay in sorted(self.pools):
+            pool = dict(self.pools[delay])
+            if not isfinite(delay) or delay < 0 or not pool:
+                raise ValueError("invalid delay or empty pool")
+            if previous is None:
+                for key, entry in pool.items():
+                    q, score = entry
+                    if (not isinstance(key, str) or not key or type(entry) is not tuple
+                            or q not in grid or not 0 <= score <= 1):
+                        raise ValueError("invalid policy or utility")
+            elif any(k not in previous or previous[k] != val for k, val in pool.items()):
+                raise ValueError("waiting policies must be nested with identical scores")
+            pools[delay] = MappingProxyType(pool)
+            previous = pool
+        if self.latest_feasible_delay is not None and self.latest_feasible_delay not in pools:
+            raise ValueError("deadline must be a tested delay")
+        benign = dict(self.benign_utilities)
+        if benign and (benign.keys() != pools[0.].keys() or self.base_benign is None
+                       or not 0 <= self.base_benign <= 1
+                       or any(not 0 <= u <= 1 for u in benign.values())):
+            raise ValueError("expected a matched benign utility for each policy")
+        object.__setattr__(self, "contracts", grid)
+        object.__setattr__(self, "pools", MappingProxyType(pools))
+        object.__setattr__(self, "benign_utilities", MappingProxyType(benign))
+
+    def frontier(self, delay_s: float, levels=(0.,)):
+        return boundary.delay_frontier(self.contracts, self.pools[0.], self.pools[delay_s], levels)
+
+    def weighted_pools(self, threat_score: float):
+        if not 0. <= threat_score <= 1.:
+            raise ValueError("invalid prior")
+        if not self.benign_utilities or threat_score == 1.:
+            return self.pools, self.base_utility
+        p = float(threat_score)
+        mixed = {k: (q, p*u + (1-p)*self.benign_utilities[k])
+                 for k, (q, u) in self.pools[0.].items()}
+        return ({d: {k: mixed[k] for k in pool} for d, pool in self.pools.items()},
+                p*self.base_utility + (1-p)*self.base_benign)
+
+
+def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
+                               budget=None, forward=False, dt=.02, max_steps=10000
+                               ) -> NestedPolicyLibrary:
+    """Score each causal policy once, then union suffixes on the fixed grid.
+
+    B0 never diverges and belongs to every pool. If unsafe or missing, the
+    no-preparation recovery option has zero hazard utility. This fallback
+    occupies the base slot at every delay and never certifies physical
+    feasibility or extends the latest verified intervention deadline.
+    """
+    contracts, delays = tuple(contracts), tuple(delays)
+    if forward:
+        rows = evaluate_forward_library(scene, contracts, delays, budget=budget,
+                                        dt=dt, max_steps=max_steps)
+    else:
+        rows = evaluate_backward_library(scene, contracts, delays, budget=budget)
+    base = rows[0]
+    fallback = BASE if base.status == Feasibility.FEASIBLE else "mitigation"
+    suffix = {fallback: (BASE, base.utility)}
+    benign = {fallback: base.benign_utility}
+    by_delay = {d: {} for d in delays}
+    complete = base.status != Feasibility.SEARCH_UNRESOLVED
+    for row in rows[1:]:
+        if row.status == Feasibility.SEARCH_UNRESOLVED:
+            complete = False
+        elif row.status == Feasibility.FEASIBLE and row.reason != "base_override":
+            by_delay[row.delay_s][row.policy_id] = (row.contract_id, row.utility)
+            benign[row.policy_id] = row.benign_utility
+    pools = {}
+    latest = None
+    for d in reversed(delays):
+        if latest is None and by_delay[d]:
+            latest = d
+        suffix.update(by_delay[d])
+        pools[d] = suffix.copy()
+    return NestedPolicyLibrary(tuple(c.contract_id for c in contracts), pools, base.utility,
+                               latest, complete, benign, base.benign_utility, rows, scene.T)
