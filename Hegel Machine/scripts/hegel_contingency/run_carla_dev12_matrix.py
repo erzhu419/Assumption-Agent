@@ -1694,11 +1694,15 @@ def _run_continuations(args):
     output = args.continuation_out_jsonl
     output.parent.mkdir(parents=True, exist_ok=True)
     carla, client, versions = _connect(args)
+    current_town = None
+    world = None
     with output.open("x", encoding="utf-8") as stream:
-        for world_id, (root, regime, timing, tick, trace, selected) in jobs.items():
+        for world_id, (root, regime, timing, tick, trace, selected) in sorted(
+                jobs.items(), key=lambda item: (item[1][0]["town"], item[0])):
+            if current_town != root["town"]:
+                current_town = root["town"]
+                world = _load_town(client, current_town, fresh=True)
             for policy in selected:
-                # A clean world and fresh worker for every independent branch.
-                world = _load_town(client, root["town"], fresh=True)
                 branch_config = dict(config, continuation_policy=policy, continuation_anchor=tick)
                 run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
                                versions, manifest["sha256"])
