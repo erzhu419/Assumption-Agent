@@ -3124,7 +3124,21 @@ def _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, source, comparisons):
         yield totals, lookups
 
 
+_FUNCTION_TWO = "id (Function.const Nat Nat.add 0) 1 1"
+_LARGE_NAT_CUTS = ("2147483648", "1 <<< 31", "Nat.shiftLeft 1 31", "2 ^ 31")
+
+
+def _nat_operand(term):
+    eq = formal_maps.canonical_batteries_claim(f"({term}) = (0 : Nat)", _B_IMPORTS)
+    return formal._expr_spine(eq)[-1][-2]
+
+
 @pytest.mark.parametrize(("comparisons", "credits"), [
+    *((tuple(context.format(cut) for cut in ("2", _FUNCTION_TWO)), 1) for context in (
+        "(x - 1) + 1 = ({})", "Nat.ble ((x - 1) + 1) ({}) = true",
+        "List.map (Nat.add ({})) [x] = []", "List.map (Nat.ble ({})) [x] = []")),
+    *((tuple(f"List.map (Nat.{op} ({cut})) [x] = []" for cut in cuts), credits)
+      for op in ("add", "ble") for cuts, credits in ((_LARGE_NAT_CUTS, 1), (("2 ^ 31", "2 ^ 31 + 1"), 2))),
     (("(x - 1) + 1 = 2", "(x - 1) + 1 = id Nat.add 1 1"), 1),
     (("Nat.ble ((x - 1) + 1) 2 = true", "Nat.ble ((x - 1) + 1) (id Nat.add 1 1) = true"), 1),
     *(((f"List.map (Nat.{op} 2) [x] = []",
@@ -3142,6 +3156,21 @@ def test_v2_inspected_closed_cuts_and_captured_values_in_both_orders(
         assert totals["distinct_witnesses"] == 1
         assert totals["opportunities_total"] == credits
         assert totals["secondary_ladder_variants"] == len(comparisons) - credits
+
+
+@pytest.mark.parametrize("op", ["add", "ble"])
+def test_v2_inspected_unreduced_nat_captures_share_one_primary_in_both_orders(
+        tmp_path, monkeypatch, v2_kernel, op):
+    cuts = ("1 + 1", "Nat.succ (Nat.succ Nat.zero)")
+    captures = tuple(_nat_operand(cut) for cut in cuts)
+    assert captures[0] != captures[1]
+    monkeypatch.setattr(formal, "_eval_closed_nat", lambda expr, imports: None)
+    for expr in captures:
+        assert formal._canonical_partial(expr, _B_IMPORTS, nat_arg=True) == "<NAT_CONST>"
+    comparisons = tuple(f"List.map (Nat.{op} ({cut})) [x] = []" for cut in cuts)
+    for totals, lookups in _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, "x = 3", comparisons):
+        assert all(e["rejection_reason"] is None for e in lookups)
+        assert totals["opportunities_total"] == totals["secondary_ladder_variants"] == 1
 
 
 @pytest.mark.parametrize(("source", "comparisons", "settled"), [
@@ -3285,25 +3314,66 @@ def test_v2_polymorphic_result_can_supply_more_binders(v2_kernel):
 
 
 def test_v2_captured_nat_values_require_kernel_confirmation(v2_kernel):
-    def operand(term):
-        eq = formal_maps.canonical_batteries_claim(f"({term}) = (0 : Nat)", _B_IMPORTS)
-        return formal._expr_spine(eq)[-1][-2]
-
     # A nonstandard OfNat instance makes the obvious candidate wrong.
-    custom = operand("@OfNat.ofNat Nat 23 ⟨5⟩")
+    custom = _nat_operand("@OfNat.ofNat Nat 23 ⟨5⟩")
     assert formal._nat_candidate(formal._scalar_source(custom)) == 23
     assert formal._eval_closed_nat(custom, _B_IMPORTS) == 5
-    assert formal._eval_closed_nat(operand("List.length ([] : List Bool)"), _B_IMPORTS) == 0
-    # Fast candidates can exceed the bounded search interval.
-    assert formal._eval_closed_nat(operand("2 ^ 31"), _B_IMPORTS) == 1 << 31
+    assert formal._eval_closed_nat(_nat_operand("List.length ([] : List Bool)"), _B_IMPORTS) == 0
+    # These applications need a kernel search, including beyond 2^30.
+    assert formal._eval_closed_nat(_nat_operand(_FUNCTION_TWO), _B_IMPORTS) == 2
+    assert formal._eval_closed_nat(_nat_operand("Function.const Nat 2147483648 0"), _B_IMPORTS) == 1 << 31
 
-    wrapped = operand("@id (Nat → Nat → Nat) Nat.add (nat_lit 1) (nat_lit 1)")
+    wrapped = _nat_operand("@id (Nat → Nat → Nat) Nat.add (nat_lit 1) (nat_lit 1)")
     assert formal._scalar_source(wrapped) == "(@_root_.Nat.add (nat_lit 1) (nat_lit 1))"
     assert formal._eval_closed_nat(wrapped, _B_IMPORTS) == 2
     hits = formal._verified_nat_value.cache_info().hits
-    nested = operand("Nat.add (id (nat_lit 1)) (id (nat_lit 1))")
+    nested = _nat_operand("Nat.add (id (nat_lit 1)) (id (nat_lit 1))")
     assert formal._eval_closed_nat(nested, _B_IMPORTS) == 2
     assert formal._verified_nat_value.cache_info().hits == hits + 1
+
+
+def test_v2_closed_scalar_sources_preserve_binders_levels_and_literals(v2_kernel):
+    assert formal._eval_closed_nat(_nat_operand("List.length [Prop, Nat]"), _B_IMPORTS) == 2
+    zero = "(Lean.Level.zero)"
+    one = f"(Lean.Level.succ {zero})"
+    two = f"(Lean.Level.succ {one})"
+    assert formal._scalar_source(f"(Lean.Expr.sort (Lean.Level.max {two} {one}))") == "(Sort 2)"
+    assert formal._scalar_source(f"(Lean.Expr.sort (Lean.Level.imax {two} {zero}))") == "Prop"
+    assert formal._scalar_source(f"(Lean.Expr.sort (Lean.Level.imax {one} {two}))") == "(Sort 2)"
+    quoted = r'"left ) \"right\""'
+    assert formal._scalar_source(f"(Lean.Expr.lit (Lean.Literal.strVal {quoted}))") == quoted
+
+    # The canonical worker normally unfolds let bindings and elaborates .2 as Prod.snd.
+    pair = formal._expr_spine(formal_maps.canonical_batteries_claim("(1, 2) = (0, 0)", _B_IMPORTS))[-1][-2]
+    proj = f"(Lean.Expr.proj `Prod 1 {pair})"
+    binding = f"(Lean.Expr.letE `n (Lean.Expr.const `Nat []) {proj} (Lean.Expr.bvar 0) false)"
+    assert formal._closed_expr(binding)
+    assert formal._eval_closed_nat(binding, _B_IMPORTS) == 2
+    assert not formal._closed_expr(binding.replace(proj, "(Lean.Expr.bvar 0)"))
+    assert not formal._closed_expr(binding.replace("bvar 0", "bvar 1"))
+
+
+def test_v2_nat_candidates_need_one_kernel_confirmation_each(v2_kernel, monkeypatch):
+    calls = []
+    check = formal._nat_test
+
+    def observe(*args):
+        calls.append(args)
+        return check(*args)
+
+    monkeypatch.setattr(formal, "_nat_test", observe)
+    formal._verified_nat_value.cache_clear()
+    expected = {"add": 10, "sub": 2, "mul": 24, "div": 1, "mod": 2, "pow": 1296,
+                "max": 6, "min": 4, "gcd": 2, "lcm": 12, "shiftLeft": 96, "shiftRight": 0,
+                "land": 4, "lor": 6, "xor": 2}
+    assert set(formal._NAT_CALCULATIONS) == set(formal._NAT_DIRECT)
+    cases = {f"Nat.{op} 6 4": value for op, value in expected.items()}
+    cases.update(dict.fromkeys(_LARGE_NAT_CUTS, 1 << 31))
+    for term, value in cases.items():
+        expr = _nat_operand(term)
+        calls.clear()
+        assert formal._canonical_partial(expr, _B_IMPORTS, nat_arg=True) == ("<NAT_VAL>", value)
+        assert calls == [("beq", formal._scalar_source(expr), str(value), _B_IMPORTS)]
 
 
 @pytest.mark.parametrize("op", ["Nat.add", "Nat.ble"])
@@ -3408,16 +3478,18 @@ def test_v2_opaque_nat_cut_keeps_unproved_offsets(v2_planned_pairs):
         return formal._threshold_shape(replace(v2_planned_pairs[0].target, claim=f"∀ x : Nat, {body}"))
 
     opaque = "Classical.choice (inferInstance : Nonempty Nat)"
+    for term in (opaque, "2 ^ 100000", "1 <<< 100000"):
+        assert formal._canonical_partial(_nat_operand(term), _B_IMPORTS, nat_arg=True) == "<NAT_CONST>"
     for shift, cut in (("1", opaque), (opaque, "0")):
         assert formal._cancel_offsets("base", [shift], cut, _B_IMPORTS) == ("<NAT_ADD>", "base", (shift,))
 
-    # The function type in this closed operand cannot be rendered by _scalar_source.
-    unsupported = "List.length [fun x : Nat => x, fun x : Nat => x + 1]"
+    functions = "List.length [fun x : Nat => x, fun x : Nat => x + 1]"
     captured = "List.map (Nat.add ({})) [x] = []"
-    assert len({shape(captured.format(term)) for term in (unsupported, opaque, "0", "2")}) == 4
+    assert shape(captured.format(functions)) == shape(captured.format("2"))
+    assert len({shape(captured.format(term)) for term in (opaque, "0", "2")}) == 3
     for comparison in ("x + 1 ≤ {}", "{} ≤ x + 1"):
-        unresolved = shape(comparison.format(unsupported))
-        assert unresolved == shape(comparison.format(opaque))
+        assert shape(comparison.format(functions)) == shape(comparison.format("2"))
+        unresolved = shape(comparison.format(opaque))
         assert len({unresolved, shape(comparison.format("0")), shape(comparison.format("2"))}) == 3
 
 

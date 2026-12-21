@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
 from itertools import islice, product
-from math import gcd
+from math import gcd, lcm
 from pathlib import Path
 
 from ..core.engine import _live
@@ -393,10 +393,18 @@ def formal_inventory(arena, goals, session):
 
 # Read only the closed first-order proof grammar used by the planner. All
 # parsed statements and generated proof obligations must also pass Lean.
+_STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _mask_strings(text):
+    """Ignore delimiters in quoted literals without moving the token boundaries."""
+    return _STRING_LITERAL.sub(lambda m: "_" * len(m[0]), text) if '"' in text else text
+
+
 def _split(text, sep=None):
     depth = 0
     start = 0
-    for i, ch in enumerate(text):
+    for i, ch in enumerate(_mask_strings(text)):
         if ch in "([{⟨":
             depth += 1
         elif ch in ")]}⟩":
@@ -414,7 +422,7 @@ def _strip(text):
     while text.startswith("(") and text.endswith(")"):
         # Remove a pair only when it encloses the entire expression.
         depth = 0
-        for i, ch in enumerate(text):
+        for i, ch in enumerate(_mask_strings(text)):
             depth += (ch == "(") - (ch == ")")
             if not depth:
                 break
@@ -777,7 +785,11 @@ def _closed_expr(expr, depth=0):
     if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
         if not (_closed_expr(fields[1], depth) and _closed_expr(fields[2], depth + 1)):
             return False
-    if tag == "Lean.Expr.proj" and not _closed_expr(fields[-1], depth):
+    if tag == "Lean.Expr.letE":
+        if not (_closed_expr(fields[1], depth) and _closed_expr(fields[2], depth)
+                and _closed_expr(fields[3], depth + 1)):
+            return False
+    if tag in ("Lean.Expr.proj", "Lean.Expr.mdata") and not _closed_expr(fields[-1], depth):
         return False
     return all(_closed_expr(arg, depth) for arg in args)
 
@@ -930,11 +942,12 @@ def _threshold_spine(expr):
 
 
 def _canonical_partial(expr, imports, *, nat_arg=False, nat_positions=None):
-    """Keep captured Nat values exact, including inside nested function values."""
-    tag, name, fields, args = _threshold_spine(expr)
+    """Keep verified Nat captures exact and group unresolved closed captures."""
     if nat_arg and _closed_expr(expr):
         if (value := _eval_closed_nat(expr, imports)) is not None:
             return "<NAT_VAL>", value
+        return "<NAT_CONST>"
+    tag, name, fields, args = _threshold_spine(expr)
     if name in _SIZE_INDICES:
         return expr
     if head := _nat_binary_head(name, args, partial=True, imports=imports):
@@ -954,16 +967,52 @@ def _canonical_partial(expr, imports, *, nat_arg=False, nat_positions=None):
         for i, a in enumerate(args))
 
 
+def _level_source(level) -> int:
+    """Evaluate a closed Lean universe level for use in Sort."""
+    tag, *args = _split(_strip(level))
+    if tag == "Lean.Level.zero":
+        return 0
+    if tag == "Lean.Level.succ":
+        return _level_source(args[0]) + 1
+    if tag in ("Lean.Level.max", "Lean.Level.imax"):
+        a, b = map(_level_source, args)
+        return 0 if tag == "Lean.Level.imax" and b == 0 else max(a, b)
+    raise ValueError("unsupported universe level")
+
+
 def _scalar_source(expr, depth=0):
     """Restore a closed operand in the worker's own import context."""
     tag, name, fields, args = _threshold_spine(expr)
     if name and re.fullmatch(r"[\w.']+", name):
         head = f"_root_.{name}"
-    elif tag == "Lean.Expr.lit" and (lit := re.fullmatch(r"\(Lean.Literal.natVal (\d+)\)", fields[0])):
-        head = f"(nat_lit {lit[1]})"
-    elif tag == "Lean.Expr.lam":
+    elif tag == "Lean.Expr.lit":
+        kind, value = _split(_strip(fields[0]))
+        if kind == "Lean.Literal.natVal" and value.isdecimal():
+            head = f"(nat_lit {value})"
+        elif kind == "Lean.Literal.strVal" and _STRING_LITERAL.fullmatch(value):
+            head = value
+        else:
+            raise ValueError("unsupported scalar literal")
+    elif tag == "Lean.Expr.sort":
+        level = _level_source(fields[0])
+        head = "Prop" if level == 0 else f"(Sort {level})"
+    elif tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
         domain = _scalar_source(fields[1], depth)
-        head = f"(fun (v{depth} : {domain}) => {_scalar_source(fields[2], depth + 1)})"
+        body = _scalar_source(fields[2], depth + 1)
+        if tag == "Lean.Expr.forallE":
+            head = f"(∀ (v{depth} : {domain}), {body})"
+        else:
+            head = f"(fun (v{depth} : {domain}) => {body})"
+    elif tag == "Lean.Expr.letE":
+        typ = _scalar_source(fields[1], depth)
+        val = _scalar_source(fields[2], depth)
+        body = _scalar_source(fields[3], depth + 1)
+        head = f"(let v{depth} : {typ} := {val}; {body})"
+    elif tag == "Lean.Expr.proj":
+        struct = _scalar_source(fields[2], depth)
+        head = f"({struct}.{int(fields[1]) + 1})"
+    elif tag == "Lean.Expr.mdata":
+        head = _scalar_source(fields[-1], depth)
     elif tag == "Lean.Expr.bvar" and int(fields[0]) < depth:
         head = f"v{depth - 1 - int(fields[0])}"
     else:
@@ -998,6 +1047,12 @@ _NAT_CALCULATIONS = {
     "<NAT_MAX>": max,
     "<NAT_MIN>": min,
     "<NAT_GCD>": gcd,
+    "<NAT_LCM>": lcm,
+    "<NAT_SHL>": lambda a, b: a << b if a.bit_length() + b <= 4096 else None,
+    "<NAT_SHR>": lambda a, b: a >> b if b <= 4096 else 0,
+    "<NAT_AND>": lambda a, b: a & b,
+    "<NAT_OR>": lambda a, b: a | b,
+    "<NAT_XOR>": lambda a, b: a ^ b,
 }
 
 
@@ -1016,7 +1071,7 @@ def _nat_candidate(src):
             return value + 1 if name == "Nat.succ" else max(0, value - 1)
     if name in _NAT_BINARY:
         arity, op = _NAT_BINARY[name]
-        if len(args) == arity and op in _NAT_CALCULATIONS:
+        if len(args) == arity:
             a, b = map(_nat_candidate, args[-2:])
             if a is not None and b is not None:
                 return _NAT_CALCULATIONS[op](a, b)
@@ -1030,11 +1085,12 @@ def _verified_nat_value(src, imports):
     if candidate is not None and _nat_test("beq", src, str(candidate), imports):
         return candidate
 
-    lo, hi = 0, 1
+    # Squaring the upper bound reaches 2^4096 in 13 probes, even for opaque terms.
+    lo, hi = 0, 2
     while not _nat_test("ble", src, str(hi), imports):
-        if hi == 1 << 30:
+        if hi == 1 << 4096:
             return None
-        lo, hi = hi + 1, hi * 2
+        lo, hi = hi + 1, hi * hi
     while lo < hi:
         mid = (lo + hi) // 2
         if _nat_test("ble", src, str(mid), imports):
