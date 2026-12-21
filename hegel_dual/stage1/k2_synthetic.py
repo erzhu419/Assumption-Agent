@@ -10,8 +10,9 @@ from itertools import combinations, product
 
 from ..adapters import PairedExecution
 from ..core.schema import ActionTuple, EvidenceStatus as S, ObservationRecord
-from ..stage0 import arena_a_v2_models as a
 from ..stage0 import arena_b_v21_repacking as b
+from ..stage0.arena_a_v2_models import ModelClassPositiveMap
+from . import affine_work as a
 from .accounting import BudgetExceededError, WorkLedger, WorkReceipt
 from .k1_synthetic import affine_claim, paid_commit, repacking_fixture
 
@@ -20,21 +21,28 @@ FIXED = "fixed_old_language"
 SHAM = "sham_transition"
 ENLARGED = "enlarged_from_start"
 K2_ARMS = (TRANSITION, FIXED, SHAM, ENLARGED)
-A_CLIENT_CAP = 6
+A_DESIGN_CAP = 7
+A_SETUP_CAP = 5 + A_DESIGN_CAP
+A_CLIENT_CAP = 7
+B_SETUP_CAP = 71
 B_CLIENT_CAP = 5
 
 
-def verify_hinge_transition(xs, knot):
+def verify_hinge_transition(xs, knot, ledger=None, *, proposed=None):
     """Construct an attainable design-only response and refute every affine fit."""
+    if ledger is None:
+        ledger = WorkLedger(A_DESIGN_CAP)
     xs = tuple(xs)
+    ledger.charge("verification", detail="affine embedding and hinge rank")
     report = a.verify_arena_a_v2_transition(xs, knot)
     separated = {"verified": False}
     if report["verified"]:
         old = affine_claim("K2/design", (min(xs), max(xs)))
         new = replace(old, model_family="PIECEWISE_HINGE", family_param=knot)
-        mapping = a.ModelClassPositiveMap(new, old, "FAMILY_RESTRICTION")
-        separated = a.verify_design_separation(mapping, xs)
-    coefficients = report.get("attainable_coefficients", ())
+        mapping = ModelClassPositiveMap(new, old, "FAMILY_RESTRICTION")
+        ledger.charge("verification", detail="strict hinge design")
+        separated = a.verify_design_separation(mapping, xs, ledger=ledger)
+    coefficients = report.get("attainable_coefficients", ()) if proposed is None else proposed
     points = report["points"]
     hinge = tuple(max(0, x - knot) for x in points)
     attained = tuple(sum(c * u for c, u in zip(coefficients, (1, x, h), strict=True))
@@ -44,7 +52,7 @@ def verify_hinge_transition(xs, knot):
                   O3=attained == hinge == separated.get("source_fit"),
                   O4=len(set(points)) == 3 and len(set(hinge)) >= 2,
                   O5=report["determinant"] != 0)
-    return dict(report, **checks, verified=all(checks.values()))
+    return dict(report, **checks, proposed_coefficients=coefficients, verified=all(checks.values()))
 
 
 def verify_conflict_transition(request, env, ledger, *, old_memory=None):
@@ -65,28 +73,37 @@ class ClientResult:
     fresh: bool
 
 
-class _ClientWork:
-    """Debit the arm immediately, with a fixed deadline relative to client arrival."""
+class _WorkWindow:
+    """Enforce a local deadline before each debit of the single arm ledger."""
+
+    phase = "setup"
 
     def __init__(self, ledger, cap):
         if ledger.remaining < cap:
-            raise BudgetExceededError("unfunded K2 client")
+            raise BudgetExceededError(f"unfunded K2 {self.phase}")
         self.ledger = ledger
         self.cap = cap
         self.start = ledger.spent
 
     @property
+    def spent(self):
+        return self.ledger.spent - self.start
+
+    @property
     def remaining(self):
-        return self.cap - (self.ledger.spent - self.start)
+        return self.cap - self.spent
 
     def charge(self, category, units=1, *, detail=None):
         if units > self.remaining:
-            raise BudgetExceededError("K2 client deadline")
+            raise BudgetExceededError(f"K2 {self.phase} deadline")
         return self.ledger.charge(category, units, detail=detail)
 
+
+class _ClientWork(_WorkWindow):
+    phase = "client"
+
     def result(self, name, method, utility, *, fresh=False):
-        return ClientResult(name, method, Fraction(utility), self.cap,
-                            self.cap - self.remaining, fresh)
+        return ClientResult(name, method, Fraction(utility), self.cap, self.spent, fresh)
 
 
 @dataclass(frozen=True)
@@ -133,20 +150,22 @@ def _report(ledger, verification, changed, clients, aids=0):
 
 
 def _physical(arm):
-    ledger = WorkLedger(18)
+    ledger = WorkLedger(A_SETUP_CAP + 2 * A_CLIENT_CAP)
+    setup = _WorkWindow(ledger, A_SETUP_CAP)
     knot = 2
     hinge = arm == ENLARGED
-    ledger.charge("compilation", detail="initial hinge" if hinge else "initial affine")
-    ledger.charge("discovery", detail="reserved voltage grid")
+    setup.charge("compilation", detail="initial hinge" if hinge else "initial affine")
+    setup.charge("discovery", detail="reserved voltage grid")
     grid = (0, 1, 2, 3, 4)
-    ledger.charge("minimization", detail="three-point determinant support")
+    setup.charge("minimization", detail="three-point determinant support")
     support = grid[0], grid[1], grid[-1]
-    ledger.charge("verification", detail="embedding, Farkas and hinge rank")
-    proof = verify_hinge_transition(support, max(grid) if arm == SHAM else knot)
+    # The sham claims a zero bend attains the same non-affine response.
+    proposed = (0, 0, 0) if arm == SHAM else (0, 0, 1)
+    proof = verify_hinge_transition(support, knot, setup, proposed=proposed)
     if arm in (TRANSITION, SHAM):
-        ledger.charge("compilation", detail="guarded basis update")
+        setup.charge("compilation", detail="guarded basis update")
         hinge = proof["verified"]
-    ledger.charge("indexing", detail="publish basis")
+    setup.charge("indexing", detail="publish basis")
     clients, designs = [], set()
     # Two independent current sensors. Fit on symmetric calibrations and
     # predict an unobserved voltage strictly inside the calibration interval.
@@ -159,8 +178,11 @@ def _physical(arm):
         def current(x):
             return bias + slope * x + bend * max(0, x - knot)
 
-        work.charge("probe", 3, detail=f"{name} calibration triplet")
-        lo, mid, hi = (current(x) for x in (knot - width, knot, knot + width))
+        def calibrate(x):
+            work.charge("probe", detail=f"{name} calibration at {x}")
+            return current(x)
+
+        lo, mid, hi = (calibrate(x) for x in (knot - width, knot, knot + width))
         work.charge("indexing", detail=f"{name} retrieve basis and check calibration identity")
         design = (width, offset, lo, mid, hi)
         work.charge("policy_update", detail=f"{name} exact least squares")
@@ -172,8 +194,9 @@ def _physical(arm):
             center = Fraction(lo + mid + hi, 3)
             gradient = Fraction(hi - lo, 2 * width)
             change = 0
-        work.charge("verification", detail=f"{name} inference and absolute error / 1 A")
+        work.charge("policy_update", detail=f"{name} inference")
         prediction = center + gradient * offset + change * max(0, offset)
+        work.charge("verification", detail=f"{name} absolute loss / 1 A")
         loss = abs(prediction - current(knot + offset))
         clients.append(work.result(name, "hinge" if hinge else "affine", -loss,
                                    fresh=design not in designs))
@@ -205,14 +228,15 @@ def _requests(source, env):
 
 
 def _same_application(left, right):
-    q, core, env = left
-    r, support, other = right
+    q, forms, env = left
+    r, variants, other = right
     if any(getattr(q, field) == getattr(r, field)
            for field in ("client_id", "trajectory_id", "profile_id", "request_id")):
         return True
     return any(b._isomorphic(a, env, z, other, containment=True) or
                b._isomorphic(z, other, a, env, containment=True)
-               for a, z in ((q, r), (core, support)))
+               for first, second in zip(forms, variants, strict=True)
+               for (a, _), (z, _) in product(first, second))
 
 
 def _target_plan(bridges, ledger):
@@ -230,16 +254,34 @@ def _target_plan(bridges, ledger):
             plan.append((False, False))
             continue
         q, env = bridge.target, bridge.env_target
-        core = b.obstruction_support(q, env, prepay=ledger.charge)
+        core = b._station_support(q, env, ledger.charge)
         ledger.charge("indexing", detail=f"{q.client_id} compare obstruction supports")
-        current = (q, core, env)
+        # Strengthening can split an old twin class. Compare each endpoint's
+        # raw and normalized forms independently, on both full and core graphs.
+        current = (q, (b._channel_forms(q, env), b._channel_forms(core, env)), env)
         plan.append((True, not any(_same_application(current, prior) for prior in seen)))
         seen.append(current)
     return tuple(plan)
 
 
+def _require_client(request, env, obstruction=None):
+    """Reject auxiliary demands before either direct search or transport."""
+    if request.branch_path or request.is_proof_aid:
+        raise ValueError("K2 branches and proof aids are not clients")
+    if obstruction is None:
+        return
+    # The verified one-deletion witnesses give the exact remaining station
+    # sets, including any fixed background. New identifiers confer no credit.
+    for remaining in obstruction.deletions.values():
+        if len(remaining) == len(request.active_stations):
+            aid = b._restrict(obstruction.request, remaining, obstruction.env)
+            if b._isomorphic(aid, obstruction.env, request, env):
+                raise ValueError("K2 one-deletion proof aids are not clients")
+
+
 def _search(request, env, work):
     """Identical bounded complete-assignment search on every memory miss."""
+    _require_client(request, env)
     name = request.client_id
     for row in product(*request.active_domains.values()):
         if not work.remaining:
@@ -259,31 +301,32 @@ def _search(request, env, work):
 
 
 def _repacking(arm):
-    ledger = WorkLedger(71 + 3 * B_CLIENT_CAP)
+    ledger = WorkLedger(B_SETUP_CAP + 3 * B_CLIENT_CAP)
+    setup = _WorkWindow(ledger, B_SETUP_CAP)
     source, env = repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     arity = len(source.active_stations) if arm == ENLARGED else 2
-    ledger.charge("compilation", detail=f"initial memory arity {arity}")
-    ledger.charge("discovery", 3, detail="commit external requests and projections")
+    setup.charge("compilation", detail=f"initial memory arity {arity}")
+    setup.charge("discovery", 3, detail="commit external requests and projections")
     bridges = tuple(_requests(source, env))
-    plan = _target_plan(bridges, ledger)
+    plan = _target_plan(bridges, setup)
     # The sham rejects 11 on the first two bits, losing a feasible deletion.
     old = (((1, 2), 0b0111),) if arm == SHAM else None
-    core, proof = verify_conflict_transition(source, env, ledger, old_memory=old)
+    core, proof = verify_conflict_transition(source, env, setup, old_memory=old)
     if arm in (TRANSITION, SHAM):
-        ledger.charge("compilation", detail="guarded membership update")
+        setup.charge("compilation", detail="guarded membership update")
         if proof["verified"]:
             arity = len(core.stations)
-    ledger.charge("indexing", detail="index expressible prohibition")
+    setup.charge("indexing", detail="index expressible prohibition")
     prohibition = core.stations if len(core.stations) <= arity else ()
     states = tuple(bridge.initial_state() for bridge in bridges)
     first = states[0]
     pair = PairedExecution(replace(first, claims=tuple(dict.fromkeys(c for s in states for c in s.claims)),
                                    contexts=tuple(dict.fromkeys(c for s in states for c in s.contexts))))
-    ledger.charge("compilation", detail="encode reserved obstruction")
+    setup.charge("compilation", detail="encode reserved obstruction")
     cnf = b.encode_repacking_to_cnf(source, env)
-    ledger.charge("verification", detail="source LRAT receipt")
+    setup.charge("verification", detail="source LRAT receipt")
     receipt = b.repacking_source_refutation(source, env, cnf, core.actions, env.semantic_digest)
-    event = paid_commit(pair, ledger, ActionTuple("ATTEMPT_CANDIDATE", first.claims[0].claim_id),
+    event = paid_commit(pair, setup, ActionTuple("ATTEMPT_CANDIDATE", first.claims[0].claim_id),
                         ObservationRecord(receipt=receipt), "reserved")
     if event.verdict != S.T_MINUS_C0:
         raise ValueError("unverified source obstruction")
@@ -292,6 +335,7 @@ def _repacking(arm):
         work = _ClientWork(ledger, B_CLIENT_CAP)
         name = bridge.target.client_id
         work.charge("indexing", detail=f"{name} check bridge and lookup")
+        _require_client(bridge.target, bridge.env_target, core)
         if strict and prohibition == source.active_stations:
             work.charge("verification", detail=f"{name} Lean projection")
             work.charge("verification", detail=f"{name} replay live source denial")

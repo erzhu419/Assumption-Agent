@@ -9,6 +9,7 @@ from ..core.schema import (
     ContextRecord, EvidenceStatus as S, VerifierReceipt, canonical_semantic_hash as digest,
 )
 from ..stage0 import CostPlan, arena_a_v2_models as a
+from . import affine_work
 
 COST_CATEGORIES = (
     "discovery", "minimization", "compilation", "verification",
@@ -74,7 +75,7 @@ class WorkLedger:
         return item
 
 
-def bind_affine_denial(initial, mapping, cert, index):
+def bind_affine_denial(initial, mapping, cert, index, ledger):
     """Bind a synthetic Farkas receipt and its transport to discovery versions.
 
     The frozen v2.0 source checker signs the rows, but its transport adapter
@@ -92,27 +93,29 @@ def bind_affine_denial(initial, mapping, cert, index):
         raise ValueError("unbound affine endpoint")
     index = dict(index)
 
-    def refute():
-        receipt = a.source_model_refutation(mapping.source, cert, index, context)
+    def refute(work, detail):
+        work.charge("verification", detail=detail)
+        receipt = affine_work.source_model_refutation(mapping.source, cert, index, context, ledger=work)
         if receipt is None:
             return None
         return replace(receipt, receipt_id=digest((receipt.receipt_id, deps)), dependencies=deps)
 
-    def transport(state, witness):
+    def transport(state, witness, *, work=ledger):
         evidence = next((e for e in state.evidence if e.evidence_id == witness), None)
         if (not evidence or evidence.status is not S.T_MINUS_C0 or evidence.claim_id != endpoints[0].claim_id
                 or any(c not in state.claims or ContextRecord(c.context_id, context) not in state.contexts
                        for c in endpoints)):
             return None
         dependencies = ((witness, evidence.version), *deps)
-        if not _live(state, dependencies) or not mapping.verify() or evidence.receipt != refute():
+        if (not _live(state, dependencies) or not mapping.verify()
+                or evidence.receipt != refute(work, "replay live source denial")):
             return None
         key = digest((mapping.rule_kind, dependencies, evidence.receipt.receipt_id))
         return VerifierReceipt(key, endpoints[1].claim_id, context, S.T_MINUS_C0, verified=True,
                                dependencies=dependencies, witness_id=witness, translation_checked=True,
                                entailment_checked=True, neg_rechecked=True, direction="TARGET_IMPLIES_SOURCE")
 
-    return refute(), transport
+    return refute(ledger, "verify versioned Farkas source"), transport
 
 
 class PartitionViolationError(ValueError):

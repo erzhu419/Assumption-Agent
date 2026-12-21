@@ -541,7 +541,7 @@ def test_disconnected_rider_cannot_manufacture_strictness():
     assert not b.classify_repacking_bridge(q, target, env, other, mapping).primary_credit
 
 
-def test_connected_rider_cannot_hide_minimized_core_inclusion():
+def connected_rider():
     stations = (0, 1, 2)
     domains = {0: (1,), 1: (1,), 2: (1, 2, 3)}
     bans = (((0, 1), (1, 1)), ((0, 1), (2, 1)))
@@ -550,7 +550,13 @@ def test_connected_rider_cannot_hide_minimized_core_inclusion():
     target = external(q, active_domains=domains | {2: (1, 4)})
     other = replace(env, domains=target.active_domains)
     mapping = replace(identity(q), channel_maps={0: {1: 1}, 1: {1: 1}, 2: {1: 1, 4: 3}})
-    bridge = b.RepackingBridge(q, target, env, other, mapping)
+    return b.RepackingBridge(q, target, env, other, mapping)
+
+
+def test_connected_rider_cannot_hide_minimized_core_inclusion():
+    bridge = connected_rider()
+    q, env, target, other = bridge.source, bridge.env_source, bridge.target, bridge.env_target
+    mapping = bridge.mapping
     assert b._local_projection(q, target, env, other, mapping) == ((2, 2),)
     assert bridge.prepare_support().active_stations == (0, 1)
     assert bridge.witness == () and not b.verify_projection_map(q, target, env, other, mapping)
@@ -561,6 +567,100 @@ def test_connected_rider_cannot_hide_minimized_core_inclusion():
     try:
         assert not result["credited"] and not result["counters"]["strict_bridges"]
         assert [row["kind"] for row in result["competing_baseline_ledger"]] == ["SYNTACTIC_INCLUSION"]
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_generator_finishes_and_binds_structural_ids_before_support_or_denial(monkeypatch):
+    first = connected_rider()
+    second = replace(first, target=external(first.target, "second"), mapping=b.RepackingProjectionMap({}, {}))
+    observed = []
+    witness = b.RepackingBridge.witness.fget
+    verify = b.verify_cnf_unsat_lean435
+
+    def inspect(bridge):
+        observed.append("witness")
+        return witness(bridge)
+
+    def replay(encoded, *args, **kwargs):
+        observed.append(encoded.request.active_stations)
+        return verify(encoded, *args, **kwargs)
+
+    def schedule():
+        yield first
+        assert first._core is None and not observed
+        yield second
+        assert second._core is None and not observed
+        observed.append("complete")
+
+    monkeypatch.setattr(b.RepackingBridge, "witness", property(inspect))
+    monkeypatch.setattr(b, "verify_cnf_unsat_lean435", replay)
+    result = b.run_synthetic_repacking_session(schedule(), offline_auditor=lambda _: True)
+    try:
+        assert observed[:3] == ["complete", "witness", (0, 1)]
+        events = list(map(json.loads, result["sealed_trace"].splitlines()))
+        assert events[0] == dict(event="schedule_bound", schedule=[first.bridge_id, second.bridge_id])
+        assert events[1]["event"] == "skipped" and not result["credited"]
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_station_renaming_selects_same_obstruction_and_deduplicates_credit():
+    base, env = clique(4)
+    bans = tuple(e for e in env.interference if e[0][0] != 1)
+    bans += (((1, 1), (2, 1)), ((1, 1), (3, 1)))
+
+    def bridge(name, labels):
+        def graph(tag, offset, edges):
+            domains = {labels[s]: tuple(c + offset for c in ((1,) if s == 1 else (1, 2)))
+                       for s in labels}
+            req = external(base, tag + name, active_domains=domains)
+            renamed = tuple(tuple((labels[s], c + offset) for s, c in e) for e in edges)
+            return req, replace(env, domains=domains, interference=renamed)
+
+        source, left = graph("source", 0, bans)
+        target, right = graph("target", 10, bans + (((2, 1), (3, 2)),))
+        channels = {s: {c: c - 10 for c in cs} for s, cs in target.active_domains.items()}
+        return b.RepackingBridge(source, target, left, right,
+                                 b.RepackingProjectionMap({s: s for s in labels}, channels))
+
+    first = bridge("original", {1: 1, 2: 2, 3: 3, 4: 4})
+    second = bridge("swapped", {1: 4, 2: 2, 3: 3, 4: 1})
+    assert b._isomorphic(first.source, first.env_source, second.source, second.env_source)
+    assert b._isomorphic(first.target, first.env_target, second.target, second.env_target)
+    result = b.run_synthetic_repacking_session((first, second), offline_auditor=lambda _: True)
+    try:
+        assert b._isomorphic(first.prepare_support(), first.env_source,
+                             second.prepare_support(), second.env_source)
+        assert result["counters"]["novel_target_exclusions"] == 2
+        assert result["counters"]["credited_certificates"] == 1
+        assert result["credited"] == (first.bridge_id,)
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_independent_target_twins_preserve_syntactic_inclusion():
+    source, env = clique()
+    domains = dict(source.active_domains) | {1: (1, 2, 3)}
+    source = replace(source, active_domains=domains)
+    bans = env.interference + (((1, 3), (2, 1)), ((1, 3), (3, 1)))
+    env = replace(env, domains=domains, interference=bans)
+    stronger = bans + (((1, 3), (2, 2)), ((2, 1), (3, 2)))
+    original = b.RepackingBridge(source, external(source), env, replace(env, interference=stronger),
+                                 identity(source))
+    expanded = domains | {1: (1, 2, 3, 4)}
+    target = external(source, "expanded", active_domains=expanded)
+    extra = tuple(((1, 4), x) for a, x in stronger if a == (1, 3))
+    other = replace(env, domains=expanded, interference=stronger + extra)
+    channels = dict(original.mapping.channel_maps) | {1: {1: 1, 2: 2, 3: 3, 4: 3}}
+    duplicate = replace(original, target=target, env_target=other,
+                        mapping=replace(original.mapping, channel_maps=channels))
+    assert original.kind == duplicate.kind == "SYNTACTIC_INCLUSION"
+    assert not original.primary_credit and not duplicate.primary_credit
+    result = b.run_synthetic_repacking_session((original, duplicate), offline_auditor=lambda _: True)
+    try:
+        assert [r["kind"] for r in result["competing_baseline_ledger"]] == ["SYNTACTIC_INCLUSION"] * 2
+        assert not result["credited"] and result["counters"]["credited_certificates"] == 0
     finally:
         result["trace_path"].unlink()
 

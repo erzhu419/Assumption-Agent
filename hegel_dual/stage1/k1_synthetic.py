@@ -13,8 +13,12 @@ from ..core.schema import (
     ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
     ObservationRecord, VerifierReceipt, canonical_json, canonical_semantic_hash as digest,
 )
-from ..stage0 import arena_a_v2_models as a
 from ..stage0 import arena_b_v21_repacking as b
+from ..stage0.arena_a_v2_models import (
+    K0_C0_WITNESS_VIEW, ExactRecord, ModelClassClaim, ModelClassPositiveMap, PopulationScope,
+    model_class_claim_id,
+)
+from . import affine_work as a
 from .accounting import BudgetExceededError, WorkLedger, WorkReceipt, bind_affine_denial
 
 
@@ -25,19 +29,19 @@ def affine_claim(name: str, guard=(0, 2)):
     private proof objects. Only synthetic points enter this adapter. The tag
     provides no access to a partition or any externally indexed records.
     """
-    scope = a.PopulationScope("D1", "synthetic", a.K0_C0_WITNESS_VIEW,
-                              frozenset({name}), (), "CLIENT_LOCAL")
-    return a.ModelClassClaim(f"synthetic:{name}", scope, "voltage", "V", "current", "A",
-                             "instant", guard, "AFFINE", None, 0, "exact synthetic")
+    scope = PopulationScope("D1", "synthetic", K0_C0_WITNESS_VIEW,
+                            frozenset({name}), (), "CLIENT_LOCAL")
+    return ModelClassClaim(f"synthetic:{name}", scope, "voltage", "V", "current", "A",
+                           "instant", guard, "AFFINE", None, 0, "exact synthetic")
 
 
 def affine_fixture(name: str, ys):
     """Three invented current readings at 0, 1 and 2 volts."""
     claim = affine_claim(name)
     scope = claim.population
-    rows = tuple(a.ExactRecord(f"{name}/{i}", name, i, y, project_id=claim.project_id,
-                               split=scope.split, evidence_view_id=scope.evidence_view_id,
-                               covariate_unit="V", response_unit="A", transform_digest="synthetic")
+    rows = tuple(ExactRecord(f"{name}/{i}", name, i, y, project_id=claim.project_id,
+                             split=scope.split, evidence_view_id=scope.evidence_view_id,
+                             covariate_unit="V", response_unit="A", transform_digest="synthetic")
                  for i, y in zip(range(3), ys, strict=True))
     return claim, rows
 
@@ -48,9 +52,9 @@ def affine_bridge(name: str, ys):
     pooled = replace(source.population, member_clients=frozenset({name, f"{name}/peer"}),
                      param_sharing="SHARED_POOLED")
     target = replace(source, population=pooled, model_family="NONDECREASING_AFFINE")
-    mapping = a.ModelClassPositiveMap(source, target, "restrict-pooled")
+    mapping = ModelClassPositiveMap(source, target, "restrict-pooled")
     context = ContextRecord(name, digest((source.domain(), name)))
-    claims = tuple(ClaimRecord(a.model_class_claim_id(c), name) for c in (source, target))
+    claims = tuple(ClaimRecord(model_class_claim_id(c), name) for c in (source, target))
     return mapping, rows, CoreState(claims, (context,))
 
 
@@ -106,10 +110,10 @@ def _diagnose(ledger, arena, name, prefix, response):
     if arena == "A":
         claim, rows = affine_fixture(name, (*prefix, response))
         ledger.charge("discovery", detail=f"{name}/affine search")
-        cert = a.find_farkas_certificate(claim, rows)
+        cert = a.find_farkas_certificate(claim, rows, ledger=ledger)
         if cert:
             ledger.charge("verification", detail=f"{name}/Farkas replay")
-            if a.verify_farkas_certificate(claim, cert, {r.row_id: r for r in rows})["verified"]:
+            if a.verify_farkas_certificate(claim, cert, {r.row_id: r for r in rows}, ledger=ledger)["verified"]:
                 return False
         ledger.charge("compilation", detail=f"{name}/affine inequalities")
         matrix, bounds = a.reconstruct_linear_system(claim, rows)
@@ -228,14 +232,13 @@ def _physical_case(ledger):
     ledger.charge("discovery", detail="affine finite-record bridge")
     mapping, rows, initial = affine_bridge("synthetic-k1", (0, 1, 3))
     ledger.charge("verification", detail="strict design separation")
-    if not a.verify_design_separation(mapping, (0, 1, 2))["verified"]:
+    if not a.verify_design_separation(mapping, (0, 1, 2), ledger=ledger)["verified"]:
         raise ValueError("missing strict model implication")
     ledger.charge("minimization", detail="extract three-point Farkas witness")
-    cert = a.find_farkas_certificate(mapping.source, rows)
+    cert = a.find_farkas_certificate(mapping.source, rows, ledger=ledger)
     ledger.charge("indexing", detail="index authenticated witness")
     index = {row.row_id: row for row in rows}
-    ledger.charge("verification", detail="replay Farkas multipliers")
-    source, transport = bind_affine_denial(initial, mapping, cert, index)
+    source, transport = bind_affine_denial(initial, mapping, cert, index, ledger)
 
     ledger.charge("compilation", detail="feasible counter-control inequalities")
     feasible, positive_rows = affine_fixture("synthetic-linear", (0, 1, 2))
@@ -243,7 +246,7 @@ def _physical_case(ledger):
     ledger.charge("verification", detail="exact feasible counter-control")
     if not all(slope <= z for (_, slope), z in zip(matrix, bounds, strict=True)):
         raise ValueError("cannot verify y=x")
-    positive = VerifierReceipt(digest(positive_rows), a.model_class_claim_id(feasible),
+    positive = VerifierReceipt(digest(positive_rows), model_class_claim_id(feasible),
                                digest(feasible.domain()), S.T_PLUS_CERT, verified=True)
     return initial, source, transport, positive
 
@@ -273,7 +276,8 @@ def _station_case(ledger):
     ledger.charge("verification", detail="Lean source refutation")
     source = b.repacking_source_refutation(req, env, encoded, proof, env.semantic_digest)
 
-    def transport(state, witness):
+    def transport(state, witness, *, work=ledger):
+        work.charge("verification", detail="replay source proof for transport")
         return b.repacking_target_exclusion(bridge, state, witness, encoded, proof)
 
     feasible, graph = repacking_fixture("feasible", {1: (1, 2), 2: (1, 2), 3: (1, 2, 3)})
@@ -300,8 +304,7 @@ def _transport(ledger, arena):
     denial = attempt(source)
     ledger.charge("compilation", detail="compile target exclusion")
     ledger.charge("verification", detail="verify implication and live dependencies")
-    ledger.charge("verification", detail="replay source proof for transport")
-    receipt = apply(pair.state, denial.evidence_id)
+    receipt = apply(pair.state, denial.evidence_id, work=ledger)
     if receipt is None:
         raise ValueError("unverified target exclusion")
     action = ActionTuple("REUSE_WITNESS", receipt.claim_id, denial.evidence_id, receipt.receipt_id)
@@ -362,10 +365,14 @@ def _predictions(ledger):
         shadow = fit(hinge)
         ledger.charge("verification", detail="median shadow")
         baseline = median(ys)
-        ledger.charge("verification", detail="uncapped MAE")
         truth = x + bend
-        results.append(Prediction(x, tier, estimate, truth, abs(estimate - truth) / scale,
-                                  abs(shadow - truth) / scale, abs(baseline - truth) / scale))
+
+        def loss(label, prediction):
+            ledger.charge("verification", detail=f"{label} uncapped MAE at x={x}")
+            return abs(prediction - truth) / scale
+
+        results.append(Prediction(x, tier, estimate, truth, loss("selected", estimate),
+                                  loss("hinge shadow", shadow), loss("median shadow", baseline)))
     return tuple(results)
 
 

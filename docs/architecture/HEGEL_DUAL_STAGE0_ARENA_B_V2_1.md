@@ -1,6 +1,6 @@
 # Hegel-Dual Stage 0 · Arena B v2.1 · Station repacking with Lean-checked certificates
 
-**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 24 synthetic amendments**
+**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 25 synthetic amendments**
 
 ```text
 K0_V2_JOINT_VERDICT = HOLD_PERMANENT
@@ -71,7 +71,7 @@ Condition on a legal partial assignment $b$ of pivots, remove their stations and
 
 Each synthetic branch carries an immutable root request and its `root_request_digest`. Bind the root digest, exact environment digest and ordered pivots in `branch_digest`. Replay every pivot from the root, checking membership in its current domain, removing its station and propagating every ban. Require equality with the complete submitted residual, including identity, stations, domains and path, before encoding, verifying an assignment, admitting a map or issuing a receipt. A deletion probe on a residual deletes non-pivots from a separate proof-aid root and replays the same path.
 
-Before denial lookup, commit both independent requests, environment digests, branch paths, normalized residuals, context, endpoint versions, ordered schedule and the positive map. For source $A$ and target $B$, certify an injection $i:S_A\hookrightarrow S_B$ and total maps
+Materialize the entire ordered schedule and record `schedule_bound` before inspecting any witness, cached support, deletion probe or denial. Its ordered bridge IDs commit both independent requests, environment digests, branch paths, residual domains, contexts, endpoint versions and the positive map. No solver result enters that commitment. For source $A$ and target $B$, certify an injection $i:S_A\hookrightarrow S_B$ and total maps
 
 $$
  p_v:D_B(i(v))\to D_A(v),\qquad
@@ -84,7 +84,9 @@ Check exact keys, domain membership and all target pairs against each active sou
 
 The [synthetic checker](../../hegel_dual/stage0/arena_b_v21_repacking.py) represents policies completely by finite domains and bans. It requires an explicit ordered policy translation on any change, then rechecks every pair. For strict eligibility it conservatively requires a target edge for each source edge and connected support on all mapped stations from bans with actual forbidden preimages. Every additional target station must touch the image. Then repeat the local witness test on the deletion-minimal source support and its mapped target stations. A connected rider cannot supply the gap. For each deletion, prove feasibility by an extension bound or a checked assignment, or remove the station only on a Lean-checked LRAT contradiction. The extension bound removes a station with more choices than remaining neighbors if each neighbor choice forbids at most one of its choices. Count the allowed pairs directly at two remaining stations. An unreduced source still needs its original checked refutation for credit.
 
-Merge channels with identical forbidden neighbors on the induced support. Keep all target preimages when testing the gap. Repeat the four baseline tests on the minimized source, independently checking target subsets and interchangeable channel representatives. Deduplicate credits by exact station and per-station channel isomorphism of both normalized obstruction supports. This sufficient test may abstain on sound implications. No real-data frequency is known.
+At each station merge channels with identical active forbidden neighbors. Normalize source and target independently. Compare all combinations of original and collapsed forms on the full requests, minimized source and relevant target subsets. A stronger target can distinguish choices that were twins at the source. Allow any shared channel ID as a class representative. Check implication on the original graphs and retain every distinct source image of each target twin class when testing the gap.
+
+Choose the deletion order by an exact canonical labeling of the normalized graph. Encode each station by its domain size and the channel degrees and incidences to preceding choices. Resolve tied source labelings by the induced target graph in the corresponding station order. Probe the original domains and collapse twins again on the resulting supports. Count each pair of canonical source and target support codes once, independent of station and per-station channel numbering. This sufficient test may abstain on sound implications. No real-data frequency is known.
 
 Maintain a separate **competing baseline ledger** with zero primary credit for each of the following. Check for simpler explanations independently of the proposed map.
 
@@ -101,7 +103,7 @@ Only a `STRICT_PROJECTION_TRANSPORT` beyond these cases is eligible. A relabelin
 
 ## 4. Proof boundary
 
-Order the semantic pairs deterministically, number them bijectively and authenticate the map, inverse, request, environment and exact clauses. With $X_{vc}$ denoting station $v$ selecting channel $c$, emit one positive disjunction per active station, $\neg X_{vc}\lor\neg X_{vd}$ for distinct channels of that station, and $\neg X_{uc}\lor\neg X_{vd}$ for every active forbidden pair. Regenerate these objects before verification. Independently check SAT witnesses for exactly one assignment per active station, membership in both domains and absence of every forbidden pair.
+Order the semantic pairs deterministically, number them bijectively and authenticate the map, inverse, request, environment and exact clauses. With $X_{vc}$ denoting station $v$ selecting channel $c$, emit one positive disjunction per active station, $\neg X_{vc}\lor\neg X_{vd}$ for distinct channels of that station, and $\neg X_{uc}\lor\neg X_{vd}$ for every active forbidden pair. Before verification, regenerate the semantic obligations and variable table from the request. Decode every literal of the paid CNF against them in order, checking signs, integer types, lengths and exact coverage. Reuse that CNF for LRAT emission and verification. Every new CNF build requires its own prepaid compilation unit in the metered harness. Independently check SAT witnesses for exactly one assignment per active station, membership in both domains and absence of every forbidden pair.
 
 The required direction is
 
@@ -147,7 +149,7 @@ All four kernel checks passed within the stated three-axiom ceiling. These graph
 
 Fix background stations $B$, domains, interference and policy before search. For a failed reserved request with additional stations $T$, write $F_B(R)=F(B\cup R)$ for $R\subseteq T$. Deleting stations preserves feasibility by restriction. Abstain if this monotonicity is unavailable.
 
-Start with $T$ and visit stations in a fixed order. Charge the initial check and every probe. Delete a station only on checked infeasibility of the remainder. Otherwise retain it with a checked SAT assignment for the remainder. Abort on missing evidence. Later deletions restrict earlier feasible witnesses, so a single pass yields an inclusion-minimal obstruction $H$. Recheck $\neg F_B(H)$ by Lean LRAT and independently verify assignments for every $F_B(H\setminus\{s\})$. Require $|H|\ge3$. All probes and one-deletion requests are proof aids with zero client or downstream-use credit.
+Start with $T$ and visit optional stations in canonical graph order, distinguishing fixed background stations and visiting isolated optional stations last. Charge the initial check and every probe. Delete a station only on checked infeasibility of the remainder. Otherwise retain it with a checked SAT assignment for the remainder. Abort on missing evidence. Later deletions restrict earlier feasible witnesses, so a single pass yields an inclusion-minimal obstruction $H$. Recheck $\neg F_B(H)$ by Lean LRAT and independently verify assignments for every $F_B(H\setminus\{s\})$. Require $|H|\ge3$. All probes and one-deletion requests are proof aids with zero client or downstream-use credit. Mark proper station restrictions as proof aids and bind that flag in the request digest.
 
 On the face $R\subseteq H$, let $x_i=[i\in R]$. The old language permits only conjunctions of unary and binary predicates on the original bits, without auxiliaries. Let $G_2$ conjoin all such predicates valid on every feasible vector. Define
 

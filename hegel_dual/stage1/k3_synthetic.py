@@ -20,8 +20,8 @@ from ..core.schema import (
     TraceEvent, VisibleFeatures, canonical_json, canonical_semantic_hash as digest,
 )
 from ..policy.policies import P000, mask_training_view
-from ..stage0 import arena_a_v2_models as a
 from ..stage0 import arena_b_v21_repacking as b
+from . import affine_work as a
 from .accounting import (
     COST_CATEGORIES, BudgetExceededError, DeployableDescendantPolicy, PartitionGuard,
     WorkLedger, WorkReceipt, bind_affine_denial,
@@ -230,20 +230,18 @@ def _physical_source(trial, guard, ledger):
     ys = tuple(_current(trial.index, x, False) for x in grid)
     mapping, rows, initial = affine_bridge(trial.source, ys)
     ledger.charge("verification", detail="strict affine design")
-    if not a.verify_design_separation(mapping, grid)["verified"]:
+    if not a.verify_design_separation(mapping, grid, ledger=ledger)["verified"]:
         raise ValueError("invalid affine map")
-    ledger.charge("verification", detail="hinge O1-O5")
-    proof = verify_hinge_transition(grid, 1)
+    proof = verify_hinge_transition(grid, 1, ledger)
     ledger.charge("minimization", detail="exact affine contradiction support")
-    cert = a.find_farkas_certificate(mapping.source, rows)
+    cert = a.find_farkas_certificate(mapping.source, rows, ledger=ledger)
     ledger.charge("indexing", detail="index Farkas rows")
     index = {row.row_id: row for row in rows}
-    ledger.charge("verification", detail="verify versioned Farkas source")
-    receipt, transport = bind_affine_denial(initial, mapping, cert, index)
+    receipt, transport = bind_affine_denial(initial, mapping, cert, index, ledger)
     history = [(1, receipt is None)]
     for pair in combinations(rows, 2):
         ledger.charge("minimization", detail=f"affine deletion fit {pair[0].row_id} {pair[1].row_id}")
-        history.append((0, a.find_farkas_certificate(mapping.source, pair) is None))
+        history.append((0, a.find_farkas_certificate(mapping.source, pair, ledger=ledger) is None))
 
     def solve(work):
         work.charge("indexing", detail="affine minimal-core inequality cache")
@@ -255,9 +253,9 @@ def _physical_source(trial, guard, ledger):
         if set(zip(left, bounds, strict=True)) <= set(zip(right, limits, strict=True)):
             return True
         work.charge("discovery", detail="direct pooled feasibility")
-        witness = a.find_farkas_certificate(mapping.target, rows)
+        witness = a.find_farkas_certificate(mapping.target, rows, ledger=work)
         work.charge("verification", detail="direct Farkas replay")
-        return a.verify_farkas_certificate(mapping.target, witness, index)["verified"]
+        return a.verify_farkas_certificate(mapping.target, witness, index, ledger=work)["verified"]
 
     return initial, ys, receipt, proof, tuple(history), transport, solve
 
@@ -279,7 +277,8 @@ def _station_source(trial, ledger):
     history = tuple((int(p.stations == q.active_stations), isinstance(p.answer, dict))
                     for p in obstruction.probes)
 
-    def transport(state, witness):
+    def transport(state, witness, *, work=ledger):
+        work.charge("verification", detail="replay live source denial")
         return b.repacking_target_exclusion(bridge, state, witness, encoded, obstruction.actions)
 
     def solve(work):
@@ -385,8 +384,7 @@ def _probe(pair, work, name, read, withheld):
 
 def _link(pair, work, evidence, witness):
     work.charge("verification", detail="verify target implication")
-    work.charge("verification", detail="replay live source denial")
-    denial = evidence.transport(pair.state, witness)
+    denial = evidence.transport(pair.state, witness, work=work)
     if denial is None:
         raise ValueError("missing target certificate")
     action = ActionTuple("REUSE_WITNESS", denial.claim_id, witness, denial.receipt_id)
@@ -475,14 +473,13 @@ def _initial(arena, first):
     return DeployableDescendantPolicy("A", (lo, mid - lo, hi - 2 * mid + lo))
 
 
-def _update(policy, observation):
+def _update(policy, observation, error=None):
     if observation.value is None:
         return policy
     if policy.arena == "B":
         return DeployableDescendantPolicy("B", preferred_channel=int(observation.value[0]))
-    x, y = observation.value
+    x = observation.value[0]
     offset, slope, bend = policy.coefficients
-    error = y - policy.predict(x)
     if x > 1:
         bend += error / (x - 1)
     else:
@@ -564,9 +561,16 @@ def _train(trial, guard, evidence, arm, work, shared=None):
     guard.require_adaptive(trial.row_id(name))
     answer = _probe(pair, work, name, lambda: _observe(trial, slot, work), arm == _HIDE)
     second = Probe(_Q1, name, answer)
+    error = None
+    if trial.arena == "A" and answer is not None:
+        x, y = answer
+        work.charge("policy_update", detail="round two inference")
+        prediction = checkpoint.predict(x)
+        work.charge("verification", detail="round two residual")
+        error = y - prediction
     _expire(pair, source.evidence_id, work)
     work.charge("policy_update", detail="round two fit")
-    fitted = _update(checkpoint, second)
+    fitted = _update(checkpoint, second, error)
     summary = ("withheld" if answer is None else
                "update coefficients" if trial.arena == "A" else "order channels")
     fit = Decision(_FIT, () if answer is None else (_Q1,), summary, fitted)

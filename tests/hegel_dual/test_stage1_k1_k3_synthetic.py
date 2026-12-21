@@ -240,6 +240,7 @@ def test_k2_transition_utility_and_full_denominator(arena):
     if arena == "A":
         assert [c.utility for c in fixed.clients] == [Fraction(-1, 6), Fraction(-1, 12)]
         assert full.utility == 0 and len(full.clients) == 2
+        assert [k for k, ok in sham.obligations.items() if not ok] == ["O3"]
     else:
         assert all(arm.proof_aid_count == 3 for arm in report.arms.values())
         assert [c.client_id for c in full.clients] == ["east", "west", "north"]
@@ -422,7 +423,13 @@ def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
 
 def test_k2_client_deadline_retains_earlier_unused_units():
     for arm in k2.run_k2_synthetic("A").arms.values():
-        assert [(c.work_cap, c.spent) for c in arm.clients] == [(6, 6), (6, 6)]
+        assert arm.budget == 26
+        assert [(c.work_cap, c.spent) for c in arm.clients] == [(7, 7), (7, 7)]
+        for client in arm.clients:
+            costs = [r for r in arm.receipts if r.detail.startswith(client.client_id + " ")]
+            assert [r.category for r in costs] == [
+                "probe", "probe", "probe", "indexing", "policy_update", "policy_update", "verification"]
+            assert "inference" in costs[-2].detail and "loss" in costs[-1].detail
 
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     ledger = WorkLedger(15)
@@ -436,6 +443,163 @@ def test_k2_client_deadline_retains_earlier_unused_units():
     with pytest.raises(BudgetExceededError, match="deadline"):
         work.charge("verification")
     assert ledger.remaining == 3
+
+
+@pytest.mark.parametrize("stage", ("K1", "K2", "K3"))
+def test_all_affine_dispatches_have_distinct_debits_and_stop_at_each_cutoff(stage, monkeypatch):
+    rank, design = "verify_arena_a_v2_transition", "verify_design_separation"
+    find, verify = "find_farkas_certificate", "verify_farkas_certificate"
+    build, sign = "reconstruct_linear_system", "source_model_refutation"
+    separation = [design, find, verify, build, verify, build]
+    denial = [find, verify, build, sign, verify, build]
+    trial = k3._Trial("A", 0)
+    run, expected = {
+        "K1": (k1._physical_case, separation + denial + [build]),
+        "K2": (lambda work: k2.verify_hinge_transition((0, 1, 4), 2, work), [rank] + separation),
+        "K3": (lambda work: k3._physical_source(trial, trial.partition(), work),
+               separation + [rank] + separation + denial + [find] * 3),
+    }[stage]
+    calls = []
+
+    def spy(name, checker):
+        def observe(*args, **kwargs):
+            calls.append((name, ledger.receipts[-1]))
+            return checker(*args, **kwargs)
+        return observe
+
+    for name in (rank, design, find, verify, build, sign):
+        monkeypatch.setattr(k2.a, name, spy(name, getattr(k2.a, name)))
+    ledger = WorkLedger(64)
+    run(ledger)
+    assert [name for name, _ in calls] == expected
+    assert len({r.cumulative for _, r in calls}) == len(expected)
+    for name, r in calls:
+        assert r.units == 1
+        assert r.category == {find: "minimization", build: "compilation"}.get(name, "verification")
+    funded = calls.copy()
+    for index, (_, receipt) in enumerate(funded):
+        calls.clear()
+        ledger = WorkLedger(receipt.cumulative - 1)
+        with pytest.raises(BudgetExceededError):
+            run(ledger)
+        assert calls == funded[:index] and not ledger.remaining
+
+
+def test_k2_cnf_builds_match_individual_compilation_debits_through_transport(monkeypatch):
+    ledger = WorkLedger(86)
+    monkeypatch.setattr(k2, "WorkLedger", lambda budget: ledger)
+    encode = k2.b.encode_repacking_to_cnf
+    builds = []
+
+    def observe(*args, **kwargs):
+        builds.append(ledger.receipts[-1])
+        return encode(*args, **kwargs)
+
+    monkeypatch.setattr(k2.b, "encode_repacking_to_cnf", observe)
+    report = k2._repacking(k2.TRANSITION)
+    assert report.downstream_uses == ("west", "north")
+    prepaid = [r for r in report.receipts if r.category == "compilation"
+               and ("CNF" in r.detail or r.detail == "encode reserved obstruction")]
+    assert builds == prepaid and len(builds) == 4
+    assert all(r.units == 1 and r.cumulative <= k2.B_SETUP_CAP for r in builds)
+    assert report.spent - sum(c.spent for c in report.clients) == k2.B_SETUP_CAP == 71
+
+
+def test_k2_target_plan_replays_cached_support_on_every_fresh_ledger(monkeypatch):
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    bridges = tuple(k2._requests(source, env))
+    ledgers = WorkLedger(20), WorkLedger(20)
+    for ledger in ledgers:
+        assert k2._target_plan(bridges, ledger) == ((False, False), (True, True), (True, True))
+        assert ledger.spent == 20
+    assert ledgers[0].receipts == ledgers[1].receipts
+    monkeypatch.setattr(k2.b, "_structurally_feasible", lambda *_: pytest.fail("unfunded deletion"))
+    with pytest.raises(BudgetExceededError):
+        k2._target_plan(bridges, WorkLedger(0))
+
+
+def test_k2_setup_cannot_borrow_client_capacity_after_preview(monkeypatch):
+    original = k2._requests
+
+    def preview(source, env):
+        east, west, north = original(source, env)
+        domains = {1: (7,), 2: (7,), 3: (7, 8, 9, 10)}
+        bands = {s: {c: 1 + (c - 7) % 2 for c in cs} for s, cs in domains.items()}
+        bans = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
+                     for x in domains[s] for y in domains[t] if bands[s][x] == bands[t][y])
+        north = replace(north, target=replace(north.target, active_domains=domains),
+                        env_target=replace(north.env_target, domains=domains, interference=bans),
+                        mapping=replace(north.mapping, channel_maps=bands))
+        assert west.primary_credit and north.primary_credit
+        return east, west, north
+
+    ledger = WorkLedger(86)
+    monkeypatch.setattr(k2, "WorkLedger", lambda budget: ledger)
+    monkeypatch.setattr(k2, "_requests", preview)
+    monkeypatch.setattr(k2, "_ClientWork", lambda *_: pytest.fail("setup overran into clients"))
+    with pytest.raises(BudgetExceededError, match="setup deadline"):
+        k2._repacking(k2.TRANSITION)
+    assert ledger.spent <= 71 and ledger.remaining >= 15
+
+
+def test_k2_strengthened_west_with_interchangeable_channel_11_fails_freshness(monkeypatch):
+    original = k2._requests
+
+    def duplicate(source, env):
+        east, west, north = original(source, env)
+        bans = west.env_target.interference + (((2, 9), (3, 8)), ((2, 8), (3, 7)), ((2, 8), (3, 9)))
+        bans += tuple(tuple((2, 11) if cell == (2, 9) else cell for cell in edge)
+                      for edge in bans if (2, 9) in edge)
+        domains = dict(west.target.active_domains) | {2: (7, 8, 9, 11)}
+        bands = dict(west.mapping.channel_maps)
+        bands[2] = dict(bands[2]) | {11: bands[2][9]}
+        north = replace(north, target=replace(north.target, active_domains=domains),
+                        env_target=replace(north.env_target, domains=domains, interference=bans),
+                        mapping=replace(north.mapping, channel_maps=bands))
+        return east, west, north
+
+    monkeypatch.setattr(k2, "_requests", duplicate)
+    report = k2.run_k2_synthetic("B")
+    assert not report.passed
+    for arm in (k2.TRANSITION, k2.ENLARGED):
+        assert report.arms[arm].downstream_uses == ("west",)
+        assert report.arms[arm].clients[-1].method == "projection"
+        assert not report.arms[arm].clients[-1].fresh
+
+
+@pytest.mark.parametrize("arm", k2.K2_ARMS)
+@pytest.mark.parametrize("auxiliary", ("deletion", "branch"))
+def test_k2_no_client_utility_for_auxiliary_requests(arm, auxiliary, monkeypatch):
+    original = k2._requests
+
+    def substitute(source, env):
+        east, west, north = original(source, env)
+        if auxiliary == "deletion":
+            aid = k2.b._restrict(source, (1, 2))
+            assert aid.is_proof_aid
+            # A reconstructed request may omit the flag. The signed deletion
+            # set must independently prevent it from entering the denominator.
+            east = replace(east, target=replace(aid, is_proof_aid=False), env_target=env)
+        else:
+            branch = k2.b.condition_repacking(east.target, east.env_target, 1, 7)
+            east = replace(east, target=branch)
+        return east, west, north
+
+    monkeypatch.setattr(k2, "_requests", substitute)
+    monkeypatch.setattr(k2, "_search", lambda *_: pytest.fail("proof aid entered client search"))
+    with pytest.raises(ValueError, match="proof aids are not clients"):
+        k2._repacking(arm)
+
+
+def test_k2_direct_search_cannot_score_a_marked_deletion_or_conditioned_request():
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    east = next(k2._requests(source, env))
+    branch = k2.b.condition_repacking(east.target, east.env_target, 1, 7)
+    for q, graph in ((k2.b._restrict(source, (1, 2)), env), (branch, east.env_target)):
+        ledger = WorkLedger(5)
+        with pytest.raises(ValueError, match="proof aids are not clients"):
+            k2._search(q, graph, k2._ClientWork(ledger, 5))
+        assert not ledger.receipts
 
 
 def test_causal_replay_rejects_unpaid_reordered_and_unsupported_histories():
