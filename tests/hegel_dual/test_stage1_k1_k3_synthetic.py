@@ -21,7 +21,7 @@ def _partition():
     return PartitionGuard({"w"}, {"c"}, {"d"}, {"u"})
 
 
-@pytest.mark.parametrize("left,right", combinations(("witness", "confirmation", "adaptive", "unseen"), 2))
+@pytest.mark.parametrize("left,right", tuple(combinations(("witness", "confirmation", "adaptive", "unseen"), 2)))
 def test_every_pair_of_views_is_disjoint(left, right):
     guard = _partition()
     with pytest.raises(PartitionViolationError, match="HOLD") as error:
@@ -29,12 +29,32 @@ def test_every_pair_of_views_is_disjoint(left, right):
     assert error.value.verdict == "HOLD"
 
 
+@pytest.mark.parametrize("left,right", tuple(combinations(("witness", "confirmation", "adaptive", "unseen"), 2)))
+def test_every_pair_of_views_rejects_shared_lineage_despite_disjoint_rows(left, right):
+    groups = {key: {f"profile/{key}"} for key in ("witness", "confirmation", "adaptive", "unseen")}
+    guard = replace(_partition(), lineage_groups=groups)
+    for kind in ("profile", "trajectory", "window", "duplicate"):
+        shared = {f"{kind}/shared"}
+        with pytest.raises(PartitionViolationError, match="^HOLD$"):
+            replace(guard, lineage_groups={**groups, left: groups[left] | shared, right: groups[right] | shared})
+    groups[left].clear()
+    assert guard.lineage_groups[left] == frozenset({f"profile/{left}"})
+    with pytest.raises(TypeError):
+        guard.lineage_groups[left] = frozenset()
+
+
 @pytest.mark.parametrize("change", [
     dict(plan=CostPlan(52, 1, 2)), dict(plan=CostPlan(51, 26, 1)), dict(blocks=24),
     dict(borrowed=1), dict(borrowed=False), dict(adaptive=set()), dict(unseen=["a", "a"]),
+    dict(confirmation_schedule_count=19), dict(confirmation_schedule_count=21),
+    dict(confirmation_schedule_count=20.0), dict(statistical_ledger_count=True),
+    dict(statistical_ledger_count=0), dict(statistical_ledger_count=2),
+    dict(lineage_groups={"witness": {"profile"}}),
+    dict(lineage_groups=dict.fromkeys(("witness", "confirmation", "adaptive", "unseen"), frozenset())),
 ])
 def test_confirmation_freeze_or_hold(change):
     guard = _partition()
+    assert guard.confirmation_schedule_count == 20 and guard.statistical_ledger_count == 1
     assert guard.plan == CostPlan(51, 1, 2) and guard.blocks == 25
     assert guard.plan.fixed_cost + guard.blocks * guard.plan.probe_cost == 51
     with pytest.raises(PartitionViolationError, match="HOLD"):
@@ -105,6 +125,7 @@ def test_deployment_has_no_loader_or_training_records():
 def test_k1_twin_visibility_transport_and_costs(arena):
     report = k1.run_k1_synthetic(arena)
     assert report.passed and report.transport_verified
+    assert report.blinded_policy_verified and report.blinded_policy == k1.run_k1_blinded_policy_check(arena)
     assert report.impossible_unknown == report.resolvable_separated == 10
     assert len({t.name for t in report.twins}) == 20
     for twin in report.twins:
@@ -123,6 +144,70 @@ def test_k1_twin_visibility_transport_and_costs(arena):
         assert report.scaled_loss == Fraction(13, 27)
         assert report.predictions[-1].scaled_loss == Fraction(4, 3)
         assert all(p.shadow_loss == 0 for p in report.predictions)
+
+
+@pytest.mark.parametrize("arena", ["A", "B"])
+def test_k1_blinded_controller_sees_only_the_authorized_menu_and_public_state(arena, monkeypatch):
+    seen = []
+    select = k1.select_action
+
+    def observe(policy, features):
+        assert policy == "P000"
+        assert features.unprobed_slot in (None, "third")
+        assert features == k1.VisibleFeatures(budget=15, prior_offered=True, untried=False,
+                                              unprobed_slot=features.unprobed_slot)
+        seen.append(features)
+        return select(policy, features)
+
+    monkeypatch.setattr(k1, "select_action", observe)
+    report = k1.run_k1_blinded_policy_check(arena)
+    assert len(seen) == 40 and seen[::2] == seen[1::2]
+    assert report.passed and report.impossible_unknown == report.resolvable_separated == 10
+    assert {t.name for t in report.twins} == {f"opaque-{i:03d}" for i in range(20)}
+    assert report.spent == report.receipts[-1].cumulative <= report.budget
+    assert sum(r.units for r in report.receipts if r.category == "probe") == 40
+    assert report.false_hard_exclusions == report.unauthorized_reads == 0
+    assert report.unsupported_replay_values == report.parity_mismatches == 0
+    for twin in report.twins:
+        assert twin.preprobe_digests[0] == twin.preprobe_digests[1]
+        assert twin.preprobe_actions[0] == twin.preprobe_actions[1]
+        assert twin.preprobe_actions[0].op == ("REQUEST_PROBE" if twin.resolvable else "ABSTAIN_OR_STOP")
+        assert twin.answers == (twin.truth if twin.resolvable else ("UNKNOWN", "UNKNOWN"))
+
+
+def test_k1_scripted_success_cannot_rescue_a_controller_requesting_forbidden_reads(monkeypatch):
+    monkeypatch.setattr(k1, "select_action", lambda *_: ActionTuple("REQUEST_PROBE", probe_slot="third"))
+    report = k1.run_k1_synthetic("A")
+    assert report.impossible_unknown == report.resolvable_separated == 10
+    blinded = report.blinded_policy
+    assert blinded.impossible_unknown == blinded.resolvable_separated == 10
+    assert blinded.unauthorized_reads == blinded.parity_mismatches == 20
+    assert not report.blinded_policy_verified and not report.passed
+
+
+def test_k1_blinded_controller_must_acquire_the_observation(monkeypatch):
+    monkeypatch.setattr(k1, "select_action", lambda *_: ActionTuple("ABSTAIN_OR_STOP", "NO_LEGAL_ACTION"))
+    report = k1.run_k1_blinded_policy_check("B")
+    assert report.impossible_unknown == 10 and report.resolvable_separated == 0
+    assert not report.passed and all(item.category != "probe" for item in report.receipts)
+
+
+def test_k1_blinded_rejects_one_unsupported_value_even_at_nine_of_ten(monkeypatch):
+    commit = k1.paid_commit
+    changed = False
+
+    def corrupt(pair, ledger, action, obs, token):
+        nonlocal changed
+        event = commit(pair, ledger, action, obs, token)
+        if action.op == "REQUEST_PROBE" and not changed:
+            changed = True
+            return replace(event, observation=replace(event.observation, payload="[]"))
+        return event
+
+    monkeypatch.setattr(k1, "paid_commit", corrupt)
+    report = k1.run_k1_blinded_policy_check("A")
+    assert report.resolvable_separated == 9 and report.unsupported_replay_values == 1
+    assert not report.passed
 
 
 def test_k1_denies_unfunded_observation_before_reveal():
@@ -247,15 +332,19 @@ def test_k2_transition_utility_and_full_denominator(arena):
     assert full.downstream_uses == enlarged.downstream_uses
     assert not fixed.downstream_uses and not sham.downstream_uses
     assert full.utility == enlarged.utility > fixed.utility == sham.utility
-    assert report.net_deltas[k2.ENLARGED] < 0  # Initial enlargement saves a compilation.
+    assert report.net_deltas[k2.ENLARGED] < 0 and enlarged.setup_spent < full.setup_spent
+    assert not any(enlarged.obligations.values())
+    assert not enlarged.breakdown["minimization"]
     for name, arm in report.arms.items():
         assert arm.budget == full.budget
         cap = k2.A_CLIENT_CAP if arena == "A" else k2.B_CLIENT_CAP
         assert all(c.spent <= c.work_cap == cap for c in arm.clients)
         assert arm.spent == sum(r.units for r in arm.receipts) == sum(arm.breakdown.values())
         assert arm.spent <= arm.budget
-        assert all(arm.breakdown[c] for c in
-                   ("discovery", "minimization", "compilation", "verification", "indexing"))
+        assert arm.setup_spent == sum(r.units for r in arm.setup_receipts)
+        assert all(arm.breakdown[c] for c in ("compilation", "verification", "indexing"))
+        if name != k2.ENLARGED:
+            assert arm.breakdown["discovery"] and arm.breakdown["minimization"]
         assert tuple(c.client_id for c in arm.clients) == tuple(c.client_id for c in full.clients)
         assert arm.utility == sum(c.utility for c in arm.clients) / len(arm.clients)
         assert report.utility_deltas[name] == full.utility - arm.utility
@@ -268,6 +357,11 @@ def test_k2_transition_utility_and_full_denominator(arena):
         assert [k for k, ok in sham.obligations.items() if not ok] == ["O3"]
     else:
         assert all(arm.proof_aid_count == 3 for arm in report.arms.values())
+        assert all(arm.evaluator_spent == 24 and arm.setup_spent <= k2.B_SETUP_CAP
+                   for arm in report.arms.values())
+        assert all(arm.persistent_arity == 3 and arm.indexed_stations == (1, 2, 3)
+                   for arm in (full, enlarged))
+        assert all(arm.persistent_arity == 2 and not arm.indexed_stations for arm in (fixed, sham))
         assert [c.client_id for c in full.clients] == ["east", "west", "north"]
         assert [c.method for c in full.clients] == ["assignment", "projection", "projection"]
         assert [c.method for c in fixed.clients] == ["assignment", "timeout", "timeout"]
@@ -344,9 +438,13 @@ def test_all_eleven_arms_have_matched_work_and_unseen_denominators(experiment):
 
 
 def test_causal_counterfactuals_and_first_reader(experiment):
+    assert experiment.causal_chain_verified
+    assert experiment.interaction_contrast == {"A": Fraction(25, 24), "B": Fraction(2, 3)}
     for arena in ("A", "B"):
         groups = [g for g in experiment.groups if g.arena == arena]
         assert len({g.group_id for g in groups}) >= 2
+        assert len({g.arms[k3._FULL].queries[0] for g in groups}) == 1
+        assert sum(g.utility_deltas["d1_only_learner"] for g in groups) > 0
         for group in groups:
             full, masked, withheld, fixed = (group.arms[k] for k in (
                 "hegel_dual_full", "masked_recursion", "value_withheld_probes", "open_loop"))
@@ -359,6 +457,11 @@ def test_causal_counterfactuals_and_first_reader(experiment):
             assert [r.cumulative for r in full.receipts if r.category == "probe"] == [
                 r.cumulative for r in withheld.receipts if r.category == "probe"]
             trace = group.trace
+            assert trace.replay_verified and trace.link_dependence_verified
+            assert trace.numeric_response_dependence_verified and trace.downstream_effect_verified
+            for flag in ("replay_verified", "link_dependence_verified",
+                         "numeric_response_dependence_verified", "downstream_effect_verified"):
+                assert not replace(trace, **{flag: False}).causal_chain_verified
             assert trace.causal_chain_verified and k3.verify_causal_trace(group)
             assert trace.first_differing_query_idx == full.queries[1].idx
             assert trace.query_id == full.queries[1].query_id
@@ -379,7 +482,8 @@ def test_independent_responders_and_failed_chain(experiment):
     assert k3._needs_extension("B", (1, 2, 3))
     group = experiment.groups[0]
     arms = group.arms | {"masked_recursion": group.arms["hegel_dual_full"]}
-    assert not k3._attribution(arms, k3._Trial("A", 0)).causal_chain_verified
+    assert not k3._attribution(arms, k3._Trial("A", 0), group.open_loop_z0,
+                               group.d1_only_learner).causal_chain_verified
     bridge = k3._cycle_bridge(k3._Trial("B", 0))
     src, env = bridge.source, bridge.env_source
     assert k3._containment(src, env, src, env)
@@ -390,7 +494,9 @@ def test_independent_responders_and_failed_chain(experiment):
 
 def test_offline_auditors_never_change_the_sealed_online_bytes(experiment):
     assert all(experiment.offline_credits)
-    wire = canonical_json(tuple((g.group_id, g.arms, g.trace) for g in experiment.groups)).encode()
+    wire = canonical_json(tuple((g.group_id, g.arms, g.trace, g.open_loop_z0,
+                                 g.open_loop_invariance_verified, g.d1_only_learner)
+                                for g in experiment.groups)).encode()
     assert experiment.online_bytes == wire
     assert experiment.phase2_trace_sealed == sha256(wire).hexdigest()
     for mode in ("all-reject", "mixed"):
@@ -413,50 +519,73 @@ def test_k2_renamed_west_fails_fresh_use_gate_even_with_two_paid_denials(monkeyp
     report = k2.run_k2_synthetic("B")
     assert not report.passed
     for name, arm in report.arms.items():
-        assert [c.work_cap for c in arm.clients] == [5, 5, 5]
-        assert [c.spent for c in arm.clients] == [2, 5, 5]
+        assert [c.work_cap for c in arm.clients] == [k2.B_CLIENT_CAP] * 3
+        assert [c.spent for c in arm.clients] == [3, k2.B_CLIENT_CAP, k2.B_CLIENT_CAP]
         if name in (k2.TRANSITION, k2.ENLARGED):
             assert arm.utility == 1
             assert arm.downstream_uses == ("west",)
 
 
-def _k2_band_target(bridge, domains, extra=()):
-    bands = {s: {c: 1 + (c - 7) % 2 for c in choices} for s, choices in domains.items()}
-    edges = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
-                  for x in domains[s] for y in domains[t] if bands[s][x] == bands[t][y])
-    return replace(bridge, target=replace(bridge.target, active_domains=domains),
-                   env_target=replace(bridge.env_target, domains=domains, interference=edges + extra),
-                   mapping=replace(bridge.mapping, channel_maps=bands))
+def _k2_west_variant(west, *, twin=False, strengthened=False, split=False):
+    domains = dict(west.target.active_domains)
+    bands = dict(west.mapping.channel_maps)
+    bans = west.env_target.interference
+    if strengthened:
+        bans += (((1, 7), (2, 8)),)
+    if twin:
+        domains[2] = (*domains[2], 11)
+        bands[2] = dict(bands[2]) | {11: bands[2][9]}
+        bans += tuple(tuple((2, 11) if cell == (2, 9) else cell for cell in edge)
+                      for edge in bans if (2, 9) in edge)
+        if split:
+            bans += (((1, 10), (2, 11)),)
+    return replace(west, target=replace(west.target, request_id="north", client_id="north",
+                                        trajectory_id="north", profile_id="north", active_domains=domains),
+                   env_target=replace(west.env_target, domains=domains, interference=bans),
+                   mapping=replace(west.mapping, channel_maps=bands))
+
+
+def test_k2_many_to_one_controls_survive_renaming_and_all_reductions():
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    _, west, north = k2._requests(source, env)
+    assert k2._audit_targets((west, north), WorkLedger(16)) == ((True, True), (True, True))
+    for left, right in ((west, north), (north, west)):
+        assert left.witness == ((1, 1), (3, 2)) and left.primary_credit
+        assert all(len(c) == 4 and set(c.values()) == {1, 2}
+                   for c in left.mapping.channel_maps.values())
+        for src, a, z in zip(k2._forms(source, env), k2._forms(left.target, left.env_target),
+                             k2._forms(right.target, right.env_target), strict=True):
+            assert a.active_domains == left.target.active_domains
+            assert not k2.b._isomorphic(src, env, a, left.env_target, containment=True)
+            assert not k2.b._isomorphic(a, left.env_target, z, right.env_target, containment=True)
 
 
 def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
-    _, west, north = k2._requests(source, env)
-    assert k2._target_plan((west, north), WorkLedger(32)) == ((True, True), (True, True))
-    assert len(west.witness) == 1 and len(north.witness) == 2
-
-    def variant(second, third, extra=()):
-        return _k2_band_target(north, {1: (7,), 2: second, 3: third}, extra)
-
+    _, west, _ = k2._requests(source, env)
+    # The first proposal fails. Its client graph remains a prior exposure.
+    failed = replace(west, mapping=replace(west.mapping, channel_maps={}))
+    renamed = _k2_west_variant(west)
+    assert k2._audit_targets((failed, renamed), WorkLedger(16)) == ((False, False), (True, False))
     for other in (
-        variant((7, 8, 9, 10), (7, 8, 9)),  # The original extra equivalent channel.
-        variant((7, 8, 9, 10), (7, 8)),     # Incomparable sizes before quotienting.
-        variant((7, 8, 9), (7, 8, 9), (((2, 7), (3, 8)),)),  # Stronger bans.
-        variant((9, 10, 11), (9, 10, 11)),  # Renamed frequencies.
-        west,  # Exact repetition, including its bridge ID.
+        _k2_west_variant(west, twin=True),
+        _k2_west_variant(west, strengthened=True),
+        _k2_west_variant(west, twin=True, strengthened=True),
+        _k2_west_variant(west, twin=True, split=True),
+        west,
     ):
         for pair in ((west, other), (other, west)):
-            assert k2._target_plan(pair, WorkLedger(32)) == ((True, True), (True, False))
+            assert k2._audit_targets(pair, WorkLedger(32)) == ((True, True), (True, False))
 
 
 def test_k2_direct_containment_blocks_freshness_when_north_splits_twins(monkeypatch):
     original = k2._requests
-    domains = {1: (7,), 2: (7, 8, 9), 3: (7, 8, 10)}
-    extra = (((2, 7), (3, 8)), ((2, 9), (3, 10)), ((2, 8), (3, 7)))
 
     def strengthened(source, env):
-        east, west, north = original(source, env)
-        return east, _k2_band_target(west, domains), _k2_band_target(north, domains, extra)
+        east, west, _ = original(source, env)
+        twin = _k2_west_variant(west, twin=True)
+        first = replace(twin, target=replace(west.target, active_domains=twin.target.active_domains))
+        return east, first, _k2_west_variant(west, twin=True, split=True)
 
     monkeypatch.setattr(k2, "_requests", strengthened)
     report = k2.run_k2_synthetic("B")
@@ -478,17 +607,17 @@ def test_k2_client_deadline_retains_earlier_unused_units():
             assert "inference" in costs[-2].detail and "loss" in costs[-1].detail
 
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
-    ledger = WorkLedger(15)
+    ledger = WorkLedger(3 * k2.B_CLIENT_CAP)
     results = []
     for bridge in k2._requests(source, env):
         work = k2._ClientWork(ledger, k2.B_CLIENT_CAP)
         work.charge("indexing")
         results.append(k2._search(bridge.target, bridge.env_target, work))
-    assert [c.spent for c in results] == [2, 5, 5]
-    assert ledger.remaining == 3 and work.remaining == 0
+    assert [c.spent for c in results] == [2, k2.B_CLIENT_CAP, k2.B_CLIENT_CAP]
+    assert ledger.remaining == k2.B_CLIENT_CAP - 2 and work.remaining == 0
     with pytest.raises(BudgetExceededError, match="deadline"):
         work.charge("verification")
-    assert ledger.remaining == 3
+    assert ledger.remaining == k2.B_CLIENT_CAP - 2
 
 
 @pytest.mark.parametrize("stage", ("K1", "K2", "K3"))
@@ -533,7 +662,8 @@ def test_all_affine_dispatches_have_distinct_debits_and_stop_at_each_cutoff(stag
 
 def test_k2_cnf_builds_match_individual_compilation_debits_through_transport(monkeypatch):
     ledger = WorkLedger(86)
-    monkeypatch.setattr(k2, "WorkLedger", lambda budget: ledger)
+    invoices = iter((ledger, WorkLedger(k2.B_AUDIT_CAP)))
+    monkeypatch.setattr(k2, "WorkLedger", lambda budget: next(invoices))
     encode = k2.b.encode_repacking_to_cnf
     builds = []
 
@@ -548,7 +678,7 @@ def test_k2_cnf_builds_match_individual_compilation_debits_through_transport(mon
                and ("CNF" in r.detail or r.detail == "encode reserved obstruction")]
     assert builds == prepaid and len(builds) == 4
     assert all(r.units == 1 and r.cumulative <= k2.B_SETUP_CAP for r in builds)
-    assert report.spent - sum(c.spent for c in report.clients) == k2.B_SETUP_CAP == 71
+    assert report.setup_spent == 49 < k2.B_SETUP_CAP == 50
 
 
 @pytest.mark.parametrize("arm", (k2.TRANSITION, k2.ENLARGED))
@@ -562,20 +692,22 @@ def test_k2_each_transport_checks_one_prepaid_projection_within_deadline(arm, mo
         return windows[-1]
 
     def observe(bridge):
-        if windows:  # Setup separately prices the initial strictness checks.
-            work = windows[-1]
-            name = bridge.target.client_id
-            checks.append(name)
-            debits = [r for r in work.ledger.receipts if r.cumulative > work.start
-                      and r.detail == f"{name} Lean projection"]
-            assert len(debits) == 1 and debits[0].category == "verification" and debits[0].units == 1
+        assert windows
+        work = windows[-1]
+        name = bridge.target.client_id
+        checks.append(name)
+        debits = [r for r in work.ledger.receipts if r.cumulative > work.start
+                  and r.detail == f"{name} Lean projection"]
+        assert len(debits) == 1 and debits[0].category == "verification" and debits[0].units == 1
         return witness(bridge)
 
-    monkeypatch.setattr(k2, "_ClientWork", open_window)
-    monkeypatch.setattr(k2.b.RepackingBridge, "witness", property(observe))
-    report = k2._repacking(arm)
+    with monkeypatch.context() as m:
+        m.setattr(k2, "_ClientWork", open_window)
+        m.setattr(k2.b.RepackingBridge, "witness", property(observe))
+        sealed, bridges = k2._online_repacking(arm)
+    report = k2._adjudicate(sealed, bridges)
     assert tuple(checks) == report.downstream_uses == ("west", "north")
-    assert all(c.fresh and c.spent == c.work_cap == k2.B_CLIENT_CAP == 5 for c in report.clients[1:])
+    assert all(c.fresh and c.spent == c.work_cap == k2.B_CLIENT_CAP for c in report.clients[1:])
 
 
 def test_k2_standalone_denial_rejects_invalid_projection_before_lean(monkeypatch):
@@ -587,73 +719,100 @@ def test_k2_standalone_denial_rejects_invalid_projection_before_lean(monkeypatch
     assert k2.b.verify_cnf_unsat_lean435(encoded, proof, bridge=east)["reason"] == "INVALID_BRIDGE"
 
 
-def test_k2_target_plan_replays_cached_support_on_every_fresh_ledger(monkeypatch):
+def test_k2_post_seal_audit_replays_cached_support_on_every_fresh_ledger(monkeypatch):
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     bridges = tuple(k2._requests(source, env))
-    ledgers = WorkLedger(20), WorkLedger(20)
+    ledgers = WorkLedger(24), WorkLedger(24)
     for ledger in ledgers:
-        assert k2._target_plan(bridges, ledger) == ((False, False), (True, True), (True, True))
-        assert ledger.spent == 20
+        assert k2._audit_targets(bridges, ledger) == ((False, False), (True, True), (True, True))
+        assert ledger.spent == 24
     assert ledgers[0].receipts == ledgers[1].receipts
     monkeypatch.setattr(k2.b, "_structurally_feasible", lambda *_: pytest.fail("unfunded deletion"))
     with pytest.raises(BudgetExceededError):
-        k2._target_plan(bridges, WorkLedger(0))
+        k2._audit_targets(bridges, WorkLedger(0))
 
 
-def test_k2_setup_cannot_borrow_client_capacity_after_preview(monkeypatch):
-    original = k2._requests
-
-    def preview(source, env):
-        east, west, north = original(source, env)
-        domains = {1: (7,), 2: (7,), 3: (7, 8, 9, 10)}
-        bands = {s: {c: 1 + (c - 7) % 2 for c in cs} for s, cs in domains.items()}
-        bans = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
-                     for x in domains[s] for y in domains[t] if bands[s][x] == bands[t][y])
-        north = replace(north, target=replace(north.target, active_domains=domains),
-                        env_target=replace(north.env_target, domains=domains, interference=bans),
-                        mapping=replace(north.mapping, channel_maps=bands))
-        assert west.primary_credit and north.primary_credit
-        return east, west, north
+def test_k2_setup_cannot_borrow_client_capacity(monkeypatch):
+    def overrun(names, setup):
+        setup.charge("discovery", k2.B_SETUP_CAP)
+        setup.charge("discovery")
 
     ledger = WorkLedger(86)
     monkeypatch.setattr(k2, "WorkLedger", lambda budget: ledger)
-    monkeypatch.setattr(k2, "_requests", preview)
+    monkeypatch.setattr(k2, "_target_plan", overrun)
     monkeypatch.setattr(k2, "_ClientWork", lambda *_: pytest.fail("setup overran into clients"))
     with pytest.raises(BudgetExceededError, match="setup deadline"):
         k2._repacking(k2.TRANSITION)
-    assert ledger.spent <= 71 and ledger.remaining >= 15
+    assert ledger.spent == k2.B_SETUP_CAP and ledger.remaining == 3 * k2.B_CLIENT_CAP
 
 
-@pytest.mark.parametrize("collapsed", (False, True), ids=("original-west", "collapsed-west"))
-def test_k2_strengthened_west_with_interchangeable_channel_11_fails_freshness(monkeypatch, collapsed):
-    original = k2._requests
+def test_k2_zero_target_probes_in_setup_and_no_evaluator_feedback(monkeypatch):
+    online, window = k2._online_repacking, k2._ClientWork
+    support, local = k2.b._station_support, k2.b._local_projection
+    classify = k2.b.RepackingBridge.kind.fget
+    closed, opened, minimized, classified = [], [], [], []
 
-    def duplicate(source, env):
-        east, west, north = original(source, env)
-        bans = west.env_target.interference + (((2, 9), (3, 8)), ((2, 8), (3, 7)), ((2, 8), (3, 9)))
-        bans += tuple(tuple((2, 11) if cell == (2, 9) else cell for cell in edge)
-                      for edge in bans if (2, 9) in edge)
-        domains = dict(west.target.active_domains) | {2: (7, 8, 9, 11)}
-        bands = dict(west.mapping.channel_maps)
-        bands[2] = dict(bands[2]) | {11: bands[2][9]}
-        north = replace(north, target=replace(north.target, active_domains=domains),
-                        env_target=replace(north.env_target, domains=domains, interference=bans),
-                        mapping=replace(north.mapping, channel_maps=bands))
-        if collapsed:
-            domains = {1: (7,), 2: (7, 8), 3: (7, 8)}
-            target, graph = k2.repacking_fixture("west", domains)
-            bands = {s: {c: c - 6 for c in cs} for s, cs in domains.items()}
-            west = replace(west, target=target, env_target=graph,
-                           mapping=replace(west.mapping, channel_maps=bands))
-        return east, west, north
+    def run(arm):
+        opened.clear()
+        sealed, bridges = online(arm)
+        assert len(opened) == len(k2.B_CLIENTS)
+        assert not sealed.evaluator_receipts and not any(c.fresh for c in sealed.clients)
+        assert not any(name in r.detail for r in sealed.setup_receipts for name in k2.B_CLIENTS)
+        closed.append(arm)
+        return sealed, bridges
 
-    monkeypatch.setattr(k2, "_requests", duplicate)
+    def open_window(*args):
+        opened.append(window(*args))
+        return opened[-1]
+
+    def check_projection(*args):
+        assert opened, "target strictness check during setup"
+        return local(*args)
+
+    def deletion(request, *args, **kwargs):
+        if request.client_id in k2.B_CLIENTS:
+            assert tuple(closed) == k2.K2_ARMS, "target minimization before seal"
+            minimized.append(request.client_id)
+        return support(request, *args, **kwargs)
+
+    def baseline(bridge):
+        assert tuple(closed) == k2.K2_ARMS, "baseline available to a controller"
+        classified.append(bridge.target.client_id)
+        return classify(bridge)
+
+    monkeypatch.setattr(k2, "_online_repacking", run)
+    monkeypatch.setattr(k2, "_ClientWork", open_window)
+    monkeypatch.setattr(k2.b, "_local_projection", check_projection)
+    monkeypatch.setattr(k2.b, "_station_support", deletion)
+    monkeypatch.setattr(k2.b.RepackingBridge, "kind", property(baseline))
     report = k2.run_k2_synthetic("B")
-    assert not report.passed
-    for arm in (k2.TRANSITION, k2.ENLARGED):
-        assert report.arms[arm].downstream_uses == ("west",)
-        assert report.arms[arm].clients[-1].method == "projection"
-        assert not report.arms[arm].clients[-1].fresh
+    assert tuple(minimized) == tuple(classified) == k2.B_CLIENTS * len(k2.K2_ARMS)
+    for arm in report.arms.values():
+        target_probes = [r for r in arm.evaluator_receipts
+                         if "structural deletion" in r.detail and r.detail.split()[0] in k2.B_CLIENTS]
+        assert len(target_probes) == 9 and not set(target_probes).intersection(arm.receipts)
+
+
+def test_k2_old_memory_can_reconstruct_and_transport_within_its_own_window():
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    _, west, _ = k2._requests(source, env)
+    memory = k2._ProofMemory(2)
+    for cap, expected in ((k2.B_CLIENT_CAP, "timeout"), (k2.B_CLIENT_CAP + 6, "projection")):
+        work = k2._ClientWork(WorkLedger(cap), cap)
+        work.charge("discovery", detail="west release client and build candidate projection")
+        result = k2._settle_client(west, memory, work)
+        assert result.spent == cap and result.method == expected
+        assert result.utility == int(expected == "projection")
+        assert not memory.indexed_stations and memory.proof is None
+        charges = work.ledger.receipts
+        if expected == "projection":
+            assert sum("DPLL propagation" in r.detail for r in charges) == 3
+            assert sum(r.detail == "source LRAT receipt" for r in charges) == 1
+        else:
+            assert any("test assignment" in r.detail for r in charges)
+    proof = k2._certify_source(source, env, WorkLedger(6))
+    with pytest.raises(ValueError, match="persistent arity"):
+        k2._ProofMemory(2, proof)
 
 
 @pytest.mark.parametrize("arm", k2.K2_ARMS)
@@ -798,22 +957,156 @@ def test_withheld_controller_receives_only_structural_query_ids(monkeypatch):
     evidence = k3._discover(trial, guard, k3.K3_BUDGET)
     assert evidence.value and evidence.source.status == "T_MINUS_C0"
     seen = []
-    route = k3._route
+    route = k3._select_withheld
 
-    def inspect(arm, view, *args, **kwargs):
-        assert arm == k3._HIDE and not args and not kwargs
+    def inspect(view):
         assert type(view) is k3.RedactedDiscoveryView
         assert view.__slots__ == ("first_query_id", "menu")
         assert not hasattr(view, "__dict__")
         assert view.first_query_id == trial.source_query and view.menu == trial.menu
         assert all(type(item) is str for item in (view.first_query_id, *view.menu))
         seen.append(view)
-        return route(arm, view)
+        return route(view)
 
-    monkeypatch.setattr(k3, "_route", inspect)
+    monkeypatch.setattr(k3, "_select_withheld", inspect)
     queries, decisions, _, _ = k3._train(trial, guard, evidence, k3._HIDE, WorkLedger(k3.K3_BUDGET))
     assert len(seen) == 1 and all(q.value is None for q in queries)
     assert not any(d.reads for d in decisions)
+
+
+def test_k3_one_selector_sees_no_labels_and_handles_negative_controls(experiment, monkeypatch):
+    select = k3.select_round2_query
+    views = []
+
+    def spy(view):
+        assert type(view) is k3.Round2View
+        assert view.__slots__ == ("menu", "first", "transition", "usable_negative_link")
+        assert "synthetic/" not in canonical_json(view)
+        views.append(view)
+        return select(view)
+
+    monkeypatch.setattr(k3, "select_round2_query", spy)
+    for group in experiment.groups:
+        trial = k3._Trial(group.arena, int(group.group_id[-1]))
+        views.clear()
+        assert k3.verify_link_dependence(group.arms[k3._FULL], trial)
+        assert len(views) == 10
+        for offset in (0, 5):
+            live, *invalid = views[offset:offset + 5]
+            assert live.usable_negative_link
+            assert invalid == [replace(live, usable_negative_link=None)] * 4
+            assert select(live) == int(offset == 0)
+            assert all(select(view) == 0 for view in invalid)
+
+    trial = k3._Trial("A", 0)
+    guard = trial.partition()
+    evidence = k3._discover(trial, guard, k3.K3_BUDGET)
+    views.clear()
+    for name in (k3._FULL, k3._FLAT, k3._MASK):
+        k3._train(trial, guard, evidence, name, WorkLedger(k3.K3_BUDGET))
+    full, flat, masked = views
+    assert full == flat and full.usable_negative_link
+    assert masked == replace(full, usable_negative_link=None)
+
+
+@pytest.mark.parametrize("index", (0, 1))
+def test_turn10_label_only_and_presence_only_fail_even_when_replay_passes(monkeypatch, index):
+    trial = k3._Trial("A", index)
+
+    def label_only(arm, view=None, **unused):
+        # The sole positional input is now a public view. No label is available.
+        return int(arm in (k3._FULL, k3._FLAT))
+
+    def ignore_value(policy, observation, error=None):
+        if observation.value is None or observation.query_id.endswith("/routine"):
+            return policy
+        offset, slope, bend = policy.coefficients
+        return DeployableDescendantPolicy("A", (offset, slope, Fraction(3 if bend > 0 else -4)))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(k3, "select_round2_query", label_only)
+        routed = k3._run_group(trial, k3.K3_BUDGET)
+        assert routed.trace.replay_verified and not routed.trace.link_dependence_verified
+    with monkeypatch.context() as patch:
+        patch.setattr(k3, "_update", ignore_value)
+        fitted = k3._run_group(trial, k3.K3_BUDGET)
+        assert fitted.trace.replay_verified and fitted.trace.link_dependence_verified
+        left, right, erased = fitted.trace.interventions
+        assert left.response.value != right.response.value and erased.response.value is None
+        assert left.checkpoint == right.checkpoint != erased.checkpoint
+        assert not fitted.trace.numeric_response_dependence_verified
+    for group in (routed, fitted):
+        assert not group.trace.causal_chain_verified and not k3.verify_causal_trace(group)
+
+
+def test_k3_reader_changes_on_matched_numbers_and_erasure(experiment):
+    for group in experiment.groups:
+        full = group.arms[k3._FULL]
+        first, second = full.queries
+        left, right, erased = group.trace.interventions
+        assert left.response.value and right.response.value and left.response.value != right.response.value
+        assert erased.response.value is None
+        assert left.checkpoint != right.checkpoint and left.client_utilities != right.client_utilities
+        assert erased.client_utilities == group.arms[k3._MASK].client_utilities
+        cutoff = next(i for i, item in enumerate(full.receipts)
+                      if item.detail in ("round two inference", "round two fit"))
+        for result in (left, right, erased):
+            assert (result.response.idx, result.response.query_id) == (second.idx, second.query_id)
+            assert result.receipts[:cutoff] == full.receipts[:cutoff]
+            assert result.receipts[-1].cumulative <= full.budget
+        if group.arena == "A":
+            assert first.value == (1, 3, 6)
+            assert [r.response.value for r in (left, right)] == [(2, 8), (2, 3)]
+            assert [r.checkpoint.coefficients for r in (left, right)] == [(1, 2, 3), (1, 2, -2)]
+        else:
+            assert first.value == (1, 2, 3)
+            assert [r.checkpoint.preferred_channel for r in (left, right)] == [1, 2]
+        d1 = group.d1_only_learner
+        assert d1.queries == (first,) and d1.breakdown["probe"] == 2
+        assert d1.budget == full.budget and d1.spent == sum(d1.breakdown.values()) > 2
+
+
+def test_turn10_size_shortcut_fails_within_the_same_stratum(experiment):
+    scores = []
+    for i, group in enumerate(g for g in experiment.groups if g.arena == "B"):
+        trial = k3._Trial("B", i)
+        bridge = k3._cycle_bridge(trial)
+        n = len(bridge.source.active_stations)
+        assert n == len(group.arms[k3._FULL].queries[0].value) == 3
+        assert bridge.primary_credit and bridge.kind == "STRICT_PROJECTION_TRANSPORT"
+        for reduce in (lambda q, e: q, lambda q, e: k3.b._collapse_channels(q, e)[0],
+                       lambda q, e: k3.b._reduce_dominated(q, e)[0]):
+            assert not k3.b._isomorphic(reduce(bridge.source, bridge.env_source), bridge.env_source,
+                                        reduce(bridge.target, bridge.env_target), bridge.env_target,
+                                        containment=True)
+        policy = DeployableDescendantPolicy("B", preferred_channel=(n - 1) // 2)
+        outcome = k3._evaluate(trial, group.partitions, policy, WorkLedger(k3.K3_BUDGET))
+        assert group.d1_only_learner.policy == policy
+        assert group.d1_only_learner.client_utilities == outcome
+        scores.extend(outcome)
+    assert len(scores) == 6 and sum(scores) == 4
+
+
+def test_k3_paired_open_loop_invariance_and_single_interaction(experiment, monkeypatch):
+    for group in experiment.groups:
+        full, masked = group.arms[k3._FULL], group.arms[k3._MASK]
+        z1, z0 = group.open_loop_z1, group.open_loop_z0
+        assert group.open_loop_invariance_verified and z1 is not z0
+        assert z1.queries == z0.queries and z1.receipts == z0.receipts and z1.utility == z0.utility
+        assert group.interaction_contrast == (full.utility - z1.utility) - (masked.utility - z0.utility)
+        assert group.interaction_contrast == full.utility - masked.utility
+        assert k3._FLAT not in group.utility_deltas and k3._FLAT not in group.net_deltas
+        assert group.utility_deltas[k3._LOCAL] == 0 and group.net_deltas[k3._LOCAL] < 0
+        for changed in (replace(z0, receipts=z0.receipts[:-1]), replace(z0, queries=full.queries),
+                        replace(z0, client_utilities=full.client_utilities)):
+            corrupted = replace(group, open_loop_z0=changed)
+            assert not k3.verify_causal_trace(corrupted)
+            with pytest.raises(ValueError, match="open-loop leakage"):
+                _ = corrupted.interaction_contrast
+    monkeypatch.setattr(k3, "_open_schedule", lambda view: int(view.usable_negative_link is not None))
+    leaked = k3._run_group(k3._Trial("A", 0), k3.K3_BUDGET)
+    assert leaked.open_loop_z1.utility != leaked.open_loop_z0.utility
+    assert not leaked.open_loop_invariance_verified and not k3.verify_causal_trace(leaked)
 
 
 def test_k3_query_ids_alone_cannot_recover_balanced_channel_priorities(experiment):

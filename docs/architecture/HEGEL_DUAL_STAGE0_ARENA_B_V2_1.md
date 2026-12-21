@@ -1,6 +1,6 @@
 # Hegel-Dual Stage 0 · Arena B v2.1 · Station repacking with Lean-checked certificates
 
-**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 26 synthetic amendments**
+**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 28B · Tier-2 Turn 10 amendments**
 
 ```text
 K0_V2_JOINT_VERDICT = HOLD_PERMANENT
@@ -10,6 +10,7 @@ ARENA_B_V21_DIRECTION = B2_STATION_REPACKING_LEAN_CHECKED
 B_V21_STATUS = DESIGN_ONLY
 SEQUENCING = OPTION_3B_SYNTHETIC_ONLY
 K1_K3_UNLOCK = HOLD
+LRAT_TRUST_BOUNDARY_RE_ADJUDICATION = APPROVE_STANDARD_CORE_AXIOMS
 LIVE_LLM_SPEND = ZERO
 ```
 
@@ -84,11 +85,11 @@ Check exact keys, domain membership and all target pairs against each active sou
 
 The [synthetic checker](../../hegel_dual/stage0/arena_b_v21_repacking.py) represents policies completely by finite domains and bans. It requires an explicit ordered policy translation on any change, then rechecks every pair. For strict eligibility it conservatively requires a target edge for each source edge and connected support on all mapped stations from bans with actual forbidden preimages. Every additional target station must touch the image. Then repeat the local witness test on the deletion-minimal source support and its mapped target stations. A connected rider cannot supply the gap. For each deletion, prove feasibility by an extension bound or a checked assignment, or remove the station only on a Lean-checked LRAT contradiction. The extension bound removes a station with more choices than remaining neighbors if each neighbor choice forbids at most one of its choices. Count the allowed pairs directly at two remaining stations. An unreduced source still needs its original checked refutation for credit.
 
-For the full requests, minimized source and relevant target subsets, check all four baselines on the original graphs first. If none matches, check again after independently merging twins at each endpoint. Twins are channels at one station with identical active forbidden neighbors. Keep station IDs fixed for inclusion and containment. Only if both checks miss, retry containment after reducing each endpoint to a fixed point. In each round merge twins, then simultaneously remove every channel whose forbidden neighbors strictly contain those of another channel at that station. Allow shared original channel IDs to identify corresponding classes. Check implication on the original graphs and retain every distinct source image of each target twin class when testing the gap.
+For the full requests, minimized source and relevant target subsets, check the first four baselines on the original graphs first. If none matches, check again after independently merging twins at each endpoint. Twins are channels at one station with identical active forbidden neighbors. Keep station IDs fixed for inclusion and containment. If both checks miss, retry identity-preserving containment after reducing each endpoint to a fixed point. In each round merge twins, then simultaneously remove every channel whose forbidden neighbors strictly contain those of another channel at that station. Allow shared original channel IDs to identify corresponding classes. Check implication on the original graphs and retain every distinct source image of each target twin class when testing the gap.
 
 For projection support, first try removing stations that admit an extension of every locally valid neighbor assignment. Sum each neighbor's maximum number of blocked channels and, if that bound is inconclusive, check up to 4,096 combinations exhaustively. If the search finds no locally valid assignment or the neighborhood exceeds this limit, use ordinary deletion probes. Within each phase use an exact canonical labeling of the graph with twins merged. Encode each station by its domain size and the channel degrees and incidences to preceding choices. Resolve ties using the target graph induced by the current source stations in the corresponding order. Probe original domains. After each Lean-certified deletion recompute the labeling and retain prior SAT decisions by restriction. Count each pair of canonical source and target support codes once, independent of station and per-station channel numbering. This sufficient test may abstain on sound implications. No real-data frequency is known.
 
-Maintain a separate **competing baseline ledger** with zero primary credit for each of the following. Check for simpler explanations independently of the proposed map.
+Maintain a separate **competing baseline ledger** with zero primary credit for each of the following. Pay for the comparators and check them independently of the proposed map in the order below. Exhaust the restricted comparisons before testing the composition.
 
 | Class | Competing explanation |
 |---|---|
@@ -96,10 +97,15 @@ Maintain a separate **competing baseline ledger** with zero primary credit for e
 | `RENAMED_DUPLICATE` | Isomorphism by renaming stations or channels |
 | `SYNTACTIC_INCLUSION` | Direct inclusion of the source obligations |
 | `ELEMENTARY_CONTAINMENT` | The target contains the source stations with domains narrowed and source constraints retained on surviving channels under the same semantics |
+| `RENAMED_CONTAINMENT` | Injectively rename stations and surviving channels at each station, allow narrower domains and require every surviving source ban, allowing additional target bans |
+
+For the composed comparator run the containment search on the original, independently twin-collapsed and independently fixed-point reduced forms, including the source support and candidate target subsets. A hit in any form precludes incremental credit. Freeze admissible translations before screening, including any limits imposed by physical channel semantics. Report the restricted identity result and the stronger structural explanation. A timeout or incomplete comparison is unresolved and earns zero credit. Never infer novelty from a missing result. Cosmetic relabeling may change the first matching class but must preserve zero credit. The old West and North controls match `RENAMED_CONTAINMENT`. Subtracting six from target labels exposes elementary containment and syntactic inclusion respectively.
 
 Only a `STRICT_PROJECTION_TRANSPORT` beyond these cases is eligible. A relabeling, collapse or pivot-induced restriction needs both the exact implication and local witness. Credit additionally requires a checked live denial and a novel target exclusion.
 
-**Branch control.** For three pairwise unequal stations use source domains $\{1,2\}$ and target residual domains $\{1\},\{1,3\},\{1,3\}$. The identity station map with $1\mapsto1$ and $3\mapsto2$ preserves every allowed pair across all four target tuples. Source station one can locally choose 2 outside the image. A source contradiction excludes this branch. The alternate branch with $\{1,2,3\}$ at each station has six solutions, so a root denial would be false.
+**Branch control.** The source is a two-color inequality triangle. Fixing station 4 to 0 leaves four target channels per station. Channels 7 and 9 project to color 1, channels 8 and 10 to color 2. Require equal binary tags on edges $(1,2)$ and $(2,3)$ and omit the ordered color pair $(1,2)$ on edge $(1,3)$. The projection preserves every allowed pair and omits the local source assignment $((1,1),(3,2))$. All 64 target tuples fail. Fixing station 4 to 1 instead leaves a three-color triangle with six solutions. The transported contradiction settles only the first branch.
+
+**Turn-10 positive control.** On a four-station three-color inequality clique, project channels $x=0,\ldots,5$ to $1+\lfloor x/2\rfloor$ and drop tag $x\bmod 2$. Require color inequality everywhere, equal tags on $(1,2)$ and $(3,4)$, and the same omitted color pair on $(1,3)$. No target channel disappears under reduction. Of 1,296 full assignments zero satisfy the target. The three-station faces have 20, 24, 20 and 24 solutions in lexicographic order. Require the Lean source refutation, transport and target contradiction as well as the structural and enumeration checks. Every invented control earns zero study credit.
 
 ## 4. Proof boundary
 
@@ -128,9 +134,13 @@ The deterministic synthetic DPLL emitter negates a conflicting decision prefix t
 
 For a one-based dense variable $v$, the Lean atom is $s(v-1)$ where $s(i)=2^{64}i$. The signed LRAT literal has magnitude $s(v-1)+1$ and unchanged sign. Lean translates **both** dense inputs, leaving clause IDs and hints unchanged. With consecutive atoms the checker's hash indexing can stall on the opaque platform word size. Under $s$ the table hashes reduce to zero while keys remain distinct by natural-number equality. Division by $2^{64}$ is a left inverse. Lean proves the assignment pullback along $s$ and applies `CNF.sat_relabel` to the dense semantic embedding. Full unfolding enables reflexivity without compiled evaluation.
 
-Inspect `#print axioms` transitively for the checker soundness theorem and resulting proofs. The synthetic LRAT ceiling is exactly the set `[propext, Classical.choice, Quot.sound]` reported for `check_sound`. Reject unexpected or missing reports and all use of `native_decide`, `Lean.ofReduceBool`, `Lean.trustCompiler` or `sorryAx`. Bare cores, solver verdicts, invalid hints, UNKNOWN and timeouts authorize no `T-_C0` entry.
+### Turn 10 trust addendum
 
-**Request for Tier-2 Turn 10.** Explicitly re-adjudicate whether these three axioms are admissible for LRAT-backed certificates in B2. The inherited production requirement remains `[]`. Pending approval or an empty-axiom replacement, production is on HOLD. O5 independently requires `[]`. Before any release pin the import closure and establish affordability of end-to-end kernel replay under the common budget.
+[Turn 10 §2](../../workflow/05_handoff/attachments_turn10_b21_k1k3_review/Hegel_Dual_T10_Prospective_Audit.md) approves the standard Lean 4.35.0 core axioms for this chain. The exact qualified fingerprint of `Std.Tactic.BVDecide.LRAT.check_sound` is `[propext, Classical.choice, Quot.sound]` as a set. Pin it independently of the allowed ceiling. Any change, including a removed dependency, fails qualification. For each of `cnf_unsat`, `semantic_to_cnf`, `repacking_unsat`, `transport` and `target_unsat` where applicable, that set is an upper bound. An empty-axiom LRAT replacement is unnecessary. For O5, `binary`, `unary` and `conjunction` must each report `[]`.
+
+Require a transitive `#print axioms` report per declaration, pure kernel reduction with `by with_unfolding_all rfl`, and pinned executable and import closure digests. The isolated evaluator checks the loaded regions of `Init` and the checker import against separate SHA-256 pins. Reject missing or unexpected reports, diagnostics, import drift, `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler`, `native_decide`, generated evaluation axioms and user axioms. Bind the original request, translation, branch, CNF, proof and versions. Bare cores, solver verdicts, invalid hints, UNKNOWN and timeouts authorize no `T-_C0` entry.
+
+Before production nomination separately prequalify scale, the exact proof producer, supported instructions, preprocessing and auxiliary translations, canonicalization, and full end-to-end replay within the common budget. Unsupported steps, exhausted caps or missing evidence give UNKNOWN with zero hard credit. This amendment authorizes no production run.
 
 ### Synthetic qualification record
 
@@ -183,7 +193,7 @@ Report separate counts of raw expansions, valid maps, unique independent client 
 | 2. Change channel policy without valid projection | Reject transport. |
 | 3. Reverse the domain inclusion | Reject the invalid direction. |
 | 4. Mutate either claim version or revoke evidence | Both engines return `TRANSPORT_REFUSED`. |
-| 5. Offer identical, renamed, syntactically included or elementary containment cases | Record baseline hits only, with zero primary credit. |
+| 5. Offer identical, renamed, syntactically included, elementary containment or renamed containment cases | Record baseline hits only, with zero primary credit. |
 | 6. Time out or return UNKNOWN | No hard denial. |
 | 7. Submit a bare core or corrupt LRAT hints | No hard denial. |
 | 8. Offer a minimal two-station conflict | O5 fails. |

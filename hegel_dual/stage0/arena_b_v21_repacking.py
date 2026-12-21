@@ -7,9 +7,11 @@ IDs are one-based. Lean relabels zero-based atoms and signed literals together.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from hashlib import sha256
 from itertools import chain, combinations, permutations, product
 from math import prod
@@ -365,6 +367,39 @@ def _well_formed(actions, encoded):
 
 _LRAT = "Std.Tactic.BVDecide.LRAT"
 _HEADER = f"import {_LRAT}.Checker\nset_option maxHeartbeats 8000000\nset_option maxRecDepth 8192\n"
+EXPECTED_CHECK_SOUND_AXIOMS = frozenset({"Classical.choice", "Quot.sound", "propext"})
+_IMPORT_PINS = {
+    "Init": "75080ddb445f04a8e53a25146764cf35a32b92a7f71857a9f62235c8cc19462f",
+    _LRAT + ".Checker": "c9ac7a725696ce77fcaa09281d36ad7e371f01aa0930e003f6162be4c41bef1d",
+}
+
+
+@lru_cache(maxsize=2)
+def _import_closure(module):
+    """Measure all loaded regions once per worker, independently of proof evaluation."""
+    expected = _IMPORT_PINS[module]
+    imports = "{module := `Init}"
+    if module != "Init":
+        imports += ", {module := `" + module + "}"
+    probe = f"""import Lean.Environment
+open Lean
+#eval do
+  let env ← importModules #[{imports}] {{}}
+  for region in env.header.regions do IO.println region.filePath
+"""
+    result = lean._run(("/lean/bin/lean", "-j1", "--stdin"), probe, timeout=30)
+    if result.code or result.timeout or result.err:
+        raise ValueError("failed to measure import closure")
+    hashes = {}
+    for line in result.out.splitlines():
+        if not re.fullmatch(r"/lean/lib/lean/(Init|Std)(/[A-Za-z0-9_/]+)?\."
+                            r"(olean(\.private|\.server)?|ir(\.sig)?)", line):
+            raise ValueError(f"unexpected import region: {line}")
+        path = line.removeprefix("/lean/lib/lean/")
+        hashes[path] = sha256((lean.LEAN_HOME / "lib/lean" / path).read_bytes()).hexdigest()
+    if digest(hashes) != expected:
+        raise ValueError("changed import closure")
+    return expected
 
 
 def _kernel(source: str, names: tuple[str, ...], *, allowed=lean.ALLOWED_TRUST_AXIOMS,
@@ -378,6 +413,10 @@ def _kernel(source: str, names: tuple[str, ...], *, allowed=lean.ALLOWED_TRUST_A
     start = time.monotonic()
     try:
         lean._check_pins()
+        imports = re.findall(r"^\s*import\s+(.+)$", source, re.MULTILINE)
+        if len(imports) != 1 or imports[0] not in _IMPORT_PINS:
+            raise ValueError("unqualified proof import")
+        report["import_closure_sha256"] = _import_closure(imports[0])
         result = lean._run(("/bin/sh", "-ec",
                             "cat > Proof.lean\nexec /lean/bin/lean -j1 --json Proof.lean"),
                            source, mounts=lean._TOOLS, timeout=timeout)
@@ -478,6 +517,16 @@ def verify_cnf_unsat_lean435(encoded_cnf, lrat_actions, *, timeout=30.0, bridge=
         source += _lean_projection(bridge)
         names += ("transport", "target_unsat")
     report = _kernel(source, names, timeout=timeout)
+    if report["verified"]:
+        # The qualified checker has an exact fingerprint. Its clients have a
+        # ceiling only. Recheck the named reports independently of their union.
+        deps = report.get("theorem_axioms")
+        if (not isinstance(deps, Mapping) or set(deps) != set(names)
+                or not all(isinstance(values, list) and all(isinstance(x, str) for x in values)
+                           for values in deps.values())
+                or set(deps[_LRAT + ".check_sound"]) != EXPECTED_CHECK_SOUND_AXIOMS
+                or any(not set(deps[name]) <= lean.ALLOWED_TRUST_AXIOMS for name in names[1:])):
+            report = dict(report, verified=False, reason="AXIOMS")
     return dict(report, proof_bytes=size, steps=len(lrat_actions), denial_sha256=denial_hash,
                 cnf_sha256=encoded_cnf.semantic_digest, proof_sha256=digest(lrat_actions))
 
@@ -818,11 +867,13 @@ def verify_repacking_transition_o1_o5(obstruction, *, old_memory=None, core_case
           all(r in new and check(r, assignment) for r, assignment in core_cases))
     control = {r for r in faces if any(s not in r for s in h)}
     boolean_guard = control == new == set(proper)
-    kernel = (_kernel(_O5, ("binary", "unary", "conjunction"), allowed=frozenset()) if len(h) >= 3
+    names = ("binary", "unary", "conjunction")
+    kernel = (_kernel(_O5, names, allowed=frozenset()) if len(h) >= 3
               else dict(verified=False, axioms=None))
-    o5 = kernel["verified"] and not kernel["axioms"]
+    by_name = kernel.get("theorem_axioms")
+    o5 = kernel["verified"] and not kernel["axioms"] and by_name == {name: [] for name in names}
     return dict(verified=all((o1, o2, o3, o4, o5, boolean_guard)),
-                O1=o1, O2=o2, O3=o3, O4=o4, O5=o5, o5_axioms=kernel["axioms"],
+                O1=o1, O2=o2, O3=o3, O4=o4, O5=o5, o5_axioms=kernel["axioms"], o5_theorem_axioms=by_name,
                 table_count=len(tables), sound_count=len(sound),
                 rejecting_count=sum(not _accepts(*item, h) for item in sound),
                 accepted=tuple(sorted(new)), arbitrary_boolean_expressible=boolean_guard)
@@ -1174,6 +1225,7 @@ def _baseline(source, target, env_source, env_target):
 
 
 def _channel_baseline(source, target, env_source, env_target):
+    """Restricted ledger. Inclusion and narrowing must preserve station IDs."""
     # A target can split a twin class by strengthening just one copy.
     direct = _baseline(source, target, env_source, env_target)
     if direct:
@@ -1199,16 +1251,26 @@ def _channel_baseline(source, target, env_source, env_target):
     return "ELEMENTARY_CONTAINMENT"
 
 
-def _core_baseline(core, target, env_source, env_target):
+def _renamed_containment(source, target, env_source, env_target):
+    """Compose arbitrary renaming with narrowing and added bans, without a proposed map."""
+    for normalize in (None, _collapse_channels, _reduce_dominated):
+        left = normalize(source, env_source)[0] if normalize else source
+        right = normalize(target, env_target)[0] if normalize else target
+        if _isomorphic(left, env_source, right, env_target, containment=True):
+            return "RENAMED_CONTAINMENT"
+    return None
+
+
+def _core_baseline(core, target, env_source, env_target, compare):
     """Check competing explanations independently of the proposed injection."""
-    direct = _channel_baseline(core, target, env_source, env_target)
+    direct = compare(core, target, env_source, env_target)
     if direct:
         return direct
     if len(core.active_stations) >= len(target.active_stations):
         return None
     for stations in combinations(target.active_stations, len(core.active_stations)):
         subset = _restrict(target, stations, env_target)
-        kind = _channel_baseline(core, subset, env_source, env_target)
+        kind = compare(core, subset, env_source, env_target)
         if kind:
             return kind
     return None
@@ -1240,6 +1302,7 @@ class RepackingBridge:
             except (AttributeError, KeyError, TypeError, ValueError):
                 return None
 
+            @lru_cache(maxsize=None)
             def target_code(order):
                 mapped = tuple(self.mapping.station_map[s] for s in order)
                 return _canonical_graph(image, self.env_target, fixed_order=mapped)[0]
@@ -1294,12 +1357,21 @@ class RepackingBridge:
             # of the certified obstruction in the target.
             has_subsets = len(core.active_stations) < len(self.target.active_stations)
             if core != self.source or (has_subsets and not baseline):
-                baseline = _core_baseline(core, self.target, self.env_source, self.env_target) or baseline
+                baseline = _core_baseline(core, self.target, self.env_source, self.env_target,
+                                          _channel_baseline) or baseline
+            # Exhaust restricted comparisons before considering their composition.
+            if not baseline:
+                baseline = _renamed_containment(self.source, self.target, self.env_source, self.env_target)
+                if not baseline and (core != self.source or has_subsets):
+                    baseline = _core_baseline(core, self.target, self.env_source, self.env_target,
+                                              _renamed_containment)
             if baseline:
                 return baseline
             gap = self.witness
             if gap is None:
                 return "INVALID"
+        except TimeoutError:
+            return "UNRESOLVED"
         except ValueError:
             return "INVALID"
         return "STRICT_PROJECTION_TRANSPORT" if gap else "NON_STRICT_PROJECTION"
@@ -1331,6 +1403,37 @@ class RepackingBridge:
 def classify_repacking_bridge(source, target, env_source, env_target, mapping) -> RepackingBridge:
     """The returned .kind and .primary_credit are computed from the endpoints."""
     return RepackingBridge(source, target, env_source, env_target, mapping)
+
+
+def tagged_projection(source, env, name, *, variant="west") -> RepackingBridge:
+    """Two incomparable synthetic lifts of the same two-color triangle.
+
+    Each channel encodes a color and a binary tag. Both lifts omit the same
+    ordered color pair. Different constraints on tags distinguish them even
+    after station and channel renaming. Construction makes no solver calls.
+    """
+    if variant not in ("west", "north") or source.active_stations != (1, 2, 3):
+        raise ValueError("expected a synthetic three-station tag variant")
+    stations = source.active_stations
+    channels = (7, 8, 9, 10)
+    color = {x: 1 + (x - 7) % 2 for x in channels}
+    tag = {x: (x - 7) // 2 for x in channels}
+
+    def banned(edge, x, y):
+        pair = color[x], color[y]
+        if color[x] == color[y] or (edge == (1, 3) and pair == (1, 2)):
+            return True
+        unrestricted = (edge == (1, 3) if variant == "west"
+                        else edge == (1, 2) and pair == (2, 1))
+        return not unrestricted and tag[x] != tag[y]
+
+    domains = dict.fromkeys(stations, channels)
+    edges = tuple(((u, x), (v, y)) for u, v in combinations(stations, 2)
+                  for x, y in product(channels, repeat=2) if banned((u, v), x, y))
+    target = RepackingRequest(name, name, "synthetic", name, name, stations, domains, (), env.policy_id)
+    other = RepackingEnvironment(stations, domains, edges, env.policy_id)
+    mapping = RepackingProjectionMap({s: s for s in stations}, dict.fromkeys(stations, color))
+    return classify_repacking_bridge(source, target, env, other, mapping)
 
 
 def _claim_dependency(claim):

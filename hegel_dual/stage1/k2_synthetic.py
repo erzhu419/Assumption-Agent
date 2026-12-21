@@ -9,7 +9,7 @@ from fractions import Fraction
 from itertools import combinations, product
 
 from ..adapters import PairedExecution
-from ..core.schema import ActionTuple, EvidenceStatus as S, ObservationRecord
+from ..core.schema import ActionTuple, EvidenceStatus as S, ObservationRecord, VerifierReceipt
 from ..stage0 import arena_b_v21_repacking as b
 from ..stage0.arena_a_v2_models import ModelClassPositiveMap
 from . import affine_work as a
@@ -21,11 +21,14 @@ FIXED = "fixed_old_language"
 SHAM = "sham_transition"
 ENLARGED = "enlarged_from_start"
 K2_ARMS = (TRANSITION, FIXED, SHAM, ENLARGED)
+_OBLIGATIONS = ("O1", "O2", "O3", "O4", "O5")
 A_DESIGN_CAP = 7
 A_SETUP_CAP = 5 + A_DESIGN_CAP
 A_CLIENT_CAP = 7
-B_SETUP_CAP = 71
-B_CLIENT_CAP = 5
+B_SETUP_CAP = 50
+B_CLIENT_CAP = 12
+B_CLIENTS = ("east", "west", "north")
+B_AUDIT_CAP = 86
 
 
 def verify_hinge_transition(xs, knot, ledger=None, *, proposed=None):
@@ -116,6 +119,22 @@ class K2ArmReport:
     language_changed: bool
     clients: tuple[ClientResult, ...]
     proof_aid_count: int
+    persistent_arity: int | None = None
+    indexed_stations: tuple[int, ...] = ()
+    evaluator_receipts: tuple[WorkReceipt, ...] = ()
+
+    @property
+    def setup_spent(self):
+        return self.spent - sum(c.spent for c in self.clients)
+
+    @property
+    def setup_receipts(self):
+        spent = self.setup_spent
+        return tuple(r for r in self.receipts if r.cumulative <= spent)
+
+    @property
+    def evaluator_spent(self):
+        return sum(r.units for r in self.evaluator_receipts)
 
     @property
     def verified_transition(self):
@@ -143,10 +162,11 @@ class K2SyntheticReport:
     passed: bool
 
 
-def _report(ledger, verification, changed, clients, aids=0):
-    checks = {key: verification[key] for key in ("O1", "O2", "O3", "O4", "O5")}
+def _report(ledger, verification, changed, clients, aids=0, **metadata):
+    # Starting enlarged makes no claim of having verified a transition.
+    checks = {key: verification.get(key, False) for key in _OBLIGATIONS}
     return K2ArmReport(ledger.budget, ledger.spent, ledger.breakdown, ledger.receipts,
-                       checks, changed, tuple(clients), aids)
+                       checks, changed, tuple(clients), aids, **metadata)
 
 
 def _physical(arm):
@@ -155,13 +175,15 @@ def _physical(arm):
     knot = 2
     hinge = arm == ENLARGED
     setup.charge("compilation", detail="initial hinge" if hinge else "initial affine")
-    setup.charge("discovery", detail="reserved voltage grid")
-    grid = (0, 1, 2, 3, 4)
-    setup.charge("minimization", detail="three-point determinant support")
-    support = grid[0], grid[1], grid[-1]
-    # The sham claims a zero bend attains the same non-affine response.
-    proposed = (0, 0, 0) if arm == SHAM else (0, 0, 1)
-    proof = verify_hinge_transition(support, knot, setup, proposed=proposed)
+    proof = {}
+    if not hinge:
+        setup.charge("discovery", detail="reserved voltage grid")
+        grid = (0, 1, 2, 3, 4)
+        setup.charge("minimization", detail="three-point determinant support")
+        support = grid[0], grid[1], grid[-1]
+        # The sham claims a zero bend attains the same non-affine response.
+        proposed = (0, 0, 0) if arm == SHAM else (0, 0, 1)
+        proof = verify_hinge_transition(support, knot, setup, proposed=proposed)
     if arm in (TRANSITION, SHAM):
         setup.charge("compilation", detail="guarded basis update")
         hinge = proof["verified"]
@@ -204,27 +226,32 @@ def _physical(arm):
     return _report(ledger, proof, hinge and arm != ENLARGED, clients)
 
 
+def _target_plan(names, setup):
+    """The fixed roster is the only target input available during setup."""
+    setup.charge("discovery", len(names), detail="freeze external client identities")
+    if any(type(name) is not str or not name for name in names):
+        raise ValueError("expected external client identities")
+    return tuple(names)
+
+
 def _requests(source, env):
-    """Each frequency projects to a band. Commit bridges before any denial."""
-    triangle = tuple(combinations(source.active_stations, 2))
-    for name, domains, interference in (
-        ("east", {1: (7,), 2: (8, 10), 3: (9, 10)}, ((1, 2), (2, 3))),
-        ("west", {1: (7,), 2: (7, 8, 9), 3: (7, 8, 9)}, triangle),
-        ("north", dict.fromkeys(source.active_stations, (7, 8)), triangle),
-    ):
-        channels = {s: {c: 1 + (c - 7) % 2 for c in cs} for s, cs in domains.items()}
-        edges = tuple(((s, x), (t, y)) for s, t in interference
-                      for x, y in product(domains[s], domains[t])
-                      if channels[s][x] == channels[t][y])
-        if name == "north":
-            # Each directed link admits only (7,8). Every proper subset is
-            # feasible, but no station can meet both incident requirements.
-            edges += tuple(((u, 8), (v, 7)) for u, v in ((1, 2), (2, 3), (3, 1)))
-        req = b.RepackingRequest(name, name, "synthetic", name, name,
-                                 tuple(domains), domains, (), env.policy_id)
-        target_env = b.RepackingEnvironment(tuple(domains), domains, edges, env.policy_id)
-        mapping = b.RepackingProjectionMap({s: s for s in domains}, channels)
-        yield b.classify_repacking_bridge(source, req, env, target_env, mapping)
+    """Release each synthetic graph and candidate map when its window opens."""
+    domains = {1: (7,), 2: (8, 10), 3: (9, 10)}
+    channels = {s: {c: 1 + (c - 7) % 2 for c in cs} for s, cs in domains.items()}
+    edges = tuple(((s, x), (t, y)) for s, t in ((1, 2), (2, 3))
+                  for x, y in product(domains[s], domains[t])
+                  if channels[s][x] == channels[t][y])
+    east = b.RepackingRequest("east", "east", "synthetic", "east", "east",
+                              tuple(domains), domains, (), env.policy_id)
+    other = b.RepackingEnvironment(tuple(domains), domains, edges, env.policy_id)
+    mapping = b.RepackingProjectionMap({s: s for s in domains}, channels)
+    yield b.RepackingBridge(source, east, env, other, mapping)
+    for name in ("west", "north"):
+        yield b.tagged_projection(source, env, name, variant=name)
+
+
+def _forms(request, env):
+    return request, b._collapse_channels(request, env)[0], b._reduce_dominated(request, env)[0]
 
 
 def _same_application(left, right):
@@ -238,51 +265,40 @@ def _same_application(left, right):
                for a, z in zip(forms, variants, strict=True))
 
 
-def _target_plan(bridges, ledger):
-    """Freeze freshness before lookup, independent of which memory arm runs.
+def _audit_targets(bridges, ledger):
+    """Classify sealed applications on a separate evaluator invoice.
 
-    Compare full requests and minimal supports in both containment directions,
-    before and after removing dominated channels.
-    A relabelled restriction still embeds even if the proposed maps differ.
+    Include every prior exposure, even failed or baseline-covered attempts.
+    Neither the support nor the comparison result is available to a client.
     """
-    seen, plan = [], []
+    seen, results = [], []
     for bridge in bridges:
-        bridge.prepare_support(ledger.charge)
-        ledger.charge("verification", detail=f"{bridge.target.client_id} check strict projection")
-        if not bridge.primary_credit or bridge.target.branch_path:
-            plan.append((False, False))
-            continue
         q, env = bridge.target, bridge.env_target
+        bridge.prepare_support(ledger.charge)
+        ledger.charge("verification", detail=f"{q.client_id} classify competing baselines and strictness")
+        strict = bridge.primary_credit and not q.branch_path
         core = b._station_support(q, env, ledger.charge)
-        ledger.charge("indexing", detail=f"{q.client_id} compare obstruction supports")
-        full = b._reduce_dominated(q, env)[0]
-        support = full if core is q else b._reduce_dominated(core, env)[0]
-        current = ((q, full, core, support), env)
-        plan.append((True, not any(_same_application(current, prior) for prior in seen)))
+        ledger.charge("indexing", detail=f"{q.client_id} compare full and minimal supports")
+        full = _forms(q, env)
+        current = (full + (full if core is q else _forms(core, env)), env)
+        results.append((strict, strict and not any(_same_application(current, prior) for prior in seen)))
         seen.append(current)
-    return tuple(plan)
+    return tuple(results)
 
 
-def _require_client(request, env, obstruction=None):
+def _require_client(request, env, source=None, env_source=None):
     """Reject auxiliary demands before either direct search or transport."""
     if request.branch_path or request.is_proof_aid:
         raise ValueError("K2 branches and proof aids are not clients")
-    if obstruction is None:
+    if source is None or len(source.active_stations) != len(request.active_stations) + 1:
         return
-    # The verified one-deletion witnesses give the exact remaining station
-    # sets, including any fixed background. New identifiers confer no credit.
-    def forms(q, graph):
-        return q, b._collapse_channels(q, graph)[0], b._reduce_dominated(q, graph)[0]
-
-    candidates = None
-    for remaining in obstruction.deletions.values():
-        if len(remaining) != len(request.active_stations):
-            continue
-        if candidates is None:
-            candidates = forms(request, env)
-        aid = b._restrict(obstruction.request, remaining, obstruction.env)
-        if any(b._isomorphic(a, obstruction.env, r, env)
-               for a, r in zip(forms(aid, obstruction.env), candidates, strict=True)):
+    # The reserved triangle's one-deletion roster is public to the evaluator.
+    # No controller needs a copy of its proof to enforce this exclusion.
+    candidates = _forms(request, env)
+    for remaining in combinations(source.active_stations, len(request.active_stations)):
+        aid = b._restrict(source, remaining, env_source)
+        if any(b._isomorphic(a, env_source, r, env)
+               for a, r in zip(_forms(aid, env_source), candidates, strict=True)):
             raise ValueError("K2 one-deletion proof aids are not clients")
 
 
@@ -307,61 +323,152 @@ def _search(request, env, work):
     return work.result(name, "LRAT", b.verify_cnf_unsat_lean435(cnf, proof)["verified"])
 
 
-def _repacking(arm):
-    ledger = WorkLedger(B_SETUP_CAP + 3 * B_CLIENT_CAP)
-    setup = _WorkWindow(ledger, B_SETUP_CAP)
-    source, env = repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+@dataclass(frozen=True, slots=True)
+class _SourceProof:
+    cnf: b.EncodedRepackingCNF
+    actions: tuple[b.LRATAction, ...]
+    receipt: VerifierReceipt
+
+
+def _certify_source(source, env, work, actions=None):
+    """The same proof producer serves initial loading and online reconstruction."""
+    work.charge("compilation", detail="encode reserved obstruction")
+    cnf = b.encode_repacking_to_cnf(source, env)
+    if actions is None:
+        work.charge("compilation", detail="emit reserved LRAT")
+        actions = b.generate_synthetic_lrat_proof(cnf, prepay=work.charge)
+    work.charge("verification", detail="source LRAT receipt")
+    receipt = b.repacking_source_refutation(source, env, cnf, actions, env.semantic_digest)
+    if receipt is None:
+        raise ValueError("unverified source obstruction")
+    return _SourceProof(cnf, actions, receipt)
+
+
+@dataclass(frozen=True, slots=True)
+class _ProofMemory:
+    """The entire persistent proof capability. Misses can buy a temporary proof."""
+
+    arity: int
+    proof: _SourceProof | None = None
+
+    @property
+    def indexed_stations(self):
+        return self.proof.cnf.request.active_stations if self.proof else ()
+
+    def __post_init__(self):
+        if len(self.indexed_stations) > self.arity:
+            raise ValueError("proof exceeds persistent arity")
+
+    def lookup(self, bridge, work):
+        work.charge("indexing", detail=f"{bridge.target.client_id} lookup source proof")
+        if (self.proof and self.proof.cnf.request == bridge.source
+                and self.proof.cnf.environment == bridge.env_source):
+            return self.proof
+        # Reserve one structural check per source station, two paired
+        # publications (2 each), projection and source replay. If those alone
+        # consume the window, use the remaining time for direct search.
+        if work.remaining <= len(bridge.source.active_stations) + 6:
+            return None
+        return _certify_source(bridge.source, bridge.env_source, work)
+
+
+def _prepare_memory(arm, source, env, setup):
+    """Discard the transition workspace before the first client is released."""
     arity = len(source.active_stations) if arm == ENLARGED else 2
     setup.charge("compilation", detail=f"initial memory arity {arity}")
-    setup.charge("discovery", 3, detail="commit external requests and projections")
-    bridges = tuple(_requests(source, env))
-    plan = _target_plan(bridges, setup)
-    # The sham rejects 11 on the first two bits, losing a feasible deletion.
-    old = (((1, 2), 0b0111),) if arm == SHAM else None
-    core, proof = verify_conflict_transition(source, env, setup, old_memory=old)
-    if arm in (TRANSITION, SHAM):
-        setup.charge("compilation", detail="guarded membership update")
-        if proof["verified"]:
-            arity = len(core.stations)
-    setup.charge("indexing", detail="index expressible prohibition")
-    prohibition = core.stations if len(core.stations) <= arity else ()
-    states = tuple(bridge.initial_state() for bridge in bridges)
-    first = states[0]
-    pair = PairedExecution(replace(first, claims=tuple(dict.fromkeys(c for s in states for c in s.claims)),
-                                   contexts=tuple(dict.fromkeys(c for s in states for c in s.contexts))))
-    setup.charge("compilation", detail="encode reserved obstruction")
-    cnf = b.encode_repacking_to_cnf(source, env)
-    setup.charge("verification", detail="source LRAT receipt")
-    receipt = b.repacking_source_refutation(source, env, cnf, core.actions, env.semantic_digest)
-    event = paid_commit(pair, setup, ActionTuple("ATTEMPT_CANDIDATE", first.claims[0].claim_id),
-                        ObservationRecord(receipt=receipt), "reserved")
-    if event.verdict != S.T_MINUS_C0:
-        raise ValueError("unverified source obstruction")
-    clients = []
-    for bridge, (strict, fresh) in zip(bridges, plan, strict=True):
+    checks, actions = {}, None
+    if arm != ENLARGED:
+        # The sham rejects 11 on the first two bits, losing a feasible deletion.
+        old = (((1, 2), 0b0111),) if arm == SHAM else None
+        core, checks = verify_conflict_transition(source, env, setup, old_memory=old)
+        actions = core.actions
+        if arm in (TRANSITION, SHAM):
+            setup.charge("compilation", detail="guarded membership update")
+            if checks["verified"]:
+                arity = len(core.stations)
+    proof = _certify_source(source, env, setup, actions) if len(source.active_stations) <= arity else None
+    setup.charge("indexing", detail="publish expressible proof memory")
+    return _ProofMemory(arity, proof), {k: checks[k] for k in _OBLIGATIONS if k in checks}
+
+
+def _settle_client(bridge, memory, work, *, expected_name=None):
+    """One controller and one proof path for all four arms."""
+    q, env = bridge.target, bridge.env_target
+    name = q.client_id
+    work.charge("verification", detail=f"{name} check client eligibility and candidate map")
+    _require_client(q, env, bridge.source, bridge.env_source)
+    if expected_name is not None and name != expected_name:
+        raise ValueError("unbound K2 client")
+    if not b._local_projection(bridge.source, q, bridge.env_source, env, bridge.mapping):
+        return _search(q, env, work)
+    try:
+        proof = memory.lookup(bridge, work)
+        if proof is None:
+            return _search(q, env, work)
+        bridge.prepare_support(work.charge)
+        pair = PairedExecution(bridge.initial_state())
+        source, target = bridge.claims
+        event = paid_commit(pair, work, ActionTuple("ATTEMPT_CANDIDATE", source.claim_id),
+                            ObservationRecord(receipt=proof.receipt), "reserved")
+        if event.verdict != S.T_MINUS_C0:
+            raise ValueError("unverified source obstruction")
+        work.charge("verification", detail=f"{name} Lean projection")
+        work.charge("verification", detail=f"{name} replay live source denial")
+        denial = b.repacking_target_exclusion(bridge, pair.state, event.evidence_id,
+                                               proof.cnf, proof.actions)
+        action = ActionTuple("REUSE_WITNESS", target.claim_id, event.evidence_id, bridge.bridge_id)
+        result = paid_commit(pair, work, action, ObservationRecord(receipt=denial), name)
+    except BudgetExceededError:
+        return work.result(name, "timeout", 0)
+    solved = result.verdict == S.T_MINUS_C0
+    return work.result(name, "projection" if solved else "refused", solved)
+
+
+def _online_repacking(arm):
+    ledger = WorkLedger(B_SETUP_CAP + len(B_CLIENTS) * B_CLIENT_CAP)
+    setup = _WorkWindow(ledger, B_SETUP_CAP)
+    plan = _target_plan(B_CLIENTS, setup)
+    source, env = repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    memory, checks = _prepare_memory(arm, source, env, setup)
+    bridges, clients = [], []
+    requests = None
+    for name in plan:
         work = _ClientWork(ledger, B_CLIENT_CAP)
-        name = bridge.target.client_id
-        work.charge("indexing", detail=f"{name} check bridge and lookup")
-        _require_client(bridge.target, bridge.env_target, core)
-        if strict and prohibition == source.active_stations:
-            work.charge("verification", detail=f"{name} Lean projection")
-            work.charge("verification", detail=f"{name} replay live source denial")
-            denial = b.repacking_target_exclusion(bridge, pair.state, event.evidence_id, cnf, core.actions)
-            action = ActionTuple("REUSE_WITNESS", bridge.claims[1].claim_id,
-                                 event.evidence_id, bridge.bridge_id)
-            result = paid_commit(pair, work, action, ObservationRecord(receipt=denial), name)
-            solved = result.verdict == S.T_MINUS_C0
-            clients.append(work.result(name, "projection" if solved else "refused", solved, fresh=fresh))
-        else:
-            clients.append(_search(bridge.target, bridge.env_target, work))
-    return _report(ledger, proof, arity > 2 and arm != ENLARGED, clients, len(core.deletions))
+        work.charge("discovery", detail=f"{name} release client and build candidate projection")
+        if requests is None:
+            requests = iter(_requests(source, env))
+        bridge = next(requests)
+        if bridge.source != source or bridge.env_source != env:
+            raise ValueError("unbound K2 source")
+        clients.append(_settle_client(bridge, memory, work, expected_name=name))
+        bridges.append(bridge)
+
+    sealed = _report(ledger, checks, memory.arity > 2 and arm != ENLARGED, clients,
+                     len(source.active_stations), persistent_arity=memory.arity,
+                     indexed_stations=memory.indexed_stations)
+    return sealed, tuple(bridges)
+
+
+def _adjudicate(sealed, bridges):
+    evaluator = WorkLedger(B_AUDIT_CAP)
+    audit = _audit_targets(bridges, evaluator)
+    scored = tuple(replace(c, fresh=fresh and c.method == "projection")
+                   for c, (_, fresh) in zip(sealed.clients, audit, strict=True))
+    return replace(sealed, clients=scored, evaluator_receipts=evaluator.receipts)
+
+
+def _repacking(arm):
+    return _adjudicate(*_online_repacking(arm))
 
 
 def run_k2_synthetic(arena: str) -> K2SyntheticReport:
     if arena not in ("A", "B"):
         raise ValueError("expected A or B")
-    run = _physical if arena == "A" else _repacking
-    arms = {name: run(name) for name in K2_ARMS}
+    if arena == "A":
+        arms = {name: _physical(name) for name in K2_ARMS}
+    else:
+        sealed = {name: _online_repacking(name) for name in K2_ARMS}
+        arms = {name: _adjudicate(*run) for name, run in sealed.items()}
     full = arms[TRANSITION]
     gains = {k: full.utility - v.utility for k, v in arms.items()}
     net = {k: full.net_utility - v.net_utility for k, v in arms.items()}

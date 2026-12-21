@@ -6,10 +6,10 @@ constructs unseen requests and scores deployed policies.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
-from itertools import combinations
+from itertools import combinations, product
 from typing import Callable
 
 from ..adapters import PairedExecution
@@ -19,14 +19,14 @@ from ..core.schema import (
     ActionTuple, CheckedLink, CoreState, EvidenceStatus as S, ObservationRecord, VerifierReceipt,
     TraceEvent, VisibleFeatures, canonical_json, canonical_semantic_hash as digest,
 )
-from ..policy.policies import P000, mask_training_view
+from ..policy.policies import P000
 from ..stage0 import arena_b_v21_repacking as b
 from . import affine_work as a
 from .accounting import (
     COST_CATEGORIES, BudgetExceededError, DeployableDescendantPolicy, PartitionGuard,
     WorkLedger, WorkReceipt, bind_affine_denial,
 )
-from .k1_synthetic import affine_bridge, paid_commit
+from .k1_synthetic import affine_bridge, paid_commit, repacking_fixture
 from .k2_synthetic import verify_conflict_transition, verify_hinge_transition
 
 K3_ARMS = (
@@ -40,9 +40,11 @@ K3_BUDGET = 256
 _Q0, _UPDATE, _Q1, _FIT = range(4)  # indices in a common online event clock
 # Evaluator-only potential responses. Columns are routine and extension.
 _ORIENTATIONS = ((1, 0), (0, 1))
+_LOADED_BENDS = (3, -2)
+_LINK_CONDITIONS = ("present", "absent", "stale", "wrong_scope", "shuffled")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Probe:
     idx: int
     query_id: str
@@ -54,6 +56,21 @@ class RedactedDiscoveryView:
     """The complete input available to the response-free collector."""
     first_query_id: str
     menu: tuple[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class CertifiedLinkView:
+    """Public slots only. Receipt, witness and claim IDs remain evaluator-side."""
+    source: str
+    destination: str
+
+
+@dataclass(frozen=True, slots=True)
+class Round2View:
+    menu: tuple[str, str]
+    first: Probe
+    transition: tuple[bool, ...]
+    usable_negative_link: CertifiedLinkView | None
 
 
 @dataclass(frozen=True)
@@ -68,7 +85,7 @@ class Decision:
 class K3ArmReport:
     budget: int
     receipts: tuple[WorkReceipt, ...]
-    queries: tuple[Probe, Probe]
+    queries: tuple[Probe, ...]
     decisions: tuple[Decision, ...]
     transition: tuple[bool, ...]
     link_id: str | None
@@ -96,9 +113,21 @@ class K3ArmReport:
         return sum(self.client_utilities) / len(self.client_utilities)
 
     @property
+    def net_utility(self):
+        return self.utility - Fraction(self.spent, self.budget)
+
+    @property
     def accuracy(self):
         target = 0 if self.policy.arena == "A" else 1
         return Fraction(self.client_utilities.count(target), len(self.client_utilities))
+
+
+@dataclass(frozen=True)
+class ReaderIntervention:
+    response: Probe
+    checkpoint: DeployableDescendantPolicy
+    client_utilities: tuple[Fraction, ...]
+    receipts: tuple[WorkReceipt, ...]
 
 
 @dataclass(frozen=True)
@@ -109,8 +138,17 @@ class CausalAttributionTrace:
     first_decision_reading_idx: int
     decision_summary: str
     unseen_client_outcome_delta: Fraction
-    causal_chain_verified: bool
+    replay_verified: bool
+    link_dependence_verified: bool
+    numeric_response_dependence_verified: bool
+    downstream_effect_verified: bool
     replay_receipts: tuple[WorkReceipt, ...]
+    interventions: tuple[ReaderIntervention, ...]
+
+    @property
+    def causal_chain_verified(self):
+        return (self.replay_verified and self.link_dependence_verified
+                and self.numeric_response_dependence_verified and self.downstream_effect_verified)
 
 
 @dataclass(frozen=True)
@@ -120,6 +158,33 @@ class K3GroupReport:
     partitions: PartitionGuard
     arms: dict[str, K3ArmReport]
     trace: CausalAttributionTrace
+    open_loop_z0: K3ArmReport
+    open_loop_invariance_verified: bool
+    d1_only_learner: K3ArmReport
+
+    @property
+    def open_loop_z1(self):
+        return self.arms[_OPEN]
+
+    @property
+    def interaction_contrast(self):
+        if not self.open_loop_invariance_verified or not _invariant(self.open_loop_z1, self.open_loop_z0):
+            raise ValueError("open-loop leakage")
+        return self.arms[_FULL].utility - self.arms[_MASK].utility
+
+    def _deltas(self, field):
+        # Flat-Exact is a parity requirement, never a competitor win.
+        comparisons = self.arms | {"d1_only_learner": self.d1_only_learner}
+        return {name: getattr(self.arms[_FULL], field) - getattr(arm, field)
+                for name, arm in comparisons.items() if name not in (_FULL, _FLAT)}
+
+    @property
+    def utility_deltas(self):
+        return self._deltas("utility")
+
+    @property
+    def net_deltas(self):
+        return self._deltas("net_utility")
 
 
 @dataclass(frozen=True)
@@ -128,6 +193,22 @@ class K3SyntheticReport:
     online_bytes: bytes
     phase2_trace_sealed: str
     offline_credits: tuple[bool, ...]
+
+    @property
+    def interaction_contrast(self):
+        return {arena: sum(g.interaction_contrast for g in groups) / len(groups)
+                for arena in ("A", "B") if (groups := [g for g in self.groups if g.arena == arena])}
+
+    @property
+    def causal_chain_verified(self):
+        for arena in ("A", "B"):
+            groups = [g for g in self.groups if g.arena == arena]
+            if (len({g.group_id for g in groups}) < 2
+                    or not all(g.trace.causal_chain_verified and g.open_loop_invariance_verified
+                               for g in groups)
+                    or sum(g.utility_deltas["d1_only_learner"] for g in groups) <= 0):
+                return False
+        return True
 
 
 @dataclass(frozen=True)
@@ -182,30 +263,14 @@ class _Discovery:
 
 
 def _current(index, x, loaded):
-    # A load change alters the post-knee slope. Instrument gain is public.
-    offset, slope, free, load = ((1, 2, 1, 3), (3, 4, -1, -4))[index]
-    return Fraction(offset + slope * x + (load if loaded else free) * max(0, x - 1))
+    # Both worlds have the same free curve and bend sign.
+    bend = _LOADED_BENDS[index] if loaded else 1
+    return Fraction(1 + 2 * x + bend * max(0, x - 1))
 
 
 def _cycle_bridge(trial):
-    n = 3 + 2 * trial.index
-    stations = tuple(range(n))
-    edges = tuple((u, (u + 1) % n) for u in stations)
-
-    def graph(name, second, restricted):
-        domains = {s: (1,) if restricted and s == 0 else (1, second) for s in stations}
-        bans = tuple(((u, c), (v, c)) for u, v in edges
-                     for c in domains[u] if c in domains[v])
-        env = b.RepackingEnvironment(stations, domains, bans, trial.name)
-        q = b.RepackingRequest(name, name, trial.name, name, name, stations, domains, (), trial.name)
-        return q, env
-
-    src, left = graph(trial.source, 2, False)
-    dst, right = graph(trial.source + "/peer", 3, True)
-    project = b.RepackingProjectionMap(
-        {s: s for s in stations},
-        {s: {c: 1 if c == 1 else 2 for c in cs} for s, cs in dst.active_domains.items()})
-    return b.classify_repacking_bridge(src, dst, left, right, project)
+    source, env = repacking_fixture(trial.source, dict.fromkeys((1, 2, 3), (1, 2)))
+    return b.tagged_projection(source, env, trial.source + "/peer")
 
 
 def _containment(core, env, target, other):
@@ -332,7 +397,7 @@ def _path_request(trial, name, length, forced, leaves=0):
     links = [(j, j + 1) for j in range(length - 1)]
     links.extend((j + 1, length + j) for j in range(leaves))
     bans = [((u, c), (v, c)) for u, v in links for c in channels]
-    if trial.index:
+    if trial.index and name in trial.clients:
         # The second network also carries a three-channel spur. It cannot
         # be obtained by relabeling any path in the first network.
         spur = len(stations)
@@ -358,9 +423,17 @@ def _observe(trial, slot, work):
         x = Fraction(2 * slot)
         return x, _current(trial.index, x, True)
     work.charge("discovery", detail="dispatch calibration search")
-    q, env = _path_request(trial, trial.row_id(trial.menu[slot]), 2 + trial.index + slot,
+    q, env = _path_request(trial, trial.row_id(trial.menu[slot]), 3,
                            _ORIENTATIONS[trial.index][slot])
-    answer = b.solve_synthetic_repacking(q, env, prepay=work.charge)
+    # Check uniqueness on a fixed schedule. An early return would reveal
+    # the orientation through the invoice before the first numeric read.
+    answers = []
+    for values in product(*q.active_domains.values()):
+        work.charge("verification", detail=f"calibration assignment {values}")
+        candidate = dict(zip(q.active_stations, values, strict=True))
+        if b.verify_repacking_assignment(q, env, candidate):
+            answers.append(candidate)
+    answer, = answers
     work.charge("verification", detail="check calibration assignment")
     if not b.verify_repacking_assignment(q, env, answer):
         raise ValueError("invalid calibration solution")
@@ -412,21 +485,36 @@ def _needs_extension(arena, observed):
     return len(set(observed)) >= 3
 
 
-def _route(arm, view, *, link=None, first=None, transition=()):
-    """Recursive controller. The evaluator retains both engines and proof closures."""
-    if arm == _HIDE:
-        if type(view) is not RedactedDiscoveryView or link or first or transition:
-            raise ValueError("unexpected input to withheld collector")
-        return 0
-    features = VisibleFeatures(prior_offered=True, claim_id=link.target_claim,
+def _gate(menu, first, transition, checked, offered):
+    """Expose only an exact live match to the verifier's current frontier."""
+    usable = None
+    if checked.live and checked.cached and checked == offered:
+        usable = CertifiedLinkView(first.query_id, menu[1])
+    return Round2View(menu, first, transition, usable)
+
+
+def select_round2_query(view: Round2View) -> int:
+    """Same pure decision rule under either acquisition mask."""
+    public = view.usable_negative_link
+    link = CheckedLink(public.destination, public.source, "certified", cached=True) if public else None
+    features = VisibleFeatures(prior_offered=True, claim_id=view.menu[1],
                                checked_neg_link=link, unprobed_slot=view.menu[0])
-    features = mask_training_view(features, int(arm != _MASK))
     core, flat = P000(features), flat_select_action("P000", features)
     if core != flat:
         raise ValueError("controller parity failure")
-    choice = flat if arm == _FLAT else core
-    return int(choice.op == "REUSE_WITNESS" and all(transition)
-               and _needs_extension(view.arena, first.value))
+    return int(core.op == "REUSE_WITNESS" and all(view.transition)
+               and _needs_extension(view.first.query_id.split("/")[0], view.first.value))
+
+
+def _select_withheld(view: RedactedDiscoveryView):
+    if type(view) is not RedactedDiscoveryView:
+        raise ValueError("unexpected input to withheld collector")
+    return 0
+
+
+def _open_schedule(view: Round2View):
+    """The precommitted first menu slot, regardless of certified access."""
+    return 0
 
 
 def _alternative(arm, trial, evidence, pair, first, work):
@@ -435,15 +523,11 @@ def _alternative(arm, trial, evidence, pair, first, work):
     if arm == _LOCAL:
         # Retain local repair, but no use of the peer or proof transport.
         return int(pair.state.evidence[-1].status == S.T_MINUS_C0), None
-    if arm == _OPEN:
-        return 0, None
     if arm == _STRONG:
         work.charge("discovery", detail="compare design leverage or search space")
-        # Maximize hinge excitation or number of search paths before solving.
-        scores = [max(0, 2 * i - 1) if trial.arena == "A"
-                  else (2 ** (2 + trial.index + i)) * (3 if trial.index else 1)
-                  for i in range(len(trial.menu))]
-        return scores.index(max(scores)), None
+        # Equal calibration search volumes break ties toward extension.
+        scores = (0, 1) if trial.arena == "A" else (8, 8)
+        return max(range(len(scores)), key=lambda i: (scores[i], i)), None
     if arm == _REPLAY:
         work.charge("policy_update", len(evidence.history), detail="replay discovery tree")
         # Empirical success rates with one pseudo-success and one pseudo-failure.
@@ -501,7 +585,39 @@ def _refit(arena, pool):
     return DeployableDescendantPolicy("A", (lo, mid - lo, hi - 2 * mid + lo))
 
 
-def _train(trial, guard, evidence, arm, work, shared=None):
+def _round_one(trial, guard, evidence, work, withheld):
+    pair = PairedExecution(evidence.initial)
+    guard.require_adaptive(trial.source)
+    value = _probe(pair, work, trial.source_query, lambda: evidence.value, withheld)
+    first = Probe(_Q0, trial.source_query, value)
+    for item in evidence.prices[1:]:  # _probe already charged the first block
+        work.charge(item.category, item.units, detail=item.detail)
+    source = paid_commit(pair, work, ActionTuple("ATTEMPT_CANDIDATE", evidence.source.claim_id),
+                         ObservationRecord(receipt=evidence.source), "source")
+    if source.verdict != S.T_MINUS_C0:
+        raise ValueError("source refusal")
+    work.charge("compilation", detail="install verified basis or membership memory")
+    work.charge("policy_update", detail="round one fit")
+    return pair, first, source, _initial(trial.arena, first)
+
+
+def _read_round2(checkpoint, second, work):
+    """Shared online and intervention reader, including numeric feature extraction."""
+    error = None
+    if checkpoint.arena == "A" and second.value is not None:
+        x, y = second.value
+        work.charge("policy_update", detail="round two inference")
+        prediction = checkpoint.predict(x)
+        work.charge("verification", detail="round two residual")
+        error = y - prediction
+    work.charge("policy_update", detail="round two fit")
+    fitted = _update(checkpoint, second, error)
+    summary = ("withheld" if second.value is None else
+               "update coefficients" if checkpoint.arena == "A" else "order channels")
+    return Decision(_FIT, () if second.value is None else (_Q1,), summary, fitted)
+
+
+def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True):
     if arm == _REFIT:
         # Pay the entire collection invoice, including the adaptive policy,
         # without carrying that policy or its training archive into the fit.
@@ -513,7 +629,7 @@ def _train(trial, guard, evidence, arm, work, shared=None):
         replay = PairedExecution(evidence.initial)
         pending = iter(events)
         event = next(pending, None)
-        for item in invoice[:-2]:  # _expire issues the last two charges
+        for item in invoice[:-3]:  # replace the final fit, then expire
             if event is not None and item.detail == f"{event.rng_token}/{event.action.op}":
                 actual = paid_commit(replay, work, event.action, event.observation, event.rng_token)
                 if actual != event:
@@ -524,56 +640,36 @@ def _train(trial, guard, evidence, arm, work, shared=None):
         if event is not None:
             raise ValueError("missing collector payment")
         witness = next(e.action.witness_id for e in events if e.action.op == "REUSE_WITNESS")
-        _expire(replay, witness, work)
-        if work.receipts != invoice:
-            raise ValueError("collector invoice mismatch")
         work.charge("policy_update", detail="one batch fit on paid pool")
         fit = Decision(_FIT, (_Q0, _Q1), "one-shot fit", _refit(trial.arena, pool))
+        _expire(replay, witness, work)
+        if (work.receipts[:-3] != invoice[:-3] or work.receipts[-2:] != invoice[-2:]
+                or invoice[-3].detail != "round two fit"):
+            raise ValueError("collector invoice mismatch")
         return pool, (fit,), None, replay.state.audit
 
-    pair = PairedExecution(evidence.initial)
-    guard.require_adaptive(trial.source)
-    value = _probe(pair, work, trial.source_query, lambda: evidence.value, arm == _HIDE)
-    first = Probe(_Q0, trial.source_query, value)
-    for item in evidence.prices[1:]:  # _probe already charged the first block
-        work.charge(item.category, item.units, detail=item.detail)
-    source = paid_commit(pair, work, ActionTuple("ATTEMPT_CANDIDATE", evidence.source.claim_id),
-                         ObservationRecord(receipt=evidence.source), "source")
-    if source.verdict != S.T_MINUS_C0:
-        raise ValueError("source refusal")
-    work.charge("compilation", detail="install verified basis or membership memory")
-    work.charge("policy_update", detail="round one fit")
-    checkpoint = _initial(trial.arena, first)
+    pair, first, source, checkpoint = _round_one(trial, guard, evidence, work, arm == _HIDE)
     work.charge("policy_update", detail="select round two acquisition")
-    if arm in (_FULL, _FLAT, _MASK, _HIDE):
+    if arm in (_FULL, _FLAT, _MASK, _HIDE, _OPEN):
         core, flat = _link(pair, work, evidence, source.evidence_id)
         checked = flat if arm == _FLAT else core
         link = checked.map_receipt
         work.charge("verification", detail="check controller inputs and parity")
         if arm == _HIDE:
-            slot = _route(arm, RedactedDiscoveryView(first.query_id, trial.menu))
+            slot = _select_withheld(RedactedDiscoveryView(first.query_id, trial.menu))
         else:
-            slot = _route(arm, trial, link=checked, first=first, transition=evidence.transition)
+            offered = None if arm == _MASK or (arm == _OPEN and not open_access) else checked
+            view = _gate(trial.menu, first, evidence.transition, checked, offered)
+            slot = _open_schedule(view) if arm == _OPEN else select_round2_query(view)
     else:
         slot, link = _alternative(arm, trial, evidence, pair, first, work)
     name = trial.menu[slot]
-    acquire = Decision(_UPDATE, () if value is None else (_Q0,), f"query {name}", checkpoint)
+    acquire = Decision(_UPDATE, () if first.value is None else (_Q0,), f"query {name}", checkpoint)
     guard.require_adaptive(trial.row_id(name))
     answer = _probe(pair, work, name, lambda: _observe(trial, slot, work), arm == _HIDE)
     second = Probe(_Q1, name, answer)
-    error = None
-    if trial.arena == "A" and answer is not None:
-        x, y = answer
-        work.charge("policy_update", detail="round two inference")
-        prediction = checkpoint.predict(x)
-        work.charge("verification", detail="round two residual")
-        error = y - prediction
+    fit = _read_round2(checkpoint, second, work)
     _expire(pair, source.evidence_id, work)
-    work.charge("policy_update", detail="round two fit")
-    fitted = _update(checkpoint, second, error)
-    summary = ("withheld" if answer is None else
-               "update coefficients" if trial.arena == "A" else "order channels")
-    fit = Decision(_FIT, () if answer is None else (_Q1,), summary, fitted)
     return (first, second), (acquire, fit), link, pair.state.audit
 
 
@@ -641,63 +737,165 @@ def _evaluate(trial, guard, policy, work):
     return tuple(results)
 
 
-def _attribution(arms, trial):
-    """Rebuild the proof-bearing prefix and all arms on fresh ledgers.
+def verify_link_dependence(full, trial, audit=None):
+    """Cross the actual selector with five offers on each of two fixed histories."""
+    if audit is None:
+        audit = WorkLedger(full.budget)
+    receipt = next(e.observation.receipt for e in full.engine_trace if e.action.op == "REUSE_WITNESS")
+    checked = CheckedLink(receipt.claim_id, receipt.witness_id, receipt.receipt_id, cached=True)
+    if not receipt.verified or checked.map_receipt != full.link_id:
+        return False
+    offers = {
+        "present": checked, "absent": None, "stale": replace(checked, live=False),
+        "wrong_scope": replace(checked, target_claim="other"),
+        "shuffled": replace(checked, map_receipt="unrelated"),
+    }
+    # An affine first response / binary conflict requires no extension, even
+    # with access. The selector receives neither condition nor history label.
+    control = (1, 3, 5) if trial.arena == "A" else (1, 2)
+    first = full.queries[0]
+    decisions = []
+    for history in (first, replace(first, value=tuple(map(Fraction, control)))):
+        for condition in _LINK_CONDITIONS:
+            audit.charge("policy_update", detail=f"paired link test {condition}")
+            view = _gate(trial.menu, history, full.transition, checked, offers[condition])
+            decisions.append(select_round2_query(view))
+    return decisions == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-    No supplied observation, receipt, menu choice or policy drives replay.
-    """
+
+def _expected_checkpoint(arena, world):
+    # Derived directly from the hidden potential outcomes, independently
+    # of the fitting routine, residual and observation payload.
+    if arena == "A":
+        return DeployableDescendantPolicy("A", tuple(map(Fraction, (1, 2, _LOADED_BENDS[world]))))
+    return DeployableDescendantPolicy("B", preferred_channel=1 + _ORIENTATIONS[world][1])
+
+
+def _expected_scores(trial, policy):
+    truth = _expected_checkpoint(trial.arena, trial.index)
+    if trial.arena == "A":
+        gap = abs(policy.coefficients[2] - truth.coefficients[2])
+        return (Fraction(0), -gap / 2, -3 * gap / 4)
+    # The symmetric request accepts either priority. Both forced paths
+    # exhaust the branch allowance under the opposite priority or zero.
+    hit = Fraction(policy.preferred_channel == truth.preferred_channel)
+    return (Fraction(1), hit, hit)
+
+
+def _reader_interventions(full, trial):
+    """Replace only D2 at the reader boundary on three separate evaluator ledgers."""
+    second = full.queries[1]
+    prefix_end = next(i for i, r in enumerate(full.receipts)
+                      if r.detail in ("round two inference", "round two fit"))
+    acquisition = full.receipts[:prefix_end]
+    probe_end = max(i for i, r in enumerate(acquisition) if r.category == "probe") + 1
+    before = full.decisions[0].policy
+    slot = trial.menu.index(second.query_id)
+    guard = trial.partition()
+    for world in (0, 1, None):
+        work = WorkLedger(full.budget)
+        for item in acquisition[:probe_end]:
+            work.charge(item.category, item.units, detail=item.detail)
+        # Each potential response is produced by the same paid oracle at
+        # the actual query. Erasure suppresses only the delivery of its value.
+        matched = trial if world is None else _Trial(trial.arena, world)
+        matched.partition().require_adaptive(matched.row_id(second.query_id))
+        answer = _observe(matched, slot, work)
+        if work.receipts != acquisition:
+            raise ValueError("response intervention changed acquisition cost or timing")
+        observed = replace(second, value=None if world is None else answer)
+        fit = _read_round2(before, observed, work)
+        # The deployment boundary has already been checked in both engines.
+        for item in full.receipts:
+            if item.category == "invalidation" or item.detail == "check invalidation parity":
+                work.charge(item.category, item.units, detail=item.detail)
+        scores = _evaluate(trial, guard, fit.policy, work)
+        yield ReaderIntervention(observed, fit.policy, scores, work.receipts)
+
+
+def verify_numeric_response_dependence(full, trial, *, record=None):
+    """Check both admissible values on this group's fixed unseen clients, then erase."""
+    interventions = tuple(_reader_interventions(full, trial))
+    left, right, erased = interventions
+    actual = interventions[trial.index]
+    expected = tuple(_expected_checkpoint(trial.arena, i) for i in (0, 1))
+    valid = (
+        full.queries[1].query_id == trial.menu[1]
+        and left.response.value is not None and right.response.value is not None
+        and left.response.value != right.response.value
+        and (left.checkpoint, right.checkpoint) == expected
+        and left.checkpoint != right.checkpoint
+        and left.client_utilities != right.client_utilities
+        and all(item.client_utilities == _expected_scores(trial, policy)
+                for item, policy in zip((left, right), expected, strict=True))
+        and actual.response == full.queries[1] and actual.checkpoint == full.policy
+        and actual.client_utilities == full.client_utilities and actual.receipts == full.receipts
+        and erased.response.value is None and erased.checkpoint == full.decisions[0].policy
+        and erased.checkpoint != full.policy and erased.client_utilities != full.client_utilities)
+    if record is not None:
+        record.extend(interventions)
+    return valid
+
+
+def _invariant(z1, z0):
+    return (z1.queries == z0.queries and z1.receipts == z0.receipts
+            and z1.utility == z0.utility and z1 == z0 and canonical_json(z1) == canonical_json(z0))
+
+
+def _attribution(arms, trial, open_z0, diagnostic):
+    """Fresh replay checks provenance. Independent interventions check necessity."""
     full, masked, hidden = (arms[k] for k in (_FULL, _MASK, _HIDE))
     audit = WorkLedger(full.budget)
 
     def failed():
-        return CausalAttributionTrace(-1, "", (), -1, "", Fraction(0), False, audit.receipts)
+        return CausalAttributionTrace(-1, "", (), -1, "", Fraction(0),
+                                      False, False, False, False, audit.receipts, ())
 
     audit.charge("verification", detail="check complete arm schedule and caps")
     if tuple(arms) != K3_ARMS or any(a.budget != full.budget or not a.receipts for a in arms.values()):
         return failed()
-    guard = trial.partition()
-    replay = _execute(trial, guard, full.budget)
+    replay, paired, d1 = _execute(trial, trial.partition(), full.budget)
     for name, expected in replay.items():
-        # PairedExecution has independently derived evidence IDs, versions,
-        # receipt dependencies, engine charges and cumulative event spend.
         audit.charge("verification", len(expected.engine_trace), detail=f"{name} ordered events")
         audit.charge("verification", detail=f"{name} invoice, decisions and unseen scores")
         supplied = arms[name]
         if supplied != expected or canonical_json(supplied) != canonical_json(expected):
             return failed()
+    audit.charge("verification", detail="verify Flat-Exact parity, open pair and D1-only invoice")
+    replay_ok = (full == arms[_FLAT] and _invariant(arms[_OPEN], paired)
+                 and _invariant(paired, open_z0) and _invariant(d1, diagnostic))
 
+    link_ok = verify_link_dependence(full, trial, audit)
+    interventions = []
+    numeric_ok = verify_numeric_response_dependence(full, trial, record=interventions)
     audit.charge("verification", detail="locate first divergence and first reader")
     different = next((x for x, y in zip(full.queries, masked.queries, strict=True)
                       if x.query_id != y.query_id), None)
-    if different is None:
-        return failed()
-    reader = next((d for d in full.decisions if different.idx in d.reads), None)
+    reader = next((d for d in full.decisions if different and different.idx in d.reads), None)
     delta = full.utility - masked.utility
-    # Intervention on the actual reader. Erasing the answer must change
-    # the fitted checkpoint, with an observed change on matched clients.
-    before = full.decisions[0].policy
-    audit.charge("policy_update", detail="erase the differing response and replay its reader")
-    erased = _update(before, Probe(different.idx, different.query_id, None))
-    erased_scores = _evaluate(trial, guard, erased, audit)
     audit.charge("verification", detail="check matched causal contrast")
-    verified = bool(
-        full.link_id and full.link_id == masked.link_id and len(full.transition) == 5
+    downstream_ok = bool(
+        different and full.link_id and full.link_id == masked.link_id and len(full.transition) == 5
         and all(full.transition) and full.transition == masked.transition
         and full.budget == masked.budget == hidden.budget
         and full.queries[0] == masked.queries[0] and different.value is not None
         and different.idx == _Q1 and full.queries[0].idx == _Q0
         and full.decisions[0].summary == f"query {different.query_id}"
         and full.decisions[0].reads == (_Q0,)
-        and before == masked.decisions[0].policy
-        and masked.queries[1].query_id == hidden.queries[1].query_id
+        and full.decisions[0].policy == masked.decisions[0].policy
+        and masked.queries[1].query_id == hidden.queries[1].query_id == trial.menu[0]
         and all(q.value is None for q in hidden.queries)
         and not any(d.reads for d in hidden.decisions)
         and reader and reader.idx == _FIT and reader.reads == (_Q1,)
-        and reader.policy == full.policy != erased and full.policy != masked.policy
-        and erased_scores == masked.client_utilities and delta != 0)
-    return CausalAttributionTrace(different.idx, different.query_id, different.value or (),
-                                  reader.idx if reader else -1, reader.summary if reader else "",
-                                  delta, verified, audit.receipts)
+        and reader.policy == full.policy == _expected_checkpoint(trial.arena, trial.index)
+        and full.client_utilities == _expected_scores(trial, full.policy)
+        and masked.client_utilities == _expected_scores(trial, masked.policy)
+        and interventions[-1].client_utilities == masked.client_utilities and delta > 0)
+    return CausalAttributionTrace(
+        different.idx if different else -1, different.query_id if different else "",
+        different.value if different else (), reader.idx if reader else -1,
+        reader.summary if reader else "", delta, replay_ok, link_ok, numeric_ok, downstream_ok,
+        audit.receipts, tuple(interventions))
 
 
 def verify_causal_trace(group: K3GroupReport) -> bool:
@@ -707,12 +905,15 @@ def verify_causal_trace(group: K3GroupReport) -> bool:
             return False
         trials = (_Trial(group.arena, i) for i in range(2))
         trial = next((t for t in trials if t.name == group.group_id), None)
-        if not trial or trial.partition() != group.partitions or not group.trace.causal_chain_verified:
+        if (not trial or trial.partition() != group.partitions or not group.trace.causal_chain_verified
+                or not group.open_loop_invariance_verified
+                or not _invariant(group.open_loop_z1, group.open_loop_z0)):
             return False
-        replay = _attribution(group.arms, trial)
+        replay = _attribution(group.arms, trial, group.open_loop_z0, group.d1_only_learner)
         return (replay.causal_chain_verified and replay == group.trace
                 and canonical_json(replay) == canonical_json(group.trace))
-    except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, AttributeError, BudgetExceededError):
+    except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, AttributeError,
+            BudgetExceededError, StopIteration):
         return False
 
 
@@ -724,8 +925,19 @@ def _collect(trial, guard, budget):
         work = WorkLedger(budget)
         queries, decisions, link, events = _train(trial, guard, evidence, arm, work, shared)
         if arm == _FULL:
-            shared = queries, work.receipts[:-1], events  # replace only the final fit
+            shared = queries, work.receipts, events
         training[arm] = work, queries, decisions, link, events
+
+    work = WorkLedger(budget)
+    training["open_loop_z0"] = work, *_train(trial, guard, evidence, _OPEN, work, open_access=False)
+    work = WorkLedger(budget)
+    pair, first, source, policy = _round_one(trial, guard, evidence, work, False)
+    if trial.arena == "B":
+        work.charge("policy_update", detail="D1-only obstruction size rule")
+        policy = DeployableDescendantPolicy("B", preferred_channel=(len(first.value) - 1) // 2)
+    decision = Decision(_UPDATE, (_Q0,), "D1-only fit", policy)
+    _expire(pair, source.evidence_id, work)
+    training["d1_only_learner"] = work, (first,), (decision,), None, pair.state.audit
     return training, evidence.transition
 
 
@@ -735,19 +947,25 @@ def _execute(trial, guard, budget):
     for arm, (work, queries, decisions, link, events) in training.items():
         scores = _evaluate(trial, guard, decisions[-1].policy, work)
         arms[arm] = K3ArmReport(budget, work.receipts, queries, decisions, transition, link, events, scores)
-    return arms
+    paired = arms.pop("open_loop_z0")
+    diagnostic = arms.pop("d1_only_learner")
+    return arms, paired, diagnostic
 
 
 def _run_group(trial, budget):
     guard = trial.partition()
-    arms = _execute(trial, guard, budget)
-    return K3GroupReport(trial.arena, trial.name, guard, arms, _attribution(arms, trial))
+    arms, paired, diagnostic = _execute(trial, guard, budget)
+    invariant = _invariant(arms[_OPEN], paired)
+    trace = _attribution(arms, trial, paired, diagnostic)
+    return K3GroupReport(trial.arena, trial.name, guard, arms, trace, paired, invariant, diagnostic)
 
 
 def run_k3_synthetic(*, offline_auditor="all-accept", budget=K3_BUDGET) -> K3SyntheticReport:
     """Finish all collection and scoring before disclosing any items to the auditor."""
     groups = tuple(_run_group(_Trial(arena, index), budget) for arena in ("A", "B") for index in range(2))
-    online = canonical_json(tuple((g.group_id, g.arms, g.trace) for g in groups)).encode()
+    online = canonical_json(tuple((g.group_id, g.arms, g.trace, g.open_loop_z0,
+                                   g.open_loop_invariance_verified, g.d1_only_learner)
+                                  for g in groups)).encode()
     seal = sha256(online).hexdigest()
     auditors = {"all-accept": lambda _: True, "all-reject": lambda _: False,
                 "mixed": lambda name: name.endswith("/0")}

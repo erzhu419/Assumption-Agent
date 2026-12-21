@@ -1,8 +1,10 @@
 """Integer work, disjoint identities and the training/deployment boundary."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from itertools import combinations
+from types import MappingProxyType
 
 from ..core.engine import _live
 from ..core.schema import (
@@ -137,8 +139,14 @@ class PartitionGuard:
     plan: CostPlan = CostPlan(51, 1, 2)
     blocks: int = 25
     borrowed: int = 0
+    confirmation_schedule_count: int = 20
+    statistical_ledger_count: int = 1
+    lineage_groups: Mapping[str, frozenset[str]] | None = field(default=None, hash=False)
 
     def __post_init__(self):
+        if (type(self.confirmation_schedule_count) is not int or self.confirmation_schedule_count != 20
+                or type(self.statistical_ledger_count) is not int or self.statistical_ledger_count != 1):
+            raise PartitionViolationError("HOLD")
         if (type(self.plan) is not CostPlan or self.plan != CostPlan(51, 1, 2)
                 or type(self.blocks) is not int or self.blocks != self.plan.max_probes
                 or self.plan.fixed_cost + self.blocks * self.plan.probe_cost != self.plan.budget
@@ -156,6 +164,22 @@ class PartitionGuard:
         for (name, left), (other, right) in combinations(views, 2):
             if not left.isdisjoint(right):
                 raise PartitionViolationError(f"HOLD: {name} overlaps {other}")
+
+        # The optional metadata covers every view, using either the public
+        # view names or the corresponding constructor fields throughout.
+        groups = self.lineage_groups
+        if groups is not None:
+            if not isinstance(groups, Mapping) or set(groups) not in (set(fields), set(_VIEWS)):
+                raise PartitionViolationError("HOLD")
+            frozen = {}
+            for key, clusters in groups.items():
+                if (type(clusters) not in (set, frozenset) or not clusters
+                        or any(type(c) is not str or not c or c != c.strip() for c in clusters)):
+                    raise PartitionViolationError("HOLD")
+                frozen[key] = frozenset(clusters)
+            if any(not left.isdisjoint(right) for left, right in combinations(frozen.values(), 2)):
+                raise PartitionViolationError("HOLD")
+            object.__setattr__(self, "lineage_groups", MappingProxyType(frozen))
 
     def require_adaptive(self, row_id: str) -> None:
         if type(row_id) is not str or row_id not in self.adaptive:

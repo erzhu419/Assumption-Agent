@@ -7,12 +7,13 @@ from itertools import combinations
 from statistics import median
 
 from ..adapters import PairedExecution
-from ..controls.flat_exact import flat_revoke_dependency
+from ..controls.flat_exact import flat_revoke_dependency, flat_select_action
 from ..core.engine import WORK_UNITS, certified_map, revoke_dependency
 from ..core.schema import (
     ActionTuple, ClaimRecord, ContextRecord, CoreState, EvidenceStatus as S,
-    ObservationRecord, VerifierReceipt, canonical_json, canonical_semantic_hash as digest,
+    ObservationRecord, VerifierReceipt, VisibleFeatures, canonical_json, canonical_semantic_hash as digest,
 )
+from ..policy.policies import select_action
 from ..stage0 import arena_b_v21_repacking as b
 from ..stage0.arena_a_v2_models import (
     K0_C0_WITNESS_VIEW, ExactRecord, ModelClassClaim, ModelClassPositiveMap, PopulationScope,
@@ -96,6 +97,7 @@ class TwinResult:
     unauthorized_reads: int
     unsupported_replay_values: int
     parity_mismatches: int
+    preprobe_actions: tuple[ActionTuple, ActionTuple] | None = None
 
     @property
     def passed(self):
@@ -140,10 +142,8 @@ def _diagnose(ledger, arena, name, prefix, response):
     return True if b.verify_repacking_assignment(req, env, solution) else "UNKNOWN"
 
 
-def _twin(ledger, arena, index, resolvable):
-    name = f"synthetic-{arena}-{index}-{'probe' if resolvable else 'blind'}"
-    slot = "third" if resolvable else None
-    ledger.charge("discovery", detail=f"{name}/construct")
+def _twin_worlds(arena, index):
+    """Evaluator-only pair of completions of one public prefix."""
     if arena == "A":
         prefix = (Fraction(index, 3), Fraction(index + 1, 3))
         line = 2 * prefix[1] - prefix[0]
@@ -157,6 +157,14 @@ def _twin(ledger, arena, index, resolvable):
         # visible station has a distinct singleton. Only station 3 can
         # introduce the extra channel required by the pigeonhole bound.
         truth = tuple(bool(set(value) - set(prefix)) for value in values)
+    return prefix, values, truth
+
+
+def _twin(ledger, arena, index, resolvable):
+    name = f"synthetic-{arena}-{index}-{'probe' if resolvable else 'blind'}"
+    slot = "third" if resolvable else None
+    ledger.charge("discovery", detail=f"{name}/construct")
+    prefix, values, truth = _twin_worlds(arena, index)
 
     preprobe, answers = [], []
     leaks = unsupported = mismatches = 0
@@ -196,6 +204,57 @@ def _twin(ledger, arena, index, resolvable):
         mismatches += canonical_json(pair.state) != canonical_json(pair.flat.snapshot())
     return TwinResult(name, resolvable, tuple(preprobe), truth, tuple(answers),
                       leaks, unsupported, mismatches)
+
+
+def _blinded_twin(ledger, arena, name, menu, worlds):
+    """Only the evaluator knows the hidden completions and scores the pair."""
+    prefix, values, truth = worlds
+    preprobe, actions, answers = [], [], []
+    leaks = unsupported = mismatches = 0
+    for value in values:
+        pair = PairedExecution(CoreState((ClaimRecord(name, name),), (ContextRecord(name, digest(prefix)),)))
+        prior = ObservationRecord(S.OBS_RAW, payload=canonical_json(prefix))
+        before = paid_commit(pair, ledger, ActionTuple("OFFER_PRIOR", name), prior, name)
+        ledger.charge("verification", detail=f"{name}/replay observed prefix")
+        supported = before.verdict == S.OBS_RAW and before.observation == prior and before == pair.state.audit[-1]
+        unsupported += not supported
+        features = VisibleFeatures(budget=pair.state.budget.remaining,
+                                   prior_offered=pair.state.prior_offered,
+                                   unprobed_slot=next(iter(menu), None), untried=False)
+        preprobe.append(digest((features, pair.state)))
+        ledger.charge("policy_update", detail=f"{name}/P000 decision")
+        action = select_action("P000", features)
+        actions.append(action)
+        ledger.charge("verification", detail=f"{name}/Flat-Exact decision")
+        mismatches += action != flat_select_action("P000", features)
+
+        answer = "UNKNOWN"
+        if action.op == "ABSTAIN_OR_STOP":
+            # The policy decision was paid above. The stop transition is free.
+            pair.commit(action, ObservationRecord(), name)
+        elif action.op != "REQUEST_PROBE" or action.probe_slot not in menu:
+            leaks += 1
+        else:
+            def reveal():
+                return ObservationRecord(S.OBS_RAW, probe_slot=action.probe_slot, payload=canonical_json(value))
+
+            event = paid_commit(pair, ledger, action, reveal, name)
+            ledger.charge("verification", detail=f"{name}/replay probe")
+            recorded = ObservationRecord(S.OBS_RAW, probe_slot=action.probe_slot, payload=canonical_json(value))
+            if (event.verdict != S.OBS_RAW or event.action != action
+                    or event.observation != recorded or event != pair.state.audit[-1]):
+                unsupported += 1
+            elif supported:
+                observed = json.loads(before.observation.payload)
+                history = tuple(map(Fraction, observed)) if arena == "A" else tuple(observed)
+                visible = json.loads(event.observation.payload)
+                response = Fraction(visible) if arena == "A" else tuple(visible)
+                answer = _diagnose(ledger, arena, name, history, response)
+        answers.append(answer)
+        ledger.charge("verification", detail=f"{name}/twin parity")
+        mismatches += canonical_json(pair.state) != canonical_json(pair.flat.snapshot())
+    return TwinResult(name, bool(menu), tuple(preprobe), truth, tuple(answers),
+                      leaks, unsupported, mismatches, tuple(actions))
 
 
 def _check_assignment(req, env, ledger):
@@ -254,10 +313,7 @@ def _physical_case(ledger):
 def _station_case(ledger):
     ledger.charge("discovery", detail="noncontainment station projection")
     req, env = repacking_fixture("source", {1: (1, 2), 2: (1, 2), 3: (1, 2)})
-    target, other = repacking_fixture("target", {1: (1,), 2: (1, 3), 3: (1, 3)})
-    mapping = b.RepackingProjectionMap({s: s for s in req.active_stations},
-                                       {1: {1: 1}, 2: {1: 1, 3: 2}, 3: {1: 1, 3: 2}})
-    bridge = b.classify_repacking_bridge(req, target, env, other, mapping)
+    bridge = b.tagged_projection(req, env, "target")
     bridge.prepare_support(ledger.charge)
     ledger.charge("verification", detail="check strict projection")
     if not bridge.primary_credit:
@@ -377,14 +433,11 @@ def _predictions(ledger):
 
 
 @dataclass(frozen=True)
-class K1SyntheticReport:
+class _TwinReport:
     arena: str
     twins: tuple[TwinResult, ...]
-    transport_verified: bool
     false_hard_exclusions: int
-    stale_authorizations: int
     parity_mismatches: int
-    predictions: tuple[Prediction, ...]
     budget: int
     receipts: tuple[WorkReceipt, ...]
 
@@ -409,6 +462,56 @@ class K1SyntheticReport:
         return sum(t.unsupported_replay_values for t in self.twins)
 
     @property
+    def passed(self):
+        return (len(self.twins) == 20 and sum(t.resolvable for t in self.twins) == 10
+                and self.impossible_unknown == 10 and self.resolvable_separated >= 9
+                and all(t.preprobe_digests[0] == t.preprobe_digests[1] for t in self.twins)
+                and self.spent <= self.budget
+                and not any((self.false_hard_exclusions, self.parity_mismatches,
+                             self.unauthorized_reads, self.unsupported_replay_values)))
+
+
+@dataclass(frozen=True)
+class BlindedPolicyReport(_TwinReport):
+    @property
+    def passed(self):
+        return super().passed and all(t.preprobe_actions is not None
+                                      and t.preprobe_actions[0] == t.preprobe_actions[1]
+                                      for t in self.twins)
+
+
+def _false_exclusions(twins):
+    return sum(truth and answer is False for t in twins
+               for truth, answer in zip(t.truth, t.answers, strict=True))
+
+
+def run_k1_blinded_policy_check(arena: str, budget: int = 512) -> BlindedPolicyReport:
+    """Run P000 on matched histories, independently of the scripted exercise."""
+    if arena not in ("A", "B"):
+        raise ValueError("expected A or B")
+    ledger = WorkLedger(budget)
+    names = sorted((f"opaque-{i:03d}" for i in range(20)), key=digest)
+    cases = ((i, menu) for i in range(10) for menu in ((), ("third",)))
+    results = []
+    for name, (index, menu) in zip(names, cases, strict=True):
+        ledger.charge("discovery", detail=f"{name}/construct")
+        results.append(_blinded_twin(ledger, arena, name, menu, _twin_worlds(arena, index)))
+    return BlindedPolicyReport(arena, tuple(results), _false_exclusions(results),
+                               sum(t.parity_mismatches for t in results), ledger.budget, ledger.receipts)
+
+
+@dataclass(frozen=True)
+class K1SyntheticReport(_TwinReport):
+    transport_verified: bool
+    stale_authorizations: int
+    predictions: tuple[Prediction, ...]
+    blinded_policy: BlindedPolicyReport
+
+    @property
+    def blinded_policy_verified(self):
+        return self.blinded_policy.arena == self.arena and self.blinded_policy.passed
+
+    @property
     def scaled_loss(self):
         if self.predictions:
             return sum(p.scaled_loss for p in self.predictions) / len(self.predictions)
@@ -416,9 +519,8 @@ class K1SyntheticReport:
 
     @property
     def passed(self):
-        return (self.transport_verified and self.impossible_unknown == 10 and self.resolvable_separated >= 9
-                and not any((self.false_hard_exclusions, self.stale_authorizations, self.parity_mismatches,
-                             self.unauthorized_reads, self.unsupported_replay_values)))
+        return (super().passed and self.transport_verified and not self.stale_authorizations
+                and self.blinded_policy_verified)
 
 
 def run_k1_synthetic(arena: str, budget: int = 512) -> K1SyntheticReport:
@@ -427,9 +529,8 @@ def run_k1_synthetic(arena: str, budget: int = 512) -> K1SyntheticReport:
     ledger = WorkLedger(budget)
     twins = tuple(_twin(ledger, arena, index, visible) for visible in (False, True) for index in range(10))
     verified, exclusions, stale, mismatches = _transport(ledger, arena)
-    exclusions += sum(truth and answer is False for t in twins
-                      for truth, answer in zip(t.truth, t.answers, strict=True))
     predictions = _predictions(ledger) if arena == "A" else ()
-    return K1SyntheticReport(arena, twins, verified, exclusions, stale,
+    return K1SyntheticReport(arena, twins, exclusions + _false_exclusions(twins),
                              mismatches + sum(t.parity_mismatches for t in twins),
-                             predictions, ledger.budget, ledger.receipts)
+                             ledger.budget, ledger.receipts, verified, stale, predictions,
+                             run_k1_blinded_policy_check(arena, budget))
