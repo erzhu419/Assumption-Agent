@@ -45,6 +45,8 @@ PROTOCOL_PINS = {
         "a7cd7a899d429715523c03a55624809968148a007eee1ed3f9f7ed57d003ec14",
     "docs/architecture/HEGEL_DUAL_STAGE0_K0_ADDENDUM_V1_4.md":
         "34922b87a08171941e6e73f1c3f8bbb1f6f27ef60703b907df90e03ccf349897",
+    "docs/architecture/HEGEL_DUAL_STAGE0_K0_V2_0.md":
+        "4884e63d2f24048717fe3d967bae8d489c424c75ff6805fb47be7acdee8557f2",
 }
 
 
