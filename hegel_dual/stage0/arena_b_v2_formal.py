@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
 from itertools import islice, product
+from math import gcd
 from pathlib import Path
 
 from ..core.engine import _live
@@ -795,9 +796,8 @@ def _constant_signature(name, imports):
     return args[0] if head == "Eq" and len(args) == 3 else None
 
 
-# Visiting even a non-scalar child can erase a captured numeral. Distinguish
-# a function value from a fully applied expression with no Nat operands.
-_PARTIAL_APPLICATION = (frozenset(), False)
+# Keep the supplied Nat positions even when the result is still a function.
+_PARTIAL_APPLICATION = object()
 
 
 def _nat_positions(signature, args):
@@ -820,11 +820,11 @@ def _nat_positions(signature, args):
         signature = fields[2]
     tag, name, _ = resolve(signature, len(args))
     if tag == "Lean.Expr.forallE":
-        return _PARTIAL_APPLICATION
+        return positions, _PARTIAL_APPLICATION
     return positions, name == "Nat"
 
 
-# The last two arguments are operands only at full arity. Pow has a
+# At full arity the last two arguments are operands. Pow has a
 # separate exponent type, even in its non-heterogeneous spelling.
 _NAT_BINARY = {
     name: (arity, head)
@@ -847,6 +847,7 @@ _NAT_BINARY = {
     }.items()
     for arity, name in zip((2, 5 if head == "<NAT_POW>" else 4, 6), aliases)
 }
+_NAT_DIRECT = {head: name for name, (arity, head) in _NAT_BINARY.items() if arity == 2}
 _NAT_RELATIONS = {
     "Eq": (3, "<NAT_EQ>"), "Ne": (3, "<NAT_NE>"),
     "Nat.le": (2, "<NAT_LE>"), "LE.le": (4, "<NAT_LE>"), "GE.ge": (4, "<NAT_LE>"),
@@ -857,6 +858,7 @@ _NAT_BOOL_COMPARISONS = {
 }
 _NAT_ARITIES = {name: arity for ops in (_NAT_BINARY, _NAT_RELATIONS, _NAT_BOOL_COMPARISONS)
                 for name, (arity, _) in ops.items()} | {"Nat.succ": 1, "Nat.pred": 1}
+_SIZE_INDICES = {"Vector": 1, "Fin": 0}
 
 
 def _builtin_nat_positions(name, args):
@@ -865,13 +867,18 @@ def _builtin_nat_positions(name, args):
         return _expr_spine(args[i])[1] == "Nat"
 
     n = len(args)
-    if name in _NAT_RELATIONS and n == _NAT_RELATIONS[name][0] and (n == 2 or nat(0)):
+    arity = _NAT_ARITIES.get(name, 0)
+    if n < arity:
+        # Only the first operand can be supplied. Its type is either
+        # fixed by Nat.* or given by the very first type argument.
+        supplied = n > 0 and n == arity - 1 and (arity == 2 or nat(0))
+        return ({n - 1} if supplied else set()), False
+    if name in _NAT_RELATIONS and n == arity and (n == 2 or nat(0)):
         return {n - 2, n - 1}, False
-    if name in _NAT_BINARY and n == _NAT_BINARY[name][0]:
-        if n == 6 and nat(2):
-            return {i + 4 for i in (0, 1) if nat(i)}, True
-        if n == 2 or (n == 4 and nat(0)) or (n == 5 and nat(0) and nat(1)):
-            return {n - 2, n - 1}, True
+    if _nat_binary_head(name, args):
+        return {n - 2, n - 1}, True
+    if name in _NAT_BINARY and n == arity == 6 and nat(2):
+        return {i + 4 for i in (0, 1) if nat(i)}, True
     if name in ("Nat.succ", "Nat.pred"):
         return {0}, n == 1
     if name in _NAT_BOOL_COMPARISONS and n == 2:
@@ -883,13 +890,28 @@ def _builtin_nat_positions(name, args):
     return None
 
 
-def _nat_binary_head(name, args):
-    """Only discard typeclass arguments for a full Nat × Nat → Nat operation."""
-    if name in _NAT_BINARY:
-        positions = _builtin_nat_positions(name, args)
-        if positions and len(positions[0]) == 2:
-            return _NAT_BINARY[name][1]
-    return None
+def _nat_binary_head(name, args, *, partial=False, imports=None):
+    """Only discard typeclass arguments for a Nat × Nat → Nat operation."""
+    if name not in _NAT_BINARY:
+        return None
+    arity, head = _NAT_BINARY[name]
+    if len(args) != arity - int(partial):
+        return None
+    if arity == 2:
+        return head
+    # An alias has type parameters followed by an instance and two operands.
+    if not all(_expr_spine(t)[1] == "Nat" for t in args[:arity - 3]):
+        return None
+    if partial:
+        # A supplied instance can change the operator even on Nat. Check
+        # the function itself, independently of its captured operand.
+        try:
+            prefix = " ".join(_scalar_source(arg) for arg in args[:-1])
+        except ValueError:
+            return None
+        if not _kernel_equal(f"(@_root_.{name} {prefix})", f"_root_.{_NAT_DIRECT[head]}", imports):
+            return None
+    return head
 
 
 def _threshold_spine(expr):
@@ -907,18 +929,34 @@ def _threshold_spine(expr):
     return tag, name, fields, args
 
 
-def _canonical_partial(expr):
-    tag, _, fields, args = _threshold_spine(expr)
+def _canonical_partial(expr, imports, *, nat_arg=False, nat_positions=None):
+    """Keep captured Nat values exact, including inside nested function values."""
+    tag, name, fields, args = _threshold_spine(expr)
+    if nat_arg and _closed_expr(expr):
+        if (value := _eval_closed_nat(expr, imports)) is not None:
+            return "<NAT_VAL>", value
+    if name in _SIZE_INDICES:
+        return expr
+    if head := _nat_binary_head(name, args, partial=True, imports=imports):
+        return "<NAT_PARTIAL>", head, _canonical_partial(args[-1], imports, nat_arg=True)
+    if nat_positions is None:
+        positions = _builtin_nat_positions(name, args)
+        if positions is None and name and args and (signature := _constant_signature(name, imports)):
+            positions = _nat_positions(signature, args)
+        nat_positions = positions[0] if positions else set()
     if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
-        fields[1:3] = map(_canonical_partial, fields[1:3])
+        fields[1:3] = [_canonical_partial(field, imports) for field in fields[1:3]]
     elif tag == "Lean.Expr.proj":
-        fields[-1] = _canonical_partial(fields[-1])
-    return tag, tuple(fields), tuple(_canonical_partial(a) for a in args)
+        fields[-1] = _canonical_partial(fields[-1], imports)
+    index = _SIZE_INDICES.get(name.partition(".")[0]) if name else None
+    return tag, tuple(fields), tuple(
+        a if i == index else _canonical_partial(a, imports, nat_arg=i in nat_positions)
+        for i, a in enumerate(args))
 
 
 def _scalar_source(expr, depth=0):
     """Restore a closed operand in the worker's own import context."""
-    tag, name, fields, args = _expr_spine(expr)
+    tag, name, fields, args = _threshold_spine(expr)
     if name and re.fullmatch(r"[\w.']+", name):
         head = f"_root_.{name}"
     elif tag == "Lean.Expr.lit" and (lit := re.fullmatch(r"\(Lean.Literal.natVal (\d+)\)", fields[0])):
@@ -936,14 +974,82 @@ def _scalar_source(expr, depth=0):
     return f"({prefix}{head} {' '.join(_scalar_source(arg, depth) for arg in args)})"
 
 
-def _nat_test(op, left, right, imports):
+def _kernel_equal(left, right, imports):
     # The worker removes the equality from this conjunction only when the
     # kernel finds its operands definitionally equal.
-    probe = f"Nat.{op} ({left}) ({right}) = true ∧ True"
+    probe = f"{left} = {right} ∧ True"
     try:
         return _expr_spine(maps.canonical_batteries_claim(probe, imports))[1] == "True"
     except ValueError:
         return False
+
+
+def _nat_test(op, left, right, imports):
+    return _kernel_equal(f"Nat.{op} ({left}) ({right})", "true", imports)
+
+
+_NAT_CALCULATIONS = {
+    "<NAT_ADD>": lambda a, b: a + b,
+    "<NAT_SUB>": lambda a, b: max(a - b, 0),
+    "<NAT_MUL>": lambda a, b: a * b,
+    "<NAT_DIV>": lambda a, b: a // b if b else 0,
+    "<NAT_MOD>": lambda a, b: a % b if b else a,
+    "<NAT_POW>": lambda a, b: a ** b if max(1, a.bit_length()) * b <= 4096 else None,
+    "<NAT_MAX>": max,
+    "<NAT_MIN>": min,
+    "<NAT_GCD>": gcd,
+}
+
+
+def _nat_candidate(src):
+    """Guess a numeral from the prefix syntax emitted by _scalar_source."""
+    head, *args = _split(_strip(src))
+    name = head.removeprefix("@").removeprefix("_root_.")
+    if name == "nat_lit":
+        return int(args[0])
+    if name == "Nat.zero":
+        return 0
+    if name == "OfNat.ofNat" and len(args) == 3 and args[0] == "_root_.Nat":
+        return _nat_candidate(args[1])
+    if name in ("Nat.succ", "Nat.pred") and len(args) == 1:
+        if (value := _nat_candidate(args[0])) is not None:
+            return value + 1 if name == "Nat.succ" else max(0, value - 1)
+    if name in _NAT_BINARY:
+        arity, op = _NAT_BINARY[name]
+        if len(args) == arity and op in _NAT_CALCULATIONS:
+            a, b = map(_nat_candidate, args[-2:])
+            if a is not None and b is not None:
+                return _NAT_CALCULATIONS[op](a, b)
+    return None
+
+
+@lru_cache(maxsize=512)
+def _verified_nat_value(src, imports):
+    """Only the kernel can establish a captured value, including after search."""
+    candidate = _nat_candidate(src)
+    if candidate is not None and _nat_test("beq", src, str(candidate), imports):
+        return candidate
+
+    lo, hi = 0, 1
+    while not _nat_test("ble", src, str(hi), imports):
+        if hi == 1 << 30:
+            return None
+        lo, hi = hi + 1, hi * 2
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if _nat_test("ble", src, str(mid), imports):
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo if _nat_test("beq", src, str(lo), imports) else None
+
+
+def _eval_closed_nat(expr, imports) -> int | None:
+    try:
+        src = _scalar_source(expr)
+    except ValueError:
+        return None
+    return _verified_nat_value(src, imports)
 
 
 def _flatten_nat_sum(term, imports) -> tuple[list[str], list[str], list[str]]:
@@ -1103,10 +1209,10 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     """Erase scalar Nat cuts after normalizing their enclosing comparison."""
     tag, name, fields, args = _threshold_spine(expr)
     if len(args) < _NAT_ARITIES.get(name, 0):
-        return _canonical_partial(expr)
+        return _canonical_partial(expr, imports)
     if nat_operand and _closed_expr(expr):
         return "<NAT_CONST>"
-    if name in ("Vector", "Fin"):
+    if name in _SIZE_INDICES:
         return expr
     if name == "OfNat.ofNat":
         # The numeral and its instance on a non-Nat carrier (e.g. Fin n)
@@ -1136,9 +1242,9 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
             signature = domains[int(fields[0])]
         if signature:
             positions = _nat_positions(signature, args)
-            if positions is _PARTIAL_APPLICATION:
-                return _canonical_partial(expr)
     nat_args, nat_result = positions or (set(), False)
+    if nat_result is _PARTIAL_APPLICATION:
+        return _canonical_partial(expr, imports, nat_positions=nat_args)
     if nat_result and _closed_expr(expr):
         return "<NAT_CONST>"
     head = _nat_binary_head(name, args)
@@ -1166,8 +1272,7 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     elif tag == "Lean.Expr.proj":
         fields[-1] = visit(fields[-1])
     # Preserve implicit size parameters on indexed operations too.
-    sizes = {"Vector": 1, "Fin": 0}
-    index = sizes.get(name.partition(".")[0]) if name else None
+    index = _SIZE_INDICES.get(name.partition(".")[0]) if name else None
     return (tag, tuple(fields), tuple(
         a if i == index else visit(a, scalar=i in nat_args)
         for i, a in enumerate(args)))

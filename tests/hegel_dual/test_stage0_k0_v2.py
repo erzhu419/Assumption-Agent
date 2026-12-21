@@ -3124,6 +3124,26 @@ def _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, source, comparisons):
         yield totals, lookups
 
 
+@pytest.mark.parametrize(("comparisons", "credits"), [
+    (("(x - 1) + 1 = 2", "(x - 1) + 1 = id Nat.add 1 1"), 1),
+    (("Nat.ble ((x - 1) + 1) 2 = true", "Nat.ble ((x - 1) + 1) (id Nat.add 1 1) = true"), 1),
+    *(((f"List.map (Nat.{op} 2) [x] = []",
+        f"List.map (Nat.{op} (1 + 1)) [x] = []",
+        f"List.map (Nat.{op} (Nat.succ (Nat.succ Nat.zero))) [x] = []",
+        f"List.map (Nat.{op} (id Nat.add 1 1)) [x] = []",
+        f"List.map (id (Nat.{op} (1 + 1))) [x] = []"), 1) for op in ("add", "ble")),
+    *(((f"List.map (Nat.{op} 1) [x] = []", f"List.map (Nat.{op} 2) [x] = []"), 2)
+      for op in ("add", "ble")),
+])
+def test_v2_inspected_closed_cuts_and_captured_values_in_both_orders(
+        tmp_path, monkeypatch, v2_kernel, comparisons, credits):
+    for totals, lookups in _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, "x = 3", comparisons):
+        assert all(e["rejection_reason"] is None for e in lookups)
+        assert totals["distinct_witnesses"] == 1
+        assert totals["opportunities_total"] == credits
+        assert totals["secondary_ladder_variants"] == len(comparisons) - credits
+
+
 @pytest.mark.parametrize(("source", "comparisons", "settled"), [
     ("x = 4", ("x = 0", "x - 0 = 0", "Nat.sub x 0 = 0", "Nat.sub (x + 0) 0 = 0"), 0),
     ("x = 4", ("Nat.pred x = 0", "x - 1 = 0", "Nat.sub (x + 1) 2 = 0", "Nat.pred (x - 0) = 0"), 0),
@@ -3259,9 +3279,31 @@ def test_v2_polymorphic_result_can_supply_more_binders(v2_kernel):
     signature = formal._constant_signature("id", _B_IMPORTS)
     binary = formal._constant_signature("Nat.add", _B_IMPORTS)
     args = (binary, "(Lean.Expr.const `Nat.add [])", "(Lean.Expr.bvar 0)", "(Lean.Expr.bvar 1)")
-    assert formal._nat_positions(signature, args[:2]) is formal._PARTIAL_APPLICATION
-    assert formal._nat_positions(signature, args[:3]) is formal._PARTIAL_APPLICATION
+    assert formal._nat_positions(signature, args[:2]) == (set(), formal._PARTIAL_APPLICATION)
+    assert formal._nat_positions(signature, args[:3]) == ({2}, formal._PARTIAL_APPLICATION)
     assert formal._nat_positions(signature, args) == ({2, 3}, True)
+
+
+def test_v2_captured_nat_values_require_kernel_confirmation(v2_kernel):
+    def operand(term):
+        eq = formal_maps.canonical_batteries_claim(f"({term}) = (0 : Nat)", _B_IMPORTS)
+        return formal._expr_spine(eq)[-1][-2]
+
+    # A nonstandard OfNat instance makes the obvious candidate wrong.
+    custom = operand("@OfNat.ofNat Nat 23 ⟨5⟩")
+    assert formal._nat_candidate(formal._scalar_source(custom)) == 23
+    assert formal._eval_closed_nat(custom, _B_IMPORTS) == 5
+    assert formal._eval_closed_nat(operand("List.length ([] : List Bool)"), _B_IMPORTS) == 0
+    # Fast candidates can exceed the bounded search interval.
+    assert formal._eval_closed_nat(operand("2 ^ 31"), _B_IMPORTS) == 1 << 31
+
+    wrapped = operand("@id (Nat → Nat → Nat) Nat.add (nat_lit 1) (nat_lit 1)")
+    assert formal._scalar_source(wrapped) == "(@_root_.Nat.add (nat_lit 1) (nat_lit 1))"
+    assert formal._eval_closed_nat(wrapped, _B_IMPORTS) == 2
+    hits = formal._verified_nat_value.cache_info().hits
+    nested = operand("Nat.add (id (nat_lit 1)) (id (nat_lit 1))")
+    assert formal._eval_closed_nat(nested, _B_IMPORTS) == 2
+    assert formal._verified_nat_value.cache_info().hits == hits + 1
 
 
 @pytest.mark.parametrize("op", ["Nat.add", "Nat.ble"])
@@ -3274,7 +3316,17 @@ def test_v2_bare_partial_applications_strip_id_and_keep_numerals(v2_kernel, op):
     plain = partial(f"{op} 1")
     assert isinstance(plain, tuple)
     assert plain == partial(f"id ({op} 1)") == partial(f"id {op} 1") == partial(f"{op} (id 1)")
-    assert plain != partial(f"{op} 2")
+    two = partial(f"{op} 2")
+    assert plain != two
+    for cut in ("1 + 1", "Nat.succ (Nat.succ Nat.zero)", "id Nat.add 1 1",
+                "id (id Nat.add 1) (id 1)", "Nat.add (id 1) (id 1)", "List.length [true, false]"):
+        assert partial(f"{op} ({cut})") == two
+    assert partial(f"id {op} (id Nat.add 1 1)") == partial(f"id ({op} (1 + 1))") == two
+    if op == "Nat.add":
+        assert two == ("<NAT_PARTIAL>", "<NAT_ADD>", ("<NAT_VAL>", 2))
+        assert two == partial("@Add.add Nat _ (1 + 1)") == partial("@HAdd.hAdd Nat Nat Nat _ (1 + 1)")
+        assert two != partial("Nat.mul 2")
+        assert two != partial("@Add.add Nat ⟨Nat.mul⟩ 2")
 
 
 def test_v2_partial_applications_preserve_captured_nat_arguments(v2_planned_pairs):
@@ -3288,8 +3340,20 @@ def test_v2_partial_applications_preserve_captured_nat_arguments(v2_planned_pair
                   "∀ x : Nat, List.map (Nat.add {}) [x] = []"):
         assert shape(claim.format(1)) != shape(claim.format(2))
         assert shape(claim.format(1)) == shape(claim.format("(id 1)"))
+        assert shape(claim.format(2)) == shape(claim.format("(1 + 1)"))
     applied = "∀ (f : Nat → Nat → Nat) (x : Nat), f {} x = 0"
     assert shape(applied.format(1)) == shape(applied.format(2))
+
+
+@pytest.mark.parametrize("operation", ["@Vector.get Nat", "@Fin.val"])
+def test_v2_partial_applications_preserve_size_indices(v2_kernel, operation):
+    def indexed(size):
+        term = f"({operation} {size})"
+        eq = formal_maps.canonical_batteries_claim(f"{term} = {term}", _B_IMPORTS)
+        left = formal._expr_spine(eq)[-1][-2]
+        return formal._canonicalize_thresholds(left, imports=_B_IMPORTS)
+
+    assert indexed(2) != indexed(3)
 
 
 def test_v2_nat_comparison_aliases_and_two_open_offsets(v2_planned_pairs):
@@ -3349,6 +3413,8 @@ def test_v2_opaque_nat_cut_keeps_unproved_offsets(v2_planned_pairs):
 
     # The function type in this closed operand cannot be rendered by _scalar_source.
     unsupported = "List.length [fun x : Nat => x, fun x : Nat => x + 1]"
+    captured = "List.map (Nat.add ({})) [x] = []"
+    assert len({shape(captured.format(term)) for term in (unsupported, opaque, "0", "2")}) == 4
     for comparison in ("x + 1 ≤ {}", "{} ≤ x + 1"):
         unresolved = shape(comparison.format(unsupported))
         assert unresolved == shape(comparison.format(opaque))
