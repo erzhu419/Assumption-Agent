@@ -451,6 +451,24 @@ def test_release_result_block_allows_consistent_markdown_references(tmp_path):
         path, auth.git_head, auth.manifest_sha256, auth.tier1_report_sha256)
 
 
+def test_release_markdown_wrappers_preserve_identifiers_and_result_block(tmp_path):
+    auth = _authorization(tmp_path, "e"*40, "f"*64)
+    report, ruling = Path(auth.tier1_report_path), Path(auth.tier2_ruling_path)
+    report.write_text(f"> - <b>__git_head__</b>: `{auth.git_head}`\n"
+                      "> * __P0_COUNT__ = _0_\n> + *P1_COUNT* = **0**\n"
+                      "> <i>P2_COUNT</i> = <code>0</code>\n"
+                      "> _VERDICT_ = __APPROVE_FOR_TIER2_TURN6__\n")
+    ruling.write_text(f"> > *git_head*: <em>{auth.git_head}</em>\n"
+                      f"- _manifest_sha256_: {auth.manifest_sha256}\n"
+                      "<strong>__K0_V2_PRODUCTION_CENSUS__</strong> = `GO`\n")
+    auth = replace(auth, tier1_report_sha256=sha256(report.read_bytes()).hexdigest(),
+                   tier2_ruling_sha256=sha256(ruling.read_bytes()).hexdigest())
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps(asdict(auth)))
+    assert v2_manifest.verify_release_authorization(
+        path, auth.git_head, auth.manifest_sha256, auth.tier1_report_sha256)
+
+
 def _synthetic_build_inputs(tmp_path, monkeypatch):
     panel, prior = v2_manifest, v2_manifest.prior
     labels = {f"{s}-{i}": s for s in ("D1", "D2", "Eval") for i in range(8)}
@@ -484,6 +502,59 @@ def _synthetic_build_inputs(tmp_path, monkeypatch):
     return a, b, rows, pins
 
 
+def _write_synthetic_export(output, arena):
+    panel = v2_manifest
+    masks = {"7": {"R00": ["2016-01-19"]}, "8": {"14052": ["2010-10-23"]},
+             "R1": {"C003": ["2014-01-08"]}}
+    for rank in masks:
+        source = arena["sources"][rank]
+        source["assets"][0]["receipt"]["url"] = rank
+        source.update(units=1, rows=1, splits={"Eval": {"rows": 1}})
+    payload = panel._eligibility_payload(arena, masks, panel.prior._INPUTS[panel.prior._A])
+    raw = panel.canonical_json(payload)
+    path = output / panel.ELIGIBILITY_MASKS_FILE
+    path.write_bytes(raw)
+    path.chmod(0o600)
+    return sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize(("rank", "unit", "replacement"), [
+    ("7", "R00", "2016-01-18"), ("8", "14052", "2010-10-16"), ("R1", "C003", "2014-01-07"),
+])
+def test_rehashed_calendar_substitution_rejected_before_first_freeze(
+        tmp_path, monkeypatch, rank, unit, replacement):
+    panel = v2_manifest
+    arena, *_ = _synthetic_build_inputs(tmp_path, monkeypatch)
+    anchor = _write_synthetic_export(tmp_path, arena)
+    arena["source_screening_sha256"] = panel.prior._INPUTS[panel.prior._A]
+    path = tmp_path / panel.ELIGIBILITY_MASKS_FILE
+    altered = panel.load_v2_eligibility_masks(path, arena, expected_masks_sha256=anchor)
+    altered["masks"][rank][unit][0] = replacement
+    altered["masks_sha256"] = panel._digest(altered["masks"])
+    path.write_bytes(panel.canonical_json(altered))
+    assert path.stat().st_mode & 0o777 == 0o600
+    monkeypatch.setattr(census, "_row_identities", lambda *a, **kw: pytest.fail("unauthenticated replay"))
+    with pytest.raises(ValueError, match="eligibility mask"):
+        panel.load_v2_eligibility_masks(path, arena, expected_masks_sha256=anchor)
+    with pytest.raises(ValueError, match="eligibility mask"):
+        panel.freeze_v2_panel_manifest(tmp_path, expected_masks_sha256=anchor)
+    assert not any((tmp_path / name).exists() for name in (panel.POWER_FILE, panel.MANIFEST_FILE))
+
+
+def test_external_calendar_anchor_is_required_and_exact(tmp_path, monkeypatch):
+    panel = v2_manifest
+    arena, *_ = _synthetic_build_inputs(tmp_path, monkeypatch)
+    anchor = _write_synthetic_export(tmp_path, arena)
+    path = tmp_path / panel.ELIGIBILITY_MASKS_FILE
+    for function, args in ((panel.load_v2_eligibility_masks, (path, arena)), (panel._build, (tmp_path,)),
+                           (panel.freeze_v2_panel_manifest, (tmp_path,))):
+        with pytest.raises(TypeError, match="expected_masks_sha256"):
+            function(*args)
+        for invalid in (None, anchor.encode(), anchor[:-1], anchor.upper(), anchor + "\n", "g"*64):
+            with pytest.raises(ValueError, match="eligibility mask"):
+                function(*args, expected_masks_sha256=invalid)
+
+
 def test_v2_manifest_carries_exact_assignments_and_rejects_rehashed_changes(tmp_path, monkeypatch):
     panel, prior = v2_manifest, v2_manifest.prior
     a, b, rows, pins = _synthetic_build_inputs(tmp_path, monkeypatch)
@@ -498,14 +569,9 @@ def test_v2_manifest_carries_exact_assignments_and_rejects_rehashed_changes(tmp_
     monkeypatch.setattr(census, "_row_identities", identities)
     output = tmp_path / "frozen"
     output.mkdir()
-    masks = {rank: {"unit": ["2014-01-01"]} for rank in ("7", "8", "R1")}
-    for rank in masks:
-        source = a["sources"][rank]
-        source["assets"][0]["receipt"]["url"] = rank
-        source.update(units=1, rows=1, splits={"Eval": {"rows": 1}})
-    payload = panel._eligibility_payload(a, masks, prior._INPUTS[prior._A])
-    (output / panel.ELIGIBILITY_MASKS_FILE).write_bytes(panel.canonical_json(payload))
-    frozen = panel.freeze_v2_panel_manifest(output)
+    anchor = _write_synthetic_export(output, a)
+    frozen = panel.freeze_v2_panel_manifest(output, expected_masks_sha256=anchor)
+    assert frozen["eligibility_masks_file_sha256"] == frozen["eligibility_masks_sha256"] == anchor
     assert pins["HEGEL_DUAL_STAGE0_K0_V2_0.md"] == panel.SPEC_SHA256
     assert panel.SPEC_SHA256 == "8d5d53d916d67565509b212c9b1ed5ac21fa6db99730ad6fe78d6dd1edefffa8"
     assert frozen["inputs_sha256"] == prior._INPUTS
@@ -516,7 +582,23 @@ def test_v2_manifest_carries_exact_assignments_and_rejects_rehashed_changes(tmp_
             assert frozen[arena][field] == expected[field]
     assert frozen == panel.verify_v2_panel_manifest(output)
     with pytest.raises(FileExistsError):
-        panel.freeze_v2_panel_manifest(output)
+        panel.freeze_v2_panel_manifest(output, expected_masks_sha256=anchor)
+    masks_path = output / panel.ELIGIBILITY_MASKS_FILE
+    raw = masks_path.read_bytes()
+    altered = json.loads(raw)
+    altered["masks"]["7"]["R00"][0] = "2016-01-18"
+    altered["masks_sha256"] = panel._digest(altered["masks"])
+    masks_path.write_bytes(panel.canonical_json(altered))
+    with pytest.raises(ValueError, match="eligibility mask"):
+        panel.verify_v2_panel_manifest(output)
+    masks_path.write_bytes(raw)
+    for field in ("eligibility_masks_file_sha256", "eligibility_masks_sha256"):
+        changed = {**frozen, field: "0"*64}
+        changed.pop("manifest_sha256")
+        changed["manifest_sha256"] = panel._digest(changed)
+        (output / panel.MANIFEST_FILE).write_bytes(panel.canonical_json(changed))
+        with pytest.raises(ValueError, match="eligibility mask|mismatch"):
+            panel.verify_v2_panel_manifest(output)
     frozen["arena_a"]["base_bundles"][0]["client"] = "other"
     frozen.pop("manifest_sha256")
     frozen["manifest_sha256"] = panel._digest(frozen)
@@ -637,6 +719,21 @@ def _events(kwargs):
     events = list(map(json.loads, log.splitlines()))
     assert [e["sequence"] for e in events] == list(range(1, len(events)+1))
     return events
+
+
+def test_formal_witness_search_cannot_enter_during_planning(tmp_path, monkeypatch):
+    manifest, kwargs = _release(tmp_path, monkeypatch)
+    manifest["arena_a"] = dict(selected=[])
+    empty = census._Plan((), (), ())
+
+    def prepare(run):
+        assert run.phase == "PLANNING"
+        with pytest.raises(ValueError, match="committed plans"):
+            census._evaluate_b(run, empty, None)
+        return nullcontext((empty, empty, None))
+
+    monkeypatch.setattr(census, "_prepare_plans", prepare)
+    assert census.run_v2_one_shot_census(**kwargs)["b_status"] == "COMPLETED"
 
 
 @pytest.mark.parametrize(("a", "b", "expected"), [
@@ -807,6 +904,7 @@ theorem vectorThree (v : Vector Nat 3) (h : v.get 1 = 2) : v.get 1 = 2 := h
 theorem trivialIdentity (x : Nat) : x = x := rfl
 theorem allEqual (x y : Nat) (h : x = y) : x = y := h
 theorem atZero (x : Nat) (h : x = 0) : x = 0 := h
+theorem zeroUpper (x : Nat) (h : x ≤ 0) : x ≤ 0 := h
 theorem atIndex (v : Vector Nat 2) (h : v.get 1 = 1) : v.get 1 = 1 := h
 theorem asList (v : Vector Nat 2) (h : v.toList = [0,1]) : v.toList = [0,1] := h
 theorem permGoal (x y : List Nat) (h : x.Perm y) : x.Perm y := h
@@ -883,6 +981,8 @@ def test_v2_constructive_planner_all_six(rule, v2_planned_pairs, v2_kernel):
     ("CONJ_PROJ_LEFT", "1 = 3", "1 = 3 ∧ True", "fun hB => And.left hB"),
     ("CONJ_PROJ_RIGHT", "1 = 3", "1 = 3 ∧ 1 = 3", "fun hB => And.right hB"),
     ("EQ_TO_LE", "∀ (x : Nat), x ≤ x", "∀ (x : Nat), x = x", "fun hB x => Nat.le_of_eq (hB x)"),
+    ("EQ_TO_LE", "∀ (x : Nat), x ≤ 0", "∀ (x : Nat), Nat.zero = x",
+     "fun hB x => Nat.le_of_eq (Eq.symm (hB x))"),
     ("CONGR_ARG", "∀ (x : Nat), Nat.succ x = Nat.succ 3", "∀ (x : Nat), x = 3",
      "fun hB x => congrArg Nat.succ (hB x)"),
     ("CONGR_ARG", "∀ (x : Nat), x = 3", "∀ (x : Nat), x = 3",
@@ -891,6 +991,26 @@ def test_v2_constructive_planner_all_six(rule, v2_planned_pairs, v2_kernel):
 def test_v2_reversible_or_vacuous_schema_rejected(v2_kernel, kind, src, tgt, proof):
     mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, src, tgt, proof, kind)
     assert not formal.verify_structural_properness(mapping, v2_kernel)[0]
+
+
+@pytest.mark.parametrize(("module", "carrier", "wrapper"), [
+    ("List", "List Bool", "List.length"),
+    ("AssocList", "Batteries.AssocList Nat Nat", "Batteries.AssocList.length"),
+])
+def test_v2_congruence_uses_the_abstract_input_carrier(v2_kernel, monkeypatch, module, carrier, wrapper):
+    mapping = formal_maps.BatteriesPositiveMap(
+        (f"Batteries.Data.{module}.Basic",), f"∀ x y : {carrier}, {wrapper} x = {wrapper} y",
+        f"∀ x y : {carrier}, x = y", f"fun hB x y => congrArg {wrapper} (hB x y)", "CONGR_ARG")
+    check, obligations = v2_kernel.check, []
+
+    def observe(imports, statement, proof, *, positive=False):
+        if not positive:
+            obligations.append(statement)
+        return check(imports, statement, proof, positive=positive)
+
+    monkeypatch.setattr(v2_kernel, "check", observe)
+    assert formal.verify_structural_properness(mapping, v2_kernel) == (True, "PROPER")
+    assert obligations == [f"∃ (u v : {carrier}), u ≠ v ∧ {wrapper} u = {wrapper} v"]
 
 
 def test_v2_receipt_binds_both_origins_and_liveness(v2_planned_pairs, v2_kernel):
@@ -1326,7 +1446,8 @@ def test_calendar_admission_export_and_blind_manifest_replay(tmp_path, monkeypat
                                                      for a in arena["sources"][r]["assets"]}
                                                 for r in expected},
                             masks=expected, masks_sha256=panel._digest(expected))
-    assert panel.load_v2_eligibility_masks(path, arena) == exported
+    anchor = panel._digest(exported)
+    assert panel.load_v2_eligibility_masks(path, arena, expected_masks_sha256=anchor) == exported
     with pytest.raises(FileExistsError):
         panel.export_k0_2_eligibility_masks(tmp_path, path, screening=arena)
     assert path.read_bytes() == raw
@@ -1354,8 +1475,8 @@ def test_calendar_admission_export_and_blind_manifest_replay(tmp_path, monkeypat
     monkeypatch.setattr(arena_a_parsers, "parse_arena_a", lambda *_: pytest.fail("admission replay"))
     with monkeypatch.context() as freeze:
         freeze.setattr(census, "_field", lambda *_: pytest.fail("measurement during manifest build"))
-        manifest = panel._build(tmp_path)
-    assert manifest["eligibility_masks_sha256"] == sha256(raw).hexdigest()
+        manifest = panel._build(tmp_path, expected_masks_sha256=anchor)
+    assert manifest["eligibility_masks_file_sha256"] == manifest["eligibility_masks_sha256"] == anchor
     assert manifest["power_audit"]["verdict"] == "PASS"
     frozen = manifest["arena_a"]
     for rank in expected:
@@ -1381,7 +1502,7 @@ def test_calendar_admission_export_and_blind_manifest_replay(tmp_path, monkeypat
 
     monkeypatch.setattr(census, "_field", lambda *_: pytest.fail("response during invalid replay"))
     with pytest.raises(ValueError, match="eligibility mask"):
-        panel._build(tmp_path, tmp_path / "absent.json")
+        panel._build(tmp_path, tmp_path / "absent.json", expected_masks_sha256=anchor)
     for field in ("source_screening_sha256", "masks_sha256", "raw_archive_sha256s", "masks", "rehashed"):
         altered = deepcopy(exported)
         if field == "raw_archive_sha256s":
@@ -1394,19 +1515,21 @@ def test_calendar_admission_export_and_blind_manifest_replay(tmp_path, monkeypat
             altered[field] = "0" * 64
         wrong = tmp_path / f"{field}.json"
         wrong.write_bytes(panel.canonical_json(altered))
+        # Even a matching file digest cannot excuse invalid internal provenance.
+        pin = anchor if field == "rehashed" else panel._digest(altered)
         with pytest.raises(ValueError, match="eligibility mask"):
-            panel._build(tmp_path, wrong)
+            panel._build(tmp_path, wrong, expected_masks_sha256=pin)
     splits = arena["sources"]["7"]["splits"]
     splits["Eval"]["challenge"] += 1
     splits["Eval"]["core"] -= 1
     with pytest.raises(ValueError, match="eligibility mask"):
-        panel._build(tmp_path)
+        panel._build(tmp_path, expected_masks_sha256=anchor)
     splits["Eval"]["challenge"] -= 1
     splits["Eval"]["core"] += 1
     splits["D1"]["rows"] -= 1
     splits["D2"]["rows"] += 1
     with pytest.raises(ValueError, match="eligibility mask"):
-        panel._build(tmp_path)
+        panel._build(tmp_path, expected_masks_sha256=anchor)
 
 
 def test_reserved_beijing_uses_only_previous_temperature(tmp_path, monkeypatch):
@@ -1611,22 +1734,42 @@ def test_fan_claim_rejects_axis_expressions_and_same_window_at_api_boundary():
     assert not fan.authorized()
 
 
-def test_fan_denial_cannot_pool_configurations():
-    spec = models.ARENA_A_V2_SPECS["6"]
+@pytest.mark.parametrize("rank,field,values", [
+    ("1", "Cell_Wafer_Type", ("mono", "poly")),
+    ("4", "cooler", ("3", "20")),
+    ("4", "valve", ("100", "90")),
+    ("4", "pump_leak", ("0", "1")),
+    ("4", "accumulator", ("130", "115")),
+    ("5", "gas_class", ("1", "2")),
+    ("6", "wconfid", ("0", "1")),
+    ("7", "Station_Cluster", ("A", "B")),
+    ("7", "Year", ("2015", "2016")),
+])
+def test_direct_project_denial_cannot_pool_distinct_strata(rank, field, values):
+    spec = models.ARENA_A_V2_SPECS[rank]
     base = _model_claim().population
-    rows = [replace(row, project_id="6", conditions=(("wconfid", str(i)),),
-                    covariate_unit="m/s²", response_unit="m/s²")
-            for i, row in enumerate(_model_rows((0, 2)))]
+    fixed = tuple((key, "1") for key in spec.condition_fields if key != field)
+    incomplete = replace(base, condition_filter=fixed)
+    rows = [replace(row, project_id=rank, x=1, conditions=(*fixed, (field, value)),
+                    covariate_unit=spec.covariate_unit, response_unit=spec.response_unit)
+            for row, value in zip(_model_rows((0, 2)), values)]
+    index = {row.row_id: row for row in rows}
+    mixed = models.FarkasCertificate(tuple(index), (Fraction(1), Fraction(1)), "REPEATED_X")
     for row in rows:
-        claim = _model_claim("CONSTANT", project_id="6", covariate=spec.covariate, response=spec.response,
+        claim = _model_claim("CONSTANT", project_id=rank, covariate=spec.covariate, response=spec.response,
                              population=replace(base, condition_filter=row.conditions),
-                             covariate_unit="m/s²", response_unit="m/s²",
+                             covariate_unit=spec.covariate_unit, response_unit=spec.response_unit,
                              response_time_index=spec.response_time_index)
         assert claim.authorized() and models.find_farkas_certificate(claim, rows) is None
-        with pytest.raises(ValueError, match="wconfid"):
-            replace(claim, population=base)
-        object.__setattr__(claim, "population", base)
+        with pytest.raises(ValueError, match=field):
+            replace(claim, population=incomplete)
+        object.__setattr__(claim, "population", incomplete)
         assert not claim.authorized() and models.find_farkas_certificate(claim, rows) is None
+        assert not models.verify_farkas_certificate(claim, mixed, index)["verified"]
+        blank = replace(base)
+        object.__setattr__(blank, "condition_filter", (*fixed, (field, " ")))
+        object.__setattr__(claim, "population", blank)
+        assert not claim.authorized()
 
 
 @pytest.mark.parametrize("rank", models.ARENA_A_V2_SPECS)
@@ -1920,6 +2063,15 @@ def test_budget_slice_loss_commitments_and_finite_draws_share_paid_tape(budget, 
     "Updated`P0_COUNT: 1`", "**P1_COUNT**\n: 1", "P2_COUNT = 0.1",
     "**git_head**: " + "0"*40, "ruling:K0_V2_PRODUCTION_CENSUS: HOLD_PENDING_HARDENING",
     "ruling:`git_head` = " + "0"*40, "ruling:**manifest_sha256** = " + "0"*64,
+    "ruling:__K0_V2_PRODUCTION_CENSUS__: HOLD", "ruling:*K0_V2_PRODUCTION_CENSUS*: HOLD",
+    "__P0_COUNT__: 1\n__VERDICT__: FIX_BEFORE_TIER2_TURN6",
+    "*P0_COUNT*: 1\n*VERDICT*: FIX_BEFORE_TIER2_TURN6",
+    "__VERDICT__: FIX_BEFORE_TIER2_TURN6", "*VERDICT*: FIX_BEFORE_TIER2_TURN6",
+    "_P0_COUNT_: 1", "> - <i>_P1_COUNT_</i>: 1", "<code>P2_COUNT</code>: 1",
+    "ruling:<strong>_manifest_sha256_</strong>: " + "0"*64, "<em>__git_head__</em>: " + "0"*40,
+    "ruling:_VERDICT_: FIX_BEFORE_TIER2_TURN6", "<b>K0_V2_PRODUCTION_CENSUS</b>: HOLD",
+    "P0_COUNT = 0, _P0_COUNT_: 1", "ruling:__K0_V2_PRODUCTION_CENSUS__\n: __HOLD__",
+    "Updated`P0_COUNT`: 1", "ruling:K0_V2_PRODUCTION_**CENSUS**: HOLD",
 ])
 def test_actual_audit_pid_and_ruling_must_clear_before_reservation(tmp_path, monkeypatch, fault):
     manifest, kwargs = _release(tmp_path, monkeypatch)
@@ -2249,7 +2401,8 @@ def test_v2_formal_reversible_instantiated_schemas(v2_kernel, rule, source, targ
     mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, proof, rule)
     assert mapping.verify(v2_kernel.archive)
     assert v2_kernel.check(_B_IMPORTS, f"({source}) → ({target})", reverse)
-    assert not formal.verify_structural_properness(mapping, v2_kernel)[0]
+    # Only the literal zero upper bound is disallowed by the abstract rules.
+    assert formal.verify_structural_properness(mapping, v2_kernel)[0] is (rule != "EQ_TO_LE")
 
 
 @pytest.mark.parametrize(("rule", "source", "target", "cuts"), [
@@ -2358,18 +2511,6 @@ def test_v2_formal_join_audit_and_proposition_witness(v2_kernel, v2_synthetic_as
     assert formal.witness_digest(left, "by decide") != formal.witness_digest(right, "by decide")
 
 
-@pytest.mark.parametrize(("source", "target", "proof", "rule", "expected"), [
-    ("∀ x : Nat, Nat.pred x = Nat.pred 3", "∀ x : Nat, x = 3", "fun hB x => congrArg Nat.pred (hB x)", "CONGR_ARG", False),
-    ("∀ x : Nat, Nat.pred x = Nat.pred 0", "∀ x : Nat, x = 0", "fun hB x => congrArg Nat.pred (hB x)", "CONGR_ARG", True),
-    ("∀ x : Nat, x < 5 → 2 ≤ x", "∀ x : Nat, 2 ≤ x", "fun hB x _ => hB x", "GUARD_DROP", False),
-    ("∀ x : Nat, x < 5 → 8 ≤ x", "∀ x : Nat, 8 ≤ x", "fun hB x _ => hB x", "GUARD_DROP", True),
-    ("∀ x : Nat, x ≤ 2", "∀ x : Nat, x ≤ 2 ∧ x ≤ 4", "fun hB x => And.left (hB x)", "CONJ_PROJ_LEFT", False),
-])
-def test_v2_formal_range_collision_and_order_entailment(v2_kernel, source, target, proof, rule, expected):
-    mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, proof, rule)
-    assert formal.verify_structural_properness(mapping, v2_kernel)[0] is expected
-
-
 def test_plausible_totals_without_ledger_cannot_complete(tmp_path, monkeypatch):
     _, kwargs = _release(tmp_path, monkeypatch)
 
@@ -2419,6 +2560,16 @@ theorem orderA (x : Nat) (h : x*x ≤ x) : x*x ≤ x := h
 theorem orderB (x : Nat) (h : x*x = x) : x*x = x := h
 theorem predA (x : Nat) (h : Nat.pred x = Nat.pred (x*x)) : Nat.pred x = Nat.pred (x*x) := h
 theorem predB (x : Nat) (h : x = x*x) : x = x*x := h
+theorem predZero (x : Nat) (h : Nat.pred x = Nat.pred Nat.zero) : Nat.pred x = Nat.pred Nat.zero := h
+theorem eqZero (x : Nat) (h : x = Nat.zero) : x = Nat.zero := h
+theorem predThree (x : Nat) (h : Nat.pred x = Nat.pred 3) : Nat.pred x = Nat.pred 3 := h
+theorem leTwo (x : Nat) (h : x ≤ 2) : x ≤ 2 := h
+theorem eqTwo (x : Nat) (h : x = 2) : x = 2 := h
+theorem redundantOrder (x : Nat) (h : x ≤ 2 ∧ x ≤ 4) : x ≤ 2 ∧ x ≤ 4 := h
+theorem guardedTwo (x : Nat) (h : 2 ≤ x) (_ : x < 5) : 2 ≤ x := h
+theorem guardedEight (x : Nat) (h : 8 ≤ x) (_ : x < 5) : 8 ≤ x := h
+theorem twoLower (x : Nat) (h : 2 ≤ x) : 2 ≤ x := h
+theorem eightLower (x : Nat) (h : 8 ≤ x) : 8 ≤ x := h
 theorem vectorTwo (v : Vector Nat 2) (h : v.get 1 = 2) : v.get 1 = 2 := h
 theorem eqFour (x : Nat) (h : x = 4) : x = 4 := h
 theorem leFour (x : Nat) (h : x ≤ 4) : x ≤ 4 := h
@@ -2445,20 +2596,39 @@ theorem sortTerm {α : Sort u} (x : α) (h : x = x) : x = x := h
     ("CONJ_PROJ_RIGHT", "equal", "rightPair", True),
     ("EQ_TO_LE", "lower", "equal", True),
     ("CONGR_ARG", "wrapped", "allEqual", True),
+    ("CONGR_ARG", "predZero", "eqZero", True),
+    ("CONGR_ARG", "predThree", "equal", False),
+    ("EQ_TO_LE", "leTwo", "eqTwo", True),
+    ("CONJ_PROJ_LEFT", "leTwo", "redundantOrder", False),
+    ("GUARD_DROP", "guardedTwo", "twoLower", False),
+    ("GUARD_DROP", "guardedEight", "eightLower", True),
 ])
 def test_v2_posthoc_instantiated_properness_all_six(
         tmp_path, monkeypatch, v2_kernel, v2_synthetic_asts, round2_asts, rule, source, target, strict):
     goals = v2_synthetic_asts | round2_asts
-    inventory = tuple(d for name in (source, target) for d in _formal_demands(goals[name], v2_kernel)
-                      if d.trace.rule == "DROP_HYP" and (rule != "GUARD_DROP" or d.trace.ast_path == (3, 2)))
-    pair, = (p for p in formal.plan_v2_formal_pairs(inventory, v2_kernel) if p.rule == rule)
-    assert pair.source.origin.client == source and pair.target.origin.client == target
-    assert formal.verify_structural_properness(pair.mapping, v2_kernel) == (True, "PROPER")
     manifest, kwargs = _release(tmp_path, monkeypatch)
     manifest["arena_a"] = dict(selected=[])
-    plan = census._Plan(inventory, (pair,), ())
-    monkeypatch.setattr(census, "_prepare_plans",
-                        lambda _: nullcontext((census._Plan((), (), ()), plan, v2_kernel)))
+    planning_queries = set()
+    check = v2_kernel.check
+
+    def observe(imports, statement, proof, *, positive=False):
+        if not positive:
+            planning_queries.add(statement)
+        return check(imports, statement, proof, positive=positive)
+
+    def prepare(run):
+        assert run.phase == "PLANNING"
+        with monkeypatch.context() as patch:
+            patch.setattr(v2_kernel, "check", observe)
+            inventory = tuple(d for name in (source, target) for d in _formal_demands(goals[name], v2_kernel)
+                              if d.trace.rule == "DROP_HYP" and (rule != "GUARD_DROP" or d.trace.ast_path == (3, 2)))
+            pair, = (p for p in formal.plan_v2_formal_pairs(inventory, v2_kernel) if p.rule == rule)
+            assert pair.source.origin.client == source and pair.target.origin.client == target
+            assert formal.verify_structural_properness(pair.mapping, v2_kernel) == (True, "PROPER")
+        plan = census._Plan(inventory, (pair,), ())
+        return nullcontext((census._Plan((), (), ()), plan, v2_kernel))
+
+    monkeypatch.setattr(census, "_prepare_plans", prepare)
     issued = []
     replay = formal.v2_formal_target_exclusion
     certify = formal.certify_instantiated_nonreversibility
@@ -2470,7 +2640,7 @@ def test_v2_posthoc_instantiated_properness_all_six(
         return receipt
 
     def posthoc(candidate, session):
-        assert issued and candidate == pair
+        assert issued and candidate == issued[0][1][0]
         return certify(candidate, session)
 
     monkeypatch.setattr(formal, "v2_formal_target_exclusion", record_receipt)
@@ -2479,6 +2649,17 @@ def test_v2_posthoc_instantiated_properness_all_six(
     events = _events(kwargs)
     assert result["b_status"] == "COMPLETED", events[-1]
     assert len(issued) == 1
+    pair = issued[0][1][0]
+    if rule == "CONGR_ARG":
+        assert planning_queries == {"∃ (u v : Nat), u ≠ v ∧ Nat.pred u = Nat.pred v"}
+    elif rule == "UNIV_SPECIALIZE":
+        assert planning_queries == {"∃ (u : Nat) (v : Nat), u ≠ v"}
+    elif rule == "GUARD_DROP":
+        xs, body = formal._spine(pair.source.claim)
+        guard = next(formal._split(body, "→"))
+        assert planning_queries == {formal._close(xs, h, "∃") for h in (guard, f"¬ ({guard})")}
+    else:
+        assert not planning_queries
     gate, = (e for e in events if e["record_type"] == "instantiated_properness")
     assert gate["receipt"]["receipt_id"] == issued[0][0].receipt_id
     assert gate["verified"] is strict and gate["sep_prop"].startswith("∃ ")
@@ -2514,9 +2695,71 @@ def test_v2_arithmetic_threshold_spellings_share_one_credit(v2_planned_pairs):
         assert shape(domain + " 2", "2") != shape(domain + " 3", "2")
         assert shape(domain + " (1 + 1)", "2") != shape(domain + " (1 + 2)", "2")
     for cut in ("Nat.pred 3", "(nat_lit 2)", "Nat.add 1 2", "Nat.sub 4 2", "Nat.mul 2 3",
-                "Nat.div 5 2", "Nat.mod 5 2", "Nat.pow 2 3", "(4 - 1) * 2", "(4 / 2) % 3", "2 ^ 3"):
+                "Nat.div 5 2", "Nat.mod 5 2", "Nat.pow 2 3", "(4 - 1) * 2", "(4 / 2) % 3", "2 ^ 3",
+                "Nat.max 1 2", "Nat.min 2 3", "1 + (id 1)", "1 <<< 1", "Nat.gcd 4 6",
+                "(fun z : Nat => z + 1) 1", "List.length [true, false]"):
         assert shape("Nat", cut) == shape("Nat", "2")
+        assert shape("Nat", f"x + ({cut})") == shape("Nat", "x + 2")
     assert shape("Nat", "x + 1") != shape("Nat", "2")
+    assert shape("Nat", "(fun z : Nat => z + x) 1") != shape("Nat", "2")
+    assert shape("Nat", "(fun z : Nat => z + x) (Nat.max 1 2)") == shape("Nat", "(fun z : Nat => z + x) 2")
+    assert shape("Nat → Nat", "x (List.length [true, false])") == shape("Nat → Nat", "x 2")
+    for nested in ("(List.replicate {} x).length", "if x = 4 then {} else 0",
+                   "List.getD [x] {} x", "Nat.gcd x {}", "x <<< {}", "x &&& {}"):
+        literal = shape("Nat", nested.format("2"))
+        for cut in ("(List.length [true, false])", "((fun n : Nat => n) 2)"):
+            assert shape("Nat", nested.format(cut)) == literal
+
+    def non_scalar(value):
+        return formal._threshold_shape(replace(a, claim=f"∀ x : Bool, x = true ∧ {value}"))
+
+    assert non_scalar("x = false") != non_scalar("x = true")
+    assert non_scalar("([] : List Nat) = []") != non_scalar("([] : List Nat) = [0]")
+    assert non_scalar("some (Nat.max 1 2) = none") == non_scalar("some 2 = none")
+    assert non_scalar("some (Nat.gcd 4 6) = none") == non_scalar("some 2 = none")
+    assert non_scalar("some (List.length [true, false]) = none") == non_scalar("some 2 = none")
+    assert non_scalar("some true = none") != non_scalar("some false = none")
+    assert non_scalar("(@id Nat) = Nat.succ") != non_scalar("(@id Nat) = Nat.pred")
+
+
+def test_v2_inspected_nat_cuts_authenticate_after_reservation_and_share_one_credit(
+        tmp_path, monkeypatch, v2_kernel):
+    cuts = {"literalTwo": "2", "maxTwo": "Nat.max 1 2", "minTwo": "Nat.min 2 3",
+            "idTwo": "1 + (id 1)", "shiftTwo": "1 <<< 1",
+            "addTwo": "Nat.add 1 1", "powTwo": "Nat.pow 2 1"}
+    declarations = ["theorem eqSource (x : Nat) (h : x = 4) : x = 4 := h"]
+    for name, cut in cuts.items():
+        prop = f"x = 4 ∧ x ≤ ({cut})"
+        declarations.append(f"theorem {name} (x : Nat) (h : {prop}) : {prop} := h")
+    goals = _inspect_synthetic_declarations("\n".join(declarations))
+    for name in ("addTwo", "powTwo"):
+        assert "[mdata borrowed:1 Nat]" in goals[name].type_text
+    add = goals["addTwo"]
+    substituted = goals["powTwo"].expr
+    forged_digest = formal.digest((add.module, add.name, add.receipt, add.digest, substituted))
+    assert not formal._authenticated(replace(add, expr=substituted, ast_digest=forged_digest), v2_kernel)
+    arena = dict(base_bundles=[], unmodified=[
+        dict(group=g.module, client=g.name, id=g.name, split="D1", stream_kind="unmodified",
+             challenge_receipt=g.receipt) for g in goals.values()])
+    manifest, kwargs = _release(tmp_path, monkeypatch)
+    manifest["arena_a"] = dict(selected=[])
+
+    def prepare(run):
+        assert run.phase == "PLANNING" and _slot(kwargs).is_file()
+        inventory = tuple(d for d in formal.formal_inventory(
+            arena, {(g.module, g.name): g for g in goals.values()}, v2_kernel)
+            if d.trace.rule == "DROP_HYP")
+        pairs = formal.plan_v2_formal_pairs(inventory, v2_kernel)
+        assert {p.target.origin.client for p in pairs if p.rule == "CONJ_PROJ_LEFT"} == set(cuts)
+        return nullcontext((census._Plan((), (), ()), census._Plan(inventory, pairs, ()), v2_kernel))
+
+    monkeypatch.setattr(census, "_prepare_plans", prepare)
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["b_status"] == "COMPLETED", _events(kwargs)[-1]
+    totals = result["arena_b"]
+    assert totals["verified_incidences"] == len(cuts)
+    assert totals["opportunities_total"] == 1
+    assert totals["secondary_ladder_variants"] == len(cuts) - 1
 
 
 @pytest.mark.parametrize(("original", "substituted"), [("vectorThree", "vectorTwo"), ("eqFour", "leFour")])

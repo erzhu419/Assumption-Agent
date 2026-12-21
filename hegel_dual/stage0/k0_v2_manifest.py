@@ -335,20 +335,34 @@ def _document(path, expected):
     return raw.decode("utf-8")
 
 
-def _require_directives(text, expected, result_keys):
+_INLINE_MARKUP = re.compile(r"[*`]|(?i:</?(?:b|strong|i|em|code)\s*>)")
+_FLANKING_UNDERSCORES = re.compile(r"(?<!\w)_+(?=[^\W_])|(?<=[^\W_])_+(?!\w)")
+
+
+def _plain_markdown_line(line):
+    """Remove inline markup and container prefixes without splitting identifiers."""
+    line = _INLINE_MARKUP.sub("", line).strip()
+    line = re.sub(r"^(?:>\s*|[-+]\s+|\d+[.)]\s+)+", "", line)
+    return _FLANKING_UNDERSCORES.sub("", line).strip()
+
+
+def _require_directives(text, expected, result_keys, binding_keys):
     """Scan even inline contradictions. Only complete assignment lines authorize a release."""
     names = {key.casefold(): key for key in expected}
-    assignment = re.compile(rf"\b((?ai:{'|'.join(expected)}))\s*([=:—–])\s*(\S*)")
-    # Preserve word boundaries around Markdown and scan across soft line breaks.
-    plain = text.replace("**", " ").replace("`", " ")
-    for match in assignment.finditer(plain):
-        key = names[match[1].casefold()]
-        if match[3].rstrip(".,;)]") != expected[key]:
-            raise ValueError(f"contradictory {key}")
+    # Raw markup can mark a word boundary even when the rendered text joins words.
+    assignment = re.compile(
+        rf"\b((?ai:{'|'.join(expected)}))(?:{_INLINE_MARKUP.pattern})*\s*([=:—–])\s*(\S*)")
+    # Scan across soft line breaks in both views, including references to the other tier.
+    lines = [_plain_markdown_line(line) for line in text.splitlines()]
+    for view in (text, "\n".join(lines)):
+        for match in assignment.finditer(view):
+            key = names[match[1].casefold()]
+            if _plain_markdown_line(match[3]).rstrip(".,;)]") != expected[key]:
+                raise ValueError(f"contradictory {key}")
     bindings, block = set(), set()
     complete = False
-    for line in plain.splitlines():
-        field = assignment.fullmatch(re.sub(r"^[-+*]\s+", "", line.strip()))
+    for line in lines:
+        field = assignment.fullmatch(line)
         if not field or field[2] not in ("=", ":"):
             block.clear()
             continue
@@ -356,20 +370,24 @@ def _require_directives(text, expected, result_keys):
         if field[3] != expected[key]:
             block.clear()
             continue
-        if key not in result_keys:
+        if key in binding_keys:
             bindings.add(key)
-        elif field[2] == "=" and field[1] == key:
+        elif key in result_keys and field[2] == "=" and field[1] == key:
             block.add(key)
             if block == result_keys:
                 complete = True
-    if not complete or bindings != expected.keys() - result_keys:
+        else:
+            block.clear()
+    if not complete or bindings != binding_keys:
         raise ValueError("missing release result block or explicit binding")
 
 
 def _authenticate_documents(record):
     report = _document(record.tier1_report_path, record.tier1_report_sha256)
     result = dict(P0_COUNT="0", P1_COUNT="0", P2_COUNT="0", VERDICT="APPROVE_FOR_TIER2_TURN6")
-    _require_directives(report, dict(result, git_head=record.git_head), set(result))
+    expected = dict(result, git_head=record.git_head, manifest_sha256=record.manifest_sha256,
+                    K0_V2_PRODUCTION_CENSUS="GO")
+    _require_directives(report, expected, set(result), {"git_head"})
     pid = record.tier1_audit_pid
     if type(pid) is not int or pid <= 1:
         raise ValueError("invalid audit process")
@@ -381,8 +399,7 @@ def _authenticate_documents(record):
     else:
         raise ValueError("audit is still active")
     ruling = _document(record.tier2_ruling_path, record.tier2_ruling_sha256)
-    _require_directives(ruling, dict(K0_V2_PRODUCTION_CENSUS="GO", git_head=record.git_head,
-                                     manifest_sha256=record.manifest_sha256), {"K0_V2_PRODUCTION_CENSUS"})
+    _require_directives(ruling, expected, {"K0_V2_PRODUCTION_CENSUS"}, {"git_head", "manifest_sha256"})
 
 
 def _release_snapshot(path, fd=None):
@@ -507,11 +524,19 @@ def export_k0_2_eligibility_masks(input_root=INPUT_ROOT, output_path=ROOT / ELIG
     return payload
 
 
-def load_v2_eligibility_masks(masks_path, arena_a):
-    """Verify a canonical admission export without reopening any response table."""
+def _validate_masks_anchor(expected_masks_sha256: str):
+    if type(expected_masks_sha256) is not str or not re.fullmatch("[0-9a-f]{64}", expected_masks_sha256):
+        raise ValueError("invalid eligibility mask file digest")
+
+
+def load_v2_eligibility_masks(masks_path, arena_a, *, expected_masks_sha256: str):
+    """Authenticate the exact admission snapshot before interpreting its contents."""
+    _validate_masks_anchor(expected_masks_sha256)
     try:
         with _open_regular(masks_path) as fd:
             raw = _read_snapshot(fd, masks_path, 64 << 20)
+        if sha256(raw).hexdigest() != expected_masks_sha256:
+            raise ValueError("eligibility mask file digest mismatch")
         payload = json.loads(raw, object_pairs_hook=_unique_fields)
         digest = arena_a.get("source_screening_sha256") or _digest(arena_a)
         expected = _eligibility_payload(arena_a, payload["masks"], digest)
@@ -522,10 +547,11 @@ def load_v2_eligibility_masks(masks_path, arena_a):
         raise ValueError("missing or invalid frozen eligibility mask") from error
 
 
-def _build(root=ROOT, eligibility_masks_path=None):
+def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str):
     """Replay the immutable admission and deterministic assignments without a census."""
     from .k0_v2_census import _row_identities, enumerator_spec
 
+    _validate_masks_anchor(expected_masks_sha256)
     head, closure = prior._git_snapshot(True)
     docs = prior._REPO / "docs/architecture"
     for version, expected in prior._PROTOCOL.items():
@@ -541,7 +567,8 @@ def _build(root=ROOT, eligibility_masks_path=None):
         eligibility_masks_path = Path(root) / ELIGIBILITY_MASKS_FILE
     # _screenings authenticates the original file before enriching its metadata.
     a["source_screening_sha256"] = prior._INPUTS[prior._A]
-    payload = load_v2_eligibility_masks(eligibility_masks_path, a)
+    payload = load_v2_eligibility_masks(eligibility_masks_path, a,
+                                        expected_masks_sha256=expected_masks_sha256)
     for rank, mask in payload["masks"].items():
         a["sources"][rank].update(eligible_dates=mask, eligible_dates_sha256=_digest(mask))
     prior._assign("A", a)
@@ -563,7 +590,7 @@ def _build(root=ROOT, eligibility_masks_path=None):
     audit = compute_v2_power_plan(arena_a=a, rows=rows, lag_predecessors=predecessors)
     manifest = dict(
         protocol_version=PROTOCOL_VERSION, git_head=head, code_closure_sha256=closure,
-        eligibility_masks_sha256=_digest(payload),
+        eligibility_masks_file_sha256=expected_masks_sha256, eligibility_masks_sha256=_digest(payload),
         protocol_sha256={**prior._PROTOCOL, PROTOCOL_VERSION: SPEC_SHA256},
         inputs_sha256=dict(prior._INPUTS), arena_a=a, arena_b=b, enumerator=enumerator_spec(),
         evidence_views=audit["evidence_views"], cost_plan=audit["cost_plan"],
@@ -574,10 +601,11 @@ def _build(root=ROOT, eligibility_masks_path=None):
     return manifest
 
 
-def freeze_v2_panel_manifest(root=ROOT) -> dict:
-    """Publish a write-once manifest and power audit in the separate namespace."""
+def freeze_v2_panel_manifest(root=ROOT, *, expected_masks_sha256: str) -> dict:
+    """Freeze against the complete file digest supplied independently by admission."""
     from .k0_3_census import _active_pytest
 
+    _validate_masks_anchor(expected_masks_sha256)
     root = Path(root).absolute()
     if (root.resolve() != root or
             root != ROOT and not (_active_pytest() and Path("/tmp") in root.parents)):
@@ -588,7 +616,7 @@ def freeze_v2_panel_manifest(root=ROOT) -> dict:
         files = (POWER_FILE, MANIFEST_FILE, LOCK_FILE, REPORT_FILE, AUDITOR_FILE)
         if any(os.path.lexists(root / f) for f in files):
             raise FileExistsError("panel or census already exists")
-        manifest = _build(root)
+        manifest = _build(root, expected_masks_sha256=expected_masks_sha256)
         if not os.path.samestat(os.fstat(directory), root.lstat()):
             raise ValueError("panel directory replaced")
         prior._publish(directory, POWER_FILE, manifest["power_audit"])
@@ -603,8 +631,15 @@ def verify_v2_panel_manifest(root=ROOT) -> dict:
     """Compare both exact files against an independent replay, including the Git closure."""
     root = Path(root)
     serialized = (root / MANIFEST_FILE).read_bytes()
-    expected = _build(root)
+    frozen = json.loads(serialized, object_pairs_hook=_unique_fields)
+    if not isinstance(frozen, dict):
+        raise ValueError("invalid v2.0 panel manifest")
+    # Admission exports are canonical JSON, so both pins must match the same bytes.
+    anchor = frozen.get("eligibility_masks_file_sha256")
+    if frozen.get("eligibility_masks_sha256") != anchor:
+        raise ValueError("frozen eligibility mask digest mismatch")
+    expected = _build(root, expected_masks_sha256=anchor)
     if ((root / POWER_FILE).read_bytes() != canonical_json(expected["power_audit"])
             or serialized != canonical_json(expected)):
         raise ValueError("v2.0 panel or prospective power audit mismatch")
-    return json.loads(serialized)
+    return frozen

@@ -664,8 +664,11 @@ def validate_arena_a_question_spec(project_id, covariate, response, response_tim
     if (spec is None or (covariate, response) != (spec.covariate, spec.response)
             or response_time_index is not None and response_time_index != spec.response_time_index):
         raise ValueError("question outside frozen project specification")
-    if population is not None and rank == "6" and "wconfid" not in dict(population.condition_filter):
-        raise ValueError("Fan claims require a single wconfid")
+    if population is not None:
+        conditions = dict(_conditions(population.condition_filter))
+        for field in spec.condition_fields:
+            if field not in conditions:
+                raise ValueError(f"project {rank} claims require a single {field}")
     if population is not None or covariate_unit is not None or response_unit is not None:
         _conversion(covariate_unit, spec.covariate_unit)
         _conversion(response_unit, spec.response_unit)

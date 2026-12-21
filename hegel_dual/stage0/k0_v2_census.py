@@ -985,6 +985,9 @@ def _evaluate_a(run, plan):
 
 
 def _evaluate_b(run, plan, session):
+    # The custodian enters arena_b only after both plans have been sealed.
+    if run.phase != "arena_b":
+        raise ValueError("formal witness search requires committed plans")
     ledger = DualLedgerAccumulator()
     accounting = {(family, rule): dict(candidates=0, joinable_pairs=0, accepted_maps=0,
                                        source_denials=0, unique_pairs=0)
