@@ -195,6 +195,7 @@ class _Profiles:
     """Only the immutable grid layout is cached. Scene-dependent work is fresh."""
 
     identities: tuple[tuple[str, str, float], ...]
+    delay: np.ndarray
     start: np.ndarray
     duration: np.ndarray
     dv: np.ndarray
@@ -217,16 +218,16 @@ def _profiles(contracts, delays, T, sigma, budget):
     rows = [(contracts[0], 0.)] + [(c, d) for d in delays for c in contracts[1:]]
     identities = tuple((BASE if c.contract_id == BASE else f"{c.contract_id}@{float(d)}",
                         c.contract_id, d) for c, d in rows)
-    start, fraction, dv, lat = np.array([
-        (d + sigma, c.duration_fraction, c.delta_v, c.lateral) for c, d in rows
+    delay, start, fraction, dv, lat = np.array([
+        (d, d + sigma, c.duration_fraction, c.delta_v, c.lateral) for c, d in rows
     ], float)[:budget].T
     duration = (T - start) * fraction
     peak = 1.875 * dv / duration
     # Peak Q'' for longitudinal speed, Q''' for lateral displacement.
     jerk = np.maximum((10 / sqrt(3)) * dv / duration**2, 60 * abs(lat) / duration**3)
-    for a in (start, duration, dv, lat, peak, jerk):
+    for a in (delay, start, duration, dv, lat, peak, jerk):
         a.flags.writeable = False
-    return _Profiles(identities, start, duration, dv, lat, peak, jerk)
+    return _Profiles(identities, delay, start, duration, dv, lat, peak, jerk)
 
 
 def _quintic(u):
@@ -694,9 +695,10 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
     reveal = _reveals(scene, p)
     known = np.isfinite(reveal)
     r = np.where(known, reveal, 0.) + e.sigma + e.rho
-    # A reactive override before the first preventive command leaves
-    # precisely the base continuation. It cannot extend a deadline.
-    preempted = (r <= p.start) & (np.arange(n) != 0)
+    # A reactive override at or before the first preventive command leaves
+    # precisely the base continuation. Cancel the common sigma term so decimal
+    # ties such as 0.2 + 0.1 + 0.3 == 0.5 + 0.1 cannot leak invalid policies.
+    preempted = ((np.where(known, reveal, 0.) + e.rho) <= p.delay + 1e-12) & (np.arange(n) != 0)
     if preempted.any():
         p = replace(p, lat=np.where(preempted, 0., p.lat))
     road, dynamics = _dynamics(scene, p)
@@ -726,6 +728,21 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
     progress = np.clip(1. - loss / max(base_distance, 1.e-12), 0., 1.)
     comfort = np.maximum(0., 1. - p.jerk / e.j_max)
     benign = .5 * (comfort + progress)
+    # A solid stationary occluder remains physically present in the benign twin.
+    if scene.occluder is not None:
+        box = scene.occluder
+        dx = .5 * e.length + e.pos_margin_s
+        solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
+        oi, first, last = _lateral_windows(scene, p, solid)
+        if len(oi):
+            s_first, _ = _prefix(e, scene.T, p.start[oi], p.duration[oi], p.dv[oi], first)
+            finite_last = np.isfinite(last)
+            t_last = np.where(finite_last, last, scene.T)
+            s_last, v_last = _prefix(e, scene.T, p.start[oi], p.duration[oi], p.dv[oi], t_last)
+            s_last = np.where((~finite_last) & (v_last > 0.), inf, s_last)
+            hit = (s_first <= box.s_hi + dx + _ROUND_OFF_M) & (s_last >= box.s_lo - dx - _ROUND_OFF_M)
+            if hit.any():
+                benign[oi[hit]] = 0.
     retained = np.clip(travel / max(base_distance, 1.e-12), 0., 1.)
     score = (.50*np.clip(front/10., 0., 1.) + .20*np.clip(rear/8., 0., 1.)
              + .15*comfort + .15*retained)

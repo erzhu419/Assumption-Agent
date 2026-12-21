@@ -204,11 +204,109 @@ def inside(actor, point, *, tight=False):
             and abs(point.z - tf.location.z - box.location.z) <= box.extent.z + mz)
 
 
+def attribute_none_hit(ego, target_actor, other_actors, point, transparent_triggers=()):
+    """Positively attribute a NONE ray hit before allowing it to be skipped.
+
+    Unattributed NONE returns remain opaque blockers. Third-party spawned actors
+    always take precedence and are never skipped.
+    """
+    if any(inside(a, point, tight=False) for a in other_actors):
+        return None
+    if inside(ego, point, tight=True):
+        return "ego_self_collider"
+    if inside(target_actor, point, tight=False):
+        return "target_self_collider"
+    # CARLA 0.9.15 walkers emit concentric UE4 NONE collision/AI shell hits up to
+    # ~0.85 m horizontally around their own center (verified in isolation on empty road).
+    if target_actor.type_id.startswith("walker."):
+        tf, box = target_actor.get_transform(), target_actor.bounding_box
+        x, y = project(tf, point)
+        if (math.hypot(x - box.location.x, y - box.location.y) <= .90
+                and abs(point.z - tf.location.z - box.location.z) <= box.extent.z + .25):
+            return "target_walker_self_shell"
+    for trig in transparent_triggers:
+        tx, ty, tz = trig["point"]
+        if math.hypot(point.x - tx, point.y - ty) <= .75 and abs(point.z - tz) <= 1.25:
+            return "verified_transparent_map_trigger"
+    return None
+
+
+def verify_corridor_transparent_triggers(api, world, path, sign):
+    """Optically verify empty-road NONE map trigger volumes via CARLA depth camera.
+
+    Only NONE hits present on the completely empty road whose rendered depth pixel
+    lies strictly > 1.0 m behind the raycast hit are certified transparent.
+    """
+    import queue
+
+    raw_candidates = []
+    # Scan forward and backward along ego lane and adjacent lane at driving height.
+    for dy in (0., sign * 1.0, sign * 2.0, sign * 3.0, sign * 3.8):
+        p_start = transformed(api, path[0].transform, 0., dy, 1.15)
+        p_end = transformed(api, path[22].transform, 0., dy, 1.15)
+        for h in world.cast_ray(p_start, p_end):
+            if str(h.label) == "NONE":
+                raw_candidates.append((p_start, h.location))
+        for h in world.cast_ray(p_end, p_start):
+            if str(h.label) == "NONE":
+                raw_candidates.append((p_end, h.location))
+    # Deduplicate candidate points on a 0.5 m grid.
+    dedup = {}
+    for orig, loc in raw_candidates:
+        key = (round(loc.x * 2.), round(loc.y * 2.))
+        if key not in dedup and orig.distance(loc) >= 2.0:
+            dedup[key] = (orig, loc)
+    if not dedup:
+        return []
+    prev = world.get_settings()
+    st = world.get_settings()
+    st.synchronous_mode = True
+    st.fixed_delta_seconds = DT
+    verified = []
+    bp = world.get_blueprint_library().find("sensor.camera.depth")
+    bp.set_attribute("image_size_x", "64")
+    bp.set_attribute("image_size_y", "64")
+    bp.set_attribute("fov", "30")
+    try:
+        world.apply_settings(st)
+        for orig, loc in dedup.values():
+            dx, dy, dz = loc.x - orig.x, loc.y - orig.y, loc.z - orig.z
+            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if dist < 2.0:
+                continue
+            # Position camera 4 m in front of the NONE plane along the ray.
+            back = min(dist - .5, 4.0)
+            ux, uy, uz = dx / dist, dy / dist, dz / dist
+            cam_loc = api.Location(x=loc.x - ux * back, y=loc.y - uy * back, z=loc.z - uz * back)
+            yaw = math.degrees(math.atan2(uy, ux))
+            pitch = math.degrees(math.atan2(uz, math.hypot(ux, uy)))
+            q = queue.Queue()
+            cam = world.spawn_actor(bp, api.Transform(cam_loc, api.Rotation(pitch=pitch, yaw=yaw)))
+            try:
+                cam.listen(q.put)
+                world.tick()
+                img = q.get(timeout=5.0)
+                # Center pixel (row=32, col=32) in BGRA byte stream -> CARLA depth in meters.
+                off = (32 * 64 + 32) * 4
+                b, g, r = img.raw_data[off], img.raw_data[off + 1], img.raw_data[off + 2]
+                depth_m = (r + g * 256. + b * 65536.) / 16777215. * 1000.
+                if depth_m > back + 1.0:
+                    verified.append(dict(point=list(xyz(loc)), camera_dist_m=back,
+                                         rendered_depth_m=depth_m))
+            finally:
+                cam.stop()
+                cam.destroy()
+    finally:
+        world.apply_settings(prev)
+    return verified
+
+
 class Episode:
     def __init__(self, harness, run):
         self.api, self.world, self.run = harness.api, harness.world, run
         self.client = getattr(harness, "client", None)
         self.path, self.sign = harness.path, harness.sign
+        self.transparent_triggers = getattr(harness, "transparent_triggers", ())
         self.worker_python = harness.args.worker_python
         self.actors = {}
         self.frame = None
@@ -345,20 +443,21 @@ class Episode:
                 )
             else:
                 ray_end = target
-            # NONE can be unclassified geometry, ego's own camera-mount collider
-            # (dist ~0-4 cm), or a walker's own UE4 CapsuleComponent (~5 cm ahead
-            # of its Pedestrians mesh). Keep NONE hits inside any *other* spawned
-            # actor as blockers while skipping ego/target self-colliders and open-air
-            # triggers, preserving every raw return in raw_hits for auditability.
+            # Only skip NONE hits that are positively attributed to ego's own
+            # collider or the target actor's own UE4 self-collider/walker shell
+            # (and never inside any third-party spawned actor). Every unattributed
+            # NONE return stays in `solid` and blocks visibility conservatively.
+            others = [a for a in self.actors.values() if a.id not in (self.ego.id, actor.id)]
             raw, skipped, solid = [], [], []
             for p in self.world.cast_ray(origin, ray_end):
                 record = dict(label=str(p.label), point=xyz(p.location),
                               distance_m=origin.distance(p.location))
                 raw.append(record)
-                if record["label"] == "NONE" and not any(
-                        inside(a, p.location, tight=True) for a in self.actors.values()
-                        if a.id not in (self.ego.id, actor.id)):
-                    skipped.append(record)
+                attr = (attribute_none_hit(self.ego, actor, others, p.location,
+                                           getattr(self, "transparent_triggers", ()))
+                        if record["label"] == "NONE" else None)
+                if attr is not None:
+                    skipped.append(dict(record, attribution=attr))
                 else:
                     solid.append((record, p.location))
             first, hit = min(solid, key=lambda pair: pair[0]["distance_m"], default=(None, None))
@@ -484,7 +583,10 @@ class Harness:
         occupied = [a.get_location() for a in self.world.get_actors()
                     if a.type_id.startswith(("vehicle.", "walker."))]
         self.path, self.sign = find_straight(road_map, occupied)
+        self.transparent_triggers = verify_corridor_transparent_triggers(
+            api, self.world, self.path, self.sign)
         report.update(map=road_map.name, side_sign=self.sign,
+                      verified_transparent_triggers=self.transparent_triggers,
                       route=[xyz(w.transform.location) for w in self.path])
 
     @contextmanager
@@ -794,7 +896,8 @@ def measure_pulse(history):
     braking = [(i, t) for t in decels for i in (t - 1, t)
                if i >= 0 and pulse[i]["brake"] > 0.]
     check(braking, "no measured follower braking")
-    decel, brake = decels[0], braking[0][0]
+    brake_ticks = [row["tick"] for row in pulse if row["brake"] > 0.]
+    decel, brake = decels[0], brake_ticks[0]
     # Row 0 records the first *completed* step after the pulse command.
     return dict(decel_onset_tick=decel, brake_onset_tick=brake,
                 rho_f_decel_est=(decel + 1) * DT, rho_f_brake_est=(brake + 1) * DT,

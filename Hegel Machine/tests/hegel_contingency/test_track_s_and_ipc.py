@@ -148,8 +148,14 @@ class ProtocolTests(unittest.TestCase):
     def test_subprocess_actual_feedback_reset_and_shutdown(self):
         with WorkerProcessClient(sys.executable, str(WORKER), timeout=10.) as client:
             self.assertEqual(client.request(reset("base"))["schema"], SCHEMA_VERSION)
-            with self.assertRaises(ValueError):
-                client.request(dict(step(), hidden_actors=[]))
+            for bad in (dict(step(), hidden_actors=[]),
+                        dict(cmd="reset", episode_id="", mode="base", config={}),
+                        dict(cmd="reset", episode_id="e1", mode="base", config={"x": float("nan")}),
+                        dict(cmd="feedback", applied={"throttle": 2.}),
+                        dict(cmd="shutdown", extra=1),
+                        dict(cmd="evil")):
+                with self.assertRaises(ValueError):
+                    client.request(bad)
             first = client.request(step())
             applied = asdict(Command(0., -.125, .75))
             self.assertNotEqual(first["u_selected"], applied)
@@ -464,21 +470,37 @@ class TrackSTests(unittest.TestCase):
         self.assertTrue(evaluator.inside(van, point(5., .5)))
         self.assertFalse(evaluator.inside(walker, point(10.46)))
         self.assertFalse(evaluator.inside(walker, point(10., 0., 1.21)))
+        # Unattributed intermediate NONE (x=2.0, outside ego, walker shell, and van)
+        # must remain an opaque blocker rather than silently passing as visible.
         hit = ray(("Pedestrians", 10.), ("NONE", 2.))
-        self.assertTrue(hit["visible"])
+        self.assertFalse(hit["visible"] or hit["van_hit"])
+        self.assertEqual(hit["label"], "NONE")
         self.assertEqual([p["label"] for p in hit["raw_hits"]], ["Pedestrians", "NONE"])
-        self.assertEqual(hit["skipped_none_hits"], hit["raw_hits"][1:])
+        self.assertEqual(hit["skipped_none_hits"], [])
         # A NONE hit inside a third-party blocker (van at x=5) must still block visibility.
         hit = ray(("Pedestrians", 10.), ("NONE", 5.))
         self.assertFalse(hit["visible"] or hit["van_hit"])
         self.assertEqual(hit["label"], "NONE")
         self.assertEqual(hit["skipped_none_hits"], [])
-        # Ego self-collider (x=0.4) and target walker's own UE4 capsule (x=9.9) are skipped
-        # while preserved in raw_hits/skipped_none_hits so genuine Pedestrians mesh hits pass.
-        for x in (.4, 9.9):
+        # Positively attributed self-colliders: ego (x=0.4), target walker box (x=9.9),
+        # and target walker UE4 walking/AI shell (x=9.2, 0.8 m from walker center).
+        for x, expected_attr in ((.4, "ego_self_collider"),
+                                 (9.9, "target_self_collider"),
+                                 (9.2, "target_walker_self_shell")):
             hit = ray(("Pedestrians", 10.), ("NONE", x))
             self.assertTrue(hit["visible"])
             self.assertEqual(len(hit["skipped_none_hits"]), 1)
+            self.assertEqual(hit["skipped_none_hits"][0]["attribution"], expected_attr)
+        # Unattributed NONE just outside walker shell (x=9.05, dist 0.95 m > 0.90 m) blocks.
+        hit = ray(("Pedestrians", 10.), ("NONE", 9.05))
+        self.assertFalse(hit["visible"])
+        self.assertEqual(hit["label"], "NONE")
+        # Optically depth-verified transparent map trigger at x=2.0 is positively attributed and skipped.
+        e.transparent_triggers = [dict(point=[2., 0., 0.], camera_dist_m=4., rendered_depth_m=40.)]
+        hit = ray(("Pedestrians", 10.), ("NONE", 2.))
+        self.assertTrue(hit["visible"])
+        self.assertEqual(hit["skipped_none_hits"][0]["attribution"], "verified_transparent_map_trigger")
+        e.transparent_triggers = ()
         hit = ray(("Truck", 5.), ("NONE", 5.))
         self.assertTrue(hit["ambiguous"])
         self.assertFalse(hit["visible"] or hit["van_hit"])
@@ -574,6 +596,15 @@ class TrackSTests(unittest.TestCase):
             self.assertAlmostEqual(result["rho_f_brake_est"], .30)
             self.assertAlmostEqual(result["rho_f_est"], .30)
             self.assertEqual(result["b_f_est"], 2.)
+        # Earliest positive brake tick (tick 2) must be reported even if decel > 0.5 starts at tick 4.
+        gradual = [dict(tick=i, speed_mps=7., ego_brake=.65 if i >= 0 else 0.,
+                        brake=.09 if i in (2, 3) else (.7 if i >= 4 else 0.),
+                        decel_mps2=2.5 if i >= 4 else 0.) for i in range(-40, 30)]
+        res = measure(gradual)
+        self.assertEqual(res["brake_onset_tick"], 2)
+        self.assertEqual(res["decel_onset_tick"], 4)
+        self.assertAlmostEqual(res["rho_f_brake_est"], .15)
+        self.assertAlmostEqual(res["rho_f_decel_est"], .25)
 
     def test_f08_fixture_checks_live_config_stopping_tail_and_both_speed_traces(self):
         evaluator = load_evaluator()

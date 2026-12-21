@@ -137,6 +137,60 @@ def validate_step(step, *, last_ns=-1, seen=()):
         raise ValueError("missing observation packet")
 
 
+def validate_reset(message):
+    """Validate a reset RPC on the evaluator side before writing to the pipe."""
+    _fields(message, ("cmd", "episode_id", "mode", "config"))
+    if (message["cmd"] != "reset"
+            or type(message["episode_id"]) is not str or not message["episode_id"].strip()
+            or type(message["mode"]) is not str or not message["mode"].strip()
+            or type(message["config"]) is not dict):
+        raise ValueError("invalid reset message")
+    for key, value in message["config"].items():
+        if type(key) is not str or not key.strip():
+            raise ValueError("invalid config key")
+        if type(value) in (int, float):
+            _number(value)
+
+
+def validate_feedback(message):
+    """Validate an applied-control feedback RPC before writing to the pipe."""
+    _fields(message, ("cmd", "applied"))
+    if message["cmd"] != "feedback" or type(message["applied"]) is not dict:
+        raise ValueError("invalid feedback message")
+    applied = message["applied"]
+    _fields(applied, ("throttle", "steer", "brake", "hand_brake", "reverse",
+                      "manual_gear_shift", "gear"))
+    if not 0. <= _number(applied["throttle"]) <= 1.:
+        raise ValueError("throttle outside [0, 1]")
+    if not -1. <= _number(applied["steer"]) <= 1.:
+        raise ValueError("steer outside [-1, 1]")
+    if not 0. <= _number(applied["brake"]) <= 1.:
+        raise ValueError("brake outside [0, 1]")
+    for flag in ("hand_brake", "reverse", "manual_gear_shift"):
+        if type(applied[flag]) is not bool:
+            raise ValueError("expected boolean control flag: " + flag)
+    if type(applied["gear"]) is not int:
+        raise ValueError("expected integer gear")
+
+
+def validate_request(message, *, last_ns=-1, seen=()):
+    """Validate every outbound worker RPC before serialization or transmission."""
+    if type(message) is not dict or type(message.get("cmd")) is not str:
+        raise ValueError("expected a request object with string cmd")
+    cmd = message["cmd"]
+    if cmd == "step":
+        validate_step(message, last_ns=last_ns, seen=seen)
+    elif cmd == "reset":
+        validate_reset(message)
+    elif cmd == "feedback":
+        validate_feedback(message)
+    elif cmd == "shutdown":
+        if message != {"cmd": "shutdown"}:
+            raise ValueError("invalid shutdown message")
+    else:
+        raise ValueError("unknown worker command: " + cmd)
+
+
 class WorkerProcessClient:
     """One outstanding RPC. On timeout discard the whole pipe to prevent stale replies."""
 
@@ -171,8 +225,7 @@ class WorkerProcessClient:
         limit = self.timeout if timeout is None else _number(timeout)
         if limit <= 0:
             raise ValueError("expected positive timeout")
-        if type(message) is dict and message.get("cmd") == "step":
-            validate_step(message, last_ns=self._last_ns, seen=self._seen)
+        validate_request(message, last_ns=self._last_ns, seen=self._seen)
         # The deadline covers blocked writes as well as incomplete JSON lines.
         future = self._io.submit(self._exchange, encode_msg(message))
         try:

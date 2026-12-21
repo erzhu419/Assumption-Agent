@@ -475,6 +475,31 @@ class FrontierTests(unittest.TestCase):
         tied_error = replace(x, utility_error_eps=.025)
         self.assertEqual(evaluate_trigger("G6", tied_error, lower).reason, "utility_error_bound")
 
+    def test_preemption_floating_point_tie_and_benign_occluder_collision(self):
+        # Exact preemption tie: quantized reveal 0.20 + sigma 0.1 + rho 0.3 == 0.5 + 0.1 == 0.6.
+        # Cancelling sigma must preempt the 0.5 s delayed lateral policies in both verifiers.
+        tied = SceneGeometry(KinematicEnvelope(v0=20., sigma=.1),
+                             CorridorObstacle(42., 44., -2., -.8, .195))
+        compare_backward_vs_forward(tied).assert_exact_parity()
+        lib = build_nested_delay_library(tied)
+        self.assertEqual(lib.latest_feasible_delay, .25)
+        delayed = [row for row in lib.evaluations if row.delay_s == .5 and row.status == SAFE]
+        self.assertEqual(delayed, [])
+        g6 = evaluate_trigger("G6", TriggerInputs(1., 1., lib, True), delay_s=.5)
+        self.assertTrue(g6.activate)
+        self.assertGreater(g6.vop_d, .7)
+        # Solid occluder collision in the benign twin must receive zero benign utility.
+        # Ego half-width + margin = 1.0 m: y_lo=1.15 clears y=0 and y=-0.4, but y=+0.4 hits by 0.25 m.
+        occ = SceneGeometry(KinematicEnvelope(v0=13., y0=0.),
+                            CorridorObstacle(35., 37., 1.2, 2.0, 1.0),
+                            occluder=OccluderBox(15., 20., 1.15, 2.0))
+        compare_backward_vs_forward(occ).assert_exact_parity()
+        for verify in VERIFIERS:
+            rows = {r.policy_id: r for r in verify(occ, GRID, (0.,))}
+            self.assertEqual(rows["dv0.5/y0.4/early@0.0"].benign_utility, 0.)
+            self.assertGreater(rows["base"].benign_utility, 0.)
+            self.assertGreater(rows["dv0.5/y-0.4/early@0.0"].benign_utility, 0.)
+
 
 if __name__ == "__main__":
     unittest.main()
