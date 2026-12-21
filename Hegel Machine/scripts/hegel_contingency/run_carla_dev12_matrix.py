@@ -1085,9 +1085,21 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         ax, ay, az = route_points[len(route_points) // 2]
         world.get_spectator().set_transform(api.Transform(
             api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
+        sx, sy, sz = route_points[0]
         if hasattr(world, "wait_for_tick"):
             for _ in range(5):
                 world.wait_for_tick()
+            # On LargeMaps (Town12/Town13), wait until UE4 streams in the road
+            # collision mesh at both midpoint and start before spawning ego.
+            if hasattr(world, "ground_projection"):
+                mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
+                start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
+                for _ in range(60):
+                    if (world.ground_projection(mid_loc, 10.) is not None
+                            and world.ground_projection(start_loc, 10.) is not None):
+                        break
+                    world.wait_for_tick()
+                    time.sleep(.05)
         empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
             api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
     # Depth proof on the empty map before spawning actors. Episode.sight retains
@@ -1136,6 +1148,11 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
             e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
         finally:
+            # Keep LargeMap tiles anchored to the spectator before destroying hero.
+            if isinstance(getattr(settings, "spectator_as_ego", None), bool):
+                keep = world.get_settings()
+                keep.spectator_as_ego = True
+                world.apply_settings(keep)
             e.close()
     finally:
         try:
