@@ -386,7 +386,9 @@ class Gate0ATests(unittest.TestCase):
             self.assertEqual(train[1]["video_key"], "ep:42")
             self.assertIs(train[1]["frames"], train[3]["frames"])
             _, _, audit = synth.synthesize_t0_video(train)
-            self.assertEqual([r["windows"] for r in audit["components"]], [3])
+            # Reused quiet video ep:42 gets one vote (total 3, not 4) without
+            # percolating unrelated physical videos across pair_id edges.
+            self.assertEqual([r["windows"] for r in audit["components"]], [1, 1, 1])
             panel[-1]["detection_key"] = "old-quiet"
             cache.append(dict(cache[1], key="old-quiet"))
             legacy = cli._train_rows(args, panel)

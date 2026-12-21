@@ -112,7 +112,7 @@ def physical_window(video_key, t_decision):
     return video_key, round(float(t_decision), 4)
 
 
-def lineage_roots(rows):
+def lineage_roots(rows, *, link_pairs=True):
     """Audit lineage on a frozen panel and group linked observations for synthesis.
 
     A video is indivisible. This includes every pair of overlapping windows
@@ -131,14 +131,16 @@ def lineage_roots(rows):
     seen = {}
     aliases = {"partition_root": "split_group", "repost_component_id": "repost_component",
                "video_key": "video"}
+    keys = ("split_group", "partition_root", "event_id", "record_id",
+            *(("pair_id", "control_id") if link_pairs else ()),
+            "window_id", "proposer_id", "detection_key",
+            "repost_component", "repost_component_id", "video_key", "video", "episode")
     for i, (row, video) in enumerate(zip(rows, physical_video_keys(rows), strict=True)):
         if not isinstance(row.get("split_group"), str) or not row["split_group"].strip():
             raise ValueError("missing split_group")
         if "partition_root" in row and not isinstance(row["partition_root"], str):
             raise ValueError("invalid partition root")
-        for key in ("split_group", "partition_root", "event_id", "record_id", "pair_id",
-                    "control_id", "window_id", "proposer_id", "detection_key",
-                    "repost_component", "repost_component_id", "video_key", "video", "episode"):
+        for key in keys:
             if key == "episode" and video is not None:
                 continue  # Different uploads can share an episode number.
             value = video if key == "video" else row.get(key)
@@ -157,10 +159,10 @@ def lineage_roots(rows):
     return [minima[root(i)] for i in range(len(rows))]
 
 
-def lineage_components(rows):
+def lineage_components(rows, *, link_pairs=True):
     """Validate the entire panel before selecting train or collapsing any windows."""
     rows = list(rows)
-    roots = lineage_roots(rows)
+    roots = lineage_roots(rows, link_pairs=link_pairs)
     splits = {}
     groups = {}
     for root, row in zip(roots, rows, strict=True):
@@ -176,9 +178,13 @@ def lineage_components(rows):
 
 def build_connected_components(rows):
     rows = list(rows)
-    components = lineage_components(rows)
+    components = lineage_components(rows, link_pairs=True)
     for row in rows:
         _train(row)
+    # Within verified train rows carrying physical video IDs, do not merge
+    # unrelated videos solely because statistical pair matching coupled them.
+    if any(v is not None for v in physical_video_keys(rows)):
+        return lineage_components(rows, link_pairs=False)
     return components
 
 
