@@ -655,6 +655,18 @@ class RunnerTests(unittest.TestCase):
                 cli.main([])
             detect.assert_not_called()
 
+    def test_episode_paths_allows_bvid_only_filenames(self):
+        cli = self.cli
+        files = [Path("0001_BV1Pb4y197kN.mp4"), Path("u_BV115411L7JA.mp4")]
+        with patch.object(Path, "glob", return_value=files):
+            indexed = cli.episode_paths("mp4")
+        self.assertEqual(indexed[1], files[0])
+        self.assertEqual(indexed["BV1Pb4y197kN"], files[0])
+        self.assertEqual(indexed["BV115411L7JA"], files[1])
+        with patch.object(Path, "glob", return_value=[Path("unrecognized_clip.mp4")]):
+            with self.assertRaisesRegex(ValueError, "unrecognized episode"):
+                cli.episode_paths("mp4")
+
 
 if __name__ == "__main__":
     unittest.main()

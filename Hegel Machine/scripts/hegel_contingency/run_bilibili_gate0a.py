@@ -332,12 +332,17 @@ def episode_paths(mp4_dir):
     root = Path(mp4_dir)
     candidates = sorted(root.glob("*.mp4")) or sorted(root.rglob("*.mp4"))
     for path in candidates:
-        ep = _episode_number(path.stem)
         match = _BVID.search(path.stem)
         if match:
             if match[0] in paths:
                 raise ValueError(f"ambiguous BVID {match[0]}: {paths[match[0]]} and {path}")
             paths[match[0]] = path
+        try:
+            ep = _episode_number(path.stem)
+        except ValueError:
+            if match:
+                continue
+            raise
         paths[ep] = None if ep in paths else path
     return paths
 
