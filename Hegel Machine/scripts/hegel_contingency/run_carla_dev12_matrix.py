@@ -1164,6 +1164,8 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
             yield e
         finally:
             e.close()
+            if hasattr(world, "tick"):
+                world.tick()
     finally:
         try:
             if manager is not None:
