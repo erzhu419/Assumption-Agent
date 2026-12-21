@@ -851,11 +851,68 @@ def _builtin_nat_positions(name, args):
     return None
 
 
+def _threshold_spine(expr):
+    """Expose reversible wrappers even in subterms the worker leaves intact."""
+    tag, name, fields, args = _expr_spine(expr)
+    if name == "id" and len(args) == 2:
+        return _threshold_spine(args[1])
+    if name == "Nat.pred" and len(args) == 1:
+        _, head, _, inner = _threshold_spine(args[0])
+        if head == "Nat.succ" and len(inner) == 1:
+            return _threshold_spine(inner[0])
+    return tag, name, fields, args
+
+
+def _scalar_source(expr, depth=0):
+    """Restore a closed operand in the worker's own import context."""
+    tag, name, fields, args = _expr_spine(expr)
+    if name and re.fullmatch(r"[\w.']+", name):
+        head = f"_root_.{name}"
+    elif tag == "Lean.Expr.lit" and (lit := re.fullmatch(r"\(Lean.Literal.natVal (\d+)\)", fields[0])):
+        head = f"(nat_lit {lit[1]})"
+    elif tag == "Lean.Expr.lam":
+        domain = _scalar_source(fields[1], depth)
+        head = f"(fun (v{depth} : {domain}) => {_scalar_source(fields[2], depth + 1)})"
+    elif tag == "Lean.Expr.bvar" and int(fields[0]) < depth:
+        head = f"v{depth - 1 - int(fields[0])}"
+    else:
+        raise ValueError("unsupported closed scalar")
+    if not args:
+        return head
+    prefix = "@" if name else ""
+    return f"({prefix}{head} {' '.join(_scalar_source(arg, depth) for arg in args)})"
+
+
+def _cancel_successors(term, cut, imports):
+    """Cancel only as many successors as the closed cut contains."""
+    if not _closed_expr(cut) or _closed_expr(term):
+        return term
+    _, head, _, args = _threshold_spine(term)
+    if head != "Nat.succ":
+        return term
+    try:
+        scalar = _scalar_source(cut)
+        n = 1
+        while head == "Nat.succ":
+            # The worker removes the equality from this conjunction only
+            # when the kernel finds its operands definitionally equal.
+            probe = f"Nat.ble {n} {scalar} = true ∧ True"
+            if _expr_spine(maps.canonical_batteries_claim(probe, imports))[1] != "True":
+                break
+            term = args[0]
+            n += 1
+            _, head, _, args = _threshold_spine(term)
+    except ValueError:
+        # Preserve every successor whose cancellation is unknown.
+        pass
+    return term
+
+
 def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=()):
-    """Erase closed Nat values by operand type, without reducing their terms."""
+    """Erase scalar Nat cuts after normalizing their enclosing comparison."""
     if nat_operand and _closed_expr(expr):
         return "<NAT_CONST>"
-    tag, name, fields, args = _expr_spine(expr)
+    tag, name, fields, args = _threshold_spine(expr)
     if name in ("Vector", "Fin"):
         return expr
     if name == "OfNat.ofNat":
@@ -865,6 +922,11 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
         return "<NAT_CONST>" if scalar else expr
     if (name == "Nat.zero" or tag == "Lean.Expr.lit" and fields[0].startswith("(Lean.Literal.natVal ")):
         return "<NAT_CONST>"
+
+    if ((name, len(args)) in (("Eq", 3), ("LE.le", 4), ("LT.lt", 4))
+            and _expr_spine(args[0])[1] == "Nat"):
+        lhs, rhs = args[-2:]
+        args = (*args[:-2], _cancel_successors(lhs, rhs, imports), _cancel_successors(rhs, lhs, imports))
 
     positions = _builtin_nat_positions(name, args)
     if positions is None and args:
@@ -905,15 +967,9 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
 
 
 def _threshold_shape(demand):
-    # Keep the proposition under id during elaboration. Otherwise the worker
-    # cancels matching successors in "succ x = succ t" before we can erase t,
-    # but leaves the left operand intact in "succ x = 2".
     imports = demand.trace.proper_imports
-    wrapped = maps.canonical_batteries_claim(f"@id Prop ({demand.claim})", imports)
-    _, name, _, args = _expr_spine(wrapped)
-    if name != "id" or len(args) != 2:
-        raise ValueError("missing elaborated threshold proposition")
-    return _canonicalize_thresholds(args[1], imports=imports)
+    normal = maps.canonical_batteries_claim(demand.claim, imports)
+    return _canonicalize_thresholds(normal, imports=imports)
 
 
 def formal_ladder_key(pair):

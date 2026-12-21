@@ -481,6 +481,37 @@ def test_release_link_destinations_and_definitions_are_not_directives():
                                         {"K0_V2_PRODUCTION_CENSUS"}, {"git_head"})
 
 
+@pytest.mark.parametrize("go", ['<span class="verdict">GO</span>', '[GO](url "review")'])
+def test_release_accepts_clean_commonmark_documents(tmp_path, go):
+    auth = _authorization(tmp_path, "e"*40, "f"*64)
+    report, ruling = Path(auth.tier1_report_path), Path(auth.tier2_ruling_path)
+    commit = f"https://github.com/example/project/commit/{auth.git_head}"
+    report.write_text(
+        f"# Review of [commit]({commit})\n\n> **git_head**: [`{auth.git_head}`]({commit})\n\n"
+        "| Check | Result |\n| --- | --- |\n| Audit | `P0_COUNT = 0` |\n\n"
+        '<!-- P0_COUNT: 1 -->\n\n[P0_COUNT](#audit) = [0](url "review")\n'
+        "*P1_COUNT* = 0\n__P2_COUNT__ = 0\nVERDICT = APPROVE_FOR_TIER2_TURN6\n")
+    ruling.write_text(
+        f"## Decision\n\n- git_head = `{auth.git_head}`\n- manifest_sha256: {auth.manifest_sha256}\n\n"
+        '[Review file](review.md "K0_V2_PRODUCTION_CENSUS: HOLD")\n\n'
+        f"K0_V2_PRODUCTION_CENSUS = {go}\n\n"
+        "```text\nP0_COUNT = 0\nP1_COUNT = 0\nP2_COUNT = 0\n```\n")
+    auth = replace(auth, tier1_report_sha256=sha256(report.read_bytes()).hexdigest(),
+                   tier2_ruling_sha256=sha256(ruling.read_bytes()).hexdigest())
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps(asdict(auth)))
+    assert v2_manifest.verify_release_authorization(
+        path, auth.git_head, auth.manifest_sha256, auth.tier1_report_sha256)
+
+
+def test_commonmark_visible_text_preserves_code_and_block_boundaries():
+    text = ("# Status\n\n> [P0_COUNT][ref]: 1\n\n[ref]: https://example.org/a(b(c))\n\n"
+            "<div>a<br>b</div><div>c</div>\n\n"
+            "```text\n**P0_COUNT**\n\n  &lowbar;\n```\n\n    one\n    two\n")
+    assert v2_manifest._render_commonmark_visible_lines(text) == [
+        "Status", "P0_COUNT: 1", "a", "b", "c", "**P0_COUNT**", "", "  &lowbar;", "one", "two"]
+
+
 def _synthetic_build_inputs(tmp_path, monkeypatch):
     panel, prior = v2_manifest, v2_manifest.prior
     labels = {f"{s}-{i}": s for s in ("D1", "D2", "Eval") for i in range(8)}
@@ -2077,8 +2108,28 @@ def test_budget_slice_loss_commitments_and_finite_draws_share_paid_tape(budget, 
                                           if p["block_id"] in finite["raw_blocks"]]
 
 
+def _commonmark_contradictions():
+    for prefix, key, value in (
+        ("ruling:", "K0_V2_PRODUCTION_CENSUS", "HOLD"),
+        ("", "P0_COUNT", "1"), ("", "P1_COUNT", "1"), ("", "P2_COUNT", "1"),
+        ("", "VERDICT", "FIX_BEFORE_TIER2_TURN6"),
+    ):
+        yield f"{prefix}[{key}](https://example.org/a(b(c))): {value}"
+        yield f"{prefix}[{key}](https://example.org/a\\(b): {value}"
+        yield f'{prefix}[{key}](url "review (v2 (latest))"): {value}'
+        yield f"{prefix}[{key}][a\\]b]: {value}\n\n[a\\]b]: https://example.org"
+        yield f'{prefix}{key}<span title="x > y"></span>: {value}'
+        yield f"{prefix}{key} \\\n: {value}"
+
+
 @pytest.mark.parametrize("fault", [
-    "nonzero", "live", "duplicate", "wrong_head", "wrong_manifest", "no_go", "unbound",
+    *_commonmark_contradictions(),
+    'ruling:<a href="ruling">K0_V2_PRODUCTION_CENSUS</a> — HOLD',
+    "ruling:[manifest_sha256](https://example.org/a(b(c))) – " + "0"*64,
+    "ruling:\n\n```text\nK0_V2_PRODUCTION_CENSUS: HOLD\n```",
+    "\n\n    P0_COUNT = 1", "P0_COUNT = 0, **P1_COUNT** = 1",
+    "P0_COUNT = 0<br><span>P2_COUNT</span> = 1",
+    "missing_renderer", "nonzero", "live", "duplicate", "wrong_head", "wrong_manifest", "no_go", "unbound",
     "report_link", "ruling_link", "parent_link", "comparison_baseline", "superseding_verdict",
     "withdrawn_go", "no_binding", "fragmented_result", "short_head",
     "P0_COUNT: 1", "**P1_COUNT**: 1", "`P2_COUNT` = `1`", "**VERDICT**: FIX_BEFORE_TIER2_TURN6",
@@ -2120,7 +2171,9 @@ def test_actual_audit_pid_and_ruling_must_clear_before_reservation(tmp_path, mon
     path = kwargs["authorization_path"]
     record = json.loads(path.read_bytes())
     report, ruling = Path(record["tier1_report_path"]), Path(record["tier2_ruling_path"])
-    if fault == "nonzero":
+    if fault == "missing_renderer":
+        monkeypatch.setitem(sys.modules, "markdown_it", None)
+    elif fault == "nonzero":
         report.write_text(f"git_head = {manifest['git_head']}\n"
                           "P0_COUNT = 1\nP1_COUNT = 0\nP2_COUNT = 0\nVERDICT = FIX_BEFORE_TIER2_TURN6\n")
     elif fault == "live":
@@ -2745,24 +2798,17 @@ def test_v2_arithmetic_threshold_spellings_share_one_credit(v2_planned_pairs, re
     assert totals["opportunities_total"] == 1 and len(ledger.secondary_ladders) == len(cuts) - 1
 
 
-def test_v2_inspected_equality_cuts_share_one_primary_in_both_orders(tmp_path, monkeypatch, v2_kernel):
-    declarations = ["theorem eqFour (x : Nat) (h : x = 4) : x = 4 := h"]
-    for i, cut in enumerate(_EQUALITY_CUTS):
-        body = f"x = 4 ∧ Nat.succ x = ({cut})"
-        declarations.append(f"theorem cut{i} (x : Nat) (h : {body}) : {body} := h")
-    goals = _inspect_synthetic_declarations("\n".join(declarations))
-
+def _inspected_formal_runs(tmp_path, monkeypatch, v2_kernel, goals):
     def prepare(run):
         assert run.phase == "PLANNING"
         inventory = tuple(d for goal in goals.values() for d in _formal_demands(goal, v2_kernel))
-        pairs = formal.plan_v2_formal_pairs(inventory, v2_kernel)
-        assert {p.target.origin.client for p in pairs if p.rule == "CONJ_PROJ_LEFT"} == {
-            f"cut{i}" for i in range(len(_EQUALITY_CUTS))}
         if reverse:
-            inventory, pairs = inventory[::-1], pairs[::-1]
-        return nullcontext((census._Plan((), (), ()), census._Plan(inventory, pairs, ()), v2_kernel))
+            inventory = inventory[::-1]
+        pairs = formal.plan_v2_formal_pairs(inventory, v2_kernel)
+        plan = census._Plan(inventory, pairs[::-1] if reverse else pairs, ())
+        return nullcontext((census._Plan((), (), ()), plan, v2_kernel))
 
-    ledgers = []
+    runs = []
     for reverse in (False, True):
         root = tmp_path / str(reverse)
         root.mkdir()
@@ -2772,14 +2818,101 @@ def test_v2_inspected_equality_cuts_share_one_primary_in_both_orders(tmp_path, m
         result = census.run_v2_one_shot_census(**kwargs)
         events = _events(kwargs)
         assert result["b_status"] == "COMPLETED", events[-1]
-        totals = result["arena_b"]
+        runs.append((result["arena_b"], [e for e in events if e["phase"] == "arena_b"]))
+    ledgers = [next(e for e in events if e["record_type"] == "semantic_ledger") for _, events in runs]
+    assert ledgers[0] == ledgers[1]
+    return runs
+
+
+def test_v2_failed_guard_does_not_settle_shared_target(tmp_path, monkeypatch, v2_kernel):
+    goals = _inspect_synthetic_declarations("""
+theorem taut (x : Nat) (h : x = 3) (_ : x ≤ x*x) : x = 3 := h
+theorem genuine (x : Nat) (h : x = 3) (_ : x < 5) : x = 3 := h
+theorem shared (x : Nat) (h : x = 3) : x = 3 := h
+""")
+    for totals, events in _inspected_formal_runs(tmp_path, monkeypatch, v2_kernel, goals):
+        sources = {e["order"]: e["source_origin"]["client"] for e in events
+                   if e["record_type"] == "source_settled"}
+        lookups = [e for e in events if e["record_type"] == "target_lookup"]
+        assert len({e["target_semantic_key"] for e in lookups}) == 1
+        assert [e["rejection_reason"] for e in lookups] == [None, None]
+        assert [(sources[e["order"]], e["verified"], e["rejection_reason"]) for e in events
+                if e["record_type"] == "instantiated_properness"] == [
+            ("taut", False, "UNPROVED_INSTANTIATED_PROPERNESS"), ("genuine", True, None)]
+        incidence, = (e["incidence"] for e in events if e["record_type"] == "origin_ledger")
+        assert incidence["source_origin"]["client"] == "genuine"
+        assert incidence["target_origin"]["client"] == "shared"
+        assert totals["per_rule_kind"] == {"GUARD_DROP": 1}
+        assert totals["opportunities_total"] == 1
+
+
+def test_v2_inspected_equality_cuts_share_one_primary_in_both_orders(tmp_path, monkeypatch, v2_kernel):
+    declarations = ["theorem eqFour (x : Nat) (h : x = 4) : x = 4 := h"]
+    for i, cut in enumerate(_EQUALITY_CUTS):
+        body = f"x = 4 ∧ Nat.succ x = ({cut})"
+        declarations.append(f"theorem cut{i} (x : Nat) (h : {body}) : {body} := h")
+    goals = _inspect_synthetic_declarations("\n".join(declarations))
+    for totals, events in _inspected_formal_runs(tmp_path, monkeypatch, v2_kernel, goals):
+        assert {e["target_origin"]["client"] for e in events if e["record_type"] == "target_lookup"} == {
+            f"cut{i}" for i in range(len(_EQUALITY_CUTS))}
         assert totals["opportunities_total"] == totals["distinct_witnesses"] == 1
         # The worker already identifies 1 + 1 and 1 + (id 1) as the same target.
         assert sum(e.get("rejection_reason") == "TARGET_ALREADY_SETTLED" for e in events) == 1
         assert totals["secondary_ladder_variants"] == len(_EQUALITY_CUTS) - 2
-        ledgers.append(next(e for e in events if e["record_type"] == "semantic_ledger"
-                            and e["phase"] == "arena_b"))
-    assert ledgers[0] == ledgers[1]
+
+
+@pytest.mark.parametrize("variant", ["predecessor", "successor", "reordered"])
+def test_v2_equivalent_inspected_targets_share_one_primary(tmp_path, monkeypatch, v2_kernel, variant):
+    if variant == "reordered":
+        declarations = """
+theorem srcXY (x y : Nat) (h : x+y = 4) : x+y = 4 := h
+theorem srcYX (y x : Nat) (h : x+y = 4) : x+y = 4 := h
+theorem cutXY (x y : Nat) (h : x+y = 4 ∧ x ≤ 2) : x+y = 4 ∧ x ≤ 2 := h
+theorem cutYX (y x : Nat) (h : x+y = 4 ∧ x ≤ Nat.max 1 2) : x+y = 4 ∧ x ≤ Nat.max 1 2 := h
+"""
+    else:
+        cut = ("Nat.pred (Nat.succ x) = Nat.max 1 2" if variant == "predecessor"
+               else "Nat.succ x = Nat.succ (Nat.max 1 2)")
+        declarations = f"""
+theorem eqFour (x : Nat) (h : x = 4) : x = 4 := h
+theorem plain (x : Nat) (h : x = 4 ∧ x = 2) : x = 4 ∧ x = 2 := h
+theorem wrapped (x : Nat) (h : x = 4 ∧ {cut}) : x = 4 ∧ {cut} := h
+"""
+    goals = _inspect_synthetic_declarations(declarations)
+    for totals, events in _inspected_formal_runs(tmp_path, monkeypatch, v2_kernel, goals):
+        assert totals["opportunities_total"] == totals["secondary_ladder_variants"] == 1
+        assert totals["per_rule_kind"] == {"CONJ_PROJ_LEFT": 1}
+        assert len({e["incidence"]["target_origin"]["client"] for e in events
+                    if e["record_type"] == "origin_ledger"}) == 2
+
+
+@pytest.mark.parametrize("op", ["=", "≤", "<"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_v2_successor_cancellation_stops_at_zero(v2_planned_pairs, op, reverse):
+    demand = v2_planned_pairs[0].target
+
+    def shape(term, cut):
+        left, right = (cut, term) if reverse else (term, cut)
+        return formal._threshold_shape(replace(demand, claim=f"∀ x : Nat, {left} {op} {right}"))
+
+    for cut in (*_EQUALITY_CUTS, "Nat.gcd 2 4", "2 ^ 1", "(fun n : Nat => n + 1) 1"):
+        assert shape("Nat.succ (Nat.succ x)", cut) == shape("x", "0")
+    assert shape("Nat.succ (Nat.succ x)", "1") == shape("Nat.succ x", "0")
+    assert shape("Nat.succ x", "0") != shape("x", "0")
+    assert shape("Nat.succ x", "Nat.min 2 0") != shape("x", "0")
+    assert shape("id (Nat.pred (Nat.succ (id x)))", "2") == shape("x", "2")
+
+
+@pytest.mark.parametrize(("carrier", "term"), [("Vector Nat", "v.get 1"), ("Fin", "v.val")])
+def test_v2_successor_cancellation_preserves_indexed_carriers(v2_planned_pairs, carrier, term):
+    demand = v2_planned_pairs[0].target
+
+    def shape(size, body):
+        return formal._threshold_shape(replace(demand, claim=f"∀ v : {carrier} {size}, {body}"))
+
+    wrapped = f"Nat.succ ({term}) = Nat.max 1 2"
+    assert shape(2, wrapped) == shape(2, f"{term} = 1")
+    assert shape(2, wrapped) != shape(3, wrapped)
 
 
 def test_v2_nat_positions_without_signature_reflection(v2_planned_pairs, monkeypatch):

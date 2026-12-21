@@ -896,8 +896,6 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
             or not receipt.translation_checked or not receipt.entailment_checked
             or receipt.dependencies != dependencies):
         raise ValueError("contravariant replay failed")
-    # The receipt settles the target. Strictness only governs offline credit.
-    run.settled_targets.add(target)
     if records is None:
         verified, proposition, proof = formal.certify_instantiated_nonreversibility(pair, session)
         run.write("instantiated_properness", order=i, receipt=receipt, sep_prop=proposition,
@@ -905,6 +903,8 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
                   rejection_reason=None if verified else "UNPROVED_INSTANTIATED_PROPERNESS")
         if not verified:
             return
+    # A failed strictness check must leave the target available to later maps.
+    run.settled_targets.add(target)
     row = ledger.add(
         source_origin=a.origin, target_origin=b.origin, source_semantic_key=a.key, target_semantic_key=b.key,
         demand_ladder_key=ladder, rule_kind=pair.rule, derivation_trace=(a.trace, b.trace),
