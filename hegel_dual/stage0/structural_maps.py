@@ -53,6 +53,7 @@ _INPUTS = frozenset({
 _CATALOG_INPUTS = _INPUTS | {"cycle_index", "floor"}
 _UNITS = MappingProxyType({
     "day": ("time in days", 1), "km²": ("area", 1), "%": ("percent", 1),
+    "hour": ("time in days", Fraction(1, 24)), "‰": ("percent", Fraction(1, 10)),
     "1": ("scalar", 1), "Hz": ("frequency", 1), "kHz": ("frequency", 1000),
     "A": ("current", 1), "mA": ("current", Fraction(1, 1000)),
     "V": ("voltage", 1), "mV": ("voltage", Fraction(1, 1000)),
@@ -140,12 +141,14 @@ class ArenaAMap:
         if not set(source) <= set(target):
             return False
         if self.kind == "DOMAIN_INCLUSION":
-            return a.unit == b.unit and a.guard == b.guard
+            return a.unit == b.unit and a.guard == b.guard and set(a.domain) <= set(b.domain)
+        if a.domain != b.domain:
+            return False
         if self.kind == "SCOPE_RESTRICTION":
             # The source guard must entail the target guard for arbitrary x.
             return a.unit == b.unit and (b.guard is None or (
                 a.guard is not None and b.guard[0] <= a.guard[0] <= a.guard[1] <= b.guard[1]))
-        return self.kind == "DIMENSIONAL_UNIT_IDENTITY" and a.guard == b.guard and source == target
+        return self.kind == "DIMENSIONAL_UNIT_IDENTITY" and a.unit != b.unit and a.guard == b.guard
 
 
 # Positive Nat propositions and a closed proof spine. In particular neither
@@ -276,10 +279,12 @@ _TOKEN = re.compile(rf"{_IDENT}(?:\.{_IDENT})*|[0-9]+|=>|\.[12]|[^\s]")
 # Only constructors and data operations can supplement the bound arguments.
 # An arbitrary (even perfectly well-typed) Lean constant could be a denial.
 _DATA = frozenset({
-    "Nat.succ", "Nat.pred", "Nat.add", "Nat.mul", "Nat.zero", "Nat.sub",
+    "Nat", "Nat.succ", "Nat.pred", "Nat.add", "Nat.mul", "Nat.zero", "Nat.sub",
     "List.length", "List.cons", "List.nil", "List.reverse", "List.map", "List.append",
-    "Fin.val", "Fin.succ", "Vector.toList", "Vector.toArray", "Vector.replicate",
+    "Fin.val", "Fin.succ", "Fin.last", "Vector.toList", "Vector.toArray", "Vector.replicate",
     "Batteries.AssocList.length", "Batteries.AssocList.nil", "Batteries.AssocList.toList",
+    "Batteries.AssocList.cons", "RBTree.RBNode.node", "RBTree.RBColor.black",
+    "RBTree.RBSet.single", "RBTree.RBMap.single",
     "RBTree.RBNode.toList", "RBTree.RBNode.nil", "RBTree.RBSet.empty", "RBTree.RBMap.empty",
 })
 _RESERVED = {"_", "hB", "fun", "And", "Eq", "Nat", "congrArg",
@@ -288,35 +293,8 @@ _RESERVED = {"_", "hB", "fun", "And", "Eq", "Nat", "congrArg",
 
 def _batteries_prop(text):
     return (type(text) is str and len(text) <= 4096 and _term(text)
-            and not _UNSAFE.search(text) and not re.search(r"\b(?:fun|Not|sorryAx)\b|[¬λ]", text)
-            and re.fullmatch(r"[\w\s.(),:\[\]⟨⟩∀→∧∨≤≥=<>+*/%'|-]+", text) is not None)
-
-
-def canonical_batteries_claim(statement: str) -> str:
-    """Token and binder normalization for the enumerator's prenex propositions."""
-    tokens = _TOKEN.findall(statement)
-    bound = {}
-    result = []
-    names = None
-    depth = 0
-    for token in tokens:
-        if token in ("forall", "∀"):
-            token, names = "∀", True
-        elif names is not None and token == "(":
-            depth += 1
-            if depth == 1:
-                names = True
-        elif names is not None and token == ")":
-            depth -= 1
-        elif names is not None and token == ":":
-            names = False
-        elif token == "," and depth == 0:
-            names = None
-        elif names and re.fullmatch(_IDENT, token):
-            bound[token] = f"@{len(bound)}"
-        name, dot, field = token.partition(".")
-        result.append(bound.get(name, name) + dot + field)
-    return " ".join(result)
+            and not _UNSAFE.search(text) and not re.search(r"\b(?:fun|sorryAx)\b|λ", text)
+            and re.fullmatch(r"[\w\s@.(),:{}\[\]⟨⟩∀→∧∨↔¬≠≤≥=<>+*/%'|-]+", text) is not None)
 
 
 def _positive_batteries(proof, rule_kind) -> bool:
@@ -358,6 +336,12 @@ def _positive_batteries(proof, rule_kind) -> bool:
 
     def data(arg):
         if isinstance(arg, list):
+            # A vector literal carries a size certificate in its final
+            # field. Only an explicit array and definitional rfl may fill it.
+            if len(arg) == 3 and arg[0] == "Vector.mk" and arg[2] == "rfl":
+                array = arg[1]
+                return (isinstance(array, list) and len(array) == 2 and array[0] == "Array.mk"
+                        and data(array[1]))
             # A binder can be passed as data but cannot be called as an
             # auxiliary function (which might produce a contradiction).
             return isinstance(arg[0], str) and arg[0] in _DATA and all(map(data, arg[1:]))
@@ -369,6 +353,8 @@ def _positive_batteries(proof, rule_kind) -> bool:
         return expr[0] == "hB" and all(map(data, expr[1:]))
 
     term = stack[0]
+    if rule_kind == "UNIV_SPECIALIZE" and term[:2] == ["@", "hB"]:
+        term = term[1:]
     if not term:
         return False
     if rule_kind in ("UNIV_SPECIALIZE", "GUARD_DROP"):
@@ -390,24 +376,147 @@ def _positive_batteries(proof, rule_kind) -> bool:
 _CHECKER = """
 open Lean Elab
 
+-- Inspect open binders in their own local context. P : Prop has domain
+-- Sort 0. In h : i < n the *type* of the domain is Sort 0, not the domain.
+def extendBinder (ctx : LocalContext) (d : Expr) : LocalContext × Expr :=
+  let n := Name.mkSimple s!"_b{ctx.numIndices}"
+  (ctx.mkLocalDecl ⟨n⟩ n d, mkFVar ⟨n⟩)
+
+partial def positiveExpr (env : Environment) (ctx : LocalContext) (guard : Bool)
+    (e : Expr) : Bool := Id.run do
+  match e with
+  | .forallE _ d b _ | .lam _ d b _ =>
+    let .ok dom := Kernel.whnf env ctx d | return false
+    if dom.isProp then return false
+    let (next, x) := extendBinder ctx d
+    return positiveExpr env ctx true d && positiveExpr env next guard (b.instantiate1 x)
+  | .sort l => return !l.isZero
+  | .const n _ =>
+    return ![`False, `Empty, `PEmpty].contains n && (guard || ![`Not, `Ne].contains n)
+  | .app f a => return positiveExpr env ctx guard f && positiveExpr env ctx guard a
+  | .proj _ _ a | .mdata _ a => return positiveExpr env ctx guard a
+  | .fvar _ | .lit _ => return true
+  | _ => return false
+
+def defEqAt (env : Environment) (ctx : LocalContext) (a b : Expr) : Bool :=
+  (Kernel.isDefEq env ctx a b).toOption == some true
+
+def trivialGuard (env : Environment) (ctx : LocalContext) (p : Expr) : Bool :=
+  p.isConstOf `True || (match p.eq? with
+    | some (_, a, b) => defEqAt env ctx a b
+    | none => false)
+
+-- For n+1 use the original argument only if the kernel agrees that this
+-- really is succ n. Never serialize a partially unfolded Nat recursor.
+def predArg? (env : Environment) (ctx : LocalContext) (e : Expr) : Option Expr := Id.run do
+  if e.isAppOfArity `Nat.succ 1 then return some e.appArg!
+  if e.isAppOfArity `HAdd.hAdd 6 || e.isAppOfArity `Nat.add 2 then
+    let a := e.appFn!.appArg!
+    if defEqAt env ctx e (mkApp (mkConst `Nat.succ) a) then return some a
+  return none
+
+-- Strip only provably reversible outer structure. Opening and reabstracting
+-- retains de Bruijn indices even for nested dependent binders.
+partial def unwrap (env : Environment) (ctx : LocalContext) (e : Expr) : Expr := Id.run do
+  if let .forallE n d b bi := e then
+    let (next, x) := extendBinder ctx d
+    let body := unwrap env next (b.instantiate1 x)
+    if !(x.occurs body) then
+      if trivialGuard env ctx d then return body
+      if let .ok sort := Kernel.check env ctx d then
+        if sort.isProp && ctx.any (fun decl => defEqAt env ctx decl.type d) then return body
+    return .forallE n d (body.abstract #[x]) bi
+  if e.isAppOfArity `And 2 then
+    let a := unwrap env ctx (e.getArg! 0)
+    let b := unwrap env ctx (e.getArg! 1)
+    if trivialGuard env ctx a then return b
+    if trivialGuard env ctx b || defEqAt env ctx a b then return a
+    return mkApp2 (mkConst `And) a b
+  if let some (ty, lhs, rhs) := e.eq? then
+    if ty.isConstOf `Nat then
+      let some a := predArg? env ctx lhs | return e
+      let some b := predArg? env ctx rhs | return e
+      return unwrap env ctx (mkApp2 e.appFn!.appFn! a b)
+  return e
+
+partial def alphaNames (e : Expr) (depth : Nat := 0) : Expr :=
+  let n := Name.mkSimple s!"_b{depth}"
+  match e with
+  | .forallE _ d b _ => .forallE n (alphaNames d depth) (alphaNames b (depth+1)) .default
+  | .lam _ d b _ => .lam n (alphaNames d depth) (alphaNames b (depth+1)) .default
+  | .app f a => .app (alphaNames f depth) (alphaNames a depth)
+  | .proj s i a => .proj s i (alphaNames a depth)
+  | _ => e
+
+-- The only permitted congruences forget information. In particular lifting
+-- equality through succ, cons, reverse or an injective projection is a wrapper.
+def positiveSpine (env : Environment) (rule : String) (value : Expr) : Bool := Id.run do
+  let .lam _ d body _ := stripLets value | return false
+  let (initial, hB) := extendBinder {} d
+  let mut ctx := initial
+  let mut t := body.instantiate1 hB
+  let mut ignoredGuard := false
+  while t.isLambda do
+    let .ok ty := Kernel.check env ctx t.bindingDomain! | return false
+    ignoredGuard := ty.isProp && !t.bindingBody!.hasLooseBVar 0 &&
+      !trivialGuard env ctx t.bindingDomain!
+    let (next, x) := extendBinder ctx t.bindingDomain!
+    ctx := next
+    t := t.bindingBody!.instantiate1 x
+  if rule == "GUARD_DROP" && !ignoredGuard then return false
+  let direct := rule == "GUARD_DROP" || rule == "UNIV_SPECIALIZE"
+  if !direct && !t.isApp then return false
+  let leaf := if direct then t else t.appArg!
+  if rule == "CONGR_ARG" then
+    unless t.isAppOfArity `congrArg 6 do return false
+    let some f := t.appFn!.appArg!.getAppFn.constName? | return false
+    unless [`Nat.pred, `List.length, `Batteries.AssocList.length].contains f do return false
+  let h := if leaf.isAppOf `Eq.symm then leaf.appArg! else leaf
+  unless h.getAppFn == hB do return false
+  if rule == "UNIV_SPECIALIZE" then
+    let mut target := d
+    let mut used : Array Expr := #[]
+    let mut specialized := false
+    for arg in h.getAppArgs do
+      let .forallE _ _ b _ := target | return false
+      if !arg.isFVar || used.contains arg then
+        if !b.hasLooseBVar 0 then return false
+        specialized := true
+      used := used.push arg
+      target := b.instantiate1 arg
+    unless specialized do return false
+  return true
+
 def verifyRequest (env : Environment) (state : Command.State) (banned : NameSet)
-    (excluded : TypeIndex) (source : String) (positive : Bool) : IO Bool := do
+    (excluded : TypeIndex) (source : String) (mode : String) : IO String := do
   let ctx := Parser.mkInputContext source "<stdin>"
   let (_, ps, messages) ← Parser.parseHeader ctx
-  if messages.hasErrors then return false
+  if messages.hasErrors then return "REJECT"
   let s ← IO.processCommands ctx ps state
-  if s.commandState.messages.hasErrors then return false
+  if s.commandState.messages.hasErrors then return "REJECT"
   let checked := s.commandState.env
-  let some ci := checked.find? `Submitted | return false
-  if positive then
-    let .forallE _ target source _ := ci.type | return false
-    let .ok ty := Kernel.check env {} target | return false
-    if !ty.isProp || (← equivalent env target source) then return false
+  let some ci := checked.find? `Submitted | return "REJECT"
+  if mode == "canonical" then
+    let .forallE _ prop _ _ := ci.type | return "REJECT"
+    let .ok ty := Kernel.check env {} prop | return "REJECT"
+    unless ty.isProp do return "REJECT"
+    let (_, clean) := canonicalType ci.levelParams prop
+    let normal := alphaNames (unwrap env {} clean)
+    return "EXPR " ++ (toJson ((reprPrec normal 0).pretty 1000000)).compress
+  if mode != "check" then
+    let .forallE _ target src _ := stripLets ci.type | return "REJECT"
+    for p in [target, src] do
+      let .ok ty := Kernel.check env {} p | return "REJECT"
+      unless ty.isProp && positiveExpr env {} false p do return "REJECT"
+    if (← equivalent env target src) || (← equivalent env (unwrap env {} target) (unwrap env {} src)) then
+      return "REJECT"
+    let some proof := ci.value? (allowOpaque := true) | return "REJECT"
+    unless positiveSpine env mode proof do return "REJECT"
   for name in [`Submitted, `Replayed] do
     match ← closure checked banned excluded {} name with
-    | .error _ => return false
+    | .error _ => return "REJECT"
     | .ok _ => pure ()
-  return true
+  return "PASS"
 
 unsafe def main (args : List String) : IO Unit := do
   let header ← IO.FS.readFile "Header.lean"
@@ -431,10 +540,9 @@ unsafe def main (args : List String) : IO Unit := do
     let line ← input.getLine
     if line.isEmpty then return
     let .ok json := Json.parse line | throw (IO.userError "bad request")
-    let .ok (positive, source) := fromJson? (α := Bool × String) json
+    let .ok (mode, source) := fromJson? (α := String × String) json
       | throw (IO.userError "bad term")
-    let ok ← verifyRequest env state banned excluded source positive
-    out.putStrLn (if ok then "PASS" else "REJECT")
+    out.putStrLn (← verifyRequest env state banned excluded source mode)
     out.flush
 """
 
@@ -486,10 +594,12 @@ def _family_worker(release, module):
                    "--", "/bin/sh", "-ec", build, "check", *sorted(_exposed_m0_targets()))
         with subprocess.Popen(command, env={}, start_new_session=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=errors) as worker:
-            def response(choices, timeout):
+            def response(choices, timeout, *, canonical=False):
                 if not select.select([worker.stdout], [], [], timeout)[0]:
                     raise RuntimeError("Lean check timed out")
                 line = worker.stdout.readline().strip()
+                if canonical and line.startswith(b"EXPR "):
+                    return json.loads(line[5:])
                 if line not in choices:
                     errors.seek(0)
                     raise RuntimeError(f"Batteries driver failed: {line!r} {errors.read(1024)!r}")
@@ -498,6 +608,9 @@ def _family_worker(release, module):
             def check(source):
                 worker.stdin.write(json.dumps(source, ensure_ascii=False).encode() + b"\n")
                 worker.stdin.flush()
+                if source[0] == "canonical":
+                    result = response((b"REJECT",), lean.WALL_CAP, canonical=True)
+                    return None if result == b"REJECT" else result
                 return response((b"PASS", b"REJECT"), lean.WALL_CAP) == b"PASS"
 
             try:
@@ -524,37 +637,82 @@ class _BatteriesSession:
         self._workers = {}
         self._results = {}
 
-    def check(self, imports, statement, proof, *, positive=False):
-        if not _proper_imports(imports) or not all(type(s) is str and _term(s) for s in (statement, proof)):
-            return False
+    def _worker(self, imports):
         module = next((m for m in imports if m != "Init"), "Init")
         if module not in self._workers:
             self._workers[module] = self._stack.enter_context(_family_worker(self._release, module))
-        key = module, statement, proof, positive
+        return self._workers[module]
+
+    def prepare(self):
+        """Pin and start the five solution-free workers before reservation."""
+        for module in BATTERIES_IMPORTS:
+            if not self.check((module,), "True", "True.intro"):
+                raise ValueError("proper-import worker failed readiness check")
+
+    def canonical(self, imports, statement):
+        """Serialize a kernel-checked Prop, without a proof or search attempt."""
+        if not _proper_imports(imports) or type(statement) is not str or not _term(statement):
+            return None
+        key = imports, statement
+        if key not in self._results:
+            # Keep the expression in the type. A definition body may lift a
+            # literal's size proof into a fresh, request-local declaration.
+            source = f"theorem Submitted (_ : (\n{statement}\n)) : True := True.intro\n"
+            self._results[key] = self._worker(imports)(("canonical", source))
+        return self._results[key]
+
+    def check(self, imports, statement, proof, *, positive=False):
+        if not _proper_imports(imports) or not all(type(s) is str and _term(s) for s in (statement, proof)):
+            return False
+        if positive and positive not in BATTERIES_RULES:
+            return False
+        key = imports, statement, proof, positive
         if key not in self._results:
             source = (f"theorem Submitted : ({statement}) := (\n{proof}\n)\n"
                       f"theorem Replayed : ({statement}) := @Submitted\n")
-            self._results[key] = self._workers[module]((positive, source))
+            self._results[key] = self._worker(imports)((positive or "check", source))
         return self._results[key]
 
 
 _ACTIVE = ContextVar("batteries_session", default=None)
 
 
+def _qualify():
+    lean._check_pins()
+    if not lean._isolation()["passed"]:
+        raise ValueError("unqualified Lean or bubblewrap")
+
+
+def canonical_batteries_claim(statement: str, imports=None) -> str:
+    """Elaborate against the pinned session, or standalone Init for core claims."""
+    session = _ACTIVE.get()
+    if session is None:
+        if imports and imports != ("Init",):
+            raise ValueError("canonical Batteries claims require a verified archive")
+        _qualify()
+        with ExitStack() as stack:
+            result = _BatteriesSession(stack, None, None).canonical(("Init",), statement)
+    else:
+        choices = (imports,) if imports is not None else ((m,) for m in dict.fromkeys(
+            (*session._workers, *BATTERIES_IMPORTS)))
+        result = next((s for modules in choices if (s := session.canonical(modules, statement))), None)
+    if not result:
+        raise ValueError("unable to elaborate proposition in proper imports")
+    return result
+
+
 @contextmanager
 def batteries_session(archive):
     """Use verified bytes and family-private tmpfs snapshots for one run."""
     archive = Path(archive).resolve()
-    data = archive.read_bytes()
-    if sha256(data).hexdigest() != BATTERIES_SHA256:
-        raise ValueError("unexpected Batteries archive")
     active = _ACTIVE.get()
     if active is not None and active.archive == archive:
         yield active
         return
-    lean._check_pins()
-    if not lean._isolation()["passed"]:
-        raise ValueError("unqualified Lean or bubblewrap")
+    data = archive.read_bytes()
+    if sha256(data).hexdigest() != BATTERIES_SHA256:
+        raise ValueError("unexpected Batteries archive")
+    _qualify()
     with zipfile.ZipFile(io.BytesIO(data)) as release, ExitStack() as stack:
         session = _BatteriesSession(stack, archive, release)
         token = _ACTIVE.set(session)
@@ -594,9 +752,8 @@ class BatteriesPositiveMap:
 
     def verify(self, archive) -> bool:
         return (_batteries_prop(self.source) and _batteries_prop(self.target)
-                and canonical_batteries_claim(self.source) != canonical_batteries_claim(self.target)
                 and _positive_batteries(self.proof, self.rule_kind)
-                and _kernel_check(archive, self.imports, self.implication, self.proof, positive=True))
+                and _kernel_check(archive, self.imports, self.implication, self.proof, positive=self.rule_kind))
 
 
 def batteries_source_refutation(imports, source, witness, context_digest, archive) -> VerifierReceipt | None:
@@ -606,6 +763,12 @@ def batteries_source_refutation(imports, source, witness, context_digest, archiv
         return None
     digest = canonical_semantic_hash((BATTERIES_SHA256, imports, source, witness, context_digest))
     return VerifierReceipt(digest, claim_id(source), context_digest, S.T_MINUS_C0, verified=True)
+
+
+def _contravariant_application(mapping, witness):
+    a, b = mapping.source, mapping.target
+    return (f"(fun refute hB => refute (({mapping.proof} : {mapping.implication}) hB)"
+            f" : ¬ ({a}) → ¬ ({b})) ({witness} : ¬ ({a}))")
 
 
 def batteries_target_exclusion(mapping, state, witness_id, witness, archive) -> VerifierReceipt | None:
@@ -625,8 +788,7 @@ def batteries_target_exclusion(mapping, state, witness_id, witness, archive) -> 
     receipt = batteries_source_refutation(mapping.imports, a, witness, source.context_digest, archive)
     if receipt is None or source.receipt != receipt:
         return None
-    application = (f"(fun refute hB => refute (({mapping.proof} : {mapping.implication}) hB)"
-                   f" : ¬ ({a}) → ¬ ({b})) ({witness} : ¬ ({a}))")
+    application = _contravariant_application(mapping, witness)
     if not _kernel_check(archive, mapping.imports, f"¬ ({b})", application):
         return None
     return VerifierReceipt(

@@ -14,13 +14,15 @@ from dataclasses import asdict
 from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
+from io import BytesIO
 from itertools import count
 from pathlib import Path
+from zipfile import ZipFile
 
 from ..core.betting import alpha_spend
 from . import CostPlan
 from .authority import CoherentFinitePopulationDesign
-from .k0_admission import prospective_crossing_power
+from .k0_admission import _exposed_m0_targets, prospective_crossing_power
 from .k0_catalog import ARENA_A_SOURCES, ARENA_B_CLASSES, BATTERIES_REPO, PERMANENT_EXCLUSIONS
 
 
@@ -50,6 +52,8 @@ _P = Fraction(1, 10)
 _STAKE = Fraction(40, 9)
 _CASES = range(1, 21)
 _PREDICTOR = "frozen zero predictor, binary absolute loss"
+_FINITE_COUNTS = {1: 11, 0: 9}
+_POPULATION_SIZE = sum(_FINITE_COUNTS.values())
 _LAWS = {
     "deterministic": {Fraction(5, 14): Fraction(1)},
     "stochastic": {1: Fraction(11, 20), 0: Fraction(9, 20)},
@@ -66,23 +70,64 @@ def _digest(value):
     return sha256(canonical_json(value)).hexdigest()
 
 
-def _population(j):
-    # A prospective binary design alternative with the same mean as the
-    # stochastic law. These are design blocks, never measured outcomes.
-    ids = tuple(f"design:{j}:{i}" for i in range(22))
-    return CoherentFinitePopulationDesign(
-        raw_blocks=ids, unavailable_blocks=(ids[0], ids[-1]), null_p=_P,
-        predictor_digest=_digest(_PREDICTOR),
-        rng_tape=_digest(["k0-3", "without-replacement", j]),
-        committed_losses={key: int(i < 11) for i, key in enumerate(ids[1:-1])},
-    )
+def _schedules(arena, cap):
+    """Reserve each statistical case its own screened project/split stream.
+
+    The pinned parsers remove unavailable observations before reporting split
+    rows. Each retained record is a distinct measurement (a complete window
+    for Fan, a cycle for Hydraulic). Beijing uses a 48-hour span and Electricity
+    a two-day span. In each, stable sorting by physical unit then parser index
+    gives increasing dates within a unit. Taking every second record therefore
+    separates spans even across gaps. CAMELS already strides seven days.
+    """
+    bundles = sorted((b for b in arena["base_bundles"] if b["stratum"] == "S-"),
+                     key=lambda b: b["j"])
+    if [b["j"] for b in bundles] != list(_CASES):
+        raise ValueError("expected exactly one statistical bundle per allocation")
+    owners = Counter((b["group"], b["split"]) for b in bundles)
+    schedules = []
+    for bundle in bundles:
+        rank, split = bundle["group"], bundle["split"]
+        source = arena["sources"][rank]
+        summary = source["splits"][split]
+        rows = summary["rows"]
+        stride = 2 if rank in {"7", "R1"} else 1
+        available = (rows + stride - 1) // stride
+        valid = (split in {"D1", "D2", "Eval"} and source["bundles"][bundle["client"]] == split
+                 and owners[rank, split] == 1 and summary["groups"] > 0
+                 and rows == summary["core"] + summary["challenge"])
+        stream = dict(project_rank=rank, split=split, table_sha256=source["table_sha256"],
+                      screened_rows=rows, stride=stride, first_ordinal=0,
+                      order="unit_id, parser index" if stride == 2 else "parser index",
+                      eligibility="post-exclusion available measurements, confirmation only")
+        stream_id = _digest(stream)
+        block_ids = [f"{stream_id}:{i * stride}"
+                     for i in range(min(available, max(cap, _POPULATION_SIZE)))]
+        schedules.append(dict(j=bundle["j"], project_rank=rank, split=split,
+                              bundle_id=bundle["id"], client_id=bundle["client"],
+                              confirmation_stream=stream, block_ids=block_ids,
+                              eligible_blocks_available=available if valid else 0,
+                              N_eligible=_POPULATION_SIZE))
+    return schedules
 
 
-def _designs():
+def _designs(schedules):
     rows = []
-    for j in _CASES:
-        design = _population(j)
-        rows.append(dict(j=j, predictor_digest=design.predictor_digest, rng_tape=design.rng_tape,
+    for schedule in schedules:
+        j = schedule["j"]
+        if schedule["eligible_blocks_available"] < _POPULATION_SIZE:
+            # Never fabricate extra blocks or shuffle an infeasible population.
+            rows.append(dict(j=j, bundle_id=schedule["bundle_id"], status="HOLD"))
+            continue
+        ids = tuple(schedule["block_ids"][:_POPULATION_SIZE])
+        design = CoherentFinitePopulationDesign(
+            raw_blocks=ids, null_p=_P, predictor_digest=_digest(_PREDICTOR),
+            rng_tape=_digest(["k0-3", "without-replacement", j, schedule["bundle_id"]]),
+            # The losses specify the prospective alternative, never observed outcomes.
+            committed_losses={key: int(i < _FINITE_COUNTS[1]) for i, key in enumerate(ids)},
+        )
+        rows.append(dict(j=j, bundle_id=schedule["bundle_id"],
+                         predictor_digest=design.predictor_digest, rng_tape=design.rng_tape,
                          raw_blocks=list(design.raw_blocks), N_eligible=design.N_eligible,
                          unavailable_blocks=list(design.unavailable_blocks),
                          eligible_blocks=list(design.eligible_blocks),
@@ -98,9 +143,7 @@ def _designs():
 def _power(name, j, plan):
     # Only immutable exact recursion results are shared between audits.
     if name == "finite_population":
-        design = _population(j)
-        counts = Counter(z for _, z in design.committed_losses)
-        kwargs = {"population": counts}
+        kwargs = {"population": _FINITE_COUNTS}
     else:
         kwargs = {"distribution": _LAWS[name]}
     return prospective_crossing_power(**kwargs, **asdict(plan), j=j, m_j=1, p=_P, stake=_STAKE)
@@ -113,16 +156,19 @@ def _check(row):
                 terminal_wealth=str(row.terminal_wealth) if row.terminal_wealth is not None else None)
 
 
-def _audit(plan, designs):
+def _audit(plan, designs, schedules):
     cases = []
-    for j in _CASES:
+    for schedule in schedules:
+        j = schedule["j"]
         checks = {name: _check(_power(name, j, plan)) for name in designs}
-        passed = all(c["status"] == "PASS" for c in checks.values())
+        feasible = schedule["eligible_blocks_available"] >= max(plan.max_probes, _POPULATION_SIZE)
+        passed = feasible and all(c["status"] == "PASS" for c in checks.values())
         alpha = alpha_spend(j, 1)
         means = {name: str(sum(z * mass for z, mass in law.items())) for name, law in _LAWS.items()}
-        design = _population(j)
-        means["finite_population"] = str(sum(z for _, z in design.committed_losses) / design.N_eligible)
-        cases.append(dict(j=j, m_j=1, p_j=str(_P), q_j=means, stake=str(_STAKE), alpha_j=str(alpha),
+        means["finite_population"] = str(Fraction(_FINITE_COUNTS[1], _POPULATION_SIZE))
+        cases.append(dict(schedule, block_ids=schedule["block_ids"][:plan.max_probes],
+                          required_probes=plan.max_probes, schedule_feasible=feasible,
+                          m_j=1, p_j=str(_P), q_j=means, stake=str(_STAKE), alpha_j=str(alpha),
                           threshold=int(1 / alpha), cost_plan=asdict(plan), checks=checks,
                           status="PASS" if passed else "HOLD"))
     passed = all(c["status"] == "PASS" for c in cases)
@@ -130,7 +176,8 @@ def _audit(plan, designs):
                 verdict="PASS" if passed else "HOLD")
 
 
-def compute_statistical_power_plan(cost_plan: CostPlan | None = None) -> dict:
+def compute_statistical_power_plan(cost_plan: CostPlan | None = None, *, arena_a=None,
+                                   root: Path | None = None) -> dict:
     """Audit the baseline and one shared cap. Passing requires every check.
 
     Crossing is monotone in the probe horizon and antitone in the threshold.
@@ -140,18 +187,23 @@ def compute_statistical_power_plan(cost_plan: CostPlan | None = None) -> dict:
     if cost_plan is not None and (type(cost_plan) is not CostPlan or cost_plan.fixed_cost != 1
                                   or cost_plan.probe_cost != 2):
         raise ValueError("expected the shared 1 + 2n cost schedule")
-    designs = _designs()
+    if arena_a is None:
+        arena_a, _ = _screenings(Path(root) if root is not None else _REPO / "workflow/stage0_k0")
+        _assign("A", arena_a)
     minima, previous = {}, {}
-    for name in designs:
-        horizons = (range(1, _population(20).N_eligible + 1)
+    for name in (*_LAWS, "finite_population"):
+        horizons = (range(1, _POPULATION_SIZE + 1)
                     if name == "finite_population" else count(1))
         n = next((i for i in horizons if _power(name, 20, CostPlan(1 + 2 * i)).status == "PASS"), None)
         minima[name] = n
         if n is not None:
             previous[name] = _check(_power(name, 20, CostPlan(1 + 2 * (n - 1))))
     minimum = None if None in minima.values() else CostPlan(1 + 2 * max(minima.values()))
-    baseline = _audit(CostPlan(), designs)
-    shared = _audit(cost_plan or minimum or CostPlan(), designs)
+    selected = cost_plan or minimum or CostPlan()
+    schedules = _schedules(arena_a, selected.max_probes)
+    designs = _designs(schedules)
+    baseline = _audit(CostPlan(), designs, schedules)
+    shared = _audit(selected, designs, schedules)
     return dict(designs=designs, minimum_probes=minima, previous_at_j20=previous,
                 minimum_cost_plan=asdict(minimum) if minimum is not None else None,
                 baseline=baseline, shared=shared, cost_plan=shared["cost_plan"],
@@ -227,11 +279,13 @@ def _assign(arena, panel):
     groups = order(panel["selected"], "group")
     pools = {
         g: {s: order([c for c, label in splits[g].items() if label == s], g, s)
-            for s in ("Cal", *slots)} for g in groups
+            for s in slots} for g in groups
     }
     base, natural, reserved = [], [], []
 
     def draw(g, s, kind):
+        if not pools[g][s]:
+            raise ValueError("insufficient disjoint client slots")
         client = pools[g][s].pop(0)
         item = dict(id=_digest([arena, g, s, client, kind]), group=g, client=client,
                     split=s, stream_kind=kind)
@@ -273,8 +327,13 @@ def _assign(arena, panel):
     for kind in ("impossible_twins", "resolvable_twins"):
         twins = []
         balanced = order(groups, kind)
+        used = Counter()
         for i in range(10):
-            group = balanced[i % len(groups)]
+            available = [g for g in balanced if any(pools[g].values())]
+            if not available:
+                raise ValueError("insufficient disjoint twin slots")
+            group = min(available, key=used.__getitem__)
+            used[group] += 1
             choices = [s for s, clients in pools[group].items() if clients]
             split = order(choices, group, kind, i)[0]
             pair = draw(group, split, "intervened")
@@ -284,32 +343,63 @@ def _assign(arena, panel):
         panel[kind] = twins
 
 
-def _build(root):
+def _git_snapshot(require_clean_git):
+    def git(*args):
+        return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=_REPO, text=True)
+
+    if require_clean_git and git("status", "--porcelain", "--untracked-files=no", "--",
+                                 "hegel_dual/", "docs/architecture/"):
+        raise ValueError("uncommitted tracked implementation or protocol changes")
+    head = git("rev-parse", "--verify", "HEAD").strip()
+    paths = git("ls-files", "-z", "--", "hegel_dual/").split("\0")
+    closure = {name: sha256((_REPO / name).read_bytes()).hexdigest()
+               for name in paths if name.endswith((".py", ".lean"))}
+    return head, closure
+
+
+def _build(root, *, require_clean_git=True):
     from .k0_3_census import enumerator_spec
 
+    if type(require_clean_git) is not bool or (
+            not require_clean_git and root.resolve() == (_REPO / "workflow/stage0_k0").resolve()):
+        raise ValueError("production panels require a clean revision")
+    head, closure = _git_snapshot(require_clean_git)
     a, b = _screenings(root)
+    with ZipFile(BytesIO(_pinned(root / b["archive"], b["archive_sha256"]))) as archive:
+        members = {}
+        for item in archive.infolist():
+            if item.is_dir():
+                continue
+            if item.filename in members:
+                raise ValueError("duplicate Batteries archive member")
+            members[item.filename] = sha256(archive.read(item)).hexdigest()
+    b["member_sha256"] = members
+    b["exposed_m0_targets"] = sorted(_exposed_m0_targets())
+    b["exposed_m0_targets_sha256"] = _digest(b["exposed_m0_targets"])
     for version, expected in _PROTOCOL.items():
         suffix = "PROTOCOL_V1" if version == "V1.0" else f"K0_ADDENDUM_{version}"
         _pinned(_REPO / "docs/architecture" / f"HEGEL_DUAL_STAGE0_{suffix}.md", expected)
-    code = {f.name: sha256(f.read_bytes()).hexdigest() for f in Path(__file__).parent.glob("*.py")}
+    code = {Path(name).name: digest for name, digest in closure.items()
+            if Path(name).parent == Path("hegel_dual/stage0")}
     for name, key in (("arena_a_parsers", "parser"), ("k0_admission", "admission"),
                       ("run_k0_2_arena_a", "runner")):
         if code[f"{name}.py"] != a[f"{key}_sha256"]:
             raise ValueError("K0-2 Arena A implementation changed")
-    head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"],
-                                   cwd=_REPO, text=True).strip()
     _assign("A", a)
     _assign("B", b)
-    audit = compute_statistical_power_plan()
+    audit = compute_statistical_power_plan(arena_a=a)
     enumerator = enumerator_spec()
     if enumerator["version"] != "k0-neutral-enum-v1" or enumerator["lock_file"] != LOCK_FILE:
         raise ValueError("invalid neutral enumerator protocol")
     payload = dict(protocol_version="v1.4", git_head=head, code_sha256=code,
+                   code_closure_sha256=closure,
                    protocol_sha256=dict(_PROTOCOL), inputs_sha256=dict(_INPUTS),
                    arena_a=a, arena_b=b, cost_plan=audit["cost_plan"], power_audit=audit,
                    power_audit_sha256=_digest(audit), enumerator_version=enumerator["version"],
                    enumerator=enumerator, one_shot_lock=LOCK_FILE)
     payload["manifest_sha256"] = _digest(payload)
+    if (head, closure) != _git_snapshot(require_clean_git):
+        raise ValueError("implementation changed during panel replay")
     return payload
 
 
@@ -323,14 +413,14 @@ def _publish(directory, name, value):
         os.fsync(output.fileno())
 
 
-def freeze_panel_manifest(root: Path) -> dict:
+def freeze_panel_manifest(root: Path, *, require_clean_git: bool = True) -> dict:
     """Freeze once beside the three verified K0-2 files. Never run a census."""
     root = Path(root)
     if any(os.path.lexists(root / f) for f in (MANIFEST_FILE, POWER_FILE, LOCK_FILE)):
         raise FileExistsError("panel, power audit or one-shot lock already exists")
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        manifest = _build(root)
+        manifest = _build(root, require_clean_git=require_clean_git)
         if not os.path.samestat(os.fstat(fd), root.lstat()):
             raise ValueError("panel directory replaced")
         _publish(fd, POWER_FILE, manifest["power_audit"])
@@ -341,12 +431,12 @@ def freeze_panel_manifest(root: Path) -> dict:
     return json.loads(canonical_json(manifest))
 
 
-def verify_panel_manifest(root: Path) -> dict:
+def verify_panel_manifest(root: Path, *, require_clean_git: bool = True) -> dict:
     """Rebuild from pinned inputs, rejecting even a self-consistently rehashed edit."""
     root = Path(root)
     serialized = (root / MANIFEST_FILE).read_bytes()
     audit = (root / POWER_FILE).read_bytes()
-    expected = _build(root)
+    expected = _build(root, require_clean_git=require_clean_git)
     if audit != canonical_json(expected["power_audit"]) or serialized != canonical_json(expected):
         raise ValueError("manifest or prospective power audit mismatch")
     return json.loads(serialized)

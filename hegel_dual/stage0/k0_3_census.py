@@ -7,11 +7,15 @@ No enumerator has access to policy state, statistical observations or solutions.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
-import subprocess
+import sys
+import tempfile
 from collections import Counter, defaultdict
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
+from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
 from itertools import permutations
@@ -19,14 +23,16 @@ from pathlib import Path
 
 from ..core.schema import (
     ClaimRecord, ContextRecord, CoreState, EvidenceRecord, EvidenceStatus,
-    canonical_semantic_hash,
+    canonical_semantic_hash, semantic,
 )
 from . import k0_3_manifest as panel
 from . import structural_maps as maps
 from .arena_a_parsers import parse_arena_a
-from .k0_admission import _file_digest, _table_hash
+from .k0_admission import _BUILD, _file_digest, _stage_sources, _table_hash
+from .k0_catalog import ARENA_B_CLASSES
 
 
+DEFAULT_CENSUS_CUSTODY_DIR = Path.home() / ".config/hegel_dual/stage0_k0_custody"
 REPORT_FILE = "k0_3_census_report.json"
 AUDITOR_FILE = "k0_3_census_auditor_log.jsonl"
 _ROOT = Path(__file__).resolve().parents[2] / "workflow/stage0_k0"
@@ -43,47 +49,14 @@ _GRID = {
     "5": ("batch", "Batch", "1", (3, 6, 9)),
     "6": ("pctid", "pctid", "%", (25, 50, 75)),
     "7": ("month", "Month", "1", (3, 6, 9)),
-    "8": ("catchment_area", "area", "km²", (10, 100, 1000)),
-    "R1": ("load_lag", "Load_kW_lag_1d", "kW", (10, 100, 1000)),
+    "8": ("month", "Date", "1", (3, 6, 9)),
+    "R1": ("month", "Timestamp", "1", (3, 6, 9)),
 }
+_UNIT_CONVERSIONS = {"V": ("mV", 1000), "day": ("hour", 24), "%": ("‰", 10)}
 
 
-@dataclass(frozen=True)
-class _View:
-    """Ground projection of a receiver in a screened public theorem type."""
-
-    module: str
-    carrier: str
-    observation: str
-    empty: str
-    step: str
-    case_depth: int = _DEPTH
-
-    def terms(self):
-        # Constructor search starts at the base case, including bounded indices.
-        value = self.empty
-        for i in range(_DEPTH + 1):
-            yield f"({value} : {self.carrier})"
-            value = self.step.format(prev=f"({value} : {self.carrier})", i=i, succ=i + 1)
-
-
-# Erase parameters to Nat, retain the receiver type and project the indexing
-# or cardinality subgoal. A declaration can only use its own namespace's view.
-_VIEWS = {
-    "Vector": _View("Batteries.Data.Vector.Basic", "Vector Nat 2", "x.toList.headD 0",
-                    "⟨Array.mk [0, 0], rfl⟩", "⟨Array.mk [{succ}, {i}], rfl⟩"),
-    "Batteries.AssocList": _View("Batteries.Data.AssocList.Basic", "Batteries.AssocList Nat Nat",
-                                 "x.length", ".nil", ".cons {i} {i} {prev}"),
-    "RBTree.RBNode": _View("Batteries.Recycling.RBTree.Basic", "RBTree.RBNode Nat",
-                           "x.toList.length", ".nil", ".node .black {prev} {i} .nil"),
-    "RBTree.RBSet": _View("Batteries.Recycling.RBTree.Basic", "RBTree.RBSet Nat compare",
-                          "x.toList.length", "RBTree.RBSet.empty", "RBTree.RBSet.single {i}", 1),
-    "RBTree.RBMap": _View("Batteries.Recycling.RBTree.Basic", "RBTree.RBMap Nat Nat compare",
-                          "x.toList.length", "RBTree.RBMap.empty", "RBTree.RBMap.single {i} {i}", 1),
-    "Fin": _View("Batteries.Data.Fin.Basic", "Fin 4", "x.val", "⟨0, by decide⟩", "⟨{succ}, by decide⟩"),
-    "List": _View("Batteries.Data.List.Basic", "List Nat", "x.length", "[]", "{i} :: {prev}"),
-}
-_PROVERS = ("rfl", "exact Nat.zero_le _", "decide")
+_PROPER = {family.candidates[0].module: module
+           for family, module in zip(ARENA_B_CLASSES, maps.BATTERIES_IMPORTS, strict=True)}
 
 
 def enumerator_spec():
@@ -92,20 +65,22 @@ def enumerator_spec():
         version=_VERSION, lock_file=panel.LOCK_FILE,
         order="unmodified before intervened, then frozen bundle order, ordered pairs, grid order",
         isolation="same project/family, split and stream, distinct client IDs, exclude twins and reserved Eval",
-        normalization="exact effective domain and SI scale or tokenized alpha-normal prenex Lean",
-        deduplication="ordered canonical claim IDs across clients, folds and copies, also collapse repeated grid guards",
+        normalization="effective domain and unit scale, or elaborated let-free alpha-normal Lean Expr",
+        deduplication="ordered canonical claim IDs across clients, folds and copies",
         arena_a=dict(grid={k: [f, c, u, list(xs)] for k, (f, c, u, xs) in _GRID.items()},
+                     unit_conversions={k: list(v) for k, v in _UNIT_CONVERSIONS.items()},
                      rules=["SCOPE_RESTRICTION", "DOMAIN_INCLUSION", "DIMENSIONAL_UNIT_IDENTITY"],
-                     contracts="x >= cut and x <= cut on lower and upper half vs full input support",
-                     max_distinct_inputs_per_client=_MAX_INPUTS, input_order="available in canonical parser order",
+                     contracts="x >= cut and x <= cut on lower and upper half vs full client support",
+                     max_distinct_inputs_per_client=_MAX_INPUTS, input_order="ascending distinct available values",
                      transition="affine to affine plus hinge at the middle breakpoint on reserved Eval"),
-        arena_b=dict(views={k: asdict(v) for k, v in _VIEWS.items()}, depth=_DEPTH,
-                     rules=list(maps.BATTERIES_RULES), proof_attempts=list(_PROVERS),
-                     counterexample_attempts=_DEPTH + 1, imports=list(maps.BATTERIES_IMPORTS),
-                     subgoals="drop the receiver guard of a checked constructor equation, then weaken equality to order",
-                     transition="unguarded to guarded observation congruence on reserved Eval"),
-        minima=dict(opportunities_total=10, distinct_groups=3, unmodified_groups=2,
-                    unmodified_opportunities=2, transition_candidates=1),
+        arena_b=dict(depth=_DEPTH, rules=list(maps.BATTERIES_RULES), imports=_PROPER,
+                     subgoals=["DROP_HYP", "SPECIALIZE_GOAL", "CONJ_OR_EQ"],
+                     order="authenticated binder order, ground specializations, relation projections",
+                     search="specialize each side at the singleton case, try base and next constructor on A only",
+                     counterexample_attempts=2, map_attempts="all independent matching universal commitments",
+                     transition="guarded congruence of an actual argument or result type on reserved Eval"),
+        minima=dict(opportunities_total=10, distinct_groups=3, unmodified_opportunities=2,
+                    transition_candidates=1),
     )
 
 
@@ -126,16 +101,9 @@ def _clients(arena):
                           item["id"], item.get("challenge_receipt"))
 
 
-def _partitions(arena):
-    groups = defaultdict(list)
-    for c in _clients(arena):
-        groups[c.group, c.split, c.stream_kind].append(c)
-    return groups
-
-
-def canonical_claim_id(claim):
+def canonical_claim_id(claim, imports=None):
     if isinstance(claim, str):
-        claim = maps.canonical_batteries_claim(claim)
+        claim = maps.canonical_batteries_claim(claim, imports)
     return maps.claim_id(claim)
 
 
@@ -143,10 +111,14 @@ def canonical_claim_id(claim):
 class _Candidate:
     origin: _Origin
     claim: maps.ArenaAClaim | str
+    derivation_rule: str | None = None
+    theorem_type_digest: str | None = None
+    trace: tuple = ()
     key: str = field(init=False)
 
     def __post_init__(self):
-        object.__setattr__(self, "key", canonical_claim_id(self.claim))
+        imports = (_PROPER[self.origin.group],) if isinstance(self.claim, str) else None
+        object.__setattr__(self, "key", canonical_claim_id(self.claim, imports))
 
 
 @dataclass(frozen=True)
@@ -154,18 +126,19 @@ class _Proposal:
     source: _Candidate
     target: _Candidate
     rule: str
-    # The same physical contract on a new fold must not earn fresh credit.
-    template: tuple
+    proof: str | None = None
 
 
-def _commit(proposals):
-    """Materialize and seal the whole ordered inventory before witness search."""
-    plans = tuple(proposals)
-    digest = canonical_semantic_hash(plans)
-    for index, plan in enumerate(plans):
+def _commit(proposals, digest=None):
+    """Only independently originated claims from the same partition can meet."""
+    if digest is None:
+        proposals = tuple(proposals)
+        digest = canonical_semantic_hash(proposals)
+    for index, plan in enumerate(proposals):
         a, b = plan.source.origin, plan.target.origin
         if (a.client != b.client and (a.group, a.split, a.stream_kind) ==
-                (b.group, b.split, b.stream_kind) and plan.source.key != plan.target.key):
+                (b.group, b.split, b.stream_kind) and a.split in ("D1", "D2", "Eval")
+                and (plan.source.key != plan.target.key or plan.rule == "DIMENSIONAL_UNIT_IDENTITY")):
             yield plan, digest, index
 
 
@@ -179,27 +152,27 @@ def _state(source, target, receipt):
     return CoreState(claims, (ContextRecord("panel", receipt.context_digest),), (evidence,))
 
 
-def _record(plan, commitment, index, witness, exclusion):
+def _attempt(plan, commitment, index, **details):
     a, b = plan.source.origin, plan.target.origin
-    if (not exclusion or exclusion.status != EvidenceStatus.T_MINUS_C0
-            or not exclusion.verified or not exclusion.entailment_checked or not exclusion.neg_rechecked
-            or exclusion.claim_id != maps.claim_id(plan.target.claim)):
-        raise ValueError("unverified contravariant application")
-    record = dict(source_claim_id=plan.source.key, target_claim_id=plan.target.key,
-                source_client=a.client, target_client=b.client, group=a.group,
-                source_bundle=a.bundle_id, target_bundle=b.bundle_id, split=a.split,
-                stream_kind=a.stream_kind, rule_kind=plan.rule, map_verified=True,
-                exclusion_verified=True, proof_or_witness_digest=canonical_semantic_hash((witness, exclusion)),
-                commitment_sha256=commitment, order=index)
-    if plan.rule == "EQ_TO_LE":
-        view, k, _ = plan.template
-        record.update(source_type_receipt=a.challenge_receipt, target_type_receipt=b.challenge_receipt,
-                      constructor_case=k, receiver=view.carrier, observation=view.observation)
-    return record
+    return dict(source_claim_id=plan.source.key, target_claim_id=plan.target.key,
+                source_claim=plan.source.claim, target_claim=plan.target.claim,
+                source_origin=a, target_origin=b, source_client=a.client, target_client=b.client,
+                group=a.group, source_bundle=a.bundle_id, target_bundle=b.bundle_id, split=a.split,
+                stream_kind=a.stream_kind, rule_kind=plan.rule, proof=plan.proof,
+                commitment_sha256=commitment, order=index, **details)
+
+
+@dataclass(frozen=True, slots=True)
+class _Projection:
+    project_rank: str
+    client_id: str
+    split: str
+    stream_kind: str
+    client_own_sorted_input_domain: tuple[Fraction, ...]
 
 
 def _inputs(root, rank, source, clients):
-    """Replay the pinned full table while retaining only authorized inputs."""
+    """Custodian replay only. Release no rows or projections until the hash matches."""
     name, column, _, _ = _GRID[rank]
     if name not in maps._INPUTS:
         raise ValueError("unauthorized physical input")
@@ -207,220 +180,635 @@ def _inputs(root, rank, source, clients):
     for asset in source["assets"]:
         path = root / Path(asset["path"]).relative_to("workflow/stage0_k0")
         receipt = asset["receipt"]
-        if path.stat().st_size != receipt["bytes"] or _file_digest(path) != receipt["sha256"]:
+        if (not path.is_file() or path.stat().st_size != receipt["bytes"]
+                or _file_digest(path) != receipt["sha256"]):
             raise ValueError("raw archive mismatch")
         assets[receipt["url"]] = path
-    selected = {c.client: {} for c in clients}
+    selected = {c.client: set() for c in clients}
     counts = Counter()
 
     def visit(row):
         counts[row.group_id] += 1
-        values = selected.get(row.group_id)
-        if row.available and values is not None and len(values) < _MAX_INPUTS:
-            values[Fraction(str(row.fields[column]))] = None
+        if row.available and row.group_id in selected:
+            selected[row.group_id].add(row.fields[column])
 
     rows = parse_arena_a(rank, assets)["measurements"]
     if (_table_hash(rows, visit) != source["table_sha256"] or counts.total() != source["rows"]
             or set(counts) != source["bundles"].keys() or not all(selected.values())):
         raise ValueError("canonical table or group mismatch")
-    return {k: tuple(v) for k, v in selected.items()}
+
+    def coordinate(raw):
+        if column in ("Date", "Timestamp"):
+            return Fraction(datetime.fromisoformat(raw).month)
+        return Fraction(str(raw))
+
+    return {k: tuple(sorted({coordinate(x) for x in values})[:_MAX_INPUTS])
+            for k, values in selected.items()}
 
 
-def _physical_plans(rank, clients, values):
-    field, _, unit, cuts = _GRID[rank]
-    domain = tuple(sorted({x for c in clients for x in values[c.client]}))
+def _replay_a(root, arena):
+    """Verify the complete panel and retain immutable covariates for both phases."""
+    clients = list(_clients(arena))
+    clients.extend(_Origin(c["group"], c["split"], c["client"], "reserved", c["id"])
+                   for c in arena["transition_clients"])
+    inputs = {}
+    for rank in arena["selected"]:
+        source = arena["sources"][rank]
+        group = [c for c in clients if c.group == rank]
+        if any(c.split not in ("D1", "D2", "Eval") or source["bundles"][c.client] != c.split
+               for c in group):
+            raise ValueError("ineligible physical client")
+        inputs[rank] = _inputs(root, rank, source, group)
+    return tuple(_Projection(c.group, c.client, c.split, c.stream_kind, inputs[c.group][c.client])
+                 for c in clients)
+
+
+def _physical_claims(projection):
+    """The entire blind grid for one client, including unpaired candidates."""
+    name, _, unit, cuts = _GRID[projection.project_rank]
+    domain = projection.client_own_sorted_input_domain
     mid = cuts[1]
-    # Each client independently emits *both* the local and universal contracts.
-    # The order is fixed even if a client never produces any negative evidence.
-    inventories = {}
-    for c in clients:
-        grid = {}
-        for limit in cuts:
-            for sign in (1, -1):
-                whole = maps.ArenaAClaim(field, domain, unit, sign, 0, sign * limit)
-                low = maps.ArenaAClaim(field, domain, unit, sign, 0, sign * limit, (domain[0], mid))
-                high = maps.ArenaAClaim(field, tuple(x for x in domain if x >= mid),
-                                        unit, sign, 0, sign * limit)
-                for kind, part in (("SCOPE_RESTRICTION", low), ("DOMAIN_INCLUSION", high)):
-                    if part.valid():
-                        grid[limit, sign, kind] = _Candidate(c, part), _Candidate(c, whole)
-        inventories[c] = grid
-    for a, b in permutations(clients, 2):
-        for key, (part, _) in inventories[a].items():
-            yield _Proposal(part, inventories[b][key][1], key[-1], (rank, *key))
+    guards = [None]
+    if domain[0] <= mid < domain[-1]:
+        guards.append((domain[0], mid))
+    if domain[0] < mid <= domain[-1]:
+        guards.append((mid, domain[-1]))
+    for limit in cuts:
+        for sign in (1, -1):
+            for guard in guards:
+                yield maps.ArenaAClaim(name, domain, unit, sign, 0, sign * limit, guard)
+            if unit in _UNIT_CONVERSIONS:
+                # Domain coordinates stay in the parser's unit. Convert both
+                # sides of the contract, e.g. x volts ≥ 12 V to 1000x ≥ 12000 mV.
+                translated, factor = _UNIT_CONVERSIONS[unit]
+                yield maps.ArenaAClaim(name, domain, translated, sign * factor, 0, sign * factor * limit)
 
 
-def _transition_a(arena, inputs):
-    # u(a,b)=(a,b,0), with exact extra column max(0,x-k). A nonzero
-    # 3x3 minor proves strict expressivity. Require the new basis to be
-    # evaluable and non-affine on *two fresh clients' actual covariates*.
-    uses = []
+def _physical_plans(inventory):
+    """Join independently emitted contracts within the frozen partitions."""
+    groups = defaultdict(lambda: defaultdict(dict))
+    for candidate in inventory:
+        c, claim = candidate.origin, candidate.claim
+        groups[c.group, c.split, c.stream_kind][c][claim.normalized(), claim.unit, claim.guard] = candidate
+    for partition in groups.values():
+        for a, b in permutations(partition, 2):
+            unit = _GRID[a.group][2]
+            for (normalized, source_unit, guard), source in partition[a].items():
+                target = partition[b][normalized, unit, None]
+                if source_unit != unit:
+                    rule = "DIMENSIONAL_UNIT_IDENTITY"
+                elif guard is not None:
+                    rule = "SCOPE_RESTRICTION"
+                else:
+                    rule = "DOMAIN_INCLUSION"
+                yield _Proposal(source, target, rule)
+
+
+def _transition_a(arena, inputs, run=None):
+    # Embed every old affine model via (a,b) ↦ (a,b,0). A nonzero 3x3
+    # minor shows the new hinge is independent on the actual held-out support.
+    uses = set()
+    reserved = {(x.project_rank, x.client_id): x.client_own_sorted_input_domain
+                for x in inputs if x.stream_kind == "reserved" and x.split == "Eval"}
     for c in arena["transition_clients"]:
         rank = c["group"]
         knee = _GRID[rank][3][1]
-        xs = sorted(inputs[rank][c["client"]])
-        if len(xs) < 3:
-            continue
+        xs = reserved[rank, c["client"]]
         old = [(1, x) for x in xs]
         new = [(1, x, max(0, x - knee)) for x in xs]
-        # The two columns of u suffice by linearity for every affine model.
         embedding = ((1, 0, 0), (0, 1, 0))
         lifted = [tuple(sum(v*w for v, w in zip(row, col, strict=True)) for col in embedding)
                   for row in new]
-        if lifted != old:
-            return 0
         _, left, lo = new[0]
         _, right, hi = new[-1]
+        witness = None
         for _, x, hinge in new[1:-1]:
             minor = (x - left)*(hi - lo) - (right - left)*(hinge - lo)
-            if minor:
-                uses.append((rank, c["id"], knee, left, x, right, minor))
+            if minor and lifted == old:
+                witness = dict(points=(left, x, right), determinant=minor)
+                uses.add(rank)
                 break
-    return int(len({use[0] for use in uses}) >= 2)
-
-
-def run_arena_a_census(run):
-    root, arena = _enter(run, "arena_a")
-    clients = list(_clients(arena))
-    inputs = {}
-    for rank in arena["selected"]:
-        reserved = [_Origin(rank, "Eval", c["client"], "reserved", c["id"])
-                    for c in arena["transition_clients"] if c["group"] == rank]
-        inputs[rank] = _inputs(root, rank, arena["sources"][rank],
-                               [c for c in clients if c.group == rank] + reserved)
-    plans = (p for (rank, _, _), group in _partitions(arena).items()
-             for p in _physical_plans(rank, group, inputs[rank]))
-    records, seen = [], set()
-    for p, commitment, i in _commit(plans):
-        if p.template in seen:
-            continue
-        a, b = p.source, p.target
-        context = canonical_semantic_hash((run.digest, a.origin.group, a.origin.split, a.origin.stream_kind))
-        for x in inputs[a.origin.group][a.origin.client]:
-            denial = maps.source_refutation(a.claim, x, context)
-            if denial:
-                mapping = maps.ArenaAMap(a.claim, b.claim, p.rule)
-                if not mapping.verify():
-                    raise ValueError("invalid physical transport")
-                state = _state(a.claim, b.claim, denial)
-                exclusion = maps.target_exclusion(mapping, state, denial.receipt_id, x)
-                records.append(_record(p, commitment, i, x, exclusion))
-                seen.add(p.template)
-                break
-    return records, _transition_a(arena, inputs)
-
-
-def _view(client):
-    return next(v for prefix, v in _VIEWS.items() if client.startswith(prefix + "."))
-
-
-def _subgoals(origin):
-    """Project the client's receiver before looking up any prior conjecture.
-
-    Opening an index or container produces the base and successive size/value
-    cases. Generalize the receiver, retaining each case's equality and its
-    order side conditions. No statement mentions a client proof or denial.
-    """
-    view = _view(origin.client)
-    head = f"∀ (x : {view.carrier}), "
-    for k in range(view.case_depth + 1):
-        eq = _Candidate(origin, f"{head}{view.observation} = {k}")
-        for symmetric in (False, True):
-            if k == 0 and not symmetric:
-                continue  # Nat upper bound zero is just equality to zero.
-            body = f"{k} ≤ {view.observation}" if symmetric else f"{view.observation} ≤ {k}"
-            yield (view, k, symmetric), (_Candidate(origin, head + body), eq)
-
-
-def _formal_plans(arena):
-    for clients in _partitions(arena).values():
-        inventories = {c: dict(_subgoals(c)) for c in clients}
-        for a, b in permutations(clients, 2):
-            for key, (order, _) in inventories[a].items():
-                if key in inventories[b]:
-                    yield _Proposal(order, inventories[b][key][1], "EQ_TO_LE", key)
-
-
-def _constructor_case(session, view, k):
-    # Require a constructive derivation for the original case *with* the
-    # constructor guard. The generalization dropping the guard is a conjecture.
-    term = tuple(view.terms())[k]
-    statement = f"∀ (x : {view.carrier}), x = {term} → {view.observation} = {k}"
-    proof = f"fun x h => congrArg (fun x : {view.carrier} => {view.observation}) h"
-    return session.check((view.module,), statement, proof)
-
-
-def _source_search(session, archive, source, view, context):
-    imports = (view.module,)
-    body = source.split(", ", 1)[1]
-    # Equal caps on both sides. An unsuccessful proof attempt never counts as
-    # a denial. Only a complete proof applying h to a generated term can count.
-    for tactic, term in zip(_PROVERS, view.terms(), strict=True):
-        proved = session.check(imports, source, f"by intro x; {tactic}")
-        instance = body.replace("x.", term + ".")
-        witness = f"fun h => (by decide : ¬ ({instance})) (h {term})"
-        receipt = maps.batteries_source_refutation(imports, source, witness, context, archive)
-        if proved and receipt:
-            raise ValueError("inconsistent kernel receipts")
-        if proved or receipt:
-            return receipt, witness
-    return None, None
-
-
-def _transition_b(arena, session):
-    # S0 contains unconditional observation equations. S1 also permits a
-    # data-dependent equality guard. Embed every old predicate with an
-    # ignored guard, then exhibit guarded rules with no unconditional version.
-    uses = set()
-    for c in arena["transition_clients"]:
-        view = _view(c["client"])
-        ty, obs, imports = view.carrier, view.observation, (view.module,)
-        equation = f"{obs} = {obs.replace('x.', 'y.')}"
-        general = f"∀ (x y : {ty}), "
-        a, b, *_ = view.terms()
-        instance = equation.replace("x.", a + ".").replace("y.", b + ".")
-        checks = (
-            (f"∀ (P G : {ty} → {ty} → Prop), (∀ x y, P x y) → ∀ x y, G x y → P x y",
-             "fun P G h x y _ => h x y"),
-            (general + "x = y → " + equation,
-             f"fun x y h => congrArg (fun x : {ty} => {obs}) h"),
-            (f"¬ ({general}{equation})", f"fun h => (by decide : ¬ ({instance})) (h {a} {b})"),
-            (f"∃ (x y : {ty}), x = y", f"⟨{a}, {a}, rfl⟩"),
-        )
-        if all(session.check(imports, statement, proof) for statement, proof in checks):
-            uses.add(c["group"])
+        if run is not None:
+            run.transition("arena_a", origin=c, knee=knee, embedding=embedding,
+                           old_basis=old, new_basis=new, embedding_verified=lifted == old,
+                           witness=witness, verified=witness is not None)
     return int(len(uses) >= 2)
 
 
-def run_arena_b_census(run):
-    root, arena = _enter(run, "arena_b")
-    archive = root / arena["archive"]
-    if arena["archive_sha256"] != maps.BATTERIES_SHA256:
-        raise ValueError("unexpected archive pin")
+def run_arena_a_census(run):
+    _, arena = _enter(run, "arena_a")
+    inputs = run.ready.inputs
+    projections = {(p.project_rank, p.client_id): p for p in inputs if p.stream_kind != "reserved"}
+    inventory = tuple(_Candidate(c, claim) for c in _clients(arena)
+                      for claim in _physical_claims(projections[c.group, c.client]))
+    for candidate in inventory:
+        c = candidate.origin
+        if candidate.claim.domain != projections[c.group, c.client].client_own_sorted_input_domain:
+            raise ValueError("claim changed measured client support")
+    for projection in inputs:
+        if projection.stream_kind == "reserved":
+            run.write("arena_a", "transition_commitment", projection=projection,
+                      knee=_GRID[projection.project_rank][3][1])
     records, seen = [], set()
-    with maps.batteries_session(archive) as session:
-        for p, commitment, i in _commit(_formal_plans(arena)):
-            a, b = p.source, p.target
-            key = a.key, b.key
-            if key in seen:
+    for plan, digest, i in run.seal("arena_a", inventory, _physical_plans(inventory)):
+        a, b = plan.source, plan.target
+        mapping = maps.ArenaAMap(a.claim, b.claim, plan.rule)
+        key = a.key, b.key
+        if not mapping.verify():
+            run.reject(plan, digest, i, "INVALID_MAP", mapping=mapping, map_verified=False)
+            continue
+        if a.key == b.key or key in seen:
+            # A correct change of units alone is still the very same claim.
+            run.reject(plan, digest, i, "NORMALIZED_DUPLICATE", mapping=mapping, map_verified=True)
+            continue
+        seen.add(key)
+        context = canonical_semantic_hash((run.digest, a.origin))
+        measured = projections[a.origin.group, a.origin.client].client_own_sorted_input_domain
+        for x in measured:
+            if not a.claim.in_scope(x):
                 continue
-            seen.add(key)
-            view, k, symmetric = p.template
-            if not _constructor_case(session, view, k):
-                raise ValueError("unverified constructor case")
-            context = canonical_semantic_hash((run.digest, a.origin, view.module))
-            proof = "fun hB x => Nat.le_of_eq " + ("(Eq.symm (hB x))" if symmetric else "(hB x)")
-            mapping = maps.BatteriesPositiveMap((view.module,), a.claim, b.claim, proof, p.rule)
-            receipt, witness = _source_search(session, archive, a.claim, view, context)
-            if receipt is None:
+            denial = maps.source_refutation(a.claim, x, context)
+            if denial:
+                state = _state(a.claim, b.claim, denial)
+                exclusion = maps.target_exclusion(mapping, state, denial.receipt_id, x)
+                records.append(run.accept(plan, digest, i, x, denial, mapping, exclusion))
+                break
+        else:
+            run.reject(plan, digest, i, "NO_SOURCE_VIOLATION", mapping=mapping, map_verified=True,
+                       checked_inputs=a.claim.effective_domain())
+    return records, _transition_a(arena, inputs, run)
+
+
+# Only this inspector loads the upstream module. Its wire format contains the
+# source position and ci.type (to replay K0-2), and a scoped tree of that type.
+# Binder domains are classified in the proper environment. No declaration
+# values cross this boundary.
+_INSPECTOR = r"""
+import Lean.Environment
+import Lean.DeclarationRange
+open Lean
+
+partial def tree (env : Environment) (ctx : LocalContext) (depth : Nat) (e : Expr) : IO Json := do
+  match e with
+  | .letE _ _ v b _ => tree env ctx depth (b.instantiate1 v)
+  | .mdata _ t => tree env ctx depth t
+  | .forallE .. | .lam .. =>
+    let n := Name.mkSimple s!"v{depth}"
+    let d := e.bindingDomain!
+    let .ok sort := Kernel.check env ctx d | throw (IO.userError "invalid binder")
+    let d' ← tree env ctx depth d
+    let ctx := ctx.mkLocalDecl ⟨n⟩ n d
+    let body ← tree env ctx (depth+1) (e.bindingBody!.instantiate1 (.fvar ⟨n⟩))
+    return .arr #[toJson (if e.isForall then "forall" else "fun"), toJson n.toString,
+                  d', body, toJson sort.isProp]
+  | .app .. =>
+    let args ← e.getAppArgs.mapM (tree env ctx depth)
+    return .arr #[toJson "app", ← tree env ctx depth e.getAppFn, .arr args]
+  | .fvar id => return toJson ["var", id.name.toString]
+  | .const n _ => return toJson ["const", n.toString]
+  | .lit (.natVal n) => return toJson ["nat", toString n]
+  | .sort u => return toJson ["sort", toString u]
+  | .proj s i a => return .arr #[toJson "proj", toJson s.toString, toJson i, ← tree env ctx depth a]
+  | _ => throw (IO.userError "open or unsupported expression")
+
+def inspect (mod : Name) (names : List String) : IO Unit := do
+  let env ← importModules #[{module := mod}] {}
+  let some idx := env.getModuleIdx? mod | throw (IO.userError "missing module")
+  let deps := env.header.moduleData[idx.toNat]!.imports.map fun i => ({module := i.module} : Import)
+  let bg ← importModules deps {}
+  if (bg.getModuleIdx? mod).isSome then throw (IO.userError "circular imports")
+  for text in names do
+    let n := text.toName
+    let some ci := env.find? n | throw (IO.userError s!"missing theorem {text}")
+    unless ci.isTheorem && env.getModuleIdxFor? n == some idx do
+      throw (IO.userError "wrong theorem origin")
+    let some loc := declRangeExt.find? (level := .exported) env n <|>
+                    declRangeExt.find? (level := .server) env n | throw (IO.userError "missing range")
+    let .ok sort := Kernel.check bg {} ci.type | throw (IO.userError "nonportable statement")
+    unless sort.isProp do throw (IO.userError "not a proposition")
+    let ty := ci.type.instantiateLevelParams ci.levelParams (ci.levelParams.map fun _ => Level.zero)
+    let ast ← tree bg {} 0 ty
+    IO.println (Json.arr #[toJson mod.toString, toJson loc.range.pos.line,
+        toJson loc.range.pos.column, toJson text, toJson (toString ci.type), ast]).compress
+"""
+
+
+@dataclass(frozen=True)
+class _Theorem:
+    name: str
+    module: str
+    receipt: str
+    digest: str
+    expr: list
+
+
+def _inspect_types(session, details):
+    """Authenticate each admitted type against its position-sensitive K0-2 receipt."""
+    candidates = {f.candidates[0].module: f.candidates[0] for f in ARENA_B_CLASSES}
+    expected = {}
+    script = [_INSPECTOR]
+    build, marker, _ = _BUILD.partition('build "$1"')
+    if not marker:
+        raise ValueError("missing isolated build recipe")
+    for detail in details:
+        module = detail["module"]
+        if module not in candidates:
+            raise ValueError("unknown solution module")
+        receipts = dict(detail["challenge_receipts"])
+        names = [t for t, split in detail["bundles"] if split in ("D1", "D2", "Eval")]
+        expected.update({(module, t): receipts[t] for t in names})
+        script.append(f'#eval inspect `{module} {json.dumps(names, ensure_ascii=False)}')
+        build += "build " + module.replace(".", "/") + ".lean\n"
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        if _stage_sources(session._release, "batteries-4.35.0/", "Batteries", root):
+            raise ValueError("missing pinned sources")
+        (root / "Types.lean").write_text("\n".join(script), encoding="utf-8")
+        lean = maps.lean
+        output = lean._run(("/bin/sh", "-ec", build + "lean -j1 Types.lean"),
+                           mounts=lean._TOOLS + ("--ro-bind", temp, "/src"), timeout=240).require()
+    goals = {}
+    for line in output.splitlines():
+        mod, row, col, name, typ, expr = json.loads(line)
+        receipt = canonical_semantic_hash((candidates[mod], maps.BATTERIES_SHA256, (), lean.COMMIT,
+                                           ("Init",), (row, col, name, typ)))
+        if receipt != expected.pop((mod, name)):
+            raise ValueError("theorem type receipt mismatch")
+        goals[mod, name] = _Theorem(name, mod, receipt, sha256(typ.encode()).hexdigest(), expr)
+    if expected:
+        raise ValueError("incomplete authenticated theorem inventory")
+    return goals
+
+
+def _head(expr):
+    if expr[0] == "app":
+        expr = expr[1]
+    return expr[1] if expr[0] == "const" else None
+
+
+def _walk(expr, path=()):
+    yield path, expr
+    if expr[0] == "app":
+        for index, arg in enumerate(expr[2]):
+            yield from _walk(arg, (*path, index))
+    elif expr[0] in ("forall", "fun"):
+        for index in (2, 3):
+            yield from _walk(expr[index], (*path, index))
+    elif expr[0] == "proj":
+        yield from _walk(expr[3], (*path, 3))
+
+
+def _render(expr, subst):
+    """Print fully applied constants. Substitution only visits bound variable nodes."""
+    tag, name, *_ = expr
+    if tag == "var":
+        return subst.get(name, name)
+    if tag == "sort":
+        return "Prop" if name == "0" else f"(Sort {name})"
+    if tag in ("nat", "const"):
+        return name
+    if tag == "proj":
+        return f"({_render(expr[3], subst)}).{expr[2] + 1}"
+    if tag == "app":
+        fn = _render(name, subst)
+        args = " ".join(_render(x, subst) for x in expr[2])
+        return f"(@{fn} {args})"
+    if tag in ("forall", "fun"):
+        domain = _render(expr[2], subst)
+        body = _render(expr[3], {k: v for k, v in subst.items() if k != name})
+        if tag == "fun":
+            return f"(fun ({name} : {domain}) => {body})"
+        return f"(∀ ({name} : {domain}), {body})"
+    raise ValueError("unknown signature node")
+
+
+def _telescope(expr):
+    binders = []
+    while expr[0] == "forall":
+        _, name, domain, expr, prop = expr
+        binders.append((name, domain, prop))
+    return binders, expr
+
+
+def _rewrites(expr):
+    """Transform the real goal, preserving dependencies in the surviving telescope."""
+    binders, body = _telescope(expr)
+    types = {v: "Nat" for v, d, _ in binders if d == ["sort", "1"]}
+
+    def close(result, subst, drop=None):
+        for v, d, _ in reversed(binders):
+            if v not in subst and v != drop:
+                result = f"∀ ({v} : {_render(d, subst)}), {result}"
+        return result
+
+    if types:
+        yield "SPECIALIZE_GOAL", close(_render(body, types), types), tuple(types.items())
+    for i, (v, d, prop) in enumerate(binders):
+        if prop:
+            # A dependent proof argument cannot be erased by weakening.
+            rest = [ty for _, ty, _ in binders[i+1:]] + [body]
+            if not any(node == ["var", v] for ty in rest for _, node in _walk(ty)):
+                yield "DROP_HYP", close(_render(body, types), types, v), (v, _render(d, types))
+            continue
+        values = {"Nat": ("0", "1"), "List": ("[]",),
+                  "Vector": ("(Vector.mk (Array.mk []) rfl)", "(Vector.mk (Array.mk [0]) rfl)"),
+                  "Fin": ("(Fin.last 0)",)}.get(_head(d), ())
+        for index, value in enumerate(values):
+            subst = {**types, v: value}
+            if _head(d) in ("Vector", "Fin") and d[2][-1][0] == "var":
+                subst[d[2][-1][1]] = str(index) if _head(d) == "Vector" else "1"
+            yield "SPECIALIZE_GOAL", close(_render(body, subst), subst), tuple(subst.items())
+    relation = _head(body)
+    if relation in ("And", "Iff"):
+        for i, arg in enumerate(body[2]):
+            yield "CONJ_OR_EQ", close(_render(arg, types), types), (relation, i)
+    elif relation == "LE.le":
+        a, b = (_render(x, types) for x in body[2][-2:])
+        yield "CONJ_OR_EQ", close(f"{a} = {b}", types), (relation, "strengthen")
+
+
+@dataclass(frozen=True)
+class _Observation:
+    """A ground instance of a data type present in the authenticated Expr."""
+    carrier: str
+    function: str
+    low: str
+    high: str
+    path: tuple
+    operator: str
+    singleton: str
+    next_case: str | None = None
+
+    def apply(self, term):
+        if self.operator == "Vector.get":
+            return f"({term}.toList.headD 0)"
+        if self.operator.endswith(".toList"):
+            return f"(List.length ({self.operator} {term}))"
+        return f"({self.function} {term})"
+
+    def relation(self, op, x="x", y="y"):
+        return f"{self.apply(x)} {op} {self.apply(y)}"
+
+    def quantify(self, body):
+        return f"∀ (x y : {self.carrier}), {body}"
+
+
+def _ground_size(expr, subst):
+    """Evaluate only literal, additive and multiplicative Nat indices."""
+    if expr[0] == "var":
+        value = subst.get(expr[1], "")
+        return int(value) if value.isdecimal() else None
+    if expr[0] == "nat":
+        return int(expr[1])
+    if _head(expr) == "OfNat.ofNat":
+        return _ground_size(expr[2][1], subst)
+    if _head(expr) in ("HAdd.hAdd", "HMul.hMul"):
+        a, b = (_ground_size(e, subst) for e in expr[2][-2:])
+        if a is not None and b is not None:
+            return a+b if _head(expr) == "HAdd.hAdd" else a*b
+    return None
+
+
+def _observation(domain, path, subst):
+    """Ground data constructors, never theorem names. No search over outcomes."""
+    if domain[0] != "app":
+        return None
+    head = _head(domain)
+    args = domain[2]
+    if head in ("Vector", "Fin"):
+        # Only ground genuine free size parameters, respecting fixed indices.
+        length = _ground_size(args[-1], subst)
+        if length is None or length < 2:
+            return None
+        if head == "Vector":
+            if length != 2 or _render(args[0], subst) != "Nat":
+                return None
+            carrier = "Vector Nat 2"
+            terms = [f"(⟨Array.mk [{i}, 0], rfl⟩ : {carrier})" for i in (0, 1)]
+            return _Observation(carrier, "(fun z : Vector Nat 2 => z.toList.headD 0)", *terms, path,
+                                "Vector.get", "(Vector.mk (Array.mk (List.cons 1 (List.cons 0 []))) rfl)",
+                                "(⟨Array.mk [2, 0], rfl⟩ : Vector Nat 2)")
+        carrier = f"Fin {length}"
+        terms = [f"(⟨{i}, by decide⟩ : {carrier})" for i in (0, 1)]
+        return _Observation(carrier, "Fin.val", *terms, path, "Fin.val", f"(Fin.last {length-1})")
+    if head in ("RBTree.RBSet", "RBTree.RBMap"):
+        # Specialize the comparison argument to the canonical Nat order.
+        args = args[:-1]
+    if any(_render(a, subst) != "Nat" for a in args):
+        return None
+    if head == "Batteries.AssocList":
+        return _Observation("Batteries.AssocList Nat Nat", "Batteries.AssocList.length",
+                            "(.nil : Batteries.AssocList Nat Nat)", "(.cons 0 0 .nil : Batteries.AssocList Nat Nat)",
+                            path, "Batteries.AssocList.length",
+                            "(Batteries.AssocList.cons 0 0 Batteries.AssocList.nil)",
+                            "(.cons 0 0 (.cons 1 1 .nil) : Batteries.AssocList Nat Nat)")
+    if head == "List":
+        return _Observation("List Nat", "List.length", "([] : List Nat)", "([0] : List Nat)", path,
+                            "List.length", "(List.cons 0 [])", "([0, 1] : List Nat)")
+    if head in ("RBTree.RBNode", "RBTree.RBSet", "RBTree.RBMap"):
+        ty, lo, hi = {
+            "RBTree.RBNode": ("RBTree.RBNode Nat", ".nil", ".node .black .nil 0 .nil"),
+            "RBTree.RBSet": ("RBTree.RBSet Nat compare", "RBTree.RBSet.empty", "RBTree.RBSet.single 0"),
+            "RBTree.RBMap": ("RBTree.RBMap Nat Nat compare", "RBTree.RBMap.empty", "RBTree.RBMap.single 0 0"),
+        }[head]
+        one = ("RBTree.RBNode.node RBTree.RBColor.black RBTree.RBNode.nil 0 RBTree.RBNode.nil"
+               if head == "RBTree.RBNode" else hi)
+        return _Observation(ty, f"(fun z : {ty} => z.toList.length)", f"({lo} : {ty})", f"({hi} : {ty})",
+                            path, head + ".toList", f"({one})")
+    return None
+
+
+def _observations(expr):
+    binders, _ = _telescope(expr)
+    subst = {v: "Nat" for v, d, _ in binders if d == ["sort", "1"]}
+    subst.update({v: str(_DEPTH) for v, d, _ in binders if d == ["const", "Nat"]})
+    for path, node in _walk(expr):
+        obs = _observation(node, path, subst)
+        if obs:
+            yield obs
+
+
+def _relations(expr):
+    """Project a relation, or a congruence obligation for a concrete application.
+
+    List.Perm/Subperm carry an equality/order of lengths. For an application
+    f x in the goal, rewriting the argument to y has the side condition
+    x = y → f x = f y. Drop that precondition and also project its Nat order
+    consequence. A carrier alone can never introduce this conjecture.
+    """
+    binders, _ = _telescope(expr)
+    domains = {v: d for v, d, _ in binders}
+    for obs in _observations(expr):
+        for path, node in _walk(expr):
+            head = _head(node)
+            if node[0] != "app":
                 continue
-            if not mapping.verify(archive):
-                raise ValueError("invalid formal transport")
-            state = _state(a.claim, b.claim, receipt)
-            exclusion = maps.batteries_target_exclusion(mapping, state, receipt.receipt_id, witness, archive)
-            records.append(_record(p, commitment, i, witness, exclusion))
-        transition = _transition_b(arena, session)
-    return records, transition
+            if head in ("List.Perm", "List.Subperm") and obs.operator == "List.length":
+                x, y = node[2][-2:]
+                if (x[0] == y[0] == "var" and x != y and domains.get(x[1]) == domains.get(y[1])
+                        and x[1] in domains and _head(domains[x[1]]) == "List"):
+                    yield obs, path, head
+            elif head == obs.operator:
+                arg = node[2][-2 if head == "Vector.get" else -1]
+                if arg[0] == "var" and domains.get(arg[1]) == _at(expr, obs.path):
+                    yield obs, path, head
+
+
+def _at(expr, path):
+    for index in path:
+        expr = expr[2][index] if expr[0] == "app" else expr[index]
+    return expr
+
+
+def _subgoals(origin, theorem, session):
+    """Commit only statements that elaborate as Prop in this client's proper imports."""
+    if ((origin.group, origin.client, origin.challenge_receipt) !=
+            (theorem.module, theorem.name, theorem.receipt) or origin.split not in ("D1", "D2", "Eval")):
+        raise ValueError("wrong client theorem")
+    imports = (_PROPER[origin.group],)
+    seen = set()
+    for rule, prop, trace in _rewrites(theorem.expr):
+        if prop not in seen and session.canonical(imports, prop):
+            seen.add(prop)
+            yield _Candidate(origin, prop, rule, theorem.digest, trace)
+    for obs, path, head in _relations(theorem.expr):
+        # The relation may already be present literally after DROP_HYP.
+        # Keep its real derivation in preference to an identical projection.
+        general = obs.quantify(obs.relation("≤"))
+        parent = session.canonical(imports, general)
+        if not parent:
+            continue
+        if general not in seen:
+            seen.add(general)
+            yield _Candidate(origin, general, "CONJ_OR_EQ", theorem.digest, ("relation", path, head, obs))
+        # Specialize a single operand, never count the symmetric all-pairs
+        # inequality against the all-pairs equality (equivalent by antisymmetry).
+        for side in (0, 1):
+            args = ["x", "x"]
+            args[side] = f"({obs.singleton} : {obs.carrier})"
+            prop = f"∀ (x : {obs.carrier}), " + obs.relation("≤", *args)
+            if prop in seen or not session.canonical(imports, prop):
+                continue
+            seen.add(prop)
+            trace = ("operand", side, obs, path, head, maps.claim_id(parent))
+            yield _Candidate(origin, prop, "SPECIALIZE_GOAL", theorem.digest, trace)
+
+
+def _formal_inventory(arena, ready):
+    candidates = []
+    for origin in _clients(arena):
+        theorem = ready.goals[origin.group, origin.client]
+        candidates.extend(_subgoals(origin, theorem, ready.session))
+    for c in arena["transition_clients"]:
+        theorem = ready.goals[c["group"], c["client"]]
+        if c["split"] != "Eval" or c["challenge_receipt"] != theorem.receipt:
+            raise ValueError("invalid transition origin")
+        obs, checks = _transition_b(theorem, ready.session)
+        if checks:
+            origin = _Origin(theorem.module, "Eval", theorem.name, "reserved", c["id"], theorem.receipt)
+            candidates.append(_Candidate(origin, checks[1][0], "CONJ_OR_EQ", theorem.digest,
+                                         ("transition", obs, checks)))
+    return tuple(candidates)
+
+
+def _specialization_proof(source):
+    _, side, obs, *_ = source.trace
+    args = ["x", "x"]
+    args[side] = obs.singleton
+    return f"fun hB x => hB {args[0]} {args[1]}"
+
+
+def _formal_plans(inventory):
+    # The positive rule is syntactic universal instantiation. The independently
+    # derived target can be any commitment with the matching elaborated type.
+    targets = defaultdict(list)
+    for candidate in inventory:
+        c = candidate.origin
+        targets[c.group, c.split, c.stream_kind, candidate.key].append(candidate)
+    for a in inventory:
+        if a.trace[:1] != ("operand",):
+            continue
+        parent = a.trace[-1]
+        c = a.origin
+        for b in targets.get((c.group, c.split, c.stream_kind, parent), ()):
+            if a.origin.client != b.origin.client:
+                yield _Proposal(a, b, "UNIV_SPECIALIZE", _specialization_proof(a))
+
+
+def _counterexamples(candidate):
+    _, side, obs, *_ = candidate.trace
+    for term in (obs.low, obs.next_case):
+        if term is None:
+            continue
+        args = [term, term]
+        args[side] = f"({obs.singleton} : {obs.carrier})"
+        instance = obs.relation("≤", *args)
+        yield f"fun h => (by decide : ¬ ({instance})) (h {term})"
+
+
+def _transition_b(theorem, session):
+    """Strict extension by guarded congruence, grounded in a type in ci.type."""
+    imports = (_PROPER[theorem.module],)
+    for obs in _observations(theorem.expr):
+        general = obs.quantify(obs.relation("="))
+        guarded = obs.quantify("x = y → " + obs.relation("="))
+        instance = obs.relation("=", obs.low, obs.high)
+        checks = (
+            (f"({general}) → ({guarded})", "fun h x y _ => h x y"),
+            (guarded, f"fun x y h => congrArg {obs.function} h"),
+            (f"¬ ({general})", f"fun h => (by decide : ¬ ({instance})) (h {obs.low} {obs.high})"),
+            (f"∃ (x y : {obs.carrier}), x = y", f"⟨{obs.low}, {obs.low}, rfl⟩"),
+        )
+        if session.canonical(imports, guarded):
+            return obs, checks
+    return None, ()
+
+
+def run_arena_b_census(run):
+    _, arena = _enter(run, "arena_b")
+    session = run.ready.session
+    archive = session.archive
+    records, seen = [], set()
+    for plan, digest, i in run.formal:
+        a, b = plan.source, plan.target
+        key = a.key, b.key
+        imports = (_PROPER[a.origin.group],)
+        mapping = maps.BatteriesPositiveMap(imports, a.claim, b.claim, plan.proof, plan.rule)
+        if key in seen:
+            run.reject(plan, digest, i, "NORMALIZED_DUPLICATE", mapping=mapping)
+            continue
+        if not mapping.verify(archive):
+            run.reject(plan, digest, i, "INVALID_MAP", mapping=mapping, map_verified=False)
+            continue
+        seen.add(key)
+        context = canonical_semantic_hash((run.digest, a.origin, a.theorem_type_digest, imports))
+        attempts = []
+        for witness in _counterexamples(a):
+            attempts.append(witness)
+            denial = maps.batteries_source_refutation(imports, a.claim, witness, context, archive)
+            if denial:
+                break
+        else:
+            run.reject(plan, digest, i, "NO_SOURCE_DENIAL", mapping=mapping,
+                       map_verified=True, witness_attempts=attempts)
+            continue
+        state = _state(a.claim, b.claim, denial)
+        exclusion = maps.batteries_target_exclusion(mapping, state, denial.receipt_id, witness, archive)
+        records.append(run.accept(plan, digest, i, witness, denial, mapping, exclusion,
+                                  witness_attempts=attempts,
+                                  application=maps._contravariant_application(mapping, witness)))
+    uses = set()
+    for c in arena["transition_clients"]:
+        theorem = run.ready.goals[c["group"], c["client"]]
+        obs, checks = run.formal_transitions.get(c["id"], (None, ()))
+        imports = (_PROPER[theorem.module],)
+        results = [session.check(imports, prop, proof) for prop, proof in checks]
+        valid = bool(results) and all(results)
+        run.transition("arena_b", origin=c, client_theorem=theorem.name, theorem_type_digest=theorem.digest,
+                       imports=imports, observation=obs, checks=checks, results=results, verified=valid)
+        if valid:
+            uses.add(theorem.module)
+    return records, int(len(uses) >= 2)
 
 
 def _distinct(records):
@@ -453,20 +841,46 @@ def _enter(run, name):
     return run.enter(name)
 
 
+@dataclass(frozen=True)
+class _Ready:
+    inputs: tuple
+    session: object
+    goals: dict
+
+
+@contextmanager
+def _readiness(root, manifest):
+    """Retain the authenticated snapshots and live workers across reservation."""
+    formal = manifest["arena_b"]
+    if formal["archive_sha256"] != maps.BATTERIES_SHA256:
+        raise ValueError("unexpected archive pin")
+    inputs = _replay_a(root, manifest["arena_a"])
+    with maps.batteries_session(root / formal["archive"]) as session:
+        if maps.lean.run_lean435_requalification()["passed"] is not True:
+            raise ValueError("failed Lean 4.35.0 requalification")
+        session.prepare()
+        goals = _inspect_types(session, formal["details"])
+        yield _Ready(inputs, session, goals)
+
+
 class _Run:
     """Single-use arena access while the original custodian owns the lock."""
 
-    def __init__(self, root, manifest, lock, directory):
+    def __init__(self, root, manifest, lock, directory, marker_path, ready):
         self.root, self.manifest, self.lock, self.directory = root, manifest, lock, directory
-        self.digest = manifest["manifest_sha256"]
-        self.marker = panel.canonical_json(dict(version=_VERSION, manifest_sha256=self.digest))
+        self.digest, self.marker_path = manifest["manifest_sha256"], marker_path
+        self.marker = panel.canonical_json(dict(version=_VERSION, manifest_sha256=self.digest,
+                                                protocol_version=manifest["protocol_version"]))
+        self.ready = ready
         self.pid = os.getpid()
         self.remaining = ["arena_a", "arena_b"]
+        self.hasher = sha256()
+        self.log = None
 
     def check(self):
         if (self.pid != os.getpid() or self.lock.closed
                 or not os.path.samestat(os.fstat(self.directory), self.root.lstat())
-                or not os.path.samestat(os.fstat(self.lock.fileno()), (self.root / panel.LOCK_FILE).lstat())
+                or not os.path.samestat(os.fstat(self.lock.fileno()), self.marker_path.lstat())
                 or os.pread(self.lock.fileno(), len(self.marker) + 1, 0) != self.marker):
             raise ValueError("lost census lock")
 
@@ -475,6 +889,52 @@ class _Run:
         if not self.remaining or self.remaining.pop(0) != name:
             raise ValueError("out-of-order or repeated arena")
         return self.root, self.manifest[name]
+
+    def write(self, arena, record_type, **fields):
+        record = dict(manifest_sha256=self.digest, arena=arena, record_type=record_type, **fields)
+        if arena == "arena_b":
+            record.update(lean_commit=maps.lean.COMMIT, archive_sha256=maps.BATTERIES_SHA256,
+                          allowed_axioms=[])
+        record["verification_sha256"] = canonical_semantic_hash(record)
+        line = panel.canonical_json(semantic(record)) + b"\n"
+        self.log.write(line)
+        self.hasher.update(line)
+
+    def seal(self, arena, inventory, proposals):
+        """Persist even unpaired candidates. No join or witness lookup before fsync."""
+        digest = canonical_semantic_hash(inventory)
+        for i, candidate in enumerate(inventory):
+            origin = candidate.origin
+            trace = {}
+            if arena == "arena_b":
+                trace = dict(client_theorem=origin.client, derivation_rule=candidate.derivation_rule,
+                             theorem_type_digest=candidate.theorem_type_digest, subgoal_prop=candidate.claim,
+                             derivation_trace=candidate.trace, imports=[_PROPER[origin.group]])
+            self.write(arena, "candidate_commitment", order=i, commitment_sha256=digest,
+                       client_id=origin.client, canonical_claim_id=candidate.key, claim=candidate.claim,
+                       stream_kind=origin.stream_kind, origin=origin, **trace)
+        _persist(self.log, b"", self.directory)
+        return _commit(proposals, digest)
+
+    def reject(self, plan, digest, index, reason, **details):
+        arena = "arena_b" if isinstance(plan.source.claim, str) else "arena_a"
+        self.write(arena, "opportunity_rejected", reason=reason, **_attempt(plan, digest, index, **details))
+
+    def accept(self, plan, digest, index, witness, denial, mapping, exclusion, **details):
+        if (not exclusion or exclusion.status != EvidenceStatus.T_MINUS_C0
+                or not exclusion.verified or not exclusion.entailment_checked or not exclusion.neg_rechecked
+                or exclusion.claim_id != maps.claim_id(plan.target.claim)):
+            raise ValueError("unverified contravariant application")
+        arena = "arena_b" if isinstance(plan.source.claim, str) else "arena_a"
+        record = _attempt(plan, digest, index, witness=witness, denial=denial, mapping=mapping,
+                          exclusion=exclusion, map_verified=True, exclusion_verified=True,
+                          proof_or_witness_digest=canonical_semantic_hash((mapping, witness, exclusion)),
+                          **details)
+        self.write(arena, "opportunity_accepted", **record)
+        return record
+
+    def transition(self, arena, **details):
+        self.write(arena, "transition_candidate", **details)
 
 
 def _exclusive(directory, name):
@@ -492,61 +952,96 @@ def _persist(file, data, directory):
 def _execute(run):
     run.check()
     public = {"manifest_sha256": run.digest, "verdict": "HOLD"}
-    h = sha256()
-    with _exclusive(run.directory, AUDITOR_FILE) as log:
+    with _exclusive(run.directory, AUDITOR_FILE) as run.log:
         os.fsync(run.directory)
+        # Seal both inventories before the first search. If A fails its
+        # minimum, no formal pair, witness or transition will be evaluated.
+        if run.ready.goals:
+            inventory = _formal_inventory(run.manifest["arena_b"], run.ready)
+            run.formal_transitions = {c.origin.bundle_id: c.trace[1:] for c in inventory
+                                      if c.trace[:1] == ("transition",)}
+            run.formal = run.seal("arena_b", inventory, _formal_plans(inventory))
         for name, enumerate_arena in (("arena_a", run_arena_a_census), ("arena_b", run_arena_b_census)):
             records, transitions = enumerate_arena(run)
             run.check()
-            eligible = list(_distinct(records))
-            for r in eligible:
-                line = panel.canonical_json(dict(arena=name, manifest_sha256=run.digest, **r)) + b"\n"
-                h.update(line)
-                log.write(line)
-            _persist(log, b"", run.directory)
-            public[name] = _aggregate(eligible, transitions)
+            _persist(run.log, b"", run.directory)
+            public[name] = _aggregate(list(_distinct(records)), transitions)
             if not _passes(public[name]):
                 break
         else:
             public["verdict"] = "CENSUS_PASS"
-    public["auditor_log_sha256"] = h.hexdigest()
+    public["auditor_log_sha256"] = run.hasher.hexdigest()
     run.check()
     with _exclusive(run.directory, REPORT_FILE) as output:
         _persist(output, panel.canonical_json(public), run.directory)
     return public
 
 
-def run_one_shot_census(root: Path) -> dict:
-    """Custodian only. Never retry, resume or substitute a different lock root."""
+def _directory(stack, path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    stack.callback(os.close, fd)
+    return fd
+
+
+def _custody(stack, root, key):
+    """Keep the marker under a private persistent directory across worktrees."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.resolve() != root:
+        raise ValueError("indirect custody path")
+    fd = _directory(stack, root)
+    info = os.fstat(fd)
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("insecure custody root")
+    os.fsync(_directory(stack, root.parent))
+    path = root / key
+    path.mkdir(mode=0o700, exist_ok=True)
+    os.fsync(fd)
+    return _directory(stack, path)
+
+
+def run_one_shot_census(root: Path, *, custody_dir: Path | None = None) -> dict:
+    """Custodian only. Readiness failures never consume the one-shot marker."""
     root = Path(root).absolute()
     already = dict(verdict="HOLD", reason="ONE_SHOT_ALREADY_EXECUTED")
     if root != _ROOT:
         return dict(verdict="HOLD", reason="UNTRUSTED_PANEL_DIRECTORY")
+    if custody_dir is not None:
+        if not ("pytest" in sys.modules and "::" in os.environ.get("PYTEST_CURRENT_TEST", "")):
+            return dict(verdict="HOLD", reason="UNTRUSTED_CUSTODY_DIRECTORY")
+        custody = Path(custody_dir).absolute()
+    else:
+        custody = DEFAULT_CENSUS_CUSTODY_DIR
     if any(os.path.lexists(root / file) for file in (panel.LOCK_FILE, AUDITOR_FILE, REPORT_FILE)):
         return already
+
+    reserved = False
     try:
-        manifest = panel.verify_panel_manifest(root)
-        if manifest["power_audit"]["verdict"] != "PASS":
-            return dict(verdict="HOLD", reason="POWER_PRE_GATE")
-        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
-        return dict(verdict="HOLD", reason="INVALID_PANEL")
-    try:
-        # O_EXCL also treats an empty, crashed, symlinked or concurrently
-        # opened reservation as burned. No work can precede both fsyncs.
-        with _exclusive(directory, panel.LOCK_FILE) as lock:
+        with ExitStack() as stack:
+            directory = _directory(stack, root)
+            manifest = panel.verify_panel_manifest(root)
+            if manifest["power_audit"]["verdict"] != "PASS":
+                return dict(verdict="HOLD", reason="POWER_PRE_GATE")
+            key = manifest["protocol_version"] + "-" + manifest["manifest_sha256"]
+            marker_path = custody / key / panel.LOCK_FILE
+            if os.path.lexists(marker_path):
+                return already
+            ready = stack.enter_context(_readiness(root, manifest))
+            if not os.path.samestat(os.fstat(directory), root.lstat()):
+                raise ValueError("panel replaced")
+            slot = _custody(stack, custody, key)
+            try:
+                lock = stack.enter_context(_exclusive(slot, panel.LOCK_FILE))
+            except FileExistsError:
+                return already
+            reserved = True
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            run = _Run(root, manifest, lock, directory)
-            _persist(lock, run.marker, directory)
+            run = _Run(root, manifest, lock, directory, marker_path, ready)
+            _persist(lock, run.marker, slot)
             token = _ACTIVE_RUN.set(run)
             try:
                 return _execute(run)
             finally:
                 _ACTIVE_RUN.reset(token)
-    except (FileExistsError, BlockingIOError):
-        return already
     except Exception:
         # Never expose failed candidates through public diagnostics.
-        return dict(verdict="HOLD", reason="CENSUS_ABORTED")
-    finally:
-        os.close(directory)
+        return dict(verdict="HOLD", reason="CENSUS_ABORTED" if reserved else "INVALID_PANEL")
