@@ -1,0 +1,21 @@
+\section{Full Synthetic Lab and Internal Lockbox Results}
+\label{app:layer1_e8}
+
+Table~\ref{tab:app_layer1} reports the complete 10-arm controlled evaluation across five random seeds in both $\Aset$ and $\mathcal{A}_2$ action authorities, confirming positive two-axis additive interaction ($\IVH = +0.4352$ in $\Aset$, $+0.4713$ in $\mathcal{A}_2$) and zero prefix-invariance divergences across 915,331 checks. In the Synthetic Lab, $M_{00}$ wraps a fitted cell-mean policy with the Shared Action Shield (distinct from \texttt{Base + Shared Shield}, which wraps the weak uncalibrated base policy), and held-out evaluation cohorts are disjoint across seeds (while adjacent seed verification/bridge cohorts share 336/336 scenario IDs).
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Controlled 2$\times$2 synthetic laboratory across 5 seeds.} Mean $\pm$ SD score $J$, orthogonal interaction $\IVH$, synergy gate pass count, and exact hidden-twin prefix-invariance checks.}
+\label{tab:app_layer1}
+\small
+\input{tables/tab_app_layer1}
+\end{table}
+
+Table~\ref{tab:app_e8_lockbox} summarizes the pre-terminal 3,000-frame internal lockbox evaluation on \texttt{navtrain} (66 trips disjoint from all 96 discovery/bridge trips; 2,999 frames with valid reactive IDM rollouts). Certified $D$ achieves a transfer ratio $\eta_{\mathrm{transfer}} = (J_D - J_A)/(J_{T_{\mathrm{GT}}} - J_A)$ of $56.2\%$ under LogReplay and $71.7\%$ under reactive IDM relative to the privileged ground-truth reference tree ($T_{\mathrm{GT}}$, labeled $B$ in Table~\ref{tab:app_e8_lockbox}), while incurring zero new severe $B_0/B_1$ continuation violations and achieving one confirmed collision rescue in each continuation mode. By contrast, uncertified $M_{10}$, \texttt{ShortlistFixed}, \texttt{CalibratedReward}, and \texttt{StrongFlat} all inflict 2--6 new severe $B_0$ continuation violations (oriented-box contacts over the 4\,s rollout, distinct from single-step $\mathrm{NC}\; 1\to 0$ counts). Despite one confirmed rescue and zero new severe violations, the one-sided 95\% $t$-based upper bound on the paired full-cohort collision change remained positive ($+0.000215$) in both continuation modes, so $D$ did not clear the strict full-cohort non-degradation check.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Internal 3,000-frame \texttt{navtrain} lockbox evaluation under LogReplay ($R$), reactive IDM ($I$), and 4\,s kinematic continuations ($B_0, B_1$).} The privileged ground-truth reference tree ($T_{\mathrm{GT}}$, column label $B$) defines the transfer denominator $J_B - J_A$, and perturbed-sensor variants (\texttt{Low/Medium/High noise}) serve as sensitivity controls.}
+\label{tab:app_e8_lockbox}
+\resizebox{\linewidth}{!}{\input{tables/tab_app_e8_lockbox}}
+\end{table}

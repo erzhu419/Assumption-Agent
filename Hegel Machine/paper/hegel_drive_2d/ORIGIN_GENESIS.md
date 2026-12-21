@@ -1,0 +1,39 @@
+# Origin Genesis: First-Principles Intellectual Sparks Behind HegelDrive-2D
+
+> **Purpose**: Preserve the original human–advisor–AI conceptual spark chain so the manuscript tells one coherent scientific story rooted in first principles—not a dry engineering patch log—while keeping conceptual intuition strictly separated from empirically verified ledger claims.
+
+---
+
+## 1. Chronological Spark Chain (Cross-Channel Provenance)
+
+### Spark 1 — Non-Regressive Post-Hoc Experience Reuse Outside a Frozen Planner (`local_doc`: `md/Discuss_with_supervisor_self_drive.md`)
+- **Source**: Advisor discussion comparing *EvoAD* (arXiv:2610.23886) and *The Hegel Machine* (arXiv:2612.13350).
+- **Core Question**: End-to-end autonomous driving planners freeze their policy weights after offline training, making every failure fix require re-collecting, re-labeling, and retraining. Post-hoc experience frameworks try to move adaptation outside the base planner by storing failure episodes and adjusting trajectories at inference time. Yet an urgent structural problem immediately appears: **how can a local refinement fix a failing sub-regime without quietly degrading scenarios the frozen planner already handles competently?**
+- **First-Principles Formulation**: Analogous to Pareto-monotone expansion in multi-objective optimization and Hegelian sublation (*Aufhebung*), an admissible refinement must preserve prior valid regimes ("you cannot make scenario A better while turning scenario B into a non-dominated regression") and branch only on the failing residual where the frozen planner's implicit assumptions break down.
+
+### Spark 2 — Boundary Hyperplanes, Marginal Safety Return, and Black-Box Probing (`local_doc`: `md/Discuss_with_supervisor_self_drive.md`)
+- **Source**: Advisor–student dialogue on treating an end-to-end driving stack as a black box probed by physical scenario parameters (occlusion distance, cut-in gap, crossing speed, braking authority).
+- **Insight**: Rather than guessing heuristics blindly, one probes where the frozen planner transitions from safe to unsafe—characterizing the failure frontier and identifying where targeted, bounded interventions yield the largest marginal safety return without destabilizing nominal driving.
+
+### Spark 3 — Observational Censoring & Backward-vs.-Forward Verification Limits (`antigravity_chat` + `chatgpt_web`: Shuo Feng NADE/D2RL & Bilibili Dashcam Study)
+- **Source**: User–advisor reflection on Shuo Feng's dense/adversarial testing framework (NADE, D2RL, Dense Learning) and attempting to lift real-world monocular dashcam crash videos (Bilibili) or terminal collision states backward into scenario distributions.
+- **Intellectual Turn**: Empirical execution revealed a clean epistemic boundary: monocular dashcam clips exhibit severe observational censoring (`0/109` resolved compatible sets, `82.2%` censored cells), and backward terminal-state sampling suffers a `5×` acceptance-rate collapse relative to forward simulation (`17.9%` vs. `91.0%`, `3/3` seeds preferring forward generation). This taught us *what kind of evidence can actually certify a driving rule*: paired, prefix-invariant counterfactual evaluation across both open-loop and reactive traffic regimes, rather than unconstrained retrospective extrapolation.
+
+### Spark 4 — The Empirical Discovery: *"When Discovered Driving Rules Hurt"* (`antigravity_chat` + `chatgpt_web`: Gate 4 Blind Evaluation & Forensic Audits)
+- **Source**: Evaluating the full two-axis architecture (`HegelDrive-2D`) under identical frozen candidate authority (`A1`) and an identical physical/predicted action safety shield on blind `navtest` (`12,146` frames, `44` trips), `navhard_two_stage` (`225` groups), streaming Track B (`1,500` frames), and an independent pure-camera planner (`GTRS-Dense`, `8,192` vocabulary, `9,000` development frames).
+- **Headline Scientific Insight**:
+  1. **Ordinary action-level safety shields are not enough.** Local refinements discovered on development data and filtered through the exact same kinematic and predicted-safety shield (`M_10`) still inflict **44 new severe at-fault collisions** and drop blind `navtest` EPDMS by `-0.300 pt` relative to the frozen planner (`A`). On a second independent planner (`GTRS-Dense`), the exact same failure pattern repeats: uncertified rules look `+0.596 pt` better under LogReplay (`R`), vanish under reactive IDM (`I`), and inflict **21 new severe reactive collisions**.
+  2. **Empirical release certification is selective, not merely conservative.** Independent multi-regime release screening across held-out development trips (`R`, reactive `I`, and physical continuation vetoes `B0/B1`) eliminates **42 of 44 (`95.5%`) new severe collisions** on blind `navtest`, recovers **`+0.316 pt`** over uncertified discovery (`44/44` leave-one-trip-out folds positive), and retains **7 of 15 eligible child rescues within only `8.79%` of uncertified edits** (**`5.31×` rescue enrichment**, exact hypergeometric $p = 1.31 \times 10^{-4}$).
+  3. **Real-BEV forensics uncover a crisp geometric calibration failure behind the 2 remaining harms.** All `7` child-induced rescues gain substantial predicted collision and TTC margins ($\Delta \hat{p}_{\mathrm{NC}} \in [0.0040, 0.0680]$, $\Delta \hat{p}_{\mathrm{TTC}} \in [0.0378, 0.2694]$), whereas both remaining harms show near-zero safety headroom ($\Delta \hat{p}_{\mathrm{NC}} \le 0.00021$, $\Delta \hat{p}_{\mathrm{TTC}} \le 0.00126$) while chasing a phantom `+0.13` predicted drivable-area gain on scenes whose true drivable-area compliance is already `1.0`—100% non-overlapping across all three predicted-head axes.
+  4. **The same certification principle governs online streaming adaptation.** Naive memory updates (`Uncertified A1`, `Retrieval`, `Native PAR`) degrade the frozen policy by `-1.60` to `-3.43 pt`, whereas adding held-out release screening (`Online HegelDrive`) restores protective updating (`+2.41 pt` over identical-proposal ungated control under strict parent-disjoint screening; `+0.28 pt` over frozen `D` with `0` harms under full-round chronological screening).
+
+---
+
+## 2. Explicit Separation: Guiding Intuition vs. Verified Claims
+
+| Layer | Guiding Conceptual Spark (Framing Only) | Verified Empirical Claim (Grounded in Sealed Ledgers) |
+| :--- | :--- | :--- |
+| **Motivation** | Sublation (*Aufhebung*) & non-regressive expansion of planner competence boundaries | Uncertified local refinements that pass an action safety shield degrade blind `navtest` by `-0.300 pt` and add `44` severe collisions; empirical certification cuts harms `95.5%` (`44 -> 2`) and recovers `+0.316 pt` (`44/44` LOTO folds). |
+| **Mechanism** | Orthogonal vertical refinement discovery $\perp$ horizontal empirical certification | Controlled 5-seed lab proves large positive 2×2 synergy ($I_{VH} = +0.435$ in A1, $+0.471$ in A2); blind `navtest` confirms $I_{VH} = +0.316\text{ pt}$ (`95% CI [+0.085, +0.578]`) and `5.31×` rescue enrichment (`p = 1.31e-4`). |
+| **Scope Boundary** | Empirical certification is NOT a formal distribution-free safety proof | Explicitly framed as *empirical release certification*; documents `2` remaining `navtest` collisions, `navhard` endpoint-weight sensitivity (`+0.224 pt` official vs. `-0.732 pt` fixed), `0/109` Bilibili observational censoring, `100%` Halos-366 abstention, and `GTRS-Dense` DEV conservative abstention (`0/3` releases). |
+| **Sibling Differentiation** | Shares abstract two-axis philosophy with parent *Hegel Machine* (arXiv:2612.13350) | Completely distinct domain, formulation, simulator, planner interface, empirical certification contract (multi-regime `R/I/B0/B1` + trip-clustered empirical margin + support guard), benchmarks (NAVSIM v2, Halos-366, GTRS-Dense), and core empirical thesis (*"when discovered driving rules hurt"*). Zero bytes modified in parent engine or sibling paper directories. |

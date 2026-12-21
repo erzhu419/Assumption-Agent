@@ -1,0 +1,74 @@
+\section{Main Empirical Results}
+\label{sec:results}
+
+\subsection{Controlled Dual-Axis Synergy (Synthetic Lab)}
+\label{sec:res_layer1}
+In our 5-seed closed-loop laboratory (Figure~\ref{fig:layer1}; Table~\ref{tab:app_layer1}), full two-axis $M_{11}$ reaches $0.8562 \pm 0.0056$ ($\Aset$) and $0.8593 \pm 0.0044$ ($\mathcal{A}_2$), beating $M_{00}$ ($0.7910/0.8203$), $M_{10}$ ($0.6789/0.6806$), $M_{01}$ ($0.5331/0.5277$), and \texttt{StrongFlat} ($0.6014/0.2515$), with a large positive additive interaction $\IVH = +0.4352 \pm 0.0004$ ($\Aset$) and $+0.4713 \pm 0.0169$ ($\mathcal{A}_2$; 5/5 synergy passes, 0/915,331 prefix-invariance divergences). Figure~\ref{fig:layer1}(b) shows a clear phase trade-off: $M_{11}$ matches $M_{00}=M_{10}$ on occlusion and passes nominal checks in 5/5 seeds, while recording lower safe volume on rear- and cut-in-gap margins.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.80\linewidth]{figures/fig2_layer1_synergy.pdf}
+\caption{\textbf{Controlled 2$\times$2 synthetic synergy and safe-volume phase maps (5 seeds).} (a) Full two-axis $M_{11}$ exhibits strong positive additive interaction ($\IVH=+0.435$ in $\Aset$, $+0.471$ in $\mathcal{A}_2$). (b) Joint-robustness intervals in $\Aset$: $M_{11}$ matches $M_{00}=M_{10}$ on occlusion (5/5 nominal passes) while trading gap margins.}
+\label{fig:layer1}
+\vspace{-0.5em}
+\end{figure}
+
+\subsection{Held-Out \texttt{navtest}: Harm Suppression, Fallback Decomposition, and Rescue Concentration}
+\label{sec:res_navtest}
+On the internal 3,000-frame \texttt{navtrain} lockbox evaluated prior to unblinding (Appendix~\ref{app:layer1_e8}, Table~\ref{tab:app_e8_lockbox}), $D$ captures $56.2\%$ of the privileged ground-truth reference tree ($T_{\mathrm{GT}}$) LogReplay gain and $71.7\%$ of its reactive-IDM gain with zero severe $B_0/B_1$ continuation violations (vs.\ 4 for $M_{10}$), though its one-sided 95\% upper bound on paired full-cohort collision change stayed positive ($+0.000215$). Our bridge-gate ablation (Appendix~\ref{app:method}, Table~\ref{tab:app_bridge_ablation}) confirms non-redundant filtering: cell (1,0) gained $+0.704$ pt on the bridge yet was blocked solely by $B_1=1$; cell (1,1) had zero continuation harms ($+0.063\pm 0.461$ pt) and was blocked solely by the $0.5\,\widehat{\mathrm{SE}}$ margin; stricter $\lambda \ge 1.0$ abstains completely ($0/4$ released).
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Held-out NAVSIM \texttt{navtest} (12,146 frames, 44 unseen trips; one-stage LogReplay EPDMS).} All 8 refinement comparators share $\Aset$ and the Shared Action Shield ($M_{00}$); \texttt{EvoAD-Matched} is retrieval-only (no FAE). Discovery + Shared Shield ($M_{10}$) drops EPDMS by $-0.300$ pt with 44 new simulated NC failures ($1\to 0$); certified $D$ cuts these by 95.5\% ($44\to 2$).}
+\label{tab:navtest}
+\resizebox{\linewidth}{!}{\input{tables/tab_main_navtest}}
+\vspace{-0.4em}
+\end{table}
+
+Table~\ref{tab:navtest} and Figure~\ref{fig:navtest_navhard}(a--b) present held-out \texttt{navtest} across all nine arms:
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/fig3_navtest_navhard.pdf}
+\caption{\textbf{Held-out \texttt{navtest} selectivity and \texttt{navhard\_two\_stage} sensitivity.} (a) Paired $\Delta$EPDMS vs.\ $A$ (95\% trip-bootstrap CIs) and severe NC failures ($1\to 0$). (b) Nested selectivity: $D$'s 303 edits lie 100\% inside $M_{10}$'s 3,448 (8.79\%), concentrating 7/15 child rescues ($5.31\times$ pooled, $p=1.31\times 10^{-4}$; $5.61\times$ trip-conditioned). (c) \texttt{navhard} sensitivity across official, fixed ($J_{\mathrm{fixed}}$), and 50/50 weighting.}
+\label{fig:navtest_navhard}
+\vspace{-0.5em}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{Action-shielded uncertified rules still hurt.} Behind the identical shield, $M_{10}$ makes 3,448 edits, drops EPDMS by $-0.3003$ pt (CI $[-0.5664, -0.0754]$), and adds \textbf{44 new simulated NC failures}. All five ungated comparators have lower point estimates than $A$ with 26--71 NC failures (\texttt{StrongFlat}'s CI vs.\ $A$ crosses zero; all direct paired $D-\text{comparator}$ CIs are strictly positive, Appendix~\ref{app:forensics}). While $M_{10}$ leads $D$ on \texttt{navtrain}-derived lockbox/streaming means ($87.41$ vs.\ $87.08$; $90.85$ vs.\ $90.63$), it overfits development trips and incurs continuation harms that surface as 44 unseen \texttt{navtest} collisions.
+\item \textbf{Recovery over $M_{10}$ vs.\ explicit fallback.} Certified $D$ preserves $A$'s EPDMS (87.6618; $+0.0153$ pt, CI $[-0.0481, +0.0887]$) and beats $M_{10}$ by $+0.3156$ pt (boot CI $[+0.0846, +0.5775]$, cluster $[+0.0603, +0.5710]$, 44/44 LOTO folds $[+0.2583, +0.3628]$ pt; since $M_{01}=M_{00}$, this equals $\IVH$ arithmetically without independent factorial synergy). Reverting to shield-only $M_{00}$ already recovers $+0.2866$ pt (0 harms, 1 rescue) and reverting to $A$ recovers $+0.3003$ pt, leaving an uncertain $+0.0291$ pt difference for $D-M_{00}$ ($[-0.0345, +0.1037]$) trading 2 residual NC failures ($95.5\%$ fewer than $M_{10}$) for 6 full + 1 partial child rescues; 4/5 original engineering checks (C1--C4) fail.
+\item \textbf{Child rescue enrichment under uniform thinning.} $D$ activates its child on 5,672/12,146 frames ($46.7\%$, 42/44 trips) with 303 edits (35/44 trips), \textbf{100\% nested} inside $M_{10}$'s 3,448 edits ($\rho=8.788\%$). Under pooled uniform thinning, $D$ retains \textbf{7/15 child rescues} vs.\ $1.318$ expected ($5.31\times$, exact hypergeometric $p=1.31\times 10^{-4}$; conservative full-rescue-only $6/14 \implies p\le 7.17\times 10^{-4}$). Conditioning on per-trip edit counts yields \textbf{5.61$\times$} ($1.248$ expected, $p=6.27\times 10^{-5}$), and collapsing each trip to an exact any-rescue indicator under uniform thinning removes within-trip autocorrelation yet yields \textbf{6/12 rescue trips vs.\ 1.230 expected ($4.88\times$, Poisson-Binomial $p=4.18\times 10^{-4}$; Appendix~\ref{app:forensics})}. Incremental harm exclusion beyond edit thinning is inconclusive: 2 harms (2/22 trips) vs.\ 3.867 pooled ($p=0.243$) or 2.632 trip-conditioned expected.
+\end{itemize}
+
+\subsection{Synthetic Shift (\texttt{navhard}) and Exploratory Real-BEV Forensics}
+\label{sec:res_forensics}
+\paragraph{Two-Stage Synthetic Shift.}
+On official \texttt{navhard\_two\_stage} (225 groups, 5,912 frames, 34 trips, reactive IDM, zeroed LiDAR on synthetic frames; Figure~\ref{fig:navtest_navhard}(c), Table~\ref{tab:app_navhard}), $D$ activates on 2,657 frames ($44.9\%$, 33/34 trips) with 225 edits (26/34 trips), differs uncertainly from $A$ ($23.977$ vs.\ $23.914$, $+0.063$ pt, $[-0.530, +0.634]$; 4 rescues vs.\ 2 harms), and beats \texttt{ShortlistFixed} ($+1.371$ pt, $[+0.244, +2.746]$). Under sensor shift, $D-M_{10}$ is $+0.224$ pt ($[-0.948, +1.652]$) officially and $+0.192$ pt under 50/50 averaging, flipping to $-0.732$ pt ($[-1.863, +0.594]$) under $A$-reference $J_{\mathrm{fixed}}$, while \texttt{StrongFlat} leads ($25.407$).
+
+\paragraph{Exploratory Real-BEV Calibration Forensics.}
+Auditing all 9 outcome-selected \texttt{navtest} collision transitions (7 child rescues + 2 residual NC failures; distinct from Check C2's two nominal DAC losses) with 0.5\,m drivable grids, actors, and WoTE heads (Figure~\ref{fig:bev_forensics}; Table~\ref{tab:app_forensics_9}) exposes \textbf{0\% observed overlap across all three head deltas}: in both harms ($\Delta S=-0.856, -0.668$), $A$ already has realized $\mathrm{DAC}=1.0$, yet \texttt{DAC\_local} chases a phantom $\Delta\pdac \in [+0.128, +0.133]$ with near-zero safety delta ($\Delta\pnc \in [3.6\times 10^{-5}, 2.1\times 10^{-4}]$, $\Delta\pttc \in [3.5\times 10^{-4}, 1.3\times 10^{-3}]$; the split $\mathrm{nc\_headroom}\gtrsim 3.47\times 10^{-5}$ sits near sigmoid saturation). All 7 rescues sit strictly higher on safety ($\Delta\pnc \in [0.0040, 0.0680]$, $\Delta\pttc \in [0.0378, 0.2694]$) and lower on $\Delta\pdac \le 0.06785$, motivating prospective calibration-aware guards.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.74\linewidth]{figures/fig5_bev_forensics.pdf}
+\caption{\textbf{Exploratory real-BEV forensics on \texttt{navtest}.} Top: 0.5\,m drivable grids, actors ($t_0$ solid, 1--4\,s amber ghosts), and simulated paths ($A$ dashed vs.\ $D$ solid) matching Table~\ref{tab:app_forensics_9} IDs. Bottom: all 7 child rescues and both NC failures exhibit \textbf{0\% observed overlap} across head deltas---both harms chase phantom $+0.13$ DAC gains when realized DAC is $1.0$.}
+\label{fig:bev_forensics}
+\vspace{-0.5em}
+\end{figure}
+
+\subsection{Screened Online Streaming Adaptation}
+\label{sec:res_online}
+On the 1,500-frame streaming split ($3\times 500$ rounds across the 66 lockbox trips, 0 new R3 trips; Figure~\ref{fig:trackb}; Table~\ref{tab:app_trackb}), ungated updates degrade frozen $D$ (3-round mean 90.625) by $1.60$--$3.43$ pt (\texttt{Uncertified A1} 88.578, \texttt{Retrieval A1} 89.024, \texttt{PAR A2} 87.200). Held-out propose--validate--deploy screening in an exploratory follow-up reverses this collapse:
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.73\linewidth]{figures/fig4_track_b_online.pdf}
+\caption{\textbf{Streaming adaptation trajectories and Round-3 contrasts (1,500 frames, 66 trips).} (a) Mean ePDM (v2 score excluding paired comfort, $\times 100$) across R1--R3: uncertified updates collapse while held-out screening keeps frozen $D$ in R1--R2 and deploys certified updates in R3. (b) Paired R3 gains (trip-clustered 95\% CIs) vs.\ identical-proposal ungated controls and frozen $D$.}
+\label{fig:trackb}
+\vspace{-0.5em}
+\end{figure}
+\begin{itemize}
+\item \textbf{Primary Parent-Partitioned (Level 1):} Splitting eligibility 33/33 between R1 proposal and R2 validation releases 1/12 cells (\texttt{PureSim}), reaching 91.056 in R3---\textbf{$+2.405$ pt} over Identical-Proposal Ungated (88.650; cluster $[+1.505, +3.305]$, boot $[+1.601, +3.356]$), yet losing $-0.413$ pt vs.\ frozen $D$ (66 wins, 6 decreases, 2 new severe NC failures).
+\item \textbf{Secondary Chronological Full-Round (Level 2):} Screening all R1 proposals on R2 (altering proposal support and trip eligibility, so not a causal contrast with Level 1) releases 2/15 cells, reaching 91.744 in R3---\textbf{$+0.276$ pt} vs.\ frozen $D$ (cluster $[+0.152, +0.400]$, boot $[+0.163, +0.405]$) with \textbf{39 wins, 0 decreases, 0 new collisions} ($+3.749$ pt vs.\ ungated).
+\end{itemize}
+In a descriptive frozen equal-edit audit across all 1,500 frames (29/66 trips with nontrivial thinning; Table~\ref{tab:app_equal_edit}), score differences between $D$ (37 edits, 0 new severe NC failures vs.\ 13 baseline failures in $A$), Uniform Thinning ($+0.0086$ pt), and Predicted-Benefit Ranking ($+0.0292$ pt) are inconclusive (all CIs span zero).

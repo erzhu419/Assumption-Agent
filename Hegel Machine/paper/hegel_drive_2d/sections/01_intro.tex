@@ -1,0 +1,24 @@
+\section{Introduction}
+\label{sec:intro}
+
+End-to-end and vocabulary-based neural planners achieve strong performance across non-reactive, pseudo-simulation, and closed-loop benchmarks~\citep{dauner2024navsim,li2025wote,liao2025diffusiondrive,li2025gtrs}, yet stay frozen after training. Fixing residual failures via full retraining is costly and risks nominal regressions; post-hoc refinement keeps weights frozen and adjusts selection via retrieved memories, residual offsets, or conditional rules~\citep{yang2026evoad}, echoing proposal scoring in rule-based planning~\citep{dauner2023pdm}.
+
+A standard robotics safeguard screens candidate actions with a safety filter~\citep{ames2019cbf,fisac2019general}. Our central empirical finding is that \textbf{the evaluated 1.5\,s kinematic and predicted-safety action shield does not stop discovered driving rules from hurting}. Even when all eight refinement comparators share the identical Top-15 shortlist ($\Aset$) and Shared Action Shield, local rules discovered on 58 development trips degrade frozen WoTE~\citep{li2025wote} by $-0.300$ Extended Predictive Driver Model Score (EPDMS) points on held-out NAVSIM \texttt{navtest} (12,146 frames, 44 trips; one-stage LogReplay EPDMS) and introduce \textbf{44 new simulated at-fault collision failures} ($\mathrm{NC}: 1\to 0$). The same failure recurs in streaming adaptation ($-1.60$ to $-3.43$ pt) and on vocabulary-only pure-camera GTRS-Dense~\citep{li2025gtrs} ($+0.596$ pt on LogReplay, yet \textbf{21 new reactive Intelligent Driver Model (IDM) collision failures}). Three candidate mechanisms motivate our design: the action shield relies on miscalibrated base heads; non-reactive LogReplay gains invert under reactive traffic; and lacking an independent release gate, brittle splits ship alongside protective ones.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/fig1_overview.pdf}
+\caption{\textbf{HegelDrive-2D overview.} All refinement arms share $\Aset$ and the Shared Action Shield ($M_{00}$) relative to frozen WoTE ($A$). Vertical discovery alone ($M_{10}$) makes 3,448 \texttt{navtest} edits with 44 simulated NC failures; horizontal empirical release certification across $R,I,B_0,B_1$ retains 303 nested edits, cutting failures 95.5\% ($44\to 2$) and concentrating child rescues $5.31\times$ pooled ($5.61\times$ trip-conditioned).}
+\label{fig:overview}
+\vspace{-0.5em}
+\end{figure}
+
+We introduce \textbf{HegelDrive-2D} (Figure~\ref{fig:overview}), drawing on guarded structural revision from the Hegel Machine~\citep{zhang2026hegel} via a driving-specific two-axis split. The \emph{vertical axis} partitions prefix-only state space to discover local rules where candidate trajectories conflict. The \emph{horizontal axis} runs \textbf{empirical release certification} on disjoint held-out trips across LogReplay ($R$), reactive IDM ($I$), zero-tolerance 4\,s continuation vetoes ($B_0, B_1$), and observation consistency, deploying rules only after trip-clustered margins pass with a runtime support guard $\mathcal{G}(q)$ and incumbent fallback. Explicitly, this is held-out empirical screening, not a formal or distribution-free guarantee.
+
+Our evaluation spans three stages:
+\begin{itemize}
+\item \textbf{Controlled 2$\times$2 Synthetic Synergy (Section~\ref{sec:res_layer1}):} Across 5 seeds, vertical discovery and horizontal certification yield strong additive synergy ($\IVH = +0.435$ in $\Aset$, $+0.471$ in $\mathcal{A}_2$) with 0/915,331 prefix-invariance divergences.
+\item \textbf{Held-Out \texttt{navtest} Harm Suppression \& Rescue Concentration (Section~\ref{sec:res_navtest}):} Certified $D$ preserves frozen WoTE's EPDMS (87.662, $+0.015$ pt vs.\ $A$), recovers $+0.316$ pt over uncertified $M_{10}$ in 44/44 leave-one-trip-out (LOTO) folds (vs.\ $+0.287$ pt for shield-only fallback), cuts NC failures 95.5\% ($44\to 2$), and concentrates child rescues $5.61\times$ within trips ($p=6.27\times 10^{-5}$; $4.88\times$ trip-clustered, $p=4.18\times 10^{-4}$) at 0.85\,ms median CPU overhead.
+\item \textbf{Exploratory Bird's-Eye-View (BEV) Forensics (Section~\ref{sec:res_forensics}):} All 7 child rescues and both residual NC failures show 0\% overlap across $\Delta\pnc$, $\Delta\pttc$, and $\Delta\pdac$, with both harms chasing phantom $+0.13$ drivable-area gains.
+\item \textbf{Streaming Screening \& Scope Boundaries (Sections~\ref{sec:res_online}--\ref{sec:boundaries}):} Held-out streaming screening recovers $+2.41$--$+3.75$ pt over ungated updates (secondary full-round screening gains $+0.276$ pt, 0 decreases vs.\ frozen $D$; primary partitioned loses $-0.413$ pt), and boundary audits document extreme-tail deterioration and conservative abstention on GTRS-Dense (avoiding 21 reactive IDM failures).
+\end{itemize}

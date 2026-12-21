@@ -1,0 +1,20 @@
+\section{Runtime Efficiency, Scope Boundaries, and Limitations}
+\label{sec:boundaries}
+
+\paragraph{Runtime Overhead and Parity.}
+On an unloaded CPU core, $D$ adds \textbf{0.85\,ms median} (1.90\,ms P95, 4.50\,ms max; wrapper 1.94\,ms P95) stage-total refinement overhead on \texttt{navtest} and 0.80\,ms median (2.79\,ms max) on \texttt{navhard}, with 0/12,146 parity mismatches (Table~\ref{tab:app_latency}); contended batch nodes reach 5.49\,ms P95 (23.64\,ms max, failing C4's 5\,ms cap).
+
+\paragraph{Key Empirical Scope Boundaries (Appendices~\ref{app:online_tail}--\ref{app:boundaries}).}
+\begin{enumerate}
+\item \textbf{Extreme-Tail Deterioration:} Sweeping $\mathrm{nc\_headroom}$ on held-out bridge trips peaks at the 92nd percentile ($+0.629$ pt, failing bridge checks) before turning negative across the 95th--99th percentiles ($-0.446$ to $-1.554$ pt); widening discovery quantiles to 2nd--98th degrades bridge cells ($-0.95$ to $-1.13$ pt, 4 $B_0$ harms), all blocked (\textbf{0/6 released}).
+\item \textbf{Pure-Camera GTRS-Dense Development Abstention:} Vocabulary-only \textbf{GTRS-Dense}~\citep{li2025gtrs} (8,192 anchors; 9,000/9,000 parity, 0.0 five-sample score diff) underwent our pre-registered 7-criterion development gate on \texttt{navtrain} (zero test access). All 3 children, the parent, and privileged $T_{\mathrm{GT}}$ ($0/3$) failed $B_0/B_1$ vetoes. On the 3,000-frame lockbox, uncertified discovery ($1{,}054$ edits) gains $+0.596$ pt on $R$ yet drops to $-0.029$ pt HT on reactive IDM $I$ with \textbf{21 new severe IDM failures} (vs.\ 6 rescues; \texttt{ShortlistFixed} 21, \texttt{CalibratedReward} 14, \texttt{StrongFlat} 8). Certified $D$ abstained ($0$ edits, $0$ new severe failures vs.\ $A$), validating conservative abstention on a second architecture rather than multi-backbone positive refinement.
+\item \textbf{External Audits (Table~\ref{tab:app_boundaries}):} (i) Zero-shot on 366 vector-only Halos episodes, $D$ falls back 100\% to \texttt{VectorSharedShield} (95/366 vs.\ 99/366 constant-velocity; McNemar $p=0.289$, inconclusive); (ii) 109 Bilibili crash clips yield 0/109 compatible sets ($559/680=82.2\%$ horizon-censored); (iii) a 3-seed sampling ablation~\citep{coster2026} shows forward perturbation has $5.1\times$ higher acceptance ($91.0\%$ vs.\ $17.9\%$, 3/3 selected) while backward sampling yields more raw hits ($6.39$ vs.\ $3.35$ per 1k sims).
+\end{enumerate}
+
+\subsection{Limitations}
+\label{sec:limitations}
+\begin{itemize}
+\item \textbf{Empirical safety \& failed checks:} $\Cemp$ uses a heuristic $0.5\,\widehat{\mathrm{SE}}$ margin without formal guarantees; 2 residual \texttt{navtest} NC failures remain (failing C1--C4), and net gain over $A$ ($+0.015$ pt) is statistically unresolved.
+\item \textbf{Head calibration \& FAE scope:} Post-hoc reranking stays bounded by base-planner heads, and matched EvoAD comparators omit its trained neural FAE and test-set loop (certifying learned evaluators is future work).
+\item \textbf{Shift sensitivity, streaming overlap \& single terminal backbone:} Synthetic \texttt{navhard} flips sign across weightings ($+0.224$ vs.\ $-0.732$ pt) under zeroed LiDAR; streaming shares 66 lockbox trips (321/328 logs, 0 new R3 trips) in an exploratory follow-up; after GTRS-Dense's dev stop-loss, terminal testing covers WoTE alone.
+\end{itemize}

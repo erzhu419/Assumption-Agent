@@ -1,0 +1,40 @@
+\section{Held-Out \texttt{navtest}, \texttt{navhard\_two\_stage}, Latency, and Real-BEV Forensics}
+\label{app:forensics}
+
+\paragraph{Held-Out \texttt{navtest} Subscores, Paired Contrasts, Trip-Clustered Enrichment, and Checks C1--C5.}
+Across the 12,146 \texttt{navtest} frames, certified $D$ increases realized no-at-fault collisions ($\mathrm{NC}$: $0.9857$ vs.\ $0.9853$ for $A$ and $0.9829$ for $M_{10}$), drivable-area compliance ($\mathrm{DAC}$: $0.9694$ vs.\ $0.9683$ for $A$), and time-to-collision ($\mathrm{TTC}$: $0.9790$ vs.\ $0.9788$ for $A$ and $0.9762$ for $M_{10}$), preserving history comfort ($0.9826$) while trading $-0.0010$ ego progress ($0.8598$ vs.\ $0.8608$) and $-0.0025$ two-frame extended comfort ($0.8267$ vs.\ $0.8292$). Direct trip-bootstrap 95\% CIs for $D$ minus every comparator are: $D - M_{00} = +0.0291$ pt ($[-0.0345, +0.1037]$), $D - M_{10} = +0.3156$ pt ($[+0.0846, +0.5775]$), $D - \texttt{ShortlistFixed} = +0.2656$ pt ($[+0.0377, +0.5128]$), $D - \texttt{StrongFlat} = +0.2706$ pt ($[+0.0124, +0.5736]$), $D - \texttt{CalibratedReward} = +0.4126$ pt ($[+0.0798, +0.8318]$), and $D - \texttt{EvoAD-Matched} = +4.1181$ pt ($[+3.7844, +4.4715]$).
+
+To verify that rescue enrichment is not an artifact of within-trip frame autocorrelation, the 7 retained child rescues span \textbf{6 distinct unseen parent trips} (and 6 distinct logs; one trip retains two rescues, while three of the 12 $M_{10}$ rescue trips contain two rescues each), and the 2 residual harms span 2 distinct trips out of 22 harm trips. Under exact within-trip uniform thinning across all 12 rescue trips, the probability of retaining at least one rescue in trip $t$ yields $1.230$ expected rescue trips vs.\ 6 observed (\textbf{4.88$\times$}, exact Poisson-Binomial $p = 4.18\times 10^{-4}$); under a simplified single-event-per-trip Bernoulli null with probability $n_{D,t}/N_{M_{10},t}$, expected rescue trips are $1.028$ (\textbf{5.84$\times$}, $p = 1.55\times 10^{-4}$). Both trip-level nulls reinforce the pooled ($5.31\times$, $p = 1.31\times 10^{-4}$; conservative full-rescue-only $6/14 \implies p \le 7.17\times 10^{-4}$) and trip-conditioned ($5.61\times$, $1.248$ expected, $p = 6.27\times 10^{-5}$) hypergeometric tests. For severe harms, 2 observed vs.\ 3.867 pooled ($p = 0.243$) or 2.632 trip-conditioned expected harms is statistically inconclusive beyond edit thinning.
+
+For full transparency, Table~\ref{tab:navtest} records the five original pre-registered engineering checks evaluated on $D$: \textbf{C1} (hard-stratum mean gain $> 0$: $-5.1\times 10^{-5}$ across 9,645 frames, fail), \textbf{C2} (nominal zero-harm check: 25 score decreases in 2,501 frames, $1.00\%$, including two large decreases of $-0.9706$ and $-0.6310$ where realized $\mathrm{DAC}$ dropped $1\to 0$, fail), \textbf{C3} (zero new severe NC failures: 2 observed vs.\ 44 in $M_{10}$, fail), \textbf{C4} (strict 5\,ms max latency on contended batch nodes: 23.64\,ms, fail), and \textbf{C5} (exact deterministic replay parity: 0 mismatches across all 9 arms, pass).
+
+\paragraph{Two-Stage \texttt{navhard} Sensitivity.}
+Table~\ref{tab:app_navhard} reports all nine arms on official two-stage \texttt{navhard} across three aggregations: official NAVSIM v2 two-stage weighting (assigning arm-dependent continuation weights from trajectory endpoint proximity; \citealp{cao2025pseudosim}, Eq.~2), stored fixed weighting ($J_{\mathrm{fixed}}$, holding continuation weights fixed to frozen $A$'s reference vectors), and literal unweighted 50/50 stage averaging. Both stages execute reactive IDM traffic, all 34 \texttt{navhard} trips are disjoint from development trips while overlapping \texttt{navtest}, and frozen WoTE receives zeroed LiDAR tensors on Stage-2 synthetic camera frames. Because arm-dependent versus $A$-reference continuation weights reweight branches differently (changing in 21 groups for $D$ and 76 for $M_{10}$), the $D - M_{10}$ point estimate reverses sign ($+0.224$ vs.\ $-0.732$ pt) with wide trip-clustered 95\% CIs spanning zero, showing that synthetic sensor-shift contrasts are less stable than real-sensor \texttt{navtest}.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Official two-stage \texttt{navhard\_two\_stage} sensitivity analysis (225 groups, 5,912 frames, 34 development-unseen trips).} Comparison across arm-dependent official weighting, frozen $A$-reference fixed weighting ($J_{\mathrm{fixed}}$), and literal 50/50 stage averaging.}
+\label{tab:app_navhard}
+\resizebox{\linewidth}{!}{\input{tables/tab_app_navhard}}
+\end{table}
+
+\paragraph{Unloaded Single-Core vs.\ Contended-Node Latency.}
+Table~\ref{tab:app_latency} contrasts unloaded single-core CPU latency (measuring both complete stage-breakdown totals and separate per-arm wrapper calls) against historical contended-cluster timings recorded during parallel batch evaluation. Zero decision parity mismatches occur across every measurement.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{HegelDrive-2D runtime latency breakdown (ms) and deterministic parity verification.}}
+\label{tab:app_latency}
+\resizebox{\linewidth}{!}{\input{tables/tab_app_latency}}
+\end{table}
+
+\paragraph{Complete Real-BEV Post-Hoc Forensic Audit.}
+Among all 12,146 held-out \texttt{navtest} frames, our forensic audit isolates all 7 child-induced collision rescues (6 severe $0\to 1$ and 1 partial $0.5\to 1$ that simultaneously rescues $\mathrm{DAC}$ from $0\to 1$) and both residual child-induced at-fault NC failures ($1\to 0$). One additional severe $0\to 1$ rescue is attributable solely to the Shared Action Shield ($M_{00}$), accounting for the 7 total severe $0\to 1$ rescues reported for $D$ in Table~\ref{tab:navtest}. Table~\ref{tab:app_forensics_9} (auto-generated with identical case numbering to Figure~\ref{fig:bev_forensics}) lists exact predicted head deltas and normalized EPDMS shifts across all nine child-attributed transitions, confirming 0\% observed overlap across $\Delta\pnc$, $\Delta\pttc$, and $\Delta\pdac$.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Exact predicted-head deltas and normalized EPDMS outcomes for all 9 child-attributed collision transitions on \texttt{navtest}.} Rescues sit strictly higher on $\Delta\pnc \in [0.0040, 0.0680]$ and $\Delta\pttc \in [0.0378, 0.2694]$, whereas both harms show phantom $+0.128$--$+0.133$ predicted DAC gains when realized $\mathrm{DAC} = 1.0$. Cases marked (Fig.) correspond 1-to-1 with Figure~\ref{fig:bev_forensics}.}
+\label{tab:app_forensics_9}
+\small
+\resizebox{\linewidth}{!}{\input{tables/tab_app_forensics_9}}
+\end{table}

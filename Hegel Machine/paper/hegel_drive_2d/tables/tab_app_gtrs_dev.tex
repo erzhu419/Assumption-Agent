@@ -1,0 +1,29 @@
+\begin{tabular}{@{}l@{\hspace{.85em}}r@{\hspace{.85em}}r@{\hspace{.85em}}r@{\hspace{.85em}}r@{\hspace{.85em}}r@{\hspace{.85em}}r@{}}
+\toprule
+\multicolumn{7}{@{}l@{}}{\textbf{GTRS-Dense} $\cdot$ pure camera, vocabulary only (8,192 anchors), 9,000 DEV roots} \\
+\midrule
+\multicolumn{3}{@{}l@{}}{Qualification criterion} & \multicolumn{3}{@{}c@{}}{Observed} & Verdict \\
+\multicolumn{3}{@{}l@{}}{Exact native parity} & \multicolumn{3}{@{}c@{}}{9,000/9,000} & Pass \\
+\multicolumn{3}{@{}l@{}}{Adapter frozen before bridge} & \multicolumn{3}{@{}c@{}}{Yes} & Pass \\
+\multicolumn{3}{@{}l@{}}{At least one released child} & \multicolumn{3}{@{}c@{}}{0/3} & Stop \\
+\multicolumn{3}{@{}l@{}}{Sufficient lockbox edits and trips} & \multicolumn{3}{@{}c@{}}{0 edits on 0 trips} & Stop \\
+\multicolumn{3}{@{}l@{}}{Uncertified edit ratio $\geq 3\times$} & \multicolumn{3}{@{}c@{}}{Undefined} & Stop \\
+\multicolumn{3}{@{}l@{}}{At least one informative rejected child} & \multicolumn{3}{@{}c@{}}{3} & Pass \\
+\multicolumn{3}{@{}l@{}}{Positive DEV gain over equal-edit controls} & \multicolumn{3}{@{}c@{}}{$0.000$ pt (min.)} & Stop \\
+\midrule
+\multicolumn{7}{@{}l@{}}{Qualification stopped on DEV. Lockbox of 3,000 roots across 66 trips (1 invalid IDM).} \\
+Arm & Edits & $\Delta R$ & $\Delta I$ & $\Delta$ Bal. & IDM $1\to0$ & IDM $0\to1$ \\
+\midrule
+Frozen Base Planner ($A$) & 0 & $0.000$ & $0.000$ & $0.000$ & 0 & 0 \\
+Shared Action Shield ($M_{00}$) & 0 & $0.000$ & $0.000$ & $0.000$ & 0 & 0 \\
+Horizontal-Only Parent ($P$) & 0 & $0.000$ & $0.000$ & $0.000$ & 0 & 0 \\
+Discovery + Shared Shield ($M_{10}$) & 1,054 & $+0.596$ & $-0.029$ & $+0.283$ & 21 & 6 \\
+Support-Matched Uncertified Policy ($G$) & 1,054 & $+0.596$ & $-0.029$ & $+0.283$ & 21 & 6 \\
+ShortlistFixed & 1,379 & $+0.572$ & $+0.062$ & $+0.317$ & 21 & 5 \\
+CalibratedReward & 1,029 & $+0.447$ & $+0.080$ & $+0.264$ & 14 & 5 \\
+StrongFlat & 760 & $+0.539$ & $+0.233$ & $+0.387$ & 8 & 1 \\
+\textbf{HegelDrive-2D} ($D$) & 0 & $0.000$ & $0.000$ & $0.000$ & 0 & 0 \\
+\addlinespace
+\multicolumn{7}{@{}l@{}}{HT gains in points and IDM transitions vs.\ $A$. Edits vs.\ $P$. $D$ abstained throughout.} \\
+\bottomrule
+\end{tabular}

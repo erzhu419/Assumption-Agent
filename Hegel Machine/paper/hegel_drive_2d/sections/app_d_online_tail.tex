@@ -1,0 +1,36 @@
+\section{Online Screening Funnels, Equal-Edit Audit, and Tail Deterioration}
+\label{app:online_tail}
+
+\paragraph{Complete Streaming Adaptation Ledger.}
+Table~\ref{tab:app_trackb} reports round-by-round mean PDM ($\times 100$), Round-3 paired contrasts, edit counts, and harm counts for all frozen, uncertified online, and held-out screened streaming comparators plotted in Figure~\ref{fig:trackb}.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Streaming online adaptation (1,500 frames, 3 rounds $\times$ 500, 66 lockbox trips).} Uncertified online updates degrade frozen $D$ by $1.60$--$3.43$ pt, whereas held-out propose--validate--deploy screening prevents collapse in both Primary (Level 1) and Secondary (Level 2) protocols.}
+\label{tab:app_trackb}
+\resizebox{\linewidth}{!}{\input{tables/tab_main_trackb}}
+\end{table}
+
+\paragraph{Streaming Frozen Equal-Edit Control Audit.}
+To complement our exact nested hypergeometric tests on \texttt{navtest}, Table~\ref{tab:app_equal_edit} reports the descriptive equal-edit audit across all 1,500 streaming frames (66 trips). Frozen $A$ and $D$ both record 13 severe baseline NC failures across 13 trips (plus 2 partial failures), with $D$ introducing 0 new severe failures across 37 edits (while uncertified $M_{10}$ and support-matched $G$ make 420 edits and add 1 new severe failure on a trip where $k_s=0$). Reported scores are full-stream means over all 1,500 frames; 29 of 66 trips permit nontrivial thinning ($0 < k_s < E_s$). On the full stream, differences between $D$ ($90.6253$), exact Uniform Thinning ($90.6168$, $+0.0086$ pt; $+0.0195$ pt restricted to the 29 informative trips), and label-blind Predicted-Benefit Ranking ($90.5961$, $+0.0292$ pt; $+0.0666$ pt on the 29 trips) are inconclusive, with all parent-bootstrap CIs spanning zero.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Streaming descriptive equal-edit selectivity audit (full-stream means over 1,500 frames, 66 trips; 29/66 trips permit nontrivial thinning).}}
+\label{tab:app_equal_edit}
+\small
+\resizebox{\linewidth}{!}{\input{tables/tab_app_equal_edit}}
+\end{table}
+
+\paragraph{Held-Out Online Screening Funnels.}
+All three streaming physical rounds span the same 66 trips (0 new trips enter in R3); in the primary parent-partitioned study, trips are partitioned strictly 33/33 between R1 proposal eligibility (249 eligible frames, 39 stored counterexamples) and R2 validation eligibility (251 eligible frames). Proposals include library experts and fixed shortlist-rank selectors (selecting candidate index $r \in \{0,\dots,14\}$). Twelve state-cell candidates are proposed in R1: 7 are rejected in R2 for insufficient validation support ($<15$ frames, $<10$ edits, or $<4$ changed parents), 4 fail the empirical release margin ($\hat{\mu}_c - 0.5\,\widehat{\mathrm{SE}}_c \le 0$, validation means $-0.66$ to $-4.03$ pt), and 1 releases (\texttt{PureSim}: 42 validation frames, 39 edits across 23 changed parents, mean $+2.49$ pt, $\mathrm{LCB}_{0.5} = +2.26$ pt, 0 NC vetoes). In the secondary chronological full-round study (500 R1 frames, 84 stored counterexamples, 500 R2 frames), 15 candidates are proposed: 6 fail support, 6 fail score margin ($-0.86$ to $-12.64$ pt), 1 triggers the zero-tolerance NC collision veto (1 new severe failure in R2, mean $-4.21$ pt), and 2 release cleanly (\texttt{PureSim} at $+1.82$ pt and \texttt{EP\_boost} at $+1.12$ pt, both with 0 harms).
+
+\paragraph{Development Tail-Threshold Sweep and $2\times 2$ Discovery Grid Factorial.}
+Table~\ref{tab:app_b3b_factorial} (visualized in Figure~\ref{fig:app_b3b_gtrs}(a)) documents held-out bridge deterioration when predicates narrow into extreme discovery tails. As the $\mathrm{nc\_headroom}$ threshold rises from the 40th percentile (frozen policy) to the 92nd percentile, active bridge gain climbs to $+0.629$ pt (still failing the bridge gate) before collapsing sharply negative from the 95th ($-0.446$ pt) through 99th ($-1.554$ pt) percentiles. In Panel B, expanding the discovery grid to 2nd--98th percentiles ($Q_{10}, Q_{11}$) increases severe continuation violations from 1 to 4 under $B_0$ and yields 0/3 certified releases in both expanded designs.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Development-only tail-threshold sensitivity sweep and $2\times 2$ discovery-grid factorial on held-out bridge trips.} Expanding predicates into extreme quantiles (2nd--98th percentiles, $Q_{10}, Q_{11}$) causes severe held-out bridge deterioration that horizontal certification completely blocks ($0/6$ releases).}
+\label{tab:app_b3b_factorial}
+\resizebox{\linewidth}{!}{\input{tables/tab_app_b3b_factorial}}
+\end{table}

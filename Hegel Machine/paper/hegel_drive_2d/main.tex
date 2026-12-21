@@ -1,0 +1,105 @@
+\pdfminorversion=7
+\documentclass[10pt]{article}
+
+% CoRL-faithful single-column 5.5in x 9.0in page geometry (8-page main body + unlimited refs/appendix)
+\usepackage[letterpaper,textwidth=5.5in,textheight=9.0in,top=1.0in,left=1.5in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,multirow,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{placeins}
+\usepackage{flafter}
+\usepackage{caption}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=PrimaryNavy,citecolor=AccentTeal,urlcolor=PrimaryNavy]{hyperref}
+
+\hypersetup{
+  pdftitle={When Discovered Driving Rules Hurt: Empirical Certification of Local Refinements to Frozen Planners},
+  pdfauthor={Anonymous Authors}
+}
+
+\definecolor{PrimaryNavy}{HTML}{1E3A5F}
+\definecolor{AccentTeal}{HTML}{2B6E63}
+\definecolor{MutedSlate}{HTML}{5A6B7D}
+
+\captionsetup{font=small,labelfont=bf,skip=2.5pt}
+\setlength{\parskip}{2.1pt}
+\setlength{\parindent}{0pt}
+\setlist[itemize]{leftmargin=1.2em,topsep=1pt,itemsep=0.8pt,parsep=0pt}
+\setlist[enumerate]{leftmargin=1.3em,topsep=1pt,itemsep=0.8pt,parsep=0pt}
+\emergencystretch=2em
+\setlength{\textfloatsep}{6.5pt plus 2pt minus 2pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.75}
+
+% Compact section spacing matching CoRL proceedings
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{-1.4ex \@plus -0.4ex \@minus -0.2ex}{0.6ex \@plus 0.15ex}{\normalfont\large\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{-1.1ex \@plus -0.3ex \@minus -0.2ex}{0.45ex \@plus 0.1ex}{\normalfont\normalsize\bfseries}}
+\renewcommand\subsubsection{\@startsection{subsubsection}{3}{\z@}{-0.8ex \@plus -0.2ex \@minus -0.1ex}{0.3ex \@plus 0.1ex}{\normalfont\normalsize\itshape}}
+\makeatother
+
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\Aset}{\mathcal{A}_1}
+\newcommand{\Cemp}{\mathcal{C}_{\mathrm{emp}}}
+\newcommand{\IVH}{I_{VH}}
+\newcommand{\pnc}{\hat{p}_{\mathrm{NC}}}
+\newcommand{\pdac}{\hat{p}_{\mathrm{DAC}}}
+\newcommand{\pttc}{\hat{p}_{\mathrm{TTC}}}
+\newcommand{\pep}{\hat{p}_{\mathrm{EP}}}
+
+\title{\vspace{-1.2em}\Large\textbf{When Discovered Driving Rules Hurt:\\Empirical Certification of Local Refinements to Frozen Planners}\vspace{-0.4em}}
+\author{Anonymous Authors\\\small Paper under double-blind review}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.6em}
+
+\begin{abstract}
+\noindent Can a kinematic and predicted-safety action shield prevent harmful post-hoc overrides of a frozen driving planner? On 12,146 held-out NAVSIM \texttt{navtest} frames (44 unseen trips; one-stage LogReplay Extended Predictive Driver Model Score, EPDMS), deploying development-discovered local rules behind a Shared Action Shield degrades frozen WoTE by $-0.300$ points and adds \textbf{44 new simulated at-fault collision failures} ($\mathrm{NC}: 1\to 0$). We introduce \textbf{HegelDrive-2D}, decoupling vertical conflict discovery from horizontal \emph{empirical release certification}: candidate rules deploy only after passing held-out trip-clustered margins across LogReplay, reactive Intelligent Driver Model (IDM) traffic, and zero-tolerance 4\,s continuation vetoes, guarded by a runtime support check. One of four discovered cells passes. On \texttt{navtest}, HegelDrive-2D recovers $+0.316$ points over uncertified discovery (95\% trip-bootstrap CI $[+0.085, +0.578]$, 44/44 leave-one-trip-out folds; shield-only fallback recovers $+0.287$ points), while its difference vs.\ frozen WoTE is $+0.015$ points ($[-0.048, +0.089]$) with 2 residual NC failures ($95.5\%$ fewer; 4/5 original engineering checks fail). Within 303 of 3,448 nested edits (8.79\%), certified deployment retains 7/15 child rescues across 6 trips ($5.61\times$ trip-conditioned, $p=6.27\times 10^{-5}$; $4.88\times$ trip-clustered, $p=4.18\times 10^{-4}$) at 0.85\,ms median unloaded CPU overhead. Post-hoc bird's-eye-view forensics across all 9 collision transitions reveal disjoint head deltas (both harms chase phantom $+0.13$ drivable-area gains). Extending held-out screening to streaming updates recovers $+2.41$--$+3.75$ points over ungated adaptation (secondary full-round screening gains $+0.276$ points over frozen $D$), while pre-registered development gating conservatively abstains on pure-camera GTRS-Dense, avoiding 21 uncertified reactive IDM failures.
+\end{abstract}
+
+\input{sections/01_intro}
+\input{sections/02_related}
+\input{sections/03_method}
+\input{sections/04_protocol}
+\input{sections/05_results}
+\input{sections/06_boundaries_limitations}
+\input{sections/07_conclusion}
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+\input{sections/app_a_method}
+\FloatBarrier
+\input{sections/app_b_layer1_e8}
+\FloatBarrier
+\input{sections/app_c_navsim_forensics}
+\FloatBarrier
+\input{sections/app_d_online_tail}
+\FloatBarrier
+\input{sections/app_e_gtrs_boundaries}
+
+\end{document}

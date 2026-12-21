@@ -1,0 +1,35 @@
+\section{Second-Backbone Development Qualification and External Boundary Audits}
+\label{app:boundaries}
+
+\paragraph{GTRS-Dense Pure-Camera Development Qualification Exam.}
+To evaluate whether empirical release certification transfers cleanly to a structurally distinct frozen planner without risking blind test-set leakage, we ran a pre-registered 7-criterion development qualification protocol on \textbf{GTRS-Dense}~\citep{li2025gtrs} configured in vocabulary-only mode (pure-camera scorer over 8,192 anchors, without diffusion proposals) across the exact same 9,000 stratified \texttt{navtrain} frames (58 discovery, 38 bridge, 66 lockbox trips; 1 invalid reactive IDM token in lockbox). All 9,000/9,000 exported frames passed structural parity, and a 5-sample repeat-single score-parity check confirmed $0.0$ maximum replay discrepancy; the adapter was frozen prior to bridge inspection.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figA1_b3b_gtrs.pdf}
+\caption{\textbf{Development-only boundary diagnostics.} (a) Active balanced bridge gain across $\mathrm{nc\_headroom}$ discovery percentiles peaks at the 92nd percentile before collapsing negative at the 95th--99th percentiles; expanding the discovery grid to 2nd--98th percentiles ($Q_{10}, Q_{11}$) yields 0/6 releases. (b) On pure-camera GTRS-Dense (8,192 anchors, 3,000-frame lockbox), uncertified refinements gain $+0.45$--$+0.60$ pt under LogReplay ($R$) while reactive IDM ($I$) HT deltas range from $-0.029$ to $+0.233$ pt (all CIs spanning zero) with 8--21 new severe IDM failures; certified $D$ conservatively abstains (0 edits, 0 new severe failures vs.\ $A$).}
+\label{fig:app_b3b_gtrs}
+\end{figure}
+
+Table~\ref{tab:app_gtrs_dev} and Figure~\ref{fig:app_b3b_gtrs}(b) report the full qualification ledger. Vertical discovery selected two predicates (\texttt{dac\_headroom} $< 0.0103$ and \texttt{speed} $< 2.95\,\mathrm{m/s}$) and submitted three active child cells (\texttt{EP\_boost}, \texttt{PureSim}, \texttt{EP\_boost}) alongside global parent \texttt{EP\_boost}. Every candidate failed the horizontal zero-tolerance continuation collision veto on the 38 bridge trips (global parent: 7 $B_0$ / 3 $B_1$ violations; children: 1/0, 5/1, and 2/2 violations, with the third child also flipping from $+1.23$ pt on $R$ to $-0.25$ pt on $I$). Even the privileged ground-truth reference tree ($T_{\mathrm{GT}}$) released 0/3 children. On the 3,000-frame internal lockbox, uncertified $M_{10}/G$ ($1{,}054$ edits) displays a sharp cross-regime divergence: $+0.596$ pt on non-reactive LogReplay $R$ (recording 1 severe rescue and 0 new severe failures), dropping to $-0.029$ pt HT on reactive IDM $I$ while inflicting \textbf{21 new severe IDM failures} (vs.\ 6 rescues). Certified $D$ abstained throughout ($0$ edits, $0$ new severe failures relative to $A$, relinquishing both uncertified LogReplay gains/6 rescues and 21 reactive failures), cleanly triggering our pre-registered stop-loss before opening blind test splits.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Pre-registered GTRS-Dense pure-camera development qualification exam (9,000 \texttt{navtrain} frames, zero blind test access).} Top: 7-criterion qualification checklist triggering clean stop-loss. Bottom: 3,000-frame internal lockbox comparison showing uncertified reactive-collision penalties avoided by conservative abstention.}
+\label{tab:app_gtrs_dev}
+\resizebox{\linewidth}{!}{\input{tables/tab_app_gtrs_dev}}
+\end{table}
+
+\paragraph{Cross-Domain Vector Abstention, Dashcam Censoring, and Forward vs.\ Backward Sampling.}
+Table~\ref{tab:app_boundaries} consolidates our three external boundary audits: (i) zero-shot transfer to 366 vector-only Halos episodes (100\% execution fallback to \texttt{VectorSharedShield}; exact two-sided McNemar $p = 0.289$ comparing \texttt{VectorSharedShield} against constant-velocity \texttt{VectorBase} is inconclusive, with 95\% Clopper--Pearson intervals reported), (ii) monocular identifiability auditing on 109 real-world Bilibili dashcam crash clips (0/109 compatible sets recovered under the inference budget; $559/680 = 82.2\%$ horizon-censored cells across 36 insufficient-observation, 35 budget-exhausted, 34 partially identified, and 4 structural-mismatch clips), and (iii) a local 3-seed synthetic ablation motivated by backward collision generation~\citep{coster2026} showing forward state perturbation achieves $5.1\times$ higher physical acceptance ($91.0\%$ vs.\ $17.9\%$; forward selected in $3/3$ runs), while backward terminal sampling attains higher raw verified yield ($6.39$ vs.\ $3.35$ per 1k simulations).
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Summary of external boundary audits: cross-domain fallback (Halos-366), monocular observational censoring (Bilibili), and local forward-versus-backward scenario sampling.}}
+\label{tab:app_boundaries}
+\small
+\input{tables/tab_app_boundaries}
+\end{table}
+
+\paragraph{Reproducibility Statement.}
+All six figures and all twelve tables in this manuscript are generated deterministically from sealed raw evaluation ledgers via relative-path Python scripts (with pre-computed trip-clustered bootstrap receipts archived alongside raw per-frame scores for the streaming split). Anonymized code, exact `float64` policy artifacts, plotting scripts, and cleaned evaluation ledgers will be released upon publication.

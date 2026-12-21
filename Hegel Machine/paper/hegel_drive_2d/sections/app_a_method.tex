@@ -1,0 +1,56 @@
+\section{Methodological Details, Algorithm, Bridge Ablation, and Comparators}
+\label{app:method}
+
+\begin{algorithm}[tbp]
+\caption{HegelDrive-2D: Vertical Conflict Discovery and Horizontal Empirical Release Certification}
+\label{alg:hegeldrive}
+\small
+\begin{algorithmic}[1]
+\Require Frozen planner $A$, Shared Action Shield $M_{00}$, expert library $\mathcal{E}$, trip-disjoint splits $\mathcal{D}_{\mathrm{disc}}, \mathcal{D}_{\mathrm{brg}}$.
+\State \textbf{Vertical Discovery ($\mathcal{D}_{\mathrm{disc}}$ only):} Build conflict graph over $\mathcal{E}$; select up to 2 prefix-invariant predicates $\mathcal{P}$ via 5-fold parent-trip OOF CV; assign cell winners $e_b^\star$ (defines uncertified $M_{10}$).
+\State \textbf{Horizontal Parent Certification ($\mathcal{D}_{\mathrm{brg}}$):} Test global winner $e_{\mathrm{glob}}^\star$ via empirical gate $\Cemp$ (Eq.~\ref{eq:clustered}, $R/I/B_0/B_1$); set certified parent $P \gets e_{\mathrm{glob}}^\star$ if passed else $M_{00}$ (defines $M_{01}$).
+\State \textbf{Horizontal Child Certification ($\mathcal{D}_{\mathrm{brg}}$):} Initialize released set $\mathcal{R} \gets \emptyset$.
+\For{each cell $b$ with $|\mathcal{D}_{\mathrm{disc},b}| \ge 15$, $e_b^\star \neq P$, positive discovery gain vs.\ $P$, and nonnegative gain vs.\ $A$}
+  \State Fit support guard $\mathcal{G}_b(q)$ on $\mathcal{D}_{\mathrm{disc},b}$; evaluate \texttt{ACTIVE} bridge frames $\mathcal{D}_{\mathrm{brg},b}^{\mathrm{act}}$.
+  \If{$\Cemp(e_b^\star \text{ vs.\ } P \text{ on } \mathcal{D}_{\mathrm{brg},b}^{\mathrm{act}}) = \texttt{PASS}$}
+    \State Authorize child: $\mathcal{R} \gets \mathcal{R} \cup \{(b, \mathcal{G}_b, e_b^\star)\}$.
+  \EndIf
+\EndFor
+\State \textbf{Frozen Runtime Decision ($o_t$):} Compute $\mathcal{S}_{15}(o_t)$, bits $b = \mathcal{P}(\phi(o_t))$, and state $q_t$. If $(b,\mathcal{G}_b,e_b^\star) \in \mathcal{R}$ and $\mathcal{G}_b(q_t) = \texttt{ACTIVE}$, output shielded $e_b^\star$; else output shielded $P$.
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Deployable Shortlist ($\Aset$), Expanded Actions ($\mathcal{A}_2$), and Hybrid Continuations ($B_0, B_1$).}
+Given a frozen base planner producing $K$ candidate 4\,s trajectories $\{\tau_k\}_{k=1}^K$ (8 waypoints at $\Delta t = 0.5$\,s; $K=256$ for WoTE, $K=8{,}192$ for vocabulary-only GTRS-Dense), native composite score $s_k$, and predicted heads $\hat{\mathbf{h}}_k = (\pnc, \pdac, \pep, \pttc, \hat{p}_{\mathrm{comf}})$, WoTE's expected composite score is
+\begin{equation}
+\widehat{\mathrm{PDM}}_k = \pnc(k)\,\pdac(k)\,\frac{5\,\pep(k) + 5\,\pttc(k) + 2\,\hat{p}_{\mathrm{comf}}(k)}{12},
+\end{equation}
+while GTRS-Dense supplies a separate multi-metric PDM proxy over its predicted subscore columns ($\pnc, \pdac, \pttc, \pep$, driving direction compliance DDC, lane keeping LK, and traffic-light compliance TLC, without a separate comfort column). Under $\Aset$, WoTE's Top-15 shortlist $\mathcal{S}_{15}(o_t)$ interleaves stable descending ranks of $(s_k, \pnc, \pep)$ with slot 0 fixed to $a_A$, whereas GTRS-Dense interleaves four ranking streams with endpoint suppression. Under $\mathcal{A}_2$ in the Synthetic Lab, action authority expands via three longitudinal speed-profile variations rather than WoTE's shortlist primitives.
+
+For multi-step physical vetting ($B_0, B_1$), each bridge frame initializes a 4\,s, 10\,Hz closed-loop rollout ($\Delta t = 0.1$\,s, 40 ticks) from real ego kinematics, tracked actor bounding boxes, and the route centerline: for $t \in [0, 1.5]$\,s (15 ticks), the ego tracks a cubic Hermite spline fitted to the first three 2\,Hz planned waypoints; for $t \in (1.5, 4.0]$\,s, a pure-pursuit steering controller paired with IDM car-following (desired gap $2.0 + v \cdot \max(0, 1.4 + \Delta v/(2\sqrt{6}))$) and 1\,s TTC emergency braking ($-8\,\mathrm{m/s}^2$) tracks the route centerline. Under \textbf{intent-preserving ($B_0$)}, all tracked peers hold their initial measured velocity vector; under \textbf{reactive-braking ($B_1$)}, any peer approaching the ego with oriented-box $\mathrm{TTC} \le 2.0$\,s triggers $5.0\,\mathrm{m/s}^2$ deceleration after a $0.8$\,s (8-tick) reaction delay. Oriented bounding-box overlap is interpolated continuously between ticks; a \emph{severe continuation violation} occurs whenever the evaluated expert incurs a contact (`collision = 1`) on a frame where frozen $A$ incurs none (`collision = 0`).
+
+\paragraph{Fixed Library of $E = 10$ Interpretable Selectors and Matched Comparators.}
+Let $\ell(x) = \log(\max(x, 10^{-9}))$, $d_{\mathrm{base}}(k)$ be mean $L_2$ waypoint distance (m) from $\tau_{a_A}$, $v_{\mathrm{end}}(k)$ terminal segment speed, and $\Delta x_{\mathrm{end}}(k) = x_{k,8} - x_{a_A,8}$ terminal longitudinal offset. Every library expert scores $k \in \mathcal{S}_{15}(o_t)$ via:
+\begin{align*}
+u_{\texttt{SharedShield}}(k) &= s_k, \\
+u_{\texttt{PureSim}}(k) &= \widehat{\mathrm{PDM}}_k + 0.05\,s_k, \\
+u_{\texttt{DAC\_local}}(k) &= s_k + 1.5\,\widehat{\mathrm{PDM}}_k - 0.12\,d_{\mathrm{base}}(k), \\
+u_{\texttt{EP\_boost}}(k) &= s_k + 1.4\,\pep(k) + 0.6\,\ell(\pdac(k)) + 0.6\,\ell(\pnc(k)), \\
+u_{\texttt{EP\_strong}}(k) &= s_k + 2.2\,\pep(k) + 1.2\,\ell(\pdac(k)) + 1.2\,\ell(\pnc(k)), \\
+u_{\texttt{DAC\_guard}}(k) &= s_k + 2.0\,\ell(\pdac(k)) + 0.8\,\ell(\pnc(k)), \\
+u_{\texttt{NC\_guard}}(k) &= s_k + 2.5\,\ell(\pnc(k)) + \ell(\pttc(k)), \\
+u_{\texttt{Brake\_safe}}(k) &= s_k + 1.2\bigl(\ell(\pnc(k)) + \ell(\pdac(k))\bigr) - 0.05\,v_{\mathrm{end}}(k), \\
+u_{\texttt{Brake\_dx}}(k) &= s_k + 0.8\,\ell(\pnc(k)) + 0.8\,\ell(\pdac(k)) - 0.08\,\Delta x_{\mathrm{end}}(k), \\
+u_{\texttt{Brake\_ttc}}(k) &= s_k + 1.5\,\ell(\pttc(k)) + 1.5\,\ell(\pnc(k)) - 0.08\,v_{\mathrm{end}}(k).
+\end{align*}
+Note that \texttt{DAC\_local} is a proximity-regularized PDM reranker (named for the low-DAC cell it wins). Matched comparators are defined identically across splits: \texttt{ShortlistFixed} applies the best discovery expert globally (\texttt{EP\_boost}); \texttt{CalibratedReward} fits linear Ridge over 14 reward/head features for WoTE (18 linear features for GTRS-Dense); \texttt{StrongFlat} augments this with kinematic features ($v_{\mathrm{end}}/15$, peak decel$/8$, max lateral offset$/5$, $d_{\mathrm{base}}/5$, curvature) and pairwise head/state interactions (selecting $\alpha \in \{1, 10, \dots, 10^4\}$ on held discovery trips); offline \texttt{EvoAD-Matched} mines a 241-entry failure memory from development frames where LogReplay score $< 0.80$ and an admissible shortlist candidate beats $A$ by $\ge 0.05$ with zero $B_0/B_1$ collisions, retrieving top-$k=5$ normalized scene-feature cosine neighbors ($\ge 0.90$) by plurality preference vote through the Shared Action Shield; streaming \texttt{Retrieval A1} starts from an independent empty 256-entry FIFO cosine memory picking $\arg\max_i (\widehat{\mathrm{PDM}}_i + g_i)$ over retrieved experts; and \texttt{Native PAR A2} applies the top-1 neighbor's bounded cubic terminal offset ($\Delta x \in [-2, 2]$\,m, $\Delta y \in [-0.6, 0.6]$\,m, with $\{1, 0.5, 0.25\}$ kinematic backoff) to $\tau_{a_A}$.
+
+\paragraph{Scene Channels, Support Guard, and WoTE Bridge Gate Ablation.}
+Vertical discovery inspects 16 prefix-only channels: speed $v$, yaw rate, five top-1 heads ($\pnc$, $\pdac$, $\pttc$, $\pep$, $\widehat{\mathrm{PDM}}$), four candidate headrooms ($\mathrm{pdm}$, $\mathrm{dac}$, $\mathrm{nc}$, $\mathrm{ep}$), safe-anchor fraction $f_{\mathrm{safe}}$ ($\min(\pnc,\pdac,\pttc)\ge 0.90$), top-2 score gap, commands $c_1, c_2$, and brake spread. For each cell $b$, $\mathcal{G}_b(q)$ evaluates minimum scaled $L_2$ distance to discovery centers $\mathcal{C}_b$ with radii $(\Delta v = 4.0\,\mathrm{m/s}, \Delta f_{\mathrm{safe}} = 0.25)$: $d \le 0.70$ is \texttt{ACTIVE} (its $0.90$ exit hysteresis applies only to stateful calls; WoTE deployment queries $\mathcal{G}_b$ statelessly per frame), $d \in (0.70, 1.00]$ is \texttt{GRAY} (incumbent fallback), and $d > 1.00$ is \texttt{OUT}. On the 3,000-frame lockbox, $D$'s guard recorded 1,421 \texttt{ACTIVE}, 1,578 \texttt{OUT}, and 1 \texttt{NO\_FEASIBLE\_ACTION}. Discovery selected exact serialized \texttt{float64} cutoffs $\mathrm{nc\_headroom} < 3.4689903259277344\times 10^{-5}$ and $\pdac(a_A) < 0.9999597668647766$, reproducing all 12,146/12,146 \texttt{navtest} activation masks. Table~\ref{tab:app_bridge_ablation} breaks down every WoTE bridge candidate across all criteria and $\lambda \in \{0, 0.5, 1.0\}$.
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{WoTE bridge certification criterion breakdown and $\lambda$-margin sensitivity on the 38 disjoint bridge trips.} Both $B_1$ and the $\lambda = 0.5$ margin provide unique vetoes: Cell (1,0) gained $+0.704$ pt yet was vetoed solely by $B_1=1$; Cell (1,1) had zero continuation harms and was rejected solely by $\lambda = 0.5$; raising $\lambda \ge 1.0$ causes full abstention (0/4).}
+\label{tab:app_bridge_ablation}
+\resizebox{\linewidth}{!}{\input{tables/tab_app_bridge_ablation}}
+\end{table}
