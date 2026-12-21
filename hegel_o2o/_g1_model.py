@@ -10,25 +10,39 @@ from types import SimpleNamespace
 
 from . import canary
 from ._g1_public import TokenBudgetError, encode_prompt, validate_turn_tokens
-from ._g1_training import device, gather, weights_sha256, world_size, write_json
-from .types import ActionVerb, parse_wire_actions
+from ._g1_rivals import split_rival_envelope
+from ._g1_training import (
+    check_flat_memory_stamp, checkpoint_config, device, gather, load_flat_memory_bank, weights_sha256,
+    world_size, write_json,
+)
+from .types import ActionVerb, _unique, parse_wire_actions
 
 
 _WIRE_ENDS = tuple(f"</{verb.value}>" for verb in ActionVerb)
+_ADAPTER_ARMS = {
+    "sft": "hegel_o2o", "rloo": "hegel_o2o",
+    "sft_standard_r1": "standard_r1", "rloo_standard_r1": "standard_r1",
+    "sft_flat_memory": "flat_memory", "rloo_flat_memory": "flat_memory",
+}
 
 
-def _wire_complete(text):
+def _wire_complete(text, *, allow_mem: bool = False, allow_short_schema: bool = False):
     if not text.rstrip().endswith(_WIRE_ENDS):
         return False
-    # Baseline arms may precede the wire with a reasoning block. Preserve
+    # Baseline arms may precede the wire with one envelope. Preserve
     # the original text for the host and use only the suffix for this check.
     wire = text.lstrip()
-    for tag in ("think", "reason"):
-        if wire.startswith(f"<{tag}>"):
-            wire = wire.partition(f"</{tag}>")[2]
-            break
+    if allow_mem and wire.startswith("<mem>"):
+        _, wire, _ = split_rival_envelope("flat_memory", wire)
+    else:
+        # Keep the G1a sampling boundary even for malformed reasoning. The
+        # rival parser independently rejects nested tags before execution.
+        for tag in ("think", "reason"):
+            if wire.startswith(f"<{tag}>"):
+                wire = wire.partition(f"</{tag}>")[2]
+                break
     try:
-        return len(parse_wire_actions(wire)) == 1
+        return len(parse_wire_actions(wire, allow_short_schema=allow_short_schema)) == 1
     except ValueError:
         return False
 
@@ -54,26 +68,75 @@ def compute_dtype(local, precision="auto"):
     return torch.bfloat16 if native and precision != "fp16" else torch.float16
 
 
-def _load_adapter(path, trainable, digests, *, expected_manifest_digest=None, expected_stage=None):
-    """Load only the exact G0 projection matrices into the prebuilt adapters."""
-    import torch
-
-    path = Path(path)
-    checkpoint = path.is_file()
-    if checkpoint:
-        stamp = torch.load(path, map_location="cpu", weights_only=True)
+def _adapter_stamp(path, *, metadata_only=False):
+    if path.is_file():
+        import torch
+        stamp = torch.load(path, map_location="meta" if metadata_only else "cpu", weights_only=True)
     else:
         info = path / "g1_adapter.json"
         if not info.is_file():
             raise ValueError("Missing g1_adapter.json for directory adapter")
-        stamp = json.loads(info.read_text(encoding="utf-8"))
-    if not isinstance(stamp, dict) or stamp.get("digests") != digests:
+        stamp = json.loads(info.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+    if not isinstance(stamp, dict):
+        raise ValueError("Malformed adapter metadata")
+    if path.is_file():
+        config = checkpoint_config(stamp)
+        if "arm" in config:
+            if "arm" in stamp and stamp["arm"] != config["arm"]:
+                raise ValueError("Inconsistent checkpoint arm")
+            stamp["arm"] = config["arm"]
+    return stamp
+
+
+def _adapter_arm(stamp):
+    stage = stamp.get("stage")
+    if not isinstance(stage, str) or stage not in _ADAPTER_ARMS:
+        raise ValueError("Missing or unknown adapter stage for trained arm")
+    arm = _ADAPTER_ARMS[stage]
+    # c9e0714d2 primary exports have no arm field. Rival exports always do.
+    if stamp.get("arm", "hegel_o2o") != arm:
+        raise ValueError("Adapter arm and stage mismatch")
+    digest = stamp.get("manifest_digest")
+    if not isinstance(digest, str) or not digest.strip():
+        raise ValueError("Missing adapter manifest digest")
+    if arm == "flat_memory":
+        check_flat_memory_stamp(stamp)
+    return arm
+
+
+def adapter_metadata(path, *, arm, manifest_digest):
+    """Check provenance before loading a directory export or a training checkpoint."""
+    path = Path(path)
+    stamp = _adapter_stamp(path, metadata_only=True)
+    if _adapter_arm(stamp) != arm:
+        raise ValueError(f"Adapter arm mismatch for {arm}")
+    if stamp["manifest_digest"] != manifest_digest:
+        raise ValueError("Adapter manifest digest mismatch")
+    return {k: stamp[k] for k in ("stage", "arm", "manifest_digest", "adapter_sha256", "digests",
+                                  "flat_memory_bank_sha256") if k in stamp}
+
+
+def _load_adapter(path, trainable, digests, *, expected_manifest_digest=None, expected_stage=None,
+                  flat_memory_bank_path=None, stamp=None):
+    """Load only the exact G0 projection matrices into the prebuilt adapters."""
+    import torch
+
+    path = Path(path)
+    if stamp is None:
+        stamp = _adapter_stamp(path)
+    if stamp.get("digests") != digests:
         raise ValueError("Adapter backbone mismatch")
     if expected_manifest_digest is not None and stamp.get("manifest_digest") != expected_manifest_digest:
         raise ValueError("Adapter manifest digest mismatch")
     if expected_stage is not None and stamp.get("stage") != expected_stage:
         raise ValueError("Adapter stage mismatch")
-    if checkpoint:
+    # A raw restart checkpoint can restore tensors without claiming a trained arm.
+    if not (path.is_file() and stamp.get("stage") is None and "arm" not in stamp
+            and expected_stage is None and expected_manifest_digest is None):
+        if _adapter_arm(stamp) == "flat_memory":
+            load_flat_memory_bank(path, expected_sha256=stamp["flat_memory_bank_sha256"],
+                                  flat_memory_bank_path=flat_memory_bank_path)
+    if path.is_file():
         source = stamp["adapter"]
     else:
         from safetensors.torch import load_file
@@ -118,7 +181,7 @@ class ModelBundle:
     """Keep PEFT adapter switching outside DDP and all logits outside the LM forward."""
 
     def __init__(self, model, trainable, tokenizer, digests, dtype, adapter=None, *,
-                 expected_manifest_digest=None, expected_stage=None):
+                 expected_manifest_digest=None, expected_stage=None, flat_memory_bank_path=None):
         import torch
 
         self.model = model
@@ -130,10 +193,19 @@ class ModelBundle:
         self.dtype = dtype
         weights = dict(model.named_parameters())
         self.reference = {k: weights[k.replace(".default.", ".reference.")] for k in trainable}
+        self.adapter_arm = None
+        self.adapter_path = adapter
+        self.flat_memory_bank_path = flat_memory_bank_path
+        self.flat_memory_bank_sha256 = None
         if adapter is not None:
-            initial = _load_adapter(adapter, trainable, digests,
+            stamp = _adapter_stamp(Path(adapter))
+            initial = _load_adapter(adapter, trainable, digests, stamp=stamp,
+                                    flat_memory_bank_path=flat_memory_bank_path,
                                     expected_manifest_digest=expected_manifest_digest,
                                     expected_stage=expected_stage)
+            self.adapter_arm = _ADAPTER_ARMS.get(stamp.get("stage"))
+            self.flat_memory_bank_sha256 = stamp.get("flat_memory_bank_sha256")
+            del stamp
         else:
             initial = weights_sha256(trainable)
         profile = initial, digests, str(dtype)
@@ -201,7 +273,8 @@ class ModelBundle:
         return self._score(prefix_ids, actor_ids, temperature)
 
     def generate(self, messages, *, temperature=canary.TEMPERATURE, greedy=False,
-                 max_new_tokens=384, generator=None, frozen=False):
+                 max_new_tokens=384, generator=None, frozen=False, allow_mem: bool = False,
+                 allow_short_schema: bool = False):
         import torch
 
         if not 1 <= max_new_tokens <= 384 or not 0 < temperature < float("inf"):
@@ -212,11 +285,13 @@ class ModelBundle:
         try:
             with (torch.no_grad(), self._autocast(),
                   self.model.disable_adapter() if frozen else nullcontext()):
-                return self._decode(prompt, prefix, temperature, greedy, max_new_tokens, generator)
+                return self._decode(prompt, prefix, temperature, greedy, max_new_tokens, generator,
+                                    allow_mem=allow_mem, allow_short_schema=allow_short_schema)
         finally:
             self.model.train(was_training)
 
-    def _decode(self, prompt, prefix, temperature, greedy, limit, generator):
+    def _decode(self, prompt, prefix, temperature, greedy, limit, generator, *,
+                allow_mem=False, allow_short_schema=False):
         """Cache lifetime ends on return. Include the actual stop token in replay."""
         import torch
 
@@ -243,7 +318,7 @@ class ModelBundle:
                 stop_reason = "eos"
                 break
             text = self.tokenizer.decode(ids, skip_special_tokens=False)
-            if _wire_complete(text):
+            if _wire_complete(text, allow_mem=allow_mem, allow_short_schema=allow_short_schema):
                 stop_reason = "wire_complete"
                 break
         del cache
@@ -251,17 +326,21 @@ class ModelBundle:
         return GeneratedTurn(prompt, text, prefix, tuple(ids), tuple(torch.stack(logps).tolist()),
                              stop_reason)
 
-    def export(self, path, *, stage=None, manifest_digest=None):
+    def export(self, path, *, stage=None, manifest_digest=None, extra_metadata=None):
         self.verify_reference()
+        stamp = dict(stage=stage, manifest_digest=manifest_digest, digests=self.digests,
+                     adapter_sha256=weights_sha256(self.trainable))
+        if extra_metadata:
+            if stamp.keys() & extra_metadata.keys():
+                raise ValueError("Cannot override adapter provenance")
+            stamp.update(extra_metadata)
         self.model.save_pretrained(path, selected_adapters=["default"], safe_serialization=True,
                                    save_embedding_layers=False)
-        write_json(Path(path) / "g1_adapter.json",
-                   dict(stage=stage, manifest_digest=manifest_digest, digests=self.digests,
-                        adapter_sha256=weights_sha256(self.trainable)))
+        write_json(Path(path) / "g1_adapter.json", stamp)
 
 
 def load_model(model=canary.DEFAULT_MODEL, *, adapter=None, expected_digests=None, precision="auto",
-               expected_manifest_digest=None, expected_stage=None):
+               expected_manifest_digest=None, expected_stage=None, flat_memory_bank_path=None):
     """Reuse the audited G0 loader, including snapshot and tokenizer byte digests."""
     import torch
 
@@ -282,6 +361,7 @@ def load_model(model=canary.DEFAULT_MODEL, *, adapter=None, expected_digests=Non
             or any(layer.weight.dtype != torch.uint8 for layer in layers)):
         raise RuntimeError("Backbone or adapter violates the locked G0 profile")
     bundle = ModelBundle(peft, trainable, tokenizer, digests, dtype, adapter,
+                         flat_memory_bank_path=flat_memory_bank_path,
                          expected_manifest_digest=expected_manifest_digest,
                          expected_stage=expected_stage)
     if expected_digests and "reference_sha256" in expected_digests:

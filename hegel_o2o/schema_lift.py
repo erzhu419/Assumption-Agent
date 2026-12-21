@@ -133,6 +133,10 @@ _NODES = {cls.__name__: cls for cls in (
     Const, Field, StateField, BinOp, UnaryOp, IfElse, LookupMap, SortByKey,
     ConvertScale, RequireValid, MakeRecord,
 )}
+# Long arithmetic lifts can fill the actor budget before a reasoning or
+# memory envelope is added. These spellings expand to the same checked AST.
+_SHORT_OPS = {"BinOp": "B", "Const": "C", "Field": "F", "StateField": "S"}
+_FULL_OPS = {short: name for name, short in _SHORT_OPS.items()}
 _ARITHMETIC = {"+", "-", "*", "/"}
 _ORDER = {"<", "<=", ">", ">="}
 
@@ -304,14 +308,17 @@ class SchemaAST:
     def to_dict(self) -> dict:
         return {"root": _encode(self.root), "old_fields": list(self.old_fields)}
 
-    def to_compact(self) -> list:
+    def to_compact(self, *, short_ops: bool = False) -> list:
         """Positional wire spelling of the same closed AST, omitting trailing defaults."""
         def pack(value):
             if isinstance(value, Expr):
                 args = list(fields(value))
                 while args and getattr(value, args[-1].name) == args[-1].default:
                     args.pop()
-                return {type(value).__name__: [pack(getattr(value, f.name)) for f in args]}
+                name = type(value).__name__
+                if short_ops:
+                    name = _SHORT_OPS.get(name, name)
+                return {name: [pack(getattr(value, f.name)) for f in args]}
             if isinstance(value, tuple):
                 return [pack(v) for v in value]
             return _encode(value)
@@ -319,7 +326,7 @@ class SchemaAST:
         return [list(self.old_fields), pack(self.root)]
 
     @classmethod
-    def from_compact(cls, data: list) -> SchemaAST:
+    def from_compact(cls, data: list, *, allow_short_schema: bool = False) -> SchemaAST:
         """Expand positional arguments before applying the usual host validator."""
         from dataclasses import MISSING
 
@@ -332,6 +339,8 @@ class SchemaAST:
                 return item
             _require(len(item) == 1, "Malformed compact operation")
             op, args = next(iter(item.items()))
+            if allow_short_schema:
+                op = _FULL_OPS.get(op, op)
             _require(op in _NODES and type(args) is list, "Invalid operation")
             params = fields(_NODES[op])
             _require(len(args) <= len(params) and all(

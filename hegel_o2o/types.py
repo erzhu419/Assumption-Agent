@@ -438,16 +438,16 @@ def _body(action: WireAction) -> dict:
     return body
 
 
-def format_wire_action(action: WireAction, *, compact: bool = False) -> str:
+def format_wire_action(action: WireAction, *, compact: bool = False, short_schema: bool = False) -> str:
     tag = action.verb.value
     obj = _body(action)
     if compact and isinstance(action.payload, LiftCandidate) and action.payload.mode == "schema_lift":
-        obj["artifact"] = action.payload.artifact.to_compact()
+        obj["artifact"] = action.payload.artifact.to_compact(short_ops=short_schema)
     body = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return f"<{tag}>{body}</{tag}>"
 
 
-def _parse(verb: ActionVerb, body: dict) -> WireAction:
+def _parse(verb: ActionVerb, body: dict, *, allow_short_schema: bool = False) -> WireAction:
     if type(body) is not dict:
         raise ValueError("Expected a JSON object")
     payload = None
@@ -469,8 +469,8 @@ def _parse(verb: ActionVerb, body: dict) -> WireAction:
         artifact = body["artifact"]
         if body["mode"] == "schema_lift":
             from .schema_lift import SchemaAST
-            artifact = (SchemaAST.from_compact(artifact) if type(artifact) is list
-                        else SchemaAST.from_dict(artifact))
+            artifact = (SchemaAST.from_compact(artifact, allow_short_schema=allow_short_schema)
+                        if type(artifact) is list else SchemaAST.from_dict(artifact))
         payload = LiftCandidate(body["mode"], artifact)
     elif verb == ActionVerb.ASSUME:
         payload = body["claim"]
@@ -499,7 +499,7 @@ def _invalid_number(value):
     raise ValueError("Use integers or an explicit rational representation")
 
 
-def parse_wire_actions(text: str) -> tuple[WireAction, ...]:
+def parse_wire_actions(text: str, *, allow_short_schema: bool = False) -> tuple[WireAction, ...]:
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Expected at least one action")
     decoder = json.JSONDecoder(object_pairs_hook=_unique, parse_constant=_invalid_number, parse_float=_invalid_number)
@@ -512,7 +512,7 @@ def parse_wire_actions(text: str) -> tuple[WireAction, ...]:
         verb = ActionVerb(match[1])
         try:
             body, end = decoder.raw_decode(remaining, match.end())
-            actions.append(_parse(verb, body))
+            actions.append(_parse(verb, body, allow_short_schema=allow_short_schema))
         except (TypeError, KeyError, RecursionError, AttributeError) as exc:
             raise ValueError("Malformed action payload") from exc
         remaining = remaining[end:].lstrip()

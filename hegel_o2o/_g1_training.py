@@ -1,4 +1,4 @@
-"""Shared process, optimizer and restart state for Gate G1a."""
+"""Shared process, optimizer and restart state for Gate G1 training."""
 
 from __future__ import annotations
 
@@ -7,15 +7,109 @@ import json
 import math
 import os
 import random
+import re
 import tempfile
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from fractions import Fraction
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import canary
 from .g1_data import build_release_manifest, load_release_manifest, save_release_manifest
 from .manifest import SplitCustodyError
+
+if TYPE_CHECKING:
+    from ._g1_rivals import FlatMemoryBank
+
+
+_FLAT_MEMORY_STAGES = ("sft_flat_memory", "rloo_flat_memory")
+
+
+def checkpoint_config(stamp):
+    extra = stamp.get("extra")
+    if extra is not None and not isinstance(extra, dict):
+        raise ValueError("Malformed checkpoint metadata")
+    config = (extra or {}).get("config", {})
+    if not isinstance(config, dict):
+        raise ValueError("Malformed checkpoint config")
+    return config
+
+
+def check_flat_memory_stamp(stamp):
+    """Require the bank digest on the adapter itself, even if config repeats it."""
+    digest = stamp.get("flat_memory_bank_sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Missing or invalid flat memory bank SHA-256")
+    config = checkpoint_config(stamp)
+    if config.get("flat_memory_bank_sha256", digest) != digest:
+        raise ValueError("Inconsistent checkpoint flat memory bank SHA-256")
+    return digest
+
+
+def load_flat_memory_bank(adapter, *, expected_sha256, flat_memory_bank_path=None):
+    """Require the saved bank for a trained adapter, including restart checkpoints."""
+    from ._g1_rivals import FlatMemoryBank
+
+    if flat_memory_bank_path is None:
+        adapter = Path(adapter)
+        directory = adapter if adapter.is_dir() else adapter.parent
+        flat_memory_bank_path = directory / "flat_memory_bank.json"
+    path = Path(flat_memory_bank_path)
+    if not path.is_file():
+        raise ValueError(f"Missing flat_memory_bank.json for trained flat_memory checkpoint at {path}")
+    return FlatMemoryBank.load(path, expected_sha256=expected_sha256)
+
+
+@dataclass(frozen=True)
+class TrainingArm:
+    """Bind checkpoint identity, selection and export to the same policy inputs."""
+
+    name: str = "hegel_o2o"
+    bank: FlatMemoryBank | None = None
+
+    def __post_init__(self):
+        if self.name != "hegel_o2o":
+            from ._g1_rivals import RIVAL_ARMS
+            if self.name not in RIVAL_ARMS:
+                raise ValueError("Unknown training arm")
+        if (self.name == "flat_memory") != (self.bank is not None):
+            raise ValueError("Only flat_memory requires a bank")
+
+    def stage(self, stage):
+        return stage if self.name == "hegel_o2o" else f"{stage}_{self.name}"
+
+    def metadata(self):
+        if self.name == "hegel_o2o":
+            return {}
+        data = {"arm": self.name}
+        if self.bank is not None:
+            data["flat_memory_bank_sha256"] = self.bank.bank_sha256()
+        return data
+
+    def export(self, bundle, path, stage, digest):
+        options = {}
+        if self.name != "hegel_o2o":
+            options["extra_metadata"] = self.metadata()
+        bundle.export(path, stage=self.stage(stage), manifest_digest=digest, **options)
+        if self.bank is not None:
+            self.bank.save(path / "flat_memory_bank.json")
+
+
+def add_training_args(parser, *, ckpt_dir=None, lr=None, save_steps=None):
+    parser.add_argument("--manifest-path", type=Path)
+    parser.add_argument("--manifest-digest")
+    parser.add_argument("--model", default=canary.DEFAULT_MODEL)
+    parser.add_argument("--expected-digests", type=Path)
+    parser.add_argument("--precision", choices=("auto", "fp16", "bf16"), default="auto")
+    parser.add_argument("--ckpt-dir", type=Path, default=ckpt_dir)
+    parser.add_argument("--resume-from", type=Path)
+    parser.add_argument("--save-steps", type=int, default=save_steps, help="0 saves only at the end")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--lr", type=float, default=lr)
+    parser.add_argument("--warmup-steps", type=int, default=0)
+    parser.add_argument("--schedule", choices=("linear", "cosine"), default="cosine")
 
 
 def device():
@@ -251,10 +345,15 @@ def restore_rng(state, device):
 
 
 def save_checkpoint(path, bundle, optimizer, scaler, scheduler, *, manifest_digest,
-                    global_step, epoch, dataset_cursor, stage=None, dual_multipliers=None, extra=None):
+                    global_step, epoch, dataset_cursor, stage=None, dual_multipliers=None, extra=None,
+                    flat_memory_bank=None):
     """Save once, collecting *every* worker's RNG at the update boundary."""
     import torch
 
+    metadata = {}
+    if stage in _FLAT_MEMORY_STAGES:
+        metadata = TrainingArm("flat_memory", flat_memory_bank).metadata()
+        check_flat_memory_stamp(dict(metadata, extra=extra))
     reference = bundle.verify_reference()
     rng = gather(rng_state(bundle.device))
     if rank() == 0:
@@ -265,19 +364,25 @@ def save_checkpoint(path, bundle, optimizer, scaler, scheduler, *, manifest_dige
             optimizer=optimizer.state_dict(), scaler=scaler.state_dict(), scheduler=scheduler.state_dict(),
             rng=rng, epoch=epoch, global_step=global_step, dataset_cursor=dataset_cursor,
             dual_multipliers=None if dual_multipliers is None else
-            {k: str(v) for k, v in dual_multipliers.items()}, extra=extra,
+            {k: str(v) for k, v in dual_multipliers.items()}, extra=extra, **metadata,
         )
+        if flat_memory_bank is not None:
+            flat_memory_bank.save(Path(path).parent / "flat_memory_bank.json")
         with atomic_file(path) as tmp:
             torch.save(state, tmp)
     barrier()
 
 
-def load_checkpoint(path, bundle, optimizer, scaler, scheduler, *, manifest_digest):
+def load_checkpoint(path, bundle, optimizer, scaler, scheduler, *, manifest_digest, expected_stage=None):
     import torch
 
     state = torch.load(path, map_location="cpu", weights_only=True)
     if state["manifest_digest"] != manifest_digest:
         raise SplitCustodyError("Checkpoint release mismatch")
+    if expected_stage is not None and state.get("stage") != expected_stage:
+        raise ValueError("Checkpoint stage mismatch")
+    if state.get("stage") in _FLAT_MEMORY_STAGES:
+        load_flat_memory_bank(path, expected_sha256=check_flat_memory_stamp(state))
     if (len(state["rng"]) != world_size() or state["digests"] != bundle.digests
             or state["dtype"] != str(bundle.dtype)
             or state["reference_sha256"] != bundle.verify_reference()):

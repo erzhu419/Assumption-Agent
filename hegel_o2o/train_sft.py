@@ -16,7 +16,7 @@ from random import Random
 from . import _g1_training as training
 from ._g1_model import load_model
 from ._g1_public import encode_turn
-from .canary import DEFAULT_MODEL, PEAKS
+from .canary import PEAKS
 from .g1_data import (
     build_design_b_dataset, build_sft_dataset, dialectical_sft_rows,
     preference_rows, training_families,
@@ -165,25 +165,32 @@ def _backward_batch(bundle, scaler, batch, args):
 
 def fit_sft(bundle, manifest, args):
     """Run full epochs. Checkpoints are taken only at update boundaries."""
-    if (args.epochs < 1 or args.grad_accum_steps < 1 or args.save_steps < 0
-            or not math.isfinite(args.design_b_weight) or args.design_b_weight < 0
+    if (not math.isfinite(args.design_b_weight) or args.design_b_weight < 0
             or not math.isfinite(args.beta_dpo) or args.beta_dpo <= 0):
-        raise ValueError("Invalid training schedule or preference weights")
-    digest = manifest.manifest_digest()
+        raise ValueError("Invalid preference weights")
     examples, counts = _examples(manifest, bundle.tokenizer, args)
+    counts.update({key: getattr(args, key) for key in (
+        "student_prefix_turns", "design_b", "design_b_weight", "beta_dpo")})
+    return _fit_examples(bundle, manifest, args, examples, counts)
+
+
+def _fit_examples(bundle, manifest, args, examples, counts, *, arm=training.TrainingArm()):
+    """Use one global permutation and token denominator for every supervised arm."""
+    if not examples or args.epochs < 1 or args.grad_accum_steps < 1 or args.save_steps < 0:
+        raise ValueError("Invalid training schedule or empty dataset")
+    digest = manifest.manifest_digest()
     batch_size = training.world_size() * args.grad_accum_steps
     updates = args.epochs * math.ceil(len(examples) / batch_size)
     optimizer, scaler, scheduler = training.make_optimizer(
         bundle, args.lr, updates, args.warmup_steps, args.schedule)
     config = {key: getattr(args, key) for key in (
-        "seed", "epochs", "lr", "warmup_steps", "schedule", "grad_accum_steps",
-        "student_prefix_turns", "design_b", "design_b_weight", "beta_dpo")}
-    config.update(world_size=training.world_size(), **counts)
+        "seed", "epochs", "lr", "warmup_steps", "schedule", "grad_accum_steps")}
+    config.update(world_size=training.world_size(), **counts, **arm.metadata())
     epoch = cursor = step = 0
     stats = {"loss_curve": [], "tokens": 0, "overflow_skips": 0}
     if args.resume_from:
         state = training.load_checkpoint(args.resume_from, bundle, optimizer, scaler, scheduler,
-                                         manifest_digest=digest)
+                                         manifest_digest=digest, expected_stage=arm.stage("sft"))
         if state["extra"]["config"] != config:
             raise ValueError("SFT configuration differs from the checkpoint")
         epoch, cursor, step = state["epoch"], state["dataset_cursor"], state["global_step"]
@@ -209,32 +216,23 @@ def fit_sft(bundle, manifest, args):
             if step == updates or (args.save_steps and step % args.save_steps == 0):
                 training.save_checkpoint(
                     args.ckpt_dir / "latest.pt", bundle, optimizer, scaler, scheduler,
-                    stage="sft", manifest_digest=digest, global_step=step, epoch=epoch + int(done),
+                    stage=arm.stage("sft"), manifest_digest=digest, flat_memory_bank=arm.bank,
+                    global_step=step, epoch=epoch + int(done),
                     dataset_cursor=0 if done else cursor, extra={"config": config, "stats": stats})
         epoch += 1
         cursor = 0
     bundle.verify_reference()
     if training.rank() == 0:
-        bundle.export(args.ckpt_dir / "final_adapter", stage="sft", manifest_digest=digest)
+        arm.export(bundle, args.ckpt_dir / "final_adapter", "sft", digest)
     return dict(stats, steps=step, manifest_digest=digest, snapshot_digests=bundle.digests,
                 config=config, dtype=str(bundle.dtype))
 
 
 def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--expected-digests", type=Path, help="JSON file of pinned SHA-256 digests")
-    parser.add_argument("--precision", choices=("auto", "fp16", "bf16"), default="auto")
-    parser.add_argument("--manifest-path", type=Path)
-    parser.add_argument("--manifest-digest")
-    parser.add_argument("--ckpt-dir", type=Path, default=Path(__file__).parent / "runs/sft")
-    parser.add_argument("--resume-from", type=Path)
-    parser.add_argument("--save-steps", type=int, default=64, help="0 saves only at the end")
-    parser.add_argument("--seed", type=int, default=0)
+    training.add_training_args(parser, ckpt_dir=Path(__file__).parent / "runs/sft",
+                               lr=1e-4, save_steps=64)
     parser.add_argument("--epochs", type=int, default=1)
-    parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--warmup-steps", type=int, default=0)
-    parser.add_argument("--schedule", choices=("cosine", "linear"), default="cosine")
     parser.add_argument("--grad-accum-steps", type=int, default=8)
     parser.add_argument("--student-prefix-turns", type=int, default=0)
     parser.add_argument("--design-b", action="store_true", help="Add preferred fork actions to SFT")

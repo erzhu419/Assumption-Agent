@@ -23,6 +23,8 @@ from ._g1_bridge import (
 )
 from ._g1_model import GeneratedTurn, load_model
 from ._g1_objective import mean_violations, trajectory_backward, variable_length_rloo_loss
+from ._g1_rivals import RivalSession
+from ._g1_smoke import MAX_SAMPLING_REPLAY_LOGPROB_DIFF
 from .g1_data import _train, training_families
 from .g1_env import EpisodeOutcome
 from .manifest import Split, SplitCustodyError
@@ -40,18 +42,24 @@ class Rollout:
     outcome: EpisodeOutcome
 
 
-def sample_group(bundle, spec, *, max_turns=12, max_new_tokens=384):
+def sample_group(bundle, spec, *, max_turns=12, max_new_tokens=384, arm=training.TrainingArm()):
     """Draw exactly four independent siblings. Duplicates carry their original weight."""
     _train(spec)
     siblings = []
+    generation_options = ({} if arm.name == "hegel_o2o" else
+                          dict(allow_mem=arm.name == "flat_memory", allow_short_schema=True))
     for _ in range(GROUP_SIZE):
         turns = []
+        session = None if arm.name == "hegel_o2o" else RivalSession(arm.name, arm.bank)
 
         def driver(state, messages):
+            if session is not None:
+                messages = session.messages(state, bundle.tokenizer)
             turn = bundle.generate(messages, temperature=canary.TEMPERATURE,
-                                   max_new_tokens=max_new_tokens)
+                                   max_new_tokens=max_new_tokens, **generation_options)
+            # Replay the entire sampled sequence, including the envelope and stop token.
             turns.append(turn)
-            return turn.text
+            return turn.text if session is None else session.consume(state, turn.text)[1]
 
         outcome, _ = g1_eval.run_live_episode(
             spec, driver, tokenizer=bundle.tokenizer, max_turns=max_turns, split=Split.TRAIN)
@@ -77,7 +85,9 @@ def group_variance_breakdown(groups, scores):
 
 
 def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *,
-                dual_step_size=F(1, 100), kl_coef=0.01, max_turns=12, max_new_tokens=384):
+                dual_step_size=F(1, 100), kl_coef=0.01, max_turns=12, max_new_tokens=384,
+                max_replay_logprob_diff: float = MAX_SAMPLING_REPLAY_LOGPROB_DIFF,
+                arm=training.TrainingArm()):
     """Consume a complete global batch under a single, immutable multiplier vector."""
     import torch
 
@@ -85,10 +95,13 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
         raise SplitCustodyError("Empty training batch")
     if exact(dual_step_size) < 0 or not 0 <= kl_coef < math.inf:
         raise ValueError("Invalid dual step size or KL coefficient")
+    if not 0 < max_replay_logprob_diff < math.inf:
+        raise ValueError("Replay logprob drift limit must be finite and positive")
     for spec in specs:
         _train(spec)
     frozen = MappingProxyType(dict(dual_multipliers))
-    profile = (dict(frozen), len(specs), dual_step_size, kl_coef, max_turns, max_new_tokens)
+    profile = (dict(frozen), len(specs), dual_step_size, kl_coef, max_turns, max_new_tokens,
+               max_replay_logprob_diff, arm.metadata())
     if any(p != profile for p in training.gather(profile)):
         raise ValueError("RLOO update differs across workers")
     optimizer.zero_grad(set_to_none=True)
@@ -97,7 +110,8 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
     count = len(specs) * GROUP_SIZE
     with bundle.no_sync():
         for spec in specs:
-            siblings = sample_group(bundle, spec, max_turns=max_turns, max_new_tokens=max_new_tokens)
+            siblings = sample_group(bundle, spec, max_turns=max_turns,
+                                    max_new_tokens=max_new_tokens, arm=arm)
             group = [r.outcome for r in siblings]
             groups.append(group)
             scores.append([compute_lagrangian_surrogate(o.net_utility, o.violations, frozen)
@@ -120,6 +134,11 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
     local = dict(loss=math.fsum(losses) / count, mean_net_utility=float(sum(
         o.net_utility for o in outcomes) / count), **group_variance_breakdown(groups, scores))
     shards = training.gather((local, sampled_kl, tokens, gap))
+    max_gap = max(row[3] for row in shards)
+    if max_gap >= max_replay_logprob_diff:
+        optimizer.zero_grad(set_to_none=True)
+        raise FloatingPointError(
+            f"Sampling-vs-replay logprob drift {max_gap:.4g} exceeds {max_replay_logprob_diff}")
     result = {k: math.fsum(row[0][k] for row in shards) / len(shards) for k in local}
     total = sum(row[2] for row in shards)
     violations = mean_violations(outcomes, bundle.device)
@@ -135,10 +154,12 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
         updated=success, grad_norm=norm if math.isfinite(norm) else None,
         groups=len(specs) * len(shards), trajectories=count * len(shards), tokens=total,
         sampled_kl=math.fsum(row[1] for row in shards) / max(1, total),
-        max_abs_sampling_replay_logprob_diff=max(row[3] for row in shards),
+        max_abs_sampling_replay_logprob_diff=max_gap,
         mean_violations={k: float(v) for k, v in violations.items()},
         dual_multipliers={k: float(v) for k, v in dual.items()},
     )
+    if max_replay_logprob_diff > MAX_SAMPLING_REPLAY_LOGPROB_DIFF:
+        result["replay_drift_warning"] = bool(max_gap >= MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
     return dual, result
 
 
@@ -157,7 +178,7 @@ def _parents(manifest):
     return parents
 
 
-def fit_rloo(bundle, manifest, args):
+def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
     parents = _parents(manifest)
     digest = manifest.manifest_digest()
     groups = args.groups_per_rank
@@ -167,15 +188,19 @@ def fit_rloo(bundle, manifest, args):
         groups = 8 // training.world_size()
     config = dict(groups_per_rank=groups, dual_step_size=str(args.dual_step_size),
                   max_turns=args.max_turns, max_new_tokens=args.max_new_tokens, lr=args.lr,
+                  max_replay_logprob_diff=args.max_replay_logprob_diff,
                   kl_coef=args.kl_coef, updates=args.updates, schedule=args.schedule,
-                  warmup_steps=args.warmup_steps, seed=args.seed)
+                  warmup_steps=args.warmup_steps, seed=args.seed, **arm.metadata())
     optim = training.make_optimizer(bundle, args.lr, args.updates, args.warmup_steps, args.schedule)
     dual = dict.fromkeys(CONSTRAINTS.keys, F())
     step = cursor = 0
     history = []
     if args.resume_from:
-        state = training.load_checkpoint(args.resume_from, bundle, *optim, manifest_digest=digest)
-        if state["extra"]["config"] != config:
+        state = training.load_checkpoint(args.resume_from, bundle, *optim, manifest_digest=digest,
+                                         expected_stage=arm.stage("rloo"))
+        saved_config = dict(max_replay_logprob_diff=MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
+        saved_config.update(state["extra"]["config"])
+        if saved_config != config:
             raise ValueError("RLOO configuration differs from the checkpoint")
         step, cursor = state["global_step"], state["dataset_cursor"]
         history, dual = state["extra"]["history"], state["dual_multipliers"]
@@ -185,12 +210,13 @@ def fit_rloo(bundle, manifest, args):
             return
         if training.rank() == 0:
             folder = args.ckpt_dir / f"step_{step}"
-            bundle.export(folder / "adapter", stage="rloo", manifest_digest=digest)
+            arm.export(bundle, folder / "adapter", "rloo", digest)
             profile = g1_eval.InferenceProfile(precision=args.precision, seed=args.seed,
                                              max_turns=args.max_turns,
                                              max_new_tokens=args.max_new_tokens)
-            g1_eval.evaluate(manifest, "hegel_o2o", output_dir=folder, profile=profile,
-                             model=bundle, split=Split.DEV)
+            g1_eval.evaluate(manifest, arm.name, output_dir=folder, profile=profile,
+                             model=bundle, split=Split.DEV, trained_arms=frozenset({arm.name}),
+                             flat_memory_bank=arm.bank, adapter_path=folder / "adapter")
         training.barrier()
 
     if not args.resume_from:
@@ -198,7 +224,8 @@ def fit_rloo(bundle, manifest, args):
     while step < args.updates:
         dual, metrics = rloo_update(
             bundle, _batch(parents, cursor, groups), dual, *optim, dual_step_size=args.dual_step_size,
-            kl_coef=args.kl_coef, max_turns=args.max_turns, max_new_tokens=args.max_new_tokens)
+            kl_coef=args.kl_coef, max_turns=args.max_turns, max_new_tokens=args.max_new_tokens,
+            max_replay_logprob_diff=args.max_replay_logprob_diff, arm=arm)
         if metrics["updated"]:
             cursor += metrics["groups"]
             step += 1
@@ -216,52 +243,65 @@ def fit_rloo(bundle, manifest, args):
         if (step == args.updates or step in args.eval_steps
                 or (args.save_steps and step % args.save_steps == 0)):
             training.save_checkpoint(
-                args.ckpt_dir / "latest.pt", bundle, *optim, stage="rloo", manifest_digest=digest,
+                args.ckpt_dir / "latest.pt", bundle, *optim, stage=arm.stage("rloo"),
+                manifest_digest=digest, flat_memory_bank=arm.bank,
                 global_step=step, epoch=cursor // len(parents), dataset_cursor=cursor,
                 dual_multipliers=dual, extra=dict(config=config, history=history))
     if training.rank() == 0:
-        bundle.export(args.ckpt_dir / "final_adapter", stage="rloo", manifest_digest=digest)
+        arm.export(bundle, args.ckpt_dir / "final_adapter", "rloo", digest)
     return dict(steps=step, dataset_cursor=cursor, history=history, config=config,
                 overflow_count=len(history)-step, reference_sha256=bundle.verify_reference(),
                 snapshot_digests=bundle.digests, manifest_digest=digest)
 
 
-def _parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("train", "ddp-smoke", "precision-bridge"), default="train")
-    parser.add_argument("--manifest-path", type=Path)
-    parser.add_argument("--manifest-digest")
-    parser.add_argument("--model", default=canary.DEFAULT_MODEL)
+def _add_rloo_args(parser):
     parser.add_argument("--sft-adapter", "--adapter", type=Path)
     parser.add_argument("--allow-uninitialized-rloo", action="store_true",
                         help="Allow training without an SFT adapter for synthetic tests")
-    parser.add_argument("--expected-digests", type=Path)
-    parser.add_argument("--precision", choices=("auto", "fp16", "bf16"), default="auto")
-    parser.add_argument("--ckpt-dir", type=Path, default=Path(__file__).parent / "runs/rloo")
-    parser.add_argument("--resume-from", type=Path)
-    parser.add_argument("--save-steps", type=int, default=16)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--lr", type=float, default=1e-5)
-    parser.add_argument("--warmup-steps", type=int, default=0)
-    parser.add_argument("--schedule", choices=("linear", "cosine"), default="cosine")
     parser.add_argument("--updates", type=int)
     parser.add_argument("--groups-per-rank", type=int)
     parser.add_argument("--dual-step-size", type=F, default=F(1, 100))
     parser.add_argument("--kl-coef", type=float, default=0.01)
+    parser.add_argument("--max-replay-logprob-diff", type=float,
+                        default=MAX_SAMPLING_REPLAY_LOGPROB_DIFF,
+                        help="Reject RLOO training updates at or above this sampling/replay gap")
     parser.add_argument("--max-turns", type=int, default=12)
     parser.add_argument("--max-new-tokens", type=int, default=384)
     parser.add_argument("--eval-steps", default="0,16,32,64,128", help="Empty disables DEV selection")
+
+
+def _validate_rloo_args(parser, args):
+    try:
+        args.eval_steps = {int(k) for k in args.eval_steps.split(",") if k}
+    except ValueError:
+        parser.error("Invalid --eval-steps")
+    if (args.updates < 1 or args.max_turns < 1 or not 1 <= args.max_new_tokens <= 384
+            or args.dual_step_size < 0 or not 0 <= args.kl_coef < math.inf
+            or not 0 < args.max_replay_logprob_diff < math.inf
+            or args.save_steps < 0 or (args.groups_per_rank is not None and args.groups_per_rank < 1)
+            or any(step < 0 for step in args.eval_steps)):
+        parser.error("Invalid training or sampling settings")
+
+
+def _parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("train", "ddp-smoke", "precision-bridge"), default="train")
+    parser.add_argument("--smoke-phase", choices=("execve", "save", "resume"), default="execve",
+                        help="For ddp-smoke, use save then resume in separate torchrun launches "
+                             "with the same --ckpt-dir to release CUDA contexts between phases")
+    training.add_training_args(parser, ckpt_dir=Path(__file__).parent / "runs/rloo",
+                               lr=1e-5, save_steps=16)
+    _add_rloo_args(parser)
     parser.add_argument("--bridge-path", type=Path)
     args = parser.parse_args(argv)
+    if args.mode != "ddp-smoke" and args.smoke_phase != "execve":
+        parser.error("--smoke-phase requires --mode ddp-smoke")
     if args.mode == "train" and args.sft_adapter is None and not args.allow_uninitialized_rloo:
         parser.error("--mode train requires --sft-adapter (or --allow-uninitialized-rloo for tests)")
     if args.updates is None:
         args.updates = 128 if args.mode == "train" else 1
-    args.eval_steps = {int(k) for k in args.eval_steps.split(",") if k}
-    if (args.updates < 1 or args.max_turns < 1 or not 1 <= args.max_new_tokens <= 384
-            or args.dual_step_size < 0 or not 0 <= args.kl_coef < math.inf
-            or args.save_steps < 0 or (args.groups_per_rank is not None and args.groups_per_rank < 1)
-            or (args.resume_from and args.mode != "train")
+    _validate_rloo_args(parser, args)
+    if ((args.resume_from and args.mode != "train")
             or (args.mode == "precision-bridge" and args.updates > 4)):
         parser.error("Invalid training, bridge or sampling settings")
     return args
@@ -298,7 +338,8 @@ def _run(args, resume_smoke):
     reports = training.gather(memory)
     if args.mode == "ddp-smoke":
         from ._g1_smoke import finish_phase
-        return finish_phase(args.ckpt_dir, report, reports, resume_smoke)
+        return finish_phase(args.ckpt_dir, report, reports, resume_smoke,
+                            use_execve=args.smoke_phase == "execve")
     if training.rank() == 0:
         training.write_json(args.ckpt_dir / name, dict(report, memory=reports))
 
@@ -306,22 +347,23 @@ def _run(args, resume_smoke):
 def main(argv=None):
     args = _parse_args(argv)
     smoke = args.mode == "ddp-smoke"
-    restart = os.environ.get("G1_SMOKE_RESTART") if smoke else None
+    automatic = smoke and args.smoke_phase == "execve"
+    restart = os.environ.get("G1_SMOKE_RESTART") if automatic else None
+    resume_smoke = bool(restart) or args.smoke_phase == "resume"
     try:
         with training.distributed(rendezvous=restart):
             if smoke and training.world_size() < 2:
                 raise ValueError("ddp-smoke requires torchrun with at least two ranks")
-            next_run = _run(args, bool(restart))
+            next_run = _run(args, resume_smoke)
     except Exception as exc:
         if smoke and int(os.environ.get("RANK", 0)) == 0:
             training.write_json(args.ckpt_dir / "ddp_smoke_report.json",
                                 dict(passed=False, error=str(exc)))
         raise
-    if smoke and not restart:
-        # Replace each worker, releasing the entire CUDA context before reload.
-        # torchrun retains the same worker PID and monitors the new interpreter.
+    if automatic and not restart:
+        # execve retains the worker PID. Explicit save/resume lets the OS reclaim CUDA memory.
         os.execve(sys.executable, sys.orig_argv, dict(os.environ, G1_SMOKE_RESTART=next_run))
-    if smoke and not next_run:
+    if resume_smoke and not next_run:
         raise SystemExit(1)
 
 

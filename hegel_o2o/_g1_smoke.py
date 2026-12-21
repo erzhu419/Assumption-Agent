@@ -94,16 +94,23 @@ def smoke_phase(bundle, manifest, args, resume):
     return report
 
 
-def finish_phase(directory, report, memory, resume):
-    """Use a new FileStore on the shared checkpoint volume for the second process group."""
+def finish_phase(directory, report, memory, resume, *, use_execve=True):
+    """Publish the uninterrupted reference, then compare a fresh process group's replay."""
     path = directory / "ddp_smoke_report.json"
     if not resume:
-        rendezvous = training.gather(uuid.uuid4().hex)[0]
         if training.rank() == 0:
-            training.write_json(path, dict(report, memory=memory, passed=False))
+            training.write_json(path, dict(report, phase="save_complete", memory=memory, passed=False))
         training.barrier()
+        if not use_execve:
+            return
+        # Only workers restarted in place need a new FileStore rendezvous.
+        rendezvous = training.gather(uuid.uuid4().hex)[0]
         return "file://" + str((directory / f".rendezvous-{rendezvous}").resolve())
     first = json.loads(path.read_text())
+    training.barrier()  # All workers must read the provisional report before rank zero replaces it.
+    if first.get("phase") != "save_complete":
+        raise ValueError("ddp-smoke resume requires a completed save phase")
+    first["phase"] = "resume_complete"
     first["restart_memory"] = memory
     first["checkpoint_parity"] = first["checkpoint_sha256"] == report["checkpoint_sha256"]
     first["next_step_parity"] = (first["next_sha256"] == report["next_sha256"]
@@ -116,7 +123,7 @@ def finish_phase(directory, report, memory, resume):
         r["max_abs_sampling_replay_logprob_diff"] for r in results)
     first["memory_ok"] = None
     if first["device_type"] == "cuda":
-        first["memory_ok"] = all(
+        first["memory_ok"] = len(first["memory"]) == len(memory) == first["world_size"] and all(
             r[key] is not None and 0 < r[key] < canary.G0_VRAM_LIMIT
             for r in rows for key in canary.PEAKS)
     first["passed"] = (

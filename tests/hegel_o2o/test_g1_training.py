@@ -768,8 +768,11 @@ def test_eval_neural_arms_share_profile_and_keep_raw_failures():
     calls = []
     abstain = "<abstain>{}</abstain>"
 
-    def generate(messages, *, temperature, greedy, max_new_tokens, generator, frozen):
+    def generate(messages, *, temperature, greedy, max_new_tokens, generator, frozen, allow_mem,
+                 allow_short_schema):
         prompt = messages[0]["content"]
+        assert allow_mem == prompt.startswith("Use flat memory")
+        assert allow_short_schema == prompt.startswith(("Use flat memory", "Check your plan"))
         assert (temperature, greedy, max_new_tokens) == (.75, False, 100)
         calls.append((prompt, generator.initial_seed(), frozen))
         raw = abstain if frozen else "invalid"
@@ -777,12 +780,18 @@ def test_eval_neural_arms_share_profile_and_keep_raw_failures():
             raw = "<think>done</think>" + raw
         if prompt.startswith("Reason"):
             raw = "<reason>done</reason>" + raw
-        return SimpleNamespace(prompt="chat:" + prompt, text=raw, actor_ids=tuple(raw.encode()))
+        return SimpleNamespace(prompt="chat:" + prompt, text=raw, actor_ids=tuple(raw.encode()),
+                               stop_reason="wire_complete" if frozen else "eos")
 
-    model = SimpleNamespace(tokenizer=None, generate=generate, device="cpu", dtype="test", digests={})
+    model = SimpleNamespace(tokenizer=None, generate=generate, device="cpu", dtype="test", digests={},
+                            adapter_arm="hegel_o2o", trainable={"p": torch.ones(1)})
     arms = ("frozen_hegel_tree", "hegel_o2o", "base_cot", "standard_r1", "flat_memory")
     before = torch.get_rng_state()
     with TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+        model.adapter_path = Path(tmp)
+        training.write_json(model.adapter_path / "g1_adapter.json", dict(
+            stage="sft", manifest_digest=manifest.manifest_digest(),
+            adapter_sha256=weights_sha256(model.trainable)))
         report = evaluate_arms(manifest, arms, model=model, profile=profile, output_dir=tmp)
         traces = [json.loads(line) for line in (Path(tmp) / "raw_traces.jsonl").read_text().splitlines()]
     assert torch.equal(before, torch.get_rng_state())
@@ -790,6 +799,7 @@ def test_eval_neural_arms_share_profile_and_keep_raw_failures():
     assert " p=" in calls[0][0] and " p=" not in calls[-1][0]
     assert all(t["turns"][0]["prompt"].startswith("chat:") for t in traces)
     assert traces[1]["turns"][0]["raw_output"] == "invalid"
+    assert traces[1]["turns"][0]["stop_reason"] == "eos"
     assert traces[1]["turns"][0]["executed_wire_action"] is None
     assert report["arms"]["hegel_o2o"]["mean_unsupported_attempts"] == 1
     assert report["arms"]["hegel_o2o"]["exec_rate"] == report["arms"]["hegel_o2o"]["parse_rate"] == 0
@@ -826,6 +836,23 @@ def test_locked_loader_precision_snapshot_and_dtype_census(monkeypatch):
     assert _g1_model.compute_dtype(fake_device) == torch.bfloat16
     monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation: False)
     assert _g1_model.compute_dtype(fake_device) == torch.float16
+    digests, tokenizer, layer = _stub_qlora(monkeypatch)
+    bundle = _g1_model.load_model(expected_digests=digests)
+    assert bundle.tokenizer is tokenizer and bundle.verify_reference() == weights_sha256(bundle.trainable)
+    layer.compute_dtype = torch.float32
+    with pytest.raises(RuntimeError, match="compute precision"):
+        bundle.score([1, 0], [1])
+    with pytest.raises(ValueError, match="reference"):
+        _g1_model.load_model(expected_digests=dict(digests, reference_sha256="a"*64))
+    with pytest.raises(ValueError, match="SHA-256"):
+        _g1_model.load_model(expected_digests=dict(digests, tokenizer_sha256="1"*64))
+    layer.weight = layer.weight.float()
+    with pytest.raises(RuntimeError):
+        _g1_model.load_model()
+
+
+def _stub_qlora(monkeypatch):
+    """Use the CPU actor to exercise the production adapter loader offline."""
     monkeypatch.setattr(torch.cuda, "manual_seed", lambda seed: None)
     fork = torch.random.fork_rng
     monkeypatch.setattr(torch.random, "fork_rng", lambda devices: fork(devices=[]))
@@ -843,18 +870,7 @@ def test_locked_loader_precision_snapshot_and_dtype_census(monkeypatch):
         return m, {"lora.default.weight": m.lora.default.weight}, tokenizer, [layer]
 
     monkeypatch.setattr(rl.canary, "_prepare_qlora", prepare)
-    bundle = _g1_model.load_model(expected_digests=digests)
-    assert bundle.tokenizer is tokenizer and bundle.verify_reference() == weights_sha256(bundle.trainable)
-    layer.compute_dtype = torch.float32
-    with pytest.raises(RuntimeError, match="compute precision"):
-        bundle.score([1, 0], [1])
-    with pytest.raises(ValueError, match="reference"):
-        _g1_model.load_model(expected_digests=dict(digests, reference_sha256="a"*64))
-    with pytest.raises(ValueError, match="SHA-256"):
-        _g1_model.load_model(expected_digests=dict(digests, tokenizer_sha256="1"*64))
-    layer.weight = layer.weight.float()
-    with pytest.raises(RuntimeError):
-        _g1_model.load_model()
+    return digests, tokenizer, layer
 
 
 def test_no_tokens_do_not_trigger_adam_decay_or_dual_update(monkeypatch):
