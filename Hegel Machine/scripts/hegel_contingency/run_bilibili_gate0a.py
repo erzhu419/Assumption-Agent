@@ -1,0 +1,646 @@
+"""Gate 0A on canonical G5a ego-front traffic records.
+
+The G5a input is a JSONL ledger (or JSON array) under --g5a-dir. Identity
+fields are record_id, event_id, split_group, episode and clip_num. Provide
+ego_front_traffic, is_intro, event_peak_sec, clip start/end, clean_start/end
+or labelled intervals, and context (predecision strata). See load_events for
+aliases, including audit/scenario envelopes and 1b updates. Times are seconds
+on the **episode** presentation timeline. A separate ffprobe packet index
+handles variable frame rates and B-frame reordering without decoding frames.
+Only extraction of uncached windows requires OpenCV and Ultralytics.
+"""
+from __future__ import annotations
+
+import argparse
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
+from decimal import Decimal
+from fractions import Fraction
+from functools import lru_cache
+from hashlib import sha256
+import json
+from math import isfinite
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from hegel_contingency import placebo_suite, prefix_audit, risk_sets
+from hegel_contingency.locus_features import (
+    B3ResidualModel, B3RuleSpec, DetectionBox, FrameDetections, extract_causal_locus_tensor,
+)
+
+
+ROOT = Path("/mnt/data/erzhu419/navsim_evoad")
+COCO = {0: "vru", 1: "vru", 3: "vru", 2: "vehicle", 5: "heavy_occluder", 7: "heavy_occluder"}
+POSITION_EDGES = (1.5, 2.5, 3.5, 4.5, 5.5, 7., 9., 12., 20.)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--g5a-dir", type=Path, default=ROOT / "exp/g5a_triage_full")
+    parser.add_argument("--mp4-dir", type=Path, default=ROOT / "dataset/bilibili_crash_pilot50")
+    parser.add_argument("--g5b-dir", type=Path, default=ROOT / "exp/g5b_geom_v1")
+    parser.add_argument("--yolo-weights", type=Path, default=ROOT / "ckpts/crash_extract/yolo11m.pt")
+    parser.add_argument("--cache-dir", type=Path, default=ROOT / "exp/gate0a_cache")
+    parser.add_argument("--out-dir", type=Path, default=ROOT / "exp/gate0a")
+    parser.add_argument("--device", default="cuda:1")
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--caliper", type=float, default=.35)
+    parser.add_argument("--max-pairs", type=int, default=0, help="smoke cap (0 selects all)")
+    args = parser.parse_args(argv)
+    if (args.batch_size < 1 or args.max_pairs < 0
+            or not isfinite(args.caliper) or args.caliper < 0):
+        parser.error("check batch size, pair cap and matching caliper")
+    return args
+
+
+def write_json(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".part")
+    tmp.write_text(json.dumps(obj, allow_nan=False, sort_keys=True, indent=2) + "\n",
+                   encoding="utf8")
+    tmp.replace(path)
+
+
+def _get(row, *names, default=None):
+    return next((row[k] for k in names if row.get(k) is not None), default)
+
+
+def _number(value):
+    x = float(value)
+    if not isfinite(x):
+        raise ValueError("expected a finite number")
+    return x
+
+
+def _episode_number(episode):
+    # G1 files are named 0001_BV..., while a ledger may simply use 1.
+    m = re.match(r"^(?:ep(?:isode)?[_-]?)?(\d+)(?:\D|$)", str(episode), re.I)
+    if not m:
+        raise ValueError(f"unrecognized episode: {episode!r}")
+    return int(m[1])
+
+
+def _bounds(row, peak):
+    """Maximal contiguous NORMAL_CANDIDATE shot containing the peak."""
+    intervals = _get(row, "intervals", "shot_intervals", "segments", "time_intervals")
+    if intervals is None:
+        if "clean_start" not in row or "clean_end" not in row:
+            raise ValueError(f"missing audited clean bounds for {row['record_id']}")
+        return _number(row["clean_start"]), _number(row["clean_end"])
+    normal = []
+    for seg in intervals:
+        if isinstance(seg, dict):
+            label = _get(seg, "status", "label", "kind", "type", "time_status")
+            a = _get(seg, "start", "start_sec", "t0")
+            b = _get(seg, "end", "end_sec", "t1")
+        else:
+            a, b, label = seg
+        if label == "NORMAL_CANDIDATE":
+            normal.append((_number(a), _number(b)))
+    merged = []
+    for a, b in sorted(normal):
+        if b <= a:
+            raise ValueError("invalid shot interval")
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    return next(((a, b) for a, b in merged if a <= peak <= b), (peak, peak))
+
+
+def _records(path):
+    with path.open(encoding="utf8") as stream:
+        if path.suffix == ".jsonl":
+            for line in stream:
+                if line.strip():
+                    yield json.loads(line)
+        else:
+            payload = json.load(stream)
+            if isinstance(payload, dict):
+                payload = _get(payload, "records", "rows", "clips", default=[payload])
+            yield from payload
+
+
+def load_events(g5a_dir):
+    """Read G5a, merging 1b updates by record before canonical event deduplication."""
+    paths = [p for p in Path(g5a_dir).rglob("*.json*")
+             if p.suffix in (".json", ".jsonl") and "dev_ep1990" not in str(p)]
+    records = {}
+    for path in sorted(paths, key=lambda p: ("1b" in str(p).lower(), p)):
+        for raw in _records(path):
+            if not isinstance(raw, dict) or not raw.get("record_id"):
+                continue
+            record = records.setdefault(raw["record_id"], {})
+            for key in ("audit", "scenario", "triage"):
+                if isinstance(raw.get(key), dict):
+                    record.update(raw[key])
+            record.update({k: v for k, v in raw.items() if not isinstance(v, dict)
+                           or k not in ("audit", "scenario", "triage")})
+    canonical = {}
+    for rid, row in sorted(records.items()):
+        tag = _get(row, "category", "bucket", "cohort", "triage", "label", "scene_type")
+        camera = _get(row, "camera", "view", "camera_view")
+        eligible = row.get("ego_front_traffic", tag == "ego_front_traffic" or
+                           (camera == "ego_front" and row.get("is_traffic", tag == "traffic")))
+        if (not eligible or _get(row, "is_intro", "intro", default=False)
+                or row.get("is_canonical") is False):
+            continue
+        root = row["split_group"]
+        eid = row["event_id"]
+        if not root or not eid:
+            raise ValueError(f"missing lineage for {rid}")
+        if eid in canonical:
+            if root != canonical[eid]["split_group"]:
+                raise ValueError(f"event assigned to multiple split groups: {eid}")
+            if not row.get("is_canonical"):
+                continue
+        ep = _episode_number(row["episode"])
+        peak = _number(row["event_peak_sec"])
+        lo, hi = _bounds(row, peak)
+        start = _number(_get(row, "clip_start_sec", "start_sec", "start", default=lo))
+        end = _number(_get(row, "clip_end_sec", "end_sec", "end", default=hi))
+        if not 0 <= start <= lo <= peak <= hi <= end:
+            raise ValueError(f"inconsistent episode-relative bounds for {rid}")
+        hud = _get(row, "hud_clk", "hud_clock_visible", "has_hud_clock", "hud_clock")
+        context = row.get("context") or {k: row[k] for k in
+                                         ("road_type", "weather", "lighting", "day_night")
+                                         if k in row}
+        if not context and hud is None:
+            raise ValueError(f"missing predecision context and HUD indicator for {rid}")
+        canonical[eid] = dict(
+            record_id=rid, event_id=eid, split_group=root, episode=row["episode"], ep=ep,
+            era=row.get("era", ep // 200), camera=camera or "ego_front",
+            source=row.get("source", "bilibili/539418077"), clock=row.get("clock", "media_1x"),
+            clip_num=int(row["clip_num"]), hud_clk=int(bool(hud)) if hud is not None else -1,
+            context=context, event_peak_sec=peak, start=start, end=end, clean_start=lo, clean_end=hi)
+    if not canonical:
+        raise ValueError(f"no canonical ego_front_traffic records found in {g5a_dir}")
+    return list(canonical.values())
+
+
+def _split(root):
+    percentile = int(sha256(root.encode()).hexdigest(), 16) % 100
+    return "train" if percentile < 70 else "dev" if percentile < 85 else "holdout"
+
+
+def _opportunities(event):
+    """2 s lead. Quiet windows span the 0.5 s grid with a full 1 s peak guard."""
+    start, end, peak = (Decimal(str(event[k])) for k in
+                        ("clean_start", "clean_end", "event_peak_sec"))
+    first = start + Decimal("1.5")
+    last = end - Decimal("2.5")
+    case = peak - 2
+    if first <= case <= last:
+        yield float(case), 1
+    # Subsample at most eight uniformly spaced opportunities, with no duplicates.
+    span = min(last, peak - 3) - first
+    count = 1 + int(2 * span) if span >= 0 else 0
+    for i in np.linspace(0, count - 1, min(count, 8), dtype=int):
+        yield float(first + Decimal(int(i)) / 2), 0
+
+
+def matched_panel(args, events=None):
+    """Lock N2 pools by root hash, context and position before applying the caliper."""
+    wins, data = [], {}
+    for e in load_events(args.g5a_dir) if events is None else events:
+        root = e["split_group"]
+        split = _split(root)
+        context = (json.dumps(e["context"], sort_keys=True), str(e["hud_clk"]))
+        for i, (decision, y) in enumerate(_opportunities(e)):
+            key = f"{e['record_id']}/{i}"
+            elapsed = decision - e["start"]
+            remaining = e["end"] - decision
+            bins = (str(bisect_right(POSITION_EDGES, elapsed)),
+                    str(bisect_right(POSITION_EDGES, remaining)), str(e["clip_num"] // 10))
+            wins.append(risk_sets.Window(
+                key, root, split, e["source"], e["camera"], str(e["era"]), e["clock"],
+                bins, context, 2, e["clean_end"] - decision, "target" if y else "quiet", True))
+            data[key] = dict(e, split=split, t_decision=decision, elapsed=elapsed,
+                             remaining=remaining, y=y)
+    pools = risk_sets.pools(wins, guard=.5)
+    used = Counter()
+    rows = []
+    for key in sorted(pools, key=lambda k: (len(pools[k]["n2"]), k)):
+        case = data[key]
+        candidates = []
+        for other in pools[key]["n2"]:
+            quiet = data[other]
+            if used[quiet["split_group"]] >= 2:
+                continue
+            dist = max(abs(case[k] - quiet[k]) for k in ("elapsed", "remaining"))
+            if dist <= args.caliper + 1e-9:
+                candidates.append((dist, abs(case["clip_num"] - quiet["clip_num"]),
+                                   abs(case["ep"] - quiet["ep"]), other))
+        if candidates:
+            quiet = data[min(candidates)[-1]]
+            used[quiet["split_group"]] += 1
+            rows.extend(dict(x, pair_id=key) for x in (case, quiet))
+    if not rows:
+        raise ValueError("no N2 matches within the requested caliper")
+    write_json(args.out_dir / "matched_panel.json",
+               dict(lead_s=2, guard_s=.5, caliper_s=args.caliper, reuse_cap=2, rows=rows))
+    return rows
+
+
+def smoke_subset(rows, max_pairs):
+    """Sample whole pairs, preserving each split when the cap allows it."""
+    if not max_pairs or len(rows) <= 2 * max_pairs:
+        return rows
+    by_split = defaultdict(list)
+    for r in rows:
+        if r["y"]:
+            by_split[r["split"]].append(r["pair_id"])
+    rng = np.random.default_rng(0)
+    for ids in by_split.values():
+        rng.shuffle(ids)
+    first = [ids.pop() for ids in by_split.values()]
+    rest = [key for ids in by_split.values() for key in ids]
+    rng.shuffle(rest)
+    selected = set((first + rest)[:max_pairs])
+    return [r for r in rows if r["pair_id"] in selected]
+
+
+def episode_paths(mp4_dir):
+    paths = {}
+    for path in sorted(Path(mp4_dir).rglob("*.mp4")):
+        ep = _episode_number(path.stem)
+        if ep in paths:
+            raise ValueError(f"ambiguous episode {ep}: {paths[ep]} and {path}")
+        paths[ep] = path
+    return paths
+
+
+@lru_cache(maxsize=None)
+def packet_times(path):
+    """Read packet metadata only. MP4 has one video sample per access unit."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+           "stream=time_base:packet=pts,flags", "-of", "json", str(path)]
+    result = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    if result.stderr.strip():
+        raise ValueError(f"packet errors in {path}: {result.stderr[:250]}")
+    index = json.loads(result.stdout)
+    num, den = map(int, index["streams"][0]["time_base"].split("/"))
+    times = sorted(int(p["pts"]) * num / den for p in index["packets"]
+                   if "D" not in p.get("flags", ""))
+    if not times or any(a >= b for a, b in zip(times, times[1:])):
+        raise ValueError(f"missing or ambiguous video timestamps in {path}")
+    return np.asarray(times)
+
+
+def frame_indices(pts, t_decision, clean_start=0.):
+    """Latest frame at or before each tick, never nearest-neighbour rounding."""
+    end = Decimal(str(t_decision))
+    indices = []
+    for j in range(16):
+        target = float(end - Decimal(15 - j) / 10)
+        i = bisect_right(pts, target) - 1
+        if (i < 0 or pts[i] < clean_start or target - pts[i] > .08 + 1e-9
+                or (indices and i <= indices[-1])):
+            return None
+        indices.append(i)
+    return indices
+
+
+def _decode_batches(path, indices, batch_size):
+    """One sequential decoder per episode. Retrieve only selected causal frames."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(path))
+    images = []
+    try:
+        if not cap.isOpened():
+            raise OSError(f"cannot open {path}")
+        for i in range(max(indices) + 1):
+            if not cap.grab():
+                raise OSError(f"video truncated in {path} before frame {i}")
+            if i in indices:
+                ok, image = cap.retrieve()
+                if not ok:
+                    raise OSError(f"decode failed in {path} at frame {i}")
+                images.append((i, image))
+                if len(images) == batch_size:
+                    yield images
+                    images = []
+        if images:
+            yield images
+    finally:
+        cap.release()
+
+
+def _boxes(result):
+    boxes = []
+    h, w = result.orig_shape
+    for x1, y1, x2, y2, conf, cls in result.boxes.data.cpu().tolist():
+        if cls not in COCO:
+            continue
+        x1, y1 = max(0., x1 / w), max(0., y1 / h)
+        x2, y2 = min(1., x2 / w), min(1., y2 / h)
+        if x1 < x2 and y1 < y2:
+            boxes.append(DetectionBox(x1, y1, x2, y2, COCO[cls], conf))
+    return tuple(boxes)
+
+
+def _hud_border(image):
+    """Audit-only brightness/contrast of the top and bottom 12% of the image."""
+    depth = max(1, int(.12 * len(image)))
+    return [float(f(strip)) / 255 for strip in (image[:depth:4, ::4], image[-depth::4, ::4])
+            for f in (np.mean, np.std)]
+
+
+def _restore(cache, pending):
+    """Only an interrupted final write can be discarded. Treat other corruption as fatal."""
+    cache.seek(0)
+    while line := cache.readline():
+        if not line.endswith(b"\n"):
+            cache.truncate(cache.tell() - len(line))
+            break
+        item = json.loads(line)
+        if item["key"] in pending:
+            frames = [FrameDetections.from_dict(x) for x in item["frames"]]
+            if [f.frame_index for f in frames] != list(range(16)):
+                raise ValueError("invalid cached frame sequence")
+            for r in pending.pop(item["key"]):
+                r["frames"] = frames
+                r["hud_border"] = item["hud_border"]
+    cache.seek(0, os.SEEK_END)
+
+
+def extract_detections(rows, args):
+    """Attach detections in place. Exclude whole pairs if a clean PTS grid is unavailable."""
+    paths = episode_paths(args.mp4_dir)
+    weights = sha256(args.yolo_weights.read_bytes()).hexdigest()
+    pending = defaultdict(list)
+    for row in rows:
+        path = paths[row["ep"]]
+        stat = path.stat()
+        source = ("gate0a/1", weights, str(path.resolve()), stat.st_size, stat.st_mtime_ns,
+                  row["record_id"], row["t_decision"], row["clean_start"])
+        key = sha256(json.dumps(source).encode()).hexdigest()
+        pending[key].append(row)
+    args.cache_dir.mkdir(parents=True, exist_ok=True)
+    rejected = set()
+    detector = None
+    with (args.cache_dir / "causal_dets.jsonl").open("a+b") as cache:
+        _restore(cache, pending)
+        episodes = defaultdict(list)
+        for key, copies in pending.items():
+            episodes[copies[0]["ep"]].append(key)
+        for ep, keys in sorted(episodes.items()):
+            path = paths[ep]
+            pts = packet_times(path)
+            targets = defaultdict(list)
+            windows = defaultdict(list)
+            borders = defaultdict(list)
+            for key in keys:
+                row = pending[key][0]
+                grid = frame_indices(pts, row["t_decision"], row["clean_start"])
+                if grid is None:
+                    rejected.update(r["pair_id"] for r in pending[key])
+                    continue
+                for j, index in enumerate(grid):
+                    targets[index].append((key, j))
+            if not targets:
+                continue
+            if detector is None:
+                from ultralytics import YOLO
+                detector = YOLO(str(args.yolo_weights))
+            for batch in _decode_batches(path, targets, args.batch_size):
+                results = detector.predict([image for _, image in batch], device=args.device,
+                                           classes=list(COCO), batch=args.batch_size, verbose=False)
+                for (i, image), result in zip(batch, results, strict=True):
+                    boxes = _boxes(result)
+                    border = _hud_border(image)
+                    for key, j in targets[i]:
+                        frames = windows[key]
+                        frames.append(FrameDetections(j, boxes))
+                        borders[key].append(border)
+                        if j == 15:
+                            hud = np.mean(borders[key], axis=0).tolist()
+                            item = dict(key=key, frames=[f.to_dict() for f in frames], hud_border=hud)
+                            cache.write((json.dumps(item, allow_nan=False) + "\n").encode())
+                            cache.flush()
+                            os.fsync(cache.fileno())
+                            for row in pending[key]:
+                                row["frames"] = frames
+                                row["hud_border"] = hud
+    rows[:] = [r for r in rows if r["pair_id"] not in rejected]
+    return sorted(rejected)
+
+
+def _clock_seconds(value):
+    """Accept explicit integer seconds and time-of-day OCR, never speed or media time."""
+    if isinstance(value, str):
+        match = re.fullmatch(r"(?:\d{4}[-/]\d\d[-/]\d\d[ T])?(\d\d?):(\d\d):(\d\d)", value.strip())
+        if match:
+            h, m, s = map(int, match.groups())
+            return 3600*h + 60*m + s if h < 24 and m < 60 and s < 60 else None
+        if value.isdecimal():
+            return int(value)
+    if type(value) in (int, float) and isfinite(value) and value >= 0 and int(value) == value:
+        return int(value)
+    return None
+
+
+def _clock_fit(samples):
+    """Fit integer clock readings and bound the slope over *all* feasible offsets.
+
+    Each reading c constrains intercept + r*t to [c,c+1). For a pair of
+    readings the bounds are (dc-1)/dt and (dc+1)/dt. Within a given second
+    only the first and last times can be binding. Inconsistent OCR fails
+    closed, with no pruning for agreement with 1x playback.
+    """
+    times, values, day = [], [], 0
+    for t, clock in sorted(set(samples)):
+        if values and values[-1] - day >= 23*3600 and clock < 3600:
+            day += 86400
+        if values and (t <= times[-1] or clock + day < values[-1]):
+            return None
+        times.append(t)
+        values.append(clock + day)
+    if len(times) < 2 or values[-1] - values[0] < 2:
+        return None
+    keep = [i for i, v in enumerate(values) if i == 0 or i == len(times)-1
+            or values[i-1] != v or values[i+1] != v]
+    lower, upper = Fraction(0), None
+    # Exact comparisons at the strict 80 ms boundary.
+    pts = [Fraction(str(t)) for t in times]
+    for k, j in enumerate(keep):
+        for i in keep[:k]:
+            dt, dc = pts[j] - pts[i], values[j] - values[i]
+            lower = max(lower, (dc - 1) / dt)
+            ceiling = (dc + 1) / dt
+            upper = ceiling if upper is None else min(upper, ceiling)
+    if lower <= 0 or upper <= lower:
+        return None
+    centered = np.asarray(times) - np.mean(times)
+    slope = float(centered @ (np.asarray(values) - np.mean(values)) / (centered @ centered))
+    width = (upper/lower - 1) * Fraction(7, 2)
+    return dict(start=times[0], end=times[-1], readings=len(times), ols=slope,
+                rate_min=float(lower), rate_max=float(upper), width_s=float(width),
+                rate_ok=width < Fraction(2, 25))
+
+
+def audit_hud_clocks(g5b_dir, events, mp4_dir):
+    """Separate the necessary rate screen from actual 16-PTS survival at h=2."""
+    population = {e["record_id"]: e for e in events}
+    samples = defaultdict(list)
+    counts = Counter()
+    seen = set()
+    files = list(Path(g5b_dir).glob("*/hud_ocr_backfill.jsonl"))
+    for path in sorted(files):
+        for row in _records(path):
+            for frame in _get(row, "hud_backfill_frames", "frames", "readings", default=[row]):
+                rid = frame.get("record_id", row.get("record_id", path.parent.name))
+                if rid not in population:
+                    counts["unmatched_readings"] += 1
+                    continue
+                seen.add(rid)
+                e = population[rid]
+                t = _get(frame, "t", "pts_sec", "media_sec", "t_sec")
+                c = _clock_seconds(_get(frame, "clock_sec", "hud_clock_sec", "clock",
+                                        "hud_clock", "clock_text", "time_of_day"))
+                if c is None or t is None:
+                    counts["unreadable"] += 1
+                elif e["clean_start"] <= _number(t) <= e["clean_end"]:
+                    samples[rid].append((float(t), c))
+                else:
+                    counts["outside_shot"] += 1
+    paths = episode_paths(mp4_dir)
+    results, statuses = {}, Counter()
+    for rid in sorted(seen):
+        e = population[rid]
+        peak = e["event_peak_sec"]
+        fit = _clock_fit(samples[rid])
+        if fit is None:
+            status = "no_feasible_rate"
+        elif not fit["rate_ok"]:
+            status = "rate_too_wide"
+        elif not fit["start"] <= peak <= fit["end"]:
+            status = "peak_outside_readings"
+        elif e["ep"] not in paths:
+            status = "missing_mp4"
+        else:
+            pts = packet_times(paths[e["ep"]])
+            start = fit["start"]
+            shot = [float(t) for t in pts[bisect_left(pts, start):bisect_right(pts, peak)]]
+            row = dict(label="target", clean_to_event=True, event=[peak, peak], start=start,
+                       clock=[[start, fit["end"], fit["rate_min"], fit["rate_max"]]], pts=shot)
+            status = prefix_audit.assess(row, tolerance=.08)["2"]["status"]
+        results[rid] = dict(fit or {}, status=status)
+        statuses[status] += 1
+    def surviving_roots(ids):
+        return len({population[k]["split_group"] for k in ids})
+
+    rate_ok = [rid for rid, r in results.items() if r.get("rate_ok")]
+    grid_ok = [rid for rid, r in results.items() if r["status"] == "grid_ok"]
+    return dict(status="measured" if seen else "no_matching_backfill",
+                files=len(files), canonical=len(events), backfilled=len(seen),
+                without_backfill=len(events) - len(seen), reading_exclusions=dict(counts),
+                rate_survivors=len(rate_ok), rate_roots=surviving_roots(rate_ok),
+                physical_grid_survivors=len(grid_ok), physical_grid_roots=surviving_roots(grid_ok),
+                statuses=dict(statuses), records=results)
+
+
+def _partition(rows, split):
+    selected = [r for r in rows if r["split"] == split]
+    if not selected:
+        raise ValueError(f"no matched {split} pairs. Increase --max-pairs or check the panel")
+    return tuple([r[k] for r in selected] for k in ("tensor", "y", "split_group"))
+
+
+def _chronological_panel(rows):
+    """Reserve the latest fifth of distinct eras among hash-held-out components.
+
+    A separate fit excludes all newer train and dev rows. No row changes its
+    original split. A single era cannot substantiate chronological transfer.
+    """
+    try:
+        eras = sorted({float(r["era"]) for r in rows})
+    except (TypeError, ValueError):
+        return []
+    if len(eras) < 2 or not all(map(isfinite, eras)):
+        return []
+    cutoff = eras[-((len(eras) + 4) // 5)]
+    selected = [r for r in rows if (float(r["era"]) >= cutoff) == (r["split"] == "holdout")]
+    return selected if len({r["split"] for r in selected}) == 3 else []
+
+
+def fit_and_evaluate(rows, out_dir):
+    """Freeze before scoring. Each run has one holdout evaluation and no reselection."""
+    for row in rows:
+        row["tensor"] = extract_causal_locus_tensor(row["frames"])
+    train = _partition(rows, "train")
+    dev = _partition(rows, "dev")
+    holdout = _partition(rows, "holdout")
+    if set(holdout[2]).intersection(train[2] + dev[2]):
+        raise ValueError("holdout root seen in training or selection")
+    spec = B3RuleSpec()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "b3_v1.json").write_text(spec.to_json(), encoding="utf8")
+    modes = ("b3_only", "static_t15", "temporal_residual")
+    models = {m: B3ResidualModel.fit(*train, spec=spec, mode=m, dev=dev) for m in modes}
+    model = models["temporal_residual"]
+    (out_dir / "b3_residual_model.json").write_text(model.to_json(), encoding="utf8")
+    chrono = _chronological_panel(rows)
+    chrono_model = None
+    if chrono:
+        chrono_model = B3ResidualModel.fit(*_partition(chrono, "train"), spec=spec,
+                                           dev=_partition(chrono, "dev"))
+    tensors, labels, groups = holdout
+    results, predictions = {}, {}
+    for mode, fitted in models.items():
+        # Rank logits to preserve strict order even for saturated probabilities.
+        scores = predictions[mode] = [fitted.logit(t) for t in tensors]
+        results[mode] = dict(placebo_suite.evaluate_scores(labels, scores, groups),
+                             l2=fitted.l2, selection=fitted.selection,
+                             b3_scale=fitted.b3_scale, b3_bias=fitted.b3_bias)
+    lifts = {baseline: placebo_suite.evaluate_lift(
+        labels, predictions[baseline], predictions["temporal_residual"], groups)
+        for baseline in ("b3_only", "static_t15")}
+    probes = placebo_suite.run_full_placebo_suite(rows, model, chronological_rows=chrono,
+                                                chronological_model=chrono_model)
+    return dict(b3_sha256=spec.digest(), holdout=results, temporal_lift=lifts, probes=probes,
+                chronological_l2=chrono_model.l2 if chrono_model else None)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    events = load_events(args.g5a_dir)
+    panel = matched_panel(args, events)
+    position = placebo_suite.probe_position_only(panel)
+    report = dict(schema="bilibili-gate0a/1", canonical_events=len(events),
+                  matched_pairs=len(panel)//2, position_gate=position, caliper_s=args.caliper,
+                  max_pairs=args.max_pairs, seed=0, lead_s=2, clock="media_1x")
+    report_path = args.out_dir / "gate0a_report.json"
+    if position["status"] != "PASS":
+        write_json(report_path, report)
+        raise ValueError(f"position-only gate requires five folds and AUROC <= 0.55: {position}")
+    rows = smoke_subset(panel, args.max_pairs)
+    rejected = extract_detections(rows, args)
+    report.update(pts_rejected_pairs=rejected, evaluated_pairs=len(rows)//2,
+                  windows_per_split=dict(Counter(r["split"] for r in rows)))
+    if rejected and not args.max_pairs:
+        report["survivor_position_gate"] = placebo_suite.probe_position_only(rows)
+        if report["survivor_position_gate"]["status"] != "PASS":
+            write_json(report_path, report)
+            raise ValueError("position gate failed after PTS exclusions")
+    if args.max_pairs and len(report["windows_per_split"]) < 3:
+        report.update(status="DIAGNOSTIC", reason="smoke panel lacks train, dev or holdout pairs")
+        write_json(report_path, report)
+        print(json.dumps(dict(report=str(report_path), reason=report["reason"])))
+        return
+    report.update(fit_and_evaluate(rows, args.out_dir))
+    report["hud_clock_audit"] = audit_hud_clocks(args.g5b_dir, events, args.mp4_dir)
+    write_json(report_path, report)
+    print(json.dumps(dict(report=str(report_path), pairs=len(rows)//2,
+                          probes={k: v["status"] for k, v in report["probes"].items()})))
+
+
+if __name__ == "__main__":
+    main()
