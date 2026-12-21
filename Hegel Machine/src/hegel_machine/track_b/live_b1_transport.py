@@ -319,11 +319,16 @@ def _transactions(rows):
             projected.append({"kind": None})
             continue
         item = {k: row[k] if _integer(row[k]) else None for k in ("amount", "balance_after") if k in row}
-        for key in ("kind", "session_id", "transaction_id"):
+        for key in ("kind", "transaction_id"):
             if key in row:
                 value = row[key]
                 valid = _identifier(value) or (key == "transaction_id" and _integer(value))
                 item[key] = value if valid else None
+        if "session_id" in row:
+            # A top-up may carry JSON null. Keep a malformed ID distinct
+            # across repeated projection without retaining its contents.
+            value = row["session_id"]
+            item["session_id"] = value if value is None or _identifier(value) else ""
         projected.append(item)
     return projected
 
@@ -331,10 +336,12 @@ def _transactions(rows):
 def _transaction_ids(rows):
     # Preserve malformed fields for diagnostics, but never use such a row
     # as authority, even in the retained suffix of the transaction window.
-    # Non-session history entries (such as top-ups) may legitimately carry
-    # session_id=None; fresh session charges/refunds still require a valid ID.
-    require(all("kind" in r and "amount" in r
-                and all(v is not None for k, v in r.items() if k != "session_id") for r in rows),
+    require(all(type(r) is dict and "kind" in r and "amount" in r
+                and _identifier(r["kind"]) and _integer(r["amount"])
+                and ("balance_after" not in r or _integer(r["balance_after"]))
+                and ("transaction_id" not in r or _identifier(r["transaction_id"]) or _integer(r["transaction_id"]))
+                and ("session_id" not in r or r["session_id"] is None or _identifier(r["session_id"]))
+                for r in rows),
             "invalid transaction fields")
     ids = [r["transaction_id"] for r in rows if "transaction_id" in r]
     require(len(set(map(str, ids))) == len(ids), "duplicate transaction ID")
@@ -646,7 +653,7 @@ def _http_countdown(*, interrupted_read, clock, deadline):
 
 
 @contextmanager
-def _sdk_http(on_response=None, *, send_budget, retain_late=False):
+def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=None):
     """Guard the SDK's Requests session and its urllib3 I/O on the watchdog thread."""
     import requests
     import urllib3
@@ -699,6 +706,10 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False):
         return sock
 
     def check_response(response, **kwargs):
+        # Requests can still be interrupted between its response hook and
+        # Session.send returning. Mark a 200 even before the deferred read.
+        if on_opening is not None and response.status_code == 200:
+            on_opening(response)
         # Even with redirects disabled, Session.send can prepare a next request.
         # Reject here, before Requests tries to resolve a Location.
         if 300 <= response.status_code < 400:
@@ -721,26 +732,31 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False):
             # Defer Requests' eager body read until the adapter has returned
             # and a fresh check proves that a new read can still start.
             response = super().send(request, **{**kwargs, "stream": True})
-            if not getattr(response, "_content_consumed", False):
-                try:
+            try:
+                if not getattr(response, "_content_consumed", False):
                     enforce_budget()
                     if not want_stream:
                         _ = response.content
-                except BaseException:
-                    # An interrupted getter can already have stored the
-                    # complete body. Preserve it without retrying the read.
-                    if (on_response is not None and response.status_code == 200
-                            and getattr(response, "_content_consumed", False)):
-                        with suppress(Exception):
-                            on_response(response)
+                if on_opening is not None and response.status_code == 200:
+                    on_opening(response)
+            except BaseException:
+                # A getter may already have buffered a complete reply. An
+                # unread opening 200 must also remain explicit in recovery.
+                if on_opening is not None and response.status_code == 200:
                     with suppress(Exception):
-                        response.close()
-                    raise
+                        on_opening(response)
+                if (on_response is not None and response.status_code == 200
+                        and getattr(response, "_content_consumed", False)):
+                    with suppress(Exception):
+                        on_response(response)
+                with suppress(Exception):
+                    response.close()
+                raise
             # The CSV reader snapshots buffered bytes before checking the
             # latch, even if the adapter swallowed an alarm on its way out.
             if on_response is not None and response.status_code == 200:
                 on_response(response)
-            if not (retain_late and on_response is None and response.status_code == 200):
+            if not (retain_late and response.status_code == 200):
                 _check_watchdog()
             return response
 
@@ -764,6 +780,12 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False):
         replace(connection, "create_connection", guarded_connect)
         replace(http, "send", guarded_io(http.send))
         replace(http, "getresponse", guarded_io(http.getresponse))
+        response_type = urllib3.response.HTTPResponse
+        # read_chunked returns a generator. Its loop reads each chunk's
+        # length and body separately, without going through read().
+        for name in ("read", "read1", "read_chunked", "_update_chunk_length", "_handle_chunk"):
+            if hasattr(response_type, name):
+                replace(response_type, name, guarded_io(getattr(response_type, name)))
         replace(api, "requests", SimpleNamespace(request=request, exceptions=requests.exceptions))
         yield
 
@@ -1364,7 +1386,7 @@ class _InferredReleaseWithdrawn(Exception):
         self.reason, self.check_bracket = reason, check_bracket
 
 
-@dataclass(frozen=True)
+@dataclass
 class _CleanupWindow:
     """Intersection of the prefix limits, expressed relative to a nearby sample."""
 
@@ -1372,6 +1394,15 @@ class _CleanupWindow:
     seconds: Decimal
     end: datetime | None
     host_origin: float | None = None
+    last_host: float | None = None
+    host_deadline: Decimal | None = None
+    last_utc: datetime | None = None
+
+    def __post_init__(self):
+        if self.last_host is None:
+            self.last_host = self.host_origin
+        if self.host_deadline is None and finite(self.host_origin):
+            self.host_deadline = Decimal(str(self.host_origin)) + self.seconds
 
     @classmethod
     def from_record(cls, record, origin, *, host_origin=None):
@@ -1384,17 +1415,32 @@ class _CleanupWindow:
             left = min(left, _project(self.end, anchor, utc, at))
         return left
 
-    def host_remaining(self, deadline=None):
+    def _sample_host(self):
+        now = time.monotonic()
+        require(finite(self.host_origin) and finite(self.last_host) and finite(now) and now >= self.last_host,
+                "invalid B1 fallback clock")
+        self.last_host = now
+        return now
+
+    def host_remaining(self, deadline=None, adapter=None):
         """Charge setup and timer inspection even if the adapter clock failed."""
         try:
-            now = time.monotonic()
+            now = self._sample_host()
+            if self.end is not None and adapter is not None and hasattr(adapter, "utc_now"):
+                # Project expiry from the leading host sample, then charge
+                # the whole UTC read. A later observation can only tighten it.
+                before = now
+                utc = _utc(adapter.utc_now())
+                now = self._sample_host()
+                require(self.last_utc is None or utc >= self.last_utc, "reversed B1 fallback UTC")
+                self.last_utc = utc
+                utc_deadline = Decimal(str(before)) + _decimal_seconds(self.end - utc)
+                self.host_deadline = min(self.host_deadline, utc_deadline)
+            left = self.host_deadline - Decimal(str(now))
         except TimeoutError:
             raise
         except Exception as exc:
             raise _InferredReleaseWithdrawn("clock_error") from exc
-        if not finite(self.host_origin) or not finite(now) or now < self.host_origin:
-            raise _InferredReleaseWithdrawn("clock_error")
-        left = _limit(self.host_origin, self.seconds, now)
         if _timer_expired(left) or (deadline is not None and deadline - now <= _TIMER_RESOLUTION_S):
             # The last adapter bracket can still look live on replay. Bind
             # the independent expiry as a pre-entry watchdog timeout.
@@ -1469,7 +1515,7 @@ def _fit_cleanup_timer(adapter, window, arm_clock, armed_seconds, inferred):
         armed, _ = signal.getitimer(signal.ITIMER_REAL)
         _check_watchdog()
         after, remaining = _refresh_cleanup(adapter, window, arm_clock)
-        if inferred and not armed > 0:
+        if inferred and not armed > _TIMER_RESOLUTION_S:
             raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
         expired = _timer_expired(remaining)
         want = 1. if expired else min(CLEANUP, float(remaining))
@@ -1530,7 +1576,7 @@ def _cleanup_timer_active():
         raise
 
 
-def _arm_inferred_fallback(window):
+def _arm_inferred_fallback(adapter, window):
     """Use the wrapper's independent deadline without restarting its duration."""
     if window.host_origin is None:
         # A standalone helper can model the wrapper decision without a
@@ -1540,13 +1586,13 @@ def _arm_inferred_fallback(window):
         limit = min(1., float(window.seconds))
         _arm_cleanup(limit)
         return limit
-    limit = min(1., window.host_remaining())
+    limit = min(1., window.host_remaining(adapter=adapter))
     for _ in range(9):
         _arm_cleanup(limit)
         armed, _ = signal.getitimer(signal.ITIMER_REAL)
         _check_watchdog()
-        remaining = min(1., window.host_remaining())
-        if not armed > 0:
+        remaining = min(1., window.host_remaining(adapter=adapter))
+        if not armed > _TIMER_RESOLUTION_S:
             raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
         if armed <= remaining:
             return limit
@@ -1583,7 +1629,7 @@ def _guard_cleanup(adapter, window, inferred):
             _check_watchdog()
             if inferred:
                 if initial is None:
-                    limit = _arm_inferred_fallback(window)
+                    limit = _arm_inferred_fallback(adapter, window)
                 else:
                     # Charge time spent in the failed operation. A second fault
                     # here leaves no current proof and propagates before entry.
@@ -1629,7 +1675,8 @@ class LiveB1ChamberAdapter:
                 raise KeyboardInterrupt from None
             raise RuntimeError("B1 login failed") from None
 
-    def call(self, operation, *args, cleanup=False, retain_late=False, before_invoke=None, on_response=None, **kwargs):
+    def call(self, operation, *args, cleanup=False, retain_late=False, before_invoke=None,
+             on_response=None, on_opening=None, **kwargs):
         """One POSIX watchdog around the entire SDK operation, including streamed reads."""
         inferred = cleanup and getattr(self, "_cleanup_inferred_check", None) is not None
         if threading.current_thread() is not threading.main_thread() or any(signal.getitimer(signal.ITIMER_REAL)):
@@ -1650,8 +1697,8 @@ class LiveB1ChamberAdapter:
             return window.remaining(now, self._last_cleanup_invoke_anchor, self._last_cleanup_invoke_utc)
 
         def fallback_budget(armed):
-            left = min(1., window.host_remaining(emergency_end))
-            if not armed > 0:
+            left = min(1., window.host_remaining(adapter=self))
+            if not armed > _TIMER_RESOLUTION_S:
                 raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
             if armed > left:
                 raise _InferredReleaseWithdrawn("watchdog")
@@ -1662,7 +1709,7 @@ class LiveB1ChamberAdapter:
             _check_watchdog()
             if not armed > 0:
                 return 0.
-            if inferred and emergency_end is not None:
+            if inferred and initial is None:
                 try:
                     return fallback_budget(armed)
                 except _InferredReleaseWithdrawn:
@@ -1673,14 +1720,20 @@ class LiveB1ChamberAdapter:
                 left = emergency_end - emergency_clock()
             else:
                 now = self.clock()
-                left = float(cleanup_remaining(now)) if cleanup else http_cutoff - now
+                if cleanup:
+                    remaining = cleanup_remaining(now)
+                    if inferred and (_timer_expired(remaining) or _timer_expired(Decimal(str(armed)))):
+                        return 0.
+                    left = float(remaining)
+                else:
+                    left = http_cutoff - now
             return min(left, armed)
 
         emergency_clock, emergency_end, interrupted_read = time.monotonic, None, False
         result = None
         invoked = False
         with (warnings.catch_warnings(),
-              _sdk_http(on_response, send_budget=send_budget, retain_late=retain_late),
+              _sdk_http(on_response, send_budget=send_budget, retain_late=retain_late, on_opening=on_opening),
               _watchdog_scope() as alarm):
             warnings.filterwarnings("error", module=r"causalchamber\.lab\.lab")
             previous = signal.signal(signal.SIGALRM, expired)
@@ -1703,7 +1756,6 @@ class LiveB1ChamberAdapter:
                             _replace_cleanup_alarm(self, alarm, fault)
                             initial, limit = self._last_cleanup_invoke, 1.
                         if inferred and initial is None:
-                            emergency_end = float(Decimal(str(window.host_origin)) + window.seconds)
                             fallback_budget(signal.getitimer(signal.ITIMER_REAL)[0])
                             _check_watchdog()
                         elif not inferred and emergency_end is None:
@@ -1728,16 +1780,21 @@ class LiveB1ChamberAdapter:
                         signal.setitimer(signal.ITIMER_REAL, 0)
                     finally:
                         signal.signal(signal.SIGALRM, previous)
-                if retain_late and on_response is None and result is not None:
+                if retain_late:
                     # A returned handle is still needed to stop the session.
-                    self._opening_watchdog_fired = alarm[0]
-                else:
-                    _check_watchdog()
-                if not retain_late and (cleanup or initial is not None):
-                    now = self.clock()
-                    if ((initial is not None and now > min(cutoff, initial + limit))
-                            or (cleanup and cleanup_remaining(now) < 0)):
-                        raise TimeoutError("B1 deadline exceeded on return")
+                    if result is None:
+                        _check_watchdog()
+                    else:
+                        self._opening_watchdog_fired = alarm[0]
+                    return result
+                _check_watchdog()
+                if on_response is not None:
+                    # Batch receipt has its own clock sample and deadline check.
+                    return result
+                now = self.clock()
+                if ((initial is not None and now > min(cutoff, initial + limit))
+                        or (cleanup and cleanup_remaining(now) < 0)):
+                    raise TimeoutError("B1 deadline exceeded on return")
                 return result
             except BaseException as exc:
                 if alarm[0] and not isinstance(exc, (TimeoutError, KeyboardInterrupt, _InferredReleaseWithdrawn)):
@@ -1747,7 +1804,7 @@ class LiveB1ChamberAdapter:
                         reason = "expired" if isinstance(exc, TimeoutError) else "watchdog"
                         raise _InferredReleaseWithdrawn(reason) from exc
                     raise exc
-                if alarm[0] and retain_late and on_response is None and result is not None and isinstance(exc, TimeoutError):
+                if alarm[0] and retain_late and result is not None and isinstance(exc, TimeoutError):
                     self._opening_watchdog_fired = True
                     return result
                 failure = _ProviderFailure(exc)
@@ -1795,30 +1852,51 @@ class LiveB1ChamberAdapter:
         api = self._lab._API
         original = api.make_request
         requested = False
+        opening_seen = capture_started = False
+        buffered = None
 
-        def capture(method, path, *args, **kwargs):
-            nonlocal requested
-            require(not requested and (method, path) == ("POST", "sessions"), "unexpected opening request")
-            requested = True
-            response = original(method, path, *args, **kwargs)
-            # A reply that failed to decode or was interrupted mid-projection
-            # cannot be treated as a reply that omitted all optional fields.
-            self._last_opening_identity = {"session_id": None}
-            body = response.json()
+        def on_opening(response):
+            nonlocal opening_seen, buffered
+            opening_seen = True
+            if (getattr(response, "_content_consumed", False)
+                    and isinstance(getattr(response, "_content", None), (bytes, bytearray))):
+                buffered = bytes(response._content), response.encoding
+
+        def project(body):
             payload = body.get("session") if type(body) is dict else None
             require(type(payload) is dict, "invalid B1 opening response")
             self._last_opening_timing = _session_timing(payload)
             identity = _session_identity(payload)
             require(identity or self._last_opening_timing, "empty B1 opening response")
             self._last_opening_identity = identity
+
+        def capture(method, path, *args, **kwargs):
+            nonlocal requested, capture_started
+            require(not requested and (method, path) == ("POST", "sessions"), "unexpected opening request")
+            requested = True
+            response = original(method, path, *args, **kwargs)
+            # A reply that failed to decode or was interrupted mid-projection
+            # cannot be treated as a reply that omitted all optional fields.
+            self._last_opening_identity = {"session_id": None}
+            capture_started = True
+            project(response.json())
             return response
 
         try:
             api.make_request = capture
             session = self.call(self._lab.new_session, chamber_id, config, duration, verbose=False,
-                                retain_late=True, before_invoke=getattr(self, "_before_open_invoke", None))
+                                retain_late=True, on_opening=on_opening,
+                                before_invoke=getattr(self, "_before_open_invoke", None))
         finally:
             api.make_request = original
+            if opening_seen and not capture_started:
+                # Only decode a completed local buffer after disarming the
+                # watchdog. Never retry a failed SDK decode or projection.
+                self._last_opening_identity = {"session_id": None}
+                if buffered is not None:
+                    raw, encoding = buffered
+                    with suppress(Exception):
+                        project(json.loads(raw.decode(encoding or "utf-8")))
         return _LiveSession(self, session, self._last_opening_timing, self._last_opening_identity)
 
     def stop_session(self, session_id):
@@ -1833,7 +1911,7 @@ class LiveB1ChamberAdapter:
         self._submitted = True
         with _sdk_csv_evidence() as reader:
             self._last_csv_reader = reader
-            return self.call(batch.submit, retain_late=True, on_response=reader.capture_response,
+            return self.call(batch.submit, on_response=reader.capture_response,
                              before_invoke=getattr(self, "_before_submit_invoke", None))
 
 
@@ -2217,7 +2295,7 @@ def _decimal_seconds(duration):
 def _limit(mono, duration, now=None):
     """Return an absolute stamp for the trace or exact seconds left for a timer."""
     if now is None:
-        return mono + (duration.total_seconds() if isinstance(duration, timedelta) else duration)
+        return mono + (duration.total_seconds() if isinstance(duration, timedelta) else float(duration))
     # Never convert a short residual to a large absolute float and back.
     return _decimal_seconds(duration) - (Decimal(str(now)) - Decimal(str(mono)))
 
@@ -2409,11 +2487,16 @@ def _lifetime_limits(record, explicit_end=None, *, include_recv=True, include_cl
 def _settlement_remaining(record, explicit_end, mono, utc):
     """Intersect lifetime and provider limits on both clocks, excluding synthetic stress charges."""
     limit, remaining = _lifetime_limits(record, explicit_end, include_settlement=True, now=mono)
-    if record["provider_deadline"] is not None:
+    evidence = record["provider_deadline"]
+    if evidence is not None:
         provider_end, provider_remaining = _provider_limits(
             record, include_recv=True, include_close_start=True, include_settlement=True, now=mono)
-        limit = min(limit, provider_end) if limit is not None else provider_end
+        if provider_end is not None:
+            limit = min(limit, provider_end) if limit is not None else provider_end
         remaining = min(remaining, provider_remaining)
+        if utc is not None and evidence["observed_utc"] is not None and "deadline_remaining_s" in evidence["sources"]:
+            duration = _decimal_seconds(evidence["sources"]["deadline_remaining_s"])
+            remaining = min(remaining, duration - _decimal_seconds(utc - _utc(evidence["observed_utc"])))
     if utc is not None and limit is not None:
         remaining = min(remaining, _decimal_seconds(limit - utc))
     return remaining
@@ -2546,21 +2629,24 @@ def _deadline_instant(source, raw, observed):
         return _utc(raw)
     require(finite(raw) and raw > 0, "invalid provider deadline")
     if source == "deadline_remaining_s":
-        return observed + timedelta(seconds=raw)
+        if observed is None:
+            return None
+        return observed + timedelta(microseconds=math.floor(_decimal_seconds(raw) * 1_000_000))
     return datetime.fromtimestamp(raw, UTC)
 
 
 def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, open_checked_utc=None, open_anchors=()):
     """Project absolute deadlines across booking and boot. Relative time starts at return."""
-    require(observed_utc is not None, "invalid provider deadline")
     require((open_invoke is None) == (open_checked_utc is None), "incomplete B1 clock pair")
-    observed = _utc(observed_utc)
-    anchors = [*open_anchors, (opened, observed)]
+    observed = _utc(observed_utc) if observed_utc is not None else None
+    anchors = list(open_anchors)
+    if observed is not None:
+        anchors.append((opened, observed))
     if open_invoke is not None:
         anchors.append((open_invoke, open_checked_utc))
     sources, invalid, deadlines = {}, [], []
     for source, raw in candidates.items():
-        if raw is None:
+        if raw is None or (source != "deadline_remaining_s" and not anchors):
             invalid.append(source)
             continue
         try:
@@ -2580,9 +2666,11 @@ def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, op
     cutoff, source, _ = min(deadlines)
     # With a relative and an absolute source the earliest UTC and
     # monotonic limits need not come from the same source.
-    utc_limit = min(item[2] for item in deadlines)
-    evidence = dict(source=source, raw_value=sources[source], sources=sources, observed_utc=observed.isoformat(),
-                    provider_deadline_utc=utc_limit.isoformat(), monotonic_cutoff=cutoff)
+    utc_limit = min((instant for _, _, instant in deadlines if instant is not None), default=None)
+    evidence = dict(source=source, raw_value=sources[source], sources=sources,
+                    observed_utc=observed.isoformat() if observed is not None else None,
+                    provider_deadline_utc=utc_limit.isoformat() if utc_limit is not None else None,
+                    monotonic_cutoff=cutoff)
     if invalid:
         evidence["invalid_sources"] = sorted(invalid)
     return evidence
@@ -2598,11 +2686,11 @@ def _provider_deadline(session, adapter, opened, *, observed_utc=None, open_invo
     missing = object()
     for field in _HANDLE_DEADLINES:
         try:
-            # getattr with a default hides AttributeError from a declared property.
+            # Only genuinely absent fields may fall through to __getattr__.
             if inspect.getattr_static(session, field, missing) is missing:
                 value = getattr(session, field, missing)
             else:
-                value = getattr(session, field)
+                value = object.__getattribute__(session, field)
             if value is missing:
                 continue
             if field == "deadline_remaining_s" and callable(value):
@@ -2632,19 +2720,29 @@ def _provider_limits(record, *, include_recv, include_close_start, include_settl
     """Intersect all independent source limits, including handle-only attributes."""
     evidence = record["provider_deadline"]
     require(evidence["sources"], "missing authoritative provider deadline")
-    observed = _utc(evidence["observed_utc"])
+    observed = _utc(evidence["observed_utc"]) if evidence["observed_utc"] is not None else None
     limit, cutoff = None, math.inf
     anchors = tuple(_provider_anchors(record, include_recv=include_recv, include_close_start=include_close_start,
                                       include_settlement=include_settlement))
     for source, raw in evidence["sources"].items():
         end = _deadline_instant(source, raw, observed)
-        limit = end if limit is None else min(limit, end)
-        relative = source == "deadline_remaining_s"
-        if relative:
+        if source == "deadline_remaining_s":
             cutoff = min(cutoff, _limit(record["t_open"], raw, now))
-        for mono, utc in anchors:
-            if not relative or mono >= record["t_open"]:
+            if observed is None:
+                continue
+            duration = _decimal_seconds(raw)
+            for mono, utc in anchors:
+                if mono >= record["t_open"]:
+                    left = duration - _decimal_seconds(_utc(utc) - observed)
+                    cutoff = min(cutoff, _limit(mono, left, now))
+            # The conservative UTC stamp guards live cleanup. Settlement
+            # compares the original duration against elapsed time directly.
+            if include_settlement:
+                continue
+        else:
+            for mono, utc in anchors:
                 cutoff = min(cutoff, _project(end, mono, utc, now))
+        limit = end if limit is None else min(limit, end)
     return limit, cutoff
 
 
@@ -2959,6 +3057,7 @@ def _close(adapter, stop, record):
                 reason = _wrapper_lapse(record, window)
                 if reason:
                     raise _InferredReleaseWithdrawn(reason)
+                window.last_utc = _utc(stamp)
                 session_start, _ = _session_interval(record, discovery=True)
                 adapter._cleanup_inferred_check = check_inferred
             adapter.cleanup_ts = min(adapter.cleanup_ts, window.origin + float(window.seconds))
@@ -3193,7 +3292,7 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         # The handle is already subject to its shortest local deadline, even
         # when a late reply or a metadata conflict precludes admission.
         evidence = None
-        if record["t_open_utc"] is not None:
+        if "open" not in record["clock_errors"]:
             try:
                 evidence = _provider_deadline(session, None, opened, observed_utc=record["t_open_utc"],
                                               open_anchors=_open_anchors(record))
@@ -3730,13 +3829,28 @@ def _manifest(fd, record, intent):
     return dict(**_HOLDS, **parts, block="B1", intent_sha256=digest(intent), sha256=hashes)
 
 
-def _seal(fd, intent, record, replayed, cancel=None):
-    if record["raw_filename"] == _QUARANTINE:
-        # Validate the synced bytes against the final receipt before either
-        # the receipt or a completion marker can become immutable.
-        raw = _read_at(fd, _QUARANTINE)
+def _verify_raw_seal(fd, record):
+    """Bind the synced file to the final receipt both before publication and on readback."""
+    name = record["raw_filename"]
+    require(name in (_CSV, _QUARANTINE), "unknown raw return")
+    raw = _read_at(fd, name)
+    if name == _CSV:
+        schema = record["schema"]
+        require(sha256(raw).hexdigest() == record["raw_sdk_sha256"], "changed CSV bytes")
+        require(schema.get("quarantined") is not True and schema.get("raw_csv_sha256") == record["raw_sdk_sha256"],
+                "unbound CSV seal")
+        _verify_single_part(raw, schema, reparse=True)
+        require(record["response_received"]
+                and (len(record["rows"]) == schema["shape"][0]
+                     or (record["capture_interrupted"] and not record["rows"])), "invalid B1 CSV seal")
+    else:
         require(sha256(raw).hexdigest() == record["raw_sdk_sha256"], "changed quarantine bytes")
         _verify_quarantine(raw, record)
+    return raw
+
+
+def _seal(fd, intent, record, replayed, cancel=None):
+    _verify_raw_seal(fd, record)
     billing = _billing(record)
     evidence = record["provider_deadline"]
     rejected = {"provider_deadline_sha256": digest(evidence)} if evidence and evidence.get("invalid_sources") else {}
@@ -3925,7 +4039,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     if evidence is None:
         require(not dispatch and record["breach"] in ("before_open", "opening", "session_identity", "admission"),
                 "missing authoritative provider deadline")
-        if record["t_open_utc"] is not None:
+        if record["t_open"] is not None and "open" not in record["clock_errors"]:
             # Even an early refusal must retain any independently verifiable
             # opening deadline. Handle-only sources cannot be rediscovered.
             try:
@@ -3936,8 +4050,10 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             else:
                 raise ValueError("missing authoritative provider deadline")
     else:
-        require(evidence["observed_utc"] == record["t_open_utc"]
-                and _utc(record["t_open_utc"]) >= _utc(record["open_checked_utc"]), "inconsistent B1 provider clock")
+        require(record["t_open"] is not None and "open" not in record["clock_errors"]
+                and evidence["observed_utc"] == record["t_open_utc"]
+                and (record["t_open_utc"] is None or _utc(record["t_open_utc"]) >= _utc(record["open_checked_utc"]))
+                and (not dispatch or record["t_open_utc"] is not None), "inconsistent B1 provider clock")
         # Reconstruct opening bounds independently. Invalid handle fields carry
         # names only, so replay them as explicit nulls, never as missing fields.
         candidates = _opening_bounds(opening, include_booked=True)
@@ -4441,14 +4557,7 @@ def verify_b1_sealed_bundle(output_dir, campaign_dir, *, expected_code_hashes=No
         require(set(os.listdir(fd)) == set(manifest["sha256"]) | {_MANIFEST}
                 and _read_at(fd, _MANIFEST) == canonical(manifest)
                 and record["raw_sdk_sha256"] == manifest["sha256"][raw_name], "changed B1 custody")
-        raw = _read_at(fd, raw_name)
-        if raw_name == _CSV:
-            _verify_single_part(raw, record["schema"], reparse=True)
-            require(record["response_received"] and record["schema"]["raw_csv_sha256"] == record["raw_sdk_sha256"]
-                    and (len(record["rows"]) == record["schema"]["shape"][0]
-                         or (record["capture_interrupted"] and not record["rows"])), "invalid B1 CSV seal")
-        else:
-            _verify_quarantine(raw, record)
+        raw = _verify_raw_seal(fd, record)
         events = [json.loads(line, object_pairs_hook=_unique) for line in _read_at(fd, "events.jsonl").splitlines()]
         _, wire = _plan()
         knots = load_knots(_CALIBRATION) if knots_loader is None else knots_loader()
