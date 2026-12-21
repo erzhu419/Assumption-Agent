@@ -23,7 +23,7 @@ from decimal import Context, Decimal, localcontext
 from fractions import Fraction
 from functools import partial
 from hashlib import sha256
-from itertools import islice, permutations, product
+from itertools import islice, product
 from pathlib import Path
 from statistics import median
 from types import MappingProxyType
@@ -31,7 +31,7 @@ from zipfile import ZipFile
 
 from ..core.schema import (
     ClaimRecord, ContextRecord, CoreState, EvidenceRecord, EvidenceStatus,
-    canonical_semantic_hash, semantic,
+    VerifierReceipt, canonical_semantic_hash, semantic,
 )
 from . import arena_a_v2_models as models
 from . import arena_b_v2_formal as formal
@@ -72,15 +72,17 @@ def enumerator_spec():
         arena_a=dict(projects=dict(models.ARENA_A_V2_SPECS),
                      families={r: _families(r) for r in models.ARENA_A_V2_SPECS},
                      slope_limit="1 response unit per covariate unit",
-                     scope="same project, split, stream and controlled stratum, shared parameters",
+                     scope="client-local source to another client's justified pooled demand in the same stratum",
                      evidence=panel.K0_C0_WITNESS_VIEW, controls=[1, 2], primary=3,
-                     search="all repeated inputs then SHA-256 row order", max_records=_MAX_RECORDS,
+                     search="repeated inputs diagnostic only, distinct-x geometric search in SHA-256 row order",
+                     strictness="exact synthetic separation on the realized source design", max_records=_MAX_RECORDS,
                      transition="affine to fixed hinge in one controlled reserved Eval stratum",
                      exogenous_transitions=dict(_EXOGENOUS_TRANSITION_SPECS)),
         arena_b=dict(imports=prior._PROPER, rules=maps.BATTERIES_RULES,
                      subgoals=["DROP_HYP", "SPECIALIZE_GOAL", "SPLIT_CONJ_OR_IFF",
                                "STRENGTHEN_EQ_OF_LE", "DROP_CONGRUENCE_WRAPPER", "GENERALIZE_TERM"],
-                     max_counterexamples=_MAX_PROOFS, transition="four obligations in two reserved families"),
+                     max_counterexamples=_MAX_PROOFS, transition="authenticated guard edit, O1..O5 in two families",
+                     strictness="bounded structural separation after Phase-2 trace seal"),
     ))
 
 
@@ -351,7 +353,7 @@ def _ts1_mean(line, late):
 
 def _hydraulic_rows(path, phase):
     with path.open("rb") as raw, ZipFile(raw) as archive, archive.open("profile.txt") as profile, ExitStack() as stack:
-        ts1 = stack.enter_context(archive.open("TS1.txt")) if phase in ("reserved", "evidence") else None
+        ts1 = stack.enter_context(archive.open("TS1.txt")) if phase in ("design", "reserved", "evidence") else None
         for cycle, state in enumerate(profile):
             controls = tuple(map(int, state.split()[:4]))
             fields = dict(zip(models.ARENA_A_V2_SPECS["4"].condition_fields, controls, strict=True))
@@ -544,7 +546,7 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
     The frozen split and counts come from the pinned screening JSON. Replay
     calendar exclusions solely from the authenticated admission export.
     """
-    if phase not in ("identities", "strata", "reserved", "evidence"):
+    if phase not in ("identities", "strata", "design", "reserved", "evidence"):
         raise ValueError("unknown evidence projection")
     source = arena["sources"][rank]
     mask = source.get("eligible_dates")
@@ -589,7 +591,7 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
         if not row.available:
             continue
         previous = None
-        if rank in ("6", "7", "R1") and phase in ("identities", "evidence"):
+        if rank in ("6", "7", "R1") and phase in ("identities", "design", "evidence"):
             unit = client, row.unit_id
             day = _target_day(rank, row.fields)
             previous = histories.get(unit)
@@ -614,7 +616,7 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
         if phase == "strata":
             projection.append((client, conditions))
             continue
-        if (phase == "evidence" and rank in ("6", "7", "R1")
+        if (phase in ("design", "evidence") and rank in ("6", "7", "R1")
                 and (previous is None or panel.row_view(previous[0]) != panel.K0_C0_WITNESS_VIEW)):
             continue
         pending.append((identity, row, conditions, previous))
@@ -643,6 +645,9 @@ def _screened(root, arena, rank, phase, *, lag_predecessors=None):
             x, link = _field(previous[1], spec.response), previous[0]
         else:
             x, link = _field(row, spec.covariate), row.fields.get("sweep_position")
+        if phase == "design":
+            projection.append(((rank, client, conditions), x))
+            continue
         provenance = ("v2.0", source["raw_set_sha256"], transform, identity, link)
         row_id = canonical_semantic_hash(("v2_row", *identity))
         record = models.ExactRecord(row_id, client, x, _field(row, spec.response), conditions,
@@ -664,10 +669,12 @@ class _PhysicalDemand:
     origin: prior._Origin
     claim: models.ModelClassClaim
     key: str
-    trace: tuple
+    trace: dict
+    demand_role: str
 
     def wire(self):
-        return dict(origin=self.origin, claim=self.claim.wire(), key=self.key, trace=self.trace)
+        return dict(origin=self.origin, claim=self.claim.wire(), key=self.key, trace=self.trace,
+                    demand_role=self.demand_role)
 
 
 @dataclass(frozen=True)
@@ -675,6 +682,7 @@ class _PhysicalPair:
     source: _PhysicalDemand
     target: _PhysicalDemand
     rule: str
+    proof: dict | None = None
 
     @property
     def mapping(self):
@@ -694,46 +702,123 @@ def _conditions(rank, row):
     return tuple(sorted((field, str(row.fields[field]).strip()) for field in names))
 
 
-def _questions(origin, members, conditions):
-    """Emit each client's controlled pooled-regime questions before any join."""
+def _authorized_designs(root, arena):
+    designs = defaultdict(list)
+    for rank in arena["selected"]:
+        for key, x in _screened(root, arena, rank, "design"):
+            designs[key].append(x)
+    return designs
+
+
+def _target_supported(family, xs, knot):
+    if len(xs) < 2:
+        return False
+    if family in ("CONVEX", "CONCAVE"):
+        return len(xs) >= 3
+    if family == "PIECEWISE_HINGE":
+        return len(xs) >= 3 and xs[0] < knot < xs[-1]
+    return True
+
+
+def _questions(origin, condition, samples, members, cohort_guard):
     rank = origin.group
     spec = models.ARENA_A_V2_SPECS[rank]
-    models.validate_arena_a_question_spec(rank, spec.covariate, spec.response)
-    for condition in sorted(conditions):
-        scope = models.PopulationScope(origin.split, origin.stream_kind, panel.K0_C0_WITNESS_VIEW,
-                                       members, condition, "SHARED_POOLED")
+    xs = sorted(set(samples))
+    span = xs[0], xs[-1]
+    fingerprint = canonical_semantic_hash((origin, condition, samples))
+    for role in ("LOCAL_SOURCE", "POOLED_TARGET"):
+        local = role == "LOCAL_SOURCE"
+        if not local and (len(members) < 2 or len(samples) < 2 or len(xs) < 2):
+            continue
+        scope = models.PopulationScope(
+            origin.split, origin.stream_kind, panel.K0_C0_WITNESS_VIEW,
+            frozenset({origin.client}) if local else members, condition,
+            "CLIENT_LOCAL" if local else "SHARED_POOLED")
+        if local:
+            trace = dict(rule="CLIENT_LOCAL_SOURCE_DEMAND", source_client=origin.client,
+                         source_row_count=len(samples), source_distinct_x=len(xs),
+                         source_x_span=span, source_design_digest=fingerprint)
+        else:
+            trace = dict(rule="CLIENT_POOLED_TARGET_DEMAND", target_client=origin.client,
+                         target_row_count=len(samples), target_distinct_x=len(xs),
+                         target_x_span=span, target_design_digest=fingerprint)
         for family, tol in product(_families(rank), spec.tolerances):
+            if not local and not _target_supported(family, xs, spec.transition_knot):
+                continue
             param = {"BOUNDED_SLOPE_AFFINE": Fraction(1), "LIPSCHITZ": Fraction(1),
                      "PIECEWISE_HINGE": spec.transition_knot}.get(family)
             claim = models.ModelClassClaim(
                 rank, scope, spec.covariate, spec.covariate_unit, spec.response,
-                spec.response_unit, spec.response_time_index, spec.guard, family, param,
-                tol, spec.tolerance_justification)
-            trace = ("NEUTRAL_MODEL_QUESTION", spec.purpose, condition, family, tol)
-            yield _PhysicalDemand(origin, claim, models.model_class_claim_id(claim), trace)
+                spec.response_unit, spec.response_time_index, span if local else cohort_guard,
+                family, param, tol, spec.tolerance_justification)
+            yield _PhysicalDemand(origin, claim, models.model_class_claim_id(claim),
+                                  dict(trace, purpose=spec.purpose, condition=condition,
+                                       family=family, tolerance=tol), role)
 
 
-def _physical_plan(arena, strata):
-    partitions = defaultdict(list)
+def _physical_inventory(arena, designs):
+    """Group only clients represented in this exact controlled stratum."""
+    cohorts = defaultdict(dict)
+    origins = defaultdict(list)
     for c in prior._clients(arena):
         if c.split in ("D1", "D2"):
             if arena["sources"][c.group]["bundles"][c.client] != c.split:
                 raise ValueError("unassigned client")
-            partitions[c.group, c.split, c.stream_kind].append(c)
-    inventory, pairs = [], []
-    for clients in partitions.values():
-        members = frozenset(c.client for c in clients)
-        if len(members) != len(clients):
-            raise ValueError("duplicate client")
-        demands = {c: tuple(_questions(c, members, strata.get((c.group, c.client), ()))) for c in clients}
-        inventory.extend(d for rows in demands.values() for d in rows)
-        for a, b in permutations(clients, 2):
-            for source, target in product(demands[a], demands[b]):
-                rule = ("FAMILY_RESTRICTION" if source.claim.model_family != target.claim.model_family
-                        else "TOLERANCE_RESTRICTION")
-                pair = _PhysicalPair(source, target, rule)
-                if pair.mapping.verify():
-                    pairs.append(pair)
+            origins[c.group, c.client].append(c)
+    for (rank, client, condition), values in designs.items():
+        lo, hi = models.ARENA_A_V2_SPECS[rank].guard
+        samples = tuple(sorted(x for x in values if lo <= x <= hi))
+        if not samples:
+            continue
+        for c in origins[rank, client]:
+            cohort = cohorts[rank, c.split, c.stream_kind, condition]
+            if client in cohort:
+                raise ValueError("duplicate client")
+            cohort[client] = c, samples
+    for (_, _, _, condition), cohort in sorted(cohorts.items()):
+        members = frozenset(cohort)
+        guard = (min(xs[0] for _, xs in cohort.values()), max(xs[-1] for _, xs in cohort.values()))
+        for client in sorted(members):
+            origin, samples = cohort[client]
+            yield from _questions(origin, condition, samples, members, guard)
+
+
+def _design_key(demand):
+    return demand.origin.group, demand.origin.client, demand.claim.population.condition_filter
+
+
+def _primary_physical_pair(source, target, designs, cache):
+    """Inputs are independently generated demands, with client traces bound to X."""
+    a, b = source.claim.population, target.claim.population
+    c1, c2 = source.origin.client, target.origin.client
+    if (source.demand_role != "LOCAL_SOURCE" or target.demand_role != "POOLED_TARGET"
+            or a.param_sharing != "CLIENT_LOCAL" or a.member_clients != frozenset({c1})
+            or c2 in a.member_clients or b.param_sharing != "SHARED_POOLED"
+            or not {c1, c2} <= b.member_clients or a.condition_filter != b.condition_filter
+            or source.claim.model_family == target.claim.model_family):
+        return None
+    key = source.key, target.key
+    rule = "FAMILY_RESTRICTION"
+    if key not in cache:
+        mapping = models.ModelClassPositiveMap(source.claim, target.claim, rule)
+        cache[key] = models.verify_design_separation(mapping, designs[_design_key(source)])
+    if cache[key]["verified"]:
+        return _PhysicalPair(source, target, rule, cache[key])
+    return None
+
+
+def _physical_plan(arena, designs):
+    inventory = tuple(_physical_inventory(arena, designs))
+    sources, targets = defaultdict(list), defaultdict(list)
+    for demand in inventory:
+        p = demand.claim.population
+        bucket = sources if demand.demand_role == "LOCAL_SOURCE" else targets
+        bucket[demand.origin.group, p.split, p.stream_kind, p.condition_filter].append(demand)
+    pairs, cache = [], {}
+    for key, local in sources.items():
+        for source, target in product(local, targets[key]):
+            if pair := _primary_physical_pair(source, target, designs, cache):
+                pairs.append(pair)
     transitions = []
     for c in arena["transition_clients"]:
         rank = c["group"]
@@ -749,11 +834,7 @@ def _prepare_plans(run):
     """Only eligibility, type replay and positive construction occur here."""
     run.check()
     a, b = run.manifest["arena_a"], run.manifest["arena_b"]
-    strata = defaultdict(set)
-    for rank in a["selected"]:
-        for client, condition in _screened(panel.INPUT_ROOT, a, rank, "strata"):
-            strata[rank, client].add(condition)
-    physical = _physical_plan(a, strata)
+    physical = _physical_plan(a, _authorized_designs(panel.INPUT_ROOT, a))
     if b["archive_sha256"] != maps.BATTERIES_SHA256:
         raise ValueError("unexpected formal archive")
     with maps.batteries_session(panel.INPUT_ROOT / b["archive"]) as session:
@@ -856,7 +937,17 @@ class _Custodian:
         self.sync()
 
 
-def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None):
+@dataclass(frozen=True)
+class _VerifiedExclusion:
+    order: int
+    pair: _PhysicalPair | formal.FormalPair
+    receipt: VerifierReceipt
+    source_settled_seq: int
+    target_lookup_seq: int
+    witness_digest: str
+
+
+def _apply(run, i, pair, denial, witness, *, records=None, session=None):
     """The target lookup can only follow a durable, live source settlement."""
     a, b = pair.source, pair.target
     if denial.status != EvidenceStatus.T_MINUS_C0 or denial.verified is not True:
@@ -867,10 +958,8 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
         claims = tuple(ClaimRecord(key, "panel") for key in (a.key, b.key))
         evidence = EvidenceRecord(denial.receipt_id, a.key, denial.context_digest, denial.status, denial)
         state = CoreState(claims, (ContextRecord("panel", denial.context_digest),), (evidence,))
-        ladder = models.demand_ladder_key(a.claim, b.claim, pair.rule)
     else:
         state = prior._state(a.claim, b.claim, denial)
-        ladder = formal.formal_ladder_key(pair)
     settled = run.write("source_settled", order=i, denial=denial, witness=witness,
                         source_origin=a.origin, source_semantic_key=a.key)
     run.sync()
@@ -896,22 +985,26 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
             or not receipt.translation_checked or not receipt.entailment_checked
             or receipt.dependencies != dependencies):
         raise ValueError("contravariant replay failed")
-    if records is None:
-        verified, proposition, proof = formal.certify_instantiated_nonreversibility(pair, session)
-        run.write("instantiated_properness", order=i, receipt=receipt, sep_prop=proposition,
-                  witness_proof=proof, verified=verified,
-                  rejection_reason=None if verified else "UNPROVED_INSTANTIATED_PROPERNESS")
-        if not verified:
-            return
-    # A failed strictness check must leave the target available to later maps.
+    # Novelty depends only on verified knowledge, even if no credit is awarded.
     run.settled_targets.add(target)
+    digest = canonical_semantic_hash(witness) if records is not None else formal.witness_digest(a, witness)
+    run.write("verified_exclusion", order=i, source_settled_seq=settled, target_lookup_seq=lookup,
+              source_semantic_key=a.key, target_semantic_key=b.key, source_origin=a.origin,
+              target_origin=b.origin, rule_kind=pair.rule, witness_digest=digest, receipt=receipt)
+    return _VerifiedExclusion(i, pair, receipt, settled, lookup, digest)
+
+
+def _credit(run, ledger, exclusion):
+    pair = exclusion.pair
+    a, b = pair.source, pair.target
+    ladder = (models.demand_ladder_key(a.claim, b.claim, pair.rule)
+              if isinstance(pair, _PhysicalPair) else formal.formal_ladder_key(pair))
     row = ledger.add(
         source_origin=a.origin, target_origin=b.origin, source_semantic_key=a.key, target_semantic_key=b.key,
         demand_ladder_key=ladder, rule_kind=pair.rule, derivation_trace=(a.trace, b.trace),
-        source_settled_seq=settled, target_lookup_seq=lookup,
-        witness_digest=(canonical_semantic_hash(witness) if records is not None
-                        else formal.witness_digest(a, witness)))
-    run.write("origin_ledger", order=i, incidence=row, receipt=receipt)
+        source_settled_seq=exclusion.source_settled_seq, target_lookup_seq=exclusion.target_lookup_seq,
+        witness_digest=exclusion.witness_digest)
+    run.write("origin_ledger", order=exclusion.order, incidence=row, receipt=exclusion.receipt)
 
 
 def _finalize(run, ledger, transitions):
@@ -928,35 +1021,67 @@ def _finalize(run, ledger, transitions):
 def _evaluate_a(run, plan):
     ledger = DualLedgerAccumulator()
     arena = run.manifest["arena_a"]
-    records, reserved, provenance = defaultdict(dict), defaultdict(list), {}
+    records, reserved, provenance = defaultdict(list), defaultdict(list), {}
+    local, designs = defaultdict(dict), defaultdict(list)
     for rank in arena["selected"]:
         for ref, value in _screened(panel.INPUT_ROOT, arena, rank, "evidence"):
             if value.row_id in provenance:
                 raise ValueError("duplicate physical record")
-            records[rank][value.row_id] = value
+            records[rank].append(value)
             provenance[value.row_id] = ref
+            key = rank, value.client_id, value.conditions
+            local[key][value.row_id] = value
+            designs[key].append(value.x)
         for key, value in _screened(panel.INPUT_ROOT, arena, rank, "reserved"):
             reserved[key].append(value)
 
-    cached = {}
+    # Reconstruct each owner's demand and trace from covariates alone. Even a
+    # symbolically valid pooled-to-pooled edge cannot enter the primary path.
+    authorized = {(d.origin, d.key): d for d in _physical_inventory(arena, designs)} if designs else {}
+    committed = {(d.origin, d.key): d for d in plan.inventory}
+    independent = 0
+    for key, demand in authorized.items():
+        # One common-value contradiction per local scope and tolerance.
+        if (demand.demand_role != "LOCAL_SOURCE" or demand.claim.model_family != "CONSTANT"
+                or demand != committed.get(key)):
+            continue
+        index = local[_design_key(demand)]
+        cert = models.find_farkas_certificate(demand.claim, index.values(), max_records_cap=_MAX_RECORDS)
+        if cert is None or cert.certificate_kind != "REPEATED_X":
+            continue
+        context = canonical_semantic_hash((run.digest, demand.origin, demand.key))
+        denial = models.source_model_refutation(demand.claim, cert, index, context)
+        if denial is None:
+            raise ValueError("repeated-coordinate contradiction failed replay")
+        run.write("family_independent_denial", source_origin=demand.origin, witness=cert, denial=denial,
+                  records={r: provenance[r] for r in cert.row_ids}, counts_toward_k0_minima=False)
+        independent += 1
+
+    cached, separation = {}, {}
     for i, pair in enumerate(sorted(plan.pairs, key=canonical_pair_key)):
-        a = pair.source
-        if not pair.mapping.verify():
-            raise ValueError("committed physical map no longer verifies")
-        index = records[a.origin.group]
+        a, b = pair.source, pair.target
+        if (any(d != authorized.get((d.origin, d.key)) or d != committed.get((d.origin, d.key))
+                for d in (a, b)) or pair != _primary_physical_pair(a, b, designs, separation)):
+            run.write("ineligible_physical_pair", order=i, counts_toward_k0_minima=False)
+            continue
+        index = local[_design_key(a)]
         if a.key not in cached:
             cached[a.key] = models.find_farkas_certificate(
-                a.claim, index.values(), max_records_cap=_MAX_RECORDS)
+                a.claim, index.values(), max_records_cap=_MAX_RECORDS, allow_repeated_x=False)
         cert = cached[a.key]
         if cert is None:
             run.write("no_source_witness", order=i)
             continue
         context = canonical_semantic_hash((run.digest, a.origin, a.key))
         denial = models.source_model_refutation(a.claim, cert, index, context)
-        if denial is None:
+        if (denial is None or cert.certificate_kind != a.claim.model_family
+                or {index[r].client_id for r in cert.row_ids} != {a.origin.client}
+                or len({index[r].x for r in cert.row_ids}) != len(cert.row_ids)):
             raise ValueError("exact certificate failed independent replay")
         run.write("witness_provenance", order=i, records={r: provenance[r] for r in cert.row_ids})
-        _apply(run, ledger, i, pair, denial, cert, records=index)
+        exclusion = _apply(run, i, pair, denial, cert, records=index)
+        if exclusion is not None:
+            _credit(run, ledger, exclusion)
     uses = set()
     for origin, knot in plan.transitions:
         rank = origin["group"]
@@ -974,10 +1099,11 @@ def _evaluate_a(run, plan):
                 uses.add(rank)
 
     # Neither diagnostic enters the accumulator or its admission path.
-    controls = {"option_1": {}, "option_2": {}, "counts_toward_k0_minima": False}
+    controls = {"option_1": {}, "option_2": {}, "family_independent_denials": independent,
+                "counts_toward_k0_minima": False}
     for rank in arena["selected"]:
         spec = models.ARENA_A_V2_SPECS[rank]
-        rows = records[rank].values()
+        rows = records[rank]
         controls["option_1"][rank] = models.PhysicalSpecBoundControl(*spec.response_bounds).evaluate(rows)
         controls["option_2"][rank] = models.ResponseFreeIntervalControl(*spec.guard).evaluate(r.x for r in rows)
     run.write("diagnostic_controls", controls=controls)
@@ -989,8 +1115,9 @@ def _evaluate_b(run, plan, session):
     if run.phase != "arena_b":
         raise ValueError("formal witness search requires committed plans")
     ledger = DualLedgerAccumulator()
+    verified_exclusions = []
     accounting = {(family, rule): dict(candidates=0, joinable_pairs=0, accepted_maps=0,
-                                       source_denials=0, unique_pairs=0)
+                                       source_denials=0, verified_exclusions=0)
                   for family in prior._PROPER for rule in maps.BATTERIES_RULES}
     for key, count in formal.candidate_counts(plan.inventory).items():
         accounting[key]["candidates"] = count
@@ -1012,29 +1139,48 @@ def _evaluate_b(run, plan, session):
             run.write("proof_attempt", order=i, proof=proof, verified=denial is not None)
             if denial is not None:
                 counts["source_denials"] += 1
-                _apply(run, ledger, i, pair, denial, proof, session=session)
+                exclusion = _apply(run, i, pair, denial, proof, session=session)
+                if exclusion is not None:
+                    verified_exclusions.append(exclusion)
+                    counts["verified_exclusions"] += 1
                 accepted = True
                 break
         if not accepted:
             run.write("no_source_witness", order=i)
     uses = set()
     for origin, imports, candidate in plan.transitions:
+        theorem = candidate.theorem
         if (candidate.family not in prior._PROPER or origin.group != candidate.family
                 or origin.split != "Eval" or origin.stream_kind != "reserved"
+                or theorem is None or (origin.group, origin.client, origin.challenge_receipt)
+                != (theorem.module, theorem.name, theorem.receipt)
                 or tuple(imports) != (prior._PROPER[candidate.family],)):
             check = dict(verified=False, rejection_reason="UNAUTHORIZED_TRANSITION")
         else:
-            check = formal.verify_v2_formal_transition(candidate, imports, session)
+            check = formal.verify_v2_formal_transition(candidate, imports, session, source_theorem=theorem)
         run.write("transition", origin=origin, check=check)
         if check["verified"]:
             uses.add(origin.group)
-    totals = _finalize(run, ledger, int(len(uses) >= 2))
-    for row in ledger.semantic_ledger.values():
-        accounting[row["group"], row["rule_kind"]]["unique_pairs"] += 1
     run.write("per_family_rule_accounting", rows=[
         dict(family=family, rule_kind=rule, **values)
         for (family, rule), values in sorted(accounting.items())])
-    return totals
+    sealed = tuple(verified_exclusions)
+    run.write("phase2_trace_sealed", verified_exclusions=len(sealed),
+              prefix_sha256=run.hasher.hexdigest() if isinstance(run, _Custodian) else None)
+    run.sync()
+    for exclusion in sealed:
+        result = formal.certify_instantiated_nonreversibility(exclusion.pair, session)
+        verified, proposition, proof = result
+        run.write("instantiated_properness", order=exclusion.order, receipt=exclusion.receipt,
+                  sep_prop=proposition, witness_proof=proof, verified=verified, allowed_axioms=[],
+                  classification=getattr(result, "classification", None),
+                  reverse_proof=getattr(result, "reverse_proof", None),
+                  countermodel=getattr(result, "countermodel", None),
+                  rejection_reason=getattr(result, "rejection_reason",
+                                           None if verified else "UNPROVED_INSTANTIATED_PROPERNESS"))
+        if verified:
+            _credit(run, ledger, exclusion)
+    return _finalize(run, ledger, int(len(uses) >= 2))
 
 
 def _publish_report(run, report):

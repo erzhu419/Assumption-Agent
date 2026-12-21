@@ -188,7 +188,12 @@ class FlatState:
 
 def _join_versions(t: FlatState) -> dict[str, str]:
     """Least fixed point of certified rows whose complete parent joins succeed."""
-    live = {k: v for k, v in t.versions_tbl.items() if k not in t.revoked and v}
+    live = {k: v for k, v in t.versions_tbl.items()
+            if not k.startswith("claim:") and k not in t.revoked and v}
+    for claim in t.claims_tbl.values():
+        key = f"claim:{claim.claim_id}"
+        if key not in t.revoked and claim.claim_version:
+            live[key] = claim.claim_version
     while True:
         before = len(live)
         for key, e in t.evidence_tbl.items():

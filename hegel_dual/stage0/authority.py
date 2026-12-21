@@ -35,6 +35,15 @@ from . import CostPlan, _Loss, _exact_loss
 DEFAULT_STAGE0_LOCK_ROOT = Path(__file__).resolve().parents[2] / "workflow/stage0_k0/locks"
 _CLAIMED_EXPERIMENT_IDS: set[str] = set()
 _CLAIM_LOCK = Lock()
+INDEPENDENT_ENTROPY_COMMITTED = "INDEPENDENT_ENTROPY_COMMITTED"
+DETERMINISTIC_DESCRIPTIVE = "DETERMINISTIC_DESCRIPTIVE"
+
+
+def canonical_reveal_order(eligible_blocks, rng_tape) -> tuple[str, ...]:
+    """Permute this exact ordered population with its dedicated committed tape."""
+    order = list(eligible_blocks)
+    random.Random(rng_tape).shuffle(order)
+    return tuple(order)
 
 
 def _close_record(fd):
@@ -68,6 +77,7 @@ class CoherentFinitePopulationDesign:
     null_p: Fraction
     unavailable_blocks: tuple[str, ...] = ()
     committed_losses: Mapping[str, _Loss] | tuple[tuple[str, Fraction], ...] = field(kw_only=True)
+    randomization_mode: str = INDEPENDENT_ENTROPY_COMMITTED
     eligible_blocks: tuple[str, ...] = field(init=False)
     reveal_order: tuple[str, ...] = field(init=False)
 
@@ -85,6 +95,9 @@ class CoherentFinitePopulationDesign:
             object.__setattr__(self, name, tuple(blocks))
         if any(type(s) is not str or not s.strip() for s in (self.predictor_digest, self.rng_tape)):
             raise ValueError("predictor and randomization tape commitments required")
+        if (type(self.randomization_mode) is not str or self.randomization_mode not in
+                (INDEPENDENT_ENTROPY_COMMITTED, DETERMINISTIC_DESCRIPTIVE)):
+            raise ValueError("invalid finite-population randomization mode")
         missing = set(self.unavailable_blocks)
         eligible = tuple(b for b in self.raw_blocks if b not in missing)
         if not eligible or len(eligible) + len(missing) != len(self.raw_blocks):
@@ -100,9 +113,7 @@ class CoherentFinitePopulationDesign:
                 or any(type(key) is not str or not 0 <= loss <= 1 for key, loss in table.items())):
             raise ValueError("commit one bounded loss per eligible block")
         object.__setattr__(self, "committed_losses", tuple(sorted(table.items())))
-        order = list(eligible)
-        random.Random(self.rng_tape).shuffle(order)
-        object.__setattr__(self, "reveal_order", tuple(order))
+        object.__setattr__(self, "reveal_order", canonical_reveal_order(eligible, self.rng_tape))
 
     @property
     def N_eligible(self) -> int:
@@ -402,7 +413,11 @@ class SingleWriterStage0Authority:
                 raise ValueError("unavailable block reused")
             size = None
             if design is not None:
-                if (type(design) is not CoherentFinitePopulationDesign or design != replace(design)
+                if type(design) is not CoherentFinitePopulationDesign:
+                    raise ValueError("expected a coherent finite-population design")
+                if design.randomization_mode != INDEPENDENT_ENTROPY_COMMITTED:
+                    raise ValueError("finite-population inference requires independent committed entropy")
+                if (design != replace(design)
                         or (d.block_universe, d.reveal_order, d.null_p)
                         != (design.eligible_blocks, design.reveal_order, design.null_p)
                         or set(d.block_universe).intersection(self._registry.unavailable)

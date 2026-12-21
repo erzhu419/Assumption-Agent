@@ -11,6 +11,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from fractions import Fraction
 from hashlib import sha256
+from itertools import groupby
 from types import MappingProxyType
 from zipfile import ZipFile
 
@@ -424,8 +425,18 @@ def _hinge_witnesses(points, knot, tol):
 
 def _extreme_witnesses(family, points, param, tol):
     if family == "CONSTANT":
+        if not points:
+            return
         low = min(points, key=lambda p: p[1])
         high = max(points, key=lambda p: p[1])
+        if low[0] == high[0]:
+            # A best distinct-coordinate pair retains at least one global extreme.
+            others = [p for p in points if p[0] != low[0]]
+            if not others:
+                return
+            low, high = max(((low, max(others, key=lambda p: p[1])),
+                             (min(others, key=lambda p: p[1]), high)),
+                            key=lambda pair: pair[1][1] - pair[0][1])
         if high[1] - low[1] > 2 * tol:
             rows = (low[2], high[2]) if low[0] < high[0] else (high[2], low[2])
             sign = _ONE if low[0] < high[0] else -_ONE
@@ -437,16 +448,21 @@ def _extreme_witnesses(family, points, param, tol):
         limit = param if family in _SLOPE else _ZERO
         # A pair violates the bound iff its signed drop exceeds L dx + 2ε.
         best = None
-        for x, y, row in points:
-            score = sign*y + limit*x
-            if best is not None and best[0] - score > 2*tol and x != best[1]:
-                weight = x - best[1] if family.endswith("_AFFINE") else _ONE
-                extra = (weight,)
-                if family in _SLOPE:
-                    extra = (weight, _ZERO) if sign > 0 else (_ZERO, weight)
-                yield (best[2], row), _signed_weights((-sign, sign)) + extra
-            if best is None or score > best[0]:
-                best = score, x, row
+        for x, group in groupby(points, key=lambda p: p[0]):
+            # No observation at x can displace the prior-coordinate maximum
+            # until every other observation at x has been compared with it.
+            through_x = best
+            for _, y, row in group:
+                score = sign*y + limit*x
+                if best is not None and best[0] - score > 2*tol:
+                    weight = x - best[1] if family.endswith("_AFFINE") else _ONE
+                    extra = (weight,)
+                    if family in _SLOPE:
+                        extra = (weight, _ZERO) if sign > 0 else (_ZERO, weight)
+                    yield (best[2], row), _signed_weights((-sign, sign)) + extra
+                if through_x is None or score > through_x[0]:
+                    through_x = score, x, row
+            best = through_x
 
 
 def _curvature_witnesses(family, points, tol):
@@ -479,8 +495,20 @@ def _capped_witness_sample(rows, limit):
     return sorted(rows, key=lambda r: (sha256(r.row_id.encode()).digest(), r.row_id))[:limit]
 
 
-def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCertificate | None:
-    """Scan all repetitions, then use the first capped row IDs in hash order.
+def _repeated_x(rows, tolerance):
+    extremes = {}
+    for row in sorted(rows, key=lambda r: r.row_id):
+        low, high = extremes.get(row.x, (row, row))
+        extremes[row.x] = (row if row.y < low.y else low, row if row.y > high.y else high)
+    for x in sorted(extremes):
+        low, high = extremes[x]
+        if high.y - low.y > 2 * tolerance:
+            return FarkasCertificate((low.row_id, high.row_id), (_ONE, _ONE), "REPEATED_X")
+    return None
+
+
+def find_farkas_certificate(claim, records, *, max_records_cap=256, allow_repeated_x=True) -> FarkasCertificate | None:
+    """Optionally scan all repetitions, then use the first capped row IDs in hash order.
 
     The cap limits the subsequent geometric searches, never the repeated-x
     pass. Search failure is inconclusive, including for the hinge family.
@@ -498,23 +526,23 @@ def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCer
             index[row.row_id] = row
             groups[row.client_id if local else ""].append(row)
 
-    def checked(rows, weights, kind):
-        cert = FarkasCertificate(tuple(row.row_id for row in rows), weights, kind)
+    def checked(cert):
         if not verify_farkas_certificate(claim, cert, index)["verified"]:
             raise ValueError("internally inconsistent certificate")
         return cert
 
-    for key in sorted(groups):
-        extremes = {}
-        for row in sorted(groups[key], key=lambda r: r.row_id):
-            low, high = extremes.get(row.x, (row, row))
-            extremes[row.x] = (row if row.y < low.y else low, row if row.y > high.y else high)
-        for x in sorted(extremes):
-            low, high = extremes[x]
-            if high.y - low.y > 2 * claim.tolerance:
-                return checked((low, high), (_ONE, _ONE), "REPEATED_X")
+    if allow_repeated_x:
+        for key in sorted(groups):
+            if cert := _repeated_x(groups[key], claim.tolerance):
+                return checked(cert)
 
     family = claim.model_family
+
+    def geometric(rows, weights):
+        if len({r.x for r in rows}) != len(rows):
+            raise ValueError("geometric certificate requires distinct coordinates")
+        return checked(FarkasCertificate(tuple(r.row_id for r in rows), weights, family))
+
     _, param, tol = claim.normalized()
     selected = defaultdict(list)
     for row in _capped_witness_sample(index.values(), max_records_cap):
@@ -522,7 +550,7 @@ def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCer
     for points in selected.values():
         points.sort(key=lambda p: (p[0], p[2].row_id))
         for rows, weights in _extreme_witnesses(family, points, param, tol):
-            return checked(rows, weights, family)
+            return geometric(rows, weights)
     for points in selected.values():
         if family == "PIECEWISE_HINGE":
             candidates = _hinge_witnesses(points, param, tol)
@@ -531,8 +559,106 @@ def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCer
         else:
             continue
         for rows, weights in candidates:
-            return checked(rows, weights, family)
+            return geometric(rows, weights)
     return None
+
+
+def _separating_function(source, s, target, t, xs):
+    """Return coordinates and coefficients of m(x-a) + b max(0,x-k).
+
+    The last vector gives the outward signs of a target facet. Moving each
+    response by the target tolerance keeps the fit even for tiny slope gaps.
+    """
+    a, z = xs[0], xs[-1]
+    if source == "CONSTANT" or source in _SLOPE and s == 0:
+        return None
+    if source == target and (source not in _SLOPE or s == t):
+        return None
+    if target == "CONSTANT":
+        m = s if source in _SLOPE else -_ONE if source.startswith("NONINCREASING") else _ONE
+    elif target in _SLOPE and (source not in _SLOPE or s > t):
+        m = s if source in _SLOPE else t + _ONE
+    elif target == "NONDECREASING_AFFINE" and source in _AFFINE_SUPERSETS:
+        m = -_ONE
+    elif target == "NONINCREASING_AFFINE" and source in _AFFINE_SUPERSETS:
+        m = _ONE
+    else:
+        # Remaining strict inclusions require curvature. A bend at the
+        # observed middle point suffices except for a prescribed hinge knot.
+        if len(xs) < 3 or source not in {
+                "CONVEX", "CONCAVE", "PIECEWISE_HINGE", "NONDECREASING", "NONINCREASING", "LIPSCHITZ"}:
+            return None
+        k = s if source == "PIECEWISE_HINGE" else xs[1]
+        if not a < k < z:
+            return None
+        sign = -_ONE if source in ("CONCAVE", "NONINCREASING") else _ONE
+        bend = s if source == "LIPSCHITZ" else sign
+        return (a, xs[1], z), (_ZERO, bend, k), (sign, -sign, sign)
+    sign = _ONE if m > 0 else -_ONE
+    return (a, z), (m, _ZERO, a), (-sign, sign)
+
+
+def _admissible_slopes(family, param, m, bend, knot):
+    """Check both branches of the continuous synthetic function exactly."""
+    if family.startswith("NONDECREASING") and min(m, m + bend) < 0:
+        return False
+    if family.startswith("NONINCREASING") and max(m, m + bend) > 0:
+        return False
+    if family in _SLOPE and max(abs(m), abs(m + bend)) > param:
+        return False
+    if family == "CONVEX":
+        return bend >= 0
+    if family == "CONCAVE":
+        return bend <= 0
+    if family == "PIECEWISE_HINGE":
+        return bend == 0 or knot == param
+    if family.endswith("AFFINE"):
+        return bend == 0
+    return family != "CONSTANT" or m == bend == 0
+
+
+def verify_design_separation(mapping: ModelClassPositiveMap, design_xs) -> dict:
+    """Prove strict inclusion on the source support using only displayed x values.
+
+    A contradiction on a subset excludes a fit on the full design. The
+    explicit source function extends to every other point with zero residual.
+    """
+    rejected = {"verified": False}
+    if not isinstance(mapping, ModelClassPositiveMap) or not mapping.verify():
+        return rejected
+    a, b = mapping.source, mapping.target
+    xu, yu = _UNITS[a.covariate_unit][0], _UNITS[a.response_unit][0]
+    xs = sorted({convert_value(x, a.covariate_unit, xu) for x in map(_exact, design_xs)
+                 if a.guard[0] <= x <= a.guard[1]})
+    if len(xs) < 2:
+        return rejected
+    _, s, eps = a.normalized()
+    _, t, tol = b.normalized()
+    solution = _separating_function(a.model_family, s, b.model_family, t, xs)
+    if solution is None:
+        return rejected
+    points, coefficients, signs = solution
+    if not _admissible_slopes(a.model_family, s, *coefficients):
+        return rejected
+    m, bend, k = coefficients
+    fitted = tuple(m*(x-points[0]) + bend*max(_ZERO, x-k) for x in points)
+    ys = tuple(f + sign*tol for f, sign in zip(fitted, signs, strict=True))
+    if any(abs(y-f) > eps for y, f in zip(ys, fitted, strict=True)):
+        return rejected
+    # Keep synthetic IDs and values separate from every authenticated record.
+    client = min(a.population.member_clients)
+    rows = [ExactRecord(f"design-{i}", client, convert_value(x, xu, b.covariate_unit),
+                        convert_value(y, yu, b.response_unit), b.population.condition_filter,
+                        project_id=b.project_id, split=b.population.split,
+                        evidence_view_id=b.population.evidence_view_id, covariate_unit=b.covariate_unit,
+                        response_unit=b.response_unit, transform_digest="synthetic-design")
+            for i, (x, y) in enumerate(zip(points, ys, strict=True))]
+    cert = find_farkas_certificate(b, rows, allow_repeated_x=False)
+    check = verify_farkas_certificate(b, cert, {r.row_id: r for r in rows})
+    if not check["verified"]:
+        return rejected
+    return dict(verified=True, points=points, synthetic_y=ys, source_coefficients=coefficients,
+                source_fit=fitted, target_certificate=cert, target_check=check)
 
 
 def source_model_refutation(claim, cert, record_index, context_digest) -> VerifierReceipt | None:

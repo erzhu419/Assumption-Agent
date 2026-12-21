@@ -10,8 +10,8 @@ import errno
 import json
 import os
 import pwd
-import random
 import re
+import secrets
 import stat
 from collections import Counter, defaultdict
 from collections.abc import Mapping
@@ -32,6 +32,10 @@ from zipfile import ZipFile
 from ..core.betting import alpha_spend
 from . import CostPlan, k0_3_manifest as prior
 from .arena_a_v2_models import ARENA_A_V2_SPECS
+from .authority import (
+    DETERMINISTIC_DESCRIPTIVE, INDEPENDENT_ENTROPY_COMMITTED,
+    CoherentFinitePopulationDesign, canonical_reveal_order,
+)
 from .k0_admission import _exposed_m0_targets, prospective_crossing_power
 from .k0_3_manifest import _digest, canonical_json
 
@@ -54,7 +58,7 @@ POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "8d5d53d916d67565509b212c9b1ed5ac21fa6db99730ad6fe78d6dd1edefffa8"
+SPEC_SHA256 = "482fe0d95dcf9abc12239c17181e8e29c108a9f335d7990924f1d329fa9ee2ad"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -174,24 +178,42 @@ def _crossing(law, j, m_j, plan):
                                       stake=prior._STAKE, **asdict(plan))
 
 
-def _finite_alternative(ids, tape, order, predictor_digest):
-    """Restrict the single paid permutation to the first N eligible blocks."""
-    population = ids[:prior._POPULATION_SIZE]
+def _predictor_spec(rank):
+    spec = ARENA_A_V2_SPECS[rank]
+    return dict(name=_PREDICTOR, value="0", covariate=spec.covariate,
+                covariate_unit=spec.covariate_unit, response_unit=spec.response_unit)
+
+
+def _validate_entropy(entropy):
+    if type(entropy) is not str or not re.fullmatch("[0-9a-f]{64}", entropy):
+        raise ValueError("randomization entropy must be 64 lowercase hex digits")
+
+
+def _finite_alternative(ids, tape, predictor_digest, mode):
+    """Replay the hypothetical 11/9 alternative on its own exact population."""
+    population = tuple(ids[:prior._POPULATION_SIZE])
     if len(population) < prior._POPULATION_SIZE:
         return {"status": "HOLD"}
-    losses = {key: str(int(i < prior._FINITE_COUNTS[1])) for i, key in enumerate(population)}
-    return dict(scope="prospective alternative only", raw_blocks=population,
-                eligible_blocks=population, unavailable_blocks=[],
-                N_eligible=len(population), predictor_digest=predictor_digest,
-                rng_tape=tape, reveal_order=[key for key in order if key in losses],
-                committed_losses=losses)
+    design = CoherentFinitePopulationDesign(
+        population, predictor_digest, tape, prior._P, randomization_mode=mode,
+        committed_losses={key: int(i < prior._FINITE_COUNTS[1]) for i, key in enumerate(population)})
+    return dict(scope="prospective alternative only", raw_blocks=list(design.raw_blocks),
+                eligible_blocks=list(design.eligible_blocks), unavailable_blocks=[],
+                N_eligible=design.N_eligible, predictor_digest=design.predictor_digest,
+                rng_tape=design.rng_tape, reveal_order=list(design.reveal_order),
+                randomization_mode=design.randomization_mode,
+                committed_losses={key: str(z) for key, z in design.committed_losses})
 
 
 def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
-                          lag_predecessors=None) -> dict:
-    """Independently replay all 20 allocations on their final eligible blocks."""
+                          lag_predecessors=None, randomization_entropy_hex: str | None = None) -> dict:
+    """Replay all 20 allocations. Without independent entropy the plan is descriptive."""
     if type(cost_plan) is not CostPlan or type(m_j) is not int or m_j < 1:
         raise ValueError("expected a frozen cost plan and integer multiplicity")
+    inferential = randomization_entropy_hex is not None
+    if inferential:
+        _validate_entropy(randomization_entropy_hex)
+    mode = INDEPENDENT_ENTROPY_COMMITTED if inferential else DETERMINISTIC_DESCRIPTIVE
 
     def owned_rows():
         for identity in rows:
@@ -213,6 +235,8 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
         raise ValueError("one statistical allocation required for every j in 1..20")
     owners = Counter((b["group"], b["split"]) for b in bundles)
     n = cost_plan.max_probes
+    alternatives = {law: {str(z): str(mass) for z, mass in weights.items()}
+                    for law, weights in prior._LAWS.items()}
     cases = []
     for b in bundles:
         rank, split, j = b["group"], b["split"], b["j"]
@@ -224,16 +248,20 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
         eligible = sorted(blocks[rank, split], key=lambda block: block[0][3:])
         selected = eligible[:n]
         ids = [_digest((PROTOCOL_VERSION, scope, block)) for block in selected]
-        tape = _digest((PROTOCOL_VERSION, "k0_v2_without_replacement", j, b["id"], selected))
-        order = ids.copy()
-        random.Random(tape).shuffle(order)
+        clients = Counter(block[0][2] for block in selected)
         roles = (["HISTORY_BUFFER_ONLY", "SCORED"] if rank in _LAGGED else ["SCORED"])
-        predictor = dict(name=_PREDICTOR, value="0", covariate=spec.covariate,
-                         covariate_unit=spec.covariate_unit, response_unit=spec.response_unit)
+        predictor = _predictor_spec(rank)
         predictor_digest = _digest(predictor)
         loss = dict(formula=_LOSS, project_rank=rank, response=spec.response,
                     response_unit=spec.response_unit, scale=str(NORMALIZATION_SCALES[rank]),
                     score_index=-1, roles=roles, arithmetic="exact rational")
+        # Bind the schedule to response-free commitments only. The manifest
+        # authenticates response-bearing archive digests separately.
+        commitment = _digest((scope, ids, predictor_digest, loss, _MISSINGNESS))
+        seed_inputs = (randomization_entropy_hex, j, b["id"], commitment)
+        tape = _digest((PROTOCOL_VERSION, "k0_v2_paid", *seed_inputs))
+        finite_tape = _digest((PROTOCOL_VERSION, "k0_v2_finite", *seed_inputs))
+        order = list(canonical_reveal_order(ids, tape))
         valid = (owners[rank, split] == 1 and split in ("D1", "D2", "Eval")
                  and source["bundles"].get(b["client"]) == split
                  and (rank, b["client"]) not in excluded
@@ -243,10 +271,14 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
             c = _crossing(law, j, m_j, cost_plan)
             checks[law] = dict(n=c.n, threshold=int(c.threshold), power=str(c.power),
                                lower_bound=str(c.lower_bound), status=c.status)
-        passed = valid and cost_plan == _PAID and m_j == 1 and all(
+        passed = inferential and valid and cost_plan == _PAID and m_j == 1 and all(
             v["status"] == "PASS" for v in checks.values())
         cases.append(dict(
             j=j, bundle_id=b["id"], client_id=b["client"], project_rank=rank, split=split,
+            cohort_scope="PROJECT_SPLIT_CONFIRMATION_PREFIX",
+            estimand_scope="split_prefix_confirmation_cohort_not_client_specific",
+            nominal_bundle_client_id=b["client"], nominal_client_blocks_in_selected=clients[b["client"]],
+            represented_clients_in_selected=sorted(clients),
             population_scope=scope, eligible_blocks_available=len(eligible),
             eligible_blocks_sha256=_digest(eligible), N_eligible=prior._POPULATION_SIZE,
             block_ids=ids, block_rows={key: [list(r) for r in block]
@@ -259,8 +291,13 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
             bounded_loss=_LOSS, loss_spec=loss, loss_spec_sha256=_digest(loss),
             normalization_scales={k: str(v) for k, v in NORMALIZATION_SCALES.items()},
             missingness=_MISSINGNESS,
+            randomization_mode=mode, commitment_digest=commitment,
+            inferential_finite_population_allowed=inferential,
             rng_tape=tape, reveal_order=order, sampling="without replacement",
-            finite_population=_finite_alternative(ids, tape, order, predictor_digest),
+            hypothetical_alternatives={**alternatives, "finite_population": {
+                "counts": {str(z): count for z, count in prior._FINITE_COUNTS.items()}}},
+            measured_commitments=dict(losses_observed=0, committed_losses={}),
+            finite_population=_finite_alternative(ids, finite_tape, predictor_digest, mode),
             required_probes=n, schedule_feasible=valid, cost_plan=asdict(cost_plan),
             paid_probes=[dict(slot=i, block_id=key, cost=cost_plan.probe_cost)
                          for i, key in enumerate(order[:n], start=1)],
@@ -273,8 +310,8 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
                                   fixed_cost=cost_plan.fixed_cost, probes=n, probe_cost=cost_plan.probe_cost,
                                   free_fits=0, free_checks=0, free_recovery_probes=0,
                                   zero_spare_capacity=cost_plan == _PAID),
-        alternatives={law: {str(z): str(mass) for z, mass in weights.items()}
-                      for law, weights in prior._LAWS.items()},
+        randomization_mode=mode, randomization_entropy_hex=randomization_entropy_hex,
+        inferential_finite_population_allowed=inferential, alternatives=alternatives,
         cases=cases, verdict="PASS" if all(c["status"] == "PASS" for c in cases) else "HOLD")
 
 
@@ -709,8 +746,9 @@ def load_v2_eligibility_masks(masks_path, arena_a, *, expected_masks_sha256: str
         raise ValueError("missing or invalid frozen eligibility mask") from error
 
 
-def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str):
-    """Replay the immutable admission and deterministic assignments without a census."""
+def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str,
+           randomization_entropy_hex: str | None = None):
+    """Authenticate the fixed inputs before drawing or replaying independent entropy."""
     from .k0_v2_census import _row_identities, enumerator_spec
 
     _validate_masks_anchor(expected_masks_sha256)
@@ -748,10 +786,22 @@ def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str
     b["exposed_m0_targets"] = sorted(_exposed_m0_targets())
     b["exposed_m0_targets_sha256"] = _digest(b["exposed_m0_targets"])
     predecessors = {}
-    rows = _row_identities(INPUT_ROOT, a, lag_predecessors=predecessors)
-    audit = compute_v2_power_plan(arena_a=a, rows=rows, lag_predecessors=predecessors)
+    # Exhaust the lazy replay so every archive and row assignment has been
+    # authenticated before the single draw. Keep these pins out of the seeds.
+    rows = tuple(_row_identities(INPUT_ROOT, a, lag_predecessors=predecessors))
+    commitment = _digest(dict(
+        archive_sha256s={rank: [asset["receipt"]["sha256"] for asset in a["sources"][rank]["assets"]]
+                         for rank in a["selected"]},
+        formal_archive_sha256=b["archive_sha256"], eligibility_masks_sha256=expected_masks_sha256,
+        predictor_sha256s={rank: _digest(_predictor_spec(rank)) for rank in a["selected"]}))
+    if randomization_entropy_hex is None:
+        randomization_entropy_hex = secrets.token_hex(32)
+    audit = compute_v2_power_plan(arena_a=a, rows=rows, lag_predecessors=predecessors,
+                                  randomization_entropy_hex=randomization_entropy_hex)
     manifest = dict(
         protocol_version=PROTOCOL_VERSION, git_head=head, code_closure_sha256=closure,
+        pre_randomization_commitment_sha256=commitment,
+        randomization_mode=audit["randomization_mode"], randomization_entropy_hex=randomization_entropy_hex,
         eligibility_masks_file_sha256=expected_masks_sha256, eligibility_masks_sha256=_digest(payload),
         protocol_sha256={**prior._PROTOCOL, PROTOCOL_VERSION: SPEC_SHA256},
         inputs_sha256=dict(prior._INPUTS), arena_a=a, arena_b=b, enumerator=enumerator_spec(),
@@ -763,11 +813,14 @@ def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str
     return manifest
 
 
-def freeze_v2_panel_manifest(root=ROOT, *, expected_masks_sha256: str) -> dict:
+def freeze_v2_panel_manifest(root=ROOT, *, expected_masks_sha256: str,
+                             randomization_entropy_hex: str | None = None) -> dict:
     """Freeze against the complete file digest supplied independently by admission."""
     from .k0_3_census import _active_pytest
 
     _validate_masks_anchor(expected_masks_sha256)
+    if randomization_entropy_hex is not None:
+        _validate_entropy(randomization_entropy_hex)
     root = Path(root).absolute()
     if (root.resolve() != root or
             root != ROOT and not (_active_pytest() and Path("/tmp") in root.parents)):
@@ -778,7 +831,8 @@ def freeze_v2_panel_manifest(root=ROOT, *, expected_masks_sha256: str) -> dict:
         files = (POWER_FILE, MANIFEST_FILE, LOCK_FILE, REPORT_FILE, AUDITOR_FILE)
         if any(os.path.lexists(root / f) for f in files):
             raise FileExistsError("panel or census already exists")
-        manifest = _build(root, expected_masks_sha256=expected_masks_sha256)
+        manifest = _build(root, expected_masks_sha256=expected_masks_sha256,
+                          randomization_entropy_hex=randomization_entropy_hex)
         if not os.path.samestat(os.fstat(directory), root.lstat()):
             raise ValueError("panel directory replaced")
         prior._publish(directory, POWER_FILE, manifest["power_audit"])
@@ -800,7 +854,11 @@ def verify_v2_panel_manifest(root=ROOT) -> dict:
     anchor = frozen.get("eligibility_masks_file_sha256")
     if frozen.get("eligibility_masks_sha256") != anchor:
         raise ValueError("frozen eligibility mask digest mismatch")
-    expected = _build(root, expected_masks_sha256=anchor)
+    if frozen.get("randomization_mode") != INDEPENDENT_ENTROPY_COMMITTED:
+        raise ValueError("invalid frozen randomization mode")
+    entropy = frozen.get("randomization_entropy_hex")
+    _validate_entropy(entropy)
+    expected = _build(root, expected_masks_sha256=anchor, randomization_entropy_hex=entropy)
     if ((root / POWER_FILE).read_bytes() != canonical_json(expected["power_audit"])
             or serialized != canonical_json(expected)):
         raise ValueError("v2.0 panel or prospective power audit mismatch")
