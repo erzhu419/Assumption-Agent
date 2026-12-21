@@ -241,7 +241,8 @@ def _same_application(left, right):
 def _target_plan(bridges, ledger):
     """Freeze freshness before lookup, independent of which memory arm runs.
 
-    Compare both containment directions on reduced full graphs and supports.
+    Compare full requests and minimal supports in both containment directions,
+    before and after removing dominated channels.
     A relabelled restriction still embeds even if the proposed maps differ.
     """
     seen, plan = [], []
@@ -256,7 +257,7 @@ def _target_plan(bridges, ledger):
         ledger.charge("indexing", detail=f"{q.client_id} compare obstruction supports")
         full = b._reduce_dominated(q, env)[0]
         support = full if core is q else b._reduce_dominated(core, env)[0]
-        current = ((full, support), env)
+        current = ((q, full, core, support), env)
         plan.append((True, not any(_same_application(current, prior) for prior in seen)))
         seen.append(current)
     return tuple(plan)

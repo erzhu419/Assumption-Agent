@@ -914,14 +914,17 @@ def _unconditionally_extendable(q, env, u):
     domains = [q.active_domains[s] for s in stations]
     if prod(map(len, domains)) > 4096:
         return False  # Leave larger neighborhoods to ordinary deletion probes.
+    has_valid = False
     for values in product(*domains):
         choices = tuple(zip(stations, values))
         if any(a in neighbors[b] for a, b in combinations(choices, 2)):
             continue
+        has_valid = True
         forbidden = set().union(*(blocked.get(cell, ()) for cell in choices))
         if len(forbidden) == len(q.active_domains[u]):
             return False
-    return True
+    # An inconsistent neighborhood alone cannot justify priority over ordinary deletions.
+    return has_valid
 
 
 def _station_support(q, env, prepay, *, tie_break=None):
@@ -1172,18 +1175,19 @@ def _baseline(source, target, env_source, env_target):
 
 def _channel_baseline(source, target, env_source, env_target):
     # A target can split a twin class by strengthening just one copy.
+    direct = _baseline(source, target, env_source, env_target)
+    if direct:
+        return direct
     # Only exact twins may be collapsed when testing arbitrary renamings.
     simple, _ = _collapse_channels(source, env_source)
     other, _ = _collapse_channels(target, env_target)
     kind = _baseline(simple, other, env_source, env_target)
-    if kind in ("IDENTICAL_QUERY", "RENAMED_DUPLICATE"):
+    if kind:
         return kind
     if not source.active_domains.keys() <= target.active_domains.keys():
         return None
     q, left = _reduce_dominated(source, env_source, all_representatives=True)
     r, right = _reduce_dominated(target, env_target, all_representatives=True)
-    if kind and q == simple and r == other:
-        return kind
     # Containment must preserve station IDs. A shared original channel ID
     # may have different representatives at the two endpoints.
     shared = {((s, x), (s, y)) for s, c in left.keys() & right.keys()

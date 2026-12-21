@@ -420,6 +420,15 @@ def test_k2_renamed_west_fails_fresh_use_gate_even_with_two_paid_denials(monkeyp
             assert arm.downstream_uses == ("west",)
 
 
+def _k2_band_target(bridge, domains, extra=()):
+    bands = {s: {c: 1 + (c - 7) % 2 for c in choices} for s, choices in domains.items()}
+    edges = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
+                  for x in domains[s] for y in domains[t] if bands[s][x] == bands[t][y])
+    return replace(bridge, target=replace(bridge.target, active_domains=domains),
+                   env_target=replace(bridge.env_target, domains=domains, interference=edges + extra),
+                   mapping=replace(bridge.mapping, channel_maps=bands))
+
+
 def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     _, west, north = k2._requests(source, env)
@@ -427,13 +436,7 @@ def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
     assert len(west.witness) == 1 and len(north.witness) == 2
 
     def variant(second, third, extra=()):
-        domains = {1: (7,), 2: second, 3: third}
-        bands = {s: {c: 1 + (c - 7) % 2 for c in choices} for s, choices in domains.items()}
-        edges = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
-                      for x in domains[s] for y in domains[t] if bands[s][x] == bands[t][y])
-        return replace(north, target=replace(north.target, active_domains=domains),
-                       env_target=replace(north.env_target, domains=domains, interference=edges + extra),
-                       mapping=replace(north.mapping, channel_maps=bands))
+        return _k2_band_target(north, {1: (7,), 2: second, 3: third}, extra)
 
     for other in (
         variant((7, 8, 9, 10), (7, 8, 9)),  # The original extra equivalent channel.
@@ -444,6 +447,24 @@ def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
     ):
         for pair in ((west, other), (other, west)):
             assert k2._target_plan(pair, WorkLedger(32)) == ((True, True), (True, False))
+
+
+def test_k2_direct_containment_blocks_freshness_when_north_splits_twins(monkeypatch):
+    original = k2._requests
+    domains = {1: (7,), 2: (7, 8, 9), 3: (7, 8, 10)}
+    extra = (((2, 7), (3, 8)), ((2, 9), (3, 10)), ((2, 8), (3, 7)))
+
+    def strengthened(source, env):
+        east, west, north = original(source, env)
+        return east, _k2_band_target(west, domains), _k2_band_target(north, domains, extra)
+
+    monkeypatch.setattr(k2, "_requests", strengthened)
+    report = k2.run_k2_synthetic("B")
+    assert not report.passed
+    for arm in (k2.TRANSITION, k2.ENLARGED):
+        assert report.arms[arm].downstream_uses == ("west",)
+        assert report.arms[arm].clients[-1].method == "projection"
+        assert not report.arms[arm].clients[-1].fresh
 
 
 def test_k2_client_deadline_retains_earlier_unused_units():

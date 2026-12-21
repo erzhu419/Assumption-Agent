@@ -639,16 +639,18 @@ def test_station_renaming_selects_same_obstruction_and_deduplicates_credit():
         result["trace_path"].unlink()
 
 
-def strengthened_triangle(n, pairs, extra=()):
+def strengthened_triangle(n, pairs, extra=(), *, target_extra=(((2, 1), (3, 2)),), domains=None):
     q, env = clique(n)
-    source = external(q, f"source-{n}")
+    domains = q.active_domains if domains is None else domains
+    source = external(q, f"source-{n}", active_domains=domains)
     bans = tuple(((u, c), (v, c)) for u, v in pairs for c in (1, 2)) + extra
-    domains = dict.fromkeys(q.active_stations, (11, 12))
-    target = external(q, f"target-{n}", active_domains=domains)
-    stronger = tuple(((u, c + 10), (v, d + 10)) for (u, c), (v, d) in bans)
-    other = replace(env, domains=domains, interference=stronger + (((2, 11), (3, 12)),))
-    mapping = replace(identity(q), channel_maps={s: {11: 1, 12: 2} for s in q.active_stations})
-    return b.RepackingBridge(source, target, replace(env, interference=bans), other, mapping)
+    target_domains = {s: tuple(c + 10 for c in cs) for s, cs in domains.items()}
+    target = external(q, f"target-{n}", active_domains=target_domains)
+    stronger = tuple(((u, c + 10), (v, d + 10)) for (u, c), (v, d) in bans + target_extra)
+    other = replace(env, domains=target_domains, interference=stronger)
+    channels = {s: {c + 10: c for c in cs} for s, cs in domains.items()}
+    mapping = replace(identity(q), channel_maps=channels)
+    return b.RepackingBridge(source, target, replace(env, domains=domains, interference=bans), other, mapping)
 
 
 @pytest.mark.parametrize("count, kind, credits", [
@@ -668,6 +670,23 @@ def test_extendable_station_preserves_obstruction_and_credit(count, kind, credit
             assert bridge.kind == kind
         assert result["counters"]["credited_certificates"] == credits
         assert result["credited"] == ((first.bridge_id,) if credits else ())
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_unsatisfiable_neighborhood_cannot_preempt_removable_station():
+    pairs = tuple(combinations((1, 2, 3, 4), 2)) + ((4, 5),)
+    extra = (((1, 1), (2, 2)), ((1, 1), (3, 2)))
+    stronger = (((2, 1), (3, 2)), ((2, 1), (4, 2)), ((3, 1), (4, 2)))
+    first = strengthened_triangle(5, pairs, extra, target_extra=stronger)
+    domains = dict(first.source.active_domains) | {6: (1, 2, 3)}
+    padded = strengthened_triangle(6, pairs + ((4, 6),), extra, target_extra=stronger, domains=domains)
+    result = b.run_synthetic_repacking_session((first, padded), offline_auditor=lambda _: True)
+    try:
+        assert first.prepare_support().active_stations == padded.prepare_support().active_stations
+        assert result["counters"]["novel_target_exclusions"] == 2
+        assert result["counters"]["credited_certificates"] == 1
+        assert result["credited"] == (first.bridge_id,)
     finally:
         result["trace_path"].unlink()
 
@@ -806,6 +825,48 @@ def test_multiple_minimal_dominators_do_not_make_containment_depend_on_channel_o
         right = replace(env, domains=target.active_domains, interference=shared +
                         (((1, 3), (2, 2)), ((1, 3), (3, 2)), ((2, 1), (3, 2))))
         assert b._channel_baseline(source, target, left, right) == "SYNTACTIC_INCLUSION"
+
+
+def assert_syntactic_inclusion(bridge):
+    result = b.run_synthetic_repacking_session((bridge,), offline_auditor=lambda _: True)
+    try:
+        assert bridge.witness and bridge.kind == "SYNTACTIC_INCLUSION"
+        assert [row["kind"] for row in result["competing_baseline_ledger"]] == ["SYNTACTIC_INCLUSION"]
+        assert result["counters"]["credited_certificates"] == 0
+    finally:
+        result["trace_path"].unlink()
+
+
+def test_direct_inclusion_survives_target_splitting_source_twins():
+    base, triangle = clique()
+    domains = {1: (7,), 2: (7, 8, 9), 3: (7, 8, 10)}
+    west = external(base, "west", active_domains=domains)
+    north = external(west, "north")
+    bans = tuple(((s, x), (t, y)) for s, t in combinations(domains, 2)
+                 for x, y in product(domains[s], domains[t]) if x % 2 == y % 2)
+    extra = (((2, 7), (3, 8)), ((2, 9), (3, 10)), ((2, 8), (3, 7)))
+    env = replace(triangle, domains=domains, interference=bans)
+    other = replace(env, interference=bans + extra)
+    assert_syntactic_inclusion(b.RepackingBridge(west, north, env, other, identity(west)))
+
+
+@pytest.mark.parametrize("twin", (False, True), ids=("identity", "target-twin"))
+def test_one_extra_ban_preserves_inclusion_when_source_channel_is_dominated(twin):
+    base, triangle = clique()
+    domains = {1: (1,), 2: (1, 2), 3: (1, 2)}
+    source = replace(base, active_domains=domains)
+    bans = (((1, 1), (2, 1)), ((1, 1), (3, 1)), ((2, 1), (3, 2)), ((2, 2), (3, 2)))
+    env = replace(triangle, domains=domains, interference=bans)
+    # The extra ban makes the two choices at station 2 incomparable in the target.
+    stronger = bans + (((2, 2), (3, 1)),)
+    mapping = identity(source)
+    if twin:
+        domains = domains | {3: (1, 2, 3)}
+        stronger += (((1, 1), (3, 3)), ((2, 2), (3, 3)))
+        mapping = replace(mapping, channel_maps=dict(mapping.channel_maps) | {3: {1: 1, 2: 2, 3: 1}})
+    target = external(source, active_domains=domains)
+    other = replace(env, domains=domains, interference=stronger)
+    assert_syntactic_inclusion(b.RepackingBridge(source, target, env, other, mapping))
 
 
 def test_independent_target_twins_preserve_syntactic_inclusion():
