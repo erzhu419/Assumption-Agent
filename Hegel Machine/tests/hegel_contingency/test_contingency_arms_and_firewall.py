@@ -835,6 +835,7 @@ class MatrixTests(unittest.TestCase):
                                 ego_brake_frame=None, rear_brake_frame=None,
                                 rear_speed_error_mps=0., rear_prebrake_error_mps=0.)
                 run = dict(config=config, seed=419, actors=dict(ego=1, pedestrian=2), prior_sha256=None,
+                           settings_digest=server.executor.settings_digest,
                            collisions=[dict(other_actor_id=2)] if collision else [],
                            timeline=timeline, decisions=[logged_step(server, message)])
                 rows.append(dict(root_id=0, root=root, mechanism=root["mechanism"], status="PASS",
@@ -903,6 +904,7 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual(final["u_applied"]["brake"] > 0., bool(i))
                 rows[i]["seal"] = manifest
                 rows[i]["run"].update(config=request["config"], prior_sha256=ack["prior_sha256"],
+                                      settings_digest=ack["settings_digest"],
                                       decisions=[dict(observation=step(), offered_trace=offer["trace_digest"],
                                                       receipt=final)])
             # Byte identity is part of the settings even when parsed weights are identical.
@@ -916,6 +918,7 @@ class MatrixTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "prior_sha256"):
             self.runner.aggregate_jsonl("dev.jsonl")
         rows[1]["run"]["prior_sha256"] = rows[0]["run"]["prior_sha256"]
+        rows[1]["run"]["settings_digest"] = rows[0]["run"]["settings_digest"]
         with patch.object(self.runner, "iter_jsonl", return_value=rows), \
                 self.assertRaisesRegex(ValueError, "feedback prior"):
             self.runner.aggregate_jsonl("dev.jsonl")

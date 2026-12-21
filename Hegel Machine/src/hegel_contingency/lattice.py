@@ -4,13 +4,14 @@ Ego starts at s=0 (vehicle centre). At d + sigma a quintic changes the
 reference speed and lateral position. The reference has acceleration a0
 until the common terminal time T and then coasts. Observation overrides
 longitudinal control at reveal + sigma + rho with the ideal uniform brake
-of boundary.py. The jerk limits apply to preparation, including the benign
-twin. Emergency brake slew is outside this ideal model.
+of boundary.py in STOP. Conditional recovery additionally checks the full
+unbraked reference through handback. The jerk limits apply to preparation,
+including the benign twin. Emergency brake slew is outside this ideal model.
 
-Physical occupancy starts at onset even when the actor is hidden. Follower
-delay runs from the scene origin by default. With candidate_evidence it
-runs from the first observed braking of each policy. The same trajectories
-must also clear the delayed proportional gap controller at 20 Hz.
+Physical occupancy starts at onset even when the actor is hidden. Legacy
+STOP may measure follower delay from the scene origin. With candidate_evidence
+or conditional recovery the delay runs from genuine ego braking. The same
+trajectories must also clear the delayed proportional gap controller at 20 Hz.
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ DELAYS = (0., .25, .5, 1.)
 BASE = "base"
 _SENSOR_PERIOD = .02
 _FOLLOWER_DT = .05
+_FOLLOWER_TAIL_TICKS = 4096
 _FOLLOWER_CRUISE_MPS = 14.  # F08_REAR_SPEED in the CARLA fixtures
 # Treat roundoff at exact contact as contact, and at the required buffer
 # as equality. This does not expand or join the inverse speed components.
@@ -91,16 +93,17 @@ class OccluderBox:
 
 @dataclass(frozen=True, slots=True)
 class CorridorObstacle(OccluderBox):
-    """Occupied rectangle at onset, translating laterally until t_clear."""
+    """Lateral track whose longitudinal bounds enclose motion through scene.T."""
 
     t_onset: float = 0.
     v_y: float = 0.
     t_clear: float = inf
+    v_x: float = 0.
 
     def __post_init__(self):
         OccluderBox.__post_init__(self)
-        _finite(self.t_onset, self.v_y)
-        if self.t_onset < 0 or not self.t_clear >= self.t_onset:
+        _finite(self.t_onset, self.v_y, self.v_x)
+        if self.v_x < 0 or self.t_onset < 0 or not self.t_clear >= self.t_onset:
             raise ValueError("invalid occupancy window")
 
 
@@ -199,7 +202,7 @@ def continuous_gap_follower_min_gap(ego_x_samples, ego_v_samples, rear_gap0, rea
     nonclosing_ticks = np.zeros(len(x), int)
     # A stopped ego may still be closing with the follower for many ticks.
     # Fail closed on a non-settling tail instead of accepting a truncated run.
-    for k in range(last + delay + 4096):
+    for k in range(last + delay + _FOLLOWER_TAIL_TICKS):
         history.append((v[:, min(k, last)], gap))
         speed, distance = history[0] if len(history) > delay else approach
         desired = speed + .5 * (distance - (2. + target))
@@ -299,7 +302,7 @@ class PolicyEvaluation(NamedTuple):
     """Verdict for a single policy, with signed margins in metres.
 
     speed_intervals contains the front-only inverse components for the
-    backward calculation. Bforward never constructs an inverse map.
+    backward STOP calculation. Bforward never constructs an inverse map.
     """
 
     policy_id: str
@@ -314,6 +317,12 @@ class PolicyEvaluation(NamedTuple):
     rear_gap: float = -inf
     rear_margin: float = -inf
     speed_intervals: tuple[tuple[float, float], ...] = ()
+    continuation_mode: str = "STOP"
+    analytic_rear_gap: float = inf
+    continuous_rear_gap: float = inf
+    binding_rear_model: str | None = None
+    recovery_ok: bool = True
+    handback_s: float = 2.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -535,11 +544,23 @@ def _lateral_windows(scene, p, o):
     return i, first, last
 
 
-def _front_windows(scene, p):
+def _front_windows(scene, p, *, connected=False):
     """Closed overlap intervals and padded longitudinal faces for each solid."""
+    def overlap(obstacle):
+        i, first, last = _lateral_windows(scene, p, obstacle)
+        if not connected or not len(i):
+            return i, first, last
+        # The root solver partitions at changes of lateral monotonicity.
+        # Join touching pieces of the same obstacle before measuring the
+        # swept clearance so the margin is independent of the other rows.
+        order = np.lexsort((first, i))
+        i, first, last = i[order], first[order], last[order]
+        starts = np.flatnonzero(np.r_[True, (i[1:] != i[:-1]) | (first[1:] > last[:-1])])
+        return i[starts], first[starts], np.maximum.reduceat(last, starts)
+
     pad = .5*scene.ego.length + scene.ego.pos_margin_s
     o = scene.obstacle
-    i, first, last = _lateral_windows(scene, p, o)
+    i, first, last = overlap(o)
     faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
     if not scene.solids:
         return i, first, last, faces, len(i)
@@ -548,7 +569,7 @@ def _front_windows(scene, p):
     windows = [(i, first, last, faces.repeat(len(i), axis=1))]
     for box in scene.solids:
         solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
-        j, entry, departure = _lateral_windows(scene, p, solid)
+        j, entry, departure = overlap(solid)
         other = np.array([[box.s_lo - pad], [box.s_hi + pad]])
         windows.append((j, entry, departure, other.repeat(len(j), axis=1)))
     return (*(np.concatenate(parts, axis=-1) for parts in zip(*windows)), len(i))
@@ -621,7 +642,7 @@ def _backward_front(scene, p, r, x, v, windows):
     cut[0, (last == 0) & (distance[0] > 0)] = inf
     cut[1, (first == 0) & (distance[1] >= 0)] = inf
     cut[1, (first == 0) & (distance[1] < 0)] = -inf
-    clearance = np.maximum(distance[0] - s[0], s[1] - distance[1])
+    clearance = _window_clearance(scene, windows, s[1], s[0], rolling=False)
     # A crossing can produce several forbidden bands for one policy.
     np.minimum.at(margin, i, clearance)
     bands = {}
@@ -632,6 +653,9 @@ def _backward_front(scene, p, r, x, v, windows):
         intervals[idx] = _complement(blocked)
         if not any(lo <= e.v0 <= hi for lo, hi in intervals[idx]):
             margin[idx] = min(0., margin[idx])
+    # An uncertified lateral window also invalidates the inverse speed bands.
+    for idx in np.flatnonzero(margin == -inf):
+        intervals[idx] = ()
     return margin, intervals
 
 
@@ -640,11 +664,39 @@ def _travel(v, b, rho, t):
     return v * np.minimum(t, rho) + u * (v - .5*b*u)
 
 
-def _follower_brake_times(scene, p, r, evidence_age=None):
-    """Pair each ensemble brake rate with its per-policy brake start times."""
+def _usable_tick(t):
+    """Round up to a decision epoch, keeping an exact on-clock input."""
+    nearest = np.rint(t / _FOLLOWER_DT)
+    return np.where(nearest * _FOLLOWER_DT >= t, nearest, nearest + 1.) * _FOLLOWER_DT
+
+
+def _rolling_brake_evidence(scene, p):
+    """First 20 Hz acceleration or speed-drop observation on each continuation."""
+    # All profiles coast after T. Include the tick straddling an off-clock
+    # T for its final speed drop. Handback is always at least one tick later.
+    ticks = _follower_ticks(np.asarray(scene.T))
+    u = np.clip((ticks - p.start[:, None]) / p.duration[:, None], 0., 1.)
+    e = scene.ego
+    speed = e.v0 + e.a0 * np.minimum(ticks, scene.T) - p.dv[:, None] * _quintic(u)
+    u = u[:, 1:]
+    accel = (e.a0 * (ticks[1:] <= scene.T)
+             - 30. * p.dv[:, None] * u**2 * (1. - u)**2 / p.duration[:, None])
+    evidence = (accel <= -.5) | (speed[:, :-1] - speed[:, 1:] >= .5 * _FOLLOWER_DT)
+    return np.where(evidence, ticks[1:], inf).min(axis=1)
+
+
+def _follower_brake_times(scene, p, r, evidence_age=None, *, round_evidence=False):
+    """Return each brake rate and its per-policy response epochs.
+
+    r is a genuine STOP override. A rolling continuation (r=None) has no
+    such event, so absent a threshold crossing the follower coasts forever.
+    """
     rear = scene.rear
-    observed = np.zeros_like(r)
-    if rear.evidence_delay_fn == "candidate_evidence":
+    observed = np.zeros_like(p.dv)
+    if r is None:
+        observed = (_rolling_brake_evidence(scene, p) if evidence_age is None
+                    else np.full_like(p.dv, -evidence_age))
+    elif round_evidence or rear.evidence_delay_fn == "candidate_evidence":
         # The first applied deceleration of at least 0.5 m/s² occurs on
         # the rising branch of peak*16*u²*(1-u)² - a0, or at the emergency
         # override r. Initial deceleration also applies to base and pure shifts.
@@ -661,7 +713,14 @@ def _follower_brake_times(scene, p, r, evidence_age=None):
             last = p.start[crossed] + (1.-u)*p.duration[crossed]
             # An elapsed portion of the planned curve is not observed braking.
             # Without a measured onset only the remaining profile can qualify.
-            observed[crossed] = np.minimum(r[crossed], np.where(last < 0., inf, np.maximum(first, 0.)))
+            onset = np.maximum(first, 0.)
+            if round_evidence:
+                # A threshold excursion entirely between samples is not
+                # usable evidence. Fall back to the later response epoch.
+                onset = _usable_tick(onset)
+            observed[crossed] = np.minimum(observed[crossed], np.where(last < onset, inf, onset))
+    if round_evidence:
+        observed = _usable_tick(observed)
     return tuple((bf, np.maximum(0., observed + rho)) for bf, rho in rear.realizations)
 
 
@@ -729,7 +788,8 @@ def _follower_ticks(stops):
     return np.arange(ceil(stops.max() / _FOLLOWER_DT) + 1) * _FOLLOWER_DT
 
 
-def _continuous_rear(rear, gap, positions, speeds):
+def _continuous_rear(rear, positions, speeds):
+    gap = np.full(len(positions), inf)
     for bf, rho in rear.realizations:
         replay = continuous_gap_follower_min_gap(
             positions, speeds, rear.gap0, rear.v_f, rho, bf, _FOLLOWER_DT, rear.prior_history)
@@ -737,14 +797,23 @@ def _continuous_rear(rear, gap, positions, speeds):
     return gap
 
 
-def _backward_rear(scene, p, r, x, v, evidence_age=None):
+class _RearGaps(NamedTuple):
+    analytic: np.ndarray
+    continuous: np.ndarray
+
+    @property
+    def minimum(self):
+        return np.minimum(self.analytic, self.continuous)
+
+
+def _backward_rear(scene, p, r, x, v, evidence_age=None, *, conditional=False):
     """Vectorized edge and relative-velocity extrema through *both* stops."""
     e, rear = scene.ego, scene.rear
     worst = np.full(len(r), inf)
     if rear is None:
-        return worst
+        return _RearGaps(worst, worst)
     be, vf = e.max_decel, rear.v_f
-    for bf, rf in _follower_brake_times(scene, p, r, evidence_age):
+    for bf, rf in _follower_brake_times(scene, p, r, evidence_age, round_evidence=conditional):
         gap = np.minimum(rear.gap0, rear.gap0 + x - _travel(vf, bf, rf, r))
         final = rear.gap0 + x + .5*v*v/be - vf*(rf + .5*vf/bf)
         gap = np.minimum(gap, final)
@@ -769,24 +838,116 @@ def _backward_rear(scene, p, r, x, v, evidence_age=None):
                     g, (v[0], be, 0.), (v_tail, bf, max(0., rf[0]-r[0])))
                 gap[0] = min(gap[0], tail)
         worst = np.minimum(worst, gap)
-    if rear.evidence_delay_fn == "candidate_evidence":
+    continuous = np.full_like(worst, inf)
+    if conditional or rear.evidence_delay_fn == "candidate_evidence":
         ticks = _follower_ticks(r + v/be)
         t = np.minimum(ticks, r[:, None])
         pos, vel = _prefix(e, scene.T, p.start[:, None], p.duration[:, None], p.dv[:, None], t)
         tail = np.clip(ticks - r[:, None], 0., v[:, None]/be)
         pos += tail * (v[:, None] - .5*be*tail)
         vel = np.maximum(0., vel - be*tail)
-        worst = _continuous_rear(rear, worst, pos, vel)
-    return worst
+        continuous = _continuous_rear(rear, pos, vel)
+    return _RearGaps(worst, continuous)
 
 
-def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s):
+def _handback(scene, windows, r):
+    """First full tick beyond preparation, response and every finite conflict.
+
+    Persistent lateral overlaps can only be safe if the ego has already
+    passed the far face at entry. The longitudinal sweep checks this even
+    for obstacles whose onset is later than the planned maneuver.
+    """
+    i, first, last, _, _ = windows
+    end = np.maximum(scene.T, r)
+    np.maximum.at(end, i, np.where(np.isfinite(last), last, first))
+    return _usable_tick(end) + _FOLLOWER_DT
+
+
+def _window_clearance(scene, windows, entry, departure, *, rolling):
+    """Require longitudinal coverage for every closed lateral conflict."""
+    _, _, last, faces, n_hazard = windows
+    if rolling:
+        # Only rolling trajectories travel indefinitely during persistent overlap.
+        departure = np.where(np.isfinite(last), departure, inf)
+    clearance = np.maximum(faces[0] - departure, entry - faces[1])
+    if scene.obstacle.v_x > 0.:
+        # s_hi covers only the first T seconds. A later encounter with
+        # that actor cannot be certified from this truncated envelope.
+        # Stationary solids follow the actor's windows and remain valid.
+        clearance[np.flatnonzero(last[:n_hazard] > scene.T)] = -inf
+    return clearance
+
+
+def _rolling_front(scene, p, windows):
+    """Sweep the quintic and its positive terminal speed across every box."""
+    i, first, last, _, _ = windows
+    margin = np.full(len(p.dv), inf)
+    if len(i):
+        t = np.array([first, np.where(np.isfinite(last), last, scene.T)])
+        (entry, departure), _ = _prefix(
+            scene.ego, scene.T, p.start[i], p.duration[i], p.dv[i], t)
+        np.minimum.at(margin, i, _window_clearance(scene, windows, entry, departure, rolling=True))
+    return margin
+
+
+def _unresolved_rolling_tail(scene, p, rf, handback):
+    """A yield needs a response by handback. Pure shifts may coast if nonclosing."""
+    post = scene.ego.v0 + scene.ego.a0 * scene.T - p.dv
+    return ((p.dv > 0.) & (rf >= handback)) | (~np.isfinite(rf) & (scene.rear.v_f > post))
+
+
+def _rolling_rear(scene, p, handback, evidence_age=None):
+    """Exact relative minima, including the closing tail after handback."""
+    e, rear = scene.ego, scene.rear
+    worst = np.full(len(p.dv), inf)
+    if rear is None:
+        return _RearGaps(worst, worst)
+    x, post = _prefix(e, scene.T, p.start, p.duration, p.dv, handback)
+    for bf, rf in _follower_brake_times(scene, p, None, evidence_age):
+        # After handback the ego coasts. No later gap is smaller than at
+        # the relative-speed zero (or handback itself if already opening).
+        closing = np.maximum(0., rear.v_f - bf * np.maximum(0., handback - rf) - post)
+        # Without evidence this delay is infinite for a closing follower.
+        # Nonclosing followers lose no further distance, even when rf=inf.
+        delay = np.where(closing > 0., np.maximum(0., rf - handback), 0.)
+        tail_loss = closing * delay + .5 * closing**2 / bf
+        at_end = rear.gap0 + x - _travel(rear.v_f, bf, rf, handback)
+        gap = np.minimum(rear.gap0, at_end - tail_loss)
+        _prefix_minimum(scene, p, handback, rear, bf, rf, gap)
+        gap[_unresolved_rolling_tail(scene, p, rf, handback)] = -inf
+        worst = np.minimum(worst, gap)
+    # A nearly stationary lateral track can give an arbitrarily late exit.
+    # Fail closed outside the follower replay budget, never allocate a grid
+    # of unbounded size or certify a minimum from a shortened time interval.
+    replayable = handback <= scene.T + _FOLLOWER_TAIL_TICKS * _FOLLOWER_DT
+    continuous = np.full_like(worst, -inf)
+    if replayable.any():
+        ticks = _follower_ticks(handback[replayable])
+        pos, vel = _prefix(e, scene.T, p.start[replayable, None], p.duration[replayable, None],
+                           p.dv[replayable, None], ticks)
+        continuous[replayable] = _continuous_rear(rear, pos, np.maximum(0., vel))
+    return _RearGaps(worst, continuous)
+
+
+def _tracking_envelope(ego: KinematicEnvelope, initial_y: float | None) -> KinematicEnvelope:
+    """Cover both the measured and absolute reference paths under tracking lag."""
+    if initial_y is None:
+        return ego
+    offset = .5 * (initial_y - ego.y0)
+    return replace(ego, y0=ego.y0 + offset, pos_margin_y=ego.pos_margin_y + abs(offset))
+
+
+def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s, continuation_mode,
+                      conditional_recovery, initial_y=None):
     """Re-anchor the owned quintic at the measured state without restarting it.
 
     Recompute visibility from here without postponing the original emergency
     override. Keep the original profile duration.
     """
-    if not 0. < elapsed_s < scene.T:
+    allowed = "YIELD_RELEASE" if contract.delta_v else "CONTINUE_CLEAR"
+    if continuation_mode not in ("STOP", allowed):
+        raise ValueError("continuation does not match the committed contract")
+    if not isfinite(elapsed_s) or elapsed_s < 0.:
         return None
     p = _profiles((GRID[0], contract), (0.,), scene.T, 0., None)
     p = replace(p, start=p.start - elapsed_s)
@@ -795,12 +956,21 @@ def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s):
     decel = contract.delta_v * 30. * u**2 * (1.-u)**2 / p.duration[1]
     # The accelerometer already includes the quintic contribution. Remove it
     # once and never assume more reference acceleration than was committed.
+    # Once preparation ends the reference coasts at the measured speed.
+    # Keep a positive time domain for the sweep of the stationary offset.
+    remaining = scene.T - elapsed_s
     ego = replace(scene.ego, v0=scene.ego.v0 + drop,
-                  a0=min(initial_accel, scene.ego.a0 + decel),
+                  a0=min(initial_accel, scene.ego.a0 + decel) if remaining > 0. else 0.,
                   y0=scene.ego.y0 - contract.lateral * _quintic(u))
-    suffix = replace(scene, ego=ego, T=scene.T-elapsed_s, additional_rears=())
-    switch = _reveals(suffix, p)[1] + ego.sigma + ego.rho
-    if override_s is not None:
+    suffix = replace(scene, ego=ego, T=remaining if remaining > 0. else _FOLLOWER_DT,
+                     additional_rears=())
+    reveal = _reveals(suffix, p)[1]
+    if conditional_recovery or continuation_mode != "STOP":
+        reveal = _usable_tick(reveal)
+    if continuation_mode != "STOP" and ego.v0 + ego.a0 * suffix.T - contract.delta_v <= 0.:
+        return None
+    switch = reveal + ego.sigma + ego.rho
+    if continuation_mode == "STOP" and override_s is not None:
         switch = min(switch, max(0., override_s - elapsed_s))
     if not isfinite(switch):
         return None
@@ -808,26 +978,27 @@ def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s):
     x, v = _prefix(ego, suffix.T, p.start, p.duration, p.dv, r)
     if v[1] < 0.:
         return None
+    if contract.lateral:
+        suffix = replace(suffix, ego=_tracking_envelope(ego, initial_y))
     return suffix, p, r, x, v
 
 
 def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
                             initial_accel: float, initial_y: float,
-                            override_s: float | None = None) -> bool | None:
+                            override_s: float | None = None,
+                            continuation_mode: str = "STOP", *, conditional_recovery: bool = False
+                            ) -> bool | None:
     """Sweep the owned suffix through current front geometry and benign solids."""
-    profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s)
+    profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s,
+                                continuation_mode, conditional_recovery, initial_y)
     if profile is None:
         return None
     suffix, p, r, x, v = profile
-    # Cover both the measured offset and the absolute reference still tracked
-    # by the controller, even if the lateral motion has lagged the quintic.
-    if contract.lateral:
-        offset = .5 * (initial_y - suffix.ego.y0)
-        ego = replace(suffix.ego, y0=suffix.ego.y0 + offset,
-                      pos_margin_y=suffix.ego.pos_margin_y + abs(offset))
-        suffix = replace(suffix, ego=ego)
-    windows = _front_windows(suffix, p)
-    margin, _ = _backward_front(suffix, p, r, x, v, windows)
+    windows = _front_windows(suffix, p, connected=continuation_mode != "STOP")
+    if continuation_mode == "STOP":
+        margin, _ = _backward_front(suffix, p, r, x, v, windows)
+    else:
+        margin = _rolling_front(suffix, p, windows)
     solid_hit = _benign_hits(suffix, p, windows, lambda idx, t: _prefix(
         suffix.ego, suffix.T, p.start[idx], p.duration[idx], p.dv[idx], t)[0])
     return bool(margin[1] <= _ROUND_OFF_M or solid_hit[1])
@@ -835,22 +1006,32 @@ def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, 
 
 def committed_rear_gap(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
                        initial_accel: float, evidence_age: float | None = None,
-                       override_s: float | None = None) -> float:
+                       override_s: float | None = None, continuation_mode: str = "STOP", *,
+                       conditional_recovery: bool = False, initial_y: float | None = None) -> float:
     """Evaluate delayed followers against the measured remaining profile."""
     if scene.rear is None:
         return -inf
-    profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s)
+    profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s,
+                                continuation_mode, conditional_recovery, initial_y)
     if profile is None:
         return -inf
     suffix, p, r, x, v = profile
-    return min(float(_backward_rear(replace(suffix, rear=rear), p, r, x, v, evidence_age)[1])
-               for rear in (scene.rear, *scene.additional_rears))
+    tracks = (scene.rear, *scene.additional_rears)
+    if continuation_mode != "STOP":
+        end = _handback(suffix, _front_windows(suffix, p, connected=True), r)
+        return min(float(_rolling_rear(replace(suffix, rear=rear), p, end, evidence_age).minimum[1])
+                   for rear in tracks)
+    return min(float(_backward_rear(replace(suffix, rear=rear), p, r, x, v, evidence_age,
+                                     conditional=conditional_recovery).minimum[1])
+               for rear in tracks)
 
 
 def _rear_events(scene, p, r, stops, bf, rf, speed):
     """Find all relative velocity zeros on monotone pieces of each profile."""
     vf = scene.rear.v_f
-    edges = [p.start, p.start+p.duration, r, stops, rf, rf + vf/bf,
+    # Infinite response epochs have no finite transition to add to the grid.
+    edges = [p.start, p.start+p.duration, r, stops, np.where(np.isfinite(rf), rf, stops),
+             np.where(np.isfinite(rf), rf + vf/bf, stops),
              np.zeros_like(r), np.full_like(r, scene.T)]
     # During the quintic the relative acceleration is A - peak*16u²(1-u)².
     # Split at both zeros so adjacent roots cannot hide in a single grid cell.
@@ -876,7 +1057,7 @@ def _rear_events(scene, p, r, stops, bf, rf, speed):
     return np.concatenate((edges.ravel(), hi))
 
 
-def _forward(scene, p, r, dt, max_steps, windows):
+def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=False):
     """Integrate speeds on the forward grid, independently of the inverse
     map, the prefix position primitive, and the scalar rear oracle.
     """
@@ -884,28 +1065,34 @@ def _forward(scene, p, r, dt, max_steps, windows):
     br = e.max_decel
     fraction = np.clip((r-p.start)/p.duration, 0., 1.)
     v = np.maximum(0., e.v0 + e.a0*np.minimum(scene.T, r) - p.dv*_quintic(fraction))
-    stops = r + v/br
+    # In the rolling branch these are handback epochs. Continue integrating
+    # through the follower's response and all relative velocity extrema.
+    stops = _handback(scene, windows, r) if rolling else r + v/br
 
     def nominal_speed(t, idx=np.s_[:, None]):
         u = np.clip((t-p.start[idx])/p.duration[idx], 0., 1.)
         return e.v0 + e.a0*np.minimum(t, scene.T) - p.dv[idx]*_quintic(u)
 
     def speed(t, idx=np.s_[:, None]):
+        if rolling:
+            return nominal_speed(t, idx)
         brake = np.maximum(0., v[idx] - br*(t-r[idx]))
         return np.where(t < r[idx], nominal_speed(t, idx), brake)
 
-    i, first, last, distance, solid_start = windows
+    i, first, last, _, solid_start = windows
     events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset],
               first, last[np.isfinite(last)]]
     if isfinite(o.t_clear):
         events.append([o.t_clear])
-    followers = _follower_brake_times(scene, p, r) if rear is not None else ()
+    followers = (_follower_brake_times(scene, p, None if rolling else r,
+                                       round_evidence=conditional and not rolling)
+                 if rear is not None else ())
     events.extend(_rear_events(scene, p, r, stops, bf, rf, speed) for bf, rf in followers)
     events = np.concatenate(events)
     end = events.max()
     if end > dt * max_steps:
         return None
-    conditioned = rear is not None and rear.evidence_delay_fn == "candidate_evidence"
+    conditioned = rear is not None and (rolling or conditional or rear.evidence_delay_fn == "candidate_evidence")
     if conditioned:
         ticks = _follower_ticks(stops)
         events = np.concatenate((events, ticks))
@@ -926,7 +1113,7 @@ def _forward(scene, p, r, dt, max_steps, windows):
     s = integrate(speed)
     benign_hit = np.zeros(len(r), bool)
     if solid_start < len(i):
-        benign_s = integrate(nominal_speed)
+        benign_s = s if rolling else integrate(nominal_speed)
         benign_hit = _benign_hits(scene, p, windows,
                                   lambda idx, t: benign_s[idx, np.searchsorted(times, t)])
     # Check every sample directly, independently of the crossing solver.
@@ -950,41 +1137,61 @@ def _forward(scene, p, r, dt, max_steps, windows):
     # Nonnegative speed makes the swept interval exact through both stops.
     s_first = s[i, np.searchsorted(times, first)]
     s_last = s[i, np.searchsorted(times, np.minimum(last, end))]
-    np.minimum.at(front, i, np.maximum(distance[0] - s_last, s_first - distance[1]))
+    clearance = _window_clearance(scene, windows, s_first, s_last, rolling=rolling)
+    np.minimum.at(front, i, clearance)
     gap = np.full(len(r), inf)
     for bf, rf in followers:
         # Integrate only once if every policy sees the same follower.
-        starts = rf[:1] if rear.evidence_delay_fn == "origin" else rf
+        starts = rf if conditioned else rf[:1]
         vf = np.maximum(0., rear.v_f - bf*np.maximum(0., times-starts[:, None]))
         follower = np.empty_like(vf)
         follower[:, 0] = 0.
         np.cumsum(.5*step*(vf[:, 1:]+vf[:, :-1]), axis=1, out=follower[:, 1:])
         gap = np.minimum(gap, (rear.gap0 + s - follower).min(axis=1))
+        if rolling:
+            gap[_unresolved_rolling_tail(scene, p, rf, stops)] = -inf
+    continuous = np.full_like(gap, inf)
     if conditioned:
-        gap = _continuous_rear(rear, gap, s[:, np.searchsorted(times, ticks)],
-                               np.maximum(0., speed(ticks)))
-    return front, gap, road, stops, s[:, np.searchsorted(times, scene.T)], benign_hit
+        continuous = _continuous_rear(rear, s[:, np.searchsorted(times, ticks)],
+                                      np.maximum(0., speed(ticks)))
+    return front, _RearGaps(gap, continuous), road, stops, s[:, np.searchsorted(times, scene.T)], benign_hit
 
 
-def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
+def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling, conditional):
     if scene.additional_rears:
         # A farther but faster follower can bind. Compare complete measured
         # tracks, keeping the same policy and the same front trajectory.
-        banks = (_evaluate(replace(scene, rear=rear, additional_rears=()), contracts, delays,
-                           budget, dt, max_steps) for rear in (scene.rear, *scene.additional_rears))
-        # Unresolved rows carry -inf and therefore cannot disappear here.
-        return tuple(min(rows, key=lambda row: row.rear_margin) for rows in zip(*banks, strict=True))
+        tracks = (scene.rear, *scene.additional_rears)
+        same_buffer = all(track.buffer_m == scene.rear.buffer_m for track in tracks)
+        banks = (_evaluate_branch(replace(scene, rear=rear, additional_rears=()), contracts, delays,
+                                  budget, dt, max_steps, rolling=rolling, conditional=conditional)
+                 for rear in tracks)
+
+        def combine(rows):
+            # Unresolved rows carry -inf. If buffers differ, raw distances
+            # only describe the track binding the minimum signed margin.
+            row = min(rows, key=lambda item: item.rear_margin)
+            if not same_buffer or row.status == Feasibility.SEARCH_UNRESOLVED:
+                return row
+            analytic = min(item.analytic_rear_gap for item in rows)
+            continuous = min(item.continuous_rear_gap for item in rows)
+            return row._replace(analytic_rear_gap=analytic, continuous_rear_gap=continuous,
+                                binding_rear_model="analytic" if analytic <= continuous else "continuous")
+
+        return tuple(combine(rows) for rows in zip(*banks, strict=True))
     e = scene.ego
     p = _profiles(tuple(contracts), tuple(delays), scene.T, e.sigma, budget)
     n = len(p.dv)
 
     def unresolved(start, reason):
-        return tuple(PolicyEvaluation(*key, Feasibility.SEARCH_UNRESOLVED, reason)
+        return tuple(PolicyEvaluation(*key, Feasibility.SEARCH_UNRESOLVED, reason, recovery_ok=False)
                      for key in p.identities[start:])
 
     if not n:
         return unresolved(0, "candidate_budget")
     reveal = _reveals(scene, p)
+    if conditional:
+        reveal = _usable_tick(reveal)
     known = np.isfinite(reveal)
     r = np.where(known, reveal, 0.) + e.sigma + e.rho
     # A reactive override at or before the first preventive command leaves
@@ -993,29 +1200,45 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
     preempted = ((np.where(known, reveal, 0.) + e.rho) <= p.delay + 1e-12) & (np.arange(n) != 0)
     if preempted.any():
         p = replace(p, lat=np.where(preempted, 0., p.lat))
+        if rolling:
+            # The delayed contract never starts. Its fallback is the same
+            # straight continuation as base, without an unearned reduction.
+            p = replace(p, dv=np.where(preempted, 0., p.dv),
+                        peak=np.where(preempted, 0., p.peak), jerk=np.where(preempted, 0., p.jerk))
     road, dynamics = _dynamics(scene, p)
     base_distance = e.v0 * scene.T + .5*e.a0*scene.T**2
     loss = p.dv * (scene.T - p.start - .5*p.duration)
-    windows = _front_windows(scene, p)
+    windows = _front_windows(scene, p, connected=rolling)
     if dt is None:
-        x, v = _prefix(e, scene.T, p.start, p.duration, p.dv, r)
-        v = np.maximum(0., v)
-        stops = r + v/e.max_decel
-        tau = np.clip(scene.T - r, 0., v/e.max_decel)
-        travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*e.max_decel*tau))
-        front, intervals = _backward_front(scene, p, r, x, v, windows)
+        if rolling:
+            stops = _handback(scene, windows, r)
+            travel = base_distance - loss
+            front = _rolling_front(scene, p, windows)
+            intervals = [()] * n
+            gaps = _rolling_rear(scene, p, stops)
+        else:
+            x, v = _prefix(e, scene.T, p.start, p.duration, p.dv, r)
+            v = np.maximum(0., v)
+            stops = r + v/e.max_decel
+            tau = np.clip(scene.T - r, 0., v/e.max_decel)
+            travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*e.max_decel*tau))
+            front, intervals = _backward_front(scene, p, r, x, v, windows)
+            gaps = _backward_rear(scene, p, r, x, v, conditional=conditional)
         benign_hit = _benign_hits(scene, p, windows, lambda idx, t: _prefix(
             e, scene.T, p.start[idx], p.duration[idx], p.dv[idx], t)[0])
-        gap = _backward_rear(scene, p, r, x, v)
     else:
-        result = _forward(scene, p, r, dt, max_steps, windows)
+        result = _forward(scene, p, r, dt, max_steps, windows,
+                          rolling=rolling, conditional=conditional)
         if result is None:
             return unresolved(0, "rollout_budget")
-        front, gap, contained, stops, travel, benign_hit = result
+        front, gaps, contained, stops, travel, benign_hit = result
         road &= contained
         intervals = [()] * n
 
     dynamics &= (p.lat == 0.) | (stops >= p.start+p.duration)
+    if rolling:
+        dynamics &= e.v0 + e.a0 * scene.T - p.dv > 0.
+    gap = gaps.minimum
     rear = gap - (scene.rear.buffer_m + e.pos_margin_s if scene.rear else 0.)
     # Fixed scoring rule, independent of which pool later uses the policy.
     # Safety is worst-case over the follower ensemble. Progress compares
@@ -1033,7 +1256,11 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
     for i in range(n):
         if not known[i]:
             rows.append(PolicyEvaluation(*p.identities[i], Feasibility.SEARCH_UNRESOLVED,
-                                         "visibility_budget"))
+                                         "visibility_budget", recovery_ok=False))
+            continue
+        if rolling and scene.rear and stops[i] > scene.T + _FOLLOWER_TAIL_TICKS * _FOLLOWER_DT:
+            rows.append(PolicyEvaluation(*p.identities[i], Feasibility.SEARCH_UNRESOLVED,
+                                         "recovery_budget", recovery_ok=False))
             continue
         if safe[i]:
             status = Feasibility.FEASIBLE
@@ -1043,26 +1270,58 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000):
             reason = ("dynamics" if not dynamics[i] else "road" if not road[i]
                       else "front" if front[i] <= _ROUND_OFF_M
                       else "benign_solid" if benign_hit[i] else "rear")
+        mode = ("YIELD_RELEASE" if p.dv[i] else "CONTINUE_CLEAR") if rolling else "STOP"
+        binding = None if scene.rear is None else (
+            "analytic" if gaps.analytic[i] <= gaps.continuous[i] else "continuous")
         rows.append(PolicyEvaluation(*p.identities[i], status, reason,
                                      float(score[i]) if safe[i] else 0., float(benign[i]),
                                      float(reveal[i]), float(front[i]), float(gap[i]),
-                                     float(rear[i]), intervals[i]))
+                                     float(rear[i]), intervals[i], mode, float(gaps.analytic[i]),
+                                     float(gaps.continuous[i]), binding, bool(safe[i]), float(stops[i])))
     return tuple(rows) + unresolved(n, "candidate_budget")
 
 
+def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, conditional_recovery=False):
+    """Resolve every follower for each continuation before selecting a branch.
+
+    A positive-speed alternative is specific to one contract. Prefer a
+    verified STOP, otherwise report the complete alternative, including its
+    own front margin when neither trajectory is safe.
+    """
+    args = scene, tuple(contracts), tuple(delays), budget, dt, max_steps
+    stop = _evaluate_branch(*args, rolling=False, conditional=conditional_recovery)
+    if not conditional_recovery:
+        return stop
+    rolling = _evaluate_branch(*args, rolling=True, conditional=True)
+
+    def select(a, b):
+        if a.status == Feasibility.FEASIBLE:
+            return a
+        # If a STOP rollout exhausted its budget, failure of the alternative
+        # cannot establish that the combined search was physically infeasible.
+        if a.status == Feasibility.SEARCH_UNRESOLVED and b.status != Feasibility.FEASIBLE:
+            return a
+        return b
+
+    return tuple(select(a, b) for a, b in zip(stop, rolling, strict=True))
+
+
 def evaluate_backward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
-                              budget: int | None = None) -> tuple[PolicyEvaluation, ...]:
+                              budget: int | None = None,
+                              conditional_recovery: bool = False) -> tuple[PolicyEvaluation, ...]:
     """Verify the full grid, or a deterministic prefix of the candidate budget."""
-    return _evaluate(scene, contracts, delays, budget)
+    return _evaluate(scene, contracts, delays, budget, conditional_recovery=conditional_recovery)
 
 
 def evaluate_forward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
                              budget: int | None = None, dt: float = .02,
-                             max_steps: int = 10000) -> tuple[PolicyEvaluation, ...]:
+                             max_steps: int = 10000,
+                             conditional_recovery: bool = False) -> tuple[PolicyEvaluation, ...]:
     """Bforward on the identical policy IDs. Exhausted rollouts are unresolved."""
     if not isfinite(dt) or dt <= 0 or type(max_steps) is not int or max_steps < 1:
         raise ValueError("invalid rollout step or step budget")
-    return _evaluate(scene, contracts, delays, budget, dt, max_steps)
+    return _evaluate(scene, contracts, delays, budget, dt, max_steps,
+                     conditional_recovery=conditional_recovery)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1084,11 +1343,13 @@ class ParityReport:
 
 
 def compare_backward_vs_forward(scene: SceneGeometry, contracts=GRID, delays=DELAYS,
-                                *, budget=None, dt=.02, max_steps=10000) -> ParityReport:
+                                *, budget=None, dt=.02, max_steps=10000,
+                                conditional_recovery: bool = False) -> ParityReport:
     contracts, delays = tuple(contracts), tuple(delays)
-    backward = evaluate_backward_library(scene, contracts, delays, budget=budget)
+    backward = evaluate_backward_library(scene, contracts, delays, budget=budget,
+                                         conditional_recovery=conditional_recovery)
     forward = evaluate_forward_library(scene, contracts, delays, budget=budget,
-                                       dt=dt, max_steps=max_steps)
+                                       dt=dt, max_steps=max_steps, conditional_recovery=conditional_recovery)
     false_safe, false_unsafe, unresolved = [], [], []
     nb = nf = 0
     for b, f in zip(backward, forward, strict=True):
@@ -1177,7 +1438,8 @@ class NestedPolicyLibrary:
 
 
 def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
-                               budget=None, forward=False, dt=.02, max_steps=10000
+                               budget=None, forward=False, dt=.02, max_steps=10000,
+                               conditional_recovery: bool = False
                                ) -> NestedPolicyLibrary:
     """Score each causal policy once, then union suffixes on the fixed grid.
 
@@ -1189,9 +1451,10 @@ def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELA
     contracts, delays = tuple(contracts), tuple(delays)
     if forward:
         rows = evaluate_forward_library(scene, contracts, delays, budget=budget,
-                                        dt=dt, max_steps=max_steps)
+                                        dt=dt, max_steps=max_steps, conditional_recovery=conditional_recovery)
     else:
-        rows = evaluate_backward_library(scene, contracts, delays, budget=budget)
+        rows = evaluate_backward_library(scene, contracts, delays, budget=budget,
+                                         conditional_recovery=conditional_recovery)
     base = rows[0]
     fallback = BASE if base.status == Feasibility.FEASIBLE else "mitigation"
     suffix = {fallback: (BASE, base.utility)}

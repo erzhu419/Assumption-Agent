@@ -46,6 +46,13 @@ def parse(raw: bytes) -> dict:
         raise ValueError("excessive JSON nesting") from exc
     if type(obj) is not dict:
         raise ValueError("expected a JSON object")
+    pending = [(obj, 1)]
+    while pending:
+        container, depth = pending.pop()
+        if depth > 16:
+            raise ValueError("excessive JSON nesting")
+        children = container.values() if type(container) is dict else container
+        pending.extend((value, depth + 1) for value in children if type(value) in (dict, list))
     return obj
 
 

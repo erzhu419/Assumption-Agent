@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence, Set
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from enum import Enum
 from math import inf
 from types import MappingProxyType
@@ -38,6 +38,13 @@ class ResidualClass(str, Enum):
     CLASS_B_SPLIT = "CLASS_B_SPLIT"
     CLASS_C_INFO_LIMIT = "CLASS_C_INFO_LIMIT"
     CLASS_D_LIBRARY_LIMIT = "CLASS_D_LIBRARY_LIMIT"
+
+
+class V2EvidenceStatus(str, Enum):
+    NOT_TESTED = "NOT_TESTED"
+    TESTED_UNRESOLVED = "TESTED_UNRESOLVED"
+    PARTIALLY_RESOLVED = "PARTIALLY_RESOLVED"
+    RESOLVED = "RESOLVED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,9 +94,15 @@ class ResidualDiagnosis:
     regimes: tuple[str, ...] = ()
     evidence_digest: str = ""
     outcome_digest: str | None = None
+    v2_evidence_status: V2EvidenceStatus = V2EvidenceStatus.NOT_TESTED
 
     def __post_init__(self):
         _require_discover(self.partition, self.regimes)
+        status = V2EvidenceStatus(self.v2_evidence_status)
+        if self.v2_resolves and status == V2EvidenceStatus.NOT_TESTED:
+            status = V2EvidenceStatus.RESOLVED  # Legacy constructor.
+        object.__setattr__(self, "v2_evidence_status", status)
+        object.__setattr__(self, "v2_resolves", status == V2EvidenceStatus.RESOLVED)
         split = asdict(self.best_split) if self.best_split else None
         # Resolving disjoint feasible sets has infinite gain. Canonical traces
         # require a finite number or a distinct, explicit sentinel.
@@ -103,6 +116,26 @@ class ResidualDiagnosis:
         if self.evidence_digest and self.evidence_digest != digest:
             raise ValueError("residual evidence digest mismatch")
         object.__setattr__(self, "evidence_digest", digest)
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosisBundle:
+    leaf_path: str
+    all_worlds_digest: str
+    incomplete_worlds: tuple[str, ...]
+    library_limited_worlds: tuple[str, ...]
+    information_limited_worlds: tuple[str, ...]
+    repairable_world_ids: tuple[str, ...]
+    primary_diagnosis: ResidualDiagnosis
+    repairable_diagnosis: ResidualDiagnosis | None
+    v2_evidence_status: V2EvidenceStatus
+
+    @property
+    def actionable(self):
+        diagnosis = self.repairable_diagnosis or self.primary_diagnosis
+        if diagnosis.residual_class in (ResidualClass.CLASS_A_REPLACE, ResidualClass.CLASS_B_SPLIT):
+            return diagnosis
+        return None
 
 
 def _revision_panel(worlds, bank, library_version):
@@ -158,7 +191,7 @@ def _observables(rows, forbidden_features=()):
                  for w, values in zip(rows, tests))
 
 
-def _information_witness(rows):
+def _information_witnesses(rows):
     """A shared action must exist for the whole indistinguishable group."""
     groups = defaultdict(list)
     for w in rows:
@@ -173,8 +206,7 @@ def _information_witness(rows):
             groups["predicates", tuple(sorted(w.predicates.items()))].append(w)
     for group in groups.values():
         if len(group) > 1 and not frozenset.intersection(*(w.feasible_policies for w in group)):
-            return tuple(w.world_id for w in group)
-    return ()
+            yield tuple(w.world_id for w in group)
 
 
 def _replacement(rows, common):
@@ -189,10 +221,21 @@ def _replacement(rows, common):
     return min(choices)[1] if choices else None
 
 
+def matched_v2_evidence(worlds):
+    """Compare the full V1 bank with the extra lateral arm on the same anchors."""
+    if not all(CONTINUATION_BANK_V2 <= w.policy_states.keys()
+               and "UNTESTED" not in w.policy_states.values() for w in worlds):
+        return None, None
+    lateral = CONTINUATION_BANK_V2 - CONTINUATION_BANK_V1
+    return ({w.world_id for w in worlds if w.feasible_policies.isdisjoint(CONTINUATION_BANK_V1)},
+            {w.world_id for w in worlds if w.feasible_policies & lateral})
+
+
 def diagnose_leaf_residuals(
     leaf_path: str,
     continuation_worlds: Sequence[ConflictWorld],
     *,
+    v1_missing: Set[str] | None = None,
     v2_feasible_worlds: Set[str] | None = None,
     epsilon: float = 0.0,
     library_version: str | None = None,
@@ -206,7 +249,8 @@ def diagnose_leaf_residuals(
     Record the current leaf's measured loss under the policy ID CURRENT or use
     ContinuationWorld.target_loss. A replacement must improve at least one
     target and worsen none. v2_feasible_worlds contains the IDs with verified
-    pure-lateral feasibility in V2. All V1 failures need coverage to resolve D.
+    pure-lateral feasibility in V2. For a matched V2 panel, v1_missing records
+    which worlds lacked a feasible action in its V1 subset.
     Ancestor tests exclude every cut on that feature from Class B ranking.
     """
     if not isinstance(leaf_path, str) or len(leaf_path) > 3 or set(leaf_path) - {"0", "1"}:
@@ -224,19 +268,31 @@ def diagnose_leaf_residuals(
     if any(w.outcome_digest is not None for w in rows):
         outcome_digest = canonical_digest([(w.world_id, w.outcome_digest, w.features) for w in rows])
 
+    missing = tuple(w.world_id for w in rows if not w.feasible_policies
+                    and "UNTESTED" not in w.policy_states.values())
+    status = V2EvidenceStatus.NOT_TESTED
+    if v1_missing is None and (library_version == "v2" or all(w.library_version == "v2" for w in rows)):
+        v1_missing, lateral = matched_v2_evidence(rows)
+        if v2_feasible_worlds is None:
+            v2_feasible_worlds = lateral
+    deficit = set(missing) if v1_missing is None else v1_missing.intersection(w.world_id for w in rows)
+    if deficit and v2_feasible_worlds is not None:
+        covered = deficit.intersection(v2_feasible_worlds)
+        status = (V2EvidenceStatus.TESTED_UNRESOLVED if not covered else
+                  V2EvidenceStatus.RESOLVED if covered == deficit else
+                  V2EvidenceStatus.PARTIALLY_RESOLVED)
+
     def diagnosis(kind=None, witness=(), **kwargs):
         return ResidualDiagnosis(leaf_path, kind, conflict, witness, regimes=regimes,
-                                 outcome_digest=outcome_digest, **kwargs)
+                                 outcome_digest=outcome_digest, v2_evidence_status=status, **kwargs)
 
     if conflict.conflict_status == "INCOMPLETE_EVIDENCE":
         return diagnosis()
 
-    missing = tuple(w.world_id for w in rows if not w.feasible_policies)
     if missing:
-        resolved = v2_feasible_worlds is not None and set(missing) <= v2_feasible_worlds
-        return diagnosis(ResidualClass.CLASS_D_LIBRARY_LIMIT, missing, v2_resolves=resolved)
+        return diagnosis(ResidualClass.CLASS_D_LIBRARY_LIMIT, missing)
 
-    witness = _information_witness(rows)
+    witness = next(_information_witnesses(rows), ())
     if witness:
         return diagnosis(ResidualClass.CLASS_C_INFO_LIMIT, witness)
 
@@ -252,3 +308,42 @@ def diagnose_leaf_residuals(
         return diagnosis(ResidualClass.CLASS_A_REPLACE, tuple(w.world_id for w in rows),
                          replacement_policy=policy)
     return diagnosis()
+
+
+def diagnose_leaf_bundle(
+    leaf_path: str, continuation_worlds: Sequence[ConflictWorld], *,
+    v1_missing: Set[str] | None = None,
+    v2_feasible_worlds: Set[str] | None = None, epsilon: float = 0.0,
+    library_version: str | None = None, policy_universe: frozenset[str] | None = None,
+    ancestor_features_by_leaf: Mapping[str, Set[str]] | None = None,
+) -> DiagnosisBundle:
+    """Keep the complete evidence alongside any actionable subset of a mixed leaf."""
+    worlds = tuple(continuation_worlds)
+    options = dict(v1_missing=v1_missing, v2_feasible_worlds=v2_feasible_worlds, epsilon=epsilon,
+                   library_version=library_version, policy_universe=policy_universe,
+                   ancestor_features_by_leaf=ancestor_features_by_leaf)
+    primary = diagnose_leaf_residuals(leaf_path, worlds, **options)
+    rows = sorted(_revision_panel(worlds, policy_universe, library_version), key=lambda w: w.world_id)
+    digest = canonical_digest((leaf_path, [
+        (w.world_id, w.root_id, asdict(w.group_key) if is_dataclass(w.group_key) else w.group_key,
+         w.partition, w.regime, w.library_version, w.features, w.twin_id, w.predicates,
+         w.policy_states, w.losses_by_policy, sorted(w.acceptable_policies),
+         w.target_loss, w.outcome_digest) for w in rows]))
+    incomplete, limited, feasible = [], [], []
+    for w in rows:
+        if "UNTESTED" in w.policy_states.values():
+            incomplete.append(w.world_id)
+        elif not w.feasible_policies:
+            limited.append(w.world_id)
+        else:
+            feasible.append(w)
+    info = {name for group in _information_witnesses(feasible) for name in group}
+    remaining = [w for w in feasible if w.world_id not in info]
+    repair = None
+    if remaining and primary.residual_class in (
+            ResidualClass.CLASS_C_INFO_LIMIT, ResidualClass.CLASS_D_LIBRARY_LIMIT):
+        subset = diagnose_leaf_residuals(leaf_path, remaining, **options)
+        if subset.residual_class in (ResidualClass.CLASS_A_REPLACE, ResidualClass.CLASS_B_SPLIT):
+            repair = subset
+    return DiagnosisBundle(leaf_path, digest, tuple(incomplete), tuple(limited), tuple(sorted(info)),
+                           tuple(w.world_id for w in remaining), primary, repair, primary.v2_evidence_status)

@@ -385,6 +385,7 @@ class Episode:
         self.api, self.world, self.run = harness.api, harness.world, run
         self.client = getattr(harness, "client", None)
         self.path, self.sign = harness.path, harness.sign
+        self.ego_spawn_transform = getattr(harness, "ego_spawn_transform", None)
         self.transparent_triggers = getattr(harness, "transparent_triggers", ())
         raw_origin = getattr(harness, "ray_origin", (0., 0.))
         self.ray_origin = (tuple(raw_origin) if isinstance(raw_origin, (tuple, list))
@@ -404,19 +405,23 @@ class Episode:
             check(all(not r.error for r in responses), "apply_batch_sync failed")
 
     def spawn(self, role, model, x, y=0.):
-        # Interpolate between the actual lane samples rather than assuming level asphalt.
-        pos = 9. + x / 5.
-        idx = int(pos)
-        a, b = self.path[idx].transform, self.path[idx + 1].transform
-        loc = transformed(self.api, a, (pos - idx) * 5., y, 0.)
-        loc.z = a.location.z + (pos - idx) * (b.location.z - a.location.z) + (
-            .95 if model == PERSON else .25)
+        if role == "ego" and self.ego_spawn_transform is not None:
+            transform = self.ego_spawn_transform
+        else:
+            # Original fixture placement on the nominal 5 m lane samples.
+            pos = 9. + x / 5.
+            idx = int(pos)
+            a, b = self.path[idx].transform, self.path[idx + 1].transform
+            loc = transformed(self.api, a, (pos - idx) * 5., y, 0.)
+            loc.z = a.location.z + (pos - idx) * (b.location.z - a.location.z) + (
+                .95 if model == PERSON else .25)
+            transform = self.api.Transform(loc, a.rotation)
         bp = self.blueprints.find(model)
         if bp.has_attribute("is_invincible"):
             bp.set_attribute("is_invincible", "false")
         if role == "ego" and bp.has_attribute("role_name"):
             bp.set_attribute("role_name", "hero")
-        actor = self.world.try_spawn_actor(bp, self.api.Transform(loc, a.rotation))
+        actor = self.world.try_spawn_actor(bp, transform)
         check(actor is not None, "blocked spawn for " + role)
         self.actors[role] = actor
         self.run["actors"][role] = actor.id

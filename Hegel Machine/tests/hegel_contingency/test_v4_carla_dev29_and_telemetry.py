@@ -48,6 +48,27 @@ def design(n=29):
     return dev.build_manifest_v2([corridor(i) for i in range(n)], official_xmls=official_xmls())
 
 
+def admitted_rounds(directory, points):
+    """Write the hashed round records for the synthetic matched-budget curves."""
+    rounds, first = [], None
+    for k, (budget, score) in enumerate(points[1:]):
+        accepted = score != points[k][1]
+        status = "ADMITTED_FOR_DEV" if accepted else "NO_ADMISSIBLE_PROPOSAL"
+        if accepted and first is None:
+            first = budget
+        area = screen.tree_promotion.compute_admitted_aulc(points[:k + 2])
+        row = dict(round=k, status=status, cumulative_rollouts=budget, V_k=score, S_balanced_k=score,
+                   AULC_admitted=area, time_to_first_admission=first)
+        if k == 0:
+            row.update(qualification_budget=1, t0_qualification=dict(status="REJECTED", safety_score=0.))
+        if accepted:
+            row["promotion"] = dict(status=status, S_balanced=score)
+        path = screen.loop._write(directory / f"round_{k}.json", row)
+        rounds.append(dict(round=k, status=status, file=path.name, sha256=screen.loop._digest(path)))
+    return dict(rounds=rounds, time_to_first_admission=first, S_balanced_k=[s for _, s in points],
+                AULC_admitted=area)
+
+
 class ManifestTests(unittest.TestCase):
     def test_python38_evaluator(self):
         for path in (SCRIPT, Path(dev.__file__), Path(bank.__file__), Path(telemetry.__file__)):
@@ -716,6 +737,8 @@ class TelemetryTests(unittest.TestCase):
             hit = arm == "G6"
             run = dict(seed=419, actors=dict(rear=7), config=config, prior_sha256=None,
                        collisions=[raw] if hit else [], decisions=[logged_tick(arm)])
+            if arm != "B0":
+                run["settings_digest"] = run["decisions"][0]["receipt"]["settings_digest"]
             row = dict(root_id=1, root=dict(root_id=1, family_uid="family-1"), regime="R", arm=arm,
                        mechanism="occ_ped_dart", timing="exogenous", status="PASS", safe=not hit,
                        metrics=dict(completed=not hit, follower_tracking_ok=not hit), run=run,
@@ -1161,7 +1184,7 @@ class OnlineLoopTests(unittest.TestCase):
             spec.loader.exec_module(cls.loop)
 
     def test_pass_anchor_waits_for_active_support(self):
-        receipt = dict(history_ready=True, route_status="PASS", j_base=0., phase="BASE",
+        receipt = dict(history_ready=True, bound=True, route_status="PASS", j_base=0., phase="BASE",
                        emergency_active=False, snapshot=dict.fromkeys(self.loop.DIMENSIONS, 0))
         ticks = [dict(receipt=dict(receipt, leaf_support_state=s)) for s in ("OUT", "ACTIVE")]
         self.assertEqual(self.loop._choose_anchor(ticks), 1)
@@ -1368,12 +1391,12 @@ class OnlineLoopTests(unittest.TestCase):
             ego = logged_tick("B0")["observation"]["ego"]
             van = dict(gap_m=25., lateral_m=3.5, kind="occluder", speed_mps=0.)
 
-            def trace(config, rescue):
+            def trace(config, rescue, visible=True):
                 worker = matrix._tree_worker() if config["arm"] == loop.ARM else UnifiedPolicyWorkerServer()
                 ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="dev"))
                 ticks = []
-                for i in range(31):
-                    step = make_step(i * 50_000_000, ego, [van] if i == 30 else [], [], [], [[10., 0.]], [])
+                for i in range(70 + 87):
+                    step = make_step(i * 50_000_000, ego, [van] if visible and i == 30 else [], [], [], [[10., 0.]], [])
                     offer = worker.handle(step)
                     applied = control(.5) if i == 30 and rescue else control()
                     final = worker.handle(dict(cmd="feedback", applied=applied))
@@ -1381,7 +1404,7 @@ class OnlineLoopTests(unittest.TestCase):
                 return ack, ticks
 
             metrics = dict(script_executed=True, legal=True, completed=True, timeout=False,
-                           follower_tracking_ok=True)
+                           follower_tracking_ok=True, ticks=157, horizon_seconds=157 * matrix.fixtures.DT)
             hit = [dict(other_actor_id=7)]
             versions = dict(client="0.9.15", server="0.9.15")
             timeline = dict(rear_response_delay_s=1.3, rear_speed_error_mps=0., rear_prebrake_error_mps=0.,
@@ -1419,13 +1442,14 @@ class OnlineLoopTests(unittest.TestCase):
                         return
                     seal = matrix.policy_seal(arm, config)
                     ack, ticks = trace(config, candidate or arm == "B5")
+                    _, benign = trace(config, False, visible=False)
                     for root in roots:
                         for regime in loop.REGIMES:
                             failed = (root == roots[0] and regime == "E" and arm != "B5" and not candidate)
                             run = dict(ack, seed=matrix.fixtures.SEED + root["root_id"], actors=dict(van=7),
                                        config=config, source_manifest_digest=data["sha256"], prehistory_s=3.5,
                                        follower_cohort="irreversible_legacy", timeline=timeline, versions=versions,
-                                       collisions=hit if failed else [], decisions=ticks if regime == "E" else ticks[:1])
+                                       collisions=hit if failed else [], decisions=ticks if regime == "E" else benign)
                             yield dict(root_id=root["root_id"], root=root, regime=regime, arm=arm,
                                        mechanism=root["mechanism"], timing="exogenous", safe=not failed,
                                        status="PASS", metrics=metrics, run=run, seal=seal)
@@ -1435,6 +1459,7 @@ class OnlineLoopTests(unittest.TestCase):
             self.assertEqual(result["rounds"][0]["status"], "ADMITTED_FOR_DEV")
             self.assertEqual(result["rounds"][1]["status"], "NO_ADMISSIBLE_PROPOSAL")
             self.assertEqual(result["b5_rescue_ids"], ["0/E/exogenous"])
+            self.assertEqual(result["discover_root_ids"], sorted(r["root_id"] for r in roots))
             _, admitted, digest = screen._admission(out, data)
             self.assertEqual(admitted.status.value, "ADMITTED_FOR_DEV")
             self.assertEqual(digest, json.loads((out / "round_0.json").read_bytes())["policy_digest"])
@@ -1442,6 +1467,12 @@ class OnlineLoopTests(unittest.TestCase):
             self.assertEqual(json.loads((out / "T_1.json").read_bytes())["root"]["leaf"]["dv"], "ZERO")
             self.assertGreater(result["AULC"], result["V_k"][0])
             reference = next(rows(args.b0_b5_shard))
+            truncated = dict(reference, run=dict(reference["run"], decisions=reference["run"]["decisions"][:2],
+                                                 collisions=[]), metrics=dict(metrics, ticks=2, horizon_seconds=.10),
+                             safe=True)
+            with patch.object(loop.matrix, "iter_jsonl", return_value=[truncated]):
+                with self.assertRaisesRegex(ValueError, "Discover trajectory"):
+                    loop.DiscoverPanel(args)
             for override in (dict(regime="T"), dict(partition="selection"),
                              dict(root=dict(roots[0], partition="unopened_confirmation"))):
                 with patch.object(loop.matrix, "iter_jsonl", return_value=[dict(reference, **override)]):
@@ -1577,6 +1608,9 @@ class EngineeringScreenTests(unittest.TestCase):
         row = dict(round=0, status=entry.status.value, policy_digest=cls.digest,
                    tree_sha256=loop.tree_digest(tree), candidate_sha256=loop.tree_digest(tree),
                    support_sha256=loop._digest(support), promotion=loop._ledger(entry),
+                   parent_coupling={e.episode_id: dict(coupled_through_divergence=True, diverged=True,
+                                                       first_divergence_tick=0, coupling_failure_tick=None,
+                                                       reason="applied_divergence") for e in b0},
                    b0=b0, noncontact_failures=[], incumbent=b0, candidate=candidate)
         path = loop._write(cls.folder / "round_0.json", row)
         cls.ledger = dict(partition="discover", regimes=loop.REGIMES, timing="exogenous", library_version="v2",
@@ -1585,25 +1619,30 @@ class EngineeringScreenTests(unittest.TestCase):
                           manifest_sha256=cls.data["sha256"], b5_rescue_ids=[b0[0].episode_id],
                           tree_sha256=row["tree_sha256"], leaf_support_sha256=row["support_sha256"],
                           rounds=[dict(round=0, file=path.name, status=row["status"], sha256=loop._digest(path))])
+        for arm in ("B0", "B5"):
+            comparator = matrix._recorded_seal(arm, cls.runs[arm], cls.seals[arm])
+            cls.ledger[arm.lower() + "_seal_digest"] = comparator.digest()
         loop._write(cls.folder / "ledger.json", cls.ledger)
 
-    def rows(self, partition, *, short=False):
+    def rows(self, partition, *, short=False, include_b5=False):
         selection = partition == "selection"
         regimes = screen.loop.REGIMES if selection else screen.REGIMES
-        arms = ("B0", screen.ARM) if selection else ("B0", "B5", screen.ARM)
+        arms = ("B0", screen.ARM) if selection and not include_b5 else ("B0", "B5", screen.ARM)
         for root in matrix._partition_roots(self.data, partition):
             rid = root["root_id"]
             for regime in regimes:
                 for arm in arms:
-                    hit = arm == "B0" and regime == "E"
+                    # Short controls collide on the first post-prehistory decision.
+                    hit = short or (arm == "B0" and regime == "E")
                     timeline = dict(rear_response_delay_s=matrix.REAR_DELAYS.get(regime), rear_speed_error_mps=0.,
                                     rear_prebrake_error_mps=0., ego_brake_frame=None, rear_brake_frame=None)
                     run = dict(self.runs[arm], seed=matrix.fixtures.SEED + rid, timeline=timeline,
                                collisions=[dict(other_actor_id=7)] if hit else [])
-                    if short or regime not in ("N", "R"):
-                        run["decisions"] = run["decisions"][:1]
-                    metrics = dict(script_executed=True, completed=True, legal=True, timeout=False,
-                                   follower_tracking_ok=True)
+                    if short:
+                        run["decisions"] = run["decisions"][:71]
+                    count = len(run["decisions"])
+                    metrics = dict(script_executed=True, completed=not short, legal=True, timeout=False,
+                                   follower_tracking_ok=True, ticks=count, horizon_seconds=count * matrix.fixtures.DT)
                     yield dict(root_id=rid, root=root, mechanism=root["mechanism"], arm=arm, regime=regime,
                                timing="exogenous", status="PASS", safe=not hit, metrics=metrics, run=run,
                                seal=self.seals[arm])
@@ -1620,6 +1659,44 @@ class EngineeringScreenTests(unittest.TestCase):
                          policy_digest=self.digest, selection_cells=64, confirmation_cells=240,
                          missing_pairs=0, uncoupled_pairs=0))
 
+    def test_p1_10_screen_requires_both_comparator_seal_digests(self):
+        for field in ("b5_seal_digest", "b0_seal_digest"):
+            for value in (None, "", "z" * 64, "f" * 63):
+                with self.subTest(field=field, value=value), TemporaryDirectory() as directory:
+                    ledger = dict(self.ledger)
+                    if value is None:
+                        del ledger[field]
+                    else:
+                        ledger[field] = value
+                    screen.loop._write(Path(directory) / "ledger.json", ledger)
+                    with self.assertRaisesRegex(ValueError, field):
+                        screen.evaluate_screen(Path(directory), self.manifest, self.xmls, [], [])
+
+    def test_p1_10_selection_checks_each_present_comparator_against_discover(self):
+        rows = list(self.rows("selection", short=True, include_b5=True))
+        with patch.object(screen.matrix, "iter_jsonl", return_value=rows):
+            panels, _ = screen._partition(["selection"], self.data, "selection", self.ledger, self.digest)
+            self.assertEqual(len(panels), 64)
+            for arm in ("B0", "B5"):
+                altered = dict(self.ledger, **{arm.lower() + "_seal_digest": "0" * 64})
+                with self.subTest(arm=arm), self.assertRaisesRegex(ValueError, arm + " PolicySeal"):
+                    screen._partition(["selection"], self.data, "selection", altered, self.digest)
+
+    def test_p1_11_screen_rejects_two_tick_completed_e_and_missing_or_wrong_counts(self):
+        trial = next(row for row in self.rows("selection")
+                     if row["regime"] == "E" and row["arm"] == screen.ARM)
+        self.assertTrue(trial["metrics"]["completed"])
+        self.assertFalse(trial["run"]["collisions"])
+        for count, ticks in ((2, 2), (156, 156), (157, None), (157, 156)):
+            metrics = dict(trial["metrics"], ticks=ticks, horizon_seconds=count * matrix.fixtures.DT)
+            if ticks is None:
+                del metrics["ticks"]
+            row = dict(trial, run=dict(trial["run"], decisions=trial["run"]["decisions"][:count]),
+                       metrics=metrics)
+            with self.subTest(count=count, ticks=ticks), patch.object(screen.matrix, "iter_jsonl", return_value=[row]):
+                with self.assertRaisesRegex(ValueError, "selection trajectory"):
+                    screen.evaluate_screen(self.folder, self.manifest, self.xmls, ["selection"], [])
+
     def test_screen_rejects_missing_unbound_and_uncoupled_pairs(self):
         def load(rows, digest):
             with patch.object(screen.matrix, "iter_jsonl", return_value=rows):
@@ -1631,7 +1708,7 @@ class EngineeringScreenTests(unittest.TestCase):
                 load(rows[:-1], self.digest)
             with self.subTest(partition=partition, case="seal"), self.assertRaisesRegex(ValueError, "PolicySeal"):
                 load(rows, "0" * 64)
-            rows[0]["run"]["decisions"] = [logged_tick("B0")]
+            rows[0]["run"]["decisions"][0] = logged_tick("B0")
             with self.subTest(partition=partition, case="prefix"), self.assertRaisesRegex(ValueError, "uncoupled"):
                 load(rows, self.digest)
 
@@ -1657,7 +1734,14 @@ class EngineeringScreenTests(unittest.TestCase):
             directory.mkdir()
             argv.append(str(directory))
             budgets, scores = zip(*points)
-            screen.loop._write(directory / "ledger.json", dict(arm_name=arm, cumulative_rollouts=budgets, V_k=scores))
+            ledger = dict(self.ledger, arm_name=arm, cumulative_rollouts=budgets, V_k=scores,
+                          discover_root_ids=[0], monitor_version="predictive_v1", conditional_recovery=True,
+                          b0_b5_sha256="e" * 64, admitted_curve=points)
+            ledger.update(admitted_rounds(directory, points))
+            screen.loop._write(directory / "ledger.json", ledger)
+            full, matched = {"short": (.75, .75), "long": (.25, 0.), "exact": (5. / 9., 0.)}[arm]
+            row = report["arms"][arm]
+            row.update(AULC=row["equal_k_aulc"], AULC_admitted=full, matched_budget_aulc_admitted=matched)
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(screen.main(argv), 0)
         self.assertEqual(json.loads(output.getvalue()), report)

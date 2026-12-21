@@ -13,13 +13,19 @@ import subprocess
 def frame_times(path: Path):
     # Demux the complete file so seeking cannot move a boundary or reset the clock.
     command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-               "stream=time_base:frame=pts", "-of", "json", str(path.resolve(strict=True))]
+               "stream=time_base:frame=pts,pkt_pts", "-of", "json", str(path.resolve(strict=True))]
     result = subprocess.run(command, capture_output=True, check=True, text=True)
     if result.stderr.strip():
         raise ValueError(f"decode error for {path}: {result.stderr[:250]}")
     body = json.loads(result.stdout)
     base = Fraction(body["streams"][0]["time_base"])
-    t = tuple(float(int(f["pts"]) * base) for f in body["frames"])
+    # FFprobe 4.x reports the frame presentation timestamp as pkt_pts.
+    # Use one field for the entire stream and never substitute decode time.
+    frames = body["frames"]
+    field = "pts" if any("pts" in f for f in frames) else "pkt_pts"
+    if any(field not in f for f in frames):
+        raise ValueError(f"missing presentation time in {path}")
+    t = tuple(float(int(f[field]) * base) for f in frames)
     if not t or any(a >= b for a, b in zip(t, t[1:])):
         raise ValueError(f"missing or nonmonotone presentation times in {path}")
     return t

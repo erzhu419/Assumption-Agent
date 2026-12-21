@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from math import inf, isfinite
@@ -54,15 +54,26 @@ class SupportRegion(Support):
         Support.__post_init__(self)
 
 
+def _validate_covariance_options(covariance_mode, measurement_floor, dim):
+    if covariance_mode not in ("family_mean", "anchor"):
+        raise ValueError("invalid covariance mode")
+    if measurement_floor is not None:
+        if (not isinstance(measurement_floor, (Sequence, np.ndarray))
+                or np.ndim(measurement_floor) != 1 or len(measurement_floor) != dim
+                or not all(_finite(x) and x >= 0 for x in measurement_floor)):
+            raise ValueError("expected a finite nonnegative variance floor per dimension")
+
+
 def fit_regularized_support(
     samples: Iterable[SupportSample], *, training_roots: Iterable[str],
     min_independent_roots: int | None = None, shrinkage: float = .2, epsilon: float = 1e-6,
+    covariance_mode: str = "family_mean", measurement_floor: Sequence[float] | None = None,
 ) -> tuple[SupportRegion, ...]:
-    """Fit one region per externally frozen cluster, weighting root means equally.
+    """Fit one region per frozen cluster, giving each independent root equal mass.
 
-    Sparse cells take lambda=1 with a shared diagonal target. Pool only residuals
-    around each region's own center so separation between modes adds no variance.
-    If all regions are singletons only the epsilon floor is supported.
+    The default estimates sample covariance between root means. Anchor mode
+    estimates population covariance including each root's within-anchor spread.
+    Sparse cells pool diagonal variances about each region's own center.
     """
     if (not _finite(shrinkage) or not 0 <= shrinkage <= 1
             or not _finite(epsilon) or epsilon <= 0):
@@ -88,6 +99,9 @@ def fit_regularized_support(
         cells[key][root].append(point)
     if dim is None:
         raise ValueError("no training data")
+    _validate_covariance_options(covariance_mode, measurement_floor, dim)
+    if measurement_floor is not None:
+        floor = np.diag(np.asarray(measurement_floor, dtype=float))
     if min_independent_roots is None:
         min_independent_roots = 2 * dim
     if type(min_independent_roots) is not int or min_independent_roots < 2:
@@ -97,24 +111,35 @@ def fit_regularized_support(
     degrees = 0
     fitted = {}
     for key, roots in sorted(cells.items()):
-        means = np.array([np.mean(sorted(rows), axis=0, dtype=float)
-                          for _, rows in sorted(roots.items())])
+        groups = [sorted(rows) for _, rows in sorted(roots.items())]
+        means = np.array([np.mean(rows, axis=0, dtype=float) for rows in groups])
         center = means.mean(axis=0)
         residuals = means - center
-        pooled += (residuals ** 2).sum(axis=0)
-        degrees += len(means) - 1
-        fitted[key] = center, residuals
+        n = len(means)
+        if covariance_mode == "anchor":
+            scatter = residuals.T @ residuals
+            for rows, mean in zip(groups, means):
+                within = np.asarray(rows, dtype=float) - mean
+                scatter += within.T @ within / len(rows)
+            pooled += np.diag(scatter)
+            degrees += n
+            local = scatter / n
+        else:
+            pooled += (residuals ** 2).sum(axis=0)
+            degrees += n - 1
+            local = residuals.T @ residuals / (n - 1) if n >= min_independent_roots else None
+        fitted[key] = center, n, local
     pooled /= max(degrees, 1)
 
     regions = []
-    for key, (center, residuals) in fitted.items():
-        n = len(residuals)
+    for key, (center, n, local) in fitted.items():
         if n < min_independent_roots:
             weight, cov = 1., np.diag(pooled)
         else:
             weight = shrinkage
-            local = residuals.T @ residuals / (n - 1)
             cov = (1 - weight) * local + weight * np.diag(np.diag(local))
+        if measurement_floor is not None:
+            cov += floor
         regions.append(SupportRegion(categories[key], center, key, n, weight,
                                      cov + epsilon * np.eye(dim)))
     return tuple(regions)

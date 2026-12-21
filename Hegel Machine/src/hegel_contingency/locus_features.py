@@ -265,6 +265,7 @@ def _bound_front_snapshot(tensor, history_valid_count):
 
 
 _TRACK_DIMENSIONS = {"vehicle": (1.8, 1.5, "vehicle"), "pedestrian": (.6, 1.7, "vru"),
+                     "cyclist": (1., 1.7, "vru"),
                      "occluder": (2.5, 3.4, "heavy_occluder")}
 
 

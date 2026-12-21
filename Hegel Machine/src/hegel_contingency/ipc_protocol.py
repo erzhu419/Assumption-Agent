@@ -3,7 +3,7 @@
 Every decision carries one frame of speed (ego), front (tracks and cues),
 rear, lidar (side tracks) and route payloads. Times are episode-relative ns.
 Tracks contain gap_m (unsigned bumper gap), speed_mps and optionally
-lateral_m and kind (vehicle, occluder or pedestrian). Local y is rightward.
+lateral_m and kind (vehicle, occluder, pedestrian or cyclist). Local y is rightward.
 Cues contain kind (occluder, crossing or hazard) and score in [0, 1].
 Use make_step to bind these payloads to the five Packet records.
 
@@ -109,7 +109,7 @@ def validate_step(step, *, last_ns=-1, seen=()):
             if min(_number(track["gap_m"]), _number(track["speed_mps"])) < 0:
                 raise ValueError("negative gap or track speed")
             _number(track.get("lateral_m", 0))
-            if track.get("kind", "vehicle") not in ("vehicle", "pedestrian", "occluder"):
+            if track.get("kind", "vehicle") not in ("vehicle", "pedestrian", "cyclist", "occluder"):
                 raise ValueError("invalid track kind")
     for cue in step["front_cues"]:
         _fields(cue, ("kind", "score"))

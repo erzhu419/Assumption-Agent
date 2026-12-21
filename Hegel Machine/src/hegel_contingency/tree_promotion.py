@@ -18,6 +18,7 @@ from .contracts import _digest
 
 
 class PromotionStatus(str, Enum):
+    QUALIFIED_T0 = "QUALIFIED_T0"
     ADMITTED_FOR_DEV = "ADMITTED_FOR_DEV"
     PASSED_ENGINEERING_SCREEN = "PASSED_ENGINEERING_SCREEN"
     CERTIFIED_WITHIN_SCOPE = "CERTIFIED_WITHIN_SCOPE"
@@ -71,6 +72,7 @@ class ComparisonLedger:
     losses: frozenset[str]
     protected_harms: frozenset[str]
     d_e: float | None
+    d_er: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +91,7 @@ class DualLedgerEntry:
     c_n: float | None
     c_r: float | None
     root_ids: frozenset[str] = frozenset()
+    vs_b0_emg: ComparisonLedger | None = None
 
     @property
     def new_protected_harm(self) -> int:
@@ -111,6 +114,16 @@ class DualLedgerEntry:
     @property
     def d_e(self) -> float | None:
         return self.vs_b0.d_e
+
+    @property
+    def d_er(self) -> float | None:
+        return self.vs_b0.d_er
+
+    def balanced_safety_score(self, *, lambda_n: float = 1., lambda_r: float = 1.) -> float:
+        score = self.safety_score(lambda_n=lambda_n, lambda_r=lambda_r)
+        if self.d_er is None or score == -inf:
+            return score
+        return .5 * self.d_e + .5 * self.d_er - lambda_n * self.c_n - lambda_r * self.c_r
 
     def safety_score(self, *, lambda_n: float = 1., lambda_r: float = 1.) -> float:
         """Score against frozen B0, with no compensation for protected harms."""
@@ -168,7 +181,8 @@ def _compare(reference, candidate) -> ComparisonLedger:
                 and ref.verified and trial.verified):
             wins.add(key)
     d_e = _root_mean(candidate, lambda e: int(e.episode_id in wins) - int(e.episode_id in losses), "E")
-    return ComparisonLedger(frozenset(wins), frozenset(losses), frozenset(harms | losses), d_e)
+    d_er = _root_mean(candidate, lambda e: int(e.episode_id in wins) - int(e.episode_id in losses), "E_R")
+    return ComparisonLedger(frozenset(wins), frozenset(losses), frozenset(harms | losses), d_e, d_er)
 
 
 def frozen_b5_rescue_ids(
@@ -179,10 +193,60 @@ def frozen_b5_rescue_ids(
     return _compare(b0, _paired_index(b0, b5_outcomes)).wins
 
 
+def _b5_reference(b0, b5_rescue_ids, b5_outcomes):
+    if isinstance(b5_rescue_ids, str) or (b5_rescue_ids is None and b5_outcomes is None):
+        raise ValueError("expected B5 outcomes or frozen B5 rescue IDs")
+    supplied = None if b5_rescue_ids is None else frozenset(b5_rescue_ids)
+    if supplied is not None and any(key not in b0 or b0[key].safe for key in supplied):
+        raise ValueError("B5 rescues must be frozen B0 failures")
+    if b5_outcomes is None:
+        return supplied, True
+    b5 = _paired_index(b0, b5_outcomes)
+    rescues = _compare(b0, b5).wins
+    if supplied is not None and supplied != rescues:
+        raise ValueError("supplied rescue IDs disagree with frozen B5 outcomes")
+    return rescues, all(e.verified for e in b5.values())
+
+
+def evaluate_t0_qualification(
+    t0_outcomes: Iterable[DevEpisodeOutcome], b0_outcomes: Iterable[DevEpisodeOutcome], *,
+    b5_rescue_ids: Iterable[str] | None = None, b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    b0_emg_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    support_ok: bool, panel_complete: bool, eps_n: float = .05, eps_r: float = .05,
+) -> DualLedgerEntry:
+    """Qualify the initial guarded tree against native B0 at absolute burden limits."""
+    if type(support_ok) is not bool or type(panel_complete) is not bool:
+        raise ValueError("expected explicit support and panel checks")
+    if not _nonnegative(eps_n) or not _nonnegative(eps_r):
+        raise ValueError("invalid burden tolerances")
+    b0 = _index(b0_outcomes)
+    trial = _paired_index(b0, t0_outcomes, allow_missing=True)
+    if b5_rescue_ids is None and b5_outcomes is None:
+        b5_rescue_ids = ()
+    rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes)
+    complete = (panel_complete and b5_verified and trial.keys() == b0.keys()
+                and {"E", "N", "R"} <= {e.regime for e in b0.values()}
+                and all(e.verified for arm in (b0, trial) for e in arm.values()))
+    vs_b0 = _compare(b0, trial)
+    emergency = (_compare(_paired_index(b0, b0_emg_outcomes), trial)
+                 if b0_emg_outcomes is not None else None)
+    c_n = _root_mean(trial, lambda e: e.burden, "N")
+    c_r = _root_mean(trial, lambda e: e.burden, "R")
+    failed = tuple(name for name, bad in (
+        ("b0_protected_harm", vs_b0.protected_harms), ("c_n", c_n is None or c_n > eps_n),
+        ("c_r", c_r is None or c_r > eps_r), ("support_ok", not support_ok),
+        ("incomplete_panel", not complete)) if bad)
+    status = PromotionStatus.REJECTED if failed else PromotionStatus.QUALIFIED_T0
+    return DualLedgerEntry(status, failed, _compare(trial, trial), vs_b0, frozenset(),
+                           None, None, None, support_ok, complete, rescues, c_n, c_r,
+                           frozenset(e.root_id for e in b0.values()), emergency)
+
+
 def evaluate_dev_promotion(
     parent_outcomes: Iterable[DevEpisodeOutcome], candidate_outcomes: Iterable[DevEpisodeOutcome],
     b0_outcomes: Iterable[DevEpisodeOutcome], *, b5_rescue_ids: Iterable[str] | None = None,
     b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    b0_emg_outcomes: Iterable[DevEpisodeOutcome] | None = None,
     support_ok: bool, panel_complete: bool, eps_n: float = .05, eps_r: float = .05,
 ) -> DualLedgerEntry:
     """Evaluate one paired edit. Only development admission can be earned here.
@@ -199,19 +263,10 @@ def evaluate_dev_promotion(
     b0 = _index(b0_outcomes)
     parent = _paired_index(b0, parent_outcomes)
     candidate = _paired_index(b0, candidate_outcomes, allow_missing=True)
-    if isinstance(b5_rescue_ids, str) or (b5_rescue_ids is None and b5_outcomes is None):
-        raise ValueError("expected B5 outcomes or frozen B5 rescue IDs")
-    supplied = None if b5_rescue_ids is None else frozenset(b5_rescue_ids)
-    if supplied is not None and any(key not in b0 or b0[key].safe for key in supplied):
-        raise ValueError("B5 rescues must be frozen B0 failures")
-    if b5_outcomes is not None:
-        b5 = _paired_index(b0, b5_outcomes)
-        rescues = _compare(b0, b5).wins
-        if supplied is not None and supplied != rescues:
-            raise ValueError("supplied rescue IDs disagree with frozen B5 outcomes")
-        panel_complete = panel_complete and all(e.verified for e in b5.values())
-    else:
-        rescues = supplied
+    rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes)
+    panel_complete = panel_complete and b5_verified
+    emergency = (_compare(_paired_index(b0, b0_emg_outcomes), candidate)
+                 if b0_emg_outcomes is not None else None)
 
     vs_parent, vs_b0 = _compare(parent, candidate), _compare(b0, candidate)
     lost = _compare(b0, parent).wins - vs_b0.wins
@@ -245,7 +300,7 @@ def evaluate_dev_promotion(
     status = PromotionStatus.REJECTED if failed else PromotionStatus.ADMITTED_FOR_DEV
     return DualLedgerEntry(status, tuple(failed), vs_parent, vs_b0, lost, delta, delta_n, delta_r,
                            support_ok, panel_complete, rescues, c_n, c_r,
-                           frozenset(e.root_id for e in b0.values()))
+                           frozenset(e.root_id for e in b0.values()), emergency)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,7 +327,7 @@ def evaluate_engineering_screen(
         raise ValueError("invalid engineering screen tolerances")
     rejected = EngineeringScreenEntry(PromotionStatus.REJECTED, policy_digest)
     if (type(dev_entry) is not DualLedgerEntry
-            or dev_entry.status is not PromotionStatus.ADMITTED_FOR_DEV
+            or dev_entry.status not in (PromotionStatus.ADMITTED_FOR_DEV, PromotionStatus.QUALIFIED_T0)
             or dev_entry.failed_gates or not dev_entry.support_ok
             or not dev_entry.panel_complete or not dev_entry.root_ids):
         return rejected
@@ -363,3 +418,24 @@ def compute_aulc(checkpoints: Sequence[tuple[float, float]], *, normalize: bool 
     area = fsum((b1 - b0) * (s0 / 2 + s1 / 2)
                 for (b0, s0), (b1, s1) in zip(checkpoints, checkpoints[1:]))
     return area / checkpoints[-1][0] if normalize else area
+
+
+def compute_admitted_aulc(checkpoints: Sequence[tuple[float, float]], *,
+                          final_budget: float | None = None, normalize: bool = True) -> float:
+    """Hold each admitted score until the next decision. Native B0 earns zero before admission."""
+    if not checkpoints or type(normalize) is not bool:
+        raise ValueError("expected admitted checkpoints and a Boolean normalization flag")
+    previous, held = 0., 0.
+    intervals = []
+    for budget, score in checkpoints:
+        if not _nonnegative(budget) or budget < previous:
+            raise ValueError("expected finite nondecreasing rollout budgets")
+        if not isinstance(score, Real) or isinstance(score, bool) or not isfinite(score):
+            raise ValueError("expected a finite admitted score")
+        intervals.append((budget - previous) * held)
+        previous, held = budget, score
+    end = previous if final_budget is None else final_budget
+    if not _nonnegative(end) or end <= 0 or end < previous:
+        raise ValueError("expected positive final budget covering all admissions")
+    area = fsum([*intervals, (end - previous) * held])
+    return area / end if normalize else area

@@ -19,13 +19,14 @@ JOIN_KEYS = ("episode_uid", "attempt_uid", "family_uid", "corridor_uid", "varian
 _COMPONENTS = ("revision", "policy", "tree", "parent", "prior", "support", "feature_catalog",
                "follower_model", "source_manifest")
 _DECISION_FIELDS = (
-    "history_ready", "history_valid_count", "snapshot", "occluder_sign",
-    "node_path", "leaf_uid", "owner_leaf", "route_status", "mask",
+    "history_ready", "history_valid_count", "bound", "snapshot", "occluder_sign",
+    "node_path", "leaf_uid", "owner_leaf", "route_status", "mask", "leaf_support_state",
     "trigger_status", "w_wait_full", "rear_margin_m", "emergency_active",
+    "monitor_record", "continuation_mode", "physically_feasible",
     "diagnostic_scope", "j_base", "j_imm", "j_000", "j_025", "j_050", "vop_b0", "vop_d",
     "front_prior_score", "raw_shrinkage", "hard_stop_rear_gap_m", "rear_feasible",
     "u_base", "u_proposed", "u_selected", "u_applied", "arbitration_reason", "plan_ms",
-    "observation_digest", "controller_memory_digest", "decision_state_digest",
+    "observation_digest", "controller_memory_digest", "decision_state_digest", "settings_digest",
     "front_history_digest", "trace_digest", "guard_state", "command_guard_state", "trigger_activate",
     "trigger_reason", "selected_contract_id", "phase",
 )
@@ -64,6 +65,9 @@ def build_episode_manifest(row=None, *, attempt_uid=None, track="S", **fields):
     for key in ("mechanism", "regime", "timing", "seed", "arm", "partition", "follower_cohort",
                 "prehistory_s", "library_version", "rear_mode", "clean_projection", "action_consistent"):
         manifest[key] = _first(key, *sources)
+    for key in ("monitor_version", "conditional_recovery"):
+        if key in settings:
+            manifest[key] = settings[key]
     for component in _COMPONENTS:
         key = component + "_digest"
         manifest[key] = _first(key, *sources) or _first(component + "_sha256", *sources)
@@ -100,6 +104,12 @@ def build_episode_manifest(row=None, *, attempt_uid=None, track="S", **fields):
     return manifest
 
 
+def control_diverged(applied, base):
+    """Ignore automatic shifts and CARLA's float32 VehicleControl rounding."""
+    return (any(abs(applied[k] - base[k]) > 1e-5 for k in ("throttle", "brake", "steer"))
+            or any(applied.get(k, False) != base.get(k, False) for k in ("hand_brake", "reverse")))
+
+
 class DiagnosticAnchorTracker:
     """Track first occurrences and recovery transitions within one ordered attempt."""
 
@@ -126,7 +136,7 @@ class DiagnosticAnchorTracker:
             ("first_trigger_crossing", decision["trigger_activate"] is True),
             ("first_non_base_proposal", base is not None and proposed is not None and proposed != base),
             ("first_divergence_from_b0", b0_applied is not None and applied is not None
-             and applied != b0_applied),
+             and control_diverged(applied, b0_applied)),
             ("first_physical_veto", veto),
             ("first_emergency_brake", decision["emergency_active"] is True or
              applied is not None and applied.get("brake") == 1.),
@@ -181,14 +191,14 @@ def build_decision_sidecar(manifest, tick=None, tracker=None, *, b0_applied=None
 
 def _finite_row_value(value):
     """Encode unbounded margins and interval endpoints as JSON null."""
-    if value is None or isinstance(value, str):
+    if value is None or isinstance(value, (str, bool)):
         return value
     if isinstance(value, (list, tuple)):
         return [_finite_row_value(item) for item in value]
     return float(value) if isfinite(value) else None
 
 
-def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor):
+def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor, prior_history=()):
     """Offline supplement for a Python 3.10+ worker. Never load a prior here.
 
     The mask and j_imm cover admitted preventive contracts starting immediately.
@@ -206,7 +216,10 @@ def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor):
         raise ValueError("expected a matching worker arm")
     arm = getattr(arms, "_ALIASES", {}).get(arm, arm)
     v2 = config.get("library_version") == "v2"
-    conditioned = config.get("rear_mode") == "candidate_conditioned"
+    predictive = config.get("monitor_version") == "predictive_v1"
+    recovery = config.get("conditional_recovery", predictive)
+    conditioned = (arm == "HEGEL_TREE" or predictive or recovery
+                   or config.get("rear_mode") == "candidate_conditioned")
     monitor = (v2 or conditioned or arm == "B0_emg" or config.get("action_consistent")
                or config.get("clean_projection") or config.get("require_full_history"))
     params = TrackSConfig(**{f.name: config[f.name] for f in fields(TrackSConfig) if f.name in config})
@@ -226,9 +239,12 @@ def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor):
 
     if arm in arms._NO_REAR and not conditioned:
         scene = replace(scene, rear=None)
+    if conditioned and scene.rear and prior_history:
+        scene = replace(scene, rear=replace(scene.rear, prior_history=prior_history))
     grid = arms.GRID_V2 if v2 else GRID
     contracts = arms._LONGITUDINAL if arm in ("B4a", "B4b") else grid
-    library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward")
+    library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward",
+                                         conditional_recovery=recovery)
     library = arms._side_filtered(library, obs, ego=scene.ego) if monitor else arms._side_filtered(library, obs)
     weighted = "j_base" in receipt or arm in arms._GUARDED + arms._UNGUARDED_G6
     if weighted:

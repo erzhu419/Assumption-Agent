@@ -107,20 +107,23 @@ def iter_jsonl(path):
 _TREE_AUTHORITY_FIELDS = ("settings_digest", "authority_mode", "compiled_bytecode_digest", "leaf_support_digest")
 
 
+_control_diverged = telemetry.control_diverged
+
+
 def _tree_decision_digest(receipt):
     """Bind the worker's opaque state and the public routing evidence in the offer."""
     from hegel_contingency.receipts import canonical_digest
 
     fields = ("executor_state_digest", "tree_sha256", "node_path", "mask", "owner_leaf",
-              "selected_contract_id", "route_status", "snapshot", "occluder_sign", "history_ready",
+              "selected_contract_id", "route_status", "snapshot", "occluder_sign", "history_ready", "bound",
               "emergency_active", "j_base", "phase", "support_digest", "discover_prior_probe",
               "continuation_policy", "leaf_support_state", "raw_mask", "raw_route_status",
               "authority_path", "leaf_uid", "guard_state", "trigger_activate", "trigger_reason",
               "trigger_status") + _TREE_AUTHORITY_FIELDS
     if any(key not in receipt for key in fields):
         raise ValueError("missing tree decision evidence")
-    if "command_guard_state" in receipt:
-        fields += ("command_guard_state",)
+    fields += tuple(k for k in ("command_guard_state", "monitor_record", "continuation_mode",
+                                "physically_feasible") if k in receipt)
     return canonical_digest({key: receipt[key] for key in fields})
 
 
@@ -137,7 +140,7 @@ def _unsupported_request(receipt):
     return True
 
 
-def _trace(decisions, arm, prior_sha256=None, tree_sha256=None):
+def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
@@ -156,6 +159,12 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None):
             raise ValueError("logged observation disagrees with worker receipt")
         if "prior_sha256" not in final or final["prior_sha256"] != prior_sha256:
             raise ValueError("feedback prior disagrees with worker reset")
+        if arm != "B0":
+            if settings_digest is None:
+                settings_digest = final.get("settings_digest")
+            if (not isinstance(settings_digest, str) or not re.fullmatch("[0-9a-f]{64}", settings_digest)
+                    or final.get("settings_digest") != settings_digest):
+                raise ValueError(arm + " receipt settings_digest missing or inconsistent with worker reset")
         if arm == "HEGEL_TREE":
             if tree_sha256 is not None and final.get("tree_sha256") != tree_sha256:
                 raise ValueError("feedback tree disagrees with worker reset")
@@ -180,6 +189,8 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None):
             raise ValueError("command guard disagrees with policy guard")
         receipt = CommandReceipt(*controls, final["arbitration_reason"], command_guard, final["trace_digest"])
         bindings = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256")}
+        if arm != "B0":
+            bindings["settings_digest"] = settings_digest
         # Before actuation the worker provisionally records the selected command.
         offer = replace(receipt, u_applied=receipt.u_selected, trace_digest=tick["offered_trace"])
         try:
@@ -195,22 +206,29 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None):
 
 
 def _couple(base, trial):
-    from hegel_contingency.contracts import first_applied_divergence
-    from hegel_contingency.receipts import EpisodeCouplingOutcome, analyze_applied_divergence
+    """Check observations through the first physical change in CARLA actuation."""
+    from hegel_contingency.receipts import EpisodeCouplingOutcome
 
     left, right = base["trace"], trial.pop("trace")
-    try:
-        tick = first_applied_divergence([r.as_tick() for r in left], [r.as_tick() for r in right])
-    except ValueError:
-        return analyze_applied_divergence(left, right)  # locate the failed prefix tick
-    if tick is not None:
-        return EpisodeCouplingOutcome(True, True, tick, None, "applied_divergence")
+    if not left and not right:
+        raise ValueError("empty traces")
+    for tick, (a, b) in enumerate(zip(left, right)):
+        if a.observation != b.observation:
+            return EpisodeCouplingOutcome(False, False, None, tick, "observation_mismatch")
+        if _control_diverged(asdict(a.receipt.u_applied), asdict(b.receipt.u_applied)):
+            return EpisodeCouplingOutcome(True, True, tick, None, "applied_divergence")
+    if len(left) != len(right):
+        return EpisodeCouplingOutcome(False, False, None, min(len(left), len(right)), "unmatched_end")
     if base["safe"] != trial["safe"] or base["contacts"] != trial["contacts"]:
         return EpisodeCouplingOutcome(False, False, None, len(left), "outcome_mismatch")
     return EpisodeCouplingOutcome(True, False, None, None, "no_divergence")
 
 
 def _recorded_seal(arm, run, manifest):
+    from hegel_contingency.contingency_arms import (
+        TreeAuthority, UnifiedContingencyExecutor, bind_comparator_policy_seal,
+    )
+    from hegel_contingency.receipts import canonical_digest
     from hegel_contingency.seal import PARTS, PolicySeal
 
     config = dict(run["config"])
@@ -245,19 +263,33 @@ def _recorded_seal(arm, run, manifest):
     components = tuple((part, hashlib.sha256(encode_msg(
         dict(part=part, manifest=manifest)).encode()).hexdigest()) for part in PARTS)
     seal = PolicySeal("S", manifest["code_commit"], components)
+    if arm == "B0":
+        return seal
+    # Reapply the worker's defaults without depending on the collector's local
+    # paths. Restore only the file identities recorded by the worker and seal.
+    options = {k: v for k, v in run["config"].items()
+               if k not in ("tree_json_path", "leaf_support_path", "leaf_support", "prior_model_path")}
+    expected = dict(UnifiedContingencyExecutor.from_reset_config(options).settings,
+                    prior_sha256=run["prior_sha256"])
     if arm == "HEGEL_TREE":
-        from hegel_contingency.contingency_arms import TreeAuthority
-
         if any(key not in run for key in _TREE_AUTHORITY_FIELDS):
             raise ValueError("missing worker tree authority")
         authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS})
         probe = config.get("discover_prior_probe", False)
         if ((authority.authority_mode == "DISCOVER_PRIOR_PROBE") is not probe
                 or (authority.compiled_bytecode_digest is not None) != bool(tree)
-                or (authority.leaf_support_digest is not None) != bool(support or config.get("leaf_support"))):
+                or (authority.leaf_support_digest is not None) != bool(support or config.get("leaf_support"))
+                or config.get("leaf_support") is not None
+                and canonical_digest(config["leaf_support"]) != authority.leaf_support_digest):
             raise ValueError("worker tree authority disagrees with policy manifest")
-        seal = authority.bind_policy_seal(seal)
-    return seal
+        expected.update(tree_sha256=config.get("tree_sha256"), tree_file_sha256=config.get("tree_file_sha256"),
+                        compiled_bytecode_digest=authority.compiled_bytecode_digest,
+                        leaf_support_digest=authority.leaf_support_digest)
+    if run.get("settings_digest") != canonical_digest(expected):
+        raise ValueError(arm + " worker settings_digest disagrees with policy manifest")
+    if arm == "HEGEL_TREE":
+        return authority.bind_policy_seal(seal)
+    return bind_comparator_policy_seal(seal, run["settings_digest"])
 
 
 def _benign_burden(base, trial):
@@ -332,7 +364,8 @@ def _load_panels(paths, *, raw_harms=None, on_row=None):
                                       family_uid=row["root"].get("family_uid", root),
                                       crossed="variant_uid" in row["root"],
                                       rescue_eligible=bool(contacts and executed and tracking),
-                                      trace=_trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256")))
+                                      trace=_trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256"),
+                                                   settings_digest=run.get("settings_digest")))
             if regime in ("N", "R"):
                 trial["motion"] = telemetry.reference_motion(run)
             if arm == "Bforward":
@@ -819,45 +852,38 @@ def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_
 class _TreeRouter:
     """Worker-side routing only. Leave trigger, actuator and ownership checks intact."""
 
-    def __init__(self, executor, support, policy, anchor):
-        from hegel_contingency import tree_compile, tree_runtime, tree_schema
-        from hegel_contingency.guard import RegularizedKnowledgeGuard, SupportRegion
+    def __init__(self, executor, support, policy, anchor, continuation_leaf_path=None):
+        from hegel_contingency import tree_compile, tree_guard, tree_runtime
 
         self.runtime = tree_runtime
         self.quantize_snapshot = tree_runtime.quantize_snapshot
         self.policy, self.anchor = policy, anchor
+        self.continuation_leaf_path = continuation_leaf_path
+        self.intervened = False
         self.branch = self.raw = self.active = self.state = None
         self.guards = None
         if policy is not None:
             if type(anchor) is not int or anchor < 0:
                 raise ValueError("invalid continuation anchor")
+            if continuation_leaf_path is not None and continuation_leaf_path not in executor.tree.compiled.leaf_paths:
+                raise ValueError("unknown continuation leaf")
             action = bank.continuation_action(policy, executor.library_version)
             self.branch = tree_compile.compile_tree(
                 dict(schema="hegel-tree/1", root=dict(leaf=action)), library_version=executor.library_version)
         if support is not None:
-            if (support["tree_sha256"] != executor.tree_sha256
-                    or support["compiled_bytecode_digest"] != executor.compiled_bytecode_digest
-                    or not set(support["leaves"]).issubset(executor.tree.compiled.leaf_paths)):
-                raise ValueError("leaf support belongs to a different tree")
-            self.guards = {}
-            for path, entry in support["leaves"].items():
-                if entry["status"] != "ACTIVE_ELIGIBLE":
-                    continue
-                dims = tuple(entry["dimensions"])
-                if (entry.get("eligible") is not True
-                        or entry.get("n_families") != entry["n_independent_roots"]
-                        or entry.get("n_towns") != entry["n_distinct_towns"]
-                        or not set(dims).issubset(tree_schema.CUTS) or entry["n_independent_roots"] < 4
-                        or entry["n_distinct_towns"] < 2 or entry["category"] != ["tree"]):
-                    raise ValueError("invalid active leaf support")
-                region = SupportRegion(("tree",), entry["center"], path or "root",
-                                       entry["n_independent_roots"], entry["shrinkage"], entry["covariance"])
-                self.guards[path] = RegularizedKnowledgeGuard(dims, (region,))
+            self.guards = tree_guard.load_leaf_guards(executor.tree.compiled, support)
 
     def route(self, compiled, obs, sign):
         self.state = None
         result = self.runtime.route(compiled, obs, sign)
-        if self.branch is not None and self.tick >= self.anchor and result.status != "UNKNOWN":
+        if self.branch is not None and self.tick == self.anchor:
+            if self.continuation_leaf_path is None:
+                self.continuation_leaf_path = result.path
+            if result.path != self.continuation_leaf_path or result.status == "UNKNOWN":
+                raise ValueError("continuation anchor did not reach the requested leaf")
+        self.intervened = (self.branch is not None and self.tick >= self.anchor
+                           and result.path == self.continuation_leaf_path and result.status != "UNKNOWN")
+        if self.intervened:
             # Substitute the request, preserving the incumbent path, its
             # calibrated support, and any maneuver already in progress.
             action = self.runtime.route(self.branch, obs, sign)
@@ -865,14 +891,8 @@ class _TreeRouter:
                              gamma_b_bp=action.gamma_b_bp, gamma_d_bp=action.gamma_d_bp)
         self.raw = result
         if self.guards is not None:
-            guard = self.guards.get(result.path)
-            self.state = "OUT"
-            if guard and result.status != "UNKNOWN":
-                self.state, self.active, _ = guard.assess(("tree",), obs, self.active)
-            else:
-                self.active = None
-            if result.status == "REQUEST" and self.state != "ACTIVE":
-                return replace(result, mask=0, status="UNSUPPORTED_LEAF_PASS")
+            from hegel_contingency.tree_guard import assess_leaf_guard
+            result, self.state, self.active = assess_leaf_guard(self.guards, result, obs, self.active)
         return result
 
 
@@ -889,6 +909,7 @@ def _tree_worker():
                 self.probe = config.get("discover_prior_probe", False)
                 policy = config.pop("continuation_policy", None)
                 anchor = config.pop("continuation_anchor", None)
+                target = config.pop("continuation_leaf_path", None)
                 if (config.get("arm") != "HEGEL_TREE" or type(self.probe) is not bool
                         or (support_path or policy) and not config.get("tree_json_path")):
                     raise ValueError("expected a configured tree for support or continuations")
@@ -902,7 +923,9 @@ def _tree_worker():
                     self.support_digest = hashlib.sha256(data).hexdigest()
                     config["leaf_support"] = decode_msg(data)
                 ack = super().handle(dict(message, config=config))
-                self.router = _TreeRouter(self.executor, config.get("leaf_support"), policy, anchor)
+                # The unified executor owns guard hysteresis. Substitute the
+                # branch first, then assess its request exactly once there.
+                self.router = _TreeRouter(self.executor, None, policy, anchor, target)
                 if self.executor.tree:
                     self.executor.tree.runtime = self.router
                 return dict(ack, support_digest=self.support_digest, settings_digest=self.executor.settings_digest)
@@ -917,9 +940,9 @@ def _tree_worker():
                          snapshot=e.snapshot, occluder_sign=e._sign,
                          raw_mask=router.raw.mask if router.raw else e.mask,
                          raw_route_status=router.raw.status if router.raw else e.route_status,
-                         leaf_support_state=router.state, support_digest=self.support_digest,
+                         support_digest=self.support_digest,
                          discover_prior_probe=self.probe, continuation_policy=(
-                             router.policy if router.branch and router.tick >= router.anchor else None))
+                             router.policy if router.intervened else None))
             reply["decision_state_digest"] = _tree_decision_digest(reply)
             if self.pending is not None:
                 # Feedback binds _offered_trace to the applied control and next memory.
@@ -1053,6 +1076,21 @@ class _BranchEpisode(_Episode):
         return final
 
 
+def _ego_station(route_points, start_m):
+    """Locate the ego by 3-D arc length from the fixture's station zero."""
+    idx = min(9, len(route_points) - 1)
+    remaining = start_m
+    while remaining > 0.:
+        fixtures.check(idx + 1 < len(route_points), "ego station outside sampled route")
+        a, b = route_points[idx], route_points[idx + 1]
+        length = math.dist(a, b)
+        if remaining < length:
+            return idx, tuple(u + (v - u) * remaining / length for u, v in zip(a, b))
+        remaining -= length
+        idx += 1
+    return idx, route_points[idx]
+
+
 @contextmanager
 def _episode(api, client, world, args, root, run, transparent_cache=None):
     _idle(world)
@@ -1077,6 +1115,9 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     # spectator_as_ego=True and 650 m radius (covering the entire 175 m corridor
     # without ever toggling spectator_as_ego or unloading tiles between episodes).
     route_points = samples("route")
+    ego_idx, (x, y, z) = _ego_station(route_points, run["start_m"])
+    ego_spawn_transform = api.Transform(api.Location(x=x, y=y, z=z + .25),
+                                        path[ego_idx].transform.rotation)
     empty_ray_origin = (0., 0.)
     key = (root["town"], root.get("corridor_uid", root.get("root_id")))
     if route_points:
@@ -1109,10 +1150,6 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
             mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
             start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
             end_loc = api.Location(x=float(ex), y=float(ey), z=float(ez) + 2.)
-            pos = 9. + run["start_m"] / 5.
-            idx = min(int(pos), len(route_points) - 1)
-            a, b = route_points[idx], route_points[min(idx + 1, len(route_points) - 1)]
-            x, y, z = (u + (pos - idx) * (v - u) for u, v in zip(a, b))
             ego_loc = api.Location(x=x, y=y, z=z + 2.)
             for _ in range(240):
                 ground_ready = all(world.ground_projection(loc, 10.) is not None
@@ -1145,6 +1182,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     run["verified_transparent_triggers"] = triggers
     harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
                               sign=root["sign"], transparent_triggers=triggers,
+                              ego_spawn_transform=ego_spawn_transform,
                               ray_origin=empty_ray_origin)
     previous = world.get_settings()
     settings = world.get_settings()
@@ -1484,6 +1522,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     e._rear_samples = rear_samples
     tracking = _follower_tracking_ok(regime, timeline)
     return dict(script_executed=executed, legal=legal, completed=completed and tracking,
+                ticks=i + 1, horizon_seconds=(i + 1) * dt,
                 follower_tracking_ok=tracking,
                 timeout=not completed and i == max_ticks - 1, progress_m=position - e.run["origin_m"],
                 min_rear_gap_m=min(rear_gaps, default=None),
@@ -1587,12 +1626,21 @@ SIDECARS = ("episode_manifest.jsonl", "decision_sidecar.jsonl", "outcome_sidecar
 
 
 def _bank_diagnostics(request):
+    from hegel_contingency.contingency_arms import _record_rear_sample
+    from hegel_contingency.track_s import DT, TrackSConfig, TrackSObservation
+
+    config = request["config"]
+    max_delay = config.get("follower_delay_s", TrackSConfig().follower_delay_s) + .3
+    history = deque(maxlen=round(max_delay / DT))
     previous = None
     for entry in request["ticks"]:
         step = entry["observation"]
+        # Include non-anchor ticks in the same fresh rear history as the worker.
+        prior = _record_rear_sample(history, TrackSObservation.from_step(step),
+                                    previous["decision_ns"] if previous else None)
         if entry["replay"]:
-            yield telemetry.bank_diagnostics(step, previous, entry["receipt"], config=request["config"],
-                                             is_anchor=entry["anchor"])
+            yield telemetry.bank_diagnostics(step, previous, entry["receipt"], config=config,
+                                             is_anchor=entry["anchor"], prior_history=prior)
         else:
             yield {}
         previous = step
@@ -1665,10 +1713,22 @@ def _policy_config(args, arm):
     # Omit default options on old arms so v1 workers still accept the reset.
     if arm in V4_ARMS or version != "v1":
         config["library_version"] = version
+    if arm != "B0":
+        monitor = getattr(args, "monitor_version", None)
+        if monitor is None:
+            v4 = version == "v2" and arm in ("HEGEL_TREE", "B0_emg", "B5", "G6", "Bforward")
+            monitor = "predictive_v1" if v4 else "legacy_v0"
+        recovery = getattr(args, "conditional_recovery", None)
+        if recovery is None:
+            recovery = monitor == "predictive_v1"
+        if arm in V4_ARMS or version == "v2" or monitor != "legacy_v0" or recovery:
+            config.update(monitor_version=monitor, conditional_recovery=recovery)
     for key, default in (("rear_mode", "hard_stop_legacy"), ("clean_projection", False)):
         value = getattr(args, key)
         if arm in V4_ARMS or value != default:
             config[key] = value
+    if config.get("monitor_version") == "predictive_v1" or config.get("conditional_recovery"):
+        config["rear_mode"] = "candidate_conditioned"
     if arm == "G6" and args.action_consistent:
         config["action_consistent"] = True
     if arm == "HEGEL_TREE":
@@ -1754,6 +1814,41 @@ def _continuation_outcome(safe, metrics, collisions, *, anchor_receipt=None):
     return dict(status=bank.FEASIBLE, loss=float(not safe), acceptable=safe)
 
 
+def _branch_policy_at(receipt, i, anchor, target, policy):
+    if i >= anchor and receipt["node_path"] == target and receipt["raw_route_status"] != "UNKNOWN":
+        return policy
+    return None
+
+
+def _continuation_telemetry(branch, anchor, target, outcome):
+    """Measure executed response from the anchor, including subsequent monitor interventions.
+
+    Divergence compares applied control to the causal base on the same tick.
+    Report peak speed reduction and signed peak lane displacement from anchor.
+    """
+    ticks = branch[anchor:]
+    receipts = [tick["receipt"] for tick in ticks]
+    first = receipts[0]
+    observations = [tick["observation"]["ego"] for tick in ticks]
+    ego = observations[0]
+    divergence = next((i for i, r in enumerate(receipts, anchor)
+                       if _control_diverged(r["u_applied"], r["u_base"])), None)
+    selected = first["selected_contract_id"] is not None and first["owner_leaf"] == target
+    handback = next((i for i, r in enumerate(receipts) if r["phase"] == "BASE"), None)
+    recovered = (selected and handback is not None
+                 and any(r["phase"] == "RECOVERING" for r in receipts[:handback])
+                 and all(r["phase"] != "PHYSICAL_FALLBACK" for r in receipts[:handback]))
+    return dict(continuation_leaf_path=target, requested=first["raw_route_status"] == "REQUEST",
+                support_admitted=first["leaf_support_state"] == "ACTIVE" and not _unsupported_request(first),
+                trigger_passed=first["trigger_activate"], physically_feasible=first.get("physically_feasible"),
+                selected=selected, first_applied_divergence=divergence,
+                actual_delta_v=ego["speed_mps"] - min(e["speed_mps"] for e in observations),
+                actual_lateral_displacement=max((e["lateral_offset_m"] - ego["lateral_offset_m"]
+                                                 for e in observations), key=abs),
+                monitor_override=any(r["emergency_active"] for r in receipts),
+                recovery_completed=recovered, outcome=outcome)
+
+
 def _verify_incumbent(trace, settings, worker_python):
     if any(d["receipt"].get("continuation_policy") is not None
            or d["receipt"].get("support_digest") != settings.get("leaf_support_sha256")
@@ -1790,6 +1885,18 @@ def _run_continuations(args):
     partition = _partition_roots(manifest, "discover")
     roots = {partition[i]["root_id"]: partition[i]
              for i in parse_roots(args.roots or ":", len(partition))}
+    # A replay without an explicit monitor option inherits the incumbent.
+    if args.monitor_version is None:
+        versions = set()
+        for request in requests:
+            trace = request["anchor_trace_decisions"]
+            if not trace:
+                raise ValueError("missing incumbent anchor")
+            monitor = trace[0]["receipt"].get("monitor_record") or {}
+            versions.add(monitor.get("monitor_version", "legacy_v0"))
+        if len(versions) != 1:
+            raise ValueError("mixed incumbent monitor versions")
+        args.monitor_version = versions.pop()
     config = _policy_config(args, "HEGEL_TREE")
     settings = policy_seal("HEGEL_TREE", config)["settings"]
     version = config["library_version"]
@@ -1808,6 +1915,9 @@ def _run_continuations(args):
                 or len(set(selected)) != len(selected)):
             raise ValueError("invalid Discover anchor, incumbent or continuation bank")
         _verify_incumbent(trace[:tick + 1], settings, args.worker_python)
+        target = trace[tick]["receipt"]["node_path"]
+        if request.get("continuation_leaf_path", target) != target:
+            raise ValueError("continuation target disagrees with anchor")
         jobs[world_id] = (roots[rid], request["regime"], request["timing"], tick, trace, selected)
 
     output = args.continuation_out_jsonl
@@ -1822,8 +1932,10 @@ def _run_continuations(args):
                 current_town = root["town"]
                 world = _load_town(client, current_town, fresh=True)
             expected_t0 = encode_msg(trace[0]["observation"])
+            target = trace[tick]["receipt"]["node_path"]
             for policy in selected:
-                branch_config = dict(config, continuation_policy=policy, continuation_anchor=tick)
+                branch_config = dict(config, continuation_policy=policy, continuation_anchor=tick,
+                                     continuation_leaf_path=target)
                 for retries in range(MAX_T0_RETRIES):
                     run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
                                    versions, manifest["sha256"])
@@ -1845,7 +1957,9 @@ def _run_continuations(args):
                         != trace[tick]["receipt"]["observation_digest"]
                         or any(branch[tick]["receipt"][k] != trace[tick]["receipt"][k]
                                for k in _TREE_AUTHORITY_FIELDS)
-                        or any(d["receipt"].get("continuation_policy") != (policy if i >= tick else None)
+                        or branch[tick]["receipt"]["continuation_policy"] != policy
+                        or any(d["receipt"].get("continuation_policy") !=
+                               _branch_policy_at(d["receipt"], i, tick, target, policy)
                                for i, d in enumerate(branch))):
                     raise ValueError("branch did not reach the requested decision on the same observation")
                 outcome = _continuation_outcome(safe, metrics, run["collisions"],
@@ -1858,7 +1972,8 @@ def _run_continuations(args):
                            source_manifest_digest=manifest["sha256"], tree_sha256=run["tree_sha256"],
                            safe=safe, metrics=metrics, collisions=run["collisions"], actors=run["actors"],
                            versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort,
-                           physx_t0_retries=run["physx_t0_retries"])
+                           physx_t0_retries=run["physx_t0_retries"],
+                           **_continuation_telemetry(branch, tick, target, outcome))
                 stream.write(encode_msg(row))
                 stream.flush()
 
@@ -1985,6 +2100,12 @@ def main(argv=None):
     parser.add_argument("--continuation-out-jsonl", type=Path)
     parser.add_argument("--library-version", choices=("v1", "v2"),
                         help="pin the action library (default: inherit tree tag, otherwise v1)")
+    parser.add_argument("--monitor-version", choices=("legacy_v0", "predictive_v1"),
+                        help="use predictive_v1 by default for V2 tree and comparator runs")
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")
+    recovery.add_argument("--no-conditional-recovery", dest="conditional_recovery", action="store_false")
+    parser.set_defaults(conditional_recovery=None)
     parser.add_argument("--rear-mode", choices=("hard_stop_legacy", "candidate_conditioned"),
                         default="hard_stop_legacy")
     parser.add_argument("--clean-projection", action="store_true")
