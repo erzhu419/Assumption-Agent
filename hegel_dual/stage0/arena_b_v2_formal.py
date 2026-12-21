@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
 from itertools import islice, product
-from math import gcd, lcm
+from math import gcd
 from pathlib import Path
 
 from ..core.engine import _live
@@ -1037,18 +1037,40 @@ def _nat_test(op, left, right, imports):
     return _kernel_equal(f"Nat.{op} ({left}) ({right})", "true", imports)
 
 
+_MAX_EXACT_NAT = 1 << 4096
+
+
+def _bounded_nat_mul(a, b):
+    return a * b if not b or a <= _MAX_EXACT_NAT // b else None
+
+
+def _bounded_nat_pow(base, exponent):
+    if exponent == 0:
+        return 1
+    if base < 2:
+        return base
+    if exponent >= _MAX_EXACT_NAT.bit_length():
+        return None
+    # Check each product before allocating it, including the final odd factor.
+    half = _bounded_nat_pow(base, exponent // 2)
+    if half is None:
+        return None
+    square = _bounded_nat_mul(half, half)
+    return square if square is None or exponent % 2 == 0 else _bounded_nat_mul(square, base)
+
+
 _NAT_CALCULATIONS = {
-    "<NAT_ADD>": lambda a, b: a + b,
+    "<NAT_ADD>": lambda a, b: a + b if a <= _MAX_EXACT_NAT - b else None,
     "<NAT_SUB>": lambda a, b: max(a - b, 0),
-    "<NAT_MUL>": lambda a, b: a * b,
+    "<NAT_MUL>": _bounded_nat_mul,
     "<NAT_DIV>": lambda a, b: a // b if b else 0,
     "<NAT_MOD>": lambda a, b: a % b if b else a,
-    "<NAT_POW>": lambda a, b: a ** b if max(1, a.bit_length()) * b <= 4096 else None,
+    "<NAT_POW>": _bounded_nat_pow,
     "<NAT_MAX>": max,
     "<NAT_MIN>": min,
     "<NAT_GCD>": gcd,
-    "<NAT_LCM>": lcm,
-    "<NAT_SHL>": lambda a, b: a << b if a.bit_length() + b <= 4096 else None,
+    "<NAT_LCM>": lambda a, b: _bounded_nat_mul(a // gcd(a, b), b) if a and b else 0,
+    "<NAT_SHL>": lambda a, b: a << b if a <= (_MAX_EXACT_NAT >> b) else None,
     "<NAT_SHR>": lambda a, b: a >> b if b <= 4096 else 0,
     "<NAT_AND>": lambda a, b: a & b,
     "<NAT_OR>": lambda a, b: a | b,
@@ -1061,20 +1083,26 @@ def _nat_candidate(src):
     head, *args = _split(_strip(src))
     name = head.removeprefix("@").removeprefix("_root_.")
     if name == "nat_lit":
-        return int(args[0])
+        if len(args[0]) > 1234:  # Decimal digits of _MAX_EXACT_NAT.
+            return None
+        value = int(args[0])
+        return value if 0 <= value <= _MAX_EXACT_NAT else None
     if name == "Nat.zero":
         return 0
     if name == "OfNat.ofNat" and len(args) == 3 and args[0] == "_root_.Nat":
         return _nat_candidate(args[1])
     if name in ("Nat.succ", "Nat.pred") and len(args) == 1:
         if (value := _nat_candidate(args[0])) is not None:
-            return value + 1 if name == "Nat.succ" else max(0, value - 1)
+            if name == "Nat.succ":
+                return value + 1 if value < _MAX_EXACT_NAT else None
+            return max(0, value - 1)
     if name in _NAT_BINARY:
         arity, op = _NAT_BINARY[name]
         if len(args) == arity:
             a, b = map(_nat_candidate, args[-2:])
             if a is not None and b is not None:
-                return _NAT_CALCULATIONS[op](a, b)
+                value = _NAT_CALCULATIONS[op](a, b)
+                return value if value is not None and 0 <= value <= _MAX_EXACT_NAT else None
     return None
 
 
@@ -1082,15 +1110,19 @@ def _nat_candidate(src):
 def _verified_nat_value(src, imports):
     """Only the kernel can establish a captured value, including after search."""
     candidate = _nat_candidate(src)
-    if candidate is not None and _nat_test("beq", src, str(candidate), imports):
+    if (candidate is not None and 0 <= candidate <= _MAX_EXACT_NAT
+            and _nat_test("beq", src, str(candidate), imports)):
         return candidate
 
     # Squaring the upper bound reaches 2^4096 in 13 probes, even for opaque terms.
     lo, hi = 0, 2
     while not _nat_test("ble", src, str(hi), imports):
-        if hi == 1 << 4096:
+        if hi == _MAX_EXACT_NAT:
             return None
         lo, hi = hi + 1, hi * hi
+    # A larger intermediate can reduce to the exact ceiling, e.g. (1 <<< 4097) / 2.
+    if hi == _MAX_EXACT_NAT and _nat_test("beq", src, str(hi), imports):
+        return hi
     while lo < hi:
         mid = (lo + hi) // 2
         if _nat_test("ble", src, str(mid), imports):

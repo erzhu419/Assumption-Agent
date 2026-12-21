@@ -3126,6 +3126,9 @@ def _inspected_cut_runs(tmp_path, monkeypatch, v2_kernel, source, comparisons):
 
 _FUNCTION_TWO = "id (Function.const Nat Nat.add 0) 1 1"
 _LARGE_NAT_CUTS = ("2147483648", "1 <<< 31", "Nat.shiftLeft 1 31", "2 ^ 31")
+_NAT_BOUNDARY_CUTS = ("2 ^ 4096", "1 <<< 4096", "(1 <<< 4097) / 2")
+_NAT_OVERFLOW_CUTS = ("1 <<< 4097", "(1 <<< 4095) * 4")
+_NAT_PRODUCT_CUTS = (" * ".join(["(1 <<< 4000)"] * 4), "1 <<< 16000")
 
 
 def _nat_operand(term):
@@ -3138,7 +3141,10 @@ def _nat_operand(term):
         "(x - 1) + 1 = ({})", "Nat.ble ((x - 1) + 1) ({}) = true",
         "List.map (Nat.add ({})) [x] = []", "List.map (Nat.ble ({})) [x] = []")),
     *((tuple(f"List.map (Nat.{op} ({cut})) [x] = []" for cut in cuts), credits)
-      for op in ("add", "ble") for cuts, credits in ((_LARGE_NAT_CUTS, 1), (("2 ^ 31", "2 ^ 31 + 1"), 2))),
+      for op in ("add", "ble") for cuts, credits in (
+          (_LARGE_NAT_CUTS, 1), (("2 ^ 31", "2 ^ 31 + 1"), 2),
+          (_NAT_OVERFLOW_CUTS, 1), (_NAT_PRODUCT_CUTS, 1), (_NAT_BOUNDARY_CUTS, 1),
+          (("2 ^ 4096", "2 ^ 4096 - 1"), 2), (("2 ^ 4096", "1 <<< 4097"), 2))),
     (("(x - 1) + 1 = 2", "(x - 1) + 1 = id Nat.add 1 1"), 1),
     (("Nat.ble ((x - 1) + 1) 2 = true", "Nat.ble ((x - 1) + 1) (id Nat.add 1 1) = true"), 1),
     *(((f"List.map (Nat.{op} 2) [x] = []",
@@ -3311,6 +3317,42 @@ def test_v2_polymorphic_result_can_supply_more_binders(v2_kernel):
     assert formal._nat_positions(signature, args[:2]) == (set(), formal._PARTIAL_APPLICATION)
     assert formal._nat_positions(signature, args[:3]) == ({2}, formal._PARTIAL_APPLICATION)
     assert formal._nat_positions(signature, args) == ({2, 3}, True)
+
+
+def test_v2_nat_candidate_guards_before_decimal_conversion():
+    limit = 1 << 4096
+    assert formal._nat_candidate(f"(nat_lit {'9' * 5000})") is None
+    assert formal._nat_candidate(f"(nat_lit {limit + 1})") is None
+    assert formal._nat_candidate(f"(nat_lit {limit})") == limit
+    assert formal._nat_candidate(f"(Nat.succ (nat_lit {limit}))") is None
+    assert formal._nat_candidate(f"(Nat.succ (nat_lit {limit - 1}))") == limit
+
+
+def test_v2_growing_nat_calculations_respect_the_inclusive_bound():
+    limit = 1 << 4096
+    for op, exact, overflow in (
+        ("ADD", (limit - 1, 1), (limit, 1)),
+        ("MUL", (limit // 2, 2), (limit // 2, 4)),
+        ("LCM", (limit, limit), (limit, 3)),
+        ("POW", (2, 4096), (2, 4097)),
+        ("SHL", (1, 4096), (1, 4097)),
+    ):
+        calculate = formal._NAT_CALCULATIONS[f"<NAT_{op}>"]
+        assert calculate(*exact) == limit
+        assert calculate(*overflow) is None
+
+
+def test_v2_captured_nat_exact_bound_and_oversized_intermediates(v2_kernel):
+    limit = 1 << 4096
+    for cut in (*_NAT_OVERFLOW_CUTS, *_NAT_PRODUCT_CUTS):
+        expr = _nat_operand(cut)
+        assert formal._nat_candidate(formal._scalar_source(expr)) is None
+        assert formal._canonical_partial(expr, _B_IMPORTS, nat_arg=True) == "<NAT_CONST>"
+    for cut in _NAT_BOUNDARY_CUTS:
+        expr = _nat_operand(cut)
+        assert formal._canonical_partial(expr, _B_IMPORTS, nat_arg=True) == ("<NAT_VAL>", limit)
+    below = _nat_operand("2 ^ 4096 - 1")
+    assert formal._canonical_partial(below, _B_IMPORTS, nat_arg=True) == ("<NAT_VAL>", limit - 1)
 
 
 def test_v2_captured_nat_values_require_kernel_confirmation(v2_kernel):
