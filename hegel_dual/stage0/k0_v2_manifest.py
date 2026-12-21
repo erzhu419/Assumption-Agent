@@ -337,42 +337,55 @@ def _document(path, expected):
 
 
 class _VisibleText(HTMLParser):
-    """Preserve code blocks and optionally separate adjacent inline elements."""
+    """Keep inline text contiguous and record where markup can start a directive."""
 
     _blocks = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr",
                "td", "th", "ul", "ol", "table", "thead", "tbody", "tfoot", "caption", "section",
                "article", "header", "footer", "nav", "aside", "main", "dl", "dt", "dd", "details",
-               "summary", "figure", "figcaption", "address", "fieldset", "legend", "form", "hr"}
-    _inline = {"a", "code", "span", "b", "strong", "i", "em", "del", "s", "u", "mark", "small",
-               "sub", "sup", "kbd", "samp", "var", "q", "cite", "abbr", "time", "label"}
+               "summary", "figure", "figcaption", "address", "fieldset", "legend", "form", "hr",
+               "dialog", "menu", "hgroup", "search", "center", "dir"}
+    _hidden = {"script", "style", "template", "head"}
+    _pre_inline = {"a", "span", "b", "strong", "i", "em", "del", "s", "u", "mark", "ins"}
 
-    def __init__(self, *, separate_inline=False):
+    def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
-        self.separate_inline = separate_inline
+        self.length = 0
+        self.inline_boundaries: set[int] = set()
         self.pre = False
         self.hidden = None
 
+    def _append(self, data):
+        self.parts.append(data)
+        self.length += len(data)
+
     def _boundary(self):
         if self.parts and not self.parts[-1].endswith("\n"):
-            self.parts.append("\n")
+            self._append("\n")
+
+    def _inline_boundary(self, tag):
+        # CommonMark wraps fenced code in <pre><code> without a visible break.
+        if not self.pre or tag in self._pre_inline:
+            self.inline_boundaries.add(self.length)
 
     def handle_starttag(self, tag, attrs):
         if self.hidden:
             return
-        if tag in ("script", "style", "template", "head"):
+        if tag in self._hidden:
             self.hidden = tag
         elif tag in self._blocks:
             self._boundary()
             if tag == "pre":
                 self.pre = True
         elif tag == "br":
-            self.parts.append("\n")
-        elif self.separate_inline and not self.pre and tag in self._inline:
-            self.parts.append(" ")
+            self._append("\n")
         elif tag == "img":
             # Include fallback text that can be displayed in place of the image.
+            self.inline_boundaries.add(self.length)
             self.handle_data(dict(attrs).get("alt") or "")
+            self.inline_boundaries.add(self.length)
+        else:
+            self._inline_boundary(tag)
 
     def handle_endtag(self, tag):
         if self.hidden:
@@ -382,8 +395,12 @@ class _VisibleText(HTMLParser):
             self._boundary()
             if tag == "pre":
                 self.pre = False
-        elif self.separate_inline and not self.pre and tag in self._inline:
-            self.parts.append(" ")
+        elif tag != "br" and tag not in self._hidden:
+            self._inline_boundary(tag)
+
+    def handle_comment(self, data):
+        if not self.hidden and not self.pre:
+            self.inline_boundaries.add(self.length)
 
     def handle_data(self, data):
         if self.hidden:
@@ -392,38 +409,58 @@ class _VisibleText(HTMLParser):
         if not self.pre and (not self.parts or self.parts[-1].endswith("\n")):
             data = data.removeprefix("\n")
         if data:
-            self.parts.append(data)
+            self._append(data)
 
 
-def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False) -> list[str]:
+def _render_commonmark_visible(text: str) -> tuple[list[str], str, frozenset[int]]:
     # Custody path resolution must work even without user-site packages.
     try:
         from markdown_it import MarkdownIt
     except ImportError as error:
         raise ValueError("CommonMark renderer unavailable") from error
 
-    parser = _VisibleText(separate_inline=separate_inline)
+    parser = _VisibleText()
     parser.feed(MarkdownIt("commonmark").render(text))
     parser.close()
-    return "".join(parser.parts).splitlines()
+    visible = "".join(parser.parts)
+    return visible.splitlines(), visible, frozenset(parser.inline_boundaries)
+
+
+def _render_commonmark_visible_lines(text: str, *, separate_inline: bool = False) -> list[str]:
+    lines, visible, boundaries = _render_commonmark_visible(text)
+    if not separate_inline:
+        return lines
+    offsets = [0, *sorted(boundaries), len(visible)]
+    return " ".join(visible[a:b] for a, b in zip(offsets, offsets[1:])).splitlines()
 
 
 def _require_directives(text, expected, result_keys, binding_keys):
     """Scan even inline contradictions. Only complete assignment lines authorize a release."""
     names = {key.casefold(): key for key in expected}
     keys = rf"(?ai:{'|'.join(expected)})"
-    # Inline code and links can touch preceding prose, as in Updated`P0_COUNT`.
-    # Retain this case boundary without matching a suffix of PREVIOUS_P0_COUNT.
-    assignment = re.compile(rf"(?:\b|(?<=[a-z])(?=[A-Z]))({keys})\s*([=:—–])\s*([^\s,;|]*)")
-    lines = _render_commonmark_visible_lines(text)
-    visible = "\n".join(lines)
-    # Inline markup can split a key or separate it from an uppercase label.
-    separated_visible = "\n".join(_render_commonmark_visible_lines(text, separate_inline=True))
-    for view in (visible, separated_visible):
-        for match in assignment.finditer(view):
-            key = names[match[1].casefold()]
-            if match[3].rstrip(".,;)]") != expected[key]:
-                raise ValueError(f"contradictory {key}")
+    assignment = re.compile(rf"({keys})\s*([=:—–])\s*([^\s,;|]*)")
+    # A value can run directly into another assignment. Look ahead so no
+    # candidate consumes the next key, even when both lie in the same word.
+    scan = re.compile(rf"(?=({assignment.pattern}))")
+
+    def directives(visible, boundaries):
+        for match in scan.finditer(visible):
+            pos = match.start()
+            if (pos == 0 or not re.match(r"[A-Za-z0-9_]", visible[pos - 1])
+                    or (visible[pos - 1].islower() and visible[pos].isupper())
+                    or pos in boundaries):
+                yield match[2], match[3], match[4]
+
+    lines, visible, boundaries = _render_commonmark_visible(text)
+    # Masking is only needed for documents that contain encoded underscores.
+    masked = re.sub(r"\\_|&(?:#0*95|#[xX]0*5[fF]|lowbar);", "?", text)
+    assignments = [] if masked != text else None
+    for raw_key, separator, raw_value in directives(visible, boundaries):
+        key = names[raw_key.casefold()]
+        if raw_value.rstrip(".,;)]") != expected[key]:
+            raise ValueError(f"contradictory {key}")
+        if assignments is not None:
+            assignments.append((raw_key, separator, raw_value))
 
     # A second escaped separator, strike markers or an intervening autolink can
     # obscure a directive. Such ambiguous text cannot support authorization.
@@ -433,10 +470,9 @@ def _require_directives(text, expected, result_keys, binding_keys):
     # Encoded identifiers cannot be used even for agreeing assignments. Check
     # whether masking encoded underscores actually removes a visible assignment,
     # so escapes in comments, destinations or ordinary prose do not interfere.
-    masked = re.sub(r"\\_|&(?:#0*95|#[xX]0*5[fF]|lowbar);", "?", text)
-    if masked != text:
-        literal = "\n".join(_render_commonmark_visible_lines(masked))
-        if assignment.findall(visible) != assignment.findall(literal):
+    if assignments is not None:
+        _, literal, literal_boundaries = _render_commonmark_visible(masked)
+        if assignments != list(directives(literal, literal_boundaries)):
             raise ValueError("encoded release directive")
 
     bindings, block = set(), set()

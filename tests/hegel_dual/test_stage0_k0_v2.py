@@ -505,6 +505,23 @@ def test_release_accepts_clean_commonmark_documents(tmp_path, go):
         path, auth.git_head, auth.manifest_sha256, auth.tier1_report_sha256)
 
 
+@pytest.mark.parametrize("binding", [
+    "git_head = **{}**", "git_head = *{}*", "git_head: `{}`", "git_head = <span>{}</span>",
+])
+def test_release_preserves_partial_hash_emphasis_and_longer_identifiers(tmp_path, binding):
+    head = "460575f12951130d5aaf571df082e80d113342de"
+    auth = _authorization(tmp_path, head, "f"*64)
+    report = Path(auth.tier1_report_path)
+    text = report.read_text().replace(f"git_head = {head}", binding.format(head[:7]) + head[7:])
+    report.write_text(text + "\nPREVIOUS_P0_COUNT = 1\n**PREVIOUS_P0_COUNT = 1**\n"
+                      "`PREVIOUS_P0_COUNT = 1`\n[PREVIOUS_P0_COUNT = 1](url)\n")
+    auth = replace(auth, tier1_report_sha256=sha256(report.read_bytes()).hexdigest())
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps(asdict(auth)))
+    assert v2_manifest.verify_release_authorization(
+        path, auth.git_head, auth.manifest_sha256, auth.tier1_report_sha256)
+
+
 def test_commonmark_visible_text_preserves_code_and_block_boundaries():
     text = ("# Status\n\n> [P0_COUNT][ref]: 1\n\n[ref]: https://example.org/a(b(c))\n\n"
             "<div>a<br>b</div><div>c</div>\n\n"
@@ -513,6 +530,17 @@ def test_commonmark_visible_text_preserves_code_and_block_boundaries():
         "Status", "P0_COUNT: 1", "a", "b", "c", "**P0_COUNT**", "", "  &lowbar;", "one", "two"]
     assert v2_manifest._render_commonmark_visible_lines(
         "<pre>LABEL<code>P0_COUNT</code>: 1</pre>", separate_inline=True) == ["LABELP0_COUNT: 1"]
+
+
+def test_commonmark_inline_offsets_follow_visible_characters():
+    text = ('α&amp;B<!-- -->C<custom-tag>D</custom-tag>E<img alt="FG">H\n\n'
+            '<pre>I<code>J</code>K<span>L</span>M</pre>')
+    lines, visible, boundaries = v2_manifest._render_commonmark_visible(text)
+    assert lines == ["α&BCDEFGH", "IJKLM"]
+    assert visible.splitlines() == lines
+    assert boundaries == {visible.index(c) for c in "CDEFHLM"}
+    for tag in ("dialog", "menu", "hgroup", "search", "center", "dir"):
+        assert v2_manifest._render_commonmark_visible_lines(f"A<{tag}>B</{tag}>C") == ["A", "B", "C"]
 
 
 def _synthetic_build_inputs(tmp_path, monkeypatch):
@@ -2112,21 +2140,34 @@ def test_budget_slice_loss_commitments_and_finite_draws_share_paid_tape(budget, 
 
 
 def _commonmark_contradictions():
-    for prefix, key, value in (
-        ("ruling:", "K0_V2_PRODUCTION_CENSUS", "HOLD"),
-        ("", "P0_COUNT", "1"), ("", "P1_COUNT", "1"), ("", "P2_COUNT", "1"),
-        ("", "VERDICT", "FIX_BEFORE_TIER2_TURN6"),
+    for prefix, left, right, value in (
+        ("ruling:", "K0_V2_", "PRODUCTION_CENSUS", "HOLD"),
+        ("", "P0_", "COUNT", "1"), ("", "P1_", "COUNT", "1"), ("", "P2_", "COUNT", "1"),
+        ("", "VER", "DICT", "FIX_BEFORE_TIER2_TURN6"),
     ):
+        key = left + right
         yield f"{prefix}[{key}](https://example.org/a(b(c))): {value}"
         yield f"{prefix}[{key}](https://example.org/a\\(b): {value}"
         yield f'{prefix}[{key}](url "review (v2 (latest))"): {value}'
         yield f"{prefix}[{key}][a\\]b]: {value}\n\n[a\\]b]: https://example.org"
         yield f'{prefix}{key}<span title="x > y"></span>: {value}'
+        yield f"{prefix}NOTE[{left}**{right}** = {value}](https://example.com)"
+        yield f"{prefix}LABEL[`{left}`*{right}* = {value}](https://example.com)"
+        yield f"{prefix}STATUS[*{left}*`{right}` = {value}](https://example.com)"
+        formatted = f"<em>{left}</em><strong>{right}</strong> = {value}"
+        yield f"{prefix}STATUS[{formatted}](https://example.com)"
+        yield f'{prefix}FLAG<a href="#">{formatted}</a>'
+        yield f"{prefix}NOTE<!-- -->{left}**{right}** = {value}"
+        yield f"{prefix}NOTE<ins>{left}**{right}** = {value}</ins>"
         yield f"{prefix}{key} \\\n: {value}"
 
 
 @pytest.mark.parametrize("fault", [
     *_commonmark_contradictions(),
+    "P0_COUNT = 0[P0_COUNT = 1](url)", "PREVIOUS_P0_COUNT = 0[P0_COUNT = 1](url)",
+    "UpdatedP0_COUNT = 1", "NOTE<custom-tag>P0_<code>COUNT</code> = 1</custom-tag>",
+    'LABEL<img alt="P0_COUNT = 1">', 'NOTE<img alt="FLAG">P0_COUNT = 1',
+    "\n\n<pre>LABEL<span>P0_<em>COUNT</em> = 1</span></pre>",
     "ruling:<dl><dt>LABEL</dt><dd>K0_V2_PRODUCTION_CENSUS: HOLD</dd></dl>",
     "<dl><dt>STATUS</dt><dd>P0_COUNT: 1</dd></dl>",
     "ruling:<details open><summary>LABEL</summary>K0_V2_PRODUCTION_CENSUS: HOLD</details>",
@@ -2874,6 +2915,12 @@ def test_v2_inspected_equality_cuts_share_one_primary_in_both_orders(tmp_path, m
 
 
 @pytest.mark.parametrize(("source", "comparisons"), [
+    ("x = 4", ("x + 1 = 0", "Nat.succ x = 0")),
+    ("x = 4", ("x + 1 = 0", "Nat.succ x = 0", "1 + x = 0", "Add.add x 1 = 0",
+               "x + (0 + 1) = 0", "Nat.succ (x + 0) = 0")),
+    ("x = 4", ("Add.add x 1 = 2", "x + 1 = 2")),
+    ("x = 0", ("x + 1 ≥ 2", "2 ≤ x + 1")),
+    ("x = 0", ("x + 1 > 2", "2 < x + 1")),
     ("x = 4", ("x + 1 = 2", "x + 1 = 1 + 1", "1 + x = 2", "Nat.succ x = 2")),
     # At x = 0 each inequality fails, so the projection genuinely loses information.
     ("x = 0", ("x + 1 ≥ 2", "x + 1 ≥ 1 + 1")),
@@ -2934,6 +2981,7 @@ def test_v2_successor_cancellation_stops_at_zero(v2_planned_pairs, op, reverse):
     assert shape("Nat.succ x", "0") != shape("x", "0")
     assert shape("Nat.succ x", "Nat.min 2 0") != shape("x", "0")
     assert shape("x + 1", "0") != shape("x", "0")
+    assert shape("Add.add x 1", "0") == shape("Nat.succ x", "0") == shape("Nat.add x 2", "1")
     assert shape("x + 0", "0") == shape("x", "0")
     assert shape("Nat.add (1 + 1) x", "2") == shape("x", "0")
     assert shape("Nat.add x 2", "1") != shape("x", "0")
@@ -2942,6 +2990,49 @@ def test_v2_successor_cancellation_stops_at_zero(v2_planned_pairs, op, reverse):
     assert shape("1 + (x + 2)", "3") == shape("x", "0")
     assert shape("x + x", "2") != shape("x", "0")
     assert shape("id (Nat.pred (Nat.succ (id x)))", "2") == shape("x", "2")
+
+
+def test_v2_nat_comparison_aliases_and_two_open_offsets(v2_planned_pairs):
+    demand = v2_planned_pairs[0].target
+
+    def shape(body):
+        return formal._threshold_shape(replace(demand, claim=f"∀ x : Nat, {body}"))
+
+    assert shape("x + 1 = 2") == shape("2 = Add.add x 1")
+    assert shape("x + 1 ≠ 2") == shape("2 ≠ Nat.succ x") != shape("2 = Nat.succ x")
+    assert shape("Nat.le 2 (x + 1)") == shape("2 ≤ x + 1") == shape("x + 1 ≥ 2")
+    assert shape("Nat.lt 2 (x + 1)") == shape("2 < x + 1") == shape("x + 1 > 2")
+    assert shape("0 < Nat.succ x") != shape("0 ≤ Nat.succ x")
+    for op in ("=", "≠", "≤", "<", "≥", ">"):
+        plain = shape(f"x {op} x * x")
+        assert shape(f"Nat.succ (x + 1) {op} Add.add (x * x) (1 + 1)") == plain
+        left = shape(f"Nat.succ x {op} x * x")
+        right = shape(f"x {op} Nat.succ (x * x)")
+        assert shape(f"2 + x {op} x * x + 1") == left
+        assert shape(f"x + 1 {op} Nat.add (x * x) 2") == right
+        assert len({plain, left, right}) == 3
+
+
+def test_v2_nat_offsets_under_functions_and_full_binary_operators(v2_planned_pairs):
+    demand = v2_planned_pairs[0].target
+
+    def shape(term):
+        return formal._threshold_shape(replace(demand, claim=f"∀ (f : Nat → Nat) (x : Nat), f ({term}) = 2"))
+
+    for shift in ("x + 1", "1 + x", "Add.add x 1", "Nat.add x 1", "Nat.succ (x + 0)"):
+        assert shape(shift) == shape("Nat.succ x") != shape("x")
+    assert shape("x + 0") == shape("0 + x") == shape("x")
+    heads = set()
+    for direct, homogeneous, op in (
+        ("Nat.add", "Add.add", "+"), ("Nat.sub", "Sub.sub", "-"), ("Nat.mul", "Mul.mul", "*"),
+        ("Nat.div", "Div.div", "/"), ("Nat.mod", "Mod.mod", "%"), ("Nat.pow", "Pow.pow", "^"),
+        ("Nat.shiftLeft", "ShiftLeft.shiftLeft", "<<<"), ("Nat.shiftRight", "ShiftRight.shiftRight", ">>>"),
+        ("Nat.land", "AndOp.and", "&&&"), ("Nat.lor", "OrOp.or", "|||"), ("Nat.xor", "XorOp.xor", "^^^"),
+    ):
+        expected = shape(f"x {op} x")
+        assert shape(f"{direct} x x") == shape(f"{homogeneous} x x") == expected
+        assert expected not in heads
+        heads.add(expected)
 
 
 @pytest.mark.parametrize(("carrier", "term"), [("Vector Nat", "v.get 1"), ("Fin", "v.val")])

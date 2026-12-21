@@ -816,14 +816,33 @@ def _nat_positions(signature, args):
     return positions, is_nat(signature, len(args))
 
 
+# The last two arguments are operands only at full arity. Pow has a
+# separate exponent type, even in its non-heterogeneous spelling.
 _NAT_BINARY = {
-    "Nat.add", "Nat.sub", "Nat.mul", "Nat.div", "Nat.mod", "Nat.pow", "Nat.max", "Nat.min",
-    "Nat.gcd", "Nat.lcm", "Nat.shiftLeft", "Nat.shiftRight", "Nat.land", "Nat.lor", "Nat.xor",
+    name: (arity, head)
+    for head, aliases in {
+        "<NAT_ADD>": ("Nat.add", "Add.add", "HAdd.hAdd"),
+        "<NAT_SUB>": ("Nat.sub", "Sub.sub", "HSub.hSub"),
+        "<NAT_MUL>": ("Nat.mul", "Mul.mul", "HMul.hMul"),
+        "<NAT_DIV>": ("Nat.div", "Div.div", "HDiv.hDiv"),
+        "<NAT_MOD>": ("Nat.mod", "Mod.mod", "HMod.hMod"),
+        "<NAT_POW>": ("Nat.pow", "Pow.pow", "HPow.hPow"),
+        "<NAT_MAX>": ("Nat.max", "Max.max"),
+        "<NAT_MIN>": ("Nat.min", "Min.min"),
+        "<NAT_GCD>": ("Nat.gcd",),
+        "<NAT_LCM>": ("Nat.lcm",),
+        "<NAT_SHL>": ("Nat.shiftLeft", "ShiftLeft.shiftLeft", "HShiftLeft.hShiftLeft"),
+        "<NAT_SHR>": ("Nat.shiftRight", "ShiftRight.shiftRight", "HShiftRight.hShiftRight"),
+        "<NAT_AND>": ("Nat.land", "AndOp.and", "HAnd.hAnd"),
+        "<NAT_OR>": ("Nat.lor", "OrOp.or", "HOr.hOr"),
+        "<NAT_XOR>": ("Nat.xor", "XorOp.xor", "HXor.hXor"),
+    }.items()
+    for arity, name in zip((2, 5 if head == "<NAT_POW>" else 4, 6), aliases)
 }
-_NAT_COMPARISONS = {"Nat.ble", "Nat.blt", "Nat.beq", "Nat.le", "Nat.lt"}
-_HETEROGENEOUS_OPS = {
-    "HAdd.hAdd", "HSub.hSub", "HMul.hMul", "HDiv.hDiv", "HMod.hMod", "HPow.hPow",
-    "HShiftLeft.hShiftLeft", "HShiftRight.hShiftRight", "HAnd.hAnd", "HOr.hOr", "HXor.hXor",
+_NAT_RELATIONS = {
+    "Eq": (3, "<NAT_EQ>"), "Ne": (3, "<NAT_NE>"),
+    "Nat.le": (2, "<NAT_LE>"), "LE.le": (4, "<NAT_LE>"), "GE.ge": (4, "<NAT_LE>"),
+    "Nat.lt": (2, "<NAT_LT>"), "LT.lt": (4, "<NAT_LT>"), "GT.gt": (4, "<NAT_LT>"),
 }
 
 
@@ -833,21 +852,30 @@ def _builtin_nat_positions(name, args):
         return _expr_spine(args[i])[1] == "Nat"
 
     n = len(args)
-    if name in ("Eq", "Ne") and n == 3 and nat(0):
-        return {1, 2}, False
-    if name in ("LE.le", "LT.lt", "GE.ge", "GT.gt", "Max.max", "Min.min") and n >= 4 and nat(0):
-        return {n - 2, n - 1}, name in ("Max.max", "Min.min")
-    if name in _HETEROGENEOUS_OPS and n == 6 and nat(2):
-        return {i + 4 for i in (0, 1) if nat(i)}, True
+    if name in _NAT_RELATIONS and n == _NAT_RELATIONS[name][0] and (n == 2 or nat(0)):
+        return {n - 2, n - 1}, False
+    if name in _NAT_BINARY and n == _NAT_BINARY[name][0]:
+        if n == 6 and nat(2):
+            return {i + 4 for i in (0, 1) if nat(i)}, True
+        if n == 2 or (n == 4 and nat(0)) or (n == 5 and nat(0) and nat(1)):
+            return {n - 2, n - 1}, True
     if name in ("Nat.succ", "Nat.pred"):
         return {0}, n == 1
-    if name in _NAT_BINARY or name in _NAT_COMPARISONS:
-        # A partial application such as Nat.add 1 is still a function.
-        return {0, 1}, n == 2 and name in _NAT_BINARY
+    if name in ("Nat.ble", "Nat.blt", "Nat.beq") and n == 2:
+        return {0, 1}, False
     if name == "id" and n >= 2 and nat(0):
         return {n - 1}, True
     if name in ("ite", "dite") and n >= 5 and nat(0):
         return {3, 4}, True
+    return None
+
+
+def _nat_binary_head(name, args):
+    """Only discard typeclass arguments for a full Nat × Nat → Nat operation."""
+    if name in _NAT_BINARY:
+        positions = _builtin_nat_positions(name, args)
+        if positions and len(positions[0]) == 2:
+            return _NAT_BINARY[name][1]
     return None
 
 
@@ -883,38 +911,93 @@ def _scalar_source(expr, depth=0):
     return f"({prefix}{head} {' '.join(_scalar_source(arg, depth) for arg in args)})"
 
 
-def _cancel_successors(term, cut, imports):
-    """Peel Nat offsets only while their sum is provably within the closed cut."""
-    if not _closed_expr(cut) or _closed_expr(term):
-        return term
-    acc = None
+def _nat_offsets(term):
+    """Split an open Nat expression into its base and outermost-first closed shifts."""
+    offsets = []
+    while True:
+        _, name, _, args = _threshold_spine(term)
+        if name == "Nat.succ" and len(args) == 1:
+            term = args[0]
+            offsets.append("1")
+            continue
+        if _nat_binary_head(name, args) != "<NAT_ADD>":
+            break
+        left, right = args[-2:]
+        left_closed = _closed_expr(left)
+        if left_closed == _closed_expr(right):
+            break
+        inner, offset = (right, left) if left_closed else (left, right)
+        try:
+            offsets.append(_scalar_source(offset))
+        except ValueError:
+            break  # Retain an operand that cannot be replayed as part of the base.
+        term = inner
+    return term, offsets
+
+
+def _nat_test(op, left, right, imports):
+    # The worker removes the equality from this conjunction only when the
+    # kernel finds its operands definitionally equal.
+    probe = f"Nat.{op} ({left}) ({right}) = true ∧ True"
+    try:
+        return _expr_spine(maps.canonical_batteries_claim(probe, imports))[1] == "True"
+    except ValueError:
+        return False
+
+
+def _cancel_offsets(offsets, cut, imports):
+    """Only remove the prefix whose cumulative shift fits within the closed cut."""
+    if not offsets:
+        return []
     try:
         scalar = _scalar_source(cut)
-        while True:
-            _, head, _, args = _threshold_spine(term)
-            if head == "Nat.succ" and len(args) == 1:
-                inner, step = args[0], "1"
-            elif ((head == "Nat.add" and len(args) == 2)
-                  or (head == "HAdd.hAdd" and len(args) == 6 and _expr_spine(args[2])[1] == "Nat")):
-                left, right = args[-2:]
-                left_closed = _closed_expr(left)
-                if left_closed == _closed_expr(right):
-                    break
-                inner, offset = (right, left) if left_closed else (left, right)
-                step = _scalar_source(offset)
-            else:
-                break
-            acc = step if acc is None else f"({acc} + {step})"
-            # The worker removes the equality from this conjunction only
-            # when the kernel finds its operands definitionally equal.
-            probe = f"Nat.ble ({acc}) ({scalar}) = true ∧ True"
-            if _expr_spine(maps.canonical_batteries_claim(probe, imports))[1] != "True":
-                break
-            term = inner
     except ValueError:
-        # Preserve every offset whose cancellation is unknown.
-        pass
-    return term
+        return offsets
+    for i in range(len(offsets)):
+        if not _nat_test("ble", " + ".join(offsets[:i + 1]), scalar, imports):
+            return offsets[i:]
+    return []
+
+
+def _residual_shape(base, offsets, imports):
+    """Erase the magnitude of a proved positive shift, never the zero boundary."""
+    if not offsets:
+        return base
+    remaining = " + ".join(offsets)
+    if _nat_test("beq", remaining, "0", imports):
+        return base
+    if _nat_test("ble", "1", remaining, imports):
+        return "<NAT_POS_ADD>", base
+    # An opaque offset is neither proved zero nor proved positive.
+    return "<NAT_ADD>", base, tuple(offsets)
+
+
+def _comparison_operands(left, right, imports, visit):
+    """Normalize both sides together before erasing the scalar thresholds."""
+    left_closed, right_closed = _closed_expr(left), _closed_expr(right)
+    if left_closed and right_closed:
+        return "<NAT_CONST>", "<NAT_CONST>"
+    if left_closed or right_closed:
+        term, cut = (right, left) if left_closed else (left, right)
+        base, offsets = _nat_offsets(term)
+        remaining = _cancel_offsets(offsets, cut, imports)
+        shape = _residual_shape(visit(base, scalar=True), remaining, imports)
+        return ("<NAT_CONST>", shape) if left_closed else (shape, "<NAT_CONST>")
+
+    lhs, left_offsets = _nat_offsets(left)
+    rhs, right_offsets = _nat_offsets(right)
+    a, b = visit(lhs, scalar=True), visit(rhs, scalar=True)
+    if not left_offsets and not right_offsets:
+        return a, b
+    lsum = " + ".join(left_offsets) or "0"
+    rsum = " + ".join(right_offsets) or "0"
+    if _nat_test("beq", lsum, rsum, imports):
+        return a, b
+    if _nat_test("ble", lsum, rsum, imports):
+        return a, _residual_shape(b, [f"({rsum}) - ({lsum})"], imports)
+    if _nat_test("ble", rsum, lsum, imports):
+        return _residual_shape(a, [f"({lsum}) - ({rsum})"], imports), b
+    return _residual_shape(a, left_offsets, imports), _residual_shape(b, right_offsets, imports)
 
 
 def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=()):
@@ -932,12 +1015,22 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     if (name == "Nat.zero" or tag == "Lean.Expr.lit" and fields[0].startswith("(Lean.Literal.natVal ")):
         return "<NAT_CONST>"
 
-    if ((name, len(args)) in (("Eq", 3), ("LE.le", 4), ("LT.lt", 4), ("GE.ge", 4), ("GT.gt", 4))
-            and _expr_spine(args[0])[1] == "Nat"):
-        lhs, rhs = args[-2:]
-        args = (*args[:-2], _cancel_successors(lhs, rhs, imports), _cancel_successors(rhs, lhs, imports))
+    def visit(node, scope=domains, scalar=False):
+        return _canonicalize_thresholds(node, imports=imports, nat_operand=scalar, domains=scope)
 
+    operator = _NAT_BINARY.get(name) or _NAT_RELATIONS.get(name)
+    if operator and len(args) < operator[0]:
+        return expr  # A partial application such as Nat.add 1 is still a function.
     positions = _builtin_nat_positions(name, args)
+    if positions and name in _NAT_RELATIONS:
+        head = _NAT_RELATIONS[name][1]
+        left, right = args[-2:]
+        if name in ("GE.ge", "GT.gt"):
+            left, right = right, left
+        operands = _comparison_operands(left, right, imports, visit)
+        if name in ("Eq", "Ne"):
+            operands = tuple(sorted(operands, key=repr))
+        return head, *operands
     if positions is None and args:
         signature = None
         if name:
@@ -949,9 +1042,13 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
     nat_args, nat_result = positions or (set(), False)
     if nat_result and _closed_expr(expr):
         return "<NAT_CONST>"
-
-    def visit(node, scope=domains, scalar=False):
-        return _canonicalize_thresholds(node, imports=imports, nat_operand=scalar, domains=scope)
+    head = _nat_binary_head(name, args)
+    if head == "<NAT_ADD>" or (name == "Nat.succ" and len(args) == 1):
+        base, offsets = _nat_offsets(expr)
+        if offsets:
+            return _residual_shape(visit(base, scalar=True), offsets, imports)
+    if head:
+        return head, visit(args[-2], scalar=True), visit(args[-1], scalar=True)
 
     if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
         binder, domain, body, info = fields
@@ -959,8 +1056,8 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
         # An implication is a forall over a proposition. Its premise is a
         # cut position, unlike a data binder's type (including its indices).
         domain_tag, predicate, _, _ = _expr_spine(domain)
-        if domain_tag == "Lean.Expr.forallE" or predicate in (
-                "And", "Or", "Iff", "Not", "Eq", "Ne", "LE.le", "LT.lt", "GE.ge", "GT.gt"):
+        if (domain_tag == "Lean.Expr.forallE" or predicate in _NAT_RELATIONS
+                or predicate in ("And", "Or", "Iff", "Not")):
             domain = visit(domain)
         if tag == "Lean.Expr.lam" and _expr_spine(scope[0])[1] == "Nat":
             nat_args.add(0)
