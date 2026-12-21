@@ -3,6 +3,8 @@
 Use separate ports and JSONL files for each --roots shard. The Python 3.8
 evaluator sends only hc-ipc/1 observations to an isolated Python 3.11 worker.
 Merge the shards with --aggregate-only --in-jsonl shard1.jsonl shard2.jsonl.
+To prepare a cache without a server, supply --xodr-root and --roots-cache
+without --out-jsonl. Each shard rechecks cached corridors against its XMLs.
 """
 import argparse
 from contextlib import contextmanager
@@ -11,8 +13,11 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
+import time
 from types import SimpleNamespace
 
 
@@ -21,8 +26,12 @@ SRC = HERE.parents[1] / "src"
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(HERE))
 import run_carla_8fixtures as fixtures
-from hegel_contingency.firewall import OfficialFirewall, assert_no_forbidden_eval_path
-from hegel_contingency.ipc_protocol import SCHEMA_VERSION, WorkerProcessClient, encode_msg
+from hegel_contingency.firewall import (
+    OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
+)
+from hegel_contingency.ipc_protocol import (
+    SCHEMA_VERSION, WorkerProcessClient, decode_msg, encode_msg, make_packet_digest,
+)
 
 
 def policy_seal(arm, config):
@@ -48,8 +57,6 @@ def policy_seal(arm, config):
 
 
 def iter_jsonl(path):
-    from hegel_contingency.ipc_protocol import decode_msg
-
     assert_no_forbidden_eval_path(path)
     with Path(path).open(encoding="utf-8") as stream:
         for number, line in enumerate(stream, 1):
@@ -60,11 +67,11 @@ def iter_jsonl(path):
                     raise ValueError("%s:%d: %s" % (path, number, exc)) from exc
 
 
-def _trace(decisions, arm):
+def _trace(decisions, arm, prior_sha256=None):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
-    from hegel_contingency.receipts import CommandReceipt, TickReceipt
+    from hegel_contingency.receipts import CommandReceipt, TickReceipt, canonical_digest
 
     if not decisions:
         raise ValueError("empty episode")
@@ -74,15 +81,29 @@ def _trace(decisions, arm):
         if final.get("arm") != arm:
             raise ValueError("feedback arm disagrees with run")
         validate_step(step, last_ns=last_ns, seen=seen)
+        if final.get("observation_digest") != canonical_digest(step):
+            raise ValueError("logged observation disagrees with worker receipt")
+        if "prior_sha256" not in final or final["prior_sha256"] != prior_sha256:
+            raise ValueError("feedback prior disagrees with worker reset")
+        if (not tick.get("offered_trace") or not final.get("decision_state_digest")
+                or not final.get("front_history_digest")):
+            raise ValueError("missing offer or causal digest")
         last_ns = step["decision_ns"]
         packets = tuple(Packet(**p) for p in step["packets"])
         seen.update((p.sensor, p.capture_ns) for p in packets)
         controls = [Command(**final[k]) for k in ("u_base", "u_proposed", "u_selected", "u_applied")]
         receipt = CommandReceipt(*controls, final["arbitration_reason"], final["guard_state"],
                                  final["trace_digest"])
-        if "offered_trace" in tick:
-            receipt.verify_trace(causal_state=dict(decision=tick["offered_trace"],
+        bindings = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256")}
+        # Before actuation the worker provisionally records the selected command.
+        offer = replace(receipt, u_applied=receipt.u_selected, trace_digest=tick["offered_trace"])
+        try:
+            offer.verify_trace(causal_state=dict(bindings,
+                                                 decision_state_digest=final["decision_state_digest"]))
+            receipt.verify_trace(causal_state=dict(bindings, decision=offer.trace_digest,
                                                    memory_after=final["controller_memory_digest"]))
+        except AssertionError as exc:
+            raise ValueError("worker trace disagrees with logged decision") from exc
         trace.append(TickReceipt(Observation(last_ns, packets), receipt,
                                  final["controller_memory_digest"]))
     return trace
@@ -109,10 +130,15 @@ def _recorded_seal(arm, run, manifest):
 
     config = dict(run["config"])
     prior = config.pop("prior_model_path", None)
+    if "prior_sha256" not in run or run["prior_sha256"] != manifest["settings"].get("prior_sha256"):
+        raise ValueError("worker prior_sha256 disagrees with policy manifest")
     if prior:
         assert_no_forbidden_eval_path(prior)
         # Shard merging does not require the original model to be on disk.
-        config["prior_sha256"] = manifest["settings"]["prior_sha256"]
+        digest = run["prior_sha256"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("missing or invalid prior_sha256")
+        config["prior_sha256"] = digest
     if config.get("arm") != arm or config != manifest["settings"]:
         raise ValueError("run config disagrees with policy manifest")
     # Bind every component to the entire frozen stack, independent of outcomes.
@@ -174,14 +200,15 @@ def _load_panels(paths):
             contacts = {roles.get(e["other_actor_id"], "external") for e in run["collisions"]}
             metrics = row.get("metrics", {})
             executed = metrics.get("script_executed", True)
-            invalid = (contacts or not executed or not metrics.get("legal", True)
+            tracking = _follower_tracking_ok(regime, run.get("timeline", {}), metrics)
+            invalid = (contacts or not executed or not tracking or not metrics.get("legal", True)
                        or not metrics.get("completed", True) or metrics.get("timeout", False))
             if type(row["safe"]) is not bool or (invalid and row["safe"]):
                 raise ValueError("invalid safety adjudication")
             decisions = run["decisions"]
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts,
-                                      rescue_eligible=bool(contacts and executed),
-                                      trace=_trace(decisions, arm))
+                                      rescue_eligible=bool(contacts and executed and tracking),
+                                      trace=_trace(decisions, arm, run["prior_sha256"]))
             if regime in ("N", "R"):
                 trial["motion"] = [(ego["accel_mps2"], ego["speed_mps"])
                                    for ego in (d["observation"]["ego"] for d in decisions)]
@@ -317,8 +344,9 @@ def aggregate_jsonl(paths, summary_json=None):
 
 # LIVE MATRIX
 
-TOWNS = ("Town01_Opt", "Town02_Opt", "Town03_Opt", "Town04_Opt", "Town05_Opt",
-         "Town06", "Town10HD_Opt")
+TOWNS = ("Town06", "Town11", "Town12", "Town13", "Town15")
+PRIOR_ARMS = ("B4a", "B4b", "B4c", "G1", "G4", "G6", "Bforward")
+REAR_DELAYS = {"R": 1.3, "E_R": 1.3, "T": 1.45}
 MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg")
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
 DEFAULT_REGIMES = "E,N,R,E_R,T"
@@ -349,11 +377,20 @@ def _idle(world):
                            for actor in world.get_actors()), "map change requires an idle server")
 
 
-def _load_town(client, town):
+def _load_town(client, town, *, fresh=False):
     current = client.get_world()
     _idle(current)
-    if Path(current.get_map().name).name != town:
+    if Path(current.get_map().name).name == town:
+        if not fresh:
+            return current
+        current = client.reload_world(True)
+    else:
         current = client.load_world(town)
+    for _ in range(20):
+        if Path(current.get_map().name).name == town:
+            return current
+        time.sleep(.25)
+        current = client.get_world()
     fixtures.check(Path(current.get_map().name).name == town, "unexpected discovery map")
     return current
 
@@ -401,31 +438,40 @@ def _straight_candidates(road_map):
             yield score, path, sign, offsets
 
 
+def _check_corridor(firewall, town, route, rotations):
+    """Check the centreline and both outer edges, including on cache hits."""
+    receipt = firewall.assert_dev_segment_allowed(town, [p[:2] for p in route])
+    for edge in (-6., 6.):
+        firewall.assert_dev_segment_allowed(town, [
+            (x - edge * math.sin(math.radians(yaw)), y + edge * math.cos(math.radians(yaw)))
+            for (x, y, _), (_, yaw, _) in zip(route, rotations)])
+    return receipt
+
+
+def _overlaps(town, route, chosen):
+    # The extra 5 m covers interpolation on both sampled centrelines.
+    return any(math.hypot(x - a, y - b) < 25. for other in chosen if other["town"] == town
+               for x, y, _ in route for a, b, _ in other["route"])
+
+
 def _town_corridors(road_map, town, firewall):
     chosen = []
     for _, path, sign, offsets in sorted(_straight_candidates(road_map), key=lambda item: item[0]):
         route = [fixtures.xyz(w.transform.location) for w in path]
-        # The extra 5 m covers interpolation on both sampled centrelines.
-        if any(math.hypot(x - a, y - b) < 25. for other in chosen
-               for x, y, _ in route for a, b, _ in other["route"]):
+        if _overlaps(town, route, chosen):
             continue
-        rotations = [w.transform.rotation for w in path]
+        rotations = [(r.pitch, r.yaw, r.roll) for r in (w.transform.rotation for w in path)]
         try:
             # Cheap single-point rejection for densely covered official towns.
             firewall.assert_dev_segment_allowed(town, [route[9][:2]])
-            receipt = firewall.assert_dev_segment_allowed(town, [p[:2] for p in route])
-            for edge in (-6., 6.):
-                firewall.assert_dev_segment_allowed(town, [
-                    (x - edge * math.sin(math.radians(r.yaw)),
-                     y + edge * math.cos(math.radians(r.yaw)))
-                    for (x, y, _), r in zip(route, rotations)])
+            receipt = _check_corridor(firewall, town, route, rotations)
         except ValueError as exc:
             if not str(exc).startswith("FIREWALL_VIOLATION:"):
                 raise
             continue
         # Keep data only. A CARLA waypoint must never outlive its source map.
         chosen.append(dict(town=town, route=route, sign=sign, firewall=receipt,
-                           rotations=[(r.pitch, r.yaw, r.roll) for r in rotations],
+                           rotations=rotations,
                            lane_widths=[wp.lane_width for wp in path],
                            adjacent_m=offsets[15], emergence_m=offsets[16]))
         if len(chosen) == 12:
@@ -433,20 +479,88 @@ def _town_corridors(road_map, town, firewall):
     return chosen
 
 
-def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS):
+def _xodr_map(directory, town):
+    import carla
+
+    # AdditionalMaps installs some towns under their own OpenDrive subdirectory.
+    paths = list(Path(directory).rglob(town + ".xodr"))
+    if not paths and town.endswith("_Opt"):
+        paths = list(Path(directory).rglob(town[:-4] + ".xodr"))
+    if len(paths) != 1:
+        raise ValueError("expected exactly one OpenDRIVE map for %s under %s" % (town, directory))
+    assert_no_forbidden_eval_path(paths[0])
+    return carla.Map(town, paths[0].read_text(encoding="utf-8"))
+
+
+def _cached_roots(path, towns, firewall):
+    data = decode_msg(path.read_text(encoding="utf-8"))
+    digest = data.pop("sha256", None)
+    if (digest != make_packet_digest(data) or data.get("schema") != "dev12-roots/1"
+            or data.get("towns") != list(towns)):
+        raise ValueError("invalid roots cache seal or town selection")
+    roots = data.get("roots")
+    if not isinstance(roots, list) or len(roots) != 12:
+        raise ValueError("expected 12 cached roots")
+    for i, root in enumerate(roots):
+        if (not isinstance(root, dict) or root.get("root_id") != i or root.get("town") not in towns
+                or root.get("mechanism") != MECHANISMS[i % len(MECHANISMS)]
+                or root.get("sign") not in (-1, 1)
+                or any(len(root.get(k, ())) != 26 for k in ("route", "rotations", "lane_widths"))):
+            raise ValueError("malformed cached root %d" % i)
+        for k in ("route", "rotations"):
+            root[k] = [tuple(p) for p in root[k]]
+        receipt = _check_corridor(firewall, root["town"], root["route"], root["rotations"])
+        if receipt != root.get("firewall"):
+            raise ValueError("cached root firewall receipt changed")
+        if _overlaps(root["town"], root["route"], roots[:i]):
+            raise ValueError("overlapping cached corridors")
+    if len({r["town"] for r in roots}) < 2:
+        raise ValueError("expected cached roots across multiple towns")
+    return roots
+
+
+def _save_roots(path, towns, roots):
+    data = dict(schema="dev12-roots/1", towns=list(towns), roots=roots)
+    data["sha256"] = make_packet_digest(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(encode_msg(data).encode("utf-8"))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_root=None,
+                                    roots_cache=None):
     """Rank independently of arm, requested shard, outcomes and worker state."""
     firewall = OfficialFirewall(official_xmls, min_clearance_m=150.)
+    if (not towns or any(not re.fullmatch(r"Town\d+(?:HD)?(?:_Opt)?", t) for t in towns)
+            or len({normalize_town(t) for t in towns}) != len(towns)):
+        raise ValueError("expected distinct CARLA town names")
+    if xodr_root is not None:
+        assert_no_forbidden_eval_path(xodr_root)
+    if roots_cache is not None:
+        assert_no_forbidden_eval_path(roots_cache)
+        roots_cache = Path(roots_cache)
+        if roots_cache.exists():
+            return _cached_roots(roots_cache, towns, firewall)
     pools = []
     for town in towns:
-        world = _load_town(client, town)
-        pool = _town_corridors(world.get_map(), town, firewall)
+        road_map = (_xodr_map(xodr_root, town) if xodr_root is not None
+                    else _load_town(client, town).get_map())
+        pool = _town_corridors(road_map, town, firewall)
         if pool:
             pools.append(pool)
     roots = [pool[i] for i in range(12) for pool in pools if i < len(pool)][:12]
     if len(roots) < 12 or len({r["town"] for r in roots}) < 2:
         raise RuntimeError("insufficient disjoint, paved, firewalled corridors across multiple towns")
     for i, root in enumerate(roots):
-        root.update(root_id=i, mechanism=MECHANISMS[i % 4])
+        root.update(root_id=i, mechanism=MECHANISMS[i % len(MECHANISMS)])
+    if roots_cache is not None:
+        _save_roots(roots_cache, towns, roots)
     return roots
 
 
@@ -458,6 +572,7 @@ class _Episode(fixtures.Episode):
         # WorkerProcessClient calls validate_request for reset, step, feedback and close.
         ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
         fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
+        self.run["prior_sha256"] = ack["prior_sha256"]
         self.origin_frame = self.frame
         self.run.update(mode=mode, origin_frame=self.frame, origin_m=self.position(self.ego)[0])
 
@@ -514,10 +629,7 @@ class _Episode(fixtures.Episode):
 
 
 @contextmanager
-def _episode(api, client, args, root, run):
-    _load_town(client, root["town"])
-    world = client.reload_world(True)
-    fixtures.check(Path(world.get_map().name).name == root["town"], "unexpected replay map")
+def _episode(api, client, world, args, root, run):
     _idle(world)
     path = [
         SimpleNamespace(transform=api.Transform(api.Location(x=x, y=y, z=z),
@@ -525,7 +637,7 @@ def _episode(api, client, args, root, run):
                         lane_width=w)
         for (x, y, z), (p, h, r), w in zip(root["route"], root["rotations"], root["lane_widths"])
     ]
-    # Depth proof on the empty, freshly reloaded map. Episode.sight retains
+    # Depth proof on the empty map before spawning actors. Episode.sight retains
     # unassigned NONE hits and third parties as opaque, logging all raw_hits.
     triggers = fixtures.verify_corridor_transparent_triggers(api, world, path, root["sign"])
     run["verified_transparent_triggers"] = triggers
@@ -540,6 +652,7 @@ def _episode(api, client, args, root, run):
     manager = None
     try:
         world.apply_settings(settings)
+        world.reset_all_traffic_lights()
         world.set_pedestrians_seed(run["seed"])
         manager = client.get_trafficmanager(args.tm_port)
         manager.set_synchronous_mode(True)
@@ -624,18 +737,57 @@ def _hazard(e, mechanism, actor, elapsed):
     return []
 
 
+def _follower_tracking_ok(regime, timeline, metrics=None):
+    """Recheck the measured onset and speed envelope, including during aggregation."""
+    if regime not in REAR_DELAYS:
+        return True
+    if metrics is not None and metrics.get("follower_tracking_ok") is not True:
+        return False
+    delay = REAR_DELAYS[regime]
+    error = timeline.get("rear_speed_error_mps")
+    prebrake = timeline.get("rear_prebrake_error_mps")
+    if (timeline.get("rear_response_delay_s") != delay
+            or type(error) not in (int, float) or not 0. <= error <= .5
+            or type(prebrake) not in (int, float) or not 0. <= prebrake < .2
+            or "ego_brake_frame" not in timeline or "rear_brake_frame" not in timeline):
+        return False
+    ego = timeline["ego_brake_frame"]
+    if ego is not None and (type(ego) is not int or ego < 0):
+        return False
+    expected = None if ego is None else ego + round(delay / fixtures.DT)
+    return timeline["rear_brake_frame"] == expected
+
+
+def _lane_footprint(ego, path):
+    """Return lateral position and legality of all four box corners in the lane frame."""
+    tf = ego.get_transform()
+    lane = min(path, key=lambda wp: tf.location.distance(wp.transform.location))
+    lateral = fixtures.project(lane.transform, tf.location)[1]
+    yaw = math.radians(fixtures.angle_delta(tf.rotation.yaw, lane.transform.rotation.yaw))
+    box = ego.bounding_box
+    # The vehicle reference point can differ from the centre of its bounding box.
+    centre = lateral + box.location.x * math.sin(yaw) + box.location.y * math.cos(yaw)
+    yaw += math.radians(box.rotation.yaw)
+    max_lat = abs(centre) + box.extent.x * abs(math.sin(yaw)) + box.extent.y * abs(math.cos(yaw))
+    return lateral, max_lat <= lane.lane_width / 2. + .10
+
+
 def _rollout(e, root, regime, timing):
-    tight = regime in ("R", "E_R", "T")
+    tight = regime in REAR_DELAYS
     present = regime in ("E", "E_R", "T")
-    delay = 1.45 if regime == "T" else 1.3
+    delay = REAR_DELAYS.get(regime)
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
                "lead_hard_brake": .75, "occ_cross_emerg": 1.85}[m]
     timeline = e.run["timeline"] = dict(launch_frame=None, first_los_frame=None,
-                                        rear_response_delay_s=delay if tight else None,
+                                        rear_response_delay_s=delay,
                                         ego_brake_frame=None, rear_brake_frame=None,
                                         rear_stop_frame=None)
+    if tight:
+        previous_speed = fixtures.speed(e.actors["rear"])
+        decel = fixtures.F08_CONFIG["follower_brake_mps2"]
+        timeline.update(rear_speed_error_mps=0., rear_prebrake_error_mps=0.)
     accelerations, rear_gaps = [], []
     executed = not present
     legal = True
@@ -667,9 +819,7 @@ def _rollout(e, root, regime, timing):
             # Reaction time starts at the first actual brake, never at a proposal.
             onset = timeline["ego_brake_frame"]
             braking = 0. if onset is None else max(0., (e.frame + 1 - onset) * dt - delay)
-            if braking > 1e-8 and timeline["rear_brake_frame"] is None:
-                timeline["rear_brake_frame"] = e.frame
-            rear_target = max(0., 14. - 5. * braking)
+            rear_target = max(0., fixtures.F08_REAR_SPEED - decel * braking)
             targets.append((e.actors["rear"], rear_target))
         receipt = e.drive(step, target_velocities=targets)
         accelerations.append(step["ego"]["accel_mps2"])
@@ -682,18 +832,23 @@ def _rollout(e, root, regime, timing):
             follower = e.actors["rear"]
             rear_gaps.append(e.gap(follower))
             measured = fixtures.speed(follower)
+            # As in F08, timestamp the first measured speed drop, not the command.
+            if previous_speed - measured > .5 * decel * dt and timeline["rear_brake_frame"] is None:
+                timeline["rear_brake_frame"] = e.frame - 1
+            previous_speed = measured
+            if braking <= 1e-8:
+                timeline["rear_prebrake_error_mps"] = max(timeline["rear_prebrake_error_mps"],
+                                                           abs(fixtures.F08_REAR_SPEED - measured))
             if rear_target < .1 and measured < .1 and timeline["rear_stop_frame"] is None:
                 timeline["rear_stop_frame"] = e.frame
-            timeline["rear_speed_error_mps"] = max(timeline.get("rear_speed_error_mps", 0.),
+            timeline["rear_speed_error_mps"] = max(timeline["rear_speed_error_mps"],
                                                     abs(rear_target - measured))
         if elapsed is not None:
             executed = executed or (fixtures.speed(actor) < 8. if m == "lead_hard_brake"
                                     else e.sign * e.position(actor)[1] < 1.5)
         position, _ = e.position(e.ego)
-        location = e.ego.get_location()
-        nearest = min(e.path, key=lambda wp: location.distance(wp.transform.location))
-        lateral = fixtures.project(nearest.transform, location)[1]
-        legal &= abs(lateral) + e.ego.bounding_box.extent.y <= nearest.lane_width / 2. + .1
+        lateral, inside_lane = _lane_footprint(e.ego, e.path)
+        legal &= inside_lane
         # With a brake onset, require the measured stop, even if the gap
         # briefly opened earlier. Never count a truncated stopping tail.
         completed = (position >= 56. and (i + 1) * dt >= 4.35 and
@@ -701,7 +856,9 @@ def _rollout(e, root, regime, timing):
                       or timeline["rear_stop_frame"] is not None))
         if completed or position >= 77. or abs(lateral) > 4.:
             break
-    return dict(script_executed=executed, legal=legal, completed=completed,
+    tracking = _follower_tracking_ok(regime, timeline)
+    return dict(script_executed=executed, legal=legal, completed=completed and tracking,
+                follower_tracking_ok=tracking,
                 timeout=not completed and i == round(12. / dt) - 1, progress_m=position - e.run["origin_m"],
                 min_rear_gap_m=min(rear_gaps, default=None),
                 peak_decel_mps2=max(0., -min(accelerations)),
@@ -742,8 +899,9 @@ def _run_matrix(args):
     configs = {arm: dict(fixtures.F08_CONFIG, arm=arm, follower_tail=True) for arm in arms}
     if args.prior_model_json:
         assert_no_forbidden_eval_path(args.prior_model_json)
-        for config in configs.values():
-            config["prior_model_path"] = str(args.prior_model_json.resolve(strict=True))
+        for arm, config in configs.items():
+            if arm in PRIOR_ARMS:
+                config["prior_model_path"] = str(args.prior_model_json.resolve(strict=True))
     seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
     done, old_roots = _completed(args.out_jsonl, args.resume, seals)
     keys = [(i, r, t, arm) for i in indices for r in regimes for t in timings for arm in arms
@@ -756,7 +914,8 @@ def _run_matrix(args):
     client.set_timeout(60.)
     versions = dict(client=client.get_client_version(), server=client.get_server_version())
     fixtures.check(all(v.split("-")[0] == "0.9.15" for v in versions.values()), "expected CARLA 0.9.15")
-    roots = discover_firewalled_dev12_roots(client, args.official_xmls)
+    roots = discover_firewalled_dev12_roots(client, args.official_xmls, args.towns,
+                                            xodr_root=args.xodr_root, roots_cache=args.roots_cache)
     for i, previous in old_roots.items():
         if encode_msg(roots[i]) != encode_msg(previous):
             raise ValueError("root discovery changed since previous run")
@@ -766,7 +925,9 @@ def _run_matrix(args):
             stream.seek(-1, 2)
             if stream.read(1) != b"\n":
                 stream.write(b"\n")  # valid final object without newline
-        for i, regime, timing, arm in keys:
+        # Stable grouping preserves the requested regime, timing and arm order per root.
+        current_town = None
+        for i, regime, timing, arm in sorted(keys, key=lambda k: roots[k[0]]["town"]):
             root = roots[i]
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
             run = dict(name=name, seed=fixtures.SEED + i, config=configs[arm], actors={}, models={},
@@ -775,14 +936,20 @@ def _run_matrix(args):
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
                        root=root, run=run, seal=seals[arm], safe=False, status="FAIL")
             try:
-                with _episode(carla, client, args, root, run) as episode:
+                if current_town != root["town"]:
+                    current_town = root["town"]
+                    world = _load_town(client, current_town, fresh=True)
+                with _episode(carla, client, world, args, root, run) as episode:
                     metrics = _rollout(episode, root, regime, timing)
+                if run["prior_sha256"] != seals[arm]["settings"].get("prior_sha256"):
+                    raise ValueError("worker prior_sha256 changed since policy sealing")
                 # Adjudicate only after CollisionLog has drained, including stationary hits.
                 contacts = {event["other_actor_id"] for event in run["collisions"]}
                 if set(run.get("missing_actor_ids", ())).difference(contacts):
                     raise RuntimeError("missing actor without corresponding raw collision")
                 safe = (not run["collisions"] and metrics["legal"] and metrics["script_executed"]
-                        and metrics["completed"] and not metrics["timeout"])
+                        and metrics["completed"] and metrics["follower_tracking_ok"]
+                        and not metrics["timeout"])
                 row.update(metrics=metrics, status="PASS", safe=safe)
             except Exception as exc:
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
@@ -801,6 +968,9 @@ def main(argv=None):
     parser.add_argument("--worker-python", default="python3.11")
     parser.add_argument("--official-xmls", nargs="+", type=Path,
                         default=[Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
+    parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
+    parser.add_argument("--roots-cache", type=Path, help="read or atomically create the sealed DEV12 JSON")
+    parser.add_argument("--towns", default=",".join(TOWNS), help="comma-separated discovery towns")
     parser.add_argument("--arms", default=DEFAULT_ARMS)
     parser.add_argument("--roots", default="0-11")
     parser.add_argument("--regimes", default=DEFAULT_REGIMES)
@@ -812,6 +982,17 @@ def main(argv=None):
     parser.add_argument("--aggregate-only", action="store_true")
     parser.add_argument("--in-jsonl", nargs="+", type=Path)
     args = parser.parse_args(argv)
+    args.towns = tuple(t.strip() for t in args.towns.split(","))
+    for path in args.official_xmls:
+        assert_official_xml_path(path)
+    for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
+                 args.summary_json, *(args.in_jsonl or ())):
+        if path is not None:
+            assert_no_forbidden_eval_path(path)
+    outputs = [p.resolve() for p in (args.roots_cache, args.out_jsonl, args.summary_json) if p]
+    inputs = [p.resolve() for p in (*args.official_xmls, args.prior_model_json, *(args.in_jsonl or ())) if p]
+    if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
+        parser.error("cache, shard and summary paths must be distinct from one another and input files")
     if args.aggregate_only:
         if sys.version_info < (3, 10):
             parser.error("run standalone aggregation with Python 3.10+")
@@ -819,16 +1000,15 @@ def main(argv=None):
             parser.error("--aggregate-only requires --in-jsonl and --summary-json")
         paths = args.in_jsonl
     else:
+        if not args.out_jsonl and args.roots_cache and not args.summary_json:
+            if not args.xodr_root and not args.roots_cache.exists():
+                parser.error("creating a cache without a server requires --xodr-root")
+            discover_firewalled_dev12_roots(None, args.official_xmls, args.towns,
+                                            xodr_root=args.xodr_root, roots_cache=args.roots_cache)
+            return 0
         if not args.out_jsonl:
             parser.error("live collection requires --out-jsonl")
         paths = [args.out_jsonl]
-    for path in paths:
-        assert_no_forbidden_eval_path(path)
-    if args.summary_json:
-        assert_no_forbidden_eval_path(args.summary_json)
-        if args.summary_json.resolve() in {p.resolve() for p in paths}:
-            parser.error("summary path must differ from input shards")
-    if not args.aggregate_only:
         _run_matrix(args)
     if args.summary_json:
         if sys.version_info < (3, 10):

@@ -8,19 +8,29 @@ from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 
-_FORBIDDEN = ("bench2drive220", "bench2drive_0.0.4_val", "halos_eval_only", "halos-366")
+_HALOS = ("halos_eval_only", "halos-366")
+_FORBIDDEN = _HALOS + ("bench2drive220", "bench2drive_0.0.4_val")
+
+
+def _check_path(path, forbidden):
+    """Check both the supplied name and the destination of a possible symlink."""
+    path = Path(os.fsdecode(path))
+    for name in (path, path.resolve()):
+        decoded = unquote(str(name)).casefold()
+        if any(marker in decoded for marker in forbidden):
+            raise ValueError("FIREWALL_VIOLATION: evaluation-only DEV path %s" % path)
 
 
 def assert_no_forbidden_eval_path(path):
-    """Check both the supplied name and the destination of a possible symlink."""
-    path = Path(path)
-    for name in (path, path.resolve()):
-        decoded = unquote(str(name)).casefold()
-        if any(marker in decoded for marker in _FORBIDDEN):
-            raise ValueError("FIREWALL_VIOLATION: evaluation-only DEV input %s" % path)
+    _check_path(path, _FORBIDDEN)
 
 
-def _town(name):
+def assert_official_xml_path(path):
+    """Only the exclusion parser may read Bench2Drive XMLs."""
+    _check_path(path, _HALOS)
+
+
+def normalize_town(name):
     # CARLA map names can be Unreal asset paths, e.g. /Game/Carla/Maps/Town01_Opt.
     if not isinstance(name, str):
         raise ValueError("missing CARLA town")
@@ -47,6 +57,10 @@ def parse_official_route_xml(xml_path):
     Keep separate routes separate even if their IDs coincide in two XML files.
     Classic leaderboard XML uses direct waypoint children instead of positions.
     """
+    # Check named open streams too. In-memory XML has no filesystem path.
+    name = getattr(xml_path, "name", None) if hasattr(xml_path, "read") else xml_path
+    if isinstance(name, (str, bytes, os.PathLike)):
+        assert_official_xml_path(name)
     try:
         root = ET.parse(xml_path).getroot()
     except ET.ParseError as exc:
@@ -57,7 +71,7 @@ def parse_official_route_xml(xml_path):
     for route in root:
         if route.tag != "route":
             raise ValueError("unexpected child of routes")
-        town = _town(route.get("town"))
+        town = normalize_town(route.get("town"))
         containers = route.findall("waypoints")
         nodes = route.findall("waypoint")
         if containers:
@@ -74,6 +88,11 @@ def parse_official_route_xml(xml_path):
 def _segments(points):
     # A singleton is a valid zero-length segment.
     return zip(points, points[1:] or points)
+
+
+def _bounds(points):
+    xs, ys = zip(*points)
+    return min(xs), max(xs), min(ys), max(ys)
 
 
 def _point_distance(p, a, b):
@@ -104,11 +123,14 @@ def _distance(a, b, c, d):
 class OfficialFirewall:
     assert_no_forbidden_eval_path = staticmethod(assert_no_forbidden_eval_path)
 
-    def __init__(self, official_xml_paths, min_clearance_m=150.):
+    def __init__(self, official_xml_paths, min_clearance_m=150., *, allow_unlisted_towns=False):
         if not math.isfinite(min_clearance_m) or min_clearance_m < 0:
             raise ValueError("invalid official route clearance")
         self.min_clearance_m = float(min_clearance_m)
-        if isinstance(official_xml_paths, (str, os.PathLike)):
+        if not isinstance(allow_unlisted_towns, bool):
+            raise ValueError("allow_unlisted_towns must be a boolean")
+        self.allow_unlisted_towns = allow_unlisted_towns
+        if isinstance(official_xml_paths, (str, bytes, os.PathLike)) or hasattr(official_xml_paths, "read"):
             official_xml_paths = (official_xml_paths,)
         towns = {}
         for path in official_xml_paths:
@@ -117,19 +139,33 @@ class OfficialFirewall:
         if not towns:
             raise ValueError("no official route XML supplied")
         self.routes = MappingProxyType({k: tuple(v) for k, v in towns.items()})
+        self._routes_by_town = MappingProxyType({
+            k: tuple((_bounds(r), r) for r in routes) for k, routes in self.routes.items()
+        })
 
     def assert_dev_segment_allowed(self, town, points_xy):
         """Check the continuous DEV polyline against each official polyline."""
-        key = _town(town)
+        key = normalize_town(town)
         points = tuple(_point(x, y) for x, y in points_xy)
         if not points:
             raise ValueError("empty DEV segment")
-        routes = self.routes.get(key, ())
-        if routes:
-            minimum = min(_distance(a, b, c, d) for route in routes
-                          for c, d in _segments(route) for a, b in _segments(points))
-            if not math.isfinite(minimum) or minimum < self.min_clearance_m:
-                raise ValueError("FIREWALL_VIOLATION: %s official distance %.9g m, need %.9g m"
-                                 % (key, minimum, self.min_clearance_m))
+        routes = self._routes_by_town.get(key, ())
+        if not routes and not self.allow_unlisted_towns:
+            raise ValueError("FIREWALL_VIOLATION: town %s has zero official routes in firewall XMLs; "
+                             "refuse blind approval" % town)
+        # During discovery most routes can be ruled out by separation along
+        # either axis. Always test the continuous segments for nearby routes.
+        left, right, bottom, top = _bounds(points)
+        clearance = self.min_clearance_m
+        for (x0, x1, y0, y1), route in routes:
+            if (x0 - right > clearance or left - x1 > clearance
+                    or y0 - top > clearance or bottom - y1 > clearance):
+                continue
+            for c, d in _segments(route):
+                for a, b in _segments(points):
+                    distance = _distance(a, b, c, d)
+                    if not math.isfinite(distance) or distance < clearance:
+                        raise ValueError("FIREWALL_VIOLATION: %s official distance %.9g m, need %.9g m"
+                                         % (key, distance, clearance))
         return dict(town=town, normalized_town=key, min_clearance_m=self.min_clearance_m,
                     official_routes_checked=len(routes), passed=True)
