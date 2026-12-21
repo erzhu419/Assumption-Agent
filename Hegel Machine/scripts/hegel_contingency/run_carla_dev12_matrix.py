@@ -1092,6 +1092,19 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     settings.fixed_delta_seconds = fixtures.DT
     settings.max_substep_delta_time = .01
     settings.max_substeps = 10
+    if isinstance(getattr(settings, "tile_stream_distance", None), (int, float)):
+        settings.tile_stream_distance = max(float(settings.tile_stream_distance), 3000.)
+    if isinstance(getattr(settings, "actor_active_distance", None), (int, float)):
+        settings.actor_active_distance = max(float(settings.actor_active_distance), 2000.)
+    # Stream LargeMap tiles around this corridor before spawning vehicles.
+    route_points = samples("route")
+    if hasattr(world, "get_spectator") and route_points:
+        ax, ay, az = route_points[min(9, len(route_points) - 1)]
+        world.get_spectator().set_transform(api.Transform(
+            api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
+        if hasattr(world, "wait_for_tick"):
+            for _ in range(3):
+                world.wait_for_tick()
     manager = None
     try:
         world.apply_settings(settings)
@@ -1148,18 +1161,6 @@ def _setup(e, root, tight):
         targets.append((rear, fixtures.F08_REAR_SPEED))
     e.settle()
     for _ in range(fixtures.SPINUP_TICKS):
-        e.tick([(a, e.api.VehicleControl()) for a, _ in targets], targets)
-    if tight and abs(e.gap(rear) - initial_gap) >= .35:
-        delta = e.gap(rear) - initial_gap
-        tf = rear.get_transform()
-        fwd = tf.get_forward_vector()
-        shifted = e.api.Transform(
-            e.api.Location(x=tf.location.x + delta * fwd.x,
-                           y=tf.location.y + delta * fwd.y,
-                           z=tf.location.z + delta * fwd.z + .05),
-            tf.rotation)
-        response, = e.client.apply_batch_sync([e.api.command.ApplyTransform(rear.id, shifted)], False)
-        fixtures.check(not response.error, "cannot align rear launch gap")
         e.tick([(a, e.api.VehicleControl()) for a, _ in targets], targets)
     for a, v in targets:
         fixtures.check(abs(fixtures.speed(a) - v) < .5, "launch speed out of range")
