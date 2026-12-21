@@ -65,7 +65,11 @@ B1_REQUEST_HARD_CAP_S, B1_CLEANUP_RESERVE_S, B1_PREOPEN_S = 54., CLEANUP, PREOPE
 _TIMER_RESOLUTION_S = 1e-6  # ITIMER_REAL uses a microsecond timeval.
 _TIMER_FLOOR = Decimal("0.000001")
 _ENTRY_GUARD_S = 1e-3  # Leave room for the scalar checks and Python call itself.
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MIN_EPOCH = (datetime.min.replace(tzinfo=UTC) - _EPOCH).days * 86400
+_EPOCH_LIMIT = (datetime.max.replace(tzinfo=UTC) - _EPOCH).days * 86400 + 86400
 _BOOKED_END = "opening.started_on+booked_duration"
+_DURATION_END = "opening.started_on+duration_seconds"
 _HANDLE_DEADLINES = ("deadline_remaining_s", "expires_at", "expires_on")
 DEFAULT_CAMPAIGN_DIR = PILOT_DIR / "bridge_b255_live_b1"
 _CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
@@ -652,8 +656,21 @@ def _http_countdown(*, interrupted_read, clock, deadline):
     return left
 
 
+def _buffered_body(response):
+    """Snapshot only completed Requests bytes, without triggering a body read."""
+    if (getattr(response, "_content_consumed", False)
+            and isinstance(getattr(response, "_content", None), (bytes, bytearray))):
+        return bytes(response._content), getattr(response, "encoding", None)
+    return None
+
+
+def _decode_opening_json(raw, encoding):
+    codec = encoding if isinstance(encoding, str) and encoding else "utf-8"
+    return json.loads(raw.decode(codec, errors="strict"), object_pairs_hook=_unique)
+
+
 @contextmanager
-def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=None):
+def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=None, on_observe=None):
     """Guard the SDK's Requests session and its urllib3 I/O on the watchdog thread."""
     import requests
     import urllib3
@@ -705,11 +722,22 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             raise
         return sock
 
+    def observe(response):
+        if response.status_code == 200:
+            if on_opening is not None:
+                on_opening(response)
+            if on_observe is not None:
+                on_observe(response)
+
+    class GuardedHTTPAdapter(requests.adapters.HTTPAdapter):
+        def send(self, request, *args, **kwargs):
+            response = super().send(request, *args, **kwargs)
+            # Requests measures elapsed time before dispatching response hooks.
+            observe(response)
+            return response
+
     def check_response(response, **kwargs):
-        # Requests can still be interrupted between its response hook and
-        # Session.send returning. Mark a 200 even before the deferred read.
-        if on_opening is not None and response.status_code == 200:
-            on_opening(response)
+        observe(response)
         # Even with redirects disabled, Session.send can prepare a next request.
         # Reject here, before Requests tries to resolve a Location.
         if 300 <= response.status_code < 400:
@@ -737,14 +765,12 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                     enforce_budget()
                     if not want_stream:
                         _ = response.content
-                if on_opening is not None and response.status_code == 200:
-                    on_opening(response)
+                observe(response)
             except BaseException:
                 # A getter may already have buffered a complete reply. An
                 # unread opening 200 must also remain explicit in recovery.
-                if on_opening is not None and response.status_code == 200:
-                    with suppress(Exception):
-                        on_opening(response)
+                with suppress(Exception):
+                    observe(response)
                 if (on_response is not None and response.status_code == 200
                         and getattr(response, "_content_consumed", False)):
                     with suppress(Exception):
@@ -762,7 +788,7 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
 
     with GuardedSession() as session, ExitStack() as restore:
         for prefix in ("http://", "https://"):
-            session.mount(prefix, requests.adapters.HTTPAdapter(max_retries=0))
+            session.mount(prefix, GuardedHTTPAdapter(max_retries=0))
         session.max_redirects = 0
 
         def request(method, url, **kwargs):
@@ -781,9 +807,10 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
         replace(http, "send", guarded_io(http.send))
         replace(http, "getresponse", guarded_io(http.getresponse))
         response_type = urllib3.response.HTTPResponse
-        # read_chunked returns a generator. Its loop reads each chunk's
-        # length and body separately, without going through read().
-        for name in ("read", "read1", "read_chunked", "_update_chunk_length", "_handle_chunk"):
+        # Chunk framing and compressed streams can issue several lower-level
+        # reads before returning from a single public read.
+        for name in ("read", "read1", "read_chunked", "_update_chunk_length", "_handle_chunk",
+                     "_raw_read", "_fp_read"):
             if hasattr(response_type, name):
                 replace(response_type, name, guarded_io(getattr(response_type, name)))
         replace(api, "requests", SimpleNamespace(request=request, exceptions=requests.exceptions))
@@ -1163,6 +1190,7 @@ class _SdkCsvReader:
         self.parts = []
         self.visited = 0
         self.multipart = False
+        self._observed_response = None
         self._raw_pending = None
         self._raw_buffer = None
         self._raw_multipart = None
@@ -1174,6 +1202,9 @@ class _SdkCsvReader:
     def __getattr__(self, name):
         return getattr(pd, name)
 
+    def observe_response(self, response):
+        self._observed_response = response
+
     def _multipart_headers(self, headers):
         declarations = _content_types(headers)
         _check_watchdog()
@@ -1183,24 +1214,26 @@ class _SdkCsvReader:
         return (content_type, declarations) if content_type is not None else None
 
     def capture_response(self, response):
+        self.observe_response(response)
         self.envelope_complete = False
         require(self._raw_pending is self._raw_buffer is self._raw_multipart is None
                 and not self.multipart and not self.parts,
                 "unexpected second multipart reply")
 
-        headers = _ResponseContentType(response.headers, getattr(getattr(response, "raw", None), "headers", None))
+        headers = None
 
         def snapshot_buffer():
             # Requests can finish its single body read inside .text and then
             # fail during encoding detection. Never trigger another read.
-            if (self._raw_pending is self._raw_multipart is self._raw_buffer is None
-                    and getattr(response, "_content_consumed", False)
-                    and isinstance(getattr(response, "_content", None), bytes)):
-                self._raw_pending = headers, response._content, getattr(response, "encoding", None)
+            if headers is not None and self._raw_pending is self._raw_multipart is self._raw_buffer is None:
+                body = _buffered_body(response)
+                if body is not None:
+                    self._raw_pending = headers, *body
 
         try:
             # Even the first header lookup can be interrupted. Preserve both
             # untouched header views with any already-consumed body first.
+            headers = _ResponseContentType(response.headers, getattr(getattr(response, "raw", None), "headers", None))
             snapshot_buffer()
             _check_watchdog()
             selected = self._multipart_headers(headers.resolve())
@@ -1244,6 +1277,24 @@ class _SdkCsvReader:
     def finalize_custody(self):
         """Resume only local MIME extraction after release, never an SDK or pandas call."""
         try:
+            if (not self.extracted and self._raw_pending is self._raw_buffer is self._raw_multipart is None
+                    and self._observed_response is not None):
+                # An alarm can precede capture_response or its first header access.
+                response = self._observed_response
+                body = _buffered_body(response) if getattr(response, "status_code", None) == 200 else None
+                if body is not None:
+                    combined = raw_headers = None
+                    try:
+                        combined = response.headers
+                    except Exception as exc:
+                        self._extract_error = self._extract_error or _csv_part_error(exc)
+                    try:
+                        raw_headers = getattr(getattr(response, "raw", None), "headers", None)
+                    except Exception as exc:
+                        # The surviving header view can still locate CSV for quarantine.
+                        self._extract_error = self._extract_error or _csv_part_error(exc)
+                    if combined is not None or raw_headers is not None:
+                        self._raw_pending = _ResponseContentType(combined or {}, raw_headers), *body
             if (not self.extracted and self._raw_multipart is self._raw_buffer is None
                     and self._raw_pending is not None):
                 headers, raw, encoding = self._raw_pending
@@ -1261,6 +1312,7 @@ class _SdkCsvReader:
             self._extract_error = self._extract_error or _csv_part_error(exc)
             raise
         finally:
+            self._observed_response = None
             self._raw_pending = self._raw_buffer = self._raw_multipart = None
             if self._extract_error:
                 part = next((p for p in self.parts if p["status"] != "parsed"), None)
@@ -1397,6 +1449,10 @@ class _CleanupWindow:
     last_host: float | None = None
     host_deadline: Decimal | None = None
     last_utc: datetime | None = None
+    host_decision: float | None = None
+    last_at: float | None = None
+    entered: bool = False
+    check_host_origin: bool = False
 
     def __post_init__(self):
         if self.last_host is None:
@@ -1415,6 +1471,13 @@ class _CleanupWindow:
             left = min(left, _project(self.end, anchor, utc, at))
         return left
 
+    def tighten(self, anchor, stamp):
+        """Carry the strictest UTC projection through further checks and replay."""
+        self.last_utc = _utc(stamp)
+        self.seconds = self.remaining(self.origin, anchor, self.last_utc)
+        if self.host_decision is not None:
+            self.host_deadline = min(self.host_deadline, Decimal(str(self.host_decision)) + self.seconds)
+
     def _sample_host(self):
         now = time.monotonic()
         require(finite(self.host_origin) and finite(self.last_host) and finite(now) and now >= self.last_host,
@@ -1427,17 +1490,26 @@ class _CleanupWindow:
         try:
             now = self._sample_host()
             if self.end is not None and adapter is not None and hasattr(adapter, "utc_now"):
-                # Project expiry from the leading host sample, then charge
-                # the whole UTC read. A later observation can only tighten it.
                 before = now
+                # Elapsed time from the far side of the decision bracket is
+                # a lower bound, even with different monotonic origins.
+                if self.host_decision is not None:
+                    anchor = self.origin + (before - self.host_decision)
+                    _cleanup_observation(adapter, self, anchor)
                 utc = _utc(adapter.utc_now())
-                now = self._sample_host()
-                require(self.last_utc is None or utc >= self.last_utc, "reversed B1 fallback UTC")
-                self.last_utc = utc
+                if self.host_decision is not None:
+                    _cleanup_observation(adapter, self, anchor, utc=utc.isoformat(), pending=True)
+                else:
+                    require(self.last_utc is None or utc >= self.last_utc, "reversed B1 fallback UTC")
+                    self.last_utc = utc
                 utc_deadline = Decimal(str(before)) + _decimal_seconds(self.end - utc)
                 self.host_deadline = min(self.host_deadline, utc_deadline)
+                now = self._sample_host()
+                if self.host_decision is not None:
+                    at = self.origin + (now - self.host_decision)
+                    _cleanup_observation(adapter, self, at, anchor=anchor, utc=utc.isoformat())
             left = self.host_deadline - Decimal(str(now))
-        except TimeoutError:
+        except (TimeoutError, _InferredReleaseWithdrawn):
             raise
         except Exception as exc:
             raise _InferredReleaseWithdrawn("clock_error") from exc
@@ -1456,14 +1528,23 @@ def _cleanup_observation(adapter, window, at, *, anchor=None, utc=None, initial=
     """Publish each usable endpoint before the next operation can fail."""
     if anchor is None:
         anchor = at
-    if not initial:
+    if not initial and not window.entered:
         adapter._last_cleanup_invoke_anchor = anchor
         adapter._last_cleanup_invoke = at
         adapter._last_cleanup_invoke_utc = utc
     remaining = window.remaining(at, anchor, utc)
     check = getattr(adapter, "_cleanup_inferred_check", None)
     if check is not None:
+        if not finite(at) or (window.last_at is not None and at < window.last_at):
+            raise _InferredReleaseWithdrawn("clock_error")
+        window.last_at = at
         check(dict(anchor=anchor, at=at, utc=utc), remaining, pending=pending)
+        if utc is not None:
+            if window.last_utc is not None and _utc(utc) < window.last_utc:
+                raise _InferredReleaseWithdrawn("clock_error")
+            window.tighten(anchor, utc)
+        if _timer_expired(remaining):
+            raise _InferredReleaseWithdrawn("expired")
     return remaining
 
 
@@ -1482,17 +1563,25 @@ def _arm_cleanup(seconds):
     _check_watchdog()
 
 
-def _prepare_cleanup(adapter, initial, initial_limit, window, *, inferred=False):
-    """Check each pre-stop observation and shorten the running watchdog if needed."""
+def _fresh_cleanup(adapter, window, initial):
+    """Check the leading endpoint before UTC, then charge the whole observation."""
     before = adapter.clock()
+    if window.last_at is not None and finite(before) and before < window.last_at:
+        raise _InferredReleaseWithdrawn("clock_error")
     require(finite(before) and before >= initial, "invalid B1 stop clock")
     _cleanup_observation(adapter, window, before)
     stamp = _utc(adapter.utc_now()).isoformat()
     _cleanup_observation(adapter, window, before, utc=stamp, pending=True)
     after = adapter.clock()
+    if window.last_at is not None and finite(after) and after < before:
+        raise _InferredReleaseWithdrawn("clock_error")
     require(finite(after) and after >= before, "invalid B1 stop clock")
-    _cleanup_observation(adapter, window, after, anchor=before, utc=stamp)
+    return after, _cleanup_observation(adapter, window, after, anchor=before, utc=stamp)
 
+
+def _prepare_cleanup(adapter, initial, initial_limit, window, *, inferred=False):
+    """Check each pre-stop observation and shorten the running watchdog if needed."""
+    _fresh_cleanup(adapter, window, initial)
     _fit_cleanup_timer(adapter, window, initial, initial_limit, inferred)
 
 
@@ -1514,7 +1603,8 @@ def _fit_cleanup_timer(adapter, window, arm_clock, armed_seconds, inferred):
     for attempt in range(max_adjustments + 1):
         armed, _ = signal.getitimer(signal.ITIMER_REAL)
         _check_watchdog()
-        after, remaining = _refresh_cleanup(adapter, window, arm_clock)
+        observe = _fresh_cleanup if inferred else _refresh_cleanup
+        after, remaining = observe(adapter, window, arm_clock)
         if inferred and not armed > _TIMER_RESOLUTION_S:
             raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
         expired = _timer_expired(remaining)
@@ -1530,6 +1620,9 @@ def _fit_cleanup_timer(adapter, window, arm_clock, armed_seconds, inferred):
         adjustment = overhead if want - overhead > _TIMER_RESOLUTION_S else 0.
         if armed > want and armed_seconds <= want:
             adjustment = max(adjustment, math.ulp(after))
+        if inferred:
+            # The next countdown inspection also has to cover a UTC read.
+            adjustment = max(adjustment, min(.001, want * .01, (want - _TIMER_RESOLUTION_S) / 2))
         arm_clock = after
         armed_seconds = want - adjustment if not expired and want - adjustment > _TIMER_RESOLUTION_S else want
         _arm_cleanup(armed_seconds)
@@ -1633,7 +1726,7 @@ def _guard_cleanup(adapter, window, inferred):
                 else:
                     # Charge time spent in the failed operation. A second fault
                     # here leaves no current proof and propagates before entry.
-                    post, remaining = _refresh_cleanup(adapter, window, initial)
+                    post, remaining = _fresh_cleanup(adapter, window, initial)
                     if not armed_once:
                         initial, limit = post, min(1., float(remaining))
                         _arm_cleanup(limit)
@@ -1676,7 +1769,7 @@ class LiveB1ChamberAdapter:
             raise RuntimeError("B1 login failed") from None
 
     def call(self, operation, *args, cleanup=False, retain_late=False, before_invoke=None,
-             on_response=None, on_opening=None, **kwargs):
+             on_response=None, on_opening=None, on_observe=None, **kwargs):
         """One POSIX watchdog around the entire SDK operation, including streamed reads."""
         inferred = cleanup and getattr(self, "_cleanup_inferred_check", None) is not None
         if threading.current_thread() is not threading.main_thread() or any(signal.getitimer(signal.ITIMER_REAL)):
@@ -1696,8 +1789,22 @@ class LiveB1ChamberAdapter:
         def cleanup_remaining(now):
             return window.remaining(now, self._last_cleanup_invoke_anchor, self._last_cleanup_invoke_utc)
 
-        def fallback_budget(armed):
-            left = min(1., window.host_remaining(adapter=self))
+        def inferred_budget(armed):
+            if initial is None:
+                left = min(1., window.host_remaining(adapter=self))
+                if window.check_host_origin:
+                    # An independently running adapter clock must have at
+                    # least reached the last projected host observation.
+                    now = self.clock()
+                    if not finite(now) or now < window.last_at:
+                        raise _InferredReleaseWithdrawn("clock_error")
+                    rem = window.remaining(now)
+                    if _timer_expired(rem):
+                        raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup expired")
+                    left = min(left, float(rem))
+            else:
+                _, remaining = _fresh_cleanup(self, window, initial)
+                left = min(CLEANUP, float(remaining))
             if not armed > _TIMER_RESOLUTION_S:
                 raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
             if armed > left:
@@ -1705,35 +1812,30 @@ class LiveB1ChamberAdapter:
             return armed
 
         def send_budget():
+            if inferred:
+                try:
+                    return inferred_budget(signal.getitimer(signal.ITIMER_REAL)[0])
+                except Exception:
+                    # The SDK already entered. Latch cancellation at HTTP
+                    # without retroactively withdrawing the stop claim.
+                    return 0.
             armed = _http_countdown(interrupted_read=interrupted_read, clock=emergency_clock, deadline=emergency_end)
             _check_watchdog()
             if not armed > 0:
                 return 0.
-            if inferred and initial is None:
-                try:
-                    return fallback_budget(armed)
-                except _InferredReleaseWithdrawn:
-                    # The SDK already entered. Latch cancellation at HTTP
-                    # without retroactively withdrawing the stop claim.
-                    return 0.
             if emergency_end is not None:
                 left = emergency_end - emergency_clock()
             else:
                 now = self.clock()
-                if cleanup:
-                    remaining = cleanup_remaining(now)
-                    if inferred and (_timer_expired(remaining) or _timer_expired(Decimal(str(armed)))):
-                        return 0.
-                    left = float(remaining)
-                else:
-                    left = http_cutoff - now
+                left = float(cleanup_remaining(now)) if cleanup else http_cutoff - now
             return min(left, armed)
 
         emergency_clock, emergency_end, interrupted_read = time.monotonic, None, False
         result = None
         invoked = False
         with (warnings.catch_warnings(),
-              _sdk_http(on_response, send_budget=send_budget, retain_late=retain_late, on_opening=on_opening),
+              _sdk_http(on_response, send_budget=send_budget, retain_late=retain_late,
+                        on_opening=on_opening, on_observe=on_observe),
               _watchdog_scope() as alarm):
             warnings.filterwarnings("error", module=r"causalchamber\.lab\.lab")
             previous = signal.signal(signal.SIGALRM, expired)
@@ -1755,10 +1857,16 @@ class LiveB1ChamberAdapter:
                             emergency_end = emergency_clock() + 1.
                             _replace_cleanup_alarm(self, alarm, fault)
                             initial, limit = self._last_cleanup_invoke, 1.
-                        if inferred and initial is None:
-                            fallback_budget(signal.getitimer(signal.ITIMER_REAL)[0])
+                        if inferred:
+                            try:
+                                inferred_budget(signal.getitimer(signal.ITIMER_REAL)[0])
+                            except (TimeoutError, _InferredReleaseWithdrawn):
+                                raise
+                            except Exception as exc:
+                                raise _InferredReleaseWithdrawn("clock_error") from exc
                             _check_watchdog()
-                        elif not inferred and emergency_end is None:
+                            window.entered = True
+                        elif emergency_end is None:
                             if self._cleanup_clock_error is not None or _timer_expired(
                                     cleanup_remaining(self._last_cleanup_invoke)):
                                 emergency_end = time.monotonic() + min(1., limit)
@@ -1853,14 +1961,14 @@ class LiveB1ChamberAdapter:
         original = api.make_request
         requested = False
         opening_seen = capture_started = False
-        buffered = None
+        opening_response = buffered = None
 
         def on_opening(response):
-            nonlocal opening_seen, buffered
+            nonlocal opening_seen, opening_response, buffered
             opening_seen = True
-            if (getattr(response, "_content_consumed", False)
-                    and isinstance(getattr(response, "_content", None), (bytes, bytearray))):
-                buffered = bytes(response._content), response.encoding
+            opening_response = response
+            if buffered is None:
+                buffered = _buffered_body(response)
 
         def project(body):
             payload = body.get("session") if type(body) is dict else None
@@ -1879,7 +1987,18 @@ class LiveB1ChamberAdapter:
             # cannot be treated as a reply that omitted all optional fields.
             self._last_opening_identity = {"session_id": None}
             capture_started = True
-            project(response.json())
+            # A synthetic SDK reply can supply its own JSON method. Whenever
+            # local bytes exist, only their strict decode can supply evidence.
+            local = _buffered_body(response)
+            body = response.json() if local is None or "json" in vars(response) else None
+            if local is not None:
+                try:
+                    body = _decode_opening_json(*local)
+                except (ValueError, LookupError):
+                    # Leave identity unresolved. If the SDK can construct a
+                    # handle, the runner must still release it exactly once.
+                    return response
+            project(body)
             return response
 
         try:
@@ -1889,14 +2008,17 @@ class LiveB1ChamberAdapter:
                                 before_invoke=getattr(self, "_before_open_invoke", None))
         finally:
             api.make_request = original
-            if opening_seen and not capture_started:
-                # Only decode a completed local buffer after disarming the
-                # watchdog. Never retry a failed SDK decode or projection.
-                self._last_opening_identity = {"session_id": None}
-                if buffered is not None:
-                    raw, encoding = buffered
+            try:
+                if opening_seen and not capture_started:
+                    # Recover only completed local bytes after watchdog disarm.
+                    # Never retry an interrupted decode or projection.
+                    self._last_opening_identity = {"session_id": None}
                     with suppress(Exception):
-                        project(json.loads(raw.decode(encoding or "utf-8")))
+                        local = buffered or _buffered_body(opening_response)
+                        if local is not None:
+                            project(_decode_opening_json(*local))
+            finally:
+                opening_response = None
         return _LiveSession(self, session, self._last_opening_timing, self._last_opening_identity)
 
     def stop_session(self, session_id):
@@ -1911,7 +2033,7 @@ class LiveB1ChamberAdapter:
         self._submitted = True
         with _sdk_csv_evidence() as reader:
             self._last_csv_reader = reader
-            return self.call(batch.submit, on_response=reader.capture_response,
+            return self.call(batch.submit, on_response=reader.capture_response, on_observe=reader.observe_response,
                              before_invoke=getattr(self, "_before_submit_invoke", None))
 
 
@@ -2279,10 +2401,12 @@ def _opening_bounds(timing, *, include_booked=False):
     if "started_on" in timing:
         if not finite(start) or start <= 0:
             bounds["opening.started_on"] = None
-        elif duration is not None:
-            bounds["opening.started_on+duration_seconds"] = start + duration
-        elif include_booked:
-            bounds[_BOOKED_END] = start + B1_GROSS_CAP
+        elif duration is not None or include_booked:
+            # Preserve an exact decimal sum even across a change of float spacing.
+            end = _decimal_seconds(start) + B1_GROSS_CAP
+            raw = start + B1_GROSS_CAP
+            bounds[_DURATION_END if duration is not None else _BOOKED_END] = (
+                raw if _decimal_seconds(raw) == end else str(end))
     return bounds
 
 
@@ -2292,16 +2416,32 @@ def _decimal_seconds(duration):
     return Decimal(str(duration))
 
 
+def _utc_epoch(value):
+    """Return exact epoch seconds without rounding Unix timestamps to microseconds."""
+    if isinstance(value, (datetime, str)):
+        return _decimal_seconds(_utc(value) - _EPOCH)
+    if not isinstance(value, Decimal):
+        require(finite(value), "invalid Unix timestamp")
+        value = _decimal_seconds(value)
+    require(value.is_finite() and _MIN_EPOCH <= value < _EPOCH_LIMIT, "Unix timestamp out of range")
+    return value
+
+
+def _floor_utc(epoch):
+    """Only live timer cutoffs and serialized UTC stamps use whole microseconds."""
+    return _EPOCH + timedelta(microseconds=math.floor(epoch * 1_000_000))
+
+
 def _limit(mono, duration, now=None):
     """Return an absolute stamp for the trace or exact seconds left for a timer."""
     if now is None:
-        return mono + (duration.total_seconds() if isinstance(duration, timedelta) else float(duration))
+        return float(_decimal_seconds(mono) + _decimal_seconds(duration))
     # Never convert a short residual to a large absolute float and back.
     return _decimal_seconds(duration) - (Decimal(str(now)) - Decimal(str(mono)))
 
 
 def _project(instant, mono, utc, now=None):
-    return _limit(mono, instant - _utc(utc), now)
+    return _limit(mono, _utc_epoch(instant) - _utc_epoch(utc), now)
 
 
 def _gate_brackets(record, gate):
@@ -2376,37 +2516,32 @@ def _grant_valid(record, expiry, mono, utc):
     return utc < expiry and mono < min(_project(expiry, m, u) for m, u in _grant_anchors(record))
 
 
-def _monotonic_ns(mono):
-    """Compare start observations at clock resolution, without sub-nanosecond float noise."""
-    return round(Decimal(str(mono)) * 1_000_000_000)
-
-
-def _start_offset_ns(start, utc):
-    return ((start - _utc(utc)) // timedelta(microseconds=1)) * 1_000
+def _start_projection(start, mono, utc):
+    return _decimal_seconds(mono) + (_utc_epoch(start) - _utc_epoch(utc))
 
 
 def _project_start(start, anchors):
     """Independent observations constrain start even when their UTC values coincide."""
-    return max(_monotonic_ns(mono) + _start_offset_ns(start, utc) for mono, utc in anchors) / 1_000_000_000
+    return float(max(_start_projection(start, mono, utc) for mono, utc in anchors))
 
 
 def _start_in_bracket(start, anchor, at, utc, invoked, active_at):
     """The range of projected starts must intersect [invocation, first activity]."""
-    offset = _start_offset_ns(start, utc)
-    return (_monotonic_ns(anchor) + offset <= _monotonic_ns(active_at)
-            and (invoked is None or _monotonic_ns(at) + offset >= _monotonic_ns(invoked)))
+    return (_start_projection(start, anchor, utc) <= _decimal_seconds(active_at)
+            and (invoked is None or _start_projection(start, at, utc) >= _decimal_seconds(invoked)))
 
 
 def _start_fits_booking(record, start, active_at, *, through):
     """Require a feasible start in [t_open_invoke, active_at] without rejecting later forward UTC steps."""
     invoked = record["t_open_invoke"]
+    start = _utc_epoch(start)
     open_brackets = list(_gate_brackets(record, "open"))
-    if (invoked is None or not open_brackets or start < _utc(record["preflight_utc"])
-            or any(start < _utc(utc) for _, _, utc in open_brackets)):
+    if (invoked is None or active_at is None or not open_brackets or start < _utc_epoch(record["preflight_utc"])
+            or any(start < _utc_epoch(utc) for _, _, utc in open_brackets)):
         return False
 
     def latest(brackets):
-        return max(_monotonic_ns(anchor) + _start_offset_ns(start, utc) for anchor, _, utc in brackets)
+        return max(_start_projection(start, anchor, utc) for anchor, _, utc in brackets)
 
     # Only the final gate and first activity can establish the lower bound.
     # Neither a preliminary observation nor a later UTC stall can rescue it.
@@ -2417,20 +2552,20 @@ def _start_fits_booking(record, start, active_at, *, through):
         phase, at, stamp = "recovery_snapshot", recovery.get("snapshot_at"), recovery.get("snapshot_utc")
     if at is not None and stamp is not None and phase not in record.get("clock_errors", ()):
         initial.append((at, at, stamp))
-    if latest(initial) < _monotonic_ns(invoked):
+    if latest(initial) < _decimal_seconds(invoked):
         return False
 
     # Every independent pair available at this decision still limits the latest possible start.
-    preflight = _monotonic_ns(record["t_preflight"]) + _start_offset_ns(start, record["preflight_utc"])
-    return max(preflight, latest(_provider_brackets(record, through=through))) <= _monotonic_ns(active_at)
+    preflight = _start_projection(start, record["t_preflight"], record["preflight_utc"])
+    return max(preflight, latest(_provider_brackets(record, through=through))) <= _decimal_seconds(active_at)
 
 
 def _opening_started(record):
     """Use only observations available at boot completion, including during replay."""
     if "started_on" not in record["opening_timing"]:
         return True
-    start = datetime.fromtimestamp(record["opening_timing"]["started_on"], UTC)
-    return (start <= _utc(record["provider_deadline"]["observed_utc"])
+    start = _utc_epoch(record["opening_timing"]["started_on"])
+    return (start <= _utc_epoch(record["provider_deadline"]["observed_utc"])
             and _start_fits_booking(record, start, record["t_open"], through="boot"))
 
 
@@ -2442,10 +2577,10 @@ def _session_interval(record, *, discovery):
     if timing is None:
         return None
     try:
-        start = datetime.fromtimestamp(timing["started_on"], UTC) if "started_on" in timing else None
-        end = datetime.fromtimestamp(timing["expires_on"], UTC) if "expires_on" in timing else None
+        start = _utc_epoch(timing["started_on"]) if "started_on" in timing else None
+        end = _utc_epoch(timing["expires_on"]) if "expires_on" in timing else None
         if start is not None:
-            booked_end = start + timedelta(seconds=B1_GROSS_CAP)
+            booked_end = _utc_epoch(start + B1_GROSS_CAP)
             end = min(end, booked_end) if end is not None else booked_end
         return start, end
     except TimeoutError:
@@ -2457,7 +2592,8 @@ def _session_interval(record, *, discovery):
 def _first_active_observation(record):
     if record["t_open"] is not None:
         observed = (record["provider_deadline"] or {}).get("observed_utc")
-        return record["t_open"], record.get("t_open_utc") or observed
+        mono = None if "open" in record.get("clock_errors", ()) else record["t_open"]
+        return mono, record.get("t_open_utc") or observed
     recovery = record["recovery_observation"]
     if recovery and recovery.get("active_sessions"):
         return recovery["snapshot_at"], recovery["snapshot_utc"]
@@ -2474,12 +2610,12 @@ def _lifetime_limits(record, explicit_end=None, *, include_recv=True, include_cl
     end = explicit_end
     active_end = None
     if active_utc is not None:
-        active_end = _utc(active_utc) + timedelta(seconds=B1_GROSS_CAP)
+        active_end = _utc_epoch(active_utc) + B1_GROSS_CAP
         end = active_end if end is None else min(end, active_end)
     for mono, utc in anchors:
         if explicit_end is not None:
             cutoff = min(cutoff, _project(explicit_end, mono, utc, now))
-        if active_end is not None and mono >= active_at:
+        if active_end is not None and (active_at is None or mono >= active_at):
             cutoff = min(cutoff, _project(active_end, mono, utc, now))
     return end, cutoff
 
@@ -2489,6 +2625,11 @@ def _settlement_remaining(record, explicit_end, mono, utc):
     limit, remaining = _lifetime_limits(record, explicit_end, include_settlement=True, now=mono)
     evidence = record["provider_deadline"]
     if evidence is not None:
+        if ("deadline_remaining_s" in evidence["sources"] and evidence["observed_utc"] is None
+                and "open" in record.get("clock_errors", ())):
+            # A live timer can fall back to booking. Neither boot clock can
+            # establish the unused-time maximum for financial reconciliation.
+            return None
         provider_end, provider_remaining = _provider_limits(
             record, include_recv=True, include_close_start=True, include_settlement=True, now=mono)
         if provider_end is not None:
@@ -2498,7 +2639,7 @@ def _settlement_remaining(record, explicit_end, mono, utc):
             duration = _decimal_seconds(evidence["sources"]["deadline_remaining_s"])
             remaining = min(remaining, duration - _decimal_seconds(utc - _utc(evidence["observed_utc"])))
     if utc is not None and limit is not None:
-        remaining = min(remaining, _decimal_seconds(limit - utc))
+        remaining = min(remaining, limit - _utc_epoch(utc))
     return remaining
 
 
@@ -2520,11 +2661,13 @@ def _unused_fits(record, start, end, refund):
     else:
         mono, utc = active_at, active_utc
     if start is not None:
-        booked_end = start + timedelta(seconds=B1_GROSS_CAP)
+        booked_end = start + B1_GROSS_CAP
         end = booked_end if end is None else min(end, booked_end)
     if end is not None and utc is None:
         return False
     remaining = _settlement_remaining(record, end, mono, _utc(utc) if utc is not None else None)
+    if remaining is None:
+        return False
     maximum = min(Decimal(B1_GROSS_CAP), remaining)
     if maximum < 0:
         return False
@@ -2564,7 +2707,7 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
     )
     if (active or settled) and recovery["snapshot_utc"] is None:
         return False
-    if start is end is active_at is None:
+    if record["t_open"] is None and start is end is active_at is None:
         return discovery or _unused_fits(record, start, end, refund)
     if record["t_open"] is not None:
         observed_mono, observed_utc = active_at, active_utc
@@ -2578,9 +2721,9 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
     need_utc = discovery or recovery is not None or end is not None or record["stop_response"] is not None
     if (need_utc and observed_utc is None) or record["open_checked_utc"] is None:
         return False
-    observed = _utc(observed_utc) if observed_utc is not None else None
+    observed = _utc_epoch(observed_utc) if observed_utc is not None else None
     if active or settled:
-        snapshot_at, snapshot = recovery["snapshot_at"], _utc(recovery["snapshot_utc"])
+        snapshot_at, snapshot = recovery["snapshot_at"], _utc_epoch(recovery["snapshot_utc"])
     if start is not None:
         first = snapshot_at if active or settled else observed_mono
         through = "release" if discovery else "settlement"
@@ -2590,16 +2733,18 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
     # Check the receipt reserve with evidence from that phase. Later stop
     # samples further restrict release and refunds, without repricing receipt.
     explicit_end = end
-    end, mono_end = _lifetime_limits(record, explicit_end, include_close_start=bool(recovery))
-    if active and (end is None or end <= snapshot or mono_end <= snapshot_at):
+    end, mono_end = _lifetime_limits(record, explicit_end, include_close_start=bool(recovery), now=0)
+    if active and (end is None or end <= snapshot or mono_end <= _decimal_seconds(snapshot_at)):
         return False
-    if end is not None and (end <= _utc(record["open_checked_utc"]) or mono_end <= record["t_open_invoke"]
-                            or ((active or discovery) and (end <= observed or mono_end <= observed_mono))):
+    if end is not None and (end <= _utc_epoch(record["open_checked_utc"])
+                            or mono_end <= _decimal_seconds(record["t_open_invoke"])
+                            or ((active or discovery)
+                                and (end <= observed or mono_end <= _decimal_seconds(observed_mono)))):
         return False
     if recovery:
         for check in recovery.get("release_checks") or ():
-            if (check["utc"] is None or end is None or not observed <= _utc(check["utc"]) < end
-                    or check["at"] >= mono_end):
+            if (check["utc"] is None or end is None or not observed <= _utc_epoch(check["utc"]) < end
+                    or _decimal_seconds(check["at"]) >= mono_end):
                 return False
     if discovery:
         return True
@@ -2611,42 +2756,61 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
         if record[utc_key] is None and need_utc:
             return False
         utc = _utc(record[utc_key]) if record[utc_key] is not None else None
-        if start is not None and (utc < start or mono < first):
+        if start is not None and (_utc_epoch(utc) < start or mono < first):
             return False
         if mono_key in ("t_send", "t_recv"):
-            if (mono > mono_end - CLEANUP
-                    or (end is not None and utc is not None and (end - utc).total_seconds() < CLEANUP)):
+            if (_decimal_seconds(mono) > mono_end - _decimal_seconds(CLEANUP)
+                    or (end is not None and utc is not None and end - _utc_epoch(utc) < CLEANUP)):
                 return False
-        elif _settlement_remaining(record, explicit_end, mono, utc) < 0:
-            return False
+        else:
+            remaining = _settlement_remaining(record, explicit_end, mono, utc)
+            if remaining is None or remaining < 0:
+                return False
     return _unused_fits(record, start, explicit_end, refund)
 
 
 def _deadline_instant(source, raw, observed):
-    require(source in ("opening.expires_on", "opening.started_on+duration_seconds", _BOOKED_END, *_HANDLE_DEADLINES),
+    """Return the exact UTC epoch of a deadline, if its origin is known."""
+    require(source in ("opening.expires_on", _DURATION_END, _BOOKED_END, *_HANDLE_DEADLINES),
             "unknown provider deadline")
     if source == "expires_at" and type(raw) is str:
-        return _utc(raw)
+        return _utc_epoch(raw)
+    if source in (_DURATION_END, _BOOKED_END) and type(raw) is str:
+        try:
+            value = Decimal(raw)
+        except Exception as exc:
+            raise ValueError("invalid provider deadline") from exc
+        require(value.is_finite() and value > 0, "invalid provider deadline")
+        return _utc_epoch(value)
     require(finite(raw) and raw > 0, "invalid provider deadline")
     if source == "deadline_remaining_s":
         if observed is None:
             return None
-        return observed + timedelta(microseconds=math.floor(_decimal_seconds(raw) * 1_000_000))
-    return datetime.fromtimestamp(raw, UTC)
+        return _utc_epoch(_utc_epoch(observed) + _decimal_seconds(raw))
+    return _utc_epoch(raw)
 
 
-def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, open_checked_utc=None, open_anchors=()):
+def _boot_clocks(record):
+    """Use the booking origin only for a relative timer with neither boot clock."""
+    valid = "open" not in record["clock_errors"]
+    return dict(opened=record["t_open"] if valid else record["t0"], observed_utc=record["t_open_utc"],
+                open_mono_valid=valid, open_anchors=_open_anchors(record))
+
+
+def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, open_checked_utc=None,
+                       open_anchors=(), open_mono_valid=True):
     """Project absolute deadlines across booking and boot. Relative time starts at return."""
     require((open_invoke is None) == (open_checked_utc is None), "incomplete B1 clock pair")
     observed = _utc(observed_utc) if observed_utc is not None else None
     anchors = list(open_anchors)
-    if observed is not None:
+    if observed is not None and open_mono_valid:
         anchors.append((opened, observed))
     if open_invoke is not None:
         anchors.append((open_invoke, open_checked_utc))
     sources, invalid, deadlines = {}, [], []
     for source, raw in candidates.items():
-        if raw is None or (source != "deadline_remaining_s" and not anchors):
+        use_origin = source == "deadline_remaining_s" and (open_mono_valid or observed is None)
+        if raw is None or (not anchors and not use_origin):
             invalid.append(source)
             continue
         try:
@@ -2655,10 +2819,10 @@ def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, op
             invalid.append(source)
             continue
         sources[source] = raw
-        if source == "deadline_remaining_s":
-            cutoff = opened + raw
+        if use_origin:
+            cutoff = _limit(opened, raw, now=0)
         else:
-            cutoff = min(_project(instant, mono, utc) for mono, utc in anchors)
+            cutoff = min(_project(instant, mono, utc, now=0) for mono, utc in anchors)
         deadlines.append((cutoff, source, instant))
     # The requested lifetime can tighten an independent source, never replace it.
     require(sources.keys() - {_BOOKED_END},
@@ -2669,15 +2833,15 @@ def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, op
     utc_limit = min((instant for _, _, instant in deadlines if instant is not None), default=None)
     evidence = dict(source=source, raw_value=sources[source], sources=sources,
                     observed_utc=observed.isoformat() if observed is not None else None,
-                    provider_deadline_utc=utc_limit.isoformat() if utc_limit is not None else None,
-                    monotonic_cutoff=cutoff)
+                    provider_deadline_utc=_floor_utc(utc_limit).isoformat() if utc_limit is not None else None,
+                    monotonic_cutoff=float(cutoff))
     if invalid:
         evidence["invalid_sources"] = sorted(invalid)
     return evidence
 
 
 def _provider_deadline(session, adapter, opened, *, observed_utc=None, open_invoke=None, open_checked_utc=None,
-                       open_anchors=()):
+                       open_anchors=(), open_mono_valid=True):
     opening = {}
     if isinstance(session, _LiveSession):
         opening = session.opening_timing
@@ -2690,7 +2854,7 @@ def _provider_deadline(session, adapter, opened, *, observed_utc=None, open_invo
             if inspect.getattr_static(session, field, missing) is missing:
                 value = getattr(session, field, missing)
             else:
-                value = object.__getattribute__(session, field)
+                value = type(session).__getattribute__(session, field)
             if value is missing:
                 continue
             if field == "deadline_remaining_s" and callable(value):
@@ -2704,11 +2868,16 @@ def _provider_deadline(session, adapter, opened, *, observed_utc=None, open_invo
     if observed_utc is None and adapter is not None:
         observed_utc = adapter.utc_now()
     return _deadline_evidence(candidates, observed_utc, opened, open_anchors=open_anchors,
-                              open_invoke=open_invoke, open_checked_utc=open_checked_utc)
+                              open_mono_valid=open_mono_valid, open_invoke=open_invoke,
+                              open_checked_utc=open_checked_utc)
 
 
 def _session_cutoffs(record):
     timing, opened = record["timing"], record["t_open"]
+    if "open" in record["clock_errors"]:
+        # There is no observed monotonic boot time from which to price a dispatch.
+        cleanup = min(record["t0"] + B1_GROSS_CAP, record["provider_deadline"]["monotonic_cutoff"])
+        return cleanup, cleanup - CLEANUP, 0.
     charged = timing["preopen_s"] + max(STRESS.boot, timing["boot_s"])
     cleanup = min(record["t0"] + B1_GROSS_CAP, record["provider_deadline"]["monotonic_cutoff"],
                   opened + (B1_GROSS_CAP - charged))
@@ -2721,18 +2890,20 @@ def _provider_limits(record, *, include_recv, include_close_start, include_settl
     evidence = record["provider_deadline"]
     require(evidence["sources"], "missing authoritative provider deadline")
     observed = _utc(evidence["observed_utc"]) if evidence["observed_utc"] is not None else None
+    opened = None if "open" in record.get("clock_errors", ()) else record["t_open"]
     limit, cutoff = None, math.inf
     anchors = tuple(_provider_anchors(record, include_recv=include_recv, include_close_start=include_close_start,
                                       include_settlement=include_settlement))
     for source, raw in evidence["sources"].items():
         end = _deadline_instant(source, raw, observed)
         if source == "deadline_remaining_s":
-            cutoff = min(cutoff, _limit(record["t_open"], raw, now))
+            if opened is not None or observed is None:
+                cutoff = min(cutoff, _limit(opened if opened is not None else record["t0"], raw, now))
             if observed is None:
                 continue
             duration = _decimal_seconds(raw)
             for mono, utc in anchors:
-                if mono >= record["t_open"]:
+                if opened is None or mono >= opened:
                     left = duration - _decimal_seconds(_utc(utc) - observed)
                     cutoff = min(cutoff, _limit(mono, left, now))
             # The conservative UTC stamp guards live cleanup. Settlement
@@ -2755,6 +2926,8 @@ def _cleanup_limits(record, *, include_recv, include_close_start, now=None):
             # the SDK invocation can advance t0.
             origin = record["open_clock_samples"][0]["mono"]
             cutoff = _limit(origin, B1_GROSS_CAP, now)
+        elif "open" in record.get("clock_errors", ()):
+            cutoff = _limit(record["t0"], B1_GROSS_CAP, now)
         else:
             # Rebuild the two stress bounds separately from provider evidence.
             # The recorded boot minimum may already contain a rounded UTC projection.
@@ -2774,7 +2947,7 @@ def _cleanup_limits(record, *, include_recv, include_close_start, now=None):
                                             include_recv=include_recv, include_close_start=include_close_start, now=now)
     if active_end is not None:
         end = active_end if end is None else min(end, active_end)
-    return end, min(cutoff, lifetime)
+    return _floor_utc(end) if end is not None else None, min(cutoff, lifetime)
 
 
 def _effective_cleanup_ts(record, *, include_recv=False, include_close_start=False):
@@ -2807,7 +2980,12 @@ def _admit_submission(record, allowance, started, checked_utc):
 def _dispatch_expiry(record):
     evidence = record["provider_deadline"]
     active_utc = record.get("t_open_utc") or evidence["observed_utc"]
-    return min(_utc(evidence["provider_deadline_utc"]), _utc(active_utc) + timedelta(seconds=B1_GROSS_CAP))
+    # Minimal timer fixtures may supply only a UTC cutoff. Full receipts
+    # always retain the original values, including fractional Unix seconds.
+    sources = evidence.get("sources")
+    expiry = (min(_deadline_instant(key, raw, evidence["observed_utc"]) for key, raw in sources.items())
+              if sources else _utc_epoch(evidence["provider_deadline_utc"]))
+    return min(expiry, _utc_epoch(active_utc) + B1_GROSS_CAP)
 
 
 def _submission_window(record, admission, started, checked_utc, *, cutoff=math.inf):
@@ -2817,19 +2995,22 @@ def _submission_window(record, admission, started, checked_utc, *, cutoff=math.i
     evidence = record["provider_deadline"]
     require(checked_utc >= _utc(evidence["observed_utc"]), "inconsistent B1 provider clock")
     if "started_on" in record.get("opening_timing", {}):
-        start = datetime.fromtimestamp(record["opening_timing"]["started_on"], UTC)
-        require(checked_utc >= start and _start_fits_booking(
+        start = _utc_epoch(record["opening_timing"]["started_on"])
+        require(_utc_epoch(checked_utc) >= start and _start_fits_booking(
             record, start, record["t_open"], through="submit"),
                 "B1 session start incompatible with booking")
-    utc_left = (_dispatch_expiry(record) - checked_utc).total_seconds()
+    utc_left = _dispatch_expiry(record) - _utc_epoch(checked_utc)
     # The monotonic cutoff already reserves cleanup. Reserve it once on
     # the absolute clock as well, retaining the outstanding host charge.
-    deadline = _effective_deadline_ts(record) if "cleanup_ts" in record else record["deadline_ts"]
-    window = min(min(cutoff, deadline) - started, utc_left - CLEANUP)
+    available = _decimal_seconds(record["deadline_ts"]) - _decimal_seconds(started)
+    if "cleanup_ts" in record:
+        _, remaining = _cleanup_limits(record, include_recv=False, include_close_start=False, now=started)
+        available = min(available, remaining - _decimal_seconds(CLEANUP))
+    window = min(_decimal_seconds(cutoff) - _decimal_seconds(started), available, utc_left - _decimal_seconds(CLEANUP))
     required = admission["remaining_s"] - min(spent, admission["host_left_s"])
-    require(finite(utc_left) and window > 0 and window >= required - CLEANUP,
+    require(window > 0 and window >= _decimal_seconds(required - CLEANUP),
             "insufficient B1 request window")
-    return window
+    return float(window)
 
 
 def _receipt_in_time(record):
@@ -2837,10 +3018,10 @@ def _receipt_in_time(record):
         return False
     received = _utc(record["t_recv_utc"])
     expiry = _dispatch_expiry(record)
-    return (record["t_recv"] <= min(_effective_deadline_ts(record, include_recv=True),
-                                     record["t_send"] + B1_REQUEST_HARD_CAP_S)
+    _, remaining = _cleanup_limits(record, include_recv=True, include_close_start=False, now=record["t_recv"])
+    return (remaining >= CLEANUP and record["t_recv"] <= record["t_send"] + B1_REQUEST_HARD_CAP_S
             and received >= _utc(record["submit_checked_utc"])
-            and (expiry - received).total_seconds() >= CLEANUP)
+            and expiry - _utc_epoch(received) >= CLEANUP)
 
 
 def _close_invoke_in_order(record, *, allow_clock_errors=False):
@@ -2868,7 +3049,7 @@ def _close_invoke_in_order(record, *, allow_clock_errors=False):
 
 def _release_in_time(record):
     if (not _close_invoke_in_order(record) or record["t_close_start_utc"] is None or record["t_close_end_utc"] is None
-            or record["t_close_end"] > _effective_cleanup_ts(record, include_recv=True, include_close_start=True)):
+            or _cleanup_limits(record, include_recv=True, include_close_start=True, now=record["t_close_end"])[1] < 0):
         return False
     evidence = record["provider_deadline"]
     if record["t_open"] is not None and (record["t_open_utc"] is None
@@ -2879,8 +3060,8 @@ def _release_in_time(record):
                 or record["dispatch_checked_utc"] or record["t_open_utc"]
                 or (record["recovery_observation"] or {}).get("observed_utc") or record["open_checked_utc"])
     active_end, _ = _lifetime_limits(record)
-    return (_utc(previous) <= start <= end and (active_end is None or end <= active_end)
-            and (evidence is None or end <= _utc(evidence["provider_deadline_utc"])))
+    return (_utc(previous) <= start <= end and (active_end is None or _utc_epoch(end) <= active_end)
+            and (evidence is None or _utc_epoch(end) <= _dispatch_expiry(record)))
 
 
 def _event(exc, phase, elapsed):
@@ -3006,8 +3187,7 @@ def _inferred_lapse(bracket, remaining, earliest, start, active_at):
     if stamp is not None:
         if _utc(stamp) < _utc(earliest):
             return "clock_error"
-        if start is not None and _monotonic_ns(bracket["anchor"]) + _start_offset_ns(start, stamp) > _monotonic_ns(
-                active_at):
+        if start is not None and _start_projection(start, bracket["anchor"], stamp) > _decimal_seconds(active_at):
             return "chronology"
     return "expired" if _timer_expired(remaining) else None
 
@@ -3018,12 +3198,23 @@ def _close(adapter, stop, record):
     recovery = record["recovery_observation"]
     start = record["t_close_start"] = record["last_clock"]
 
+    def remember(bracket):
+        # Keep the wrapper distinct. A completed bracket replaces its
+        # provisional leading pair, including when both endpoints coincide.
+        checks = recovery["release_checks"]
+        if len(checks) > 1 and checks[-1] == dict(bracket, at=bracket["anchor"]):
+            checks[-1] = bracket
+        elif len(checks) == 1 or checks[-1] != bracket:
+            checks.append(bracket)
+
     def check_inferred(bracket, remaining, *, pending):
         if bracket["anchor"] < decision:
             raise _InferredReleaseWithdrawn("clock_error")
-        reason = _inferred_lapse(bracket, remaining, stamp, session_start, recovery["snapshot_at"])
+        reason = _inferred_lapse(bracket, remaining, window.last_utc, session_start, recovery["snapshot_at"])
         if reason:
             raise _InferredReleaseWithdrawn(reason, bracket)
+        if bracket["utc"] is not None and not window.entered:
+            remember(bracket)
 
     release = not inferred
     try:
@@ -3037,16 +3228,17 @@ def _close(adapter, stop, record):
                 adapter, record, "close_start_utc", previous=recovery["observed_utc"] if inferred else None)
             host_origin = None
             if inferred:
-                host_failed = False
+                decision = record["last_clock"]
                 try:
                     host_origin = time.monotonic()
-                    require(finite(host_origin), "invalid B1 host clock")
+                    decision = _sample(adapter, record, "recovery_release")
+                    host_decision = time.monotonic()
+                    require(finite(host_origin) and finite(host_decision) and host_decision >= host_origin,
+                            "invalid B1 host clock")
                 except (Exception, KeyboardInterrupt) as exc:
                     # Keep the wrapper bracket for replay even on host clock failure.
-                    host_failed = True
                     record["clock_errors"].append("recovery_release")
                     _local_failure(record, "recovery_release", exc)
-                decision = record["last_clock"] if host_failed else _sample(adapter, record, "recovery_release")
                 recovery["release_checks"].append(dict(anchor=start, at=decision, utc=stamp))
                 clock_fault = any(key.startswith(("recovery", "close_start")) for key in record["clock_errors"])
                 if clock_fault:
@@ -3058,7 +3250,9 @@ def _close(adapter, stop, record):
                 if reason:
                     raise _InferredReleaseWithdrawn(reason)
                 window.last_utc = _utc(stamp)
+                window.last_host = window.host_decision = host_decision
                 session_start, _ = _session_interval(record, discovery=True)
+                window.check_host_origin = session_start is not None
                 adapter._cleanup_inferred_check = check_inferred
             adapter.cleanup_ts = min(adapter.cleanup_ts, window.origin + float(window.seconds))
             release = True
@@ -3071,8 +3265,8 @@ def _close(adapter, stop, record):
             bracket = dict(anchor=adapter._last_cleanup_invoke_anchor, at=adapter._last_cleanup_invoke,
                            utc=adapter._last_cleanup_invoke_utc)
         if bracket is not None:
-            recovery["release_checks"].append(bracket)
-            record["last_clock"] = bracket["at"]
+            remember(bracket)
+        record["last_clock"] = recovery["release_checks"][-1]["at"]
         if exc.reason == "watchdog" or isinstance(exc.__cause__, TimeoutError):
             # A pre-entry alarm or an unavailable timer can withdraw a
             # still-live bracket. Preserve that independent cause for replay.
@@ -3095,8 +3289,8 @@ def _close(adapter, stop, record):
     _record_cleanup_invoke(adapter, record)
     if inferred:
         if record["t_close_invoke"] is not None:
-            recovery["release_checks"].append(dict(anchor=record["t_close_invoke_anchor"], at=record["t_close_invoke"],
-                                                   utc=record["t_close_invoke_utc"]))
+            remember(dict(anchor=record["t_close_invoke_anchor"], at=record["t_close_invoke"],
+                          utc=record["t_close_invoke_utc"]))
         recovery.update(release_outcome="authorized", release_decision_at=recovery["release_checks"][-1]["at"])
     end = record["t_close_end"] = _sample(adapter, record, "close_end")
     record["t_close_end_utc"] = _sample_utc(adapter, record, "close_end_utc", previous=record["t_close_invoke_utc"])
@@ -3194,7 +3388,7 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
                 cutoff = min(abs_cutoff, after + left)
                 t_open, deadline_ts = record["t_open"], record["deadline_ts"]
                 max_host_mono = t_open + host_allowance("B1")
-                utc_left_cap = (_dispatch_expiry(record) - checked).total_seconds() - CLEANUP
+                utc_left_cap = float(_dispatch_expiry(record) - _utc_epoch(checked) - _decimal_seconds(CLEANUP))
                 req_base, host_left = admission["remaining_s"], admission["host_left_s"]
             grant_mono_limit = min(_project(expiry, m, u) for m, u in _grant_anchors(record))
 
@@ -3292,17 +3486,15 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
         # The handle is already subject to its shortest local deadline, even
         # when a late reply or a metadata conflict precludes admission.
         evidence = None
-        if "open" not in record["clock_errors"]:
-            try:
-                evidence = _provider_deadline(session, None, opened, observed_utc=record["t_open_utc"],
-                                              open_anchors=_open_anchors(record))
-            except ValueError:
-                # Defer missing or wholly invalid evidence to admission.
-                pass
-            else:
-                record["provider_deadline"] = evidence
-                adapter.cleanup_ts, adapter.deadline_ts, timing["deadline_s"] = _session_cutoffs(record)
-                record.update(cleanup_ts=adapter.cleanup_ts, deadline_ts=adapter.deadline_ts)
+        try:
+            evidence = _provider_deadline(session, None, **_boot_clocks(record))
+        except ValueError:
+            # Defer missing or wholly invalid evidence to admission.
+            pass
+        else:
+            record["provider_deadline"] = evidence
+            adapter.cleanup_ts, adapter.deadline_ts, timing["deadline_s"] = _session_cutoffs(record)
+            record.update(cleanup_ts=adapter.cleanup_ts, deadline_ts=adapter.deadline_ts)
         identity = session.session_id
         if _identifier(identity):
             record["session_id"] = identity
@@ -3652,7 +3844,7 @@ def _valid_gate_samples(record, gate):
 
 
 def _valid_release_checks(record):
-    """Bind the history bracket, wrapper decision and optional SDK decision in order."""
+    """Bind the history, wrapper and successive SDK observations in order."""
     recovery = record["recovery_observation"]
     if (type(recovery) is not dict or not {
             "observed_anchor_at", "observed_at", "observed_utc", "release_checks", "release_outcome",
@@ -3667,7 +3859,7 @@ def _valid_release_checks(record):
     if (outcome not in ("authorized", "withdrawn", "not_eligible")
             or authorized != ("cleanup_session_id" in record)
             or authorized != (record["t_close_start"] is not None)
-            or (outcome == "not_eligible") != (not checks) or len(checks) > 2):
+            or (outcome == "not_eligible") != (not checks)):
         return False
     if outcome == "withdrawn":
         if (reason not in ("clock_error", "expired", "chronology", "watchdog")
@@ -3704,10 +3896,10 @@ def _valid_release_checks(record):
             or decision > record["t_close_end"] or checks[0]["anchor"] != record["t_close_start"]
             or checks[0]["utc"] != record["t_close_start_utc"]):
         return False
-    if len(checks) == 2:
+    if len(checks) > 1:
         return checks[-1] == dict(anchor=record["t_close_invoke_anchor"], at=record["t_close_invoke"],
                                   utc=record["t_close_invoke_utc"])
-    # Direct adapters and a failed initial clock can leave only the wrapper decision.
+    # Direct adapters may leave only the wrapper decision.
     return record["t_close_invoke"] is None
 
 
@@ -3818,6 +4010,7 @@ def _manifest(fd, record, intent):
     raw_name = record["raw_filename"]
     require(raw_name in (_CSV, _QUARANTINE), "unknown raw return")
     hashes = {name: sha256(_read_at(fd, name)).hexdigest() for name in _FILES | {raw_name}}
+    require(hashes[raw_name] == record["raw_sdk_sha256"], "manifest raw digest disagrees with sealed receipt")
     if "synced_csv_sha256" in record["schema"]:
         # A local verification failure after sync preserves both files.
         hashes[_CSV] = sha256(_read_at(fd, _CSV)).hexdigest()
@@ -3946,22 +4139,24 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             wrapper_fault = release_fault and "recovery_invoke" not in local
             window = _CleanupWindow.from_record(wrapper, first["at"])
             reason = "clock_error" if wrapper_fault else _wrapper_lapse(wrapper, window)
-            candidate = checks[1] if len(checks) == 2 else None
-            if candidate is not None:
-                require(reason is None, "unproven B1 wrapper decision")
+            window.last_utc = first["utc"]
+            start, _ = _session_interval(wrapper, discovery=True)
+            for candidate in checks[1:]:
+                require(reason is None, "unproven B1 release decision")
                 anchor, at, stamp = candidate["anchor"], candidate["at"], candidate["utc"]
-                start, _ = _session_interval(wrapper, discovery=True)
                 if stamp is not None:
                     require(not _timer_expired(window.remaining(anchor)), "expired before B1 release UTC")
                     # The leading UTC check can be decisive even when both
                     # monotonic stamps coincide. Only then check the trailing bound.
                     leading = dict(candidate, at=anchor)
-                    reason = _inferred_lapse(leading, window.remaining(anchor, anchor, stamp), first["utc"],
+                    reason = _inferred_lapse(leading, window.remaining(anchor, anchor, stamp), window.last_utc,
                                              start, recovery["snapshot_at"])
                     require(reason is None or at == anchor, "expired before B1 release completion")
                 if reason is None:
-                    reason = _inferred_lapse(candidate, window.remaining(at, anchor, stamp), first["utc"],
+                    reason = _inferred_lapse(candidate, window.remaining(at, anchor, stamp), window.last_utc,
                                              start, recovery["snapshot_at"])
+                if stamp is not None:
+                    window.tighten(anchor, stamp)
             if reason is None:
                 if "recovery_invoke" in local:
                     reason = "clock_error"
@@ -4039,29 +4234,29 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     if evidence is None:
         require(not dispatch and record["breach"] in ("before_open", "opening", "session_identity", "admission"),
                 "missing authoritative provider deadline")
-        if record["t_open"] is not None and "open" not in record["clock_errors"]:
+        if record["t_open"] is not None:
             # Even an early refusal must retain any independently verifiable
             # opening deadline. Handle-only sources cannot be rediscovered.
             try:
-                _deadline_evidence(_opening_bounds(opening), record["t_open_utc"], record["t_open"],
-                                   open_anchors=_open_anchors(record))
+                _deadline_evidence(_opening_bounds(opening), **_boot_clocks(record))
             except ValueError:
                 pass
             else:
                 raise ValueError("missing authoritative provider deadline")
     else:
-        require(record["t_open"] is not None and "open" not in record["clock_errors"]
+        require(record["t_open"] is not None
                 and evidence["observed_utc"] == record["t_open_utc"]
                 and (record["t_open_utc"] is None or _utc(record["t_open_utc"]) >= _utc(record["open_checked_utc"]))
-                and (not dispatch or record["t_open_utc"] is not None), "inconsistent B1 provider clock")
+                and (not dispatch or (record["t_open_utc"] is not None
+                                      and not {"open", "open_utc"}.intersection(record["clock_errors"]))),
+                "inconsistent B1 provider clock")
         # Reconstruct opening bounds independently. Invalid handle fields carry
         # names only, so replay them as explicit nulls, never as missing fields.
         candidates = _opening_bounds(opening, include_booked=True)
         for field in _HANDLE_DEADLINES:
             if field in invalid or field in evidence["sources"]:
                 candidates[field] = None if field in invalid else evidence["sources"][field]
-        rebuilt = _deadline_evidence(candidates, evidence["observed_utc"], record["t_open"],
-                                     open_anchors=_open_anchors(record))
+        rebuilt = _deadline_evidence(candidates, **_boot_clocks(record))
         require(canonical(evidence) == canonical(rebuilt)
                 and (record["cleanup_ts"], record["deadline_ts"], timing["deadline_s"]) == _session_cutoffs(record),
                 "unbound provider deadline")
