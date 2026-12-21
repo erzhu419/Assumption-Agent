@@ -78,7 +78,8 @@ def enumerator_spec():
                      strictness="exact synthetic separation on the realized source design", max_records=_MAX_RECORDS,
                      transition="affine to fixed hinge in one controlled reserved Eval stratum",
                      exogenous_transitions=dict(_EXOGENOUS_TRANSITION_SPECS)),
-        arena_b=dict(imports=prior._PROPER, rules=maps.BATTERIES_RULES,
+        arena_b=dict(imports={k: list(v) for k, v in formal.V2_PROPER_IMPORTS.items()},
+                     rules=maps.BATTERIES_RULES,
                      subgoals=["DROP_HYP", "SPECIALIZE_GOAL", "SPLIT_CONJ_OR_IFF",
                                "STRENGTHEN_EQ_OF_LE", "DROP_CONGRUENCE_WRAPPER", "GENERALIZE_TERM"],
                      max_counterexamples=_MAX_PROOFS, transition="authenticated guard edit, O1..O5 in two families",
@@ -840,7 +841,7 @@ def _prepare_plans(run):
     physical = _physical_plan(a, _authorized_designs(panel.INPUT_ROOT, a))
     if b["archive_sha256"] != maps.BATTERIES_SHA256:
         raise ValueError("unexpected formal archive")
-    with maps.batteries_session(panel.INPUT_ROOT / b["archive"]) as session:
+    with formal.v2_batteries_session(panel.INPUT_ROOT / b["archive"]) as session:
         if maps.lean.run_lean435_requalification()["passed"] is not True:
             raise ValueError("failed Lean requalification")
         session.prepare()
@@ -1121,7 +1122,7 @@ def _evaluate_b(run, plan, session):
     verified_exclusions = []
     accounting = {(family, rule): dict(candidates=0, joinable_pairs=0, accepted_maps=0,
                                        source_denials=0, verified_exclusions=0)
-                  for family in prior._PROPER for rule in maps.BATTERIES_RULES}
+                  for family in formal.V2_PROPER_IMPORTS for rule in maps.BATTERIES_RULES}
     for key, count in formal.candidate_counts(plan.inventory).items():
         accounting[key]["candidates"] = count
     for join in plan.joins:
@@ -1137,7 +1138,7 @@ def _evaluate_b(run, plan, session):
         context = formal.formal_context(pair, run.digest)
         accepted = False
         for proof in attempts:
-            denial = maps.batteries_source_refutation(
+            denial = formal.v2_batteries_source_refutation(
                 pair.mapping.imports, pair.source.claim, proof, context, session.archive)
             run.write("proof_attempt", order=i, proof=proof, verified=denial is not None)
             if denial is not None:
@@ -1153,11 +1154,11 @@ def _evaluate_b(run, plan, session):
     uses = set()
     for origin, imports, candidate in plan.transitions:
         theorem = candidate.theorem
-        if (candidate.family not in prior._PROPER or origin.group != candidate.family
+        if (candidate.family not in formal.V2_PROPER_IMPORTS or origin.group != candidate.family
                 or origin.split != "Eval" or origin.stream_kind != "reserved"
                 or theorem is None or (origin.group, origin.client, origin.challenge_receipt)
                 != (theorem.module, theorem.name, theorem.receipt)
-                or tuple(imports) != (prior._PROPER[candidate.family],)):
+                or tuple(imports) != formal.V2_PROPER_IMPORTS[candidate.family]):
             check = dict(verified=False, rejection_reason="UNAUTHORIZED_TRANSITION")
         else:
             check = formal.verify_v2_formal_transition(candidate, imports, session, source_theorem=theorem)
@@ -1325,6 +1326,13 @@ def run_v2_one_shot_census(root=_ROOT, *, authorization_path=None, tier1_report_
                 return already
             if manifest["power_audit"]["verdict"] != "PASS":
                 return dict(verdict="HOLD", reason="POWER_PRE_GATE")
+            b = manifest.get("arena_b", {})
+            if b.get("archive_sha256") == maps.BATTERIES_SHA256 and "details" in b:
+                # Keep the pinned workers for planning, but authenticate only
+                # client types before the final custody and release checks.
+                session = stack.enter_context(formal.v2_batteries_session(panel.INPUT_ROOT / b["archive"]))
+                session.prepare()
+                formal.verify_v2_arena_b_type_compatibility(session, b["details"])
             if not os.path.samestat(os.fstat(directory), root.lstat()):
                 raise ValueError("panel directory replaced")
             check_slot()

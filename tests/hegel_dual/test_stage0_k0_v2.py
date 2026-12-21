@@ -1,4 +1,4 @@
-"""Synthetic K0 v2.0 acceptance tests. No admitted demand or production reservation."""
+"""Synthetic K0 v2.0 tests and pinned type-only replay. No admitted demand or production reservation."""
 
 import json
 import multiprocessing
@@ -1924,8 +1924,120 @@ def v2_kernel(tmp_path_factory):
     archive = tmp_path_factory.mktemp("v2-basic") / name
     source = Path(inspector.__file__).resolve().parents[2] / "workflow/stage0_k0/raw_cache/arena_b" / name
     shutil.copyfile(source, archive)
-    with formal_maps.batteries_session(archive) as session:
+    with formal.v2_batteries_session(archive) as session:
         yield session
+
+
+def test_v2_pinned_batteries_type_compatibility_only(v2_kernel, monkeypatch):
+    prior = v2_manifest.prior
+    screening = json.loads(prior._pinned(v2_manifest.INPUT_ROOT / prior._B, prior._INPUTS[prior._B]))
+    assert screening["archive_sha256"] == formal_maps.BATTERIES_SHA256
+    details = screening["details"]
+    checked = {}
+    authenticate = formal._authenticated
+
+    def observe(theorem, session):
+        valid = authenticate(theorem, session)
+        checked[theorem.module, theorem.name] = (valid, session is v2_kernel)
+        return valid
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("type-only replay entered planning or proof verification")
+
+    monkeypatch.setattr(formal, "_authenticated", observe)
+    monkeypatch.setattr(v2_kernel, "check", forbidden)
+    for name in ("_derivations", "derive_authentic_subgoals", "formal_inventory", "plan_v2_formal_pairs",
+                 "formal_transitions", "formal_counterexamples", "_v2_kernel_check"):
+        monkeypatch.setattr(formal, name, forbidden)
+    counts = formal.verify_v2_arena_b_type_compatibility(v2_kernel, details)
+    assert counts == {"Batteries.Data.Vector.Lemmas": 17, "Batteries.Data.AssocList.Lemmas": 21,
+                      "Batteries.Recycling.RBTree.Lemmas": 32, "Batteries.Data.Fin.Lemmas": 19,
+                      "Batteries.Data.List.Perm": 24}
+    assert len(checked) == sum(counts.values()) == 113
+    for detail in details:
+        for name, split in detail["bundles"]:
+            module = detail["module"]
+            private_scan = module == "Batteries.Data.Vector.Lemmas" and split == "Regression"
+            assert checked[module, name] == (True, not private_scan)
+    assert checked["Batteries.Data.AssocList.Lemmas", "Batteries.AssocList.toList_replace"] == (True, True)
+    for name in ("Ordered.insert", "ins_eq_fill", "zoom_zoomed₁"):
+        assert checked["Batteries.Recycling.RBTree.Lemmas", "RBTree.RBNode.Path." + name] == (True, True)
+
+
+def test_v2_preflight_failure_leaves_slot_unconsumed(tmp_path, monkeypatch, v2_kernel, v2_synthetic_asts):
+    manifest, kwargs = _release(tmp_path, monkeypatch)
+    goal = v2_synthetic_asts["equal"]
+    details = [dict(module=_B_MODULE, bundles=[(goal.name, "D1")])]
+    manifest["arena_b"] = dict(archive=str(v2_kernel.archive), archive_sha256=formal_maps.BATTERIES_SHA256,
+                               details=details)
+    calls = []
+
+    def inspect(session, roster, *, all_splits):
+        assert session is v2_kernel and list(roster) == details and all_splits
+        assert not _slot(kwargs).exists()
+        calls.append("types")
+        return {(_B_MODULE, goal.name): replace(goal, ast_digest="tampered")}
+
+    monkeypatch.setattr(formal, "inspect_types", inspect)
+    monkeypatch.setattr(census, "_prepare_plans", lambda *_: pytest.fail("unverified planning"))
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert calls == ["types"] and result == dict(verdict="HOLD", reason="INVALID_PANEL")
+    assert not _slot(kwargs).exists() and not list(kwargs["root"].iterdir())
+    with pytest.raises(ValueError, match="theorem provenance mismatch"):
+        formal.verify_v2_arena_b_type_compatibility(v2_kernel, details)
+
+
+def test_v2_proper_imports_and_manifest_are_exact(tmp_path):
+    assert census.enumerator_spec()["arena_b"]["imports"] == {
+        family: list(modules) for family, modules in formal.V2_PROPER_IMPORTS.items()}
+    assert formal.is_v2_proper_imports(("Init",))
+    for imports in formal.V2_PROPER_IMPORT_SETS:
+        assert formal.is_v2_proper_imports(imports)
+        assert formal.is_v2_proper_imports(("Init", *imports))
+        assert formal.is_v2_proper_imports((*imports, "Init"))
+    for module in formal_maps.BATTERIES_IMPORTS:
+        assert formal.is_v2_proper_imports((module,))
+    assoc = formal.V2_PROPER_IMPORTS["Batteries.Data.AssocList.Lemmas"]
+    for imports in ((), list(assoc), (None,), ([],), assoc[::-1], assoc * 2, ("Init", "Init", *assoc),
+                    (*_B_IMPORTS, "Batteries.Data.Fin.Basic"), (*assoc, "Batteries.Data.Other.Basic"),
+                    ("Batteries.Recycling.RBTree.Alter",), formal._VECTOR_REGRESSION_IMPORTS):
+        assert not formal.is_v2_proper_imports(imports)
+        with pytest.raises(ValueError, match="invalid proper imports"):
+            formal._v2_prepare_family(None, tmp_path, imports)
+
+
+@pytest.mark.parametrize("bad", [*formal.V2_PROPER_IMPORTS, "Batteries.Other.Lemmas", "Batteries.Other.Perm"])
+def test_v2_solution_free_transitive_imports(tmp_path, bad):
+    with pytest.raises(ValueError, match="solution module in proper import closure"):
+        formal._v2_prepare_family(None, tmp_path, (bad,))
+    with ZipFile(tmp_path / "closure.zip", "w") as release:
+        release.writestr("batteries-4.35.0/Batteries/Data/List/Basic.lean", "public import Batteries.Nested")
+        release.writestr("batteries-4.35.0/Batteries/Nested.lean", "  public meta import " + bad)
+        with pytest.raises(ValueError, match="solution module in proper import closure"):
+            formal._v2_prepare_family(release, tmp_path, _B_IMPORTS)
+
+
+def test_v2_worker_quarantine_and_readiness(tmp_path, v2_kernel):
+    v2_kernel.prepare()
+    for imports in formal.V2_PROPER_IMPORT_SETS:
+        assert v2_kernel._worker(("Init", *imports)) is v2_kernel._workers[imports]
+        assert not v2_kernel.check(imports, "True = True", "propext Iff.rfl")
+        root = tmp_path / imports[0]
+        root.mkdir()
+        build = formal._v2_prepare_family(v2_kernel._release, root, imports)
+        assert (root / "Header.lean").read_text() == "prelude\nimport Init\n" + "".join(
+            f"import {m}\n" for m in imports)
+        script = (root / "Check.lean").read_text()
+        assert "([] : List Name)" in script and "[TRUST]" not in script and script.endswith(formal_maps._CHECKER)
+        files = list((root / "Batteries").rglob("*.lean"))
+        assert all(p.stem not in {"Lemmas", "Perm"} for p in files)
+        assert all(build.count(f" {p.relative_to(root)} >&2") == 1 for p in files)
+    fin = formal.V2_PROPER_IMPORTS["Batteries.Data.Fin.Lemmas"]
+    bound = "∀ {m n : Nat} (i : Fin m) (j : Fin n), (Fin.mkDivMod i j).val = n * i.val + j.val"
+    assert v2_kernel.check(fin, bound, "by intros; rfl")
+    vector = formal.V2_PROPER_IMPORTS["Batteries.Data.Vector.Lemmas"]
+    for imports, name in ((fin, "Nat.mul_add_lt_mul_of_lt_of_lt"), (vector, "Array.scanlM.loop")):
+        assert v2_kernel.canonical(imports, f"@Eq _ (@{name}) (@{name})") is None
 
 
 @pytest.fixture(scope="module")
@@ -1956,15 +2068,15 @@ theorem finGoal (x : Fin 3) (h : x.val = 1) : x.val = 1 := h
     return _inspect_synthetic_declarations(decls)
 
 
-def _inspect_synthetic_declarations(decls):
-    build = ("cat > Example.lean <<'LEAN'\n" + decls + "\nLEAN\n"
+def _inspect_synthetic_declarations(decls, *, module=_B_MODULE, build="", mounts=()):
+    build += ("cat > Example.lean <<'LEAN'\n" + decls + "\nLEAN\n"
              "lean -j1 -o Example.olean Example.lean >&2\nlean -j1 --stdin\n")
     names = [line.split()[1] for line in decls.splitlines() if line.startswith("theorem ")]
     script = inspector._INSPECTOR + f"\n#eval inspect `Example {json.dumps(names)}\n"
     lean = formal_maps.lean
-    rows = lean._run(("/bin/sh", "-ec", build), script, mounts=lean._TOOLS, timeout=40).require()
+    rows = lean._run(("/bin/sh", "-ec", build), script, mounts=lean._TOOLS + mounts, timeout=40).require()
     return {name: formal._inspected_theorem(
-                inspector._Theorem(name, _B_MODULE, "test", sha256(typ.encode()).hexdigest(), expr), typ)
+                inspector._Theorem(name, module, "test", sha256(typ.encode()).hexdigest(), expr), typ)
             for _, _, _, name, typ, expr in map(json.loads, rows.splitlines())}
 
 
@@ -2047,12 +2159,12 @@ def test_v2_guard_rejects_supplied_witness_without_query(v2_kernel, monkeypatch)
 
 
 @pytest.mark.parametrize(("module", "carrier", "wrapper"), [
-    ("List", "List Bool", "List.length"),
-    ("AssocList", "Batteries.AssocList Nat Nat", "Batteries.AssocList.length"),
+    (_B_MODULE, "List Bool", "List.length"),
+    ("Batteries.Data.AssocList.Lemmas", "Batteries.AssocList Nat Nat", "Batteries.AssocList.length"),
 ])
 def test_v2_congruence_uses_the_abstract_input_carrier(v2_kernel, monkeypatch, module, carrier, wrapper):
     mapping = formal_maps.BatteriesPositiveMap(
-        (f"Batteries.Data.{module}.Basic",), f"∀ x y : {carrier}, {wrapper} x = {wrapper} y",
+        formal.V2_PROPER_IMPORTS[module], f"∀ x y : {carrier}, {wrapper} x = {wrapper} y",
         f"∀ x y : {carrier}, x = y", f"fun hB x y => congrArg {wrapper} (hB x y)", "CONGR_ARG")
     check, obligations = v2_kernel.check, []
 
@@ -2070,7 +2182,7 @@ def test_v2_receipt_binds_both_origins_and_liveness(v2_planned_pairs, v2_kernel)
     pair = next(p for p in v2_planned_pairs if p.rule == "EQ_TO_LE")
     context = formal.formal_context(pair, "manifest")
     for proof in formal.formal_counterexamples(pair.source):
-        denial = formal_maps.batteries_source_refutation(
+        denial = formal.v2_batteries_source_refutation(
             pair.mapping.imports, pair.source.claim, proof, context, v2_kernel.archive)
         if denial:
             break
@@ -2089,6 +2201,48 @@ def test_v2_receipt_binds_both_origins_and_liveness(v2_planned_pairs, v2_kernel)
         demand = getattr(pair, end)
         altered = replace(demand, origin=replace(demand.origin, bundle_id="different"))
         assert replay(replace(pair, **{end: altered})) is None
+
+
+@pytest.mark.parametrize(("module", "term"), [
+    ("Batteries.Data.AssocList.Lemmas", "List.length (List.replaceF Option.some [x])"),
+    ("Batteries.Recycling.RBTree.Lemmas",
+     "List.length [RBTree.RBNode.Path.fill' (.node .black .nil x .nil, .root)]"),
+])
+def test_v2_sibling_import_demand_and_paired_exclusion(tmp_path, v2_kernel, module, term):
+    # Compile only the proper sources and two synthetic declarations. Neither
+    # the inspector nor either endpoint needs a solution module here.
+    imports = formal.V2_PROPER_IMPORTS[module]
+    assert len(imports) == 2
+    recipe = formal._v2_prepare_family(v2_kernel._release, tmp_path, imports)
+    build, marker, _ = recipe.partition("exec lean ")
+    assert marker
+    decls = (tmp_path / "Header.lean").read_text() + f"""
+theorem sideBound (x : Nat) (h : x ≤ {term}) : x ≤ {term} := h
+theorem sideExact (x : Nat) (h : x = {term}) : x = {term} := h
+"""
+    goals = _inspect_synthetic_declarations(
+        decls, module=module, build=build, mounts=("--ro-bind", str(tmp_path), "/src"))
+    inventory = tuple(d for t in goals.values() for d in _formal_demands(t, v2_kernel)
+                      if d.trace.rule == "DROP_HYP")
+    assert len(inventory) == 2 and all(d.trace.proper_imports == imports for d in inventory)
+    pair, = formal.plan_v2_formal_pairs(inventory, v2_kernel)
+    mapping = pair.mapping
+    assert pair.rule == "EQ_TO_LE" and mapping.imports == imports
+    assert formal.v2_verify_batteries_map(mapping, v2_kernel.archive)
+    assert not formal.v2_verify_batteries_map(replace(mapping, imports=imports[:1]), v2_kernel.archive)
+    proof = "fun h => (by decide : ¬ (5 ≤ 1)) (h 5)"
+    context = formal.formal_context(pair, "manifest")
+    denial = formal.v2_batteries_source_refutation(imports, mapping.source, proof, context, v2_kernel.archive)
+    assert denial and denial.verified
+    state = inspector._state(mapping.source, mapping.target, denial)
+    receipt = formal.v2_batteries_target_exclusion(
+        mapping, state, denial.receipt_id, proof, v2_kernel.archive)
+    assert receipt and receipt.verified and receipt.entailment_checked and receipt.neg_rechecked
+    assert formal.v2_batteries_target_exclusion(
+        mapping, replace(state, revoked=(denial.receipt_id,)), denial.receipt_id, proof, v2_kernel.archive) is None
+    _check_cached_endpoint_versions(state, lambda s, eid: formal.v2_formal_target_exclusion(
+        pair, s, eid, proof, v2_kernel, "manifest"))
+    assert formal.certify_instantiated_nonreversibility(pair, v2_kernel).verified
 
 
 @pytest.fixture(scope="module")
@@ -2258,6 +2412,22 @@ def test_v2_client_bound_transition_proves_five_obligations(
                  dict(dropped_hyp_path=(99,)), dict(binder_substitutions=(("v0", "1"),))):
         assert not formal.verify_v2_formal_transition(
             replace(candidate, **edit), imports, v2_kernel, source_theorem=theorem)["verified"]
+
+
+@pytest.mark.parametrize("module", ["Batteries.Data.AssocList.Lemmas", "Batteries.Recycling.RBTree.Lemmas"])
+def test_v2_transition_requires_both_proper_imports(v2_kernel, v2_transition_asts, module):
+    original = v2_transition_asts["predGuard"]
+    theorem = formal._inspected_theorem(inspector._Theorem(
+        original.name, module, "test", sha256(original.type_text.encode()).hexdigest(), original.expr),
+        original.type_text)
+    item = dict(group=module, client=theorem.name, id=theorem.name, split="Eval",
+                stream_kind="reserved", challenge_receipt=theorem.receipt)
+    (_, imports, candidate), = formal.formal_transitions(
+        {"transition_clients": [item]}, {(module, theorem.name): theorem}, v2_kernel)
+    assert imports == formal.V2_PROPER_IMPORTS[module] and len(imports) == 2
+    result = formal.verify_v2_formal_transition(candidate, imports, v2_kernel, theorem)
+    assert result["verified"] and result["obligations"] == dict.fromkeys(("O1", "O2", "O3", "O4", "O5"), True)
+    assert not formal.verify_v2_formal_transition(candidate, imports[:1], v2_kernel, theorem)["verified"]
 
 
 @pytest.mark.parametrize("name", ["hiddenBool", "hiddenConditional"])
@@ -2967,7 +3137,7 @@ def test_dual_evaluation_replays_both_receipt_types_and_isolates_diagnostics(
     assert any(e["rejection_reason"] and not e["accepted"] for e in logged)
     assert all(e["phase"] == "PLANNING" for e in logged)
     summary, = [e["rows"] for e in events if e["record_type"] == "per_family_rule_accounting"]
-    assert len(summary) == len(inspector._PROPER) * len(formal_maps.BATTERIES_RULES)
+    assert len(summary) == len(formal.V2_PROPER_IMPORTS) * len(formal_maps.BATTERIES_RULES)
     for row in summary:
         scoped = [e for e in logged if (e["family"], e["rule_kind"]) == (row["family"], row["rule_kind"])]
         assert row["joinable_pairs"] == len(scoped)
@@ -4050,7 +4220,7 @@ def test_formal_evaluator_rejects_unknown_families_before_transition_verificatio
 ])
 def test_v2_formal_reversible_instantiated_schemas(v2_kernel, rule, source, target, proof, reverse):
     mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, proof, rule)
-    assert mapping.verify(v2_kernel.archive)
+    assert formal.v2_verify_batteries_map(mapping, v2_kernel.archive)
     assert v2_kernel.check(_B_IMPORTS, f"({source}) → ({target})", reverse)
     # Only the literal zero upper bound is disallowed by the abstract rules.
     assert formal.verify_structural_properness(mapping, v2_kernel)[0] is (rule != "EQ_TO_LE")
@@ -4115,7 +4285,7 @@ def test_v2_formal_endpoint_versions(v2_planned_pairs, v2_kernel):
     pair = next(p for p in v2_planned_pairs if p.rule == "EQ_TO_LE")
     context = formal.formal_context(pair, "manifest")
     for proof in formal.formal_counterexamples(pair.source):
-        denial = formal_maps.batteries_source_refutation(
+        denial = formal.v2_batteries_source_refutation(
             _B_IMPORTS, pair.source.claim, proof, context, v2_kernel.archive)
         if denial:
             break
@@ -4668,7 +4838,7 @@ def test_type_directed_endpoints_control_primary_credit(
     "∀ x : Batteries.AssocList Nat Nat, x.length = 0",
 ])
 def test_type_directed_positive_controls(v2_kernel, prop):
-    imports = ("Batteries.Data.AssocList.Basic",) if "AssocList" in prop else _B_IMPORTS
+    imports = formal.V2_PROPER_IMPORTS["Batteries.Data.AssocList.Lemmas"] if "AssocList" in prop else _B_IMPORTS
     mapping = formal_maps.BatteriesPositiveMap(imports, prop, prop, "", "CONJ_PROJ_LEFT")
     formal._validate_prenex_endpoints(mapping, v2_kernel)
 
@@ -5055,7 +5225,7 @@ _NAT_PRODUCT_CUTS = (" * ".join(["(1 <<< 4000)"] * 4), "1 <<< 16000")
 
 
 def _nat_operand(term):
-    eq = formal_maps.canonical_batteries_claim(f"({term}) = (0 : Nat)", _B_IMPORTS)
+    eq = formal.v2_canonical_batteries_claim(f"({term}) = (0 : Nat)", _B_IMPORTS)
     return formal._expr_spine(eq)[-1][-2]
 
 
@@ -5342,7 +5512,7 @@ def test_v2_closed_scalar_sources_preserve_binders_levels_and_literals(v2_kernel
     assert formal._scalar_source(f"(Lean.Expr.lit (Lean.Literal.strVal {quoted}))") == quoted
 
     # The canonical worker normally unfolds let bindings and elaborates .2 as Prod.snd.
-    pair = formal._expr_spine(formal_maps.canonical_batteries_claim("(1, 2) = (0, 0)", _B_IMPORTS))[-1][-2]
+    pair = formal._expr_spine(formal.v2_canonical_batteries_claim("(1, 2) = (0, 0)", _B_IMPORTS))[-1][-2]
     proj = f"(Lean.Expr.proj `Prod 1 {pair})"
     binding = f"(Lean.Expr.letE `n (Lean.Expr.const `Nat []) {proj} (Lean.Expr.bvar 0) false)"
     assert formal._closed_expr(binding)
@@ -5377,7 +5547,7 @@ def test_v2_nat_candidates_need_one_kernel_confirmation_each(v2_kernel, monkeypa
 @pytest.mark.parametrize("op", ["Nat.add", "Nat.ble"])
 def test_v2_bare_partial_applications_strip_id_and_keep_numerals(v2_kernel, op):
     def partial(term):
-        eq = formal_maps.canonical_batteries_claim(f"({term}) = {op} 0", _B_IMPORTS)
+        eq = formal.v2_canonical_batteries_claim(f"({term}) = {op} 0", _B_IMPORTS)
         left = formal._expr_spine(eq)[-1][-2]
         return formal._canonicalize_thresholds(left, imports=_B_IMPORTS)
 
@@ -5417,7 +5587,7 @@ def test_v2_partial_applications_preserve_captured_nat_arguments(v2_planned_pair
 def test_v2_partial_applications_preserve_size_indices(v2_kernel, operation):
     def indexed(size):
         term = f"({operation} {size})"
-        eq = formal_maps.canonical_batteries_claim(f"{term} = {term}", _B_IMPORTS)
+        eq = formal.v2_canonical_batteries_claim(f"{term} = {term}", _B_IMPORTS)
         left = formal._expr_spine(eq)[-1][-2]
         return formal._canonicalize_thresholds(left, imports=_B_IMPORTS)
 

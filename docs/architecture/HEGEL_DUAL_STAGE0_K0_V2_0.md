@@ -127,6 +127,10 @@ Evaluated strictly on reserved `Eval` **exogenous, response-independent** covari
 
 Retains `v1.4`'s kernel-checked `BatteriesPositiveMap`, proper-import environment isolation, 40-target M0 quarantine, empty-axiom policy, and contravariant application replay (`structural_maps.py`), while replacing the entire `v1.4` opportunity-generation and transition layer:
 
+The manifest binds each ordered `V2_PROPER_IMPORTS` tuple. Each family imports its `Basic` module, with `Batteries.Data.List.Basic` added for AssocList and `Batteries.Recycling.RBTree.Alter` for RBTree. The isolated workers exclude every solution, `.Lemmas` and `.Perm` module from the transitive Batteries closure and retain the same zero-axiom, 40-target quarantine. In the hash-pinned worker copy of `Fin.Basic`, an `Init` proof of the `Fin.mkDivMod` bound replaces the sole dependency on `Batteries.Data.Nat.Lemmas`.
+
+Before irreversible reservation, authenticate all 113 receipt-bound client types without deriving demands, planning pairs or searching for witnesses. All D1, D2 and Eval types use their exact planning imports. Only the two private Vector Regression types use a separate type-only worker with `Batteries.Data.Array.Basic`. Cal and Regression remain excluded from planning.
+
 1. **Authenticated Client Demand & Semantic Fidelity (Closes `T5-B01`, `T5-B02`)**:
    - **Permanently removes** `v1.4`'s operator-triggered `∀ x y, f x ≤ f y` generator and lossy projections (`Vector.get -> headD 0`, `.toList -> List.length`).
    - Every candidate subgoal MUST carry a replayable `derivation_trace` reconstructed solely from the client theorem's authenticated elaborated Lean AST `ci.type` via frozen neutral proof-search steps:

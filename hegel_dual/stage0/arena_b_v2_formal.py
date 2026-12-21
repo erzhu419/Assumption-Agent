@@ -7,25 +7,324 @@ The only joins are between independently replayed client obligations.
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import re
+import select
+import signal
+import subprocess
 import tempfile
+import zipfile
 from collections import Counter, defaultdict
+from collections.abc import Mapping
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
 from itertools import chain, islice, product, tee, zip_longest
 from math import gcd
 from pathlib import Path
+from types import MappingProxyType
 
+from ..adapters.lean435_verifier import _term
 from ..core.engine import _live
-from ..core.schema import VerifierReceipt, canonical_semantic_hash as digest
+from ..core.schema import ContextRecord, EvidenceStatus as S, VerifierReceipt, canonical_semantic_hash as digest
 from . import k0_3_census as inspector
 from . import structural_maps as maps
 from .k0_3_census import _free_vars, _head, _telescope, _walk
-from .k0_admission import _BUILD, _stage_sources
+from .k0_admission import _AUDIT, _BUILD, _exposed_m0_targets, _stage_sources
 from .k0_catalog import ARENA_B_CLASSES
-from .structural_maps import BATTERIES_IMPORTS, BATTERIES_RULES, BatteriesPositiveMap
+from .structural_maps import BATTERIES_RULES, BatteriesPositiveMap
+
+
+V2_PROPER_IMPORTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "Batteries.Data.Vector.Lemmas": ("Batteries.Data.Vector.Basic",),
+    "Batteries.Data.AssocList.Lemmas": ("Batteries.Data.AssocList.Basic", "Batteries.Data.List.Basic"),
+    "Batteries.Recycling.RBTree.Lemmas": ("Batteries.Recycling.RBTree.Basic", "Batteries.Recycling.RBTree.Alter"),
+    "Batteries.Data.Fin.Lemmas": ("Batteries.Data.Fin.Basic",),
+    "Batteries.Data.List.Perm": ("Batteries.Data.List.Basic",),
+})
+V2_PROPER_IMPORT_SETS = tuple(V2_PROPER_IMPORTS.values())
+_V2_ACTIVE = ContextVar("v2_batteries_session", default=None)
+_VECTOR = "Batteries.Data.Vector.Lemmas"
+_VECTOR_REGRESSION_IMPORTS = (*V2_PROPER_IMPORTS[_VECTOR], "Batteries.Data.Array.Basic")
+
+
+def is_v2_proper_imports(imports) -> bool:
+    if maps._proper_imports(imports):
+        return True
+    return (type(imports) is tuple and all(type(m) is str for m in imports)
+            and len(set(imports)) == len(imports)
+            and tuple(m for m in imports if m != "Init") in V2_PROPER_IMPORT_SETS)
+
+
+def _fin_basic_without_lemmas(src):
+    # Fin.Basic re-exports Nat.Lemmas for the bound in mkDivMod. Keep its
+    # data and signature, discharging that Prop in Init. Never rewrite the
+    # inspector's sources or apply this change to a different release.
+    if sha256(src).hexdigest() != "1007958743122baa3bb74a84b9983ebb5f306381e60404d5f20fe82699ba52ac":
+        raise ValueError("unexpected Fin.Basic source")
+    return src.replace(b"public import Batteries.Data.Nat.Lemmas -- shake: keep", b"public import Init").replace(
+        b"Nat.mul_add_lt_mul_of_lt_of_lt i.is_lt j.is_lt",
+        """by
+    apply Nat.lt_of_lt_of_le (Nat.add_lt_add_left j.is_lt (n * i))
+    rw [← Nat.mul_succ, Nat.mul_comm]
+    exact Nat.mul_le_mul_right n i.is_lt""".encode())
+
+
+def _v2_prepare_family(release, root, modules: tuple[str, ...], *, vector_regression=False):
+    """Stage a single worker's closed, dependency-ordered Batteries sources."""
+    forbidden = {c.candidates[0].module for c in ARENA_B_CLASSES}
+
+    def reject_solution(name):
+        if name in forbidden or name.endswith((".Lemmas", ".Perm")):
+            raise ValueError("solution module in proper import closure")
+
+    if not is_v2_proper_imports(modules):
+        if type(modules) is tuple:
+            for name in modules:
+                if type(name) is str:
+                    reject_solution(name)
+        raise ValueError("invalid proper imports")
+    ordered = {}
+    visiting = set()
+
+    def visit(name):
+        reject_solution(name)
+        if name in ordered:
+            return
+        if name in visiting:
+            raise ValueError("cyclic proper imports")
+        visiting.add(name)
+        path = name.replace(".", "/") + ".lean"
+        src = release.read("batteries-4.35.0/" + path)
+        if name == "Batteries.Data.Fin.Basic":
+            src = _fin_basic_without_lemmas(src)
+        for dep in re.findall(rb"^[ \t]*(?:(?:public|meta|private)[ \t]+)*import[ \t]+"
+                              rb"(?:all[ \t]+)?(Batteries\.[\w.]+)",
+                              src, re.M):
+            visit(dep.decode())
+        visiting.remove(name)
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(src)
+        ordered[name] = path
+
+    imports = tuple(m for m in modules if m != "Init")
+    if vector_regression:
+        if imports != V2_PROPER_IMPORTS[_VECTOR]:
+            raise ValueError("invalid Vector regression imports")
+        imports = _VECTOR_REGRESSION_IMPORTS
+    for module in imports:
+        visit(module)
+    (root / "Header.lean").write_text("prelude\nimport Init\n" + "".join(f"import {m}\n" for m in imports))
+    audit, marker, _ = _AUDIT.partition("def sourceOrder")
+    if not marker or "[TRUST]" not in audit:
+        raise ValueError("missing K0 quarantine")
+    script = "import Lean.Elab.Frontend\n" + audit.replace("[TRUST]", "([] : List Name)") + maps._CHECKER
+    (root / "Check.lean").write_text(script)
+    return ("cp -R /src/. .\n" + "".join(f"lean -j1 -o {p[:-5]}.olean {p} >&2\n" for p in ordered.values())
+            + 'exec lean -j1 --run Check.lean "$@"\n')
+
+
+@contextmanager
+def _v2_family_worker(release, modules, *, vector_regression=False):
+    lean = maps.lean
+    with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile() as errors:
+        build = _v2_prepare_family(release, Path(temp), modules, vector_regression=vector_regression)
+        command = (*lean._BASE, *lean._TOOLS, "--ro-bind", temp, "/src", "--remount-ro", "/",
+                   "--", "/bin/sh", "-ec", build, "check", *sorted(_exposed_m0_targets()))
+        with subprocess.Popen(command, env={}, start_new_session=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=errors) as worker:
+            def response(choices, timeout, *, canonical=False):
+                if not select.select([worker.stdout], [], [], timeout)[0]:
+                    raise RuntimeError("Lean check timed out")
+                line = worker.stdout.readline().strip()
+                if canonical and line.startswith(b"EXPR "):
+                    return json.loads(line[5:])
+                if line not in choices:
+                    errors.seek(0)
+                    raise RuntimeError(f"Batteries driver failed: {line!r} {errors.read(1024)!r}")
+                return line
+
+            def check(source):
+                if vector_regression and source[0] != "canonical":
+                    raise ValueError("type-only worker")
+                worker.stdin.write(json.dumps(source, ensure_ascii=False).encode() + b"\n")
+                worker.stdin.flush()
+                if source[0] == "canonical":
+                    result = response((b"REJECT",), lean.WALL_CAP, canonical=True)
+                    return None if result == b"REJECT" else result
+                return response((b"PASS", b"REJECT"), lean.WALL_CAP) == b"PASS"
+
+            try:
+                response((b"READY",), 60)
+                yield check
+            finally:
+                if worker.poll() is None:
+                    try:
+                        os.killpg(worker.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+
+def _canonical_type(worker, statement):
+    # Keep the expression in the type. A definition body may lift a
+    # literal's size proof into a fresh, request-local declaration.
+    source = f"theorem Submitted (_ : (\n{statement}\n)) : True := True.intro\n"
+    return worker(("canonical", source))
+
+
+class _VectorRegressionTypes:
+    """Private scan loop types require Array.Basic. Never offer it to a proof worker."""
+
+    def __init__(self, worker):
+        self._worker = worker
+
+    def canonical(self, imports, statement):
+        if imports != V2_PROPER_IMPORTS[_VECTOR] or type(statement) is not str or not _term(statement):
+            return None
+        return _canonical_type(self._worker, statement)
+
+
+class _V2BatteriesSession:
+    def __init__(self, stack, archive, release):
+        self._stack, self.archive, self._release = stack, archive, release
+        self._workers = {}
+        self._results = {}
+
+    def _worker(self, imports):
+        modules = tuple(m for m in imports if m != "Init")
+        if modules not in self._workers:
+            worker = _v2_family_worker(self._release, modules or ("Init",))
+            self._workers[modules] = self._stack.enter_context(worker)
+        return self._workers[modules]
+
+    def prepare(self):
+        """Start and qualify every canonical worker before reservation."""
+        for imports in V2_PROPER_IMPORT_SETS:
+            if not self.check(imports, "True", "True.intro"):
+                raise ValueError("proper-import worker failed readiness check")
+
+    def canonical(self, imports, statement):
+        """Serialize a kernel-checked Prop, without a proof or search attempt."""
+        if not is_v2_proper_imports(imports) or type(statement) is not str or not _term(statement):
+            return None
+        key = imports, statement
+        if key not in self._results:
+            self._results[key] = _canonical_type(self._worker(imports), statement)
+        return self._results[key]
+
+    def check(self, imports, statement, proof, *, positive=False):
+        if not is_v2_proper_imports(imports) or not all(type(s) is str and _term(s) for s in (statement, proof)):
+            return False
+        if positive and positive not in BATTERIES_RULES:
+            return False
+        key = imports, statement, proof, positive
+        if key not in self._results:
+            source = (f"theorem Submitted : ({statement}) := (\n{proof}\n)\n"
+                      f"theorem Replayed : ({statement}) := @Submitted\n")
+            self._results[key] = self._worker(imports)((positive or "check", source))
+        return self._results[key]
+
+
+@contextmanager
+def v2_batteries_session(archive):
+    """Use verified bytes and family-private tmpfs snapshots for one run."""
+    archive = Path(archive).resolve()
+    active = _V2_ACTIVE.get()
+    if active is not None and active.archive == archive:
+        yield active
+        return
+    data = archive.read_bytes()
+    if sha256(data).hexdigest() != maps.BATTERIES_SHA256:
+        raise ValueError("unexpected Batteries archive")
+    maps._qualify()
+    with zipfile.ZipFile(io.BytesIO(data)) as release, ExitStack() as stack:
+        session = _V2BatteriesSession(stack, archive, release)
+        token = _V2_ACTIVE.set(session)
+        try:
+            yield session
+        finally:
+            _V2_ACTIVE.reset(token)
+
+
+def v2_canonical_batteries_claim(statement: str, imports=None, session=None) -> str:
+    if imports is not None and not is_v2_proper_imports(imports):
+        raise ValueError("invalid proper imports")
+    if session is None:
+        session = _V2_ACTIVE.get()
+    if session is None:
+        return maps.canonical_batteries_claim(statement, imports)
+    choices = (imports,) if imports is not None else V2_PROPER_IMPORT_SETS
+    for modules in choices:
+        if normal := session.canonical(modules, statement):
+            return normal
+    raise ValueError("unable to elaborate proposition in proper imports")
+
+
+def _v2_kernel_check(archive, imports, statement, proof, *, positive=False):
+    if not is_v2_proper_imports(imports):
+        return False
+    if archive is None:
+        return maps._kernel_check(archive, imports, statement, proof, positive=positive)
+    try:
+        with v2_batteries_session(archive) as session:
+            return session.check(imports, statement, proof, positive=positive)
+    except (ValueError, TypeError, FileNotFoundError):
+        return False
+    except (OSError, RuntimeError):
+        # Abort a live census on infrastructure failure. A standalone
+        # verifier without its archive, toolchain or sandbox cannot certify.
+        if _V2_ACTIVE.get() is not None:
+            raise
+        return False
+
+
+def v2_verify_batteries_map(mapping: BatteriesPositiveMap, archive) -> bool:
+    return (type(mapping) is BatteriesPositiveMap and is_v2_proper_imports(mapping.imports)
+            and maps._batteries_prop(mapping.source) and maps._batteries_prop(mapping.target)
+            and maps._positive_batteries(mapping.proof, mapping.rule_kind)
+            and _v2_kernel_check(archive, mapping.imports, mapping.implication, mapping.proof,
+                                 positive=mapping.rule_kind))
+
+
+def v2_batteries_source_refutation(imports, source, witness, context_digest, archive) -> VerifierReceipt | None:
+    if (not maps._batteries_prop(source) or type(witness) is not str or not _term(witness)
+            or type(context_digest) is not str or not context_digest
+            or not _v2_kernel_check(archive, imports, f"¬ ({source})", witness)):
+        return None
+    receipt_id = digest((maps.BATTERIES_SHA256, imports, source, witness, context_digest))
+    return VerifierReceipt(receipt_id, maps.claim_id(source), context_digest, S.T_MINUS_C0, verified=True)
+
+
+def v2_batteries_target_exclusion(mapping, state, witness_id, witness, archive) -> VerifierReceipt | None:
+    """Use a live ¬A to discharge ¬B. The map receives no negative evidence."""
+    if not v2_verify_batteries_map(mapping, archive):
+        return None
+    source = next((e for e in state.evidence if e.evidence_id == witness_id), None)
+    a, b = mapping.source, mapping.target
+    if (not source or source.status != S.T_MINUS_C0 or source.claim_id != maps.claim_id(a)
+            or not all(any(c.claim_id == maps.claim_id(q) and
+                           ContextRecord(c.context_id, source.context_digest) in state.contexts
+                           for c in state.claims) for q in (a, b))):
+        return None
+    dependencies = ((source.evidence_id, source.version),)
+    if not _live(state, dependencies):
+        return None
+    receipt = v2_batteries_source_refutation(mapping.imports, a, witness, source.context_digest, archive)
+    if receipt is None or source.receipt != receipt:
+        return None
+    application = maps._contravariant_application(mapping, witness)
+    if not _v2_kernel_check(archive, mapping.imports, f"¬ ({b})", application):
+        return None
+    return VerifierReceipt(
+        digest((maps.BATTERIES_SHA256, mapping)), maps.claim_id(b), source.context_digest,
+        S.T_MINUS_C0, verified=True, dependencies=dependencies, witness_id=witness_id,
+        translation_checked=True, entailment_checked=True, neg_rechecked=True,
+        direction="TARGET_IMPLIES_SOURCE",
+    )
 
 
 @dataclass(frozen=True)
@@ -46,7 +345,7 @@ def _inspected_theorem(t, type_text):
                     digest((t.module, t.name, t.receipt, type_digest, t.expr)), type_text)
 
 
-def inspect_types(session, details):
+def inspect_types(session, details, *, all_splits=False):
     """Replay K0-2 receipts before discarding the inspector's location fields."""
     # The historical Python reader discards ci.type's text. Consume the
     # unchanged inspector wire format here, in the same isolated build.
@@ -61,7 +360,7 @@ def inspect_types(session, details):
         if module not in candidates:
             raise ValueError("unknown solution module")
         receipts = dict(detail["challenge_receipts"])
-        names = [n for n, split in detail["bundles"] if split in ("D1", "D2", "Eval")]
+        names = [n for n, split in detail["bundles"] if all_splits or split in ("D1", "D2", "Eval")]
         expected.update({(module, n): receipts[n] for n in names})
         script.append(f'#eval inspect `{module} {json.dumps(names, ensure_ascii=False)}')
         build += "build " + module.replace(".", "/") + ".lean\n"
@@ -123,6 +422,9 @@ def _type_proposition(type_text, prefix="v"):
                 raise ValueError("missing binder body")
             binders = []
             for group in _split(head):
+                # Lean prints strict implicit binders with double braces.
+                if group.startswith("{{") and group.endswith("}}"):
+                    group = group[1:-1]
                 name, colon, domain = group[1:-1].partition(":")
                 if not colon or group[0] not in "([{":
                     raise ValueError("unsupported type binder")
@@ -156,7 +458,7 @@ def _type_proposition(type_text, prefix="v"):
 
 def _authenticated(t, session=None):
     try:
-        if (type(t) is not _Theorem or t.module not in inspector._PROPER or not t.receipt
+        if (type(t) is not _Theorem or t.module not in V2_PROPER_IMPORTS or not t.receipt
                 or type(t.type_text) is not str or digest(t.type_text) != t.digest
                 or t.ast_digest != digest((t.module, t.name, t.receipt, t.digest, t.expr))):
             return False
@@ -166,11 +468,35 @@ def _authenticated(t, session=None):
             return False
         if session is None:
             return True
-        imports = (inspector._PROPER[t.module],)
+        imports = V2_PROPER_IMPORTS[t.module]
         expected = session.canonical(imports, _type_proposition(t.type_text, prefix="arg"))
         return bool(expected) and expected == session.canonical(imports, replay)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
+
+
+def verify_v2_arena_b_type_compatibility(session, details) -> dict[str, int]:
+    """Authenticate the full roster, including type-only Cal and Regression entries."""
+    details = tuple(details)
+    goals = inspect_types(session, details, all_splits=True)
+    counts = Counter()
+    with ExitStack() as stack:
+        regression = None
+        for detail in details:
+            module = detail["module"]
+            for name, split in detail["bundles"]:
+                worker = session
+                if module == _VECTOR and split == "Regression":
+                    if regression is None:
+                        checker = _v2_family_worker(session._release, V2_PROPER_IMPORTS[_VECTOR],
+                                                    vector_regression=True)
+                        regression = _VectorRegressionTypes(stack.enter_context(checker))
+                    worker = regression
+                theorem = goals.get((module, name))
+                if (not _authenticated(theorem, worker) or (theorem.module, theorem.name) != (module, name)):
+                    raise ValueError("theorem provenance mismatch")
+                counts[module] += 1
+    return dict(counts)
 
 
 @dataclass(frozen=True)
@@ -275,7 +601,7 @@ def _derivations(theorem):
     binders, body = _telescope(theorem.expr)
     used = _free_vars(body)
     path = (3,) * len(binders)
-    imports = (inspector._PROPER[theorem.module],)
+    imports = V2_PROPER_IMPORTS[theorem.module]
     deps = {v: _free_vars(d) for v, d, _ in binders}
     dependencies = tuple((v, tuple(sorted(names))) for v, names in deps.items())
     guards = tuple((v, _render(d, {})) for v, d, prop in binders if prop)
@@ -349,7 +675,7 @@ def validate_client_demand(theorem_ast, trace, claim_prop, session=None) -> bool
     try:
         return (_authenticated(theorem_ast, session) and maps._batteries_prop(claim_prop)
                 and any(trace == t and claim_prop == p for t, p in _derivations(theorem_ast))
-                and bool(maps.canonical_batteries_claim(claim_prop, trace.proper_imports)))
+                and bool(v2_canonical_batteries_claim(claim_prop, trace.proper_imports, session)))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
 
@@ -381,7 +707,7 @@ def derive_authentic_subgoals(theorem_ast, origin, session):
         if prop in seen or not maps._batteries_prop(prop):
             continue
         key = _key(session, trace.proper_imports, prop)
-        if key and validate_client_demand(theorem_ast, trace, prop):
+        if key and validate_client_demand(theorem_ast, trace, prop, session):
             seen.add(prop)
             yield FormalDemand(origin, prop, trace, key, theorem_ast)
 
@@ -649,7 +975,7 @@ def _proper_congruence(mapping, session):
 
 def verify_structural_properness(mapping, session, *, properness_witness=None) -> tuple[bool, str]:
     """Check the actual positive application independently of either denial."""
-    if type(mapping) is not BatteriesPositiveMap or not mapping.verify(session.archive):
+    if not v2_verify_batteries_map(mapping, session.archive):
         return False, "INVALID_POSITIVE_MAP"
     rule = mapping.rule_kind
     try:
@@ -713,7 +1039,7 @@ def _scope(demand):
 def candidate_counts(inventory):
     counts = Counter((d.origin.group, rule) for d in inventory for _, rule, _, _ in _neighbors(d))
     return {(family, rule): counts[family, rule]
-            for family in inspector._PROPER for rule in BATTERIES_RULES}
+            for family in V2_PROPER_IMPORTS for rule in BATTERIES_RULES}
 
 
 def plan_v2_formal_pairs(inventory, session, *, audit=None):
@@ -822,7 +1148,7 @@ def _constant_signature(name, imports, levels=()):
     suffix = ".{" + ",".join(str(_level_source(u)) for u in levels) + "}" if levels else ""
     term = f"(@_root_.{name}{suffix})"
     try:
-        reflected = maps.canonical_batteries_claim(f"@Eq _ {term} {term}", imports)
+        reflected = v2_canonical_batteries_claim(f"@Eq _ {term} {term}", imports)
     except ValueError:
         return None
     _, head, _, args = _expr_spine(reflected)
@@ -1053,7 +1379,7 @@ def _kernel_equal(left, right, imports):
     # kernel finds its operands definitionally equal.
     probe = f"{left} = {right} ∧ True"
     try:
-        return _expr_spine(maps.canonical_batteries_claim(probe, imports))[1] == "True"
+        return _expr_spine(v2_canonical_batteries_claim(probe, imports))[1] == "True"
     except ValueError:
         return False
 
@@ -1393,7 +1719,7 @@ def _canonicalize_thresholds(expr, *, imports=None, nat_operand=False, domains=(
 
 def _threshold_shape(demand):
     imports = demand.trace.proper_imports
-    normal = maps.canonical_batteries_claim(demand.claim, imports)
+    normal = v2_canonical_batteries_claim(demand.claim, imports)
     return _canonicalize_thresholds(normal, imports=imports)
 
 
@@ -1411,7 +1737,7 @@ def v2_formal_target_exclusion(pair, state, witness_id, proof, session, manifest
             or not _authentic(a, session) or not _authentic(b, session)
             or not verify_structural_properness(m, session)[0]):
         return None
-    receipt = maps.batteries_target_exclusion(m, state, witness_id, proof, session.archive)
+    receipt = v2_batteries_target_exclusion(m, state, witness_id, proof, session.archive)
     if receipt is None or receipt.context_digest != formal_context(pair, manifest_digest):
         return None
     endpoints = []
@@ -2573,9 +2899,9 @@ def _old_guard_invariant(candidate, imports, session):
 def verify_v2_formal_transition(candidate, imports, session, source_theorem=None) -> dict:
     """Authenticate the client, replay the edit, then require O1 through O5."""
     c = candidate
-    if (type(c) is not FormalTransitionCandidate or not maps._proper_imports(imports)
-            or type(c.family) is not str or c.family not in inspector._PROPER
-            or imports != (inspector._PROPER[c.family],)
+    if (type(c) is not FormalTransitionCandidate or not is_v2_proper_imports(imports)
+            or type(c.family) is not str or c.family not in V2_PROPER_IMPORTS
+            or imports != V2_PROPER_IMPORTS[c.family]
             or _reserved_candidate(source_theorem) != c
             or not _nonidentity_source(source_theorem, imports, session)
             or not _replay_transition_ast(c, source_theorem, imports, session)):
@@ -2599,18 +2925,18 @@ def verify_v2_formal_transition(candidate, imports, session, source_theorem=None
 
 def formal_transitions(arena, goals, session=None):
     if session is None:
-        session = maps._ACTIVE.get()
+        session = _V2_ACTIVE.get() or maps._ACTIVE.get()
     result = []
     for item in arena["transition_clients"]:
         group, client = item["group"], item["client"]
         theorem = goals[group, client]
-        if (not _authenticated(theorem)
+        if (not _authenticated(theorem, session)
                 or item["split"] != "Eval" or item["stream_kind"] != "reserved"
                 or item["challenge_receipt"] != theorem.receipt
                 or (group, client) != (theorem.module, theorem.name)):
             raise ValueError("invalid formal transition origin")
         origin = inspector._Origin(group, "Eval", client, "reserved", item["id"], theorem.receipt)
-        imports = (inspector._PROPER[group],)
+        imports = V2_PROPER_IMPORTS[group]
         candidate = _reserved_candidate(theorem)
         if candidate is not None and _nonidentity_source(theorem, imports, session):
             result.append((origin, imports, candidate))
