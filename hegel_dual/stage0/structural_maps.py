@@ -401,11 +401,6 @@ partial def positiveExpr (env : Environment) (ctx : LocalContext) (guard : Bool)
 def defEqAt (env : Environment) (ctx : LocalContext) (a b : Expr) : Bool :=
   (Kernel.isDefEq env ctx a b).toOption == some true
 
-def trivialGuard (env : Environment) (ctx : LocalContext) (p : Expr) : Bool :=
-  p.isConstOf `True || (match p.eq? with
-    | some (_, a, b) => defEqAt env ctx a b
-    | none => false)
-
 -- For n+1 use the original argument only if the kernel agrees that this
 -- really is succ n. Never serialize a partially unfolded Nat recursor.
 def predArg? (env : Environment) (ctx : LocalContext) (e : Expr) : Option Expr := Id.run do
@@ -414,6 +409,19 @@ def predArg? (env : Environment) (ctx : LocalContext) (e : Expr) : Option Expr :
     let a := e.appFn!.appArg!
     if defEqAt env ctx e (mkApp (mkConst `Nat.succ) a) then return some a
   return none
+
+def stripNatId (env : Environment) (ctx : LocalContext) (e : Expr) : Expr := Id.run do
+  if e.isAppOfArity `Nat.pred 1 then
+    if let some n := predArg? env ctx e.appArg! then return n
+  if e.isAppOfArity `HAdd.hAdd 6 || e.isAppOfArity `Nat.add 2 then
+    let n := e.appArg!
+    if defEqAt env ctx e (mkApp2 (mkConst `Nat.add) (mkRawNatLit 0) n) then return n
+  return e
+
+def trivialGuard (env : Environment) (ctx : LocalContext) (p : Expr) : Bool :=
+  p.isConstOf `True || (match p.eq? with
+    | some (_, a, b) => defEqAt env ctx (stripNatId env ctx a) (stripNatId env ctx b)
+    | none => false)
 
 -- Strip only provably reversible outer structure. Opening and reabstracting
 -- retains de Bruijn indices even for nested dependent binders.
@@ -434,6 +442,9 @@ partial def unwrap (env : Environment) (ctx : LocalContext) (e : Expr) : Expr :=
     return mkApp2 (mkConst `And) a b
   if let some (ty, lhs, rhs) := e.eq? then
     if ty.isConstOf `Nat then
+      let lhs := stripNatId env ctx lhs
+      let rhs := stripNatId env ctx rhs
+      let e := mkApp2 e.appFn!.appFn! lhs rhs
       let some a := predArg? env ctx lhs | return e
       let some b := predArg? env ctx rhs | return e
       return unwrap env ctx (mkApp2 e.appFn!.appFn! a b)
@@ -448,22 +459,85 @@ partial def alphaNames (e : Expr) (depth : Nat := 0) : Expr :=
   | .proj s i a => .proj s i (alphaNames a depth)
   | _ => e
 
+-- Order universal arguments by first occurrence, keeping every dependent
+-- binder after its prerequisites and retaining all unused arguments.
+partial def addBinder (ctx : LocalContext) (xs : Array Expr) (x : Expr) : Array Expr :=
+  if xs.contains x then xs else
+  let deps := (collectFVars {} (ctx.get! x.fvarId!).type).fvarIds
+  (deps.foldl (fun ys i => addBinder ctx ys (mkFVar i)) xs).push x
+
+def normalProp (env : Environment) (e : Expr) : Expr := Id.run do
+  let mut ctx : LocalContext := {}
+  let mut body := unwrap env ctx e
+  while body.isForall do
+    let (next, x) := extendBinder ctx body.bindingDomain!
+    ctx := next
+    body := body.bindingBody!.instantiate1 x
+  let used := (collectFVars {} body).fvarIds.map mkFVar
+  let ordered := (used ++ ctx.getFVars).foldl (addBinder ctx) #[]
+  return alphaNames (ctx.mkForall ordered body)
+
+-- Two fixed constructive proof searches. Both run in the original import
+-- environment with a fresh heartbeat budget, before any negative replay.
+def provable (env : Environment) (goal : Expr) (guard : Bool) : IO Bool := do
+  let check : TermElabM Bool := Term.withoutErrToSorry do
+    let stx ← if guard then
+      `(by
+        intros
+        solve
+        | rfl
+        | simp [Nat.zero_add, Nat.add_zero, eq_self_iff_true]
+        | decide)
+    else
+      `(by
+        try simp only [Nat.zero_add, Nat.add_zero, Nat.sub_zero, Nat.pred_succ, Nat.add_one,
+          Nat.succ_pred_eq_of_pos, Nat.succ.injEq, eq_self_iff_true, true_implies]
+        all_goals
+          intro hA
+          first
+          | exact hA
+          | intros
+            solve
+            | apply hA <;> assumption
+            | apply Eq.symm; apply hA <;> assumption
+            | apply Nat.succ.inj; apply hA <;> assumption
+            | apply congrArg Nat.succ; apply hA <;> assumption
+            | refine Eq.trans (Nat.succ_pred_eq_of_pos ?_).symm
+                (Eq.trans (congrArg Nat.succ ?_) (Nat.succ_pred_eq_of_pos ?_))
+              all_goals first | assumption | apply hA <;> assumption)
+    try
+      let proof ← Term.elabTermAndSynthesize stx goal
+      if proof.hasMVar || proof.hasSorry || proof.getUsedConstants.any
+          (fun n => [`False.elim, `False.rec, `absurd, `Classical.byContradiction].contains n) then return false
+      let .ok ty := Kernel.check env {} proof | return false
+      return defEqAt env {} ty goal
+    catch ex =>
+      if ex.isMaxHeartbeat || ex.isInterrupt then throw ex
+      return false
+  let ctx := { fileName := "<bounded>", fileMap := default,
+               initHeartbeats := ← IO.getNumHeartbeats : Core.Context }
+  return (← check.run'.run'.toIO ctx { env }).1
+
 -- The only permitted congruences forget information. In particular lifting
 -- equality through succ, cons, reverse or an injective projection is a wrapper.
-def positiveSpine (env : Environment) (rule : String) (value : Expr) : Bool := Id.run do
+def positiveSpine (env : Environment) (rule : String) (value : Expr) : IO Bool := do
   let .lam _ d body _ := stripLets value | return false
   let (initial, hB) := extendBinder {} d
   let mut ctx := initial
   let mut t := body.instantiate1 hB
-  let mut ignoredGuard := false
+  let mut ignoredGuard := none
   while t.isLambda do
     let .ok ty := Kernel.check env ctx t.bindingDomain! | return false
-    ignoredGuard := ty.isProp && !t.bindingBody!.hasLooseBVar 0 &&
-      !trivialGuard env ctx t.bindingDomain!
+    ignoredGuard := if ty.isProp && !t.bindingBody!.hasLooseBVar 0 then
+      -- Quantify the preceding binders only. hB must not prove the guard.
+      some (ctx.mkForall (ctx.getFVars.extract 1 ctx.numIndices) t.bindingDomain!)
+    else none
     let (next, x) := extendBinder ctx t.bindingDomain!
     ctx := next
     t := t.bindingBody!.instantiate1 x
-  if rule == "GUARD_DROP" && !ignoredGuard then return false
+  if rule == "GUARD_DROP" then
+    let some guard := ignoredGuard | return false
+    if guard.hasFVar || (← provable env guard true) then return false
   let direct := rule == "GUARD_DROP" || rule == "UNIV_SPECIALIZE"
   if !direct && !t.isApp then return false
   let leaf := if direct then t else t.appArg!
@@ -501,17 +575,18 @@ def verifyRequest (env : Environment) (state : Command.State) (banned : NameSet)
     let .ok ty := Kernel.check env {} prop | return "REJECT"
     unless ty.isProp do return "REJECT"
     let (_, clean) := canonicalType ci.levelParams prop
-    let normal := alphaNames (unwrap env {} clean)
+    let normal := normalProp env clean
     return "EXPR " ++ (toJson ((reprPrec normal 0).pretty 1000000)).compress
   if mode != "check" then
     let .forallE _ target src _ := stripLets ci.type | return "REJECT"
     for p in [target, src] do
       let .ok ty := Kernel.check env {} p | return "REJECT"
       unless ty.isProp && positiveExpr env {} false p do return "REJECT"
-    if (← equivalent env target src) || (← equivalent env (unwrap env {} target) (unwrap env {} src)) then
+    if (← equivalent env target src) || (← equivalent env (normalProp env target) (normalProp env src)) then
       return "REJECT"
     let some proof := ci.value? (allowOpaque := true) | return "REJECT"
-    unless positiveSpine env mode proof do return "REJECT"
+    unless ← positiveSpine env mode proof do return "REJECT"
+    if ← provable env (mkForall .anonymous .default src target) false then return "REJECT"
   for name in [`Submitted, `Replayed] do
     match ← closure checked banned excluded {} name with
     | .error _ => return "REJECT"

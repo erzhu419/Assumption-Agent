@@ -2,8 +2,10 @@
 
 import fcntl
 import json
+import os
 import shutil
 import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -206,6 +208,74 @@ def test_p0_02_derivations_follow_expr_and_not_namespace(kernel, statements):
     assert census._transition_b(fake, session) == (None, ())
 
 
+@pytest.fixture(scope="module")
+def binder_examples(kernel):
+    # Compile in the Lean sandbox's private /tmp and use the real Expr
+    # inspector, including the implicit element types of List.Perm.
+    build = """cat > Probe.lean <<'LEAN'
+theorem mixed (_zs : List Nat) (xs ys : List Bool) (h : xs.Perm ys) : xs.Perm ys := h
+theorem unrelated (zs : List Nat) (xs ys : List Bool) (h : xs.Perm ys) :
+    xs.Perm ys ∧ zs = zs := ⟨h, rfl⟩
+theorem unused (_zs : List Nat) : True := True.intro
+theorem unusedType (α : Type) (_zs : List α) : True := True.intro
+theorem premise (zs : List Nat) (_h : zs.length = 3) : True := True.intro
+theorem sharedType (α : Type) (zs : List α) (_h : zs.length = 3) (x : α) : x = x := rfl
+theorem natural (xs ys : List Nat) (h : xs.Perm ys) : xs.Perm ys := h
+LEAN
+lean -j1 -o Probe.olean Probe.lean >&2
+lean -j1 --stdin
+"""
+    names = ["mixed", "unrelated", "unused", "unusedType", "premise", "sharedType", "natural"]
+    script = census._INSPECTOR + f"\n#eval inspect `Probe {json.dumps(names)}\n"
+    output = maps.lean._run(("/bin/sh", "-ec", build), script, mounts=maps.lean._TOOLS, timeout=30).require()
+    return {name: census._Theorem(name, "Batteries.Data.List.Perm", "fixture",
+                                  sha256(typ.encode()).hexdigest(), expr)
+            for _, _, _, name, typ, expr in map(json.loads, output.splitlines())}
+
+
+@pytest.mark.parametrize("name", ["mixed", "unrelated"])
+def test_p0_02_bool_permutation_cannot_borrow_nat_operand(kernel, binder_examples, name):
+    _, session = kernel
+    goal, target = binder_examples[name], binder_examples["natural"]
+    sources = list(census._subgoals(_fixture_origin(goal), goal, session))
+    targets = list(census._subgoals(_fixture_origin(target), target, session))
+    assert any(c.trace[0] == "operand" for c in targets)
+    assert not any(c.trace[0] in ("relation", "operand") for c in sources)
+    assert not list(census._formal_plans(sources + targets))
+    assert census._transition_b(goal, session) == (None, ())
+    if name == "mixed":
+        assert sources and all("Nat" not in c.claim for c in sources)
+
+
+@pytest.mark.parametrize("name", ["unused", "unusedType", "premise"])
+def test_p0_02_unused_binder_yields_no_subgoals_or_transitions(kernel, binder_examples, name):
+    _, session = kernel
+    goal = binder_examples[name]
+    assert not list(census._subgoals(_fixture_origin(goal), goal, session))
+    assert census._transition_b(goal, session) == (None, ())
+
+
+def test_p0_02_common_type_parameter_does_not_make_an_unrelated_premise_eligible(binder_examples):
+    expr = binder_examples["sharedType"].expr
+    assert not list(census._relations(expr))
+    assert [rule for rule, _, _ in census._rewrites(expr)] == ["SPECIALIZE_GOAL"]
+
+
+@pytest.mark.parametrize(("family", "arity"), [("RBTree.RBSet", 1), ("RBTree.RBMap", 2)])
+def test_p0_02_fixed_tree_order_cannot_be_replaced(family, arity):
+    nat = ["const", "Nat"]
+    standard = ["app", ["const", "Ord.compare"], [nat, ["const", "instOrdNat"]]]
+    reverse = ["fun", "a", nat, ["fun", "b", nat, ["app", standard[1],
+               [*standard[2], ["var", "b"], ["var", "a"]]], False], False]
+
+    def observe(order):
+        domain = ["app", ["const", family], [nat] * arity + [order]]
+        return census._observation(domain, (2,), {})
+
+    assert observe(standard) == observe(["var", "cmp"])
+    assert observe(standard) is not None and observe(reverse) is None
+
+
 def test_crossing_power_exact_minimum_and_eligible_population(scratch):
     audit = manifest.compute_statistical_power_plan(root=scratch)
     assert audit["minimum_probes"] == {"deterministic": 12, "stochastic": 25, "finite_population": 12}
@@ -377,7 +447,7 @@ def test_p1_06_calibration_clients_never_assigned_to_twins_or_streams(scratch, a
             assert c["split"] in {"D1", "D2", "Eval"}
 
 
-def test_p1_07_clean_git_required_for_implementation_and_protocol(scratch, monkeypatch):
+def test_p1_07_clean_git_required_for_implementation_protocol_tests_and_untracked_modules(scratch, monkeypatch):
     repo = scratch / "repo"
     repo.mkdir()
     monkeypatch.setattr(manifest, "_REPO", repo)
@@ -386,7 +456,8 @@ def test_p1_07_clean_git_required_for_implementation_and_protocol(scratch, monke
         subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=repo, check=True)
 
     git("init", "--quiet")
-    files = ("hegel_dual/core/example.py", "hegel_dual/proof.lean", "docs/architecture/protocol.md")
+    files = ("hegel_dual/core/example.py", "hegel_dual/proof.lean", "docs/architecture/protocol.md",
+             "tests/hegel_dual/test_example.py")
     for name in files:
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text("tracked")
@@ -396,13 +467,17 @@ def test_p1_07_clean_git_required_for_implementation_and_protocol(scratch, monke
     assert set(manifest._git_snapshot(True)[1]) == set(files[:2])
     for name in files:
         (repo / name).write_text("modified")
-        with pytest.raises(ValueError, match="uncommitted"):
-            manifest.freeze_panel_manifest(scratch)
+        with pytest.raises(ValueError, match="^clean Git tree required$"):
+            manifest.freeze_panel_manifest(scratch, require_clean_git=True)
         git("add", name)
-        with pytest.raises(ValueError, match="uncommitted"):
-            manifest.freeze_panel_manifest(scratch)
+        with pytest.raises(ValueError, match="^clean Git tree required$"):
+            manifest.freeze_panel_manifest(scratch, require_clean_git=True)
         (repo / name).write_text("tracked")
         git("add", name)
+    assert set(manifest._git_snapshot(True)[1]) == set(files[:2])
+    (repo / "hegel_dual/core/untracked.py").write_text("untracked")
+    with pytest.raises(ValueError, match="^clean Git tree required$"):
+        manifest.freeze_panel_manifest(scratch, require_clean_git=True)
     assert not (scratch / manifest.MANIFEST_FILE).exists()
     assert not (scratch / manifest.POWER_FILE).exists()
 
@@ -516,7 +591,8 @@ def test_physical_enumerator_measured_inputs_only(tmp_path, monkeypatch):
         census._inputs(tmp_path, "1", arena["sources"]["1"], list(census._clients(arena))[:2])
 
 
-def test_p0_02_p1_10_contravariant_replay_on_isolated_pair(kernel, statements, tmp_path, monkeypatch):
+@pytest.fixture
+def formal_pair(kernel, statements, tmp_path, monkeypatch):
     # A synthetic partition assembled independently of any frozen assignments.
     # There are only two search clients and two unrelated transition fixtures.
     _, session = kernel
@@ -532,7 +608,11 @@ def test_p0_02_p1_10_contravariant_replay_on_isolated_pair(kernel, statements, t
     _fake_panel(monkeypatch, tmp_path, arena_a={}, arena_b=arena)
     ready = census._Ready((), session, {(g.module, g.name): g for g in pair + reserved})
     monkeypatch.setattr(census, "_readiness", lambda *args: nullcontext(ready))
-    expected = census._formal_inventory(arena, ready)
+    return census._formal_inventory(arena, ready)
+
+
+def test_p0_02_p1_10_contravariant_replay_on_isolated_pair(formal_pair, tmp_path, monkeypatch):
+    expected = formal_pair
     refute = maps.batteries_source_refutation
     path = tmp_path / census.AUDITOR_FILE
     checked = []
@@ -576,6 +656,94 @@ def test_p0_02_p1_10_contravariant_replay_on_isolated_pair(kernel, statements, t
     transitions = [r for r in rows if r["record_type"] == "transition_candidate"]
     assert len(transitions) == 2 and all(r["verified"] and all(r["results"]) for r in transitions)
     assert all(r["checks"] and r["theorem_type_digest"] for r in transitions)
+
+
+@pytest.fixture
+def synced_log(tmp_path, monkeypatch):
+    path = tmp_path / census.AUDITOR_FILE
+    synced = []
+    fsync = os.fsync
+
+    def observe_sync(fd):
+        fsync(fd)
+        if path.exists() and os.path.samestat(os.fstat(fd), path.stat()):
+            synced.append(path.read_bytes())
+
+    monkeypatch.setattr(os, "fsync", observe_sync)
+    return synced
+
+
+def test_p1_10_invalid_map_synced_before_next_verification(tmp_path, monkeypatch, synced_log):
+    _fake_panel(monkeypatch, tmp_path, arena_a={})
+    a = census._Origin("3", "D1", "a", "unmodified", "1")
+    b = replace(a, client="b", bundle_id="2")
+    claim = maps.ArenaAClaim("age_days", (7, 28), "day", 1, 0, 28)
+    source = census._Candidate(a, claim)
+    target = census._Candidate(b, replace(claim, domain=(90,)))
+    plan = census._Proposal(source, target, "DOMAIN_INCLUSION")
+    mapping = maps.ArenaAMap(source.claim, target.claim, plan.rule)
+
+    def first(run):
+        run.enter("arena_a")
+        run.verify_map(plan, "fixture", 0, mapping)
+        run.verify_map(plan, "fixture", 1, mapping)
+        return [], 0
+
+    monkeypatch.setattr(census, "run_arena_a_census", first)
+    census.run_one_shot_census(tmp_path, custody_dir=tmp_path / "custody")
+    assert len(synced_log[0].splitlines()) == 1
+    row = json.loads(synced_log[0])
+    assert row["record_type"] == "opportunity_rejected" and row["reason"] == "INVALID_MAP"
+    assert row["order"] == 0 and len(synced_log[1].splitlines()) == 2
+
+
+@pytest.mark.parametrize("arena", ["arena_a", "arena_b"])
+@pytest.mark.parametrize("failure", ["exception", "missing"])
+def test_p1_10_failed_exclusion_synced_before_abort(tmp_path, monkeypatch, request, synced_log, arena, failure):
+    if arena == "arena_b":
+        request.getfixturevalue("formal_pair")
+
+        def first(run):
+            run.enter("arena_a")
+            return _examples(), 1
+
+        monkeypatch.setattr(census, "run_arena_a_census", first)
+        verifier = "batteries_target_exclusion"
+    else:
+        clients = _synthetic_clients(["3"])
+        _fake_panel(monkeypatch, tmp_path, arena_a=clients)
+        inputs = tuple(census._Projection("3", c.client, c.split, c.stream_kind, (7, 28, 90))
+                       for c in census._clients(clients))
+        monkeypatch.setattr(census, "_readiness", lambda *args: nullcontext(census._Ready(inputs, None, {})))
+        verifier = "target_exclusion"
+
+    attempted = []
+    path = tmp_path / census.AUDITOR_FILE
+
+    def fail(mapping, state, denial_id, witness, *args):
+        attempted.append((mapping, denial_id, witness))
+        if failure == "exception":
+            raise RuntimeError("injected private verification failure")
+        return None
+
+    monkeypatch.setattr(maps, verifier, fail)
+    result = census.run_one_shot_census(tmp_path, custody_dir=tmp_path / "custody")
+    assert result == {"verdict": "HOLD", "reason": "CENSUS_ABORTED"}
+    assert not (tmp_path / census.REPORT_FILE).exists()
+    assert path.stat().st_mode & 0o077 == 0 and synced_log[-1] == path.read_bytes()
+    mapping, denial_id, witness = attempted[0]
+    row = json.loads(synced_log[-1].splitlines()[-1])
+    assert row["arena"] == arena and row["record_type"] == "opportunity_rejected"
+    assert row["source_claim"] == census.semantic(mapping.source)
+    assert row["target_claim"] == census.semantic(mapping.target)
+    assert row["source_client"] != row["target_client"]
+    assert row["proof"] == getattr(mapping, "proof", None)
+    assert row["witness"] == census.semantic(witness) and row["denial"]["receipt_id"] == denial_id
+    assert row["map_verified"] and not row["exclusion_verified"]
+    assert row["reason"] == ("RuntimeError: injected private verification failure" if failure == "exception"
+                             else "ValueError: missing target exclusion")
+    digest = row.pop("verification_sha256")
+    assert digest == census.canonical_semantic_hash(row)
 
 
 def test_no_unlocked_arena_entry():
@@ -655,6 +823,9 @@ def test_stop_on_either_arena_and_no_retry(tmp_path, monkeypatch, first):
 
 def test_concurrent_claim_and_interruption(tmp_path, monkeypatch):
     _fake_panel(monkeypatch, tmp_path)
+    # Worker threads have no pytest runner on their stacks. Race on the
+    # default custody path, redirected to this fixture's private directory.
+    monkeypatch.setattr(census, "DEFAULT_CENSUS_CUSTODY_DIR", tmp_path / "custody")
     barrier = Barrier(2)
     attempts = []
 
@@ -664,7 +835,7 @@ def test_concurrent_claim_and_interruption(tmp_path, monkeypatch):
 
     def compete():
         barrier.wait(timeout=10)
-        return census.run_one_shot_census(tmp_path, custody_dir=tmp_path / "custody")
+        return census.run_one_shot_census(tmp_path)
 
     monkeypatch.setattr(census, "run_arena_a_census", interrupted)
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -824,6 +995,51 @@ def test_p1_08_kernel_alpha_normalization_and_wrapper_rejection(kernel):
         assert not mapping.verify(archive)
 
 
+@pytest.mark.parametrize(("rule", "source", "target", "proof", "instance"), [
+    ("GUARD_DROP", "∀ (x y : Nat), (0 + x = x) → x = y", "∀ (x y : Nat), x = y",
+     "fun hB x y _ => hB x y", "h 0 1 rfl"),
+    ("CONGR_ARG", "∀ (n m : Nat), Nat.pred (n + 1) = Nat.pred (m + 1)",
+     "∀ (n m : Nat), n + 1 = m + 1", "fun hB n m => congrArg Nat.pred (hB n m)", "h 0 1"),
+    ("UNIV_SPECIALIZE", "∀ (b a : Nat), a = b + 1", "∀ (a b : Nat), a = b + 1",
+     "fun hB b a => hB a b", "h 0 0"),
+], ids=["redundant-zero-add", "reversible-pred", "binder-permutation"])
+def test_p1_08_equivalent_pairs_have_no_target_exclusion(kernel, rule, source, target, proof, instance):
+    archive, session = kernel
+    imports = ("Batteries.Data.List.Basic",)
+    mapping = maps.BatteriesPositiveMap(imports, source, target, proof, rule)
+    assert maps._positive_batteries(proof, rule)
+    assert session.check(imports, mapping.implication, proof)
+    assert census.canonical_claim_id(source, imports) == census.canonical_claim_id(target, imports)
+    assert not mapping.verify(archive)
+    witness = f"fun h => (by decide : ¬ (0 = 1)) ({instance})"
+    denial = maps.batteries_source_refutation(imports, source, witness, "fixture", archive)
+    assert denial and denial.verified
+    state = census._state(source, target, denial)
+    assert maps.batteries_target_exclusion(mapping, state, denial.receipt_id, witness, archive) is None
+
+
+@pytest.mark.parametrize("guard", ["0 + x = x", "x + 0 = x", "0 = 0", "True", "0 < 2"])
+def test_p1_08_trivial_guard_rejected_even_with_specialization(kernel, guard):
+    archive, session = kernel
+    # Even though the second Nat argument is genuinely specialized, a
+    # provable guard cannot justify classifying the proof as GUARD_DROP.
+    mapping = maps.BatteriesPositiveMap(
+        ASSOC, f"∀ (x : Nat), ({guard}) → x = 1", "∀ (x y : Nat), x = y",
+        "fun hB x _ => hB x 1", "GUARD_DROP")
+    assert session.check(ASSOC, mapping.implication, mapping.proof)
+    assert not mapping.verify(archive)
+
+
+def test_p1_08_reverse_proof_rejects_pred_on_positive_operands(kernel):
+    archive, session = kernel
+    prefix = "∀ (n m : Nat), 0 < n → 0 < m → "
+    mapping = maps.BatteriesPositiveMap(
+        ASSOC, prefix + "Nat.pred n = Nat.pred m", prefix + "n = m",
+        "fun hB n m hn hm => congrArg Nat.pred (hB n m hn hm)", "CONGR_ARG")
+    assert session.check(ASSOC, mapping.implication, mapping.proof)
+    assert not mapping.verify(archive)
+
+
 @pytest.mark.parametrize(("domains", "expected"), [
     (((7,), (90,)), 24),
     (((7, 28), (7, 28, 90)), 42),
@@ -978,7 +1194,28 @@ def test_p1_11_persistent_custody_rejects_relocated_worktree(tmp_path, monkeypat
 def test_p1_11_custom_custody_only_under_active_pytest(tmp_path, monkeypatch):
     _fake_panel(monkeypatch, tmp_path)
     assert census.DEFAULT_CENSUS_CUSTODY_DIR == Path.home() / ".config/hegel_dual/stage0_k0_custody"
-    monkeypatch.delenv("PYTEST_CURRENT_TEST")
-    result = census.run_one_shot_census(tmp_path, custody_dir=tmp_path / "other")
-    assert result == {"verdict": "HOLD", "reason": "UNTRUSTED_CUSTODY_DIRECTORY"}
+    for label in (None, "fake.py::test_x", "fake.py (call)", "fake.py::test_x (invalid)"):
+        if label is None:
+            monkeypatch.delenv("PYTEST_CURRENT_TEST")
+        else:
+            monkeypatch.setenv("PYTEST_CURRENT_TEST", label)
+        with pytest.raises(ValueError, match="active pytest"):
+            census.run_one_shot_census(tmp_path, custody_dir=tmp_path / "other")
+    assert not list(tmp_path.iterdir())
+
+
+def test_p1_11_standalone_import_and_forged_pytest_label_cannot_redirect_custody(tmp_path):
+    script = """
+import os, sys
+from pathlib import Path
+import pytest
+sys.path.insert(0, sys.argv[1])
+from hegel_dual.stage0 import k0_3_census as census
+os.environ["PYTEST_CURRENT_TEST"] = "fake.py::test_x (call)"
+census._ROOT = Path.cwd()
+with pytest.raises(ValueError, match="active pytest"):
+    census.run_one_shot_census(Path.cwd(), custody_dir=Path.cwd() / "other")
+"""
+    subprocess.run([sys.executable, "-B", "-W", "error", "-c", script, str(manifest._REPO)],
+                   cwd=tmp_path, check=True)
     assert not list(tmp_path.iterdir())

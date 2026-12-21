@@ -314,8 +314,7 @@ def run_arena_a_census(run):
         a, b = plan.source, plan.target
         mapping = maps.ArenaAMap(a.claim, b.claim, plan.rule)
         key = a.key, b.key
-        if not mapping.verify():
-            run.reject(plan, digest, i, "INVALID_MAP", mapping=mapping, map_verified=False)
+        if not run.verify_map(plan, digest, i, mapping):
             continue
         if a.key == b.key or key in seen:
             # A correct change of units alone is still the very same claim.
@@ -329,9 +328,7 @@ def run_arena_a_census(run):
                 continue
             denial = maps.source_refutation(a.claim, x, context)
             if denial:
-                state = _state(a.claim, b.claim, denial)
-                exclusion = maps.target_exclusion(mapping, state, denial.receipt_id, x)
-                records.append(run.accept(plan, digest, i, x, denial, mapping, exclusion))
+                records.append(run.verify_target(plan, digest, i, x, denial, mapping))
                 break
         else:
             run.reject(plan, digest, i, "NO_SOURCE_VIOLATION", mapping=mapping, map_verified=True,
@@ -490,32 +487,54 @@ def _telescope(expr):
     return binders, expr
 
 
+def _free_vars(expr):
+    """Free local IDs of an inspector Expr, including application heads."""
+    tag, name, *_ = expr
+    if tag == "var":
+        return {name}
+    if tag == "app":
+        return _free_vars(name).union(*map(_free_vars, expr[2]))
+    if tag in ("forall", "fun"):
+        return _free_vars(expr[2]) | (_free_vars(expr[3]) - {name})
+    if tag == "proj":
+        return _free_vars(expr[3])
+    return set()
+
+
 def _rewrites(expr):
     """Transform the real goal, preserving dependencies in the surviving telescope."""
     binders, body = _telescope(expr)
-    types = {v: "Nat" for v, d, _ in binders if d == ["sort", "1"]}
+    used = _free_vars(body)
+    deps = {v: _free_vars(d) for v, d, _ in binders}
+    types = {v: "Nat" for v, d, _ in binders if v in used and d == ["sort", "1"]}
 
     def close(result, subst, drop=None):
-        for v, d, _ in reversed(binders):
-            if v not in subst and v != drop:
+        needed = used.copy()
+        for v, d, prop in reversed(binders):
+            if v not in subst and v != drop and (prop or v in needed):
                 result = f"∀ ({v} : {_render(d, subst)}), {result}"
+                needed.update(deps[v])
         return result
 
     if types:
         yield "SPECIALIZE_GOAL", close(_render(body, types), types), tuple(types.items())
     for i, (v, d, prop) in enumerate(binders):
         if prop:
-            # A dependent proof argument cannot be erased by weakening.
-            rest = [ty for _, ty, _ in binders[i+1:]] + [body]
-            if not any(node == ["var", v] for ty in rest for _, node in _walk(ty)):
+            # Drop only a premise about the conclusion's variables, and
+            # never erase a proof used by another binder or the conclusion.
+            if (deps[v] and deps[v] <= used and v not in used
+                    and all(v not in deps[w] for w, _, _ in binders[i+1:])):
                 yield "DROP_HYP", close(_render(body, types), types, v), (v, _render(d, types))
+            continue
+        if v not in used:
             continue
         values = {"Nat": ("0", "1"), "List": ("[]",),
                   "Vector": ("(Vector.mk (Array.mk []) rfl)", "(Vector.mk (Array.mk [0]) rfl)"),
                   "Fin": ("(Fin.last 0)",)}.get(_head(d), ())
         for index, value in enumerate(values):
             subst = {**types, v: value}
-            if _head(d) in ("Vector", "Fin") and d[2][-1][0] == "var":
+            if (_head(d) in ("Vector", "Fin") and d[2][-1][0] == "var"
+                    and d[2][-1][1] in used):
                 subst[d[2][-1][1]] = str(index) if _head(d) == "Vector" else "1"
             yield "SPECIALIZE_GOAL", close(_render(body, subst), subst), tuple(subst.items())
     relation = _head(body)
@@ -592,7 +611,11 @@ def _observation(domain, path, subst):
         terms = [f"(⟨{i}, by decide⟩ : {carrier})" for i in (0, 1)]
         return _Observation(carrier, "Fin.val", *terms, path, "Fin.val", f"(Fin.last {length-1})")
     if head in ("RBTree.RBSet", "RBTree.RBMap"):
-        # Specialize the comparison argument to the canonical Nat order.
+        # A free order can be specialized. Never replace a fixed comparator.
+        order = args[-1]
+        nat_order = ["app", ["const", "Ord.compare"], [["const", "Nat"], ["const", "instOrdNat"]]]
+        if order[0] != "var" and order != nat_order:
+            return None
         args = args[:-1]
     if any(_render(a, subst) != "Nat" for a in args):
         return None
@@ -618,16 +641,6 @@ def _observation(domain, path, subst):
     return None
 
 
-def _observations(expr):
-    binders, _ = _telescope(expr)
-    subst = {v: "Nat" for v, d, _ in binders if d == ["sort", "1"]}
-    subst.update({v: str(_DEPTH) for v, d, _ in binders if d == ["const", "Nat"]})
-    for path, node in _walk(expr):
-        obs = _observation(node, path, subst)
-        if obs:
-            yield obs
-
-
 def _relations(expr):
     """Project a relation, or a congruence obligation for a concrete application.
 
@@ -636,28 +649,35 @@ def _relations(expr):
     x = y → f x = f y. Drop that precondition and also project its Nat order
     consequence. A carrier alone can never introduce this conjecture.
     """
-    binders, _ = _telescope(expr)
+    binders, body = _telescope(expr)
+    used = _free_vars(body)
     domains = {v: d for v, d, _ in binders}
-    for obs in _observations(expr):
-        for path, node in _walk(expr):
-            head = _head(node)
+    subst = {v: "Nat" for v, d, _ in binders if d == ["sort", "1"]}
+    subst.update({v: str(_DEPTH) for v, d, _ in binders if d == ["const", "Nat"]})
+    for i, (v, domain, prop) in enumerate(binders):
+        if prop or v not in used:
+            continue
+        obs = _observation(domain, (3,) * i + (2,), subst)
+        if not obs:
+            continue
+        # Compare the original Expr parameters before grounding. Distinct
+        # types or indices can have identical Nat specializations.
+        operand = ["var", v]
+        for path, node in _walk(body, (3,) * len(binders)):
             if node[0] != "app":
                 continue
+            head, args = _head(node), node[2]
             if head in ("List.Perm", "List.Subperm") and obs.operator == "List.length":
-                x, y = node[2][-2:]
-                if (x[0] == y[0] == "var" and x != y and domains.get(x[1]) == domains.get(y[1])
-                        and x[1] in domains and _head(domains[x[1]]) == "List"):
+                if len(args) != 3:
+                    continue
+                element, left, right = args
+                if (domain[2] == [element] and left == operand and right[0] == "var"
+                        and right != left and domains.get(right[1]) == domain):
                     yield obs, path, head
             elif head == obs.operator:
-                arg = node[2][-2 if head == "Vector.get" else -1]
-                if arg[0] == "var" and domains.get(arg[1]) == _at(expr, obs.path):
+                # Vector.get carries a final Fin index after its vector.
+                if (args[:-1] if head == "Vector.get" else args) == [*domain[2], operand]:
                     yield obs, path, head
-
-
-def _at(expr, path):
-    for index in path:
-        expr = expr[2][index] if expr[0] == "app" else expr[index]
-    return expr
 
 
 def _subgoals(origin, theorem, session):
@@ -747,9 +767,9 @@ def _counterexamples(candidate):
 
 
 def _transition_b(theorem, session):
-    """Strict extension by guarded congruence, grounded in a type in ci.type."""
+    """Use the same conclusion operands as the structural subgoals."""
     imports = (_PROPER[theorem.module],)
-    for obs in _observations(theorem.expr):
+    for obs, _, _ in _relations(theorem.expr):
         general = obs.quantify(obs.relation("="))
         guarded = obs.quantify("x = y → " + obs.relation("="))
         instance = obs.relation("=", obs.low, obs.high)
@@ -777,8 +797,7 @@ def run_arena_b_census(run):
         if key in seen:
             run.reject(plan, digest, i, "NORMALIZED_DUPLICATE", mapping=mapping)
             continue
-        if not mapping.verify(archive):
-            run.reject(plan, digest, i, "INVALID_MAP", mapping=mapping, map_verified=False)
+        if not run.verify_map(plan, digest, i, mapping):
             continue
         seen.add(key)
         context = canonical_semantic_hash((run.digest, a.origin, a.theorem_type_digest, imports))
@@ -792,11 +811,8 @@ def run_arena_b_census(run):
             run.reject(plan, digest, i, "NO_SOURCE_DENIAL", mapping=mapping,
                        map_verified=True, witness_attempts=attempts)
             continue
-        state = _state(a.claim, b.claim, denial)
-        exclusion = maps.batteries_target_exclusion(mapping, state, denial.receipt_id, witness, archive)
-        records.append(run.accept(plan, digest, i, witness, denial, mapping, exclusion,
-                                  witness_attempts=attempts,
-                                  application=maps._contravariant_application(mapping, witness)))
+        records.append(run.verify_target(plan, digest, i, witness, denial, mapping,
+                                         witness_attempts=attempts))
     uses = set()
     for c in arena["transition_clients"]:
         theorem = run.ready.goals[c["group"], c["client"]]
@@ -920,16 +936,47 @@ class _Run:
         arena = "arena_b" if isinstance(plan.source.claim, str) else "arena_a"
         self.write(arena, "opportunity_rejected", reason=reason, **_attempt(plan, digest, index, **details))
 
-    def accept(self, plan, digest, index, witness, denial, mapping, exclusion, **details):
-        if (not exclusion or exclusion.status != EvidenceStatus.T_MINUS_C0
-                or not exclusion.verified or not exclusion.entailment_checked or not exclusion.neg_rechecked
-                or exclusion.claim_id != maps.claim_id(plan.target.claim)):
-            raise ValueError("unverified contravariant application")
+    @contextmanager
+    def _verification(self, plan, digest, index, **details):
+        """Make a failed attempt durable before the outer custodian aborts."""
+        try:
+            yield
+        except Exception as exc:
+            self.reject(plan, digest, index, f"{type(exc).__name__}: {exc}",
+                        exclusion_verified=False, **details)
+            _persist(self.log, b"", self.directory)
+            raise
+
+    def verify_map(self, plan, digest, index, mapping):
+        details = dict(mapping=mapping, map_verified=False, witness=None)
+        with self._verification(plan, digest, index, **details):
+            valid = (mapping.verify(self.ready.session.archive) if isinstance(plan.source.claim, str)
+                     else mapping.verify())
+        if not valid:
+            self.reject(plan, digest, index, "INVALID_MAP", **details)
+            _persist(self.log, b"", self.directory)
+        return valid
+
+    def verify_target(self, plan, digest, index, witness, denial, mapping, **details):
         arena = "arena_b" if isinstance(plan.source.claim, str) else "arena_a"
-        record = _attempt(plan, digest, index, witness=witness, denial=denial, mapping=mapping,
-                          exclusion=exclusion, map_verified=True, exclusion_verified=True,
-                          proof_or_witness_digest=canonical_semantic_hash((mapping, witness, exclusion)),
-                          **details)
+        details.update(witness=witness, denial=denial, mapping=mapping, map_verified=True)
+        with self._verification(plan, digest, index, **details):
+            state = _state(plan.source.claim, plan.target.claim, denial)
+            if arena == "arena_b":
+                exclusion = maps.batteries_target_exclusion(
+                    mapping, state, denial.receipt_id, witness, self.ready.session.archive)
+                details["application"] = maps._contravariant_application(mapping, witness)
+            else:
+                exclusion = maps.target_exclusion(mapping, state, denial.receipt_id, witness)
+            if exclusion is None:
+                raise ValueError("missing target exclusion")
+            if (exclusion.status != EvidenceStatus.T_MINUS_C0 or not exclusion.verified
+                    or not exclusion.entailment_checked or not exclusion.neg_rechecked
+                    or exclusion.claim_id != maps.claim_id(plan.target.claim)):
+                raise ValueError("unverified contravariant application")
+            record = _attempt(plan, digest, index, exclusion=exclusion, exclusion_verified=True,
+                              proof_or_witness_digest=canonical_semantic_hash((mapping, witness, exclusion)),
+                              **details)
         self.write(arena, "opportunity_accepted", **record)
         return record
 
@@ -999,18 +1046,31 @@ def _custody(stack, root, key):
     return _directory(stack, path)
 
 
+def _active_pytest():
+    label = os.environ.get("PYTEST_CURRENT_TEST", "").strip()
+    if "::" not in label or not label.endswith((" (setup)", " (call)", " (teardown)")):
+        return False
+    runner = hook = False
+    frame = sys._getframe(1)
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        runner |= module == "_pytest.runner"
+        hook |= module.startswith("pluggy.")
+        if runner and hook:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def run_one_shot_census(root: Path, *, custody_dir: Path | None = None) -> dict:
     """Custodian only. Readiness failures never consume the one-shot marker."""
     root = Path(root).absolute()
     already = dict(verdict="HOLD", reason="ONE_SHOT_ALREADY_EXECUTED")
+    if custody_dir is not None and not _active_pytest():
+        raise ValueError("alternate custody requires an active pytest session")
     if root != _ROOT:
         return dict(verdict="HOLD", reason="UNTRUSTED_PANEL_DIRECTORY")
-    if custody_dir is not None:
-        if not ("pytest" in sys.modules and "::" in os.environ.get("PYTEST_CURRENT_TEST", "")):
-            return dict(verdict="HOLD", reason="UNTRUSTED_CUSTODY_DIRECTORY")
-        custody = Path(custody_dir).absolute()
-    else:
-        custody = DEFAULT_CENSUS_CUSTODY_DIR
+    custody = Path(custody_dir).absolute() if custody_dir is not None else DEFAULT_CENSUS_CUSTODY_DIR
     if any(os.path.lexists(root / file) for file in (panel.LOCK_FILE, AUDITOR_FILE, REPORT_FILE)):
         return already
 

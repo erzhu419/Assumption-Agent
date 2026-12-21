@@ -347,9 +347,9 @@ def _git_snapshot(require_clean_git):
     def git(*args):
         return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=_REPO, text=True)
 
-    if require_clean_git and git("status", "--porcelain", "--untracked-files=no", "--",
-                                 "hegel_dual/", "docs/architecture/"):
-        raise ValueError("uncommitted tracked implementation or protocol changes")
+    if require_clean_git and git("status", "--porcelain", "--untracked-files=all", "--",
+                                 "hegel_dual/", "docs/architecture/", "tests/hegel_dual/").strip():
+        raise ValueError("clean Git tree required")
     head = git("rev-parse", "--verify", "HEAD").strip()
     paths = git("ls-files", "-z", "--", "hegel_dual/").split("\0")
     closure = {name: sha256((_REPO / name).read_bytes()).hexdigest()
