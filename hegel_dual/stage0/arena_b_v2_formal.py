@@ -1516,14 +1516,16 @@ def _endpoint_expr(prop, imports, session):
     raise ValueError("unavailable kernel endpoint")
 
 
-def _validate_prenex_endpoints(mapping, session):
-    """Only the outer telescope may quantify data or bind dependent variables."""
+def _validate_prenex_endpoints(mapping, session, *, allow_custom=False):
+    """Check the entire scoped expression before permitting separation credit."""
+    def telescope(scope):
+        return tuple((f"v{i}", _scalar_source(d, i)) for i, d in enumerate(scope))
+
     def is_proposition(domain, scope):
         # The inferred type argument of Eq gives the sort of the domain.
         # Closing over earlier locals preserves Prop by impredicativity,
         # even for open predicates, reducible aliases and dependent indices.
-        xs = tuple((f"v{i}", _scalar_source(d, i)) for i, d in enumerate(scope))
-        term = _close(xs, _scalar_source(domain, len(scope)))
+        term = _close(telescope(scope), _scalar_source(domain, len(scope)))
         probe = session.canonical(mapping.imports, f"({term}) = ({term})")
         if probe:
             _, head, _, args = _expr_spine(probe)
@@ -1533,10 +1535,27 @@ def _validate_prenex_endpoints(mapping, session):
                     return _level_source(fields[0]) == 0
         raise ValueError("unsupported nested quantifier")
 
-    def visit(expr, scope, prefix=False):
-        if "Lean.Expr.forallE" not in expr:
+    def check_instance(name, args, scope):
+        if name == "OfNat.ofNat":
+            standard = len(args) == 3 and _kernel_constant(args[2], "instOfNatNat", (args[1],))
+        else:
+            standard = len(args) >= 2 and _kernel_constant(args[1], _NAT_ORDER_INSTANCES[name])
+        if standard:
             return
-        tag, _, fields, args = _expr_spine(expr)
+        # Aliases and open type expressions can still reduce to Nat in scope.
+        carrier = _expr_spine(args[0])[1]
+        if carrier == "Nat" or (carrier not in _CONSTRUCTORS and _domains_defeq(
+                mapping.imports, telescope(scope), _scalar_source(args[0], len(scope)), "Nat", session)):
+            raise ValueError("nonstandard Nat instance")
+
+    def visit(expr, scope, prefix=False):
+        tag, name, fields, args = _expr_spine(expr)
+        # Existentials can be applications of a partially applied predicate
+        # with no binder node at all. Inspect heads as well as implicit arguments.
+        if name in ("Exists", "Sigma", "PSigma", "Subtype"):
+            raise ValueError("unsupported nested quantifier")
+        if not allow_custom and args and (name in _NAT_ORDER_INSTANCES or name == "OfNat.ofNat"):
+            check_instance(name, args, scope)
         for arg in args:
             visit(arg, scope)
         if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
@@ -1654,7 +1673,22 @@ def _reverse_facts(body, env, proof, standard_order=None):
         yield from _reverse_facts(b, env, f"(And.right {proof})", standard_order)
 
 
-def _reverse_steps(facts, goal, env, standard_order=None):
+_REVERSE_CANDIDATE_LIMIT = 256
+
+
+def _reverse_steps(facts, goal, env, standard_order=None, *, nat_antisymmetry=True, with_steps=False):
+    """Bound distinct terms submitted to Lean, including opaque compositions."""
+    seen = set()
+    for proof, steps in _reverse_candidates(facts, goal, env, standard_order, nat_antisymmetry):
+        if proof in seen:
+            continue
+        if len(seen) >= _REVERSE_CANDIDATE_LIMIT:
+            raise ValueError("reverse candidate budget exceeded")
+        seen.add(proof)
+        yield (proof, steps) if with_steps else proof
+
+
+def _reverse_candidates(facts, goal, env, standard_order, nat_antisymmetry):
     op, a, b = _positive_parts(goal, standard_order)
     left, right = _reverse_atom(a, env), _reverse_atom(b, env)
 
@@ -1664,54 +1698,74 @@ def _reverse_steps(facts, goal, env, standard_order=None):
     def fits(x, y):
         return match(x, left) and match(y, right)
 
-    def chains(links):
-        # Only join facts whose outer endpoints can match this goal.
-        tails = [(z, q) for z, w, q in links if match(w, right)]
+    def chains(links, lemma):
         for x, y, p in links:
-            if match(x, left):
-                for z, q in tails:
-                    if match(y, z):
-                        yield p, q
+            for z, w, q in links:
+                if match(y, z):
+                    yield x, w, f"({lemma} {p} {q})"
 
-    equalities, orders = [], []
+    equalities, base_orders = [], []
     opaque = op is None or (op in ("=", "≤") and None in (left, right))
     for kind, x, y, proof in dict.fromkeys(facts):
         if opaque or kind is None or (kind == op and (op not in ("=", "≤") or fits(x, y))):
-            yield proof
-        if kind == "=":
-            symmetric = f"(Eq.symm {proof})"
-            equalities.extend(((x, y, proof), (y, x, symmetric)))
-            if op == "=" and fits(y, x):
-                yield symmetric
-        if kind == "≤":
-            orders.append((x, y, proof))
-    if op not in ("=", "≤"):
+            yield proof, 0
+        # Unknown predicates may be definitionally equal to either relation.
+        # Only the kernel can authorize a conversion, projection or composition.
+        if kind in ("=", None):
+            equalities.append((x, y, proof))
+        if kind in ("≤", None):
+            base_orders.append((x, y, proof))
+    if op not in ("=", "≤", None):
         return
-    if op == "≤":
-        for x, y, p in equalities:
-            weak = f"(Nat.le_of_eq {p})"
-            orders.append((x, y, weak))
+    for x, y, p in tuple(equalities):
+        symmetric = f"(Eq.symm {p})"
+        equalities.append((y, x, symmetric))
+        if op != "≤" and fits(y, x):
+            yield symmetric, 0
+    for x, y, p in equalities:
+        weak = f"(Nat.le_of_eq {p})"
+        base_orders.append((x, y, weak))
+        if op != "=" and fits(x, y):
+            yield weak, 0
+
+    # Stream the one-step bounds to avoid materializing a quadratic product.
+    # Pair each with a base bound in both orientations, never two chains.
+    def antisymmetry(x, y, p, steps):
+        forward, backward = fits(x, y), fits(y, x)
+        if match(y, "0"):
+            if forward:
+                yield f"(Nat.le_antisymm {p} (Nat.zero_le _))", steps
+            if backward:
+                yield f"(Nat.le_antisymm (Nat.zero_le _) {p})", steps
+        if forward or (steps and backward):
+            for z, w, q in base_orders:
+                if match(y, z) and match(w, x):
+                    if forward and fits(w, z):
+                        yield f"(Nat.le_antisymm {p} {q})", steps
+                    if steps and backward and fits(z, w):
+                        yield f"(Nat.le_antisymm {q} {p})", steps
+
+    # Prefer zero-step proofs so a sibling conjunct can spend the one step.
+    if op != "≤" and nat_antisymmetry:
+        for x, y, p in base_orders:
+            yield from antisymmetry(x, y, p, 0)
+    if op != "=":
+        for x, y, p in chains(base_orders, "Nat.le_trans"):
             if fits(x, y):
-                yield weak
-        for p, q in chains(orders):
-            yield f"(Nat.le_trans {p} {q})"
-    for p, q in chains(equalities):
-        eq = f"(Eq.trans {p} {q})"
-        yield eq if op == "=" else f"(Nat.le_of_eq {eq})"
-    if op == "=":
-        for x, y, p in orders:
-            if fits(x, y):
-                for z, w, q in orders:
-                    if match(y, z) and match(w, x):
-                        yield f"(Nat.le_antisymm {p} {q})"
-                if match(y, "0"):
-                    yield f"(Nat.le_antisymm {p} (Nat.zero_le _))"
-            if fits(y, x) and match(y, "0"):
-                yield f"(Nat.le_antisymm (Nat.zero_le _) {p})"
+                yield p, 1
+    for x, y, p in chains(equalities, "Eq.trans"):
+        if fits(x, y):
+            if op != "≤":
+                yield p, 1
+            if op != "=":
+                yield f"(Nat.le_of_eq {p})", 1
+    if op != "≤" and nat_antisymmetry:
+        for x, y, p in chains(base_orders, "Nat.le_trans"):
+            yield from antisymmetry(x, y, p, 1)
 
 
 def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> str | None:
-    """R_rev uses positive instances, projections, one binary composition,
+    """R_rev uses positive instances, projections, at most one transitivity step,
     and independent introduction of each conjunct or ignored premise.
     Every returned term passes the proper-import worker's zero-axiom check.
     """
@@ -1742,21 +1796,55 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
         application = "(h " + " ".join(args) + ")" if args else "h"
         facts.extend(_reverse_facts(source, local, application, source_order))
 
+    @lru_cache(maxsize=64)
+    def closed_bound(term):
+        # An unknown cut can make every pair of open bounds a candidate.
+        # Only prune on a closed arithmetic value confirmed by the kernel.
+        try:
+            probe = _close(xs, f"({term}) = (0 : Nat)")
+            name, args = _predicate_spine(_endpoint_expr(probe, mapping.imports, session))
+            if name != "Eq" or not _closed_expr(args[1]) or _expr_spine(args[1])[1] not in _NAT_BINARY:
+                return None
+            value = _nat_candidate(_scalar_source(args[1]))
+            if value is not None and session.check(mapping.imports, f"({term}) = ({value} : Nat)", "rfl"):
+                return str(value)
+        except ValueError:
+            return None
+
     def solve(goal):
-        implication = f"({mapping.source}) → ({_close(xs, goal)})"
-        for proof in _reverse_steps(facts, goal, env, target_order):
-            if session.check(mapping.imports, implication, intro + proof):
-                return proof
         op, a, b = _positive_parts(goal, target_order)
+        closed = _close(xs, goal)
+        implication = f"({mapping.source}) → ({closed})"
+        nat_antisymmetry = True
+        goal_env = env
+        if op == "=":
+            # Nat.le_antisymm cannot prove equality of lists or other rigid
+            # non-Nat carriers. Leave unknown heads to Lean, including aliases.
+            name, args = _predicate_spine(_endpoint_expr(closed, mapping.imports, session))
+            if name == "Eq":
+                carrier = _expr_spine(args[0])[1]
+                nat_antisymmetry = carrier == "Nat" or carrier not in _CONSTRUCTORS
+        elif op == "≤":
+            goal_env = env.copy()
+            for term in (a, b):
+                if _reverse_atom(term, env) is None and (value := closed_bound(term)) is not None:
+                    goal_env[_strip(term)] = value
+        for proof, steps in _reverse_steps(facts, goal, goal_env, target_order,
+                                           nat_antisymmetry=nat_antisymmetry, with_steps=True):
+            if session.check(mapping.imports, implication, intro + proof):
+                return proof, steps
         if op == "∧":
             if (p := solve(a)) and (q := solve(b)):
-                return f"(And.intro {p} {q})"
+                steps = p[1] + q[1]
+                if steps > 1:
+                    raise ValueError("reverse transitivity budget exceeded")
+                return f"(And.intro {p[0]} {q[0]})", steps
         if op == "→" and (p := solve(b)):
-            return f"(fun _ => {p})"
+            return f"(fun _ => {p[0]})", p[1]
         return None
 
-    if body := solve(target):
-        proof = intro + body
+    if result := solve(target):
+        proof = intro + result[0]
         if session.check(mapping.imports, f"({mapping.source}) → ({mapping.target})", proof):
             return proof
     return None
@@ -1863,8 +1951,9 @@ def certify_instantiated_nonreversibility(pair, session) -> FormalSeparation:
     """Bounded offline separation after the Phase-2 denial has been sealed."""
     mapping = pair.mapping
     try:
-        _validate_prenex_endpoints(mapping, session)
-        if reverse := find_constructive_reverse_alias(mapping, session):
+        reverse = find_constructive_reverse_alias(mapping, session)
+        _validate_prenex_endpoints(mapping, session, allow_custom=bool(reverse))
+        if reverse:
             return FormalSeparation(False, rejection_reason="CONSTRUCTIVE_REVERSE_ALIAS", reverse_proof=reverse)
         _reverse_instances(mapping, session)  # Unsupported or over-budget searches cannot confer credit.
         xs, sep_prop = _pointwise_separation(mapping)
@@ -1964,9 +2053,15 @@ _PERM_LENGTH = (
     "(fun _ {_ _} _ ih => congrArg Nat.succ ih) (fun _ _ _ => rfl) "
     "(fun {_ _ _} _ _ ih ih' => Eq.trans ih ih')"
 )
-_GUARD_TRUE = "by first | exact List.Perm.swap _ _ _ | decide"
+# Direct Nat.lt/Nat.le lack the notation's Decidable instance. Pin the
+# carrier so Lean can elaborate the comparison before unifying the operands.
+_GUARD_TRUE = (
+    "by first | exact List.Perm.swap _ _ _ | decide"
+    " | (change (_ : Nat) < _; decide) | (change (_ : Nat) ≤ _; decide)"
+)
 _GUARD_FALSE = (
     f"by first | (intro h; have p := {_PERM_LENGTH} h; revert p; decide) | decide"
+    " | (change ¬ ((_ : Nat) < _); decide) | (change ¬ ((_ : Nat) ≤ _); decide)"
 )
 
 

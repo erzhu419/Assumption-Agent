@@ -224,6 +224,12 @@ class SingleWriterStage0Authority:
         self._tests: dict[int, PairedExecution] = {}
         self._designs: dict[int, CoherentFinitePopulationDesign] = {}
         self._registered_schedules: Mapping[int, bytes] = MappingProxyType({})
+        self._registered_audit_snapshot: bytes | None = None
+        self._registered_audit_sha256: str | None = None
+        self._v2_parser_rows: frozenset[tuple[str, int]] = frozenset()
+        self._v2_client_splits: Mapping[tuple[str, str], str] = MappingProxyType({})
+        self._v2_bundle_ids: frozenset[str] = frozenset()
+        self._v2_entropy: str | None = None
         self._descriptor_digests: dict[int, str] = {}
         self._descriptor_snapshots: dict[int, str] = {}
         self._design_snapshots: dict[int, tuple[str, str]] = {}
@@ -398,6 +404,10 @@ class SingleWriterStage0Authority:
             if (self._plan_digest != canonical_semantic_hash(self._cost_plan)
                     or self._registry.descriptors.keys() != self._tests.keys()):
                 raise ValueError
+            audit = self._registered_audit_snapshot
+            if (bool(self._registered_schedules) != (audit is not None)
+                    or audit is not None and sha256(audit).hexdigest() != self._registered_audit_sha256):
+                raise ValueError
             for j, d in self._registry.descriptors.items():
                 snapshot = canonical_json(d)
                 if (self._descriptor_snapshots[j] != snapshot
@@ -454,32 +464,37 @@ class SingleWriterStage0Authority:
                 self._episodes[episode_id] = PairedExecution(
                     replace(initial, allocation=self._registry), cost_plan=self._cost_plan)
 
+    def _record_v2_ownership(self, ownership):
+        self._v2_parser_rows = ownership.parser_rows
+        self._v2_client_splits = ownership.client_splits
+        self._v2_bundle_ids = ownership.bundle_ids
+        self._v2_entropy = ownership.entropy
+
     def register_v2_schedules(self, power_audit: Mapping) -> None:
         """Pin the complete paid and hypothetical audit before any allocations."""
-        from .k0_v2_manifest import _authenticated_v2_schedules
+        from .k0_v2_manifest import _validate_v2_power_audit
 
         with self._locked():
             if self._registered_schedules or self._tests:
                 raise ValueError("v2 schedules must be registered once before allocation")
-            records = _authenticated_v2_schedules(power_audit, self._cost_plan)
-            self._registered_schedules = MappingProxyType(records)
+            snapshot, schedules, ownership = _validate_v2_power_audit(power_audit, self._cost_plan)
+            self._registered_audit_sha256 = sha256(snapshot).hexdigest()
+            self._registered_audit_snapshot = snapshot
+            self._registered_schedules = schedules
+            self._record_v2_ownership(ownership)
 
     def _verify_v2_schedule(self, d, design, schedule):
-        from .k0_v2_manifest import _authenticated_v2_schedule
+        from .k0_v2_manifest import _validate_v2_case, _validate_v2_ownership
 
         snapshot = self._registered_schedules.get(d.test_index)
         if schedule is not None:
-            supplied = _authenticated_v2_schedule(schedule, self._cost_plan)
-            if snapshot is not None and snapshot != supplied:
+            supplied = _validate_v2_case(schedule, self._cost_plan)
+            if self._registered_schedules and snapshot != supplied:
                 raise ValueError("supplied schedule differs from registered audit")
             snapshot = supplied
         if snapshot is None:
             raise ValueError("authenticated v2 allocation schedule required")
         case = json.loads(snapshot)
-        if any(old.schedule_purpose in _V2_PURPOSES and
-               old.randomization_entropy_hex != case["randomization_entropy_hex"]
-               for old in self._designs.values()):
-            raise ValueError("v2 schedules must share the same committed entropy")
         finite = design.schedule_purpose == "k0_v2_finite"
         record = case["finite_population"] if finite else case
         population = record["eligible_blocks"] if finite else case["block_ids"]
@@ -496,6 +511,13 @@ class SingleWriterStage0Authority:
                 or design.reveal_order != tuple(record["reveal_order"])
                 or finite and {k: str(v) for k, v in design.committed_losses} != record["committed_losses"]):
             raise ValueError("descriptor and design must bind the authenticated v2 schedule")
+        # Registration already reserved every parent case, including the five
+        # blocks outside each hypothetical finite population.
+        if self._registered_schedules:
+            return None
+        return _validate_v2_ownership(
+            (case,), parser_rows=self._v2_parser_rows, client_splits=self._v2_client_splits,
+            bundle_ids=self._v2_bundle_ids, entropy=self._v2_entropy)
 
     def allocate(self, descriptor: StatisticalTestDescriptor, *, episode_id: str = "default",
                  design: CoherentFinitePopulationDesign | None = None,
@@ -517,6 +539,7 @@ class SingleWriterStage0Authority:
                    for plan in self._designs.values()):
                 raise ValueError("unavailable block reused")
             size = None
+            ownership = None
             # A descriptor for the v2 cohort cannot silently fall back to
             # unbounded or generic inference when provenance is omitted.
             v2_required = (d.estimand == V2_ESTIMAND_SCOPE or schedule is not None
@@ -542,7 +565,7 @@ class SingleWriterStage0Authority:
                     raise ValueError("descriptor must bind the coherent eligible population")
                 design = validated
                 if design.schedule_purpose in _V2_PURPOSES:
-                    self._verify_v2_schedule(d, design, schedule)
+                    ownership = self._verify_v2_schedule(d, design, schedule)
                 elif v2_required:
                     raise ValueError("generic design cannot authorize a v2 schedule")
                 size = design.N_eligible
@@ -557,6 +580,8 @@ class SingleWriterStage0Authority:
                 if design is not None:
                     self._designs[j] = design
                 self._verify_commitments()
+                if ownership is not None:
+                    self._record_v2_ownership(ownership)
 
     def declare_unavailable(self, j: int, block_id: str) -> None:
         with self._locked():

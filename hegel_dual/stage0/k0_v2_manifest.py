@@ -27,6 +27,7 @@ from itertools import groupby
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
+from typing import NamedTuple
 from zipfile import ZipFile
 
 from ..core.betting import alpha_spend
@@ -58,7 +59,7 @@ POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "1a5ba02e95ad8c9de442cac024bd72a864265bc7eb9387b9237735d12c5f4b30"
+SPEC_SHA256 = "ba7617721718d50487fd7faaa1a2c2878aeb1e568e5942ad50ab18b81c0bc7c5"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -279,11 +280,32 @@ def _prepare_allocation(bundle, selected, *, available, inventory_digest, m_j=1,
         checks=checks, status="PASS" if passed else "HOLD")
 
 
+def _replay_arena_a_roster(arena_a):
+    """Derive the assignments from split ownership alone, before reading any rows."""
+    try:
+        selected = list(arena_a["selected"])
+        if len(selected) != len(ARENA_A_V2_SPECS) or set(selected) != set(ARENA_A_V2_SPECS):
+            raise ValueError
+        sources = {rank: {"bundles": dict(arena_a["sources"][rank]["bundles"])}
+                   for rank in selected}
+        # _assign also builds outer_folds, which do not participate in the draw.
+        replay = dict(selected=selected, sources=sources, folds=())
+        prior._assign("A", replay)
+        for key in ("base_bundles", "unmodified", "transition_clients",
+                    "impossible_twins", "resolvable_twins"):
+            if canonical_json(arena_a[key]) != canonical_json(replay[key]):
+                raise ValueError
+        return replay
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("invalid deterministic Arena A roster assignment") from exc
+
+
 def _prepare_deterministic_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
                                 lag_predecessors=None) -> dict:
     """Authenticate and commit every allocation without drawing or using a tape."""
     if type(cost_plan) is not CostPlan or type(m_j) is not int or m_j < 1:
         raise ValueError("expected a frozen cost plan and integer multiplicity")
+    arena_a = _replay_arena_a_roster(arena_a)
 
     def owned_rows():
         for identity in rows:
@@ -365,10 +387,10 @@ def _scheduled_bundle(j, client):
     slots = [(g, s) for g in groups for s in ("D1", "D1", "D2", "D2", "Eval")]
     rank, split = slots[2 * j - 1]
     return dict(j=j, group=rank, split=split, client=client,
-                id=_digest(("A", rank, split, client, "intervened")))
+                id=_digest(["A", rank, split, client, "intervened"]))
 
 
-def _authenticated_v2_schedule(schedule: Mapping, cost_plan: CostPlan) -> bytes:
+def _validate_v2_case(schedule: Mapping, cost_plan: CostPlan) -> bytes:
     """Replay both schedules from the selected rows and retain a detached case.
 
     Full inventory and archive authentication belongs to manifest verification.
@@ -386,7 +408,8 @@ def _authenticated_v2_schedule(schedule: Mapping, cost_plan: CostPlan) -> bytes:
         rank, split = bundle["group"], bundle["split"]
         available, inventory_digest = case["eligible_blocks_available"], case["eligible_blocks_sha256"]
         ids = case["block_ids"]
-        if (type(available) is not int or available < cost_plan.max_probes
+        if ((case["project_rank"], case["split"], case["bundle_id"]) != (rank, split, bundle["id"])
+                or type(available) is not int or available < cost_plan.max_probes
                 or not re.fullmatch("[0-9a-f]{64}", inventory_digest)
                 or len(ids) != cost_plan.max_probes or len(set(ids)) != len(ids)):
             raise ValueError
@@ -417,28 +440,92 @@ def _authenticated_v2_schedule(schedule: Mapping, cost_plan: CostPlan) -> bytes:
         raise ValueError("invalid v2 allocation schedule") from exc
 
 
-def _authenticated_v2_schedules(power_audit: Mapping, cost_plan: CostPlan) -> dict[int, bytes]:
-    """Authenticate a complete, ordered audit with one common entropy draw."""
+class _V2Ownership(NamedTuple):
+    parser_rows: frozenset[tuple[str, int]]
+    client_splits: Mapping[tuple[str, str], str]
+    bundle_ids: frozenset[str]
+    entropy: str
+
+
+def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_ids=(),
+                           entropy=None) -> _V2Ownership:
+    """Extend detached ownership records with complete authenticated parent cases."""
+    rows, splits, bundles = set(parser_rows), dict(client_splits), set(bundle_ids)
+
+    def claim(rank, client, split):
+        if splits.setdefault((rank, client), split) != split:
+            raise ValueError("conflicting v2 client split ownership")
+
+    for case in cases:
+        if entropy is None:
+            entropy = case["randomization_entropy_hex"]
+        if case["randomization_entropy_hex"] != entropy:
+            raise ValueError("v2 schedules must share the same committed entropy")
+        # The canonical intervened ID also identifies the (rank, split, client) tuple.
+        if case["bundle_id"] in bundles:
+            raise ValueError("repeated v2 allocation bundle")
+        bundles.add(case["bundle_id"])
+        for client in (case["nominal_bundle_client_id"], *case["represented_clients_in_selected"]):
+            claim(case["project_rank"], client, case["split"])
+        for block in case["block_rows"].values():
+            for rank, split, client, _, index in block:
+                claim(rank, client, split)
+                if (rank, index) in rows:
+                    raise ValueError("repeated v2 parser row")
+                rows.add((rank, index))
+    return _V2Ownership(frozenset(rows), MappingProxyType(splits), frozenset(bundles), entropy)
+
+
+def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple[
+        bytes, Mapping[int, bytes], _V2Ownership]:
+    """Authenticate and detach both evidence views and the complete ordered schedule."""
     try:
-        terms = _power_terms(_PAID)
-        if (not isinstance(power_audit, Mapping) or power_audit["verdict"] != "PASS"
-                or power_audit["randomization_mode"] != INDEPENDENT_ENTROPY_COMMITTED
-                or power_audit["inferential_finite_population_allowed"] is not True
-                or canonical_json({key: power_audit[key] for key in terms}) != canonical_json(terms)):
+        if not isinstance(power_audit, Mapping):
             raise ValueError
-        entropy = power_audit["randomization_entropy_hex"]
+        audit = dict(power_audit)
+        views = audit.get("evidence_views")
+        if not isinstance(views, Mapping) or set(views) != {K0_C0_WITNESS_VIEW, CONFIRMATION_STAT_VIEW}:
+            raise ValueError
+        audit["evidence_views"] = {}
+        for name, view in views.items():
+            if not isinstance(view, Mapping) or set(view) != {"count", "sha256"}:
+                raise ValueError
+            count, digest = view["count"], view["sha256"]
+            if (type(count) is not int or count < 0 or type(digest) is not str
+                    or not re.fullmatch("[0-9a-f]{64}", digest)
+                    or (count == 0) != (digest == _digest([]))):
+                raise ValueError
+            audit["evidence_views"][name] = dict(count=count, sha256=digest)
+
+        snapshot = canonical_json(audit)
+        audit = json.loads(snapshot)
+        terms = _power_terms(_PAID)
+        if (audit["verdict"] != "PASS" or audit["randomization_mode"] != INDEPENDENT_ENTROPY_COMMITTED
+                or audit["inferential_finite_population_allowed"] is not True
+                or canonical_json({key: audit[key] for key in terms}) != canonical_json(terms)):
+            raise ValueError
+        entropy = audit["randomization_entropy_hex"]
         _validate_entropy(entropy)
         schedules = {}
-        seen = set()
-        for j, record in zip(prior._CASES, power_audit["cases"], strict=True):
-            snapshot = _authenticated_v2_schedule(record, cost_plan)
-            case = json.loads(snapshot)
-            rows = {(row[0], row[4]) for block in case["block_rows"].values() for row in block}
-            if case["j"] != j or case["randomization_entropy_hex"] != entropy or seen.intersection(rows):
+        for j, case in zip(prior._CASES, audit["cases"], strict=True):
+            schedules[j] = _validate_v2_case(case, cost_plan)
+            if case["j"] != j:
                 raise ValueError
-            seen.update(rows)
-            schedules[j] = snapshot
-        return schedules
+        ownership = _validate_v2_ownership(audit["cases"], entropy=entropy)
+        confirmation = audit["evidence_views"][CONFIRMATION_STAT_VIEW]
+        count = confirmation["count"]
+        # Each slot owns a disjoint project/split inventory, including lag
+        # buffers. Even the unselected eligible blocks need rows in this view.
+        eligible_rows = sum(case["eligible_blocks_available"] * case["population_scope"]["stride"]
+                            for case in audit["cases"])
+        if count == 0 or count < max(len(ownership.parser_rows), eligible_rows):
+            raise ValueError
+        if count == len(ownership.parser_rows):
+            rows = sorted(row for case in audit["cases"] for block in case["block_rows"].values()
+                          for row in block)
+            if confirmation["sha256"] != _digest(rows):
+                raise ValueError
+        return snapshot, MappingProxyType(schedules), ownership
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid v2 schedule audit") from exc
 
