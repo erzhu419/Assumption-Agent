@@ -7,6 +7,7 @@ are deliberately absent from the interface.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+import hashlib
 import math
 from pathlib import Path
 import sys
@@ -43,6 +44,9 @@ ALL_ARMS = ("B0", "B1", "B1+", "B2", "B3", "Bsim", "B4a", "B4b",
             "B4c", "B5", "Bforward", "Bretrieval") + ARMS
 _GUARDED = ("G6", "Bforward", "Bretrieval", "Bsim")
 _HEURISTIC = ("B1", "B1+", "B2", "B3")
+_UNGUARDED_G6 = ("B4a", "B4b", "B4c")
+_NO_REAR = ("B4a", "B4c")
+_LONGITUDINAL = tuple(q for q in GRID if q.lateral == 0.)
 _GRID = {q.contract_id: q for q in GRID}
 _HORIZON = 2.5
 
@@ -181,12 +185,31 @@ def _retrieval_prior(f):
     return float(np.average(_PROTOTYPES[idx, 3], weights=1. / np.maximum(dist[idx], 1e-6)))
 
 
+def _front_window(history):
+    """Sample the 16 endpoint-inclusive 10 Hz slots with at most 100 ms of hold."""
+    now_ns = history[-1][0]
+    sampled = []
+    index = -1
+    for j in range(16):
+        target = now_ns - (15 - j) * 100_000_000
+        while index + 1 < len(history) and history[index + 1][0] <= target:
+            index += 1
+        if index >= 0 and target - history[index][0] <= 100_000_000:
+            sampled.append(history[index][1])
+        else:
+            sampled.append({"visible_front_tracks": [], "front_cues": []})
+    return sampled
+
+
 class _ResidualPrior:
     """B3 residual prior supporting both legacy linear JSON and b3-residual/1 exports."""
 
     def __init__(self, path):
         assert_no_forbidden_eval_path(path)
-        text = Path(path).read_text(encoding="utf-8")
+        # Parse the very same bytes reported to the evaluator, even on a file swap.
+        data = Path(path).read_bytes()
+        self.file_sha256 = hashlib.sha256(data).hexdigest()
+        text = data.decode("utf-8")
         model = decode_msg(text)
         self.digest = canonical_digest(model)
         if model.get("schema") == "b3-residual/1":
@@ -214,11 +237,7 @@ class _ResidualPrior:
         if self._locus_model is not None:
             if not history:
                 raise ValueError("b3-residual/1 prior requires causal front history")
-            # Sample 10 Hz (every 2nd 20 Hz tick) ending at the current tick, padding warmup with earliest.
-            sampled = history[::-2][:16][::-1]
-            if len(sampled) < 16:
-                sampled = [sampled[0]] * (16 - len(sampled)) + list(sampled)
-            frames = track_s_history_to_frames(sampled)
+            frames = track_s_history_to_frames(_front_window(history))
             return float(self._locus_model.score(extract_causal_locus_tensor(frames)))
         try:
             x = np.array([features[key] for key in self.names])
@@ -320,13 +339,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                            else TriggerThresholds(**(thresholds or {})))
         if prior_model_path is not None:
             assert_no_forbidden_eval_path(prior_model_path)
-        use_model = arm in ("B4a", "B4b", "B4c", "G1", "G4", "G6", "Bforward")
+        use_model = arm in _UNGUARDED_G6 + ("G1", "G4", "G6", "Bforward")
         self.model = _ResidualPrior(prior_model_path) if use_model and prior_model_path else None
+        self.prior_sha256 = self.model.file_sha256 if self.model else None
         self.guard = _guard(guard_config) if arm in _GUARDED else None
         self.settings_digest = canonical_digest(dict(
             arm=arm, config=asdict(config), thresholds=asdict(self.thresholds),
             guard=asdict(self.guard) if self.guard else None, follower_tail=follower_tail,
-            model=self.model.digest if self.model else None))
+            model=self.model.digest if self.model else None, prior_sha256=self.prior_sha256))
         self.active_region = self.previous = self.preparation = None
         self._front_history = []
         self._clear_telemetry()
@@ -373,9 +393,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if scene is None:
             return None
         arm = self.arm
-        if arm == "B4a":
+        if arm in _NO_REAR:
             scene = replace(scene, rear=None)
-        library = build_nested_delay_library(scene, forward=arm == "Bforward")
+        contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else GRID
+        library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward")
         if arm == "Bforward":
             # Compare identical observations, including after any control
             # divergence. Only the forward verdicts drive this arm.
@@ -398,42 +419,47 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.trigger_reason = "earliest_feasible" if candidate else "no_immediate_contract"
             return candidate
         prior = self.front_prior_score
-        signal = {"B4a": "G1", "B4b": "G1", "B4c": "G6"}.get(arm, arm)
-        if arm in _GUARDED:
-            signal = "G6"
-        thresholds = self.thresholds
-        if arm == "B4c":
-            thresholds = replace(thresholds, gamma_b=0.)
+        signal = "G6" if arm in _GUARDED + _UNGUARDED_G6 else arm
         inputs = TriggerInputs(ttc, prior, library, guard == "ACTIVE")
-        decision = evaluate_trigger(signal, inputs, thresholds)
+        decision = evaluate_trigger(signal, inputs, self.thresholds)
         self.vop_d, self.vop_b0 = decision.vop_d, decision.vop_b0
         self.raw_shrinkage = decision.raw_shrinkage
-        weighted = arm in _GUARDED or arm in ("B4a", "B4b", "B4c")
-        candidate = _best_now(library, prior if weighted else None)
+        candidate = _best_now(library, prior if signal == "G6" else None)
         self.trigger_activate = decision.activate
         self.trigger_reason = decision.reason
         if self.trigger_activate and candidate is None:
             self.trigger_reason = "no_immediate_contract"
         return candidate if self.trigger_activate else None
 
+    def _offer(self, obs, base, proposed, selected, reason, guard, state):
+        # Commit the full decision without duplicating it in every logged step.
+        self.bindings = dict(observation_digest=canonical_digest(dict(cmd="step", **asdict(obs))),
+                             front_history_digest=canonical_digest(self._front_history),
+                             prior_sha256=self.prior_sha256)
+        self.decision_state_digest = canonical_digest(state)
+        return CommandReceipt.create(
+            base, proposed, selected, selected, reason, guard,
+            causal_state=dict(self.bindings, decision_state_digest=self.decision_state_digest))
+
     def evaluate(self, observation, base_plan, *, controller_memory_digest=None):
-        if self.arm == "B0":
-            return super().evaluate(observation, base_plan,
-                                    controller_memory_digest=controller_memory_digest)
         obs = observation
+        state = dict(schema=SCHEMA_VERSION, settings=self.settings_digest,
+                     memory_before=controller_memory_digest)
+        if self.arm == "B0":
+            return self._offer(obs, base_plan, base_plan, base_plan, "base", "BYPASSED", state)
         self._clear_telemetry()
-        self._front_history.append({
+        self._front_history.append((obs.decision_ns, {
             "visible_front_tracks": [dict(t) for t in obs.visible_front_tracks],
             "front_cues": [dict(c) for c in obs.front_cues],
-        })
-        if len(self._front_history) > 32:
+        }))
+        while self._front_history[0][0] < obs.decision_ns - 2_000_000_000:
             self._front_history.pop(0)
         features, ttc = _features(obs)
         self.front_prior_score = self._prior(features)
         self.rear_min_gap_m = self._rear_gap(obs)
         self.rear_feasible = (self.rear_min_gap_m is None or
                               self.rear_min_gap_m >= self.config.rear_buffer_m)
-        rear_ok = self.rear_feasible or self.arm in ("B1", "B4a")
+        rear_ok = self.rear_feasible or self.arm == "B1" or self.arm in _NO_REAR
         scene = observation_to_scene_geometry(obs, self.config, follower_tail=self.follower_tail,
                                               previous=self.previous)
         guard = "ACTIVE" if scene else "OUT"
@@ -490,8 +516,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         elif not rear_ok:
             reason = "rear_gap_reject"
 
-        state = dict(schema=SCHEMA_VERSION, settings=self.settings_digest, observation=asdict(obs),
-                     memory_before=controller_memory_digest, features=features, region=self.active_region,
+        state.update(features=features, region=self.active_region,
                      prior=self.front_prior_score, rear_min_gap_m=self.rear_min_gap_m, side_clear=side_ok,
                      trigger=self.trigger_activate, trigger_reason=self.trigger_reason,
                      vop_d=self.vop_d, vop_b0=self.vop_b0, raw_shrinkage=self.raw_shrinkage,
@@ -499,8 +524,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      recovery={**asdict(machine), "phase": phase.value},
                      previous_front=asdict(self.previous) if self.previous else None)
         self.previous = obs
-        return CommandReceipt.create(base_plan, proposed, selected, selected, reason, guard,
-                                     causal_state=state)
+        return self._offer(obs, base_plan, proposed, selected, reason, guard, state)
 
 
 class UnifiedPolicyWorkerServer(PolicyWorkerServer):
@@ -521,7 +545,7 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
             self.pending = None
             self._seen = set()
             self._last_ns = -1
-            return dict(ok=True, schema=SCHEMA_VERSION, arm=arm)
+            return dict(ok=True, schema=SCHEMA_VERSION, arm=arm, prior_sha256=executor.prior_sha256)
         if isinstance(message, dict) and message.get("cmd") == "step":
             self._start = perf_counter_ns()
         else:
@@ -529,10 +553,25 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
         return super().handle(message)
 
     def _response(self, receipt):
+        e = self.executor
+        reply = super()._response(receipt)
+        if e.arm != "B0":
+            reply["controller_memory_digest"] = canonical_digest(dict(
+                planner=reply["controller_memory_digest"],
+                front_history_digest=e.bindings["front_history_digest"]))
         if self.pending is not None:
             self.plan_ms = (perf_counter_ns() - self._start) / 1e6
-        e = self.executor
-        return dict(super()._response(receipt), arm=e.arm, plan_ms=self.plan_ms,
+            self._offered_trace = receipt.trace_digest
+        else:
+            # Track S has committed the actual feedback. Seal the extended memory
+            # and the same observation and prior as the pre-actuation offer.
+            state = dict(e.bindings, decision=self._offered_trace,
+                         memory_after=reply["controller_memory_digest"])
+            reply["trace_digest"] = CommandReceipt.create(
+                receipt.u_base, receipt.u_proposed, receipt.u_selected, receipt.u_applied,
+                receipt.arbitration_reason, receipt.guard_state, causal_state=state).trace_digest
+        return dict(reply, arm=e.arm, plan_ms=self.plan_ms, **e.bindings,
+                    decision_state_digest=e.decision_state_digest,
                     trigger_activate=e.trigger_activate, trigger_reason=e.trigger_reason,
                     vop_b0=e.vop_b0, vop_d=e.vop_d, raw_shrinkage=e.raw_shrinkage,
                     selected_contract_id=e.selected_contract_id, phase=e.machine.phase.value,
