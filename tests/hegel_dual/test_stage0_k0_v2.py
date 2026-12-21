@@ -389,8 +389,14 @@ def test_paid_plan_binds_all_allocations_after_partition_and_replays_tape():
     assert paid["zero_spare_capacity"] and paid["free_fits"] == paid["free_checks"] == paid["free_recovery_probes"] == 0
     assert "initialization" in paid["fixed_unit"] and "registration" in paid["fixed_unit"]
     assert [c["j"] for c in audit["cases"]] == list(range(1, 21))
+    roster = dict(selected=arena["selected"], sources={
+        rank: dict(bundles=arena["sources"][rank]["bundles"]) for rank in arena["selected"]})
+    assert audit["arena_a_roster"] == roster
+    assert audit["arena_a_roster_sha256"] == panel._digest(roster)
     used = set()
     for case in audit["cases"]:
+        assert case["arena_a_roster"] == roster
+        assert case["arena_a_roster_sha256"] == audit["arena_a_roster_sha256"]
         assert case["eligible_blocks_available"] >= 25 and case["N_eligible"] == 20
         scope = dict(project_rank=case["project_rank"], split=case["split"],
                      view=panel.CONFIRMATION_STAT_VIEW, order="unit_id, parser_row_index",
@@ -402,7 +408,8 @@ def test_paid_plan_binds_all_allocations_after_partition_and_replays_tape():
                                      for block in selected]
         commitment = panel._digest((panel.PROTOCOL_VERSION, case["j"], case["bundle_id"], scope,
                                     case["block_ids"], case["predictor_digest"], case["loss_spec"],
-                                    case["missingness"]))
+                                    case["missingness"], case["arena_a_roster_sha256"],
+                                    case["eligible_blocks_available"], case["eligible_blocks_sha256"]))
         assert case["commitment_digest"] == commitment
         assert case["cohort_scope"] == "PROJECT_SPLIT_CONFIRMATION_PREFIX"
         assert case["estimand_scope"] == "split_prefix_confirmation_cohort_not_client_specific"
@@ -621,12 +628,13 @@ def _admission_state(writer):
     registry = writer._registry
     return (frozenset(writer._v2_parser_rows), dict(writer._v2_client_splits),
             frozenset(writer._v2_bundle_ids), writer._v2_entropy, dict(writer._registered_schedules),
+            writer._v2_arena_a_roster_sha256, dict(writer._descriptor_snapshots), dict(writer._design_snapshots),
             writer._registered_audit_snapshot, writer._registered_audit_sha256,
             registry.tape, registry.alpha_spent, dict(registry.descriptors), dict(writer._designs),
             frozenset(registry.consumed_blocks), writer.core_writes, writer.flat_writes)
 
 
-@pytest.mark.parametrize("conflict", ["parser", "represented", "nominal", "entropy"])
+@pytest.mark.parametrize("conflict", ["parser", "represented", "nominal", "entropy", "roster"])
 def test_cross_allocation_conflicts_are_atomic_on_both_admission_paths(tmp_path, conflict):
     arena, rows = _abstract_allocations()
     panel = v2_manifest
@@ -638,6 +646,10 @@ def test_cross_allocation_conflicts_are_atomic_on_both_admission_paths(tmp_path,
         rows = [(r, s, c, u, k + (shift.get(s, 0) if r == "R1" else 0)) for r, s, c, u, k in rows]
     elif conflict == "entropy":
         entropy = "cd"*32
+    elif conflict == "roster":
+        # Change a different project's draw without changing either allocation's rows or owner.
+        arena["sources"]["5"]["bundles"]["extra"] = "D1"
+        panel.prior._assign("A", arena)
     else:
         # D1-0 supplies rows. The nominal D1-6 supplies none.
         client = "D1-0" if conflict == "represented" else first["nominal_bundle_client_id"]
@@ -653,13 +665,24 @@ def test_cross_allocation_conflicts_are_atomic_on_both_admission_paths(tmp_path,
     assert len(_case_parser_rows(first) & _case_parser_rows(conflicting)) == (14 if conflict == "parser" else 0)
     if conflict in {"represented", "nominal"}:
         assert client in conflicting["represented_clients_in_selected"]
+    if conflict == "roster":
+        assert conflicting["bundle_id"] == second["bundle_id"]
+        assert conflicting["block_rows"] == second["block_rows"]
+        assert conflicting["arena_a_roster_sha256"] != second["arena_a_roster_sha256"]
+        assert conflicting["commitment_digest"] != second["commitment_digest"]
 
     with _synthetic_writer(tmp_path) as writer:
         initial = _admission_state(writer)
         with pytest.raises(ValueError):
             writer.register_v2_schedules(dict(audit, cases=[first, conflicting, *audit["cases"][2:]]))
         assert _admission_state(writer) == initial
+        if conflict == "roster":
+            with pytest.raises(ValueError):
+                writer.register_v2_schedules(dict(audit, arena_a_roster=other["arena_a_roster"],
+                                                  arena_a_roster_sha256=other["arena_a_roster_sha256"]))
+            assert _admission_state(writer) == initial
         writer.register_v2_schedules(audit)
+        assert writer._v2_arena_a_roster_sha256 == audit["arena_a_roster_sha256"]
 
     for finite in (False, True):
         with _synthetic_writer(tmp_path) as writer:
@@ -671,7 +694,9 @@ def test_cross_allocation_conflicts_are_atomic_on_both_admission_paths(tmp_path,
             admit(submitted)
             submitted["block_rows"].clear()
             submitted["represented_clients_in_selected"].clear()
+            submitted["arena_a_roster"]["sources"].clear()
             assert writer._v2_parser_rows == _case_parser_rows(first)
+            assert writer._v2_arena_a_roster_sha256 == first["arena_a_roster_sha256"]
             before = _admission_state(writer)
             with pytest.raises(ValueError):
                 admit(conflicting)
@@ -697,26 +722,109 @@ def test_power_plan_replays_every_roster(field):
                                           randomization_entropy_hex=_SYNTHETIC_ENTROPY)
 
 
-def test_rehashed_schedule_requires_canonical_intervened_bundle_id(tmp_path):
-    arena, rows = _abstract_allocations()
+def _rebuild_schedule(case, selected=None):
+    """Regenerate the commitment, both tapes and the reveal orders after a substitution."""
     panel = v2_manifest
-    audit = panel.compute_v2_power_plan(arena_a=arena, rows=rows, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
-    first, second = audit["cases"][:2]
-    bundle = next(b for b in arena["base_bundles"] if b.get("j") == 2)
-    # Rebuild every dependent commitment using another case's bundle ID.
+    bundle = dict(j=case["j"], id=case["bundle_id"], group=case["project_rank"],
+                  split=case["split"], client=case["client_id"])
+    if selected is None:
+        selected = [case["block_rows"][key] for key in case["block_ids"]]
     allocation = panel._prepare_allocation(
-        dict(bundle, id=first["bundle_id"]), [second["block_rows"][key] for key in second["block_ids"]],
-        available=second["eligible_blocks_available"], inventory_digest=second["eligible_blocks_sha256"])
-    forged = panel._finalize_allocation(allocation, _SYNTHETIC_ENTROPY)
+        bundle, selected, arena_a_roster=case["arena_a_roster"],
+        available=case["eligible_blocks_available"], inventory_digest=case["eligible_blocks_sha256"])
+    return panel._finalize_allocation(allocation, case["randomization_entropy_hex"])
+
+
+def _reject_schedule(tmp_path, audit, forged):
+    cases = list(audit["cases"])
+    cases[forged["j"] - 1] = forged
     with _synthetic_writer(tmp_path) as writer:
         initial = _admission_state(writer)
         with pytest.raises(ValueError):
-            writer.register_v2_schedules(dict(audit, cases=[first, forged, *audit["cases"][2:]]))
+            writer.register_v2_schedules(dict(audit, cases=cases))
+        assert _admission_state(writer) == initial
         for finite in (False, True):
             descriptor, design = _synthetic_contract(writer.experiment_id, forged, finite)
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match="schedule"):
                 writer.allocate(descriptor, design=design, schedule=forged)
             assert _admission_state(writer) == initial
+
+
+def test_rehashed_schedule_requires_canonical_intervened_bundle_id(tmp_path):
+    arena, rows = _abstract_allocations()
+    audit = v2_manifest.compute_v2_power_plan(arena_a=arena, rows=rows,
+                                              randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    first, second = audit["cases"][:2]
+    _reject_schedule(tmp_path, audit, _rebuild_schedule(dict(second, bundle_id=first["bundle_id"])))
+
+
+def test_both_admission_paths_require_a_response_free_roster_and_matching_digest(tmp_path):
+    arena, rows = _abstract_allocations()
+    panel = v2_manifest
+    audit = panel.compute_v2_power_plan(arena_a=arena, rows=rows, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    case = audit["cases"][0]
+    for change in (dict(arena_a_roster=None), dict(arena_a_roster_sha256="a"*64)):
+        _reject_schedule(tmp_path, audit, dict(case, **change))
+        with _synthetic_writer(tmp_path) as writer:
+            initial = _admission_state(writer)
+            with pytest.raises(ValueError):
+                writer.register_v2_schedules(dict(audit, **change))
+            assert _admission_state(writer) == initial
+    roster = deepcopy(case["arena_a_roster"])
+    roster["sources"][case["project_rank"]]["assets"] = [{"receipt": {"sha256": "a"*64}}]
+    _reject_schedule(tmp_path, audit, _rebuild_schedule(dict(case, arena_a_roster=roster)))
+
+
+@pytest.mark.parametrize("roster", ["base_bundles", "unmodified", "transition_clients",
+                                    "impossible_twins", "resolvable_twins"])
+def test_rehashed_schedule_requires_replayed_statistical_client(tmp_path, roster):
+    arena, rows = _abstract_allocations()
+    panel = v2_manifest
+    audit = panel.compute_v2_power_plan(arena_a=arena, rows=rows, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    case, other = next((c, b) for c in audit["cases"] for b in arena[roster]
+                       if (c["project_rank"], c["split"]) == (b["group"], b["split"])
+                       and b.get("stratum") != "S-")
+    # Rebuild the intervened ID even for a reserved or unmodified client.
+    bundle_id = panel._digest(["A", other["group"], other["split"], other["client"], "intervened"])
+    forged = _rebuild_schedule(dict(case, client_id=other["client"], bundle_id=bundle_id))
+    assert forged["block_ids"] == case["block_ids"] and forged["client_id"] != case["client_id"]
+    _reject_schedule(tmp_path, audit, forged)
+
+
+def test_rehashed_schedule_checks_each_row_owner_outside_finite_prefix(tmp_path):
+    arena, rows = _abstract_allocations()
+    panel = v2_manifest
+    audit = panel.compute_v2_power_plan(arena_a=arena, rows=rows, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    for roster in ("transition_clients", "impossible_twins", "resolvable_twins"):
+        case, other = next((c, b) for c in audit["cases"] for b in arena[roster]
+                           if c["project_rank"] == b["group"] and c["split"] == b["split"] == "Eval"
+                           and c["population_scope"]["stride"] == 1)
+        selected = deepcopy([case["block_rows"][k] for k in case["block_ids"]])
+        for client in (other["client"], "D1-0", "unknown"):
+            selected[-1][0][2] = client
+            assert panel.row_view(selected[-1][0]) == panel.CONFIRMATION_STAT_VIEW
+            _reject_schedule(tmp_path, audit, _rebuild_schedule(case, selected))
+
+
+def test_eligible_inventory_binds_both_tapes_and_rejects_rehashed_contradictions(tmp_path):
+    arena, rows = _abstract_allocations()
+    panel = v2_manifest
+    audit = panel.compute_v2_power_plan(arena_a=arena, rows=rows, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    case = audit["cases"][0]
+    selected = [case["block_rows"][k] for k in case["block_ids"]]
+    assert case["eligible_blocks_available"] == 115 > len(selected)
+    for change in (dict(eligible_blocks_available=116), dict(eligible_blocks_sha256="a"*64)):
+        changed = dict(case, **change)
+        _reject_schedule(tmp_path, audit, changed)
+        rebuilt = _rebuild_schedule(changed)
+        assert rebuilt["commitment_digest"] != case["commitment_digest"]
+        assert rebuilt["rng_tape"] != case["rng_tape"]
+        assert rebuilt["finite_population"]["rng_tape"] != case["finite_population"]["rng_tape"]
+    for available, digest in ((115, panel._digest([])), (115, panel._digest(selected)),
+                              (len(selected), case["eligible_blocks_sha256"])):
+        changed = dict(case, eligible_blocks_available=available, eligible_blocks_sha256=digest)
+        _reject_schedule(tmp_path, audit, changed)
+        _reject_schedule(tmp_path, audit, _rebuild_schedule(changed))
 
 
 def test_registration_binds_both_evidence_views_and_parent_inventories(tmp_path):
@@ -741,6 +849,7 @@ def test_registration_binds_both_evidence_views_and_parent_inventories(tmp_path)
                             for c in audit["cases"])
         assert eligible_rows > len(all_rows)
         for invalid in (None, {stat: views[stat]}, {witness: views[witness]}, dict(views, extra=empty),
+                        {**views, witness: dict(views[witness], sha256=views[stat]["sha256"])},
                         {**views, stat: empty}, {**views, stat: dict(views[stat], count=len(all_rows)-1)},
                         {**views, stat: dict(views[stat], count=eligible_rows-1)}):
             reject(dict(audit, evidence_views=invalid))
@@ -768,10 +877,13 @@ def test_registration_binds_both_evidence_views_and_parent_inventories(tmp_path)
     assert minimal["evidence_views"][witness] == empty
     assert minimal["evidence_views"][stat]["count"] == len(all_rows)
     with _synthetic_writer(tmp_path) as writer:
-        forged = deepcopy(minimal)
-        forged["evidence_views"][stat]["sha256"] = "a" * 64
-        with pytest.raises(ValueError):
-            writer.register_v2_schedules(forged)
+        initial = _admission_state(writer)
+        views = minimal["evidence_views"]
+        for invalid in ({**views, stat: dict(views[stat], sha256="a"*64)},
+                        {**views, witness: dict(views[stat])}):
+            with pytest.raises(ValueError):
+                writer.register_v2_schedules(dict(minimal, evidence_views=invalid))
+            assert _admission_state(writer) == initial
         writer.register_v2_schedules(minimal)
 
 
@@ -780,17 +892,28 @@ def test_rehashed_reversed_lag_block_is_not_an_authenticated_schedule(tmp_path):
     audit = v2_manifest.compute_v2_power_plan(arena_a=arena, rows=rows,
                                               randomization_entropy_hex=_SYNTHETIC_ENTROPY)
     case = next(c for c in audit["cases"] if c["population_scope"]["stride"] == 2)
-    bundle = next(b for b in arena["base_bundles"] if b["id"] == case["bundle_id"])
     selected = [case["block_rows"][k] for k in case["block_ids"]]
     selected[0] = selected[0][::-1]
-    allocation = v2_manifest._prepare_allocation(
-        bundle, selected, available=case["eligible_blocks_available"], inventory_digest=case["eligible_blocks_sha256"])
-    forged = v2_manifest._finalize_allocation(allocation, _SYNTHETIC_ENTROPY)
-    with _synthetic_writer(tmp_path) as writer:
-        desc, design = _synthetic_contract(writer.experiment_id, forged, True)
-        with pytest.raises(ValueError, match="schedule"):
-            writer.allocate(desc, design=design, schedule=forged)
-        assert not writer._registry.descriptors and not writer._registry.consumed_blocks
+    _reject_schedule(tmp_path, audit, _rebuild_schedule(case, selected))
+
+
+def test_rank6_predecessor_link_cannot_override_parser_adjacency(tmp_path):
+    arena, rows = _abstract_allocations()
+    panel = v2_manifest
+    audit = panel.compute_v2_power_plan(arena_a=arena, rows=rows, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    case = audit["cases"][7]
+    selected = deepcopy([case["block_rows"][k] for k in case["block_ids"]])
+    assert case["project_rank"] == "6" and [r[-1] for r in selected[0]] == [8, 9]
+    selected[0][0][-1] = 1
+    assert panel.row_view(selected[0][0]) == panel.CONFIRMATION_STAT_VIEW
+    blocks = selected + [b for c in audit["cases"] if c is not case for b in c["block_rows"].values()]
+    retained = [tuple(r) for b in blocks for r in b]
+    links = {tuple(b[1]): tuple(b[0]) for b in blocks if len(b) == 2}
+    for predecessors in (None, links):
+        plan = panel.compute_v2_power_plan(arena_a=arena, rows=retained, lag_predecessors=predecessors,
+                                           randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+        assert plan["verdict"] == "HOLD" and plan["cases"][7]["eligible_blocks_available"] == 24
+    _reject_schedule(tmp_path, audit, _rebuild_schedule(case, selected))
 
 
 @pytest.mark.parametrize("version", [None, "generic"])
@@ -1819,8 +1942,11 @@ theorem tailGuard {α : Type} (x : List α) (h : x ≠ []) : x.tail.length < x.l
   cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
 theorem orderGuard (x y : Nat) (h : x < y) : x ≤ y := Nat.le_of_lt h
 theorem weakGuard (x y : Nat) (h : x ≤ y) : x < Nat.succ y := Nat.lt_succ_of_le h
-theorem directStrict (x y : Nat) (h : Nat.lt x y) : x ≤ y := Nat.le_of_lt h
-theorem directWeak (x y : Nat) (h : Nat.le x y) : x < Nat.succ y := Nat.lt_succ_of_le h
+theorem directStrictGuard (x y : Nat) (h : Nat.lt x y) : x ≤ y := Nat.le_of_lt h
+theorem directWeakGuard (x y : Nat) (h : Nat.le x y) : x < Nat.succ y := Nat.lt_succ_of_le h
+theorem directStrict (x y : Nat) (h : Nat.lt x y) : Nat.le x y := Nat.le_of_lt h
+theorem directWeak (x y : Nat) (h : Nat.le x y) : Nat.lt x (Nat.succ y) := Nat.lt_succ_of_le h
+theorem directOne (x : Nat) (h : Nat.le 1 x) : Nat.lt (Nat.pred x) x := Nat.pred_lt (Nat.ne_of_gt h)
 theorem directStrictOne (x : Nat) (h : Nat.lt 0 x) : Nat.pred x < x := Nat.pred_lt (Nat.ne_of_gt h)
 theorem directWeakOne (x : Nat) (h : Nat.le 1 x) : Nat.pred x < x := Nat.pred_lt (Nat.ne_of_gt h)
 theorem lengthsGuard (x y : List Nat) (h : x.length < y.length) : x.length ≤ y.length := Nat.le_of_lt h
@@ -1880,7 +2006,8 @@ theorem unrelatedList (x : List Nat) : x.length = x.length := rfl
     ("predGuard", (), "unrelated"), ("tailGuard", (("v0", "Nat"),), "unrelatedList"),
     ("notEqGuard", (), "unrelated"), ("symmGuard", (), "unrelated"),
     ("positiveGuard", (), "unrelated"), ("weakGuard", (), "unrelated"),
-    ("directStrict", (), "unrelated"), ("directWeak", (), "unrelated"),
+    ("directStrictGuard", (), "unrelated"), ("directWeakGuard", (), "unrelated"),
+    ("directStrict", (), "unrelated"), ("directWeak", (), "unrelated"), ("directOne", (), "unrelated"),
     ("directStrictOne", (), "unrelated"), ("directWeakOne", (), "unrelated"),
     ("lengthsGuard", (), "unrelatedList"),
     ("orderGuard", (), "unrelated"), ("permGuard", (), "unrelatedList"),
@@ -1904,6 +2031,9 @@ def test_v2_client_bound_transition_proves_five_obligations(
         predicate = "Nat.lt" if "Strict" in name else "Nat.le"
         assert all(predicate in prop for prop in (
             candidate.new_prop, candidate.guard_witness_prop, invariant["statement"]))
+    if name in {"directStrict", "directWeak", "directOne"}:
+        assert ("Nat.le" if name == "directStrict" else "Nat.lt") in candidate.old_prop
+        assert v2_kernel.check(imports, f"¬ ({candidate.old_prop})", candidate.old_refutation_proof)
     assert invariant["grammar"] == ("InOldGuard2" if candidate.is_binary_guard else "InOldGuard1")
     assert invariant["good"] != invariant["bad"]
     assert v2_kernel.check(imports, invariant["statement"], invariant["proof"])
@@ -3156,6 +3286,12 @@ def test_confirmation_history_excludes_witness_lags_and_temporal_gaps(rank):
     assert blocks[rank, "D1"] == [[buffer, score]]
     assert not panel._blocks(views, set(), {})
     assert not panel._blocks(views, set(), {score: rows[1]})
+    # Interleaved ordinals can be calendar-adjacent only for ranks 7 and R1.
+    later = next(row(i) for i in range(start+4, start+100) if panel.row_view(row(i)) == panel.CONFIRMATION_STAT_VIEW)
+    sparse = panel.partition_evidence_views([buffer, later])
+    assert not panel._blocks(sparse, set(), None)
+    linked = panel._blocks(sparse, set(), {later: buffer})
+    assert linked == ({} if rank == "6" else {(rank, "D1"): [[buffer, later]]})
 
 
 @pytest.mark.parametrize("budget,n", [(49, 24), (51, 25), (55, 27)])
@@ -3846,7 +3982,7 @@ def test_publication_fault_never_exposes_uncommitted_metrics(tmp_path, monkeypat
 
 @pytest.fixture(scope="module")
 def round2_asts(v2_kernel):
-    return _inspect_synthetic_declarations("""
+    decls = """
 theorem allLe (x y : Nat) (h : x ≤ y) : x ≤ y := h
 theorem nestedImp (x : Nat) (h : x = 3 ∧ (x = 3 → Nat.succ x = 3)) :
     x = 3 ∧ (x = 3 → Nat.succ x = 3) := h
@@ -3924,7 +4060,25 @@ theorem poly {α : Type u} {n : Nat} (v w : Vector α n) (h : v = w) : v = w := 
 theorem withClass {α : Type u} [BEq α] (a b : α) (h : (a == b) = true) : (a == b) = true := h
 theorem localTerm (x : Nat) (h : x = 3) : (let y := x; y = 3) := h
 theorem sortTerm {α : Sort u} (x : α) (h : x = x) : x = x := h
-""")
+theorem dependentLe (n m : Bool) (x : Fin (cond n 1 3)) (y : Fin (cond m 1 3))
+    (h : x.val ≤ y.val) : x.val ≤ y.val := h
+theorem dependentBoth (n m : Bool) (x : Fin (cond n 1 3)) (y : Fin (cond m 1 3))
+    (h : x.val ≤ y.val ∧ y.val ≤ x.val) : x.val ≤ y.val ∧ y.val ≤ x.val := h
+"""
+    predicates = {
+        "interval": "x ∈ Std.Rcc.mk 3 3",
+        "intervalProj": "(x ∈ Std.Rcc.mk 3 3) ∧ x < 3",
+        "intervalIntro": "x = 3 ∧ x ∈ Std.Rco.mk 3 3",
+        "zeroEqTrans": "x ≤ 0 ∧ Nat.succ x = 2",
+        "boundsEqTrans": "(x ≤ 3 ∧ 3 ≤ x) ∧ Nat.succ x = 2",
+    }
+    for suffix, instance in (("Mk", "⟨Nat.le⟩"), ("Id", "(id instLENat)")):
+        member = f"@Membership.mem Nat (Std.Rcc Nat) (@Std.Rcc.instMembershipOfLE Nat {instance})"
+        predicates["indirectTarget" + suffix] = f"x ≤ 3 ∧ {member} (Std.Rcc.mk 2 2) x"
+        predicates["indirectSource" + suffix] = f"{member} (Std.Rcc.mk 3 3) x"
+        predicates["indirectPair" + suffix] = f"{member} (Std.Rcc.mk 3 3) x ∧ x ≤ 2"
+    return _inspect_synthetic_declarations(decls + "".join(
+        f"theorem {name} (x : Nat) (h : {body}) : {body} := h\n" for name, body in predicates.items()))
 
 
 @pytest.mark.parametrize(("rule", "source", "target", "strict"), [
@@ -3950,6 +4104,15 @@ theorem sortTerm {α : Sort u} (x : α) (h : x = x) : x = x := h
     ("CONJ_PROJ_LEFT", "equal", "customStrict", False),
     ("CONJ_PROJ_LEFT", "equal", "customWeak", False),
     ("CONJ_PROJ_LEFT", "customBounds", "customTrans", False),
+    ("CONJ_PROJ_LEFT", "lower", "indirectTargetMk", False),
+    ("CONJ_PROJ_LEFT", "lower", "indirectTargetId", False),
+    ("CONJ_PROJ_LEFT", "indirectSourceMk", "indirectPairMk", False),
+    ("CONJ_PROJ_LEFT", "indirectSourceId", "indirectPairId", False),
+    ("CONJ_PROJ_LEFT", "interval", "intervalProj", False),
+    ("CONJ_PROJ_LEFT", "equal", "intervalIntro", False),
+    ("CONJ_PROJ_LEFT", "zeroUpper", "zeroEqTrans", False),
+    ("CONJ_PROJ_LEFT", "transBase", "boundsEqTrans", False),
+    ("CONJ_PROJ_LEFT", "dependentLe", "dependentBoth", False),
     ("CONJ_PROJ_LEFT", "transBase", "transImp", False),
     ("CONJ_PROJ_LEFT", "transBase", "transZero", False),
     ("CONJ_PROJ_LEFT", "predBase", "predTransZero", False),
@@ -4048,14 +4211,31 @@ def test_v2_posthoc_instantiated_properness_all_six(
     elif source.startswith("quant") or target.startswith("quant"):
         assert gate["rejection_reason"] == "UNPROVED_INSTANTIATED_PROPERNESS"
         assert not gate["sep_prop"] and gate["witness_proof"] is gate["reverse_proof"] is None
-    elif (source in {"equal", "allLe", "wrapped", "predZero", "predThree", "vecLe"}
+    elif target.startswith("indirectTarget"):
+        assert gate["rejection_reason"] == "OUTSIDE_CERTIFIED_FRAGMENT"
+        assert not gate["sep_prop"] and gate["witness_proof"] is gate["reverse_proof"] is None
+    elif (source in {"equal", "allLe", "wrapped", "predZero", "predThree", "vecLe",
+                     "indirectSourceMk", "indirectSourceId"}
           or target in {"strictLT", "strictGT", "customImp", "transImp", "customTrans",
-                        "transZero", "predTransZero"}):
+                        "transZero", "predTransZero", "intervalProj", "zeroEqTrans", "boundsEqTrans",
+                        "dependentBoth"}):
         assert gate["rejection_reason"] == "CONSTRUCTIVE_REVERSE_ALIAS"
         reverse = gate["reverse_proof"]
         assert not formal_maps._UNSAFE.search(reverse)
         assert not any(word in reverse for word in ("Not", "decide", "omega"))
         assert v2_kernel.check(_B_IMPORTS, f"({pair.source.claim}) → ({pair.target.claim})", reverse)
+        assert reverse.count("Eq.trans") + reverse.count("Nat.le_trans") <= 1
+        if target == "intervalProj":
+            assert "And.right (h (Nat.succ r0))" in reverse
+        if target.startswith("indirectPair"):
+            assert "Nat.le_trans (And.right (h r0)) (And.left (h 2))" in reverse
+        if target == "intervalIntro":
+            assert reverse.count("And.intro") == reverse.count("Nat.le_of_eq") == 2
+        if target in {"zeroEqTrans", "boundsEqTrans"}:
+            assert reverse.count("Eq.trans") == 1 and reverse.count("Nat.le_antisymm") == 2
+        if target == "dependentBoth":
+            assert ("r1", "r0", "r3", "r2") in formal._reverse_instances(pair.mapping, v2_kernel)[-1]
+            assert reverse == "fun h r0 r1 r2 r3 => (And.intro (h r0 r1 r2 r3) (h r1 r0 r3 r2))"
         if target in {"nestedImp", "strictLT", "strictGT", "customImp"}:
             assert reverse == "fun h r0 => (And.intro (h r0) (fun _ => (h (Nat.succ r0))))"
         if target == "transImp":
@@ -4160,6 +4340,35 @@ def test_antisymmetry_cannot_consume_two_transitive_bounds():
     assert not any(proof.count("Nat.le_trans") > 1 for proof in steps)
 
 
+def test_level_one_closure_includes_mixed_equalities_and_converted_chains():
+    facts = [("=", "a", "b", "p"), ("≤", "b", "c", "q"), ("≤", "c", "b", "r"),
+             ("≤", "c", "a", "s")]
+    env = {v: v for v in "abc"}
+    forward = "(Eq.trans p (Nat.le_antisymm q r))"
+    backward = "(Eq.trans (Nat.le_antisymm r q) (Eq.symm p))"
+    order = f"(Nat.le_of_eq {forward})"
+    for goal, required in [
+            ("a = c", {forward, f"(Nat.le_antisymm {order} s)"}),
+            ("c = a", {backward, f"(Nat.le_antisymm s {order})"}),
+            ("a ≤ c", {order})]:
+        candidates = dict(formal._reverse_steps(facts, goal, env, with_steps=True))
+        assert required <= candidates.keys()
+        assert all(proof.count("Eq.trans") + proof.count("Nat.le_trans") == cost <= 1
+                   for proof, cost in candidates.items())
+
+
+def test_opaque_introduction_shares_candidate_and_transitivity_limits(monkeypatch):
+    premises = [("p", 0), ("q", 1), ("r", 1)]
+    assert dict(formal._opaque_introductions(premises)) == {
+        "(And.intro p p)": 0, "(And.intro p q)": 1, "(And.intro q p)": 1,
+        "(And.intro p r)": 1, "(And.intro r p)": 1}
+    monkeypatch.setattr(formal, "_REVERSE_CANDIDATE_LIMIT", 2)
+    steps = formal._reverse_steps([("=", "a", "b", "p")], "Opaque x", {}, opaque_intro=True)
+    assert next(steps) == "p" and next(steps) == "(And.intro p p)"
+    with pytest.raises(ValueError, match="reverse candidate budget exceeded"):
+        next(steps)
+
+
 def test_transitivity_budget_is_shared_across_conjuncts(v2_kernel, v2_planned_pairs):
     pair = next(p for p in v2_planned_pairs if p.rule == "CONJ_PROJ_LEFT")
     source = "∀ x : Nat, x ≤ 3 ∧ 3 ≤ x"
@@ -4169,6 +4378,14 @@ def test_transitivity_budget_is_shared_across_conjuncts(v2_kernel, v2_planned_pa
         formal.find_constructive_reverse_alias(mapping, v2_kernel)
     result = formal.certify_instantiated_nonreversibility(replace(pair, mapping=mapping), v2_kernel)
     assert not result.verified and not result.sep_prop and result.reverse_proof is None
+
+
+def test_antisymmetry_equality_chain_spends_the_shared_step(v2_kernel):
+    mapping = formal_maps.BatteriesPositiveMap(
+        _B_IMPORTS, "∀ x : Nat, x ≤ 0", "∀ x : Nat, Nat.succ x = 2 ∧ 1 = Nat.succ x",
+        "", "CONJ_PROJ_LEFT")
+    with pytest.raises(ValueError, match="reverse transitivity budget exceeded"):
+        formal.find_constructive_reverse_alias(mapping, v2_kernel)
 
 
 def test_reverse_candidate_overflow_abstains_before_separation(monkeypatch, v2_kernel, v2_planned_pairs):
@@ -4202,6 +4419,16 @@ def test_custom_order_preserves_direct_kernel_replay(v2_kernel, relation):
     "Function.const Prop (x = 3) (@LE.le Nat (id instLENat) x 3)",
     "@LE.le (id Nat) ⟨Nat.le⟩ x (3 : Nat)",
     "x = @OfNat.ofNat (Function.const Nat Nat x) (nat_lit 3) ⟨(1 : Nat)⟩",
+    # All of these have a certified Eq head. None needs a comparison head.
+    "x = Prod.fst (3, LE.mk Nat.le)",
+    "x = Prod.fst (3, LT.mk Nat.lt)",
+    "x = Prod.fst (3, @OfNat.mk Nat (nat_lit 3) (1 : Nat))",
+    "x = Prod.fst (3, id instLENat)",
+    "x = (let d := id instLTNat; Prod.fst (3, d))",
+    "x = (fun y : Nat => Prod.fst (y, id (instOfNatNat (nat_lit 3)))) 3",
+    "x = Prod.fst (3, id (LE Nat))",
+    "x = Prod.fst (3, id (LT Nat))",
+    "x = Prod.fst (3, id (OfNat Nat 3))",
 ])
 def test_custom_nat_instances_block_separation_even_if_search_misses(
         monkeypatch, v2_kernel, v2_planned_pairs, body):
@@ -4214,6 +4441,28 @@ def test_custom_nat_instances_block_separation_even_if_search_misses(
         with pytest.raises(ValueError):
             formal._validate_prenex_endpoints(mapping, v2_kernel)
         result = formal.certify_instantiated_nonreversibility(replace(pair, mapping=mapping), v2_kernel)
+        assert not result.verified and not result.sep_prop and result.reverse_proof is None
+        assert result.rejection_reason == "OUTSIDE_CERTIFIED_FRAGMENT"
+
+
+@pytest.mark.parametrize("body", [
+    "x ∈ Std.Rcc.mk 2 3",
+    "¬ (x ∈ Std.Rco.mk 2 3)",
+    "x ≤ 3 ∧ (x = 1 ∨ List.Mem x [2, 3])",
+    "x ≤ 3 ↔ Function.const Prop (x = 3) True",
+    "(∀ _h : id (x = 3), x < 5) ∨ False",
+    "x = 3 → id (x ≤ 5)",
+])
+def test_opaque_predicate_heads_abstain_on_either_side_without_a_reverse(
+        monkeypatch, v2_kernel, v2_planned_pairs, body):
+    pair = next(p for p in v2_planned_pairs if p.rule == "CONJ_PROJ_LEFT")
+    monkeypatch.setattr(formal, "find_constructive_reverse_alias", lambda *_: None)
+    prop = f"∀ x : Nat, {body}"
+    assert v2_kernel.canonical(_B_IMPORTS, f"({prop}) = True")
+    for side in ("source", "target"):
+        mapping = replace(pair.mapping, **{side: prop})
+        result = formal.certify_instantiated_nonreversibility(replace(pair, mapping=mapping), v2_kernel)
+        assert result.rejection_reason == "OUTSIDE_CERTIFIED_FRAGMENT"
         assert not result.verified and not result.sep_prop and result.reverse_proof is None
 
 
@@ -4265,11 +4514,14 @@ def test_nested_quantifiers_anywhere_in_either_endpoint_abstain(
 
 def test_prenex_validation_accepts_unused_data_prefix_and_nested_propositional_arrows(v2_kernel):
     source = "∀ (_u : Unit) (x : Nat), (x = 3 → x < 5) → x ≤ 3"
-    target = "∀ x : Nat, x = 3 ∧ ((∀ h : id (x = 3), x < 5) ∨ ¬ (x = 1 → x < 2))"
+    target = "∀ x : Nat, x = 3 ∧ ((∀ _h : x = 3, x < 5) ∨ ¬ (x = 1 → x < 2))"
     mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, "", "CONJ_PROJ_LEFT")
     formal._validate_prenex_endpoints(mapping, v2_kernel)
     indexed = "∀ (n : Nat) (v : Vector Nat n) (i : Fin n), v.get i ≤ i.val"
     formal._validate_prenex_endpoints(replace(mapping, source=indexed), v2_kernel)
+    certified = ("∀ x : Nat, ([x].Perm [3] ↔ x ≠ 2) ∧ (True ∨ False) ∧ "
+                 "(Nat.le x 2 → Nat.lt x 3) ∧ x ≥ 2 ∧ 3 > x")
+    formal._validate_prenex_endpoints(replace(mapping, source=certified), v2_kernel)
 
 
 def test_v2_dependent_conjunct_abstains_before_pointwise_separation(v2_kernel, v2_planned_pairs):
@@ -4300,6 +4552,15 @@ def test_v2_reverse_defeq_preserves_dependent_scope(v2_kernel):
     assert ("r0", "r2", "r1") in formal._reverse_instances(mapping, v2_kernel)[-1]
     assert formal.find_constructive_reverse_alias(mapping, v2_kernel) == (
         "fun h r0 r1 r2 => (Nat.le_antisymm (h r0 r1 r2) (h r0 r2 r1))")
+
+
+def test_v2_dependent_budget_only_counts_compatible_complete_tuples(v2_kernel):
+    prop = "∀ (n m k : Bool) (x y z : Fin (cond n 1 3)), x.val ≤ y.val"
+    mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, prop, prop, "", "EQ_TO_LE")
+    # The static product has 3**6 tuples. Only n := n admits a Fin argument.
+    instances = formal._reverse_instances(mapping, v2_kernel)[-1]
+    assert len(instances) == len(set(instances)) == 3**5
+    assert {args[0] for args in instances} == {"r0"}
 
 
 def test_v2_reverse_budget_counts_all_defeq_permutations(v2_kernel, v2_planned_pairs):

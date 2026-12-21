@@ -230,6 +230,7 @@ class SingleWriterStage0Authority:
         self._v2_client_splits: Mapping[tuple[str, str], str] = MappingProxyType({})
         self._v2_bundle_ids: frozenset[str] = frozenset()
         self._v2_entropy: str | None = None
+        self._v2_arena_a_roster_sha256: str | None = None
         self._descriptor_digests: dict[int, str] = {}
         self._descriptor_snapshots: dict[int, str] = {}
         self._design_snapshots: dict[int, tuple[str, str]] = {}
@@ -469,6 +470,7 @@ class SingleWriterStage0Authority:
         self._v2_client_splits = ownership.client_splits
         self._v2_bundle_ids = ownership.bundle_ids
         self._v2_entropy = ownership.entropy
+        self._v2_arena_a_roster_sha256 = ownership.arena_a_roster_sha256
 
     def register_v2_schedules(self, power_audit: Mapping) -> None:
         """Pin the complete paid and hypothetical audit before any allocations."""
@@ -517,7 +519,8 @@ class SingleWriterStage0Authority:
             return None
         return _validate_v2_ownership(
             (case,), parser_rows=self._v2_parser_rows, client_splits=self._v2_client_splits,
-            bundle_ids=self._v2_bundle_ids, entropy=self._v2_entropy)
+            bundle_ids=self._v2_bundle_ids, entropy=self._v2_entropy,
+            arena_a_roster_sha256=self._v2_arena_a_roster_sha256)
 
     def allocate(self, descriptor: StatisticalTestDescriptor, *, episode_id: str = "default",
                  design: CoherentFinitePopulationDesign | None = None,

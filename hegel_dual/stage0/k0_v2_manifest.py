@@ -16,6 +16,7 @@ import stat
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import date
 from fractions import Fraction
@@ -59,7 +60,7 @@ POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "ba7617721718d50487fd7faaa1a2c2878aeb1e568e5942ad50ab18b81c0bc7c5"
+SPEC_SHA256 = "ae68461163882d72106730a7f4707466d50cdfe971f76fc7aacafda8a152a3d1"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -141,6 +142,13 @@ def partition_evidence_views(rows, *, excluded_clients=frozenset()) -> dict[str,
     return {K0_C0_WITNESS_VIEW: frozenset(witness), CONFIRMATION_STAT_VIEW: frozenset(confirmation)}
 
 
+def _valid_history_ordinals(rank, buffer, score, *, ordinal_only=False):
+    """Only calendar-lagged units can have interleaved parser ordinals."""
+    if rank == "6" or ordinal_only:
+        return buffer[-1] + 1 == score[-1]
+    return buffer[-1] < score[-1]
+
+
 def _blocks(views, excluded_clients, lag_predecessors):
     """Thin consecutive windows on original parser order, before view filtering.
 
@@ -161,9 +169,9 @@ def _blocks(views, excluded_clients, lag_predecessors):
                 continue
             if stride == 2:
                 buffer, score = block
-                contiguous = (buffer[-1] + 1 == score[-1] if lag_predecessors is None
-                              else lag_predecessors.get(score) == buffer)
-                if not contiguous:
+                if not _valid_history_ordinals(rank, buffer, score, ordinal_only=lag_predecessors is None):
+                    continue
+                if lag_predecessors is not None and lag_predecessors.get(score) != buffer:
                     continue
             units[rank, split].append(block)
     return units
@@ -227,7 +235,8 @@ def _alternative_laws():
             for law, weights in prior._LAWS.items()}
 
 
-def _prepare_allocation(bundle, selected, *, available, inventory_digest, m_j=1, cost_plan=_PAID):
+def _prepare_allocation(bundle, selected, *, arena_a_roster, available, inventory_digest,
+                        m_j=1, cost_plan=_PAID):
     """Bind an ordered cohort and the allocation that owns its threshold."""
     j, bundle_id = bundle["j"], bundle["id"]
     rank, split, client = bundle["group"], bundle["split"], bundle["client"]
@@ -246,7 +255,9 @@ def _prepare_allocation(bundle, selected, *, available, inventory_digest, m_j=1,
                 score_index=-1, roles=roles, arithmetic="exact rational")
     # Bind the schedule to response-free commitments only. The manifest
     # authenticates response-bearing archive digests separately.
-    commitment = _digest((PROTOCOL_VERSION, j, bundle_id, scope, ids, predictor_digest, loss, _MISSINGNESS))
+    roster_digest = _digest(arena_a_roster)
+    commitment = _digest((PROTOCOL_VERSION, j, bundle_id, scope, ids, predictor_digest, loss,
+                          _MISSINGNESS, roster_digest, available, inventory_digest))
     valid = len(selected) == n and n >= prior._POPULATION_SIZE
     checks = {}
     for law in (*prior._LAWS, "finite_population"):
@@ -257,6 +268,7 @@ def _prepare_allocation(bundle, selected, *, available, inventory_digest, m_j=1,
         v["status"] == "PASS" for v in checks.values())
     return dict(
         j=j, bundle_id=bundle_id, client_id=client, project_rank=rank, split=split,
+        arena_a_roster=deepcopy(arena_a_roster), arena_a_roster_sha256=roster_digest,
         cohort_scope="PROJECT_SPLIT_CONFIRMATION_PREFIX",
         estimand_scope=V2_ESTIMAND_SCOPE,
         nominal_bundle_client_id=client, nominal_client_blocks_in_selected=clients[client],
@@ -280,7 +292,14 @@ def _prepare_allocation(bundle, selected, *, available, inventory_digest, m_j=1,
         checks=checks, status="PASS" if passed else "HOLD")
 
 
-def _replay_arena_a_roster(arena_a):
+class _ArenaARoster(NamedTuple):
+    record: dict
+    sha256: str
+    statistical: dict[int, dict]
+    excluded: frozenset[tuple[str, str]]
+
+
+def _replay_arena_a_roster(arena_a, *, roster_only=False) -> _ArenaARoster:
     """Derive the assignments from split ownership alone, before reading any rows."""
     try:
         selected = list(arena_a["selected"])
@@ -288,14 +307,32 @@ def _replay_arena_a_roster(arena_a):
             raise ValueError
         sources = {rank: {"bundles": dict(arena_a["sources"][rank]["bundles"])}
                    for rank in selected}
+        if any(type(client) is not str or not client.strip() or split not in ("D1", "D2", "Cal", "Eval")
+               for source in sources.values() for client, split in source["bundles"].items()):
+            raise ValueError
+        roster = dict(selected=selected, sources=sources)
+        if roster_only and arena_a != roster:
+            raise ValueError
         # _assign also builds outer_folds, which do not participate in the draw.
-        replay = dict(selected=selected, sources=sources, folds=())
+        replay = dict(roster, folds=())
         prior._assign("A", replay)
-        for key in ("base_bundles", "unmodified", "transition_clients",
-                    "impossible_twins", "resolvable_twins"):
-            if canonical_json(arena_a[key]) != canonical_json(replay[key]):
-                raise ValueError
-        return replay
+        excluded_kinds = ("transition_clients", "impossible_twins", "resolvable_twins")
+        if not roster_only:
+            for key in ("base_bundles", "unmodified", *excluded_kinds):
+                if canonical_json(arena_a[key]) != canonical_json(replay[key]):
+                    raise ValueError
+        excluded = frozenset((item["group"], item["client"])
+                             for kind in excluded_kinds for item in replay[kind])
+        bundles = [b for b in replay["base_bundles"] if b["stratum"] == "S-"]
+        if (sorted(b["j"] for b in bundles) != list(prior._CASES)
+                or len({b["id"] for b in bundles}) != len(prior._CASES)
+                or len({(b["group"], b["split"]) for b in bundles}) != len(prior._CASES)
+                or any(type(b["j"]) is not int or type(b["id"]) is not str or not b["id"]
+                       or b["split"] not in ("D1", "D2", "Eval")
+                       or sources[b["group"]]["bundles"].get(b["client"]) != b["split"]
+                       or (b["group"], b["client"]) in excluded for b in bundles)):
+            raise ValueError
+        return _ArenaARoster(roster, _digest(roster), {b["j"]: b for b in bundles}, excluded)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid deterministic Arena A roster assignment") from exc
 
@@ -305,40 +342,28 @@ def _prepare_deterministic_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m
     """Authenticate and commit every allocation without drawing or using a tape."""
     if type(cost_plan) is not CostPlan or type(m_j) is not int or m_j < 1:
         raise ValueError("expected a frozen cost plan and integer multiplicity")
-    arena_a = _replay_arena_a_roster(arena_a)
+    roster = _replay_arena_a_roster(arena_a)
+    sources = roster.record["sources"]
 
     def owned_rows():
         for identity in rows:
             rank, split, client, _, _ = identity
-            if rank not in arena_a["sources"] or arena_a["sources"][rank]["bundles"].get(client) != split:
+            if rank not in sources or sources[rank]["bundles"].get(client) != split:
                 raise ValueError("row owner outside authenticated split")
             yield identity
 
-    excluded = {(item["group"], item["client"])
-                for kind in ("transition_clients", "impossible_twins", "resolvable_twins")
-                for item in arena_a[kind]}
-    views = partition_evidence_views(owned_rows(), excluded_clients=excluded)
-    blocks = _blocks(views, excluded, lag_predecessors)
-    bundles = [b for b in arena_a["base_bundles"] if b["stratum"] == "S-"]
-    if (any(type(b.get("j")) is not int or type(b.get("id")) is not str or not b["id"]
-            for b in bundles)
-            or sorted(b["j"] for b in bundles) != list(prior._CASES)
-            or len({b["id"] for b in bundles}) != len(prior._CASES)):
-        raise ValueError("one statistical allocation required for every j in 1..20")
-    owners = Counter((b["group"], b["split"]) for b in bundles)
+    views = partition_evidence_views(owned_rows(), excluded_clients=roster.excluded)
+    blocks = _blocks(views, roster.excluded, lag_predecessors)
     n = cost_plan.max_probes
     cases = []
-    for b in sorted(bundles, key=lambda b: b["j"]):
+    for j in prior._CASES:
+        b = roster.statistical[j]
         rank, split = b["group"], b["split"]
-        if (owners[rank, split] != 1 or split not in ("D1", "D2", "Eval")
-                or rank not in arena_a["sources"] or rank not in ARENA_A_V2_SPECS
-                or arena_a["sources"][rank]["bundles"].get(b["client"]) != split
-                or (rank, b["client"]) in excluded):
-            raise ValueError("invalid statistical allocation owner or split")
         eligible = sorted(blocks[rank, split], key=lambda block: block[0][3:])
-        cases.append(_prepare_allocation(b, eligible[:n], available=len(eligible),
+        cases.append(_prepare_allocation(b, eligible[:n], arena_a_roster=roster.record, available=len(eligible),
                                          inventory_digest=_digest(eligible), m_j=m_j, cost_plan=cost_plan))
     return dict(
+        arena_a_roster=roster.record, arena_a_roster_sha256=roster.sha256,
         evidence_views={view: dict(count=len(records), sha256=_digest(sorted(records)))
                         for view, records in views.items()},
         cases=cases, **_power_terms(cost_plan))
@@ -379,65 +404,78 @@ def _finalize_power_plan(plan, entropy):
                 verdict="PASS" if all(c["status"] == "PASS" for c in cases) else "HOLD")
 
 
-def _scheduled_bundle(j, client):
-    """Reconstruct the S- owner from every second intervened slot in prior._assign."""
-    if type(j) is not int or j not in prior._CASES or type(client) is not str or not client.strip():
-        raise ValueError("invalid schedule owner")
-    groups = sorted(ARENA_A_V2_SPECS, key=lambda g: (_digest(("A", "group", g)), g))
-    slots = [(g, s) for g in groups for s in ("D1", "D1", "D2", "D2", "Eval")]
-    rank, split = slots[2 * j - 1]
-    return dict(j=j, group=rank, split=split, client=client,
-                id=_digest(["A", rank, split, client, "intervened"]))
+def _schedule_roster(record) -> _ArenaARoster:
+    roster = _replay_arena_a_roster(record["arena_a_roster"], roster_only=True)
+    if record["arena_a_roster_sha256"] != roster.sha256:
+        raise ValueError("invalid Arena A roster commitment")
+    return roster
 
 
 def _validate_v2_case(schedule: Mapping, cost_plan: CostPlan) -> bytes:
-    """Replay both schedules from the selected rows and retain a detached case.
-
-    Full inventory and archive authentication belongs to manifest verification.
-    Here each block, allocation commitment, tape and order must replay from the
-    frozen case itself, independently of the supplied design.
-    """
+    """Detach the standalone case and independently reconstruct its assignment."""
     try:
-        if not isinstance(schedule, Mapping) or cost_plan != _PAID:
+        if not isinstance(schedule, Mapping):
             raise ValueError
-        snapshot = canonical_json(dict(schedule))
-        case = json.loads(snapshot)
-        entropy = case["randomization_entropy_hex"]
-        _validate_entropy(entropy)
-        bundle = _scheduled_bundle(case["j"], case["client_id"])
-        rank, split = bundle["group"], bundle["split"]
-        available, inventory_digest = case["eligible_blocks_available"], case["eligible_blocks_sha256"]
-        ids = case["block_ids"]
-        if ((case["project_rank"], case["split"], case["bundle_id"]) != (rank, split, bundle["id"])
-                or type(available) is not int or available < cost_plan.max_probes
-                or not re.fullmatch("[0-9a-f]{64}", inventory_digest)
-                or len(ids) != cost_plan.max_probes or len(set(ids)) != len(ids)):
-            raise ValueError
-        selected = [case["block_rows"][key] for key in ids]
-        seen = set()
-        last_index = {}
-        for block in selected:
-            if len(block) != (2 if rank in _LAGGED else 1):
-                raise ValueError
-            for row in block:
-                owner = tuple(row[:4])
-                if (row[:2] != [rank, split] or row[:4] != block[0][:4]
-                        or row_view(row) != CONFIRMATION_STAT_VIEW or row[4] in seen
-                        or row[4] <= last_index.get(owner, -1)):
-                    raise ValueError
-                seen.add(row[4])
-                last_index[owner] = row[4]
-        if selected != sorted(selected, key=lambda block: block[0][3:]):
-            raise ValueError
-        if available == len(selected) and inventory_digest != _digest(selected):
-            raise ValueError
-        allocation = _prepare_allocation(bundle, selected, available=available, inventory_digest=inventory_digest)
-        if (allocation["status"] != "PASS"
-                or canonical_json(_finalize_allocation(allocation, entropy)) != snapshot):
-            raise ValueError
-        return snapshot
+        case = json.loads(canonical_json(dict(schedule)))
+        return _validate_replayed_case(case, cost_plan, _schedule_roster(case))
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise ValueError("invalid v2 allocation schedule") from exc
+
+
+def _validate_replayed_case(case, cost_plan, roster: _ArenaARoster) -> bytes:
+    """Replay both schedules against the assignment derived from split ownership.
+
+    Full inventory and archive authentication belongs to manifest verification.
+    """
+    if (cost_plan != _PAID or type(case["j"]) is not int
+            or case["arena_a_roster"] != roster.record or case["arena_a_roster_sha256"] != roster.sha256):
+        raise ValueError
+    entropy = case["randomization_entropy_hex"]
+    _validate_entropy(entropy)
+    bundle = roster.statistical[case["j"]]
+    rank, split = bundle["group"], bundle["split"]
+    available, inventory_digest = case["eligible_blocks_available"], case["eligible_blocks_sha256"]
+    ids = case["block_ids"]
+    if ((case["project_rank"], case["split"], case["client_id"], case["bundle_id"])
+            != (rank, split, bundle["client"], bundle["id"])
+            or type(available) is not int or available < cost_plan.max_probes
+            or not re.fullmatch("[0-9a-f]{64}", inventory_digest)
+            or len(ids) != cost_plan.max_probes or len(set(ids)) != len(ids)):
+        raise ValueError
+    selected = [case["block_rows"][key] for key in ids]
+    selected_digest = _digest(selected)
+    if available > 0 and inventory_digest == _digest([]):
+        raise ValueError("empty eligible inventory digest for nonempty cohort")
+    if available == len(selected) and inventory_digest != selected_digest:
+        raise ValueError("eligible inventory digest mismatch")
+    if available > len(selected) and inventory_digest == selected_digest:
+        raise ValueError("eligible inventory digest equals strict prefix")
+    owners = roster.record["sources"][rank]["bundles"]
+    seen = set()
+    last_index = {}
+    for block in selected:
+        if len(block) != (2 if rank in _LAGGED else 1):
+            raise ValueError
+        for row in block:
+            owner = tuple(row[:4])
+            if (row[:2] != [rank, split] or row[:4] != block[0][:4]
+                    or owners.get(row[2]) != split or (rank, row[2]) in roster.excluded
+                    or row_view(row) != CONFIRMATION_STAT_VIEW or row[4] in seen
+                    or row[4] <= last_index.get(owner, -1)):
+                raise ValueError
+            seen.add(row[4])
+            last_index[owner] = row[4]
+        if rank in _LAGGED and not _valid_history_ordinals(rank, *block):
+            raise ValueError
+    if selected != sorted(selected, key=lambda block: block[0][3:]):
+        raise ValueError
+    allocation = _prepare_allocation(bundle, selected, arena_a_roster=roster.record,
+                                     available=available, inventory_digest=inventory_digest)
+    snapshot = canonical_json(case)
+    if (allocation["status"] != "PASS"
+            or canonical_json(_finalize_allocation(allocation, entropy)) != snapshot):
+        raise ValueError
+    return snapshot
 
 
 class _V2Ownership(NamedTuple):
@@ -445,10 +483,11 @@ class _V2Ownership(NamedTuple):
     client_splits: Mapping[tuple[str, str], str]
     bundle_ids: frozenset[str]
     entropy: str
+    arena_a_roster_sha256: str
 
 
 def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_ids=(),
-                           entropy=None) -> _V2Ownership:
+                           entropy=None, arena_a_roster_sha256=None) -> _V2Ownership:
     """Extend detached ownership records with complete authenticated parent cases."""
     rows, splits, bundles = set(parser_rows), dict(client_splits), set(bundle_ids)
 
@@ -461,6 +500,10 @@ def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_id
             entropy = case["randomization_entropy_hex"]
         if case["randomization_entropy_hex"] != entropy:
             raise ValueError("v2 schedules must share the same committed entropy")
+        if arena_a_roster_sha256 is None:
+            arena_a_roster_sha256 = case["arena_a_roster_sha256"]
+        if case["arena_a_roster_sha256"] != arena_a_roster_sha256:
+            raise ValueError("v2 schedules must share the same Arena A roster")
         # The canonical intervened ID also identifies the (rank, split, client) tuple.
         if case["bundle_id"] in bundles:
             raise ValueError("repeated v2 allocation bundle")
@@ -473,7 +516,8 @@ def _validate_v2_ownership(cases, *, parser_rows=(), client_splits=(), bundle_id
                 if (rank, index) in rows:
                     raise ValueError("repeated v2 parser row")
                 rows.add((rank, index))
-    return _V2Ownership(frozenset(rows), MappingProxyType(splits), frozenset(bundles), entropy)
+    return _V2Ownership(frozenset(rows), MappingProxyType(splits), frozenset(bundles),
+                        entropy, arena_a_roster_sha256)
 
 
 def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple[
@@ -499,6 +543,11 @@ def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple
 
         snapshot = canonical_json(audit)
         audit = json.loads(snapshot)
+        witness = audit["evidence_views"][K0_C0_WITNESS_VIEW]
+        confirmation = audit["evidence_views"][CONFIRMATION_STAT_VIEW]
+        if (witness["count"] > 0 and confirmation["count"] > 0
+                and witness["sha256"] == confirmation["sha256"]):
+            raise ValueError("identical commitments for disjoint nonempty evidence views")
         terms = _power_terms(_PAID)
         if (audit["verdict"] != "PASS" or audit["randomization_mode"] != INDEPENDENT_ENTROPY_COMMITTED
                 or audit["inferential_finite_population_allowed"] is not True
@@ -506,13 +555,14 @@ def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple
             raise ValueError
         entropy = audit["randomization_entropy_hex"]
         _validate_entropy(entropy)
+        roster = _schedule_roster(audit)
         schedules = {}
         for j, case in zip(prior._CASES, audit["cases"], strict=True):
-            schedules[j] = _validate_v2_case(case, cost_plan)
+            schedules[j] = _validate_replayed_case(case, cost_plan, roster)
             if case["j"] != j:
                 raise ValueError
-        ownership = _validate_v2_ownership(audit["cases"], entropy=entropy)
-        confirmation = audit["evidence_views"][CONFIRMATION_STAT_VIEW]
+        ownership = _validate_v2_ownership(audit["cases"], entropy=entropy,
+                                           arena_a_roster_sha256=roster.sha256)
         count = confirmation["count"]
         # Each slot owns a disjoint project/split inventory, including lag
         # buffers. Even the unselected eligible blocks need rows in this view.
@@ -526,7 +576,7 @@ def _validate_v2_power_audit(power_audit: Mapping, cost_plan: CostPlan) -> tuple
             if confirmation["sha256"] != _digest(rows):
                 raise ValueError
         return snapshot, MappingProxyType(schedules), ownership
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise ValueError("invalid v2 schedule audit") from exc
 
 

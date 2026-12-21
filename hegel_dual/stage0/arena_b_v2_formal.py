@@ -14,8 +14,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
-from itertools import islice, product
-from math import gcd, prod
+from itertools import chain, islice, product, tee, zip_longest
+from math import gcd
 from pathlib import Path
 
 from ..core.engine import _live
@@ -1516,6 +1516,17 @@ def _endpoint_expr(prop, imports, session):
     raise ValueError("unavailable kernel endpoint")
 
 
+_CERTIFIED_ATOMS = frozenset({
+    "Eq", "Ne", "LE.le", "GE.ge", "LT.lt", "GT.gt", "Nat.le", "Nat.lt",
+    "List.Perm", "True", "False",
+})
+_CONNECTIVES = {"And": 2, "Or": 2, "Iff": 2, "Not": 1}
+
+
+class _OutsideCertifiedFragment(ValueError):
+    """No separation certificate is defined for this endpoint."""
+
+
 def _validate_prenex_endpoints(mapping, session, *, allow_custom=False):
     """Check the entire scoped expression before permitting separation credit."""
     def telescope(scope):
@@ -1546,44 +1557,67 @@ def _validate_prenex_endpoints(mapping, session, *, allow_custom=False):
         carrier = _expr_spine(args[0])[1]
         if carrier == "Nat" or (carrier not in _CONSTRUCTORS and _domains_defeq(
                 mapping.imports, telescope(scope), _scalar_source(args[0], len(scope)), "Nat", session)):
-            raise ValueError("nonstandard Nat instance")
+            raise _OutsideCertifiedFragment("nonstandard Nat instance")
 
-    def visit(expr, scope, prefix=False):
+    def visit(expr, scope, *, formula=False, prefix=False):
         tag, name, fields, args = _expr_spine(expr)
         # Existentials can be applications of a partially applied predicate
         # with no binder node at all. Inspect heads as well as implicit arguments.
         if name in ("Exists", "Sigma", "PSigma", "Subtype"):
             raise ValueError("unsupported nested quantifier")
-        if not allow_custom and args and (name in _NAT_ORDER_INSTANCES or name == "OfNat.ofNat"):
-            check_instance(name, args, scope)
-        for arg in args:
-            visit(arg, scope)
-        if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
+        if not allow_custom:
+            # An indirect consumer need not contain a comparison at all.
+            # Even id applied to a dictionary exposes its type as an implicit
+            # argument. Inspect the whole spine, including binder types.
+            if name in ("LE.mk", "LT.mk", "OfNat.mk", "LE", "LT", "OfNat"):
+                raise _OutsideCertifiedFragment("explicit order or numeral dictionary")
+            if args and (name in _NAT_ORDER_INSTANCES or name == "OfNat.ofNat"):
+                check_instance(name, args, scope)
+        connective = name in _CONNECTIVES and len(args) == _CONNECTIVES[name]
+        prop_equality = (name in ("Eq", "Ne") and len(args) == 3
+                         and _expr_spine(args[0])[0] == "Lean.Expr.sort"
+                         and _level_source(_expr_spine(args[0])[2][0]) == 0)
+        for i, arg in enumerate(args):
+            visit(arg, scope, formula=connective or (prop_equality and i > 0))
+        if tag == "Lean.Expr.forallE":
             domain, body = fields[1:3]
-            visit(domain, scope)
-            if tag == "Lean.Expr.forallE":
-                quantified = 0 in _loose_bvars(body) or not is_proposition(domain, scope)
-                if quantified and not prefix:
-                    raise ValueError("unsupported nested quantifier")
-                visit(body, (*scope, domain), quantified)
-            else:
-                visit(body, (*scope, domain))
+            premise = is_proposition(domain, scope)
+            visit(domain, scope, formula=premise)
+            if (premise and 0 in _loose_bvars(body)) or (not premise and not prefix):
+                raise ValueError("unsupported nested quantifier")
+            visit(body, (*scope, domain), formula=True, prefix=not premise)
+            return
+        if tag == "Lean.Expr.lam":
+            visit(fields[1], scope)
+            visit(fields[2], (*scope, fields[1]))
         elif tag == "Lean.Expr.letE":
             visit(fields[1], scope)
             visit(fields[2], scope)
             visit(fields[3], (*scope, fields[1]))
         elif tag in ("Lean.Expr.proj", "Lean.Expr.mdata"):
-            visit(fields[-1], scope)
+            metadata = tag == "Lean.Expr.mdata" and not args
+            visit(fields[-1], scope, formula=metadata and formula, prefix=metadata and prefix)
+            if metadata:
+                return
+        if formula and not allow_custom and not connective and name not in _CERTIFIED_ATOMS:
+            raise _OutsideCertifiedFragment("uncertified predicate")
 
     for prop in (mapping.source, mapping.target):
-        visit(_endpoint_expr(prop, mapping.imports, session), (), True)
+        visit(_endpoint_expr(prop, mapping.imports, session), (), formula=True, prefix=True)
 
 
 def _domains_defeq(imports, xs, left, right, session):
     # Compare type families over the same telescope so dependent indices
     # remain in scope and the kernel can check the whole equality by rfl.
-    return (_strip(left) == _strip(right)
-            or session.check(imports, f"({_close(xs, left)}) = ({_close(xs, right)})", "rfl"))
+    if _strip(left) == _strip(right):
+        return True
+    if not hasattr(session, "_v2_domain_equalities"):
+        session._v2_domain_equalities = {}
+    cache = session._v2_domain_equalities
+    key = imports, xs, left, right
+    if key not in cache:
+        cache[key] = session.check(imports, f"({_close(xs, left)}) = ({_close(xs, right)})", "rfl")
+    return cache[key]
 
 
 def _list_domain(imports, xs, domain, session):
@@ -1594,7 +1628,7 @@ def _list_domain(imports, xs, domain, session):
 
 
 def _reverse_instances(mapping, session):
-    """Up to 256 Cartesian instances, including permutations and diagonals."""
+    """Enumerate complete, type-compatible tuples under each chosen prefix."""
     ys, source = _spine(mapping.source)
     xs, target = _spine(mapping.target)
     text = f"{mapping.source} {mapping.target}"
@@ -1603,33 +1637,50 @@ def _reverse_instances(mapping, session):
     literals = set(re.findall(r"\b[0-9]{1,2}\b", text))
     if "Nat.zero" in text:
         literals.add("0")
-    inputs = []
-    retained = xs
-    if mapping.rule_kind == "UNIV_SPECIALIZE" and mapping.proof:
-        i = _specialized_index(mapping, xs)
-        retained = xs[:i] + xs[i+1:]
-    subst = {y: x for (y, _), (x, _) in zip(ys, retained)}
-    for _, domain in ys:
-        domain = _instantiate(domain, subst)
-        variables = tuple(f"r{i}" for i, (_, d) in enumerate(xs)
+    ground = tuple(sorted(literals))
+
+    @lru_cache(maxsize=256)
+    def choices(domain):
+        # Keep target names in dependent types, and use fresh r_i names only
+        # for the proof lambda. A simultaneous permutation changes both.
+        variables = tuple((x, f"r{i}") for i, (x, d) in enumerate(xs)
                           if _domains_defeq(mapping.imports, xs, d, domain, session))
-        choices = variables
+        values = variables
         if _domains_defeq(mapping.imports, xs, domain, "Nat", session):
-            ground = tuple(sorted(literals))
-            # A predecessor can also wrap a fixed endpoint. Instantiate its
-            # right inverse on that endpoint to compose two instances of h.
-            arguments = variables + ground if "Nat.pred" in text else variables
-            choices += ground + tuple(f"(Nat.succ {v})" for v in arguments)
+            values += tuple((c, c) for c in ground)
+            arguments = values if "Nat.pred" in text else variables
+            values += tuple((f"(Nat.succ {x})", f"(Nat.succ {r})") for x, r in arguments)
         elif _domains_defeq(mapping.imports, xs, domain, "Bool", session):
-            choices += tuple(c for c in ("true", "false") if c in text)
+            values += tuple((c, c) for c in ("true", "false") if c in text)
         elif ("[]" in text or "List.nil" in text) and _list_domain(mapping.imports, xs, domain, session):
-            choices += ("[]",)
-        if not choices:
-            raise ValueError("unsupported reverse binder")
-        inputs.append(choices)
-    if prod(map(len, inputs)) > 256:
-        raise ValueError("reverse instantiation budget exceeded")
-    return xs, target, ys, source, list(product(*inputs))
+            values += (("[]", "[]"),)
+        return values
+
+    instances = []
+    dead = set()
+
+    def extend(subst, args):
+        if len(args) == len(ys):
+            if len(instances) == 256:
+                raise ValueError("reverse instantiation budget exceeded")
+            instances.append(args)
+            return
+        # An incompatible suffix can recur under many irrelevant choices.
+        # Only failures can be reused, since every successful prefix counts.
+        suffix = tuple(_instantiate(d, subst) for _, d in ys[len(args):])
+        if suffix in dead:
+            return
+        before = len(instances)
+        y, _ = ys[len(args)]
+        for expr, arg in choices(suffix[0]):
+            extend(subst | {y: expr}, (*args, arg))
+        if len(instances) == before:
+            dead.add(suffix)
+
+    extend({}, ())
+    if not instances:
+        raise ValueError("unsupported reverse binder")
+    return xs, target, ys, source, instances
 
 
 def _reverse_atom(term, env):
@@ -1671,15 +1722,41 @@ def _reverse_facts(body, env, proof, standard_order=None):
     if op == "∧":
         yield from _reverse_facts(a, env, f"(And.left {proof})", standard_order)
         yield from _reverse_facts(b, env, f"(And.right {proof})", standard_order)
+    elif op is None:
+        # One projection only. Lean determines whether the opaque predicate
+        # actually reduces to a conjunction under this instantiation.
+        for side in ("left", "right"):
+            yield None, None, None, f"(And.{side} {proof})"
 
 
 _REVERSE_CANDIDATE_LIMIT = 256
 
 
-def _reverse_steps(facts, goal, env, standard_order=None, *, nat_antisymmetry=True, with_steps=False):
+def _opaque_introductions(candidates):
+    """Enumerate ordered pairs as their later premise becomes available."""
+    earlier = []
+    for p, i in candidates:
+        for q, j in earlier:
+            if i + j <= 1:
+                yield f"(And.intro {p} {q})", i + j
+                yield f"(And.intro {q} {p})", i + j
+        if not i:
+            yield f"(And.intro {p} {p})", 0
+        earlier.append((p, i))
+
+
+def _reverse_steps(facts, goal, env, standard_order=None, *, nat_antisymmetry=True,
+                   with_steps=False, opaque_intro=False):
     """Bound distinct terms submitted to Lean, including opaque compositions."""
+    candidates = _reverse_candidates(facts, goal, env, standard_order, nat_antisymmetry)
+    if opaque_intro:
+        # Interleave single terms and pairs so neither stream can exhaust
+        # the shared query budget before the other is tried.
+        singles, premises = tee(candidates)
+        candidates = (term for batch in zip_longest(singles, _opaque_introductions(premises))
+                      for term in batch if term is not None)
     seen = set()
-    for proof, steps in _reverse_candidates(facts, goal, env, standard_order, nat_antisymmetry):
+    for proof, steps in candidates:
         if proof in seen:
             continue
         if len(seen) >= _REVERSE_CANDIDATE_LIMIT:
@@ -1698,70 +1775,104 @@ def _reverse_candidates(facts, goal, env, standard_order, nat_antisymmetry):
     def fits(x, y):
         return match(x, left) and match(y, right)
 
-    def chains(links, lemma):
-        for x, y, p in links:
-            for z, w, q in links:
-                if match(y, z):
+    can_flip = op != "≤" and nat_antisymmetry
+
+    def chains(first, second, lemma):
+        # Only join links whose outer endpoints can solve this goal. Keep
+        # each orientation separate so two large sets of identical equalities
+        # cannot generate a quadratic scan of incompatible chains.
+        @lru_cache(maxsize=3)
+        def outgoing(forward, backward):
+            by_start = defaultdict(list)
+            for z, w, q in second:
+                fits_right, fits_left = match(w, right), can_flip and match(w, left)
+                if fits_right or fits_left:
+                    links = by_start[z]
+                    if (forward and fits_right) or (backward and fits_left):
+                        links.append((w, q))
+            return by_start
+
+        for x, y, p in first:
+            forward, backward = match(x, left), can_flip and match(x, right)
+            if forward or backward:
+                index = outgoing(forward, backward)
+                tails = (chain.from_iterable(index.values()) if y is None else
+                         chain(index.get(y, ()), index.get(None, ())))
+                for w, q in tails:
                     yield x, w, f"({lemma} {p} {q})"
 
-    equalities, base_orders = [], []
+    base_eq, base_le = [], []
     opaque = op is None or (op in ("=", "≤") and None in (left, right))
     for kind, x, y, proof in dict.fromkeys(facts):
         if opaque or kind is None or (kind == op and (op not in ("=", "≤") or fits(x, y))):
             yield proof, 0
         # Unknown predicates may be definitionally equal to either relation.
-        # Only the kernel can authorize a conversion, projection or composition.
         if kind in ("=", None):
-            equalities.append((x, y, proof))
+            base_eq.append((x, y, proof))
         if kind in ("≤", None):
-            base_orders.append((x, y, proof))
+            base_le.append((x, y, proof))
     if op not in ("=", "≤", None):
         return
-    for x, y, p in tuple(equalities):
+    for x, y, p in tuple(base_eq):
         symmetric = f"(Eq.symm {p})"
-        equalities.append((y, x, symmetric))
+        base_eq.append((y, x, symmetric))
         if op != "≤" and fits(y, x):
             yield symmetric, 0
-    for x, y, p in equalities:
+    for x, y, p in base_eq:
         weak = f"(Nat.le_of_eq {p})"
-        base_orders.append((x, y, weak))
+        base_le.append((x, y, weak))
         if op != "=" and fits(x, y):
             yield weak, 0
 
-    # Stream the one-step bounds to avoid materializing a quadratic product.
-    # Pair each with a base bound in both orientations, never two chains.
-    def antisymmetry(x, y, p, steps):
-        forward, backward = fits(x, y), fits(y, x)
+    def antisymmetry(x, y, p, *, flip):
         if match(y, "0"):
-            if forward:
-                yield f"(Nat.le_antisymm {p} (Nat.zero_le _))", steps
-            if backward:
-                yield f"(Nat.le_antisymm (Nat.zero_le _) {p})", steps
-        if forward or (steps and backward):
-            for z, w, q in base_orders:
-                if match(y, z) and match(w, x):
-                    if forward and fits(w, z):
-                        yield f"(Nat.le_antisymm {p} {q})", steps
-                    if steps and backward and fits(z, w):
-                        yield f"(Nat.le_antisymm {q} {p})", steps
+            yield x, "0", f"(Nat.le_antisymm {p} (Nat.zero_le _))"
+            yield "0", x, f"(Nat.le_antisymm (Nat.zero_le _) {p})"
+        for z, w, q in base_le:
+            if match(y, z) and match(w, x):
+                # A known endpoint on either premise constrains the result.
+                u, v = x or w, y or z
+                yield u, v, f"(Nat.le_antisymm {p} {q})"
+                if flip:
+                    yield v, u, f"(Nat.le_antisymm {q} {p})"
 
-    # Prefer zero-step proofs so a sibling conjunct can spend the one step.
-    if op != "≤" and nat_antisymmetry:
-        for x, y, p in base_orders:
-            yield from antisymmetry(x, y, p, 0)
-    if op != "=":
-        for x, y, p in chains(base_orders, "Nat.le_trans"):
+    # Level zero. Iterating all base orders already tries both orientations.
+    # Retain intermediate equalities even if they do not solve this goal.
+    antisymm0_eq = []
+    if nat_antisymmetry:
+        for order in base_le:
+            for x, y, p in antisymmetry(*order, flip=False):
+                if op != "≤" and fits(x, y):
+                    yield p, 0
+                antisymm0_eq.append((x, y, p))
+
+    # Level one. Each derived order may meet only a zero-step bound in
+    # antisymmetry. No result of either transitivity rule re-enters a chain.
+    def use_order(x, y, p):
+        if op != "=" and fits(x, y):
+            yield p, 1
+        if can_flip:
+            for u, v, q in antisymmetry(x, y, p, flip=True):
+                if fits(u, v):
+                    yield q, 1
+
+    # Try the shortest chains before compositions through antisymmetry.
+    def direct_equalities(first, second):
+        for x, y, p in chains(first, second, "Eq.trans"):
             if fits(x, y):
                 yield p, 1
-    for x, y, p in chains(equalities, "Eq.trans"):
-        if fits(x, y):
-            if op != "≤":
-                yield p, 1
-            if op != "=":
-                yield f"(Nat.le_of_eq {p})", 1
-    if op != "≤" and nat_antisymmetry:
-        for x, y, p in chains(base_orders, "Nat.le_trans"):
-            yield from antisymmetry(x, y, p, 1)
+
+    if op != "≤":
+        yield from direct_equalities(base_eq, base_eq)
+    for order in chains(base_le, base_le, "Nat.le_trans"):
+        yield from use_order(*order)
+    eq0 = base_eq + antisymm0_eq
+    if op != "≤":
+        yield from direct_equalities(base_eq, antisymm0_eq)
+        yield from direct_equalities(antisymm0_eq, eq0)
+    if op != "=" or can_flip:
+        for x, y, p in chains(eq0, eq0, "Eq.trans"):
+            yield from use_order(x, y, f"(Nat.le_of_eq {p})")
 
 
 def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> str | None:
@@ -1795,6 +1906,9 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
         local = {y: arg for (y, _), arg in zip(ys, args, strict=True)}
         application = "(h " + " ".join(args) + ")" if args else "h"
         facts.extend(_reverse_facts(source, local, application, source_order))
+
+    # Try shallow projections across all instances before speculative ones.
+    facts.sort(key=lambda fact: fact[3].count("And."))
 
     @lru_cache(maxsize=64)
     def closed_bound(term):
@@ -1830,7 +1944,8 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
                 if _reverse_atom(term, env) is None and (value := closed_bound(term)) is not None:
                     goal_env[_strip(term)] = value
         for proof, steps in _reverse_steps(facts, goal, goal_env, target_order,
-                                           nat_antisymmetry=nat_antisymmetry, with_steps=True):
+                                           nat_antisymmetry=nat_antisymmetry, with_steps=True,
+                                           opaque_intro=op is None):
             if session.check(mapping.imports, implication, intro + proof):
                 return proof, steps
         if op == "∧":
@@ -1951,12 +2066,20 @@ def certify_instantiated_nonreversibility(pair, session) -> FormalSeparation:
     """Bounded offline separation after the Phase-2 denial has been sealed."""
     mapping = pair.mapping
     try:
-        reverse = find_constructive_reverse_alias(mapping, session)
+        try:
+            reverse = find_constructive_reverse_alias(mapping, session)
+        except ValueError:
+            # An exhausted search never reaches separation. Still distinguish
+            # an unsupported predicate or dictionary in the audit record.
+            _validate_prenex_endpoints(mapping, session)
+            return FormalSeparation(False)
         _validate_prenex_endpoints(mapping, session, allow_custom=bool(reverse))
         if reverse:
             return FormalSeparation(False, rejection_reason="CONSTRUCTIVE_REVERSE_ALIAS", reverse_proof=reverse)
         _reverse_instances(mapping, session)  # Unsupported or over-budget searches cannot confer credit.
         xs, sep_prop = _pointwise_separation(mapping)
+    except _OutsideCertifiedFragment:
+        return FormalSeparation(False, rejection_reason="OUTSIDE_CERTIFIED_FRAGMENT")
     except (IndexError, TypeError, ValueError):
         return FormalSeparation(False)
     grid = []
@@ -2059,10 +2182,8 @@ _GUARD_TRUE = (
     "by first | exact List.Perm.swap _ _ _ | decide"
     " | (change (_ : Nat) < _; decide) | (change (_ : Nat) ≤ _; decide)"
 )
-_GUARD_FALSE = (
-    f"by first | (intro h; have p := {_PERM_LENGTH} h; revert p; decide) | decide"
-    " | (change ¬ ((_ : Nat) < _); decide) | (change ¬ ((_ : Nat) ≤ _); decide)"
-)
+_DECIDE_FALSE = "decide | (change ¬ ((_ : Nat) < _); decide) | (change ¬ ((_ : Nat) ≤ _); decide)"
+_GUARD_FALSE = f"by first | (intro h; have p := {_PERM_LENGTH} h; revert p; decide) | {_DECIDE_FALSE}"
 
 
 def _transition_points(domain):
@@ -2212,7 +2333,7 @@ def _reserved_candidate(theorem):
     # Precommit bounded tactics, leaving all proof replay to the verifier.
     # Every alternative operates on the actual AST-derived goal.
     old = "by intro h; first " + " ".join(
-        f"| (have p := h {' '.join(args)}; revert p; decide)"
+        f"| (have p := h {' '.join(args)}; revert p; first | {_DECIDE_FALSE})"
         for args in product(points, repeat=len(xs)))
     attainment = (
         f"by intro {names} h; first | exact Nat.le_of_lt h | exact Nat.pred_lt h "
