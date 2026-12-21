@@ -6,6 +6,7 @@ Example from Hegel Machine, with binaries and output outside the checkout:
 
 The evaluator owns the only tick clock. Only observable_step's output goes
 to the policy. Frames and actor IDs in the report are evaluator-local.
+F02 reloads the dedicated world before every replay.
 """
 import argparse
 from contextlib import contextmanager
@@ -23,6 +24,7 @@ from hegel_contingency.ipc_protocol import (
 
 
 DT = .05
+SPINUP_TICKS = 3
 SEED = 419
 SEDAN = "vehicle.tesla.model3"
 VAN = "vehicle.mercedes.sprinter"
@@ -107,13 +109,19 @@ def stationary_chain(run):
 
     rear, front = first_contact("rear"), first_contact("lead")
     check(ids["lead"] != ids["rear"] and front >= rear, "wrong chain order or pair")
-    prior = [a for s in run["snapshots"] if s["frame"] == rear - 1
-             for a in s["actors"] if a["actor_id"] == ids["ego"]]
-    check(len(prior) == 1, "missing unique frame preceding rear contact")
-    v = math.hypot(*(prior[0][k] for k in ("vx", "vy", "vz")))
-    check(v < .1, "pre-impact speed outside Bench2Drive's stopped-contact filter")
-    return dict(rear_frame=rear, front_frame=front, pre_impact_speed_mps=v,
-                speed_source="preceding_snapshot", would_drop=v < .1)
+
+    def ego_speed(frame):
+        rows = [a for s in run["snapshots"] if s["frame"] == frame
+                for a in s["actors"] if a["actor_id"] == ids["ego"]]
+        check(len(rows) == 1, "missing unique ego snapshot around rear contact")
+        return math.hypot(*(rows[0][k] for k in ("vx", "vy", "vz")))
+
+    before, contact = ego_speed(rear - 1), ego_speed(rear)
+    check(before < .1, "ego was moving before rear impact")
+    # Neither snapshot observes the official evaluator's callback-time velocity.
+    return dict(rear_frame=rear, front_frame=front, pre_impact_speed_mps=before,
+                contact_frame_speed_mps=contact, speed_source="preceding_snapshot",
+                stopped_before_impact=before < .1, official_filter_outcome="unobserved")
 
 
 def project(origin, location):
@@ -177,14 +185,23 @@ def transformed(api, transform, x, y, z):
     return point
 
 
-def inside(actor, point):
-    # cast_ray supplies positions and semantic labels, not actor IDs.
-    # Allow 0.35 m lateral margin so vehicle side mirrors (e.g. Sprinter) count as the hull.
+def compatible_label(actor, label_str) -> bool:
+    """cast_ray supplies semantic labels and positions but no actor IDs."""
+    if actor.type_id.startswith("walker."):
+        return label_str == "Pedestrians"
+    return (actor.type_id.startswith("vehicle.")
+            and label_str in ("Car", "Truck", "Bus", "Vehicles"))
+
+
+def inside(actor, point, *, tight=False):
+    # Only a semantically identified vehicle can claim its mirror overhang.
+    vehicle = actor.type_id.startswith("vehicle.") and not tight
+    mx, my, mz = (.25, .35, .25) if vehicle else (.15, .15, .20)
     tf, box = actor.get_transform(), actor.bounding_box
     x, y = project(tf, point)
-    return (abs(x - box.location.x) <= box.extent.x + .25
-            and abs(y - box.location.y) <= box.extent.y + .35
-            and abs(point.z - tf.location.z - box.location.z) <= box.extent.z + .25)
+    return (abs(x - box.location.x) <= box.extent.x + mx
+            and abs(y - box.location.y) <= box.extent.y + my
+            and abs(point.z - tf.location.z - box.location.z) <= box.extent.z + mz)
 
 
 class Episode:
@@ -231,9 +248,12 @@ class Episode:
             self.apply_controls([(actor, self.api.VehicleControl(hand_brake=True, brake=1.))])
         return actor
 
-    def tick(self, controls=()):
-        if controls:
+    def tick(self, controls=(), target_velocities=()):
+        if controls or target_velocities:
             cmds = [self.api.command.ApplyVehicleControl(actor.id, ctrl) for actor, ctrl in controls]
+            cmds.extend(self.api.command.ApplyTargetVelocity(
+                actor.id, actor.get_transform().get_forward_vector() * v)
+                for actor, v in target_velocities)
             responses = self.client.apply_batch_sync(cmds, True)
             check(all(not r.error for r in responses), "apply_batch_sync tick failed")
             snapshot = self.world.get_snapshot()
@@ -266,17 +286,17 @@ class Episode:
         self.frame = frame
         return frame
 
-    def settle(self, initial_speed=0.):
+    def settle(self, initial_speed=0., rear_speed=None):
         for _ in range(24):
             self.tick()
         check(speed(self.ego) < .05, "ego failed to settle")
         if initial_speed:
             moving = [a for role, a in self.actors.items() if role in ("ego", "rear")]
             # Allow the wheels to spin up before measuring the initial condition.
-            for _ in range(3):
-                for actor in moving:
-                    self.launch(actor, initial_speed)
-                self.tick([(actor, self.api.VehicleControl()) for actor in moving])
+            targets = [(a, initial_speed if a is self.ego or rear_speed is None else rear_speed)
+                       for a in moving]
+            for _ in range(SPINUP_TICKS):
+                self.tick([(a, self.api.VehicleControl()) for a in moving], targets)
 
     def launch(self, vehicle, velocity):
         vehicle.set_target_velocity(vehicle.get_transform().get_forward_vector() * velocity)
@@ -285,10 +305,12 @@ class Episode:
         direction = self.path[9].transform.get_right_vector() * -self.sign
         self.actors["pedestrian"].apply_control(self.api.WalkerControl(direction=direction, speed=2.2))
 
-    def policy(self, mode):
+    def policy(self, mode, config=None):
         self.worker = WorkerProcessClient(self.worker_python)
         self.run["mode"] = mode
-        ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config={}))
+        self.run["config"] = dict(config or {})
+        ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode,
+                                       config=self.run["config"]))
         check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
         self.origin_frame = self.frame
 
@@ -304,7 +326,7 @@ class Episode:
         box = actor.bounding_box
         offsets = [(0., 0., 0.)]
         if actor.type_id.startswith("walker."):
-            offsets += [(-.45, 0., 0.), (.45, 0., 0.), (0., -.45, 0.), (0., .45, 0.),
+            offsets += [(-.35, 0., 0.), (.35, 0., 0.), (0., -.35, 0.), (0., .35, 0.),
                         (0., 0., .75), (0., 0., -.55)]
         hits = []
         for dx, dy, dz in offsets:
@@ -323,16 +345,34 @@ class Episode:
                 )
             else:
                 ray_end = target
-            points = self.world.cast_ray(origin, ray_end)
-            # CARLA 0.9.15 cast_ray includes invisible trigger/nav volumes tagged NONE.
-            solid = [p for p in points if str(p.label) != "NONE"]
-            first = min(solid, key=lambda p: origin.distance(p.location), default=None)
-            hit = None if first is None else first.location
+            # NONE can be unclassified geometry, ego's own camera-mount collider
+            # (dist ~0-4 cm), or a walker's own UE4 CapsuleComponent (~5 cm ahead
+            # of its Pedestrians mesh). Keep NONE hits inside any *other* spawned
+            # actor as blockers while skipping ego/target self-colliders and open-air
+            # triggers, preserving every raw return in raw_hits for auditability.
+            raw, skipped, solid = [], [], []
+            for p in self.world.cast_ray(origin, ray_end):
+                record = dict(label=str(p.label), point=xyz(p.location),
+                              distance_m=origin.distance(p.location))
+                raw.append(record)
+                if record["label"] == "NONE" and not any(
+                        inside(a, p.location, tight=True) for a in self.actors.values()
+                        if a.id not in (self.ego.id, actor.id)):
+                    skipped.append(record)
+                else:
+                    solid.append((record, p.location))
+            first, hit = min(solid, key=lambda pair: pair[0]["distance_m"], default=(None, None))
+            label = first["label"] if first else None
+            # Equal-distance returns with conflicting labels cannot establish
+            # visibility or full occlusion, regardless of callback order.
+            ambiguous = any(r["label"] != label and math.isclose(
+                r["distance_m"], first["distance_m"], abs_tol=1e-6) for r, _ in solid)
             blocker = self.actors.get("van")
             hits.append(dict(target=xyz(target), point=None if hit is None else xyz(hit),
-                             label=None if first is None else str(first.label),
-                             visible=hit is not None and inside(actor, hit),
-                             van_hit=hit is not None and blocker is not None and inside(blocker, hit)))
+                             label=label, raw_hits=raw, skipped_none_hits=skipped, ambiguous=ambiguous,
+                             visible=not ambiguous and compatible_label(actor, label) and inside(actor, hit),
+                             van_hit=not ambiguous and blocker is not None and compatible_label(blocker, label)
+                             and inside(blocker, hit)))
         self.run["rays"].append(dict(frame=self.frame, actor_id=actor.id,
                                      origin=xyz(origin), hits=hits))
         return any(h["visible"] for h in hits)
@@ -388,14 +428,14 @@ class Episode:
                                candidates, visible.__contains__)
         return step, visible
 
-    def drive(self, step=None):
+    def drive(self, step=None, target_velocities=()):
         if step is None:
             step, _ = self.observe()
         frame = self.frame
         start = time.monotonic_ns()
         offer = self.worker.request(step)
         latency = time.monotonic_ns() - start
-        self.tick([(self.ego, self.api.VehicleControl(**offer["u_selected"]))])
+        self.tick([(self.ego, self.api.VehicleControl(**offer["u_selected"]))], target_velocities)
         actual = command(self.ego)
         final = self.worker.request(dict(cmd="feedback", applied=actual))
         check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
@@ -434,7 +474,7 @@ class Harness:
     def __init__(self, api, args, report):
         self.api, self.args = api, args
         self.client = api.Client(args.host, args.port)
-        self.client.set_timeout(20.)
+        self.client.set_timeout(60.)
         report["client_version"] = self.client.get_client_version()
         report["server_version"] = self.client.get_server_version()
         for key in ("client_version", "server_version"):
@@ -448,7 +488,7 @@ class Harness:
                       route=[xyz(w.transform.location) for w in self.path])
 
     @contextmanager
-    def episode(self, name):
+    def episode(self, name, *, reload_world=False, seed=SEED):
         run = dict(name=name, actors={}, models={}, snapshots=[], collisions=[], rays=[], decisions=[])
         self.runs.append(run)
         previous = self.world.get_settings()
@@ -459,8 +499,15 @@ class Harness:
         settings.max_substep_delta_time = .01
         settings.max_substeps = 10
         try:
+            if reload_world:
+                check(not any(a.type_id.startswith(("vehicle.", "walker.", "sensor.", "controller."))
+                              for a in self.world.get_actors()), "world reload requires an idle server")
+                # CARLA 0.9.15 UE4 segfaults on reload_world(False) while synchronous_mode=True;
+                # reload cleanly with reset_settings=True first, then apply synchronous fixed step.
+                self.world = self.client.reload_world(True)
             self.world.apply_settings(settings)
-            self.world.set_pedestrians_seed(SEED)
+            self.world.set_pedestrians_seed(seed)
+            run.update(seed=seed, world_reloaded=reload_world)
             ep = Episode(self, run)
             try:
                 ep.spawn("ego", SEDAN, 0.)
@@ -500,22 +547,41 @@ def compare_prefix(a, b, count):
                   "different %s at tick %d" % (key, i))
 
 
+def collision_sequence(run):
+    """Align events by simulation tick and role across world-local IDs."""
+    origin = run["decisions"][0]["frame"]
+    roles = {actor_id: role for role, actor_id in run["actors"].items()}
+
+    def role(actor_id):
+        return roles.get(actor_id, "external:%s" % actor_id)
+
+    return sorted((event["frame"] - origin, role(event["actor_id"]),
+                   role(event["other_actor_id"]), tuple(event["normal_impulse"]))
+                  for event in run["collisions"])
+
+
 def f02(h):
-    trajectories = []
-    for mode in ("base", "disabled_wrapper"):
-        with h.episode(mode) as e:
-            e.settle()
-            e.policy(mode)
-            positions = []
-            for _ in range(40):
-                e.drive()
-                positions.append(xyz(e.ego.get_location()))
-            trajectories.append(positions)
-    compare_prefix(*h.runs, 40)
-    error = max(math.dist(p, q) for p, q in zip(*trajectories))
-    check(error < 1e-4, "disabled wrapper changed ego trajectory")
-    check(math.dist(trajectories[0][0], trajectories[0][-1]) > 1., "no ego motion")
-    return dict(ticks=40, max_pose_error_m=error)
+    trials = []
+    for seed in (SEED, SEED + 1):
+        trajectories, pair = [], []
+        for mode in ("base", "disabled_wrapper"):
+            with h.episode("%s_%d" % (mode, seed), reload_world=True, seed=seed) as e:
+                e.settle()
+                e.policy(mode)
+                positions = []
+                for _ in range(40):
+                    e.drive()
+                    positions.append(xyz(e.ego.get_location()))
+                trajectories.append(positions)
+                pair.append(e.run)
+        compare_prefix(*pair, 40)
+        events = collision_sequence(pair[0])
+        check(events == collision_sequence(pair[1]), "disabled wrapper changed collision sequence")
+        error = max(math.dist(p, q) for p, q in zip(*trajectories))
+        check(error < 1e-4, "disabled wrapper changed ego trajectory")
+        check(math.dist(trajectories[0][0], trajectories[0][-1]) > 1., "no ego motion")
+        trials.append(dict(seed=seed, max_pose_error_m=error, collision_sequence=events))
+    return dict(ticks=40, max_pose_error_m=max(t["max_pose_error_m"] for t in trials), trials=trials)
 
 
 def f03(h):
@@ -542,20 +608,23 @@ def f03(h):
     return dict(identical_prefix_ticks=25)
 
 
-def setup_hazard(e, rear_gap):
+def setup_hazard(e, rear_gap, ego_speed=12., rear_speed=12., config=None):
     e.spawn("van", VAN, 27., e.sign * 3.5)
     if rear_gap is not None:
-        # Identical sedans, so their local bounding-box offsets cancel.
-        e.spawn("rear", SEDAN, -rear_gap - 2 * e.ego.bounding_box.extent.x)
-    e.settle(12.)
-    e.policy("contingency")
+        # Identical sedan box offsets cancel. Account for closing during spin-up.
+        closing_speed = rear_speed - ego_speed
+        closing = closing_speed * SPINUP_TICKS * DT
+        e.spawn("rear", SEDAN, -rear_gap - closing - 2 * e.ego.bounding_box.extent.x)
+    e.settle(ego_speed, rear_speed)
+    e.policy("contingency", config=config)
     step, _ = e.observe()
     check(step["front_cues"], "no visible front cue")
-    check(abs(step["ego"]["speed_mps"] - 12.) < .5, "ego launch speed out of range")
+    check(abs(step["ego"]["speed_mps"] - ego_speed) < .5, "ego launch speed out of range")
     if rear_gap is not None:
         tracks = step["visible_rear_tracks"]
         check(len(tracks) == 1 and abs(tracks[0]["gap_m"] - rear_gap) < .5
-              and abs(tracks[0]["speed_mps"] - step["ego"]["speed_mps"]) < .5,
+              and abs(tracks[0]["speed_mps"] - rear_speed) < .5
+              and abs(tracks[0]["speed_mps"] - step["ego"]["speed_mps"] - closing_speed) < .5,
               "follower not visible at specified gap and speed")
     return step
 
@@ -588,35 +657,37 @@ def f04(h):
     return dict(front_prior_score=a["front_prior_score"], rear_min_gap_m=b["rear_min_gap_m"])
 
 
-def crossing(e, distance, present=True):
+def crossing(e, distance, present=True, walker_y=3.5):
     e.spawn("van", VAN, distance - 4.5, e.sign * 3.5)
     if present:
-        return e.spawn("pedestrian", PERSON, distance, e.sign * 3.5)
+        return e.spawn("pedestrian", PERSON, distance, e.sign * walker_y)
 
 
 def f05(h):
     reveal = None
+    launch_tick = 10
     for present in (True, False):
         with h.episode("present" if present else "absent") as e:
-            walker = crossing(e, 29., present)
+            walker = crossing(e, 29., present, walker_y=3.8)
             e.settle()
             e.policy("base")
             for i in range(60 if present else reveal + 1):
                 step, visible = e.observe()
                 if present:
                     check(e.actors["van"].id in visible, "van not visible")
+                    rays = e.run["rays"][-1]
+                    check(rays["frame"] == e.frame and rays["actor_id"] == walker.id
+                          and len(rays["hits"]) == 7, "missing walker silhouette rays")
                     if walker.id in visible:
+                        check(i > launch_tick, "walker visible before walking command took effect")
+                        check(any(p["visible"] and p["label"] == "Pedestrians" for p in rays["hits"]),
+                              "walker reveal lacks a pedestrian return")
                         reveal = i
                         e.run["first_los_frame"] = e.frame
                     else:
-                        rays = e.run["rays"][-1]
-                        if i <= 10:
-                            check(rays["actor_id"] == walker.id and all(p["van_hit"] for p in rays["hits"]),
-                                  "missing positive full-van occlusion proof during stationary hidden prefix")
-                        else:
-                            check(rays["actor_id"] == walker.id and rays["hits"][0]["van_hit"],
-                                  "missing center-torso van occlusion proof before reveal")
-                    if i >= 10:
+                        check(all(p["van_hit"] for p in rays["hits"]),
+                              "missing full-van occlusion proof before reveal at tick %d" % i)
+                    if i >= launch_tick:
                         e.walk()
                 e.drive(step)
                 if present and reveal is not None:
@@ -714,41 +785,87 @@ def measure_pulse(history):
     check([r["tick"] for r in history] == list(range(-40, 30)), "incomplete pulse history")
     check(all(abs(row["ego_brake"] - .65) < 1e-5 for row in history[40:]), "pulse not applied")
     check(history[39]["speed_mps"] > 2., "follower did not reach cruise")
-    check(history[39]["decel_mps2"] <= .5, "follower already braking before pulse")
-    responses = [row for row in history[40:] if row["decel_mps2"] > .5]
-    check(responses and any(row["brake"] > 0. for row in responses), "no measured follower braking")
-    ticks = responses[0]["tick"] + 1
-    return dict(reaction_ticks=ticks, rho_f_est=ticks * DT,
-                b_f_est=max(row["decel_mps2"] for row in responses))
+    check(history[39]["decel_mps2"] <= .5 and history[39]["brake"] == 0.,
+          "follower already braking before pulse")
+    pulse = history[40:]
+    decels = [row["tick"] for row in pulse if row["decel_mps2"] > .5]
+    # Allow one frame of actuation lag. An earlier unbraked coast cannot be
+    # attributed to a later command, even if it produced the largest slowdown.
+    braking = [(i, t) for t in decels for i in (t - 1, t)
+               if i >= 0 and pulse[i]["brake"] > 0.]
+    check(braking, "no measured follower braking")
+    decel, brake = decels[0], braking[0][0]
+    # Row 0 records the first *completed* step after the pulse command.
+    return dict(decel_onset_tick=decel, brake_onset_tick=brake,
+                rho_f_decel_est=(decel + 1) * DT, rho_f_brake_est=(brake + 1) * DT,
+                reaction_ticks=brake + 1, rho_f_est=(brake + 1) * DT,
+                b_f_est=max(pulse[t]["decel_mps2"] for _, t in braking))
+
+
+F08_CONFIG = dict(ego_brake_mps2=6., ego_delay_s=.3, follower_brake_mps2=5., follower_delay_s=1.3)
+F08_EGO_SPEED, F08_REAR_SPEED = 13., 14.
+
+
+def stopping_tail(gap, ve, vf):
+    """Independent F08 check. Both are moving at 2 s and the follower stops last."""
+    be, re = F08_CONFIG["ego_brake_mps2"], F08_CONFIG["ego_delay_s"]
+    bf, rf = F08_CONFIG["follower_brake_mps2"], F08_CONFIG["follower_delay_s"]
+    check(vf > ve and 2. < re + ve / be < rf + vf / bf, "unexpected F08 launch state")
+    at_two = gap + 2. * (ve - vf) - .5 * be * (2. - re)**2 + .5 * bf * (2. - rf)**2
+    minimum = gap + ve * re + ve**2 / (2. * be) - vf * rf - vf**2 / (2. * bf)
+    return dict(gap_at_2s_m=at_two, min_gap_m=minimum, min_time_s=rf + vf / bf)
+
+
+def check_follower(speeds):
+    """Bound actual speed on every post-tick sample, including onset and stop."""
+    delay, decel = F08_CONFIG["follower_delay_s"], F08_CONFIG["follower_brake_mps2"]
+    onset = round(delay / DT)
+    stop = round((delay + F08_REAR_SPEED / decel) / DT)
+    check(len(speeds) >= stop, "missing follower stopping tail")
+    expected = [max(0., F08_REAR_SPEED - decel * max(0., (i + 1) * DT - delay))
+                for i in range(len(speeds))]
+    errors = [abs(v - target) for v, target in zip(speeds, expected)]
+    check(all(error < .5 for error in errors), "follower speed outside tracking bound")
+    brake_tick = next((i for i in range(1, stop) if speeds[i-1] - speeds[i] > .5 * decel * DT), None)
+    check(brake_tick == onset and all(abs(v - F08_REAR_SPEED) < .2 for v in speeds[:onset]),
+          "follower missed delayed braking onset")
+    mean_decel = (speeds[onset - 1] - speeds[stop - 1]) / ((stop - onset) * DT)
+    check(abs(mean_decel - decel) < .25, "follower deceleration outside tracking bound")
+    return dict(follower_brake_tick=brake_tick, follower_mean_decel_mps2=mean_decel,
+                max_speed_error_mps=max(errors),
+                follower_stop_speed_mps=speeds[stop - 1])
 
 
 def f08(h):
     results = {}
-    for gap in (10., 35.):
-        name = "tight" if gap == 10. else "loose"
+    for name, gap in (("tight", 18.), ("loose", 35.)):
         with h.episode(name) as e:
-            step = setup_hazard(e, gap)
+            step = setup_hazard(e, gap, F08_EGO_SPEED, F08_REAR_SPEED, config=F08_CONFIG)
+            track = step["visible_rear_tracks"][0]
+            nominal = stopping_tail(gap, F08_EGO_SPEED, F08_REAR_SPEED)
+            observed = stopping_tail(track["gap_m"], step["ego"]["speed_mps"], track["speed_mps"])
+            tail_valid = observed["min_gap_m"] < 0. if name == "tight" else observed["min_gap_m"] > 2.
+            check(observed["gap_at_2s_m"] > 2. and tail_valid,
+                  "launch does not distinguish the stopping tail in " + name)
             follower = e.actors["rear"]
-            initial_v = speed(follower)
-            braking_at = None
             measured = []
             follower_speed = []
-            # Scripted follower coasts until one second after *executed* ego
-            # braking, then follows a 4 m/s^2 speed ramp through its stop.
+            # Both delays start at the first decision, even if ego vetoes the brake.
+            # The first 26 ticks coast, then each step removes 0.25 m/s.
+            delay = F08_CONFIG["follower_delay_s"]
+            decel = F08_CONFIG["follower_brake_mps2"]
             for i in range(90):
-                if i >= 20 and braking_at is None:
-                    past = e.run["decisions"][i - 20]["receipt"]["u_applied"]
-                    if past["brake"] > 0.:
-                        braking_at = i
-                elapsed = 0 if braking_at is None else (i - braking_at + 1) * DT
-                e.launch(follower, max(0., initial_v - 4. * elapsed))
-                e.drive(step if i == 0 else None)
+                target = max(0., F08_REAR_SPEED - decel * max(0., (i + 1) * DT - delay))
+                e.drive(step if i == 0 else None, target_velocities=[(follower, target)])
                 measured.append(e.gap(follower))
                 follower_speed.append(speed(follower))
             first = e.run["decisions"][0]["receipt"]
-            results[name] = dict(predicted_min_gap_m=first["rear_min_gap_m"],
-                                 measured_min_gap_m=min(measured), follower_brake_tick=braking_at,
-                                 rear_feasible=first["rear_feasible"], applied_brake=first["u_applied"]["brake"])
+            check(math.isclose(first["rear_min_gap_m"], observed["min_gap_m"], abs_tol=1e-6),
+                  "verifier missed the stopping tail in " + name)
+            results[name] = dict(nominal=nominal, observed_launch=observed,
+                                 predicted_min_gap_m=first["rear_min_gap_m"], measured_min_gap_m=min(measured),
+                                 rear_feasible=first["rear_feasible"], applied_brake=first["u_applied"]["brake"],
+                                 **check_follower(follower_speed))
         check(first["rear_feasible"] == (name == "loose"), "incorrect rear decision for " + name)
         if name == "tight":
             check(first["arbitration_reason"] == "rear_gap_reject" and
@@ -757,8 +874,6 @@ def f08(h):
         else:
             check(first["u_applied"]["brake"] > 0. and first["arbitration_reason"] == "preventive_braking",
                   "no preventive braking for loose follower")
-            check(braking_at == 20 and abs(follower_speed[19] - initial_v) < .5
-                  and follower_speed[-1] < .5, "follower did not execute delayed stop")
         check(min(measured) > 0. and not e.run["collisions"], "contact in " + name)
     compare_rear_twins(h.runs)
     return results

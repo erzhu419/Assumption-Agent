@@ -1,8 +1,11 @@
 """Offline Track S integrity checks, including an actual isolated policy process."""
 import ast
+from contextlib import contextmanager
 from dataclasses import asdict
 import importlib.util
+import math
 from pathlib import Path
+import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
@@ -11,6 +14,7 @@ from unittest.mock import Mock, patch
 from hegel_contingency.boundary import displacement, minimum_rear_gap
 from hegel_contingency.collision_log import CollisionLog
 from hegel_contingency.contracts import Command, Observation, Packet, verify_prefix
+from hegel_contingency.guard import ManeuverPhase
 from hegel_contingency.ipc_protocol import (
     SCHEMA_VERSION, WorkerProcessClient, decode_msg, encode_msg, make_packet_digest, make_step,
 )
@@ -103,10 +107,48 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 client.request(reset())
 
+    def test_worker_receives_only_minimal_environment(self):
+        with patch.dict("os.environ", PYTHONPATH="/evaluator", PYTHONHOME="/evaluator",
+                        EVALUATOR_ONLY="private"), \
+                patch("hegel_contingency.ipc_protocol.subprocess.Popen", wraps=subprocess.Popen) as launch:
+            with WorkerProcessClient(sys.executable) as client:
+                self.assertTrue(client.request(reset())["ok"])
+        self.assertEqual(launch.call_args.args[0][1:4], ["-I", "-B", "-u"])
+        env = launch.call_args.kwargs["env"]
+        self.assertNotIn("PYTHONPATH", env)
+        self.assertNotIn("PYTHONHOME", env)
+        self.assertLessEqual(set(env), {"PATH", "SYSTEMROOT"})
+
+    def test_invalid_steps_never_reach_pipe(self):
+        with WorkerProcessClient(sys.executable) as client:
+            client.request(reset())
+            first = client.request(step(1))
+            client.request(dict(cmd="feedback", applied=first["u_selected"]))
+            tampered = step(2)
+            tampered["ego"]["speed_mps"] += 1.
+            bad = [tampered, dict(step(2), hidden_actors=[]), step(1), step(-1),
+                   dict(step(2), decision_ns=100_000_000.),
+                   step(2, side=[dict(gap_m=1., speed_mps=0., hidden=True)])]
+            for capture, arrival in ((-1, 90_000_000), (True, 100_000_000), (1, 90_000_000.),
+                                     (80_000_000, 79_000_000), (1, 100_000_001),
+                                     (1, 50_000_000), (50_000_000, 90_000_000)):
+                msg = step(2)
+                msg["packets"][0].update(capture_ns=capture, arrival_ns=arrival)
+                bad.append(msg)
+            with patch.object(client, "_exchange", wraps=client._exchange) as exchange:
+                for msg in bad:
+                    with self.subTest(msg=msg), self.assertRaises(ValueError):
+                        client.request(msg)
+                exchange.assert_not_called()
+            # A distinct delayed capture arriving after the last decision is valid.
+            delayed = step(2)
+            delayed["packets"][0].update(capture_ns=1, arrival_ns=90_000_000)
+            self.assertTrue(client.request(delayed)["ok"])
+
     def test_subprocess_actual_feedback_reset_and_shutdown(self):
         with WorkerProcessClient(sys.executable, str(WORKER), timeout=10.) as client:
             self.assertEqual(client.request(reset("base"))["schema"], SCHEMA_VERSION)
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(ValueError):
                 client.request(dict(step(), hidden_actors=[]))
             first = client.request(step())
             applied = asdict(Command(0., -.125, .75))
@@ -210,6 +252,50 @@ class TrackSTests(unittest.TestCase):
         self.assertFalse(blocked["rear_feasible"])
         self.assertEqual(blocked["u_selected"], blocked["u_base"])
 
+    def test_persistent_side_obstruction_never_selects_encroaching_steer(self):
+        for sign in (1, -1):
+            for replay_unsafe_feedback in (False, True):
+                server = PolicyWorkerServer()
+                server.handle(reset(defensive_offset_m=.3 * sign))
+                side = [dict(gap_m=1., speed_mps=0., lateral_m=3. * sign)]
+                for i in range(8):
+                    route = [[10., 3. * sign]] if i == 0 else ROUTE
+                    offer = server.handle(step(i, cue=i == 0, route=route, side=side))
+                    selected = offer["u_selected"]
+                    self.assertLessEqual(sign * selected["steer"], 0., (i, offer))
+                    if i == 0:
+                        self.assertEqual(offer["arbitration_reason"], "side_blocked")
+                        self.assertGreater(sign * offer["u_base"]["steer"], 0.)
+                    if i == 1 and replay_unsafe_feedback:
+                        # Reproduce the original actuator history despite the new first veto.
+                        self.assertAlmostEqual(sign * offer["u_base"]["steer"], -.023, places=3)
+                        self.assertAlmostEqual(sign * offer["u_proposed"]["steer"], .171, places=3)
+                        self.assertEqual(offer["arbitration_reason"], "side_blocked")
+                        self.assertEqual(server.executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+                        self.assertEqual(selected, offer["u_base"])
+                    actual = offer["u_base"] if i == 0 and replay_unsafe_feedback else selected
+                    server.handle(dict(cmd="feedback", applied=actual))
+
+    def test_recovery_checks_side_and_rear_without_front_cue_or_offset(self):
+        for tracks, reason in ((dict(side=[dict(gap_m=1., speed_mps=0.)]), "side_blocked"),
+                               (dict(rear=[dict(gap_m=8., speed_mps=12.)]), "rear_gap_reject")):
+            server = PolicyWorkerServer()
+            server.handle(reset())
+            active = server.handle(step(cue=True))
+            server.handle(dict(cmd="feedback", applied=dict(active["u_selected"], steer=.4)))
+            first = server.handle(step(1))
+            self.assertEqual(first["arbitration_reason"], "recovery_handoff")
+            server.handle(dict(cmd="feedback", applied=first["u_selected"]))
+            for i in (2, 3):
+                offer = server.handle(step(i, **tracks))
+                self.assertEqual(server.executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+                self.assertEqual(offer["arbitration_reason"], reason)
+                self.assertEqual(offer["u_selected"], offer["u_base"])
+                server.handle(dict(cmd="feedback", applied=dict(offer["u_selected"], steer=.4)))
+            cleared = server.handle(step(4))
+            self.assertEqual(cleared["arbitration_reason"], "recovery_handoff")
+            self.assertAlmostEqual(cleared["u_selected"]["steer"], .3)
+
     def test_f01_chain_uses_pre_contact_frame_and_distinct_pairs(self):
         evaluator = load_evaluator()
         rear = dict(actor_id=1, other_actor_id=2, frame=5)
@@ -219,9 +305,13 @@ class TrackSTests(unittest.TestCase):
         # Callback arrival order may differ from contact order.
         run = dict(actors=dict(ego=1, rear=2, lead=3), snapshots=snapshots, collisions=[front, rear])
         chain = evaluator.stationary_chain(run)
-        self.assertTrue(chain["would_drop"])
+        self.assertNotIn("would_drop", chain)
+        self.assertTrue(chain["stopped_before_impact"])
+        self.assertEqual(chain["official_filter_outcome"], "unobserved")
         self.assertAlmostEqual(chain["pre_impact_speed_mps"], .03)
-        for bad in (dict(run, snapshots=snapshots[1:]), dict(run, collisions=[rear, rear]),
+        self.assertAlmostEqual(chain["contact_frame_speed_mps"], 3.)
+        for bad in (dict(run, snapshots=snapshots[1:]), dict(run, snapshots=snapshots[:1]),
+                    dict(run, collisions=[rear, rear]),
                     dict(run, collisions=[rear, dict(front, frame=3)])):
             with self.assertRaises(AssertionError):
                 evaluator.stationary_chain(bad)
@@ -250,6 +340,39 @@ class TrackSTests(unittest.TestCase):
             self.assertEqual(tick.receipt.guard_state, "BYPASSED")
             for key in COMMANDS:
                 self.assertEqual(getattr(tick.receipt, key), tick.receipt.u_base)
+
+    def test_f02_reloads_each_paired_seed_and_checks_relative_collision_frames(self):
+        evaluator = load_evaluator()
+
+        def replay(drift):
+            h = evaluator.Harness.__new__(evaluator.Harness)
+            h.world, h.client, h.runs = Mock(), Mock(), []
+            h.world.get_actors.return_value = []
+            h.client.reload_world.return_value = h.world
+
+            def make_episode(harness, run):
+                index = len(harness.runs)
+                origin = 100 * index
+                run["actors"].update(ego=index, other=10 + index)
+                run["collisions"].append(dict(frame=origin + 3 + (drift if index == 4 else 0),
+                                              actor_id=index, other_actor_id=10 + index,
+                                              normal_impulse=(1., 0., 0.)))
+                ep = Mock(run=run)
+                ep.drive.side_effect = lambda: run["decisions"].append(
+                    dict(frame=origin + len(run["decisions"]), observation={}, receipt={}))
+                ep.ego.get_location.side_effect = lambda: SimpleNamespace(
+                    x=len(run["decisions"]), y=0., z=0.)
+                return ep
+
+            with patch.object(evaluator, "Episode", side_effect=make_episode):
+                results = evaluator.f02(h)
+            self.assertEqual([c.args for c in h.client.reload_world.call_args_list], [(True,)] * 4)
+            self.assertEqual([r["seed"] for r in h.runs], [419, 419, 420, 420])
+            self.assertEqual(len(results["trials"]), 2)
+
+        replay(0)
+        with self.assertRaisesRegex(AssertionError, "collision sequence"):
+            replay(1)
 
     def test_f03_prefix_before_suffix_and_terminal_metadata_change(self):
         def run(raw):
@@ -299,6 +422,111 @@ class TrackSTests(unittest.TestCase):
         self.assertEqual(left[:6], right[:6])
         self.assertNotEqual(left[6].receipt.trace_digest, right[6].receipt.trace_digest)
 
+    def test_f05_first_hit_requires_compatible_semantics_and_preserves_raw_none(self):
+        evaluator = load_evaluator()
+
+        class Point(SimpleNamespace):
+            def distance(self, other):
+                return math.dist(evaluator.xyz(self), evaluator.xyz(other))
+
+        def point(x=0., y=0., z=0.):
+            return Point(x=x, y=y, z=z)
+
+        def actor(number, model, x):
+            def translate(p):
+                p.x += x
+            tf = SimpleNamespace(location=point(x), rotation=SimpleNamespace(yaw=0.), transform=translate)
+            box = SimpleNamespace(location=point(), extent=point(.3, .3, 1.))
+            return SimpleNamespace(id=number, type_id=model, bounding_box=box, get_transform=lambda: tf)
+
+        e = evaluator.Episode.__new__(evaluator.Episode)
+        e.api, e.world, e.run, e.frame = SimpleNamespace(Location=Point), Mock(), dict(rays=[]), 12
+        e.ego, walker, van = actor(1, evaluator.SEDAN, 0.), actor(2, evaluator.PERSON, 10.), actor(3, evaluator.VAN, 5.)
+        e.actors = dict(ego=e.ego, pedestrian=walker, van=van)
+
+        def ray(*points):
+            e.world.cast_ray.return_value = [SimpleNamespace(label=s, location=point(x)) for s, x in points]
+            visible = e.sight(walker, True)
+            rays = e.run["rays"][-1]["hits"]
+            self.assertEqual(len(rays), 7)
+            self.assertAlmostEqual(rays[2]["target"][0], 10. + .35 * .3)
+            self.assertEqual(visible, rays[0]["visible"])
+            return rays[0]
+
+        # Geometry alone used to accept a building 20 cm behind the walker.
+        self.assertFalse(ray(("Buildings", 10.2))["visible"])
+        self.assertFalse(ray(("Car", 10.))["visible"])
+        self.assertFalse(ray(("Buildings", 5.))["van_hit"])
+        self.assertFalse(ray()["visible"])
+        for label in ("Car", "Truck", "Bus", "Vehicles"):
+            self.assertTrue(ray((label, 5.))["van_hit"])
+        self.assertFalse(evaluator.inside(walker, point(10., .5)))
+        self.assertTrue(evaluator.inside(van, point(5., .5)))
+        self.assertFalse(evaluator.inside(walker, point(10.46)))
+        self.assertFalse(evaluator.inside(walker, point(10., 0., 1.21)))
+        hit = ray(("Pedestrians", 10.), ("NONE", 2.))
+        self.assertTrue(hit["visible"])
+        self.assertEqual([p["label"] for p in hit["raw_hits"]], ["Pedestrians", "NONE"])
+        self.assertEqual(hit["skipped_none_hits"], hit["raw_hits"][1:])
+        # A NONE hit inside a third-party blocker (van at x=5) must still block visibility.
+        hit = ray(("Pedestrians", 10.), ("NONE", 5.))
+        self.assertFalse(hit["visible"] or hit["van_hit"])
+        self.assertEqual(hit["label"], "NONE")
+        self.assertEqual(hit["skipped_none_hits"], [])
+        # Ego self-collider (x=0.4) and target walker's own UE4 capsule (x=9.9) are skipped
+        # while preserved in raw_hits/skipped_none_hits so genuine Pedestrians mesh hits pass.
+        for x in (.4, 9.9):
+            hit = ray(("Pedestrians", 10.), ("NONE", x))
+            self.assertTrue(hit["visible"])
+            self.assertEqual(len(hit["skipped_none_hits"]), 1)
+        hit = ray(("Truck", 5.), ("NONE", 5.))
+        self.assertTrue(hit["ambiguous"])
+        self.assertFalse(hit["visible"] or hit["van_hit"])
+
+    def test_f05_missing_silhouette_after_tick_ten_or_false_reveal_fails(self):
+        evaluator = load_evaluator()
+
+        @contextmanager
+        def episode(name):
+            actors = {}
+            run = dict(decisions=[], rays=[])
+            h.runs.append(run)
+            e = Mock(run=run, actors=actors, sign=-1, frame=0)
+
+            def spawn(role, model, x, y):
+                if role == "pedestrian":
+                    self.assertEqual(y, -3.8)
+                actors[role] = SimpleNamespace(id=len(actors) + 1)
+                return actors[role]
+
+            def observe():
+                revealed = name == "present" and e.frame == reveal
+                hits = [dict(visible=False, van_hit=True, label="Truck") for _ in range(7)]
+                if e.frame == 11 and missing:
+                    hits[-1].update(van_hit=False, label=None)
+                if revealed:
+                    hits[-1].update(visible=True, van_hit=False, label=label)
+                run["rays"].append(dict(frame=e.frame, actor_id=2, hits=hits))
+                return dict(visible_front_tracks=["walker"] if revealed else []), ({1, 2} if revealed else {1})
+
+            def drive(msg):
+                run["decisions"].append(dict(observation=msg, receipt={}))
+                e.frame += 1
+
+            e.spawn.side_effect, e.observe.side_effect, e.drive.side_effect = spawn, observe, drive
+            yield e
+
+        for reveal, missing, label, error in ((10, False, "Pedestrians", "before walking"),
+                                             (12, True, "Pedestrians", "tick 11"),
+                                             (12, False, "Buildings", "reveal"),
+                                             (12, False, "Pedestrians", None)):
+            h = SimpleNamespace(episode=episode, runs=[])
+            if error:
+                with self.assertRaisesRegex(AssertionError, error):
+                    evaluator.f05(h)
+            else:
+                self.assertEqual(evaluator.f05(h)["identical_prefix_ticks"], 12)
+
     def test_f06_onset_and_visibility_evidence(self):
         verify = load_evaluator().verify_timelines
         fixed = dict(construction_frame=10, origin_frame=40, launch_frame=70, first_los_frame=75,
@@ -326,6 +554,96 @@ class TrackSTests(unittest.TestCase):
         history[39]["decel_mps2"] = 1.
         with self.assertRaises(AssertionError):
             measure(history)
+
+    def test_f07_unbraked_coast_is_not_a_brake_response(self):
+        measure = load_evaluator().measure_pulse
+        history = [dict(tick=i, speed_mps=7., ego_brake=.65 if i >= 0 else 0.,
+                        brake=.4 if i == 5 else 0., decel_mps2=5. if i == 0 else 0.)
+                   for i in range(-40, 30)]
+        # Neither a coasting response nor a brake two frames before decel suffices.
+        history[47]["decel_mps2"] = 3.
+        with self.assertRaisesRegex(AssertionError, "measured follower braking"):
+            measure(history)
+        for t in (5, 6):
+            rows = [dict(r) for r in history]
+            rows[40 + t]["decel_mps2"] = 2.
+            result = measure(rows)
+            self.assertEqual(result["decel_onset_tick"], 0)
+            self.assertEqual(result["brake_onset_tick"], 5)
+            self.assertAlmostEqual(result["rho_f_decel_est"], .05)
+            self.assertAlmostEqual(result["rho_f_brake_est"], .30)
+            self.assertAlmostEqual(result["rho_f_est"], .30)
+            self.assertEqual(result["b_f_est"], 2.)
+
+    def test_f08_fixture_checks_live_config_stopping_tail_and_both_speed_traces(self):
+        evaluator = load_evaluator()
+        config = dict(ego_brake_mps2=6., ego_delay_s=.3, follower_brake_mps2=5., follower_delay_s=1.3)
+
+        @contextmanager
+        def episode(name):
+            # Exercise the fixture and real policy using a deterministic velocity actuator.
+            run = dict(decisions=[], collisions=[])
+            h.runs.append(run)
+            e = evaluator.Episode.__new__(evaluator.Episode)
+            e.run, e.actors, e.sign, e.frame, e.worker_python = run, {}, 1, 0, sys.executable
+            e.api = SimpleNamespace(VehicleControl=SimpleNamespace)
+            e.ego = Mock()
+            e.ego.bounding_box.extent.x = 2.
+            follower = Mock()
+            e.actors["rear"] = follower
+            e.spawn, e.settle, e.gap = Mock(), Mock(), Mock(return_value=10.)
+            gap = 18. if name == "tight" else 35.
+            e.observe = lambda: (step(e.frame, speed_mps=13., cue=True,
+                                      rear=[dict(gap_m=gap, speed_mps=14.)]), set())
+            server = PolicyWorkerServer()
+
+            def request(msg):
+                reply = server.handle(msg)
+                if truncate and msg["cmd"] == "feedback":
+                    reply["rear_min_gap_m"] = 8.555
+                return reply
+
+            def tick(controls, target_velocities):
+                i = e.frame
+                e.frame += 1
+                e.ego.get_control.return_value = controls[0][1]
+                ((actor, target),) = target_velocities
+                self.assertIs(actor, follower)
+                self.assertAlmostEqual(target, max(0., 14. - .25 * max(0, i + 1 - 26)))
+                error = 1. if name == drift_arm and i == 48 else 0.
+                follower.get_velocity.return_value = SimpleNamespace(x=target + error, y=0., z=0.)
+
+            e.tick = tick
+            with patch.object(evaluator, "WorkerProcessClient", return_value=SimpleNamespace(request=request)):
+                yield e
+            self.assertEqual(run["config"], config)
+            e.settle.assert_called_once_with(13., 14.)
+            e.spawn.assert_any_call("rear", evaluator.SEDAN, -gap - .15 - 4.)
+
+        for drift_arm, truncate in ((None, False), ("tight", False), ("loose", False), (None, True)):
+            h = SimpleNamespace(runs=[], episode=episode)
+            if drift_arm or truncate:
+                with self.assertRaisesRegex(AssertionError, "stopping tail" if truncate else "tracking bound"):
+                    evaluator.f08(h)
+                continue
+            result = evaluator.f08(h)
+            for name, extra in (("tight", 0.), ("loose", 17.)):
+                arm = result[name]
+                self.assertAlmostEqual(arm["nominal"]["gap_at_2s_m"], 8.555 + extra)
+                self.assertAlmostEqual(arm["nominal"]["min_time_s"], 4.1)
+                self.assertAlmostEqual(arm["predicted_min_gap_m"], -1.816666666666667 + extra)
+                self.assertEqual(arm["follower_brake_tick"], 26)
+                self.assertAlmostEqual(arm["follower_mean_decel_mps2"], 5.)
+                self.assertAlmostEqual(arm["max_speed_error_mps"], 0.)
+                self.assertEqual(arm["rear_feasible"], name == "loose")
+
+    def test_f08_checks_measured_delay_even_with_small_speed_errors(self):
+        check = load_evaluator().check_follower
+        for onset in (25, 27):
+            # A one-tick skew stays inside the 0.5 m/s speed tolerance.
+            speeds = [max(0., 14. - .25 * max(0, i + 1 - onset)) for i in range(90)]
+            with self.assertRaisesRegex(AssertionError, "braking onset"):
+                check(speeds)
 
     def test_f08_full_horizon_rejection_and_loose_control(self):
         # The 8.555 m at 2 s reference uses the original 18 m gap in test_boundary.py.

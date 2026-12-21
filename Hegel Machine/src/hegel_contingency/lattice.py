@@ -27,6 +27,7 @@ from . import boundary
 
 DELAYS = (0., .25, .5, 1.)
 BASE = "base"
+_SENSOR_PERIOD = .02
 # Treat roundoff at exact contact as contact, and at the required buffer
 # as equality. This does not expand or join the inverse speed components.
 _ROUND_OFF_M = 1.e-10
@@ -266,14 +267,20 @@ def _reveals(scene, p):
     bounded sensor search is unresolved, never evidence of clearance.
     """
     o = scene.obstacle
+    # Compare the actual epoch to the onset so that e.g. .14/.02 just
+    # above seven does not push an on-clock observation back one frame.
+    tick = int(o.t_onset / _SENSOR_PERIOD)
+    if tick * _SENSOR_PERIOD < o.t_onset:
+        tick += 1
     if scene.occluder is None:
-        return np.full(p.dv.shape, o.t_onset, float)
+        t = tick * _SENSOR_PERIOD
+        return np.full(p.dv.shape, t if t <= o.t_clear else inf)
     result = np.full(len(p.dv), inf)
     pending = np.arange(len(result))
     # Keep the common short sightline query small. Later frames are
     # computed only for policies whose rays were blocked in every frame.
     for first in range(0, 1501, 64):
-        t = o.t_onset + np.arange(first, min(first + 64, 1501)) * .02
+        t = np.arange(tick + first, tick + min(first + 64, 1501)) * _SENSOR_PERIOD
         t = t[t <= o.t_clear]
         if not len(t):
             break
@@ -315,13 +322,13 @@ def recompute_reveal_time(scene: SceneGeometry, contract: PreventiveContract = G
     return float(_reveals(scene, _profiles(grid, delays, scene.T, scene.ego.sigma, None))[-1])
 
 
-def _lateral_windows(scene, p):
+def _lateral_windows(scene, p, o):
     """Return policy indices and all closed times of lateral overlap.
 
     Relative lateral velocity is l*30*u²*(1-u)²/L - v_y. Its at most two
     zeros split the quintic into monotone pieces. Retain every component.
     """
-    e, o = scene.ego, scene.obstacle
+    e = scene.ego
     a, b, vy = o.t_onset, o.t_clear, o.v_y
     pad = .5 * e.width + e.pos_margin_y + _ROUND_OFF_M
     lo, hi = o.y_lo - pad, o.y_hi + pad
@@ -392,6 +399,25 @@ def _lateral_windows(scene, p):
     return i, first, last
 
 
+def _front_windows(scene, p):
+    """Closed overlap intervals and padded longitudinal faces for each solid."""
+    pad = .5*scene.ego.length + scene.ego.pos_margin_s
+    o = scene.obstacle
+    i, first, last = _lateral_windows(scene, p, o)
+    faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
+    box = scene.occluder
+    if box is None:
+        return i, first, last, faces
+    # The occluder is already present at t=0, regardless of the target's
+    # occupancy window. Its forbidden speed bands must also enter the union.
+    solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
+    j, entry, departure = _lateral_windows(scene, p, solid)
+    other = np.array([[box.s_lo - pad], [box.s_hi + pad]])
+    faces = np.hstack((faces.repeat(len(i), axis=1), other.repeat(len(j), axis=1)))
+    return (np.concatenate((i, j)), np.concatenate((first, entry)),
+            np.concatenate((last, departure)), faces)
+
+
 def _complement(forbidden):
     """Closed representable speed components. Touching the obstacle is unsafe."""
     allowed = []
@@ -413,14 +439,12 @@ def _backward_front(scene, p, r, x, v):
     [yield threshold at exit, pass threshold at entry] in initial speed.
     The returned components concern front geometry alone, holding r fixed.
     """
-    e, o = scene.ego, scene.obstacle
-    i, first, last = _lateral_windows(scene, p)
+    e = scene.ego
+    i, first, last, distance = _front_windows(scene, p)
     margin = np.full(len(r), inf)
     intervals = [((0., inf),)] * len(r)
     if not len(i):
         return margin, intervals
-    pad = .5*e.length + e.pos_margin_s
-    distance = np.array([[o.s_lo - pad], [o.s_hi + pad]])
     t = np.array([last, first])
     br = e.max_decel
     speed, switch, pos = v[i], r[i], x[i]
@@ -439,11 +463,11 @@ def _backward_front(scene, p, r, x, v):
         cut = np.where(before, e.v0 + (distance-prefix)/np.where(t > 0, t, 1.), cut)
         s = np.where(before, prefix, s)
     # At t=0 the position is independent of speed. Equality counts as contact.
-    cut[0, (last == 0) & (distance[0, 0] <= 0)] = -inf
-    cut[0, (last == 0) & (distance[0, 0] > 0)] = inf
-    cut[1, (first == 0) & (distance[1, 0] >= 0)] = inf
-    cut[1, (first == 0) & (distance[1, 0] < 0)] = -inf
-    clearance = np.maximum(distance[0, 0] - s[0], s[1] - distance[1, 0])
+    cut[0, (last == 0) & (distance[0] <= 0)] = -inf
+    cut[0, (last == 0) & (distance[0] > 0)] = inf
+    cut[1, (first == 0) & (distance[1] >= 0)] = inf
+    cut[1, (first == 0) & (distance[1] < 0)] = -inf
+    clearance = np.maximum(distance[0] - s[0], s[1] - distance[1])
     # A crossing can produce several forbidden bands for one policy.
     np.minimum.at(margin, i, clearance)
     bands = {}
@@ -554,6 +578,36 @@ def _backward_rear(scene, p, r, x, v):
     return worst
 
 
+def _rear_events(scene, p, r, stops, bf, rf, speed):
+    """Find all relative velocity zeros on monotone pieces of each profile."""
+    vf = scene.rear.v_f
+    edges = [p.start, p.start+p.duration, r, stops]
+    for t in (0., scene.T, rf, rf + vf/bf):
+        edges.append(np.full_like(r, t))
+    # During the quintic the relative acceleration is A - peak*16u²(1-u)².
+    # Split at both zeros so adjacent roots cannot hide in a single grid cell.
+    for A in (scene.ego.a0, scene.ego.a0 + bf):
+        if 0 < A < p.peak.max():
+            half = .5 * np.sqrt(1 - np.sqrt(A / np.maximum(p.peak, A)))
+            edges.extend((p.start + (.5-half)*p.duration, p.start + (.5+half)*p.duration))
+    edges = np.sort(np.stack(edges, axis=1), axis=1)
+
+    def relative(t, idx):
+        return speed(t, idx) - np.maximum(0., vf - bf*np.maximum(0., t-rf))
+
+    rel = relative(edges, np.s_[:, None])
+    i, k = np.nonzero(rel[:, :-1] * rel[:, 1:] < 0.)
+    if not len(i):
+        return edges.ravel()
+    lo, hi = edges[i, k], edges[i, k+1]
+    positive = rel[i, k] > 0.
+    for _ in range(42):
+        mid = .5 * (lo+hi)
+        before = (relative(mid, i) > 0.) == positive
+        lo, hi = np.where(before, mid, lo), np.where(before, hi, mid)
+    return np.concatenate((edges.ravel(), hi))
+
+
 def _forward(scene, p, r, dt, max_steps):
     """Integrate speeds on the forward grid, independently of the inverse
     map, the prefix position primitive, and the scalar rear oracle.
@@ -563,27 +617,26 @@ def _forward(scene, p, r, dt, max_steps):
     fraction = np.clip((r-p.start)/p.duration, 0., 1.)
     v = np.maximum(0., e.v0 + e.a0*np.minimum(scene.T, r) - p.dv*_quintic(fraction))
     stops = r + v/br
-    events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset]]
+
+    def speed(t, idx=np.s_[:, None]):
+        u = np.clip((t-p.start[idx])/p.duration[idx], 0., 1.)
+        nominal = e.v0 + e.a0*np.minimum(t, scene.T) - p.dv[idx]*_quintic(u)
+        brake = np.maximum(0., v[idx] - br*(t-r[idx]))
+        return np.where(t < r[idx], nominal, brake)
+
+    i, first, last, distance = _front_windows(scene, p)
+    events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset],
+              first, last[np.isfinite(last)]]
+    if isfinite(o.t_clear):
+        events.append([o.t_clear])
     if rear is not None:
-        events.extend([rf, rf + rear.v_f/bf] for bf, rf in rear.realizations)
-    pad = .5*e.width + e.pos_margin_y
-    # Include exact lateral entry/exit events after preparation, even when
-    # a narrow band sweeps across a stationary ego long after both stops.
-    if o.v_y:
-        for edge in (o.y_lo - pad, o.y_hi + pad):
-            events.append(np.clip(o.t_onset + (e.y0+p.lat-edge)/o.v_y,
-                                  o.t_onset, o.t_clear))
-    end = max(max(a) for a in events)
+        events.extend(_rear_events(scene, p, r, stops, bf, rf, speed)
+                      for bf, rf in rear.realizations)
+    events = np.concatenate(events)
+    end = events.max()
     if end > dt * max_steps:
         return None
-    times = np.unique(np.concatenate([np.arange(0., end, dt), *events,
-                                      [min(o.t_clear, end)]]))
-    start, L, dv = p.start[:, None], p.duration[:, None], p.dv[:, None]
-
-    def speed(t):
-        nominal = e.v0 + e.a0*np.minimum(t, scene.T) - dv*_quintic(np.clip((t-start)/L, 0., 1.))
-        brake = np.maximum(0., v[:, None] - br*(t-r[:, None]))
-        return np.where(t < r[:, None], nominal, brake)
+    times = np.unique(np.concatenate((np.arange(0., end, dt), events)))
 
     # All changes of segment are grid nodes. Three-point Gauss-Legendre
     # integrates each quintic velocity exactly up to floating-point error.
@@ -594,14 +647,28 @@ def _forward(scene, p, r, dt, max_steps):
     s = np.empty((len(r), len(times)))
     s[:, 0] = 0.
     np.cumsum(ds, axis=1, out=s[:, 1:])
-    t = times[None, :]
-    y = e.y0 + p.lat[:, None] * _quintic(np.clip((t-start)/L, 0., 1.))
-    relative = y - o.v_y*(t-o.t_onset)
-    overlap = ((t >= o.t_onset) & (t <= o.t_clear)
-               & (relative >= o.y_lo-pad-_ROUND_OFF_M)
-               & (relative <= o.y_hi+pad+_ROUND_OFF_M))
+    # Check every sample directly, independently of the crossing solver.
+    pad = .5*e.width + e.pos_margin_y
     dx = .5*e.length + e.pos_margin_s
-    front = np.where(overlap, np.maximum(o.s_lo-dx-s, s-o.s_hi-dx), inf).min(axis=1)
+    u = np.clip((times-p.start[:, None])/p.duration[:, None], 0., 1.)
+    y = e.y0 + p.lat[:, None] * _quintic(u)
+    road = (y.min(axis=1) >= e.y_min+pad) & (y.max(axis=1) <= e.y_max-pad)
+
+    def sampled_clearance(box, relative_y, active):
+        overlap = (active & (relative_y >= box.y_lo-pad-_ROUND_OFF_M)
+                   & (relative_y <= box.y_hi+pad+_ROUND_OFF_M))
+        return np.where(overlap, np.maximum(box.s_lo-dx-s, s-box.s_hi-dx), inf).min(axis=1)
+
+    front = sampled_clearance(o, y - o.v_y*(times-o.t_onset),
+                              (times >= o.t_onset) & (times <= o.t_clear))
+    if scene.occluder is not None:
+        front = np.minimum(front, sampled_clearance(scene.occluder, y, True))
+    # Sweep the integrated longitudinal trajectory across each closed
+    # lateral window. Its endpoints are grid nodes even for grazing contact.
+    # Nonnegative speed makes the swept interval exact through both stops.
+    s_first = s[i, np.searchsorted(times, first)]
+    s_last = s[i, np.searchsorted(times, np.minimum(last, end))]
+    np.minimum.at(front, i, np.maximum(distance[0] - s_last, s_first - distance[1]))
     gap = np.full(len(r), inf)
     if rear is not None:
         for bf, rf in rear.realizations:
@@ -610,8 +677,6 @@ def _forward(scene, p, r, dt, max_steps):
             follower[0] = 0.
             np.cumsum(.5*step*(vf[1:]+vf[:-1]), out=follower[1:])
             gap = np.minimum(gap, (rear.gap0 + s - follower).min(axis=1))
-    # Verify lateral containment directly on the forward grid as well.
-    road = (y.min(axis=1) >= e.y_min+pad) & (y.max(axis=1) <= e.y_max-pad)
     return front, gap, road, stops, s[:, np.searchsorted(times, scene.T)]
 
 
@@ -711,8 +776,12 @@ class ParityReport:
     unresolved: tuple[str, ...]
 
     def assert_no_false_safe(self):
-        if self.false_safe or self.unresolved:
-            raise AssertionError(f"false-safe={self.false_safe}, unresolved={self.unresolved}")
+        self.assert_exact_parity()
+
+    def assert_exact_parity(self):
+        if self.false_safe or self.false_unsafe or self.unresolved:
+            raise AssertionError(f"false-safe={self.false_safe}, false-unsafe={self.false_unsafe}, "
+                                 f"unresolved={self.unresolved}")
 
 
 def compare_backward_vs_forward(scene: SceneGeometry, contracts=GRID, delays=DELAYS,

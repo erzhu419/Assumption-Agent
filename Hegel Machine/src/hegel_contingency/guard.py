@@ -185,21 +185,40 @@ class RecoveryStateMachine:
         if type(self.recovery_ticks) is not int or self.recovery_ticks < 1:
             raise ValueError("recovery requires at least one intermediate tick")
 
+    def _next_recovery_ticks(self, guard_state: str, complete: bool) -> int:
+        if self.phase == ManeuverPhase.RECOVERING:
+            return max(0, self._remaining - 1)
+        if self.phase == ManeuverPhase.PHYSICAL_FALLBACK or (
+                self.phase != ManeuverPhase.BASE and (guard_state != "ACTIVE" or complete)):
+            return self.recovery_ticks
+        return 0
+
+    @staticmethod
+    def _ramp(last_applied: Command, base_plan: Command, remaining: int) -> float:
+        return last_applied.steer + (base_plan.steer - last_applied.steer) / (remaining + 1)
+
+    def next_recovery_steer(self, guard_state: str, last_applied: Command, base_plan: Command,
+                            *, complete: bool = False) -> float | None:
+        """Preview the exact ramp for this tick, including re-entry from fallback."""
+        remaining = self._next_recovery_ticks(guard_state, complete)
+        return self._ramp(last_applied, base_plan, remaining) if remaining else None
+
     def step(self, guard_state: str, physical_safe: bool, *, start: bool = False,
              commit: bool = False, complete: bool = False) -> ManeuverPhase:
+        """physical_safe must cover next_recovery_steer whenever it returns a ramp."""
+        remaining = self._next_recovery_ticks(guard_state, complete)
         if physical_safe is not True:
             self.phase = ManeuverPhase.PHYSICAL_FALLBACK
+            self._remaining = 0
+        elif remaining:
+            self.phase = ManeuverPhase.RECOVERING
+            self._remaining = remaining
+        elif self.phase == ManeuverPhase.RECOVERING:
+            self.phase = ManeuverPhase.BASE
             self._remaining = 0
         elif self.phase == ManeuverPhase.BASE:
             if start and guard_state == "ACTIVE":
                 self.phase = ManeuverPhase.PREPARING
-        elif self.phase == ManeuverPhase.RECOVERING:
-            self._remaining -= 1
-            if self._remaining == 0:
-                self.phase = ManeuverPhase.BASE
-        elif self.phase == ManeuverPhase.PHYSICAL_FALLBACK or guard_state != "ACTIVE" or complete:
-            self.phase = ManeuverPhase.RECOVERING
-            self._remaining = self.recovery_ticks
         elif commit:
             self.phase = ManeuverPhase.COMMITTED
         return self.phase
@@ -208,4 +227,4 @@ class RecoveryStateMachine:
         """Linear handoff to a fixed base target, replanned from actual feedback."""
         if self.phase != ManeuverPhase.RECOVERING:
             raise ValueError("steering ramp requires recovery")
-        return last_applied.steer + (base_plan.steer - last_applied.steer) / (self._remaining + 1)
+        return self._ramp(last_applied, base_plan, self._remaining)

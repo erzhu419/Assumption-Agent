@@ -53,13 +53,20 @@ class BinomialTests(unittest.TestCase):
 
 class ExposureTests(unittest.TestCase):
     def test_two_term_bonferroni(self):
-        b = exposure_factorized_harm_bound(500, 20, 2, 0)
+        b = exposure_factorized_harm_bound(500, 20, 2, 0, coupling_guaranteed_by_design=True)
         self.assertEqual(b.term_confidence, .975)
         self.assertAlmostEqual(b.ucb_A, clopper_pearson_upper(20, 500, .975))
         self.assertAlmostEqual(b.ucb_H_given_A, clopper_pearson_upper(2, 20, .975))
         self.assertEqual(b.ucb_coupling_failure, 0.)
         self.assertEqual(b.ucb_harm, b.ucb_A * b.ucb_H_given_A)
         self.assertFalse(b.conditional_harm_unknown)
+
+    def test_structural_guarantee_requires_explicit_consistent_evidence(self):
+        with self.assertRaisesRegex(
+                ValueError, "observed coupling failure contradicts structural coupling guarantee"):
+            exposure_factorized_harm_bound(60, 59, 0, 1, coupling_guaranteed_by_design=True)
+        with self.assertRaises(ValueError):
+            exposure_factorized_harm_bound(60, 60, 0, 0, coupling_guaranteed_by_design="False")
 
     def test_three_terms_and_failure_denominator(self):
         b = exposure_factorized_harm_bound(500, 20, 2, 7, joint_confidence=.97)
@@ -74,7 +81,8 @@ class ExposureTests(unittest.TestCase):
             b = exposure_factorized_harm_bound(n, 0, 0, 0)
             self.assertTrue(b.conditional_harm_unknown)
             self.assertEqual(b.ucb_H_given_A, 1.)
-            self.assertEqual(b.ucb_harm, b.ucb_A)
+            self.assertEqual(b.ucb_coupling_failure, b.ucb_A)
+            self.assertEqual(b.ucb_harm, min(1., 2 * b.ucb_A))
             self.assertGreater(b.ucb_harm, 0.)
         for args in ((5, 1, 2, 0), (5, 3, 1, 3), (0, 0, 0, -1), (3, 1., 0, 0), (0, 0, 0, 0, 1.)):
             with self.assertRaises(ValueError):
@@ -107,6 +115,24 @@ def confirm(rows, seal=SEAL, limits=LIMITS, **kwargs):
 
 
 class ConfirmationTests(unittest.TestCase):
+    def test_zero_observed_failures_still_cost_a_third_bonferroni_term(self):
+        rows = panel(60)
+        default = confirm(rows, max_exposure_harm=.10)
+        guaranteed = confirm(rows, max_exposure_harm=.10, coupling_guaranteed_by_design=True)
+        self.assertEqual(default.failed_gates, ("exposure_harm_ucb",))
+        self.assertTrue(guaranteed.approved, guaranteed.failed_gates)
+        b = default.exposure_bound
+        self.assertEqual(b, exposure_factorized_harm_bound(60, 60, 0, 0))
+        self.assertAlmostEqual(b.term_confidence, 1 - .05 / 3)
+        self.assertAlmostEqual(b.ucb_coupling_failure, 1 - (.05 / 3)**(1 / 60))
+        self.assertAlmostEqual(b.ucb_harm, .131925718)
+        self.assertEqual(guaranteed.exposure_bound.ucb_coupling_failure, 0.)
+        self.assertAlmostEqual(guaranteed.exposure_bound.ucb_harm, .059629492)
+        rows[0] = replace(rows[0], coupling=FAILED)
+        with self.assertRaisesRegex(
+                ValueError, "observed coupling failure contradicts structural coupling guarantee"):
+            confirm(rows, coupling_guaranteed_by_design=True)
+
     def test_complete_paired_panel(self):
         result = confirm(panel())
         self.assertTrue(result.approved, result.failed_gates)
@@ -164,6 +190,8 @@ class ConfirmationTests(unittest.TestCase):
         result = confirm(rows)
         self.assertEqual(result.exposure_bound, exposure_factorized_harm_bound(60, 59, 0, 1))
         self.assertIn("T:observed_harm", result.failed_gates)
+        self.assertEqual(result.regime_reports["T"].delta_m, -1 / 60)
+        self.assertEqual(result.regime_reports["T"].newly_lost, {rows[-1].episode_id})
         # Failures on another regime of an exposed family still count once.
         broken = [replace(e, coupling=FAILED) if e.regime == "N" and e.root_id != "root-0"
                   else e for e in panel()]
@@ -192,16 +220,57 @@ class ConfirmationTests(unittest.TestCase):
 
     def test_regime_retention_cannot_be_masked_by_extreme_wins(self):
         rows = panel()
-        # B5 and the candidate rescue different trials. Compare counts on this panel.
+        # The candidate's two tail rescues are disjoint from B5's three.
         for i in range(5):
             rows[-1-i] = replace(rows[-1-i], parent_safe=False, candidate_safe=i < 2,
                                  b5_rescued=i >= 2, coupling=EXPOSED)
         result = confirm(rows)
-        self.assertEqual(result.b5_retention, 62 / 63)
+        self.assertEqual(result.b5_retention, 60 / 63)
         tail = result.regime_reports["T"]
-        self.assertEqual(tail.b5_rescue_retention, 2 / 3)
+        self.assertEqual(tail.candidate_rescues, 2)
+        self.assertEqual(tail.b5_rescue_retention, 0.)
         self.assertEqual(result.failed_gates, ("T:b5_retention",))
-        self.assertTrue(confirm(rows, min_b5_retention=.65).approved)
+
+    def test_thirty_disjoint_rescues_retain_none_and_cannot_lower_floor(self):
+        rows = panel(60)
+        for i in range(60):
+            rows[i] = replace(rows[i], candidate_safe=i >= 30, b5_rescued=i < 30)
+        result = confirm(rows)
+        extreme = result.regime_reports["E"]
+        self.assertEqual((extreme.candidate_rescues, extreme.b5_rescues), (30, 30))
+        self.assertEqual(extreme.retained_b5_rescues, 0)
+        self.assertEqual(extreme.b5_rescue_retention, 0.)
+        self.assertEqual(result.b5_retention, 0.)
+        self.assertFalse(result.approved)
+        self.assertEqual(result.failed_gates, ("E:b5_retention", "b5_retention"))
+        for threshold in (.65, .699999, 1.01):
+            with self.assertRaises(ValueError):
+                confirm(rows, min_b5_retention=threshold)
+
+    def test_uncoupled_nineteenth_win_cannot_flip_superiority(self):
+        rows = panel(60)
+        for i in range(19, 60):
+            rows[i] = replace(rows[i], candidate_safe=False, b5_rescued=False)
+        verified = confirm(rows)
+        self.assertTrue(verified.approved, verified.failed_gates)
+        self.assertAlmostEqual(verified.regime_reports["E"].delta_lower, .000664, places=6)
+        rows[18] = replace(rows[18], coupling=FAILED)
+        result = confirm(rows)
+        extreme = result.regime_reports["E"]
+        self.assertEqual((extreme.n_episodes, extreme.n_roots), (60, 60))
+        self.assertEqual(extreme.delta_m, 18 / 60)
+        self.assertAlmostEqual(extreme.delta_lower, -.016003, places=6)
+        self.assertNotIn(rows[18].episode_id, extreme.newly_protected)
+        self.assertFalse(result.approved)
+        self.assertEqual(result.failed_gates, ("E:superiority",))
+
+    def test_protected_harm_blocks_both_superiority_and_rescue_credit(self):
+        rows = panel()
+        rows[0] = replace(rows[0], protected_harm=True)
+        extreme = confirm(rows).regime_reports["E"]
+        self.assertEqual(extreme.protected_harm_count, 1)
+        self.assertEqual(extreme.delta_m, 59 / 60)
+        self.assertEqual(extreme.b5_rescue_retention, 59 / 60)
 
     def test_coupling_failures_never_earn_rescue_credit(self):
         rows = panel()

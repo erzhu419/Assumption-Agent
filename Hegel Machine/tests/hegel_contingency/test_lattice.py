@@ -114,8 +114,9 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(verify(away)[0].status, SAFE)
 
     def test_occlusion_changes_reveal_and_feasible_contracts(self):
+        # A -0.4 m shift clears the padded box by 0.05 m after preparation.
         scene = SceneGeometry(KinematicEnvelope(v0=10.), CorridorObstacle(33, 34, -.4, 3, 1),
-                              occluder=OccluderBox(23, 26, .5, 4))
+                              occluder=OccluderBox(23, 26, .65, 4))
         away, straight = GRID[1], GRID[3]
         self.assertEqual(away.delta_v, straight.delta_v)
         earlier = recompute_reveal_time(scene, away)
@@ -128,6 +129,13 @@ class ContractTests(unittest.TestCase):
             self.assertEqual([r.status for r in rows], [UNSAFE, UNSAFE, SAFE])
             self.assertEqual(rows[2].reveal_time, earlier)
             self.assertGreater(rows[2].front_margin, 0.)
+            # Restore the audited 0.10 m overlap and also test exact contact.
+            for edge in (.5, .6):
+                blocked = replace(scene, occluder=replace(scene.occluder, y_lo=edge))
+                row = verify(blocked, (GRID[0], away), (0.,))[1]
+                self.assertEqual(row.status, UNSAFE)
+                self.assertEqual(row.reason, "front")
+                self.assertFalse(any(lo <= scene.ego.v0 <= hi for lo, hi in row.speed_intervals))
         lib = build_nested_delay_library(scene, (GRID[0], straight, away), (0., .5))
         reached = {q for q, _ in lib.pools[0.].values()}
         self.assertIn(away.contract_id, reached)
@@ -147,6 +155,61 @@ class ContractTests(unittest.TestCase):
 
 
 class VerificationTests(unittest.TestCase):
+    def test_lateral_contact_between_samples_and_two_sided_parity(self):
+        scene = SceneGeometry(KinematicEnvelope(), CorridorObstacle(8.77, 10, -.1, .9, 0., 2.))
+        for verify in VERIFIERS:
+            row = verify(scene)[1]
+            self.assertEqual(row.policy_id, "dv0.5/y-0.4/early@0.0")
+            self.assertEqual(row.status, UNSAFE)
+            # The last 20 ms sample inside the band still had +0.04812 m.
+            self.assertAlmostEqual(row.front_margin, -.0305372783)
+        report = compare_backward_vs_forward(scene)
+        self.assertEqual(report.compared, 97)
+        report.assert_exact_parity()
+        for mismatch in ("false_safe", "false_unsafe", "unresolved"):
+            invalid = replace(report, **{mismatch: (row.policy_id,)})
+            with self.assertRaises(AssertionError):
+                invalid.assert_no_false_safe()
+            with self.assertRaises(AssertionError):
+                invalid.assert_exact_parity()
+
+    def test_observation_epoch_independent_of_hidden_onset(self):
+        actor = CorridorObstacle(20.5, 22., -1., 1., .005)
+        for box in (None, OccluderBox(7., 8., 3., 4.)):
+            scene = SceneGeometry(KinematicEnvelope(), actor, occluder=box)
+            self.assertEqual(recompute_reveal_time(scene), .02)
+            for verify in VERIFIERS:
+                row = verify(scene)[0]
+                self.assertEqual(row.reveal_time, .02)
+                self.assertEqual(row.status, UNSAFE)
+                self.assertAlmostEqual(row.front_margin, -.0933333333)
+                unseen = replace(scene, obstacle=replace(actor, t_clear=.019))
+                self.assertEqual(verify(unseen)[0].status, UNKNOWN)
+            on_clock = replace(scene, obstacle=replace(actor, t_onset=.14))
+            self.assertEqual(recompute_reveal_time(on_clock), .14)
+
+    def test_crossing_both_longitudinal_faces_between_samples(self):
+        # A short footprint passes the entire obstacle between onset and
+        # the first observation. Neither endpoint alone is in contact.
+        ego = KinematicEnvelope(v0=40., length=.1, pos_margin_s=0.)
+        actor = CorridorObstacle(.39, .41, -1., 1., .003, t_clear=.02)
+        for verify in VERIFIERS:
+            row = verify(SceneGeometry(ego, actor))[0]
+            self.assertEqual(row.reveal_time, .02)
+            self.assertEqual(row.reason, "front")
+
+    def test_inter_sample_rear_minima_in_preparation_and_emergency_braking(self):
+        # Both cases cross the padded buffer only between 20 ms samples.
+        prefix = replace(ACTIVE, rear=replace(ACTIVE.rear, gap0=3.68415))
+        braking = SceneGeometry(KinematicEnvelope(v0=10., max_decel=4.),
+                                CorridorObstacle(30., 35., -1., 1.),
+                                RearFollowerState(2.786215, 11., 8., .4075))
+        for verify in VERIFIERS:
+            for scene, index, gap in ((prefix, 2, 2.09993405425), (braking, 0, 2.09999)):
+                row = verify(scene)[index]
+                self.assertEqual(row.reason, "rear")
+                self.assertAlmostEqual(row.rear_gap, gap, places=9)
+
     def test_delayed_rear_impact_and_ensemble(self):
         ego = KinematicEnvelope(pos_margin_s=0.)
         # Exactly 20 m of longitudinal room after accounting for ego length.
@@ -395,6 +458,22 @@ class FrontierTests(unittest.TestCase):
             evaluate_trigger("G6", x, delay_s=.3)
         with self.assertRaises(ValueError):
             evaluate_trigger("G7", x)
+
+    def test_decimal_ties_do_not_activate_strict_gain_thresholds(self):
+        wait = {"wait": ("b", .85)}
+        lib = fixture({"now": ("a", .90), **wait}, wait)
+        x = TriggerInputs(1., 1., lib, True)
+        self.assertGreater(.90 - .85, .05)
+        for arm in ("G5", "G6"):
+            decision = evaluate_trigger(arm, x)
+            self.assertEqual(decision.vop_d, .90 - .85)
+            self.assertFalse(decision.activate)
+            self.assertTrue(evaluate_trigger(arm, x, TriggerThresholds(gamma_d=.05-2e-12)).activate)
+        lower = TriggerThresholds(gamma_d=.04)
+        tied_base = replace(x, nested_library=replace(lib, base_utility=.85))
+        self.assertEqual(evaluate_trigger("G6", tied_base, lower).reason, "insufficient_base_gain")
+        tied_error = replace(x, utility_error_eps=.025)
+        self.assertEqual(evaluate_trigger("G6", tied_error, lower).reason, "utility_error_bound")
 
 
 if __name__ == "__main__":

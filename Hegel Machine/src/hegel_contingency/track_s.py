@@ -56,8 +56,8 @@ class TrackSObservation(Observation):
     front_cues: tuple[dict, ...]
 
     @classmethod
-    def from_step(cls, message: dict) -> TrackSObservation:
-        validate_step(message)
+    def from_step(cls, message: dict, *, last_ns: int = -1, seen=()) -> TrackSObservation:
+        validate_step(message, last_ns=last_ns, seen=seen)
         return cls(
             message["decision_ns"], tuple(Packet(**p) for p in message["packets"]),
             dict(message["ego"]), tuple(map(dict, message["visible_front_tracks"])),
@@ -199,6 +199,13 @@ class TrackSContingencyExecutor(ContingencyExecutor):
             t["gap_m"], ego, (t["speed_mps"], c.follower_brake_mps2, c.follower_delay_s)
         )[0] for t in obs.visible_rear_tracks), default=None)
 
+    @staticmethod
+    def _side_clear(obs: TrackSObservation, steer: float) -> bool:
+        # Local y and steering are positive to the right. An unlocalized side
+        # track offers no evidence that either steering direction is clear.
+        return steer == 0. or all(steer * t.get("lateral_m", 0.) < 0.
+                                  for t in obs.visible_side_tracks)
+
     def evaluate(self, observation: Observation, base_plan: Command, *,
                  controller_memory_digest: str | None = None) -> CommandReceipt:
         state = {"schema": SCHEMA_VERSION, "observation": asdict(observation),
@@ -219,24 +226,26 @@ class TrackSContingencyExecutor(ContingencyExecutor):
         proposed = selected = base_plan
         reason = "base"
         offset = self.config.defensive_offset_m
-        if active:
+        ramp = self.machine.next_recovery_steer(guard, self.last_applied, base_plan)
+        if ramp is not None:
+            proposed = replace(base_plan, steer=ramp)
+        elif active and self.machine.phase != ManeuverPhase.RECOVERING:
             steer = base_plan.steer
             if offset:
                 steer = _clip(steer + (_pursuit(obs, offset) - _pursuit(obs)))
             proposed = Command(0., steer, 1.)
-        gap = self._rear_gap(obs) if active else None
+        gap = self._rear_gap(obs) if active or ramp is not None else None
         self.rear_min_gap_m = gap
         self.rear_feasible = gap is None or gap >= self.config.rear_buffer_m
-        shifting = offset and (active or holding or self.machine.phase == ManeuverPhase.RECOVERING)
-        side_clear = not (shifting and obs.visible_side_tracks)
+        side_clear = self._side_clear(obs, proposed.steer)
         phase = self.machine.step(guard, self.rear_feasible and side_clear,
                                   start=active, commit=active)
         if phase == ManeuverPhase.PHYSICAL_FALLBACK:
             reason = "rear_gap_reject" if not self.rear_feasible else "side_blocked"
+            if not self._side_clear(obs, base_plan.steer):
+                selected = replace(base_plan, steer=0.)
         elif phase == ManeuverPhase.RECOVERING:
-            reason = "recovery_handoff"
-            steer = self.machine.recovery_steer(self.last_applied, base_plan)
-            selected = replace(base_plan, steer=steer)
+            reason, selected = "recovery_handoff", proposed
         elif phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED):
             reason, selected = "preventive_braking", proposed
         state.update(front_prior_score=score, rear_min_gap_m=gap, rear_feasible=self.rear_feasible,
@@ -288,17 +297,11 @@ class PolicyWorkerServer:
         if cmd == "step":
             if self.pending is not None:
                 raise ValueError("missing applied feedback")
-            obs = TrackSObservation.from_step(message)
-            keys = {(p.sensor, p.capture_ns) for p in obs.packets}
-            if len(keys) != len(obs.packets) or keys & self._seen:
-                raise ValueError("duplicate sensor capture")
-            if obs.decision_ns <= self._last_ns or any(
-                    p.arrival_ns <= self._last_ns for p in obs.packets):
-                raise ValueError("non-increasing decision or stale arrival")
+            obs = TrackSObservation.from_step(message, last_ns=self._last_ns, seen=self._seen)
             base = self.planner.propose(obs)
             self.pending = self.executor.evaluate(
                 obs, base, controller_memory_digest=self.planner.controller_memory_digest)
-            self._seen.update(keys)
+            self._seen.update((p.sensor, p.capture_ns) for p in obs.packets)
             self._last_ns = obs.decision_ns
             return self._response(self.pending)
         if cmd == "feedback" and set(message) == {"cmd", "applied"}:

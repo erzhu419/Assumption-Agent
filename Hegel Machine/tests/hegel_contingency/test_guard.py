@@ -130,12 +130,31 @@ class RecoveryTests(unittest.TestCase):
                 machine.step("ACTIVE", True, commit=committed)
                 applied = replace(base, steer=1.)
                 for state, expected in ((lost, .75), ("ACTIVE", .5), ("OUT", .25)):
+                    self.assertEqual(machine.next_recovery_steer(state, applied, base), expected)
                     phase = machine.step(state, True, start=True, commit=True)
                     self.assertEqual(phase, ManeuverPhase.RECOVERING)
                     steer = machine.recovery_steer(applied, base)
                     self.assertEqual(steer, expected)
                     applied = replace(applied, steer=steer)
+                self.assertIsNone(machine.next_recovery_steer("OUT", applied, base))
                 self.assertEqual(machine.step("OUT", True), ManeuverPhase.BASE)
+
+    def test_veto_preview_on_fallback_reentry_and_in_progress(self):
+        machine = RecoveryStateMachine()
+        base = Command(0., -.023, 0.)
+        applied = Command(0., .235, 0.)
+        machine.step("ACTIVE", False, start=True)
+        for _ in range(3):
+            ramp = machine.next_recovery_steer("OUT", applied, base)
+            self.assertAlmostEqual(ramp, .1705)
+            self.assertEqual(machine.step("OUT", physical_safe=ramp <= 0.),
+                             ManeuverPhase.PHYSICAL_FALLBACK)
+        self.assertEqual(machine.step("OUT", True), ManeuverPhase.RECOVERING)
+        self.assertEqual(machine.recovery_steer(applied, base), ramp)
+        next_ramp = machine.next_recovery_steer("OUT", replace(applied, steer=ramp), base)
+        self.assertAlmostEqual(next_ramp, .106)
+        self.assertEqual(machine.step("OUT", physical_safe=next_ramp <= 0.),
+                         ManeuverPhase.PHYSICAL_FALLBACK)
 
     def test_unsafe_preempts_every_phase_even_inside_support(self):
         for initial in ManeuverPhase:

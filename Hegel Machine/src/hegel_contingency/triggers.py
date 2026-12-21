@@ -15,6 +15,8 @@ from .lattice import NestedPolicyLibrary
 
 
 ARMS = ("G0", "G1", "G2", "G3", "G4", "G5", "G6")
+# Gains are differences of bounded utilities. Treat roundoff as a tie.
+_TIE_EPS = 1e-12
 
 
 def _check(name: str, value: float, upper: float = 1.) -> None:
@@ -133,18 +135,18 @@ def _decide(arm: str, x: TriggerInputs, g: TriggerThresholds, delay_s: float,
         activate = score >= g.gamma_g4
     elif arm == "G5":
         score = v.vop_d
-        activate = score > g.gamma_d
+        activate = score > g.gamma_d + _TIE_EPS
     else:  # G6
         score = v.vop_d
         if not x.guard_active:
             reason = "guard_inactive"
-        elif v.vop_b0 <= g.gamma_b:
+        elif v.vop_b0 <= g.gamma_b + _TIE_EPS:
             reason = "insufficient_base_gain"
-        elif score <= g.gamma_d:
+        elif score <= g.gamma_d + _TIE_EPS:
             reason = "insufficient_delay_gain"
-        elif score <= 2 * x.utility_error_eps:
+        elif score <= 2 * x.utility_error_eps + _TIE_EPS:
             reason = "utility_error_bound"
-        elif x.j0_lo is not None and x.j0_lo <= x.jd_hi + g.delta:
+        elif x.j0_lo is not None and x.j0_lo <= x.jd_hi + g.delta + _TIE_EPS:
             reason = "confidence_bounds"
         activate = not reason
 

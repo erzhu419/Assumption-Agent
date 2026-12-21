@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 
@@ -87,11 +88,14 @@ def _fields(obj, required, optional=()):
         raise ValueError("missing or undeclared wire field")
 
 
-def validate_step(step):
-    """Allowlist nested features and bind packet hashes. Worker validates time via Observation."""
+def validate_step(step, *, last_ns=-1, seen=()):
+    """Check causal arrivals and packet-bound features on both sides of the pipe."""
     _fields(step, ("cmd", "decision_ns", "ego") + _LISTS)
     if step["cmd"] != "step" or any(type(step[key]) is not list for key in _LISTS):
         raise ValueError("invalid step")
+    decision = step["decision_ns"]
+    if type(decision) is not int or decision <= last_ns:
+        raise ValueError("expected increasing nonnegative integer decision time")
     ego = step["ego"]
     _fields(ego, _EGO)
     for key, value in ego.items():
@@ -120,8 +124,15 @@ def validate_step(step):
     for packet in step["packets"]:
         _fields(packet, ("sensor", "capture_ns", "arrival_ns", "digest"))
         sensor = packet["sensor"]
-        if sensor not in channels or packet["digest"] != make_packet_digest(channels.pop(sensor)):
+        if (type(sensor) is not str or sensor not in channels
+                or packet["digest"] != make_packet_digest(channels.pop(sensor))):
             raise ValueError("unexpected packet or payload digest mismatch")
+        capture, arrival = packet["capture_ns"], packet["arrival_ns"]
+        if (type(capture) is not int or type(arrival) is not int
+                or not 0 <= capture <= arrival <= decision or arrival <= last_ns):
+            raise ValueError("noncausal packet or stale arrival")
+        if (sensor, capture) in seen:
+            raise ValueError("duplicate sensor capture")
     if channels:
         raise ValueError("missing observation packet")
 
@@ -136,10 +147,13 @@ class WorkerProcessClient:
             worker_script = (Path(__file__).resolve().parents[2] / "scripts" /
                              "hegel_contingency" / "track_s_worker.py")
         self.timeout = timeout
-        # -I discards the evaluator's PYTHONPATH (including any CARLA egg).
+        self._seen = set()
+        self._last_ns = -1
+        # -I ignores Python settings at startup but leaves them readable via os.environ.
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
         self.process = subprocess.Popen(
             [str(worker_python), "-I", "-B", "-u", str(worker_script)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env)
         self._io = ThreadPoolExecutor(max_workers=1)
         self._closed = False
 
@@ -157,6 +171,8 @@ class WorkerProcessClient:
         limit = self.timeout if timeout is None else _number(timeout)
         if limit <= 0:
             raise ValueError("expected positive timeout")
+        if type(message) is dict and message.get("cmd") == "step":
+            validate_step(message, last_ns=self._last_ns, seen=self._seen)
         # The deadline covers blocked writes as well as incomplete JSON lines.
         future = self._io.submit(self._exchange, encode_msg(message))
         try:
@@ -169,7 +185,14 @@ class WorkerProcessClient:
             raise
         if reply.get("ok") is not True:
             raise RuntimeError(reply.get("error", "worker rejected message"))
-        if message["cmd"] == "shutdown":
+        # Never advance the local clock for a rejected request.
+        if message["cmd"] == "reset":
+            self._seen.clear()
+            self._last_ns = -1
+        elif message["cmd"] == "step":
+            self._seen.update((p["sensor"], p["capture_ns"]) for p in message["packets"])
+            self._last_ns = message["decision_ns"]
+        elif message["cmd"] == "shutdown":
             self._finish()
         return reply
 
