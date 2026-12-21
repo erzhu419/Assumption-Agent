@@ -6,26 +6,137 @@ Call apply_feedback once after arbitration. The adapter owns PID and control
 history updates, including those on the wrapped agent. Model inference and
 evaluator logging stay outside this boundary.
 """
-from __future__ import annotations
-
 from collections import deque
-from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from numbers import Integral
+import re
+import sys
 from types import SimpleNamespace
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .contracts import Command, Observation, first_applied_divergence
-from .lattice import PreventiveContract
-from .receipts import (CommandReceipt, PlannerAdapter, TickReceipt, canonical_digest,
-                       verify_disabled_noop)
+try:
+    from .contracts import Command, Observation, first_applied_divergence
+    from .lattice import PreventiveContract
+    from .receipts import (CommandReceipt, PlannerAdapter, TickReceipt, canonical_digest,
+                           verify_disabled_noop)
+except (TypeError, SyntaxError):
+    # Bench2DriveZoo runs on Python 3.8. The offline contracts require slotted
+    # dataclasses. Never hide an import failure on their supported runtime.
+    if sys.version_info >= (3, 10):
+        raise
+
+    from hashlib import sha256
+    import json
+    from math import isfinite
+    from typing import Protocol, runtime_checkable
+
+    @dataclass(frozen=True)
+    class Command:
+        throttle: float
+        steer: float
+        brake: float
+        hand_brake: bool = False
+        reverse: bool = False
+        manual_gear_shift: bool = False
+        gear: int = 0
+
+        def __post_init__(self):
+            for value, low in ((self.throttle, 0), (self.steer, -1), (self.brake, 0)):
+                if type(value) not in (int, float) or not low <= value <= 1:
+                    raise ValueError("invalid normalized control")
+            flags = (self.hand_brake, self.reverse, self.manual_gear_shift)
+            if type(self.gear) is not int or any(type(flag) is not bool for flag in flags):
+                raise ValueError("invalid discrete control")
+
+    @dataclass(frozen=True)
+    class PreventiveContract:
+        contract_id: str
+        delta_v: float
+        lateral: float
+        duration_fraction: float
+
+        def __post_init__(self):
+            if not all(isfinite(x) for x in (self.delta_v, self.lateral, self.duration_fraction)):
+                raise ValueError("nonfinite physical input")
+            if (not self.contract_id or self.delta_v < 0 or not 0 < self.duration_fraction <= 1
+                    or (self.contract_id == "base" and (self.delta_v or self.lateral))):
+                raise ValueError("invalid preventive contract")
+
+    def _canonical(value):
+        # Match receipts.py byte for byte, including signed zero and tagged arrays.
+        if type(value) is float:
+            if not isfinite(value):
+                raise ValueError("nonfinite trace value")
+            return ["float64", value.hex()]
+        if isinstance(value, Mapping):
+            if any(type(k) is not str for k in value):
+                raise TypeError("trace keys must be strings")
+            return {k: _canonical(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return ["array", [_canonical(v) for v in value]]
+        if value is None or type(value) in (str, bool, int):
+            return value
+        raise TypeError("expected JSON-compatible trace data")
+
+    def canonical_digest(value: object) -> str:
+        data = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return sha256(data.encode("utf-8")).hexdigest()
+
+    @dataclass(frozen=True)
+    class CommandReceipt:
+        u_base: Command
+        u_proposed: Command
+        u_selected: Command
+        u_applied: Command
+        arbitration_reason: str
+        guard_state: str
+        trace_digest: str
+
+        def __post_init__(self):
+            commands = (self.u_base, self.u_proposed, self.u_selected, self.u_applied)
+            if any(type(c) is not Command for c in commands):
+                raise TypeError("expected four command records")
+            if type(self.arbitration_reason) is not str or not self.arbitration_reason.strip():
+                raise ValueError("missing arbitration reason")
+            if self.guard_state not in ("ACTIVE", "GRAY", "OUT", "BYPASSED"):
+                raise ValueError("unknown guard state")
+            if (type(self.trace_digest) is not str
+                    or not re.fullmatch("[0-9a-f]{64}", self.trace_digest)):
+                raise ValueError("expected a lowercase SHA-256 digest")
+
+        @classmethod
+        def create(cls, u_base, u_proposed, u_selected, u_applied, arbitration_reason,
+                   guard_state, *, causal_state=None):
+            digest = canonical_digest({
+                "schema": "command/1", "u_base": asdict(u_base), "u_proposed": asdict(u_proposed),
+                "u_selected": asdict(u_selected), "u_applied": asdict(u_applied),
+                "arbitration_reason": arbitration_reason, "guard_state": guard_state,
+                "causal_state": causal_state,
+            })
+            return cls(u_base, u_proposed, u_selected, u_applied, arbitration_reason, guard_state,
+                       digest)
+
+        def verify_trace(self, *, causal_state=None) -> None:
+            expected = self.create(self.u_base, self.u_proposed, self.u_selected, self.u_applied,
+                                   self.arbitration_reason, self.guard_state,
+                                   causal_state=causal_state)
+            if self.trace_digest != expected.trace_digest:
+                raise AssertionError("command path or causal state differs from trace digest")
+
+    @runtime_checkable
+    class PlannerAdapter(Protocol):
+        def propose(self, observation: Mapping) -> Command: ...
+        def apply_feedback(self, applied_control: Command) -> None: ...
+        def reset(self, episode_id: str) -> None: ...
 
 
 VAD_DT = 0.5
 VAD_WAYPOINT_TIMES = tuple(i * VAD_DT for i in range(1, 7))
 _HISTORY = 10
+_MAX_THROTTLE = .75
 _ZERO = Command(0., 0., 0.)
 _SENSORS = frozenset({
     "CAM_FRONT", "CAM_FRONT_LEFT", "CAM_FRONT_RIGHT",
@@ -33,6 +144,9 @@ _SENSORS = frozenset({
 })
 _PID_INPUTS = frozenset({"SPEED", "command_near", "local_command_xy",
                          "timestamp_ns", "ego_fut_preds"})
+_OBS_FIELDS = _PID_INPUTS.union(_SENSORS)
+_VETO_WORDS = frozenset({"reject", "rejected", "rejection", "blocked", "fallback",
+                         "override", "overridden", "veto", "vetoed"})
 
 
 def _numeric(value, shape=None):
@@ -82,13 +196,9 @@ def select_vad_trajectory(ego_fut_preds, near_command: int) -> np.ndarray:
     """Accumulate the six displacement sequences before choosing a route."""
     index = select_vad_command_index(near_command)
     steps = _numeric(ego_fut_preds, (6, 6, 2))
-    if np.any(steps[..., 1] < 0):
-        raise ValueError("negative forward displacement")
     with np.errstate(over="ignore", invalid="ignore"):
-        plans = np.cumsum(_floating(steps), axis=1)
-    if not np.isfinite(plans).all():
-        raise ValueError("nonfinite cumulative predictions")
-    return _waypoints(plans[index])
+        selected_traj = np.cumsum(_floating(steps), axis=1)[index]
+    return _waypoints(selected_traj)
 
 
 def vad_desired_speed(waypoints):
@@ -105,7 +215,7 @@ def _desired_speed(wp):
     return speed
 
 
-def modulate_vad_trajectory(selected_traj, contract: PreventiveContract | None = None, *,
+def modulate_vad_trajectory(selected_traj, contract: Optional[PreventiveContract] = None, *,
                             delta_v=None, lateral=None, duration_fraction=None) -> np.ndarray:
     """Apply a speed reduction (m/s) and rightward offset (m) before PID.
 
@@ -171,7 +281,7 @@ class VadPIDController:
 
     def __init__(self, turn_KP=.75, turn_KI=.75, turn_KD=.3, turn_n=40,
                  speed_KP=5., speed_KI=.5, speed_KD=1., speed_n=40,
-                 max_throttle=.75, brake_speed=.4, brake_ratio=1.1, clip_delta=.25,
+                 max_throttle=_MAX_THROTTLE, brake_speed=.4, brake_ratio=1.1, clip_delta=.25,
                  aim_dist=4., angle_thresh=.3, dist_thresh=10):
         self.turn_controller = _PID(turn_KP, turn_KI, turn_KD, turn_n)
         self.speed_controller = _PID(speed_KP, speed_KI, speed_KD, speed_n)
@@ -220,7 +330,7 @@ def postprocess_vad_control(steer, throttle, brake) -> Command:
     """VadAgent.run_step resolves the brake deadband and conflict before clipping."""
     if brake < .05 or throttle > brake:
         brake = 0.
-    return Command(float(np.clip(float(throttle), 0., .75)),
+    return Command(float(np.clip(float(throttle), 0., _MAX_THROTTLE)),
                    float(np.clip(float(steer), -1., 1.)),
                    float(np.clip(float(brake), 0., 1.)))
 
@@ -241,7 +351,7 @@ def validate_vad_observation(obs: Mapping):
     mapping is the speedometer's {"speed": scalar}. This also excludes hidden
     keys in sequences, object arrays, structured dtypes and extra metadata.
     """
-    if not isinstance(obs, Mapping) or not _PID_INPUTS <= obs.keys() <= _PID_INPUTS | _SENSORS:
+    if not isinstance(obs, Mapping) or not _PID_INPUTS <= obs.keys() <= _OBS_FIELDS:
         raise ValueError("missing or undeclared VAD observation field")
     timestamp = obs["timestamp_ns"]
     if not isinstance(timestamp, Integral) or isinstance(timestamp, bool) or timestamp < 0:
@@ -284,11 +394,35 @@ def _window_state(pid):
     return [(np.asarray(v).dtype.str, float(v)) for v in pid._window]
 
 
-@dataclass(frozen=True, slots=True)
+_PIDState = Tuple[Tuple[Sequence[Any], float, float], ...]
+
+
+def _pid_state(controller) -> _PIDState:
+    # Preserve NumPy scalar dtypes and both extrema without retaining the model.
+    return tuple((tuple(pid._window), pid._max, pid._min)
+                 for pid in (controller.turn_controller, controller.speed_controller))
+
+
+def _vetoed(reason: str, active: bool) -> bool:
+    code = reason.strip().lower()
+    if code in ("base", "base_pass_through"):
+        return active
+    # Match arbitration codes such as rear_gap_reject and side_blocked by
+    # whole words so that side_unblocked and no_override remain unambiguous.
+    words = re.findall("[a-z]+", code)
+    return any(word in _VETO_WORDS and (i == 0 or words[i - 1] not in ("no", "not"))
+               for i, word in enumerate(words))
+
+
+@dataclass(frozen=True)
 class _Proposal:
+    timestamp_ns: int
     u_base: Command
     u_proposed: Command
-    pid_after: object
+    pre_step_pid_state: _PIDState
+    base_pid_state_after: _PIDState
+    proposed_pid_state_after: _PIDState
+    base_saturated: bool
     active: bool
     decision_digest: str
 
@@ -309,8 +443,9 @@ class VadContingencyAdapter(PlannerAdapter):
             agent = SimpleNamespace(pidcontroller=VadPIDController(), prev_control=_ZERO,
                                     prev_control_cache=[])
         self.agent = agent
-        self._pending: _Proposal | None = None
-        self.last_receipt: CommandReceipt | None = None
+        self._pending: Optional[_Proposal] = None
+        self._last_timestamp_ns = -1
+        self.last_receipt: Optional[CommandReceipt] = None
         self.last_causal_state = None
 
     @property
@@ -339,7 +474,11 @@ class VadContingencyAdapter(PlannerAdapter):
 
     @property
     def controller_memory_digest(self) -> str:
+        return self._memory_digest(self._last_timestamp_ns)
+
+    def _memory_digest(self, timestamp_ns: int) -> str:
         return canonical_digest({
+            "last_timestamp_ns": timestamp_ns,
             "turn": _window_state(self.pidcontroller.turn_controller),
             "speed": _window_state(self.pidcontroller.speed_controller),
             "prev_control": asdict(_command(self.prev_control)),
@@ -356,81 +495,114 @@ class VadContingencyAdapter(PlannerAdapter):
         self.agent.prev_control = _native_control(self.prev_control, _ZERO)
         self.prev_control_cache.clear()
         self._pending = self.last_receipt = self.last_causal_state = None
+        self._last_timestamp_ns = -1
 
     def _predict(self, wp, speed, target):
         # Clone only the tiny controller. The wrapped model stays on its device.
         pid = deepcopy(self.pidcontroller)
         steer, throttle, brake, _ = pid.control_pid(wp, speed, target)
         command = postprocess_vad_control(steer, throttle, brake)
-        # Native setters may round to float32 before execution.
-        return _command(_native_control(self.prev_control, command)), pid
+        # Native float32 setters can round a controller's throttle limit down.
+        limit = min(_MAX_THROTTLE, getattr(pid, "max_throttle", _MAX_THROTTLE))
+        native = _command(_native_control(self.prev_control, command))
+        return native, _pid_state(pid), max(command.throttle, native.throttle) >= limit
 
-    def propose(self, obs, contract: PreventiveContract | None = None) -> Command:
+    def propose(self, obs, contract: Optional[PreventiveContract] = None) -> Command:
         if self._pending is not None:
             raise ValueError("missing applied feedback")
         wp, speed, target = validate_vad_observation(obs)
+        timestamp_ns = int(obs["timestamp_ns"])
+        if timestamp_ns <= self._last_timestamp_ns:
+            raise ValueError("nonmonotone timestamp_ns")
         if self.mode != "contingency":
             contract = None
         if contract is not None and not isinstance(contract, PreventiveContract):
             raise ValueError("expected a PreventiveContract")
-        base, pid_after = self._predict(wp, speed, target)
-        proposed, plan = base, wp
+        pre_step = _pid_state(self.pidcontroller)
+        base, base_after, base_saturated = self._predict(wp, speed, target)
+        proposed, proposed_after, plan = base, base_after, wp
         active = contract is not None and (contract.delta_v != 0 or contract.lateral != 0)
         if active:
             plan = modulate_vad_trajectory(wp, contract)
-            proposed, pid_after = self._predict(plan, speed, target)
+            proposed, proposed_after, _ = self._predict(plan, speed, target)
         decision = canonical_digest({
-            "timestamp_ns": int(obs["timestamp_ns"]), "command_near": int(obs["command_near"]),
+            "timestamp_ns": timestamp_ns, "command_near": int(obs["command_near"]),
             "speed": float(speed), "local_command_xy": target.tolist(),
             "selected_traj": wp.tolist(), "pid_traj": plan.tolist(),
             "ego_lcf_feat_8": self.ego_lcf_feat_8, "memory_before": self.controller_memory_digest,
             "contract": (contract.contract_id, float(contract.delta_v), float(contract.lateral),
                          float(contract.duration_fraction)) if active else None,
         })
-        self._pending = _Proposal(base, proposed, pid_after, active, decision)
+        self._pending = _Proposal(
+            timestamp_ns=timestamp_ns, u_base=base, u_proposed=proposed,
+            pre_step_pid_state=pre_step, base_pid_state_after=base_after,
+            proposed_pid_state_after=proposed_after, base_saturated=base_saturated,
+            active=active, decision_digest=decision)
         return proposed
 
-    def apply_feedback(self, u_applied, *, u_selected: Command | None = None,
-                       arbitration_reason: str | None = None) -> CommandReceipt:
-        """Record a Command or the wrapped agent's native executed VehicleControl."""
+    def apply_feedback(self, applied_control=None, *, u_selected: Optional[Command] = None,
+                       arbitration_reason: Optional[str] = None,
+                       used_proposed: Optional[bool] = None, u_applied=None) -> CommandReceipt:
+        """Record the executed control, accepting the original u_applied keyword.
+
+        Set used_proposed=False for a veto even if clipping made the commands
+        identical. An explicit rejection reason always takes precedence.
+        """
         pending = self._pending
+        if applied_control is not None:
+            if u_applied is not None:
+                raise ValueError("supply only one applied control")
+            u_applied = applied_control
         if type(u_applied) is type(self.prev_control):
             u_applied = _command(u_applied)
         if pending is None or type(u_applied) is not Command:
             raise ValueError("expected an outstanding proposal and applied Command")
+        if used_proposed is not None and type(used_proposed) is not bool:
+            raise ValueError("expected a boolean used_proposed")
         if u_selected is None:
-            u_selected = pending.u_proposed
+            u_selected = pending.u_base if used_proposed is False else pending.u_proposed
         if type(u_selected) is not Command:
             raise ValueError("expected a selected Command")
         if arbitration_reason is None:
             if u_applied != u_selected:
                 arbitration_reason = "physical_override"
-            elif u_selected != pending.u_proposed:
+            elif used_proposed is False or u_selected != pending.u_proposed:
                 arbitration_reason = "selection_override"
             else:
                 arbitration_reason = "trajectory_modulation" if pending.active else "base"
         if type(arbitration_reason) is not str or not arbitration_reason.strip():
             raise ValueError("missing arbitration reason")
 
+        # Clipping can hide different PID errors behind identical commands.
+        rejected = (used_proposed is False or u_selected != pending.u_proposed
+                    or u_applied != pending.u_proposed
+                    or _vetoed(arbitration_reason, pending.active))
+        if not rejected:
+            state = pending.proposed_pid_state_after
+        elif u_applied == pending.u_base and not pending.base_saturated:
+            state = pending.base_pid_state_after
+        else:
+            state = pending.pre_step_pid_state
+
         control = _native_control(self.prev_control, u_applied)
-        # A veto or physical override freezes both histories and extrema.
-        if u_applied == pending.u_proposed:
-            for name in ("turn_controller", "speed_controller"):
-                live = getattr(self.pidcontroller, name)
-                after = getattr(pending.pid_after, name)
-                live._window.clear()
-                live._window.extend(after._window)
-                live._max, live._min = after._max, after._min
+        controllers = self.pidcontroller.turn_controller, self.pidcontroller.speed_controller
+        for live, (window, maximum, minimum) in zip(controllers, state):
+            live._window.clear()
+            live._window.extend(window)
+            live._max, live._min = maximum, minimum
         self.agent.prev_control = control
         cache = self.prev_control_cache
         if len(cache) == _HISTORY:
             cache.pop(0)
         cache.append(control)
-        self.last_causal_state = {"decision": pending.decision_digest,
-                                  "controller_memory_digest": self.controller_memory_digest}
+        self.last_causal_state = {
+            "decision": pending.decision_digest,
+            "controller_memory_digest": self._memory_digest(pending.timestamp_ns),
+        }
         self.last_receipt = CommandReceipt.create(
             pending.u_base, pending.u_proposed, u_selected, u_applied, arbitration_reason,
             "ACTIVE" if pending.active else "BYPASSED", causal_state=self.last_causal_state)
+        self._last_timestamp_ns = pending.timestamp_ns
         self._pending = None
         return self.last_receipt
 
@@ -474,12 +646,11 @@ def _day2_replay(mode, override_tick=None):
                 or adapter.pidcontroller.turn_controller._window != direct.turn_controller._window
                 or adapter.pidcontroller.speed_controller._window != direct.speed_controller._window):
             raise AssertionError(f"incorrect applied history on tick {i}")
-        trace.append(TickReceipt(Observation(obs["timestamp_ns"], ()), receipt,
-                                 adapter.controller_memory_digest))
+        trace.append((obs["timestamp_ns"], receipt, adapter.controller_memory_digest))
     return trace
 
 
-def run_track_n_day2_acceptance() -> dict[str, bool]:
+def run_track_n_day2_acceptance() -> Dict[str, bool]:
     """Run the six offline Day-2 checks. A replay invariant failure raises AssertionError."""
     points = np.array([[-1., 5.], [0., 4.], [2., 3.]])
     local = vad_xy_to_carla_local(points)
@@ -503,10 +674,21 @@ def run_track_n_day2_acceptance() -> dict[str, bool]:
 
     base = _day2_replay("base")
     disabled = _day2_replay("disabled_wrapper")
-    verify_disabled_noop(base, disabled)
     injected = _day2_replay("contingency", override_tick=12)
-    divergence = first_applied_divergence([r.as_tick() for r in base],
-                                          [r.as_tick() for r in injected])
+    if sys.version_info >= (3, 10):
+        def ticks(trace):
+            return [TickReceipt(Observation(t, ()), r, memory) for t, r, memory in trace]
+
+        base_ticks = ticks(base)
+        verify_disabled_noop(base_ticks, ticks(disabled))
+        divergence = first_applied_divergence([r.as_tick() for r in base_ticks],
+                                              [r.as_tick() for r in ticks(injected)])
+    else:
+        # The native replay has the same fixed schedule without the offline Tick types.
+        if base != disabled:
+            raise AssertionError("disabled replay differs from base")
+        divergence = next((i for i, (a, b) in enumerate(zip(base, injected))
+                           if a[1].u_applied != b[1].u_applied), None)
 
     valid = dict(timestamp_ns=0, SPEED=3., command_near=2,
                  local_command_xy=[0., 12.], ego_fut_preds=steps)

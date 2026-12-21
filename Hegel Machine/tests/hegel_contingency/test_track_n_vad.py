@@ -1,20 +1,31 @@
 """Offline Track N regression tests against the Bench2DriveZoo conventions."""
+import ast
 from copy import deepcopy
 from dataclasses import asdict, replace
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
-from hegel_contingency.contracts import Command
-from hegel_contingency.lattice import BASE, GRID, PreventiveContract
-from hegel_contingency.receipts import CommandReceipt, PlannerAdapter
+from hegel_contingency import track_n_vad
 from hegel_contingency.track_n_vad import (
+    Command, CommandReceipt, PlannerAdapter, PreventiveContract, canonical_digest,
     VAD_DT, VAD_WAYPOINT_TIMES, VadContingencyAdapter, VadPIDController,
     carla_local_to_vad_xy, modulate_vad_trajectory, postprocess_vad_control,
     run_track_n_day2_acceptance, select_vad_command_index, select_vad_trajectory,
     vad_desired_speed, vad_xy_to_carla_local, validate_vad_observation,
 )
+
+if sys.version_info >= (3, 10):
+    from hegel_contingency.lattice import BASE, GRID
+else:
+    # Exercise the same modulation parameters without importing the offline lattice.
+    BASE = "base"
+    GRID = (PreventiveContract(BASE, 0., 0., 1.),) + tuple(
+        PreventiveContract("test", dv, lateral, fraction)
+        for dv in (.5, 1., 2., 3.) for lateral in (-.4, 0., .4) for fraction in (.6, 1.))
 
 
 CHANGE = PreventiveContract("slow-right", 1., .4, .6)
@@ -30,6 +41,42 @@ def observation(i=0):
 
 def windows(pid):
     return tuple(pid.turn_controller._window), tuple(pid.speed_controller._window)
+
+
+def straight_observation(timestamp_ns, speed):
+    return dict(ego_fut_preds=np.tile([0., 3.], (6, 6, 1)), SPEED=speed,
+                command_near=4, local_command_xy=[0., 12.], timestamp_ns=timestamp_ns)
+
+
+class CompatibilityTests(unittest.TestCase):
+    def test_n1_python38_syntax_and_runtime_annotations(self):
+        source = Path(track_n_vad.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source, feature_version=(3, 8))
+        # The 3.8 grammar accepts both bitwise OR and subscripting builtins.
+        for node in ast.walk(tree):
+            self.assertNotIsInstance(node, ast.BitOr)
+            if isinstance(node, ast.keyword):
+                self.assertNotEqual(node.arg, "slots")
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                self.assertNotIn("annotations", [alias.name for alias in node.names])
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+                self.assertNotIn(node.value.id, ("list", "dict", "set", "tuple", "frozenset"))
+
+    def test_n1_canonical_types_and_receipt_bytes(self):
+        if sys.version_info >= (3, 10):
+            from hegel_contingency import contracts, lattice, receipts
+            self.assertIs(Command, contracts.Command)
+            self.assertIs(PreventiveContract, lattice.PreventiveContract)
+            self.assertIs(CommandReceipt, receipts.CommandReceipt)
+            self.assertIs(PlannerAdapter, receipts.PlannerAdapter)
+            self.assertIs(canonical_digest, receipts.canonical_digest)
+        state = {"example": [None, True, 0, -0., "é"]}
+        command = Command(.75, -0., 0.)
+        receipt = CommandReceipt.create(command, command, command, command, "base", "BYPASSED",
+                                        causal_state=state)
+        self.assertEqual(receipt.trace_digest,
+                         "f3c4db5c7abf8f6e50407202c71c181c1c209c1e5d9c7f3afdeebf513e04d197")
+        receipt.verify_trace(causal_state=state)
 
 
 class TrajectoryTests(unittest.TestCase):
@@ -68,11 +115,24 @@ class TrajectoryTests(unittest.TestCase):
         unsigned = np.array([[6-i, 2*i] for i in range(6)], dtype=np.uint8)
         self.assertAlmostEqual(vad_desired_speed(unsigned), 2 * np.sqrt(5))
 
+    def test_n2_only_selected_route_requires_forward_progress(self):
+        obs = observation()
+        steps = obs["ego_fut_preds"]
+        expected = np.cumsum(steps, axis=1)[3]
+        steps[5, 2, 1] = -.01
+        np.testing.assert_array_equal(select_vad_trajectory(steps, 4), expected)
+        self.assertEqual(VadContingencyAdapter().propose(obs),
+                         VadContingencyAdapter().propose(observation()))
+        with self.assertRaisesRegex(ValueError, "negative forward progress"):
+            select_vad_trajectory(steps, 6)
+        steps[5, :, 1] = np.finfo(steps.dtype).max
+        np.testing.assert_array_equal(select_vad_trajectory(steps, 4), expected)
+
     def test_bad_predictions_and_cumulative_progress_are_rejected_before_pid(self):
         steps = observation()["ego_fut_preds"]
-        for bad in (np.nan, np.inf, -.01):
+        for bad in (np.nan, np.inf):
             broken = steps.copy()
-            broken[5, 2, 1] = bad  # Also validate the unselected routes.
+            broken[5, 2, 1] = bad  # Every raw prediction must still be finite.
             with self.assertRaises(ValueError):
                 select_vad_trajectory(broken, 1)
         with self.assertRaises(ValueError):
@@ -271,18 +331,71 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn(override, adapter.prev_control_cache)
         self.assertEqual(len(adapter.prev_control_cache), 10)
 
-    def test_rear_veto_freezes_even_when_base_is_applied(self):
+    def test_n3_rear_veto_commits_executed_unsaturated_base(self):
         adapter = VadContingencyAdapter()
         adapter.apply_feedback(adapter.propose(observation()))
-        before = windows(adapter.pidcontroller)
+        direct = deepcopy(adapter.pidcontroller)
+        direct.control_pid(*validate_vad_observation(observation(1)))
         proposed = adapter.propose(observation(1), CHANGE)
         base = adapter.pending_base
+        self.assertLess(base.throttle, .75)
         receipt = adapter.apply_feedback(base, u_selected=base,
                                          arbitration_reason="rear_gap_reject")
         self.assertNotEqual(proposed, base)
         self.assertEqual(receipt.u_applied, receipt.u_base)
         self.assertEqual(receipt.arbitration_reason, "rear_gap_reject")
-        self.assertEqual(windows(adapter.pidcontroller), before)
+        self.assertEqual(windows(adapter.pidcontroller), windows(direct))
+
+    def test_n3_saturated_rejection_freezes_pid_despite_identical_commands(self):
+        for feedback in (dict(arbitration_reason="rear_gap_reject"),
+                         dict(arbitration_reason="side_blocked"),
+                         dict(arbitration_reason="physical_fallback", used_proposed=True),
+                         dict(arbitration_reason="physical_overridden"),
+                         dict(used_proposed=False)):
+            with self.subTest(feedback=feedback):
+                adapter = VadContingencyAdapter()
+                before = windows(adapter.pidcontroller)
+                proposal = adapter.propose(straight_observation(0, 5.),
+                                           PreventiveContract("slow", 1., 0., .6))
+                self.assertEqual(proposal, adapter.pending_base)
+                self.assertEqual(proposal.throttle, .75)
+                base = adapter.pending_base
+                receipt = adapter.apply_feedback(base, u_selected=base, **feedback)
+                self.assertEqual(windows(adapter.pidcontroller), before)
+                self.assertEqual(adapter.pidcontroller.speed_controller._max, 0.)
+                self.assertEqual(adapter.prev_control_cache, [base])
+                receipt.verify_trace(causal_state=adapter.last_causal_state)
+                following = adapter.propose(straight_observation(50_000_000, 5.95))
+                self.assertAlmostEqual(following.throttle, .300625, places=12)
+
+    def test_n3_accepted_saturated_proposal_retains_modulated_history(self):
+        for reason in (None, "side_unblocked", "no_override"):
+            with self.subTest(reason=reason):
+                adapter = VadContingencyAdapter()
+                proposal = adapter.propose(straight_observation(0, 5.),
+                                           PreventiveContract("slow", 1., 0., .6))
+                self.assertEqual(proposal, adapter.pending_base)
+                adapter.apply_feedback(applied_control=proposal, used_proposed=True,
+                                       arbitration_reason=reason)
+                following = adapter.propose(straight_observation(50_000_000, 5.95))
+                self.assertAlmostEqual(following.throttle, .13524318706709476, places=12)
+
+    def test_n4_backward_and_duplicate_timestamps_require_reset(self):
+        adapter = VadContingencyAdapter()
+        late = straight_observation(2_000_000_000, 5.)
+        early = straight_observation(50_000_000, 5.95)
+        proposal = adapter.propose(late)
+        with self.assertRaises(ValueError):
+            adapter.apply_feedback(proposal, arbitration_reason="")
+        self.assertEqual(adapter._last_timestamp_ns, -1)
+        adapter.apply_feedback(u_applied=proposal)
+        before = adapter.controller_memory_digest
+        for obs in (early, late):
+            with self.assertRaisesRegex(ValueError, "^nonmonotone timestamp_ns$"):
+                adapter.propose(obs)
+            self.assertEqual(adapter.controller_memory_digest, before)
+        adapter.reset("next")
+        self.assertAlmostEqual(adapter.propose(early).throttle, .300625, places=12)
 
     def test_feedback_protocol_and_episode_reset(self):
         with self.assertRaises(ValueError):
@@ -365,6 +478,13 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(vars(cache[0]), asdict(command))
         adapter.reset("new")
         self.assertEqual(cache, [])
+        self.assertEqual(windows(pid), original)
+
+        # A native float32 setter rounds the saturated value below the PID limit.
+        pid.max_throttle = .7
+        proposal = adapter.propose(straight_observation(0, 5.))
+        self.assertLess(proposal.throttle, pid.max_throttle)
+        adapter.apply_feedback(proposal, used_proposed=False)
         self.assertEqual(windows(pid), original)
 
     def test_day2_acceptance(self):
