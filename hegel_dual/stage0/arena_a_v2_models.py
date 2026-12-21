@@ -127,6 +127,9 @@ class ModelClassClaim:
                 or self.covariate_unit not in _UNITS or self.response_unit not in _UNITS
                 or type(self.guard) is not tuple or len(self.guard) != 2):
             raise ValueError("invalid model descriptor")
+        if self.project_id in ARENA_A_V2_SPECS:
+            validate_arena_a_question_spec(
+                self.project_id, self.covariate, self.response, self.response_time_index)
         lo, hi = map(_exact, self.guard)
         tol = _exact(self.tolerance)
         if hi < lo or tol < 0:
@@ -142,6 +145,12 @@ class ModelClassClaim:
             raise ValueError("unexpected model parameter")
 
     def authorized(self):
+        if self.project_id in ARENA_A_V2_SPECS:
+            try:
+                validate_arena_a_question_spec(
+                    self.project_id, self.covariate, self.response, self.response_time_index)
+            except ValueError:
+                return False
         return self.population.authorized() and self.claim_scope_class == "EXACT_FINITE_RECORD"
 
     def wire(self):
@@ -239,9 +248,17 @@ class ExactRecord:
     x: Fraction
     y: Fraction
     conditions: tuple[tuple[str, str], ...] = ()
+    project_id: str = field(kw_only=True)
+    split: str = field(kw_only=True)
+    evidence_view_id: str = field(kw_only=True)
+    covariate_unit: str = field(kw_only=True)
+    response_unit: str = field(kw_only=True)
+    transform_digest: str = field(kw_only=True)
 
     def __post_init__(self):
-        if not _labels(self.row_id, self.client_id):
+        if not _labels(self.row_id, self.client_id, self.project_id, self.split,
+                       self.evidence_view_id, self.covariate_unit, self.response_unit,
+                       self.transform_digest):
             raise ValueError("missing row provenance")
         object.__setattr__(self, "x", _exact(self.x))
         object.__setattr__(self, "y", _exact(self.y))
@@ -258,6 +275,10 @@ class FarkasCertificate:
 def _in_scope(claim, row):
     p = claim.population
     return (type(row) is ExactRecord and row.client_id in p.member_clients
+            and row.project_id == claim.project_id and row.split == p.split
+            and row.evidence_view_id == p.evidence_view_id
+            and row.covariate_unit == claim.covariate_unit and row.response_unit == claim.response_unit
+            and _labels(row.transform_digest)
             and set(p.condition_filter) <= set(row.conditions) and claim.guard[0] <= row.x <= claim.guard[1])
 
 
@@ -509,10 +530,17 @@ def find_farkas_certificate(claim, records, *, max_records_cap=256) -> FarkasCer
 
 
 def source_model_refutation(claim, cert, record_index, context_digest) -> VerifierReceipt | None:
-    if not _labels(context_digest) or not verify_farkas_certificate(claim, cert, record_index)["verified"]:
+    if not _labels(context_digest) or type(cert) is not FarkasCertificate:
+        return None
+    # Verify and sign the same immutable rows, even for a caller-supplied mapping.
+    try:
+        snapshot = {key: record_index[key] for key in cert.row_ids}
+    except (KeyError, TypeError):
+        return None
+    if not verify_farkas_certificate(claim, cert, snapshot)["verified"]:
         return None
     key = model_class_claim_id(claim)
-    rows = tuple(record_index[r] for r in cert.row_ids)
+    rows = tuple(snapshot[r] for r in cert.row_ids)
     digest = canonical_semantic_hash((key, claim.wire(), cert, rows, context_digest))
     return VerifierReceipt(digest, key, context_digest, EvidenceStatus.T_MINUS_C0, verified=True)
 
@@ -522,11 +550,15 @@ def target_model_exclusion(mapping, state: CoreState, witness_id, cert, record_i
     if type(mapping) is not ModelClassPositiveMap or not mapping.verify():
         return None
     source = next((e for e in state.evidence if e.evidence_id == witness_id), None)
+    source_id = model_class_claim_id(mapping.source)
     target_id = model_class_claim_id(mapping.target)
+    claims = {c.claim_id: c for c in state.claims}
+    a, b = claims.get(source_id), claims.get(target_id)
     if (source is None or source.status is not EvidenceStatus.T_MINUS_C0
-            or source.claim_id != model_class_claim_id(mapping.source)
-            or not any(c.claim_id == target_id and ContextRecord(c.context_id, source.context_digest)
-                       in state.contexts for c in state.claims)):
+            or source.claim_id != source_id or a is None or b is None
+            or not _labels(a.claim_version, b.claim_version)
+            or any(ContextRecord(c.context_id, source.context_digest) not in state.contexts
+                   for c in (a, b))):
         return None
     deps = ((source.evidence_id, source.version),)
     if not _live(state, deps):
@@ -534,8 +566,9 @@ def target_model_exclusion(mapping, state: CoreState, witness_id, cert, record_i
     replay = source_model_refutation(mapping.source, cert, record_index, source.context_digest)
     if replay is None or replay != source.receipt:
         return None
+    endpoints = (a.claim_id, a.claim_version, b.claim_id, b.claim_version)
     digest = canonical_semantic_hash((mapping.source.wire(), mapping.target.wire(), mapping.rule_kind,
-                                      deps, replay.receipt_id))
+                                      endpoints, deps, replay.receipt_id))
     return VerifierReceipt(digest, target_id, source.context_digest, EvidenceStatus.T_MINUS_C0,
                            verified=True, dependencies=deps, witness_id=witness_id, translation_checked=True,
                            entailment_checked=True, neg_rechecked=True, direction="TARGET_IMPLIES_SOURCE")
@@ -615,13 +648,13 @@ ARENA_A_V2_SPECS = MappingProxyType({
 })
 
 
-def validate_arena_a_question_spec(project_id, covariate, response):
+def validate_arena_a_question_spec(project_id, covariate, response, response_time_index=None):
     rank = str(project_id)
-    if (rank == "6" and response == "rms_mag" and isinstance(covariate, (tuple, list))
-            and tuple(covariate) == ("x", "y", "z")):
+    if rank == "6" and (covariate != "rms_mag_prev" or response_time_index == "same_window"):
         raise ValueError("mechanical sum-of-squares identity forbidden")
     spec = ARENA_A_V2_SPECS.get(rank)
-    if spec is None or (covariate, response) != (spec.covariate, spec.response):
+    if (spec is None or (covariate, response) != (spec.covariate, spec.response)
+            or response_time_index is not None and response_time_index != spec.response_time_index):
         raise ValueError("question outside frozen project specification")
     return True
 

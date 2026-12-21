@@ -3,6 +3,8 @@
 import json
 import multiprocessing
 import os
+import pwd
+import random
 import shutil
 import subprocess
 import sys
@@ -26,8 +28,7 @@ from hegel_dual.stage0 import k0_3_census as inspector
 from hegel_dual.stage0 import k0_v2_census as census
 from hegel_dual.stage0 import k0_v2_manifest as v2_manifest
 from hegel_dual.stage0 import structural_maps as formal_maps
-from hegel_dual.stage0.authority import CoherentFinitePopulationDesign
-from hegel_dual.stage0.k0_admission import ParsedRow, _table_hash
+from hegel_dual.stage0.k0_admission import ParsedRow
 
 
 def _model_claim(family="CONVEX", **overrides):
@@ -39,8 +40,14 @@ def _model_claim(family="CONVEX", **overrides):
     return replace(claim, **overrides)
 
 
+def _synthetic_record(*args):
+    return models.ExactRecord(*args, project_id="synthetic", split="D1",
+                              evidence_view_id=models.K0_C0_WITNESS_VIEW, covariate_unit="V",
+                              response_unit="A", transform_digest="synthetic")
+
+
 def _model_rows(ys=(0, 1, 0), client="c1"):
-    return tuple(models.ExactRecord(f"r{i}", client, Fraction(i), Fraction(y))
+    return tuple(_synthetic_record(f"r{i}", client, Fraction(i), Fraction(y))
                  for i, y in enumerate(ys))
 
 
@@ -132,7 +139,7 @@ def test_exact_model_family_witnesses_and_inconclusive_flat_records(family, ys):
 @pytest.mark.parametrize("family", models.MODEL_FAMILIES)
 def test_repeated_x_contradiction_survives_precommitted_cap_for_every_family(family):
     claim = _model_claim(family, guard=(0, 300))
-    rows = (*_model_rows([0]*301), models.ExactRecord("last", "c1", 300, 1))
+    rows = (*_model_rows([0]*301), _synthetic_record("last", "c1", 300, 1))
     cert = models.find_farkas_certificate(claim, rows)
     assert cert.certificate_kind == "REPEATED_X"
     assert cert.row_ids == ("r300", "last")
@@ -185,7 +192,7 @@ def test_parameter_sharing_authorizes_only_covered_rows_and_conditions():
                     dict(response_unit="W"), dict(claim_scope_class="CONDITIONAL_MEAN"),
                     dict(guard=(1, 4)), dict(tolerance=Fraction(1, 3))]:
         assert not _model_map(convex, replace(affine, **changes)).verify()
-    mixed = (models.ExactRecord("a", "c1", 0, 1), models.ExactRecord("b", "c2", 0, 2))
+    mixed = (_synthetic_record("a", "c1", 0, 1), _synthetic_record("b", "c2", 0, 2))
     shared = replace(convex, population=pool)
     local = replace(convex, population=replace(pool, param_sharing="CLIENT_LOCAL"))
     cert = models.find_farkas_certificate(shared, mixed)
@@ -272,19 +279,24 @@ def test_project_preflight_secondary_controls_and_covariate_only_transition():
 
 
 def _abstract_allocations():
-    rows, sources, bundles = [], {}, []
-    for j in range(1, 21):
-        rank = str(j) if j < 20 else "R1"
-        split = ("Eval", "D1", "D2")[j % 3]
-        bundles.append(dict(group=rank, client="c", j=j, id=f"s{j}", stratum="S-", split=split))
-        sources[rank] = dict(bundles={"c": split}, table_sha256=sha256(rank.encode()).hexdigest())
-        rows.extend((rank, split, "unit", k) for k in range(400 if rank in {"6", "7", "R1"} else 120))
-    return dict(sources=sources, base_bundles=bundles), rows
+    ranks = list(models.ARENA_A_V2_SPECS)
+    labels = {f"{s}-{i}": s for s in ("D1", "D2", "Eval") for i in range(8)}
+    arena = dict(selected=ranks, folds=ranks[::-1], sources={})
+    rows = []
+    for rank in ranks:
+        receipt = dict(sha256=sha256(rank.encode()).hexdigest(), bytes=123)
+        arena["sources"][rank] = dict(bundles=dict(labels), table_sha256="b"*64,
+                                      assets=[dict(receipt=receipt)])
+        n = 120 if rank in {"6", "7", "R1"} else 40
+        for i, (client, split) in enumerate(labels.items()):
+            rows.extend((rank, split, client, "unit", i*n+k) for k in range(n))
+    v2_manifest.prior._assign("A", arena)
+    return arena, rows
 
 
 def test_view_partition_is_exact_order_independent_and_rejects_row_aliases():
     panel = v2_manifest
-    rows = [("rank", split, "u", i + offset * 30)
+    rows = [("rank", split, "c", "u", i + offset * 30)
             for offset, split in enumerate(("D1", "D2", "Eval", "Cal")) for i in range(30)]
     views = panel.partition_evidence_views(rows)
     assert views == panel.partition_evidence_views(reversed(rows))
@@ -296,7 +308,7 @@ def test_view_partition_is_exact_order_independent_and_rejects_row_aliases():
         digest = sha256(panel.canonical_json(("k0_v2_view", *row))).digest()
         assert (row in stat) == bool(digest[-1] & 1)
     with pytest.raises(ValueError, match="repeated parser row"):
-        panel.partition_evidence_views([*rows, ("rank", "D2", "other", 1)])
+        panel.partition_evidence_views([*rows, ("rank", "D2", "c", "other", 1)])
 
 
 def test_paid_plan_binds_all_allocations_after_partition_and_replays_tape():
@@ -327,12 +339,14 @@ def test_paid_plan_binds_all_allocations_after_partition_and_replays_tape():
                 assert tuple(record) not in used
                 used.add(tuple(record))
         finite = case["finite_population"]
-        replay = CoherentFinitePopulationDesign(
-            raw_blocks=finite["raw_blocks"], predictor_digest=case["predictor_digest"],
-            rng_tape=finite["rng_tape"], null_p=Fraction(case["p_j"]),
-            committed_losses={key: Fraction(loss) for key, loss in finite["committed_losses"].items()})
-        assert list(replay.reveal_order) == finite["reveal_order"]
-        assert replay.N_eligible == 20 and set(replay.eligible_blocks) <= set(case["block_ids"])
+        paid_order = case["block_ids"].copy()
+        random.Random(case["rng_tape"]).shuffle(paid_order)
+        assert paid_order == case["reveal_order"]
+        assert finite["rng_tape"] == case["rng_tape"]
+        assert finite["eligible_blocks"] == case["block_ids"][:20]
+        assert [k for k in paid_order if k in finite["eligible_blocks"]] == finite["reveal_order"]
+        assert len(finite["reveal_order"]) == finite["N_eligible"] == 20
+        assert sorted(finite["committed_losses"].values()) == ["0"]*9 + ["1"]*11
     assert Fraction(audit["cases"][-1]["checks"]["stochastic"]["power"]) > Fraction(91, 100)
 
 
@@ -351,18 +365,37 @@ def test_insufficient_power_for_short_horizon_or_extra_test(budget, multiplicity
 def test_single_confirmation_shortage_forces_hold_without_reallocation(shortfall):
     arena, rows = _abstract_allocations()
     panel = v2_manifest
-    witnesses = [r for r in rows if r[0] == "1" and panel.row_view(r) == panel.K0_C0_WITNESS_VIEW]
-    available = [r for r in rows if r[0] == "1" and panel.row_view(r) == panel.CONFIRMATION_STAT_VIEW]
-    retained = witnesses + available[:shortfall] + [r for r in rows if r[0] != "1"]
+    case = next(b for b in arena["base_bundles"] if b["group"] == "1" and b["stratum"] == "S-")
+    scope = case["group"], case["split"]
+    excluded = {b["client"] for kind in ("transition_clients", "impossible_twins", "resolvable_twins")
+                for b in arena[kind] if b["group"] == scope[0]}
+    available = [r for r in rows if r[:2] == scope and r[2] not in excluded
+                 and panel.row_view(r) == panel.CONFIRMATION_STAT_VIEW]
+    retained = available[:shortfall] + [r for r in rows if r[:2] != scope
+                                      or panel.row_view(r) == panel.K0_C0_WITNESS_VIEW]
     audit = panel.compute_v2_power_plan(arena_a=arena, rows=retained)
-    assert audit["verdict"] == audit["cases"][0]["status"] == "HOLD"
-    assert audit["cases"][0]["eligible_blocks_available"] == shortfall
-    assert all(c["status"] == "PASS" for c in audit["cases"][1:])
+    short = audit["cases"][case["j"] - 1]
+    assert audit["verdict"] == short["status"] == "HOLD"
+    assert short["eligible_blocks_available"] == shortfall
+    assert all(c["status"] == "PASS" for c in audit["cases"] if c != short)
+
+
+def _authorization(tmp_path, head, digest):
+    report, ruling = tmp_path / "tier1.md", tmp_path / "tier2.md"
+    report.write_text(f"git_head = {head[:9]}\nP0_COUNT = 0\nP1_COUNT = 0\nP2_COUNT = 0\n"
+                      "VERDICT = APPROVE_FOR_TIER2_TURN6\n")
+    ruling.write_text(f"git_head = {head}\nmanifest_sha256 = {digest}\nK0_V2_PRODUCTION_CENSUS = GO\n")
+    with subprocess.Popen(["/bin/true"]) as audit:
+        assert audit.wait() == 0
+    return v2_manifest.ReleaseAuthorization(
+        git_head=head, manifest_sha256=digest, tier1_audit_pid=audit.pid,
+        tier1_report_path=str(report), tier1_report_sha256=sha256(report.read_bytes()).hexdigest(),
+        tier2_ruling_path=str(ruling), tier2_ruling_sha256=sha256(ruling.read_bytes()).hexdigest())
 
 
 def test_release_authorization_is_exact_unambiguous_and_sequential(tmp_path):
     panel = v2_manifest
-    auth = panel.ReleaseAuthorization("v2.0", "e"*40, "f"*64, "a"*64, 0, 0, 0, True, True)
+    auth = _authorization(tmp_path, "e"*40, "f"*64)
     record = asdict(auth)
     path = tmp_path / "release.json"
 
@@ -378,6 +411,9 @@ def test_release_authorization_is_exact_unambiguous_and_sequential(tmp_path):
         ("tier1_report_sha256", "b"*64), ("tier1_p0", 1), ("tier1_p1", 1), ("tier1_p2", 1),
         ("tier1_p1", False), ("tier1_p2", 0.0), ("tier1_audit_terminated", False),
         ("tier2_go_verified", False), ("tier2_go_verified", 1),
+        ("tier1_audit_pid", 0), ("tier1_audit_pid", True), ("tier1_audit_pid", 1),
+        ("tier2_ruling_sha256", "c"*64), ("tier2_ruling_path", str(tmp_path)),
+        ("tier1_report_path", str(path)),
     ):
         path.write_text(json.dumps({**record, name: wrong}))
         assert not allowed()
@@ -389,10 +425,11 @@ def test_release_authorization_is_exact_unambiguous_and_sequential(tmp_path):
 def test_v2_manifest_carries_exact_assignments_and_rejects_rehashed_changes(tmp_path, monkeypatch):
     panel, prior = v2_manifest, v2_manifest.prior
     labels = {f"{s}-{i}": s for s in ("D1", "D2", "Eval") for i in range(8)}
-    ranks, modules = [f"P{i}" for i in range(8)], [f"F{i}" for i in range(5)]
+    abstract, rows = _abstract_allocations()
+    ranks, modules = abstract["selected"], [f"F{i}" for i in range(5)]
     closure = {f"hegel_dual/stage0/{name}.py": "c"*64
                for name in ("arena_a_parsers", "k0_admission", "run_k0_2_arena_a")}
-    a = dict(sources={rank: dict(bundles=labels, table_sha256="b"*64) for rank in ranks},
+    a = dict(sources=abstract["sources"],
              parser_sha256="c"*64, admission_sha256="c"*64, runner_sha256="c"*64,
              selected=ranks, folds=ranks[::-1])
     archive = tmp_path / "synthetic.zip"
@@ -419,12 +456,15 @@ def test_v2_manifest_carries_exact_assignments_and_rejects_rehashed_changes(tmp_
         return b"synthetic protocol"
 
     monkeypatch.setattr(prior, "_pinned", synthetic_pin)
-    rows = [(rank, s, "unit", i + offset * 120) for rank in ranks
-            for offset, s in enumerate(("D1", "D2", "Eval")) for i in range(120)]
-    monkeypatch.setattr(census, "_row_identities", lambda root, arena: iter(rows))
+    def identities(root, arena, *, lag_predecessors):
+        lag_predecessors.update({r: (*r[:-1], r[-1]-1) for r in rows if r[0] in {"6", "7", "R1"}})
+        return iter(rows)
+
+    monkeypatch.setattr(census, "_row_identities", identities)
     output = tmp_path / "frozen"
     frozen = panel.freeze_v2_panel_manifest(output)
     assert pins["HEGEL_DUAL_STAGE0_K0_V2_0.md"] == panel.SPEC_SHA256
+    assert panel.SPEC_SHA256 == "34e8e841f4d0857e7ac5b1aa7f5e5946d9909e0f1c9ceeea8581ea73682e60f1"
     assert frozen["inputs_sha256"] == prior._INPUTS
     assert frozen["one_shot_lock"] == panel.LOCK_FILE and frozen["protocol_version"] == "v2.0"
     for arena, expected in (("arena_a", expected_a), ("arena_b", expected_b)):
@@ -509,9 +549,12 @@ def test_invalid_ledger_scope_never_counts(change):
         _ledger([row])
 
 
-def _gate(pass_gate):
-    return _ledger([_incidence(str(i % 3), i, stream="unmodified" if i < 2 else "intervened")
-                    for i in range(10 if pass_gate else 9)])[1]
+def _gate(pass_gate, run=None):
+    ledger, totals = _ledger([_incidence(str(i % 3), i, stream="unmodified" if i < 2 else "intervened")
+                    for i in range(10 if pass_gate else 9)])
+    if run is not None:
+        run.ledgers[run.phase] = ledger
+    return totals
 
 
 @pytest.mark.parametrize("field", ["opportunities_total", "distinct_groups", "unmodified_opportunities",
@@ -528,7 +571,7 @@ def _release(tmp_path, monkeypatch, *, digest="a"*64):
     root.mkdir()
     custody = tmp_path / "custody"
     auth = tmp_path / "release.json"
-    release = v2_manifest.ReleaseAuthorization("v2.0", "f"*40, digest, "c"*64, 0, 0, 0, True, True)
+    release = _authorization(tmp_path, "f"*40, digest)
     auth.write_text(json.dumps(asdict(release)))
     manifest = dict(protocol_version=release.protocol_version, manifest_sha256=digest,
                     git_head=release.git_head, power_audit={"verdict": "PASS"})
@@ -572,11 +615,11 @@ def test_dual_arena_truth_table_and_durable_precommit(tmp_path, monkeypatch, a, 
         calls.append("A")
         assert syncs[-1] == ["reservation", "inventory", "pair_plan", "inventory", "pair_plan"]
         assert _slot(kwargs).is_file()
-        return _gate(a), {"counts_toward_k0_minima": False}
+        return _gate(a, run), {"counts_toward_k0_minima": False}
 
     def second(run, plan, session):
         calls.append("B")
-        return _gate(b)
+        return _gate(b, run)
 
     monkeypatch.setattr(os, "fsync", measure)
     monkeypatch.setattr(census, "_evaluate_a", first)
@@ -604,13 +647,17 @@ def test_integrity_fault_preserves_partial_private_evidence_and_consumes_version
             raise KeyboardInterrupt
         raise RuntimeError("infrastructure")
 
-    monkeypatch.setattr(census, "_evaluate_a", abort if which == "A" else lambda *_: (_gate(True), {}))
+    monkeypatch.setattr(census, "_evaluate_a", abort if which == "A" else lambda run, *_: (_gate(True, run), {}))
     monkeypatch.setattr(census, "_evaluate_b", abort)
     report = census.run_v2_one_shot_census(**kwargs)
     assert report["verdict"] == "HOLD" and report["reason"] == "CENSUS_ABORTED"
     assert report["a_status"] == ("UNSCORED" if which == "A" else "COMPLETED")
     assert report["b_status"] == "UNSCORED" and "arena_b" not in report
     assert "unreleased" not in json.dumps(report)
+    assert report.keys() == {"manifest_sha256", "verdict", "reason", "a_status", "b_status",
+                             "auditor_log_sha256"}
+    assert json.loads((kwargs["root"] / census.REPORT_FILE).read_bytes()) == report
+    assert (kwargs["root"] / census.AUDITOR_FILE).stat().st_mode & 0o777 == 0o600
     assert [r["record_type"] for r in _events(kwargs)][-2:] == ["partial_private_record", "abort"]
     assert _slot(kwargs).is_file()
     other = tmp_path / "new-worktree"
@@ -633,7 +680,7 @@ def test_missing_and_invalid_authorization_power_and_root_never_consume(tmp_path
     assert census.run_v2_one_shot_census(**kwargs)["reason"] == "POWER_PRE_GATE"
     kwargs["authorization_path"].write_text('{"tier1_p0": 1}')
     assert census.run_v2_one_shot_census(**kwargs)["reason"] == "RELEASE_AUTHORIZATION_REQUIRED"
-    assert not kwargs["custody_dir"].exists() and not list(kwargs["root"].iterdir())
+    assert not _slot(kwargs).exists() and not list(kwargs["root"].iterdir())
 
 
 def test_forged_pytest_environment_cannot_redirect_custody(tmp_path):
@@ -658,19 +705,13 @@ def test_two_process_race_has_exactly_one_durable_winner(tmp_path, monkeypatch):
     _, kwargs = _release(tmp_path, monkeypatch)
     ctx = multiprocessing.get_context("fork")
     barrier, queue = ctx.Barrier(2), ctx.Queue()
-    monkeypatch.setattr(census, "_evaluate_a", lambda *_: (_gate(True), {}))
-    monkeypatch.setattr(census, "_evaluate_b", lambda *_: _gate(True))
-    exclusive = inspector._exclusive
-
-    def simultaneous(directory, name):
-        if name == census.LOCK_FILE:
-            barrier.wait(timeout=10)
-        return exclusive(directory, name)
+    monkeypatch.setattr(census, "_evaluate_a", lambda run, *_: (_gate(True, run), {}))
+    monkeypatch.setattr(census, "_evaluate_b", lambda run, *_: _gate(True, run))
 
     def attempt():
+        barrier.wait(timeout=10)
         queue.put(census.run_v2_one_shot_census(**kwargs))
 
-    monkeypatch.setattr(inspector, "_exclusive", simultaneous)
     children = [ctx.Process(target=attempt) for _ in range(2)]
     for child in children:
         child.start()
@@ -714,15 +755,18 @@ theorem iffGoal (x : Nat) : x = 0 ↔ x = 0 := Iff.rfl
 theorem equal (x : Nat) (h : x = 3) : x = 3 := h
 theorem lower (x : Nat) (h : x ≤ 3) : x ≤ 3 := h
 theorem guarded (x : Nat) (h : x = 3) (_ : x < 5) : x = 3 := h
-theorem leftPair (x : Nat) (h : x = 3 ∧ x ≤ 4) : x = 3 ∧ x ≤ 4 := h
-theorem rightPair (x : Nat) (h : 0 ≤ x ∧ x = 3) : 0 ≤ x ∧ x = 3 := h
-theorem wrapped (x : Nat) (h : x = 3) : Nat.pred x = Nat.pred 3 := congrArg Nat.pred h
+theorem redundant (x : Nat) (h : x = 3 ∧ x ≤ 3) : x = 3 ∧ x ≤ 3 := h
+theorem leftPair (x : Nat) (h : x = 3 ∧ x ≤ 2) : x = 3 ∧ x ≤ 2 := h
+theorem rightPair (x : Nat) (h : 4 ≤ x ∧ x = 3) : 4 ≤ x ∧ x = 3 := h
+theorem wrapped (x y : Nat) (h : x = y) : Nat.pred x = Nat.pred y := congrArg Nat.pred h
+theorem vectorThree (v : Vector Nat 3) (h : v.get 1 = 2) : v.get 1 = 2 := h
+theorem trivialIdentity (x : Nat) : x = x := rfl
 theorem allEqual (x y : Nat) (h : x = y) : x = y := h
 theorem atZero (x : Nat) (h : x = 0) : x = 0 := h
 theorem atIndex (v : Vector Nat 2) (h : v.get 1 = 1) : v.get 1 = 1 := h
 theorem asList (v : Vector Nat 2) (h : v.toList = [0,1]) : v.toList = [0,1] := h
 theorem permGoal (x y : List Nat) (h : x.Perm y) : x.Perm y := h
-theorem finGoal (x : Fin 3) (h : x = 1) : x = 1 := h
+theorem finGoal (x : Fin 3) (h : x.val = 1) : x.val = 1 := h
 """
     build = ("cat > Example.lean <<'LEAN'\n" + decls + "\nLEAN\n"
              "lean -j1 -o Example.olean Example.lean >&2\nlean -j1 --stdin\n")
@@ -730,7 +774,8 @@ theorem finGoal (x : Fin 3) (h : x = 1) : x = 1 := h
     script = inspector._INSPECTOR + f"\n#eval inspect `Example {json.dumps(names)}\n"
     lean = formal_maps.lean
     rows = lean._run(("/bin/sh", "-ec", build), script, mounts=lean._TOOLS, timeout=40).require()
-    return {name: inspector._Theorem(name, _B_MODULE, "test", sha256(typ.encode()).hexdigest(), expr)
+    return {name: formal._inspected_theorem(
+                inspector._Theorem(name, _B_MODULE, "test", sha256(typ.encode()).hexdigest(), expr))
             for _, _, _, name, typ, expr in map(json.loads, rows.splitlines())}
 
 
@@ -824,7 +869,7 @@ def test_v2_receipt_binds_both_origins_and_liveness(v2_planned_pairs, v2_kernel)
         assert replay(replace(pair, **{end: altered})) is None
 
 
-@pytest.mark.parametrize("name", ["equal", "finGoal", "permGoal"])
+@pytest.mark.parametrize("name", ["wrapped", "finGoal", "permGoal"])
 def test_v2_nonsingleton_transition_proves_four_obligations(v2_synthetic_asts, v2_kernel, name):
     candidate = formal._reserved_candidate(v2_synthetic_asts[name])
     result = formal.verify_v2_formal_transition(candidate, _B_IMPORTS, v2_kernel)
@@ -884,7 +929,7 @@ def test_v2_order_conversion_rejects_definitionally_equal_nat_terms(v2_kernel):
     assert not formal.verify_structural_properness(mapping, v2_kernel)[0]
 
 
-def test_v2_formal_ladder_collapses_only_direct_cuts(v2_planned_pairs):
+def test_v2_formal_ladder_collapses_direct_cuts_and_preserves_vector_size(v2_planned_pairs):
     pair = next(p for p in v2_planned_pairs if p.rule == "EQ_TO_LE")
 
     def variant(size, threshold):
@@ -912,48 +957,273 @@ def _synthetic_measurements(ranks):
             arena["unmodified"].append(dict(client=client, group=rank, split="D1",
                                               stream_kind="unmodified", id=rank + client))
             for i in range(32):
-                # Responses outside the declared diagnostic envelopes make
-                # both exact denials and separate control breaches observable.
                 fields = {**conditions, spec.covariate: "1", spec.response: str((i % 2)*2000000)}
                 rows.append(ParsedRow(fields, client, str(i), False))
+        transition = census._EXOGENOUS_TRANSITION_SPECS[rank]
         for x in (0, spec.transition_knot, 2*spec.transition_knot):
-            # The sentinel will fail if the transition reads a target.
-            fields = {spec.covariate: str(x), spec.response: "unavailable to the transition"}
+            fields = {**conditions, spec.response: "secret Eval"}
+            if transition:
+                fields[transition[0]] = str(x)
             rows.append(ParsedRow(fields, "reserved", "design", False))
         arena["transition_clients"].append(dict(client="reserved", group=rank, split="Eval",
                                                  stream_kind="reserved", id=rank + "-reserved"))
         arena["sources"][rank] = dict(
             bundles={"c1": "D1", "c2": "D1", "reserved": "Eval"}, assets=[],
             splits={"D1": {"rows": 64}, "Eval": {"rows": 3}}, rows=len(rows),
-            table_sha256=_table_hash(rows), raw_set_sha256=sha256(rank.encode()).hexdigest())
+            table_sha256="f"*64, raw_set_sha256=sha256(rank.encode()).hexdigest())
         measurements[rank] = rows
     return arena, measurements
+
+
+def _install_synthetic_measurements(monkeypatch, measurements):
+    monkeypatch.setattr(census, "_assets", lambda *_: {})
+    monkeypatch.setattr(census, "_archive_rows", lambda rank, *_: measurements[rank])
+
+
+def test_neutral_intervened_origins_never_read_statistical_or_reserved_targets(tmp_path, monkeypatch):
+    arena, data = _synthetic_measurements(("3",))
+    for i, origin in enumerate(arena.pop("unmodified")):
+        arena["base_bundles"].append(dict(origin, stream_kind="intervened", stratum=("S-", "C0")[i]))
+    arena["unmodified"] = []
+    rows = data["3"]
+    rows.append(ParsedRow({"Compressive_Strength": "secret Cal"}, "cal", "control", False))
+    source = arena["sources"]["3"]
+    source["bundles"]["cal"] = "Cal"
+    source["splits"]["Cal"] = {"rows": 1}
+    source["rows"] += 1
+    reads = []
+
+    class Instrumented(dict):
+        def __getitem__(self, key):
+            if key == "Compressive_Strength":
+                reads.append(self.index)
+            return super().__getitem__(key)
+
+        def items(self):
+            raise AssertionError("full-table replay would disclose the response")
+
+    for index, row in enumerate(rows):
+        fields = Instrumented(row.fields)
+        fields.index = index
+        rows[index] = replace(row, fields=fields)
+    _install_synthetic_measurements(monkeypatch, data)
+    identities = list(census._row_identities(tmp_path, arena))
+    assert len(identities) == len(rows)
+    views = v2_manifest.partition_evidence_views(identities)
+    for identity in views[v2_manifest.CONFIRMATION_STAT_VIEW]:
+        if identity[1] == "D1":
+            rows[identity[-1]].fields["Compressive_Strength"] = "secret confirmation"
+    assert census._screened(tmp_path, arena, "3", "strata")
+    reserved = census._screened(tmp_path, arena, "3", "reserved")
+    assert [v for (rank, client, conditions), v in reserved if client == "reserved"] == [0, 28, 56]
+    assert reads == []
+    source["rows"] += 1
+    with pytest.raises(ValueError, match="identity mismatch"):
+        census._screened(tmp_path, arena, "3", "evidence")
+    assert reads == []
+    source["rows"] -= 1
+    source["table_sha256"] = "0"*64
+    results = census._screened(tmp_path, arena, "3", "evidence")
+    assert {r.client_id for _, r in results} == {"c1", "c2"}
+    assert reads == sorted(r[-1] for r in views[v2_manifest.K0_C0_WITNESS_VIEW])
+
+
+def _archive_fixture(rank, paths, bundles, counts):
+    assets = []
+    for path in paths:
+        receipt = dict(url=path.name, sha256=sha256(path.read_bytes()).hexdigest(), bytes=path.stat().st_size)
+        assets.append(dict(path="workflow/stage0_k0/" + path.name, receipt=receipt))
+    source = dict(bundles=bundles, splits={k: {"rows": v} for k, v in counts.items()},
+                  rows=sum(counts.values()), assets=assets, raw_set_sha256="a"*64)
+    arena = dict(selected=[rank], sources={rank: source}, unmodified=[], base_bundles=[], transition_clients=[])
+    for client, split in bundles.items():
+        if split != "Cal":
+            reserved = split == "Eval"
+            arena["transition_clients" if reserved else "unmodified"].append(
+                dict(client=client, group=rank, split=split, id=rank + client,
+                     stream_kind="reserved" if reserved else "unmodified"))
+    return arena
+
+
+def test_fan_lag_uses_only_same_configuration_prior_window_and_same_view(tmp_path, monkeypatch):
+    path = tmp_path / "accelerometer.zip"
+    data = ["wconfid,pctid,x,y,z"]
+    for config, speed, windows in [(1, 20, 24), (2, 10, 5)]:
+        for i in range(windows):
+            data.extend([f"{config},{speed},{i+1},0,0"] * 100)
+    with ZipFile(path, "w") as archive:
+        archive.writestr("accelerometer (1).csv", "\n".join(data))
+    a, b = "[1, 20]", "[2, 10]"
+    arena = _archive_fixture("6", [path], {a: "D2", b: "Eval"}, {"D2": 24, "Eval": 5})
+    original, reads = census._window_rms, []
+
+    def observe(window, axes):
+        reads.append(window[0][:4])
+        return original(window, axes)
+
+    monkeypatch.setattr(census, "_window_rms", observe)
+    ids = list(census._row_identities(tmp_path, arena))
+    assert census._screened(tmp_path, arena, "6", "strata")
+    assert census._screened(tmp_path, arena, "6", "reserved") == []
+    assert not reads
+    results = census._screened(tmp_path, arena, "6", "evidence")
+    expected = {i for i in range(1, 24) if all(
+        v2_manifest.row_view(ids[j]) == v2_manifest.K0_C0_WITNESS_VIEW for j in (i-1, i))}
+    assert expected and {link[3][-1] for link, _ in results} == expected
+    assert all((r.x, r.y) == (link[3][-1], link[3][-1]+1) for link, r in results)
+    assert set(reads) == {b"1,20"}
+
+
+def test_view_linking_respects_missing_days_and_does_not_cross_into_confirmation(tmp_path, monkeypatch):
+    arena, measurements = _synthetic_measurements(("R1",))
+    rows = measurements["R1"][:24]
+    for i, row in enumerate(rows):
+        row.fields["Timestamp"] = f"2013-01-{i+1+(i >= 13):02} 00:00:00"
+        row.fields["Load_kW_lag_1d"] = "unauthorized lag"
+        row.fields["Load_kW"] = str(i)
+        rows[i] = replace(row, unit_id="u")
+    source = arena["sources"]["R1"]
+    source.update(bundles={"c1": "D1"}, splits={"D1": {"rows": len(rows)}}, rows=len(rows))
+    _install_synthetic_measurements(monkeypatch, {"R1": rows})
+    links = {}
+    identities = list(census._row_identities(tmp_path, arena, lag_predecessors=links))
+    assert identities[13] not in links and links[identities[14]] == identities[13]
+    records = census._screened(tmp_path, arena, "R1", "evidence")
+    expected = {current: prev for current, prev in links.items()
+                if all(v2_manifest.row_view(r) == v2_manifest.K0_C0_WITNESS_VIEW for r in (prev, current))}
+    assert expected and {link[3]: link[4] for link, _ in records} == expected
+    assert all(r.x + 1 == r.y for _, r in records)
+
+
+def test_reserved_gas_species_cannot_be_pooled_for_determinant(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    path = tmp_path / "gas_drift.zip"
+    with ZipFile(path, "w") as archive:
+        for batch in range(1, 11):
+            body = "1;1 1:secret\n2;100 1:secret\n3;200 1:secret\n" if batch == 10 else "1;1 1:secret\n"
+            archive.writestr(f"batch{batch}.dat", body)
+    arena = _archive_fixture("5", [path], {str(i): "Cal" if i < 10 else "Eval" for i in range(1, 11)},
+                             {"Cal": 9, "Eval": 3})
+    monkeypatch.setattr(v2_manifest, "INPUT_ROOT", tmp_path)
+    monkeypatch.setattr(census, "_gas_response", lambda *_: pytest.fail("protected gas target"))
+    events = []
+    run = SimpleNamespace(manifest={"arena_a": arena}, sync=lambda: None,
+                          write=lambda name, **kw: events.append((name, kw)))
+    totals, _ = census._evaluate_a(run, census._physical_plan(arena, {}))
+    checks = [event["check"] for kind, event in events if kind == "transition"]
+    assert totals["transition_candidates"] == 0 and len(checks) == 3
+    assert {c["condition_filter"] for c in checks} == {(("gas_class", str(i)),) for i in (1, 2, 3)}
+    assert not any(c["verified"] for c in checks)
+
+
+def test_hydraulic_projection_authenticates_raw_receipts_without_late_tokens(tmp_path):
+    path = tmp_path / "hydraulic.zip"
+    raw = "0.100000000000000000000001"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("profile.txt", "100 100 0 130 0\n")
+        archive.writestr("TS1.txt", " ".join([raw]*20 + ["protected"]*40))
+    arena = _archive_fixture("4", [path], {"[100, 100, 0, 130]": "Eval"}, {"Eval": 1})
+    ((key, x),) = census._screened(tmp_path, arena, "4", "reserved")
+    assert x == Fraction(raw) and len(key[-1]) == 4
+    receipt = arena["sources"]["4"]["assets"][0]["receipt"]
+    receipt["bytes"] += 1
+    with pytest.raises(ValueError, match="raw archive"):
+        census._screened(tmp_path, arena, "4", "identities")
+    receipt["bytes"] -= 1
+    receipt["sha256"] = "0"*64
+    with pytest.raises(ValueError, match="raw archive"):
+        census._screened(tmp_path, arena, "4", "identities")
+
+
+def test_reserved_beijing_uses_only_previous_temperature(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    path, nested = tmp_path / "beijing_aq.zip", BytesIO()
+    rows = ["year,month,day,hour,PM2.5,TEMP,station"]
+    rows.extend(f"2016,1,{1+h//24},{h%24},secret,{h},S00" for h in range(97))
+    with ZipFile(nested, "w") as archive:
+        archive.writestr("PRSA_Data_S00_2016.csv", "\n".join(rows))
+    with ZipFile(path, "w") as archive:
+        archive.writestr("PRSA2017_Data_20130301-20170228.zip", nested.getvalue())
+    arena = _archive_fixture("7", [path], {"0:2016": "Eval"}, {"Eval": 3})
+    read = census._cell
+
+    def guarded(line, index):
+        assert index != 4, "PM2.5 access"
+        return read(line, index)
+
+    monkeypatch.setattr(census, "_cell", guarded)
+    assert [x for _, x in census._screened(tmp_path, arena, "7", "reserved")] == [24, 48, 72]
+    assert not census._screened(tmp_path, arena, "7", "evidence")
+    source = arena["sources"]["7"]
+    source.update(rows=2, splits={"Eval": {"rows": 2}})
+    with pytest.raises(ValueError, match="eligibility mask"):
+        census._screened(tmp_path, arena, "7", "identities")
+    source["eligible_dates"] = {"S00": ["2016-01-03", "2016-01-05"]}
+    assert [x for _, x in census._screened(tmp_path, arena, "7", "reserved")] == [24, 72]
+
+
+def test_reserved_electricity_never_derives_daily_loads(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    path = tmp_path / "electricity.zip"
+    lines = [";" + ";".join(f"M{i:02}" for i in range(16))]
+    for i in range(1, 4*96+1):
+        stamp = datetime(2014, 1, 1) + timedelta(minutes=i*15)
+        lines.append(f'"{stamp}"' + ";secret"*16)
+    with ZipFile(path, "w") as archive:
+        archive.writestr("LD2011_2014.txt", "\n".join(lines))
+    arena = _archive_fixture("R1", [path], {f"cluster_{i}": "Eval" for i in range(3, 7)}, {"Eval": 12})
+    monkeypatch.setattr(census, "_daily_peak", lambda *_: pytest.fail("protected load"))
+    assert len(census._screened(tmp_path, arena, "R1", "identities")) == 12
+    assert not census._screened(tmp_path, arena, "R1", "reserved")
+    assert not census._screened(tmp_path, arena, "R1", "evidence")
 
 
 def test_dual_evaluation_replays_both_receipt_types_and_isolates_diagnostics(
         tmp_path, monkeypatch, v2_planned_pairs, v2_kernel, v2_synthetic_asts):
     manifest, kwargs = _release(tmp_path, monkeypatch)
-    a, measurements = _synthetic_measurements(("8", "3", "5"))
+    # Enforce the gate after prior target settlements have been removed.
+    a, measurements = _synthetic_measurements(("8", "3", "5", "4"))
     manifest["arena_a"] = a
     monkeypatch.setattr(v2_manifest, "INPUT_ROOT", tmp_path)
-    monkeypatch.setattr(census, "parse_arena_a", lambda rank, _: {"measurements": measurements[rank]})
+    _install_synthetic_measurements(monkeypatch, measurements)
     strata = {}
     for rank in a["selected"]:
         for client, condition in census._screened(tmp_path, a, rank, "strata"):
             strata.setdefault((rank, client), set()).add(condition)
     physical = census._physical_plan(a, strata)
     pairs = v2_planned_pairs
-    inventory = tuple({id(d): d for p in pairs for d in (p.source, p.target)}.values())
+    inventory = tuple(d for goal in v2_synthetic_asts.values() for d in _formal_demands(goal, v2_kernel)
+                      if d.trace.rule == "DROP_HYP")
     reserved = [(inspector._Origin(_B_MODULE, "Eval", name, "reserved", name, "test"),
                  _B_IMPORTS, formal._reserved_candidate(v2_synthetic_asts[name]))
-                for name in ("equal", "finGoal")]
-    proofs = census._Plan(inventory, pairs, tuple(reserved))
+                for name in ("wrapped", "finGoal")]
+    joins = []
+    planned = formal.plan_v2_formal_pairs(inventory, v2_kernel, audit=joins)
+    assert planned == pairs
+    proofs = census._Plan(inventory, planned, tuple(reserved), tuple(joins))
     monkeypatch.setattr(census, "_prepare_plans", lambda _: nullcontext((physical, proofs, v2_kernel)))
     result = census.run_v2_one_shot_census(**kwargs)
     events = _events(kwargs)
     assert result["a_status"] == result["b_status"] == "COMPLETED", events[-1]
     assert census._passes_v2(result["arena_a"])
     assert result["arena_b"]["opportunities_total"] > 0
+    logged = [e for e in events if e["record_type"] == "formal_join"]
+    assert [e["candidate_id"] for e in logged] == [j["candidate_id"] for j in joins]
+    assert any(e["rejection_reason"] and not e["accepted"] for e in logged)
+    assert all(e["phase"] == "PLANNING" for e in logged)
+    summary, = [e["rows"] for e in events if e["record_type"] == "per_family_rule_accounting"]
+    assert len(summary) == len(inspector._PROPER) * len(formal_maps.BATTERIES_RULES)
+    for row in summary:
+        scoped = [e for e in logged if (e["family"], e["rule_kind"]) == (row["family"], row["rule_kind"])]
+        assert row["joinable_pairs"] == len(scoped)
+        assert row["accepted_maps"] == sum(e["accepted"] for e in scoped)
+        assert row["accepted_maps"] >= row["source_denials"] >= row["unique_pairs"]
+    assert sum(r["unique_pairs"] for r in summary) == result["arena_b"]["opportunities_total"]
+    assert sum(r["source_denials"] for r in summary) == sum(
+        e["phase"] == "arena_b" and e["record_type"] == "source_settled" for e in events)
     assert result["arena_b"]["transition_candidates"] == 0  # Two uses from just one family.
     assert result["verdict"] == "HOLD"
     controls = result["diagnostic_controls"]
@@ -973,48 +1243,6 @@ def test_dual_evaluation_replays_both_receipt_types_and_isolates_diagnostics(
                 assert v2_manifest.row_view(link[3]) == v2_manifest.K0_C0_WITNESS_VIEW
 
 
-def test_neutral_intervened_origins_never_read_statistical_or_reserved_targets(tmp_path, monkeypatch):
-    arena, data = _synthetic_measurements(("3",))
-    for i, origin in enumerate(arena.pop("unmodified")):
-        arena["base_bundles"].append(dict(origin, stream_kind="intervened", stratum=("S-", "C0")[i]))
-    arena["unmodified"] = []
-    rows = data["3"]
-    monkeypatch.setattr(census, "parse_arena_a", lambda *_: {"measurements": rows})
-    identities = list(census._row_identities(tmp_path, arena))
-    assert len(identities) == len(rows)
-    views = v2_manifest.partition_evidence_views(identities)
-    for identity in views[v2_manifest.CONFIRMATION_STAT_VIEW]:
-        rows[identity[-1]].fields["Compressive_Strength"] = "forbidden"
-    source = arena["sources"]["3"]
-    with pytest.raises(ValueError, match="identity mismatch"):
-        census._screened(tmp_path, arena, "3", "evidence")
-    source["table_sha256"] = _table_hash(rows)
-    results = census._screened(tmp_path, arena, "3", "evidence")
-    records = [v for _, v in results if isinstance(v, models.ExactRecord)]
-    assert {r.client_id for r in records} == {"c1", "c2"}
-    assert len(records) == len(views[v2_manifest.K0_C0_WITNESS_VIEW])
-    assert [v for client, v in results if client == "reserved"] == [0, 28, 56]
-
-
-def test_fan_lag_uses_only_same_configuration_prior_window_and_same_view(tmp_path):
-    path = tmp_path / "accelerometer.zip"
-    configs = [(1, 20, 24), (2, 10, 3)]
-    data = ["wconfid,pctid,x,y,z"]
-    for config, speed, windows in configs:
-        for i in range(windows):
-            data.extend([f"{config},{speed},{i+1},0,0"] * 100)
-    with ZipFile(path, "w") as archive:
-        archive.writestr("accelerometer (1).csv", "\n".join(data))
-    a, b = "[1, 20]", "[2, 10]"
-    source = dict(bundles={a: "D2", b: "Eval"}, rows=27)
-    lags = census._fan_lags(path, source, {a}, {b})
-    expected = {i: i for i in range(1, 24) if all(
-        v2_manifest.row_view(("6", "D2", "1_20", j)) == v2_manifest.K0_C0_WITNESS_VIEW
-        for j in (i-1, i))}
-    assert expected
-    assert lags == {**expected, 25: 1, 26: 2}
-
-
 def test_authorization_replacement_during_manifest_verification_cannot_take_slot(tmp_path, monkeypatch):
     manifest, kwargs = _release(tmp_path, monkeypatch)
 
@@ -1025,12 +1253,12 @@ def test_authorization_replacement_during_manifest_verification_cannot_take_slot
     monkeypatch.setattr(v2_manifest, "verify_v2_panel_manifest", swap)
     result = census.run_v2_one_shot_census(**kwargs)
     assert result["reason"] == "RELEASE_AUTHORIZATION_REQUIRED"
-    assert not kwargs["custody_dir"].exists()
+    assert not _slot(kwargs).exists()
 
 
 def test_incomplete_result_is_unscored_even_when_first_arena_missed(tmp_path, monkeypatch):
     _, kwargs = _release(tmp_path, monkeypatch)
-    monkeypatch.setattr(census, "_evaluate_a", lambda *_: (_gate(False), {}))
+    monkeypatch.setattr(census, "_evaluate_a", lambda run, *_: (_gate(False, run), {}))
     monkeypatch.setattr(census, "_evaluate_b", lambda *_: {})
     result = census.run_v2_one_shot_census(**kwargs)
     assert result["verdict"] == "HOLD" and result["reason"] == "CENSUS_ABORTED"
@@ -1046,7 +1274,7 @@ def test_physical_commitment_mutation_after_seal_is_an_integrity_fault(tmp_path,
 
     def tamper(run, plan):
         plan.inventory[0]["claim"] = "changed"
-        return _gate(True), {}
+        return _gate(True, run), {}
 
     monkeypatch.setattr(census, "_evaluate_a", tamper)
     report = census.run_v2_one_shot_census(**kwargs)
@@ -1070,22 +1298,576 @@ def test_linked_sandia_view_retains_sweep_and_original_row_at_repeated_voltage(t
         for index, row in enumerate(("first", "second"))]
 
 
-def test_view_linking_respects_missing_days_and_does_not_cross_into_confirmation(tmp_path, monkeypatch):
-    arena, measurements = _synthetic_measurements(("R1",))
-    rows = measurements["R1"][:64]
-    for i, row in enumerate(rows):
-        # Only the first five consecutive days share a physical time series.
-        row.fields["Timestamp"] = f"2013-01-{(i % 5)+1:02} 00:00:00"
-        rows[i] = replace(row, unit_id="u" if i < 5 else str(i))
-    rows[4].fields["Timestamp"] = "2013-01-07 00:00:00"
-    source = arena["sources"]["R1"]
-    source.update(splits={"D1": {"rows": len(rows)}}, rows=len(rows), table_sha256=_table_hash(rows))
-    monkeypatch.setattr(census, "parse_arena_a", lambda *_: {"measurements": rows})
-    records = census._screened(tmp_path, arena, "R1", "evidence")
-    witnesses = {link[3][3]: link[4] for link, _ in records}
-    for i in range(5):
-        is_witness = lambda j: v2_manifest.row_view(("R1", "D1", "u", j)) == v2_manifest.K0_C0_WITNESS_VIEW
-        linked = i in (1, 2, 3)
-        assert (i in witnesses) == (is_witness(i) and (not linked or is_witness(i - 1)))
-        if i in witnesses:
-            assert witnesses[i] == (("R1", "D1", "u", i-1) if linked else None)
+def test_fan_claim_rejects_axis_expressions_and_same_window_at_api_boundary():
+    spec = models.ARENA_A_V2_SPECS["6"]
+    fan = _model_claim(project_id="6", covariate=spec.covariate, response=spec.response,
+                       covariate_unit=spec.covariate_unit, response_unit=spec.response_unit,
+                       response_time_index=spec.response_time_index)
+    assert fan.authorized()
+    for covariate in ("x", "y", "z", "(x, y, z)", "sqrt(x*x + y*y + z*z)", ("x", "y", "z")):
+        with pytest.raises(ValueError):
+            replace(fan, covariate=covariate)
+    with pytest.raises(ValueError):
+        replace(fan, response_time_index="same_window")
+    # Bypass construction to exercise the independent authorization check.
+    object.__setattr__(fan, "covariate", "(x, y, z)")
+    assert not fan.authorized()
+
+
+def test_exact_certificate_rejects_reused_index_for_different_project_split_view_or_units():
+    claim, rows = _model_claim(), _model_rows()
+    cert = models.find_farkas_certificate(claim, rows)
+    index = {r.row_id: r for r in rows}
+
+    def rejected(q, records):
+        assert not models.verify_farkas_certificate(q, cert, records)["verified"]
+        assert models.source_model_refutation(q, cert, records, "context") is None
+
+    rejected(replace(claim, project_id="other"), index)
+    rejected(replace(claim, population=replace(claim.population, split="D2")), index)
+    for changes in (dict(project_id="other"), dict(split="D2"),
+                    dict(evidence_view_id=v2_manifest.CONFIRMATION_STAT_VIEW),
+                    dict(covariate_unit="mV"), dict(response_unit="mA")):
+        rejected(claim, {**index, "r1": replace(index["r1"], **changes)})
+    with pytest.raises(ValueError):
+        replace(index["r1"], transform_digest="")
+    object.__setattr__(index["r1"], "transform_digest", "")
+    rejected(claim, index)
+
+
+def test_model_exclusion_binds_both_claim_versions_and_requires_both_claims():
+    mapping = _model_map(_model_claim(), _model_claim("AFFINE"))
+    rows = _model_rows()
+    index = {r.row_id: r for r in rows}
+    cert = models.find_farkas_certificate(mapping.source, rows)
+    denial = models.source_model_refutation(mapping.source, cert, index, "context")
+    state = _model_state(mapping, denial)
+
+    def exclusion(claims):
+        return models.target_model_exclusion(mapping, replace(state, claims=claims), "exact", cert, index)
+
+    original = exclusion(state.claims)
+    assert original is not None
+    for i in range(2):
+        claims = list(state.claims)
+        claims[i] = replace(claims[i], claim_version="v2")
+        assert exclusion(tuple(claims)).receipt_id != original.receipt_id
+        assert exclusion((state.claims[i],)) is None
+
+
+def test_statistical_blocks_exclude_all_reserved_and_twin_owners_and_ignore_table_outcomes():
+    arena, rows = _abstract_allocations()
+    excluded = {(item["group"], item["client"])
+                for kind in ("transition_clients", "impossible_twins", "resolvable_twins")
+                for item in arena[kind]}
+    assert excluded
+    audit = v2_manifest.compute_v2_power_plan(arena_a=arena, rows=rows)
+    assert len(audit["cases"]) == 20 and audit["verdict"] == "PASS"
+    for case in audit["cases"]:
+        assert "table_sha256" not in case["population_scope"]
+        for block in case["block_rows"].values():
+            for rank, split, client, unit, i in block:
+                assert (rank, client) not in excluded
+                assert arena["sources"][rank]["bundles"][client] == split
+    for source in arena["sources"].values():
+        source.update(table_sha256="0"*64, responses=["changed"])
+    replay = v2_manifest.compute_v2_power_plan(arena_a=arena, rows=rows)
+    assert replay == audit
+    with pytest.raises(ValueError, match="row owner"):
+        v2_manifest.compute_v2_power_plan(arena_a=arena, rows=[(*rows[0][:2], "unassigned", *rows[0][3:])])
+
+
+@pytest.mark.parametrize("rank", tuple(models.ARENA_A_V2_SPECS))
+def test_confirmation_loss_scores_only_final_row_in_exact_project_units(rank):
+    spec = models.ARENA_A_V2_SPECS[rank]
+    scale = v2_manifest.NORMALIZATION_SCALES[rank]
+    # Any attempt to inspect the history-only buffer would fail here.
+    history = [object()] if rank in ("6", "7", "R1") else []
+    score = {spec.covariate: "0.15", spec.response: -scale / 7}
+    loss = v2_manifest.evaluate_confirmation_block_loss
+    observed = loss(rank, [*history, score], v2_manifest.frozen_zero_predictor)
+    assert type(observed) is Fraction and observed == Fraction(1, 7)
+    assert loss(rank, [*history, dict(x=0, y=scale * 2)]) == 1
+    assert loss(rank, [*history, dict(x=0, y=0)]) == 0
+    with pytest.raises(ValueError):
+        loss(rank, [*history, dict(x=0, y=0.1)])
+
+
+@pytest.mark.parametrize("rank", ("6", "7", "R1"))
+def test_confirmation_history_excludes_witness_lags_and_temporal_gaps(rank):
+    panel = v2_manifest
+
+    def row(i):
+        return rank, "D1", "client", "unit", i
+
+    # The buffer itself follows a witness. Its own lag must remain unread.
+    start = next(i for i in range(1000) if
+                 [panel.row_view(row(j)) for j in range(i+1, i+4)] == [
+                     panel.K0_C0_WITNESS_VIEW, panel.CONFIRMATION_STAT_VIEW, panel.CONFIRMATION_STAT_VIEW])
+    rows = [row(j) for j in range(start, start+4)]
+    views = panel.partition_evidence_views(rows)
+    buffer, score = rows[-2:]
+    blocks = panel._blocks(views, set(), {score: buffer})
+    assert blocks[rank, "D1"] == [[buffer, score]]
+    assert not panel._blocks(views, set(), {})
+    assert not panel._blocks(views, set(), {score: rows[1]})
+
+
+@pytest.mark.parametrize("budget,n", [(49, 24), (51, 25), (55, 27)])
+def test_budget_slice_loss_commitments_and_finite_draws_share_paid_tape(budget, n):
+    arena, rows = _abstract_allocations()
+    panel = v2_manifest
+    audit = panel.compute_v2_power_plan(CostPlan(budget, 1, 2), arena_a=arena, rows=rows)
+    assert audit["verdict"] == ("PASS" if budget == 51 else "HOLD")
+    for case in audit["cases"]:
+        assert case["schedule_feasible"] and len(case["block_ids"]) == len(case["paid_probes"]) == n
+        assert sum(p["cost"] for p in case["paid_probes"]) + 1 == budget
+        rank = case["project_rank"]
+        assert Fraction(case["normalization_scales"][rank]) == panel.NORMALIZATION_SCALES[rank]
+        for spec in ("loss_spec", "predictor_spec"):
+            assert panel._digest(case[spec]) == case[spec + "_sha256"]
+        expected = ["HISTORY_BUFFER_ONLY", "SCORED"] if rank in ("6", "7", "R1") else ["SCORED"]
+        for key, block in case["block_rows"].items():
+            assert [r["role"] for r in case["block_roles"][key]] == expected
+            assert [r["identity"] for r in case["block_roles"][key]] == block
+            assert all(panel.row_view(tuple(r)) == panel.CONFIRMATION_STAT_VIEW for r in block)
+        finite = case["finite_population"]
+        assert finite["rng_tape"] == case["rng_tape"]
+        assert finite["raw_blocks"] == case["block_ids"][:20]
+        assert finite["reveal_order"] == [p["block_id"] for p in case["paid_probes"]
+                                          if p["block_id"] in finite["raw_blocks"]]
+
+
+@pytest.mark.parametrize("fault", ["nonzero", "live", "duplicate", "wrong_head", "wrong_manifest",
+                                   "no_go", "unbound", "report_link", "ruling_link", "parent_link"])
+def test_actual_audit_pid_and_ruling_must_clear_before_reservation(tmp_path, monkeypatch, fault):
+    manifest, kwargs = _release(tmp_path, monkeypatch)
+    path = kwargs["authorization_path"]
+    record = json.loads(path.read_bytes())
+    report, ruling = Path(record["tier1_report_path"]), Path(record["tier2_ruling_path"])
+    if fault == "nonzero":
+        report.write_text(f"git_head = {manifest['git_head']}\n"
+                          "P0_COUNT = 1\nP1_COUNT = 0\nP2_COUNT = 0\nVERDICT = FIX_BEFORE_TIER2_TURN6\n")
+    elif fault == "live":
+        record["tier1_audit_pid"] = os.getpid()
+    elif fault == "duplicate":
+        report.write_text("P0_COUNT = 1\n" + report.read_text())
+    elif fault == "wrong_head":
+        report.write_text(report.read_text().replace(manifest["git_head"][:9], "0"*9))
+    elif fault == "wrong_manifest":
+        ruling.write_text(ruling.read_text().replace(manifest["manifest_sha256"], "0"*64))
+    elif fault == "unbound":
+        ruling.write_text(f"Prior request {manifest['git_head']} {manifest['manifest_sha256']}\n"
+                          "K0_V2_PRODUCTION_CENSUS = GO\n")
+    elif fault == "no_go":
+        ruling.write_text(ruling.read_text().replace("GO", "HOLD"))
+    elif fault == "parent_link":
+        alias = tmp_path / "linked"
+        alias.symlink_to(tmp_path, target_is_directory=True)
+        record["tier1_report_path"] = str(alias / report.name)
+    else:
+        target = report if fault == "report_link" else ruling
+        saved = target.rename(tmp_path / "original")
+        target.symlink_to(saved)
+    record["tier1_report_sha256"] = kwargs["tier1_report_sha256"] = sha256(report.read_bytes()).hexdigest()
+    record["tier2_ruling_sha256"] = sha256(ruling.read_bytes()).hexdigest()
+    path.write_text(json.dumps(record))
+    assert not v2_manifest.verify_release_authorization(
+        path, manifest["git_head"], manifest["manifest_sha256"], kwargs["tier1_report_sha256"])
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result == dict(verdict="HOLD", reason="RELEASE_AUTHORIZATION_REQUIRED")
+    assert not _slot(kwargs).exists() and not list(kwargs["root"].iterdir())
+
+
+@pytest.mark.parametrize("when", ["custody", "replace", "lock", "durable", "planning"])
+def test_authorization_withdrawal_at_reservation_never_opens_an_arena(tmp_path, monkeypatch, when):
+    manifest, kwargs = _release(tmp_path, monkeypatch)
+    path = kwargs["authorization_path"]
+    custody, exclusive, persist = inspector._custody, inspector._exclusive, inspector._persist
+    entered = []
+    monkeypatch.setattr(census, "_evaluate_a", lambda *_: entered.append("A"))
+    monkeypatch.setattr(census, "_evaluate_b", lambda *_: entered.append("B"))
+
+    def setup(*args):
+        slot = custody(*args)
+        if when == "custody":
+            data = json.loads(path.read_text())
+            path.write_text(json.dumps(dict(data, tier2_go_verified=False)))
+        return slot
+
+    def verify(_):
+        if when == "replace":
+            replacement = tmp_path / "same-content.json"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+        return manifest
+
+    def reserve(directory, name):
+        handle = exclusive(directory, name)
+        if when == "lock" and name == census.LOCK_FILE:
+            path.write_bytes(b"{}")
+        return handle
+
+    def save(handle, data, directory):
+        persist(handle, data, directory)
+        if when == "durable" and data and b"authorization_sha256" in data:
+            path.write_bytes(b"{}")
+
+    def prepare(run):
+        path.write_bytes(b"{}")
+        empty = census._Plan((), (), ())
+        return nullcontext((empty, empty, None))
+
+    if when == "planning":
+        monkeypatch.setattr(census, "_prepare_plans", prepare)
+    monkeypatch.setattr(inspector, "_custody", setup)
+    monkeypatch.setattr(inspector, "_exclusive", reserve)
+    monkeypatch.setattr(inspector, "_persist", save)
+    monkeypatch.setattr(v2_manifest, "verify_v2_panel_manifest", verify)
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["verdict"] == "HOLD" and not entered
+    if when in ("durable", "planning"):
+        assert result["reason"] == "CENSUS_ABORTED" and _slot(kwargs).exists()
+        assert _events(kwargs)[-1]["record_type"] == "abort"
+    else:
+        assert result["reason"] == "RELEASE_AUTHORIZATION_REQUIRED" and not _slot(kwargs).exists()
+
+
+def test_non_pytest_processes_use_passwd_custody_independent_of_home(tmp_path):
+    code = """
+from hegel_dual.stage0 import k0_v2_manifest as panel
+assert panel.authoritative_custody_dir() == panel.DEFAULT_V2_CUSTODY_DIR
+print(panel.authoritative_custody_dir() / panel.PROTOCOL_VERSION / panel.LOCK_FILE)
+"""
+    expected = (Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config/hegel_dual/stage0_k0_custody"
+                / "v2.0" / census.LOCK_FILE)
+    env = dict(os.environ, PYTHONPATH=str(Path(census.__file__).resolve().parents[2]))
+    env.pop("PYTEST_CURRENT_TEST", None)
+    for home in (tmp_path / "first", tmp_path / "second"):
+        result = subprocess.check_output([sys.executable, "-B", "-c", code], cwd=tmp_path,
+                                         env=dict(env, HOME=str(home)), text=True)
+        assert Path(result.strip()) == expected
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["root_mode", "version_mode", "root_link", "version_link", "coord_link"])
+def test_custody_rejects_insecure_or_redirected_paths(tmp_path, monkeypatch, fault):
+    _, kwargs = _release(tmp_path, monkeypatch)
+    root, version = kwargs["custody_dir"], _slot(kwargs).parent
+    if fault == "root_mode":
+        root.mkdir()
+        root.chmod(0o750)
+    elif fault == "version_mode":
+        root.mkdir(mode=0o700)
+        version.mkdir()
+        version.chmod(0o755)
+    else:
+        link = {"root_link": root, "version_link": version, "coord_link": version / census._COORD}[fault]
+        if link != root:
+            root.mkdir(mode=0o700)
+        if fault == "coord_link":
+            version.mkdir(mode=0o700)
+        link.symlink_to(tmp_path)
+    assert census.run_v2_one_shot_census(**kwargs)["verdict"] == "HOLD"
+    assert not _slot(kwargs).exists()
+
+
+def test_impossible_completed_totals_abort_without_public_metrics(tmp_path, monkeypatch):
+    _, kwargs = _release(tmp_path, monkeypatch)
+    impossible = dict(_gate(True), unmodified_groups=0, verified_incidences=0, unique_semantic_pairs=0)
+    assert not census._passes_v2(impossible)
+    with pytest.raises(ValueError):
+        census._validate_totals(impossible)
+    monkeypatch.setattr(census, "_evaluate_a", lambda run, _: (_gate(True, run), {"private": 10}))
+
+    def inject(run, *_):
+        _gate(True, run)
+        return impossible
+
+    monkeypatch.setattr(census, "_evaluate_b", inject)
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["verdict"] == "HOLD" and result["reason"] == "CENSUS_ABORTED"
+    assert result["a_status"] == "COMPLETED" and result["b_status"] == "UNSCORED"
+    assert result.keys() == {"manifest_sha256", "verdict", "reason", "a_status", "b_status",
+                             "auditor_log_sha256"}
+    assert json.loads((kwargs["root"] / census.REPORT_FILE).read_bytes()) == result
+
+
+def test_totals_reconcile_exact_ledgers_even_for_arithmetically_plausible_changes():
+    ledger, totals = _ledger([_incidence("A", 0), _incidence("B", 1, stream="unmodified")])
+    census._validate_totals(totals, ledger)
+    for field in totals:
+        with pytest.raises(ValueError):
+            census._validate_totals(dict(totals, **{field: True}))
+    for changes in (dict(verified_incidences=3), dict(distinct_groups=1), dict(distinct_witnesses=1),
+                    dict(per_rule_kind={"Q": 2}), dict(transition_candidates=0)):
+        plausible = dict(totals, **changes)
+        census._validate_totals(plausible)
+        with pytest.raises(ValueError, match="ledger"):
+            census._validate_totals(plausible, ledger)
+    ledger.semantic_ledger.clear()
+    with pytest.raises(ValueError, match="ledger"):
+        census._validate_totals(totals, ledger)
+
+
+def test_prior_settlement_rejects_new_incidence_across_clients(tmp_path, monkeypatch):
+    manifest, kwargs = _release(tmp_path, monkeypatch)
+    arena, measurements = _synthetic_measurements(("3",))
+    manifest["arena_a"] = arena
+    _install_synthetic_measurements(monkeypatch, measurements)
+    physical = census._physical_plan(arena, {("3", client): {()} for client in ("c1", "c2")})
+    monkeypatch.setattr(census, "_prepare_plans",
+                        lambda _: nullcontext((physical, census._Plan((), (), ()), None)))
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["a_status"] == result["b_status"] == "COMPLETED"
+    known, denied, rejected = set(), set(), set()
+    for event in _events(kwargs):
+        if event["record_type"] == "source_settled":
+            known.add(event["source_semantic_key"])
+            denied.add(event["source_semantic_key"])
+        if event["record_type"] == "target_lookup":
+            target = event["target_semantic_key"]
+            if target in known:
+                assert event["rejection_reason"] == "TARGET_ALREADY_SETTLED"
+                rejected.add(target)
+            else:
+                assert event["rejection_reason"] is None
+        if event["record_type"] == "origin_ledger":
+            target = event["incidence"]["target_semantic_key"]
+            assert target not in known
+            known.add(target)
+    assert rejected & denied and result["arena_a"]["opportunities_total"] > 0
+
+
+def test_reserved_camels_uses_lagged_rainfall_without_reading_discharge(tmp_path, monkeypatch):
+    paths = []
+    for region, start in zip("4123", (1980, 1990, 2000, 2010), strict=True):
+        path = tmp_path / f"camels_gb_v2_hydromet_daily_timeseries_{region}001_dates.csv"
+        path.write_text("date,discharge_spec,precipitation_cehgear\n"
+                        f"{start}-10-01,secret,12.5\n{start}-10-02,secret,91\n")
+        paths.append(path)
+    arena = _archive_fixture("8", paths, {region: "Eval" for region in "1234"}, {"Eval": 4})
+    read = census._cell
+
+    def guarded(line, index):
+        assert index != 1, "discharge access"
+        return read(line, index)
+
+    monkeypatch.setattr(census, "_cell", guarded)
+    assert [x for _, x in census._screened(tmp_path, arena, "8", "reserved")] == [Fraction(25, 2)]*4
+    assert not census._screened(tmp_path, arena, "8", "evidence")
+
+
+def test_raw_concrete_never_decodes_eval_strength(tmp_path, monkeypatch):
+    path = tmp_path / "data.csv"
+    header = ("Cement,Blast_Furnace_Slag,Fly_Ash,Water,Superplasticizer,Coarse_Aggregate,"
+              "Fine_Aggregate,Age_days,Compressive_Strength\n")
+    path.write_text(header + "".join(f"{i*i},1,2,3,4,5,6,28,secret Eval\n" for i in range(1, 33)))
+    arena = _archive_fixture("3", [path], {str(i): "Eval" for i in range(1, 25)}, {"Eval": 32})
+    read = census._cell
+
+    def guarded(line, index):
+        assert index != 8, "Compressive_Strength access"
+        return read(line, index)
+
+    monkeypatch.setattr(census, "_cell", guarded)
+    assert len(census._screened(tmp_path, arena, "3", "identities")) == 32
+    assert not census._screened(tmp_path, arena, "3", "strata")
+    assert [x for _, x in census._screened(tmp_path, arena, "3", "reserved")] == [28]*32
+    assert not census._screened(tmp_path, arena, "3", "evidence")
+
+
+def test_formal_evaluator_rejects_unknown_families_before_transition_verification(
+        tmp_path, monkeypatch, v2_synthetic_asts):
+    _, kwargs = _release(tmp_path, monkeypatch)
+    candidate = formal._reserved_candidate(v2_synthetic_asts["wrapped"])
+    transitions = tuple((inspector._Origin(group, "Eval", "goal", "reserved", group),
+                         ("Init",), replace(candidate, family=group))
+                        for group in ("unknown_one", "unknown_two"))
+    proofs = census._Plan((), (), transitions)
+    monkeypatch.setattr(census, "_prepare_plans",
+                        lambda _: nullcontext((census._Plan((), (), ()), proofs, None)))
+    monkeypatch.setattr(census, "_evaluate_a", lambda run, _: (_gate(True, run), {}))
+    monkeypatch.setattr(formal, "verify_v2_formal_transition",
+                        lambda *_: pytest.fail("unauthorized family reached the verifier"))
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["arena_b"]["transition_candidates"] == 0
+    checks = [e["check"] for e in _events(kwargs) if e["record_type"] == "transition"]
+    assert len(checks) == 2 and all(c["rejection_reason"] == "UNAUTHORIZED_TRANSITION" for c in checks)
+
+
+@pytest.mark.parametrize(("rule", "source", "target", "proof", "reverse"), [
+    ("UNIV_SPECIALIZE", "∀ y : Nat, 0 * 0 + y = 3", "∀ x y : Nat, 0 * x + y = 3",
+     "fun hB y => hB 0 y", "fun h x y => by rw [Nat.zero_mul]; exact h y"),
+    ("GUARD_DROP", "∀ x : Nat, x < 5 → 5 ≤ x", "∀ x : Nat, 5 ≤ x",
+     "fun hB x _ => hB x", "fun h x => Or.elim (Nat.lt_or_ge x 5) (h x) (fun p => p)"),
+    ("CONJ_PROJ_LEFT", "∀ x : Nat, x = 3", "∀ x : Nat, x = 3 ∧ x ≤ 3",
+     "fun hB x => And.left (hB x)", "fun h x => ⟨h x, Nat.le_of_eq (h x)⟩"),
+    ("CONJ_PROJ_RIGHT", "∀ x : Nat, x = 3", "∀ x : Nat, x ≤ 3 ∧ x = 3",
+     "fun hB x => And.right (hB x)", "fun h x => ⟨Nat.le_of_eq (h x), h x⟩"),
+    ("EQ_TO_LE", "∀ x : Nat, x ≤ 0", "∀ x : Nat, x = 0",
+     "fun hB x => Nat.le_of_eq (hB x)", "fun h x => Nat.eq_zero_of_le_zero (h x)"),
+    ("CONGR_ARG", "∀ x : Nat, List.length (List.replicate x 0) = List.length (List.replicate 3 0)",
+     "∀ x : Nat, List.replicate x 0 = List.replicate 3 0",
+     "fun hB x => congrArg List.length (hB x)",
+     "fun h x => congrArg (fun n => List.replicate n 0) "
+     "(((Nat.rec (motive := fun n => (List.replicate n 0).length = n) rfl "
+     "(fun _ ih => congrArg Nat.succ ih) : ∀ n : Nat, (List.replicate n 0).length = n) x).symm.trans (h x))"),
+])
+def test_v2_formal_reversible_instantiated_schemas(v2_kernel, rule, source, target, proof, reverse):
+    mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, proof, rule)
+    assert mapping.verify(v2_kernel.archive)
+    assert v2_kernel.check(_B_IMPORTS, f"({source}) → ({target})", reverse)
+    assert not formal.verify_structural_properness(mapping, v2_kernel)[0]
+
+
+@pytest.mark.parametrize(("rule", "source", "target", "cuts"), [
+    ("GUARD_DROP", "x < {t} → x = 3", "x = 3", 5),
+    ("CONJ_PROJ_LEFT", "x = 3", "x = 3 ∧ x ≤ {t}", 10),
+    ("CONJ_PROJ_RIGHT", "1 ≤ x", "x ≤ {t} ∧ 1 ≤ x", 4),
+])
+def test_v2_formal_recursive_cut_ladders(v2_planned_pairs, rule, source, target, cuts):
+    # Isolate the ledger's collapse from the separate properness veto.
+    pair = next(p for p in v2_planned_pairs if p.rule == rule)
+    rows = []
+    for t in range(1, cuts + 1):
+        a = replace(pair.source, claim="∀ x : Nat, " + source.format(t=t))
+        b = replace(pair.target, claim="∀ x : Nat, " + target.format(t=t))
+        key = formal.formal_ladder_key(replace(pair, source=a, target=b))
+        row = _incidence(_B_MODULE, t, ladder=key, rule=rule)
+        row.update(source_semantic_key=formal_maps.claim_id(a.claim),
+                   target_semantic_key=formal_maps.claim_id(b.claim))
+        rows.append(row)
+    ledger, totals = _ledger(rows)
+    assert totals["opportunities_total"] == 1
+    assert len(ledger.secondary_ladders) == cuts - 1
+
+
+def test_v2_formal_recursive_literals_preserve_indices(v2_planned_pairs):
+    demand = v2_planned_pairs[0].source
+
+    def shape(size, literal):
+        statement = (f"∀ (x : Fin {size}), (x.val + {literal} < 9 ↔ x.val > {literal}) "
+                     f"∧ (fun n : Nat => n * {literal}) x.val ≥ 2")
+        return formal._threshold_shape(replace(demand, claim=statement))
+
+    assert shape(2, "5") == shape(2, "Nat.zero") == shape(2, "(nat_lit 8)")
+    assert shape(2, "5") != shape(3, "5")
+
+
+def test_v2_formal_rejects_swapped_tree_and_wrong_vector_sizes(v2_kernel, v2_synthetic_asts):
+    t, other = v2_synthetic_asts["vectorThree"], v2_synthetic_asts["lower"]
+    forgery = replace(t, expr=other.expr)
+    with pytest.raises(ValueError, match="provenance"):
+        _formal_demands(forgery, v2_kernel)
+    demand = next(d for d in _formal_demands(t, v2_kernel) if d.trace.rule == "DROP_HYP")
+    assert ("v1", ("v0",)) in demand.trace.binder_dependencies
+    for validator in (formal.validate_client_demand, formal.validate_semantic_fidelity):
+        assert not validator(forgery, demand.trace, demand.claim)
+        assert not validator(t, replace(demand.trace, ast_digest="tampered"), demand.claim)
+    assert all(trace.rule != "SPECIALIZE_GOAL" for trace, _ in formal._derivations(t))
+    binders, body = inspector._telescope(t.expr)
+    for k, value in enumerate(formal._CONSTRUCTORS["Vector"]):
+        subst = {"v0": value}
+        prop = f"({formal._render(binders[1][1], subst)}) → ({formal._render(body, subst)})"
+        trace = replace(demand.trace, rule="SPECIALIZE_GOAL", ast_path=(2,),
+                        steps=(t.ast_digest, ("v0", k)), binder_substitutions=(("v0", value),))
+        assert not formal.validate_client_demand(t, trace, prop)
+        assert not formal.validate_semantic_fidelity(t, trace, prop)
+
+
+def test_v2_formal_endpoint_versions(v2_planned_pairs, v2_kernel):
+    pair = next(p for p in v2_planned_pairs if p.rule == "EQ_TO_LE")
+    context = formal.formal_context(pair, "manifest")
+    for proof in formal.formal_counterexamples(pair.source):
+        denial = formal_maps.batteries_source_refutation(
+            _B_IMPORTS, pair.source.claim, proof, context, v2_kernel.archive)
+        if denial:
+            break
+    assert denial
+    state = inspector._state(pair.source.claim, pair.target.claim, denial)
+
+    def replay(claims):
+        return formal.v2_formal_target_exclusion(
+            pair, replace(state, claims=tuple(claims)), denial.receipt_id, proof, v2_kernel, "manifest")
+
+    receipt = replay(state.claims)
+    for i in range(2):
+        updated = list(state.claims)
+        updated[i] = replace(updated[i], claim_version="v2")
+        assert replay(updated).receipt_id != receipt.receipt_id
+        assert replay(updated[i:i+1]) is None
+
+
+def test_v2_formal_unknown_family_and_identity_transition(v2_kernel, v2_synthetic_asts):
+    candidate = formal._reserved_candidate(v2_synthetic_asts["wrapped"])
+    assert not formal.verify_v2_formal_transition(
+        replace(candidate, family="unregistered"), ("Init",), v2_kernel)["verified"]
+    assert not formal.verify_v2_formal_transition(
+        candidate, ("Init", *_B_IMPORTS), v2_kernel)["verified"]
+    t = v2_synthetic_asts["trivialIdentity"]
+    item = dict(group=t.module, client=t.name, id="id", split="Eval", stream_kind="reserved",
+                challenge_receipt=t.receipt)
+    assert not formal.formal_transitions({"transition_clients": [item]}, {(t.module, t.name): t})
+
+
+def test_v2_formal_join_audit_and_proposition_witness(v2_kernel, v2_synthetic_asts):
+    inventory = tuple(d for goal in v2_synthetic_asts.values() for d in _formal_demands(goal, v2_kernel)
+                      if d.trace.rule == "DROP_HYP")
+    joins = []
+    pairs = formal.plan_v2_formal_pairs(inventory, v2_kernel, audit=joins)
+    assert len(joins) == len({row["candidate_id"] for row in joins})
+    assert sum(row["accepted"] for row in joins) == len(pairs)
+    assert len(joins) > len(pairs) > 0
+    assert all(bool(row["rejection_reason"]) != row["accepted"] for row in joins)
+    source = pairs[0].source
+    left, right = (replace(source, claim=prop, key=formal_maps.claim_id(prop))
+                   for prop in ("0 = 1", "1 = 3"))
+    assert formal.witness_digest(left, "by decide") != formal.witness_digest(right, "by decide")
+
+
+@pytest.mark.parametrize(("source", "target", "proof", "rule", "expected"), [
+    ("∀ x : Nat, Nat.pred x = Nat.pred 3", "∀ x : Nat, x = 3", "fun hB x => congrArg Nat.pred (hB x)", "CONGR_ARG", False),
+    ("∀ x : Nat, Nat.pred x = Nat.pred 0", "∀ x : Nat, x = 0", "fun hB x => congrArg Nat.pred (hB x)", "CONGR_ARG", True),
+    ("∀ x : Nat, x < 5 → 2 ≤ x", "∀ x : Nat, 2 ≤ x", "fun hB x _ => hB x", "GUARD_DROP", False),
+    ("∀ x : Nat, x < 5 → 8 ≤ x", "∀ x : Nat, 8 ≤ x", "fun hB x _ => hB x", "GUARD_DROP", True),
+    ("∀ x : Nat, x ≤ 2", "∀ x : Nat, x ≤ 2 ∧ x ≤ 4", "fun hB x => And.left (hB x)", "CONJ_PROJ_LEFT", False),
+])
+def test_v2_formal_range_collision_and_order_entailment(v2_kernel, source, target, proof, rule, expected):
+    mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, proof, rule)
+    assert formal.verify_structural_properness(mapping, v2_kernel)[0] is expected
+
+
+def test_plausible_totals_without_ledger_cannot_complete(tmp_path, monkeypatch):
+    _, kwargs = _release(tmp_path, monkeypatch)
+
+    def injected(run, _):
+        run.ledgers["arena_a"] = None
+        return _gate(True), {}
+
+    monkeypatch.setattr(census, "_evaluate_a", injected)
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["reason"] == "CENSUS_ABORTED"
+    assert result["a_status"] == result["b_status"] == "UNSCORED"
+    assert "arena_a" not in result and "diagnostic_controls" not in result
+
+
+def test_publication_fault_never_exposes_uncommitted_metrics(tmp_path, monkeypatch):
+    _, kwargs = _release(tmp_path, monkeypatch)
+    monkeypatch.setattr(census, "_evaluate_a", lambda run, _: (_gate(True, run), {"private": 10}))
+    monkeypatch.setattr(census, "_evaluate_b", lambda run, *_: _gate(True, run))
+    persist = inspector._persist
+
+    def fail_before_publish(file, data, directory):
+        if b'"arena_a"' in data:
+            assert not (kwargs["root"] / census.REPORT_FILE).exists()
+            raise OSError("synthetic failure writing a completed report")
+        persist(file, data, directory)
+
+    monkeypatch.setattr(inspector, "_persist", fail_before_publish)
+    result = census.run_v2_one_shot_census(**kwargs)
+    assert result["reason"] == "CENSUS_ABORTED" and result["verdict"] == "HOLD"
+    assert result.keys() == {"manifest_sha256", "verdict", "reason", "a_status", "b_status",
+                             "auditor_log_sha256"}
+    assert json.loads((kwargs["root"] / census.REPORT_FILE).read_bytes()) == result
+    assert _events(kwargs)[-1]["record_type"] == "abort"

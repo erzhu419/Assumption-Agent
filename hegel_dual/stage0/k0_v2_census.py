@@ -11,18 +11,22 @@ import fcntl
 import io
 import json
 import os
+import re
+import stat
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
+from functools import partial
 from hashlib import sha256
-from itertools import permutations, product
+from itertools import islice, permutations, product
 from pathlib import Path
 from statistics import median
+from types import MappingProxyType
 from zipfile import ZipFile
 
 from ..core.schema import (
@@ -34,8 +38,9 @@ from . import arena_b_v2_formal as formal
 from . import k0_3_census as prior
 from . import k0_v2_manifest as panel
 from . import structural_maps as maps
-from .arena_a_parsers import parse_arena_a
-from .k0_admission import _canonical_id, _file_digest, _table_hash
+from .arena_a_parsers import _dst, _quartiles, _recipe_clusters
+from .k0_admission import ParsedRow, _canonical_id, _file_digest, resolve_fields
+from .k0_catalog import ARENA_A_SOURCES
 from .k0_v2_manifest import (
     AUDITOR_FILE, DEFAULT_V2_CUSTODY_DIR, LOCK_FILE, REPORT_FILE, canonical_json,
 )
@@ -70,7 +75,8 @@ def enumerator_spec():
                      scope="same project, split, stream and controlled stratum, shared parameters",
                      evidence=panel.K0_C0_WITNESS_VIEW, controls=[1, 2], primary=3,
                      search="all repeated inputs then SHA-256 row order", max_records=_MAX_RECORDS,
-                     transition="affine to fixed hinge, reserved Eval covariates only"),
+                     transition="affine to fixed hinge in one controlled reserved Eval stratum",
+                     exogenous_transitions=dict(_EXOGENOUS_TRANSITION_SPECS)),
         arena_b=dict(imports=prior._PROPER, rules=maps.BATTERIES_RULES,
                      subgoals=["DROP_HYP", "SPECIALIZE_GOAL", "SPLIT_CONJ_OR_IFF",
                                "STRENGTHEN_EQ_OF_LE", "DROP_CONGRUENCE_WRAPPER", "GENERALIZE_TERM"],
@@ -90,6 +96,7 @@ class DualLedgerAccumulator:
         self.origin_ledger = []
         self.semantic_ledger = {}
         self.secondary_ladders = []
+        self.transition_candidates = None
 
     def add(self, *, source_origin, target_origin, source_semantic_key, target_semantic_key,
             demand_ladder_key, rule_kind, derivation_trace, source_settled_seq, target_lookup_seq,
@@ -119,6 +126,7 @@ class DualLedgerAccumulator:
     def finalize(self, transition_candidates=0):
         if type(transition_candidates) is not int or transition_candidates < 0:
             raise ValueError("invalid number of transitions")
+        self.transition_candidates = transition_candidates
         parents = {}
 
         def root(key):
@@ -162,222 +170,475 @@ class DualLedgerAccumulator:
 
 
 def _passes_v2(totals):
-    return all(type(totals.get(k)) is int and totals[k] >= minimum for k, minimum in _MINIMA.items())
+    try:
+        _validate_totals(totals)
+    except ValueError:
+        return False
+    return all(totals[k] >= minimum for k, minimum in _MINIMA.items())
 
 
-def _validate_totals(totals):
-    """An invalid result is unscored, even when the other arena already missed."""
-    if not isinstance(totals, dict) or any(type(totals.get(k)) is not int or totals[k] < 0
-                                          for k in (*_MINIMA, "unmodified_groups")):
+def _validate_totals(totals, ledger=None):
+    """Reject inconsistent counts and reconcile a completed ledger independently."""
+    fields = (*_MINIMA, "unmodified_groups", "verified_incidences", "unique_semantic_pairs",
+              "secondary_ladder_variants", "distinct_witnesses")
+    if (not isinstance(totals, dict) or totals.keys() != {*fields, "per_rule_kind"}
+            or any(type(totals[k]) is not int or totals[k] < 0 for k in fields)):
         raise ValueError("missing or invalid census totals")
-    counts = totals.get("per_rule_kind")
-    if (not isinstance(counts, dict) or any(type(n) is not int or n < 0 for n in counts.values())
-            or sum(counts.values()) != totals["opportunities_total"]
-            or not totals["unmodified_groups"] <= totals["distinct_groups"] <= totals["opportunities_total"]
-            or not totals["unmodified_groups"] <= totals["unmodified_opportunities"] <= totals["opportunities_total"]):
+    counts = totals["per_rule_kind"]
+    n, groups = totals["opportunities_total"], totals["distinct_groups"]
+    natural, natural_groups = totals["unmodified_opportunities"], totals["unmodified_groups"]
+    pairs, incidences = totals["unique_semantic_pairs"], totals["verified_incidences"]
+    witnesses = totals["distinct_witnesses"]
+    if (not isinstance(counts, dict)
+            or any(type(k) is not str or not k.strip() or type(v) is not int or v < 0
+                   for k, v in counts.items())
+            or sum(counts.values()) != n or not n <= pairs <= incidences
+            or (n == 0) != (groups == 0) or (n == 0) != (incidences == 0)
+            or (natural == 0) != (natural_groups == 0)
+            or not natural_groups <= groups <= n or not natural_groups <= natural <= n
+            or groups - natural_groups > n - natural
+            or witnesses > incidences or (witnesses == 0) != (incidences == 0)
+            or totals["secondary_ladder_variants"] != pairs - n):
         raise ValueError("inconsistent census totals")
+    if ledger is not None:
+        replay = DualLedgerAccumulator()
+        replay.origin_ledger = ledger.origin_ledger
+        expected = replay.finalize(ledger.transition_candidates)
+        if (totals != expected or ledger.semantic_ledger != replay.semantic_ledger
+                or ledger.secondary_ladders != replay.secondary_ladders):
+            raise ValueError("unreconciled census ledger")
+
+
+_EXOGENOUS_TRANSITION_SPECS = MappingProxyType({
+    "1": ("V", "V"), "3": ("Age_days", "day"), "4": ("TS1_mean_exact", "°C"),
+    "5": ("concentration", "1"), "6": None, "7": ("TEMP_lag_24h", "°C"),
+    "8": ("precipitation_cehgear_lag_1d", "mm/day"), "R1": None,
+})
+
+
+@dataclass(frozen=True)
+class _RawAsset:
+    path: Path
+    size: int
+    digest: str
+
+    @property
+    def name(self):
+        return self.path.name
+
+    def open(self, mode="rb", **kwargs):
+        # Authenticate the exact snapshot used by each decoder, even when a
+        # path changed after the initial inventory check. Hold one file at
+        # a time so the gauge archive need not fit in memory as a whole.
+        raw = self.path.read_bytes()
+        if len(raw) != self.size or sha256(raw).hexdigest() != self.digest:
+            raise ValueError("raw archive mismatch")
+        stream = io.BytesIO(raw)
+        return stream if mode == "rb" else io.TextIOWrapper(stream, **kwargs)
 
 
 def _assets(root, source):
+    """Authenticate opaque files against the pinned screening receipts."""
     paths = {}
     for asset in source["assets"]:
-        path = root / Path(asset["path"]).relative_to("workflow/stage0_k0")
+        relative = Path(asset["path"]).relative_to("workflow/stage0_k0")
+        path = root / relative
         receipt = asset["receipt"]
-        if (not path.is_file() or path.stat().st_size != receipt["bytes"]
+        if (".." in relative.parts or path.resolve() != root.resolve() / relative
+                or receipt["url"] in paths or type(receipt["bytes"]) is not int
+                or not path.is_file() or path.stat().st_size != receipt["bytes"]
                 or _file_digest(path) != receipt["sha256"]):
             raise ValueError("raw archive mismatch")
-        paths[receipt["url"]] = path
+        paths[receipt["url"]] = _RawAsset(path, receipt["bytes"], receipt["sha256"])
+    if not paths or len(paths) != len({p.name for p in paths.values()}):
+        raise ValueError("missing or ambiguous raw archive")
     return paths
 
 
-def _sweep_positions(assets, splits):
-    """Recover the exact sweep and raw row ordinal lost in the flat Sandia table."""
-    paths = {p.name: p for p in assets.values()}
-    calibration = set()
-    with paths["AnonDB.csv"].open(encoding="utf-8-sig", newline="") as stream:
+def _cell(line, index, delimiter=b","):
+    """Decode just one field of a flat, numeric archive row.
+
+    Unselected cells remain opaque bytes, including values before the chosen
+    column. Header strings use the separate CSV header reader.
+    """
+    start = 0
+    for _ in range(index):
+        boundary = line.find(delimiter, start)
+        if boundary < 0:
+            raise ValueError("missing archive column")
+        start = boundary + 1
+    end = line.find(delimiter, start)
+    return line[start:end if end >= 0 else None].strip().strip(b'"').decode("ascii")
+
+
+def _header(stream, delimiter=","):
+    return next(csv.reader([next(stream).decode("utf-8-sig")], delimiter=delimiter))
+
+
+def _sandia_rows(assets, splits):
+    files = {p.name: p for p in assets.values()}
+    modules = {}
+    with files["AnonDB.csv"].open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             names = (row["Make"].strip(), row["Model"].strip())
             model = "_".join(_canonical_id(v) for v in names if v)
-            if splits[model] == "Cal":
-                calibration.add(_canonical_id(row["Mod_ID"]))
-    with ZipFile(paths["IV.zip"]) as archive:
+            module = _canonical_id(row["Mod_ID"])
+            static = (model, row["Cell_Wafer_Type"])
+            if modules.setdefault(module, static) != static:
+                raise ValueError("inconsistent module metadata")
+    with files["IV.zip"].open("rb") as raw, ZipFile(raw) as archive:
         curves = {name: _canonical_id(Path(name).name.split("_", 1)[0])
                   for name in sorted(archive.namelist()) if name.startswith("IV/") and name.endswith(".csv")}
+        if set(curves.values()) != modules.keys():
+            raise ValueError("Sandia module inventory mismatch")
 
         def voltages(name):
-            with archive.open(name) as member, io.TextIOWrapper(member, encoding="ascii") as text:
-                reader = csv.reader(text)
-                next(reader)
-                for ordinal, (identifier, voltage, _) in enumerate(reader):
-                    yield Decimal(voltage), ordinal, identifier
+            with archive.open(name) as member:
+                if _header(member) != ["", "V", "I"]:
+                    raise ValueError("unexpected IV columns")
+                for ordinal, line in enumerate(member):
+                    yield Decimal(_cell(line, 1)), ordinal, line
 
         peaks = {}
         for name, module in curves.items():
-            if module in calibration:
+            if splits[modules[module][0]] == "Cal":
                 peak = max(v for v, _, _ in voltages(name))
                 peaks[module] = max(peaks.get(module, peak), peak)
         knee = Fraction(3, 4) * median(map(Fraction, peaks.values()))
         for name, module in curves.items():
+            client, wafer = modules[module]
             points = sorted(voltages(name))
             n = len(points)
             above = bisect_right(points, knee, key=lambda point: point[0])
             keep = set(range(0, n, 40)) | {n-1, max(0, above-1), min(above, n-1)}
             for i in sorted(keep):
-                voltage, ordinal, identifier = points[i]
-                yield module, voltage, (name, ordinal, identifier)
+                voltage, ordinal, line = points[i]
+                fields = dict(V=voltage, I=partial(_cell, line, 2), Cell_Wafer_Type=wafer,
+                              sweep_position=(name, ordinal, _cell(line, 0)))
+                yield ParsedRow(fields, client, module, voltage > knee)
 
 
-def _screened(root, arena, rank, phase):
-    """Keep the complete legacy table inside the admission hash replay.
+def _sweep_positions(assets, splits):
+    for row in _sandia_rows(assets, splits):
+        yield row.unit_id, row.fields["V"], row.fields["sweep_position"]
 
-    The only data released for planning are authenticated identities and
-    controlled strata. Evaluation gets hard evidence for authorized D1/D2
-    origins and a separate projection of reserved covariates.
-    """
-    source = arena["sources"][rank]
-    assets = _assets(root, source)
-    counts = Counter()
-    rows = parse_arena_a(rank, assets)["measurements"]
-    projection = []
-    clients = {c.client for c in prior._clients(arena) if c.group == rank and c.split in ("D1", "D2")}
-    reserved = {c["client"] for c in arena["transition_clients"] if c["group"] == rank}
-    spec = models.ARENA_A_V2_SPECS[rank]
-    histories = {}
-    hydraulic = sweeps = None
-    fan_lags = {}
 
-    def project(row):
-        client = row.group_id
-        split = source["bundles"][client]
-        index = counts.total()
-        counts[split] += 1
-        identity = rank, split, row.unit_id, index
-        line = next(hydraulic) if hydraulic is not None else None
-        position = None
-        if sweeps is not None:
-            module, voltage, position = next(sweeps)
-            if module != row.unit_id or voltage != Decimal(row.fields["V"]):
-                raise ValueError("sweep alignment changed")
-        if not row.available:
-            return
-        if phase == "identities":
-            projection.append(identity)
-            return
-        witness = client in clients and panel.row_view(identity) == panel.K0_C0_WITNESS_VIEW
-        transition = split == "Eval" and client in reserved
-        previous = None
-        if phase == "evidence" and rank in ("6", "7", "R1") and (client in clients or transition):
-            unit = client, row.unit_id
-            day = _target_day(rank, row.fields)
-            previous, last_day = histories.get(unit, (None, None))
-            histories[unit] = identity, day
-            if last_day is not None and day != last_day + timedelta(days=1):
-                previous = None
-        if not witness and not transition:
-            return
-        conditions = _conditions(rank, row) if witness else ()
-        if any(not value for _, value in conditions):
-            return
-        if phase == "strata":
-            if witness:
-                projection.append((client, conditions))
-            return
-        if phase != "evidence":
-            raise ValueError("unknown evidence projection")
-        # A lagged input may itself be a response in the preceding row.
-        # Never import a confirmation label through a witness's lag.
-        if witness and previous is not None and panel.row_view(previous) != panel.K0_C0_WITNESS_VIEW:
-            return
-        if rank == "4":
-            if row.unit_id != str(index):
-                raise ValueError("cycle alignment changed")
-            x, y = models.hydraulic_means(line.split(), include_response=witness)
-        else:
-            if rank == "6":
-                if previous is None:
-                    return
-                x = fan_lags.get(identity[3])
-                if x is None or previous[3] + 1 != index:
-                    raise ValueError("fan lag alignment changed")
-            else:
-                x = _fraction(row.fields[spec.covariate])
-            y = _fraction(row.fields[spec.response]) if witness else None
-        if transition:
-            projection.append((client, x))
-            return
-        provenance = ("v2.0", source["raw_set_sha256"], source["table_sha256"], identity,
-                      position if rank == "1" else previous)
-        row_id = canonical_semantic_hash(provenance)
-        record = models.ExactRecord(row_id, client, x, y, conditions)
-        projection.append((provenance, record))
+def _concrete_rows(path):
+    source = next(s for s in ARENA_A_SOURCES if s.rank == "3")
+    with path.open("rb") as stream:
+        header = ["Compressive_Strength" if h.strip().lower() == "concrete compressive strength"
+                  else h for h in _header(stream)]
+        indices = {role: header.index(column) for role, column in resolve_fields(source, header).items()}
+        rows = [(tuple(Fraction(_cell(line, indices[role])) for role, _ in source.field_aliases[:7]), line)
+                for line in stream]
+    clusters = _recipe_clusters(recipe for recipe, _ in rows)
+    for recipe, line in rows:
+        client, unit = clusters[recipe]
+        fields = dict(Age_days=partial(_cell, line, indices["age_days"]),
+                      Compressive_Strength=partial(_cell, line, indices["strength"]))
+        yield ParsedRow(fields, client, unit, False)
 
-    with ExitStack() as stack:
-        if phase == "evidence" and rank == "1":
-            sweeps = _sweep_positions(assets, source["bundles"])
-            stack.callback(sweeps.close)
-        if phase == "evidence" and rank == "4":
-            archive = stack.enter_context(ZipFile(next(iter(assets.values()))))
-            hydraulic = stack.enter_context(archive.open("TS1.txt"))
-        if phase == "evidence" and rank == "6":
-            fan_lags = _fan_lags(next(iter(assets.values())), source, clients, reserved)
-        if (_table_hash(rows, project) != source["table_sha256"] or counts.total() != source["rows"]
-                or any(counts[s] != summary["rows"] for s, summary in source["splits"].items())
-                or (hydraulic is not None and next(hydraulic, None) is not None)
-                or (sweeps is not None and next(sweeps, None) is not None)):
-            raise ValueError("screened row identity mismatch")
-    return projection
+
+def _ts1_mean(line, late):
+    start, stop = (50, 60) if late else (0, 20)
+    tokens = [m.group() for m in islice(re.finditer(rb"\S+", line), start, stop)]
+    if len(tokens) != (10 if late else 20):
+        raise ValueError("invalid TS1 interval")
+    return sum(Fraction(v.decode("ascii")) for v in tokens) / len(tokens)
+
+
+def _hydraulic_rows(path, phase):
+    with path.open("rb") as raw, ZipFile(raw) as archive, archive.open("profile.txt") as profile, ExitStack() as stack:
+        ts1 = stack.enter_context(archive.open("TS1.txt")) if phase in ("reserved", "evidence") else None
+        for cycle, state in enumerate(profile):
+            controls = tuple(map(int, state.split()[:4]))
+            fields = dict(zip(models.ARENA_A_V2_SPECS["4"].condition_fields, controls, strict=True))
+            if ts1 is not None:
+                line = next(ts1, None)
+                if line is None:
+                    raise ValueError("hydraulic cycle alignment changed")
+                fields["TS1_mean_exact"] = partial(_ts1_mean, line, False)
+                fields["TS1"] = partial(_ts1_mean, line, True)
+            yield ParsedRow(fields, json.dumps(controls), str(cycle), False)
+        if ts1 is not None and next(ts1, None) is not None:
+            raise ValueError("hydraulic cycle alignment changed")
+
+
+def _gas_response(line):
+    key, value = line.split(maxsplit=2)[1].split(b":")
+    if key != b"1":
+        raise ValueError("unexpected gas channel")
+    return value.decode("ascii")
+
+
+def _gas_rows(path):
+    with path.open("rb") as raw, ZipFile(raw) as archive:
+        for batch in range(1, 11):
+            with archive.open(f"batch{batch}.dat") as member:
+                for i, line in enumerate(member):
+                    label = re.match(rb"\s*(\S+)", line).group(1)
+                    fields = dict(gas_class=_cell(label, 0, b";"), concentration=partial(_cell, label, 1, b";"),
+                                  S1_f1=partial(_gas_response, line))
+                    yield ParsedRow(fields, str(batch), f"b{batch}_{i}", batch >= 7)
+
+
+def _window_rms(window, axes):
+    with localcontext(Context(prec=50)):
+        squares = [sum(Decimal(_cell(line, i)) ** 2 for line in window) for i in axes]
+        return (sum(squares) / len(window)).sqrt()
+
+
+def _fan_rows(path):
+    samples = defaultdict(list)
+    with path.open("rb") as raw, ZipFile(raw) as archive, archive.open("accelerometer (1).csv") as member:
+        header = _header(member)
+        config, speed = header.index("wconfid"), header.index("pctid")
+        axes = tuple(header.index(axis) for axis in ("x", "y", "z"))
+        for line in member:
+            samples[int(_cell(line, config)), int(_cell(line, speed))].append(line)
+    for key, data in sorted(samples.items()):
+        for start in range(0, len(data) - 49, 100):
+            fields = dict(wconfid=key[0], rms_mag=partial(_window_rms, data[start:start+100], axes))
+            yield ParsedRow(fields, json.dumps(key), f"{key[0]}_{key[1]}", key[1] >= 75)
+
+
+def _beijing_rows(path):
+    with path.open("rb") as raw, ZipFile(raw) as outer:
+        nested = outer.read("PRSA2017_Data_20130301-20170228.zip")
+    with ZipFile(io.BytesIO(nested)) as archive:
+        stations = sorted((Path(name).stem.split("_")[2], name) for name in archive.namelist()
+                          if Path(name).match("PRSA_Data_*.csv"))
+        if len({s for s, _ in stations}) != len(stations):
+            raise ValueError("duplicate Beijing station")
+        for i, (station, name) in enumerate(stations):
+            hourly = {}
+            with archive.open(name) as stream:
+                header = _header(stream)
+                clock = tuple(header.index(k) for k in ("year", "month", "day", "hour"))
+                for line in stream:
+                    stamp = datetime(*(int(_cell(line, j)) for j in clock))
+                    if stamp in hourly or _cell(line, header.index("station")) != station:
+                        raise ValueError("inconsistent station hour")
+                    if 2013 <= stamp.year <= 2016:
+                        hourly[stamp] = line
+            for stamp in sorted(hourly):
+                if stamp.hour or (stamp - timedelta(hours=47)).year != stamp.year:
+                    continue
+                if any(stamp - timedelta(hours=h) not in hourly for h in range(24, 48)):
+                    continue
+                fields = {"Station_Cluster": i // 4, "Year": stamp.year, "Month": stamp.month,
+                          "Day": stamp.day, "PM2.5": partial(_cell, hourly[stamp], header.index("PM2.5")),
+                          "TEMP_lag_24h": partial(_cell, hourly[stamp - timedelta(days=1)], header.index("TEMP"))}
+                yield ParsedRow(fields, f"{i // 4}:{stamp.year}", station, False)
+
+
+def _camels_rows(files):
+    daily = {str(int(name.split("_")[-2])): path for name, path in files.items()
+             if name.startswith("camels_gb_v2_hydromet_daily_timeseries_")}
+    regions = {g: str(int(g) // 1000) for g in daily}
+    blocks = _quartiles("8", regions.values())
+    for gauge in sorted(daily, key=int):
+        region = regions[gauge]
+        start = 1980 + blocks[region] * 10
+        first, stop = date(start, 10, 1), date(start + 10, 10, 1)
+        with daily[gauge].open("rb") as stream:
+            header = _header(stream)
+            lines = stream.readlines()
+        initial = date.fromisoformat(_cell(lines[0], 0))
+        for delta in range(0, (stop - first).days - 1, 7):
+            origin = first + timedelta(days=delta)
+            target = origin + timedelta(days=1)
+            i = (origin - initial).days
+            if i < 0 or i + 1 >= len(lines):
+                continue
+            previous, current = lines[i], lines[i+1]
+            if _cell(previous, 0) != origin.isoformat() or _cell(current, 0) != target.isoformat():
+                raise ValueError("misaligned hydrometeorology")
+            # Weekly origins never overlap any other screened target.
+            fields = dict(Date=target.isoformat(),
+                          precipitation_cehgear_lag_1d=partial(_cell, previous, header.index("precipitation_cehgear")),
+                          discharge_spec_lag_1d=partial(_cell, previous, header.index("discharge_spec")),
+                          discharge_spec=partial(_cell, current, header.index("discharge_spec")))
+            yield ParsedRow(fields, region, gauge, False)
+
+
+def _daily_peak(block, column):
+    return max(Decimal(_cell(line, column, b";").replace(",", ".")) for line in block)
+
+
+def _electricity_rows(path):
+    years = _quartiles("R1", range(16))
+    with path.open("rb") as raw, ZipFile(raw) as archive, archive.open("LD2011_2014.txt") as member:
+        clients = _header(member, ";")[1:]
+        clusters = {client: i % 16 for i, client in enumerate(sorted(clients))}
+        if len(clusters) != len(clients):
+            raise ValueError("duplicate electricity client")
+        previous_day = None
+        while block := tuple(islice(member, 96)):
+            end = datetime.fromisoformat(_cell(block[0], 0, b";"))
+            midnight = end - timedelta(minutes=15)
+            day = midnight.date()
+            if (len(block) != 96 or midnight.time() != datetime.min.time()
+                    or any(datetime.fromisoformat(_cell(line, 0, b";")) != midnight + timedelta(minutes=i*15)
+                           for i, line in enumerate(block, 1))):
+                raise ValueError("misaligned electricity day")
+            if _dst(day):
+                previous_day = None
+                continue
+            if previous_day == day - timedelta(days=1) and previous_day.year == day.year:
+                for column, client in enumerate(clients, 1):
+                    cluster = clusters[client]
+                    if day.year == 2011 + years[cluster]:
+                        fields = dict(Timestamp=day.isoformat(), Load_kW=partial(_daily_peak, block, column))
+                        yield ParsedRow(fields, f"cluster_{cluster}", client, False)
+            previous_day = day
+
+
+def _archive_rows(rank, assets, source, phase):
+    """Enumerate the response-free candidate universe, with deferred value readers."""
+    files = {p.name: p for p in assets.values()}
+    if rank == "1":
+        yield from _sandia_rows(assets, source["bundles"])
+    elif rank == "3":
+        yield from _concrete_rows(files["data.csv"])
+    elif rank == "4":
+        yield from _hydraulic_rows(files["hydraulic.zip"], phase)
+    elif rank == "5":
+        yield from _gas_rows(files["gas_drift.zip"])
+    elif rank == "6":
+        yield from _fan_rows(files["accelerometer.zip"])
+    elif rank == "7":
+        yield from _beijing_rows(files["beijing_aq.zip"])
+    elif rank == "8":
+        yield from _camels_rows(files)
+    elif rank == "R1":
+        yield from _electricity_rows(files["electricity.zip"])
+    else:
+        raise ValueError("unknown measured project")
 
 
 def _target_day(rank, fields):
     if rank == "7":
         return date(fields["Year"], fields["Month"], fields["Day"])
+    if rank == "8":
+        return date.fromisoformat(fields["Date"])
     if rank == "R1":
         return date.fromisoformat(fields["Timestamp"][:10])
     return None
 
 
-def _fraction(value):
+def _field(row, name):
+    value = row.fields[name]
+    if callable(value):
+        value = value()
     if type(value) not in (int, Decimal, str, Fraction):
         raise ValueError("non-decimal input")
     return Fraction(value)
 
 
-def _fan_lags(path, source, clients, reserved):
-    """Rebuild only prior-window inputs, without querying a reserved response field."""
-    samples = defaultdict(list)
-    with ZipFile(path) as archive, archive.open("accelerometer (1).csv") as member:
-        with io.TextIOWrapper(member, encoding="ascii", newline="") as text:
-            for row in csv.DictReader(text):
-                key = int(row["wconfid"]), int(row["pctid"])
-                samples[key].append((row["x"], row["y"], row["z"]))
-    lags = {}
+def _screened(root, arena, rank, phase, *, lag_predecessors=None):
+    """Authenticate ownership and counts before dereferencing any measurement.
+
+    The frozen split and counts come from the pinned screening JSON. For
+    response-dependent exclusions (missing labels or pre-activation days),
+    only a frozen date mask or an exact match with the full response-free
+    candidate universe is safe. Never infer exclusions by inspecting labels.
+    """
+    if phase not in ("identities", "strata", "reserved", "evidence"):
+        raise ValueError("unknown evidence projection")
+    source = arena["sources"][rank]
+    assets = _assets(root, source)
+    clients = {c.client: c.split for c in prior._clients(arena)
+               if c.group == rank and c.split in ("D1", "D2")}
+    reserved = {c["client"] for c in arena["transition_clients"] if c["group"] == rank}
+    spec = models.ARENA_A_V2_SPECS[rank]
+    transition = _EXOGENOUS_TRANSITION_SPECS[rank]
+    mask = source.get("eligible_dates")
+    dates = {(unit, day) for unit, days in (mask or {}).items() for day in days}
+    if mask is not None and (rank not in ("7", "8", "R1") or len(dates) != sum(map(len, mask.values()))):
+        raise ValueError("invalid frozen eligibility mask")
+    counts, seen, histories = Counter(), set(), {}
+    projection, pending = [], []
     index = 0
-    for key, data in sorted(samples.items()):
-        client = json.dumps(key)
-        windows = (len(data) + 50) // 100
-        if not windows:
-            continue
-        unit = f"{key[0]}_{key[1]}"
-        split = source["bundles"][client]
-        for i in range(1, windows):
-            if client not in reserved and (client not in clients or any(
-                    panel.row_view(("6", split, unit, j)) != panel.K0_C0_WITNESS_VIEW
-                    for j in (index+i-1, index+i))):
+    for row in _archive_rows(rank, assets, source, phase):
+        client = row.group_id
+        if mask is not None:
+            key = row.unit_id, _target_day(rank, row.fields).isoformat()
+            if key not in dates:
                 continue
-            window = data[(i-1)*100:i*100]
-            with localcontext(Context(prec=50)):
-                squares = [sum(Decimal(v)**2 for v in axis) for axis in zip(*window)]
-                lags[index+i] = Fraction((sum(squares) / len(window)).sqrt())
-        index += windows
-    if index != source["rows"]:
-        raise ValueError("fan window count changed")
-    return lags
+            dates.remove(key)
+        split = source["bundles"].get(client)
+        if (split not in ("D1", "D2", "Cal", "Eval") or clients.get(client, split) != split
+                or client in reserved and split != "Eval"):
+            raise ValueError("unknown or reassigned screened client")
+        identity = rank, split, client, row.unit_id, index
+        counts[split] += 1
+        seen.add(client)
+        index += 1
+        if not row.available:
+            continue
+        previous = None
+        if rank in ("6", "7", "R1") and phase in ("identities", "evidence"):
+            unit = client, row.unit_id
+            day = _target_day(rank, row.fields)
+            previous = histories.get(unit)
+            histories[unit] = identity, row, day
+            if previous and ((day is not None and day != previous[2] + timedelta(days=1))
+                             or (rank == "6" and previous[0][-1] + 1 != identity[-1])):
+                previous = None
+            if previous and lag_predecessors is not None:
+                lag_predecessors[identity] = previous[0]
+        if phase == "identities":
+            projection.append(identity)
+            continue
+        if phase == "reserved":
+            if split != "Eval" or client not in reserved or transition is None:
+                continue
+        elif (split not in ("D1", "D2") or client not in clients
+              or panel.row_view(identity) != panel.K0_C0_WITNESS_VIEW):
+            continue
+        conditions = _conditions(rank, row)
+        if any(not value for _, value in conditions):
+            continue
+        if phase == "strata":
+            projection.append((client, conditions))
+            continue
+        if (phase == "evidence" and rank in ("6", "7", "R1")
+                and (previous is None or panel.row_view(previous[0]) != panel.K0_C0_WITNESS_VIEW)):
+            continue
+        pending.append((identity, row, conditions, previous))
+
+    split_rows = {s: d["rows"] for s, d in source["splits"].items()}
+    if (dates or seen != source["bundles"].keys() or index != source["rows"]
+            or any(type(v) is not int or v < 0 for v in (source["rows"], *split_rows.values()))
+            or counts != Counter(split_rows)):
+        raise ValueError("screened row identity mismatch or missing frozen eligibility mask")
+    transform = canonical_semantic_hash((
+        "v2.0", rank, spec.covariate, spec.response, spec.response_time_index,
+        sorted((url, asset.size, asset.digest) for url, asset in assets.items())))
+    for identity, row, conditions, previous in pending:
+        _, split, client, _, _ = identity
+        if phase == "reserved":
+            projection.append(((rank, client, conditions), _field(row, transition[0])))
+            continue
+        if previous:
+            x, link = _field(previous[1], spec.response), previous[0]
+        else:
+            x, link = _field(row, spec.covariate), row.fields.get("sweep_position")
+        provenance = ("v2.0", source["raw_set_sha256"], transform, identity, link)
+        row_id = canonical_semantic_hash(provenance)
+        record = models.ExactRecord(row_id, client, x, _field(row, spec.response), conditions,
+                                    project_id=rank, split=split, evidence_view_id=panel.K0_C0_WITNESS_VIEW,
+                                    covariate_unit=spec.covariate_unit, response_unit=spec.response_unit,
+                                    transform_digest=row_id)
+        projection.append((provenance, record))
+    return projection
 
 
-def _row_identities(root, arena_a):
-    """The manifest receives only split, physical unit and parser ordinals."""
+def _row_identities(root, arena_a, *, lag_predecessors=None):
+    """Return split, owning client, physical unit and screened parser ordinal."""
     for rank in arena_a["selected"]:
-        yield from _screened(root, arena_a, rank, "identities")
+        yield from _screened(root, arena_a, rank, "identities", lag_predecessors=lag_predecessors)
 
 
 @dataclass(frozen=True)
@@ -407,6 +668,7 @@ class _Plan:
     inventory: tuple
     pairs: tuple
     transitions: tuple
+    joins: tuple = ()
 
 
 def _conditions(rank, row):
@@ -480,10 +742,11 @@ def _prepare_plans(run):
         if maps.lean.run_lean435_requalification()["passed"] is not True:
             raise ValueError("failed Lean requalification")
         session.prepare()
-        goals = prior._inspect_types(session, b["details"])
+        goals = formal.inspect_types(session, b["details"])
         inventory = formal.formal_inventory(b, goals, session)
-        proofs = _Plan(inventory, formal.plan_v2_formal_pairs(inventory, session),
-                       formal.formal_transitions(b, goals))
+        joins = []
+        proofs = _Plan(inventory, formal.plan_v2_formal_pairs(inventory, session, audit=joins),
+                       formal.formal_transitions(b, goals), tuple(joins))
         yield physical, proofs, session
 
 
@@ -493,7 +756,8 @@ def _commitment(plan):
     positions = {id(d): i for i, d in enumerate(plan.inventory)}
     joins = [dict(source=positions[id(p.source)], target=positions[id(p.target)],
                   rule=p.rule, proof=getattr(p, "proof", None)) for p in plan.pairs]
-    return semantic(dict(inventory=candidates, pair_plan=joins, transitions=plan.transitions))
+    return semantic(dict(inventory=candidates, pair_plan=joins, transitions=plan.transitions,
+                         joinable_candidates=plan.joins))
 
 
 class _Custodian:
@@ -506,6 +770,9 @@ class _Custodian:
         self.sequence = 0
         self.log = None
         self.hasher = sha256()
+        self.settled_targets: set[tuple[str, str, str] | tuple[str, str, str, str]] = set()
+        self.ledgers = {}
+        self.release_current = None
 
     def check(self):
         if (_ACTIVE.get() is not self or self.pid != os.getpid() or self.lock.closed
@@ -534,16 +801,38 @@ class _Custodian:
         digest = panel._digest(commitment)
         self.write("inventory", arena=arena, demands=commitment["inventory"],
                    transitions=commitment["transitions"])
+        for candidate in commitment["joinable_candidates"]:
+            self.write("formal_join", arena=arena, **candidate)
         self.write("pair_plan", arena=arena, pairs=commitment["pair_plan"],
                    commitment_sha256=digest)
         self.sync()
         return digest
 
+    def reconcile(self, arena, totals):
+        ledger = self.ledgers.get(arena)
+        if type(ledger) is not DualLedgerAccumulator:
+            raise ValueError("missing arena ledger")
+        _validate_totals(totals, ledger)
+
+    def log_digest(self):
+        self.sync()
+        self.log.seek(0)
+        actual = sha256()
+        for chunk in iter(lambda: self.log.read(1 << 20), b""):
+            actual.update(chunk)
+        return actual.hexdigest()
+
     def complete(self, plan, digest, totals):
-        _validate_totals(totals)
+        self.reconcile(self.phase, totals)
         if digest != panel._digest(_commitment(plan)):
             raise ValueError("inventory or pair plan changed")
         self.sync()
+
+
+def _settlement_keys(demand):
+    origin = demand.origin
+    return {(origin.group, origin.client, demand.key),
+            (origin.group, origin.split, origin.stream_kind, demand.key)}
 
 
 def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None):
@@ -561,9 +850,16 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
     else:
         state = prior._state(a.claim, b.claim, denial)
         ladder = formal.formal_ladder_key(pair)
-    settled = run.write("source_settled", order=i, denial=denial, witness=witness)
+    settled = run.write("source_settled", order=i, denial=denial, witness=witness,
+                        source_origin=a.origin, source_semantic_key=a.key)
     run.sync()
-    lookup = run.write("target_lookup", order=i, source_settled_seq=settled)
+    run.settled_targets.update(_settlement_keys(a))
+    known = not run.settled_targets.isdisjoint(_settlement_keys(b))
+    lookup = run.write("target_lookup", order=i, source_settled_seq=settled,
+                       target_origin=b.origin, target_semantic_key=b.key,
+                       rejection_reason="TARGET_ALREADY_SETTLED" if known else None)
+    if known:
+        return
     if records is not None:
         receipt = models.target_model_exclusion(pair.mapping, state, denial.receipt_id, witness, records)
         target_id = b.key
@@ -579,12 +875,18 @@ def _apply(run, ledger, i, pair, denial, witness, *, records=None, session=None)
     row = ledger.add(
         source_origin=a.origin, target_origin=b.origin, source_semantic_key=a.key, target_semantic_key=b.key,
         demand_ladder_key=ladder, rule_kind=pair.rule, derivation_trace=(a.trace, b.trace),
-        source_settled_seq=settled, target_lookup_seq=lookup, witness_digest=canonical_semantic_hash(witness))
+        source_settled_seq=settled, target_lookup_seq=lookup,
+        witness_digest=(canonical_semantic_hash(witness) if records is not None
+                        else formal.witness_digest(a, witness)))
+    run.settled_targets.update(_settlement_keys(b))
     run.write("origin_ledger", order=i, incidence=row, receipt=receipt)
 
 
 def _finalize(run, ledger, transitions):
     totals = ledger.finalize(transitions)
+    _validate_totals(totals, ledger)
+    if isinstance(run, _Custodian):
+        run.ledgers[run.phase] = ledger
     run.write("semantic_ledger", primary=list(ledger.semantic_ledger.values()),
               secondary_ladders=ledger.secondary_ladders, totals=totals)
     run.sync()
@@ -597,13 +899,12 @@ def _evaluate_a(run, plan):
     records, reserved, provenance = defaultdict(dict), defaultdict(list), {}
     for rank in arena["selected"]:
         for ref, value in _screened(panel.INPUT_ROOT, arena, rank, "evidence"):
-            if isinstance(value, models.ExactRecord):
-                if value.row_id in provenance:
-                    raise ValueError("duplicate physical record")
-                records[rank][value.row_id] = value
-                provenance[value.row_id] = ref
-            else:
-                reserved[rank, ref].append(value)
+            if value.row_id in provenance:
+                raise ValueError("duplicate physical record")
+            records[rank][value.row_id] = value
+            provenance[value.row_id] = ref
+        for key, value in _screened(panel.INPUT_ROOT, arena, rank, "reserved"):
+            reserved[key].append(value)
 
     cached = {}
     for i, pair in enumerate(plan.pairs):
@@ -627,10 +928,18 @@ def _evaluate_a(run, plan):
     uses = set()
     for origin, knot in plan.transitions:
         rank = origin["group"]
-        check = models.verify_arena_a_v2_transition(reserved[rank, origin["client"]], knot)
-        run.write("transition", origin=origin, knot=knot, check=check)
-        if check["verified"]:
-            uses.add(rank)
+        spec = _EXOGENOUS_TRANSITION_SPECS[rank]
+        strata = sorted(key for key in reserved if key[:2] == (rank, origin["client"]))
+        if not strata or spec is None:
+            run.write("transition", origin=origin, knot=knot,
+                      check=dict(verified=False, condition_filter=(), covariate_spec=spec))
+            continue
+        for key in strata:
+            check = models.verify_arena_a_v2_transition(reserved[key], knot)
+            check.update(condition_filter=key[2], covariate_spec=spec)
+            run.write("transition", origin=origin, knot=knot, check=check)
+            if check["verified"]:
+                uses.add(rank)
 
     # Neither diagnostic enters the accumulator or its admission path.
     controls = {"option_1": {}, "option_2": {}, "counts_toward_k0_minima": False}
@@ -645,7 +954,16 @@ def _evaluate_a(run, plan):
 
 def _evaluate_b(run, plan, session):
     ledger = DualLedgerAccumulator()
+    accounting = {(family, rule): dict(candidates=0, joinable_pairs=0, accepted_maps=0,
+                                       source_denials=0, unique_pairs=0)
+                  for family in prior._PROPER for rule in maps.BATTERIES_RULES}
+    for key, count in formal.candidate_counts(plan.inventory).items():
+        accounting[key]["candidates"] = count
+    for join in plan.joins:
+        accounting[join["family"], join["rule_kind"]]["joinable_pairs"] += 1
     for i, pair in enumerate(plan.pairs):
+        counts = accounting[pair.source.origin.group, pair.rule]
+        counts["accepted_maps"] += 1
         if not formal.verify_structural_properness(pair.mapping, session)[0]:
             raise ValueError("committed formal map no longer verifies")
         attempts = tuple(formal.formal_counterexamples(pair.source))
@@ -658,6 +976,7 @@ def _evaluate_b(run, plan, session):
                 pair.mapping.imports, pair.source.claim, proof, context, session.archive)
             run.write("proof_attempt", order=i, proof=proof, verified=denial is not None)
             if denial is not None:
+                counts["source_denials"] += 1
                 _apply(run, ledger, i, pair, denial, proof, session=session)
                 accepted = True
                 break
@@ -665,11 +984,44 @@ def _evaluate_b(run, plan, session):
             run.write("no_source_witness", order=i)
     uses = set()
     for origin, imports, candidate in plan.transitions:
-        check = formal.verify_v2_formal_transition(candidate, imports, session)
+        if (candidate.family not in prior._PROPER or origin.group != candidate.family
+                or origin.split != "Eval" or origin.stream_kind != "reserved"
+                or tuple(imports) != (prior._PROPER[candidate.family],)):
+            check = dict(verified=False, rejection_reason="UNAUTHORIZED_TRANSITION")
+        else:
+            check = formal.verify_v2_formal_transition(candidate, imports, session)
         run.write("transition", origin=origin, check=check)
         if check["verified"]:
             uses.add(origin.group)
-    return _finalize(run, ledger, int(len(uses) >= 2))
+    totals = _finalize(run, ledger, int(len(uses) >= 2))
+    for row in ledger.semantic_ledger.values():
+        accounting[row["group"], row["rule_kind"]]["unique_pairs"] += 1
+    run.write("per_family_rule_accounting", rows=[
+        dict(family=family, rule_kind=rule, **values)
+        for (family, rule), values in sorted(accounting.items())])
+    return totals
+
+
+def _publish_report(run, report):
+    """Make only a complete, flushed report visible, without replacing any result."""
+    pending = "." + REPORT_FILE + ".pending"
+    with prior._exclusive(run.directory, pending) as output:
+        try:
+            prior._persist(output, canonical_json(report), run.directory)
+            run.check()
+            if not os.path.samestat(os.fstat(output.fileno()), (run.root / pending).lstat()):
+                raise ValueError("staged report replaced")
+            os.link(pending, REPORT_FILE, src_dir_fd=run.directory, dst_dir_fd=run.directory,
+                    follow_symlinks=False)
+            try:
+                os.fsync(run.directory)
+            except (OSError, KeyboardInterrupt, SystemExit):
+                if os.path.samestat(os.fstat(output.fileno()), (run.root / REPORT_FILE).lstat()):
+                    os.unlink(REPORT_FILE, dir_fd=run.directory)
+                raise
+        finally:
+            if os.path.samestat(os.fstat(output.fileno()), (run.root / pending).lstat()):
+                os.unlink(pending, dir_fd=run.directory)
 
 
 def execute_v2_dual_arena(run):
@@ -677,45 +1029,79 @@ def execute_v2_dual_arena(run):
     if type(run) is not _Custodian or run.phase != "RESERVED":
         raise ValueError("expected a fresh v2.0 reservation")
     run.check()
-    public = dict(manifest_sha256=run.digest, verdict="HOLD",
-                  a_status="UNSCORED", b_status="UNSCORED")
+    a_status = b_status = "UNSCORED"
     with prior._exclusive(run.directory, AUDITOR_FILE) as run.log:
         try:
             run.phase = "PLANNING"
             run.write("reservation", protocol_version=panel.PROTOCOL_VERSION)
             run.sync()
+            if run.release_current is None or not run.release_current():
+                raise ValueError("release withdrawn")
             with _prepare_plans(run) as (physical, proofs, session):
                 physical_digest = run.seal("arena_a", physical)
                 formal_digest = run.seal("arena_b", proofs)
+                if not run.release_current():
+                    raise ValueError("release withdrawn during planning")
                 run.phase = "arena_a"
                 arena_a_totals, controls = _evaluate_a(run, physical)
                 run.complete(physical, physical_digest, arena_a_totals)
-                public.update(a_status="COMPLETED", arena_a=arena_a_totals, diagnostic_controls=controls)
+                a_status = "COMPLETED"
                 run.phase = "arena_b"
                 arena_b_totals = _evaluate_b(run, proofs, session)
                 run.complete(proofs, formal_digest, arena_b_totals)
-                public.update(b_status="COMPLETED", arena_b=arena_b_totals)
-            a_status, b_status = public["a_status"], public["b_status"]
-            public["verdict"] = "CENSUS_PASS" if (
-                a_status == "COMPLETED" and b_status == "COMPLETED"
-                and _passes_v2(arena_a_totals) and _passes_v2(arena_b_totals)
-            ) else "HOLD"
+                b_status = "COMPLETED"
+            run.reconcile("arena_a", arena_a_totals)
+            run.reconcile("arena_b", arena_b_totals)
+            run.phase = "FINALIZED"
+            actual = run.log_digest()
+            if actual != run.hasher.hexdigest():
+                raise ValueError("auditor log changed during execution")
+            passed = _passes_v2(arena_a_totals) and _passes_v2(arena_b_totals)
+            public = dict(manifest_sha256=run.digest, verdict="CENSUS_PASS" if passed else "HOLD",
+                          a_status=a_status, b_status=b_status, auditor_log_sha256=actual,
+                          arena_a=arena_a_totals, arena_b=arena_b_totals, diagnostic_controls=controls)
+            _publish_report(run, public)
         except (Exception, KeyboardInterrupt, SystemExit) as error:
-            public.update(reason="CENSUS_ABORTED", verdict="HOLD")
+            run.log.seek(0, os.SEEK_END)
             run.write("abort", failure=type(error).__name__)
-        run.phase = "FINALIZED"
-        run.sync()
-        run.log.seek(0)
-        actual = sha256()
-        for chunk in iter(lambda: run.log.read(1 << 20), b""):
-            actual.update(chunk)
-        if actual.digest() != run.hasher.digest():
-            raise ValueError("auditor log changed during execution")
-    public["auditor_log_sha256"] = run.hasher.hexdigest()
-    run.check()
-    with prior._exclusive(run.directory, REPORT_FILE) as output:
-        prior._persist(output, canonical_json(public), run.directory)
+            run.phase = "FINALIZED"
+            actual = run.log_digest()
+            public = dict(manifest_sha256=run.digest, verdict="HOLD", reason="CENSUS_ABORTED",
+                          a_status=a_status, b_status=b_status, auditor_log_sha256=actual)
+            _publish_report(run, public)
     return public
+
+
+_COORD = ".v2_release.coord"
+
+
+def _coordination_lock(stack, custody):
+    """Pin a private version slot and serialize validation with reservation."""
+    if custody.resolve() != custody:
+        raise ValueError("indirect custody root")
+    slot = prior._custody(stack, custody, panel.PROTOCOL_VERSION)
+    version = custody / panel.PROTOCOL_VERSION
+    root_info = custody.lstat()
+    coord = os.open(_COORD, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    0o600, dir_fd=slot)
+    stack.callback(os.close, coord)
+
+    def check():
+        for path, expected in ((custody, root_info), (version, os.fstat(slot))):
+            info = path.lstat()
+            if (not os.path.samestat(info, expected) or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700):
+                raise ValueError("insecure custody directory")
+        info = os.fstat(coord)
+        if (version.resolve() != version or not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_nlink != 1 or not os.path.samestat((version / _COORD).lstat(), info)):
+            raise ValueError("insecure coordination file")
+
+    check()
+    fcntl.flock(coord, fcntl.LOCK_EX)
+    check()
+    return slot, check
 
 
 def run_v2_one_shot_census(root=_ROOT, *, authorization_path=None, tier1_report_sha256=None,
@@ -728,21 +1114,27 @@ def run_v2_one_shot_census(root=_ROOT, *, authorization_path=None, tier1_report_
         return dict(verdict="HOLD", reason="UNTRUSTED_PANEL_DIRECTORY")
     missing = dict(verdict="HOLD", reason="RELEASE_AUTHORIZATION_REQUIRED")
     already = dict(verdict="HOLD", reason="ONE_SHOT_ALREADY_EXECUTED")
-    snapshot = panel._release_snapshot(authorization_path)
-    if snapshot is None or snapshot[0].tier1_report_sha256 != tier1_report_sha256:
+    if authorization_path is None or tier1_report_sha256 is None:
         return missing
-    authorization, authorization_digest = snapshot
-
-    custody = DEFAULT_V2_CUSTODY_DIR if custody_dir is None else Path(custody_dir).absolute()
     reserved = False
+    run = None
     try:
+        custody = panel.authoritative_custody_dir() if custody_dir is None else Path(custody_dir).absolute()
         with ExitStack() as stack:
+            slot, check_slot = _coordination_lock(stack, custody)
+            try:
+                auth_fd = stack.enter_context(panel._open_regular(authorization_path))
+            except (OSError, ValueError, TypeError):
+                return missing
+            snapshot = panel._release_snapshot(authorization_path, auth_fd)
+            if snapshot is None or snapshot[0].tier1_report_sha256 != tier1_report_sha256:
+                return missing
+            authorization, authorization_digest = snapshot
             directory = prior._directory(stack, root)
             manifest = panel.verify_v2_panel_manifest(root)
             if (manifest["protocol_version"] != panel.PROTOCOL_VERSION
                     or (manifest["git_head"], manifest["manifest_sha256"]) !=
-                    (authorization.git_head, authorization.manifest_sha256)
-                    or panel._release_snapshot(authorization_path) != snapshot):
+                    (authorization.git_head, authorization.manifest_sha256)):
                 return missing
             marker_path = custody / panel.PROTOCOL_VERSION / LOCK_FILE
             if any(os.path.lexists(p) for p in (marker_path, root / AUDITOR_FILE, root / REPORT_FILE)):
@@ -751,29 +1143,45 @@ def run_v2_one_shot_census(root=_ROOT, *, authorization_path=None, tier1_report_
                 return dict(verdict="HOLD", reason="POWER_PRE_GATE")
             if not os.path.samestat(os.fstat(directory), root.lstat()):
                 raise ValueError("panel directory replaced")
-            slot = prior._custody(stack, custody, panel.PROTOCOL_VERSION)
-            info = os.fstat(slot)
-            if info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise ValueError("insecure v2.0 slot")
+            check_slot()
+            if panel._release_snapshot(authorization_path, auth_fd) != snapshot:
+                return missing
             try:
                 lock = stack.enter_context(prior._exclusive(slot, LOCK_FILE))
             except FileExistsError:
                 return already
+            if panel._release_snapshot(authorization_path, auth_fd) != snapshot:
+                # Only an empty, still-owned provisional file may be rolled back.
+                # A committed reservation is never removed, including on abort.
+                info = os.fstat(lock.fileno())
+                if info.st_size == 0 and os.path.samestat(info, marker_path.lstat()):
+                    os.unlink(LOCK_FILE, dir_fd=slot)
+                    os.fsync(slot)
+                return missing
+            check_slot()
             reserved = True
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             marker = canonical_json(dict(protocol_version=panel.PROTOCOL_VERSION,
                                          manifest_sha256=manifest["manifest_sha256"],
                                          git_head=manifest["git_head"],
                                          tier1_report_sha256=authorization.tier1_report_sha256,
+                                         tier2_ruling_sha256=authorization.tier2_ruling_sha256,
                                          authorization_sha256=authorization_digest))
             prior._persist(lock, marker, slot)
             run = _Custodian(root, directory, manifest, lock, marker_path, marker)
             token = _ACTIVE.set(run)
             try:
+                def release_current():
+                    check_slot()
+                    return panel._release_snapshot(authorization_path, auth_fd) == snapshot
+
+                run.release_current = release_current
                 return execute_v2_dual_arena(run)
             finally:
                 _ACTIVE.reset(token)
     except (Exception, KeyboardInterrupt, SystemExit):
         if reserved:
-            return dict(verdict="HOLD", reason="CENSUS_ABORTED", a_status="UNSCORED", b_status="UNSCORED")
+            return dict(manifest_sha256=manifest["manifest_sha256"], verdict="HOLD",
+                        reason="CENSUS_ABORTED", a_status="UNSCORED", b_status="UNSCORED",
+                        auditor_log_sha256=run.hasher.hexdigest() if run is not None else sha256().hexdigest())
         return dict(verdict="HOLD", reason="INVALID_PANEL")

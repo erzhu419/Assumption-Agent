@@ -8,14 +8,39 @@ The only joins are between independently replayed client obligations.
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from itertools import permutations
 
 from ..core.schema import VerifierReceipt, canonical_semantic_hash as digest
 from . import k0_3_census as inspector
 from . import structural_maps as maps
 from .k0_3_census import _free_vars, _head, _telescope, _walk
 from .structural_maps import BATTERIES_IMPORTS, BATTERIES_RULES, BatteriesPositiveMap
+
+
+@dataclass(frozen=True)
+class _Theorem(inspector._Theorem):
+    """The v1 type hash is a hash of Lean's rendering, not its scoped Expr."""
+
+    ast_digest: str
+
+
+def _inspected_theorem(t):
+    # Only bind at the inspector boundary, after the slot, declaration name
+    # and original rendered ci.type have passed the admission receipt check.
+    return _Theorem(t.name, t.module, t.receipt, t.digest, t.expr,
+                    digest((t.module, t.name, t.receipt, t.digest, t.expr)))
+
+
+def inspect_types(session, details):
+    return {key: _inspected_theorem(t)
+            for key, t in inspector._inspect_types(session, details).items()}
+
+
+def _authenticated(t):
+    return (type(t) is _Theorem and t.module in inspector._PROPER and bool(t.receipt)
+            and t.ast_digest == digest((t.module, t.name, t.receipt, t.digest, t.expr)))
 
 
 @dataclass(frozen=True)
@@ -28,6 +53,8 @@ class DerivationTrace:
     original_decl: str
     original_type_digest: str
     proper_imports: tuple[str, ...]
+    ast_digest: str
+    binder_dependencies: tuple[tuple[str, tuple[str, ...]], ...]
 
 
 @dataclass(frozen=True)
@@ -36,7 +63,7 @@ class FormalDemand:
     claim: str
     trace: DerivationTrace
     key: str
-    theorem: inspector._Theorem = field(repr=False, metadata={"wire": False})
+    theorem: _Theorem = field(repr=False, metadata={"wire": False})
 
     @property
     def theorem_type_digest(self):
@@ -113,14 +140,16 @@ def _literal_type(e):
 
 
 def _derivations(theorem):
+    if not _authenticated(theorem):
+        return
     binders, body = _telescope(theorem.expr)
     used = _free_vars(body)
     path = (3,) * len(binders)
     imports = (inspector._PROPER[theorem.module],)
     deps = {v: _free_vars(d) for v, d, _ in binders}
+    dependencies = tuple((v, tuple(sorted(names))) for v, names in deps.items())
     guards = tuple((v, _render(d, {})) for v, d, prop in binders if prop)
     types = {v: "Nat" for v, d, _ in binders if v in used and d == ["sort", "1"]}
-    tree_digest = digest(theorem.expr)
 
     def emit(rule, at, step, conclusion, subst=types, drop=None):
         # Keep every premise and dependent binder except the one justified by
@@ -135,8 +164,8 @@ def _derivations(theorem):
             else:
                 conclusion = f"∀ ({v} : {domain}), {conclusion}"
             needs.update(deps[v])
-        trace = DerivationTrace(rule, at, (tree_digest, step), tuple(subst.items()), guards,
-                                theorem.name, theorem.digest, imports)
+        trace = DerivationTrace(rule, at, (theorem.ast_digest, step), tuple(subst.items()), guards,
+                                theorem.name, theorem.digest, imports, theorem.ast_digest, dependencies)
         return trace, conclusion
 
     for i, (v, d, prop) in enumerate(binders):
@@ -151,8 +180,13 @@ def _derivations(theorem):
         head = _head(d)
         for k, value in enumerate(_CONSTRUCTORS.get(head, ())):
             subst = {**types, v: value}
-            if head in ("Vector", "Fin") and d[2][-1][0] == "var":
-                subst[d[2][-1][1]] = str((k + 1) // 2 if head == "Vector" else k + 1)
+            if head in ("Vector", "Fin"):
+                size = (k + 1) // 2 if head == "Vector" else k + 1
+                index = d[2][-1]
+                if index[0] == "var":
+                    subst[index[1]] = str(size)
+                elif inspector._ground_size(index, subst) != size:
+                    continue
             yield emit("SPECIALIZE_GOAL", at, (v, k), _render(body, subst), subst)
 
     op = _head(body)
@@ -183,7 +217,9 @@ def validate_client_demand(theorem_ast, trace, claim_prop) -> bool:
     if type(trace) is not DerivationTrace or type(claim_prop) is not str:
         return False
     try:
-        return any(trace == t and claim_prop == p for t, p in _derivations(theorem_ast))
+        return (maps._batteries_prop(claim_prop)
+                and any(trace == t and claim_prop == p for t, p in _derivations(theorem_ast))
+                and bool(maps.canonical_batteries_claim(claim_prop, trace.proper_imports)))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
 
@@ -208,7 +244,7 @@ def _key(session, imports, prop):
 
 def derive_authentic_subgoals(theorem_ast, origin, session):
     """Retain only independently replayable propositions in the solution-free environment."""
-    if not _origin_matches(origin, theorem_ast):
+    if not _authenticated(theorem_ast) or not _origin_matches(origin, theorem_ast):
         raise ValueError("theorem provenance mismatch")
     seen = set()
     for trace, prop in _derivations(theorem_ast):
@@ -322,29 +358,105 @@ def _witnessed(session, imports, goal, witness, proofs):
     return any(session.check(imports, goal, p) for p in attempts)
 
 
+def _relation_operands(text):
+    """Recognize the planner's elaborated binary comparisons and surface syntax."""
+    text = _strip(text)
+    terms = tuple(_split(text))
+    names = {"@Eq": "=", "@LE.le": "≤", "@LT.lt": "<", "@GE.ge": "≥", "@GT.gt": ">"}
+    if terms and terms[0] in names:
+        return names[terms[0]], *map(_strip, terms[-2:])
+    for symbol in ("=", "≤", "<", "≥", ">"):
+        args = _relation(text, symbol)
+        if args:
+            return symbol, *map(_strip, args)
+    raise ValueError("unsupported relation")
+
+
+def _positive_samples(xs):
+    # Distinct from the bounded source-refutation tape. No endpoint statement
+    # is instantiated or solved here, only the schema's operand obligations.
+    if not xs:
+        yield ()
+        return
+    for i in range(6):
+        values = {}
+        for j, (name, domain) in enumerate(xs):
+            ty = _instantiate(domain, values)
+            choices = _values(ty)
+            if not choices:
+                return
+            if choices == _CONSTRUCTORS["Fin"]:
+                choices = ("⟨0, by decide⟩", "⟨1, by decide⟩")
+            # Include both a diagonal base case and off-diagonal tuples.
+            values[name] = choices[(i + j if i else 0) % len(choices)]
+        yield tuple(values.values())
+
+
+def _exists(mapping, session, xs, body, witness=None, *, independent=False):
+    """Require positive kernel evidence. The witness search may abstain."""
+    samples = tuple(dict.fromkeys(_positive_samples(xs)))
+    if independent:
+        # Each operand has a separate telescope. Never even propose an
+        # assignment evaluating both sides at a shared argument tuple.
+        if not xs:
+            return False
+        copies = []
+        operands = _relation_operands(_spine(mapping.target)[1])[1:]
+        for side, operand in zip(("left", "right"), operands, strict=True):
+            subst = {name: f"arg{side}{i}" for i, (name, _) in enumerate(xs)}
+            copies.extend((subst[n], _instantiate(d, subst)) for n, d in xs)
+            body = body.replace(f"{{{side}}}", _instantiate(operand, subst))
+        xs = copies
+        samples = (a + b for a, b in permutations(samples, 2))
+    proofs = ("⟨" + ", ".join((*s, "by decide")) + "⟩" if s else "by decide"
+              for s in samples)
+    return _witnessed(session, mapping.imports, _close(xs, body, "∃"), witness, proofs)
+
+
 def _proper_slice(mapping, session, xs, body, witness):
-    """Match the exact positive application and prove that its slice omits a case."""
+    """An omitted argument must change an actual operand, not just its syntax."""
     intro, _, app = mapping.proof.partition("=>")
     bound = intro.split()[2:]
     head, *args = _split(app.strip().removeprefix("@"))
     if head != "hB" or len(args) > len(xs):
         return False
-    subst = {}
-    for i, (arg, (name, domain)) in enumerate(zip(args, xs)):
-        if arg in bound and arg not in subst.values():
-            subst[name] = arg
+    retained = {}
+    for arg, (name, domain) in zip(args, xs):
+        if arg in bound and arg not in retained:
+            retained[arg] = name
             continue
-        remaining = _close(xs[i+1:], body)
-        if not re.search(rf"\b{re.escape(name)}\b", remaining):
+        fixed = _instantiate(arg, retained)
+        if witness is not None and not session.check(
+                mapping.imports, f"∃ (omitted : {domain}), omitted ≠ ({fixed})", witness):
             return False
-        ty = _instantiate(domain, subst)
-        goal = f"∃ (omitted : {ty}), omitted ≠ ({arg})"
-        values = _values(ty)
-        if values == _CONSTRUCTORS["Fin"]:
-            values = ("⟨0, by decide⟩", "⟨1, by decide⟩")
-        proofs = (f"⟨{v}, by decide⟩" for v in values)
-        return _witnessed(session, mapping.imports, goal, witness, proofs)
+        for operand in _relation_operands(body)[1:]:
+            changed = _instantiate(operand, {name: f"({fixed})"})
+            if changed != operand and _exists(
+                    mapping, session, xs,
+                    f"{name} ≠ ({fixed}) ∧ ({operand}) ≠ ({changed})"):
+                return True
+        return False
     return False
+
+
+def _entails(mapping, session, xs, premise, conclusion):
+    """A constructive reverse proof vetoes an otherwise admissible schema."""
+    goal = _close(xs, f"({premise}) → ({conclusion})")
+    # These explicit proofs also work when the automation would import
+    # axioms disallowed by the solution-free worker.
+    intro = " ".join([n for n, _ in xs] + ["hLocal"])
+    proof = (f"by intro {intro}; solve | exact hLocal | exact Eq.symm hLocal "
+             "| exact Nat.le_of_eq hLocal | exact Nat.le_of_eq (Eq.symm hLocal) "
+             "| exact Nat.eq_zero_of_le_zero hLocal | exact Nat.le_of_not_lt hLocal "
+             "| exact Nat.lt_of_not_ge hLocal | exact Nat.zero_le _ "
+             "| exact Nat.le_antisymm hLocal (Nat.sub_le _ _) "
+             "| exact Nat.le_antisymm hLocal (Nat.pred_le _) "
+             "| exact Nat.le_trans hLocal (by decide) | exact Nat.le_trans (by decide) hLocal "
+             "| exact Nat.le_trans (Nat.le_of_not_lt hLocal) (by decide) "
+             "| exact Nat.le_trans (by decide) (Nat.le_of_not_lt hLocal) | rfl | decide "
+             "| rw [hLocal] | rw [hLocal]; decide | rw [← hLocal]; decide")
+    return any(session.check(mapping.imports, goal, p)
+               for p in (proof, "by intros; omega", "by decide"))
 
 
 def _proper_guard(mapping, session, witness):
@@ -352,20 +464,76 @@ def _proper_guard(mapping, session, witness):
     guard, *rest = _split(body, "→")
     if not rest:
         return False
-    goal = _close(xs, f"¬ ({guard})", "∃")
-    proofs = ["⟨" + ", ".join((*s.values(), "by decide")) + "⟩"
-              for s in _samples(xs)] if xs else ["by decide"]
-    if not _witnessed(session, mapping.imports, goal, witness, proofs):
+    conclusion = " → ".join(rest)
+    # Normalize flipped syntax before testing complementary order partitions.
+    def order(expr):
+        op, a, b = _relation_operands(expr)
+        return ({"≥": "≤", ">": "<"}[op], b, a) if op in ("≥", ">") else (op, a, b)
+
+    op, a, b = order(guard)
+    reverse, c, d = order(conclusion)
+    if {op, reverse} == {"<", "≤"} and (a, b) == (d, c):
         return False
-    # A contradictory premise gives no usable slice either.
-    return _witnessed(session, mapping.imports, _close(xs, guard, "∃"), None, proofs)
+    return (_exists(mapping, session, xs, f"¬ ({guard})", witness)
+            and _exists(mapping, session, xs, guard)
+            and not _entails(mapping, session, xs, f"¬ ({guard})", conclusion))
+
+
+def _proper_projection(mapping, session, xs, body):
+    a, b = _relation(body, "∧")
+    omit, keep = (b, a) if mapping.rule_kind == "CONJ_PROJ_LEFT" else (a, b)
+    omitted = session.canonical(mapping.imports, _close(xs, omit))
+    if (not omitted or omitted == session.canonical(mapping.imports, _close(xs, keep))
+            or omitted == session.canonical(mapping.imports, _close(xs, "True"))):
+        return False
+    op, x, y = _relation_operands(keep)
+    other, u, v = _relation_operands(omit)
+    if op == "=" and other in ("=", "≤", "≥"):
+        if (u, v) in ((x, y), (y, x)):
+            return False
+        # Shared application prefixes allow congrArg to recover the omitted
+        # relation, including the case of symmetric equality.
+        lhs, rhs = list(_split(u)), list(_split(v))
+        if (lhs and rhs and lhs[:-1] == rhs[:-1]
+                and (_strip(lhs[-1]), _strip(rhs[-1])) in ((x, y), (y, x))):
+            return False
+    return not _entails(mapping, session, xs, keep, omit)
+
+
+def _proper_order(mapping, session, xs, body):
+    a, b = _relation(body, "=")
+    # Eq.symm determines which operand is the upper bound in the source.
+    flipped = "Eq.symm" in mapping.proof
+    if flipped:
+        a, b = b, a
+    goal = _close(xs, f"({a} : Nat) = ({b} : Nat)")
+    same = _close(xs, f"({a} : Nat) = ({a} : Nat)")
+    canonical = session.canonical(mapping.imports, goal)
+    reflexive = session.canonical(mapping.imports, same)
+    overlap = "({right}) < ({left})" if flipped else "({left}) < ({right})"
+    return bool(canonical and reflexive and canonical != reflexive
+                and not session.check(mapping.imports, f"({goal}) = ({same})", "rfl")
+                and _exists(mapping, session, xs, f"0 < ({b} : Nat)")
+                and _exists(mapping, session, xs, overlap, independent=True)
+                and not _entails(mapping, session, xs, f"({a}) ≤ ({b})", f"({a}) = ({b})"))
+
+
+def _proper_congruence(mapping, session, xs):
+    match = re.search(
+        r"\bcongrArg\s+(Nat\.pred|(?:Batteries\.AssocList|List)\.length)\b", mapping.proof)
+    if not match:
+        return False
+    f = match[1]
+    return _exists(mapping, session, xs,
+                   "({left}) ≠ ({right}) ∧ " + f"{f} ({{left}}) = {f} ({{right}})",
+                   independent=True)
 
 
 def verify_structural_properness(mapping, session, *, properness_witness=None) -> tuple[bool, str]:
-    """The legacy positive check is necessary. Independent schema evidence is mandatory."""
+    """Check the actual positive application independently of either denial."""
     if type(mapping) is not BatteriesPositiveMap or not mapping.verify(session.archive):
         return False, "INVALID_POSITIVE_MAP"
-    imports, rule = mapping.imports, mapping.rule_kind
+    rule = mapping.rule_kind
     try:
         xs, body = _spine(mapping.target)
         if rule == "UNIV_SPECIALIZE":
@@ -373,26 +541,11 @@ def verify_structural_properness(mapping, session, *, properness_witness=None) -
         elif rule == "GUARD_DROP":
             valid = _proper_guard(mapping, session, properness_witness)
         elif rule in ("CONJ_PROJ_LEFT", "CONJ_PROJ_RIGHT"):
-            a, b = _relation(body, "∧")
-            omit, keep = (b, a) if rule == "CONJ_PROJ_LEFT" else (a, b)
-            omitted = session.canonical(imports, _close(xs, omit))
-            valid = (bool(omitted) and omitted != session.canonical(imports, _close(xs, keep))
-                     and omitted != session.canonical(imports, _close(xs, "True")))
+            valid = _proper_projection(mapping, session, xs, body)
         elif rule == "EQ_TO_LE":
-            a, b = _relation(body, "=")
-            # Use a positive canonical distinction. A kernel-proved alias
-            # vetoes even syntactically different expressions.
-            goal = _close(xs, f"({a} : Nat) = ({b} : Nat)")
-            same = _close(xs, f"({a} : Nat) = ({a} : Nat)")
-            canonical = session.canonical(imports, goal)
-            reflexive = session.canonical(imports, same)
-            valid = bool(canonical and reflexive and canonical != reflexive
-                         and not session.check(imports, f"({goal}) = ({same})", "rfl"))
+            valid = _proper_order(mapping, session, xs, body)
         else:
-            # The kernel's positiveSpine whitelist admits exactly these
-            # information-losing wrappers, including their implicit arguments.
-            valid = rule == "CONGR_ARG" and bool(re.search(
-                r"\bcongrArg\s+(?:Nat\.pred|(?:Batteries\.AssocList|List)\.length)\b", mapping.proof))
+            valid = rule == "CONGR_ARG" and _proper_congruence(mapping, session, xs)
     except (TypeError, ValueError, IndexError):
         return False, "UNSUPPORTED_SCHEMA"
     return (True, "PROPER") if valid else (False, "PROPERNESS_UNPROVED")
@@ -440,28 +593,45 @@ def _scope(demand):
     return o.group, o.split, o.stream_kind, demand.trace.proper_imports
 
 
-def plan_v2_formal_pairs(inventory, session):
+def candidate_counts(inventory):
+    counts = Counter((d.origin.group, rule) for d in inventory for _, rule, _, _ in _neighbors(d))
+    return {(family, rule): counts[family, rule]
+            for family in inspector._PROPER for rule in BATTERIES_RULES}
+
+
+def plan_v2_formal_pairs(inventory, session, *, audit=None):
     index = defaultdict(list)
     ordered = sorted(inventory, key=digest)
     for d in ordered:
         if not _authentic(d, session):
             raise ValueError("unreplayable formal inventory")
         index[_scope(d), d.key].append(d)
-    pairs = {}
+    pairs, joins = {}, {}
     for d in ordered:
         imports = d.trace.proper_imports
         for reverse, rule, prop, proof in _neighbors(d):
             key = _key(session, imports, prop)
-            if not key or key == d.key:
+            if not key:
                 continue
             for other in index.get((_scope(d), key), ()):
                 if d.origin.client == other.origin.client:
                     continue
                 a, b = (d, other) if reverse else (other, d)
                 mapping = BatteriesPositiveMap(imports, a.claim, b.claim, proof, rule)
-                if verify_structural_properness(mapping, session)[0]:
-                    pair = FormalPair(a, b, mapping)
-                    pairs[digest(pair)] = pair
+                pair = FormalPair(a, b, mapping)
+                identity = digest(pair)
+                if identity in joins:
+                    continue
+                accepted, reason = ((False, "IDENTICAL_ENDPOINTS") if key == d.key
+                                    else verify_structural_properness(mapping, session))
+                joins[identity] = dict(family=a.origin.group, rule_kind=rule, candidate_id=identity,
+                                       source_key=a.key, target_key=b.key, proof=proof,
+                                       source_origin=a.origin, target_origin=b.origin,
+                                       accepted=accepted, rejection_reason=None if accepted else reason)
+                if accepted:
+                    pairs[identity] = pair
+    if audit is not None:
+        audit.extend(joins[k] for k in sorted(joins))
     return tuple(pairs[k] for k in sorted(pairs))
 
 
@@ -476,6 +646,10 @@ def formal_counterexamples(source):
         yield f"fun h => (by decide : ¬ ({instance})) (h {' '.join(subst.values())})"
 
 
+def witness_digest(source, proof_text):
+    return digest(("formal_witness", source.key, source.trace.proper_imports, proof_text))
+
+
 _TOOLCHAIN = digest((maps.lean.COMMIT, {p.name: h for p, h in maps.lean.PINS.items()},
                      maps.BATTERIES_SHA256))
 
@@ -485,33 +659,51 @@ def formal_context(pair, manifest_digest):
     return digest(("formal-v2", manifest_digest, _TOOLCHAIN, pair))
 
 
+def _expr_spine(text):
+    """Flatten application spines in the pinned worker's Lean.Expr repr."""
+    args = []
+    tag, *fields = _split(_strip(text))
+    while tag == "Lean.Expr.app":
+        function, arg = fields
+        args.append(arg)
+        tag, *fields = _split(_strip(function))
+    name = fields[0].removeprefix("`") if tag == "Lean.Expr.const" else None
+    return tag, name, fields, tuple(reversed(args))
+
+
+def _mask_thresholds(expr):
+    """Walk the elaborated goal, including implication domains and lambdas."""
+    tag, name, fields, args = _expr_spine(expr)
+    if ((tag == "Lean.Expr.lit" and fields[0].startswith("(Lean.Literal.natVal "))
+            or name == "Nat.zero"
+            or (name == "OfNat.ofNat" and len(args) == 3 and _expr_spine(args[0])[1] == "Nat")):
+        return "<NAT_CONST>"
+    if tag in ("Lean.Expr.forallE", "Lean.Expr.lam"):
+        binder, domain, body, info = fields
+        # An implication is a forall over a proposition. Its premise is a
+        # cut position, unlike a data binder's type (including its indices).
+        domain_tag, predicate, _, _ = _expr_spine(domain)
+        if domain_tag == "Lean.Expr.forallE" or predicate in (
+                "And", "Or", "Iff", "Not", "Eq", "Ne", "LE.le", "LT.lt", "GE.ge", "GT.gt"):
+            domain = _mask_thresholds(domain)
+        fields = (binder, domain, _mask_thresholds(body), info)
+    elif tag == "Lean.Expr.proj":
+        fields[-1] = _mask_thresholds(fields[-1])
+    # Keep complete carriers and literal instances of non-Nat types. Preserve
+    # explicit size parameters even when introduced implicitly by elaboration.
+    if name in ("Vector", "Fin", "OfNat.ofNat"):
+        return expr
+    sizes = {"Vector": 1, "Fin": 0}
+    index = sizes.get(name.partition(".")[0]) if name else None
+    return (tag, tuple(fields), tuple(a if i == index else _mask_thresholds(a)
+                                    for i, a in enumerate(args)))
+
+
 def _threshold_shape(demand):
-    """Mask only direct scalar cut operands, never data indices or domain sizes."""
-    xs, body = _spine(demand.claim)
-    terms = list(_split(body))
-    if terms[0] in ("@Eq", "@LE.le", "@LT.lt", "@GE.ge", "@GT.gt"):
-        if terms[1] != "Nat":
-            return demand.key
-        operator, args = terms[:-2], terms[-2:]
-    else:
-        for op in ("=", "≤", "<", "≥", ">"):
-            args = _relation(body, op)
-            if args:
-                operator = op
-                break
-        if not args:
-            return demand.key
-
-    def operand(term):
-        value = _strip(term)
-        if (value.isdecimal() or value == "Nat.zero"
-                or re.fullmatch(r"nat_lit [0-9]+", value)
-                or value.startswith("@OfNat.ofNat Nat (nat_lit ")):
-            return "SCALAR_CUT"
-        return term
-
-    masked = tuple(map(operand, args))
-    return (xs, operator, masked) if "SCALAR_CUT" in masked else demand.key
+    # The generated proposition (not the original theorem) is the endpoint.
+    # Canonicalization has already validated its type and alpha-normalized it.
+    normal = maps.canonical_batteries_claim(demand.claim, demand.trace.proper_imports)
+    return _mask_thresholds(normal)
 
 
 def formal_ladder_key(pair):
@@ -531,10 +723,16 @@ def v2_formal_target_exclusion(pair, state, witness_id, proof, session, manifest
     receipt = maps.batteries_target_exclusion(m, state, witness_id, proof, session.archive)
     if receipt is None or receipt.context_digest != formal_context(pair, manifest_digest):
         return None
+    endpoints = []
+    for demand in (a, b):
+        matches = [c for c in state.claims if c.claim_id == maps.claim_id(demand.claim)]
+        if len(matches) != 1 or not matches[0].claim_version:
+            return None
+        endpoints.extend((matches[0].claim_id, matches[0].claim_version))
     application = maps._contravariant_application(m, proof)
     binding = (a.origin, b.origin, a.theorem_type_digest, b.theorem_type_digest, a.key, b.key,
                m.imports, _TOOLCHAIN, pair.rule, pair.proof, receipt.dependencies, digest(application),
-               receipt.context_digest)
+               receipt.context_digest, tuple(endpoints))
     return replace(receipt, receipt_id=digest(binding))
 
 
@@ -580,8 +778,8 @@ def _guard_obligation(candidate, imports, session):
 def verify_v2_formal_transition(candidate, imports, session) -> dict:
     """Require a proper, nonempty guard and all four zero-axiom proofs."""
     if (type(candidate) is not FormalTransitionCandidate or not maps._proper_imports(imports)
-            or not candidate.family or (candidate.family in inspector._PROPER
-                                        and inspector._PROPER[candidate.family] not in imports)):
+            or type(candidate.family) is not str or candidate.family not in inspector._PROPER
+            or tuple(imports) != (inspector._PROPER[candidate.family],)):
         return {"verified": False, "obligations": {}}
     c = candidate
     checks = (
@@ -602,7 +800,7 @@ def verify_v2_formal_transition(candidate, imports, session) -> dict:
 
 
 def _reserved_candidate(theorem):
-    """Freeze structural descent questions only on used theorem carriers."""
+    """Require an operator on the actual carrier, beyond a bare equality."""
     binders, conclusion = _telescope(theorem.expr)
     used = _free_vars(conclusion)
     generic = {v for v, d, _ in binders if d == ["sort", "1"]}
@@ -610,8 +808,18 @@ def _reserved_candidate(theorem):
     def natural(arg):
         return arg == ["const", "Nat"] or (arg[0] == "var" and arg[1] in generic)
 
+    def structural(node, variable):
+        if node[0] != "app" or variable not in _free_vars(node):
+            return False
+        op = _head(node)
+        if op == "Eq" and node[2][-2] == node[2][-1]:
+            return False
+        if op in ("Eq", "And", "Iff", "Or"):
+            return any(structural(arg, variable) for arg in node[2][-2:])
+        return op is not None
+
     for v, domain, prop in binders:
-        if prop or v not in used:
+        if prop or v not in used or not structural(conclusion, v):
             continue
         head = _head(domain)
         refutation = None
@@ -680,7 +888,8 @@ def formal_transitions(arena, goals):
     for item in arena["transition_clients"]:
         group, client = item["group"], item["client"]
         theorem = goals[group, client]
-        if (item["split"] != "Eval" or item["stream_kind"] != "reserved"
+        if (not _authenticated(theorem)
+                or item["split"] != "Eval" or item["stream_kind"] != "reserved"
                 or item["challenge_receipt"] != theorem.receipt
                 or (group, client) != (theorem.module, theorem.name)):
             raise ValueError("invalid formal transition origin")
