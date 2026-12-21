@@ -203,9 +203,14 @@ def _join_versions(t: FlatState) -> dict[str, str]:
             if (not isinstance(r, VerifierReceipt) or r.verified is not True or
                     (r.status, r.context_digest, r.claim_id) != (e.status, e.context_digest, e.claim_id)):
                 continue
-            c = t.claims_tbl[e.claim_id]
+            c = t.claims_tbl.get(e.claim_id)
+            if c is None:
+                continue
+            ctx = t.contexts_tbl.get(c.context_id)
+            if ctx is None:
+                continue
             parents = {(p, v) for (child, p), v in t.deps_tbl.items() if child == key}
-            if (t.contexts_tbl[c.context_id].digest == e.context_digest
+            if (ctx.digest == e.context_digest
                     and parents == set(e.receipt.dependencies) and parents <= live.items()):
                 live[key] = canonical_semantic_hash(e)
         if len(live) == before:
@@ -246,23 +251,33 @@ def flat_revoke_dependency(t: FlatState, key: str) -> FlatState:
 
 
 def flat_update_context(t: FlatState, key: str, digest: str) -> FlatState:
-    if t.contexts_tbl[key].digest == digest:
-        return t
-    t = replace(t, contexts_tbl={**t.contexts_tbl, key: ContextRecord(key, digest)})
-    return _purge(t, {k for k, e in t.evidence_tbl.items()
-                      if t.contexts_tbl[t.claims_tbl[e.claim_id].context_id].digest != e.context_digest})
+    current = t.contexts_tbl.get(key)
+    if current is not None:
+        if current.digest == digest:
+            return t
+        t = replace(t, contexts_tbl={**t.contexts_tbl, key: ContextRecord(key, digest)})
+    expired = set()
+    for k, e in t.evidence_tbl.items():
+        c = t.claims_tbl.get(e.claim_id)
+        ctx = c and t.contexts_tbl.get(c.context_id)
+        if ctx is None or ctx.digest != e.context_digest:
+            expired.add(k)
+    return _purge(t, expired)
 
 
 def _proof_join(t: FlatState, a: ActionTuple, r: VerifierReceipt, live: dict[str, str]) -> bool:
     c = t.claims_tbl.get(a.claim_id)
     if not c or r.verified is not True or not r.receipt_id or not r.context_digest:
         return False
+    ctx = t.contexts_tbl.get(c.context_id)
+    if ctx is None:
+        return False
     level = "CLAIM"
     if c.param_id is not None:
         level = "PARAMETER"
     elif c.family_id is not None and r.status == S.T_MINUS_C0:
         level = "FAMILY_UNIVERSAL"
-    target = (c.claim_id, t.contexts_tbl[c.context_id].digest, c.family_id, c.param_id, level, c.guard_id)
+    target = (c.claim_id, ctx.digest, c.family_id, c.param_id, level, c.guard_id)
     if target != (r.claim_id, r.context_digest, r.family_id, r.param_id, r.scope_level, r.guard_id):
         return False
     if r.map_targets and (a.op != "REUSE_WITNESS" or a.claim_id not in r.map_targets):
@@ -421,11 +436,14 @@ def flat_step(t: FlatState, action: ActionTuple, obs: ObservationRecord,
             return log("TRANSPORT_REFUSED" if op == "REUSE_WITNESS" else "PROMOTION_DENIED")
     if obs.bet is not None:
         t = replace(t, tests_tbl={**t.tests_tbl, obs.bet.j: registered})
-    if status == S.UNKNOWN or action.claim_id not in t.claims_tbl:
+    c = t.claims_tbl.get(action.claim_id)
+    if status == S.UNKNOWN or c is None:
         return log(status.value)
 
-    c = t.claims_tbl[action.claim_id]
-    digest = t.contexts_tbl[c.context_id].digest
+    ctx = t.contexts_tbl.get(c.context_id)
+    if ctx is None:
+        return log("PROMOTION_DENIED")
+    digest = ctx.digest
     eid = canonical_semantic_hash([seq, action, obs, rng_token, digest])
     row = EvidenceRecord(eid, c.claim_id, digest, status, r)
     parents = {(eid, k): v for k, v in r.dependencies} if r else {}

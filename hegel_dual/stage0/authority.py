@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import random
+import re
 import stat
 import sys
 from collections.abc import Mapping
@@ -37,6 +38,23 @@ _CLAIMED_EXPERIMENT_IDS: set[str] = set()
 _CLAIM_LOCK = Lock()
 INDEPENDENT_ENTROPY_COMMITTED = "INDEPENDENT_ENTROPY_COMMITTED"
 DETERMINISTIC_DESCRIPTIVE = "DETERMINISTIC_DESCRIPTIVE"
+_INVALID_RANDOMIZATION = (
+    "inferential finite-population design requires authenticated randomization commitment and derived tape"
+)
+
+
+def derive_committed_rng_tape(eligible_blocks, predictor_digest, commitment_digest,
+                              randomization_entropy_hex, *, tape_context=()) -> str:
+    """Bind a purpose-specific permutation to the exact ordered eligible population."""
+    if (any(type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value)
+            for value in (commitment_digest, randomization_entropy_hex))
+            or type(tape_context) not in (tuple, list)
+            or any(type(item) not in (str, int) for item in tape_context)):
+        raise ValueError(_INVALID_RANDOMIZATION)
+    return canonical_semantic_hash((
+        "coherent_finite_rng_tape", tuple(eligible_blocks), predictor_digest,
+        commitment_digest, randomization_entropy_hex, tuple(tape_context),
+    ))
 
 
 def canonical_reveal_order(eligible_blocks, rng_tape) -> tuple[str, ...]:
@@ -77,7 +95,10 @@ class CoherentFinitePopulationDesign:
     null_p: Fraction
     unavailable_blocks: tuple[str, ...] = ()
     committed_losses: Mapping[str, _Loss] | tuple[tuple[str, Fraction], ...] = field(kw_only=True)
-    randomization_mode: str = INDEPENDENT_ENTROPY_COMMITTED
+    randomization_mode: str = DETERMINISTIC_DESCRIPTIVE
+    randomization_entropy_hex: str | None = None
+    commitment_digest: str | None = None
+    tape_context: tuple[str | int, ...] = ()
     eligible_blocks: tuple[str, ...] = field(init=False)
     reveal_order: tuple[str, ...] = field(init=False)
 
@@ -93,8 +114,8 @@ class CoherentFinitePopulationDesign:
                     or len(set(blocks)) != len(blocks)):
                 raise ValueError("expected distinct ordered raw block IDs")
             object.__setattr__(self, name, tuple(blocks))
-        if any(type(s) is not str or not s.strip() for s in (self.predictor_digest, self.rng_tape)):
-            raise ValueError("predictor and randomization tape commitments required")
+        if type(self.predictor_digest) is not str or not self.predictor_digest.strip():
+            raise ValueError("predictor commitment required")
         if (type(self.randomization_mode) is not str or self.randomization_mode not in
                 (INDEPENDENT_ENTROPY_COMMITTED, DETERMINISTIC_DESCRIPTIVE)):
             raise ValueError("invalid finite-population randomization mode")
@@ -103,6 +124,15 @@ class CoherentFinitePopulationDesign:
         if not eligible or len(eligible) + len(missing) != len(self.raw_blocks):
             raise ValueError("empty eligible population or unknown unavailable block")
         object.__setattr__(self, "eligible_blocks", eligible)
+        if self.randomization_mode == INDEPENDENT_ENTROPY_COMMITTED:
+            expected = derive_committed_rng_tape(
+                eligible, self.predictor_digest, self.commitment_digest,
+                self.randomization_entropy_hex, tape_context=self.tape_context)
+            if type(self.rng_tape) is not str or self.rng_tape != expected:
+                raise ValueError(_INVALID_RANDOMIZATION)
+        elif type(self.rng_tape) is not str or not self.rng_tape.strip():
+            raise ValueError("randomization tape required")
+        object.__setattr__(self, "tape_context", tuple(self.tape_context))
         losses = self.committed_losses
         # dataclasses.replace revalidates the immutable table when allocating.
         if not isinstance(losses, Mapping) and type(losses) is not tuple:
@@ -417,14 +447,17 @@ class SingleWriterStage0Authority:
                     raise ValueError("expected a coherent finite-population design")
                 if design.randomization_mode != INDEPENDENT_ENTROPY_COMMITTED:
                     raise ValueError("finite-population inference requires independent committed entropy")
-                if (design != replace(design)
+                # Re-derive the tape from the submitted provenance at admission,
+                # including the population reconstructed from raw and missing IDs.
+                validated = replace(design)
+                if (design != validated
                         or (d.block_universe, d.reveal_order, d.null_p)
                         != (design.eligible_blocks, design.reveal_order, design.null_p)
                         or set(d.block_universe).intersection(self._registry.unavailable)
                         or any(set(design.unavailable_blocks).intersection(old.block_universe)
                                for old in self._registry.descriptors.values())):
                     raise ValueError("descriptor must bind the coherent eligible population")
-                design = replace(design)
+                design = validated
                 size = design.N_eligible
             j = d.test_index
             snapshot, finite = canonical_json(d), canonical_json(design)

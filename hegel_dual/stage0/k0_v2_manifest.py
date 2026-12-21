@@ -34,7 +34,7 @@ from . import CostPlan, k0_3_manifest as prior
 from .arena_a_v2_models import ARENA_A_V2_SPECS
 from .authority import (
     DETERMINISTIC_DESCRIPTIVE, INDEPENDENT_ENTROPY_COMMITTED,
-    CoherentFinitePopulationDesign, canonical_reveal_order,
+    CoherentFinitePopulationDesign, canonical_reveal_order, derive_committed_rng_tape,
 )
 from .k0_admission import _exposed_m0_targets, prospective_crossing_power
 from .k0_3_manifest import _digest, canonical_json
@@ -58,7 +58,7 @@ POWER_FILE = "k0_v2_power_audit.json"
 REPORT_FILE = "k0_v2_census_report.json"
 AUDITOR_FILE = "k0_v2_census_auditor_log.jsonl"
 PROTOCOL_VERSION = "v2.0"
-SPEC_SHA256 = "482fe0d95dcf9abc12239c17181e8e29c108a9f335d7990924f1d329fa9ee2ad"
+SPEC_SHA256 = "5a039434e3eeb6b8a704dbd810831f43ad7e1c7f01808fb8542163f069d59362"
 K0_C0_WITNESS_VIEW = "K0_C0_WITNESS_VIEW"
 CONFIRMATION_STAT_VIEW = "CONFIRMATION_STAT_VIEW"
 _PAID = CostPlan(51, 1, 2)
@@ -189,36 +189,46 @@ def _validate_entropy(entropy):
         raise ValueError("randomization entropy must be 64 lowercase hex digits")
 
 
-def _finite_alternative(ids, tape, predictor_digest, mode):
+def _schedule_provenance(case, population, purpose, entropy):
+    context = (PROTOCOL_VERSION, purpose, case["j"], case["bundle_id"])
+    commitment = case["commitment_digest"]
+    if entropy is None:
+        mode = DETERMINISTIC_DESCRIPTIVE
+        tape = _digest((PROTOCOL_VERSION, purpose, None, case["j"], case["bundle_id"], commitment))
+    else:
+        mode = INDEPENDENT_ENTROPY_COMMITTED
+        tape = derive_committed_rng_tape(population, case["predictor_digest"], commitment,
+                                         entropy, tape_context=context)
+    return dict(randomization_mode=mode, randomization_entropy_hex=entropy,
+                commitment_digest=commitment, tape_context=context, rng_tape=tape)
+
+
+def _finite_alternative(case, entropy):
     """Replay the hypothetical 11/9 alternative on its own exact population."""
-    population = tuple(ids[:prior._POPULATION_SIZE])
+    population = tuple(case["block_ids"][:prior._POPULATION_SIZE])
     if len(population) < prior._POPULATION_SIZE:
         return {"status": "HOLD"}
+    provenance = _schedule_provenance(case, population, "k0_v2_finite", entropy)
     design = CoherentFinitePopulationDesign(
-        population, predictor_digest, tape, prior._P, randomization_mode=mode,
+        population, case["predictor_digest"], null_p=prior._P, **provenance,
         committed_losses={key: int(i < prior._FINITE_COUNTS[1]) for i, key in enumerate(population)})
     return dict(scope="prospective alternative only", raw_blocks=list(design.raw_blocks),
                 eligible_blocks=list(design.eligible_blocks), unavailable_blocks=[],
                 N_eligible=design.N_eligible, predictor_digest=design.predictor_digest,
-                rng_tape=design.rng_tape, reveal_order=list(design.reveal_order),
-                randomization_mode=design.randomization_mode,
+                **provenance, reveal_order=list(design.reveal_order),
                 committed_losses={key: str(z) for key, z in design.committed_losses})
 
 
-def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
-                          lag_predecessors=None, randomization_entropy_hex: str | None = None) -> dict:
-    """Replay all 20 allocations. Without independent entropy the plan is descriptive."""
+def _prepare_deterministic_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
+                                lag_predecessors=None) -> dict:
+    """Authenticate and commit every allocation without drawing or using a tape."""
     if type(cost_plan) is not CostPlan or type(m_j) is not int or m_j < 1:
         raise ValueError("expected a frozen cost plan and integer multiplicity")
-    inferential = randomization_entropy_hex is not None
-    if inferential:
-        _validate_entropy(randomization_entropy_hex)
-    mode = INDEPENDENT_ENTROPY_COMMITTED if inferential else DETERMINISTIC_DESCRIPTIVE
 
     def owned_rows():
         for identity in rows:
             rank, split, client, _, _ = identity
-            if arena_a["sources"][rank]["bundles"].get(client) != split:
+            if rank not in arena_a["sources"] or arena_a["sources"][rank]["bundles"].get(client) != split:
                 raise ValueError("row owner outside authenticated split")
             yield identity
 
@@ -227,10 +237,10 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
                 for item in arena_a[kind]}
     views = partition_evidence_views(owned_rows(), excluded_clients=excluded)
     blocks = _blocks(views, excluded, lag_predecessors)
-    bundles = sorted((b for b in arena_a["base_bundles"] if b["stratum"] == "S-"),
-                     key=lambda b: b["j"])
-    if (any(type(b["j"]) is not int for b in bundles)
-            or [b["j"] for b in bundles] != list(prior._CASES)
+    bundles = [b for b in arena_a["base_bundles"] if b["stratum"] == "S-"]
+    if (any(type(b.get("j")) is not int or type(b.get("id")) is not str or not b["id"]
+            for b in bundles)
+            or sorted(b["j"] for b in bundles) != list(prior._CASES)
             or len({b["id"] for b in bundles}) != len(prior._CASES)):
         raise ValueError("one statistical allocation required for every j in 1..20")
     owners = Counter((b["group"], b["split"]) for b in bundles)
@@ -238,9 +248,13 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
     alternatives = {law: {str(z): str(mass) for z, mass in weights.items()}
                     for law, weights in prior._LAWS.items()}
     cases = []
-    for b in bundles:
+    for b in sorted(bundles, key=lambda b: b["j"]):
         rank, split, j = b["group"], b["split"], b["j"]
-        source = arena_a["sources"][rank]
+        if (owners[rank, split] != 1 or split not in ("D1", "D2", "Eval")
+                or rank not in arena_a["sources"] or rank not in ARENA_A_V2_SPECS
+                or arena_a["sources"][rank]["bundles"].get(b["client"]) != split
+                or (rank, b["client"]) in excluded):
+            raise ValueError("invalid statistical allocation owner or split")
         spec = ARENA_A_V2_SPECS[rank]
         stride = 2 if rank in _LAGGED else 1
         scope = dict(project_rank=rank, split=split, view=CONFIRMATION_STAT_VIEW,
@@ -258,20 +272,13 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
         # Bind the schedule to response-free commitments only. The manifest
         # authenticates response-bearing archive digests separately.
         commitment = _digest((scope, ids, predictor_digest, loss, _MISSINGNESS))
-        seed_inputs = (randomization_entropy_hex, j, b["id"], commitment)
-        tape = _digest((PROTOCOL_VERSION, "k0_v2_paid", *seed_inputs))
-        finite_tape = _digest((PROTOCOL_VERSION, "k0_v2_finite", *seed_inputs))
-        order = list(canonical_reveal_order(ids, tape))
-        valid = (owners[rank, split] == 1 and split in ("D1", "D2", "Eval")
-                 and source["bundles"].get(b["client"]) == split
-                 and (rank, b["client"]) not in excluded
-                 and len(selected) == n and n >= prior._POPULATION_SIZE)
+        valid = len(selected) == n and n >= prior._POPULATION_SIZE
         checks = {}
         for law in (*prior._LAWS, "finite_population"):
             c = _crossing(law, j, m_j, cost_plan)
             checks[law] = dict(n=c.n, threshold=int(c.threshold), power=str(c.power),
                                lower_bound=str(c.lower_bound), status=c.status)
-        passed = inferential and valid and cost_plan == _PAID and m_j == 1 and all(
+        passed = valid and cost_plan == _PAID and m_j == 1 and all(
             v["status"] == "PASS" for v in checks.values())
         cases.append(dict(
             j=j, bundle_id=b["id"], client_id=b["client"], project_rank=rank, split=split,
@@ -290,17 +297,11 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
             predictor_digest=predictor_digest, predictor_spec=predictor, predictor_spec_sha256=predictor_digest,
             bounded_loss=_LOSS, loss_spec=loss, loss_spec_sha256=_digest(loss),
             normalization_scales={k: str(v) for k, v in NORMALIZATION_SCALES.items()},
-            missingness=_MISSINGNESS,
-            randomization_mode=mode, commitment_digest=commitment,
-            inferential_finite_population_allowed=inferential,
-            rng_tape=tape, reveal_order=order, sampling="without replacement",
+            missingness=_MISSINGNESS, commitment_digest=commitment, sampling="without replacement",
             hypothetical_alternatives={**alternatives, "finite_population": {
                 "counts": {str(z): count for z, count in prior._FINITE_COUNTS.items()}}},
             measured_commitments=dict(losses_observed=0, committed_losses={}),
-            finite_population=_finite_alternative(ids, finite_tape, predictor_digest, mode),
             required_probes=n, schedule_feasible=valid, cost_plan=asdict(cost_plan),
-            paid_probes=[dict(slot=i, block_id=key, cost=cost_plan.probe_cost)
-                         for i, key in enumerate(order[:n], start=1)],
             checks=checks, status="PASS" if passed else "HOLD"))
     return dict(
         evidence_views={view: dict(count=len(records), sha256=_digest(sorted(records)))
@@ -310,9 +311,38 @@ def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: in
                                   fixed_cost=cost_plan.fixed_cost, probes=n, probe_cost=cost_plan.probe_cost,
                                   free_fits=0, free_checks=0, free_recovery_probes=0,
                                   zero_spare_capacity=cost_plan == _PAID),
-        randomization_mode=mode, randomization_entropy_hex=randomization_entropy_hex,
-        inferential_finite_population_allowed=inferential, alternatives=alternatives,
-        cases=cases, verdict="PASS" if all(c["status"] == "PASS" for c in cases) else "HOLD")
+        alternatives=alternatives, cases=cases)
+
+
+def _finalize_power_plan(plan, entropy):
+    """Permute only the already committed cohorts. Never repeat row selection."""
+    inferential = entropy is not None
+    mode = INDEPENDENT_ENTROPY_COMMITTED if inferential else DETERMINISTIC_DESCRIPTIVE
+    cases = []
+    for case in plan["cases"]:
+        ids = case["block_ids"]
+        provenance = _schedule_provenance(case, ids, "k0_v2_paid", entropy)
+        order = list(canonical_reveal_order(ids, provenance["rng_tape"]))
+        cases.append(dict(
+            case, **provenance, reveal_order=order,
+            inferential_finite_population_allowed=inferential,
+            finite_population=_finite_alternative(case, entropy),
+            paid_probes=[dict(slot=i, block_id=key, cost=plan["cost_plan"]["probe_cost"])
+                         for i, key in enumerate(order, start=1)],
+            status=case["status"] if inferential else "HOLD"))
+    return dict(plan, randomization_mode=mode, randomization_entropy_hex=entropy,
+                inferential_finite_population_allowed=inferential, cases=cases,
+                verdict="PASS" if all(c["status"] == "PASS" for c in cases) else "HOLD")
+
+
+def compute_v2_power_plan(cost_plan: CostPlan = _PAID, *, arena_a, rows, m_j: int = 1,
+                          lag_predecessors=None, randomization_entropy_hex: str | None = None) -> dict:
+    """Replay all 20 allocations. Without independent entropy the plan is descriptive."""
+    if randomization_entropy_hex is not None:
+        _validate_entropy(randomization_entropy_hex)
+    plan = _prepare_deterministic_plan(cost_plan, arena_a=arena_a, rows=rows, m_j=m_j,
+                                       lag_predecessors=lag_predecessors)
+    return _finalize_power_plan(plan, randomization_entropy_hex)
 
 
 @dataclass(frozen=True)
@@ -786,18 +816,24 @@ def _build(root=ROOT, eligibility_masks_path=None, *, expected_masks_sha256: str
     b["exposed_m0_targets"] = sorted(_exposed_m0_targets())
     b["exposed_m0_targets_sha256"] = _digest(b["exposed_m0_targets"])
     predecessors = {}
-    # Exhaust the lazy replay so every archive and row assignment has been
-    # authenticated before the single draw. Keep these pins out of the seeds.
     rows = tuple(_row_identities(INPUT_ROOT, a, lag_predecessors=predecessors))
+    plan = _prepare_deterministic_plan(arena_a=a, rows=rows, lag_predecessors=predecessors)
+    # Keep archive pins out of both tapes. Bind the complete assignment here,
+    # including excluded rows, temporal links and the unshuffled cohorts.
+    fields = ("j", "bundle_id", "population_scope", "eligible_blocks_sha256", "block_ids",
+              "block_rows", "predictor_spec_sha256", "loss_spec_sha256", "missingness",
+              "commitment_digest")
     commitment = _digest(dict(
         archive_sha256s={rank: [asset["receipt"]["sha256"] for asset in a["sources"][rank]["assets"]]
                          for rank in a["selected"]},
-        formal_archive_sha256=b["archive_sha256"], eligibility_masks_sha256=expected_masks_sha256,
-        predictor_sha256s={rank: _digest(_predictor_spec(rank)) for rank in a["selected"]}))
+        formal_archive_sha256=b["archive_sha256"], eligibility_masks_file_sha256=expected_masks_sha256,
+        parser_rows_sha256=_digest(sorted(rows)), lag_predecessors_sha256=_digest(sorted(predecessors.items())),
+        evidence_views=plan["evidence_views"], cost_plan=plan["cost_plan"],
+        allocations=[{key: case[key] for key in fields} for case in plan["cases"]]))
     if randomization_entropy_hex is None:
         randomization_entropy_hex = secrets.token_hex(32)
-    audit = compute_v2_power_plan(arena_a=a, rows=rows, lag_predecessors=predecessors,
-                                  randomization_entropy_hex=randomization_entropy_hex)
+    _validate_entropy(randomization_entropy_hex)
+    audit = _finalize_power_plan(plan, randomization_entropy_hex)
     manifest = dict(
         protocol_version=PROTOCOL_VERSION, git_head=head, code_closure_sha256=closure,
         pre_randomization_commitment_sha256=commitment,

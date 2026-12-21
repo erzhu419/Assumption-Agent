@@ -34,7 +34,9 @@ from hegel_dual.stage0 import k0_v2_census as census
 from hegel_dual.stage0 import k0_v2_manifest as v2_manifest
 from hegel_dual.stage0 import structural_maps as formal_maps
 from hegel_dual.stage0.authority import (
+    DETERMINISTIC_DESCRIPTIVE, INDEPENDENT_ENTROPY_COMMITTED,
     CoherentFinitePopulationDesign, SingleWriterStage0Authority, canonical_reveal_order,
+    derive_committed_rng_tape,
 )
 from hegel_dual.stage0.k0_admission import ParsedRow
 
@@ -400,8 +402,6 @@ def test_paid_plan_binds_all_allocations_after_partition_and_replays_tape():
         commitment = panel._digest((scope, case["block_ids"], case["predictor_digest"],
                                     case["loss_spec"], case["missingness"]))
         assert case["commitment_digest"] == commitment
-        seeds = (_SYNTHETIC_ENTROPY, case["j"], case["bundle_id"], commitment)
-        assert case["rng_tape"] == panel._digest((panel.PROTOCOL_VERSION, "k0_v2_paid", *seeds))
         assert case["cohort_scope"] == "PROJECT_SPLIT_CONFIRMATION_PREFIX"
         assert case["estimand_scope"] == "split_prefix_confirmation_cohort_not_client_specific"
         clients = [block[-1][2] for block in selected]
@@ -428,7 +428,15 @@ def test_paid_plan_binds_all_allocations_after_partition_and_replays_tape():
         paid_order = case["block_ids"].copy()
         random.Random(case["rng_tape"]).shuffle(paid_order)
         assert paid_order == case["reveal_order"]
-        assert finite["rng_tape"] == panel._digest((panel.PROTOCOL_VERSION, "k0_v2_finite", *seeds))
+        for schedule, purpose, ids in ((case, "k0_v2_paid", case["block_ids"]),
+                                       (finite, "k0_v2_finite", finite["eligible_blocks"])):
+            context = (panel.PROTOCOL_VERSION, purpose, case["j"], case["bundle_id"])
+            assert tuple(schedule["tape_context"]) == context
+            assert schedule["randomization_entropy_hex"] == _SYNTHETIC_ENTROPY
+            assert schedule["commitment_digest"] == commitment
+            assert schedule["rng_tape"] == panel._digest((
+                "coherent_finite_rng_tape", ids, case["predictor_digest"], commitment,
+                _SYNTHETIC_ENTROPY, context))
         assert finite["rng_tape"] != case["rng_tape"]
         assert finite["eligible_blocks"] == case["block_ids"][:20]
         finite_order = finite["eligible_blocks"].copy()
@@ -448,7 +456,9 @@ def _synthetic_contract(experiment_id, case, finite):
               else dict.fromkeys(ids, Fraction(0)))
     design = CoherentFinitePopulationDesign(
         tuple(ids), schedule["predictor_digest"], schedule["rng_tape"], Fraction(case["p_j"]),
-        randomization_mode=schedule["randomization_mode"], committed_losses=losses)
+        randomization_mode=schedule["randomization_mode"], committed_losses=losses,
+        randomization_entropy_hex=schedule["randomization_entropy_hex"],
+        commitment_digest=schedule["commitment_digest"], tape_context=schedule["tape_context"])
     descriptor = StatisticalTestDescriptor(
         experiment_id, case["j"], case["bundle_id"], case["m_j"], "q", "v1", (None, None, None),
         "synthetic", case["estimand_scope"], 1, "fraction", design.null_p, Fraction(case["stake"]),
@@ -470,7 +480,7 @@ def test_all_twenty_schedules_round_trip_through_single_writer(tmp_path, finite)
     audit = v2_manifest.compute_v2_power_plan(arena_a=arena, rows=rows,
                                               randomization_entropy_hex=_SYNTHETIC_ENTROPY)
     with _synthetic_writer(tmp_path) as writer:
-        for case in audit["cases"]:
+        for case in json.loads(v2_manifest.canonical_json(audit))["cases"]:
             descriptor, design = _synthetic_contract(writer.experiment_id, case, finite)
             assert design.N_eligible == (20 if finite else 25)
             writer.allocate(descriptor, design=design)
@@ -495,6 +505,42 @@ def test_descriptive_order_cannot_authorize_finite_inference(tmp_path):
             with pytest.raises(ValueError, match="randomization mode"):
                 replace(design, randomization_mode="OTHER")
         assert not writer._registry.descriptors
+
+
+def test_descriptive_null_prefix_cannot_be_relabelled_as_independent(tmp_path):
+    arena, rows = _abstract_allocations()
+    case = v2_manifest.compute_v2_power_plan(arena_a=arena, rows=rows)["cases"][0]
+    with _synthetic_writer(tmp_path) as writer:
+        desc, d = _synthetic_contract(writer.experiment_id, case, True)
+        losses = {k: Fraction(int(i < 4), 2) for i, k in enumerate(desc.reveal_order)}
+        assert sum(losses.values()) / len(losses) == d.null_p
+        omitted = CoherentFinitePopulationDesign(
+            d.raw_blocks, d.predictor_digest, d.rng_tape, d.null_p, committed_losses=losses)
+        assert omitted.randomization_mode == DETERMINISTIC_DESCRIPTIVE
+        with pytest.raises(ValueError, match="independent committed entropy"):
+            writer.allocate(desc, design=omitted)
+
+        provenance = dict(randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
+                          randomization_entropy_hex=_SYNTHETIC_ENTROPY,
+                          commitment_digest=d.commitment_digest, tape_context=d.tape_context)
+        tape = derive_committed_rng_tape(d.eligible_blocks, d.predictor_digest, d.commitment_digest,
+                                         _SYNTHETIC_ENTROPY, tape_context=d.tape_context)
+        for changes in (dict(rng_tape=d.rng_tape), dict(randomization_entropy_hex=None),
+                        dict(commitment_digest=None), dict(randomization_entropy_hex="C"*64),
+                        dict(commitment_digest="a"*63), dict(commitment_digest="c"*64),
+                        dict(tape_context=()), dict(predictor_digest="changed"),
+                        dict(raw_blocks=d.raw_blocks[::-1])):
+            with pytest.raises(ValueError, match="authenticated randomization commitment and derived tape"):
+                replace(omitted, **{**provenance, "rng_tape": tape, **changes})
+
+        # Recheck at the writer boundary even if the frozen object was modified.
+        forged = replace(omitted, **provenance, rng_tape=tape)
+        object.__setattr__(forged, "rng_tape", d.rng_tape)
+        object.__setattr__(forged, "reveal_order", desc.reveal_order)
+        with pytest.raises(ValueError, match="authenticated randomization commitment and derived tape"):
+            writer.allocate(desc, design=forged)
+        assert not writer._registry.descriptors and not writer._registry.consumed_blocks
+        assert writer.core_writes == writer.flat_writes == 0
 
 
 @pytest.mark.parametrize("bad", ["", "a"*63, "b"*65, "A"*64, "z"*64, b"c"*64, "a"*64+"\n"])
@@ -861,6 +907,38 @@ def test_external_calendar_anchor_is_required_and_exact(tmp_path, monkeypatch):
         for invalid in (None, anchor.encode(), anchor[:-1], anchor.upper(), anchor + "\n", "g"*64):
             with pytest.raises(ValueError, match="eligibility mask"):
                 function(*args, expected_masks_sha256=invalid)
+
+
+def test_pre_randomization_commitment_binds_realized_assignments(tmp_path, monkeypatch):
+    panel = v2_manifest
+    a, _, rows, _ = _synthetic_build_inputs(tmp_path, monkeypatch)
+    anchor = _write_synthetic_export(tmp_path, a)
+
+    def identities(root, arena, *, lag_predecessors):
+        for r in rows:
+            if r[0] in {"6", "7", "R1"} and r[-1]:
+                lag_predecessors[r] = (*r[:-1], r[-1]-1)
+            yield r
+
+    monkeypatch.setattr(census, "_row_identities", identities)
+    first = panel._build(tmp_path, expected_masks_sha256=anchor, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    rows = [(rank, split, client, "new-" + unit, i) for rank, split, client, unit, i in rows]
+    second = panel._build(tmp_path, expected_masks_sha256=anchor, randomization_entropy_hex=_SYNTHETIC_ENTROPY)
+    assert first["arena_a"] == second["arena_a"] and first["arena_b"] == second["arena_b"]
+    assert first["evidence_views"] != second["evidence_views"]
+    for x, y in zip(first["power_audit"]["cases"], second["power_audit"]["cases"], strict=True):
+        assert x["block_ids"] != y["block_ids"] and x["commitment_digest"] != y["commitment_digest"]
+    assert first["pre_randomization_commitment_sha256"] != second["pre_randomization_commitment_sha256"]
+
+
+def test_duplicate_parser_identity_rejected_before_entropy_draw(tmp_path, monkeypatch):
+    panel = v2_manifest
+    a, _, rows, _ = _synthetic_build_inputs(tmp_path, monkeypatch)
+    anchor = _write_synthetic_export(tmp_path, a)
+    monkeypatch.setattr(census, "_row_identities", lambda *args, **kwargs: [*rows, rows[0]])
+    monkeypatch.setattr(panel.secrets, "token_hex", lambda n: pytest.fail("premature entropy draw"))
+    with pytest.raises(ValueError, match="repeated parser row"):
+        panel._build(tmp_path, expected_masks_sha256=anchor)
 
 
 def test_v2_manifest_carries_exact_assignments_and_rejects_rehashed_changes(tmp_path, monkeypatch):
@@ -1404,11 +1482,35 @@ def test_v2_receipt_binds_both_origins_and_liveness(v2_planned_pairs, v2_kernel)
 def v2_transition_asts(v2_kernel):
     return _inspect_synthetic_declarations("""
 theorem predGuard (x : Nat) (h : x ≠ 0) : Nat.pred x < x := Nat.pred_lt h
+theorem notEqGuard (x : Nat) (h : ¬ (x = 0)) : Nat.pred x < x := Nat.pred_lt h
+theorem symmGuard (x : Nat) (h : 0 ≠ x) : Nat.pred x < x := Nat.pred_lt (Ne.symm h)
+theorem positiveGuard (x : Nat) (h : 0 < x) : Nat.pred x < x := Nat.pred_lt (Nat.ne_of_gt h)
 theorem tailGuard {α : Type} (x : List α) (h : x ≠ []) : x.tail.length < x.length := by
   cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
 theorem orderGuard (x y : Nat) (h : x < y) : x ≤ y := Nat.le_of_lt h
+theorem weakGuard (x y : Nat) (h : x ≤ y) : x < Nat.succ y := Nat.lt_succ_of_le h
+theorem lengthsGuard (x y : List Nat) (h : x.length < y.length) : x.length ≤ y.length := Nat.le_of_lt h
 theorem permGuard (x y : List Nat) (h : x.Perm y) : x.length = y.length := h.length_eq
 theorem finGuard {n : Nat} (x : Fin n) (h : x.val ≠ 0) : Nat.pred x.val < x.val := Nat.pred_lt h
+theorem listGuard (x : Nat) (h : [1,2].contains x ≠ false) : Nat.pred x < x := by
+  cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
+theorem demGuard (x : Nat) (h : decide (x ≠ 1 ∧ x ≠ 2) ≠ true) : Nat.pred x < x := by
+  cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
+theorem notAndGuard (x : Nat) (h : ¬ (x ≠ 1 ∧ x ≠ 2)) : Nat.pred x < x := by
+  cases x <;> first | exact (h (by decide)).elim | exact Nat.lt_succ_self _
+theorem equalityGuard (x : Nat) (h : x = 1) : Nat.pred x < x := by rw [h]; decide
+theorem orGuard (x : Nat) (h : x = 1 ∨ x = 2) : Nat.pred x < x := by
+  rcases h with h | h <;> rw [h] <;> decide
+theorem compositeGuard (x : Nat) (h : Nat.pred x ≠ 0) : Nat.pred x < x := by
+  cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
+theorem nonzeroConstantGuard (x : Nat) (h : x ≠ 1) : 1 ≠ x := Ne.symm h
+theorem conditionalGuard (x : Nat) (h : x > (if True then 0 else 1)) : Nat.pred x < x :=
+  Nat.pred_lt (Nat.ne_of_gt h)
+theorem hiddenBool (x : List ((fun (_ : Type) => Bool) Nat)) (h : x ≠ []) : x.tail.length < x.length := by
+  cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
+theorem hiddenConditional (x : List ((fun (_ : Type) => if True then Nat else Bool) Nat))
+    (h : x ≠ []) : x.tail.length < x.length := by
+  cases x <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _
 theorem enumerated (x : Vector Nat 2) (h : x.toList = [0,1] ∨ x.toList = [1,0]) : x.toList ≠ [] := by
   rcases h with h | h <;> rw [h] <;> decide
 theorem unrelated (x : Nat) : x + 0 = x := rfl
@@ -1418,6 +1520,9 @@ theorem unrelatedList (x : List Nat) : x.length = x.length := rfl
 
 @pytest.mark.parametrize(("name", "substs", "swap"), [
     ("predGuard", (), "unrelated"), ("tailGuard", (("v0", "Nat"),), "unrelatedList"),
+    ("notEqGuard", (), "unrelated"), ("symmGuard", (), "unrelated"),
+    ("positiveGuard", (), "unrelated"), ("weakGuard", (), "unrelated"),
+    ("lengthsGuard", (), "unrelatedList"),
     ("orderGuard", (), "unrelated"), ("permGuard", (), "unrelatedList"),
     ("finGuard", (("v0", "3"),), "finGoal"),
 ])
@@ -1448,6 +1553,39 @@ def test_v2_client_bound_transition_proves_five_obligations(
                  dict(dropped_hyp_path=(99,)), dict(binder_substitutions=(("v0", "1"),))):
         assert not formal.verify_v2_formal_transition(
             replace(candidate, **edit), imports, v2_kernel, source_theorem=theorem)["verified"]
+
+
+@pytest.mark.parametrize("name", ["hiddenBool", "hiddenConditional"])
+def test_v2_guard_scans_lambda_heads_in_implicit_type_arguments(name, v2_transition_asts):
+    theorem = v2_transition_asts[name]
+    assert formal._authenticated(theorem)
+    binders, _ = inspector._telescope(theorem.expr)
+    assert not formal._admissible_transition_guard(binders[-1][1], {binders[0][0]})
+    assert formal._reserved_candidate(theorem) is None
+
+
+@pytest.mark.parametrize("name", [
+    "listGuard", "demGuard", "notAndGuard", "equalityGuard", "orGuard",
+    "compositeGuard", "nonzeroConstantGuard", "conditionalGuard",
+])
+def test_v2_transition_guard_grammar_rejects_encoded_or_indirect_predicates(
+        name, v2_transition_asts, v2_kernel, monkeypatch):
+    theorem = v2_transition_asts[name]
+    assert formal._authenticated(theorem, v2_kernel)
+    binders, _ = inspector._telescope(theorem.expr)
+    assert not formal._admissible_transition_guard(binders[-1][1], {binders[0][0]})
+    assert formal._reserved_candidate(theorem) is None
+    # Replay a candidate carrying the exact offending guard, even if a planner
+    # were to supply it after skipping its own grammar check.
+    with monkeypatch.context() as patch:
+        patch.setattr(formal, "_admissible_transition_guard", lambda *_: True)
+        candidate = formal._reserved_candidate(theorem)
+    assert candidate is not None
+    for bypass_planner in (False, True):
+        if bypass_planner:
+            monkeypatch.setattr(formal, "_reserved_candidate", lambda _: candidate)
+        result = formal.verify_v2_formal_transition(candidate, _B_IMPORTS, v2_kernel, theorem)
+        assert not result["verified"] and result["obligations"] == {}
 
 
 @pytest.mark.parametrize("name", ["wrapped", "finGoal", "permGoal", "equal", "asList", "enumerated",
@@ -2312,6 +2450,9 @@ def _check_cached_endpoint_versions(state, issue):
     paid, flat = pair.state, pair.flat
     branches = []
     for endpoint in paid.claims:
+        remaining = tuple(c for c in paid.claims if c != endpoint)
+        branches.append((replace(paid, claims=remaining),
+                         replace(flat, claims_tbl={c.claim_id: c for c in remaining})))
         updated = replace(endpoint, claim_version="v2")
         claims = tuple(updated if c == endpoint else c for c in paid.claims)
         for external in ((), ((f"claim:{endpoint.claim_id}", "v1"),)):
@@ -2320,6 +2461,7 @@ def _check_cached_endpoint_versions(state, issue):
                                      versions_tbl=dict(external))))
     for key in (settlement.evidence_id, *(f"claim:{c.claim_id}" for c in paid.claims)):
         branches.append((replace(paid, revoked=(key,)), replace(flat, revoked=(key,))))
+    branches.append((replace(paid, contexts=()), replace(flat, contexts_tbl={})))
     changed_context = ContextRecord("panel", "different")
     branches.append((replace(paid, contexts=(changed_context,)),
                      replace(flat, contexts_tbl={"panel": changed_context})))
@@ -2330,7 +2472,9 @@ def _check_cached_endpoint_versions(state, issue):
             pair.compare()
             commit(observation, "expired", ("TRANSPORT_REFUSED", 2))
             assert not pair.state.cached_maps and not pair.flat.maps_tbl
-            assert len(pair.state.evidence) > 1
+            assert len(pair.state.evidence) == len(paid.evidence) == 3
+            if not state.contexts or denial.claim_id not in tables.claims_tbl:
+                assert pair.state.evidence[0].status == EvidenceStatus.STALE
             for derived in pair.state.evidence[1:]:
                 assert derived.status == pair.flat.evidence_tbl[derived.evidence_id].status == EvidenceStatus.STALE
 
@@ -3302,6 +3446,12 @@ def test_publication_fault_never_exposes_uncommitted_metrics(tmp_path, monkeypat
 def round2_asts(v2_kernel):
     return _inspect_synthetic_declarations("""
 theorem allLe (x y : Nat) (h : x ≤ y) : x ≤ y := h
+theorem nestedImp (x : Nat) (h : x = 3 ∧ (x = 3 → Nat.succ x = 3)) :
+    x = 3 ∧ (x = 3 → Nat.succ x = 3) := h
+theorem vecLe (x : Vector Nat 1) (y : Vector Nat (Nat.succ 0))
+    (h : y.toList.headD 0 ≤ x.toList.headD 0) : y.toList.headD 0 ≤ x.toList.headD 0 := h
+theorem vecEq (x : Vector Nat 1) (y : Vector Nat (Nat.succ 0))
+    (h : y.toList.headD 0 = x.toList.headD 0) : y.toList.headD 0 = x.toList.headD 0 := h
 theorem symmLePair (x y : Nat) (h : x ≤ y ∧ y ≤ x) : x ≤ y ∧ y ≤ x := h
 theorem leftLe (x : Nat) (h : x ≤ 3 ∧ x ≤ 2) : x ≤ 3 ∧ x ≤ 2 := h
 theorem rightLe (x : Nat) (h : 4 ≤ x ∧ x ≤ 3) : 4 ≤ x ∧ x ≤ 3 := h
@@ -3357,6 +3507,8 @@ theorem sortTerm {α : Sort u} (x : α) (h : x = x) : x = x := h
     ("UNIV_SPECIALIZE", "equal", "allEqual", False),
     ("EQ_TO_LE", "allLe", "allEqual", False),
     ("CONJ_PROJ_LEFT", "allLe", "symmLePair", False),
+    ("CONJ_PROJ_LEFT", "equal", "nestedImp", False),
+    ("EQ_TO_LE", "vecLe", "vecEq", False),
     ("CONJ_PROJ_LEFT", "equal", "leftPair", False),
     ("CONJ_PROJ_RIGHT", "equal", "rightPair", False),
     ("CONGR_ARG", "wrapped", "allEqual", False),
@@ -3442,12 +3594,18 @@ def test_v2_posthoc_instantiated_properness_all_six(
         if source != "sameLength":
             assert len(gate["countermodel"]["domain"]) in (2, 3)
         assert v2_kernel.check(_B_IMPORTS, gate["sep_prop"], gate["witness_proof"])
-    elif source in {"equal", "allLe", "wrapped", "predZero", "predThree"}:
+    elif source in {"equal", "allLe", "wrapped", "predZero", "predThree", "vecLe"}:
         assert gate["rejection_reason"] == "CONSTRUCTIVE_REVERSE_ALIAS"
         reverse = gate["reverse_proof"]
         assert not formal_maps._UNSAFE.search(reverse)
         assert not any(word in reverse for word in ("Not", "decide", "omega"))
         assert v2_kernel.check(_B_IMPORTS, f"({pair.source.claim}) → ({pair.target.claim})", reverse)
+        if target == "nestedImp":
+            assert reverse == "fun h r0 => (And.intro (h r0) (fun _ => (h (Nat.succ r0))))"
+        if target == "vecEq":
+            assert formal._reverse_instances(pair.mapping, v2_kernel)[-1] == [
+                ("r0", "r0"), ("r0", "r1"), ("r1", "r0"), ("r1", "r1")]
+            assert reverse == "fun h r0 r1 => (Nat.le_antisymm (h r0 r1) (h r1 r0))"
     else:
         assert gate["witness_proof"] is None
         assert gate["rejection_reason"] == "UNPROVED_INSTANTIATED_PROPERNESS"
@@ -3459,12 +3617,60 @@ def test_v2_posthoc_instantiated_properness_all_six(
     ("∀ x : Nat, 3 = x", "∀ x y : Nat, x = y", "Eq.trans"),
     ("∀ x y : Nat, x ≤ y", "∀ x : Nat, x ≤ x", "(h r0 r0)"),
     ("∀ x : Nat, x = 3 ∧ 3 ≤ x", "∀ x : Nat, x < 5 → 3 ≤ x ∧ x = 3", "And.right"),
+    ("∀ v10 : Nat, v10 = 3",
+     "∀ v10 : Nat, v10 = 3 ∧ (forall (v1 : v10 = 3), ∀ (v2 : v10 = 3), Nat.succ v10 = 3)",
+     "(fun _ => (fun _ => (h (Nat.succ r0))))"),
 ])
 def test_v2_positive_reverse_grammar(v2_kernel, source, target, operator):
     mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, "", "EQ_TO_LE")
     proof = formal.find_constructive_reverse_alias(mapping, v2_kernel)
     assert proof and operator in proof and not formal_maps._UNSAFE.search(proof)
     assert v2_kernel.check(_B_IMPORTS, f"({source}) → ({target})", proof)
+
+
+def test_v2_dependent_conjunct_abstains_before_pointwise_separation(v2_kernel, v2_planned_pairs):
+    pair = next(p for p in v2_planned_pairs if p.rule == "CONJ_PROJ_LEFT")
+    mapping = replace(pair.mapping, source="∀ x : Nat, x = 3",
+                      target="∀ x : Nat, x = 3 ∧ (∀ i : Fin 2, x = i.val)")
+    _, sep_prop = formal._pointwise_separation(mapping)
+    assert v2_kernel.check(_B_IMPORTS, sep_prop, "⟨3, by decide⟩")
+    result = formal.certify_instantiated_nonreversibility(replace(pair, mapping=mapping), v2_kernel)
+    assert not result.verified and not result.sep_prop
+
+
+@pytest.mark.parametrize(("domain", "body", "expected"), [
+    ("id Nat", "x = 3", ("r0", "3", "(Nat.succ r0)")),
+    ("id Bool", "x = true", ("r0", "true")),
+    ("id (List Nat)", "x = []", ("r0", "[]")),
+])
+def test_v2_reverse_ground_choices_for_reducible_domains(v2_kernel, domain, body, expected):
+    prop = f"∀ x : {domain}, {body}"
+    mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, prop, prop, "", "EQ_TO_LE")
+    assert formal._reverse_instances(mapping, v2_kernel)[-1] == [(x,) for x in expected]
+
+
+def test_v2_reverse_defeq_preserves_dependent_scope(v2_kernel):
+    source = "∀ (n : Nat) (x : Fin n) (y : Fin (n + 0)), x.val ≤ y.val"
+    target = "∀ (m : Nat) (u : Fin m) (v : Fin (m + 0)), u.val = v.val"
+    mapping = formal_maps.BatteriesPositiveMap(_B_IMPORTS, source, target, "", "EQ_TO_LE")
+    assert ("r0", "r2", "r1") in formal._reverse_instances(mapping, v2_kernel)[-1]
+    assert formal.find_constructive_reverse_alias(mapping, v2_kernel) == (
+        "fun h r0 r1 r2 => (Nat.le_antisymm (h r0 r1 r2) (h r0 r2 r1))")
+
+
+def test_v2_reverse_budget_counts_all_defeq_permutations(v2_kernel, v2_planned_pairs):
+    pair = next(p for p in v2_planned_pairs if p.rule == "EQ_TO_LE")
+
+    def mapping_for(extra):
+        prefix = f"∀ (a : Fin 2) (b : Fin (Nat.succ 1)) (c : Fin (1 + 1)) (d : Fin (2 + 0)){extra}, "
+        return replace(pair.mapping, source=prefix + "a.val ≤ b.val", target=prefix + "a.val = b.val")
+
+    assert len(formal._reverse_instances(mapping_for(""), v2_kernel)[-1]) == 256
+    over = mapping_for(" (e : Fin (0 + 2))")
+    with pytest.raises(ValueError, match="budget exceeded"):
+        formal._reverse_instances(over, v2_kernel)
+    result = formal.certify_instantiated_nonreversibility(replace(pair, mapping=over), v2_kernel)
+    assert not result.verified and not result.sep_prop
 
 
 def test_v2_order_countermodel_independently_blocks_missed_alias(

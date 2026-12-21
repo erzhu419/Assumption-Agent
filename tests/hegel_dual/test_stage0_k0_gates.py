@@ -219,9 +219,14 @@ def test_stage0_episode_budgets_share_one_precommitted_ledger(tmp_path):
 
 
 def test_stage0_without_replacement_coherent_population(tmp_path):
+    from hegel_dual.stage0.authority import INDEPENDENT_ENTROPY_COMMITTED, derive_committed_rng_tape
+
     frozen = sha256(b"precommitted predictor").hexdigest()
     plan = CoherentFinitePopulationDesign(
-        ("a", "missing", "b", "c", "d"), frozen, "tape-0", Fraction(1, 2), ("missing",),
+        ("a", "missing", "b", "c", "d"), frozen, null_p=Fraction(1, 2), unavailable_blocks=("missing",),
+        randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
+        randomization_entropy_hex="05"*32, commitment_digest="a"*64,
+        rng_tape=derive_committed_rng_tape(("a", "b", "c", "d"), frozen, "a"*64, "05"*32),
         committed_losses={"a": 0, "b": 1, "c": Fraction(1, 2), "d": 0},
     )
     assert plan.N_eligible == 4 and plan.eligible_blocks == ("a", "b", "c", "d")
@@ -404,9 +409,14 @@ def test_p0_02_retired_tombstone_survives_unlink_and_other_ids(tmp_path):
 
 
 def _finite_contract():
-    blocks = ("a", "b", "c")
-    plan = CoherentFinitePopulationDesign(blocks, "frozen", "tape", Fraction(1, 10),
-                                         committed_losses={k: Fraction(1, 5) for k in blocks})
+    from hegel_dual.stage0.authority import INDEPENDENT_ENTROPY_COMMITTED, derive_committed_rng_tape
+
+    blocks = ("c", "a", "b")
+    plan = CoherentFinitePopulationDesign(
+        blocks, "frozen", null_p=Fraction(1, 10), randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
+        randomization_entropy_hex="ab"*32, commitment_digest="b"*64,
+        rng_tape=derive_committed_rng_tape(blocks, "frozen", "b"*64, "ab"*32),
+        committed_losses={k: Fraction(1, 5) for k in blocks})
     d = replace(_stage0_contract("stage0:" + str(uuid4()), blocks), reveal_order=plan.reveal_order)
     return d, plan
 
@@ -1156,12 +1166,18 @@ def test_exact_first_crossing_and_conservative_bound():
 
 @pytest.mark.parametrize("z", [0.3999999999999, Decimal("0.3999999999999"), Fraction("0.3999999999999")])
 def test_p0_07_exact_subthreshold_loss_matches_runtime(tmp_path, z):
+    from hegel_dual.stage0.authority import INDEPENDENT_ENTROPY_COMMITTED, derive_committed_rng_tape
+
     p, wealth = Fraction(1, 100), Fraction("39.99999999999")
     power = admission.prospective_crossing_power(population={z: 1}, p=p, stake=100)
     assert power == admission.prospective_crossing_power({z: 1}, n=1, p=p, stake=100)
     assert power.n == 1 and power.terminal_wealth == wealth < power.threshold == 40
     assert power.power == 0 and power.status == "HOLD"
-    plan = CoherentFinitePopulationDesign(("a",), "frozen", "tape", p, committed_losses={"a": z})
+    plan = CoherentFinitePopulationDesign(
+        ("a",), "frozen", null_p=p, committed_losses={"a": z},
+        randomization_mode=INDEPENDENT_ENTROPY_COMMITTED,
+        randomization_entropy_hex="cd"*32, commitment_digest="c"*64,
+        rng_tape=derive_committed_rng_tape(("a",), "frozen", "c"*64, "cd"*32))
     d = replace(_stage0_contract("stage0:" + str(uuid4()), ("a",)), null_p=p, stake_rule=100)
     with _writer(d, tmp_path) as writer:
         writer.allocate(d, design=plan)

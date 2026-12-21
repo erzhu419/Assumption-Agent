@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
 from itertools import islice, product
-from math import gcd
+from math import gcd, prod
 from pathlib import Path
 
 from ..core.engine import _live
@@ -1430,6 +1430,14 @@ def _pointwise_separation(mapping):
 def _positive_parts(body):
     """Read a single connective in surface or inspector syntax, preserving precedence."""
     body = _strip(body)
+    if body.startswith(("∀", "forall ")):
+        binders, tail = _spine(body)
+        (name, domain), *others = binders
+        rest = _close(others, tail)
+        # The inspector names proof binders even for ordinary implications.
+        # Check entire identifiers, including those in later binder domains.
+        dependent = name in re.findall(maps._IDENT, _mask_strings(rest))
+        return ("∀" if dependent else "→"), domain, rest
     for op in ("→", "∧"):
         first, *tail = _split(body, op)
         if tail:
@@ -1447,10 +1455,35 @@ def _positive_parts(body):
     return None, None, None
 
 
-def _reverse_instances(mapping):
+def _validate_reverse_target(body):
+    """Inspect formula positions only. A term like @id can carry a function type."""
+    op, left, right = _positive_parts(body)
+    if op == "∀":
+        raise ValueError("unsupported nested reverse quantifier")
+    if op in ("∧", "→"):
+        _validate_reverse_target(left)
+        _validate_reverse_target(right)
+
+
+def _domains_defeq(imports, xs, left, right, session):
+    # Compare type families over the same telescope so dependent indices
+    # remain in scope and the kernel can check the whole equality by rfl.
+    return (_strip(left) == _strip(right)
+            or session.check(imports, f"({_close(xs, left)}) = ({_close(xs, right)})", "rfl"))
+
+
+def _list_domain(imports, xs, domain, session):
+    # Infer the element type from the equality, including for reducible aliases.
+    goal = _close(xs, f"∃ α : Type _, ({domain}) = List α")
+    intro = "fun" + " _" * len(xs) + " => " if xs else ""
+    return session.check(imports, goal, intro + "⟨_, rfl⟩")
+
+
+def _reverse_instances(mapping, session):
     """Up to 256 Cartesian instances, including permutations and diagonals."""
     ys, source = _spine(mapping.source)
     xs, target = _spine(mapping.target)
+    _validate_reverse_target(target)
     text = f"{mapping.source} {mapping.target}"
     # Generate data only from a fixed vocabulary. Never splice an arbitrary
     # term from a theorem into a proof or use an endpoint denial.
@@ -1458,26 +1491,32 @@ def _reverse_instances(mapping):
     if "Nat.zero" in text:
         literals.add("0")
     inputs = []
+    retained = xs
+    if mapping.rule_kind == "UNIV_SPECIALIZE" and mapping.proof:
+        i = _specialized_index(mapping, xs)
+        retained = xs[:i] + xs[i+1:]
+    subst = {y: x for (y, _), (x, _) in zip(ys, retained)}
     for _, domain in ys:
-        variables = tuple(f"r{i}" for i, (_, d) in enumerate(xs) if _strip(d) == _strip(domain))
+        domain = _instantiate(domain, subst)
+        variables = tuple(f"r{i}" for i, (_, d) in enumerate(xs)
+                          if _domains_defeq(mapping.imports, xs, d, domain, session))
         choices = variables
-        if _strip(domain) == "Nat":
+        if _domains_defeq(mapping.imports, xs, domain, "Nat", session):
             ground = tuple(sorted(literals))
             # A predecessor can also wrap a fixed endpoint. Instantiate its
             # right inverse on that endpoint to compose two instances of h.
             arguments = variables + ground if "Nat.pred" in text else variables
             choices += ground + tuple(f"(Nat.succ {v})" for v in arguments)
-        elif _strip(domain) == "Bool":
+        elif _domains_defeq(mapping.imports, xs, domain, "Bool", session):
             choices += tuple(c for c in ("true", "false") if c in text)
-        elif _strip(domain).lstrip("@").startswith("List ") and ("[]" in text or "List.nil" in text):
+        elif ("[]" in text or "List.nil" in text) and _list_domain(mapping.imports, xs, domain, session):
             choices += ("[]",)
         if not choices:
             raise ValueError("unsupported reverse binder")
         inputs.append(choices)
-    instances = list(islice(product(*inputs), 257))
-    if len(instances) > 256:
+    if prod(map(len, inputs)) > 256:
         raise ValueError("reverse instantiation budget exceeded")
-    return xs, target, ys, source, instances
+    return xs, target, ys, source, list(product(*inputs))
 
 
 def _reverse_atom(term, env):
@@ -1550,7 +1589,7 @@ def find_constructive_reverse_alias(mapping: BatteriesPositiveMap, session) -> s
     Every returned term passes the proper-import worker's zero-axiom check.
     """
     try:
-        xs, target, ys, source, instances = _reverse_instances(mapping)
+        xs, target, ys, source, instances = _reverse_instances(mapping, session)
     except (ValueError, IndexError, TypeError):
         return None
     env = {x: f"r{i}" for i, (x, _) in enumerate(xs)}
@@ -1686,7 +1725,7 @@ def certify_instantiated_nonreversibility(pair, session) -> FormalSeparation:
     if reverse := find_constructive_reverse_alias(mapping, session):
         return FormalSeparation(False, rejection_reason="CONSTRUCTIVE_REVERSE_ALIAS", reverse_proof=reverse)
     try:
-        _reverse_instances(mapping)  # Unsupported or over-budget searches cannot confer credit.
+        _reverse_instances(mapping, session)  # Unsupported or over-budget searches cannot confer credit.
         xs, sep_prop = _pointwise_separation(mapping)
     except (IndexError, TypeError, ValueError):
         return FormalSeparation(False)
@@ -1802,6 +1841,76 @@ def _transition_points(domain):
     return _values(domain)
 
 
+def _guard_numeral(term, *, zero_only=False):
+    """Recognize closed Nat constructors and the standard elaboration of a numeral."""
+    while not zero_only and _head(term) == "Nat.succ" and term[0] == "app" and len(term[2]) == 1:
+        term = term[2][0]
+    if term == ["const", "Nat.zero"]:
+        return True
+    if _head(term) == "OfNat.ofNat" and term[0] == "app" and len(term[2]) == 3:
+        typ, term, instance = term[2]
+        if typ != ["const", "Nat"] or instance != ["app", ["const", "instOfNatNat"], [term]]:
+            return False
+    return term[0] == "nat" and (term[1] == "0" if zero_only else term[1].isdecimal())
+
+
+def _admissible_transition_guard(guard, variables):
+    """Match the scoped guard itself, including implicit arguments, before proof search."""
+    if len(variables) not in (1, 2) or guard[0] != "app":
+        return False
+    op, args = _head(guard), guard[2]
+    if op == "Not" and len(args) == 1 and args[0][0] == "app" and _head(args[0]) == "Eq":
+        op, args = "Ne", args[0][2]
+    # Even a direct predicate must not contain an encoding in a type or index.
+    excluded = {"Bool", "Bool.true", "Bool.false", "decide", "Decidable.decide", "BEq", "BEq.beq",
+                "List.contains", "List.elem", "List.mem", "Membership.mem",
+                "Or", "And", "Eq", "Iff", "ite", "dite"}
+
+    def contains_encoding(term):
+        # The inspector's path walker omits application heads. An implicit
+        # type argument can itself be an application of a lambda.
+        if term[0] == "app":
+            return contains_encoding(term[1]) or any(map(contains_encoding, term[2]))
+        if term[0] in ("forall", "fun"):
+            return contains_encoding(term[2]) or contains_encoding(term[3])
+        if term[0] == "proj":
+            return term[1] in excluded or contains_encoding(term[3])
+        return _head(term) in excluded
+
+    if any(map(contains_encoding, args)):
+        return False
+
+    def operand(term):
+        projections = {"Fin.val": 2, "List.length": 2, "Batteries.AssocList.length": 3}
+        if term[0] == "app" and projections.get(_head(term)) == len(term[2]):
+            term = term[2][-1]
+        return term[1] if term[0] == "var" and term[1] in variables else None
+
+    if op == "List.Perm" and len(args) == 3 and len(variables) == 2:
+        return all(t[0] == "var" for t in args[1:]) and {t[1] for t in args[1:]} == variables
+    if op == "Ne" and len(args) == 3 and len(variables) == 1:
+        typ, left, right = args
+        if not operand(left):
+            left, right = right, left
+        if not operand(left):
+            return False
+        if typ == ["const", "Nat"]:
+            return _guard_numeral(right, zero_only=True)
+        return (left[0] == "var" and typ[0] == "app"
+                and _head(typ) in ("List", "Batteries.AssocList", "RBTree.RBNode")
+                and right == ["app", ["const", _head(typ) + ".nil"], typ[2]])
+    if op in ("LT.lt", "GT.gt", "LE.le", "GE.ge"):
+        instance = "instLTNat" if op in ("LT.lt", "GT.gt") else "instLENat"
+        if len(args) != 4 or args[:2] != [["const", "Nat"], ["const", instance]]:
+            return False
+    elif op not in ("Nat.lt", "Nat.le") or len(args) != 2:
+        return False
+    left, right = args[-2:]
+    if len(variables) == 2:
+        return {operand(left), operand(right)} == variables
+    return any(operand(u) and _guard_numeral(c) for u, c in ((left, right), (right, left)))
+
+
 def _reserved_candidate(theorem):
     """Drop one independent guard from a homogeneous unary/binary client."""
     if not _authenticated(theorem):
@@ -1810,10 +1919,7 @@ def _reserved_candidate(theorem):
     if not binders or not binders[-1][2] or any(p for _, _, p in binders[:-1]):
         return None
     proof, guard, _ = binders[-1]
-    # Reject equality congruences, enumerations and guard-as-conclusion
-    # identities at the AST boundary, before any constructor search.
-    if (_head(guard) == "Eq" or any(_head(e) == "Or" for _, e in _walk(guard))
-            or guard == conclusion
+    if (guard == conclusion
             or proof in _free_vars(conclusion)
             or (_head(conclusion) == "Eq" and conclusion[2][-2] == conclusion[2][-1])):
         return None
@@ -1829,7 +1935,8 @@ def _reserved_candidate(theorem):
     if len(xs) not in (1, 2) or len({d for _, d in xs}) != 1:
         return None
     variables = set(dict(xs))
-    if any(_free_vars(term) - subst.keys() != variables for term in (guard, conclusion)):
+    if (not _admissible_transition_guard(guard, variables)
+            or any(_free_vars(term) - subst.keys() != variables for term in (guard, conclusion))):
         return None
     x, domain = xs[0]
     points = _transition_points(domain)
@@ -1847,6 +1954,7 @@ def _reserved_candidate(theorem):
         for args in product(points, repeat=len(xs)))
     attainment = (
         f"by intro {names} h; first | exact Nat.le_of_lt h | exact Nat.pred_lt h "
+        "| exact Nat.lt_succ_of_le h | exact Nat.pred_lt (Ne.symm h) | exact Nat.pred_lt (Nat.ne_of_gt h) "
         f"| exact {_PERM_LENGTH} h "
         f"| (cases {x} <;> first | exact (h rfl).elim | exact Nat.lt_succ_self _)"
     )
@@ -1864,6 +1972,10 @@ def _reserved_candidate(theorem):
 def _replay_transition_ast(candidate, theorem, imports, session):
     """Rebuild both propositions from the original telescope and check rfl."""
     subst = dict(candidate.binder_substitutions)
+    binders, _ = _telescope(theorem.expr)
+    variables = {name for name, _, _ in binders[:-1]} - subst.keys()
+    if not binders or not _admissible_transition_guard(binders[-1][1], variables):
+        return False
 
     def replay(node, path, drop):
         if node[0] != "forall":
@@ -1939,8 +2051,8 @@ def verify_v2_formal_transition(candidate, imports, session, source_theorem=None
     if (type(c) is not FormalTransitionCandidate or not maps._proper_imports(imports)
             or type(c.family) is not str or c.family not in inspector._PROPER
             or imports != (inspector._PROPER[c.family],)
-            or not _nonidentity_source(source_theorem, imports, session)
             or _reserved_candidate(source_theorem) != c
+            or not _nonidentity_source(source_theorem, imports, session)
             or not _replay_transition_ast(c, source_theorem, imports, session)):
         return dict(verified=False, obligations={}, rejection_reason="INVALID_TRANSITION_SOURCE")
     checks = (
