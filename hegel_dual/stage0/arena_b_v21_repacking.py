@@ -1224,7 +1224,7 @@ def _baseline(source, target, env_source, env_target):
     return None
 
 
-def _channel_baseline(source, target, env_source, env_target):
+def _restricted_baseline(source, target, env_source, env_target):
     """Restricted ledger. Inclusion and narrowing must preserve station IDs."""
     # A target can split a twin class by strengthening just one copy.
     direct = _baseline(source, target, env_source, env_target)
@@ -1251,11 +1251,19 @@ def _channel_baseline(source, target, env_source, env_target):
     return "ELEMENTARY_CONTAINMENT"
 
 
+def _endpoint_forms(q, env):
+    """Distinct forms of one endpoint, each derived from its original graph."""
+    forms = [q]
+    for normalize in (_collapse_channels, _reduce_dominated):
+        form, _ = normalize(q, env)
+        if form not in forms:
+            forms.append(form)
+    return tuple(forms)
+
+
 def _renamed_containment(source, target, env_source, env_target):
     """Compose arbitrary renaming with narrowing and added bans, without a proposed map."""
-    for normalize in (None, _collapse_channels, _reduce_dominated):
-        left = normalize(source, env_source)[0] if normalize else source
-        right = normalize(target, env_target)[0] if normalize else target
+    for left, right in product(_endpoint_forms(source, env_source), _endpoint_forms(target, env_target)):
         if _isomorphic(left, env_source, right, env_target, containment=True):
             return "RENAMED_CONTAINMENT"
     return None
@@ -1274,6 +1282,23 @@ def _core_baseline(core, target, env_source, env_target, compare):
         if kind:
             return kind
     return None
+
+
+def _channel_baseline(source, target, env_source, env_target, *, prepare_support=None):
+    """Exhaust restricted comparisons across supports before composing renamings."""
+    baseline = _restricted_baseline(source, target, env_source, env_target)
+    if baseline == "IDENTICAL_QUERY":
+        return baseline
+    core = prepare_support() if prepare_support else source
+    has_subsets = len(core.active_stations) < len(target.active_stations)
+    if core != source or (has_subsets and not baseline):
+        baseline = _core_baseline(core, target, env_source, env_target, _restricted_baseline) or baseline
+    if baseline:
+        return baseline
+    if core == source:
+        return _core_baseline(core, target, env_source, env_target, _renamed_containment)
+    return (_renamed_containment(source, target, env_source, env_target)
+            or _core_baseline(core, target, env_source, env_target, _renamed_containment))
 
 
 def _claim(req, env):
@@ -1349,22 +1374,8 @@ class RepackingBridge:
     def kind(self):
         # A bad proposal cannot conceal an independently available cache hit.
         try:
-            baseline = _channel_baseline(self.source, self.target, self.env_source, self.env_target)
-            if baseline == "IDENTICAL_QUERY":
-                return baseline
-            core = self.prepare_support()
-            # A renaming of removable stations must not hide direct inclusion
-            # of the certified obstruction in the target.
-            has_subsets = len(core.active_stations) < len(self.target.active_stations)
-            if core != self.source or (has_subsets and not baseline):
-                baseline = _core_baseline(core, self.target, self.env_source, self.env_target,
-                                          _channel_baseline) or baseline
-            # Exhaust restricted comparisons before considering their composition.
-            if not baseline:
-                baseline = _renamed_containment(self.source, self.target, self.env_source, self.env_target)
-                if not baseline and (core != self.source or has_subsets):
-                    baseline = _core_baseline(core, self.target, self.env_source, self.env_target,
-                                              _renamed_containment)
+            baseline = _channel_baseline(self.source, self.target, self.env_source, self.env_target,
+                                         prepare_support=self.prepare_support)
             if baseline:
                 return baseline
             gap = self.witness

@@ -1,4 +1,4 @@
-"""Paired two-round acquisition on four invented source lineages.
+"""Paired two-round acquisition on six invented source lineages.
 
 The evaluator checks the common first block once, then replays its price
 tape and observations into independent engine pairs. Only the evaluator
@@ -8,6 +8,7 @@ constructs unseen requests and scores deployed policies.
 import json
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations, product
 from typing import Callable
@@ -38,10 +39,11 @@ K3_ARMS = (
 _FULL, _SOLVER, _LOCAL, _FLAT, _STRONG, _OPEN, _REPLAY, _ROUTE, _REFIT, _MASK, _HIDE = K3_ARMS
 K3_BUDGET = 256
 _Q0, _UPDATE, _Q1, _FIT = range(4)  # indices in a common online event clock
-# Evaluator-only potential responses. Columns are routine and extension.
-_ORIENTATIONS = ((1, 0), (0, 1))
+# Evaluator-only first channels in (routine, extension) order.
+_ORIENTATIONS = ((1, 1), (1, 2), (2, 1), (2, 2))
 _LOADED_BENDS = (3, -2)
 _LINK_CONDITIONS = ("present", "absent", "stale", "wrong_scope", "shuffled")
+_ROUTINE_RULES = ("direct", "inverse")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +163,7 @@ class K3GroupReport:
     open_loop_z0: K3ArmReport
     open_loop_invariance_verified: bool
     d1_only_learner: K3ArmReport
+    routine_decoder: dict[str, K3ArmReport]
 
     @property
     def open_loop_z1(self):
@@ -172,11 +175,15 @@ class K3GroupReport:
             raise ValueError("open-loop leakage")
         return self.arms[_FULL].utility - self.arms[_MASK].utility
 
+    @property
+    def outcomes(self):
+        return self.arms | {"d1_only_learner": self.d1_only_learner} | {
+            f"routine_{rule}": result for rule, result in self.routine_decoder.items()}
+
     def _deltas(self, field):
         # Flat-Exact is a parity requirement, never a competitor win.
-        comparisons = self.arms | {"d1_only_learner": self.d1_only_learner}
         return {name: getattr(self.arms[_FULL], field) - getattr(arm, field)
-                for name, arm in comparisons.items() if name not in (_FULL, _FLAT)}
+                for name, arm in self.outcomes.items() if name not in (_FULL, _FLAT)}
 
     @property
     def utility_deltas(self):
@@ -195,18 +202,34 @@ class K3SyntheticReport:
     offline_credits: tuple[bool, ...]
 
     @property
+    def mean_utilities(self):
+        """Every frozen group has equal weight, including ties and failed solves."""
+        means = {}
+        for arena in ("A", "B"):
+            rows = [g.outcomes for g in self.groups if g.arena == arena]
+            means[arena] = {name: sum(row[name].utility for row in rows) / len(rows)
+                            for name in rows[0]}
+        return means
+
+    @property
     def interaction_contrast(self):
         return {arena: sum(g.interaction_contrast for g in groups) / len(groups)
                 for arena in ("A", "B") if (groups := [g for g in self.groups if g.arena == arena])}
 
     @property
     def causal_chain_verified(self):
+        if tuple((g.arena, g.group_id) for g in self.groups) != tuple((t.arena, t.name) for t in _trials()):
+            return False
         for arena in ("A", "B"):
             groups = [g for g in self.groups if g.arena == arena]
-            if (len({g.group_id for g in groups}) < 2
+            if (sum(g.trace.unseen_client_outcome_delta > 0 for g in groups) < 2
                     or not all(g.trace.causal_chain_verified and g.open_loop_invariance_verified
                                for g in groups)
                     or sum(g.utility_deltas["d1_only_learner"] for g in groups) <= 0):
+                return False
+            if arena == "B" and (any(set(g.routine_decoder) != set(_ROUTINE_RULES) for g in groups)
+                                 or any(sum(g.utility_deltas[f"routine_{rule}"] for g in groups) <= 0
+                                        for rule in _ROUTINE_RULES)):
                 return False
         return True
 
@@ -250,6 +273,11 @@ class _Trial:
                               adaptive, self.clients)
 
 
+def _trials():
+    return tuple(_Trial(arena, i) for arena, tape in (("A", _LOADED_BENDS), ("B", _ORIENTATIONS))
+                 for i in range(len(tape)))
+
+
 @dataclass(frozen=True)
 class _Discovery:
     initial: CoreState
@@ -262,9 +290,7 @@ class _Discovery:
     prices: tuple[WorkReceipt, ...]
 
 
-def _current(index, x, loaded):
-    # Both worlds have the same free curve and bend sign.
-    bend = _LOADED_BENDS[index] if loaded else 1
+def _current(x, bend=1):
     return Fraction(1 + 2 * x + bend * max(0, x - 1))
 
 
@@ -292,7 +318,7 @@ def _physical_source(trial, guard, ledger):
     grid = (0, 1, 2)
     for x in grid:
         guard.require_adaptive(f"{trial.source}/{x}")
-    ys = tuple(_current(trial.index, x, False) for x in grid)
+    ys = tuple(_current(x) for x in grid)
     mapping, rows, initial = affine_bridge(trial.source, ys)
     ledger.charge("verification", detail="strict affine design")
     if not a.verify_design_separation(mapping, grid, ledger=ledger)["verified"]:
@@ -342,9 +368,15 @@ def _station_source(trial, ledger):
     history = tuple((int(p.stations == q.active_stations), isinstance(p.answer, dict))
                     for p in obstruction.probes)
 
+    # Rebill the verified common prefix on each ledger. Each distinct state
+    # and witness requires native replay, scoped to this one discovery.
+    @lru_cache(maxsize=3)
+    def certify(state, witness):
+        return b.repacking_target_exclusion(bridge, state, witness, encoded, obstruction.actions)
+
     def transport(state, witness, *, work=ledger):
         work.charge("verification", detail="replay live source denial")
-        return b.repacking_target_exclusion(bridge, state, witness, encoded, obstruction.actions)
+        return certify(state, witness)
 
     def solve(work):
         work.charge("indexing", detail="SATFC minimal-core containment lookup")
@@ -380,7 +412,7 @@ def _discover(trial, guard, budget):
     initial, values, source, proof, history, transport, solve = result
     work.charge("verification", detail="check discovery obligations and source receipt")
     checks = tuple(proof[f"O{i}"] for i in range(1, 6))
-    if source is None or not proof["verified"] or not all(checks):
+    if source is None or not source.verified or not proof["verified"] or not all(checks):
         raise ValueError("unqualified discovery")
     return _Discovery(initial, values, source, checks, history, transport, solve, work.receipts)
 
@@ -397,15 +429,8 @@ def _path_request(trial, name, length, forced, leaves=0):
     links = [(j, j + 1) for j in range(length - 1)]
     links.extend((j + 1, length + j) for j in range(leaves))
     bans = [((u, c), (v, c)) for u, v in links for c in channels]
-    if trial.index and name in trial.clients:
-        # The second network also carries a three-channel spur. It cannot
-        # be obtained by relabeling any path in the first network.
-        spur = len(stations)
-        stations += (spur,)
-        domains[spur] = (*channels, 4)
-        bans.extend(((0, c), (spur, c)) for c in channels)
     if forced is not None:
-        bad_end = (1 - forced + length - 1) % 2
+        bad_end = (2 - forced + length - 1) % 2
         bans.append(((length - 2, channels[1 - bad_end]), (length - 1, channels[bad_end])))
     if leaves:
         # The common pre-fit priority 0 is a real, unproductive choice on
@@ -417,14 +442,17 @@ def _path_request(trial, name, length, forced, leaves=0):
     return q, env
 
 
-def _observe(trial, slot, work):
-    """Read only the chosen operating point or solved calibration request."""
+def _observe(trial, slot, work, *, extension=None):
+    """Only the evaluator can supply a different potential extension response."""
+    if extension is not None and slot != 1:
+        raise ValueError("only extension admits an intervention")
     if trial.arena == "A":
         x = Fraction(2 * slot)
-        return x, _current(trial.index, x, True)
+        bend = _LOADED_BENDS[trial.index] if extension is None else extension
+        return x, _current(x, bend)
     work.charge("discovery", detail="dispatch calibration search")
-    q, env = _path_request(trial, trial.row_id(trial.menu[slot]), 3,
-                           _ORIENTATIONS[trial.index][slot])
+    channel = _ORIENTATIONS[trial.index][slot] if extension is None else extension
+    q, env = _path_request(trial, trial.row_id(trial.menu[slot]), 3, channel)
     # Check uniqueness on a fixed schedule. An early return would reveal
     # the orientation through the invoice before the first numeric read.
     answers = []
@@ -458,7 +486,7 @@ def _probe(pair, work, name, read, withheld):
 def _link(pair, work, evidence, witness):
     work.charge("verification", detail="verify target implication")
     denial = evidence.transport(pair.state, witness, work=work)
-    if denial is None:
+    if denial is None or not denial.verified:
         raise ValueError("missing target certificate")
     action = ActionTuple("REUSE_WITNESS", denial.claim_id, witness, denial.receipt_id)
     event = paid_commit(pair, work, action, ObservationRecord(receipt=denial), "transport")
@@ -536,7 +564,7 @@ def _dispatch_round2(arm, view: Round2View) -> int:
     return _open_schedule(view) if arm == _OPEN else select_round2_query(view)
 
 
-def _alternative(arm, trial, evidence, pair, first, work):
+def _alternative(arm, arena, evidence, pair, first, work):
     if arm == _SOLVER:
         return int(evidence.solve(work)), None
     if arm == _LOCAL:
@@ -545,7 +573,7 @@ def _alternative(arm, trial, evidence, pair, first, work):
     if arm == _STRONG:
         work.charge("discovery", detail="compare design leverage or search space")
         # Equal calibration search volumes break ties toward extension.
-        scores = (0, 1) if trial.arena == "A" else (8, 8)
+        scores = (0, 1) if arena == "A" else (8, 8)
         return max(range(len(scores)), key=lambda i: (scores[i], i)), None
     if arm == _REPLAY:
         work.charge("policy_update", len(evidence.history), detail="replay discovery tree")
@@ -559,10 +587,10 @@ def _alternative(arm, trial, evidence, pair, first, work):
         work.charge("indexing", detail="match observed demand to specialist capacity")
         # Match minimum adequate basis dimension or memory arity.
         demand = len(first.value)
-        if trial.arena == "A":
+        if arena == "A":
             lo, mid, hi = first.value
             demand = 2 + int(lo + hi != 2 * mid)
-        capacities = (2, 3 if trial.arena == "A" else 5)
+        capacities = (2, 3 if arena == "A" else 5)
         return next(i for i, cap in enumerate(capacities) if demand <= cap), None
     raise ValueError("unknown collection policy")
 
@@ -605,6 +633,8 @@ def _refit(arena, pool):
 
 
 def _round_one(trial, guard, evidence, work, withheld):
+    if evidence.source is None or evidence.source.verified is not True:
+        raise ValueError("unverified discovery source")
     pair = PairedExecution(evidence.initial)
     guard.require_adaptive(trial.source)
     value = _probe(pair, work, trial.source_query, lambda: evidence.value, withheld)
@@ -620,7 +650,7 @@ def _round_one(trial, guard, evidence, work, withheld):
     return pair, first, source, _initial(trial.arena, first)
 
 
-def _read_round2(checkpoint, second, work):
+def _read_round2(checkpoint, second, work, *, routine_rule=None):
     """Shared online and intervention reader, including numeric feature extraction."""
     error = None
     if checkpoint.arena == "A" and second.value is not None:
@@ -630,6 +660,14 @@ def _read_round2(checkpoint, second, work):
         work.charge("verification", detail="round two residual")
         error = y - prediction
     work.charge("policy_update", detail="round two fit")
+    if routine_rule is not None:
+        if (routine_rule not in _ROUTINE_RULES or second.query_id != "B/routine"
+                or not second.value or second.value[0] not in (1, 2)):
+            raise ValueError("expected a paid routine calibration")
+        c = int(second.value[0])
+        priority = c if routine_rule == "direct" else 3 - c
+        return Decision(_FIT, (_Q1,), f"routine {routine_rule}",
+                        DeployableDescendantPolicy("B", preferred_channel=priority))
     fitted = _update(checkpoint, second, error)
     summary = ("withheld" if second.value is None else
                "update coefficients" if checkpoint.arena == "A" else "order channels")
@@ -637,7 +675,7 @@ def _read_round2(checkpoint, second, work):
 
 
 def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True,
-           link_condition_override: str | None = None):
+           link_condition_override: str | None = None, observe=None, routine_rule=None):
     if arm == _REFIT:
         # Pay the entire collection invoice, including the adaptive policy,
         # without carrying that policy or its training archive into the fit.
@@ -686,13 +724,14 @@ def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True,
             view = _gate(trial.menu, first, evidence.transition, checked, offered)
             slot = _dispatch_round2(arm, view)
     else:
-        slot, link = _alternative(arm, trial, evidence, pair, first, work)
+        slot, link = _alternative(arm, trial.arena, evidence, pair, first, work)
     name = trial.menu[slot]
     acquire = Decision(_UPDATE, () if first.value is None else (_Q0,), f"query {name}", checkpoint)
     guard.require_adaptive(trial.row_id(name))
-    answer = _probe(pair, work, name, lambda: _observe(trial, slot, work), arm == _HIDE)
+    read = _observe if observe is None else observe
+    answer = _probe(pair, work, name, lambda: read(trial, slot, work), arm == _HIDE)
     second = Probe(_Q1, name, answer)
-    fit = _read_round2(checkpoint, second, work)
+    fit = _read_round2(checkpoint, second, work, routine_rule=routine_rule)
     _expire(pair, source.evidence_id, work)
     return (first, second), (acquire, fit), link, pair.state.audit
 
@@ -751,51 +790,73 @@ def _evaluate(trial, guard, policy, work):
             gain = Fraction(3 + i + trial.index, 2)
             prediction = policy.predict(x, gain)
             work.charge("verification", detail=f"{name} scaled loss")
-            results.append(-abs(prediction - gain * _current(trial.index, x, True)) / gain)
+            results.append(-abs(prediction - gain * _current(x, _LOADED_BENDS[trial.index])) / gain)
         else:
             # New branched graphs, including a symmetric request. Every solve
             # needs a concrete, independently checked original assignment.
             orientation = None if i == 0 else _ORIENTATIONS[trial.index][1]
-            q, env = _path_request(trial, name, 4 + i + trial.index, orientation, i)
+            q, env = _path_request(trial, name, 4 + i, orientation, i)
             results.append(_search(q, env, policy, work))
     return tuple(results)
 
 
-def verify_link_dependence(full, trial, audit=None):
-    """Check the paid Round-2 probe under each offer for each fixed arm."""
+def verify_link_dependence(full, trial, audit=None, *, evidence=None):
+    """Cross all five offers and three histories through live acquisition."""
     if audit is None:
         audit = WorkLedger(full.budget)
     receipt = next(e.observation.receipt for e in full.engine_trace if e.action.op == "REUSE_WITNESS")
-    checked = CheckedLink(receipt.claim_id, receipt.witness_id, receipt.receipt_id, cached=True)
-    if not receipt.verified or checked.map_receipt != full.link_id:
+    if not receipt or not receipt.verified or receipt.receipt_id != full.link_id:
         return False
     guard = trial.partition()
-    evidence = _discover(trial, guard, full.budget)
-    if evidence.transition != full.transition:
+    if evidence is None:
+        evidence = _discover(trial, guard, full.budget)
+    if (evidence.transition != full.transition or not all(full.transition)
+            or evidence.source != full.engine_trace[1].observation.receipt
+            or evidence.value != full.queries[0].value):
         return False
 
-    valid = True
-    for condition in _LINK_CONDITIONS:
-        audit.charge("policy_update", detail=f"paired link test {condition}")
-        expected = trial.menu[1 if condition == "present" else 0]
-        for arm in (_FULL, _MASK):
-            work = WorkLedger(full.budget)
-            queries, _, link, events = _train(trial, guard, evidence, arm, work,
-                                              link_condition_override=condition)
-            if (queries[0] != full.queries[0] or link != full.link_id
-                    or events[:-1] != full.engine_trace[:-1]
-                    or queries[1].query_id != expected or events[-1].action.probe_slot != expected):
-                valid = False
-
-    # An affine first response / binary conflict requires no extension, even
-    # with access. The selector receives neither condition nor history label.
+    # Vary only the controller input. The affine triple or feasible two-station
+    # face and the unavailable O3 bit issue no replacement proof.
     control = (1, 3, 5) if trial.arena == "A" else (1, 2)
-    history = replace(full.queries[0], value=tuple(map(Fraction, control)))
-    for condition in _LINK_CONDITIONS:
-        audit.charge("policy_update", detail=f"paired link test {condition}")
-        view = _gate(trial.menu, history, full.transition, checked, _link_offer(checked, condition))
-        if select_round2_query(view) != 0:
-            valid = False
+    histories = (evidence, replace(evidence, value=tuple(map(Fraction, control))),
+                 replace(evidence, transition=(True, True, False, True, True)))
+    probes = [i for i, r in enumerate(full.receipts) if r.category == "probe"]
+    if len(probes) != 2:
+        return False
+    cutoff = probes[1]
+    valid = True
+    for history in histories:
+        first = replace(full.queries[0], value=history.value)
+        for condition in _LINK_CONDITIONS:
+            audit.charge("policy_update", detail=f"paired link test {condition}")
+            slot = int(history is evidence and condition == "present")
+            expected = trial.menu[slot]
+            debit = replace(full.receipts[cutoff], detail=f"{expected}/REQUEST_PROBE")
+            invoice = (*full.receipts[:cutoff], debit)
+            for arm in (_FULL, _MASK, _FLAT):
+                work = WorkLedger(full.budget)
+                reads = []
+
+                def observe(actual, chosen, ledger):
+                    reads.append((actual, chosen, ledger.receipts))
+                    return _observe(actual, chosen, ledger)
+
+                queries, decisions, link, events = _train(
+                    trial, guard, history, arm, work, link_condition_override=condition, observe=observe)
+                last = events[-1]
+                if (queries[0] != first or link != full.link_id
+                        or events[0].observation.payload != canonical_json(first.value)
+                        or events[1:-1] != full.engine_trace[1:-1]
+                        or decisions[0].idx != _UPDATE or decisions[0].reads != (_Q0,)
+                        or decisions[0].summary != f"query {expected}"
+                        or reads != [(trial, slot, invoice)]
+                        or tuple(r for r in work.receipts if r.category == "probe") != (invoice[0], debit)
+                        or last.action != replace(full.engine_trace[-1].action, probe_slot=expected)
+                        or last.charged != debit.units or last.rng_token != expected
+                        or last.observation.probe_slot != expected
+                        or (queries[1].idx, queries[1].query_id) != (_Q1, expected) or queries[1].value is None
+                        or last.observation.payload != canonical_json(queries[1].value)):
+                    valid = False
     return valid
 
 
@@ -804,7 +865,7 @@ def _expected_checkpoint(arena, world):
     # of the fitting routine, residual and observation payload.
     if arena == "A":
         return DeployableDescendantPolicy("A", tuple(map(Fraction, (1, 2, _LOADED_BENDS[world]))))
-    return DeployableDescendantPolicy("B", preferred_channel=1 + _ORIENTATIONS[world][1])
+    return DeployableDescendantPolicy("B", preferred_channel=_ORIENTATIONS[world][1])
 
 
 def _expected_scores(trial, policy):
@@ -818,59 +879,54 @@ def _expected_scores(trial, policy):
     return (Fraction(1), hit, hit)
 
 
-def _reader_interventions(full, trial):
-    """Replace only D2 at the reader boundary on three separate evaluator ledgers."""
-    second = full.queries[1]
-    prefix_end = next(i for i, r in enumerate(full.receipts)
-                      if r.detail in ("round two inference", "round two fit"))
-    acquisition = full.receipts[:prefix_end]
-    probe_end = max(i for i, r in enumerate(acquisition) if r.category == "probe") + 1
-    before = full.decisions[0].policy
-    slot = trial.menu.index(second.query_id)
+def verify_numeric_response_dependence(full, trial, *, record=None, evidence=None):
+    """Perturb only the evaluator's paid D2 response and deploy the collected policy."""
     guard = trial.partition()
-    for world in (0, 1, None):
-        work = WorkLedger(full.budget)
-        for item in acquisition[:probe_end]:
-            work.charge(item.category, item.units, detail=item.detail)
-        # Each potential response is produced by the same paid oracle at
-        # the actual query. Erasure suppresses only the delivery of its value.
-        matched = trial if world is None else _Trial(trial.arena, world)
-        matched.partition().require_adaptive(matched.row_id(second.query_id))
-        answer = _observe(matched, slot, work)
-        if work.receipts != acquisition:
-            raise ValueError("response intervention changed acquisition cost or timing")
-        observed = replace(second, value=None if world is None else answer)
-        fit = _read_round2(before, observed, work)
-        # The deployment boundary has already been checked in both engines.
-        for item in full.receipts:
-            if item.category == "invalidation" or item.detail == "check invalidation parity":
-                work.charge(item.category, item.units, detail=item.detail)
-        scores = _evaluate(trial, guard, fit.policy, work)
-        yield ReaderIntervention(observed, fit.policy, scores, work.receipts)
+    if evidence is None:
+        evidence = _discover(trial, guard, full.budget)
+    cutoff = next(i for i, r in enumerate(full.receipts)
+                  if r.detail in ("round two inference", "round two fit"))
+    if trial.arena == "A":
+        settings = (*_LOADED_BENDS, None)
+        values = ((2, 8), (2, 3), None)
+        before = DeployableDescendantPolicy("A", tuple(map(Fraction, (1, 2, 1))))
+    else:
+        settings = (1, 2, None)
+        values = ((1, 2, 1), (2, 1, 2), None)
+        before = DeployableDescendantPolicy("B", preferred_channel=0)
+    policies = (_expected_checkpoint(trial.arena, 0), _expected_checkpoint(trial.arena, 1), before)
+    reports = []
+    valid = full.queries[1].query_id == trial.menu[1] and full.decisions[0].policy == before
+    for setting, value, policy in zip(settings, values, policies, strict=True):
+        def observe(actual, slot, work):
+            # Even erasure incurs the entire calibration search and check.
+            answer = _observe(actual, slot, work, extension=setting if slot == 1 else None)
+            return answer if setting is not None else None
 
+        result = _execute(trial, guard, full.budget, (_FULL,), evidence=evidence, observe=observe)[_FULL]
+        reports.append(result)
+        second = result.queries[1]
+        event = result.engine_trace[-1]
+        fit = result.decisions[-1]
+        if (result.queries[0] != full.queries[0] or result.decisions[0] != full.decisions[0]
+                or result.link_id != full.link_id or result.transition != full.transition
+                or result.engine_trace[:-1] != full.engine_trace[:-1]
+                or event.action != full.engine_trace[-1].action
+                or event.spent != full.engine_trace[-1].spent or event.charged != full.engine_trace[-1].charged
+                or event.observation.payload != canonical_json(second.value)
+                or result.receipts[:cutoff] != full.receipts[:cutoff]
+                or sum(r.category == "invalidation" for r in result.receipts) != 1
+                or second != replace(full.queries[1], value=value)
+                or fit.idx != _FIT or fit.reads != (() if value is None else (_Q1,))
+                or result.policy != policy or result.client_utilities != _expected_scores(trial, policy)):
+            valid = False
+        if record is not None:
+            record.append(ReaderIntervention(second, result.policy, result.client_utilities, result.receipts))
 
-def verify_numeric_response_dependence(full, trial, *, record=None):
-    """Check both admissible values on this group's fixed unseen clients, then erase."""
-    interventions = tuple(_reader_interventions(full, trial))
-    left, right, erased = interventions
-    actual = interventions[trial.index]
-    expected = tuple(_expected_checkpoint(trial.arena, i) for i in (0, 1))
-    valid = (
-        full.queries[1].query_id == trial.menu[1]
-        and left.response.value is not None and right.response.value is not None
-        and left.response.value != right.response.value
-        and (left.checkpoint, right.checkpoint) == expected
-        and left.checkpoint != right.checkpoint
-        and left.client_utilities != right.client_utilities
-        and all(item.client_utilities == _expected_scores(trial, policy)
-                for item, policy in zip((left, right), expected, strict=True))
-        and actual.response == full.queries[1] and actual.checkpoint == full.policy
-        and actual.client_utilities == full.client_utilities and actual.receipts == full.receipts
-        and erased.response.value is None and erased.checkpoint == full.decisions[0].policy
-        and erased.checkpoint != full.policy and erased.client_utilities != full.client_utilities)
-    if record is not None:
-        record.extend(interventions)
-    return valid
+    left, right, erased = reports
+    return (valid and full in (left, right) and left.policy != right.policy
+            and left.client_utilities != right.client_utilities
+            and erased.policy != full.policy and erased.client_utilities != full.client_utilities)
 
 
 def _invariant(z1, z0):
@@ -878,7 +934,7 @@ def _invariant(z1, z0):
             and z1.utility == z0.utility and z1 == z0 and canonical_json(z1) == canonical_json(z0))
 
 
-def _attribution(arms, trial, open_z0, diagnostic):
+def _attribution(arms, trial, open_z0, diagnostic, routine_decoder):
     """Fresh replay checks provenance. Independent interventions check necessity."""
     full, masked, hidden = (arms[k] for k in (_FULL, _MASK, _HIDE))
     audit = WorkLedger(full.budget)
@@ -890,26 +946,32 @@ def _attribution(arms, trial, open_z0, diagnostic):
     audit.charge("verification", detail="check complete arm schedule and caps")
     if tuple(arms) != K3_ARMS or any(a.budget != full.budget or not a.receipts for a in arms.values()):
         return failed()
-    replay, paired, d1 = _execute(trial, trial.partition(), full.budget)
+    replay, paired, d1, decoders = _execute_group(trial, trial.partition(), full.budget)
     for name, expected in replay.items():
         audit.charge("verification", len(expected.engine_trace), detail=f"{name} ordered events")
         audit.charge("verification", detail=f"{name} invoice, decisions and unseen scores")
         supplied = arms[name]
         if supplied != expected or canonical_json(supplied) != canonical_json(expected):
             return failed()
-    audit.charge("verification", detail="verify Flat-Exact parity, open pair and D1-only invoice")
+    audit.charge("verification", detail="verify Flat-Exact parity, open pair and paid diagnostics")
     replay_ok = (full == arms[_FLAT] and _invariant(arms[_OPEN], paired)
-                 and _invariant(paired, open_z0) and _invariant(d1, diagnostic))
+                 and _invariant(paired, open_z0) and _invariant(d1, diagnostic)
+                 and decoders == routine_decoder and canonical_json(decoders) == canonical_json(routine_decoder))
 
-    link_ok = verify_link_dependence(full, trial, audit)
+    evidence = _discover(trial, trial.partition(), full.budget)
+    link_ok = verify_link_dependence(full, trial, audit, evidence=evidence)
     interventions = []
-    numeric_ok = verify_numeric_response_dependence(full, trial, record=interventions)
+    numeric_ok = verify_numeric_response_dependence(full, trial, record=interventions, evidence=evidence)
     audit.charge("verification", detail="locate first divergence and first reader")
     different = next((x for x, y in zip(full.queries, masked.queries, strict=True)
                       if x.query_id != y.query_id), None)
     reader = next((d for d in full.decisions if different and different.idx in d.reads), None)
     delta = full.utility - masked.utility
     audit.charge("verification", detail="check matched causal contrast")
+    # A concordant B cell must tie under the fixed update. Count positive
+    # chains separately over the entire design, without dropping the ties.
+    expected_delta = (Fraction(2, 3) if trial.arena == "B"
+                      and len(set(_ORIENTATIONS[trial.index])) == 2 else Fraction(0))
     downstream_ok = bool(
         different and full.link_id and full.link_id == masked.link_id and len(full.transition) == 5
         and all(full.transition) and full.transition == masked.transition
@@ -926,7 +988,8 @@ def _attribution(arms, trial, open_z0, diagnostic):
         and reader.policy == full.policy == _expected_checkpoint(trial.arena, trial.index)
         and full.client_utilities == _expected_scores(trial, full.policy)
         and masked.client_utilities == _expected_scores(trial, masked.policy)
-        and interventions[-1].client_utilities == masked.client_utilities and delta > 0)
+        and interventions[-1].client_utilities != full.client_utilities
+        and (delta > 0 if trial.arena == "A" else delta == expected_delta))
     return CausalAttributionTrace(
         different.idx if different else -1, different.query_id if different else "",
         different.value if different else (), reader.idx if reader else -1,
@@ -939,13 +1002,13 @@ def verify_causal_trace(group: K3GroupReport) -> bool:
     try:
         if group.arena not in ("A", "B"):
             return False
-        trials = (_Trial(group.arena, i) for i in range(2))
-        trial = next((t for t in trials if t.name == group.group_id), None)
+        trial = next((t for t in _trials() if t.arena == group.arena and t.name == group.group_id), None)
         if (not trial or trial.partition() != group.partitions or not group.trace.causal_chain_verified
                 or not group.open_loop_invariance_verified
                 or not _invariant(group.open_loop_z1, group.open_loop_z0)):
             return False
-        replay = _attribution(group.arms, trial, group.open_loop_z0, group.d1_only_learner)
+        replay = _attribution(group.arms, trial, group.open_loop_z0, group.d1_only_learner,
+                              group.routine_decoder)
         return (replay.causal_chain_verified and replay == group.trace
                 and canonical_json(replay) == canonical_json(group.trace))
     except (KeyError, IndexError, TypeError, ValueError, ArithmeticError, AttributeError,
@@ -953,54 +1016,70 @@ def verify_causal_trace(group: K3GroupReport) -> bool:
         return False
 
 
-def _collect(trial, guard, budget):
-    """All training states, proof closures and indices go out of scope here."""
-    evidence = _discover(trial, guard, budget)
+def _collect(trial, guard, budget, schedule, *, evidence=None, observe=None):
+    """Every scheduled learner returns its final decision after invalidation."""
+    if evidence is None:
+        evidence = _discover(trial, guard, budget)
     training, shared = {}, None
-    for arm in K3_ARMS:
+    for arm in schedule:
         work = WorkLedger(budget)
-        queries, decisions, link, events = _train(trial, guard, evidence, arm, work, shared)
+        if arm == "d1_only_learner":
+            pair, first, source, policy = _round_one(trial, guard, evidence, work, False)
+            if trial.arena == "B":
+                work.charge("policy_update", detail="D1-only obstruction size rule")
+                policy = DeployableDescendantPolicy("B", preferred_channel=(len(first.value) - 1) // 2)
+            decision = Decision(_UPDATE, (_Q0,), "D1-only fit", policy)
+            _expire(pair, source.evidence_id, work)
+            training[arm] = work, (first,), (decision,), None, pair.state.audit
+            continue
+        # Each routine rule independently buys the open schedule and fits
+        # only from the numeric response to its own paid routine probe.
+        collector = _OPEN if arm in ("open_loop_z0", *_ROUTINE_RULES) else arm
+        queries, decisions, link, events = _train(
+            trial, guard, evidence, collector, work, shared if arm == _REFIT else None,
+            open_access=arm != "open_loop_z0",
+            observe=observe, routine_rule=arm if arm in _ROUTINE_RULES else None)
         if arm == _FULL:
             shared = queries, work.receipts, events
         training[arm] = work, queries, decisions, link, events
-
-    work = WorkLedger(budget)
-    training["open_loop_z0"] = work, *_train(trial, guard, evidence, _OPEN, work, open_access=False)
-    work = WorkLedger(budget)
-    pair, first, source, policy = _round_one(trial, guard, evidence, work, False)
-    if trial.arena == "B":
-        work.charge("policy_update", detail="D1-only obstruction size rule")
-        policy = DeployableDescendantPolicy("B", preferred_channel=(len(first.value) - 1) // 2)
-    decision = Decision(_UPDATE, (_Q0,), "D1-only fit", policy)
-    _expire(pair, source.evidence_id, work)
-    training["d1_only_learner"] = work, (first,), (decision,), None, pair.state.audit
     return training, evidence.transition
 
 
-def _execute(trial, guard, budget):
-    training, transition = _collect(trial, guard, budget)
-    arms = {}
+def _execute(trial, guard, budget, schedule, *, evidence=None, observe=None):
+    """Only projected parameters cross from the collected checkpoint to inference."""
+    training, transition = _collect(trial, guard, budget, schedule, evidence=evidence, observe=observe)
+    reports = {}
     for arm, (work, queries, decisions, link, events) in training.items():
-        scores = _evaluate(trial, guard, decisions[-1].policy, work)
-        arms[arm] = K3ArmReport(budget, work.receipts, queries, decisions, transition, link, events, scores)
-    paired = arms.pop("open_loop_z0")
-    diagnostic = arms.pop("d1_only_learner")
-    return arms, paired, diagnostic
+        fitted = decisions[-1].policy
+        policy = DeployableDescendantPolicy(fitted.arena, fitted.coefficients, fitted.preferred_channel)
+        scores = _evaluate(trial, guard, policy, work)
+        deployed = (*decisions[:-1], replace(decisions[-1], policy=policy))
+        reports[arm] = K3ArmReport(budget, work.receipts, queries, deployed, transition, link, events, scores)
+    return reports
+
+
+def _execute_group(trial, guard, budget):
+    rules = _ROUTINE_RULES if trial.arena == "B" else ()
+    schedule = (*K3_ARMS, "open_loop_z0", "d1_only_learner", *rules)
+    reports = _execute(trial, guard, budget, schedule)
+    arms = {arm: reports[arm] for arm in K3_ARMS}
+    decoders = {rule: reports[rule] for rule in rules}
+    return arms, reports["open_loop_z0"], reports["d1_only_learner"], decoders
 
 
 def _run_group(trial, budget):
     guard = trial.partition()
-    arms, paired, diagnostic = _execute(trial, guard, budget)
+    arms, paired, diagnostic, decoder = _execute_group(trial, guard, budget)
     invariant = _invariant(arms[_OPEN], paired)
-    trace = _attribution(arms, trial, paired, diagnostic)
-    return K3GroupReport(trial.arena, trial.name, guard, arms, trace, paired, invariant, diagnostic)
+    trace = _attribution(arms, trial, paired, diagnostic, decoder)
+    return K3GroupReport(trial.arena, trial.name, guard, arms, trace, paired, invariant, diagnostic, decoder)
 
 
 def run_k3_synthetic(*, offline_auditor="all-accept", budget=K3_BUDGET) -> K3SyntheticReport:
     """Finish all collection and scoring before disclosing any items to the auditor."""
-    groups = tuple(_run_group(_Trial(arena, index), budget) for arena in ("A", "B") for index in range(2))
+    groups = tuple(_run_group(trial, budget) for trial in _trials())
     online = canonical_json(tuple((g.group_id, g.arms, g.trace, g.open_loop_z0,
-                                   g.open_loop_invariance_verified, g.d1_only_learner)
+                                   g.open_loop_invariance_verified, g.d1_only_learner, g.routine_decoder)
                                   for g in groups)).encode()
     seal = sha256(online).hexdigest()
     auditors = {"all-accept": lambda _: True, "all-reject": lambda _: False,

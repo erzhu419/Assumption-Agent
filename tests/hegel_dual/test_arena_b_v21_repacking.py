@@ -36,11 +36,8 @@ def identity(req):
 def assert_many_to_one(bridge):
     assert bridge.kind == "STRICT_PROJECTION_TRANSPORT"
     assert any(len(set(m.values())) < len(m) for m in bridge.mapping.channel_maps.values())
-    for normalize in (None, b._collapse_channels, b._reduce_dominated):
-        q, r = bridge.source, bridge.target
-        if normalize:
-            q = normalize(q, bridge.env_source)[0]
-            r = normalize(r, bridge.env_target)[0]
+    for q, r in product(b._endpoint_forms(bridge.source, bridge.env_source),
+                        b._endpoint_forms(bridge.target, bridge.env_target)):
         assert not b._isomorphic(q, bridge.env_source, r, bridge.env_target, containment=True)
 
 
@@ -521,6 +518,95 @@ def test_turn10_original_and_relabeled_clients_receive_zero_incremental_credit()
         assert result["counters"]["strict_bridges"] == 0 and not result["credited"]
     finally:
         result["trace_path"].unlink()
+
+
+def turn11_channel_control(name, *, clone_source=False, clone_target=False, relabel=False):
+    q, env = clique()
+    q = external(q, "reserved", regime_id="synthetic")
+    bridge = b.tagged_projection(q, env, name, variant=name)
+
+    # Two interchangeable names per color, optionally a third copy of 1 at station 2.
+    ids = q.active_stations
+    sd = dict.fromkeys(ids, (1, 2, 3, 4))
+    if clone_source:
+        sd[2] += (5,)
+    source = replace(q, active_domains=sd)
+    left = replace(env, domains=sd, interference=tuple(
+        ((u, x), (v, y)) for u, v in combinations(ids, 2)
+        for x, y in product(sd[u], sd[v]) if x % 2 == y % 2))
+
+    # Channel 11 duplicates 7 exactly, including its projection image.
+    td = dict(bridge.target.active_domains)
+    if clone_target:
+        td[1] += (11,)
+    stations = {u: 10 - u if relabel else u for u in ids}
+    originals = {u: {20 - x if relabel else x: 7 if x == 11 else x for x in td[u]} for u in ids}
+    domains = {stations[u]: tuple(originals[u]) for u in ids}
+    target = replace(bridge.target, active_stations=tuple(domains), active_domains=domains)
+    right = replace(bridge.env_target, stations=tuple(domains), domains=domains, interference=tuple(
+        ((stations[u], x), (stations[v], y)) for u, v in combinations(ids, 2)
+        for x, y in product(originals[u], originals[v])
+        if ((u, originals[u][x]), (v, originals[v][y])) in bridge.env_target.interference))
+    mapping = b.RepackingProjectionMap(stations, {
+        u: {x: c - 6 for x, c in originals[u].items()} for u in ids})
+    return bridge, b.classify_repacking_bridge(source, target, left, right, mapping)
+
+
+@pytest.mark.parametrize("name", ("west", "north"))
+@pytest.mark.parametrize("clone_source", (False, True))
+@pytest.mark.parametrize("clone_target", (False, True))
+@pytest.mark.parametrize("relabel", (False, True))
+def test_turn11_channel_control(name, clone_source, clone_target, relabel):
+    positive, result = turn11_channel_control(name, clone_source=clone_source,
+                                              clone_target=clone_target, relabel=relabel)
+    assert_many_to_one(positive)
+    assert positive.primary_credit
+    simple = b._collapse_channels(result.target, result.env_target)[0]
+    assert b._isomorphic(positive.target, positive.env_target, simple, result.env_target)
+    assert b._isomorphic(result.source, result.env_source, simple, result.env_target, containment=True)
+    assert result.witness == positive.witness
+    assert result.kind == "RENAMED_CONTAINMENT" and not result.primary_credit
+
+
+def test_turn11_target_subset_exposes_one_sided_clone():
+    _, bridge = turn11_channel_control("west", clone_target=True)
+    # Station 0 distinguishes 7 and 11. Only the last three-station subset
+    # removes that distinction and permits containment of the collapsed graph.
+    domains = dict(bridge.target.active_domains) | {0: bridge.target.active_domains[1]}
+    target = replace(bridge.target, active_stations=tuple(domains), active_domains=domains)
+    extra = tuple(((0, c), (1, c)) for c in domains[0])
+    right = replace(bridge.env_target, stations=tuple(domains), domains=domains,
+                    interference=bridge.env_target.interference + extra)
+    result = replace(bridge, target=target, env_target=right)
+    assert b._renamed_containment(result.source, target, result.env_source, right) is None
+    assert result.witness == bridge.witness
+    assert result.kind == "RENAMED_CONTAINMENT" and not result.primary_credit
+
+
+def test_turn11_composed_comparator_checks_all_nine_distinct_pairs(monkeypatch):
+    def endpoint(n):
+        q, env = clique(2, tuple(range(n)))
+        domains = dict(q.active_domains) | {1: tuple(range(n + 2))}
+        # n is a twin of 0, while n + 1 is strictly dominated by 0.
+        extra = (((1, n), (2, 0)), ((1, n + 1), (2, 0)), ((1, n + 1), (2, 1)))
+        env = replace(env, domains=domains, interference=env.interference + extra)
+        return replace(q, active_domains=domains), env
+
+    q, left = endpoint(2)
+    r, right = endpoint(5)
+    compare = b._isomorphic
+    visited = []
+
+    def record(a, env, z, other, **kwargs):
+        if kwargs.get("containment") and kwargs.get("compatible") is None:
+            visited.append((len(a.active_domains[1]), len(z.active_domains[1])))
+        return compare(a, env, z, other, **kwargs)
+
+    monkeypatch.setattr(b, "_isomorphic", record)
+    assert b._channel_baseline(q, r, left, right) is None
+    assert visited == list(product((4, 3, 2), (7, 6, 5)))
+    base, env = clique()
+    assert b._endpoint_forms(base, env) == (base,)
 
 
 def test_composed_comparator_timeout_cannot_establish_novelty(monkeypatch):

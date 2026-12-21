@@ -3,7 +3,8 @@
 from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
 from hashlib import sha256
-from itertools import combinations
+from itertools import combinations, product
+from unittest.mock import patch
 
 import pytest
 
@@ -368,6 +369,61 @@ def test_k2_transition_utility_and_full_denominator(arena):
         assert full.utility == 1 and fixed.utility == Fraction(1, 3)
 
 
+def test_k2_proof_first_sensitivity_uses_one_paid_order_and_native_replay(monkeypatch):
+    generate, verify = k2.b.generate_synthetic_lrat_proof, k2.b.verify_cnf_unsat_lean435
+    attempts, replays = [], []
+
+    def emit(cnf, *, prepay):
+        attempts.append(cnf.request.client_id)
+        return generate(cnf, prepay=prepay)
+
+    def replay(cnf, proof):
+        replays.append(cnf.request.client_id)
+        return verify(cnf, proof)
+
+    monkeypatch.setattr(k2.b, "generate_synthetic_lrat_proof", emit)
+    monkeypatch.setattr(k2.b, "verify_cnf_unsat_lean435", replay)
+    cases = k2.run_k2_proof_first_sensitivity()
+    assert [(c.work_cap, c.dispatch_units, c.spent, c.utility) for c in cases] == [
+        (12, 0, 31, 1), (12, 1, 32, Fraction(1, 3)), (13, 1, 34, 1)]
+    assert attempts == ["east", "west", "north"] * 3
+    assert replays == ["west", "north"] * 2
+    for case in cases:
+        east, west, north = case.clients
+        assert tuple(c.client_id for c in case.clients) == k2.B_CLIENTS
+        assert (east.clauses, east.actions, east.propagations, east.native_replay) == (7, 0, 2, None)
+        assert (east.method, east.utility, east.spent) == ("assignment", 1, 7 + case.dispatch_units)
+        assert east.receipts[-1].detail == "east test assignment (7, 8, 9)"
+        for client in case.clients:
+            assert not client.fresh and client.work_cap == case.work_cap
+            assert [r.cumulative for r in client.receipts] == list(range(1, client.spent + 1))
+            prefix = ["discovery", "verification"] + ["discovery"] * case.dispatch_units
+            expected = prefix + ["compilation"] * 2 + ["discovery"] * client.propagations
+            if client.method != "timeout":
+                expected.append("verification")
+            assert [r.category for r in client.receipts] == expected
+        for client in (west, north):
+            assert (client.clauses, client.actions, client.propagations) == (57, 4, 7)
+            assert client.spent == case.work_cap
+            if case.work_cap == 12 and case.dispatch_units:
+                assert (client.method, client.utility, client.native_replay) == ("timeout", 0, None)
+                assert client.receipts[-1].detail.startswith("DPLL propagation")
+            else:
+                assert (client.method, client.utility, client.native_replay) == ("LRAT", 1, "OK")
+                assert "verify direct LRAT in Lean" in client.receipts[-1].detail
+
+
+def test_k2_proof_first_denial_needs_successful_native_verification(monkeypatch):
+    monkeypatch.setattr(k2.b, "verify_cnf_unsat_lean435",
+                        lambda *_: dict(verified=False, reason="INVALID_CERTIFICATE"))
+    for case in k2.run_k2_proof_first_sensitivity():
+        assert case.utility == Fraction(1, 3)
+        for client in case.clients[1:]:
+            assert client.spent == client.work_cap and not client.utility
+            if client.method != "timeout":
+                assert client.native_replay == "INVALID_CERTIFICATE"
+
+
 def test_k2_rank_and_prepaid_obstruction_guards():
     assert k2.verify_hinge_transition((0, 1, 2), 1)["verified"]
     for xs, knot in (((0, 1, 1), 1), ((0, 1, 2), 0), ((0, 1, 2), 3)):
@@ -439,10 +495,11 @@ def test_all_eleven_arms_have_matched_work_and_unseen_denominators(experiment):
 
 def test_causal_counterfactuals_and_first_reader(experiment):
     assert experiment.causal_chain_verified
-    assert experiment.interaction_contrast == {"A": Fraction(25, 24), "B": Fraction(2, 3)}
+    assert experiment.interaction_contrast == {"A": Fraction(25, 24), "B": Fraction(1, 3)}
     for arena in ("A", "B"):
         groups = [g for g in experiment.groups if g.arena == arena]
-        assert len({g.group_id for g in groups}) >= 2
+        assert len({g.group_id for g in groups}) == (2 if arena == "A" else 4)
+        assert sum(g.trace.unseen_client_outcome_delta > 0 for g in groups) == 2
         assert len({g.arms[k3._FULL].queries[0] for g in groups}) == 1
         assert sum(g.utility_deltas["d1_only_learner"] for g in groups) > 0
         for group in groups:
@@ -468,8 +525,11 @@ def test_causal_counterfactuals_and_first_reader(experiment):
             assert trace.observed_value == full.queries[1].value
             reader = next(d for d in full.decisions if trace.first_differing_query_idx in d.reads)
             assert reader.idx == trace.first_decision_reading_idx > trace.first_differing_query_idx
-            assert trace.decision_summary == reader.summary and full.policy != masked.policy
-            assert trace.unseen_client_outcome_delta == full.utility - masked.utility > 0
+            assert trace.decision_summary == reader.summary
+            assert (full.policy == masked.policy) == (group.group_id in ("synthetic/B/0", "synthetic/B/3"))
+            assert trace.unseen_client_outcome_delta == full.utility - masked.utility
+            assert (trace.unseen_client_outcome_delta == 0) == (group.group_id in (
+                "synthetic/B/0", "synthetic/B/3"))
             assert not k3.verify_causal_trace(replace(group, trace=replace(trace, observed_value=())))
             fabricated = replace(full, client_utilities=(Fraction(-1),) * 3)
             assert not k3.verify_causal_trace(replace(group, arms=group.arms | {"hegel_dual_full": fabricated}))
@@ -483,7 +543,7 @@ def test_independent_responders_and_failed_chain(experiment):
     group = experiment.groups[0]
     arms = group.arms | {"masked_recursion": group.arms["hegel_dual_full"]}
     assert not k3._attribution(arms, k3._Trial("A", 0), group.open_loop_z0,
-                               group.d1_only_learner).causal_chain_verified
+                               group.d1_only_learner, group.routine_decoder).causal_chain_verified
     bridge = k3._cycle_bridge(k3._Trial("B", 0))
     src, env = bridge.source, bridge.env_source
     assert k3._containment(src, env, src, env)
@@ -495,7 +555,7 @@ def test_independent_responders_and_failed_chain(experiment):
 def test_offline_auditors_never_change_the_sealed_online_bytes(experiment):
     assert all(experiment.offline_credits)
     wire = canonical_json(tuple((g.group_id, g.arms, g.trace, g.open_loop_z0,
-                                 g.open_loop_invariance_verified, g.d1_only_learner)
+                                 g.open_loop_invariance_verified, g.d1_only_learner, g.routine_decoder)
                                 for g in experiment.groups)).encode()
     assert experiment.online_bytes == wire
     assert experiment.phase2_trace_sealed == sha256(wire).hexdigest()
@@ -550,14 +610,38 @@ def test_k2_many_to_one_controls_survive_renaming_and_all_reductions():
     _, west, north = k2._requests(source, env)
     assert k2._audit_targets((west, north), WorkLedger(16)) == ((True, True), (True, True))
     for left, right in ((west, north), (north, west)):
-        assert left.witness == ((1, 1), (3, 2)) and left.primary_credit
+        assert left.kind == "STRICT_PROJECTION_TRANSPORT" and left.primary_credit
+        assert left.witness == ((1, 1), (3, 2))
         assert all(len(c) == 4 and set(c.values()) == {1, 2}
                    for c in left.mapping.channel_maps.values())
-        for src, a, z in zip(k2._forms(source, env), k2._forms(left.target, left.env_target),
-                             k2._forms(right.target, right.env_target), strict=True):
+        for src, a, z in product(k2.b._endpoint_forms(source, env),
+                                 k2.b._endpoint_forms(left.target, left.env_target),
+                                 k2.b._endpoint_forms(right.target, right.env_target)):
             assert a.active_domains == left.target.active_domains
             assert not k2.b._isomorphic(src, env, a, left.env_target, containment=True)
             assert not k2.b._isomorphic(a, left.env_target, z, right.env_target, containment=True)
+
+
+@pytest.mark.parametrize("padded", (False, True))
+def test_k2_one_sided_twin_cannot_restore_freshness_after_a_four_channel_exposure(padded):
+    ids = (1, 2, 3)
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys(ids, (1, 2)))
+    east, west, north = k2._requests(source, env)
+    domains = dict.fromkeys(ids, (1, 2, 3, 4))
+    bans = tuple(((u, x), (v, y)) for u, v in combinations(ids, 2)
+                 for x, y in product(domains[u], domains[v]) if x % 2 == y % 2)
+    if padded:
+        domains[4] = (5,)  # Only the earlier minimal support can explain the new request.
+    prior = replace(east, target=replace(east.target, active_stations=tuple(domains), active_domains=domains),
+                    env_target=replace(env, stations=tuple(domains), domains=domains, interference=bans))
+    for tagged in (west, north):
+        clone = _k2_west_variant(tagged, twin=True)
+        left = k2.b._endpoint_forms(prior.target, prior.env_target), prior.env_target
+        right = k2.b._endpoint_forms(clone.target, clone.env_target), clone.env_target
+        assert k2._same_application(left, right) == k2._same_application(right, left) == (not padded)
+        # Re-certifying the padded prior's smaller support requires a separate proof.
+        ledger = WorkLedger(128 if padded else 16)
+        assert k2._audit_targets((prior, clone), ledger) == ((False, False), (True, False))
 
 
 def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
@@ -848,6 +932,27 @@ def test_k2_no_client_utility_for_auxiliary_requests(arm, auxiliary, monkeypatch
         k2._repacking(arm)
 
 
+@pytest.mark.parametrize("clone_aid", (False, True))
+def test_k2_disguised_one_deletion_requires_independent_forms_and_exact_equality(clone_aid):
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    request, other = k2.repacking_fixture("external", dict.fromkeys((1, 2), (1, 2)))
+
+    def clone(q, graph):
+        domains = dict(q.active_domains) | {1: (1, 2, 11)}
+        copies = tuple(((1, 11), v) for u, v in graph.interference if u == (1, 1))
+        return (replace(q, active_domains=domains),
+                replace(graph, domains=domains, interference=graph.interference + copies))
+
+    if clone_aid:
+        source, env = clone(source, env)
+    else:
+        request, other = clone(request, other)
+    with pytest.raises(ValueError, match="one-deletion proof aids are not clients"):
+        k2._require_client(request, other, source, env)
+    # A strictly weaker client may match containment, but is no longer an aid.
+    k2._require_client(request, replace(other, interference=()), source, env)
+
+
 def test_k2_direct_search_cannot_score_a_marked_deletion_or_conditioned_request():
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     east = next(k2._requests(source, env))
@@ -990,9 +1095,11 @@ def test_k3_one_selector_sees_no_labels_and_handles_negative_controls(experiment
         trial = k3._Trial(group.arena, int(group.group_id[-1]))
         views.clear()
         assert k3.verify_link_dependence(group.arms[k3._FULL], trial)
-        assert len(views) == 15
-        assert views[:10:2] == views[1:10:2]  # Full and masked see the same five offers.
-        for block, expected in ((views[:10:2], 1), (views[10:], 0)):
+        assert len(views) == 45
+        assert views[::3] == views[1::3] == views[2::3]  # Full, masked and Flat-Exact.
+        assert views[15].first.value == ((1, 3, 5) if trial.arena == "A" else (1, 2))
+        assert views[30].transition == (True, True, False, True, True)
+        for block, expected in ((views[:15:3], 1), (views[15:30:3], 0), (views[30::3], 0)):
             live, *invalid = block
             assert live.usable_negative_link
             assert invalid == [replace(live, usable_negative_link=None)] * 4
@@ -1016,12 +1123,19 @@ def test_k3_link_check_replays_each_offer_on_fresh_paid_ledgers(experiment, monk
     train = k3._train
     ledgers = {}
 
-    def observe(trial, guard, evidence, arm, work, *, link_condition_override):
+    def observe(trial, guard, evidence, arm, work, *, link_condition_override, **kwargs):
         assert not work.receipts and work.budget == arms[arm].budget
-        ledgers[arm, link_condition_override] = work
-        result = train(trial, guard, evidence, arm, work, link_condition_override=link_condition_override)
-        expected = arms[k3._FULL if link_condition_override == "present" else k3._MASK]
-        assert result == (expected.queries, expected.decisions, expected.link_id, expected.engine_trace)
+        ledgers[arm, link_condition_override, evidence.value, evidence.transition] = work
+        result = train(trial, guard, evidence, arm, work,
+                       link_condition_override=link_condition_override, **kwargs)
+        qualifies = evidence.value == (1, 3, 6) and all(evidence.transition)
+        expected = arms[k3._FULL if qualifies and link_condition_override == "present" else k3._MASK]
+        queries, decisions, link, events = result
+        assert queries[0].value == evidence.value and queries[1] == expected.queries[1]
+        assert decisions[0].summary == expected.decisions[0].summary
+        assert link == expected.link_id and events[1:] == expected.engine_trace[1:]
+        if qualifies:
+            assert result == (expected.queries, expected.decisions, expected.link_id, expected.engine_trace)
         assert work.receipts == expected.receipts[:len(work.receipts)]
         assert work.breakdown["probe"] == 4
         return result
@@ -1029,8 +1143,11 @@ def test_k3_link_check_replays_each_offer_on_fresh_paid_ledgers(experiment, monk
     monkeypatch.setattr(k3, "_train", observe)
     assert k3.verify_link_dependence(arms[k3._FULL], trial)
     conditions = ("present", "absent", "stale", "wrong_scope", "shuffled")
-    assert set(ledgers) == {(arm, condition) for arm in (k3._FULL, k3._MASK) for condition in conditions}
-    assert len(set(ledgers.values())) == 10
+    histories = (((1, 3, 6), (True,) * 5), ((1, 3, 5), (True,) * 5),
+                 ((1, 3, 6), (True, True, False, True, True)))
+    assert set(ledgers) == {(arm, condition, *history) for arm, condition, history in
+                            product((k3._FULL, k3._MASK, k3._FLAT), conditions, histories)}
+    assert len(set(ledgers.values())) == 45
 
 
 @pytest.mark.parametrize("discard_return", (False, True), ids=("bypass", "discard-return"))
@@ -1050,13 +1167,70 @@ def test_k3_rejects_arm_routing_at_online_dispatch(experiment, monkeypatch, disc
 
     assert routed.causal_chain_verified is False
     assert {g.group_id for g in routed.groups} == {
-        "synthetic/A/0", "synthetic/A/1", "synthetic/B/0", "synthetic/B/1"}
+        "synthetic/A/0", "synthetic/A/1", "synthetic/B/0", "synthetic/B/1", "synthetic/B/2", "synthetic/B/3"}
     for group, original in zip(routed.groups, experiment.groups, strict=True):
         assert group.arms == original.arms and group.open_loop_invariance_verified
         assert group.trace == replace(original.trace, link_dependence_verified=False)
         assert group.trace.link_dependence_verified is False
         assert group.trace.causal_chain_verified is False
         assert k3.verify_causal_trace(group) is False
+
+
+def test_turn11_link_only_dispatch_fails_on_both_controls_in_every_group(experiment):
+    def link_only(arm, view):
+        return 0 if arm == k3._OPEN else int(view.usable_negative_link is not None)
+
+    with patch.object(k3, "_dispatch_round2", link_only):
+        altered = k3.run_k3_synthetic()
+    assert not altered.causal_chain_verified
+    for group, original in zip(altered.groups, experiment.groups, strict=True):
+        assert group.arms == original.arms
+        assert group.trace == replace(original.trace, link_dependence_verified=False)
+        assert not group.trace.link_dependence_verified and not group.trace.causal_chain_verified
+        assert not k3.verify_causal_trace(group)
+
+
+@pytest.mark.parametrize("arena", ("A", "B"))
+def test_turn11_invalid_proof_stops_before_round_two_acquisition(arena):
+    trial = k3._Trial(arena, 0)
+    guard = trial.partition()
+    evidence = k3._discover(trial, guard, k3.K3_BUDGET)
+    invalid = replace(evidence, source=replace(evidence.source, verified=False))
+    with patch.object(k3, "_dispatch_round2", side_effect=AssertionError("acquired without proof")), \
+            patch.object(k3, "_observe", side_effect=AssertionError("executed without proof")):
+        for proof in (invalid, replace(evidence, transport=lambda *args, **kwargs: None)):
+            work = WorkLedger(k3.K3_BUDGET)
+            with pytest.raises(ValueError, match="unverified discovery source|missing target certificate"):
+                k3._train(trial, guard, proof, k3._FULL, work)
+            assert work.breakdown["probe"] == (0 if proof is invalid else 2)
+
+
+def test_turn11_returned_checkpoint_cannot_discard_the_reader_in_either_arena(experiment):
+    train = k3._train
+
+    def discard_reader(trial, guard, evidence, arm, work, *args, **kwargs):
+        queries, decisions, link, events = train(trial, guard, evidence, arm, work, *args, **kwargs)
+        if arm in (k3._FULL, k3._FLAT, k3._MASK) and queries[1].query_id == trial.menu[1]:
+            if trial.arena == "A":
+                substitute = DeployableDescendantPolicy(
+                    "A", (Fraction(1), Fraction(2), Fraction((3, -2)[trial.index])))
+            else:
+                substitute = DeployableDescendantPolicy("B", preferred_channel=(1, 2, 1, 2)[trial.index])
+            decisions = (*decisions[:-1], replace(decisions[-1], policy=substitute))
+        return queries, decisions, link, events
+
+    with patch.object(k3, "_train", discard_reader):
+        altered = k3.run_k3_synthetic()
+    assert not altered.causal_chain_verified
+    for group, original in zip(altered.groups, experiment.groups, strict=True):
+        assert group.arms == original.arms
+        assert group.trace.replay_verified and group.trace.link_dependence_verified
+        left, right, erased = group.trace.interventions
+        assert left.response.value != right.response.value and erased.response.value is None
+        assert left.checkpoint == right.checkpoint == erased.checkpoint == group.arms[k3._FULL].policy
+        assert left.client_utilities == right.client_utilities == erased.client_utilities
+        assert not group.trace.numeric_response_dependence_verified and not group.trace.causal_chain_verified
+        assert not k3.verify_causal_trace(group)
 
 
 @pytest.mark.parametrize("index", (0, 1))
@@ -1097,19 +1271,24 @@ def test_k3_reader_changes_on_matched_numbers_and_erasure(experiment):
         assert left.response.value and right.response.value and left.response.value != right.response.value
         assert erased.response.value is None
         assert left.checkpoint != right.checkpoint and left.client_utilities != right.client_utilities
-        assert erased.client_utilities == group.arms[k3._MASK].client_utilities
+        assert erased.checkpoint == full.decisions[0].policy
+        assert erased.client_utilities != full.client_utilities
         cutoff = next(i for i, item in enumerate(full.receipts)
                       if item.detail in ("round two inference", "round two fit"))
         for result in (left, right, erased):
             assert (result.response.idx, result.response.query_id) == (second.idx, second.query_id)
             assert result.receipts[:cutoff] == full.receipts[:cutoff]
+            assert sum(r.category == "invalidation" for r in result.receipts) == 1
             assert result.receipts[-1].cumulative <= full.budget
         if group.arena == "A":
             assert first.value == (1, 3, 6)
+            assert erased.client_utilities == group.arms[k3._MASK].client_utilities
             assert [r.response.value for r in (left, right)] == [(2, 8), (2, 3)]
             assert [r.checkpoint.coefficients for r in (left, right)] == [(1, 2, 3), (1, 2, -2)]
         else:
             assert first.value == (1, 2, 3)
+            assert erased.client_utilities == (1, 0, 0)
+            assert [r.response.value for r in (left, right)] == [(1, 2, 1), (2, 1, 2)]
             assert [r.checkpoint.preferred_channel for r in (left, right)] == [1, 2]
         d1 = group.d1_only_learner
         assert d1.queries == (first,) and d1.breakdown["probe"] == 2
@@ -1124,17 +1303,15 @@ def test_turn10_size_shortcut_fails_within_the_same_stratum(experiment):
         n = len(bridge.source.active_stations)
         assert n == len(group.arms[k3._FULL].queries[0].value) == 3
         assert bridge.primary_credit and bridge.kind == "STRICT_PROJECTION_TRANSPORT"
-        for reduce in (lambda q, e: q, lambda q, e: k3.b._collapse_channels(q, e)[0],
-                       lambda q, e: k3.b._reduce_dominated(q, e)[0]):
-            assert not k3.b._isomorphic(reduce(bridge.source, bridge.env_source), bridge.env_source,
-                                        reduce(bridge.target, bridge.env_target), bridge.env_target,
-                                        containment=True)
+        for left, right in product(k3.b._endpoint_forms(bridge.source, bridge.env_source),
+                                   k3.b._endpoint_forms(bridge.target, bridge.env_target)):
+            assert not k3.b._isomorphic(left, bridge.env_source, right, bridge.env_target, containment=True)
         policy = DeployableDescendantPolicy("B", preferred_channel=(n - 1) // 2)
         outcome = k3._evaluate(trial, group.partitions, policy, WorkLedger(k3.K3_BUDGET))
         assert group.d1_only_learner.policy == policy
         assert group.d1_only_learner.client_utilities == outcome
         scores.extend(outcome)
-    assert len(scores) == 6 and sum(scores) == 4
+    assert len(scores) == 12 and sum(scores) == 8
 
 
 def test_k3_paired_open_loop_invariance_and_single_interaction(experiment, monkeypatch):
@@ -1148,7 +1325,7 @@ def test_k3_paired_open_loop_invariance_and_single_interaction(experiment, monke
         assert k3._FLAT not in group.utility_deltas and k3._FLAT not in group.net_deltas
         assert group.utility_deltas[k3._LOCAL] == 0 and group.net_deltas[k3._LOCAL] < 0
         for changed in (replace(z0, receipts=z0.receipts[:-1]), replace(z0, queries=full.queries),
-                        replace(z0, client_utilities=full.client_utilities)):
+                        replace(z0, client_utilities=(z0.client_utilities[0] - 1, *z0.client_utilities[1:]))):
             corrupted = replace(group, open_loop_z0=changed)
             assert not k3.verify_causal_trace(corrupted)
             with pytest.raises(ValueError, match="open-loop leakage"):
@@ -1159,9 +1336,44 @@ def test_k3_paired_open_loop_invariance_and_single_interaction(experiment, monke
     assert not leaked.open_loop_invariance_verified and not k3.verify_causal_trace(leaked)
 
 
+def test_turn11_paid_routine_decoders_on_every_cell_and_inverse_only_control(experiment):
+    assert tuple(g.group_id for g in experiment.groups) == (
+        "synthetic/A/0", "synthetic/A/1", "synthetic/B/0", "synthetic/B/1", "synthetic/B/2", "synthetic/B/3")
+    assert all(not g.routine_decoder for g in experiment.groups[:2])
+    groups = experiment.groups[2:]
+    assert not replace(experiment, groups=experiment.groups[:-1]).causal_chain_verified
+    assert not replace(experiment, groups=experiment.groups[:2] + groups[1:3]).causal_chain_verified
+    cells = tuple(product((1, 2), repeat=2))
+    for group, (c, extension) in zip(groups, cells, strict=True):
+        full, routine = group.arms[k3._FULL], group.arms[k3._MASK]
+        assert (routine.queries[1].value[0], full.queries[1].value[0]) == (c, extension)
+        assert full.client_utilities == (1, 1, 1)
+        assert set(group.routine_decoder) == {"direct", "inverse"}
+        for rule, priority in (("direct", c), ("inverse", 3 - c)):
+            paid = group.routine_decoder[rule]
+            assert paid.queries == routine.queries and paid.queries[1].query_id == "B/routine"
+            assert paid.policy.preferred_channel == priority
+            assert paid.decisions[-1].reads == (k3._Q1,)
+            assert paid.client_utilities == (1, int(priority == extension), int(priority == extension))
+            assert paid.budget == full.budget and paid.spent == full.spent == 118
+            assert paid.breakdown["probe"] == 4 and paid.breakdown["invalidation"] == 1
+            assert sum(r.detail == "round two fit" for r in paid.receipts) == 1
+            assert sum(r.detail.endswith("original request") for r in paid.receipts) == 3
+            assert group.net_deltas[f"routine_{rule}"] == full.utility - paid.utility
+    means = experiment.mean_utilities["B"]
+    assert means[k3._FULL] == 1
+    for rule in ("direct", "inverse"):
+        scores = [g.routine_decoder[rule].client_utilities for g in groups]
+        assert sum(s[0] for s in scores) == 4 and sum(sum(s[1:]) for s in scores) == 4
+        assert means[f"routine_{rule}"] == Fraction(8, 12)
+    # Selecting only B/1 and B/2 lets the routine-only inverse solve every client.
+    inverse_only = [s for g in groups[1:3] for s in g.routine_decoder["inverse"].client_utilities]
+    assert len(inverse_only) == sum(inverse_only) == 6
+
+
 def test_k3_query_ids_alone_cannot_recover_balanced_channel_priorities(experiment):
     groups = [group for group in experiment.groups if group.arena == "B"]
-    assert len(groups) == 2
+    assert len(groups) == 4
     for name in k3.K3_ARMS:
         if name == k3._HIDE:
             continue

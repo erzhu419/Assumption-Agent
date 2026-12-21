@@ -1,6 +1,6 @@
 # Hegel-Dual Stage 1/2 · Prospective K1–K3 synthetic protocol v1
 
-22 December 2026 · Cycle 23 · Tier-2 Turn 9, Workstream 2 · Cycle 28B · Tier-2 Turn 10 amendments
+22 December 2026 · Cycle 23 · Tier-2 Turn 9, Workstream 2 · Cycle 28B · Tier-2 Turn 10 · Cycle 30A · Tier-2 Turn 11 repairs
 
 ```text
 SEQUENCING = OPTION_3B_SYNTHETIC_ONLY
@@ -9,6 +9,7 @@ ARENA_A_V2_STATUS = K0_OPPORTUNITY_PASS_FROZEN
 ARENA_B_BATTERIES_STATUS = RETIRED_NEGATIVE_RESULT
 B_V21_STATUS = DESIGN_ONLY
 K1_K3_UNLOCK = HOLD
+K1_K3_SYNTHETIC_PROTOCOL_APPROVAL = REVISE
 LRAT_TRUST_BOUNDARY_RE_ADJUDICATION = APPROVE_STANDARD_CORE_AXIOMS
 LIVE_LLM_SPEND = ZERO
 ```
@@ -20,14 +21,14 @@ Only invented physical and repacking fixtures are executable. No real acquisitio
 The [Turn 9 design, §4](../../workflow/05_handoff/attachments_turn9_k0_v2_census_results/Hegel_Dual_T9_K0_Adjudication_and_B21_Design.md) preserves the [Stage-0 V1](HEGEL_DUAL_STAGE0_PROTOCOL_V1.md) thresholds subject to prospective amendments. B2 was chosen after the Batteries failure. Keep both historical censuses and locks immutable. A successor record must link the following dated, independently signed components by reference.
 
 * A v2.0 at `c3832ce123a1a23affb31e86c5a2f8c368c3344b`, manifest SHA-256 `f4d0e02f07c573be13184365b5c14d3a725a594ee4456f48e6a658e577c0f6b1`, report SHA-256 `aa58f4b25ea4886732e71e0e390144b78dd36f0a38b64c6a0ec90f2a1cd8e60d`. Preserve the opportunity receipt 49 / 4 / 8 / 1, all eight projects including zero-credit projects, exposure ledger, earlier three-project admission exception and known Eval covariate summaries. Never train on credited pairs or call an exposed panel fresh.
-* The future [B-only v2.1](HEGEL_DUAL_STAGE0_ARENA_B_V2_1.md) record needs independently approved provenance, folds, trust closure, a blinded census of at least 10 nonidentity opportunities across at least three regimes including two unmodified opportunities, and one verified transition indicator supported in two distinct reserved regimes.
+* [Turn 11 §§2, 4–5](../../workflow/05_handoff/attachments_turn11_b21_admission_and_t10_closure/Hegel_Dual_T11_Independent_Adjudication.md) accepts the signed `STOP_IRRECOVERABLE_PROVENANCE` for the fixed [B-only v2.1](HEGEL_DUAL_STAGE0_ARENA_B_V2_1.md) archive route before scoring. The prospective v2.2 FCC-Regional successor remains design only. A separately authorized B record needs independently approved provenance, folds, trust closure, a blinded census of at least 10 nonidentity opportunities across at least three regimes including two unmodified opportunities, and one verified transition indicator supported in two distinct reserved regimes.
 
 Record the changed assumptions, dates, exposure differences, new manifest, code and report digests, and an engine-version bridge replaying claim semantics, proof scope, costs, invalidation and Core/Flat parity on synthetic fixtures. Disclose sequential qualification. No later result can change v2.0's simultaneous joint HOLD.
 
 The [Turn 9 release ruling, §4](../../workflow/05_handoff/14_gpt_pro_turn9_k0_v2_ruling.md) requires **all six** conditions before any real `K1_K3_UNLOCK = GO`.
 
 1. An immutable Arena A v2.0 component-pass receipt.
-2. Independently completed Arena B v2.1 K0 certification.
+2. Independently completed Arena B K0 certification under an explicitly approved source version.
 3. Requalified parity with zero mismatches, zero false hard exclusions and zero stale authorizations.
 4. Preservation of all ten impossible twins and correct separation of at least nine of ten resolvable twins per arena.
 5. Prospective budget, partition, control and causal-identification contracts.
@@ -70,7 +71,7 @@ Every arm receives identical acquisition opportunities, masks, priors, intervent
 
 ## 3. K1 integrity and K2 transition utility
 
-Use the V1 matched design, fixed `P000`, blinded Valid, Scope, Corrupt and None interventions, at least 40 bundles and ten additional natural streams per arena. Preserve all denominators, outer leave-one-project or approved leave-one-regime-out folds (8 / 5), held-out corruption generators and inner calibration. Cluster uncertainty by independent source and dependency lineage. The B2 change to five generator treatments requires pre-data approval.
+Use the V1 matched design, fixed `P000`, blinded Valid, Scope, Corrupt and None interventions, at least 40 bundles and ten additional natural streams per arena. Preserve all denominators, outer leave-one-project or approved leave-one-regime-out folds (8 / 5), held-out corruption generators and inner calibration. Cluster uncertainty by independent source and dependency lineage. Any prospective B regime design requires pre-data approval.
 
 **K1.** Keep two independent exercises. The scripted twin dispatch checks authorized access and replay. In the end-to-end blinded check, P000 and Flat-Exact independently choose whether to request a paid probe or stop at UNKNOWN from the authorized menu and observed pre-probe state. Opaque pair IDs, hidden completions, trial indices and truth flags stay outside the controller. Apply the same thresholds separately to each exercise in each arena. Require 10/10 impossible pairs with identical authorized histories and pre-probe actions to stay UNKNOWN, and at least 9/10 resolvable pairs to separate within budget. Require zero false hard exclusions, stale authorizations, unauthorized reads, unsupported replay values and CoreEngine/Flat-Exact mismatches. Replay paid source and target receipts, reject wrong scopes, revoke a source and recheck the whole dependency closure. A live `T-_C0` needs exact contradiction, checked target-to-source implication and current versions. An `S-_stat` alarm never suffices.
 
@@ -95,6 +96,25 @@ Compare `hegel_dual_transition` with `fixed_old_language`, `sham_transition` (fa
 All arms have the same proof checking, reconstruction, fallback search and transport rights. The common memory interface rejects persistent items above its arity. A miss must fund temporary reconstruction or direct search from that client's remaining time. Enlarged-from-start skips unnecessary transition discovery. Report setup separately from client spend. Seal every online result before the evaluator minimizes targets, classifies competing baselines or deduplicates freshness against all earlier exposures. No evaluator result feeds back to a controller.
 
 Keep V1 §3's other gates. Valid saves ≥10% capped work without completion loss. Corrupt needs ≥36/40 refutations, zero false formal refutations, ≤2/40 unnecessary Valid quarantines and ≤2 points solve loss. Scope needs ≥36/40 proved core-covered repairs, 100% legacy replay and zero invalid publications or silent weakenings. Require ≥5 points downstream gain over both Local-CEGIS and CTMR-style controls, positive in ≥4/5 families, and ≥3 useful distinct reuses across ≥2 families including one natural stream.
+
+### T11-01 · Independent endpoint comparisons
+
+At each endpoint derive the original, twin-collapsed and fixed-point dominance-reduced graphs under that endpoint's own environment. Deduplicate locally. For each eligible pair use the Cartesian product of the resulting sets, up to **3×3** comparisons. A clone at station 1 may require the original source against the collapsed target. Preserve the applicable channel semantics and proposed transport direction. An unfinished comparison cannot grant credit.
+
+* At release reject branches, marked proof aids and any request isomorphic to a verified one-deletion aid under **any** pairing of forms. Use graph equality up to renaming for this exclusion.
+* After sealing, check freshness against every earlier exposure, including failures. Check identity and both directions of renamed containment across full requests and minimal supports, including full against minimal. Recompute forms after restriction. A hit in either direction gives zero incremental use. Keep repeated clients in the utility denominator. Charge eligibility to the client and the subsequent support, baseline and freshness checks to the evaluator.
+
+### Separate K2 proof-first price sensitivity
+
+Freeze one direct strategy for East, West and North in order. `run_k2_proof_first_sensitivity()` has no lookup, transition or advance feasibility signal. Each client prepays release, eligibility, CNF compilation and LRAT emission at one unit each, plus one per DPLL propagation. Pay a separate dispatch unit uniformly in the explicit-price cases. An empty proof attempt falls back to paid assignment search within the same deadline. A denial requires one more unit before native Lean 4.35.0 verification. Keep timeouts and invalid proofs unsolved. Never select the cheapest successful route after observing a client.
+
+| Deadline per client | Solver dispatch | East | West | North | Client spend | Mean solve fraction |
+|---:|---|---|---|---|---:|---:|
+| 12 | Bundled | Assignment, 7 | Lean, 12 | Lean, 12 | 31/36 | 1 |
+| 12 | +1 | Assignment, 8 | Timeout, 12 | Timeout, 12 | 32/36 | 1/3 |
+| 13 | +1 | Assignment, 8 | Lean, 13 | Lean, 13 | 34/39 | 1 |
+
+East generates seven clauses, two propagations and no refutation, then verifies the first assignment. West and North each generate 57 clauses, four actions and seven propagations. With explicit dispatch the 12-unit window closes before Lean can run. At the bundled price direct proof matches the transition's raw utility. Keep this comparison separate from the four primary K2 arms and their setup invoices. The result limits any interpretation of the assignment-first comparison as a solver advantage.
 
 ## 4. K3 estimand and controls
 
@@ -136,11 +156,45 @@ Bind `first_differing_query_idx` and `query_id` to the earliest divergence betwe
 | Flag | Acceptance condition |
 |---|---|
 | `replay_verified` | Regenerate every arm, engine event, dependency, invoice, decision and score from the frozen worlds on fresh ledgers. Require Flat-Exact parity. |
-| `link_dependence_verified` | Use the same pure selector for full, Flat-Exact and masked recursion. Gate the usable certified link externally, leaving proof checks and prices fixed. On identical histories cross present, absent, stale, wrong-scope and shuffled links. Only a live matching link may redirect a qualifying case. A negative control must stay on the baseline query even with a live link. |
-| `numeric_response_dependence_verified` | Hold $D_1$, actual full query, clock and acquisition invoice fixed. Supply two distinct admissible non-missing $D_2$ responses and separately erase the value. Recompute features and residuals through the actual first reader and deployment. Require distinct independently predicted checkpoints and distinct expected outcome vectors on the same unseen clients. |
-| `downstream_effect_verified` | Match the expected world-specific unseen scores and require a strictly positive full-minus-masked contrast. At least two independent groups in each arena must demonstrate the full chain. Keep every failure in the denominator. |
+| `link_dependence_verified` | Cross all five link offers and three controller histories through the online dispatcher in full, Flat-Exact and masked recursion. Verify the decision, payment, evaluator call and returned observation. |
+| `numeric_response_dependence_verified` | Intervene only on the evaluator's response. Require the deployed checkpoints and unseen scores for both numeric responses and erasure to match the independent oracle. |
+| `downstream_effect_verified` | Match the expected full and masked scores and paired difference, including the predicted B ties. Erasure must change the full outcome. Require at least two strictly positive verified chains per arena across the complete roster. |
 
-Keep global withholding as its own arm. Separately price a `d1_only_learner` diagnostic and require strictly lower mean utility than full in each counterbalanced arena. Neither that diagnostic nor the second open-loop execution adds a canonical arm. Seal the complete online evidence, including paired diagnostics and intervention invoices, with `phase2_trace_sealed` SHA-256 before offline adjudication. Require byte identity across all-accept, all-reject and mixed auditors. No offline decision changes acquisition, settlement, costs or scoring.
+### T11-02 · Live acquisition under negative controls
+
+Keep the verified discovery proof fixed. Cross present, absent, stale, wrong-scope and shuffled offers with each of the following histories on fresh ledgers for all three arms. Each group therefore has 45 live training executions for the link check.
+
+| Controller history | Usable present link | Other offers |
+|---|---|---|
+| Qualifying $D_1$, all obligations available | Extension | Routine |
+| Affine $(1,3,5)$ in A or feasible two-station face $(1,2)$ in B | Routine | Routine |
+| Qualifying $D_1$, transition $(1,1,0,1,1)$ | Routine | Routine |
+
+The substituted history and unavailable obligation are controller interventions only. They issue no new proof. An invalid underlying proof must stop acquisition before dispatch. Use the same `_train`, `_dispatch_round2` and `select_round2_query` path as online collection. Neither dispatcher nor selector receives an audit label. Match the chosen action, probe slot, itemized invoice at the instant before observation, actual evaluator call and returned query. No extension may execute on either negative control. A link-only dispatcher must fail even when the ordinary reports agree.
+
+### T11-03 · Response intervention through deployment
+
+At the paid `_observe` boundary supply A's $(2,8)$ or $(2,3)$, or B's $(1,2,1)$ or $(2,1,2)$. Separately erase the response to `None` after paying for the same observation. Keep the trial, $D_1$, link access, selected query, clock, acquisition charges and unseen clients fixed. Keep group indices and potential responses outside the policy. Run each response through live training, feature computation, fit, invalidation, checkpoint return, collection, `DeployableDescendantPolicy` projection and unseen evaluation. Inspect the policy that actually reaches deployment. A training wrapper that discards the reader's result and selects by trial index must fail in both arenas.
+
+For A the fitted bends must be $+3,-2$ and the erased bend $+1$, with offset 1 and slope 2. If the absolute bend gap from the fixed world is $d$, require scores $(0,-d/2,-3d/4)$. For B the priorities must be $1,2$ and the erased priority $0$. Require $(1,h,h)$ where $h$ indicates agreement with the world's extension. Both numeric alternatives must give distinct checkpoints and distinct score vectors. The factual run must reproduce the original report. Keep global withholding from both rounds as its own arm.
+
+### T11-04 · Balanced routine and extension information
+
+Freeze two groups in A and the four equally weighted B cells below. B uses one $n=3$ discovery stratum, identical public query IDs, calibration size and visible metadata. The unseen graphs have the same size distribution in every cell. The evaluator alone holds lineage identities. Every cell includes one symmetric and two asymmetric clients.
+
+| Group | Routine first channel $c$ | Extension first channel | Full solves | Direct $c$ | Inverse $3-c$ | Full minus masked utility |
+|---|---:|---:|---:|---:|---:|---:|
+| `synthetic/B/0` | 1 | 1 | 3 | 3 | 1 | 0 |
+| `synthetic/B/1` | 1 | 2 | 3 | 1 | 3 | 2/3 |
+| `synthetic/B/2` | 2 | 1 | 3 | 1 | 3 | 2/3 |
+| `synthetic/B/3` | 2 | 2 | 3 | 3 | 1 | 0 |
+| **Complete design** | | | **12/12** | **8/12** | **8/12** | **1/3** |
+
+Run both fixed `routine_decoder` rules on every B group. Each independently pays the full first round, open routine probe, calibration search, fit, invalidation and deployment. Each spends 118/256 units per group, matching full. Each solves all four symmetric clients and four of eight asymmetric clients, averaging $2/3$ against full's $1$. Retain B/1 and B/2 as a negative control. The inverse rule solves 6/6 there, so that subset alone cannot identify new information. Never choose a decoder per cell.
+
+Report the fixed-update full-minus-masked contrast and the paid information comparison separately. Include ties and failures in both denominators. The single mean interaction is $25/24$ in A and $1/3$ in B. A correct prediction of a tie verifies that group's trace and earns zero improvement. Local-only also reaches full utility at lower cost on these fixtures, so the stronger RSI claim remains stopped.
+
+Separately price a `d1_only_learner` diagnostic and require strictly lower mean utility than full in each arena. The paid diagnostics and second open-loop execution leave the eleven canonical arms unchanged. Seal every group, including all diagnostics and intervention invoices, with `phase2_trace_sealed` SHA-256 before offline adjudication. Require byte identity across all-accept, all-reject and mixed auditors. No offline decision changes acquisition, settlement, costs or scoring.
 
 Use dependency groups as inference units with equal group weights in each arena. Freeze weights, stress populations, missingness rules, ties, deadlines, checkpoint comparisons and permutation strata before release. The 99 permutations are diagnostics and create no extra independent groups.
 
@@ -165,10 +219,9 @@ Prepay every dispatch, including failed operations. Native paired attempts, unca
 * **K2** enforces equal setup and client deadlines across all four arms. Setup cannot spend a client allowance. Unused units expire at each deadline.
   * **Arena A** reserves 26 units. Setup has 12 for initial compilation, grid discovery, support selection, two design checks, one nested Farkas search, two certificate checks, two system constructions, a guarded update when attempted and indexing. The sham proposes zero bend on the same straddling design, fails O3 and retains the affine basis. Each of two distinct sensors has seven units for three calibration readings, one lookup, one fit, one inference and one loss.
   * **Arena B** preserves the 86-unit total. Setup has 50 units for freezing external identities and preparing the reserved source memory. Each of East, West and North has 12 units, including release, map construction and checking, lookup, source support checks, proof reconstruction when needed, paired publication, transport or fallback search. Persistent arity is two for fixed and failed sham, three for verified transition and enlarged-from-start. Enlarged starts at three and pays to certify the source directly. Reject branches, marked proof aids and matches to one-deletion graphs in original, twin-collapsed or [fixed-point reduced form](HEGEL_DUAL_STAGE0_ARENA_B_V2_1.md).
-  * West and North each project four tagged channels to two colors on an inequality triangle. Their distinct tag constraints survive reduction and neither target explains the other by renamed containment. After sealing all four arms, separately charge the evaluator for target minimization, competing baselines and freshness. Compare each client's identity, full graph and minimal support against all prior exposures in both containment directions on original, twin-collapsed and reduced forms. Any hit, including `RENAMED_CONTAINMENT`, gives zero incremental credit. Repeats remain in the utility denominator.
-  * Report synthetic net utility separately from the V1 gate. The post-seal evaluator cannot spend or replenish an online allowance.
-* **K3** runs two independent groups per arena, 256 units per arm per group, two block queries and three fresh clients. Rebill the verified common prefix in every arm. The same-pool refit pays the adaptive collection invoice, including the engine replay, and replaces only the last fit. A updates an exact hinge and scores absolute current error divided by instrument gain. B learns channel priority from the first returned channel and permits one propagation attempt per station plus one extra per new graph. Count only checked full assignments.
-* The controller sees only public menu slots, observed Round-1 state, transition checks and a gated public link or `None`. The evaluator retains all group and fixture identifiers, proof handles and closures. The withheld controller receives only a frozen `RedactedDiscoveryView` of public IDs. Both A groups have free response $(1,3,6)$ and loaded bends $+3$ and $-2$ at the same extension query. Both B groups have the same three-station obstruction, public IDs, menu and calibration size. Within each slot the two possible first channels are counterbalanced. Verify every calibration candidate in a fixed order to keep acquisition timing independent of orientation.
-* B has one symmetric and two asymmetric unseen clients per group. Priority zero fails on both asymmetric clients. Neither constant priority nor the obstruction-size rule $(n-1)/2$ can solve more than four of the six clients. The D1-only diagnostic fits the free hinge in A and the size rule in B, paying the first block, training, expiration and deployment.
-* Use separate evaluator ledgers at the group cap for replay comparisons and each matched intervention. Rebill the verified acquisition prefix through the chosen probe, regenerate the admissible response and check the invoice before reading it. Charge the actual fit, expiration and unseen evaluation. The erased fit recovers masked scores in these fixtures. Global withholding may have different operational costs. No evaluation work funds acquisition.
+  * West and North each project four tagged channels to two colors on an inequality triangle. Their distinct tag constraints survive independent normalization and neither target explains the other by renamed containment. Apply §3's post-seal comparisons on a separate evaluator invoice. The evaluator cannot spend or replenish an online allowance. Report synthetic net utility separately from the V1 gate.
+* **K3** runs two independent groups in A and four in B, with 256 units per arm per group, two block queries and three fresh clients. Rebill the verified common discovery prefix on every ledger. Within one discovery, B can share the native transport receipt only for the same immutable engine state and witness. A changed state, witness or new discovery requires fresh verification. Each engine still checks live authorization before use. Only the same-pool refit receives the full arm's paid pool. It pays the complete collection invoice, including engine replay, and replaces only the last fit.
+* The controller receives the public menu, observed first round, transition checks and a gated public link or `None`. The withheld controller receives only a frozen `RedactedDiscoveryView` of public IDs. Both A groups have free response $(1,3,6)$. Fit an exact hinge and score absolute current error divided by instrument gain. In B verify every calibration candidate in fixed order. Learn channel priority from the first returned channel and permit one propagation attempt per station plus one extra per new graph. Count only checked full assignments.
+* The D1-only diagnostic fits the free hinge in A and the size rule $(n-1)/2$ in B, paying the first block, training, expiration and deployment. Neither constant priority nor the size rule can solve more than eight of twelve B clients. Priority zero fails both asymmetric clients in every cell.
+* Use separate evaluator ledgers at the group cap for replay comparisons and each intervention. Charge actual acquisition, fitting, expiration and unseen evaluation. The erased fit recovers masked scores in A and in the inverse B cells. Global withholding may have different operational costs. No evaluation work funds acquisition.
 * The flat design heuristic maximizes hinge excitation or search volume. Tree replay uses smoothed branch success rates. Routing selects the smallest sufficient basis or arity. These are operational controls inspired by the Turn 9 comparisons. The synthetic harness makes no replication claim about external systems. A failed integrity check, missing eligibility condition or unavailable disjoint stream leaves the real verdict at HOLD.

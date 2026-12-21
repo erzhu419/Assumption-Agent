@@ -29,6 +29,8 @@ B_SETUP_CAP = 50
 B_CLIENT_CAP = 12
 B_CLIENTS = ("east", "west", "north")
 B_AUDIT_CAP = 86
+# Fixed (per-client deadline, separate solver dispatch price) pairs.
+_PROOF_FIRST_PRICES = ((12, 0), (12, 1), (13, 1))
 
 
 def verify_hinge_transition(xs, knot, ledger=None, *, proposed=None):
@@ -250,10 +252,6 @@ def _requests(source, env):
         yield b.tagged_projection(source, env, name, variant=name)
 
 
-def _forms(request, env):
-    return request, b._collapse_channels(request, env)[0], b._reduce_dominated(request, env)[0]
-
-
 def _same_application(left, right):
     forms, env = left
     variants, other = right
@@ -262,7 +260,7 @@ def _same_application(left, right):
         return True
     return any(b._isomorphic(a, env, z, other, containment=True) or
                b._isomorphic(z, other, a, env, containment=True)
-               for a, z in zip(forms, variants, strict=True))
+               for a, z in product(forms, variants))
 
 
 def _audit_targets(bridges, ledger):
@@ -279,8 +277,10 @@ def _audit_targets(bridges, ledger):
         strict = bridge.primary_credit and not q.branch_path
         core = b._station_support(q, env, ledger.charge)
         ledger.charge("indexing", detail=f"{q.client_id} compare full and minimal supports")
-        full = _forms(q, env)
-        current = (full + (full if core is q else _forms(core, env)), env)
+        forms = b._endpoint_forms(q, env)
+        if core is not q:
+            forms += b._endpoint_forms(core, env)
+        current = (forms, env)
         results.append((strict, strict and not any(_same_application(current, prior) for prior in seen)))
         seen.append(current)
     return tuple(results)
@@ -294,25 +294,29 @@ def _require_client(request, env, source=None, env_source=None):
         return
     # The reserved triangle's one-deletion roster is public to the evaluator.
     # No controller needs a copy of its proof to enforce this exclusion.
-    candidates = _forms(request, env)
+    candidates = b._endpoint_forms(request, env)
     for remaining in combinations(source.active_stations, len(request.active_stations)):
         aid = b._restrict(source, remaining, env_source)
         if any(b._isomorphic(a, env_source, r, env)
-               for a, r in zip(_forms(aid, env_source), candidates, strict=True)):
+               for a, r in product(b._endpoint_forms(aid, env_source), candidates)):
             raise ValueError("K2 one-deletion proof aids are not clients")
+
+
+def _find_assignment(request, env, work):
+    for row in product(*request.active_domains.values()):
+        work.charge("verification", detail=f"{request.client_id} test assignment {row}")
+        if b.verify_repacking_assignment(request, env, dict(zip(request.active_stations, row))):
+            return True
+    return False
 
 
 def _search(request, env, work):
     """Identical bounded complete-assignment search on every memory miss."""
     _require_client(request, env)
     name = request.client_id
-    for row in product(*request.active_domains.values()):
-        if not work.remaining:
-            return work.result(name, "timeout", 0)
-        work.charge("verification", detail=f"{name} test assignment {row}")
-        if b.verify_repacking_assignment(request, env, dict(zip(request.active_stations, row))):
-            return work.result(name, "assignment", 1)
     try:
+        if _find_assignment(request, env, work):
+            return work.result(name, "assignment", 1)
         work.charge("compilation", detail=f"{name} compile exhausted request")
         cnf = b.encode_repacking_to_cnf(request, env)
         work.charge("compilation", detail=f"{name} emit LRAT")
@@ -321,6 +325,80 @@ def _search(request, env, work):
     except BudgetExceededError:
         return work.result(name, "timeout", 0)
     return work.result(name, "LRAT", b.verify_cnf_unsat_lean435(cnf, proof)["verified"])
+
+
+@dataclass(frozen=True)
+class ProofFirstClient(ClientResult):
+    clauses: int
+    actions: int
+    native_replay: str | None
+    receipts: tuple[WorkReceipt, ...]
+
+    @property
+    def propagations(self):
+        return sum(r.units for r in self.receipts if r.detail.startswith("DPLL propagation"))
+
+
+@dataclass(frozen=True)
+class ProofFirstScenario:
+    work_cap: int
+    dispatch_units: int
+    clients: tuple[ProofFirstClient, ...]
+
+    @property
+    def spent(self):
+        return sum(c.spent for c in self.clients)
+
+    @property
+    def utility(self):
+        return sum(c.utility for c in self.clients) / len(self.clients)
+
+
+def _proof_first(source, env, cap, dispatch_units):
+    """No memory lookup. Only an empty proof attempt triggers assignment search."""
+    requests = None
+    clients = []
+    for name in B_CLIENTS:
+        work = WorkLedger(cap)
+        work.charge("discovery", detail=f"{name} release client")
+        if requests is None:
+            requests = iter(_requests(source, env))
+        bridge = next(requests)
+        q, other = bridge.target, bridge.env_target
+        work.charge("verification", detail=f"{name} check client eligibility")
+        if q.client_id != name or bridge.source != source or bridge.env_source != env:
+            raise ValueError("unbound K2 client or source")
+        _require_client(q, other, source, env)
+        replay = None
+        clauses = actions = 0
+        try:
+            if dispatch_units:
+                work.charge("discovery", dispatch_units, detail=f"{name} dispatch direct solver")
+            work.charge("compilation", detail=f"{name} encode CNF")
+            cnf = b.encode_repacking_to_cnf(q, other)
+            clauses = len(cnf.clauses)
+            work.charge("compilation", detail=f"{name} emit LRAT")
+            proof = b.generate_synthetic_lrat_proof(cnf, prepay=work.charge)
+            actions = len(proof)
+            if proof:
+                work.charge("verification", detail=f"{name} verify direct LRAT in Lean")
+                report = b.verify_cnf_unsat_lean435(cnf, proof)
+                replay = report["reason"]
+                method, solved = "LRAT", report["verified"]
+            else:
+                solved = _find_assignment(q, other, work)
+                method = "assignment" if solved else "unknown"
+        except BudgetExceededError:
+            method, solved = "timeout", False
+        clients.append(ProofFirstClient(name, method, Fraction(solved), cap, work.spent, False,
+                                        clauses, actions, replay, work.receipts))
+    return ProofFirstScenario(cap, dispatch_units, tuple(clients))
+
+
+def run_k2_proof_first_sensitivity() -> tuple[ProofFirstScenario, ...]:
+    """Price the same direct-first strategy on every B client, outside the primary arms."""
+    source, env = repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    return tuple(_proof_first(source, env, cap, dispatch) for cap, dispatch in _PROOF_FIRST_PRICES)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,12 +1,14 @@
 # Hegel-Dual Stage 0 · Arena B v2.1 · Station repacking with Lean-checked certificates
 
-**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 28B · Tier-2 Turn 10 amendments**
+**Prospective specification · 22 December 2026 · Cycle 22 · Tier-2 Turn 9 · Cycle 28B · Tier-2 Turn 10 · Cycle 30A · Tier-2 Turn 11**
 
 ```text
 K0_V2_JOINT_VERDICT = HOLD_PERMANENT
 ARENA_A_V2_STATUS = K0_OPPORTUNITY_PASS_FROZEN
 ARENA_B_BATTERIES_STATUS = RETIRED_NEGATIVE_RESULT
 ARENA_B_V21_DIRECTION = B2_STATION_REPACKING_LEAN_CHECKED
+UBC_SATFC_PREEXPORTED_CNF_DISPOSITION = ACCEPT_STOP_IRRECOVERABLE_PROVENANCE
+ARENA_B_V21_NEXT_SOURCE_DIRECTION = B2_FCC_REGIONAL
 B_V21_STATUS = DESIGN_ONLY
 SEQUENCING = OPTION_3B_SYNTHETIC_ONLY
 K1_K3_UNLOCK = HOLD
@@ -34,9 +36,19 @@ Any later combined eligibility decision must disclose **sequential qualification
 
 ## 2. Prospective amendments to [V1](HEGEL_DUAL_STAGE0_PROTOCOL_V1.md) §§1.2, 1.4 and 3
 
-### §1.2 · Admission before nomination
+### §1.2 · Turn 11 admission decision and successor
 
-The [UBC SATFC collections](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC/) contain simulated requests grounded in spectrum allocation. Actual auction requests are private. The [benchmark description](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC/papers/satfc_benchmark.pdf) exposes aggregate outcome distributions. Record that exposure. The following acquisition order applies only to a future, separately authorized admission custodian.
+[Turn 11 §§2 and 5](../../workflow/05_handoff/attachments_turn11_b21_admission_and_t10_closure/Hegel_Dual_T11_Independent_Adjudication.md) accepts the signed `STOP_IRRECOVERABLE_PROVENANCE` for the fixed pre-exported UBC SATFC CNFs and allowed evidence. **Retire the four-frame route.** Only `feasibility_checker` was eligible for primary evaluation. Admission stopped before scoring, yielding no opportunity count and no new K0 verdict. Preserve the signed bytes. Any later automation must check the signed status and outstanding conditions explicitly. A successful process exit grants no release.
+
+The machine stop arose from the missing variable-to-station/channel mapping basis. The bounded inspection parsed three of five headers encountered in the primary prefix and twelve of fifteen across all four prefixes. The recognized grammar and primary metadata supplied no authenticated mapping or per-request domain basis. This leaves the existence of other evidence outside the fixed roster unresolved.
+
+Separate design findings reinforce retirement. The primary metadata yields three strata across 10,000 rows against five published checker treatments. All ten profile keys and five seeds cross strata, invalidating the frozen folds under the grouping rules. Shared keys alone do not establish request identity. The three parsed primary headers contain 546,760–917,982 clauses. Their scale exceeds the 72-clause synthetic example below, with no measured kernel failure or runtime estimate.
+
+**Arena B v2.2 FCC-Regional remains design only.** The successor would use native full requests captured before SAT conversion from an independently specified regional auction simulator under real FCC constraints. The two constraint tables supply no client requests. Require separate data rights and attribution, authenticated request semantics, disjoint lineage and defensible regional folds, synthetic scale qualification and the gates below before any nomination. Five regions alone cannot establish five independent external projects. No extraction, simulation, scoring, census, manifest or custody reservation is authorized.
+
+#### Retired v2.1 archive procedure
+
+The [UBC SATFC collections](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC/) contain simulated requests grounded in spectrum allocation. Actual auction requests are private. The [benchmark description](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC/papers/satfc_benchmark.pdf) exposes aggregate outcome distributions. Retain this exposure and the original admission requirements below for provenance only.
 
 1. Pin the documentation and a specific [SATFC development revision](https://github.com/newmanne/SATFC/tree/development), its GPL-3.0 code license, attribution and FCCSimulator semantics. Verify data rights separately. Authenticate the November 2015 FCC `Domain.csv` and `Interference_Paired.csv` (reported inventory of 2,990 stations and 2,575,466 OET-69 constraints).
 2. Reconcile the schema, identities and lineage metadata, then process the four published 10,000-CNF frames in fixed order, `cacm`, `feasibility_checker`, `multiple_stages`, `scoring`. Only the five predeclared feasibility-checker treatments are candidates for primary evaluation. Other collections cannot replace failures. Use the complete declared frame with selection by provenance and identity alone.
@@ -47,7 +59,7 @@ The [UBC SATFC collections](https://www.cs.ubc.ca/labs/algorithms/Projects/SATFC
 
 A client is one genuine external repacking request. Branches, deletion probes, seeds, retries and alternative encodings add no clients. Primary transfers require independent external origins and independent traces. Within-trajectory reuse is diagnostic only.
 
-Use five leave-one-treatment-out folds only if provenance, chronology and independence survive admission. These are generator treatments in **one domain**. Generating solver can confound selection, so hide its label from learners and compare arms on identical frozen streams. Never compare outcomes on incompatible populations. Group connected components of shared profiles, repeated trajectories, dependencies and near-duplicates before assigning folds. Separate Cal, D1, D2, nested tuning, corruption generators, Eval and reserved uses. Stop if grouping leaks across folds or if the original five-independent-lineages requirement remains binding.
+The retired design required five leave-one-treatment-out folds in **one domain**. Any successor must predeclare its own regimes. Generating solver can confound selection, so hide its label from learners and compare arms on identical frozen streams. Never compare outcomes on incompatible populations. Group connected components of shared profiles, repeated trajectories, dependencies and near-duplicates before assigning folds. Separate Cal, D1, D2, nested tuning, corruption generators, Eval and reserved uses. Stop if grouping leaks across folds or if the original five-independent-lineages requirement remains binding.
 
 Retain at least 40 matched base bundles (at least eight per regime, each possibly a frozen sequence of real requests), each in isolated Valid, Scope, Corrupt and None conditions. Each Corrupt bundle needs an independent evaluator-held certificate for the false prior. Outside that denominator retain at least ten unmodified natural streams, ten impossible no-probe twins, ten resolvable twins, reserved transition clients and disjoint fresh utility clients. Require identical pre-probe actions and 10/10 impossible twins remaining UNKNOWN, at least 9/10 resolvable twins separated within budget, and zero parity mismatches, stale authorizations, false hard exclusions, hidden reads or unsupported replay values.
 
@@ -99,7 +111,11 @@ Maintain a separate **competing baseline ledger** with zero primary credit for e
 | `ELEMENTARY_CONTAINMENT` | The target contains the source stations with domains narrowed and source constraints retained on surviving channels under the same semantics |
 | `RENAMED_CONTAINMENT` | Injectively rename stations and surviving channels at each station, allow narrower domains and require every surviving source ban, allowing additional target bans |
 
-For the composed comparator run the containment search on the original, independently twin-collapsed and independently fixed-point reduced forms, including the source support and candidate target subsets. A hit in any form precludes incremental credit. Freeze admissible translations before screening, including any limits imposed by physical channel semantics. Report the restricted identity result and the stronger structural explanation. A timeout or incomplete comparison is unresolved and earns zero credit. Never infer novelty from a missing result. Cosmetic relabeling may change the first matching class but must preserve zero credit. The old West and North controls match `RENAMED_CONTAINMENT`. Subtracting six from target labels exposes elementary containment and syntactic inclusion respectively.
+**T11-01 · Independent endpoint normalization.** After the four restricted baselines miss, derive and deduplicate each endpoint's original, twin-collapsed and fixed-point dominance-reduced graphs independently under its own environment. Search the full Cartesian product of distinct forms (up to **3×3** pairs), including original source against collapsed target and collapsed source against original target. Keep the direction fixed throughout. Every surviving source ban must hold under the renaming into the target. Repeat for the full requests, the deletion-minimal source against the full target and each target subset of the support's size. Recompute forms after restriction because removing a station can expose twins. Any hit gives `RENAMED_CONTAINMENT` and zero primary credit.
+
+Freeze admissible translations before screening, including any limits imposed by physical channel semantics. Report the restricted identity result and the stronger structural explanation. A timeout or incomplete comparison is unresolved and earns zero credit. Never infer novelty from a missing result. Cosmetic relabeling may change the first matching class but must preserve zero credit. The old West and North controls match `RENAMED_CONTAINMENT`. Subtracting six from target labels exposes elementary containment and syntactic inclusion respectively.
+
+**Turn-11 clone control.** On the source triangle give each station channels 1–4 and forbid equal parity. For each tagged West and North target, duplicate channel 7 as 11 at station 1 with the same forbidden neighbors and projection image. The collapsed target retains all bans of the original source after renaming. Require `RENAMED_CONTAINMENT` with and without the duplicate, including source-only, two-sided and relabeled variants. The local gap alone cannot earn credit. With the two-channel source, both genuine many-to-one projections retain `STRICT_PROJECTION_TRANSPORT` and synthetic primary eligibility.
 
 Only a `STRICT_PROJECTION_TRANSPORT` beyond these cases is eligible. A relabeling, collapse or pivot-induced restriction needs both the exact implication and local witness. Credit additionally requires a checked live denial and a novel target exclusion.
 
