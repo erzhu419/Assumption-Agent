@@ -143,6 +143,7 @@ def _choose_anchor(decisions):
     for i, tick in enumerate(decisions):
         r = tick["receipt"]
         if (r["history_ready"] and r["route_status"] in ("PASS", "REQUEST")
+                and r.get("leaf_support_state") == "ACTIVE"
                 and all(k in r["snapshot"] for k in DIMENSIONS)
                 and r["j_base"] is not None and not r["emergency_active"]
                 and (i == 0 or decisions[i - 1]["receipt"]["phase"] == "BASE")):
@@ -159,6 +160,18 @@ def _burden(base, motion):
 
 def _name(key):
     return "/".join(key)
+
+
+def _dev_gate(parent, candidate, b0, *, b5, noncontact_failures, support_ok, panel_complete):
+    entry = tree_promotion.evaluate_dev_promotion(
+        parent, candidate, b0, b5_rescue_ids=b5, support_ok=support_ok, panel_complete=panel_complete)
+    # Keep actual outcomes for residuals and parent regressions. Only B0
+    # contact rescues contribute to the frozen-reference wins and D_E.
+    if entry.vs_b0.wins & noncontact_failures:
+        credited = {e.episode_id: replace(e, safe=False) if e.episode_id in noncontact_failures else e
+                    for e in candidate}
+        entry = replace(entry, vs_b0=tree_promotion._compare({e.episode_id: e for e in b0}, credited))
+    return entry
 
 
 class DiscoverPanel:
@@ -181,11 +194,14 @@ class DiscoverPanel:
         self.reference = self._load(args.b0_b5_shard, {"B0", "B5"})
         self.b0 = []
         self.b5 = set()
+        self.noncontact_failures = set()
         for key, pair in sorted(self.reference.items()):
             base = pair["B0"]
+            # _load verified execution and tracking even for timeouts and lane exits.
             self.b0.append(tree_promotion.DevEpisodeOutcome(
-                _name(key), base["family_uid"], key[1], base["safe"],
-                verified=base["safe"] or base["rescue_eligible"]))
+                _name(key), base["family_uid"], key[1], base["safe"], verified=True))
+            if not base["safe"] and not base["rescue_eligible"]:
+                self.noncontact_failures.add(_name(key))
             if not pair["B5"]["coupling"].coupled_through_divergence:
                 raise ValueError("uncoupled frozen B5 reference")
             if matrix._paired_outcome(key, pair, "B5").b5_rescued:
@@ -253,9 +269,11 @@ class DiscoverPanel:
                 if index is not None:
                     anchors[key] = decisions[:index + 1]
 
-        panels, _, _, failures = matrix._load_panels([path], on_row=observe)
+        panels, seals, _, failures = matrix._load_panels([path], on_row=observe)
         if failures or any(set(panels.get(k, {})) != arms for k in self.keys):
             raise ValueError("incomplete Discover matrix")
+        if support is not None:
+            self.policy_digest = seals[ARM].digest()
         return {key: panels[key] for key in sorted(self.keys)}
 
     def run(self, stem, tree_path, *, support=None, requests=None):
@@ -284,7 +302,11 @@ class DiscoverPanel:
     def probe(self, stem, tree, tree_path):
         samples = []
         shard = self.run(stem + "_probe", tree_path)
-        self._load(shard, {ARM}, tree=tree, samples=samples)
+        trials = self._load(shard, {ARM}, tree=tree, samples=samples)
+        for key, panel in trials.items():
+            coupling = matrix._couple(self.reference[key]["B0"], panel[ARM])
+            if not coupling.coupled_through_divergence:
+                raise ValueError(f"uncoupled Discover probe: {key}")
         return _fit_support(tree, samples, self.towns, self.version)
 
     def evaluate(self, stem, tree, tree_path, support, *, collect_anchors=False):
@@ -316,8 +338,9 @@ class DiscoverPanel:
         return outcomes, requests, skipped
 
     def gate(self, parent, candidate, support_ok):
-        return tree_promotion.evaluate_dev_promotion(
-            parent, candidate, self.b0, b5_rescue_ids=self.b5, support_ok=support_ok,
+        return _dev_gate(
+            parent, candidate, self.b0, b5=self.b5, noncontact_failures=self.noncontact_failures,
+            support_ok=support_ok,
             panel_complete=len(parent) == len(candidate) == len(self.keys))
 
     def diagnose(self, k, tree_path, support, parent, requests):
@@ -407,11 +430,18 @@ class DiscoverPanel:
                          records=[asdict(outcomes[p]) for p in policies])
             groups[entry["group_key"][1]].append(entry)
             evidence.append(entry)
-        diagnoses = [_diagnose_group(path, rows, self.version) for path, rows in sorted(groups.items())]
+        ancestors = _ancestor_features_by_leaf(compiled)
+        diagnoses = [_diagnose_group(path, rows, self.version, ancestors)
+                     for path, rows in sorted(groups.items())]
         return diagnoses, evidence
 
 
-def _diagnose_group(path, evidence, version):
+def _ancestor_features_by_leaf(compiled):
+    return {path: {row[2] for row in compiled.bytecode if row[0] == "P" and path.startswith(row[1])}
+            for path in compiled.leaf_paths}
+
+
+def _diagnose_group(path, evidence, version, ancestor_features_by_leaf=None):
     """Rebuild the same typed, prefix-bound worlds at diagnosis and proposal time."""
     worlds = []
     for row in evidence:
@@ -430,18 +460,19 @@ def _diagnose_group(path, evidence, version):
         snapshot = row.get("snapshot")
         worlds.append(world.to_revision_world(
             features=snapshot, twin_id=canonical_digest([world.prefix_digest, snapshot])))
-    return tree_revision.diagnose_leaf_residuals(path, worlds, library_version=version)
+    return tree_revision.diagnose_leaf_residuals(
+        path, worlds, library_version=version, ancestor_features_by_leaf=ancestor_features_by_leaf)
 
 
-def _measured_patch(payload, witness, worlds, version):
+def _measured_patch(parent, witness, worlds, version):
     """Choose a measured replacement, or minimize worst regret on each side of a split."""
-    patch = dict(schema="tree-patch/1", parent=payload["parent"], target=witness.leaf_path,
+    patch = dict(schema="tree-patch/1", parent=parent, target=witness.leaf_path,
                  evidence=witness.evidence_digest)
     if version == "v2":
         patch["library_version"] = version
     if witness.replacement_policy:
         return dict(patch, op="REPLACE", action=bank.continuation_action(witness.replacement_policy, version))
-    test = payload["witnesses"][0]["test"]
+    test = tree_proposer._witness(witness)["test"]
 
     def best(side):
         rows = [w["records"] for w in worlds if (w["snapshot"][test["feature"]] >= test["ge"]) == side]
@@ -462,12 +493,12 @@ def _measured_patch(payload, witness, worlds, version):
 class _MeasuredBackend:
     """Keep the measured actions local and use the native Scheme A validator."""
 
-    def bind(self, witness, worlds, version):
-        self.witness, self.worlds, self.version = witness, worlds, version
+    def bind(self, parent, witness, worlds, version):
+        self.patch = _measured_patch(parent, witness, worlds, version)
+        return canonical_digest(self.patch)
 
     def __call__(self, prompt):
-        payload = json.loads(prompt.splitlines()[-1])
-        return json.dumps(_measured_patch(payload, self.witness, self.worlds, self.version))
+        return json.dumps(self.patch)
 
 
 def _proposer(args):
@@ -486,27 +517,40 @@ def _propose(proposer, tree, diagnoses, evidence, version):
     if not witnesses:
         return None
     compiled = compile_tree(tree, library_version=version, allow_priority=False)
-    for i in range(proposer.budget.max_candidates_per_slot):
-        if proposer.exhausted:
+    ancestors = _ancestor_features_by_leaf(compiled)
+    measured = isinstance(proposer.llm_callable, _MeasuredBackend)
+    rejected = set()
+    limit = proposer.budget.max_candidates_per_slot
+    for i in range(len(witnesses) if measured else limit):
+        if proposer.exhausted or len(rejected) >= limit:
             break
         witness = witnesses[i % len(witnesses)]
         path = witness.leaf_path
         bound = [w for w in evidence if w["group_key"] == (compiled.tree_sha256, path)]
         if (path not in compiled.leaf_paths or not bound
                 or set(witness.witness_world_ids) != {w["world_id"] for w in bound}
-                or _diagnose_group(path, bound, version) != witness):
+                or _diagnose_group(path, bound, version, ancestors) != witness):
             raise ValueError("unbound residual witness")
         # Authorize exactly the diagnosis digest. Retain the complete local
         # evidence binding in the ledger without sending outcomes to the model.
         digest = canonical_digest(dict(witness=_json(witness), evidence=bound))
-        if isinstance(proposer.llm_callable, _MeasuredBackend):
-            proposer.llm_callable.bind(witness, bound, version)
+        if measured:
+            patch_digest = proposer.llm_callable.bind(compiled.tree_sha256, witness, bound, version)
+            if patch_digest in rejected:
+                continue
         proposal = proposer.propose(tree, allowed_evidence={witness.evidence_digest},
                                     witnesses=[witness], library_version=version)
         proposer.provenance[-1]["bound_evidence_sha256"] = digest
         if proposal is not None:
             compile_tree(proposal, library_version=version, allow_priority=False)
             return proposal
+        if measured:
+            rejected.add(patch_digest)
+    # Scheme A normally closes a slot on acceptance or after its last retry.
+    # Close a partially used deterministic slot without charging duplicate edits.
+    if measured and proposer._attempt:
+        proposer._slots += 1
+        proposer._attempt = 0
     return None
 
 
@@ -557,6 +601,9 @@ def run_loop(args):
             ledger.update(candidate_sha256=tree_digest(candidate), candidate=trial,
                           promotion=_ledger(verdict), status=verdict.status.value)
             if verdict.status == tree_promotion.PromotionStatus.ADMITTED_FOR_DEV:
+                # Bind the guarded worker seal and the inputs needed to replay admission.
+                ledger.update(policy_digest=panel.policy_digest, b0=panel.b0,
+                              noncontact_failures=panel.noncontact_failures)
                 tree, support = candidate, fitted
                 score = verdict.safety_score()
         tree_path = _write(panel.out / f"T_{k + 1}.json", tree)

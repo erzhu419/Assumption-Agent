@@ -138,8 +138,8 @@ def _twin_id(w):
     return getattr(w, "twin_id", None) or getattr(w.group_key, "twin_id", None)
 
 
-def _observables(rows):
-    """Drop unavailable tests and any test that separates a known twin pair."""
+def _observables(rows, forbidden_features=()):
+    """Drop unavailable tests, repeated features and tests separating known twins."""
     vectors = [getattr(w, "features", None) for w in rows]
     if all(v is None for v in vectors):
         tests = [w.predicates for w in rows]
@@ -147,6 +147,7 @@ def _observables(rows):
         tests = [{f"{k}>={cut}": x >= cut for k, x in (v or {}).items() for cut in CUTS[k]}
                  for v in vectors]
     common = set.intersection(*(set(values) for values in tests))
+    common = {p for p in common if p.partition(">=")[0] not in forbidden_features}
     twins = {}
     for w, values in zip(rows, tests):
         twin = _twin_id(w)
@@ -196,6 +197,7 @@ def diagnose_leaf_residuals(
     epsilon: float = 0.0,
     library_version: str | None = None,
     policy_universe: frozenset[str] | None = None,
+    ancestor_features_by_leaf: Mapping[str, Set[str]] | None = None,
 ) -> ResidualDiagnosis:
     """Diagnose a frozen group, leaving unsupported conclusions unclassified.
 
@@ -205,6 +207,7 @@ def diagnose_leaf_residuals(
     ContinuationWorld.target_loss. A replacement must improve at least one
     target and worsen none. v2_feasible_worlds contains the IDs with verified
     pure-lateral feasibility in V2. All V1 failures need coverage to resolve D.
+    Ancestor tests exclude every cut on that feature from Class B ranking.
     """
     if not isinstance(leaf_path, str) or len(leaf_path) > 3 or set(leaf_path) - {"0", "1"}:
         raise ValueError("expected a binary leaf path of depth at most three")
@@ -238,7 +241,8 @@ def diagnose_leaf_residuals(
         return diagnosis(ResidualClass.CLASS_C_INFO_LIMIT, witness)
 
     if conflict.joint_conflict:
-        splits = rank_predicate_splits(_observables(rows))
+        forbidden = (ancestor_features_by_leaf or {}).get(leaf_path, ())
+        splits = rank_predicate_splits(_observables(rows, forbidden))
         if splits and splits[0].gain > 0:
             return diagnosis(ResidualClass.CLASS_B_SPLIT, conflict.witness_world_ids,
                              best_split=splits[0])

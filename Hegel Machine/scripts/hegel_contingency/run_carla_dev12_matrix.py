@@ -1079,12 +1079,12 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     route_points = samples("route")
     empty_ray_origin = (0., 0.)
     key = (root["town"], root.get("corridor_uid", root.get("root_id")))
-    if hasattr(world, "get_spectator") and route_points:
+    if route_points:
         ax, ay, az = route_points[len(route_points) // 2]
         sx, sy, sz = route_points[0]
         ex, ey, ez = route_points[-1]
-        spec = world.get_spectator()
-        need_move = True
+        spec = world.get_spectator() if hasattr(world, "get_spectator") else None
+        need_move = spec is not None
         if hasattr(spec, "get_location"):
             sloc = spec.get_location()
             if (all(isinstance(getattr(sloc, k, None), (int, float)) for k in ("x", "y"))
@@ -1104,19 +1104,27 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
             if hasattr(world, "wait_for_tick"):
                 for _ in range(5):
                     world.wait_for_tick()
-                if hasattr(world, "ground_projection"):
-                    mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
-                    start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
-                    end_loc = api.Location(x=float(ex), y=float(ey), z=float(ez) + 2.)
-                    for _ in range(240):
-                        if (world.ground_projection(mid_loc, 10.) is not None
-                                and world.ground_projection(start_loc, 10.) is not None
-                                and world.ground_projection(end_loc, 10.) is not None):
-                            break
-                        world.wait_for_tick()
-                        time.sleep(.1)
-                    for _ in range(5):
-                        world.wait_for_tick()
+        # Streaming can lag even when the spectator is already in place.
+        if hasattr(world, "ground_projection") and hasattr(world, "wait_for_tick"):
+            mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
+            start_loc = api.Location(x=float(sx), y=float(sy), z=float(sz) + 2.)
+            end_loc = api.Location(x=float(ex), y=float(ey), z=float(ez) + 2.)
+            pos = 9. + run["start_m"] / 5.
+            idx = min(int(pos), len(route_points) - 1)
+            a, b = route_points[idx], route_points[min(idx + 1, len(route_points) - 1)]
+            x, y, z = (u + (pos - idx) * (v - u) for u, v in zip(a, b))
+            ego_loc = api.Location(x=x, y=y, z=z + 2.)
+            for _ in range(240):
+                ground_ready = all(world.ground_projection(loc, 10.) is not None
+                                   for loc in (mid_loc, start_loc, end_loc, ego_loc))
+                if ground_ready:
+                    break
+                world.wait_for_tick()
+                time.sleep(.1)
+            fixtures.check(ground_ready, "largemap corridor ground_projection not ready")
+            if need_move:
+                for _ in range(5):
+                    world.wait_for_tick()
         empty_ray_origin = fixtures.detect_largemap_ray_origin_at_point(
             api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
     # Depth proof on the empty map before spawning actors. Episode.sight retains
@@ -1459,7 +1467,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                 timeline["rear_stop_frame"] = e.frame
             speed_err = abs(rear_target - measured)
             pre_err = abs(fixtures.F08_REAR_SPEED - measured)
-            rear_samples.append((e.frame, speed_err, cruising, pre_err))
+            rear_samples.append((e.frame, speed_err, cruising, pre_err, measured_drop))
             timeline["rear_speed_error_mps"] = max(timeline["rear_speed_error_mps"], speed_err)
         if elapsed is not None:
             executed = executed or (fixtures.speed(actor) < 8. if m == "lead_hard_brake"
@@ -1509,6 +1517,9 @@ def _finalize_rear_tracking(run, metrics, regime, rear_samples):
     timeline["rear_collision_frame"] = first_coll
     timeline["rear_speed_error_mps"] = max((s[1] for s in pre), default=0.)
     timeline["rear_prebrake_error_mps"] = max((s[3] for s in pre if s[2]), default=0.)
+    if len(rear_samples[0]) == 5:
+        # A drop measured on the impact frame would backdate onset by one tick.
+        timeline["rear_brake_frame"] = next((s[0] - 1 for s in pre if s[4]), None)
     tracking = _follower_tracking_ok(regime, timeline)
     metrics["follower_tracking_ok"] = tracking
     if not tracking:

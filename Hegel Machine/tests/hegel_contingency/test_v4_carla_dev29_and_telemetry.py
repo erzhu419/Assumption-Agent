@@ -27,6 +27,7 @@ SPEC = importlib.util.spec_from_file_location("matrix", SCRIPT)
 matrix = importlib.util.module_from_spec(SPEC)
 with patch.object(sys, "path", sys.path.copy()):
     SPEC.loader.exec_module(matrix)
+    import evaluate_v4_engineering_screen as screen
 
 
 def official_xmls(y=-1000.):
@@ -363,9 +364,9 @@ class ContinuationTests(unittest.TestCase):
 
 
 class RolloutTests(unittest.TestCase):
-    def simulate(self, cohort, timing="exogenous", *, seconds=3.5):
-        # The ego sends a one-tick pulse at tick 8. On the next observation
-        # the speed is slightly lower and the recorded brake is released.
+    def simulate(self, cohort, timing="exogenous", *, seconds=3.5, impact_frame=None):
+        # Unless testing impact alone, ego sends a one-tick pulse at tick 8.
+        pulse = 8 if impact_frame is None else None
         rear = SimpleNamespace(id=4, speed=14.)
         targets = []
         van, actor = SimpleNamespace(id=2), SimpleNamespace(id=3)
@@ -373,14 +374,16 @@ class RolloutTests(unittest.TestCase):
         e = SimpleNamespace(frame=0, ego=object(), path=[], run=run, sign=1,
                             actors={"rear": rear}, gap=lambda _: 18.,
                             position=lambda a: (e.frame * .65, 0.))
-        e.observe = lambda: (dict(ego=dict(accel_mps2=0., speed_mps=12.97 if e.frame == 9 else 13.)),
+        e.observe = lambda: (dict(ego=dict(accel_mps2=0., speed_mps=12.97 if e.frame - 1 == pulse else 13.)),
                              {van.id, rear.id})
 
         def drive(step, target_velocities):
             rear.speed = target_velocities[-1][1]
             targets.append(rear.speed)
-            brake = .1 if e.frame == 8 else 0.
+            brake = .1 if e.frame == pulse else 0.
             e.frame += 1
+            if e.frame == impact_frame:
+                rear.speed -= 4.
             return dict(u_applied=control(brake))
 
         e.drive = drive
@@ -390,9 +393,24 @@ class RolloutTests(unittest.TestCase):
                 patch.object(matrix.fixtures, "speed", side_effect=lambda a: a.speed):
             result = matrix._rollout(e, dict(mechanism="occ_ped_dart"), "E_R", timing,
                                      follower_cohort=cohort, prehistory_s=seconds)
-        self.assertTrue(result["completed"])
+        if impact_frame is not None:
+            self.assertFalse(result["follower_tracking_ok"])
+            self.assertEqual(run["timeline"]["rear_brake_frame"], impact_frame - 1)
+            run.update(actors={"rear": rear.id}, collisions=[dict(frame=impact_frame, other_actor_id=rear.id)])
+            matrix._finalize_rear_tracking(run, result, "E_R", e._rear_samples)
+            self.assertFalse(matrix._is_safe(result, run["collisions"]))
+        else:
+            self.assertTrue(result["completed"])
         self.assertTrue(result["follower_tracking_ok"])
         return run["timeline"], targets
+
+    def test_impact_speed_drop_is_not_rear_braking(self):
+        for cohort in ("irreversible_legacy", "nonresponsive"):
+            with self.subTest(cohort=cohort):
+                timeline, targets = self.simulate(cohort, impact_frame=110)
+                self.assertEqual(set(targets), {14.})
+                self.assertEqual(timeline["rear_collision_frame"], 110)
+                self.assertIsNone(timeline["rear_brake_frame"])
 
     def test_true_prehistory_and_micro_pulse_placebo(self):
         for timing in ("exogenous", "native"):
@@ -473,6 +491,37 @@ def logged_tick(arm):
 
 
 class PhysXT0Tests(unittest.TestCase):
+    def test_stationary_spectator_requires_ground_at_interpolated_spawn(self):
+        root = design(1)["corridors"][0]
+        api = SimpleNamespace(Location=SimpleNamespace, Rotation=SimpleNamespace, Transform=Mock())
+        for delay in (0, 2, 240):
+            with self.subTest(delay=delay), patch.object(matrix.time, "sleep") as sleep, \
+                    patch.object(matrix, "_Episode") as episode, \
+                    patch.object(matrix.fixtures, "verify_corridor_transparent_triggers", return_value=[]):
+                world = Mock()
+                world.get_actors.return_value = []
+                world.get_settings.side_effect = lambda: SimpleNamespace(synchronous_mode=False)
+                spec = world.get_spectator.return_value
+                spec.get_location.return_value = SimpleNamespace(x=90., y=0.)
+                # Ten extension points minus 3.5 s at 13 m/s puts ego at x=49.5.
+                world.ground_projection.side_effect = lambda loc, _: (
+                    None if loc.x == 49.5 and world.wait_for_tick.call_count < delay else object())
+                run = dict(seed=419, prehistory_s=3.5)
+                context = matrix._episode(api, Mock(), world, Mock(), root, run)
+                if delay == 240:
+                    with self.assertRaisesRegex(AssertionError, "largemap corridor ground_projection not ready"):
+                        with context:
+                            self.fail("spawned before ground became ready")
+                    episode.assert_not_called()
+                else:
+                    with context:
+                        episode.return_value.spawn.assert_called_once_with("ego", matrix.fixtures.SEDAN, 4.5)
+                spec.set_transform.assert_not_called()
+                self.assertEqual([call.args[0].x for call in world.ground_projection.call_args_list[:4]],
+                                 [90., 0., 175., 49.5])
+                self.assertEqual(world.wait_for_tick.call_count, delay)
+                self.assertEqual(sleep.call_count, delay)
+
     @staticmethod
     def step(tick=0, offset=0.):
         seed = logged_tick("B0")["observation"]
@@ -1111,6 +1160,60 @@ class OnlineLoopTests(unittest.TestCase):
         with patch.object(sys, "path", sys.path.copy()):
             spec.loader.exec_module(cls.loop)
 
+    def test_pass_anchor_waits_for_active_support(self):
+        receipt = dict(history_ready=True, route_status="PASS", j_base=0., phase="BASE",
+                       emergency_active=False, snapshot=dict.fromkeys(self.loop.DIMENSIONS, 0))
+        ticks = [dict(receipt=dict(receipt, leaf_support_state=s)) for s in ("OUT", "ACTIVE")]
+        self.assertEqual(self.loop._choose_anchor(ticks), 1)
+        self.assertIsNone(self.loop._choose_anchor([dict(receipt=receipt)]))
+
+    def test_uncoupled_probe_never_fits_support(self):
+        from hegel_contingency.contracts import Command, Observation, Packet
+        from hegel_contingency.receipts import CommandReceipt, TickReceipt
+
+        def tick(i, digest="a", brake=0.):
+            ns = i * 50_000_000
+            obs = Observation(ns, (Packet("speed", ns, ns, digest * 64),))
+            u = Command(**control(brake))
+            return TickReceipt(obs, CommandReceipt.create(u, u, u, u, "base", "ACTIVE"), "c" * 64)
+
+        loop = self.loop
+        key = ("1", "E", "exogenous")
+        panel = object.__new__(loop.DiscoverPanel)
+        panel.reference = {key: {"B0": dict(trace=[tick(0), tick(1), tick(2)])}}
+        trial = dict(trace=[tick(0), tick(1, "b"), tick(2, brake=.5)])
+        with patch.object(panel, "run"), patch.object(panel, "_load", return_value={key: {loop.ARM: trial}}), \
+                patch.object(loop, "_fit_support") as fit:
+            with self.assertRaisesRegex(ValueError, "uncoupled Discover probe"):
+                panel.probe("T_0", {}, None)
+            fit.assert_not_called()
+
+    def test_verified_noncontact_b0_failure_gets_no_rescue_credit(self):
+        from dataclasses import replace
+        from hegel_contingency.receipts import EpisodeCouplingOutcome
+
+        loop = self.loop
+        manifest = design(1)
+        root = matrix._partition_roots(manifest, "discover")[0]
+        coupled = EpisodeCouplingOutcome(True, True, 1, None, "applied_divergence")
+        reference = {}
+        for regime in loop.REGIMES:
+            base = dict(safe=regime != "E", family_uid=root["family_uid"], contacts=set(), rescue_eligible=False)
+            reference[str(root["root_id"]), regime, "exogenous"] = dict(
+                B0=base, B5=dict(safe=True, contacts=set(), coupling=coupled))
+        args = SimpleNamespace(library_version="v2", out_dir=None, manifest_v2=None,
+                               official_xmls=None, roots="0", b0_b5_shard=SCRIPT)
+        with patch.object(dev, "load_manifest_v2", return_value=manifest), \
+                patch.object(loop.DiscoverPanel, "_load", return_value=reference):
+            panel = loop.DiscoverPanel(args)
+        self.assertTrue(all(e.verified for e in panel.b0))
+        self.assertFalse(panel.b5)
+        entry = panel.gate(panel.b0, [replace(e, safe=True) for e in panel.b0], True)
+        self.assertTrue(entry.panel_complete)
+        self.assertNotIn("incomplete_panel", entry.failed_gates)
+        self.assertFalse(entry.vs_b0.wins)
+        self.assertEqual(entry.d_e, 0.)
+
     def test_support_counts_physical_families_and_requires_distinct_towns(self):
         from hegel_contingency.guard import SupportSample
         from hegel_contingency.tree_schema import EMPTY_TREE
@@ -1124,6 +1227,50 @@ class OnlineLoopTests(unittest.TestCase):
         towns["0"] = "Town12"
         self.assertEqual(leaf()["status"], "ACTIVE_ELIGIBLE")
         self.assertEqual(leaf()["n_independent_roots"], 4)
+
+    def test_class_b_skips_ancestor_feature_before_ranking(self):
+        loop = self.loop
+        tree = dict(schema="hegel-tree/1", library_version="v2", root=dict(
+            test=dict(feature="overlap_bp", ge=1000), no=dict(leaf=dict(mode="PASS")),
+            yes=dict(leaf=dict(mode="PASS"))))
+        compiled = loop.compile_tree(tree)
+        evidence = []
+        for i, feasible in enumerate(("PASS", "FIRM_ZERO_EARLY")):
+            name = str(i)
+            records = [bank.ContinuationRecord(name, name, 0, "a" * 64, p, bank.FEASIBLE, 0., True)
+                       if p == feasible else bank.ContinuationRecord(name, name, 0, "a" * 64, p, bank.INFEASIBLE)
+                       for p in bank.CONTINUATION_BANK_V2]
+            evidence.append(dict(group_key=(compiled.tree_sha256, "1"), library_version="v2",
+                                 partition="discover", regime="E", world_id=name, current_loss=1.,
+                                 snapshot=dict(overlap_bp=2000 + 1000 * i, rear_ref_mm=1000 * i),
+                                 records=list(map(vars, records))))
+        unfiltered = loop._diagnose_group("1", evidence, "v2")
+        self.assertEqual(unfiltered.best_split.predicate, "overlap_bp>=3000")
+        diagnosis = loop._diagnose_group("1", evidence, "v2", loop._ancestor_features_by_leaf(compiled))
+        self.assertEqual(diagnosis.best_split.predicate, "rear_ref_mm>=1000")
+        proposer = loop._proposer(SimpleNamespace(rounds=1, proposer_backend="deterministic"))
+        candidate = loop._propose(proposer, tree, [diagnosis], evidence, "v2")
+        self.assertEqual(candidate["root"]["yes"]["test"], dict(feature="rear_ref_mm", ge=1000))
+        self.assertEqual(loop.compile_tree(candidate).leaf_paths, ("0", "10", "11"))
+
+    def test_rejected_deterministic_patch_is_charged_once_per_slot(self):
+        from hegel_contingency.tree_schema import EMPTY_TREE
+
+        loop = self.loop
+        records = [bank.ContinuationRecord("w", "r", 0, "a" * 64, p, bank.FEASIBLE,
+                                           float(p != "PASS"), p == "PASS")
+                   for p in bank.CONTINUATION_BANK_V1]
+        evidence = [dict(group_key=(loop.tree_digest(EMPTY_TREE), ""), partition="discover",
+                         regime="E", library_version="v1", world_id="w", current_loss=1.,
+                         records=list(map(vars, records)))]
+        witness = loop._diagnose_group("", evidence, "v1")
+        self.assertEqual(witness.replacement_policy, "PASS")  # Unchanged leaf, rejected by the compiler.
+        proposer = loop._proposer(SimpleNamespace(rounds=2, proposer_backend="deterministic"))
+        for _ in range(2):
+            self.assertIsNone(loop._propose(proposer, EMPTY_TREE, [witness, witness], evidence, "v1"))
+        self.assertEqual([(p["round"], p["attempt"], p["validation_status"]) for p in proposer.provenance],
+                         [(1, 1, "REJECTED"), (2, 1, "REJECTED")])
+        self.assertTrue(proposer.exhausted)
 
     def test_split_uses_measured_actions_and_only_authorized_witnesses(self):
         from hegel_contingency.tree_schema import EMPTY_TREE, tree_digest
@@ -1288,6 +1435,9 @@ class OnlineLoopTests(unittest.TestCase):
             self.assertEqual(result["rounds"][0]["status"], "ADMITTED_FOR_DEV")
             self.assertEqual(result["rounds"][1]["status"], "NO_ADMISSIBLE_PROPOSAL")
             self.assertEqual(result["b5_rescue_ids"], ["0/E/exogenous"])
+            _, admitted, digest = screen._admission(out, data)
+            self.assertEqual(admitted.status.value, "ADMITTED_FOR_DEV")
+            self.assertEqual(digest, json.loads((out / "round_0.json").read_bytes())["policy_digest"])
             self.assertEqual((out / "T_1.json").read_bytes(), (out / "T_2.json").read_bytes())
             self.assertEqual(json.loads((out / "T_1.json").read_bytes())["root"]["leaf"]["dv"], "ZERO")
             self.assertGreater(result["AULC"], result["V_k"][0])
@@ -1365,10 +1515,157 @@ class OnlineLoopTests(unittest.TestCase):
         self.assertTrue(metrics["follower_tracking_ok"])
         self.assertEqual(run["timeline"]["rear_collision_frame"], 160)
         self.assertAlmostEqual(run["timeline"]["rear_speed_error_mps"], 0.12)
+        measured = [s + (s[0] >= 159,) for s in samples]
+        matrix._finalize_rear_tracking(run, metrics, "E_R", measured)
+        self.assertEqual(tl["rear_brake_frame"], 158)
+        self.assertTrue(metrics["follower_tracking_ok"])
         # Pre-impact follower malfunction MUST still fail tracking.
         bad_samples = [(120, 0.02, True, 0.02), (158, 1.25, False, 1.2), (160, 4.8, False, 6.0)]
         matrix._finalize_rear_tracking(run, metrics, "E_R", bad_samples)
         self.assertFalse(metrics["follower_tracking_ok"])
+
+
+class EngineeringScreenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from dataclasses import replace
+        from hegel_contingency.tree_schema import EMPTY_TREE
+        from hegel_contingency.tree_promotion import DevEpisodeOutcome, evaluate_dev_promotion
+
+        loop = screen.loop
+        tmp = TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.folder = Path(tmp.name)
+        cls.data = design()
+        cls.manifest = cls.folder / "manifest.json"
+        dev.save_manifest_v2(cls.manifest, cls.data)
+        cls.xmls = [cls.folder / name for name in ("routes.xml", "val.xml")]
+        for path, xml in zip(cls.xmls, official_xmls()):
+            path.write_text(xml.read())
+        tree = dict(EMPTY_TREE, library_version="v2")
+        tree_path = loop._write(cls.folder / "T_1.json", tree)
+        support = loop._write(cls.folder / "leaf_support_1.json", loop._fit_support(tree, [], {}, "v2"))
+        args = SimpleNamespace(tree_json=tree_path, leaf_support_json=support, library_version="v2",
+                               rear_mode="hard_stop_legacy", clean_projection=False, prior_model_json=None)
+        versions = dict(client="0.9.15", server="0.9.15")
+        cls.runs, cls.seals = {}, {}
+        ego = logged_tick("B0")["observation"]["ego"]
+        for arm in ("B0", "B5", loop.ARM):
+            config = matrix._policy_config(args, arm)
+            cls.seals[arm] = matrix.policy_seal(arm, config)
+            worker = matrix._tree_worker() if arm == loop.ARM else UnifiedPolicyWorkerServer()
+            ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="screen"))
+            ticks = []
+            for i in range(70 + 87):
+                step = make_step(i * 50_000_000, ego, [], [], [], [[10., 0.]], [])
+                offer = worker.handle(step)
+                applied = control(.5 if arm != "B0" and i == 0 else 0.)
+                receipt = worker.handle(dict(cmd="feedback", applied=applied))
+                ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
+            cls.runs[arm] = dict(ack, config=config, actors=dict(van=7), versions=versions,
+                                 source_manifest_digest=cls.data["sha256"], prehistory_s=3.5,
+                                 follower_cohort="irreversible_legacy", decisions=ticks)
+
+        seal = cls.seals[loop.ARM]
+        cls.digest = matrix._recorded_seal(loop.ARM, cls.runs[loop.ARM], seal).digest()
+        root = matrix._partition_roots(cls.data, "discover")[0]
+        b0 = [DevEpisodeOutcome(f"{root['root_id']}/{r}/exogenous", root["family_uid"], r, r != "E")
+              for r in loop.REGIMES]
+        candidate = [replace(e, safe=True) for e in b0]
+        entry = evaluate_dev_promotion(b0, candidate, b0, b5_rescue_ids={b0[0].episode_id},
+                                       support_ok=True, panel_complete=True)
+        row = dict(round=0, status=entry.status.value, policy_digest=cls.digest,
+                   tree_sha256=loop.tree_digest(tree), candidate_sha256=loop.tree_digest(tree),
+                   support_sha256=loop._digest(support), promotion=loop._ledger(entry),
+                   b0=b0, noncontact_failures=[], incumbent=b0, candidate=candidate)
+        path = loop._write(cls.folder / "round_0.json", row)
+        cls.ledger = dict(partition="discover", regimes=loop.REGIMES, timing="exogenous", library_version="v2",
+                          code_commit=seal["code_commit"], sources_sha256=loop.canonical_digest(seal["sources"]),
+                          follower_cohort="irreversible_legacy", carla_versions=versions,
+                          manifest_sha256=cls.data["sha256"], b5_rescue_ids=[b0[0].episode_id],
+                          tree_sha256=row["tree_sha256"], leaf_support_sha256=row["support_sha256"],
+                          rounds=[dict(round=0, file=path.name, status=row["status"], sha256=loop._digest(path))])
+        loop._write(cls.folder / "ledger.json", cls.ledger)
+
+    def rows(self, partition, *, short=False):
+        selection = partition == "selection"
+        regimes = screen.loop.REGIMES if selection else screen.REGIMES
+        arms = ("B0", screen.ARM) if selection else ("B0", "B5", screen.ARM)
+        for root in matrix._partition_roots(self.data, partition):
+            rid = root["root_id"]
+            for regime in regimes:
+                for arm in arms:
+                    hit = arm == "B0" and regime == "E"
+                    timeline = dict(rear_response_delay_s=matrix.REAR_DELAYS.get(regime), rear_speed_error_mps=0.,
+                                    rear_prebrake_error_mps=0., ego_brake_frame=None, rear_brake_frame=None)
+                    run = dict(self.runs[arm], seed=matrix.fixtures.SEED + rid, timeline=timeline,
+                               collisions=[dict(other_actor_id=7)] if hit else [])
+                    if short or regime not in ("N", "R"):
+                        run["decisions"] = run["decisions"][:1]
+                    metrics = dict(script_executed=True, completed=True, legal=True, timeout=False,
+                                   follower_tracking_ok=True)
+                    yield dict(root_id=rid, root=root, mechanism=root["mechanism"], arm=arm, regime=regime,
+                               timing="exogenous", status="PASS", safe=not hit, metrics=metrics, run=run,
+                               seal=self.seals[arm])
+
+    def test_complete_verified_shards_pass_screen(self):
+        argv = ["--discover-dir", str(self.folder), "--manifest-v2", str(self.manifest),
+                "--official-xmls", *map(str, self.xmls), "--selection-shard", "selection",
+                "--confirmation-shard", "unopened_confirmation"]
+        output = io.StringIO()
+        with patch.object(screen.matrix, "iter_jsonl", side_effect=lambda p: self.rows(p.name)), \
+                redirect_stdout(output):
+            self.assertEqual(screen.main(argv), 0)
+        self.assertEqual(json.loads(output.getvalue()), dict(status="PASSED_ENGINEERING_SCREEN",
+                         policy_digest=self.digest, selection_cells=64, confirmation_cells=240,
+                         missing_pairs=0, uncoupled_pairs=0))
+
+    def test_screen_rejects_missing_unbound_and_uncoupled_pairs(self):
+        def load(rows, digest):
+            with patch.object(screen.matrix, "iter_jsonl", return_value=rows):
+                screen._partition(["shard"], self.data, partition, self.ledger, digest)
+
+        for partition in ("selection", "unopened_confirmation"):
+            rows = list(self.rows(partition, short=True))
+            with self.subTest(partition=partition, case="missing"), self.assertRaisesRegex(ValueError, "incomplete"):
+                load(rows[:-1], self.digest)
+            with self.subTest(partition=partition, case="seal"), self.assertRaisesRegex(ValueError, "PolicySeal"):
+                load(rows, "0" * 64)
+            rows[0]["run"]["decisions"] = [logged_tick("B0")]
+            with self.subTest(partition=partition, case="prefix"), self.assertRaisesRegex(ValueError, "uncoupled"):
+                load(rows, self.digest)
+
+    def test_selection_exposes_losses_and_new_contacts_even_when_both_fail(self):
+        for safe, contacts in ((True, set()), (False, {"rear"})):
+            base = dict(family_uid="family", safe=safe, rescue_eligible=bool(contacts), contacts=contacts)
+            trial = dict(safe=False, contacts=set() if safe else {"van"})
+            rows, _, _ = screen._outcomes({("1", "E", "exogenous"): {"B0": base, "HEGEL_TREE": trial}})
+            self.assertTrue(rows[0].protected_harm)
+
+    def test_matched_budget_aulc_interpolates_and_preserves_vetoes(self):
+        curves = {"short": [(0, 0.), (1, 1.), (2, 1.), (4, 1.)],
+                  "long": [(0, 0.), (2, 0.), (6, 1.), (8, 1.)],
+                  "exact": [(0, 0.), (4, 1.), (6, 1.), (9, 1.)]}
+        report = screen.matched_budget_aulc(curves)
+        self.assertEqual((report["K"], report["B_common"]), (3, 4))
+        self.assertEqual(report["arms"]["long"], dict(final_budget=8, equal_k_aulc=.5, matched_budget_aulc=.125))
+        self.assertEqual(report["arms"]["exact"]["matched_budget_aulc"], .5)
+        self.assertEqual(report["arms"]["short"]["matched_budget_aulc"], .875)
+        argv = ["--compare-aulc-dirs"]
+        for arm, points in curves.items():
+            directory = self.folder / arm
+            directory.mkdir()
+            argv.append(str(directory))
+            budgets, scores = zip(*points)
+            screen.loop._write(directory / "ledger.json", dict(arm_name=arm, cumulative_rollouts=budgets, V_k=scores))
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(screen.main(argv), 0)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        curves["long"][-1] = (8, -float("inf"))
+        self.assertEqual(screen.matched_budget_aulc(curves)["arms"]["long"]["matched_budget_aulc"],
+                         -float("inf"))
+        with self.assertRaises(ValueError):
+            screen.matched_budget_aulc(dict(curves, short=curves["short"][:-1]))
 
 
 if __name__ == "__main__":
