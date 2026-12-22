@@ -53,6 +53,8 @@ PROTOCOL_PINS = {
         "fb8d57c3263c4ba84cb5909506511d2b32eaf505a018bb2d21c931c13170b6af",
     "docs/architecture/HEGEL_DUAL_STAGE1_K1_K3_SYNTHETIC_PROTOCOL_V1.md":
         "1b8c2ad94bacdbc5628cf6fd4f1f5a9f434c2a0ce000095c18829c96416217dc",
+    "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_A_V3_0.md":
+        "74f4bb00fc7997b7796f49b56ace38bb080c9d74061152b54d17f9a69616d55f",
 }
 
 
