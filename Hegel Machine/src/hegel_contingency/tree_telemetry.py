@@ -30,6 +30,12 @@ _DECISION_FIELDS = (
     "front_history_digest", "trace_digest", "guard_state", "command_guard_state", "trigger_activate",
     "trigger_reason", "selected_contract_id", "phase",
 )
+_WAIT_FIELDS = (
+    "wait_mode", "j_imm_full", "library_complete", "full_wait_utility", "masked_wait_utility",
+    "executable_wait_utility", "phantom_wait_gap", "best_wait_policy_id", "best_wait_contract_id",
+    "best_wait_delay_s", "best_wait_utility", "best_wait_allowed_by_leaf",
+    "best_immediate_masked_id", "best_immediate_masked_utility",
+)
 _OUTCOME_FIELDS = (
     "launch_frame", "first_los_frame", "ego_brake_frame", "rear_brake_frame", "rear_stop_frame",
     "prehistory_ready_frame", "min_rear_gap_m", "follower_cohort", "follower_tracking_ok",
@@ -167,6 +173,9 @@ def build_decision_sidecar(manifest, tick=None, tracker=None, *, b0_applied=None
                     decision_ns=ns, tick=ns // 50_000_000)
     for key in _DECISION_FIELDS:
         decision[key] = deepcopy(_first(key, receipt, tick))
+    for key in _WAIT_FIELDS:
+        if key in receipt or key in tick:
+            decision[key] = deepcopy(_first(key, receipt, tick))
     if "command_guard_state" not in receipt and "command_guard_state" not in tick:
         decision["command_guard_state"] = decision["guard_state"]
     if decision["history_ready"] is None and manifest.get("prehistory_s") is not None:
@@ -279,14 +288,20 @@ def bank_diagnostics(step, previous_step, receipt, *, config, is_anchor, prior_h
 
 
 class _ReferenceMotion(list):
-    """Keep the reference clock and applied prehistory commands with the samples."""
+    """Preserve list-of-pairs consumers and retain full applied motion for comparison."""
 
-    def __init__(self, decisions, prehistory_ticks):
-        super().__init__((ego["accel_mps2"], ego["speed_mps"]) for ego in
-                         (d["observation"]["ego"] for d in decisions))
+    def __init__(self, decisions, prehistory_ticks, completed):
+        egos = [d["observation"]["ego"] for d in decisions]
+        controls = [d.get("receipt", {}).get("u_applied") or {} for d in decisions]
+        self.accel_mps2 = [ego["accel_mps2"] for ego in egos]
+        self.speed_mps = [ego["speed_mps"] for ego in egos]
+        super().__init__(zip(self.accel_mps2, self.speed_mps))
+        self.brake = [u.get("brake") for u in controls]
+        self.steer = [u.get("steer") for u in controls]
+        self.lateral_offset_m = [ego.get("lateral_offset_m") for ego in egos]
+        self.ticks, self.dt, self.completed = len(self), DT, completed
         self.prehistory_ticks = prehistory_ticks
-        self.prehistory_controls = [d.get("receipt", {}).get("u_applied") or {}
-                                    for d in decisions[:prehistory_ticks]]
+        self.prehistory_controls = controls[:prehistory_ticks]
 
 
 def reference_motion(run):
@@ -294,7 +309,49 @@ def reference_motion(run):
     seconds = run.get("prehistory_s", 0.)
     if not isfinite(seconds) or seconds < 0.:
         raise ValueError("invalid prehistory_s")
-    return _ReferenceMotion(run.get("decisions", ()), ceil(seconds * HZ - 1e-9))
+    completed = _first("completed", run, run.get("metrics", {}), run.get("timeline", {}))
+    return _ReferenceMotion(run.get("decisions", ()), ceil(seconds * HZ - 1e-9), completed)
+
+
+def compute_full_horizon_burden(base_motion, trial_motion, *, v_ref=13.0):
+    """Compare all paired 20 Hz ticks. Only an explicit completion earns credit.
+
+    Jerk is the positive increase in mean absolute jerk over paired intervals.
+    The scalar includes only progress, brake and steering. It is independent of
+    the legacy fixed-horizon score used for formal admission.
+    """
+    if type(v_ref) not in (int, float) or not isfinite(v_ref) or v_ref <= 0:
+        raise ValueError("expected a positive finite reference speed")
+    base, trial = base_motion, trial_motion
+    if not all(isinstance(m, _ReferenceMotion) and m.dt == DT for m in (base, trial)):
+        raise ValueError("expected reference_motion traces on the same 20 Hz clock")
+    n = min(base.ticks, trial.ticks)
+    if not n:
+        raise ValueError("empty common motion horizon")
+    for m in (base, trial):
+        for series in (m.accel_mps2, m.speed_mps, m.brake, m.steer):
+            if any(type(x) not in (int, float) or not isfinite(x) for x in series[:n]):
+                raise ValueError("missing or invalid full-horizon motion or applied control")
+        if any(v < 0 for v in m.speed_mps[:n]) or any(
+                x is not None and (type(x) not in (int, float) or not isfinite(x))
+                for x in m.lateral_offset_m[:n]):
+            raise ValueError("invalid speed or lateral offset")
+
+    def mean_abs_jerk(m):
+        a = m.accel_mps2
+        return (fsum(abs(a[i] - a[i - 1]) for i in range(1, n)) / ((n - 1) * DT)
+                if n > 1 else 0.)
+
+    # dt / H is exactly 1 / n for each sample, including the entire approach.
+    progress = fsum(max(0., base.speed_mps[i] - trial.speed_mps[i]) for i in range(n)) / (n * v_ref)
+    brake = fsum(max(0., trial.brake[i] - base.brake[i]) for i in range(n)) / n
+    steer = fsum(abs(trial.steer[i] - base.steer[i]) for i in range(n)) / n
+    lateral = max((abs(x - y) for x, y in zip(base.lateral_offset_m, trial.lateral_offset_m)
+                   if x is not None and y is not None), default=0.)
+    return dict(C_progress=progress, C_brake=brake, C_steer=steer,
+                C_jerk=max(0., mean_abs_jerk(trial) - mean_abs_jerk(base)), C_lateral=lateral,
+                C_completion=0. if trial.completed is True else 1., horizon_seconds=n * DT,
+                full_horizon_scalar=progress + brake + steer)
 
 
 def _control_delta(base, trial, key, magnitude):

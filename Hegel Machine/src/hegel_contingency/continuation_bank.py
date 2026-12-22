@@ -3,6 +3,7 @@
 The evaluator can verify traces and assemble three-state tables on Python 3.8.
 Only projection to conflict analysis or tree revision needs Python 3.10.
 """
+from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from hmac import compare_digest
@@ -13,6 +14,7 @@ from types import MappingProxyType
 from typing import Callable, Hashable, Iterable, Mapping, Optional, Sequence, Tuple
 
 from .ipc_protocol import encode_msg, validate_feedback
+from .tree_telemetry import control_diverged
 
 
 CONTINUATION_BANK_V1 = (
@@ -61,6 +63,57 @@ def _check_digest(value, name):
 def _check_anchor(anchor_tick):
     if type(anchor_tick) is not int or anchor_tick < 0:
         raise ValueError("expected nonnegative integer anchor_tick")
+
+
+def summarize_continuation_execution(branch_trace: Sequence[Mapping], anchor_tick: int,
+                                     target_leaf: str, policy: str) -> dict:
+    """Attribute preparation to its owner even if routing changes after selection.
+
+    The trace starts at episode tick zero. Count an applied preparation only
+    when the target owns a selected contract and the actual command differs
+    from the same-tick base without an emergency override.
+    """
+    _check_anchor(anchor_tick)
+    if (anchor_tick >= len(branch_trace) or type(target_leaf) is not str
+            or policy not in CONTINUATION_BANK):
+        raise ValueError("expected a recorded anchor, target leaf and bank policy")
+    reasons = Counter()
+    feasible = passed = owned = applied = 0
+    first = None
+    at_anchor = False
+    for tick in range(anchor_tick, len(branch_trace)):
+        row = branch_trace[tick]
+        if not isinstance(row, Mapping) or row.get("tick", tick) != tick:
+            raise ValueError("invalid continuation tick")
+        receipt = row.get("receipt", row)
+        if not isinstance(receipt, Mapping):
+            raise ValueError("invalid continuation receipt")
+        reason = receipt.get("trigger_reason")
+        if reason is not None:
+            reasons[reason] += 1
+        if receipt.get("continuation_policy") not in (None, policy):
+            continue
+        if receipt.get("node_path", target_leaf) == target_leaf:
+            # Physical feasibility can later be overwritten by the monitor.
+            feasible += (receipt["j_imm"] is not None if "j_imm" in receipt
+                         else receipt.get("physically_feasible") is True)
+            passed += receipt.get("trigger_activate") is True
+        if (receipt.get("owner_leaf") != target_leaf or receipt.get("selected_contract_id") is None):
+            continue
+        owned += 1
+        if tick == anchor_tick:
+            at_anchor = True
+        actual, base = receipt.get("u_applied"), receipt.get("u_base")
+        if (receipt.get("emergency_active") is False and actual is not None and base is not None
+                and control_diverged(actual, base)):
+            applied += 1
+            if first is None:
+                first = tick
+    return dict(selected_at_anchor=at_anchor, ever_selected_by_target_leaf=bool(owned),
+                immediate_feasible_ticks=feasible, trigger_passed_ticks=passed,
+                owned_preparation_ticks=owned, applied_preparation_ticks=applied,
+                first_owned_divergence_tick=first, owner_applied_without_emergency=bool(applied),
+                trigger_reason_counts=dict(reasons))
 
 
 def _tick_digest(row, tick):

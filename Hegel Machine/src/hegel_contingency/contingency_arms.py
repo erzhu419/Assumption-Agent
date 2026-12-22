@@ -44,7 +44,7 @@ from .track_s import (
 )
 from .tree_identity import canonical_leaf_uid
 from .triggers import (
-    ARMS, TriggerInputs, TriggerThresholds, evaluate_action_consistent_trigger, evaluate_trigger,
+    ARMS, WAIT_MODES, TriggerInputs, TriggerThresholds, evaluate_action_consistent_trigger, evaluate_trigger,
 )
 
 
@@ -792,7 +792,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 "action_consistent", "rear_mode", "library_version", "clean_projection",
                 "require_full_history", "tree_json_path", "leaf_support", "leaf_support_path",
                 "discover_prior_probe", "allow_learned_residual", "monitor_version",
-                "conditional_recovery")
+                "conditional_recovery", "wait_mode")
         extra = {k: options.pop(k) for k in keys if k in options}
         return cls(arm, TrackSConfig(**options), **extra)
 
@@ -803,7 +803,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                  require_full_history: bool = False, tree_json_path: str | Path | None = None,
                  leaf_support_path: str | Path | None = None, leaf_support: dict | None = None,
                  discover_prior_probe: bool = False, allow_learned_residual: bool = False,
-                 monitor_version: str = "legacy_v0", conditional_recovery: bool | None = None):
+                 monitor_version: str = "legacy_v0", conditional_recovery: bool | None = None,
+                 wait_mode: str = "full_wait"):
         predictive = monitor_version == "predictive_v1"
         if conditional_recovery is None:
             # An explicit False permits the V4 ablation with only the shared monitor.
@@ -817,6 +818,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             raise ValueError("invalid arm or execution options")
         if action_consistent and arm not in ("G6", "HEGEL_TREE"):
             raise ValueError("action_consistent is only valid for G6 and HEGEL_TREE")
+        if wait_mode not in WAIT_MODES:
+            raise ValueError("invalid wait_mode")
         if tree_json_path is not None and arm != "HEGEL_TREE":
             raise ValueError("tree_json_path requires HEGEL_TREE")
         if arm != "HEGEL_TREE" and (leaf_support_path is not None or leaf_support is not None
@@ -837,6 +840,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.monitor_version = monitor_version
         self.conditional_recovery = conditional_recovery
         self.action_consistent = tree_arm or action_consistent
+        self.wait_mode = wait_mode
         self.rear_mode = "candidate_conditioned" if tree_arm or predictive or conditional_recovery else rear_mode
         self.clean_projection = tree_arm or clean_projection
         self.require_full_history = tree_arm or require_full_history or (predictive and arm == "B0_emg")
@@ -881,6 +885,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                             tree_file_sha256=self.tree.file_sha256 if self.tree else None)
         if tree_arm:
             settings.update(self.authority_settings(), allow_learned_residual=allow_learned_residual)
+        # Preserve the frozen settings digest for the original full-bank rule.
+        if wait_mode != "full_wait":
+            settings["wait_mode"] = wait_mode
         self.settings = settings
         self.settings_digest = canonical_digest(settings)
         self.active_region = self.previous = self.preparation = None
@@ -925,6 +932,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.monitor_record = self.continuation_mode = self.physically_feasible = None
         self.history_valid_count = 0
         self.j_base = self.j_imm = self.j_000 = self.j_025 = self.j_050 = self.w_wait_full = None
+        self.library_complete = self._wait_decision = None
         self.hard_stop_rear_gap_m = self.rear_margin_m = None
         self._immediate = {}
         self._front_raw = {}
@@ -949,10 +957,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             scene = replace(scene, rear=replace(scene.rear, prior_history=self._prior_rear_history))
         return scene
 
-    def telemetry(self):
+    def telemetry(self, *, causal_state=False):
         tree = (dict(leaf_uid=self.leaf_uid, authority_path=self.authority_path,
                      leaf_support_state=self.leaf_support_state, **self.authority_settings())
                 if self.arm == "HEGEL_TREE" else {})
+        # Replay compares the default policy's offer digest byte for byte.
+        # Publish its added diagnostics without changing its causal state.
+        if tree and (not causal_state or self.wait_mode != "full_wait"):
+            tree.update(wait_mode=self.wait_mode, library_complete=self.library_complete)
+            for key in ("j_imm_full", "full_wait_utility", "masked_wait_utility", "executable_wait_utility",
+                        "phantom_wait_gap", "best_wait_policy_id", "best_wait_contract_id",
+                        "best_wait_delay_s", "best_wait_utility", "best_wait_allowed_by_leaf",
+                        "best_immediate_masked_id", "best_immediate_masked_utility"):
+                tree[key] = getattr(self._wait_decision, key, None)
         return dict(tree_sha256=self.tree_sha256, node_path=self.node_path, owner_leaf=self.owner_leaf,
                     **tree,
                     route_status=self.route_status, mask=self.mask, trigger_status=self.trigger_status,
@@ -1099,6 +1116,17 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             thresholds = self.thresholds
             if arm == "HEGEL_TREE":
                 thresholds = self._route(obs, scene, best[0.] - self.j_050 if library.complete else None)
+            # Use only the presently authorized mask at each prospective delay.
+            # Keep full-bank diagnostics even on PASS and already-owned ticks.
+            policy_masks = None
+            if self.wait_mode == "policy_wait" and self.mask is not None:
+                policy_masks = {d: self.mask for d in pools if d > 0.}
+            decision = evaluate_action_consistent_trigger(
+                library, prior, mask=self.mask, thresholds=thresholds, guard_active=guard == "ACTIVE",
+                wait_mode=self.wait_mode, policy_wait_masks=policy_masks)
+            self.library_complete = library.complete
+            self._wait_decision = decision
+            if arm == "HEGEL_TREE":
                 if self.route_status != "REQUEST":
                     self.trigger_reason = "tree_" + self.route_status.lower()
                     return None
@@ -1108,8 +1136,6 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if not self.tree.ownership.can_start:
                     self.trigger_reason = "maneuver_owned"
                     return None
-            decision = evaluate_action_consistent_trigger(
-                library, prior, mask=self.mask, thresholds=thresholds, guard_active=guard == "ACTIVE")
             self.physically_feasible = decision.contract_id is not None
             self.j_imm = decision.u_imm
             self.vop_b0, self.vop_d = decision.vop_b0, decision.vop_d
@@ -1453,7 +1479,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             reason = "visible_emergency"
 
         if self.common_monitor:
-            state.update(telemetry=self.telemetry(), snapshot=self.snapshot, bound=self._bound,
+            state.update(telemetry=self.telemetry(causal_state=True), snapshot=self.snapshot, bound=self._bound,
                          occluder_sign=self._sign)
         state.update(features=features, region=self.active_region,
                      prior=self.front_prior_score, rear_min_gap_m=self.rear_min_gap_m, side_clear=side_ok,

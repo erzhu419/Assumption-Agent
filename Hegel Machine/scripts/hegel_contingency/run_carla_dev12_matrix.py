@@ -44,12 +44,25 @@ from hegel_contingency import continuation_bank as bank
 from hegel_contingency import dev_manifest_v2 as dev2
 from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
+from hegel_contingency.contact_adjudication import compare_contact_profiles, extract_contact_profile
 from hegel_contingency.firewall import (
     OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
 )
 from hegel_contingency.ipc_protocol import (
     SCHEMA_VERSION, WorkerProcessClient, decode_msg, encode_msg, make_packet_digest,
 )
+
+
+# The evaluator cannot import the Python 3.10 trigger implementation.
+WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
+
+
+class _WaitModeAction(argparse.Action):
+    """Distinguish a pinned full_wait policy from an omitted legacy option."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.wait_mode = values
+        namespace.wait_mode_explicit = True
 
 
 def policy_seal(arm, config):
@@ -124,6 +137,9 @@ def _tree_decision_digest(receipt):
         raise ValueError("missing tree decision evidence")
     fields += tuple(k for k in ("command_guard_state", "monitor_record", "continuation_mode",
                                 "physically_feasible") if k in receipt)
+    # Keep legacy offers byte-identical while binding alternative wait rules.
+    if receipt.get("wait_mode", "full_wait") != "full_wait":
+        fields += ("wait_mode",)
     return canonical_digest({key: receipt[key] for key in fields})
 
 
@@ -140,7 +156,7 @@ def _unsupported_request(receipt):
     return True
 
 
-def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None):
+def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None, wait_mode=None):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
@@ -166,6 +182,11 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
                     or final.get("settings_digest") != settings_digest):
                 raise ValueError(arm + " receipt settings_digest missing or inconsistent with worker reset")
         if arm == "HEGEL_TREE":
+            mode = final.get("wait_mode", "full_wait")
+            if wait_mode is None:
+                wait_mode = mode
+            if mode not in WAIT_MODES or mode != wait_mode:
+                raise ValueError("tree receipt wait_mode disagrees with worker reset")
             if tree_sha256 is not None and final.get("tree_sha256") != tree_sha256:
                 raise ValueError("feedback tree disagrees with worker reset")
             if final.get("decision_state_digest") != _tree_decision_digest(final):
@@ -296,7 +317,22 @@ def _benign_burden(base, trial):
     return telemetry.compute_fixed_horizon_burden(base, trial, horizon_ticks=87)
 
 
-def _load_panels(paths, *, raw_harms=None, on_row=None):
+def _contact_profile(run):
+    """Retain role-only evidence from legacy aggregates without a contact clock."""
+    timeline = run.get("timeline", {})
+    if ("observation_start_frame" not in timeline and "origin_frame" not in run
+            and "first_collision_frame" not in timeline):
+        if not any("frame" in event for event in run["collisions"]):
+            return None
+        # Early shards recorded the observation frame on the first decision.
+        # Supply that measured frame on a copy, never infer times from outcomes.
+        first = run["decisions"][0]
+        if "frame" in first:
+            run = dict(run, timeline=dict(timeline, observation_start_frame=first["frame"]))
+    return extract_contact_profile(run)
+
+
+def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
@@ -306,7 +342,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None):
     stack = None
     parity = dict(ticks=0, parity_checked=0, false_safe=0, false_unsafe=0, parity_unresolved=0)
     for path in paths:
-        for row in iter_jsonl(path):
+        for row in (iter_rows or iter_jsonl)(path):
             if on_row is not None:
                 on_row(row)
             root, regime, timing, arm = str(row["root_id"]), row["regime"], row["timing"], row["arm"]
@@ -365,9 +401,11 @@ def _load_panels(paths, *, raw_harms=None, on_row=None):
                                       crossed="variant_uid" in row["root"],
                                       rescue_eligible=bool(contacts and executed and tracking),
                                       trace=_trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256"),
-                                                   settings_digest=run.get("settings_digest")))
+                                                   settings_digest=run.get("settings_digest"),
+                                                   wait_mode=run["config"].get("wait_mode", "full_wait")))
+            trial["contact_profile"] = _contact_profile(run)
             if regime in ("N", "R"):
-                trial["motion"] = telemetry.reference_motion(run)
+                trial["motion"] = telemetry.reference_motion(dict(run, metrics=metrics))
             if arm == "Bforward":
                 for tick in decisions:
                     parity["ticks"] += 1
@@ -421,6 +459,13 @@ def _conflict_groups(panels, arms):
             for (timing, group), rows in groups.items()]
 
 
+def _protected_harm(base, trial):
+    if base.get("contact_profile") is not None and trial.get("contact_profile") is not None:
+        return compare_contact_profiles(base["contact_profile"], trial["contact_profile"],
+                                        ref_safe=base["safe"], cand_safe=trial["safe"]).full_horizon_regression
+    return bool(trial["contacts"] - base["contacts"])
+
+
 def _paired_outcome(key, panel, arm):
     from hegel_contingency.certification import PairedEpisodeOutcome
 
@@ -428,7 +473,7 @@ def _paired_outcome(key, panel, arm):
     b5_rescued = base["rescue_eligible"] and ref["safe"] and ref["coupling"].diverged
     return PairedEpisodeOutcome("/".join(key), base.get("family_uid", key[0]), key[1], base["safe"], trial["safe"],
                                 b5_rescued, trial["coupling"],
-                                protected_harm=bool(trial["contacts"] - base["contacts"]))
+                                protected_harm=_protected_harm(base, trial))
 
 
 def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
@@ -1748,6 +1793,10 @@ def _policy_config(args, arm):
             config["discover_prior_probe"] = True
         if getattr(args, "leaf_support_json", None):
             config["leaf_support_path"] = str(args.leaf_support_json.resolve(strict=True))
+    if config.get("action_consistent"):
+        wait_mode = getattr(args, "wait_mode", "full_wait")
+        if wait_mode != "full_wait" or getattr(args, "wait_mode_explicit", False):
+            config["wait_mode"] = wait_mode
     return config
 
 
@@ -1828,7 +1877,7 @@ def _branch_policy_at(receipt, i, anchor, target, policy):
     return None
 
 
-def _continuation_telemetry(branch, anchor, target, outcome):
+def _continuation_telemetry(branch, anchor, target, outcome, policy=None):
     """Measure executed response from the anchor, including subsequent monitor interventions.
 
     Divergence compares applied control to the causal base on the same tick.
@@ -1841,7 +1890,11 @@ def _continuation_telemetry(branch, anchor, target, outcome):
     ego = observations[0]
     divergence = next((i for i, r in enumerate(receipts, anchor)
                        if _control_diverged(r["u_applied"], r["u_base"])), None)
-    selected = first["selected_contract_id"] is not None and first["owner_leaf"] == target
+    if policy is None:
+        policy = first["continuation_policy"]
+    execution = bank.summarize_continuation_execution(branch, anchor, target, policy)
+    # Preserve the meaning of the legacy anchor-only fields on replay.
+    selected = execution["selected_at_anchor"]
     handback = next((i for i, r in enumerate(receipts) if r["phase"] == "BASE"), None)
     recovered = (selected and handback is not None
                  and any(r["phase"] == "RECOVERING" for r in receipts[:handback])
@@ -1854,7 +1907,7 @@ def _continuation_telemetry(branch, anchor, target, outcome):
                 actual_lateral_displacement=max((e["lateral_offset_m"] - ego["lateral_offset_m"]
                                                  for e in observations), key=abs),
                 monitor_override=any(r["emergency_active"] for r in receipts),
-                recovery_completed=recovered, outcome=outcome)
+                recovery_completed=recovered, outcome=outcome, **execution)
 
 
 def _verify_incumbent(trace, settings, worker_python):
@@ -1868,7 +1921,7 @@ def _verify_incumbent(trace, settings, worker_python):
 
 def _verify_worker_trace(trace, settings, worker_python):
     request = dict(decisions=trace, arm="HEGEL_TREE", prior_sha256=settings.get("prior_sha256"),
-                   tree_sha256=settings["tree_sha256"])
+                   tree_sha256=settings["tree_sha256"], wait_mode=settings.get("wait_mode", "full_wait"))
     if sys.version_info >= (3, 10):
         _trace(**request)
     else:
@@ -1893,18 +1946,28 @@ def _run_continuations(args):
     partition = _partition_roots(manifest, "discover")
     roots = {partition[i]["root_id"]: partition[i]
              for i in parse_roots(args.roots or ":", len(partition))}
-    # A replay without an explicit monitor option inherits the incumbent.
+    # Inherit omitted options from the incumbent. Every tick is checked
+    # against the resulting wait rule during native trace verification.
+    versions, wait_modes = set(), set()
+    for request in requests:
+        trace = request["anchor_trace_decisions"]
+        if not trace:
+            raise ValueError("missing incumbent anchor")
+        receipt = trace[0]["receipt"]
+        monitor = receipt.get("monitor_record") or {}
+        versions.add(monitor.get("monitor_version", "legacy_v0"))
+        wait_modes.add(receipt.get("wait_mode", "full_wait"))
     if args.monitor_version is None:
-        versions = set()
-        for request in requests:
-            trace = request["anchor_trace_decisions"]
-            if not trace:
-                raise ValueError("missing incumbent anchor")
-            monitor = trace[0]["receipt"].get("monitor_record") or {}
-            versions.add(monitor.get("monitor_version", "legacy_v0"))
         if len(versions) != 1:
             raise ValueError("mixed incumbent monitor versions")
         args.monitor_version = versions.pop()
+    if len(wait_modes) != 1 or not wait_modes.issubset(WAIT_MODES):
+        raise ValueError("mixed or invalid incumbent wait_mode")
+    incumbent_wait = wait_modes.pop()
+    if getattr(args, "wait_mode_explicit", False) or getattr(args, "wait_mode", "full_wait") != "full_wait":
+        if args.wait_mode != incumbent_wait:
+            raise ValueError("requested wait_mode disagrees with incumbent")
+    args.wait_mode = incumbent_wait
     config = _policy_config(args, "HEGEL_TREE")
     settings = policy_seal("HEGEL_TREE", config)["settings"]
     version = config["library_version"]
@@ -1981,7 +2044,7 @@ def _run_continuations(args):
                            safe=safe, metrics=metrics, collisions=run["collisions"], actors=run["actors"],
                            versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort,
                            physx_t0_retries=run["physx_t0_retries"],
-                           **_continuation_telemetry(branch, tick, target, outcome))
+                           **_continuation_telemetry(branch, tick, target, outcome, policy))
                 stream.write(encode_msg(row))
                 stream.flush()
 
@@ -2110,6 +2173,7 @@ def main(argv=None):
                         help="pin the action library (default: inherit tree tag, otherwise v1)")
     parser.add_argument("--monitor-version", choices=("legacy_v0", "predictive_v1"),
                         help="use predictive_v1 by default for V2 tree and comparator runs")
+    parser.add_argument("--wait-mode", choices=WAIT_MODES, default="full_wait", action=_WaitModeAction)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")
     recovery.add_argument("--no-conditional-recovery", dest="conditional_recovery", action="store_false")

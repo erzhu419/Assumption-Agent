@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Tuple
 
-from .receipts import canonical_digest
+from .canonical import canonical_digest
 from .tree_schema import (
     FRONT, _AUTO_LIBRARY, _check_action, _version, tree_digest, validate_patch, validate_tree,
 )
@@ -16,7 +17,7 @@ GATES = {"STANDARD": (500, 500), "STRICT": (1000, 1000)}
 PASS = (0, 0, 0, 0, 0)
 
 
-def action_masks(action, *, library_version="v1") -> tuple[int, int, int, int, int]:
+def action_masks(action, *, library_version="v1") -> Tuple[int, int, int, int, int]:
     """Bit i names grid row i. The three masks are ordered by occluder sign."""
     version = _version(library_version)
     _check_action(action, version)
@@ -42,7 +43,7 @@ def _compiled_digest(tree_sha256, version, code):
                              "library_version": version, "code": [list(row) for row in code]})
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CompiledTree:
     bytecode: tuple
     tree_sha256: str
@@ -50,7 +51,7 @@ class CompiledTree:
     library_version: str
     offline: bool
     allow_priority: bool
-    leaf_paths: tuple[str, ...]
+    leaf_paths: Tuple[str, ...]
     compiled_bytecode_digest: str
 
     def verify_identity(self) -> None:
@@ -87,7 +88,7 @@ def compile_tree(tree, *, offline=False, allow_priority=True,
                 raise ValueError("depth cap exceeded or repeated feature on path")
             if (offline and feature not in FRONT) or (feature == "priority_bp" and not allow_priority):
                 raise ValueError("undeclared sensor or priority arm")
-            seen = used | {feature}
+            seen = used.union((feature,))
             no = visit(node["no"], path + "0", seen)
             yes = visit(node["yes"], path + "1", seen)
             code[index] = ("P", path, feature, node["test"]["ge"], no, yes)

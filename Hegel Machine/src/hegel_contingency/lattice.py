@@ -1306,6 +1306,28 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
     return tuple(select(a, b) for a, b in zip(stop, rolling, strict=True))
 
 
+def evaluate_branch_diagnostics(scene, contracts=None, delays=DELAYS, *,
+                                conditional_recovery=True, max_candidates=10000):
+    """Inspect both physical branches before selection or swept-side filtering.
+
+    Default to the V2 grid so the pure lateral contracts are visible. Preserve
+    unresolved rows and base overrides with their original verifier reasons.
+    """
+    grid = GRID_V2 if contracts is None else tuple(contracts)
+    delays = tuple(delays)
+    result = {}
+    for name, rolling in (("stop", False), ("rolling", True)):
+        rows = _evaluate_branch(scene, grid, delays, max_candidates, None, 10000,
+                                rolling=rolling, conditional=conditional_recovery)
+        result[name] = [
+            dict(contract_id=r.contract_id, delay_s=r.delay_s, reason=r.reason,
+                 front_margin=r.front_margin, rear_margin=r.rear_margin,
+                 binding_rear_model=r.binding_rear_model, feasible=r.status == Feasibility.FEASIBLE)
+            for r in rows
+        ]
+    return result
+
+
 def evaluate_backward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
                               budget: int | None = None,
                               conditional_recovery: bool = False) -> tuple[PolicyEvaluation, ...]:

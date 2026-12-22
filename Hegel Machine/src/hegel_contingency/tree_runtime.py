@@ -5,8 +5,9 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from math import isfinite
 import re
+from typing import Dict, Optional, Tuple, Union
 
-from .locus_features import quantize_bp
+from .canonical import quantize_bp
 from .tree_compile import CompiledTree
 from .tree_schema import CUTS
 
@@ -26,7 +27,7 @@ def _valid(feature, x):
             and (not feature.endswith("_bp") or 0 <= x <= 10000))
 
 
-def quantize_snapshot(raw_features: dict) -> dict[str, int]:
+def quantize_snapshot(raw_features: dict) -> Dict[str, int]:
     """Quantize fresh values in natural units, keyed by catalog or source name.
 
     Bare scalars are pre-verified by the adapter. A measurement may instead
@@ -65,17 +66,17 @@ def quantize_snapshot(raw_features: dict) -> dict[str, int]:
     return snapshot
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class RouteDecision:
     path: str
     mask: int
     gamma_b_bp: int
     gamma_d_bp: int
     status: str
-    predicate_trace: tuple[tuple[str, int, int | None, str], ...]
+    predicate_trace: Tuple[Tuple[str, int, Optional[int], str], ...]
 
 
-def route(compiled: CompiledTree | tuple, obs: dict, sign: int = 0) -> RouteDecision:
+def route(compiled: Union[CompiledTree, tuple], obs: dict, sign: int = 0) -> RouteDecision:
     """Walk trusted bytecode. Trace rows record feature, cut, value and result."""
     code = compiled.bytecode if isinstance(compiled, CompiledTree) else compiled
     if type(sign) is not int or sign not in (-1, 0, 1):
@@ -104,18 +105,18 @@ def route(compiled: CompiledTree | tuple, obs: dict, sign: int = 0) -> RouteDeci
     raise ValueError("tree traversal exceeded depth bound")
 
 
-@dataclass(slots=True)
+@dataclass
 class ManeuverOwnershipTracker:
     """One per episode. Observe the recovery machine's phase after each tick."""
 
-    owner_leaf_path: str | None = field(default=None, init=False)
+    owner_leaf_path: Optional[str] = field(default=None, init=False)
     _phase: str = field(default="BASE", init=False)
 
     @property
     def can_start(self) -> bool:
         return self._phase == "BASE"
 
-    def update(self, phase: str, leaf_path: str | RouteDecision | None = None) -> str | None:
+    def update(self, phase: str, leaf_path: Optional[Union[str, RouteDecision]] = None) -> Optional[str]:
         """Claim a verified start once. Only the handoff to BASE releases it."""
         if phase == "BASE":
             self.owner_leaf_path = None

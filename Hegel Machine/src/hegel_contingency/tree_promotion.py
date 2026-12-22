@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, fields
 from enum import Enum
 from math import fsum, inf, isfinite
 from numbers import Real
@@ -14,11 +14,14 @@ from numbers import Real
 from .certification import (
     REGIMES, CertificationVerdict, ExposureBoundResult, RegimeCertificationReport,
 )
+from .contact_adjudication import ContactProfile, compare_contact_profiles
+from .continuation_bank import DISCOVER_REGIMES
 from .contracts import _digest
 
 
 class PromotionStatus(str, Enum):
     QUALIFIED_T0 = "QUALIFIED_T0"
+    SEARCH_CANDIDATE = "SEARCH_CANDIDATE"
     ADMITTED_FOR_DEV = "ADMITTED_FOR_DEV"
     PASSED_ENGINEERING_SCREEN = "PASSED_ENGINEERING_SCREEN"
     CERTIFIED_WITHIN_SCOPE = "CERTIFIED_WITHIN_SCOPE"
@@ -48,6 +51,7 @@ class DevEpisodeOutcome:
     target_residual: float | None = None
     burden: float = 0.
     verified: bool = True
+    contact_profile: ContactProfile | None = None
 
     def __post_init__(self):
         if (any(type(s) is not str or not s.strip() for s in (self.episode_id, self.root_id))
@@ -55,6 +59,11 @@ class DevEpisodeOutcome:
             raise ValueError("expected a declared episode, root and regime")
         if any(type(x) is not bool for x in (self.safe, self.protected_harm, self.verified)):
             raise ValueError("expected explicit Boolean outcomes")
+        if isinstance(self.contact_profile, dict):
+            object.__setattr__(self, "contact_profile", ContactProfile.from_dict(self.contact_profile))
+        if self.contact_profile is not None and (type(self.contact_profile) is not ContactProfile
+                                                 or self.safe and self.contact_profile.event_count):
+            raise ValueError("invalid contact profile or collision marked safe")
         if (not _nonnegative(self.burden)
                 or self.target_residual is not None and not _nonnegative(self.target_residual)):
             raise ValueError("expected finite, nonnegative burden and target residual")
@@ -73,6 +82,8 @@ class ComparisonLedger:
     protected_harms: frozenset[str]
     d_e: float | None
     d_er: float | None = None
+    primary_harms: frozenset[str] = frozenset()
+    secondary_harms: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,23 +177,42 @@ def _root_mean(rows, value, regime=None):
             groups[row.root_id].append(value(row))
     if not groups:
         return None
-    return fsum(fsum(xs) / len(xs) for xs in groups.values()) / len(groups)
+
+    def average(values):
+        # Preserve a constant panel exactly. Rounding the sum before division
+        # can turn twelve identical 0.05 burdens into 0.05000000000000001.
+        if all(v == values[0] for v in values):
+            return float(values[0])
+        return fsum(values) / len(values)
+
+    return average([average(xs) for xs in groups.values()])
 
 
 def _compare(reference, candidate) -> ComparisonLedger:
     wins, losses, harms = set(), set(), set()
+    primary, secondary = set(), set()
     for key, trial in candidate.items():
         ref = reference[key]
         if ref.safe and not trial.safe:
             losses.add(key)
-        if trial.protected_harm and not ref.protected_harm:
+        if ref.contact_profile is not None and trial.contact_profile is not None:
+            cmp = compare_contact_profiles(ref.contact_profile, trial.contact_profile,
+                                           ref_safe=ref.safe, cand_safe=trial.safe)
+            if cmp.full_horizon_regression:
+                harms.add(key)
+            if cmp.primary_regression:
+                primary.add(key)
+            elif cmp.secondary_regression:
+                secondary.add(key)
+        elif trial.protected_harm and not ref.protected_harm:
             harms.add(key)
         if (not ref.safe and trial.safe and not trial.protected_harm
                 and ref.verified and trial.verified):
             wins.add(key)
     d_e = _root_mean(candidate, lambda e: int(e.episode_id in wins) - int(e.episode_id in losses), "E")
     d_er = _root_mean(candidate, lambda e: int(e.episode_id in wins) - int(e.episode_id in losses), "E_R")
-    return ComparisonLedger(frozenset(wins), frozenset(losses), frozenset(harms | losses), d_e, d_er)
+    return ComparisonLedger(frozenset(wins), frozenset(losses), frozenset(harms | losses), d_e, d_er,
+                            frozenset(primary), frozenset(secondary))
 
 
 def frozen_b5_rescue_ids(
@@ -285,7 +315,9 @@ def evaluate_dev_promotion(
     def burden(regime, tolerance):
         current = _root_mean(candidate, lambda e: e.burden, regime)
         previous = _root_mean(parent, lambda e: e.burden, regime)
-        if current is None or current > previous + tolerance:
+        if current is None or current > tolerance:
+            failed.append(f"absolute_c_{regime.lower()}")
+        if current is None or previous is None or current > previous + tolerance:
             failed.append(f"delta_c_{regime.lower()}")
         return current, None if current is None else current - previous
 
@@ -301,6 +333,78 @@ def evaluate_dev_promotion(
     return DualLedgerEntry(status, tuple(failed), vs_parent, vs_b0, lost, delta, delta_n, delta_r,
                            support_ok, panel_complete, rescues, c_n, c_r,
                            frozenset(e.root_id for e in b0.values()), emergency)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SearchAdvancementEntry(DualLedgerEntry):
+    """Discover diagnostics. Engineering screening still requires a formal entry."""
+
+    unresolved_b0_secondary_harms: frozenset[str]
+    admitted_eligible: bool
+    formal_failed_gates: tuple[str, ...]
+
+
+def _search_vetoes(entry):
+    # Only explicitly adjudicated secondary-only episodes can be carried forward.
+    # Boolean-only comparisons, including mixed panels, retain their full veto.
+    b0 = entry.vs_b0
+    return tuple(name for name, bad in (
+        ("safe_loss", entry.vs_parent.losses),
+        ("b0_primary_harm", b0.primary_harms or b0.protected_harms - b0.secondary_harms),
+        ("new_protected_harm", entry.vs_parent.protected_harms),
+        ("b0_emg_protected_harm", entry.vs_b0_emg and entry.vs_b0_emg.protected_harms),
+        ("lost_protected_wins", entry.lost_protected_win_ids),
+        ("support_ok", not entry.support_ok),
+        ("incomplete_panel", not entry.panel_complete),
+    ) if bad)
+
+
+def evaluate_search_advancement(
+    parent_outcomes: Iterable[DevEpisodeOutcome], candidate_outcomes: Iterable[DevEpisodeOutcome],
+    b0_outcomes: Iterable[DevEpisodeOutcome], *, b5_rescue_ids: Iterable[str] | None = None,
+    b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    b0_emg_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    support_ok: bool, panel_complete: bool, eps_n: float = .05, eps_r: float = .05,
+    partition: str = "discover",
+) -> SearchAdvancementEntry:
+    """Advance only the Discover search tree, preserving the independent admission verdict."""
+    b0 = tuple(b0_outcomes)
+    if partition != "discover" or any(e.regime not in DISCOVER_REGIMES for e in b0):
+        raise ValueError("search requires a Discover panel")
+    parent = _index(parent_outcomes)
+    if b5_rescue_ids is None and b5_outcomes is None:
+        b5_rescue_ids = ()
+    emergency = None if b0_emg_outcomes is None else tuple(b0_emg_outcomes)
+    if emergency is not None and not all(e.verified for e in emergency):
+        panel_complete = False
+    formal = evaluate_dev_promotion(
+        parent.values(), candidate_outcomes, b0, b5_rescue_ids=b5_rescue_ids, b5_outcomes=b5_outcomes,
+        b0_emg_outcomes=emergency, support_ok=support_ok, panel_complete=panel_complete,
+        eps_n=eps_n, eps_r=eps_r)
+    failed = _search_vetoes(formal)
+    paired = formal.vs_parent
+    extreme_delta = (paired.d_e or 0.) + (paired.d_er or 0.)
+    improved = extreme_delta > 0.
+    if extreme_delta == 0. and formal.panel_complete:
+        previous_cost = sum(_root_mean(parent, lambda e: e.burden, regime) for regime in ("N", "R"))
+        improved = formal.c_n + formal.c_r < previous_cost - 1e-9
+    if not improved:
+        failed += ("search_objective",)
+    evidence = {f.name: getattr(formal, f.name) for f in fields(formal)
+                if f.name not in ("status", "failed_gates")}
+    return SearchAdvancementEntry(
+        status=PromotionStatus.REJECTED if failed else PromotionStatus.SEARCH_CANDIDATE,
+        failed_gates=failed, unresolved_b0_secondary_harms=formal.vs_b0.secondary_harms,
+        admitted_eligible=formal.status == PromotionStatus.ADMITTED_FOR_DEV,
+        formal_failed_gates=formal.failed_gates, **evidence)
+
+
+def compute_primary_search_score(entry: DualLedgerEntry) -> float:
+    """AULC_search_primary_v1 uses the frozen balanced weights and search vetoes."""
+    if _search_vetoes(entry) or None in (entry.d_e, entry.c_n, entry.c_r):
+        return -inf
+    safety = entry.d_e if entry.d_er is None else .5 * entry.d_e + .5 * entry.d_er
+    return safety - entry.c_n - entry.c_r
 
 
 @dataclass(frozen=True, slots=True)

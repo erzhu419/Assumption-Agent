@@ -3,35 +3,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from hashlib import sha256
-import json
-from math import isfinite
 from typing import Protocol, runtime_checkable
 
+from .canonical import _canonical, canonical_digest
 from .contracts import Command, Decision, Observation, Tick, _digest
-
-
-def _canonical(value):
-    if type(value) is float:
-        if not isfinite(value):
-            raise ValueError("nonfinite trace value")
-        return ["float64", value.hex()]
-    if isinstance(value, Mapping):
-        if any(type(k) is not str for k in value):
-            raise TypeError("trace keys must be strings")
-        return {k: _canonical(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        # Tag arrays too, so a user array can never impersonate a float.
-        return ["array", [_canonical(v) for v in value]]
-    if value is None or type(value) in (str, bool, int):
-        return value
-    raise TypeError("expected JSON-compatible trace data")
-
-
-def canonical_digest(value: object) -> str:
-    """SHA-256 of canonical JSON with signed binary64 values, for traces or memory."""
-    data = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return sha256(data.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

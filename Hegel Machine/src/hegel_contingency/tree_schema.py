@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 
+from .canonical import canonical_digest
+
 FRONT = frozenset(("heavy", "overlap_bp", "edge_proximity_bp", "expansion_milli",
                    "closing_milli", "emerged"))
 CUTS = {
@@ -57,9 +59,6 @@ def parse(raw: bytes) -> dict:
 
 
 def tree_digest(obj) -> str:
-    # Keep parsing and version resolution independent of Python 3.10 worker types.
-    from .receipts import canonical_digest
-
     return canonical_digest(obj)
 
 
@@ -147,8 +146,6 @@ def validate_tree(obj, *, library_version=_AUTO_LIBRARY) -> dict:
 
 
 def validate_patch(obj, *, library_version=_AUTO_LIBRARY) -> dict:
-    from .contracts import _digest
-
     patch = _snapshot(obj)
     version = _version(library_version, patch)
     common = ["schema", "parent", "target", "evidence", "op"]
@@ -166,8 +163,9 @@ def validate_patch(obj, *, library_version=_AUTO_LIBRARY) -> dict:
         raise ValueError("invalid patch operation")
     if patch["schema"] != "tree-patch/1":
         raise ValueError("invalid patch schema")
-    _digest(patch["parent"])
-    _digest(patch["evidence"])
+    for digest in (patch["parent"], patch["evidence"]):
+        if type(digest) is not str or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("expected a lowercase SHA-256 digest")
     if type(patch["target"]) is not str or not re.fullmatch("[01]{0,3}", patch["target"]):
         raise ValueError("invalid leaf address")
     return patch

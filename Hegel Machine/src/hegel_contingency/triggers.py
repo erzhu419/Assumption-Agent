@@ -6,7 +6,7 @@ discovery panel before freezing them. The defaults are offline examples.
 """
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from math import inf, isfinite
 from numbers import Real
@@ -16,6 +16,7 @@ from .lattice import BASE, GRID_V2, Feasibility, NestedPolicyLibrary
 
 
 ARMS = ("G0", "G1", "G2", "G3", "G4", "G5", "G6")
+WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
 # Gains are differences of bounded utilities. Treat roundoff as a tie.
 _TIE_EPS = 1e-12
 
@@ -92,14 +93,41 @@ class ActionConsistentDecision:
     contract_id: str | None
     u_imm: float | None
     u_b0: float
-    j_050_full: float
-    w_wait_full: float
+    j_050_full: float | None
+    w_wait_full: float | None
     vop_b0: float | None
     vop_d: float | None
     reason: str
+    wait_mode: str = "full_wait"
+    best_wait_policy_id: str | None = None
+    best_wait_contract_id: str | None = None
+    best_wait_delay_s: float | None = None
+    best_wait_utility: float | None = None
+    best_wait_allowed_by_leaf: bool | None = None
+    best_immediate_masked_id: str | None = None
+    best_immediate_masked_utility: float | None = None
+    full_wait_utility: float | None = None
+    masked_wait_utility: float | None = None
+    executable_wait_utility: float | None = None
+    phantom_wait_gap: float | None = None
+    j_imm_full: float | None = None
 
 
 _ZERO_SHIFT = frozenset(q.contract_id for q in GRID_V2 if q.lateral == 0.)
+
+
+def _allowed_contracts(library, mask):
+    if mask is None:
+        return set(library.contracts)
+    if isinstance(mask, int):
+        if isinstance(mask, bool) or not 0 <= mask < (1 << (len(GRID_V2) - 1)):
+            raise ValueError("expected a nonnegative mask of at most 28 bits")
+        contracts = (q for q in library.contracts if q != BASE)
+        return {q for i, q in enumerate(contracts) if mask & (1 << i)}
+    if (isinstance(mask, str) or not isinstance(mask, Collection)
+            or not all(isinstance(q, str) for q in mask)):
+        raise ValueError("expected a collection of contract IDs")
+    return set(mask)
 
 
 def evaluate_action_consistent_trigger(
@@ -107,53 +135,77 @@ def evaluate_action_consistent_trigger(
     mask: int | Collection[str] | None = None,
     thresholds: TriggerThresholds = TriggerThresholds(),
     guard_active: bool = True, eps_exec: float = 1e-9, eps_u: float = 0.,
+    wait_mode: str = "full_wait", policy_wait_masks: Mapping[float, int] | None = None,
 ) -> ActionConsistentDecision:
-    """Compare the selected immediate action to the unrestricted waiting options.
+    """Compare the selected immediate action to the specified waiting policy.
 
     Bit i admits the i-th non-base contract in library order. A collection
-    admits its named contracts. Neither form restricts the waiting pools.
+    admits its named contracts. Both gain tests use the executable options,
+    while full-bank diagnostics remain independent of the leaf.
     """
     _check("prior", prior)
     _check("eps_exec", eps_exec)
     _check("eps_u", eps_u)
     if type(guard_active) is not bool:
         raise ValueError("guard_active must be a Boolean")
-    if isinstance(mask, int):
-        if isinstance(mask, bool) or not 0 <= mask < (1 << (len(GRID_V2) - 1)):
-            raise ValueError("expected a nonnegative mask of at most 28 bits")
-        contracts = (q for q in library.contracts if q != BASE)
-        mask = {q for i, q in enumerate(contracts) if mask & (1 << i)}
-    elif mask is not None and (isinstance(mask, str) or not isinstance(mask, Collection)
-                               or not all(isinstance(q, str) for q in mask)):
-        raise ValueError("expected a collection of contract IDs")
+    if wait_mode not in WAIT_MODES:
+        raise ValueError("invalid wait_mode")
+    allowed = _allowed_contracts(library, mask)
+    fallback = {BASE, "mitigation"}
+    by_delay = {}
+    if wait_mode == "policy_wait" and policy_wait_masks is not None:
+        if not isinstance(policy_wait_masks, Mapping):
+            raise ValueError("expected a mapping of delays to policy masks")
+        for delay, bits in policy_wait_masks.items():
+            if (type(delay) not in (int, float) or not isfinite(delay) or delay <= 0.
+                    or type(bits) is not int):
+                raise ValueError("invalid policy delay or mask")
+            by_delay[delay] = _allowed_contracts(library, bits)
 
     pools, u_b0 = library.weighted_pools(prior)
-    if .5 not in pools:
+    if wait_mode == "full_wait" and .5 not in pools:
         raise ValueError("expected a tested half-second delay")
-    best_wait = {d: max(u for _, u in pool.values()) for d, pool in pools.items() if d > 0.}
-    j_050_full = best_wait[.5]
-    w_wait_full = max(best_wait.values())
+    # Each suffix contains later policies too. Apply the mask at the actual
+    # execution delay (the last suffix containing this policy) exactly once.
+    waiting = {key: (d, q, u) for d in sorted(pools) if d > 0.
+               for key, (q, u) in pools[d].items()}
+    best_wait_id = max(waiting, key=lambda key: waiting[key][2], default=None)
+    delay, wait_id, w_wait_full = waiting.get(best_wait_id, (None, None, None))
+    j_050_full = max((u for _, u in pools.get(.5, {}).values()), default=None)
+    masked = {key: u for key, (_, q, u) in waiting.items() if q in fallback or q in allowed}
+    if wait_mode == "full_wait" or not library.complete:
+        executable = {key: u for key, (_, _, u) in waiting.items()}
+    elif wait_mode == "policy_wait":
+        executable = {key: u for key, (d, q, u) in waiting.items()
+                      if q in fallback or q in by_delay.get(d, allowed)}
+    else:
+        executable = masked
+    w_exec = max(executable.values(), default=None)
+    j_050_exec = max((executable[k] for k in pools.get(.5, {}) if k in executable), default=None)
+    gap = (w_wait_full - w_exec
+           if all(u is not None and isfinite(u) for u in (w_wait_full, w_exec)) else None)
 
     # pools[0] contains delayed rows too. Match verified immediate rows by
     # policy ID, and prefer no lateral shift on ties as in _best_now.
     now = pools[0.]
-    candidates = (now[r.policy_id] for r in library.evaluations
-                  if r.delay_s == 0. and r.status == Feasibility.FEASIBLE
-                  and r.contract_id != BASE and (mask is None or r.contract_id in mask)
-                  and r.policy_id in now and now[r.policy_id][0] == r.contract_id)
+    immediate = [now[r.policy_id] for r in library.evaluations
+                 if r.delay_s == 0. and r.status == Feasibility.FEASIBLE
+                 and r.contract_id not in fallback
+                 and r.policy_id in now and now[r.policy_id][0] == r.contract_id]
+    candidates = ((q, u) for q, u in immediate if q in allowed)
     best = max(candidates, key=lambda row: (row[1], row[0] in _ZERO_SHIFT), default=None)
     contract_id, u_imm = best if best is not None else (None, None)
     vop_b0 = None if u_imm is None else u_imm - u_b0
-    vop_d = None if u_imm is None else u_imm - j_050_full
+    vop_d = None if u_imm is None or j_050_exec is None else u_imm - j_050_exec
     margin = 2 * eps_u
     status = "PASS"
-    if not library.complete:
+    if not library.complete or w_exec is None or j_050_exec is None:
         reason = "SEARCH_UNRESOLVED"
     elif not guard_active:
         reason = "guard_inactive"
     elif u_imm is None:
         reason = "no_immediate_contract"
-    elif u_imm - w_wait_full <= eps_exec + margin + _TIE_EPS:
+    elif u_imm - w_exec <= eps_exec + margin + _TIE_EPS:
         status, reason = "DEFER", "delayed_option_superior"
     else:
         # Defer a tie even when binary subtraction rounds the gain up.
@@ -168,8 +220,16 @@ def evaluate_action_consistent_trigger(
                 break
         else:
             status, reason = "ACTIVATE", "threshold_met"
-    return ActionConsistentDecision(status == "ACTIVATE", status, contract_id, u_imm, u_b0,
-                                    j_050_full, w_wait_full, vop_b0, vop_d, reason)
+    return ActionConsistentDecision(
+        status == "ACTIVATE", status, contract_id, u_imm, u_b0,
+        j_050_full, w_wait_full, vop_b0, vop_d, reason,
+        wait_mode=wait_mode, best_wait_policy_id=best_wait_id, best_wait_contract_id=wait_id,
+        best_wait_delay_s=delay, best_wait_utility=w_wait_full,
+        best_wait_allowed_by_leaf=None if best_wait_id is None else best_wait_id in masked,
+        best_immediate_masked_id=contract_id, best_immediate_masked_utility=u_imm,
+        full_wait_utility=w_wait_full, masked_wait_utility=max(masked.values(), default=None),
+        executable_wait_utility=w_exec, phantom_wait_gap=gap,
+        j_imm_full=max((u for _, u in immediate), default=None))
 
 
 @dataclass(frozen=True, slots=True)

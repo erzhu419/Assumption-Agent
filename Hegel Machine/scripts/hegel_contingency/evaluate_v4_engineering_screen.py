@@ -3,6 +3,7 @@
 Supply --discover-dir (the online loop output), --manifest-v2, --official-xmls,
 --selection-shard and --confirmation-shard. Each exogenous matrix needs B0 and
 HEGEL_TREE, plus B5 on Unopened Confirmation. Shards may be split across files.
+Optional --b0-emg-shard files must together cover both held-out partitions.
 Alternatively use --compare-aulc-dirs DIR DIR ... to compare Discover ledgers.
 """
 import argparse
@@ -76,24 +77,30 @@ def _admission(directory, manifest):
             winner, winner_index = row, k + 1
         elif k == 0 and row["status"] == PromotionStatus.QUALIFIED_T0:
             winner, winner_index = row, 0
-    if (not winner or not winner.get("policy_digest") or not winner["support_sha256"]
-            or winner["candidate_sha256"] != winner["tree_sha256"]
-            or winner["support_sha256"] != ledger["leaf_support_sha256"]):
+    staged = ledger.get("search_mode") == "staged_search_v1"
+    if (not winner or not winner.get("policy_digest") or not winner.get("support_sha256")
+            or winner["candidate_sha256"] != winner["tree_sha256"]):
         raise ValueError("no seal-bound Discover admission for the frozen winner")
+    if staged or "admitted_status" in ledger:
+        if (ledger.get("admitted_status") != winner["status"] or ledger.get("admitted_round") != winner_index
+                or ledger.get("admitted_policy_digest") != winner["policy_digest"]):
+            raise ValueError("inconsistent frozen Discover admission")
 
     version = ledger["library_version"]
-    rounds = ledger["rounds"]
-    tree = _read(directory / f"T_{len(rounds)}.json")
-    support = _read(directory / f"leaf_support_{len(rounds)}.json", winner["support_sha256"])
+    # A staged search can continue past its last formal admission. Bind the
+    # held-out run to the snapshot identified by the verified admission row.
+    index = winner_index if staged else len(ledger["rounds"])
+    tree = _read(directory / f"T_{index}.json")
+    support = _read(directory / f"leaf_support_{index}.json", winner["support_sha256"])
     compiled = loop.compile_tree(tree, library_version=version, allow_priority=False)
-    if (compiled.tree_sha256 != ledger["tree_sha256"] or compiled.tree_sha256 != winner["tree_sha256"]
+    if (compiled.tree_sha256 != winner["tree_sha256"]
+            or not staged and (compiled.tree_sha256 != ledger["tree_sha256"]
+                               or winner["support_sha256"] != ledger["leaf_support_sha256"])
             or support["tree_sha256"] != compiled.tree_sha256
             or support["compiled_bytecode_digest"] != compiled.compiled_bytecode_digest):
         raise ValueError("unbound Discover tree or support")
     if "admitted_status" in ledger and (
-            ledger["admitted_status"] != winner["status"] or ledger["admitted_round"] != winner_index
-            or ledger["admitted_policy_digest"] != winner["policy_digest"]
-            or ledger["admitted_tree"] != tree or ledger["admitted_support"] != support):
+            ledger.get("admitted_tree") != tree or ledger.get("admitted_support") != support):
         raise ValueError("inconsistent frozen Discover admission")
     b0, parent, trial = ([DevEpisodeOutcome(**e) for e in winner[name]]
                          for name in ("b0", "incumbent", "candidate"))
@@ -119,25 +126,56 @@ def _admission(directory, manifest):
     entry = loop._dev_gate(parent, trial, b0, b5=ledger["b5_rescue_ids"],
                            noncontact_failures=noncontact, qualify_t0=initial, b0_emg=emergency,
                            support_ok=loop._support_ok(tree, support, version), panel_complete=True)
-    if entry.status != winner["status"] or loop._json(loop._ledger(entry)) != winner["promotion"]:
+    replay = loop._json(loop._ledger(entry))
+    if "search_mode" not in ledger and all(e.contact_profile is None for e in b0 + parent + trial):
+        # V4 comparison rows predate the primary and secondary harm breakdown.
+        for name in ("vs_b0", "vs_parent", "vs_b0_emg"):
+            recorded = winner["promotion"].get(name)
+            if (isinstance(recorded, dict) and "primary_harms" not in recorded
+                    and "secondary_harms" not in recorded and replay[name] is not None
+                    and not replay[name]["primary_harms"] and not replay[name]["secondary_harms"]):
+                del replay[name]["primary_harms"], replay[name]["secondary_harms"]
+    if entry.status != winner["status"] or replay != winner["promotion"]:
         raise ValueError("Discover promotion does not replay")
+    if staged:
+        ledger = dict(ledger, admitted_tree_sha256=compiled.tree_sha256,
+                      admitted_support_sha256=winner["support_sha256"])
     return ledger, entry, winner["policy_digest"]
 
 
-def _partition(paths, manifest, partition, ledger, policy_digest):
+def _partition(paths, manifest, partition, ledger, policy_digest, b0_emg_shards=None):
     selection = partition == "selection"
     roots = {str(r["root_id"]): r for r in matrix._partition_roots(manifest, partition)}
     if len(roots) != (16 if selection else 48):
         raise ValueError(f"wrong manifest size for {partition}")
     expected = {(rid, regime, "exogenous") for rid in roots
                 for regime in (loop.REGIMES if selection else REGIMES)}
+    staged = ledger.get("search_mode") == "staged_search_v1"
+    tree_sha = ledger["admitted_tree_sha256" if staged else "tree_sha256"]
+    support_sha = ledger["admitted_support_sha256" if staged else "leaf_support_sha256"]
+    emergency = tuple(b0_emg_shards or ())
+    execution_options = set()
+
+    def rows(path):
+        # A single comparator file can span both partitions. Stream each
+        # partition through the same native seal, trace and coupling checks.
+        for row in matrix.iter_jsonl(path):
+            if path in emergency:
+                source = row["root"]["partition"]
+                if row["arm"] != "B0_emg" or source not in ("selection", "unopened_confirmation"):
+                    raise ValueError("unexpected B0_emg comparator episode")
+                if source != partition:
+                    continue
+            elif row["arm"] == "B0_emg":
+                raise ValueError("B0_emg episodes require a dedicated comparator shard")
+            yield row
 
     def verify(row):
         key = str(row["root_id"]), row["regime"], row["timing"]
         root = roots.get(key[0])
         if (row["status"] != "PASS" or key not in expected or row["root"] != root
                 or row.get("partition", partition) != partition or "regimes" in row
-                or row["mechanism"] != root["mechanism"] or row["arm"] not in ("B0", "B5", ARM)):
+                or row["mechanism"] != root["mechanism"] or row["arm"] not in ("B0", "B5", ARM, "B0_emg")):
             raise ValueError(f"failed or unexpected {partition} episode")
         run, seal, metrics = row["run"], row["seal"], row["metrics"]
         loop._verify_trajectory(root, run, metrics, partition, rescue_eligible=row.get("rescue_eligible"))
@@ -155,20 +193,33 @@ def _partition(paths, manifest, partition, ledger, policy_digest):
         if row["arm"] == ARM and (
                 run["authority_mode"] != "CALIBRATED_GUARD"
                 or run["config"]["library_version"] != ledger["library_version"]
-                or run["tree_sha256"] != ledger["tree_sha256"]
-                or run["support_digest"] != ledger["leaf_support_sha256"]):
+                or run["config"].get("wait_mode", "full_wait") != ledger.get("wait_mode", "full_wait")
+                or run["tree_sha256"] != tree_sha or run["support_digest"] != support_sha):
             raise ValueError(f"unbound {partition} tree or support")
+        if emergency and row["arm"] in (ARM, "B0_emg"):
+            config = run["config"]
+            monitor = config.get("monitor_version", "legacy_v0")
+            recovery = config.get("conditional_recovery", monitor == "predictive_v1")
+            execution_options.add((monitor, recovery))
+            if (len(execution_options) != 1 or config["library_version"] != ledger["library_version"]
+                    or monitor != ledger.get("monitor_version", monitor)
+                    or recovery != ledger.get("conditional_recovery", recovery)):
+                raise ValueError(f"unmatched {partition} B0_emg execution settings")
 
-    panels, seals, _, failed = matrix._load_panels(paths, on_row=verify)
+    panels, seals, _, failed = matrix._load_panels([*paths, *emergency], on_row=verify, iter_rows=rows)
     arms = {"B0", ARM}
+    if b0_emg_shards is not None:
+        arms.add("B0_emg")
     if not selection or "B5" in seals:
         arms.add("B5")
     if failed or set(panels) != expected or any(set(p) != arms for p in panels.values()):
         raise ValueError(f"incomplete {partition} pairs")
     if seals[ARM].digest() != policy_digest:
         raise ValueError(f"{partition} PolicySeal disagrees with Discover")
-    for comparator in ("B0", "B5"):
+    for comparator in ("B0", "B5", "B0_emg"):
         field = comparator.lower() + "_seal_digest"
+        if comparator == "B0_emg" and field not in ledger:
+            continue
         if comparator in arms and seals[comparator].digest() != ledger.get(field):
             raise ValueError(f"{partition} {comparator} PolicySeal disagrees with Discover")
     if any(not trial["coupling"].coupled_through_divergence
@@ -177,37 +228,55 @@ def _partition(paths, manifest, partition, ledger, policy_digest):
     return panels, seals
 
 
-def _outcomes(panels):
+def _outcomes(panels, comparator="B0"):
     b0, b5, candidate = [], [], []
     for key, panel in sorted(panels.items()):
-        base, trial = panel["B0"], panel[ARM]
+        base, trial = panel[comparator], panel[ARM]
         identity = loop._name(key), base["family_uid"], key[1]
-        b0.append(DevEpisodeOutcome(*identity, base["safe"]))
-        if "B5" in panel:
+        b0.append(DevEpisodeOutcome(*identity, base["safe"], contact_profile=base.get("contact_profile")))
+        if comparator == "B0" and "B5" in panel:
             pair = matrix._paired_outcome(key, panel, "B5")
-            b5.append(DevEpisodeOutcome(*identity, (base["safe"] and panel["B5"]["safe"]) or pair.b5_rescued))
+            b5.append(DevEpisodeOutcome(*identity, (base["safe"] and panel["B5"]["safe"]) or pair.b5_rescued,
+                                        contact_profile=panel["B5"].get("contact_profile")))
         # Selection has no separate B0 argument at the screen boundary.
-        harm = bool(trial["contacts"] - base["contacts"]) or (base["safe"] and not trial["safe"])
+        harm = matrix._protected_harm(base, trial) or (base["safe"] and not trial["safe"])
         credited = trial["safe"] and (base["safe"] or base["rescue_eligible"])
         burden = loop._burden(base, trial["motion"]) if key[1] in ("N", "R") else 0.
-        candidate.append(DevEpisodeOutcome(*identity, credited, protected_harm=harm, burden=burden))
+        candidate.append(DevEpisodeOutcome(*identity, credited, protected_harm=harm, burden=burden,
+                                           contact_profile=trial.get("contact_profile")))
     return candidate, b0, b5
 
 
-def evaluate_screen(discover_dir, manifest_v2, official_xmls, selection_shards, confirmation_shards):
+def _vs_emergency(panels):
+    candidate, emergency, _ = _outcomes(panels, "B0_emg")
+    comparison = tree_promotion._compare(tree_promotion._index(emergency), tree_promotion._index(candidate))
+    return loop._json(comparison)
+
+
+def evaluate_screen(discover_dir, manifest_v2, official_xmls, selection_shards, confirmation_shards,
+                    b0_emg_shards=None):
     manifest = dev_manifest_v2.load_manifest_v2(manifest_v2, official_xmls=official_xmls)
     ledger, entry, digest = _admission(discover_dir, manifest)
-    selection, seals = _partition(selection_shards, manifest, "selection", ledger, digest)
-    confirmation, frozen = _partition(confirmation_shards, manifest, "unopened_confirmation", ledger, digest)
+    if b0_emg_shards is not None:
+        b0_emg_shards = tuple(b0_emg_shards)
+    selection, seals = _partition(selection_shards, manifest, "selection", ledger, digest, b0_emg_shards)
+    confirmation, frozen = _partition(confirmation_shards, manifest, "unopened_confirmation", ledger, digest,
+                                      b0_emg_shards)
     if any(frozen[arm] != seal for arm, seal in seals.items()):
         raise ValueError("mixed policy seals across partitions")
     selected, _, _ = _outcomes(selection)
     confirmed, b0, b5 = _outcomes(confirmation)
     result = tree_promotion.evaluate_engineering_screen(
         entry, selected, confirmed, b0, b5, policy_digest=digest)
-    return dict(status=result.status.value, policy_digest=result.policy_digest,
-                selection_cells=len(selection), confirmation_cells=len(confirmation),
-                missing_pairs=0, uncoupled_pairs=0)
+    report = dict(status=result.status.value, policy_digest=result.policy_digest,
+                  selection_cells=len(selection), confirmation_cells=len(confirmation),
+                  missing_pairs=0, uncoupled_pairs=0)
+    if b0_emg_shards is not None:
+        sel, conf = _vs_emergency(selection), _vs_emergency(confirmation)
+        report.update(b0_emg_seal_digest=seals["B0_emg"].digest(),
+                      selection_vs_b0_emg=sel, confirmation_vs_b0_emg=conf,
+                      vs_b0_emg=dict(selection=sel, confirmation=conf))
+    return report
 
 
 def matched_budget_aulc(curves):
@@ -252,10 +321,26 @@ def _verified_admitted_curve(directory, ledger):
     expected, scores = [[0, 0.]], []
     first = None
     budgets = ledger["cumulative_rollouts"]
+    nonadmissions = {PromotionStatus.REJECTED, "NO_ADMISSIBLE_PROPOSAL"}
+    if ledger.get("search_mode") == "staged_search_v1":
+        nonadmissions.add(PromotionStatus.SEARCH_CANDIDATE)
     for k, row in enumerate(_discover_rounds(directory, ledger)):
         budget = row.get("cumulative_rollouts")
         if type(budget) is not int or budget != budgets[k + 1] or row.get("V_k") != ledger["V_k"][k + 1]:
             raise ValueError("Discover round and rollout checkpoints disagree")
+        if ("search_primary_curve" in row
+                and row["search_primary_curve"] != ledger.get("search_primary_curve", [])[:k + 2]):
+            raise ValueError("search checkpoints disagree with Discover round")
+        if "physical_rollouts" in ledger:
+            physical = ledger["physical_rollouts"][k + 1]
+            charged = physical - ledger["physical_rollouts"][k]
+            if (row.get("physical_rollouts", physical) != physical
+                    or row.get("new_physical_rollouts", charged) != charged
+                    or row.get("cache_saved_rollouts", budget - physical) != budget - physical
+                    or row.get("budget_schema") != ledger.get("budget_schema")
+                    or row.get("execution_mode") == "VERIFIED_STASIS_REPLAY"
+                    and (charged or row["status"] != "NO_ADMISSIBLE_PROPOSAL")):
+                raise ValueError("physical rollout checkpoints disagree with Discover round")
         if k == 0:
             qualification, cost = row.get("t0_qualification"), row.get("qualification_budget")
             if (not isinstance(qualification, dict) or type(cost) is not int or not 0 < cost <= budget
@@ -273,19 +358,59 @@ def _verified_admitted_curve(directory, ledger):
             expected.append([budget, promotion.get("S_balanced")])
             if first is None:
                 first = budget
-        elif row["status"] not in (PromotionStatus.REJECTED, "NO_ADMISSIBLE_PROPOSAL"):
+        elif row["status"] not in nonadmissions:
             raise ValueError("invalid Discover round status")
         elif budget > expected[-1][0]:
             expected.append([budget, expected[-1][1]])
         scores.append(expected[-1][1])
-        if (row.get("S_balanced_k") != scores[-1]
+        if (row.get("S_balanced_k") != scores[-1] or row.get("first_full_admission_budget", first) != first
                 or row.get("time_to_first_admission", first) != first):
             raise ValueError("inconsistent admitted score or time in Discover round")
         _verify_admitted_area(expected, row)
     if (len(scores) != len(budgets) or points != expected or ledger.get("S_balanced_k") != scores
+            or ledger.get("first_full_admission_budget", first) != first
             or "time_to_first_admission" not in ledger or ledger["time_to_first_admission"] != first):
         raise ValueError("admitted_curve or first admission disagrees with Discover rounds")
     return points, _verify_admitted_area(points, ledger)
+
+
+def _physical_horizon(ledger):
+    logical, physical = ledger["cumulative_rollouts"], ledger["physical_rollouts"]
+    horizon = ledger.get("physical_budget_horizon", logical[-1])
+    if (not isinstance(physical, list) or len(physical) != len(logical) or physical[0] != 0
+            or any(type(b) is not int for b in physical)
+            or any(not 0 <= physical[i] - physical[i - 1] <= logical[i] - logical[i - 1]
+                   for i in range(1, len(logical)))
+            or type(horizon) is not int or horizon <= 0 or horizon < physical[-1]):
+        raise ValueError("invalid physical rollout costs or horizon")
+    saved = [b - p for b, p in zip(logical, physical)]
+    if ledger.get("cache_saved_rollouts", saved) != saved:
+        raise ValueError("inconsistent physical and saved rollout costs")
+    return horizon
+
+
+def _physical_area(points, ledger, common):
+    # T0 can qualify between checkpoints, before the first possible cache
+    # hit. Its physical and logical costs are identical.
+    costs = dict(zip(ledger["cumulative_rollouts"], ledger["physical_rollouts"]))
+    curve = [(costs.get(b, b), score) for b, score in points]
+    if "AULC_physical" in ledger:
+        area = tree_promotion.compute_admitted_aulc(curve, final_budget=_physical_horizon(ledger))
+        value = ledger["AULC_physical"]
+        if type(value) not in (float, int) or not isfinite(value) or abs(area - value) > 1e-12:
+            raise ValueError("physical area disagrees with checkpoint ledger")
+    return tree_promotion.compute_admitted_aulc(
+        [(b, score) for b, score in curve if b <= common], final_budget=common)
+
+
+def _search_area(ledger):
+    curve = [(b, -inf if score == "-inf" else score) for b, score in ledger["search_primary_curve"]]
+    if [b for b, _ in curve] != ledger["cumulative_rollouts"]:
+        raise ValueError("search checkpoints disagree with rollout costs")
+    area = tree_promotion.compute_aulc(curve, normalize=True)
+    if loop._json(area) != ledger["AULC_search_primary_v1"]:
+        raise ValueError("search area disagrees with checkpoint ledger")
+    return area
 
 
 def compare_aulc_dirs(directories):
@@ -294,17 +419,24 @@ def compare_aulc_dirs(directories):
     fields = ("partition", "regimes", "timing", "manifest_sha256", "discover_root_ids",
               "follower_cohort", "code_commit", "sources_sha256", "b0_b5_sha256",
               "monitor_version", "conditional_recovery")
+    protocol = ("budget_schema", "guard_version", "wait_mode", "anchor_version", "proposal_version",
+                "search_mode", "stasis_cache", "b0_emg_sha256", "b0_emg_seal_digest", "support_bank_sha256",
+                "proposer_backend", "proposer_budget", "dry_run_replay", "orchestrator_sha256")
     for directory in directories:
         ledger = _read(directory / "ledger.json")
         if (any(not ledger.get(k) for k in fields if k != "conditional_recovery")
                 or type(ledger.get("conditional_recovery")) is not bool
                 or not isinstance(ledger["discover_root_ids"], list)):
             raise ValueError("incomplete Discover cohort or manifest")
-        identity = {k: ledger[k] for k in fields}
+        # Historical cohorts omit the newer fields. A field present in
+        # just one arm cannot establish a matched protocol.
+        identity = {k: ledger[k] for k in fields + protocol if k in ledger}
         if cohort is None:
             cohort = identity
         elif cohort != identity:
-            raise ValueError("mismatched Discover cohort, manifest or reference stack")
+            changed = sorted(k for k in cohort.keys() | identity.keys()
+                             if k not in cohort or k not in identity or cohort[k] != identity[k])
+            raise ValueError(f"mismatched Discover cohort or protocol ({', '.join(changed)})")
         arm = ledger["arm_name"]
         if arm in curves:
             raise ValueError("duplicate arm name")
@@ -313,6 +445,12 @@ def compare_aulc_dirs(directories):
         ledgers[arm] = directory, ledger
     report = matched_budget_aulc(curves)
     common = report["B_common"]
+    if any("physical_rollouts" in ledger for _, ledger in ledgers.values()):
+        if not all("physical_rollouts" in ledger for _, ledger in ledgers.values()):
+            raise ValueError("mismatched Discover physical budget semantics")
+        # Match declared horizons. Early deterministic stasis holds the last
+        # admitted score through the unused budget.
+        report["B_common_physical"] = min(_physical_horizon(ledger) for _, ledger in ledgers.values())
     for arm, (directory, ledger) in ledgers.items():
         row = report["arms"][arm]
         row["AULC"] = row["equal_k_aulc"]
@@ -320,6 +458,10 @@ def compare_aulc_dirs(directories):
         row["AULC_admitted"] = area
         row["matched_budget_aulc_admitted"] = tree_promotion.compute_admitted_aulc(
             [(b, s) for b, s in points if b <= common] or [(0, 0.)], final_budget=common)
+        if "physical_rollouts" in ledger:
+            row["AULC_physical"] = _physical_area(points, ledger, report["B_common_physical"])
+        if "AULC_search_primary_v1" in ledger:
+            row["AULC_search_primary_v1"] = _search_area(ledger)
     return report
 
 
@@ -332,17 +474,18 @@ def main(argv=None):
     parser.add_argument("--official-xmls", type=Path, nargs=2)
     parser.add_argument("--selection-shard", type=Path, nargs="+")
     parser.add_argument("--confirmation-shard", type=Path, nargs="+")
+    parser.add_argument("--b0-emg-shard", type=Path, nargs="+", default=None)
     args = parser.parse_args(argv)
     inputs = args.manifest_v2, args.official_xmls, args.selection_shard, args.confirmation_shard
     try:
         if args.compare_aulc_dirs:
-            if any(inputs):
+            if any(inputs) or args.b0_emg_shard:
                 parser.error("screen inputs cannot be used with --compare-aulc-dirs")
             report = compare_aulc_dirs(args.compare_aulc_dirs)
         else:
             if not all(inputs):
                 parser.error("screen requires the manifest, both XMLs and both partitions")
-            report = evaluate_screen(args.discover_dir, *inputs)
+            report = evaluate_screen(args.discover_dir, *inputs, b0_emg_shards=args.b0_emg_shard)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         parser.error(str(exc))
     print(json.dumps(loop._json(report), sort_keys=True, allow_nan=False))

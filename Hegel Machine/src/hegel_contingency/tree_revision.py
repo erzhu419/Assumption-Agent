@@ -10,14 +10,15 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, is_dataclass, replace
 from enum import Enum
-from math import inf
+from math import fsum, inf
+from statistics import fmean, quantiles
 from types import MappingProxyType
 
 from .conflict import (
     ConflictWorld, JointConflict, PredicateSplit, _finite, _name, _policy_panel,
     detect_joint_conflict, rank_predicate_splits,
 )
-from .continuation_bank import DISCOVER_REGIMES, continuation_policies
+from .continuation_bank import DISCOVER_REGIMES, continuation_action, continuation_policies
 from .receipts import canonical_digest
 from .tree_runtime import _valid
 from .tree_schema import CUTS
@@ -25,6 +26,8 @@ from .tree_schema import CUTS
 
 CONTINUATION_BANK_V1 = frozenset(continuation_policies("v1"))
 CONTINUATION_BANK_V2 = frozenset(continuation_policies("v2"))
+CLASS_C_EXACT_HISTORY = "CLASS_C_EXACT_HISTORY"
+CLASS_C_DSL_ALIAS = "CLASS_C_DSL_ALIAS"
 
 
 def _require_discover(partition, regimes):
@@ -63,6 +66,10 @@ class ContinuationWorld(ConflictWorld):
     regime: str = "E"
     library_version: str | None = None
     outcome_digest: str | None = None
+    incumbent_safe: bool | None = None
+    policy_safe: Mapping[str, bool] | None = None
+    policy_new_harm: Mapping[str, bool] | None = None
+    family_id: str | None = None
 
     def __post_init__(self):
         ConflictWorld.__post_init__(self)
@@ -72,6 +79,17 @@ class ContinuationWorld(ConflictWorld):
             raise ValueError("invalid twin ID")
         if self.target_loss is not None and not _finite(self.target_loss):
             raise ValueError("expected finite current leaf loss")
+        if self.family_id is not None and not _name(self.family_id):
+            raise ValueError("invalid physical family ID")
+        if self.incumbent_safe is not None and type(self.incumbent_safe) is not bool:
+            raise ValueError("expected Boolean incumbent safety")
+        for name in ("policy_safe", "policy_new_harm"):
+            flags = getattr(self, name)
+            if flags is not None:
+                if not isinstance(flags, Mapping) or any(
+                        not _name(p) or type(flag) is not bool for p, flag in flags.items()):
+                    raise ValueError(f"expected Boolean flags in {name}")
+                object.__setattr__(self, name, MappingProxyType(dict(flags)))
         if self.features is not None:
             if not isinstance(self.features, Mapping):
                 raise ValueError("expected a feature mapping")
@@ -95,9 +113,14 @@ class ResidualDiagnosis:
     evidence_digest: str = ""
     outcome_digest: str | None = None
     v2_evidence_status: V2EvidenceStatus = V2EvidenceStatus.NOT_TESTED
+    info_limit_kind: str | None = None
 
     def __post_init__(self):
         _require_discover(self.partition, self.regimes)
+        if self.info_limit_kind is not None and (
+                self.residual_class != ResidualClass.CLASS_C_INFO_LIMIT
+                or self.info_limit_kind not in (CLASS_C_EXACT_HISTORY, CLASS_C_DSL_ALIAS)):
+            raise ValueError("invalid information limit kind")
         status = V2EvidenceStatus(self.v2_evidence_status)
         if self.v2_resolves and status == V2EvidenceStatus.NOT_TESTED:
             status = V2EvidenceStatus.RESOLVED  # Legacy constructor.
@@ -164,6 +187,10 @@ def _revision_panel(worlds, bank, library_version):
             target_loss=target, partition=original.partition, regime=original.regime,
             library_version=getattr(original, "library_version", None),
             outcome_digest=getattr(original, "outcome_digest", None),
+            incumbent_safe=getattr(original, "incumbent_safe", None),
+            policy_safe=getattr(original, "policy_safe", None),
+            policy_new_harm=getattr(original, "policy_new_harm", None),
+            family_id=getattr(original, "family_id", None),
         )
 
 
@@ -191,22 +218,48 @@ def _observables(rows, forbidden_features=()):
                  for w, values in zip(rows, tests))
 
 
-def _information_witnesses(rows):
-    """A shared action must exist for the whole indistinguishable group."""
+def _has_dsl_scope(rows, policy_universe, library_version, ancestor_features_by_leaf):
+    # A bare custom conflict table can demonstrate exact twins and positive
+    # splits, but supplies no evidence that its partial snapshot is exhaustive.
+    return (policy_universe in (None, CONTINUATION_BANK_V1, CONTINUATION_BANK_V2)
+            or library_version is not None or ancestor_features_by_leaf is not None
+            or any(w.library_version or w.outcome_digest or w.target_loss is not None
+                   or w.features is None and w.predicates for w in rows))
+
+
+def _information_witnesses(rows, forbidden_features=(), *, with_kind=False, include_aliases=True):
+    """Yield conflicting history groups, then conflicts among remaining DSL signatures.
+
+    The default yield value remains a tuple of world IDs. Use the same tests
+    for alias detection and split ranking, including the ancestor exclusion.
+    """
+    rows = tuple(rows)
     groups = defaultdict(list)
     for w in rows:
         twin = _twin_id(w)
         if twin is not None:
             groups["twin", twin].append(w)
-        # Distinct numeric histories may lie in the same threshold bins.
         features = getattr(w, "features", None)
         if features:
             groups["features", tuple(sorted(features.items()))].append(w)
-        elif features is None and twin is None and w.predicates:
-            groups["predicates", tuple(sorted(w.predicates.items()))].append(w)
-    for group in groups.values():
-        if len(group) > 1 and not frozenset.intersection(*(w.feasible_policies for w in group)):
-            yield tuple(w.world_id for w in group)
+
+    limited = set()
+
+    def conflicts(kind):
+        for group in groups.values():
+            if len(group) > 1 and not frozenset.intersection(*(w.feasible_policies for w in group)):
+                ids = tuple(w.world_id for w in group)
+                limited.update(ids)
+                yield (kind, ids) if with_kind else ids
+
+    yield from conflicts(CLASS_C_EXACT_HISTORY)
+    if not include_aliases or len(rows) - len(limited) < 2:
+        return
+    groups.clear()
+    for original, projected in zip(rows, _observables(rows, forbidden_features)):
+        if original.world_id not in limited and (getattr(original, "features", None) or original.predicates):
+            groups[tuple(sorted(projected.predicates.items()))].append(original)
+    yield from conflicts(CLASS_C_DSL_ALIAS)
 
 
 def _replacement(rows, common):
@@ -219,6 +272,53 @@ def _replacement(rows, common):
         if all(loss <= target for loss, target in zip(losses, targets)) and losses != targets:
             choices.append((max(losses), p))
     return min(choices)[1] if choices else None
+
+
+def _policy_complexity(policy):
+    """Count actuated axes, with unrestricted library search last."""
+    if policy == "PASS":
+        return 0
+    if policy == "FULL_ADMISSIBLE":
+        return 3
+    if policy not in CONTINUATION_BANK_V2:
+        return 1  # Equal cost for opaque custom actions.
+    action = continuation_action(policy)
+    return int(action["dv"] != "ZERO") + int(action["lat"] != "ZERO")
+
+
+def _replacement_safety_constrained(rows, common):
+    """Rank verified shared actions without trading safe episodes for burden."""
+    if not rows or any(w.target_loss is None for w in rows):
+        return None
+    choices = []
+    for p in common:
+        rescues = defaultdict(list)
+        burdens = {"N": defaultdict(list), "R": defaultdict(list)}
+        positive = []
+        for w in rows:
+            feasible = p in w.feasible_policies
+            if not feasible or p not in w.losses_by_policy:
+                break
+            incumbent = w.target_loss < 1.0 if w.incumbent_safe is None else w.incumbent_safe
+            safe = feasible if w.policy_safe is None else w.policy_safe.get(p)
+            if safe is None or (incumbent and not safe) or (w.policy_new_harm or {}).get(p):
+                break
+            family = w.family_id or w.root_id
+            if w.regime in ("E", "E_R"):
+                rescues[family].append(not incumbent and safe)
+            else:
+                delta = w.losses_by_policy[p] - w.target_loss
+                burdens[w.regime][family].append(delta)
+                positive.append(max(0., delta))
+        else:
+            # Each physical family has total weight one within its population.
+            wins = fsum(map(fmean, rescues.values()))
+            burden = fsum(fmean(map(fmean, group.values())) for group in burdens.values() if group)
+            if wins > 0 or burden < -1e-12:
+                q95 = (quantiles(positive, n=100, method="inclusive")[94] if len(positive) > 1
+                       else max(positive, default=0.))
+                choices.append((-wins, burden, q95, _policy_complexity(p), p))
+    return min(choices)[-1] if choices else None
 
 
 def matched_v2_evidence(worlds):
@@ -241,14 +341,16 @@ def diagnose_leaf_residuals(
     library_version: str | None = None,
     policy_universe: frozenset[str] | None = None,
     ancestor_features_by_leaf: Mapping[str, Set[str]] | None = None,
+    proposal_mode: str = "legacy_v0",
 ) -> ResidualDiagnosis:
     """Diagnose a frozen group, leaving unsupported conclusions unclassified.
 
     Only verified Discover rows may supply editable witnesses. Predicates
     must be frozen causal observables. Infer V1 only from explicitly V1 worlds.
     Record the current leaf's measured loss under the policy ID CURRENT or use
-    ContinuationWorld.target_loss. A replacement must improve at least one
-    target and worsen none. v2_feasible_worlds contains the IDs with verified
+    ContinuationWorld.target_loss. Legacy replacements must improve at least
+    one target and worsen none. Constrained proposals prioritize rescues
+    under explicit safety vetoes. v2_feasible_worlds contains the IDs with verified
     pure-lateral feasibility in V2. For a matched V2 panel, v1_missing records
     which worlds lacked a feasible action in its V1 subset.
     Ancestor tests exclude every cut on that feature from Class B ranking.
@@ -257,6 +359,8 @@ def diagnose_leaf_residuals(
         raise ValueError("expected a binary leaf path of depth at most three")
     if library_version not in (None, "v1", "v2"):
         raise ValueError("expected library_version v1 or v2")
+    if proposal_mode not in ("legacy_v0", "safety_constrained_v1"):
+        raise ValueError("unknown proposal mode")
     rows = tuple(sorted(_revision_panel(continuation_worlds, policy_universe, library_version),
                         key=lambda w: w.world_id))
     conflict = detect_joint_conflict(rows, epsilon)
@@ -292,18 +396,23 @@ def diagnose_leaf_residuals(
     if missing:
         return diagnosis(ResidualClass.CLASS_D_LIBRARY_LIMIT, missing)
 
-    witness = next(_information_witnesses(rows), ())
-    if witness:
-        return diagnosis(ResidualClass.CLASS_C_INFO_LIMIT, witness)
+    forbidden = (ancestor_features_by_leaf or {}).get(leaf_path, ())
+    aliases = _has_dsl_scope(rows, policy_universe, library_version, ancestor_features_by_leaf)
+    kind, witness = next(_information_witnesses(rows, forbidden, with_kind=True,
+                                                include_aliases=aliases), (None, ()))
+    if kind == CLASS_C_EXACT_HISTORY:
+        return diagnosis(ResidualClass.CLASS_C_INFO_LIMIT, witness, info_limit_kind=kind)
 
     if conflict.joint_conflict:
-        forbidden = (ancestor_features_by_leaf or {}).get(leaf_path, ())
         splits = rank_predicate_splits(_observables(rows, forbidden))
         if splits and splits[0].gain > 0:
             return diagnosis(ResidualClass.CLASS_B_SPLIT, conflict.witness_world_ids,
                              best_split=splits[0])
+        if kind == CLASS_C_DSL_ALIAS:
+            return diagnosis(ResidualClass.CLASS_C_INFO_LIMIT, witness, info_limit_kind=kind)
 
-    policy = _replacement(rows, conflict.joint_intersection)
+    select = _replacement if proposal_mode == "legacy_v0" else _replacement_safety_constrained
+    policy = select(rows, conflict.joint_intersection)
     if policy is not None:
         return diagnosis(ResidualClass.CLASS_A_REPLACE, tuple(w.world_id for w in rows),
                          replacement_policy=policy)
@@ -316,19 +425,25 @@ def diagnose_leaf_bundle(
     v2_feasible_worlds: Set[str] | None = None, epsilon: float = 0.0,
     library_version: str | None = None, policy_universe: frozenset[str] | None = None,
     ancestor_features_by_leaf: Mapping[str, Set[str]] | None = None,
+    proposal_mode: str = "legacy_v0",
 ) -> DiagnosisBundle:
     """Keep the complete evidence alongside any actionable subset of a mixed leaf."""
     worlds = tuple(continuation_worlds)
     options = dict(v1_missing=v1_missing, v2_feasible_worlds=v2_feasible_worlds, epsilon=epsilon,
                    library_version=library_version, policy_universe=policy_universe,
-                   ancestor_features_by_leaf=ancestor_features_by_leaf)
+                   ancestor_features_by_leaf=ancestor_features_by_leaf, proposal_mode=proposal_mode)
     primary = diagnose_leaf_residuals(leaf_path, worlds, **options)
     rows = sorted(_revision_panel(worlds, policy_universe, library_version), key=lambda w: w.world_id)
-    digest = canonical_digest((leaf_path, [
+    evidence = [
         (w.world_id, w.root_id, asdict(w.group_key) if is_dataclass(w.group_key) else w.group_key,
          w.partition, w.regime, w.library_version, w.features, w.twin_id, w.predicates,
          w.policy_states, w.losses_by_policy, sorted(w.acceptable_policies),
-         w.target_loss, w.outcome_digest) for w in rows]))
+         w.target_loss, w.outcome_digest) for w in rows]
+    # Preserve the original digest for legacy rows without added evidence.
+    safety = [(w.world_id, w.incumbent_safe, w.policy_safe, w.policy_new_harm, w.family_id)
+              for w in rows if any(value is not None for value in (
+                  w.incumbent_safe, w.policy_safe, w.policy_new_harm, w.family_id))]
+    digest = canonical_digest((leaf_path, evidence, safety) if safety else (leaf_path, evidence))
     incomplete, limited, feasible = [], [], []
     for w in rows:
         if "UNTESTED" in w.policy_states.values():
@@ -337,7 +452,10 @@ def diagnose_leaf_bundle(
             limited.append(w.world_id)
         else:
             feasible.append(w)
-    info = {name for group in _information_witnesses(feasible) for name in group}
+    forbidden = (ancestor_features_by_leaf or {}).get(leaf_path, ())
+    aliases = _has_dsl_scope(feasible, policy_universe, library_version, ancestor_features_by_leaf)
+    info = {name for group in _information_witnesses(feasible, forbidden, include_aliases=aliases)
+            for name in group}
     remaining = [w for w in feasible if w.world_id not in info]
     repair = None
     if remaining and primary.residual_class in (
