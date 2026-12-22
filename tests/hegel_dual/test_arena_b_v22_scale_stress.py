@@ -9,6 +9,7 @@ from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 from itertools import combinations, product
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -357,6 +358,76 @@ def _reject_rehashed(receipt):
         stress.verify_export_sanitization(receipt)
 
 
+@pytest.fixture(scope="module")
+def signed_full():
+    folder = Path(__file__).resolve().parents[2] / "workflow/stage0_k0_v22"
+    payload = (folder / "fcc_synthetic_scale_stress_receipt.json").read_bytes()
+    assert sha256(payload).hexdigest() == "9fa983b9348022508ff96ba76380a3a0b9dd900364003ff4fe5792ffcaa8fd99"
+    receipt = json.loads(payload)
+    stress.verify_export_sanitization(receipt)
+    return receipt
+
+
+def test_rejects_early_verified_timeout_that_changes_class_history(signed_full):
+    changed = deepcopy(signed_full)
+    paths = {row["name"]: row["blind"] for row in changed["cells"]}
+    first, second = paths["path12"], paths["path12_high"]
+    assert first["lean"]["verified"] and round(first["total_sec"], 6) == 12.048187
+    assert second["classification_decision"] == "KNOWN_OBSTRUCTION_CLASS"
+    assert second["classification_compared_classes"] == 4
+    first.update(status="TIMEOUT", reason="TIMEOUT", outcome="UNKNOWN",
+                 classification_decision="UNKNOWN", hard_credit=0)
+    second.update(classification_decision="NOVEL_OBSTRUCTION_CLASS", classification_compared_classes=3)
+    _reject_rehashed(changed)
+
+
+def test_verified_kernel_timeout_requires_root_deadline(signed_quick):
+    row = signed_quick["cells"][0]
+    path = dict(row["blind"], status="TIMEOUT", reason="TIMEOUT", outcome="UNKNOWN",
+                classification_decision="UNKNOWN", hard_credit=0, total_sec=60.0)
+    stress._check_path(path, row, True)
+    path["total_sec"] = math.nextafter(60.0, 0.0)
+    with pytest.raises(ValueError, match="unsafe stress receipt"):
+        stress._check_path(path, row, True)
+
+
+def test_rejects_stripped_blind_sat14_discovery(signed_full):
+    changed = deepcopy(signed_full)
+    path = next(row["blind"] for row in changed["cells"] if row["name"] == "sat14")
+    assert path["status"] == "VERIFIED" and path["search_debits_spent"] == 89
+    assert path["debits"]["trial"] == 80 and path["debits"]["greedy"] == 1
+    del path["debits"]["trial"], path["debits"]["greedy"]
+    path["search_debits_spent"] = 8
+    _reject_rehashed(changed)
+
+
+def test_rejects_redistributed_blind_sat_debits(signed_quick):
+    changed = deepcopy(signed_quick)
+    counts = changed["cells"][0]["blind"]["debits"]
+    counts["trial"] -= 1
+    counts["candidate"] += 1
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("key", ["replay", "blind"])
+def test_rejects_empty_exhausted_clique(signed_full, key):
+    changed = deepcopy(signed_full)
+    path = next(row[key] for row in changed["cells"] if row["name"] == "clique14")
+    assert path["reason"] == "BUDGET_EXHAUSTED" and path["search_debits_spent"] == 10_000
+    path.update(debits={}, search_debits_spent=0, dpll_sweeps=0, dpll_units=0, dpll_learned_clauses=0)
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("key,operation", [("replay", "decision"), ("blind", "trial")])
+def test_exhausted_clique_requires_full_search_cap(signed_full, key, operation):
+    row = next(row for row in signed_full["cells"] if row["name"] == "clique14")
+    path = deepcopy(row[key])
+    path["debits"][operation] -= 1
+    path["search_debits_spent"] -= 1
+    with pytest.raises(ValueError, match="unsafe stress receipt"):
+        stress._check_path(path, row, key == "blind")
+
+
 def _compact_blind_pair(monkeypatch, signed_quick, fail_first_blind=False):
     # Exercise discovery, minimization, classification and proof emission on two
     # compact relabelings. Substitute only the preflight, controls and kernel.
@@ -413,6 +484,20 @@ def test_rejects_missing_blind_unsat_debits(monkeypatch, signed_quick):
         path = changed["cells"][1]["blind"]
         path["search_debits_spent"] -= path["debits"].pop(operation)
         _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("key,source,target", [
+    ("replay", "emit_hints", "emit_sweep"),
+    ("blind", "trial", "probe"),
+    ("blind", "canonical_node", "minimize"),
+])
+def test_rejects_redistributed_unsat_debits(monkeypatch, signed_quick, key, source, target):
+    changed = _compact_blind_pair(monkeypatch, signed_quick)
+    counts = changed["cells"][0][key]["debits"]
+    assert counts[source] > 1
+    counts[source] -= 1
+    counts[target] += 1
+    _reject_rehashed(changed)
 
 
 def test_rejects_zero_elapsed_even_with_matching_timestamps(signed_quick):

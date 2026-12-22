@@ -964,31 +964,41 @@ def _check_kernel(report, row, path):
             _require(report["steps"] > 0 and report["proof_bytes"] > 0)
 
 
-def _check_verified_source(path, case, encoded, blind):
-    """Rebuild deterministic kernel inputs without invoking Lean or trusting a reported support."""
+def _check_verified_work(path, case, encoded, blind, known_classes):
+    """Rebuild kernel inputs and meter the same operations as _run_path without invoking Lean."""
     report = path["lean"]
     # Even a forged success on a large clique must stop at the frozen limits.
     budget = _Budget(_SEARCH_CAP, time.monotonic() + _ROOT_CAP)
+    pay = budget.pay
+    pay("fallback")
+    pay("storage")
+    pay("validation")
     if blind:
-        candidate, assignment, neighbors = _discover(case.root, case.env, budget.pay)
-        sub = _minimize(case.root, case.env, candidate, neighbors, budget.pay) if candidate else None
-        if sub is not None:
-            code, _ = guarded_canonical_graph(sub, case.env)
-            _require(path["canonical_sha256"] == rep.digest(code))
+        candidate, assignment, neighbors = _discover(case.root, case.env, pay)
+        sub = _minimize(case.root, case.env, candidate, neighbors, pay) if candidate else None
+        if sub is None:
+            pay("classification")
+        else:
+            classification = classify_blind_support(sub, case.env, known_classes, pay=pay)
+            _require(path["canonical_sha256"] == classification["canonical_sha256"])
     else:
         sub, assignment = case.support, case.assignment
+    pay("translate")  # The root was already encoded for the metadata check.
     if sub is None:
         _require(path["support_size"] == 0 and assignment is not None)
         source = _sat_source(encoded, assignment)
         names = _sat_names(source.count("def block"))
     else:
         _require(path["support_size"] == len(sub.active_stations))
+        pay("translate")
         support = encode_repacking_to_cnf(sub, case.env)
         proof = _paid_proof(support, budget)
         _require(proof and report["proof_sha256"] == rep.digest(proof))
         source, size = _unsat_source(encoded, support, proof)
         _require(report["steps"] == len(proof) and report["proof_bytes"] == size)
         names = _UNSAT_NAMES
+    pay("verification")
+    _require(path["debits"] == dict(budget.counts) and path["search_debits_spent"] == budget.spent)
     _require(all(report[k] == v for k, v in _source_commitment(source, names).items()))
 
 
@@ -1002,12 +1012,28 @@ def _check_verified_debits(path, blind):
         _require(all(counts.get(k, 0) >= 1 for k in ("dpll_sweep", "learn", "emit_sweep")))
     if blind:
         _require(counts.get("graph") == counts.get("classification") == 1
-                 and counts.get("candidate", 0) >= 1)
+                 and counts.get("candidate", 0) >= 1 and counts.get("trial", 0) >= 1
+                 and (counts.get("greedy", 0) >= 1 or counts.get("probe", 0) >= 1))
         if size:
             _require(counts.get("minimize", 0) >= 1 and counts.get("canonical_node", 0) >= 1
                      and counts.get("deletion") == counts.get("witness_check") == size)
     elif not size:
         _require(path["search_debits_spent"] == 5)
+
+
+def _check_exhausted_debits(path, row, blind):
+    # Only the frozen nine-cliques exhaust the search budget. Both paths
+    # stop on single debits before the emitter can prepay a batch of hints.
+    counts = path["debits"]
+    _require(row["kind"] == "full_clique" and path["search_debits_spent"] == _SEARCH_CAP)
+    _require(all(counts.get(k) == 1 for k in ("fallback", "storage", "validation")))
+    _require(counts.get("emit_sweep", 0) == 0 and counts.get("verification", 0) == 0)
+    if blind:
+        _require(counts.get("graph") == 1 and counts.get("trial", 0) >= 1
+                 and path["support_size"] == 0)
+    else:
+        _require(counts.get("translate") == 2 and counts.get("dpll_sweep", 0) >= 1
+                 and path["support_size"] == row["support_size"])
 
 
 def _check_classification(path, blind, known_classes):
@@ -1058,7 +1084,10 @@ def _check_path(path, row, blind, known_classes=frozenset()):
         _check_kernel(report, row, path)
         _require(reason in (report["reason"], "TIMEOUT"))
         if report["verified"]:
+            _require(reason == ("TIMEOUT" if path["total_sec"] >= _ROOT_CAP else "OK"))
             _check_verified_debits(path, blind)
+    if reason == "BUDGET_EXHAUSTED":
+        _check_exhausted_debits(path, row, blind)
     if reason == "OK":
         _require(path["status"] == "VERIFIED" and report and report["verified"])
         _require(path["outcome"] == ("UNSAT" if path["support_size"] else "SAT")
@@ -1091,7 +1120,7 @@ def verify_export_sanitization(receipt):
                 path = row[key]
                 _check_path(path, row, key == "blind", seen_blind_classes)
                 if path["lean"] is not None and path["lean"]["verified"]:
-                    _check_verified_source(path, case, encoded, key == "blind")
+                    _check_verified_work(path, case, encoded, key == "blind", seen_blind_classes)
             if row["blind"]["outcome"] == "UNSAT":
                 seen_blind_classes.add(row["blind"]["canonical_sha256"])
         controls = receipt["negative_controls"]

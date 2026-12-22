@@ -471,6 +471,7 @@ def test_inventory_binds_authority_documents_and_projections(bundle):
             "archive_file": raw["files"][0], "total_file_count": 1,
             "other_files_count": 0, "other_files_sha256": None,
             "unbundled_instance_file_count": 0, "unbundled_manifest_file_count": 0,
+            "instance_files_manifest_sha256": None,
             "prohibited_outcome_filename_detected": False,
         },
     }
@@ -498,6 +499,7 @@ def test_inventory_binds_authority_documents_and_projections(bundle):
     assert origin["contributing_distributions"] == ["Debian", "Mandriva"]
     assert origin["prose_only_distributions"] == ["Caixa Mágica", "Ubuntu"]
     assert origin["collection_window_evidence"] == ["2009-05", "2010-07"]
+    assert origin["collection_window_bounds"] == ["2009-05", "2010-07"]
     assert origin["dudf_client_submission_documented"] and origin["dudf_to_cudf_translation_documented"]
     folds = receipt["five_fold_feasibility"]
     assert folds["documented_authentic_distributions_count"] == 2
@@ -542,20 +544,55 @@ def test_outcome_metadata_is_blinded_and_blocks_the_cli_decision(bundle, monkeyp
     _reject_after_rehash(receipt)
 
 
+@pytest.mark.parametrize("field,value,prohibited", [
+    ("title", "SAT_results", True),
+    ("title", "Solver A won in 2.3s", True),
+    ("title", "Best solver", True),
+    ("title", "Solver competition [runtime]", True),
+    ("title", "Archive/results/overview", True),
+    ("title", "Archive (2.3ms)", True),
+    ("filename", "winner.txt", True),
+    ("filename", "solver_log.txt", True),
+    ("filename", "satellite.csv", False),
+    ("name", "SAT Winner", True),
+    ("affiliation", "Rank 1 Solver Results", True),
+    ("affiliation", "Solver competition", True),
+    ("orcid", "record/ＵＮＳＡＴ:123", True),
+    ("orcid", "0000-0001-1234-5678", False),
+])
+def test_outcome_checks_cover_all_blinded_metadata_with_a_complete_manifest(bundle, field, value, prohibited):
+    sources, _ = _five_distribution_bundle(bundle)
+    record = json.loads(sources["zenodo_record_json"])
+    if field == "title":
+        record["metadata"]["title"] = value
+    elif field == "filename":
+        record["files"].append(dict(key=value, size=72, checksum="md5:" + "b" * 32))
+    else:
+        person = {"name": "Additional author"}
+        person[field] = value
+        record["metadata"]["creators"].append(person)
+    sources["zenodo_record_json"] = _canonical(record)
+    receipt = _evaluate(bundle, _INCONCLUSIVE if prohibited else _ESTABLISHED)
+    observation = receipt["source_observations"]["zenodo_record_json"]
+    assert observation["files"]["prohibited_outcome_filename_detected"] is prohibited
+    assert receipt["failure_reason"] == ("PROHIBITED_OUTCOME_METADATA" if prohibited else None)
+    assert value.encode() not in _canonical(receipt)
+
+
 def test_official_solver_competition_title_is_blinded_without_false_block(bundle):
-    sources, _ = bundle
+    sources, _ = _five_distribution_bundle(bundle)
     record = json.loads(sources["zenodo_record_json"])
     official = "Data from the Mancoosi solver competition and articles"
     record["metadata"]["title"] = official
     sources["zenodo_record_json"] = _canonical(record)
-    receipt = _evaluate(bundle)
+    receipt = _evaluate(bundle, _ESTABLISHED)
     obs = receipt["source_observations"]["zenodo_record_json"]
     assert obs["metadata"]["title_sha256"] == sha256(official.casefold().encode()).hexdigest()
     assert obs["files"]["prohibited_outcome_filename_detected"] is False
     assert official.encode() not in _canonical(receipt)
 
 
-def test_unbundled_catalog_exports_only_counts_and_a_sorted_commitment(bundle):
+def test_unbundled_catalog_exports_only_counts_and_sorted_commitments(bundle):
     sources, heads = bundle
     record = json.loads(sources["zenodo_record_json"])
     record["metadata"]["title"] = "  Invénted   Mancoosi ARCHIVE "
@@ -570,6 +607,8 @@ def test_unbundled_catalog_exports_only_counts_and_a_sorted_commitment(bundle):
     assert observed["metadata"]["title_sha256"] == sha256(b"invented mancoosi archive").hexdigest()
     files = observed["files"]
     assert files["other_files_sha256"] == sha256(_canonical(sorted(extra))).hexdigest()
+    pairs = sorted([sha256(k.encode()).hexdigest(), c[4:]] for k, _, c in (extra[0], extra[3]))
+    assert files["instance_files_manifest_sha256"] == sha256(_canonical(pairs)).hexdigest()
     assert files["total_file_count"] == 5 and files["other_files_count"] == 4
     assert files["unbundled_instance_file_count"] == 2 and files["unbundled_manifest_file_count"] == 1
     assert not files["prohibited_outcome_filename_detected"]
@@ -579,6 +618,9 @@ def test_unbundled_catalog_exports_only_counts_and_a_sorted_commitment(bundle):
     payload = _canonical(receipt)
     assert all(k.encode() not in payload for k, _, _ in extra)
     assert _OUTCOME_FILE.encode() not in payload and b"unreviewed-range" not in payload
+    # The catalog commitment is required even if no portal manifest was supplied.
+    files["instance_files_manifest_sha256"] = None
+    _reject_after_rehash(receipt)
 
 
 @pytest.mark.parametrize("compressed", [True, False])
@@ -708,12 +750,43 @@ def test_tr3_negated_obligations_cannot_pass(bundle, before, after, denied):
     assert semantics["all_core_cudf_semantics_specified"] is False
 
 
+@pytest.mark.parametrize("before,after,denied", [
+    ("are hard constraints", "aren't hard constraints", ("hard_dependencies", "hard_conflicts")),
+    ("The installed flag is boolean.", "The installed flag is a string.", ("installed_state",)),
+    ("The request specifies install, remove and upgrade.",
+     "The request allows install and remove only, excluding upgrade.", ("user_request_install_remove_upgrade",)),
+])
+def test_tr3_contradiction_blocks_five_lineages(bundle, before, after, denied):
+    sources, _ = _five_distribution_bundle(bundle)
+    sources["spec_tr3_pdf"] = _pdf(_TR3.replace(before, after))
+    receipt = _evaluate(bundle, _INCOMPATIBLE)
+    assert all(not receipt["semantic_recoverability"][key] for key in denied)
+    assert not receipt["five_fold_feasibility"]["five_independent_distribution_lineages_established"]
+
+
+def test_tr3_installed_table_entry_alone_certifies_installed_state(bundle):
+    sources, _ = _five_distribution_bundle(bundle)
+    entry = "installed bool optional false flag stating whether or not the package being described is installed"
+    sources["spec_tr3_pdf"] = _pdf(_TR3.replace("The installed flag is boolean", entry))
+    assert _evaluate(bundle, _ESTABLISHED)["semantic_recoverability"] == dict.fromkeys(_SEMANTICS, True)
+
+
 @pytest.mark.parametrize("denial,denied", [
     ("Depends and conflicts are not hard constraints.", {"depends", "conflicts"}),
     ("The specification forbids hard constraints on depends and conflicts.", {"depends", "conflicts"}),
     ("The conflicts list is soft.", {"conflicts"}),
     ("The depends formula is optional.", {"depends"}),
     ("The installed flag is not boolean.", {"installed"}),
+    ("The installed flag is a string.", {"installed"}),
+    ("The installed property has type integer.", {"installed"}),
+    ("The depends formula has type vpkglist.", {"depends"}),
+    ("The conflicts field is a vpkgformula.", {"conflicts"}),
+    ("The provides property is a boolean.", {"provides"}),
+    ("Depends and conflicts aren’t hard constraints.", {"depends", "conflicts"}),
+    ("The installed flag isn't boolean.", {"installed"}),
+    ("The provides property doesn’t declare virtual packages.", {"provides"}),
+    ("Depends and conflicts don't impose hard constraints.", {"depends", "conflicts"}),
+    ("The installed flag won’t be boolean.", {"installed"}),
     ("The provides property does not declare virtual packages.", {"provides"}),
     ("The provides property conveys no virtual packages.", {"provides"}),
 ])
@@ -739,7 +812,12 @@ def test_tr3_negated_keep_value_overrides_an_affirmative_declaration(denial):
 
 
 @pytest.mark.parametrize("denial", ["forbids install", "prohibits remove", "cannot upgrade",
-                                    "does not permit upgrade", "does not support install"])
+                                    "does not permit upgrade", "does not support install", "can’t upgrade",
+                                    "allows only install and remove", "allows install and remove only",
+                                    "allows install and remove, excluding upgrade",
+                                    "allows install and remove only, with upgrade in a future edition",
+                                    "allows only install and remove, upgrade is out of scope",
+                                    "allows all except remove", "supports install without upgrade"])
 def test_tr3_request_denials_override_an_affirmative_declaration(denial):
     spec = _TR3 + " The request " + denial + "."
     assert not inventory._schema(inventory._normalize(spec))["request_operations"]
@@ -748,6 +826,12 @@ def test_tr3_request_denials_override_an_affirmative_declaration(denial):
 def test_tr3_operation_denial_before_request_is_scoped_to_the_clause():
     spec = _TR3 + " Upgrade is not allowed in the request."
     assert not inventory._schema(inventory._normalize(spec))["request_operations"]
+
+
+def test_tr3_only_restricting_effects_preserves_complete_operation_list():
+    spec = _TR3.replace("specifies install", "allows only install")
+    spec += " The remove request only affects installed packages."
+    assert inventory._schema(inventory._normalize(spec))["request_operations"]
 
 
 def test_primer_cannot_supply_missing_affirmative_tr3_type_evidence():
@@ -779,11 +863,74 @@ def test_project_mentions_synthetic_or_hypothetical_reports_do_not_establish_aut
     assert origin["contributing_distributions"] == []
 
 
+@pytest.mark.parametrize("origin,generated", [
+    ("A simulator generated and submitted 5", True),
+    ("A generator submitted 5", True),
+    ("A community bot submitted 5", True),
+    ("Users submitted 5 artificially generated", True),
+    ("Users submitted 5 randomly generated", True),
+    ("Users submitted 5 auto-generated", True),
+    ("Users submitted 5 fuzzed", True),
+    ("Users submitted 5 scripted", True),
+    ("A simulator could have submitted 5", False),
+    ("A simulator didn't submit 5", False),
+    ("A non-community source submitted 5", False),
+    ("The archive received 5", False),
+])
+def test_d53_noncommunity_submissions_cannot_establish_lineages(bundle, origin, generated):
+    sources, _ = _five_distribution_bundle(bundle)
+    sources["deliverable_d53_pdf"] = _pdf(
+        f"{origin} DUDF reports from 5 distributions: Debian, Mandriva, Gentoo, Slackware, Arch Linux.")
+    receipt = _evaluate(bundle, _INCONCLUSIVE)
+    evidence = receipt["authenticity_and_provenance"]
+    assert not evidence["real_community_reports_documented"]
+    assert evidence["generated_benchmark_problems_documented"] is generated
+    assert evidence["documented_authentic_report_count"] is None
+    assert evidence["stated_report_counts"] == evidence["stated_distribution_counts"] == []
+    assert evidence["contributing_distributions"] == []
+    assert not receipt["five_fold_feasibility"]["five_independent_distribution_lineages_established"]
+    assert receipt["five_fold_feasibility"]["unresolved_fields"]
+
+
+@pytest.mark.parametrize("prose", [
+    "The archive excludes synthetic instances.",
+    "The archive omits artificially generated problems.",
+    "The archive is free of simulated DUDF reports.",
+    "The archive contains no synthetic benchmarks.",
+    "The archive was built without randomly generated instances.",
+    "The archive excludes fuzzed DUDF reports.",
+    "The archive omits scripted DUDF reports.",
+])
+def test_d53_exclusions_do_not_document_generation(prose):
+    evidence = inventory._d53(inventory._normalize(prose))
+    assert not evidence["generated_benchmark_problems_documented"]
+    assert not evidence["real_community_reports_documented"]
+
+
+def test_d53_vendor_collection_and_automated_submissions_are_separate():
+    evidence = inventory._d53(inventory._normalize(
+        "Vendors collected 12 DUDF reports from Debian. "
+        "A simulator submitted 5 DUDF reports from two distributions: Gentoo and Slackware."))
+    assert evidence["real_community_reports_documented"] and evidence["generated_benchmark_problems_documented"]
+    assert evidence["stated_report_counts"] == [12] and evidence["stated_distribution_counts"] == []
+    assert evidence["contributing_distributions"] == ["Debian"]
+
+
+def test_d53_sampling_and_excluding_generated_reports_preserve_community_evidence():
+    evidence = inventory._d53(inventory._normalize(
+        "A random sample of 5 DUDF reports was collected from Debian users, excluding synthetic reports."))
+    assert evidence["real_community_reports_documented"]
+    assert not evidence["generated_benchmark_problems_documented"]
+    assert evidence["stated_report_counts"] == [5] and evidence["contributing_distributions"] == ["Debian"]
+
+
 def test_d53_section_2_3_user_reports_and_collection_date(bundle):
     bundle[0]["deliverable_d53_pdf"] = _pdf(
         "Mancoosi D5.3. May 9, 2011.\n"
         "the specific goal of workpackage 5 is to to build a data base of problem reports generated "
         "from such user requests to a meta-installer.\n"
+        "this database receives documents in the cudf format that are generated and collected "
+        "by all distribution editors.\n"
         "different vendors have set up the tools and infrastructure to collect upgrade problem reports "
         "from their respective users.\n"
         "follows a general project-wide scheme called dudf (distribution upgradeability description format) "
@@ -798,6 +945,7 @@ def test_d53_section_2_3_user_reports_and_collection_date(bundle):
     assert origin["contributing_distributions"] == ["Caixa Mágica", "Debian"]
     assert origin["documented_authentic_distributions_count"] == 2
     assert origin["collection_date_mentions"] == origin["collection_window_evidence"] == ["2011-02-03"]
+    assert origin["collection_window_bounds"] is None
     assert origin["dudf_client_submission_documented"] and origin["dudf_to_cudf_translation_documented"]
     assert not origin["generated_benchmark_problems_documented"]
     assert not receipt["availability_and_rights"]["unbundled_file_manifest_available"]
@@ -852,6 +1000,7 @@ def test_d53_collection_dates_preserve_precision_and_reject_impossible_days(bund
         "The report collection period included February 29, 2011 and 2011-04-31.")
     origin = _evaluate(bundle)["authenticity_and_provenance"]
     assert origin["collection_date_mentions"] == ["2009-05", "2012-02-29"]
+    assert origin["collection_window_bounds"] == ["2009-05", "2012-02-29"]
 
 
 @pytest.mark.parametrize("value", ["2011-02-29", "2011-2-03", "2011-02-03T00:00:00", "February 3, 2011"])
@@ -883,7 +1032,7 @@ def test_conflicting_provenance_totals_remain_unresolved(bundle):
     assert not origin["distribution_evidence_consistent"]
 
 
-def _five_distribution_bundle(bundle, *, derivative=False, fault=None, submitted=None):
+def _five_distribution_bundle(bundle, *, derivative=False, fault=None, submitted=None, collection_statement=""):
     """Invent the positive evidence format without consulting any real provenance table."""
     sources, _ = bundle
     distributions = ["Debian", "Mandriva", "Gentoo", "Slackware", "Ubuntu" if derivative else "Arch Linux"]
@@ -892,7 +1041,7 @@ def _five_distribution_bundle(bundle, *, derivative=False, fault=None, submitted
     record = json.loads(sources["zenodo_record_json"])
     sources["deliverable_d53_pdf"] = _pdf(
         f"Users submitted {len(distributions)} genuine community DUDF reports from {len(distributions)} distributions: "
-        + ", ".join(distributions) + ". The DUDF reports were converted to CUDF.")
+        + ", ".join(distributions) + ". The DUDF reports were converted to CUDF. " + collection_statement)
     columns = ["File", "MD5", "Distribution", "Ancestry", "Origin", "Submitted", "License",
                "Parent_ID", "Release_ID", "Near_Dup_Cluster_ID", "Near_Dup_Hash_Audit", "Mirror_Or_Derivative_Excluded"]
     rows = [columns]
@@ -982,6 +1131,75 @@ def test_manifest_submissions_must_fall_within_utc_collection_bounds(bundle, sub
         assert folds["unresolved_fields"] == list(inventory._UNRESOLVED)
 
 
+_COLLECTION_PERIOD = "The report collection period ran from 2010-01-01 to 2011-12-31."
+
+
+@pytest.mark.parametrize("submitted,expected", [
+    ("2019-01-01T12:00:00Z", _PENDING),
+    ("2009-12-31T23:59:59Z", _PENDING),
+    ("2010-01-01T00:00:00Z", _ESTABLISHED),
+    ("2011-06-15T12:00:00Z", _ESTABLISHED),
+    ("2011-12-31T23:59:59Z", _ESTABLISHED),
+    ("2012-01-01T00:00:00Z", _PENDING),
+])
+def test_manifest_respects_explicit_collection_period(bundle, submitted, expected):
+    _five_distribution_bundle(bundle, submitted=submitted, collection_statement=_COLLECTION_PERIOD)
+    receipt = _evaluate(bundle, expected)
+    origin = receipt["authenticity_and_provenance"]
+    assert origin["collection_window_bounds"] == origin["collection_date_mentions"] == ["2010-01-01", "2011-12-31"]
+    folds = receipt["five_fold_feasibility"]
+    assert folds["five_independent_distribution_lineages_established"] is (expected == _ESTABLISHED)
+    assert bool(folds["unresolved_fields"]) is (expected == _PENDING)
+
+
+@pytest.mark.parametrize("statement,bounds,expected", [
+    ("The collection window was between 2011-12-31 and 2010-01-01.", ["2011-12-31", "2010-01-01"], _PENDING),
+    ("The DUDF collection period ran from 2009-01-01 to 2019-11-29.", ["2009-01-01", "2019-11-29"], _PENDING),
+    ("The report collection window was between 2010-01-01 and 2010-01-04.", ["2010-01-01", "2010-01-04"], _PENDING),
+    ("The collection period ran from 2011 to 2012, excluding synthetic instances.", ["2011", "2012"], _PENDING),
+    ("The submission collection window was between 2010-01 and 2010-01.", ["2010-01", "2010-01"], _ESTABLISHED),
+    ("The report collection period was discussed in 2011 and 2012.", None, _ESTABLISHED),
+])
+def test_only_declared_consistent_windows_can_bound_all_submissions(bundle, statement, bounds, expected):
+    receipt = _evaluate(_five_distribution_bundle(bundle, collection_statement=statement), expected)
+    assert receipt["authenticity_and_provenance"]["collection_window_bounds"] == bounds
+    assert bool(receipt["source_observations"]["provenance_manifest"]) is (expected == _ESTABLISHED)
+    assert bool(receipt["five_fold_feasibility"]["unresolved_fields"]) is (expected == _PENDING)
+
+
+@pytest.mark.parametrize("publication,submitted", [
+    ("2099-11-28", "2099-01-01T12:00:00Z"),
+    ("2099-11-28", "2010-01-01T12:00:00Z"),
+    ("2004-12-31", "2004-12-31T12:00:00Z"),
+])
+def test_manifest_publication_must_fall_between_2005_and_acquisition(bundle, publication, submitted):
+    sources, _ = _five_distribution_bundle(bundle, submitted=submitted)
+    record = json.loads(sources["zenodo_record_json"])
+    record["metadata"]["publication_date"] = publication
+    sources["zenodo_record_json"] = _canonical(record)
+    receipt = _evaluate(bundle, _PENDING)
+    assert not receipt["source_observations"]["provenance_manifest"]
+    assert receipt["five_fold_feasibility"]["unresolved_fields"] == list(inventory._UNRESOLVED)
+
+
+@pytest.mark.parametrize("change", ["submission", "acquisition", "undeclared_bound", "incomplete_window"])
+def test_replay_checks_manifest_chronology_against_receipt_evidence(bundle, change):
+    receipt = _evaluate(_five_distribution_bundle(bundle, collection_statement=_COLLECTION_PERIOD), _ESTABLISHED)
+    observed = receipt["source_observations"]
+    if change == "submission":
+        observed["provenance_manifest"][0]["submitted"] = "2019-01-01T12:00:00Z"
+    elif change == "acquisition":
+        started = datetime(2019, 11, 27, tzinfo=timezone.utc)
+        finished = started + timedelta(seconds=receipt["elapsed_seconds"])
+        receipt["started_at_utc"] = started.isoformat(timespec="microseconds")
+        receipt["finished_at_utc"] = finished.isoformat(timespec="microseconds")
+    else:
+        bounds = ["2010-01-01", "2018-12-31"] if change == "undeclared_bound" else ["2010-01-01"]
+        observed["deliverable_d53_pdf"]["collection_window_bounds"] = bounds
+        receipt["authenticity_and_provenance"]["collection_window_bounds"] = bounds
+    _reject_after_rehash(receipt)
+
+
 @pytest.mark.parametrize("shared", ["Parent_ID", "Release_ID", "Near_Dup_Cluster_ID", "sixth_derivative"])
 def test_even_five_roots_cannot_override_shared_lineage_evidence(bundle, shared):
     receipt = _evaluate(_five_distribution_bundle(bundle, fault=shared))
@@ -1004,6 +1222,17 @@ def test_rehashed_manifest_rejects_unreviewed_or_shared_evidence(bundle, field, 
     receipt = _evaluate(_five_distribution_bundle(bundle), _ESTABLISHED)
     rows = receipt["source_observations"]["provenance_manifest"]
     rows[1][field] = rows[0][field] if value is None else value
+    _reject_after_rehash(receipt)
+
+
+@pytest.mark.parametrize("change", ["swap_checksums", "replace_filename_digest"])
+def test_rehashed_manifest_must_match_blinded_instance_catalog(bundle, change):
+    receipt = _evaluate(_five_distribution_bundle(bundle), _ESTABLISHED)
+    rows = receipt["source_observations"]["provenance_manifest"]
+    if change == "swap_checksums":
+        rows[0]["md5"], rows[1]["md5"] = rows[1]["md5"], rows[0]["md5"]
+    else:
+        rows[0]["file_sha256"] = "a" * 64
     _reject_after_rehash(receipt)
 
 
@@ -1038,6 +1267,38 @@ def test_misc_criteria_ignore_nearby_registration_and_ranking_prose(bundle):
         b"<p>Registration criteria: user registration, custom software.</p>")
     page = _evaluate(bundle)["source_observations"]["misc_2010_html"]
     assert page["criteria"] == ["paranoid"]
+
+
+@pytest.mark.parametrize("html", [
+    b"<p>Optimization criteria: paranoid</p><p>New user: register here.</p>",
+    b"<p>Optimization criteria: paranoid</p><p>A new criterion will be published later.</p>",
+])
+def test_misc_criteria_ignore_ordinary_paragraphs(bundle, html):
+    bundle[0]["misc_2010_html"] = html
+    assert _evaluate(bundle)["source_observations"]["misc_2010_html"]["criteria"] == ["paranoid"]
+
+
+def test_misc_criteria_require_definition_context_in_the_same_block():
+    page = inventory._Page(
+        b"<section><h3>Tracks:</h3><div>User</div><li>custom:</li><p>Package request</p>"
+        b"<dt>Removed utility</dt><dd>New utility</dd>Trendy<br>: ignored</section>"
+        b"<article><b>User</b>:\noptimize package upgrades.</article>")
+    assert page.blocks == ["tracks:", "user", "custom:", "package request", "removed utility",
+                           "new utility", "trendy", ": ignored", "user : optimize package upgrades."]
+    assert inventory._portal(page)["criteria"] == ["user", "removed"]
+
+
+@pytest.mark.parametrize("labels, expected", [
+    (b"One new utility function.", []),
+    (b"We removed a new utility function.", []),
+    (b"Removed utility, one new utility function.", ["removed"]),
+    (b"Custom: register here; package updates are coming. User (name): sample.", []),
+    (b"User: minimize the number of packages.", ["user"]),
+    (b"Tracks: paranoid, trendy, basic user, and custom.", ["paranoid", "trendy", "user", "custom"]),
+    (b"+new", ["new"]),
+])
+def test_misc_criteria_require_track_or_utility_labels(labels, expected):
+    assert inventory._portal(inventory._Page(labels))["criteria"] == expected
 
 
 def test_misc_criteria_follow_track_definitions_by_year(bundle):
@@ -1163,6 +1424,7 @@ def clean_receipt(bundle):
     (("files", "archive_file", "key"), _OUTCOME_FILE),
     (("files", "key"), _OUTCOME_FILE), (("files", "other_files_sha256"), _OUTCOME_FILE),
     (("files", "other_files_sha256"), "a" * 64), (("files", "total_file_count"), 2),
+    (("files", "instance_files_manifest_sha256"), "a" * 64),
     (("files", "other_files_count"), False), (("files", "unbundled_instance_file_count"), 1),
     (("files", "unbundled_manifest_file_count"), -1), (("files", "prohibited_outcome_filename_detected"), 0),
     (("files", "prohibited_outcome_filename_detected"), True),

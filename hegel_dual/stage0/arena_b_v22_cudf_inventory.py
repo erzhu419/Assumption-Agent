@@ -18,6 +18,7 @@ import subprocess
 import time
 import unicodedata
 import zlib
+from calendar import monthrange
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
@@ -377,6 +378,9 @@ _MANIFEST_COLUMNS = ["file", "md5", "distribution", "ancestry", "origin", "submi
 class _Page(HTMLParser):
     """Project prose and link indicators only. Skip all ordinary tables and active content."""
 
+    _BLOCK_TAGS = {"p", "div", "li", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6",
+                   "br", "section", "article"}
+
     def __init__(self, raw, portal=False):
         super().__init__()
         self.portal = portal
@@ -389,7 +393,8 @@ class _Page(HTMLParser):
         self.skip = None
         self.feed(_decode(raw))
         self.close()
-        self.text = _normalize(" ".join(self.parts))
+        self.blocks = [_normalize(block) for block in " ".join(self.parts).split("\n") if block.strip()]
+        self.text = " ".join(self.blocks)
         _require(self.text or self.rows)
 
     def handle_starttag(self, tag, attrs):
@@ -408,6 +413,8 @@ class _Page(HTMLParser):
                     self.rows.append([])
                 elif tag in ("td", "th") and self.rows:
                     self.cell = []
+        elif tag in self._BLOCK_TAGS:
+            self.parts.append("\n")
         elif tag == "a":
             href = (attrs.get("href") or "").lower()
             if re.search(r"results?|scoreboard|ranking|solution|timing|\.cudf|\.dudf|\.bz2", href):
@@ -427,6 +434,8 @@ class _Page(HTMLParser):
         elif tag in ("td", "th") and self.cell is not None:
             self.rows[-1].append("".join(self.cell).strip())
             self.cell = None
+        elif not self.depth and tag in self._BLOCK_TAGS:
+            self.parts.append("\n")
 
     def handle_data(self, data):
         if self.skip:
@@ -434,27 +443,37 @@ class _Page(HTMLParser):
         if self.cell is not None:
             self.cell.append(data)
         elif not self.depth:
-            self.parts.append(data)
+            # HTML source line breaks are whitespace within a structural block.
+            self.parts.append(data.replace("\n", " "))
 
 
 _GENERIC_TRACK = r"(?:(?:basic |full )?user|custom)"
 # Bare "user" and "custom" can start ordinary prose even after a heading.
 _LIST_ITEM = rf"(?:paranoid|trendy|{_GENERIC_TRACK}(?=$|[.,:;/&]| and | [/&]))\b"
-_UTILITY = r"(?:removed|notuptodate|unsat_recommends|new)"
 _NAMED_UTILITY = r"(?:removed|notuptodate|unsat_recommends)"
+_UTILITY_LIST_ITEM = re.compile(rf"(?:^|[,;:/&]| and ) *([+-]?{_NAMED_UTILITY}|new utility)\b")
 _CRITERION_LABEL = re.compile(
-    rf"\b(?:paranoid|trendy|{_GENERIC_TRACK})\b(?= *(?:\([^()]*\) *)?:| (?:track|criteri(?:on|a))\b)"
-    rf"|\b(?:tracks?|criteri(?:on|a)|objectives?) *: *{_LIST_ITEM}"
-    rf"(?: *(?:,|and|/|&) *{_LIST_ITEM})*"
-    rf"|(?<!\w)[+-]{_UTILITY}\b|\b{_NAMED_UTILITY}\b(?= (?:criterion|utility|function)\b)"
-    r"|(?<!\bone )\bnew\b(?= (?:criterion|utility)\b(?! function\b))"
+    r"\b(?:paranoid|trendy)\b(?= *(?:\([^()]*\) *)?:)"
+    rf"|\b{_GENERIC_TRACK}\b(?= *\([^()]*\btrack\b[^()]*\) *:| (?:track|criteri(?:on|a))\b"
+    r"| *: *[^.!?;]{0,80}\b(?:requests?|solutions?|optimi[sz]\w*|criteri(?:on|a)|tracks?|packages?|upgrades?)\b)"
+    rf"|\b(?:tracks|criteria) *: *{_LIST_ITEM}"
+    rf"(?: *(?:, *(?:and )?|and |/|&) *{_LIST_ITEM})*"
+    rf"|(?<!\w)[+-](?:{_NAMED_UTILITY}|new)\b|\b{_NAMED_UTILITY}\b(?= (?:criterion|utility|function)\b)"
 )
 
 
 def _portal(page):
     text = page.text
-    # Only explicit labels, enumerations and utility terms can supply names.
-    criteria = _words(" ".join(_CRITERION_LABEL.findall(text)), _CRITERIA)
+    labels = []
+    for block in page.blocks:
+        labels.extend(_CRITERION_LABEL.findall(block))
+        # Unsigned "new" needs a companion utility in the same list.
+        if "new utility" in block:
+            for sentence in re.split(r"[.!?]", block):
+                utilities = set(_UTILITY_LIST_ITEM.findall(sentence))
+                if "new utility" in utilities and len(utilities) > 1:
+                    labels.append("new")
+    criteria = _words(" ".join(labels), _CRITERIA)
     tracks = re.search(r"\b(?:tracks?|criteri(?:on|a)|objectives?|optimi[sz]ation)\b", text)
     return dict(editions=_words(text, _EDITIONS),
                 zenodo_record_referenced=page.zenodo or bool(_ZENODO_LINK.search(text)),
@@ -482,7 +501,7 @@ def _unique_object(items):
 
 def _label(value, limit):
     _require(type(value) is str and 0 < len(value) <= limit and value.isprintable()
-             and value.strip() and not re.search(r"https?://|[<>]|/results/", value, re.I))
+             and value.strip() and not re.search(r"https?://|[<>]", value, re.I))
     return value
 
 
@@ -491,10 +510,15 @@ _LICENSE_IDS = (None, "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "cc-by-nc-sa-
                 "cc-by-nd-4.0", "cc-by-nc-nd-4.0", "cc0-1.0", "lgpl-3.0")
 _INSTANCE = re.compile(r"\.(?:cudf|dudf)(?:\.bz2)?$", re.I)
 _MANIFEST_FILE = re.compile(r"(?:^|[._ -])manifest\.(?:csv|tsv|json|jsonl|txt)$", re.I)
-_OUTCOME_FILE = re.compile(r"result|solution|scoreboard|rank(?:ing|ed)|solver|timing|(?:un)?sat")
-_OUTCOME_TITLE = re.compile(
-    r"\b(?:results?|solutions?|scoreboard|rank(?:ing|ed)|winner|timing|seconds?|milliseconds?|(?:un)?sat)\b"
+_OUTCOME = re.compile(
+    r"\b(?:results?|solutions?|scoreboard|rank(?:ing|ed|s)?|winner|won|timing|runtime|"
+    r"benchmark(?:ing)?\s+scores?|scores?|seconds?|milliseconds?|\d+(?:\.\d+)?\s*(?:ms|s)|(?:un)?sat|solvers?)\b"
 )
+
+
+def _tokens(text):
+    """Normalize separators for outcome checks without changing the committed text."""
+    return re.sub(r"[\s_./:,;()\[\]-]+", " ", _normalize(text).casefold()).strip()
 
 
 def _check_record(record):
@@ -512,7 +536,8 @@ def _check_record(record):
     files = record["files"]
     counts = ("total_file_count", "other_files_count", "unbundled_instance_file_count",
               "unbundled_manifest_file_count")
-    _require(files.keys() == {*counts, "archive_file", "other_files_sha256", "prohibited_outcome_filename_detected"})
+    _require(files.keys() == {*counts, "archive_file", "other_files_sha256", "instance_files_manifest_sha256",
+                              "prohibited_outcome_filename_detected"})
     archive = files["archive_file"]
     _require(archive.keys() == {"key", "size", "checksum"} and archive["key"] == _ARCHIVE
              and type(archive["size"]) is int and 0 < archive["size"] < 2**63
@@ -523,6 +548,8 @@ def _check_record(record):
              and files["unbundled_instance_file_count"] + files["unbundled_manifest_file_count"] <= others)
     digest = files["other_files_sha256"]
     _require(_SHA256.fullmatch(digest) if others else digest is None)
+    instances = files["instance_files_manifest_sha256"]
+    _require(_SHA256.fullmatch(instances) if files["unbundled_instance_file_count"] else instances is None)
     _require(type(files["prohibited_outcome_filename_detected"]) is bool)
 
 
@@ -530,13 +557,16 @@ def _record(record):
     """Commit to the remote text and catalog without exposing either in the receipt."""
     meta = record["metadata"]
     title = _normalize(_label(meta["title"], 512))
+    # Only titles may use the official competition wording. Check the rest of the title.
+    title_terms = re.sub(r"\bsolver competition\b", " ", _tokens(title))
     creators = meta["creators"]
     _require(type(creators) is list and 1 <= len(creators) <= 128)
+    creator_labels = []
     for person in creators:
-        _label(person["name"], 256)
+        creator_labels.append(_label(person["name"], 256))
         for field in ("affiliation", "orcid"):
             if person.get(field):
-                _label(person[field], 256)
+                creator_labels.append(_label(person[field], 256))
     license_id = meta["license"].get("id") if isinstance(meta.get("license"), dict) else None
     metadata = dict(title_sha256=_sha(title.encode()), creators_sha256=_sha(canonical_json(creators)),
                     creator_count=len(creators), publication_date=meta["publication_date"],
@@ -550,14 +580,18 @@ def _record(record):
         catalog[key] = (size, checksum)
     size, checksum = catalog.pop(_ARCHIVE)
     others = sorted((key, *values) for key, values in catalog.items())
+    # Retain the filename/checksum join after discarding the raw catalog.
+    instances = sorted([_sha(key.encode("utf-8")), checksum[4:]]
+                       for key, (_, checksum) in catalog.items() if _INSTANCE.search(key))
     files = dict(
         archive_file=dict(key=_ARCHIVE, size=size, checksum=checksum),
         total_file_count=1 + len(others), other_files_count=len(others),
         other_files_sha256=_sha(canonical_json(others)) if others else None,
-        unbundled_instance_file_count=sum(bool(_INSTANCE.search(key)) for key in catalog),
+        unbundled_instance_file_count=len(instances),
+        instance_files_manifest_sha256=_sha(canonical_json(instances)) if instances else None,
         unbundled_manifest_file_count=sum(bool(_MANIFEST_FILE.search(key)) for key in catalog),
-        prohibited_outcome_filename_detected=bool(_OUTCOME_TITLE.search(title)) or any(
-            _OUTCOME_FILE.search(_normalize(key)) for key in catalog),
+        prohibited_outcome_filename_detected=bool(_OUTCOME.search(title_terms)) or any(
+            _OUTCOME.search(_tokens(value)) for value in (*creator_labels, *catalog)),
     )
     projection = dict(doi=record["doi"], metadata=metadata, files=files)
     _check_record(projection)
@@ -584,6 +618,22 @@ _PROPERTY_EVIDENCE = {
     "conflicts": r"vpkglist|incompatib\w*|mutual\w*|conflicting|exclu\w*|hard",
     "provides": r"veqpkglist|vpkglist|virtual|features?|capabilit\w*",
 }
+_PROPERTY_TYPES = {
+    "installed": ("bool", "boolean"),
+    "depends": ("vpkgformula",),
+    "conflicts": ("vpkglist", "list"),
+    "provides": ("veqpkglist", "vpkglist", "list"),
+}
+_DECLARED_TYPE = re.compile(
+    rf"\b({'|'.join(_PROPERTY_TYPES)})\b(?: (?:property|field|flag|formula|list|type))?"
+    r"(?: (?:is(?: of type)?|has type))?:? (?:an? )?"
+    r"(bool(?:ean)?|string|int(?:eger)?|posint|nat|float|list|v(?:eq)?pkg\w*|enum|ident|text)\b"
+)
+_CONTRACTIONS = {
+    "aren't": "are not", "isn't": "is not", "doesn't": "does not",
+    "don't": "do not", "can't": "cannot", "won't": "will not",
+}
+_CONTRACTION = re.compile(r"\b(?:" + "|".join(_CONTRACTIONS) + r")\b")
 _NEGATION = r"\b(?:not|no|never|cannot|forbid\w*|disallow\w*|prohibit\w*|unsupported|undefined)\b"
 _NEGATED_TYPE = re.compile(rf"{_NEGATION}|\b(?:optional|soft|non[- ]boolean)\b")
 _NEGATED_DOMAIN = rf"(?:{_NEGATION}|\bexclude[ds]?\b)"
@@ -596,8 +646,7 @@ _PROPERTY_DENIAL = re.compile(
     r"\b(?:hard|constraint\w*|bool(?:ean)?|supported|specified|defined|provided|virtual|dependenc\w*|conflict\w*|required|enforced)\b)"
 )
 _WHETHER_INSTALLED = re.compile(
-    r"\binstalled bool optional false\b"
-    r"|\bwhether (?:or not )?[^.;]{0,60}\binstalled\b"
+    r"\bwhether (?:or not )?[^.;]{0,60}?\binstalled(?: or not)?\b"
     r"|\binstalled or not\b"
 )
 _DENIED_MEANING = {
@@ -626,11 +675,14 @@ def _declares_domain(text, field, values, evidence, limit):
         r"|not (?:a )?(?:valid|supported|allowed|permitted|specified|defined))\b"
     )
     denial = re.compile(
-        rf"(?:\b(?:forbid\w*|disallow\w*|prohibit\w*|exclude[ds]?|unsupported|undefined|cannot)\b"
+        r"(?:\b(?:forbid\w*|disallow\w*|prohibit\w*|exclud(?:e[ds]?|ing)|except|without"
+        r"|unsupported|undefined|cannot)\b"
         rf"|\b(?:does|do) not (?:allow|permit|support|specify|define|include)\b"
         rf"|\bnot (?:allowed|permitted|supported|valid)\b) (?:\w+ ){{0,4}}{member}"
         rf"|{member} (?:(?:is|are|operation|value|request) ){{0,3}}{value_denial}"
     )
+    members = rf"{member}(?:,? {member})*(?:,? (?:and|or|&) {member})?"
+    restricted = re.compile(rf"\bonly (?:the )?{members}|{members}(?: (?:values?|operations?))? only\b")
     for match in re.finditer(rf"\b{field}\b", text):
         after = re.split(r"[.;]\s+", text[match.end():match.end() + limit], maxsplit=1)[0]
         before = re.split(r"[.;]\s+", text[max(0, match.start() - limit):match.start()])[-1]
@@ -640,6 +692,9 @@ def _declares_domain(text, field, values, evidence, limit):
         if denial.search(scope):
             return False
         declaration = scope if field == "request" else after
+        # A later mention outside an "only" list cannot add a missing operation.
+        if any(len(_words(m[0], values)) < len(values) for m in restricted.finditer(declaration)):
+            return False
         if (not re.search(_NEGATED_DOMAIN, scope) and re.search(evidence, declaration)
                 and len(_words(declaration, values)) == len(values)):
             supported = True
@@ -648,10 +703,14 @@ def _declares_domain(text, field, values, evidence, limit):
 
 def _schema(text):
     """Require field names and local evidence for types, domains and operations."""
-    # Unspecified ordering or implementation details can mention supported fields.
-    cleaned = _WHETHER_INSTALLED.sub(" boolean installation flag ", text)
+    text = _CONTRACTION.sub(lambda m: _CONTRACTIONS[m[0]], text.replace("’", "'"))
+    # A default value and the two states of a Boolean flag are not denials.
+    cleaned = text.replace("installed bool optional false", "installed bool default false")
+    cleaned = _WHETHER_INSTALLED.sub("installed boolean flag", cleaned)
     denied = {word for pattern in (_DENIAL, _PROPERTY_DENIAL) for match in pattern.finditer(cleaned)
               for word in re.findall(_FIELD_NAME, match[0])}
+    denied.update(field for field, kind in _DECLARED_TYPE.findall(text)
+                  if kind not in _PROPERTY_TYPES[field])
     supported = set()
     for clause in re.split(r"[.;]\s+", cleaned):
         # Keep a type or meaning in the same clause as the property it describes.
@@ -734,9 +793,17 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july",
            "august", "september", "october", "november", "december")
 _ISO_DATE = r"(?:19|20)[0-9]{2}(?:-[0-9]{2}){0,2}"
 _DATE = re.compile(r"\b(?:(" + "|".join(_MONTHS) + r") (?:([0-9]{1,2}), )?)?(" + _ISO_DATE + r")\b(?!-[0-9])")
+_DATE_RANGE = re.compile(
+    rf"\bfrom {_DATE.pattern} to {_DATE.pattern}|\bbetween {_DATE.pattern} and {_DATE.pattern}")
 _BENCHMARK = r"(?:problems?|benchmarks?|instances?)"
 _CREATED = r"(?:generated|created|constructed|synthesized)"
-_ARTIFICIAL = rf"(?:synthetic(?:ally)?|artificial(?:ly)?|random(?:ly)? {_CREATED})"
+_ARTIFICIAL = rf"(?:synthetic\w*|artificial\w*|random(?:ly)? {_CREATED})"
+_ARTIFICIAL_ORIGIN = re.compile(
+    rf"\b(?:{_ARTIFICIAL}|simulators?|simulated|generators?|auto[- ]?generated|"
+    r"random(?:ly)? (?:submitted|sources?|dudfs?|reports?)|fuzz(?:ers?|ed)?|scripted|bots?)\b")
+_EXCLUDED_GENERATION = re.compile(
+    r"\b(?:excludes?|excluding|omits?|omitting|free of|contains? no|without|no)\b.{0,40}"
+    rf"(?:{_ARTIFICIAL_ORIGIN.pattern}|\b(?:generated|random\w*)\b)")
 _GENERATED = re.compile(
     rf"\b(?:{_ARTIFICIAL} (?:(?:{_CREATED}|[0-9]+|cudf|misc|upgrade) ){{0,3}}{_BENCHMARK}"
     rf"|{_BENCHMARK} (?:(?:are|were|is|was|have|been|{_CREATED}) ){{1,4}}{_ARTIFICIAL}"
@@ -749,18 +816,31 @@ _SUBMITTED = re.compile(r"\b(?:submitted|contributed|collected|gathered|received
 _COLLECTION_TOOLS = re.compile(
     r"\b(?:tools?|clients?|infrastructure) (?:to collect|for collecting) "
     r"(?:dudfs?(?: reports?)?|upgrade problem reports?) from (?:their )?(?:respective )?(?:end[- ])?users?\b")
-_REAL = re.compile(r"\b(?:authentic|genuine|real(?:-world)?|community|communities|actual|users?|end-users?|historical)\b")
+_REAL = re.compile(
+    r"\b(?:authentic|genuine|real(?:-world)?|community|communities|actual|humans?|users?|historical"
+    r"|(?:vendors?|distribution editors?) (?:have )?(?:collected|gathered|received)"
+    r"|(?:collected|gathered|received) by (?:the |all )?(?:vendors?|distribution editors?))\b")
 _TRANSLATION = re.compile(
     r"\b(?:translat|convert|transform)\w* (?:\w+ ){0,4}dudfs?\b.{0,60}\b(?:to|into) (?:\w+ ){0,4}cudf\b"
     r"|\bdudfs?\b.{0,80}\b(?:translat|convert|transform)\w*.{0,60}\b(?:to|into) (?:\w+ ){0,4}cudf\b"
     r"|\bdudf[- ]to[- ]cudf\b")
 
 
+def _collection_day(value, *, end=False):
+    """Expand a stated year or month only when comparing inclusive bounds."""
+    day = date.fromisoformat(value + "-01" * (2 - value.count("-")))
+    if end and len(value) == 4:
+        return day.replace(month=12, day=31)
+    if end and len(value) == 7:
+        return day.replace(day=monthrange(day.year, day.month)[1])
+    return day
+
+
 def _valid_collection_date(value):
     if not re.fullmatch(_ISO_DATE, value):
         return False
     try:
-        date.fromisoformat(value + "-01" * (2 - value.count("-")))
+        _collection_day(value)
     except ValueError:
         return False
     return True
@@ -776,11 +856,26 @@ def _collection_dates(clause):
             yield value
 
 
+def _collection_windows(clause, *, explicit_period):
+    """Separate declared intervals from incidental dates in collection prose."""
+    for interval in _DATE_RANGE.finditer(clause):
+        if not explicit_period:
+            # Without a period label, require a collection verb next to the range.
+            before, after = clause[:interval.start()], clause[interval.end():]
+            verb = r"\b(?:submitted|received|collected|gathered)\b"
+            if not (re.search(verb + r" $", before) or re.match(r",? (?:we |users? )?" + verb, after)):
+                continue
+        bounds = list(_collection_dates(interval[0]))
+        _require(len(bounds) == 2)
+        yield bounds
+
+
 def _d53(text):
     """Attribute totals, dates and contributors only in affirmative collection statements."""
     mentioned = sorted({_NAMES[x] for x in re.findall(_DIST, text)})
     contributors, counts, totals, dates = set(), set(), set(), set()
     periods = set()
+    window = None
     authentic = generated = submitted = translated = False
     previous_collection = False
     for clause in re.split(r"[.!?;]\s+|\s+(?:whereas|but|while)\s+", text):
@@ -790,7 +885,12 @@ def _d53(text):
         previous_collection = False
         if len(clause) > 1200:
             continue
-        if re.search(r"\b(?:no|not|never|cannot|without|neither|hypothetical|zero|(?<!\.)0)\b", clause):
+        # A trailing exclusion does not negate a preceding collection statement.
+        exclusion = _EXCLUDED_GENERATION.search(clause)
+        if exclusion:
+            clause = clause[:exclusion.start()]
+        if re.search(r"n['’]t\b|\b(?:no|not|never|cannot|without|neither|hypothetical|zero|(?<!\.)0"
+                     r"|non[- ]?(?:community|human|user))\b", clause):
             continue
         dudf = re.search(r"\bdudfs?\b", clause)
         translation = dudf and _TRANSLATION.search(clause)
@@ -799,12 +899,13 @@ def _d53(text):
         if re.search(r"\b(?:can|could|would|will|should|might|may(?! [0-9])|possible|planned|expected|needed|target)\b",
                      clause):
             continue
-        if _GENERATED.search(clause):
-            if not translation and not _GENERATED_FROM_SOURCE.search(clause):
+        if _ARTIFICIAL_ORIGIN.search(clause):
+            # An automated submission is never community evidence, even when
+            # the clause also mentions users or names the distributions.
+            artificial_reports = re.search(r"\b(?:dudfs?|reports?|submissions?)\b", clause)
+            benchmark = _GENERATED.search(clause) or _REPORT.search(clause)
+            if artificial_reports or (benchmark and not translation and not _GENERATED_FROM_SOURCE.search(clause)):
                 generated = True
-            continue
-        # Synthetic reports alone establish neither real submissions nor benchmark generation.
-        if re.search(rf"\b{_ARTIFICIAL}\b", clause):
             continue
         submission = _SUBMITTED.search(clause)
         if _COLLECTION_TOOLS.search(clause) or (dudf and re.search(
@@ -813,15 +914,19 @@ def _d53(text):
         if (dudf and re.search(r"\b(?:submi\w*|upload\w*|sent|send\w*)\b", clause)
                 and re.search(r"\b(?:clients?|tools?)\b", clause)):
             submitted = True
-        if re.search(r"\b(?:dudf|report|submission) collection (?:window|period)\b", clause):
-            periods.update(_collection_dates(clause))
         numbers = _COUNT.findall(clause) + _TOTAL.findall(clause)
-        if not continuation:
-            if not _REPORT.search(clause) or not (_REAL.search(clause) or (dudf and submission)):
-                continue
-            if not (submission or numbers):
-                continue
-            previous_collection = True
+        community = bool(_REPORT.search(clause) and _REAL.search(clause) and (submission or numbers))
+        period = bool(re.search(r"\bcollection (?:window|period)\b", clause))
+        if period:
+            periods.update(_collection_dates(clause))
+        if period or (community and submission):
+            for bounds in _collection_windows(clause, explicit_period=period):
+                # Do not silently select one of several contradictory windows.
+                _require(window is None or window == bounds)
+                window = bounds
+        if not (continuation or community):
+            continue
+        previous_collection = not continuation
         authentic = True
         totals.update(map(int, numbers))
         for first, second in _CONTRIBUTORS.findall(clause):
@@ -831,9 +936,12 @@ def _d53(text):
         dates.update(_collection_dates(clause))
     if authentic:
         dates.update(periods)
+    elif window:
+        dates.update(window)
     return dict(mentioned_distributions=mentioned, contributing_distributions=sorted(contributors),
                 stated_distribution_counts=sorted(counts), stated_report_counts=sorted(totals),
-                collection_date_mentions=sorted(dates), real_community_reports_documented=authentic,
+                collection_date_mentions=sorted(dates), collection_window_bounds=window,
+                real_community_reports_documented=authentic,
                 dudf_client_submission_documented=submitted, dudf_to_cudf_translation_documented=translated,
                 generated_benchmark_problems_documented=generated)
 
@@ -862,15 +970,24 @@ _SHARED_ROOTS = {"Ubuntu": "Debian", "Mageia": "Mandriva", "openSUSE": "SUSE",
                  "Fedora": "Red Hat", "CentOS": "Red Hat"}
 
 
-def _check_manifest(manifest, observed):
+def _check_manifest(manifest, observed, acquired_on):
     """Require a complete attestation for each instance, including opaque lineage IDs."""
     _require(type(manifest) is list)
     if not manifest:
         return
     record = observed["zenodo_record_json"]
-    contributors = observed["deliverable_d53_pdf"]["contributing_distributions"]
+    d53 = observed["deliverable_d53_pdf"]
+    contributors = d53["contributing_distributions"]
     _require("cudf_portal_html" in observed and len(manifest) == record["files"]["unbundled_instance_file_count"])
     publication = date.fromisoformat(record["metadata"]["publication_date"])
+    earliest = date(2005, 1, 1)
+    _require(earliest <= publication <= acquired_on)
+    latest = publication
+    bounds = d53["collection_window_bounds"]
+    if bounds is not None:
+        start, end = _collection_day(bounds[0]), _collection_day(bounds[1], end=True)
+        _require(start <= end <= publication)
+        earliest, latest = max(earliest, start), end
     columns = {"file_sha256", *_MANIFEST_COLUMNS[1:]}
     for row in manifest:
         _require(row.keys() == columns)
@@ -882,14 +999,16 @@ def _check_manifest(manifest, observed):
         _require(row["near_dup_hash_audit"] == row["mirror_or_derivative_excluded"] == "verified")
         submitted = row["submitted"]
         _require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", submitted))
-        # All timestamps are UTC. Include the entire publication day.
+        # All timestamps are UTC. Both ends of the admissible interval are inclusive.
         stamp = datetime.fromisoformat(submitted[:-1] + "+00:00")
-        _require(date(2005, 1, 1) <= stamp.date() <= publication)
+        _require(earliest <= stamp.date() <= latest)
     for key in ("file_sha256", "md5"):
         _require(len({row[key] for row in manifest}) == len(manifest))
+    pairs = sorted([row["file_sha256"], row["md5"]] for row in manifest)
+    _require(_sha(canonical_json(pairs)) == record["files"]["instance_files_manifest_sha256"])
 
 
-def _manifest(rows, catalog, observed):
+def _manifest(rows, catalog, observed, acquired_on):
     """Join the optional portal table to the raw catalog before blinding filenames."""
     if not rows or [v.casefold() for v in rows[0]] != _MANIFEST_COLUMNS:
         return []
@@ -899,7 +1018,7 @@ def _manifest(rows, catalog, observed):
         _require(len(row) == len(_MANIFEST_COLUMNS) and files.pop(row[0], None) == row[1])
         observations.append(dict(zip(_MANIFEST_COLUMNS[1:], row[1:]), file_sha256=_sha(row[0].encode())))
     _require(not files)
-    _check_manifest(observations, observed)
+    _check_manifest(observations, observed, acquired_on)
     return observations
 
 
@@ -949,10 +1068,11 @@ _UNRESOLVED = (
 )
 
 
-def _assessment(observed, heads, timeout):
+def _assessment(observed, heads, timeout, acquired_on):
     record = observed.get("zenodo_record_json")
     provenance = _provenance(observed.get("deliverable_d53_pdf"))
-    manifest = observed.get("provenance_manifest", [])
+    manifest = observed["provenance_manifest"]
+    _check_manifest(manifest, observed, acquired_on)
     rights = _availability(record, heads, observed.get("libcudf_copying"), manifest)
     semantics = _semantics(observed.get("spec_tr3_pdf", {}), observed.get("cudf_primer_html", {}))
     missing = [name for name in _REQUIRED if name not in observed]
@@ -1002,7 +1122,7 @@ _INPUT_ERRORS = (TypeError, ValueError, KeyError, IndexError, AttributeError, Ov
                  RecursionError, zlib.error)
 
 
-def _observe(sources, head_responses, deadline):
+def _observe(sources, head_responses, deadline, acquired_on):
     _require(type(sources) is dict and sources.keys() <= set(_GET)
              and type(head_responses) is dict and head_responses.keys() <= set(_HEAD))
     heads = _empty_heads()
@@ -1038,7 +1158,7 @@ def _observe(sources, head_responses, deadline):
         observed[name] = item
         digests[name] = dict(file_bytes=len(raw), file_sha256=_sha(raw))
     try:
-        observed["provenance_manifest"] = _manifest(rows, catalog, observed)
+        observed["provenance_manifest"] = _manifest(rows, catalog, observed, acquired_on)
     except _INPUT_ERRORS:
         observed["provenance_manifest"] = []
     return observed, digests, heads
@@ -1067,8 +1187,8 @@ def _run(sources, head_responses, seconds, *, live):
         with _wall_alarm(deadline) if live else nullcontext():
             if live:
                 sources, head_responses = fetch_pinned_sources(deadline)
-            observed, digests, heads = _observe(sources, head_responses, deadline)
-            assessment = _assessment(observed, heads, False)
+            observed, digests, heads = _observe(sources, head_responses, deadline, started.date())
+            assessment = _assessment(observed, heads, False, started.date())
             _remaining(deadline)
     except (_DeadlineExpired, TimeoutError):
         timeout = True
@@ -1082,7 +1202,7 @@ def _run(sources, head_responses, seconds, *, live):
                   finished_at_utc=finished.isoformat(timespec="microseconds"),
                   elapsed_seconds=elapsed, timeout_seconds=float(seconds))
     if timeout or assessment is None:
-        assessment = _assessment(observed, heads, timeout)
+        assessment = _assessment(observed, heads, timeout, started.date())
     result = _receipt(policy, observed, digests, assessment, timing, "PINNED_CLI" if live else "OFFLINE_SUPPLIED")
     verify_export_sanitization(result)
     return result
@@ -1110,7 +1230,8 @@ def _check_d53(item):
     flags = ("real_community_reports_documented", "dudf_client_submission_documented",
              "dudf_to_cudf_translation_documented", "generated_benchmark_problems_documented")
     _flags(item, flags, ("mentioned_distributions", "contributing_distributions",
-                         "stated_distribution_counts", "stated_report_counts", "collection_date_mentions"))
+                         "stated_distribution_counts", "stated_report_counts", "collection_date_mentions",
+                         "collection_window_bounds"))
     _subset(item["mentioned_distributions"], sorted(_DISTRIBUTIONS))
     _subset(item["contributing_distributions"], item["mentioned_distributions"])
     for key, limit in (("stated_distribution_counts", 99), ("stated_report_counts", 99999999)):
@@ -1118,9 +1239,13 @@ def _check_d53(item):
         _require(numbers == sorted(set(numbers)) and all(type(n) is int and 1 <= n <= limit for n in numbers))
     dates = item["collection_date_mentions"]
     _require(dates == sorted(set(dates)) and all(_valid_collection_date(d) for d in dates))
+    bounds = item["collection_window_bounds"]
+    if bounds is not None:
+        _require(type(bounds) is list and len(bounds) == 2 and all(d in dates for d in bounds))
     if not item["real_community_reports_documented"]:
+        _require(dates == sorted(set(bounds or [])))
         _require(not any(item[k] for k in ("stated_distribution_counts", "stated_report_counts",
-                                           "contributing_distributions", "collection_date_mentions")))
+                                           "contributing_distributions")))
 
 
 def _check_sources(observed, digests):
@@ -1151,7 +1276,6 @@ def _check_sources(observed, digests):
             _subset(item["editions"], _EDITIONS)
             _subset(item["criteria"], _CRITERIA)
             _require(not item["criteria"] or item["tracks_or_criteria_described"])
-    _check_manifest(observed["provenance_manifest"], observed)
 
 
 def _replay_head(head):
@@ -1188,7 +1312,8 @@ def verify_export_sanitization(receipt) -> None:
         heads.update({name: _replay_head(rights["legacy_portals"][name]) for name in _HEAD[1:]})
         mode = receipt["acquisition_mode"]
         _require(mode in ("PINNED_CLI", "OFFLINE_SUPPLIED"))
-        expected = _receipt(frozen_policy(), observed, digests, _assessment(observed, heads, timeout), timing, mode)
+        assessment = _assessment(observed, heads, timeout, started.date())
+        expected = _receipt(frozen_policy(), observed, digests, assessment, timing, mode)
         _require(canonical_json(receipt) == canonical_json(expected))
     except _INPUT_ERRORS:
         raise InventorySanitizationError("unsafe CUDF inventory receipt") from None
