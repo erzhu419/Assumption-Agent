@@ -1949,6 +1949,8 @@ def _run_continuations(args):
                     except _PhysXT0Mismatch:
                         if retries + 1 == MAX_T0_RETRIES:
                             raise
+                        if retries >= 1 and root["town"] in ("Town12", "Town13"):
+                            world = _load_town(client, current_town, fresh=True)
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, settings)
                 branch = run["decisions"]
@@ -2054,6 +2056,9 @@ def _run_matrix(args):
                     except _PhysXT0Mismatch:
                         if retries + 1 == MAX_T0_RETRIES:
                             raise
+                        if retries >= 1 and root["town"] in ("Town12", "Town13"):
+                            world = _load_town(client, current_town, fresh=True)
+                            transparent_cache.clear()
                         run = row["run"] = _new_run(*run_args)
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, seals[arm]["settings"])

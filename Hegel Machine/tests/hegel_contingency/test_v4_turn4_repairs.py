@@ -872,3 +872,85 @@ def test_p1_12_aulc_requires_complete_metadata_and_recomputes_admitted_area(tmp_
             compare(incomplete)
     with pytest.raises(ValueError, match="admitted area"):
         compare(dict(full, AULC_admitted=.99))
+
+
+def test_turn4_control_diverged_detects_first_tick_quintic_steer_while_ignoring_float32_rounding():
+    import numpy as np
+    from hegel_contingency.contracts import Command, Observation, Packet
+    from hegel_contingency.receipts import CommandReceipt, TickReceipt
+    from hegel_contingency.tree_telemetry import control_diverged
+
+    # Worst-case float32 round-trip error across [-1, 1] is <= 2^-24 (~5.96e-8) and must stay coupled.
+    for val in (0.15833333333333333, 0.50000003, 0.99999997, -0.75000004):
+        base = dict(throttle=val, brake=0., steer=val, hand_brake=False, reverse=False, gear=1)
+        f32 = dict(base, throttle=float(np.float32(val)), steer=float(np.float32(val)), gear=2)
+        assert not control_diverged(f32, base)
+
+    # First-tick quintic lateral onset (e.g. dv3/y-0.4/full -> steer delta ~1.79788e-6) must diverge.
+    for steer0 in (0.0, 0.05, 0.25, -0.8):
+        base = dict(throttle=0.2, brake=0.0, steer=steer0, hand_brake=False, reverse=False, gear=1)
+        onset = dict(base, steer=float(np.float32(steer0 + 1.79788e-6)))
+        assert control_diverged(onset, base)
+
+    def _trace(steer, obs1_digest):
+        cmd = Command(0.2, 0.0, steer, gear=1)
+        rcpt = CommandReceipt.create(cmd, cmd, cmd, cmd, "base", "ACTIVE")
+        return dict(safe=True, contacts=set(), trace=[
+            TickReceipt(Observation(0, (Packet("speed", 0, 0, "a" * 64),)), rcpt, "f" * 64),
+            TickReceipt(Observation(50_000_000, (Packet("speed", 50_000_000, 50_000_000, obs1_digest * 64),)), rcpt, "f" * 64),
+        ])
+
+    outcome = matrix._couple(_trace(0.0, "b"), _trace(float(np.float32(1.79788e-6)), "c"))
+    assert outcome.coupled_through_divergence and outcome.diverged
+    assert outcome.first_divergence_tick == 0 and outcome.reason == "applied_divergence"
+
+
+def test_turn4_largemap_physx_t0_retry_reloads_town(tmp_path):
+    from contextlib import contextmanager
+    from test_v4_carla_dev29_and_telemetry import design
+
+    manifest = design(1)
+    for sc in manifest["scenarios"]:
+        sc["town"] = "Town13"
+    manifest_path = tmp_path / "manifest.json"
+    load_calls = []
+    rollout_calls = [0]
+
+    def fake_load(client, town, *, fresh=False):
+        load_calls.append((town, fresh))
+        return SimpleNamespace(town=town, loads=len(load_calls))
+
+    @contextmanager
+    def fake_episode(*args, **kwargs):
+        yield SimpleNamespace(_rear_samples=())
+
+    def fake_rollout(*args, **kwargs):
+        rollout_calls[0] += 1
+        if rollout_calls[0] <= 2:
+            raise matrix._PhysXT0Mismatch("settle drift")
+        return dict(script_executed=True, legal=True, completed=True, timeout=False,
+                    follower_tracking_ok=True, ticks=1, horizon_seconds=0.05)
+
+    args = SimpleNamespace(
+        arms="B0", regimes="E", timing_twins="exogenous", roots="0",
+        out_jsonl=tmp_path / "out.jsonl", resume=False, telemetry_dir=None,
+        t0_reference_jsonl=None, worker_python="python3.11", tm_port=8000,
+        manifest_v2=manifest_path, prehistory_s=3.5, partition="discover",
+        follower_cohort="continuous_gap_delayed", rear_mode="candidate_conditioned",
+        clean_projection=True, action_consistent=False,
+        prior_model_json=None, library_version="v2", tree_json=None, leaf_support_json=None,
+        discover_prior_probe=False, monitor_version="predictive_v1", conditional_recovery=True,
+    )
+    with patch.object(matrix, "_connect", return_value=(SimpleNamespace(), SimpleNamespace(), dict(client="0.9.15", server="0.9.15"))), \
+            patch.object(matrix, "_v2_manifest", return_value=manifest), \
+            patch.object(matrix, "_load_town", side_effect=fake_load), \
+            patch.object(matrix, "_episode", side_effect=fake_episode), \
+            patch.object(matrix, "_rollout", side_effect=fake_rollout), \
+            patch.object(matrix, "_finalize_rear_tracking"), \
+            patch.object(matrix, "_adjudicate", return_value=True), \
+            patch.object(matrix, "_freeze_b0_t0"):
+        matrix._run_matrix(args)
+    assert rollout_calls[0] == 3
+    # Initial load + reload on retries == 1 (after second _PhysXT0Mismatch).
+    assert load_calls == [("Town13", True), ("Town13", True)]
+

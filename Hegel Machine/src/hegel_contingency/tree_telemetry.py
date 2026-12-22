@@ -5,7 +5,7 @@ Builders accept matrix rows or the corresponding fields as keyword arguments.
 Missing optional measurements stay null, including tree data on legacy arms.
 """
 from copy import deepcopy
-from math import ceil, fsum, inf, isfinite
+from math import ceil, fsum, inf, isclose, isfinite
 from uuid import uuid4
 
 from .ipc_protocol import make_packet_digest
@@ -105,8 +105,9 @@ def build_episode_manifest(row=None, *, attempt_uid=None, track="S", **fields):
 
 
 def control_diverged(applied, base):
-    """Ignore automatic shifts and CARLA's float32 VehicleControl rounding."""
-    return (any(abs(applied[k] - base[k]) > 1e-5 for k in ("throttle", "brake", "steer"))
+    """Ignore automatic shifts and CARLA's float32 VehicleControl rounding (<= 2^-24 rel)."""
+    return (any(not isclose(applied[k], base[k], rel_tol=5e-7, abs_tol=1e-8)
+                for k in ("throttle", "brake", "steer"))
             or any(applied.get(k, False) != base.get(k, False) for k in ("hand_brake", "reverse")))
 
 
