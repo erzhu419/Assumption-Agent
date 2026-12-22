@@ -812,6 +812,61 @@ def _decode_opening_json(raw, encoding):
 _JSON_CAPTURE_LIMIT = 1 << 20  # Per streamed reply. Never spool provider bodies to disk.
 
 
+def _decoder_incomplete(raw):
+    """Require a finished decoder for every declared coding, without reading or flushing it."""
+    if getattr(raw, "_decoded_buffer", None):
+        return True
+    decoder = getattr(raw, "_decoder", None)
+    headers = getattr(raw, "headers", None) or {}
+    tokens = (token.strip().lower() for key, value in headers.items() if key.lower() == "content-encoding"
+              for token in value.split(","))
+    codings = [code for code in tokens if code and code != "identity"]
+    if not codings and decoder is None:
+        return False
+
+    import urllib3
+
+    response = urllib3.response
+    if codings and (decoder is None or getattr(raw, "_has_decoded_content", False) is not True
+                    or any(code not in response.BaseHTTPResponse.CONTENT_DECODERS for code in codings)):
+        return True
+
+    # MultiDecoder stores its layers in header order, even though decoding
+    # runs in reverse. A successfully decoded subset is insufficient.
+    actual = []
+
+    def finished(layer):
+        if isinstance(layer, response.MultiDecoder):
+            layers = getattr(layer, "_decoders", None)
+            return bool(layers) and all(map(finished, layers))
+        if getattr(layer, "has_unconsumed_tail", False):
+            return False
+        obj = getattr(layer, "_obj", None)
+        if isinstance(layer, getattr(response, "BrotliDecoder", ())):
+            actual.append("br")
+            done = getattr(obj, "is_finished", None)
+            return callable(done) and done() is True
+        if getattr(obj, "eof", False) is not True or getattr(obj, "unused_data", b""):
+            return False
+        if isinstance(layer, getattr(response, "ZstdDecoder", ())):
+            actual.append("zstd")
+            return True
+        if getattr(obj, "unconsumed_tail", b""):
+            return False
+        if isinstance(layer, response.GzipDecoder):
+            actual.append("gzip")
+            return (getattr(layer, "_state", None) != response.GzipDecoderState.SWALLOW_DATA
+                    and not getattr(layer, "_unconsumed_tail", b""))
+        if isinstance(layer, response.DeflateDecoder):
+            actual.append("deflate")
+            return not (getattr(layer, "_unfed_data", b"") or getattr(layer, "_first_try_data", b""))
+        return False
+
+    if not finished(decoder):
+        return True
+    return bool(codings) and actual != ["gzip" if code == "x-gzip" else code for code in codings]
+
+
 @dataclass(repr=False)
 class _BodyCapture:
     """Observe SDK reads without consuming the stream or duplicating nested reads."""
@@ -819,6 +874,7 @@ class _BodyCapture:
     response: object
     buffered: tuple | None = None
     on_complete: object = None
+    chunk_complete: set[int] = field(default_factory=set)
     captured: bytearray = field(default_factory=bytearray)
     total_bytes: int = 0
     bypassed_cache: bool = False
@@ -847,10 +903,12 @@ class _BodyCapture:
         finally:
             self.capturing = False
 
-    def append(self, chunk):
+    def append(self, chunk, *, via_cache=False):
         if not isinstance(chunk, (bytes, bytearray)):
             self.read_error = True
             return
+        if chunk and not via_cache:
+            self.bypassed_cache = True
         self.total_bytes += len(chunk)
         if self.complete and chunk:
             # A decoder that emits more bytes after declaring completion
@@ -868,18 +926,19 @@ class _BodyCapture:
         elif not self.read_error:
             self.captured.extend(chunk)
 
-    @staticmethod
-    def decoder_pending(raw):
-        # A bounded decompression can exhaust the wire length and empty
-        # _decoded_buffer while the decoder still owns compressed input.
-        return bool(getattr(raw, "_decoded_buffer", None)
-                    or getattr(getattr(raw, "_decoder", None), "has_unconsumed_tail", False))
+    decoder_pending = staticmethod(_decoder_incomplete)
 
     def chunked_unfinished(self, raw):
-        if (getattr(raw, "chunked", False) and not self.stream_eof
-                and getattr(raw, "chunk_left", None) != 0):
+        if not getattr(raw, "chunked", False):
+            return False
+        from http.client import HTTPResponse
+
+        fp = getattr(raw, "_fp", None)
+        if (isinstance(fp, HTTPResponse) and id(fp) not in self.chunk_complete
+                and id(raw) not in self.chunk_complete):
+            return True
+        if not self.stream_eof and getattr(raw, "chunk_left", None) != 0:
             # read/read1 can delegate all chunk framing to http.client.
-            fp = getattr(raw, "_fp", None)
             closed = getattr(fp, "isclosed", None)
             return not (self.eof_seen and ((callable(closed) and closed())
                         or getattr(fp, "chunk_left", None) == 0 or getattr(raw, "closed", False)))
@@ -915,7 +974,7 @@ class _BodyCapture:
             if self.on_complete is not None:
                 self.on_complete(self.response, self.buffered, self.may_have_relative)
 
-    def chunks(self, iterator, *, allow_eof):
+    def chunks(self, iterator, *, allow_eof, via_cache):
         # Release the guard between yields so a caller can switch accessors.
         raw = getattr(self.response, "raw", None)
         closed_on_delivery = False
@@ -934,7 +993,7 @@ class _BodyCapture:
                     if not was_closed and allow_eof and getattr(raw, "closed", False):
                         closed_on_delivery = True
                         self.eof_seen = True
-                    self.append(chunk)
+                    self.append(chunk, via_cache=via_cache)
             if not self.stream_open:
                 if self.stream_eof:
                     self.finish()
@@ -944,11 +1003,7 @@ class _BodyCapture:
             yield chunk
 
     def access(self, name, operation, args, kwargs):
-        if self.capturing:
-            return operation(*args, **kwargs)
-        if name != "iter_content" or self.total_bytes:
-            self.bypassed_cache = True
-        if self.complete:
+        if self.capturing or self.complete:
             return operation(*args, **kwargs)
         if name == "iter_content" and (args[1] if len(args) > 1 else kwargs.get("decode_unicode")):
             # Capture bytes at raw.stream, before Requests converts to text.
@@ -958,7 +1013,8 @@ class _BodyCapture:
             # A custom iterator factory may itself call another accessor.
             # stream(0) stops immediately without looking for remote EOF.
             with self.reading(start=False):
-                return self.chunks(iter(operation(*args, **kwargs)), allow_eof=amount != 0)
+                return self.chunks(iter(operation(*args, **kwargs)), allow_eof=amount != 0,
+                                   via_cache=name == "iter_content" and self.total_bytes == 0)
         with self.reading():
             raw = getattr(self.response, "raw", None)
             was_closed = getattr(raw, "closed", False)
@@ -982,6 +1038,10 @@ class _BodyCapture:
 def _complete_local_body(response, capture):
     """Use a Requests cache only when it covers every decoded byte from the start."""
     if capture is None:
+        raw = getattr(response, "raw", None)
+        # An already populated cache cannot attest to a missing trailer.
+        if getattr(raw, "chunked", False) or getattr(raw, "length_remaining", None) or _decoder_incomplete(raw):
+            return None
         return _buffered_body(response)
     if not capture.complete or capture.read_error or capture.unfinished():
         return None
@@ -992,6 +1052,15 @@ def _complete_local_body(response, capture):
         if local is not None and len(local[0]) == capture.total_bytes:
             return local
     return None
+
+
+def _body_consumed(response, capture):
+    """Check for any prior consumption without pulling another byte."""
+    if (capture is not None and capture.read_started) or getattr(response, "_content_consumed", False):
+        return True
+    with suppress(AttributeError, OSError, TypeError, ValueError, NotImplementedError):
+        return response.raw.tell() > 0
+    return False
 
 
 @dataclass(repr=False)
@@ -1041,11 +1110,8 @@ class _StopEvidence:
             if local is None:
                 # Consumption outside the guarded accessors leaves no usable
                 # evidence. A wholly unread reply does not justify another read.
-                if reply.read_started or getattr(reply.response, "_content_consumed", False):
+                if _body_consumed(reply.response, reply):
                     self.invalid = True
-                with suppress(AttributeError, OSError, TypeError, ValueError, NotImplementedError):
-                    if raw.tell() > 0:
-                        self.invalid = True
                 continue
             try:
                 envelope = _decode_opening_json(*local)
@@ -1071,6 +1137,7 @@ class _StopEvidence:
 def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=None, on_pending=None, on_observe=None,
               strict_json=False, stop_evidence=None):
     """Guard the SDK's Requests session and its urllib3 I/O on the watchdog thread."""
+    from http import client
     from http.client import HTTPConnection, HTTPResponse
     import requests
     import urllib3
@@ -1088,6 +1155,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
         return left
 
     owner = threading.current_thread()
+    response_type = urllib3.response.HTTPResponse
+    chunk_complete = set()
     connection, http = urllib3.util.connection, urllib3.connection.HTTPConnection
     sockets, connect = connection.socket, connection.create_connection
 
@@ -1096,6 +1165,35 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             if threading.current_thread() is owner:
                 enforce_budget()
             return operation(*args, **kwargs)
+        return guarded
+
+    class _GuardedStream:
+        # Preserve the file's actual capabilities, including absence of
+        # read1, peek, fp or isclosed. Closing must remain possible on expiry.
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __getattr__(self, name):
+            operation = getattr(self.stream, name)
+            if name in ("read", "read1", "readline", "readinto", "readinto1", "readlines", "peek", "_safe_read"):
+                return guarded_io(operation)
+            return operation
+
+    def guard_parser(raw):
+        if threading.current_thread() is not owner or not isinstance(raw, response_type):
+            return
+        fp = getattr(raw, "_fp", None)
+        parent, attr = (fp, "fp") if isinstance(fp, HTTPResponse) else (raw, "_fp")
+        stream = getattr(parent, attr, None)
+        if stream is not None and not isinstance(stream, _GuardedStream):
+            replace(parent, attr, _GuardedStream(stream))
+
+    def guarded_parser_io(operation):
+        def guarded(raw, *args, **kwargs):
+            if threading.current_thread() is owner:
+                enforce_budget()
+                guard_parser(raw)
+            return operation(raw, *args, **kwargs)
         return guarded
 
     class GuardedSockets:
@@ -1151,7 +1249,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
         def access(name, operation, args, kwargs):
             capture = captures[id(response)]
             if capture is None:
-                capture = captures[id(response)] = _BodyCapture(response, on_complete=completion)
+                capture = captures[id(response)] = _BodyCapture(
+                    response, on_complete=completion, chunk_complete=chunk_complete)
                 if completion is not None:
                     completion(response, capture=capture)
             return capture.access(name, operation, args, kwargs)
@@ -1175,6 +1274,7 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
         return guarded
 
     def observe(response):
+        guard_parser(getattr(response, "raw", None))
         if response.status_code == 200:
             if captures.get(id(response)) is None:
                 if on_opening is not None:
@@ -1182,12 +1282,15 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                 if on_observe is not None:
                     on_observe(response)
             reply = stop_evidence.observe(response) if stop_evidence is not None else None
+            if reply is not None:
+                reply.chunk_complete = chunk_complete
             if strict_json or completion is not None:
                 capture_stream(response, reply)
         elif on_opening is not None and unresolved_status(response.status_code):
             on_opening(None)
 
     def observe_status(raw):
+        guard_parser(raw)
         # An interim response may leave a final 200 unread. A 200 remains
         # unresolved until Requests has supplied a usable opening body.
         if on_opening is not None and unresolved_status(getattr(raw, "status", None)):
@@ -1273,7 +1376,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                         if local is not None:
                             decoded = _decode_opening_json(*local)
                         else:
-                            require(capture is None, "incomplete B1 JSON response")
+                            require(not _body_consumed(response, capture) and capture is None,
+                                    "incomplete B1 JSON response")
                             decoded = original_json(**{**json_kwargs, "parse_float": Decimal,
                                                        "parse_constant": _reject_json_constant,
                                                        "object_pairs_hook": _unique})
@@ -1304,6 +1408,7 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                         capture.clear()
                 captures.clear()
                 raw_captures.clear()
+                chunk_complete.clear()
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
         restore.callback(final_restore)
@@ -1428,34 +1533,97 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             observe_status(raw)
             return raw
 
-        response_type = urllib3.response.HTTPResponse
+        read_size = HTTPResponse._read_next_chunk_size
+        read_trailer = HTTPResponse._read_and_discard_trailer
+
+        def http_chunk_line(response, kind):
+            if not isinstance(response.fp, _GuardedStream):
+                enforce_budget()
+            line = response.fp.readline(client._MAXLINE + 1)
+            if len(line) > client._MAXLINE:
+                raise client.LineTooLong(kind)
+            if not line.endswith(b"\r\n"):
+                response._close_conn()
+                raise client.IncompleteRead(b"")
+            return line
+
+        def guarded_http_chunk_size(response):
+            if threading.current_thread() is not owner:
+                return read_size(response)
+            line = http_chunk_line(response, "chunk size")
+            size = line[:-2].partition(b";")[0].rstrip()
+            if not re.fullmatch(rb"[0-9A-Fa-f]+", size):
+                response._close_conn()
+                raise ValueError("invalid chunk size")
+            return int(size, 16)
+
+        def guarded_http_trailer(response):
+            if threading.current_thread() is not owner:
+                return read_trailer(response)
+            while http_chunk_line(response, "trailer line") != b"\r\n":
+                pass
+            chunk_complete.add(id(response))
+
+        replace(HTTPResponse, "_read_next_chunk_size", guarded_http_chunk_size)
+        replace(HTTPResponse, "_read_and_discard_trailer", guarded_http_trailer)
         read_chunked = response_type.read_chunked
+        update_chunk_length = response_type._update_chunk_length
+
+        @contextmanager
+        def checked_chunk_lines(response):
+            parser = getattr(response, "_fp", None)
+            if isinstance(parser, _GuardedStream):
+                parser = parser.stream
+            fp = getattr(parser, "fp", None)
+            readline = getattr(fp, "readline", None)
+            if not callable(readline) or getattr(readline, "_chunk_response", None) is response:
+                yield
+                return
+
+            def guarded_readline(*args, **kwargs):
+                # urllib3 reads both size lines and trailers directly. Check
+                # the same line it consumes, keeping its length and hex checks.
+                if threading.current_thread() is not owner:
+                    return readline(*args, **kwargs)
+                if not isinstance(fp, _GuardedStream):
+                    enforce_budget()
+                line = readline(*args, **kwargs)
+                trailer = response.chunk_left == 0
+                if not line.endswith(b"\r\n"):
+                    response.close()
+                    raise urllib3.exceptions.ProtocolError(
+                        "Response chunk trailer ended prematurely" if trailer else "Response ended prematurely")
+                if trailer and line == b"\r\n":
+                    chunk_complete.add(id(parser))
+                    chunk_complete.add(id(response))
+                return line
+
+            # read_chunked calls _update_chunk_length for every new size.
+            # Guard standalone calls too, without stacking hooks on nested calls.
+            guarded_readline._chunk_response = response
+            with ExitStack() as restore_line:
+                try:
+                    replace(fp, "readline", guarded_readline, restore_line)
+                except (AttributeError, TypeError):
+                    proxy = _GuardedStream(fp)
+                    proxy.readline = guarded_readline
+                    replace(parser, "fp", proxy, restore_line)
+                yield
+
+        def guarded_update_chunk_length(response):
+            if threading.current_thread() is not owner or response.chunk_left is not None:
+                return update_chunk_length(response)
+            with checked_chunk_lines(response):
+                return update_chunk_length(response)
 
         def guarded_read_chunked(response, *args, **kwargs):
+            iterator = read_chunked(response, *args, **kwargs)
             if threading.current_thread() is not owner:
-                return read_chunked(response, *args, **kwargs)
-            enforce_budget()
-            fp = getattr(getattr(response, "_fp", None), "fp", None)
-            readline = getattr(fp, "readline", None)
-            if not callable(readline):
-                return read_chunked(response, *args, **kwargs)
+                return iterator
 
             def chunks():
-                # urllib3 reads trailers directly from the file after the
-                # zero chunk. Restore the original method when iteration ends.
-                guarded_readline = guarded_io(readline)
-                with ExitStack() as restore_line:
-                    try:
-                        replace(fp, "readline", guarded_readline, restore_line)
-                    except (AttributeError, TypeError):
-                        class GuardedStream:
-                            readline = staticmethod(guarded_readline)
-
-                            def __getattr__(self, name):
-                                return getattr(fp, name)
-
-                        replace(response._fp, "fp", GuardedStream(), restore_line)
-                    yield from read_chunked(response, *args, **kwargs)
+                with checked_chunk_lines(response):
+                    yield from iterator
 
             return chunks()
 
@@ -1463,17 +1631,17 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
         replace(connection, "create_connection", guarded_connect)
         replace(http, "send", guarded_io(http.send))
         replace(http, "getresponse", guarded_getresponse)
-        replace(response_type, "read_chunked", guard_capture("read_chunked", guarded_read_chunked))
+        replace(response_type, "_update_chunk_length", guarded_parser_io(guarded_update_chunk_length))
+        replace(response_type, "read_chunked", guard_capture("read_chunked", guarded_parser_io(guarded_read_chunked)))
         replace(response_type, "stream", guard_capture("stream", response_type.stream))
         # Chunk framing and compressed streams can issue several lower-level
         # reads before returning from a single public read.
-        for name in ("read", "read1", "_update_chunk_length", "_handle_chunk",
-                     "_raw_read", "_fp_read"):
+        for name in ("read", "read1", "_handle_chunk", "_raw_read", "_fp_read"):
             if hasattr(response_type, name):
-                operation = guarded_io(getattr(response_type, name))
+                operation = guarded_parser_io(getattr(response_type, name))
                 replace(response_type, name, guard_capture(name, operation) if name in ("read", "read1") else operation)
         replace(api, "requests", SimpleNamespace(request=request, exceptions=requests.exceptions))
-        yield
+        yield chunk_complete
 
 
 class _WatchdogTimeout(TimeoutError):
@@ -2477,12 +2645,14 @@ def _may_have_relative_deadline(data):
 
 def _stamp_receipt(adapter, kind):
     """Keep each successful clock reading even if the other fails or the SDK unwinds."""
-    state = [None, None, None]  # Monotonic, UTC, acquisition fault. Survives interrupted publication.
+    # Validated pair, acquisition fault, then both raw readings. A signal
+    # can interrupt validation or UTC normalization after a clock returns.
+    state = [None, None, None, None, None]
     setattr(adapter, f"_{kind}_receipt_state", state)
     mono = stamp = None
     try:
         try:
-            value = adapter.clock()
+            value = state[3] = adapter.clock()
             require(finite(value), "invalid receipt clock")
             state[0] = mono = value
         except _WatchdogTimeout as exc:
@@ -2491,7 +2661,8 @@ def _stamp_receipt(adapter, kind):
         except (Exception, KeyboardInterrupt) as exc:
             state[2] = exc
         try:
-            state[1] = stamp = _utc(adapter.utc_now()).isoformat()
+            raw_utc = state[4] = adapter.utc_now()
+            state[1] = stamp = _utc(raw_utc).isoformat()
         except _WatchdogTimeout as exc:
             state[2] = exc
             raise
@@ -2506,16 +2677,27 @@ def _finalize_receipt(adapter, kind):
     """Publish any interrupted receipt after disarm, without taking a later sample."""
     state = getattr(adapter, f"_{kind}_receipt_state", None)
     if state is None:
-        return
-    mono, stamp, fault = state
-    if getattr(adapter, f"_last_{kind}_received", None) is None:
-        setattr(adapter, f"_last_{kind}_received", (mono, stamp))
-    if getattr(adapter, f"_{kind}_clock_error", None) is None:
-        if fault is None and (mono is None or stamp is None):
-            fault = _WatchdogTimeout("B1 SDK watchdog")
-        if fault is not None:
-            setattr(adapter, f"_{kind}_clock_error", _event(fault, "close", None)["diagnostic"])
+        if not getattr(adapter, f"_{kind}_receipt_needed", False):
+            return
+        mono = stamp = None
+        fault = _WatchdogTimeout("B1 SDK watchdog")
+    else:
+        mono, stamp, fault, raw_mono, raw_utc = state
+        if mono is None and raw_mono is not None and finite(raw_mono):
+            mono = raw_mono
+        if stamp is None and raw_utc is not None:
+            with suppress(Exception):
+                stamp = _utc(raw_utc).isoformat()
+    previous = getattr(adapter, f"_last_{kind}_received", None) or (None, None)
+    merged = (previous[0] if previous[0] is not None else mono,
+              previous[1] if previous[1] is not None else stamp)
+    setattr(adapter, f"_last_{kind}_received", merged)
+    if fault is None and None in merged:
+        fault = _WatchdogTimeout("B1 SDK watchdog")
+    if fault is not None and getattr(adapter, f"_{kind}_clock_error", None) is None:
+        setattr(adapter, f"_{kind}_clock_error", _event(fault, "close", None)["diagnostic"])
     setattr(adapter, f"_{kind}_receipt_state", None)
+    setattr(adapter, f"_{kind}_receipt_needed", False)
 
 
 class LiveB1ChamberAdapter:
@@ -2545,7 +2727,7 @@ class LiveB1ChamberAdapter:
             raise RuntimeError("B1 login failed") from None
 
     def call(self, operation, *args, cleanup=False, retain_late=False, before_invoke=None,
-             on_response=None, on_opening=None, on_pending=None, on_observe=None, **kwargs):
+             on_response=None, on_opening=None, on_pending=None, on_observe=None, after_return=None, **kwargs):
         """One POSIX watchdog around the entire SDK operation, including streamed reads."""
         inferred = cleanup and getattr(self, "_cleanup_inferred_check", None) is not None
         if threading.current_thread() is not threading.main_thread() or any(signal.getitimer(signal.ITIMER_REAL)):
@@ -2729,6 +2911,9 @@ class LiveB1ChamberAdapter:
                 if ((initial is not None and now > min(cutoff, initial + limit))
                         or (cleanup and cleanup_remaining(now) < 0)):
                     raise TimeoutError("B1 deadline exceeded on return")
+                if after_return is not None:
+                    # Disarmed, with the local captures still intact.
+                    after_return()
                 return stop_evidence.resolve(result, returned=True) if cleanup else result
             except BaseException as exc:
                 if alarm[0] and not isinstance(exc, (TimeoutError, KeyboardInterrupt, _InferredReleaseWithdrawn)):
@@ -2758,27 +2943,51 @@ class LiveB1ChamberAdapter:
         raise failure
 
     def account_snapshot(self):
+        self._account_receipt_needed = False
         self._account_receipt_state = self._last_account_received = self._account_clock_error = None
-        streams = {}
+        observed = {}
 
         def observe(response, local=None, may_have_relative=False, *, capture=None):
+            key = id(response)
             if capture is not None:
-                streams[id(response)] = capture
+                observed[key] = response, capture
                 return
-            local = local or _complete_local_body(response, streams.get(id(response)))
-            if self._account_receipt_state is None and (
-                    may_have_relative or (local is not None and _may_have_relative_deadline(local[0]))):
+            _, stream = observed.setdefault(key, (response, None))
+            if self._account_receipt_needed or self._account_receipt_state is not None:
+                return
+            local = local or _complete_local_body(response, stream)
+            if may_have_relative or (local is not None and _may_have_relative_deadline(local[0])):
+                self._account_receipt_needed = True
                 _stamp_receipt(self, "account")
 
+        def validate_bodies():
+            # The SDK may have parsed response.content without calling json().
+            for response, stream in observed.values():
+                if stream is not None and stream.read_started:
+                    require(stream.delivered and not stream.read_error
+                            and (not stream.may_have_relative or self._last_account_received is not None),
+                            "incomplete B1 account response")
+                local = _complete_local_body(response, stream)
+                if local is None:
+                    require(not _body_consumed(response, stream), "incomplete B1 account response")
+                elif getattr(response, "raw", None) is not None or local[0] != b"{}":
+                    try:
+                        _decode_opening_json(*local)
+                    except (ValueError, LookupError) as exc:
+                        raise ValueError("invalid B1 account response") from exc
+
         try:
-            account = self.call(self._lab.get_account, on_observe=observe)
+            account = self.call(self._lab.get_account, on_observe=observe, after_return=validate_bodies)
         finally:
+            if self._account_receipt_state is None and self._last_account_received is None:
+                for response, stream in observed.values():
+                    delivered = _complete_local_body(response, None) if stream is None else None
+                    if ((stream is not None and stream.delivered and stream.may_have_relative)
+                            or (delivered is not None and _may_have_relative_deadline(delivered[0]))):
+                        self._account_receipt_needed = True
+                        break
             _finalize_receipt(self, "account")
-        for stream in streams.values():
-            if stream.read_started:
-                require(stream.delivered and not stream.read_error
-                        and (not stream.may_have_relative or self._last_account_received is not None),
-                        "incomplete B1 account response")
+            observed.clear()
         require(type(account) is dict, "invalid provider account")
         sessions, experiments = account.get("sessions"), account.get("experiments")
         require(type(sessions) is list and type(experiments) is list, "invalid provider activity")
@@ -2809,6 +3018,7 @@ class LiveB1ChamberAdapter:
     @_sdk_boundary
     def open_session(self, chamber_id, config, duration):
         self._opening_watchdog_fired = False
+        self._opening_receipt_needed = False
         self._last_opening_timing, self._last_opening_identity = {}, {}
         self._opening_receipt_state = self._last_opening_received = self._opening_clock_error = None
         require(type(duration) is int and (chamber_id, config, duration) == (CHAMBER_ID, CONFIG, B1_GROSS_CAP),
@@ -2822,9 +3032,10 @@ class LiveB1ChamberAdapter:
         opening_response = opening_capture = buffered = None
 
         def stamp_body(local):
-            if self._opening_receipt_state is not None or (
+            if self._opening_receipt_needed or self._opening_receipt_state is not None or (
                     local is not None and not _may_have_relative_deadline(local[0])):
                 return
+            self._opening_receipt_needed = True
             _stamp_receipt(self, "opening")
 
         def on_pending(pending):
@@ -2853,7 +3064,8 @@ class LiveB1ChamberAdapter:
                 return _complete_local_body(response, None)
             if opening_capture is not None and (
                     not opening_capture.delivered or opening_capture.read_error
-                    or (opening_capture.may_have_relative and self._opening_receipt_state is None)):
+                    or (opening_capture.may_have_relative and self._opening_receipt_state is None
+                        and not self._opening_receipt_needed)):
                 return None
             return buffered or _complete_local_body(response, opening_capture)
 
@@ -2880,8 +3092,8 @@ class LiveB1ChamberAdapter:
             # A synthetic SDK reply can supply its own JSON method. Whenever
             # local bytes exist, only their strict decode can supply evidence.
             local = local_body(response)
-            if opening_capture is not None and (response is not opening_response
-                                                or (local is None and opening_capture.read_started)):
+            if ((opening_capture is not None and response is not opening_response)
+                    or (local is None and _body_consumed(response, opening_capture))):
                 return response
             custom_json = "json" in getattr(response, "__dict__", {})
             if local is None and not custom_json and inspect.getattr_static(response, "content", None) is not None:
@@ -2891,7 +3103,7 @@ class LiveB1ChamberAdapter:
             if custom_json or (local is None and opening_capture is None):
                 body = response.json()
                 local = local or local_body(response)
-            if local is None and opening_capture is not None:
+            if local is None and (opening_capture is not None or _body_consumed(response, None)):
                 return response
             if status == 200 and opening_capture is None:
                 stamp_body(local)
@@ -2915,6 +3127,12 @@ class LiveB1ChamberAdapter:
                                 before_invoke=getattr(self, "_before_open_invoke", None))
         finally:
             api.make_request = original
+            if self._opening_receipt_state is None and self._last_opening_received is None:
+                delivered = buffered or (_complete_local_body(opening_response, None)
+                                         if opening_capture is None else None)
+                if ((opening_capture is not None and opening_capture.delivered and opening_capture.may_have_relative)
+                        or (delivered is not None and _may_have_relative_deadline(delivered[0]))):
+                    self._opening_receipt_needed = True
             try:
                 if (opening_unresolved or opening_pending) and not capture_started:
                     # Recover only completed local bytes after watchdog disarm.
@@ -5172,10 +5390,13 @@ def _valid_close_http_samples(record):
     return True
 
 
-def _valid_receipt(mono, stamp, fault, earliest, latest, previous, following):
+def _valid_receipt(mono, stamp, fault, earliest, latest, previous, following, *, allow_complete_fault=False):
     if mono is None and stamp is None:
         return True
-    if fault != (mono is None or stamp is None):
+    if mono is None or stamp is None:
+        if not fault:
+            return False
+    elif fault and not allow_complete_fault:
         return False
     if mono is not None and (not all(map(finite, (mono, earliest, latest))) or not earliest <= mono <= latest):
         return False
@@ -5214,7 +5435,9 @@ def _consistent_clock(record):
     following = opened
     if following is None and recovery is not None:
         following = recovery.get("snapshot_received_utc") or recovery.get("snapshot_utc")
-    if not _valid_receipt(received, stamp, fault, record["t0"], upper, record["open_checked_utc"], following):
+    timeout = record["local_errors"].get("opening_received", {}).get("error_class") == "TimeoutError"
+    if not _valid_receipt(received, stamp, fault, record["t0"], upper, record["open_checked_utc"], following,
+                          allow_complete_fault=timeout):
         return False
     if ("t_open_utc" not in record
             or (opened is not None) != (record["t_open"] is not None and "open_utc" not in record["local_errors"])
@@ -5418,9 +5641,10 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
         snapshot = recovery["snapshot_utc"]
         prior_utc = record["opening_received_utc"] or record["open_checked_utc"]
         prior_mono = record["t_opening_received"] if record["t_opening_received"] is not None else record["t0"]
+        timeout = local.get("recovery_snapshot_received", {}).get("error_class") == "TimeoutError"
         require(_valid_receipt(recovery.get("snapshot_received_at"), recovery.get("snapshot_received_utc"),
                                "recovery_snapshot_received" in local, prior_mono, recovery["snapshot_at"],
-                               prior_utc, snapshot), "unbound B1 snapshot receipt")
+                               prior_utc, snapshot, allow_complete_fault=timeout), "unbound B1 snapshot receipt")
         prior_utc = recovery.get("snapshot_received_utc") or prior_utc
         observed = recovery["observed_utc"]
         active = recovery["active_sessions"]
