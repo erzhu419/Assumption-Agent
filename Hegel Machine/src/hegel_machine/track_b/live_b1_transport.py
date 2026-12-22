@@ -942,6 +942,29 @@ def _content_codings(raw):
             if token and token.lower() != "identity"]
 
 
+def _decoded_residual(raw, *, limit):
+    """Snapshot already-decoded urllib3 bytes locally, without reading or mutating."""
+    buf = getattr(raw, "_decoded_buffer", None)
+    chunks = getattr(buf, "buffer", None)
+    if not buf or chunks is None or limit <= 0:
+        return b""
+    try:
+        if len(buf) > limit:
+            return None
+    except TypeError:
+        return b""
+    parts, size = [], 0
+    for chunk in chunks:
+        if not isinstance(chunk, (bytes, bytearray, memoryview)):
+            return b""
+        part = bytes(chunk)
+        size += len(part)
+        if size > limit:
+            return None
+        parts.append(part)
+    return b"".join(parts)
+
+
 def _decoder_incomplete(raw):
     """Require a finished decoder for every declared coding, without reading or flushing it."""
     if getattr(raw, "_decoded_buffer", None):
@@ -1536,13 +1559,17 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             return
         capture = captures.get(id(response))
         cached = _buffered_body(response)
-        if (cached is None and capture is not None and capture.captured
+        if (cached is None and capture is not None and capture.read_started
                 and not capture.capture_overflow and not capture.origin_invalid):
-            # A late framing error can prevent Requests assigning _content
-            # after the complete CSV part has already crossed the parser.
-            on_observe(response, transport_complete=False, raw_bytes=bytes(capture.captured))
-            del pending_transport[id(response)]
-            return
+            # A late framing or length error can prevent Requests assigning _content
+            # after the complete CSV part has already been decoded locally.
+            budget = _JSON_CAPTURE_LIMIT - len(capture.captured)
+            residual = _decoded_residual(getattr(response, "raw", None), limit=budget)
+            retained = bytes(capture.captured) + (residual or b"")
+            if retained:
+                on_observe(response, transport_complete=False, raw_bytes=retained)
+                del pending_transport[id(response)]
+                return
         if capture is not None and (capture.stream_eof or capture.delivery_complete()):
             capture.finish()
         if (capture is not None and capture.origin_invalid and not capture.total_bytes and not capture.read_error

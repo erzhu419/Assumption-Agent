@@ -6480,6 +6480,71 @@ def test_late_csv_framing_error_quarantines_delivered_part(
     assert reader.visited == 0 and reader._raw_buffer is None
 
 
+@pytest.mark.parametrize("mode,coding", [
+    ("epilogue-cut", "identity"), ("cut", "identity"), ("cut", "gzip"), ("cut", "deflate"),
+])
+def test_short_fixed_length_csv_quarantines_buffered_tail(
+        case, sdk_http, sdk_timer, monkeypatch, mode, coding):
+    from io import BytesIO
+    import requests
+    import zlib
+
+    original = sdk_http.parts[0].encode()
+    mime = b"--B1\r\nContent-Type: text/csv\r\n\r\n" + original + b"\r\n--B1--\r\n"
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: multipart/mixed; boundary=B1\r\nConnection: close\r\n"
+    if coding != "identity":
+        head += b"Content-Encoding: " + coding.encode() + b"\r\n"
+        encoded = zlib.compress(mime, wbits=31 if coding == "gzip" else 15)
+    else:
+        encoded = mime
+    if mode == "epilogue-cut":
+        head += b"Content-Length: %d\r\n" % (len(encoded) + 1)
+        payload = encoded
+    else:
+        head += b"Content-Length: %d\r\n" % len(encoded)
+        payload = encoded[:-2]
+    wire = head + b"\r\n" + payload
+    raw_holder = []
+    send = requests.adapters.HTTPAdapter.send
+
+    def reply(sender, request, **kwargs):
+        response = send(sender, request, **kwargs)
+        if sdk_http.calls[-1] != "batch":
+            return response
+        raw = _parsed_http_response(BytesIO(wire))
+        raw_holder.append(raw)
+        return sender.build_response(request, raw)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    public, record = checked_sdk(case)
+    assert len(raw_holder) == 1 and len(raw_holder[0]._decoded_buffer) > 0
+    assert live._billing(record)["matched"] is public["reconciled"] is True
+    assert not public["passed"] and not record["response_received"] and not record["rows"]
+    assert record["raw_filename"] == live._QUARANTINE
+    _check_failed_parts(case, sdk_http, public, record, ["inspection_failed"])
+    saved = read(case.out / live._QUARANTINE)
+    part, = saved["csv_parts"]
+    assert part["raw_csv_utf8"].encode() == original
+    assert part["raw_csv_sha256"] == sha256(original).hexdigest()
+    for binding in (record["schema"], read(case.out / live._MANIFEST)):
+        assert binding["envelope_complete"] is False
+        assert "IncompleteHttpResponseDefect" in binding["envelope_defects"]
+        assert binding["csv_part_count"] == 1
+        assert binding["csv_part_sha256s"] == [sha256(original).hexdigest()]
+
+
+def test_decoded_residual_respects_size_limit_and_non_mutation():
+    import urllib3
+
+    buf = urllib3.response.BytesQueueBuffer()
+    buf.put(b"abc")
+    buf.put(b"def")
+    raw = SimpleNamespace(_decoded_buffer=buf)
+    assert live._decoded_residual(raw, limit=6) == b"abcdef"
+    assert live._decoded_residual(raw, limit=5) is None
+    assert len(buf) == 6 and buf.get_all() == b"abcdef"
+
+
 def test_capture_overflow_binds_entire_stream_including_prefix():
     suffix = b" " * (1 << 20) + b"{}"
     response = SimpleNamespace(_content=suffix, _content_consumed=True)
