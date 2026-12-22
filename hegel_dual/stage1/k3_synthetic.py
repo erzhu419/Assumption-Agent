@@ -6,6 +6,8 @@ constructs unseen requests and scores deployed policies.
 """
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
@@ -234,6 +236,15 @@ class K3SyntheticReport:
         return True
 
 
+@dataclass(frozen=True, slots=True)
+class PublicTrialSpec:
+    """Arena-local names only, identical across worlds in the same arena."""
+    arena: str
+    source_query: str
+    menu: tuple[str, str]
+    partitions: PartitionGuard
+
+
 @dataclass(frozen=True)
 class _Trial:
     arena: str
@@ -272,6 +283,17 @@ class _Trial:
         return PartitionGuard({self.name + "/witness"}, {self.name + "/confirm"},
                               adaptive, self.clients)
 
+    def public(self, guard):
+        # Project the authenticated rows, never the group prefix or lineage labels.
+        prefix = self.name + "/"
+
+        def local(rows):
+            return {f"{self.arena}/{row.removeprefix(prefix)}" for row in rows if row.startswith(prefix)}
+
+        partitions = PartitionGuard(local(guard.witness), local(guard.confirmation),
+                                    local(guard.adaptive), local(guard.unseen))
+        return PublicTrialSpec(self.arena, self.source_query, self.menu, partitions)
+
 
 def _trials():
     return tuple(_Trial(arena, i) for arena, tape in (("A", _LOADED_BENDS), ("B", _ORIENTATIONS))
@@ -295,8 +317,8 @@ def _current(x, bend=1):
 
 
 def _cycle_bridge(trial):
-    source, env = repacking_fixture(trial.source, dict.fromkeys((1, 2, 3), (1, 2)))
-    return b.tagged_projection(source, env, trial.source + "/peer")
+    source, env = repacking_fixture(trial.source_query, dict.fromkeys((1, 2, 3), (1, 2)))
+    return b.tagged_projection(source, env, trial.source_query + "/peer")
 
 
 def _containment(core, env, target, other):
@@ -319,7 +341,9 @@ def _physical_source(trial, guard, ledger):
     for x in grid:
         guard.require_adaptive(f"{trial.source}/{x}")
     ys = tuple(_current(x) for x in grid)
-    mapping, rows, initial = affine_bridge(trial.source, ys)
+    # The evaluator checked the group-local rows above. Receipts and claim
+    # contexts crossing into training must use only the public slot names.
+    mapping, rows, initial = affine_bridge(trial.source_query, ys)
     ledger.charge("verification", detail="strict affine design")
     if not a.verify_design_separation(mapping, grid, ledger=ledger)["verified"]:
         raise ValueError("invalid affine map")
@@ -466,6 +490,27 @@ def _observe(trial, slot, work, *, extension=None):
     if not b.verify_repacking_assignment(q, env, answer):
         raise ValueError("invalid calibration solution")
     return tuple(Fraction(answer[s]) for s in q.active_stations)
+
+
+_RESPONSE = ContextVar("k3_evaluator_response")
+
+
+@contextmanager
+def _training_view(trial, guard, *, extension=None, erase=False, reads=None):
+    """Keep the world and response setting scoped to this evaluator invocation."""
+    def read_response(slot, work):
+        guard.require_adaptive(trial.row_id(trial.menu[slot]))
+        if reads is not None:
+            reads.append((slot, work.receipts))
+        # Erasure still pays for the entire calibration search and check.
+        answer = _observe(trial, slot, work, extension=extension if slot == 1 else None)
+        return None if erase else answer
+
+    token = _RESPONSE.set(read_response)
+    try:
+        yield trial.public(guard)
+    finally:
+        _RESPONSE.reset(token)
 
 
 def _probe(pair, work, name, read, withheld):
@@ -632,11 +677,11 @@ def _refit(arena, pool):
     return DeployableDescendantPolicy("A", (lo, mid - lo, hi - 2 * mid + lo))
 
 
-def _round_one(trial, guard, evidence, work, withheld):
+def _round_one(trial: PublicTrialSpec, evidence, work, withheld):
     if evidence.source is None or evidence.source.verified is not True:
         raise ValueError("unverified discovery source")
     pair = PairedExecution(evidence.initial)
-    guard.require_adaptive(trial.source)
+    trial.partitions.require_adaptive(trial.source_query)
     value = _probe(pair, work, trial.source_query, lambda: evidence.value, withheld)
     first = Probe(_Q0, trial.source_query, value)
     for item in evidence.prices[1:]:  # _probe already charged the first block
@@ -674,14 +719,14 @@ def _read_round2(checkpoint, second, work, *, routine_rule=None):
     return Decision(_FIT, () if second.value is None else (_Q1,), summary, fitted)
 
 
-def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True,
-           link_condition_override: str | None = None, observe=None, routine_rule=None):
+def _train(trial: PublicTrialSpec, evidence, arm, work, shared=None, *, open_access=True,
+           link_condition_override: str | None = None, routine_rule=None):
     if arm == _REFIT:
         # Pay the entire collection invoice, including the adaptive policy,
         # without carrying that policy or its training archive into the fit.
         pool, invoice, events = shared
         for query in pool:
-            guard.require_adaptive(trial.row_id(query.query_id))
+            trial.partitions.require_adaptive(query.query_id)
         # Rebill each event at its independently computed price, in place
         # in the collector invoice. No event can run on a missing charge.
         replay = PairedExecution(evidence.initial)
@@ -706,7 +751,7 @@ def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True,
             raise ValueError("collector invoice mismatch")
         return pool, (fit,), None, replay.state.audit
 
-    pair, first, source, checkpoint = _round_one(trial, guard, evidence, work, arm == _HIDE)
+    pair, first, source, checkpoint = _round_one(trial, evidence, work, arm == _HIDE)
     work.charge("policy_update", detail="select round two acquisition")
     if arm in (_FULL, _FLAT, _MASK, _HIDE, _OPEN):
         core, flat = _link(pair, work, evidence, source.evidence_id)
@@ -727,9 +772,8 @@ def _train(trial, guard, evidence, arm, work, shared=None, *, open_access=True,
         slot, link = _alternative(arm, trial.arena, evidence, pair, first, work)
     name = trial.menu[slot]
     acquire = Decision(_UPDATE, () if first.value is None else (_Q0,), f"query {name}", checkpoint)
-    guard.require_adaptive(trial.row_id(name))
-    read = _observe if observe is None else observe
-    answer = _probe(pair, work, name, lambda: read(trial, slot, work), arm == _HIDE)
+    trial.partitions.require_adaptive(name)
+    answer = _probe(pair, work, name, lambda: _RESPONSE.get()(slot, work), arm == _HIDE)
     second = Probe(_Q1, name, answer)
     fit = _read_round2(checkpoint, second, work, routine_rule=routine_rule)
     _expire(pair, source.evidence_id, work)
@@ -837,19 +881,16 @@ def verify_link_dependence(full, trial, audit=None, *, evidence=None):
                 work = WorkLedger(full.budget)
                 reads = []
 
-                def observe(actual, chosen, ledger):
-                    reads.append((actual, chosen, ledger.receipts))
-                    return _observe(actual, chosen, ledger)
-
-                queries, decisions, link, events = _train(
-                    trial, guard, history, arm, work, link_condition_override=condition, observe=observe)
+                with _training_view(trial, guard, reads=reads) as spec:
+                    queries, decisions, link, events = _train(
+                        spec, history, arm, work, link_condition_override=condition)
                 last = events[-1]
                 if (queries[0] != first or link != full.link_id
                         or events[0].observation.payload != canonical_json(first.value)
                         or events[1:-1] != full.engine_trace[1:-1]
                         or decisions[0].idx != _UPDATE or decisions[0].reads != (_Q0,)
                         or decisions[0].summary != f"query {expected}"
-                        or reads != [(trial, slot, invoice)]
+                        or reads != [(slot, invoice)]
                         or tuple(r for r in work.receipts if r.category == "probe") != (invoice[0], debit)
                         or last.action != replace(full.engine_trace[-1].action, probe_slot=expected)
                         or last.charged != debit.units or last.rng_token != expected
@@ -898,12 +939,8 @@ def verify_numeric_response_dependence(full, trial, *, record=None, evidence=Non
     reports = []
     valid = full.queries[1].query_id == trial.menu[1] and full.decisions[0].policy == before
     for setting, value, policy in zip(settings, values, policies, strict=True):
-        def observe(actual, slot, work):
-            # Even erasure incurs the entire calibration search and check.
-            answer = _observe(actual, slot, work, extension=setting if slot == 1 else None)
-            return answer if setting is not None else None
-
-        result = _execute(trial, guard, full.budget, (_FULL,), evidence=evidence, observe=observe)[_FULL]
+        result = _execute(trial, guard, full.budget, (_FULL,), evidence=evidence,
+                          extension=setting, erase=setting is None)[_FULL]
         reports.append(result)
         second = result.queries[1]
         event = result.engine_trace[-1]
@@ -1016,15 +1053,13 @@ def verify_causal_trace(group: K3GroupReport) -> bool:
         return False
 
 
-def _collect(trial, guard, budget, schedule, *, evidence=None, observe=None):
+def _collect(trial: PublicTrialSpec, evidence, budget, schedule):
     """Every scheduled learner returns its final decision after invalidation."""
-    if evidence is None:
-        evidence = _discover(trial, guard, budget)
     training, shared = {}, None
     for arm in schedule:
         work = WorkLedger(budget)
         if arm == "d1_only_learner":
-            pair, first, source, policy = _round_one(trial, guard, evidence, work, False)
+            pair, first, source, policy = _round_one(trial, evidence, work, False)
             if trial.arena == "B":
                 work.charge("policy_update", detail="D1-only obstruction size rule")
                 policy = DeployableDescendantPolicy("B", preferred_channel=(len(first.value) - 1) // 2)
@@ -1036,18 +1071,21 @@ def _collect(trial, guard, budget, schedule, *, evidence=None, observe=None):
         # only from the numeric response to its own paid routine probe.
         collector = _OPEN if arm in ("open_loop_z0", *_ROUTINE_RULES) else arm
         queries, decisions, link, events = _train(
-            trial, guard, evidence, collector, work, shared if arm == _REFIT else None,
+            trial, evidence, collector, work, shared if arm == _REFIT else None,
             open_access=arm != "open_loop_z0",
-            observe=observe, routine_rule=arm if arm in _ROUTINE_RULES else None)
+            routine_rule=arm if arm in _ROUTINE_RULES else None)
         if arm == _FULL:
             shared = queries, work.receipts, events
         training[arm] = work, queries, decisions, link, events
     return training, evidence.transition
 
 
-def _execute(trial, guard, budget, schedule, *, evidence=None, observe=None):
+def _execute(trial, guard, budget, schedule, *, evidence=None, extension=None, erase=False):
     """Only projected parameters cross from the collected checkpoint to inference."""
-    training, transition = _collect(trial, guard, budget, schedule, evidence=evidence, observe=observe)
+    if evidence is None:
+        evidence = _discover(trial, guard, budget)
+    with _training_view(trial, guard, extension=extension, erase=erase) as spec:
+        training, transition = _collect(spec, evidence, budget, schedule)
     reports = {}
     for arm, (work, queries, decisions, link, events) in training.items():
         fitted = decisions[-1].policy

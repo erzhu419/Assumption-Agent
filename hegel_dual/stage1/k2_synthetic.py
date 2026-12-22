@@ -26,7 +26,7 @@ A_DESIGN_CAP = 7
 A_SETUP_CAP = 5 + A_DESIGN_CAP
 A_CLIENT_CAP = 7
 B_SETUP_CAP = 50
-B_CLIENT_CAP = 12
+B_CLIENT_CAP = 13
 B_CLIENTS = ("east", "west", "north")
 B_AUDIT_CAP = 86
 # Fixed (per-client deadline, separate solver dispatch price) pairs.
@@ -442,10 +442,10 @@ class _ProofMemory:
         if (self.proof and self.proof.cnf.request == bridge.source
                 and self.proof.cnf.environment == bridge.env_source):
             return self.proof
-        # Reserve one structural check per source station, two paired
-        # publications (2 each), projection and source replay. If those alone
-        # consume the window, use the remaining time for direct search.
-        if work.remaining <= len(bridge.source.active_stations) + 6:
+        # Reserve canonicalization, one structural check per source station,
+        # two paired publications (2 each), projection and source replay.
+        # If those alone consume the window, use it for direct search.
+        if work.remaining <= len(bridge.source.active_stations) + 7:
             return None
         return _certify_source(bridge.source, bridge.env_source, work)
 

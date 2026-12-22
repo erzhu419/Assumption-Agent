@@ -18,7 +18,35 @@ def candidate(i, **changes):
     return replace(ladder.RegionCandidate(
         f"r{i}", i, frozenset({i}), parent_run_ids=frozenset({f"run{i}"}),
         profile_ids=frozenset({f"profile{i}"}), seed_ids=frozenset({f"seed{i}"}),
-        derived_request_ids=frozenset({f"request{i}"})), **changes)
+        derived_request_ids=frozenset({f"request{i}"}), lineage_resolved=True,
+        derived_requests_audited=True), **changes)
+
+
+def test_missing_ancestry_defaults_to_unresolved():
+    roster = [ladder.RegionCandidate(str(i), i, {i}) for i in range(5)]
+    assert all(not c.lineage_resolved and not c.derived_requests_audited for c in roster)
+    result = ladder.select_independent_regions(roster)
+    assert result.status == STOP and result.graph.disqualified == {str(i) for i in range(5)}
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("parent_run_ids", set()),
+    ("profile_ids", set()),
+    ("seed_ids", set()),
+    ("derived_requests_audited", False),
+])
+def test_missing_one_ancestry_requirement_disqualifies_region(field, value):
+    roster = [candidate(i) for i in range(5)]
+    roster[0] = replace(roster[0], **{field: value})
+    result = ladder.select_independent_regions(roster)
+    assert result.status == STOP and result.graph.disqualified == {"r0"}
+
+
+def test_empty_derived_request_inventory_requires_explicit_audit():
+    roster = [candidate(i, derived_request_ids=set()) for i in range(5)]
+    assert ladder.select_independent_regions(roster).status == "SELECTED"
+    roster[0] = replace(roster[0], derived_requests_audited=False)
+    assert ladder.select_independent_regions(roster).status == STOP
 
 
 @pytest.mark.parametrize(("field", "value", "reason"), [
@@ -105,6 +133,8 @@ def test_ambiguous_descriptors_are_rejected():
         candidate(1, station_ids={True})
     with pytest.raises(ValueError, match="lineage"):
         candidate(1, lineage_resolved=1)
+    with pytest.raises(ValueError, match="lineage"):
+        candidate(1, derived_requests_audited=1)
 
 
 def test_root_protection_with_native_denials_and_verified_extension():
@@ -132,7 +162,7 @@ def test_no_truncation_missing_components_overlap_or_unchecked_cut():
 def test_native_regional_certificate_cannot_be_rebound_or_lifted_to_sat_root():
     q, env = ladder._fixture("root", 4, 2, ((1, 2), (3, 4)))
     sub = ladder._part(q, (1, 2))
-    report = ladder._lean_sat(ladder.encode_repacking_to_cnf(sub, env), {1: 1, 2: 2})
+    report = ladder._lean_sat(sub, env, ladder.encode_repacking_to_cnf(sub, env), {1: 1, 2: 2})
     bridge = ladder._identity_bridge(q, env)
     pair = ladder.PairedExecution(bridge.initial_state())
     with pytest.raises(ValueError, match="another request"):
@@ -140,6 +170,34 @@ def test_native_regional_certificate_cannot_be_rebound_or_lifted_to_sat_root():
     with pytest.raises(ValueError, match="illegal lift"):
         ladder._attempt(pair, bridge, report, restriction=sub)
     assert not pair.state.evidence and not pair.flat.evidence_tbl
+
+
+def test_sat_replay_refuses_erased_triangle_bans_before_lean(monkeypatch):
+    q, env = ladder._fixture("triangle", 3, 2, ((1, 2), (1, 3), (2, 3)))
+    cnf = ladder.encode_repacking_to_cnf(q, env)
+    altered = replace(cnf, interference=())
+    assert altered.semantic_digest == cnf.semantic_digest
+    monkeypatch.setattr(ladder, "_kernel", lambda *a, **kw: pytest.fail("unverified input reached Lean"))
+    report = ladder._lean_sat(q, env, altered, {1: 1, 2: 1, 3: 1})
+    assert report == dict(verified=False, reason="INVALID_ENCODING", axioms=[], theorem_axioms={})
+    bridge = ladder._identity_bridge(q, env)
+    pair = ladder.PairedExecution(bridge.initial_state())
+    with pytest.raises(ValueError, match="unverified source"):
+        ladder._attempt(pair, bridge, report)
+    assert not pair.state.evidence and not pair.flat.evidence_tbl
+
+
+def test_sat_replay_checks_request_environment_and_assignment_before_lean(monkeypatch):
+    q, env = ladder._fixture("edge", 2, 2, ((1, 2),))
+    cnf = ladder.encode_repacking_to_cnf(q, env)
+    assignment = {1: 1, 2: 2}
+    monkeypatch.setattr(ladder, "_kernel", lambda *a, **kw: pytest.fail("unverified input reached Lean"))
+    for request, environment, witness in (
+        (replace(q, request_id="other"), env, assignment),
+        (q, replace(env, interference=()), assignment),
+        (q, env, {1: 1, 2: 1}),
+    ):
+        assert ladder._lean_sat(request, environment, cnf, witness)["verified"] is False
 
 
 @pytest.mark.parametrize("fault", ["missing_axiom", "extra_axiom", "missing_theorem", "timeout"])

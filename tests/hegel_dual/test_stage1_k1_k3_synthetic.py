@@ -358,7 +358,8 @@ def test_k2_transition_utility_and_full_denominator(arena):
         assert [k for k, ok in sham.obligations.items() if not ok] == ["O3"]
     else:
         assert all(arm.proof_aid_count == 3 for arm in report.arms.values())
-        assert all(arm.evaluator_spent == 24 and arm.setup_spent <= k2.B_SETUP_CAP
+        assert full.budget == 89 and k2.B_CLIENT_CAP == 13
+        assert all(arm.evaluator_spent == 30 and arm.setup_spent <= k2.B_SETUP_CAP
                    for arm in report.arms.values())
         assert all(arm.persistent_arity == 3 and arm.indexed_stations == (1, 2, 3)
                    for arm in (full, enlarged))
@@ -608,7 +609,7 @@ def _k2_west_variant(west, *, twin=False, strengthened=False, split=False):
 def test_k2_many_to_one_controls_survive_renaming_and_all_reductions():
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     _, west, north = k2._requests(source, env)
-    assert k2._audit_targets((west, north), WorkLedger(16)) == ((True, True), (True, True))
+    assert k2._audit_targets((west, north), WorkLedger(20)) == ((True, True), (True, True))
     for left, right in ((west, north), (north, west)):
         assert left.kind == "STRICT_PROJECTION_TRANSPORT" and left.primary_credit
         assert left.witness == ((1, 1), (3, 2))
@@ -640,7 +641,7 @@ def test_k2_one_sided_twin_cannot_restore_freshness_after_a_four_channel_exposur
         right = k2.b._endpoint_forms(clone.target, clone.env_target), clone.env_target
         assert k2._same_application(left, right) == k2._same_application(right, left) == (not padded)
         # Re-certifying the padded prior's smaller support requires a separate proof.
-        ledger = WorkLedger(128 if padded else 16)
+        ledger = WorkLedger(128 if padded else 20)
         assert k2._audit_targets((prior, clone), ledger) == ((False, False), (True, False))
 
 
@@ -650,7 +651,7 @@ def test_k2_rejects_equivalent_channels_and_containment_in_either_order():
     # The first proposal fails. Its client graph remains a prior exposure.
     failed = replace(west, mapping=replace(west.mapping, channel_maps={}))
     renamed = _k2_west_variant(west)
-    assert k2._audit_targets((failed, renamed), WorkLedger(16)) == ((False, False), (True, False))
+    assert k2._audit_targets((failed, renamed), WorkLedger(20)) == ((False, False), (True, False))
     for other in (
         _k2_west_variant(west, twin=True),
         _k2_west_variant(west, strengthened=True),
@@ -745,7 +746,7 @@ def test_all_affine_dispatches_have_distinct_debits_and_stop_at_each_cutoff(stag
 
 
 def test_k2_cnf_builds_match_individual_compilation_debits_through_transport(monkeypatch):
-    ledger = WorkLedger(86)
+    ledger = WorkLedger(89)
     invoices = iter((ledger, WorkLedger(k2.B_AUDIT_CAP)))
     monkeypatch.setattr(k2, "WorkLedger", lambda budget: next(invoices))
     encode = k2.b.encode_repacking_to_cnf
@@ -803,13 +804,37 @@ def test_k2_standalone_denial_rejects_invalid_projection_before_lean(monkeypatch
     assert k2.b.verify_cnf_unsat_lean435(encoded, proof, bridge=east)["reason"] == "INVALID_BRIDGE"
 
 
+def test_round31_support_canonicalization_stops_before_unfunded_work():
+    source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
+    _, west, north = k2._requests(source, env)
+    with patch.object(k2.b, "_canonical_graph", wraps=k2.b._canonical_graph) as canonical, \
+            patch.object(k2.b, "_collapse_channels", wraps=k2.b._collapse_channels) as collapse:
+        with pytest.raises(BudgetExceededError):
+            k2._audit_targets((west,), WorkLedger(0))
+        canonical.assert_not_called()
+        collapse.assert_not_called()
+
+        funded = WorkLedger(10)
+        assert k2._audit_targets((west,), funded) == ((True, True),)
+        assert [r.detail for r in funded.receipts if r.category == "indexing"] == [
+            "reserved canonicalize support", "west canonicalize support",
+            "west compare full and minimal supports"]
+        assert canonical.call_count and collapse.call_count
+        canonical.reset_mock()
+        collapse.reset_mock()
+        with pytest.raises(BudgetExceededError):
+            k2._audit_targets((north,), funded)
+        canonical.assert_not_called()
+        collapse.assert_not_called()
+
+
 def test_k2_post_seal_audit_replays_cached_support_on_every_fresh_ledger(monkeypatch):
     source, env = k2.repacking_fixture("reserved", dict.fromkeys((1, 2, 3), (1, 2)))
     bridges = tuple(k2._requests(source, env))
-    ledgers = WorkLedger(24), WorkLedger(24)
+    ledgers = WorkLedger(30), WorkLedger(30)
     for ledger in ledgers:
         assert k2._audit_targets(bridges, ledger) == ((False, False), (True, True), (True, True))
-        assert ledger.spent == 24
+        assert ledger.spent == 30
     assert ledgers[0].receipts == ledgers[1].receipts
     monkeypatch.setattr(k2.b, "_structurally_feasible", lambda *_: pytest.fail("unfunded deletion"))
     with pytest.raises(BudgetExceededError):
@@ -821,7 +846,7 @@ def test_k2_setup_cannot_borrow_client_capacity(monkeypatch):
         setup.charge("discovery", k2.B_SETUP_CAP)
         setup.charge("discovery")
 
-    ledger = WorkLedger(86)
+    ledger = WorkLedger(89)
     monkeypatch.setattr(k2, "WorkLedger", lambda budget: ledger)
     monkeypatch.setattr(k2, "_target_plan", overrun)
     monkeypatch.setattr(k2, "_ClientWork", lambda *_: pytest.fail("setup overran into clients"))
@@ -1015,8 +1040,8 @@ def test_k3_calibration_predebits_even_the_last_candidate(monkeypatch):
 
     monkeypatch.setattr(k3.b, "verify_repacking_assignment", observed)
     work = WorkLedger(35)
-    with pytest.raises(BudgetExceededError):
-        k3._train(trial, guard, evidence, k3._FULL, work)
+    with k3._training_view(trial, guard) as spec, pytest.raises(BudgetExceededError):
+        k3._train(spec, evidence, k3._FULL, work)
     assert not calls
     for slot in (0, 1):
         work = WorkLedger(k3.K3_BUDGET)
@@ -1038,7 +1063,7 @@ def test_k3_each_source_deletion_fit_is_prepaid(monkeypatch):
     fits = []
 
     def observe(claim, rows, **kwargs):
-        if len(rows) == 2 and all(r.row_id.startswith(trial.source) for r in rows):
+        if len(rows) == 2 and all(r.row_id.startswith(trial.source_query) for r in rows):
             fits.append(work.receipts[-1])
         return find(claim, rows, **kwargs)
 
@@ -1074,7 +1099,8 @@ def test_withheld_controller_receives_only_structural_query_ids(monkeypatch):
         return route(view)
 
     monkeypatch.setattr(k3, "_select_withheld", inspect)
-    queries, decisions, _, _ = k3._train(trial, guard, evidence, k3._HIDE, WorkLedger(k3.K3_BUDGET))
+    with k3._training_view(trial, guard) as spec:
+        queries, decisions, _, _ = k3._train(spec, evidence, k3._HIDE, WorkLedger(k3.K3_BUDGET))
     assert len(seen) == 1 and all(q.value is None for q in queries)
     assert not any(d.reads for d in decisions)
 
@@ -1110,8 +1136,9 @@ def test_k3_one_selector_sees_no_labels_and_handles_negative_controls(experiment
     guard = trial.partition()
     evidence = k3._discover(trial, guard, k3.K3_BUDGET)
     views.clear()
-    for name in (k3._FULL, k3._FLAT, k3._MASK):
-        k3._train(trial, guard, evidence, name, WorkLedger(k3.K3_BUDGET))
+    with k3._training_view(trial, guard) as spec:
+        for name in (k3._FULL, k3._FLAT, k3._MASK):
+            k3._train(spec, evidence, name, WorkLedger(k3.K3_BUDGET))
     full, flat, masked = views
     assert full == flat and full.usable_negative_link
     assert masked == replace(full, usable_negative_link=None)
@@ -1123,10 +1150,10 @@ def test_k3_link_check_replays_each_offer_on_fresh_paid_ledgers(experiment, monk
     train = k3._train
     ledgers = {}
 
-    def observe(trial, guard, evidence, arm, work, *, link_condition_override, **kwargs):
+    def observe(trial, evidence, arm, work, *, link_condition_override, **kwargs):
         assert not work.receipts and work.budget == arms[arm].budget
         ledgers[arm, link_condition_override, evidence.value, evidence.transition] = work
-        result = train(trial, guard, evidence, arm, work,
+        result = train(trial, evidence, arm, work,
                        link_condition_override=link_condition_override, **kwargs)
         qualifies = evidence.value == (1, 3, 6) and all(evidence.transition)
         expected = arms[k3._FULL if qualifies and link_condition_override == "present" else k3._MASK]
@@ -1200,28 +1227,52 @@ def test_turn11_invalid_proof_stops_before_round_two_acquisition(arena):
             patch.object(k3, "_observe", side_effect=AssertionError("executed without proof")):
         for proof in (invalid, replace(evidence, transport=lambda *args, **kwargs: None)):
             work = WorkLedger(k3.K3_BUDGET)
-            with pytest.raises(ValueError, match="unverified discovery source|missing target certificate"):
-                k3._train(trial, guard, proof, k3._FULL, work)
+            with k3._training_view(trial, guard) as spec, \
+                    pytest.raises(ValueError, match="unverified discovery source|missing target certificate"):
+                k3._train(spec, proof, k3._FULL, work)
             assert work.breakdown["probe"] == (0 if proof is invalid else 2)
 
 
-def test_turn11_returned_checkpoint_cannot_discard_the_reader_in_either_arena(experiment):
-    train = k3._train
+@pytest.mark.parametrize("intervention_aware", (False, True), ids=("turn11", "round31_observe_or_index"))
+def test_turn11_returned_checkpoint_cannot_discard_the_reader_in_either_arena(experiment, intervention_aware):
+    train, run_group = k3._train, k3._run_group
+    visible = {}
 
-    def discard_reader(trial, guard, evidence, arm, work, *args, **kwargs):
-        queries, decisions, link, events = train(trial, guard, evidence, arm, work, *args, **kwargs)
-        if arm in (k3._FULL, k3._FLAT, k3._MASK) and queries[1].query_id == trial.menu[1]:
-            if trial.arena == "A":
-                substitute = DeployableDescendantPolicy(
-                    "A", (Fraction(1), Fraction(2), Fraction((3, -2)[trial.index])))
-            else:
-                substitute = DeployableDescendantPolicy("B", preferred_channel=(1, 2, 1, 2)[trial.index])
-            decisions = (*decisions[:-1], replace(decisions[-1], policy=substitute))
-        return queries, decisions, link, events
+    def substituted_group(private, budget):
+        # Give the mutant a test-only oracle for the ordinary deployment even
+        # after removing the world label. A wrong ordinary fit would be too easy.
+        ordinary = k3._expected_checkpoint(private.arena, private.index)
+        calls = []
 
-    with patch.object(k3, "_train", discard_reader):
+        def discard_reader(trial, evidence, arm, work, *args, **kwargs):
+            index = getattr(trial, "index", None)
+            assert type(trial) is k3.PublicTrialSpec
+            assert trial.__slots__ == ("arena", "source_query", "menu", "partitions")
+            assert index is None and not hasattr(trial, "group_id")
+            if arm == k3._FULL and "link_condition_override" not in kwargs:
+                inputs = (trial, evidence.initial, evidence.value, evidence.source, evidence.transition,
+                          evidence.history, evidence.prices, work.budget, work.receipts, args, kwargs)
+                assert "synthetic/" not in repr(inputs)
+                assert inputs == visible.setdefault(trial.arena, inputs)
+                calls.append(inputs)
+            result = train(trial, evidence, arm, work, *args, **kwargs)
+            # Round 31 delegated all observed interventions to genuine training.
+            if intervention_aware and kwargs.get("observe") is not None:
+                return result
+            queries, decisions, link, events = result
+            if arm in (k3._FULL, k3._FLAT, k3._MASK) and queries[1].query_id == trial.menu[1]:
+                substitute = ordinary if index is None else k3._expected_checkpoint(trial.arena, index)
+                decisions = (*decisions[:-1], replace(decisions[-1], policy=substitute))
+            return queries, decisions, link, events
+
+        with patch.object(k3, "_train", discard_reader):
+            group = run_group(private, budget)
+        assert len(calls) == 5  # Online, replay, both numbers and erasure.
+        return group
+
+    with patch.object(k3, "_run_group", substituted_group):
         altered = k3.run_k3_synthetic()
-    assert not altered.causal_chain_verified
+    assert len(altered.groups) == 6 and not altered.causal_chain_verified
     for group, original in zip(altered.groups, experiment.groups, strict=True):
         assert group.arms == original.arms
         assert group.trace.replay_verified and group.trace.link_dependence_verified
@@ -1355,7 +1406,7 @@ def test_turn11_paid_routine_decoders_on_every_cell_and_inverse_only_control(exp
             assert paid.policy.preferred_channel == priority
             assert paid.decisions[-1].reads == (k3._Q1,)
             assert paid.client_utilities == (1, int(priority == extension), int(priority == extension))
-            assert paid.budget == full.budget and paid.spent == full.spent == 118
+            assert paid.budget == full.budget and paid.spent == full.spent == 119
             assert paid.breakdown["probe"] == 4 and paid.breakdown["invalidation"] == 1
             assert sum(r.detail == "round two fit" for r in paid.receipts) == 1
             assert sum(r.detail.endswith("original request") for r in paid.receipts) == 3

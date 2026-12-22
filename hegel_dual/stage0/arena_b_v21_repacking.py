@@ -983,6 +983,8 @@ def _station_support(q, env, prepay, *, tie_break=None):
     required = set()
 
     def candidates(core):
+        if prepay is not None:
+            prepay("indexing", detail=f"{q.request_id} canonicalize support")
         simple, _ = _collapse_channels(core, env)
         secondary = tie_break(core) if tie_break else None
         _, order = _canonical_graph(simple, env, tie_break=secondary)

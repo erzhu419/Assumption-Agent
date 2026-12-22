@@ -131,7 +131,7 @@ Deletion preserves feasibility. Forbid manufacturing hard cases by narrowing dom
 
 ### Measured run
 
-One serial invocation of `run_synthetic_scale_ladder()` on this host on 22 December 2026 took **18.916262 s** with Python 3.10.12 and pinned Lean 4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`). [The offline tests](../../tests/hegel_dual/test_arena_b_v22_scale_ladder.py) exercise the ladder and the separate root checks. The measurement used ladder SHA-256 `367291cb6b0bbf6b3daaa8dd33e82ab8305d8192f448c716266bd1c5e78ca51c` and the finalized v2.1 verifier/classifier SHA-256 `dd38ee8ef862544e475a22bada083e072c3833730edd4a33e5b229b67ff849cb` (including Cycle 30A's full Cartesian independent endpoint normalization).
+One serial invocation of `run_synthetic_scale_ladder()` on this host on 22 December 2026 took **18.717422 s** with Python 3.10.12 and pinned Lean 4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`). [The offline tests](../../tests/hegel_dual/test_arena_b_v22_scale_ladder.py) exercise the ladder and the separate root checks. The measurement used ladder SHA-256 `63c6ab9427d913f041a095558033cbaa69c9e7cdbdc83409cc82e79aae128517` and the finalized v2.1 verifier/classifier SHA-256 `c30b8b8db1ffda409c888814f7a92e0178a113739a0c4374cb61fedbcf46eb87` (including Cycle 30A's full Cartesian independent endpoint normalization).
 
 All times are observed wall seconds to six decimal places. `n` counts stations, `k` channels per station, `m` distinct undirected station edges and `b` active channel-specific bans. Density is $m/\binom n2$. `Canon` measures exact graph canonicalization. `Base` separately measures classification through the lazy `.kind` decision, including internal support and baseline work, plus the local witness for tagged cases. `Lean` is the verifier's wall time for the pinned kernel call, including isolation, elaboration, checking and axiom inspection. Import closure measurements are cached per worker. `Invalidate` includes the live paired controls and three invalidation trials. Whole-run time includes setup, separate transition checks, controls, translations and audit work outside these columns. Timings vary with host load.
 
@@ -141,16 +141,16 @@ All six rows passed native LRAT and semantic replay. `h` is the size of a certif
 
 | Rung | n | k | m | b | h | Clauses | Steps | Bytes | DPLL | Canon | Base | Emit | Lean | Invalidate |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| U1 | 3 | 2 | 3 | 6 | 3 | 12 | 2 | 80 | 3 | 0.000220 | 0.000044 | 0.000271 | 0.572415 | 0.009759 |
-| U2 | 4 | 3 | 6 | 18 | 4 | 34 | 6 | 379 | 11 | 0.001995 | 0.000049 | 0.000808 | 1.460384 | 0.011564 |
-| U3 | 6 | 2 | 6 | 12 | 3 | 24 | 2 | 83 | 3 | 0.000970 | 0.000575 | 0.000443 | 0.654266 | 0.011102 |
-| U4 | 8 | 3 | 12 | 36 | 4 | 68 | 6 | 436 | 11 | 0.053418 | 0.005239 | 0.001752 | 2.730456 | 0.015231 |
-| U5 | 4 | 3 | 6 | 18 | 4 | 34 | 6 | 379 | 11 | 0.026626 | 0.976208 | 0.001164 | 2.958412 | 0.019936 |
-| U6 | 3 | 2 | 3 | 6 | 3 | 12 | 2 | 80 | 3 | 0.000563 | 0.002219 | 0.000341 | 0.842489 | 0.012775 |
+| U1 | 3 | 2 | 3 | 6 | 3 | 12 | 2 | 80 | 3 | 0.000193 | 0.000040 | 0.000376 | 0.628271 | 0.010039 |
+| U2 | 4 | 3 | 6 | 18 | 4 | 34 | 6 | 379 | 11 | 0.002103 | 0.000056 | 0.000903 | 1.548677 | 0.011692 |
+| U3 | 6 | 2 | 6 | 12 | 3 | 24 | 2 | 83 | 3 | 0.001003 | 0.000502 | 0.000442 | 0.701856 | 0.011139 |
+| U4 | 8 | 3 | 12 | 36 | 4 | 68 | 6 | 436 | 11 | 0.053684 | 0.005318 | 0.001896 | 2.651259 | 0.015014 |
+| U5 | 4 | 3 | 6 | 18 | 4 | 34 | 6 | 379 | 11 | 0.027228 | 0.942069 | 0.001067 | 2.680661 | 0.019443 |
+| U6 | 3 | 2 | 3 | 6 | 3 | 12 | 2 | 80 | 3 | 0.000538 | 0.002369 | 0.000471 | 0.858672 | 0.012737 |
 
 * U1 and U2 use symmetric two-color $K_3$ and three-color $K_4$ with identical-query controls. U3 adds the path 3–4–5–6 to $K_3$. U4 adds 5–6–7–8 and links 1–5, 2–6, 3–8 to $K_4$. These two are syntactic inclusions of the predeclared supports. Every rider remains in the full replay.
 * U5 and U6 list **source** CNF and LRAT counts. Each color has two target tags. Equal colors conflict, consecutive stations must agree on the tag, and the first/last station pair also forbids projected colors (1,2). U5 projects **6→3** with 4 target stations, 6 edges, 112 bans and 176 clauses. U6 projects **4→2** with 3 target stations, 3 edges, 36 bans and 57 clauses. Both endpoints are canonicalized. Both classify as `STRICT_PROJECTION_TRANSPORT`. One native file proves the source denial, `transport` and `target_unsat`. No second target LRAT is assumed.
-* For the two certified supports the separate minimization, one-deletion witnesses and O1–O5 replay took **3.801853 s** for $K_3$ and **3.258177 s** for $K_4$. Reuse of a support size requires exact induced-domain and ban equality. Every full denial is replayed independently.
+* For the two certified supports the separate minimization, one-deletion witnesses and O1–O5 replay took **3.825833 s** for $K_3$ and **3.201850 s** for $K_4$. Reuse of a support size requires exact induced-domain and ban equality. Every full denial is replayed independently.
 
 ### SAT and translation
 
@@ -158,9 +158,9 @@ The fixtures are a six-vertex path, a 2×5 grid with one diagonal and a 14-verte
 
 | Rung | n | k | m | b | Clauses | Nodes | Canon | Base | Search | Direct | Encode | Embed | Lean | Invalidate |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| S1 | 6 | 3 | 5 | 15 | 39 | 9 | 0.029539 | 0.006268 | 0.000015 | 0.000019 | 0.000157 | 0.000444 | 0.248924 | 0.011689 |
-| S2 | 10 | 3 | 14 | 50 | 90 | 20 | 0.017262 | 0.034365 | 0.000029 | 0.000028 | 0.000206 | 0.001004 | 0.329999 | 0.017341 |
-| S3 | 14 | 4 | 35 | 153 | 251 | 33 | 0.050825 | 0.128503 | 0.000052 | 0.000054 | 0.000353 | 0.002776 | 0.514596 | 0.031629 |
+| S1 | 6 | 3 | 5 | 15 | 39 | 9 | 0.027880 | 0.006163 | 0.000015 | 0.000020 | 0.000135 | 0.000434 | 0.247285 | 0.011668 |
+| S2 | 10 | 3 | 14 | 50 | 90 | 20 | 0.017756 | 0.034913 | 0.000030 | 0.000029 | 0.000203 | 0.000993 | 0.335280 | 0.017210 |
+| S3 | 14 | 4 | 35 | 153 | 251 | 33 | 0.050001 | 0.127899 | 0.000049 | 0.000051 | 0.000363 | 0.002626 | 0.519693 | 0.032320 |
 
 ### Trust and negative controls
 
@@ -171,7 +171,7 @@ The fixtures are a six-vertex path, a 2×5 grid with one diagonal and a 14-verte
 | U1–U6 and S1–S3 | 9/9 passed CoreEngine/Flat-Exact parity. After paid and cached success, source-version change, target-version change and source revocation each gave `TRANSPORT_REFUSED`. All 27 stale retries removed the affected cached maps. The target-only change preserved live source evidence. |
 | Tight search budget | 9/9 one-debit retries exhausted the cap, returned `UNKNOWN` and recorded zero hard evidence in either engine. All remain unsolved. |
 
-Direct rungs use a second identity claim solely to test invalidation. Tagged rungs use their native transport. Five separate positive baseline controls also matched, with measured classifier times of `IDENTICAL_QUERY` 0.000028 s, `RENAMED_DUPLICATE` 0.000528 s, `SYNTACTIC_INCLUSION` 0.000389 s, `ELEMENTARY_CONTAINMENT` 0.000386 s, `RENAMED_CONTAINMENT` 0.000589 s.
+Direct rungs use a second identity claim solely to test invalidation. Tagged rungs use their native transport. Five separate positive baseline controls also matched, with measured classifier times of `IDENTICAL_QUERY` 0.000025 s, `RENAMED_DUPLICATE` 0.000590 s, `SYNTACTIC_INCLUSION` 0.000437 s, `ELEMENTARY_CONTAINMENT` 0.000341 s, `RENAMED_CONTAINMENT` 0.000709 s.
 
 Require fresh isolated Lean processes, immutable pinned executable and import closures, pure kernel reduction and transitive `#print axioms` reports. Reject missing declarations, unexpected diagnostics or imports, `sorryAx`, `native_decide`, `Lean.ofReduceBool`, `Lean.trustCompiler` and user or generated evaluation axioms. Bind every replay to the exact request, context, translation, proof, map and versions.
 

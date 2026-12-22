@@ -16,7 +16,7 @@ from ..adapters import PairedExecution
 from ..core import engine
 from .arena_b_v21_repacking import (
     RepackingEnvironment, RepackingProjectionMap, RepackingRequest,
-    _canonical_graph, _kernel, classify_repacking_bridge, encode_repacking_to_cnf,
+    _authentic, _canonical_graph, _kernel, classify_repacking_bridge, encode_repacking_to_cnf,
     find_minimal_obstruction, generate_synthetic_lrat_proof, solve_synthetic_repacking,
     verify_cnf_unsat_lean435, verify_repacking_assignment, verify_repacking_transition_o1_o5,
     verify_semantic_to_cnf_embedding,
@@ -33,11 +33,13 @@ class RegionCandidate:
     profile_ids: frozenset[str] = frozenset()
     seed_ids: frozenset[str] = frozenset()
     derived_request_ids: frozenset[str] = frozenset()
-    lineage_resolved: bool = True
+    lineage_resolved: bool = False
+    derived_requests_audited: bool = False
 
     def __post_init__(self):
         if (type(self.region_id) is not str or not self.region_id.strip()
-                or type(self.selection_rank) is not int or type(self.lineage_resolved) is not bool):
+                or type(self.selection_rank) is not int or type(self.lineage_resolved) is not bool
+                or type(self.derived_requests_audited) is not bool):
             raise ValueError("invalid region identity, priority or lineage flag")
         for name in ("station_ids", "boundary_partner_stations", "parent_run_ids",
                      "profile_ids", "seed_ids", "derived_request_ids"):
@@ -81,7 +83,11 @@ def build_region_conflict_graph(candidates: Iterable[RegionCandidate]) -> Region
     roster = sorted(candidates, key=lambda c: c.region_id)
     if len({c.region_id for c in roster}) != len(roster):
         raise ValueError("duplicate region ID")
-    excluded = frozenset(c.region_id for c in roster if not c.lineage_resolved or not c.station_ids)
+    excluded = frozenset(
+        c.region_id for c in roster
+        if not (c.station_ids and c.lineage_resolved and c.parent_run_ids and c.profile_ids
+                and c.seed_ids and c.derived_requests_audited)
+    )
     priority = tuple(c.region_id for c in sorted(roster, key=lambda c: (c.selection_rank, c.region_id))
                      if c.region_id not in excluded)
     edges = {}
@@ -220,7 +226,10 @@ def _attempt(pair, bridge, report=None, *, restriction=None):
                        engine.ObservationRecord(receipt=receipt), "synthetic")
 
 
-def _lean_sat(encoded, assignment):
+def _lean_sat(req, env, encoded, assignment):
+    if (not _authentic(encoded) or encoded.request != req or encoded.environment != env
+            or not verify_semantic_to_cnf_embedding(req, env, encoded, assignment)):
+        return dict(verified=False, reason="INVALID_ENCODING", axioms=[], theorem_axioms={})
     # The proposition quantifies over a *single* assignment for the entire
     # native table. Explicit recursion keeps each declaration axiom-free.
     domains = [(s, list(cs)) for s, cs in encoded.domains]
@@ -302,7 +311,7 @@ def verify_root_protection_laws() -> dict:
     full = _disjoint_extension(feasible, other, halves(feasible, other))
     cnf = encode_repacking_to_cnf(feasible, other)
     _require(verify_semantic_to_cnf_embedding(feasible, other, cnf, full), "incomplete extension")
-    positive = _lean_sat(cnf, full)
+    positive = _lean_sat(feasible, other, cnf, full)
     bridge = _identity_bridge(feasible, other)
     settled = _attempt(PairedExecution(bridge.initial_state()), bridge, positive)
     _require(settled.verdict == engine.S.T_PLUS_CERT, "full extension refused")
@@ -529,7 +538,7 @@ def _sat_rung(name, q, env, core):
     cnf, encode_sec = _timed(encode_repacking_to_cnf, q, env)
     embedded, embedding_sec = _timed(verify_semantic_to_cnf_embedding, q, env, cnf, assignment)
     _require(direct and embedded, "invalid SAT witness or translation")
-    report = _lean_sat(cnf, assignment)
+    report = _lean_sat(q, env, cnf, assignment)
     audit = _audit(_identity_bridge(q, env), report, lambda cap: _sat_search(q, env, cap))
     return dict(rung=name, **_shape(cnf), canonicalization_sec=canonical_sec,
                 baseline_kind=kind, baseline_check_sec=baseline_sec, search_sec=search_sec,
