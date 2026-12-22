@@ -20,6 +20,9 @@ from hegel_dual.stage0.arena_a_v3_partition_design import (
 MINIMUM = PoolRequirements()
 PASS = "V3_DESIGN_FEASIBLE"
 TOO_FEW = "STOP_INSUFFICIENT_INDEPENDENT_COMPONENTS"
+POSITION_FLOORS = (44, 55, 40, 51, 40, 51, 40, 51)
+P8_GROUP = "P8_INDUSTRIAL_SENSOR"
+WIND_GROUP = "WIND_SCADA_FEDERATION"
 
 
 def _unit(name, core=1, challenge=1, start=0, end=None):
@@ -36,6 +39,16 @@ def _cluster(spec, count, reason):
     edges = tuple(DependencyEdge(spec.units[i % count].unit_id, u.unit_id, reason)
                   for i, u in enumerate(spec.units) if i >= count)
     return replace(spec, edges=edges)
+
+
+def _alias(name, left, right, reason):
+    edge = DependencyEdge(left.unit_id, right.unit_id, reason)
+    return ProjectDesignSpec(name, (f"{name}/source",), (left, right), (edge,))
+
+
+@pytest.fixture(scope="module")
+def threshold_projects():
+    return tuple(_project(f"P{i}", n) for i, n in enumerate(POSITION_FLOORS, start=1))
 
 
 @pytest.fixture(scope="module")
@@ -98,6 +111,12 @@ def test_duplicate_units_rows_and_reversed_duplicate_edge_rejected():
 def test_inconsistent_metadata_rejected(change):
     with pytest.raises(ValueError):
         replace(_unit("sample"), **change)
+
+
+@pytest.mark.parametrize("groups", ([], ["P8"], "P8", ("",), (" P8",), (1,), ("P8", "P8")))
+def test_exclusive_groups_require_distinct_immutable_identifiers(groups):
+    with pytest.raises(ValueError, match="identifiers"):
+        _project("invalid", 1, exclusive_groups=groups)
 
 
 @pytest.mark.parametrize("name,total,blocks,reason", (
@@ -276,6 +295,19 @@ def test_portfolio_folds_bundles_and_reserved_components(projects, portfolio):
     assert combined <= {c for pools in ownership.values() for c in pools["unseen_eval"]}
 
 
+@pytest.mark.parametrize("position,slot", tuple(product(range(1, 9), range(1, 6))))
+def test_one_based_bundle_label_and_statistical_index(projects, portfolio, position, slot):
+    ordinal = (position - 1) * 5 + slot
+    bundle = portfolio.bundles[ordinal - 1]
+    assert (bundle.project_id, bundle.slot) == (projects[position - 1].project_id, slot)
+    if (position + slot) % 2 == 0:
+        assert bundle.kind == "C0"
+        assert bundle.j is None
+    else:
+        assert bundle.kind == "S-"
+        assert bundle.j == ordinal // 2
+
+
 def test_paid_components_power_and_exact_sign_calibration(portfolio):
     audit = compute_v3_component_power_audit(portfolio)
     assert audit.status == "PASS" and len(audit.cases) == 40
@@ -303,13 +335,39 @@ def test_no_inflation_by_shared_source_id_or_transitive_alias(projects):
         compute_v3_component_power_audit(audit)
 
 
-@pytest.mark.parametrize("field", ("unit_id", "row_ids"))
-def test_cross_project_identity_collision_blocks_eighth_fold(projects, field):
+@pytest.mark.parametrize("change", (
+    {"core_rows": 0, "challenge_rows": 2}, {"min_time": -1}, {"max_time": 2},
+    {"row_ids": ("new-core", "new-challenge")},
+))
+def test_inconsistent_alias_metadata_rejected_even_in_unused_reserve(projects, change):
+    duplicate = replace(projects[0].units[0], **change)
+    reserve = ProjectDesignSpec("reserve", ("reserve",), (duplicate,))
+    with pytest.raises(ValueError, match="^inconsistent alias parent metadata$"):
+        audit_v3_portfolio_design(projects + (reserve,), MINIMUM)
+
+
+def test_single_row_collision_across_distinct_parents_rejected(projects):
     last = projects[-1]
-    duplicate = replace(last.units[0], **{field: getattr(projects[0].units[0], field)})
+    rows = (last.units[0].row_ids[0], projects[0].units[0].row_ids[1])
+    duplicate = replace(last.units[0], row_ids=rows)
     tampered = replace(last, units=(duplicate,) + last.units[1:])
-    audit = audit_v3_portfolio_design(projects[:-1] + (tampered,), MINIMUM)
-    assert audit.status == "STOP_INSUFFICIENT_PRIMARY_LINEAGES"
+    with pytest.raises(ValueError, match="^duplicate row ownership across distinct parent units$"):
+        audit_v3_portfolio_design(projects[:-1] + (tampered,), MINIMUM)
+
+
+@pytest.mark.parametrize("link", ("shared_parent", "cross_project_edge"))
+def test_global_component_implies_shared_lineage(projects, link):
+    first, last = projects[0], projects[-1]
+    if link == "shared_parent":
+        last = replace(last, units=(first.units[0],) + last.units[1:])
+    else:
+        edge = DependencyEdge(first.units[0].unit_id, last.units[0].unit_id, "common_shock_block")
+        first = replace(first, edges=first.edges + (edge,))
+    audit = audit_v3_portfolio_design((first, *projects[1:-1], last, _project("R1")), MINIMUM)
+    assert audit.status == PASS
+    assert audit.exclusions == ((last.project_id, "SHARED_PROJECT_LINEAGE"),)
+    assert audit.allocations[-1].project_id == "R1"
+    assert compute_v3_component_power_audit(audit).status == "PASS"
 
 
 def test_six_pools_alone_cannot_fund_portfolio_or_buy_power_with_rows(projects):
@@ -329,6 +387,51 @@ def test_first_qualified_reserve_is_used_and_denominator_is_frozen(projects):
     assert tuple(f.held_out for f in audit.outer_folds) == tuple(p.project_id for p in projects)
 
 
+def test_p5_failure_admits_only_one_p8_alternative_then_r1():
+    primaries = tuple(_project(f"P{i}", 3 if i == 5 else 60) for i in range(1, 8))
+    p8a = _project("P8A", exclusive_groups=(P8_GROUP,))
+    p8b = _project("P8B", exclusive_groups=(P8_GROUP, WIND_GROUP))
+    candidates = (*primaries, p8a, p8b, _project("R1"))
+    audit = audit_v3_portfolio_design(candidates, MINIMUM)
+    assert audit.status == PASS
+    assert audit.exclusions == (("P5", TOO_FEW), ("P8B", "EXCLUSIVE_GROUP_OCCUPIED"))
+    assert tuple(a.project_id for a in audit.allocations) == (
+        "P1", "P2", "P3", "P4", "P6", "P7", "P8A", "R1",
+    )
+    assert compute_v3_component_power_audit(audit).status == "PASS"
+
+    unrestricted = (*primaries, p8a, replace(p8b, exclusive_groups=(WIND_GROUP,)), candidates[-1])
+    both = audit_v3_portfolio_design(unrestricted, MINIMUM)
+    assert both.allocations[-1].project_id == "P8B"
+    with pytest.raises(ValueError, match="altered"):
+        compute_v3_component_power_audit(replace(both, candidates=candidates))
+
+
+@pytest.mark.parametrize("p8a_count,admitted,excluded", (
+    (3, ("P8B", "R4"), (("P8A", TOO_FEW), ("R3", "EXCLUSIVE_GROUP_OCCUPIED"))),
+    (60, ("P8A", "R3"), (("P8B", "EXCLUSIVE_GROUP_OCCUPIED"),)),
+))
+def test_only_admitted_p8b_occupies_wind_federation(projects, p8a_count, admitted, excluded):
+    p8a = _project("P8A", p8a_count, exclusive_groups=(P8_GROUP,))
+    p8b = _project("P8B", exclusive_groups=(P8_GROUP, WIND_GROUP))
+    r3 = _project("R3", exclusive_groups=(WIND_GROUP,))
+    audit = audit_v3_portfolio_design((*projects[:6], p8a, p8b, r3, _project("R4")), MINIMUM)
+    assert audit.status == PASS and audit.exclusions == excluded
+    assert tuple(a.project_id for a in audit.allocations[-2:]) == admitted
+    assert compute_v3_component_power_audit(audit).status == "PASS"
+
+
+def test_r2_hydrology_alternatives_can_fill_only_one_vacancy(projects):
+    group = ("R2_HYDROLOGY_RESERVE",)
+    chile = _project("CAMELS-CL", exclusive_groups=group)
+    usa = _project("CAMELS-US", exclusive_groups=group)
+    audit = audit_v3_portfolio_design((*projects[:6], chile, usa, _project("R3")), MINIMUM)
+    assert audit.status == PASS
+    assert audit.exclusions == (("CAMELS-US", "EXCLUSIVE_GROUP_OCCUPIED"),)
+    assert tuple(a.project_id for a in audit.allocations[-2:]) == ("CAMELS-CL", "R3")
+    assert compute_v3_component_power_audit(audit).status == "PASS"
+
+
 def test_priority_and_immutable_rosters_are_required(projects, portfolio):
     with pytest.raises(ValueError, match="priority"):
         audit_v3_portfolio_design(set(projects), MINIMUM)
@@ -338,16 +441,125 @@ def test_priority_and_immutable_rosters_are_required(projects, portfolio):
         replace(portfolio.bundles[0], slot=True)
 
 
-def test_exact_component_floor_and_independent_calibration():
-    counts = (44, 55, 40, 51, 40, 51, 40, 51)
-    projects = tuple(_project(f"threshold-{i}", n) for i, n in enumerate(counts))
-    audit = audit_v3_portfolio_design(projects, MINIMUM)
+def test_exact_component_floor_and_independent_calibration(threshold_projects):
+    audit = audit_v3_portfolio_design(threshold_projects, MINIMUM)
     assert audit.status == PASS
-    assert tuple(sum(map(len, a.pools.values())) for a in audit.allocations) == counts
-    short = projects[:-1] + (replace(projects[-1], requires_calibration_pool=True),)
+    assert tuple(sum(map(len, a.pools.values())) for a in audit.allocations) == POSITION_FLOORS
+    calibrated = replace(threshold_projects[-1], requires_calibration_pool=True)
+    short = threshold_projects[:-1] + (calibrated,)
     stopped = audit_v3_portfolio_design(short, MINIMUM)
     assert stopped.status == "STOP_INSUFFICIENT_PRIMARY_LINEAGES"
-    assert stopped.exclusions == ((projects[-1].project_id, TOO_FEW),)
+    assert stopped.exclusions == (("P8", TOO_FEW),)
+
+
+def test_failed_alias_closes_calibration_edge_before_p1_allocation(threshold_projects):
+    p1 = threshold_projects[0]
+    baseline = audit_v3_portfolio_design(threshold_projects, MINIMUM)
+    allocation = baseline.allocations[0]
+    assert "P1/u000" in allocation.pools["witness"]
+    assert "P1/u003" in allocation.pools["confirmation"]
+
+    alias = _alias("failed", p1.units[0], p1.units[3], "shared_calibration_fit")
+    candidates = (alias, *threshold_projects)
+    graph = build_parent_dependency_graph(p1.units, p1.edges, projects=candidates)
+    assert len(graph) == 43
+    assert graph[0].unit_ids == ("P1/u000", "P1/u003")
+    assert not verify_six_pool_allocation_witness(p1, allocation, MINIMUM, projects=candidates)
+    stopped = audit_v3_portfolio_design(candidates, MINIMUM)
+    assert stopped.status == "STOP_INSUFFICIENT_PRIMARY_LINEAGES"
+    assert stopped.exclusions[:2] == (("failed", TOO_FEW), ("P1", TOO_FEW))
+
+    # An unused reserve after eight apparent successes must also invalidate local replay.
+    forged = replace(baseline, candidates=threshold_projects + (alias,))
+    with pytest.raises(ValueError, match="altered"):
+        compute_v3_component_power_audit(forged)
+
+
+@pytest.mark.parametrize("split_path", (False, True))
+def test_three_hop_aliases_preserve_global_times_and_local_capacity(threshold_projects, split_path):
+    p1 = threshold_projects[0]
+    left, right = p1.units[0], p1.units[3]
+    x, y = _unit("A", 12, 9, start=-50), _unit("B", 7, 20, start=500)
+    aliases = (
+        _alias("first", left, x, "overlapping_window"),
+        _alias("middle", x, y, "shared_calibration_fit"),
+        _alias("last", y, right, "derived_lineage"),
+    )
+    if split_path:
+        candidates = (aliases[0], *threshold_projects, *aliases[1:])
+    else:
+        edges = tuple(alias.edges[0] for alias in aliases)
+        bridge = ProjectDesignSpec("bridge", ("bridge",), (left, x, y, right), edges)
+        candidates = (*threshold_projects, bridge)
+    graph = build_parent_dependency_graph(p1.units[::-1], p1.edges, projects=candidates)
+    assert len(graph) == 43
+    merged = graph[0]
+    assert merged.unit_ids == (left.unit_id, right.unit_id)
+    assert merged.row_ids == left.row_ids + right.row_ids
+    assert (merged.core_rows, merged.challenge_rows) == (2, 2)
+    assert (merged.min_time, merged.max_time) == (-50, 500)
+    assert merged.edge_reasons == (
+        "derived_lineage", "overlapping_window", "shared_calibration_fit",
+    )
+    stopped = audit_v3_portfolio_design(candidates, MINIMUM)
+    assert stopped.status == "STOP_INSUFFICIENT_PRIMARY_LINEAGES"
+    assert ("P1", TOO_FEW) in stopped.exclusions
+
+
+def test_duplicate_undirected_edges_allowed_only_between_candidates(threshold_projects):
+    p1 = threshold_projects[0]
+    left, right = p1.units[:2]
+    alias = _alias("alias", left, right, "derived_lineage")
+    reverse = _alias("reverse", right, left, "derived_lineage")
+    other = DependencyEdge(left.unit_id, right.unit_id, "overlapping_window")
+    reverse = replace(reverse, edges=reverse.edges + (other,))
+    graph = build_parent_dependency_graph(p1.units, (), projects=(alias, reverse))
+    assert len(graph) == 43
+    assert graph[0].edge_reasons == ("derived_lineage", "overlapping_window")
+    duplicate = replace(reverse, edges=reverse.edges + alias.edges)
+    with pytest.raises(ValueError, match="duplicate undirected edge"):
+        audit_v3_portfolio_design(threshold_projects + (duplicate,), MINIMUM)
+
+
+def test_external_window_restricts_temporal_allocation_and_replay():
+    spec = _project("clock", 6, temporal=True, lag_embargo_days=4)
+    local = allocate_six_pools(spec, MINIMUM)
+    assert local.pools["witness"] == ("clock/u000",)
+    external = _unit("external", start=-10, end=100)
+    alias = _alias("reserve", spec.units[0], external, "overlapping_window")
+    projects = (spec, alias)
+    assert not verify_six_pool_allocation_witness(spec, local, MINIMUM, projects=projects)
+    closed = allocate_six_pools(spec, MINIMUM, projects=projects)
+    assert closed.status == PASS and closed.pools["confirmation"] == ("clock/u000",)
+    assert verify_six_pool_allocation_witness(spec, closed, MINIMUM, projects=projects)
+
+
+def test_external_challenge_rows_cannot_fund_an_owned_core_only_component():
+    spec = _project("sparse", 6)
+    local = allocate_six_pools(spec, MINIMUM)
+    core_only = _unit(spec.units[0].unit_id, challenge=0)
+    spec = replace(spec, units=(core_only, *spec.units[1:]))
+    alias = _alias("reserve", core_only, _unit("external", challenge=20), "derived_lineage")
+    projects = (spec, alias)
+    assert not verify_six_pool_allocation_witness(spec, local, MINIMUM, projects=projects)
+    stopped = allocate_six_pools(spec, MINIMUM, projects=projects)
+    assert stopped.status == "STOP_NO_SIMULTANEOUS_ALLOCATION"
+
+
+def test_scope_reservations_use_globally_paired_components(threshold_projects):
+    p1 = _project("P1", 45)
+    units = list(p1.units)
+    for i in (30, *range(37, 44)):
+        units[i] = _unit(units[i].unit_id, challenge=0)
+    units[44] = _unit(units[44].unit_id, core=0)
+    p1 = replace(p1, units=tuple(units))
+    # Exactly seven unseen components are paired, including 37 joined to 44.
+    reserve = _alias("reserve", units[37], units[44], "shared_calibration_fit")
+    audit = audit_v3_portfolio_design((p1, *threshold_projects[1:], reserve), MINIMUM)
+    assert audit.status == PASS
+    blocks = {c for b in audit.bundles if b.project_id == "P1" for c in b.eval_components}
+    assert blocks == {units[i].unit_id for i in range(31, 38)}
+    assert compute_v3_component_power_audit(audit).status == "PASS"
 
 
 @pytest.mark.parametrize("attack", ("repeat", "short", "other_bundle", "other_pool", "wrong_j"))
@@ -407,5 +619,7 @@ def test_prospective_design_and_freezes_are_explicit():
         "ARENA_A_V3_STATUS = DESIGN_ONLY", "ARENA_A_V3_REAL_DATA_ACQUISITION = HOLD",
         "K0_V2_JOINT_VERDICT = HOLD_PERMANENT", "ARENA_A_V2_STATUS = K0_OPPORTUNITY_PASS_FROZEN",
         "K1_K3_UNLOCK = HOLD", "LIVE_LLM_SPEND = ZERO", "37/256", "S-_stat !=> T-_C0",
+        "Even sums of one-based project position and slot receive C0; odd sums receive S-.",
+        ", ".join(map(str, POSITION_FLOORS)), P8_GROUP, WIND_GROUP, "R2_HYDROLOGY_RESERVE",
     ):
         assert phrase in text

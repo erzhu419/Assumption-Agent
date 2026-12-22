@@ -52,13 +52,23 @@ CAMELS-GB and Electricity cleared only a coarse necessary count screen. Nested d
 
 Freeze exactly **K = 8** independent measured project lineages after dependency merging (`K_min = 8`). A site, device, task, year, mirror or file partition cannot increment K within a project. A federation occupies one slot. A larger denominator needs a pre-outcome amendment. If fewer than eight qualify, **STOP primary-panel admission**.
 
-Process P1 through P8 in order, with 8A before 8B for the single P8 slot. Retain passing primaries in order, then fill vacancies from R1 through R4, consuming each reserve at most once. Assign each candidate the next unfilled position and its fixed capacity requirements. Keep the full order, unused reserves, exclusions and reasons in an append-only provenance log. Trigger substitution only on documented pre-response structural disqualification. Unresolved metadata excludes a candidate from admission. Never select by failure density, residuals, anomaly labels, observed difficulty, transfer potential or downstream success. After response access, a shortfall means HOLD without substitution.
+Close the parent graph and physical lineages over the entire roster before screening any candidate (§3). Process P1 through P8 in order, with 8A before 8B for the single P8 slot. Retain passing primaries in order, then fill vacancies from R1 through R4, consuming each reserve at most once. Each candidate competes for the next unfilled position at that position's fixed capacity requirements. Keep the full order, unused reserves, exclusions and reasons in an append-only provenance log. Trigger substitution only on documented pre-response structural disqualification. Unresolved metadata excludes a candidate from admission. Never select by failure density, residuals, anomaly labels, observed difficulty, transfer potential or downstream success. After response access, a shortfall means HOLD without substitution.
+
+Declare each candidate's catalog restrictions in `exclusive_groups`, an immutable tuple of distinct identifiers, empty for unrestricted candidates. These restrictions apply independently of physical lineage.
+
+| Exclusive group | Alternatives sharing one slot |
+|---|---|
+| `P8_INDUSTRIAL_SENSOR` | 8A and 8B |
+| `R2_HYDROLOGY_RESERVE` | CAMELS-CL and CAMELS-US, in that order |
+| `WIND_SCADA_FEDERATION` | 8B and R3 |
+
+Before allocating a candidate, exclude it with `EXCLUSIVE_GROUP_OCCUPIED` if any of its groups is occupied. Otherwise, if it shares a physical lineage with an admitted project, exclude it with `SHARED_PROJECT_LINEAGE`. Only admission consumes a position and occupies all of the candidate's groups. Candidate 8B declares both the P8 and wind groups. Skipping 8B after admitting 8A leaves the wind group available to R3.
 
 **Pre-Admission Parent-Graph & 6-Pool Simultaneous Allocation Custodian.** Before any response download, an independently authorized custodian must establish all of the following for every primary and reserve considered.
 
 1. Pin the release, publisher, public DOI or portal, attribution, redistribution and derivative terms for every constituent. Allow only CC BY 4.0, CC BY-SA 4.0, OGL v3.0 or verified Public Domain. A paper's license alone cannot establish data rights. Resolve conflicting terms, prior exposure and third-party rights before admission.
 2. Require separately readable outcome-blind parent metadata with stable project, source, device, site, campaign, run, calibration, clock, sampling, coverage and derivation identifiers. Require an explicit causal horizon, physical units, instrument provenance, availability and missingness masks, core/challenge definitions and exclusions. Mask target-derived summaries, failure logs, future life, response-bearing filenames and scores. Unknown ownership, units, availability or time order exclude the affected units. Reject a source if a necessary field requires opening responses.
-3. Close dependencies across and within candidates. Certify **at least six intact components after all merging**, plus the full simultaneous allocation and power requirements below. Retain the graph, disjointness checks, commitments, support tables, exclusions, costs and fold plan for independent replay. No catalog count guarantees independence. A structural pass still requires separate authorization for acquisition.
+3. Close dependencies across and within all primaries, alternatives and reserves, including candidates that later fail or go unused. Certify **at least six intact components after all merging**, plus the full simultaneous allocation and power requirements below. Retain the graph, disjointness checks, commitments, support tables, exclusions, costs and fold plan for independent replay. No catalog count guarantees independence. A structural pass still requires separate authorization for acquisition.
 
 ### Primary candidates
 
@@ -95,7 +105,9 @@ Wind shocks collapse 36 turbines at three farms to **3 < 6**. The sole P8B feder
 
 ## 3. Partition before any outcome
 
-Let $U$ contain immutable acquisition parents with globally unique unit IDs, exhaustive row ownership including histories, times in a common clock, and outcome-blind counts in each stratum. Construct the undirected graph $G=(U,E)$ **before any split**. Join every pair that could convey shared information through any of these relations.
+Let $U$ contain the immutable acquisition parents of **all supplied candidates**, with exhaustive row ownership including histories, times in a common clock, and outcome-blind counts in each stratum. A unit ID may occur once per candidate. Across candidates it identifies one parent whose `core_rows`, `challenge_rows`, `min_time`, `max_time` and ordered `row_ids` must agree exactly. Reject inconsistent aliases and any row ID owned by distinct parents.
+
+Construct one undirected graph $G=(U,E)$ **before any candidate evaluation, exclusion or split**. Both endpoints must belong to $U$. Identify an edge by its unordered endpoint pair and reason. Reject duplicate edges within one candidate, including reversals. Union identical edges across candidates once and retain every distinct reason. Join every pair that could convey shared information through any of these relations.
 
 | Edge code | Obligation |
 |---|---|
@@ -108,11 +120,13 @@ Let $U$ contain immutable acquisition parents with globally unique unit IDs, exh
 | `derived_lineage` | `derived_feature_lineage`, transformations, source summaries or replays |
 | `duplicate_record` | `duplicate_or_near_duplicate`, including mirrored or recoded observations |
 
-Compute connected components $C_1,\ldots,C_M$ across the union of all edges. A hashed row index or later calendar year never splits a component. Distinct observations of the same parent stay together. Reject duplicate ownership of a single row ID. Bind all component members, row sets, time extrema, counts and edge reasons. Propagate cross-project dependency IDs through the project graph, including aliases through excluded sources. Unknown eligibility remains excluded. Neither metadata completeness nor absence of unreported shocks can be proved from graph arithmetic alone.
+Compute connected components $C_1,\ldots,C_M$ across the union of all edges. Bind all members, rows, counts, time extrema and edge reasons. A hashed row index or later calendar year never splits a component. Candidates sharing a project ID, source ID or global component share physical lineage. Close these links transitively through the full roster, including failed aliases and unused reserves. Admit at most one candidate per lineage. Exclusive groups create no physical dependency edges.
+
+For each candidate, project every global component it touches onto its own parents. Keep those parents together even when the connecting path runs through other candidates. Sort the owned unit IDs and use the first as the projected component ID. Count only their rows and stratum totals toward capacity. Retain the **entire global component's** minimum and maximum times for embargo checks and its sorted union of edge reasons. External parents contribute no support. Unknown eligibility remains excluded. Neither metadata completeness nor absence of unreported shocks can be proved from graph arithmetic alone.
 
 ### Simultaneous allocation witness
 
-For every component $c$ and role $r$ choose $x_{cr}\in\{0,1\}$ with $\sum_r x_{cr}\le1$. Quarantine all unassigned capacity. For each role sum the assigned vectors (one component, core rows, challenge rows, indicator of both strata). Require each sum to meet its frozen floor, including `core_rows >= min_core` and `challenge_rows >= min_challenge` independently. Each of the first three floors is at least one. No pooled total can repay a role deficit.
+For every projected component $c$ and role $r$ choose $x_{cr}\in\{0,1\}$ with $\sum_r x_{cr}\le1$. Quarantine all unassigned capacity. For each role sum the assigned vectors (one component, core rows, challenge rows, indicator of both strata). Require each sum to meet its frozen floor, including `core_rows >= min_core` and `challenge_rows >= min_challenge` independently. Each of the first three floors is at least one. No pooled total can repay a role deficit.
 
 | Immutable view | Incompatible pools | Reserved use |
 |---|---|---|
@@ -132,19 +146,23 @@ $$
 
 on witness and calibration → Round 1 → Round 2 → unseen evaluation, and nested tuning → unseen evaluation. Count the full input/target history and freeze lag length prospectively. Enforce causal availability for every tuning or training decision. Seal confirmation independently. For spatial projects enforce distinct sites and shock components across pools while preserving causal order within each series.
 
-The [offline verifier](../../hegel_dual/stage0/arena_a_v3_partition_design.py) uses deterministic depth-first assignment with an unused option. Remaining support bounds prune impossible states. Two prefixes with identical remaining components, deficits and time bounds have the same feasible continuations. Replay recomputes the graph and checks the constraints independently. Below the simultaneous component floor return `STOP_INSUFFICIENT_INDEPENDENT_COMPONENTS`. Incompatible support or time constraints yield `STOP_NO_SIMULTANEOUS_ALLOCATION`. Reject inconsistent metadata or altered witnesses.
+The [offline verifier](../../hegel_dual/stage0/arena_a_v3_partition_design.py) uses deterministic depth-first assignment with an unused option. Remaining support bounds prune impossible states. Two prefixes with identical remaining components, deficits and time bounds have the same feasible continuations. Use the same global projection for allocation, independent witness checks and slot reservations. For a standalone check of a portfolio allocation, supply the full candidate roster via `projects`. Before computing power from a portfolio witness, rebuild the global graph from that roster and replay lineage, exclusive groups, allocation and reservations in priority order. Below the simultaneous component floor return `STOP_INSUFFICIENT_INDEPENDENT_COMPONENTS`. Incompatible support or time constraints yield `STOP_NO_SIMULTANEOUS_ALLOCATION`. Reject inconsistent metadata or altered witnesses.
 
 ### Complete uses and folds
 
-Reserve **40 matched bundles**, five per primary project. Run blinded Valid, Scope, Corrupt and None in isolated states per bundle. Predesignate 20 C0 exact and 20 S- statistical-only corruptions. Outside that denominator reserve 10 unmodified natural streams, 10 impossible twin pairs, 10 resolvable twin pairs and eight transition clients. Each twin slot binds one intact parent for its matched histories. Keep the evaluator's completions private. Retain every failed and zero-credit case.
+Reserve **40 matched bundles**, five per admitted project. Run blinded Valid, Scope, Corrupt and None in isolated states per bundle. Predesignate 20 C0 exact and 20 S- statistical-only corruptions. Outside that denominator reserve 10 unmodified natural streams, 10 impossible twin pairs, 10 resolvable twin pairs and eight transition clients. Each twin slot binds one intact parent for its matched histories. Keep the evaluator's completions private. Retain every failed and zero-credit case.
 
-The synthetic construction numbers admitted projects and slots from one. Odd sums of project and slot receive C0, even sums receive S-. Give each C0 slot its own witness component. In each project allocate five unseen components supporting both strata, plus one extra such component for each of the first $e$ slots. Set $e=2$ for projects 1–2 and $e=1$ thereafter. This gives 50 distinct Scope challenge blocks. Reserve another $e$ unseen components for each supplementary roster and one for transition work. These reservations consume disjoint capacity. They certify slots only.
+Number admitted projects 1–8 and slots 1–5 within each project.
+
+> Even sums of one-based project position and slot receive C0; odd sums receive S-.
+
+Give each C0 slot its own witness component. In each project allocate five unseen components supporting both strata, plus one extra such component for each of the first $e$ slots. Set $e=2$ for projects 1–2 and $e=1$ thereafter. This gives 50 distinct Scope challenge blocks. Reserve another $e$ unseen components for each supplementary roster and one for transition work. These reservations consume disjoint capacity. They certify slots only.
 
 Verify all **eight leave-one-project-out folds**. Each project is held out once, with exactly the other seven available for training. Exclude all held-out outcomes, calibration, tuning and corruption generators from learning. Rebuild training and nested selection inside each fold with isolated state and identical rights for comparators. Within-project unseen families remain sealed even in training projects. Repetition of training data across folds creates no new independent trial. Verify per-fold tuning capacity and access rights against the frozen assignment on every read.
 
 ## 4. Fresh statistical design and power
 
-Keep **one experiment-wide statistical error ledger**. Never reset alpha across arms, folds, variants, retries or restarts. The design indexes 20 prospective tests by $j=1,\ldots,20$ in project and slot order. These arithmetic indices confer no spending authority. Reconcile all prior commitments and any occupied indices before release, then recalculate power at the actual allocations. No substitution, alpha borrowing or reuse of sealed schedules. Maintain a separate prospective adaptive funding ledger and equal confirmation pricing for every arm. Enforce **`S-_stat !=> T-_C0`**. A statistical alarm cannot supply a hard denial.
+Keep **one experiment-wide statistical error ledger**. Never reset alpha across arms, folds, variants, retries or restarts. Assign $j=1,\ldots,20$ to the S- slots in order of admitted project position, then slot. C0 slots receive no statistical index. These arithmetic indices confer no spending authority. Reconcile all prior commitments and any occupied indices before release, then recalculate power at the actual allocations. No substitution, alpha borrowing or reuse of sealed schedules. Maintain a separate prospective adaptive funding ledger and equal confirmation pricing for every arm. Enforce **`S-_stat !=> T-_C0`**. A statistical alarm cannot supply a hard denial.
 
 Commit the complete eligible component inventory, loss and predictor, causal histories, unavailable probes, population, intervention, descriptors, ownership, costs and schedules before any independent randomization. Within each disjoint cohort at most one paid probe may use a component. A component-blocked observation can summarize multiple rows under a frozen rule. No second probe may reuse its parent, including in another bundle. For fixed archives require randomized sampling without replacement after commitment for finite-population inference. Limit inference to the committed population. A fixed chronological replay alone is descriptive.
 

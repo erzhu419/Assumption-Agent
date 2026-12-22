@@ -217,7 +217,7 @@ def fetch_pinned_sources(deadline) -> tuple[dict, dict]:
 
 
 def _head(raw):
-    """Only export bounded header values and fixed transport error categories."""
+    """Only export recognized header values and fixed transport error categories."""
     status = raw.get("status")
     error = raw.get("error")
     if status is None:
@@ -232,10 +232,15 @@ def _head(raw):
     _require(mime is None or re.fullmatch(r"[\w.+-]{1,64}/[\w.+-]{1,96}(?:; *charset=[\w-]{1,32})?",
                                          mime, re.ASCII | re.I))
     _require(status is not None or (ranges is None and length is None and mime is None))
+    ranges = ranges.lower() if ranges and ranges.lower() in ("bytes", "none") else None
+    mime = mime.partition(";")[0].lower() if mime else None
+    if mime not in ("application/gzip", "application/x-gzip", "application/x-tar", "application/octet-stream",
+                    "text/html", "text/plain", "application/json"):
+        mime = None
     reachable = status is not None and 200 <= status < 300
     return dict(status=status, error=error, content_length=length, accept_ranges=ranges,
                 content_type=mime, reachable=reachable,
-                accepts_ranges=reachable and (ranges or "").lower() == "bytes")
+                accepts_ranges=reachable and ranges == "bytes")
 
 
 # PDF text is untrusted. Limit both a native renderer and the aggregate Flate
@@ -364,7 +369,9 @@ def _words(text, choices):
 _EDITIONS = ("2010", "2011", "2012")
 _CRITERIA = ("paranoid", "trendy", "user", "custom", "removed", "notuptodate", "unsat_recommends", "new")
 _ZENODO_LINK = re.compile(r"\bzenodo\.org/records?/3556644\b")
-_MANIFEST_COLUMNS = ["file", "md5", "distribution", "ancestry", "origin", "submitted", "license"]
+_LINEAGE_IDS = ("parent_id", "release_id", "near_dup_cluster_id")
+_MANIFEST_COLUMNS = ["file", "md5", "distribution", "ancestry", "origin", "submitted", "license",
+                     *_LINEAGE_IDS, "near_dup_hash_audit", "mirror_or_derivative_excluded"]
 
 
 class _Page(HTMLParser):
@@ -430,13 +437,26 @@ class _Page(HTMLParser):
             self.parts.append(data)
 
 
+_GENERIC_TRACK = r"(?:(?:basic |full )?user|custom)"
+# Bare "user" and "custom" can start ordinary prose even after a heading.
+_LIST_ITEM = rf"(?:paranoid|trendy|{_GENERIC_TRACK}(?=$|[.,:;/&]| and | [/&]))\b"
+_UTILITY = r"(?:removed|notuptodate|unsat_recommends|new)"
+_CRITERION_LABEL = re.compile(
+    rf"\b(?:paranoid|trendy|{_GENERIC_TRACK})\b(?= *(?:\([^()]*\) *)?:| (?:track|criteri(?:on|a))\b)"
+    rf"|\b(?:tracks?|criteri(?:on|a)|objectives?) *: *{_LIST_ITEM}"
+    rf"(?: *(?:,|and|/|&) *{_LIST_ITEM})*"
+    rf"|(?<!\w)[+-]{_UTILITY}\b|\b{_UTILITY}\b(?= (?:criterion|utility|function)\b)"
+)
+
+
 def _portal(page):
     text = page.text
-    tracks = list(_windows(text, r"\b(?:tracks?|criteri(?:on|a)|objectives?|optimi[sz]ation)\b", 650))
-    criteria = _words(" ".join(tracks), _CRITERIA)
+    # Only explicit labels, enumerations and utility terms can supply names.
+    criteria = _words(" ".join(_CRITERION_LABEL.findall(text)), _CRITERIA)
+    tracks = re.search(r"\b(?:tracks?|criteri(?:on|a)|objectives?|optimi[sz]ation)\b", text)
     return dict(editions=_words(text, _EDITIONS),
                 zenodo_record_referenced=page.zenodo or bool(_ZENODO_LINK.search(text)),
-                tracks_or_criteria_described=bool(tracks), criteria=criteria,
+                tracks_or_criteria_described=bool(tracks or criteria), criteria=criteria,
                 manifest_link_present=page.manifest_link)
 
 
@@ -464,33 +484,82 @@ def _label(value, limit):
     return value
 
 
-def _record(record):
-    """Project the legacy Zenodo API fields. Discard descriptions, links and other payloads."""
-    _require(record["doi"] == _DOI)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_LICENSE_IDS = (None, "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "cc-by-nc-sa-4.0",
+                "cc-by-nd-4.0", "cc-by-nc-nd-4.0", "cc0-1.0", "lgpl-3.0")
+_INSTANCE = re.compile(r"\.(?:cudf|dudf)(?:\.bz2)?$", re.I)
+_MANIFEST_FILE = re.compile(r"(?:^|[._ -])manifest\.(?:csv|tsv|json|jsonl|txt)$", re.I)
+_OUTCOME_FILE = re.compile(r"result|solution|scoreboard|rank(?:ing|ed)|solver|timing|(?:un)?sat")
+_OUTCOME_TITLE = re.compile(
+    r"\b(?:results?|solutions?|scoreboard|rank(?:ing|ed)|winner|timing|seconds?|milliseconds?|(?:un)?sat)\b"
+)
+
+
+def _check_record(record):
+    """Validate the exact blinded projection at acquisition and on receipt replay."""
+    _require(record.keys() == {"doi", "metadata", "files"} and record["doi"] == _DOI)
     meta = record["metadata"]
+    _require(meta.keys() == {"title_sha256", "creators_sha256", "creator_count", "publication_date",
+                             "access_right", "license"})
+    _require(_SHA256.fullmatch(meta["title_sha256"]) and _SHA256.fullmatch(meta["creators_sha256"]))
+    _require(type(meta["creator_count"]) is int and 1 <= meta["creator_count"] <= 128)
+    _require(date.fromisoformat(meta["publication_date"]).isoformat() == meta["publication_date"])
+    _require(meta["access_right"] in (None, "open", "embargoed", "restricted", "closed"))
+    _require(meta["license"].keys() == {"id"} and meta["license"]["id"] in _LICENSE_IDS)
+
+    files = record["files"]
+    counts = ("total_file_count", "other_files_count", "unbundled_instance_file_count",
+              "unbundled_manifest_file_count")
+    _require(files.keys() == {*counts, "archive_file", "other_files_sha256", "prohibited_outcome_filename_detected"})
+    archive = files["archive_file"]
+    _require(archive.keys() == {"key", "size", "checksum"} and archive["key"] == _ARCHIVE
+             and type(archive["size"]) is int and 0 < archive["size"] < 2**63
+             and re.fullmatch(r"md5:[0-9a-f]{32}", archive["checksum"]))
+    _require(all(type(files[k]) is int and 0 <= files[k] <= _PAGE for k in counts))
+    others = files["other_files_count"]
+    _require(files["total_file_count"] == others + 1
+             and files["unbundled_instance_file_count"] + files["unbundled_manifest_file_count"] <= others)
+    digest = files["other_files_sha256"]
+    _require(_SHA256.fullmatch(digest) if others else digest is None)
+    _require(type(files["prohibited_outcome_filename_detected"]) is bool)
+
+
+def _record(record):
+    """Commit to the remote text and catalog without exposing either in the receipt."""
+    meta = record["metadata"]
+    title = _normalize(_label(meta["title"], 512))
     creators = meta["creators"]
     _require(type(creators) is list and 1 <= len(creators) <= 128)
-    people = [{k: _label(person[k], 256) for k in ("name", "affiliation", "orcid") if person.get(k)}
-              for person in creators]
-    _require(all("name" in person for person in people))
+    for person in creators:
+        _label(person["name"], 256)
+        for field in ("affiliation", "orcid"):
+            if person.get(field):
+                _label(person[field], 256)
     license_id = meta["license"].get("id") if isinstance(meta.get("license"), dict) else None
-    license_id = license_id or None
-    access = meta.get("access_right") or None
-    for field in (license_id, access):
-        if field is not None:
-            _require(re.fullmatch(r"[a-zA-Z0-9.+_-]{1,64}", field))
-    files = []
+    metadata = dict(title_sha256=_sha(title.encode()), creators_sha256=_sha(canonical_json(creators)),
+                    creator_count=len(creators), publication_date=meta["publication_date"],
+                    access_right=meta.get("access_right"), license=dict(id=license_id))
+    catalog = {}
     _require(type(record["files"]) is list)
     for item in record["files"]:
         key, size, checksum = item["key"], item["size"], item["checksum"]
-        _require(re.fullmatch(r"[\w.-][\w. +_-]{0,254}", key) and key not in (".", "..")
+        _require(re.fullmatch(r"[\w.-][\w. +_-]{0,254}", key) and key not in (".", "..") and key not in catalog
                  and type(size) is int and 0 < size < 2**63 and re.fullmatch(r"md5:[0-9a-f]{32}", checksum))
-        files.append(dict(key=key, size=size, checksum=checksum))
-    keys = {f["key"] for f in files}
-    _require(len(keys) == len(files) and _ARCHIVE in keys)
-    return dict(doi=_DOI, metadata=dict(title=_label(meta["title"], 512),
-                publication_date=date.fromisoformat(meta["publication_date"]).isoformat(),
-                access_right=access, license=dict(id=license_id), creators=people), files=files)
+        catalog[key] = (size, checksum)
+    size, checksum = catalog.pop(_ARCHIVE)
+    others = sorted((key, *values) for key, values in catalog.items())
+    files = dict(
+        archive_file=dict(key=_ARCHIVE, size=size, checksum=checksum),
+        total_file_count=1 + len(others), other_files_count=len(others),
+        other_files_sha256=_sha(canonical_json(others)) if others else None,
+        unbundled_instance_file_count=sum(bool(_INSTANCE.search(key)) for key in catalog),
+        unbundled_manifest_file_count=sum(bool(_MANIFEST_FILE.search(key)) for key in catalog),
+        prohibited_outcome_filename_detected=bool(_OUTCOME_TITLE.search(title)) or any(
+            _OUTCOME_FILE.search(_normalize(key)) for key in catalog),
+    )
+    projection = dict(doi=record["doi"], metadata=metadata, files=files)
+    _check_record(projection)
+    return projection
 
 
 _FIELDS = ("preamble", "package", "version", "installed", "depends", "conflicts", "provides",
@@ -500,7 +569,7 @@ _SCHEMA_FLAGS = ("cudf_2_0", "universe_closure", "positive_integer_versions",
                  "all_keep_values", "request_operations")
 _OPERATOR = re.compile(r"!=|<=|>=|=|<|>")
 _FIELD_NAME = r"\b(?:" + "|".join(_FIELDS) + r")\b"
-_FIELD_KIND = r"(?:property|field|stanza|feature|operation|obligation|semantics|formula|list)"
+_FIELD_KIND = r"(?:property|field|stanza|feature|operation|obligation|semantics|formula|list|flag|type)"
 _FIELD_REF = rf"{_FIELD_NAME}(?: {_FIELD_KIND})?"
 _DENIAL = re.compile(
     rf"{_FIELD_REF}(?: (?:and|or) (?:the )?{_FIELD_REF})? (?:is|are) "
@@ -513,6 +582,19 @@ _PROPERTY_EVIDENCE = {
     "conflicts": r"vpkglist|incompatib\w*|mutual\w*|conflicting|exclu\w*|hard",
     "provides": r"veqpkglist|vpkglist|virtual|features?|capabilit\w*",
 }
+_NEGATION = r"\b(?:not|no|never|cannot|forbid\w*|disallow\w*|prohibit\w*|unsupported|undefined)\b"
+_NEGATED_TYPE = re.compile(rf"{_NEGATION}|\b(?:optional|soft|non[- ]boolean)\b")
+_NEGATED_DOMAIN = rf"(?:{_NEGATION}|\bexclude[ds]?\b)"
+_PROPERTY_REF = rf"\b(?:{'|'.join(_PROPERTY_EVIDENCE)})\b(?: {_FIELD_KIND})?"
+_PROPERTY_DENIAL = re.compile(
+    rf"{_PROPERTY_REF}(?: (?:and|or) (?:the )?{_PROPERTY_REF})? "
+    rf"(?:(?:is|are|do|does|must|may|has|have|declares?|requires?) )?(?:an? )?(?:{_NEGATED_TYPE.pattern})")
+_DENIED_MEANING = {
+    field: re.compile(rf"(?:{_NEGATED_TYPE.pattern}) (?:\w+ ){{0,3}}(?:{hints})\b")
+    for field, hints in _PROPERTY_EVIDENCE.items()
+}
+_KEEP_VALUES = ("version", "package", "feature", "none")
+_REQUEST_OPERATIONS = ("install", "remove", "upgrade")
 
 
 def _windows(text, pattern, radius):
@@ -520,18 +602,46 @@ def _windows(text, pattern, radius):
         yield text[max(0, match.start() - radius):match.end() + radius]
 
 
+def _declares_domain(text, field, values, evidence, limit):
+    """Require a local declaration and veto contradictory declarations of any member."""
+    supported = False
+    member = rf"\b(?:{'|'.join(values)})\b"
+    denial = re.compile(
+        rf"{_NEGATED_DOMAIN} (?:\w+ ){{0,4}}{member}"
+        rf"|{member} (?:(?:is|are|can|must|operation|value|request) ){{0,3}}{_NEGATED_DOMAIN}")
+    for match in re.finditer(rf"\b{field}\b", text):
+        after = re.split(r"[.;]\s+", text[match.end():match.end() + limit], maxsplit=1)[0]
+        before = re.split(r"[.;]\s+", text[max(0, match.start() - limit):match.start()])[-1]
+        scope = before + field + after
+        # A denial of a member overrides any other declaration. Negations about
+        # fulfillment or effects cannot supply evidence or cancel a valid list.
+        if denial.search(scope):
+            return False
+        declaration = scope if field == "request" else after
+        if (not re.search(_NEGATED_DOMAIN, scope) and re.search(evidence, declaration)
+                and len(_words(declaration, values)) == len(values)):
+            supported = True
+    return supported
+
+
 def _schema(text):
     """Require field names and local evidence for types, domains and operations."""
     # Unspecified ordering or implementation details can mention supported fields.
-    denied = {word for match in _DENIAL.finditer(text) for word in re.findall(_FIELD_NAME, match[0])}
-    fields = [word for word in _words(text, _FIELDS) if word not in denied]
+    denied = {word for pattern in (_DENIAL, _PROPERTY_DENIAL) for match in pattern.finditer(text)
+              for word in re.findall(_FIELD_NAME, match[0])}
     supported = set()
     for clause in re.split(r"[.;]\s+", text):
         # Keep a type or meaning in the same clause as the property it describes.
         for field, hints in _PROPERTY_EVIDENCE.items():
-            if field in clause and any(re.search(rf"\b(?:{hints})\b", window)
-                                       for window in _windows(clause, rf"\b{field}\b", 115)):
-                supported.add(field)
+            if field not in clause:
+                continue
+            for window in _windows(clause, rf"\b{field}\b", 115):
+                if _NEGATED_TYPE.search(window):
+                    if _DENIED_MEANING[field].search(window):
+                        denied.add(field)
+                elif re.search(rf"\b(?:{hints})\b", window):
+                    supported.add(field)
+    fields = [word for word in _words(text, _FIELDS) if word not in denied]
     properties = [field for field in _PROPERTY_EVIDENCE if field in fields and field in supported]
     universe = any(re.search(r"\b(?:all|entire|whole|complete|full|every|each)\b", window)
                    and re.search(r"\bpackages?\b", window)
@@ -545,12 +655,11 @@ def _schema(text):
         tokens = _OPERATOR.findall(window)
         if len(tokens) >= 3:
             operators.update(tokens)
-    keep = {"version", "package", "keep"} <= set(fields) and any(
-        len(_words(text[m.end():m.end() + 220], ("version", "package", "feature", "none"))) == 4
-        for m in re.finditer(r"\bkeep\b", text))
-    request = {"request", "install", "remove", "upgrade"} <= set(fields) and any(
-        len(_words(window, ("install", "remove", "upgrade"))) == 3
-        for window in _windows(text, r"\brequest\b", 450))
+    keep = {"version", "package", "keep"} <= set(fields) and _declares_domain(
+        text, "keep", _KEEP_VALUES, r":|\b(?:enum(?:eration)?|values?|allows?|accepts?|one of)\b", 220)
+    request = {"request", *_REQUEST_OPERATIONS} <= set(fields) and _declares_domain(
+        text, "request", _REQUEST_OPERATIONS,
+        r":|\b(?:specifies|allows?|permits?|supports?|includes?|contains?|can|operations|properties)\b", 450)
     return dict(fields=fields, typed_properties=properties, operators=[op for op in _OPS if op in operators],
                 cudf_2_0=bool(re.search(r"\bcudf\b.{0,90}\b2\.0\b", text)),
                 universe_closure=universe, positive_integer_versions=versions,
@@ -559,7 +668,7 @@ def _schema(text):
 
 def _semantics(spec, primer):
     fields = spec.get("fields", [])
-    typed = set(fields).intersection(spec.get("typed_properties", []) + primer.get("typed_properties", []))
+    typed = set(spec.get("typed_properties", []))
     checklist = dict(
         complete_package_universe=all(k in fields for k in ("preamble", "package"))
         and (spec.get("universe_closure", False) or primer.get("universe_closure", False)),
@@ -602,8 +711,17 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july",
            "august", "september", "october", "november", "december")
 _ISO_DATE = r"(?:19|20)[0-9]{2}(?:-[0-9]{2}){0,2}"
 _DATE = re.compile(r"\b(?:(" + "|".join(_MONTHS) + r") (?:([0-9]{1,2}), )?)?(" + _ISO_DATE + r")\b(?!-[0-9])")
-_GENERATED = re.compile(r"\b(?:synthetic\w*|artificial\w*|randomly generated|generator|"
-                        r"generated(?! from (?:such )?user requests?\b))\b")
+_BENCHMARK = r"(?:problems?|benchmarks?|instances?)"
+_CREATED = r"(?:generated|created|constructed|synthesized)"
+_ARTIFICIAL = rf"(?:synthetic(?:ally)?|artificial(?:ly)?|random(?:ly)? {_CREATED})"
+_GENERATED = re.compile(
+    rf"\b(?:{_ARTIFICIAL} (?:(?:{_CREATED}|[0-9]+|cudf|misc|upgrade) ){{0,3}}{_BENCHMARK}"
+    rf"|{_BENCHMARK} (?:(?:are|were|is|was|have|been|{_CREATED}) ){{1,4}}{_ARTIFICIAL}"
+    r"|(?:benchmark|problem) generators?)\b")
+_GENERATED_FROM_SOURCE = re.compile(
+    r"\bgenerated (?:and collected )?(?:from|by)\b.*?\b"
+    r"(?:users?|communit(?:y|ies)|distributions?|editors?|dudfs?|meta[- ]installers?)\b"
+    r"|\b(?:user|community) requests?\b")
 _SUBMITTED = re.compile(r"\b(?:submitted|contributed|collected|gathered|received|sent|uploaded|provided)\b")
 _COLLECTION_TOOLS = re.compile(
     r"\b(?:tools?|clients?|infrastructure) (?:to collect|for collecting) "
@@ -649,17 +767,21 @@ def _d53(text):
         previous_collection = False
         if len(clause) > 1200:
             continue
-        if re.search(r"\b(?:no|not|never|without|neither|hypothetical|zero|(?<!\.)0)\b", clause):
+        if re.search(r"\b(?:no|not|never|cannot|without|neither|hypothetical|zero|(?<!\.)0)\b", clause):
             continue
         dudf = re.search(r"\bdudfs?\b", clause)
-        if dudf and _TRANSLATION.search(clause):
+        translation = dudf and _TRANSLATION.search(clause)
+        if translation:
             translated = True
-        if _GENERATED.search(clause):
-            if re.search(r"\b(?:problems?|benchmarks?|instances?|requests?|misc|cudf)\b", clause):
-                generated = True
-            continue
         if re.search(r"\b(?:can|could|would|will|should|might|may(?! [0-9])|possible|planned|expected|needed|target)\b",
                      clause):
+            continue
+        if _GENERATED.search(clause):
+            if not translation and not _GENERATED_FROM_SOURCE.search(clause):
+                generated = True
+            continue
+        # Synthetic reports alone establish neither real submissions nor benchmark generation.
+        if re.search(rf"\b{_ARTIFICIAL}\b", clause):
             continue
         submission = _SUBMITTED.search(clause)
         if _COLLECTION_TOOLS.search(clause) or (dudf and re.search(
@@ -713,50 +835,68 @@ def _provenance(d53):
                                      "Debian and Ubuntu may share packages and cloned requests.")
 
 
-_INSTANCE = re.compile(r"\.(?:cudf|dudf)(?:\.bz2)?$", re.I)
 _SHARED_ROOTS = {"Ubuntu": "Debian", "Mageia": "Mandriva", "openSUSE": "SUSE",
                  "Fedora": "Red Hat", "CentOS": "Red Hat"}
 
 
-def _manifest(rows, record, provenance):
-    """Accept only a complete, independently cross-referenced public provenance table.
+def _check_manifest(manifest, observed):
+    """Require a complete attestation for each instance, including opaque lineage IDs."""
+    _require(type(manifest) is list)
+    if not manifest:
+        return
+    record = observed["zenodo_record_json"]
+    contributors = observed["deliverable_d53_pdf"]["contributing_distributions"]
+    _require("cudf_portal_html" in observed and len(manifest) == record["files"]["unbundled_instance_file_count"])
+    publication = date.fromisoformat(record["metadata"]["publication_date"])
+    columns = {"file_sha256", *_MANIFEST_COLUMNS[1:]}
+    for row in manifest:
+        _require(row.keys() == columns)
+        _require(_SHA256.fullmatch(row["file_sha256"]) and re.fullmatch(r"[0-9a-f]{32}", row["md5"]))
+        distro = row["distribution"]
+        _require(distro in contributors and row["ancestry"] == _SHARED_ROOTS.get(distro, distro))
+        _require(row["origin"] == "community" and row["license"] == "cc-by-4.0")
+        _require(all(_SHA256.fullmatch(row[k]) for k in _LINEAGE_IDS))
+        _require(row["near_dup_hash_audit"] == row["mirror_or_derivative_excluded"] == "verified")
+        submitted = row["submitted"]
+        _require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", submitted))
+        # All timestamps are UTC. Include the entire publication day.
+        stamp = datetime.fromisoformat(submitted[:-1] + "+00:00")
+        _require(date(2005, 1, 1) <= stamp.date() <= publication)
+    for key in ("file_sha256", "md5"):
+        _require(len({row[key] for row in manifest}) == len(manifest))
 
-    The optional CUDF portal table must explicitly identify each unbundled
-    Zenodo file, its origin, ancestry and rights. This is a positive evidence
-    format, never an assumption that the portal publishes such a table.
-    """
-    if not rows or [v.casefold() for v in rows[0]] != _MANIFEST_COLUMNS or not record or not provenance:
+
+def _manifest(rows, catalog, observed):
+    """Join the optional portal table to the raw catalog before blinding filenames."""
+    if not rows or [v.casefold() for v in rows[0]] != _MANIFEST_COLUMNS:
         return []
-    files = {f["key"]: f["checksum"][4:] for f in record["files"] if _INSTANCE.search(f["key"])}
-    if not files or len(files) != len(rows) - 1:
-        return []
+    files = {f["key"]: f["checksum"][4:] for f in catalog if _INSTANCE.search(f["key"])}
     observations = []
-    seen = set()
     for row in rows[1:]:
-        if len(row) != len(_MANIFEST_COLUMNS):
-            return []
-        key, md5, distro, ancestry, origin, submitted, license_id = row
-        if (files.pop(key, None) != md5 or md5 in seen or distro not in provenance["contributing_distributions"]
-                or ancestry != _SHARED_ROOTS.get(distro, distro) or origin != "community"
-                or license_id != "cc-by-4.0" or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", submitted)):
-            return []
-        try:
-            datetime.fromisoformat(submitted[:-1])
-        except ValueError:
-            return []
-        seen.add(md5)
-        observations.append(dict(zip(_MANIFEST_COLUMNS, row)))
+        _require(len(row) == len(_MANIFEST_COLUMNS) and files.pop(row[0], None) == row[1])
+        observations.append(dict(zip(_MANIFEST_COLUMNS[1:], row[1:]), file_sha256=_sha(row[0].encode())))
+    _require(not files)
+    _check_manifest(observations, observed)
     return observations
+
+
+def _independent_lineages(manifest):
+    """Multiple instances may share evidence only within one distribution."""
+    owners = {}
+    for row in manifest:
+        for field in ("ancestry", *_LINEAGE_IDS):
+            if owners.setdefault((field, row[field]), row["distribution"]) != row["distribution"]:
+                return False
+    return True
 
 
 def _availability(record, heads, code, manifest):
     metadata = record["metadata"] if record else {}
-    files = record["files"] if record else []
-    archive = next((f for f in files if f["key"] == _ARCHIVE), None)
+    files = record["files"] if record else {}
+    archive = files.get("archive_file")
     head = heads["zenodo_archive_head"]
     license_id = metadata.get("license", {}).get("id")
-    unbundled = any(_INSTANCE.search(f["key"]) or re.search(
-        r"(?:^|[._ -])manifest\.(?:csv|tsv|json|jsonl|txt)$", f["key"], re.I) for f in files)
+    unbundled = bool(files.get("unbundled_instance_file_count") or files.get("unbundled_manifest_file_count"))
     return dict(doi=record["doi"] if record else None, access_right=metadata.get("access_right"),
                 open_access=metadata.get("access_right") == "open",
                 archive_license="CC BY 4.0" if license_id == "cc-by-4.0" else license_id,
@@ -769,7 +909,7 @@ def _availability(record, heads, code, manifest):
                 head_size_matches_record=(head["content_length"] == archive["size"]
                                           if archive and head["reachable"] and head["content_length"] is not None
                                           else None),
-                monolithic_archive_only=bool(archive and len(files) == 1),
+                monolithic_archive_only=files.get("total_file_count") == 1,
                 unbundled_file_manifest_available=unbundled,
                 per_instance_provenance_manifest_verified=bool(manifest),
                 legacy_portals={name: heads[name] for name in _HEAD if name.startswith("legacy_")},
@@ -799,6 +939,8 @@ def _assessment(observed, heads, timeout):
     if timeout or missing:
         disposition = _INCONCLUSIVE
         failure = "TIMEOUT" if timeout else "REQUIRED_SOURCE_UNAVAILABLE"
+    elif record["files"]["prohibited_outcome_filename_detected"]:
+        disposition, failure = _INCONCLUSIVE, "PROHIBITED_OUTCOME_METADATA"
     elif (not rights["open_access"] or rights["archive_license"] != "CC BY 4.0"
           or not semantics["all_core_cudf_semantics_specified"]):
         disposition = _INCOMPATIBLE
@@ -807,7 +949,7 @@ def _assessment(observed, heads, timeout):
     elif rights["head_size_matches_record"] is False:
         disposition, failure = _INCONCLUSIVE, "ARCHIVE_SIZE_MISMATCH"
     elif (count is not None and count >= 5 and len(roots) >= 5 and provenance["distribution_evidence_consistent"]
-          and rights["unbundled_file_manifest_available"]):
+          and rights["unbundled_file_manifest_available"] and _independent_lineages(manifest)):
         disposition = _ESTABLISHED
     else:
         disposition = _PENDING
@@ -847,7 +989,7 @@ def _observe(sources, head_responses, deadline):
         except _INPUT_ERRORS:
             heads[name] = _head(dict(status=None, error="TRANSPORT_ERROR"))
     observed, digests = {}, {}
-    rows = []
+    rows, catalog = [], []
     for name in _GET:
         _remaining(deadline)
         raw = sources.get(name)
@@ -855,7 +997,9 @@ def _observe(sources, head_responses, deadline):
             continue
         try:
             if name == "zenodo_record_json":
-                item = _record(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object))
+                record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+                item = _record(record)
+                catalog = record["files"]
             elif name.endswith("_pdf"):
                 text = _normalize(_pdf_text(raw, deadline))
                 item = _d53(text) if name == "deliverable_d53_pdf" else _schema(text)
@@ -870,8 +1014,10 @@ def _observe(sources, head_responses, deadline):
             continue
         observed[name] = item
         digests[name] = dict(file_bytes=len(raw), file_sha256=_sha(raw))
-    observed["provenance_manifest"] = _manifest(rows, observed.get("zenodo_record_json"),
-                                               observed.get("deliverable_d53_pdf"))
+    try:
+        observed["provenance_manifest"] = _manifest(rows, catalog, observed)
+    except _INPUT_ERRORS:
+        observed["provenance_manifest"] = []
     return observed, digests, heads
 
 
@@ -960,10 +1106,10 @@ def _check_sources(observed, digests):
     for name, digest in digests.items():
         _require(digest.keys() == {"file_bytes", "file_sha256"} and type(digest["file_bytes"]) is int
                  and 0 < digest["file_bytes"] <= PINNED_SOURCES[name]["max_bytes"]
-                 and re.fullmatch("[0-9a-f]{64}", digest["file_sha256"]))
+                 and _SHA256.fullmatch(digest["file_sha256"]))
         item = observed[name]
         if name == "zenodo_record_json":
-            _require(canonical_json(_record(item)) == canonical_json(item))
+            _check_record(item)
         elif name == "deliverable_d53_pdf":
             _check_d53(item)
         elif name in ("spec_tr3_pdf", "cudf_primer_html"):
@@ -982,12 +1128,7 @@ def _check_sources(observed, digests):
             _subset(item["editions"], _EDITIONS)
             _subset(item["criteria"], _CRITERIA)
             _require(not item["criteria"] or item["tracks_or_criteria_described"])
-    manifest = observed["provenance_manifest"]
-    _require(type(manifest) is list)
-    if manifest:
-        _require("cudf_portal_html" in observed)
-        rows = [_MANIFEST_COLUMNS, *[[row[k] for k in _MANIFEST_COLUMNS] for row in manifest]]
-        _require(_manifest(rows, observed["zenodo_record_json"], observed["deliverable_d53_pdf"]) == manifest)
+    _check_manifest(observed["provenance_manifest"], observed)
 
 
 def _replay_head(head):

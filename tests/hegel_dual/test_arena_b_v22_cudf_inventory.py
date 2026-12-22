@@ -400,7 +400,7 @@ _PROHIBITED = ("instance_bodies_read", "cudf_files_parsed", "solution_logs_read"
 def bundle():
     record = {
         "doi": "10.5281/zenodo.3556644",
-        "metadata": {"title": "Invented Mancoosi archive", "publication_date": "2019-12-01",
+        "metadata": {"title": "Invented Mancoosi archive", "publication_date": "2019-11-28",
                      "creators": [{"name": "Invented Author", "affiliation": "Example"}],
                      "access_right": "open", "license": {"id": "cc-by-4.0"}},
         "files": [{"key": "data.mancoosi.org.tgz", "size": _SIZE, "checksum": "md5:" + _MD5}],
@@ -412,8 +412,10 @@ def bundle():
         "cudf_primer_html": _PRIMER,
         "cudf_portal_html": b'<p>CUDF <a href="https://zenodo.org/record/3556644">archive</a></p>',
         "misc_index_html": b"<p>MISC competitions in 2010, 2011 and 2012.</p>",
-        **{f"misc_{year}_html": (f"<h1>MISC {year}</h1><p>Tracks and criteria: paranoid, trendy.</p>"
-                                '<a href="results/">hidden</a>').encode() for year in range(2010, 2013)},
+        **{f"misc_{year}_html": (f"<h1>MISC {year}</h1><p>Tracks and criteria: {labels}.</p>"
+                                '<a href="results/">hidden</a>').encode()
+           for year, labels in ((2010, "paranoid, trendy"), (2011, "paranoid, trendy, user"),
+                                (2012, "paranoid, basic user, full user"))},
         "libcudf_copying": b"GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007",
     }
     heads = {
@@ -456,7 +458,22 @@ def test_inventory_binds_authority_documents_and_projections(bundle):
     assert receipt["source_digests"] == {
         k: {"file_bytes": len(v), "file_sha256": sha256(v).hexdigest()} for k, v in sources.items()}
     obs = receipt["source_observations"]
-    assert obs["zenodo_record_json"] == json.loads(sources["zenodo_record_json"])
+    raw = json.loads(sources["zenodo_record_json"])
+    assert obs["zenodo_record_json"] == {
+        "doi": "10.5281/zenodo.3556644",
+        "metadata": {
+            "title_sha256": sha256(b"invented mancoosi archive").hexdigest(),
+            "creators_sha256": sha256(_canonical(raw["metadata"]["creators"])).hexdigest(),
+            "creator_count": 1, "publication_date": "2019-11-28",
+            "access_right": "open", "license": {"id": "cc-by-4.0"},
+        },
+        "files": {
+            "archive_file": raw["files"][0], "total_file_count": 1,
+            "other_files_count": 0, "other_files_sha256": None,
+            "unbundled_instance_file_count": 0, "unbundled_manifest_file_count": 0,
+            "prohibited_outcome_filename_detected": False,
+        },
+    }
     rights = receipt["availability_and_rights"]
     assert rights["doi"] == "10.5281/zenodo.3556644" and rights["open_access"]
     assert rights["archive_license"] == "CC BY 4.0" and rights["libcudf_code_license"] == "LGPL-3.0"
@@ -470,10 +487,11 @@ def test_inventory_binds_authority_documents_and_projections(bundle):
     assert obs["spec_tr3_pdf"]["operators"] == ["=", "!=", "<", "<=", ">", ">="]
     assert obs["cudf_portal_html"]["zenodo_record_referenced"]
     assert obs["misc_index_html"]["editions"] == ["2010", "2011", "2012"]
-    for year in range(2010, 2013):
+    for year, criteria in ((2010, ["paranoid", "trendy"]), (2011, ["paranoid", "trendy", "user"]),
+                           (2012, ["paranoid", "user"])):
         misc = obs[f"misc_{year}_html"]
         assert misc["editions"] == [str(year)] and misc["tracks_or_criteria_described"]
-        assert misc["criteria"] == ["paranoid", "trendy"] and not misc["manifest_link_present"]
+        assert misc["criteria"] == criteria and not misc["manifest_link_present"]
     origin = receipt["authenticity_and_provenance"]
     assert origin["real_community_reports_documented"] and origin["generated_benchmark_problems_documented"]
     assert origin["documented_authentic_report_count"] == 434
@@ -486,6 +504,81 @@ def test_inventory_binds_authority_documents_and_projections(bundle):
     assert not folds["five_independent_distribution_lineages_established"]
     assert folds["monolithic_archive_manifest_audit_still_required"]
     assert len(folds["unresolved_fields"]) >= 4 and "Turn 14" in folds["next_review"]
+
+
+_OUTCOME_TITLE = "Solver A ranked first in 2.3 seconds"
+_OUTCOME_FILE = "solution-SAT-2s.txt"
+
+
+@pytest.mark.parametrize("title,filename", [
+    (_OUTCOME_TITLE, _OUTCOME_FILE), (_OUTCOME_TITLE, None), ("Archive", _OUTCOME_FILE),
+    ("Solver ranking summary", None), ("Archive", "requests_UNSAT.dudf.bz2"),
+])
+def test_outcome_metadata_is_blinded_and_blocks_the_cli_decision(bundle, monkeypatch, title, filename):
+    sources, _ = bundle
+    record = json.loads(sources["zenodo_record_json"])
+    record["metadata"]["title"] = title
+    person = record["metadata"]["creators"][0]
+    person.update(name="Unreviewed name", affiliation="Private affiliation", orcid="Unreviewed identifier")
+    if filename:
+        record["files"].append(dict(key=filename, size=72, checksum="md5:" + "b" * 32))
+    sources["zenodo_record_json"] = _canonical(record)
+    # Exercise the CLI pipeline with the entire transport replaced by in-memory data.
+    monkeypatch.setattr(inventory, "fetch_pinned_sources", lambda deadline: bundle)
+    receipt = inventory._run(None, None, 180, live=True)
+    assert receipt["acquisition_mode"] == "PINNED_CLI"
+    assert receipt["disposition"] == _INCONCLUSIVE and not receipt["complete"]
+    assert receipt["failure_reason"] == "PROHIBITED_OUTCOME_METADATA"
+    observation = receipt["source_observations"]["zenodo_record_json"]
+    assert observation["files"]["prohibited_outcome_filename_detected"] is True
+    assert observation["metadata"]["creators_sha256"] == sha256(_canonical([person])).hexdigest()
+    payload = _canonical(receipt)
+    for value in (title, filename, *person.values()):
+        if value:
+            assert value.encode() not in payload
+    inventory.verify_export_sanitization(json.loads(payload))
+    # Restoring the original title, creator strings and catalog must fail even after rehashing.
+    receipt["source_observations"]["zenodo_record_json"] = record
+    _reject_after_rehash(receipt)
+
+
+def test_official_solver_competition_title_is_blinded_without_false_block(bundle):
+    sources, _ = bundle
+    record = json.loads(sources["zenodo_record_json"])
+    official = "Data from the Mancoosi solver competition and articles"
+    record["metadata"]["title"] = official
+    sources["zenodo_record_json"] = _canonical(record)
+    receipt = _evaluate(bundle)
+    obs = receipt["source_observations"]["zenodo_record_json"]
+    assert obs["metadata"]["title_sha256"] == sha256(official.casefold().encode()).hexdigest()
+    assert obs["files"]["prohibited_outcome_filename_detected"] is False
+    assert official.encode() not in _canonical(receipt)
+
+
+def test_unbundled_catalog_exports_only_counts_and_a_sorted_commitment(bundle):
+    sources, heads = bundle
+    record = json.loads(sources["zenodo_record_json"])
+    record["metadata"]["title"] = "  Invénted   Mancoosi ARCHIVE "
+    extra = [("unreviewed.cudf", 12, "md5:" + "a" * 32), ("docs.txt", 42, "md5:" + "b" * 32),
+             ("data-manifest.tsv", 84, "md5:" + "c" * 32), ("other.dudf.bz2", 21, "md5:" + "d" * 32)]
+    record["files"].extend(dict(key=k, size=s, checksum=c) for k, s, c in extra)
+    sources["zenodo_record_json"] = _canonical(record)
+    heads["zenodo_archive_head"]["headers"].update({"Content-Type": "application/solution-SAT-2s.txt",
+                                                    "Accept-Ranges": "unreviewed-range"})
+    receipt = _evaluate(bundle)
+    observed = receipt["source_observations"]["zenodo_record_json"]
+    assert observed["metadata"]["title_sha256"] == sha256(b"invented mancoosi archive").hexdigest()
+    files = observed["files"]
+    assert files["other_files_sha256"] == sha256(_canonical(sorted(extra))).hexdigest()
+    assert files["total_file_count"] == 5 and files["other_files_count"] == 4
+    assert files["unbundled_instance_file_count"] == 2 and files["unbundled_manifest_file_count"] == 1
+    assert not files["prohibited_outcome_filename_detected"]
+    rights = receipt["availability_and_rights"]
+    assert rights["unbundled_file_manifest_available"] and not rights["monolithic_archive_only"]
+    assert rights["archive_head"]["content_type"] is None and rights["archive_head"]["accept_ranges"] is None
+    payload = _canonical(receipt)
+    assert all(k.encode() not in payload for k, _, _ in extra)
+    assert _OUTCOME_FILE.encode() not in payload and b"unreviewed-range" not in payload
 
 
 @pytest.mark.parametrize("compressed", [True, False])
@@ -578,7 +671,8 @@ def test_tr3_unspecified_order_and_fulfillment_preserve_defined_fields(bundle):
                         "The keep property has as possible values version, package, feature, or none")
     bundle[0]["spec_tr3_pdf"] = _pdf(
         spec + "\nthe order of all other properties in a package description stanza is not specified.\n"
-        "note that it is not specified how the requirements of the keep feature have to be fulfilled.")
+        "note that it is not specified how the requirements of the keep feature have to be fulfilled.\n"
+        "The remove request specifies packages which must not be installed.")
     assert _evaluate(bundle)["semantic_recoverability"] == dict.fromkeys(_SEMANTICS, True)
 
 
@@ -599,6 +693,67 @@ def test_tr3_direct_denials_only_remove_the_denied_fields(bundle, denial, denied
     fields = receipt["source_observations"]["spec_tr3_pdf"]["fields"]
     assert set(fields) == set(inventory._FIELDS) - denied
     assert not receipt["semantic_recoverability"]["all_core_cudf_semantics_specified"]
+
+
+@pytest.mark.parametrize("before,after,denied", [
+    ("are hard constraints", "are not hard constraints", ("hard_dependencies", "hard_conflicts")),
+    ("The request specifies", "The request does not allow", ("user_request_install_remove_upgrade",)),
+    ("is boolean", "is never boolean", ("installed_state",)),
+    ("declares virtual packages", "declares no virtual packages", ("virtual_provides",)),
+])
+def test_tr3_negated_obligations_cannot_pass(bundle, before, after, denied):
+    bundle[0]["spec_tr3_pdf"] = _pdf(_TR3.replace(before, after))
+    semantics = _evaluate(bundle, _INCOMPATIBLE)["semantic_recoverability"]
+    assert all(semantics[flag] is False for flag in denied)
+    assert semantics["all_core_cudf_semantics_specified"] is False
+
+
+@pytest.mark.parametrize("denial,denied", [
+    ("Depends and conflicts are not hard constraints.", {"depends", "conflicts"}),
+    ("The specification forbids hard constraints on depends and conflicts.", {"depends", "conflicts"}),
+    ("The conflicts list is soft.", {"conflicts"}),
+    ("The depends formula is optional.", {"depends"}),
+    ("The installed flag is not boolean.", {"installed"}),
+    ("The provides property does not declare virtual packages.", {"provides"}),
+    ("The provides property conveys no virtual packages.", {"provides"}),
+])
+def test_tr3_direct_type_denials_override_affirmative_evidence(denial, denied):
+    spec = inventory._schema(inventory._normalize(_TR3 + " " + denial))
+    assert set(spec["fields"]) == set(inventory._FIELDS) - denied
+    assert denied.isdisjoint(spec["typed_properties"])
+
+
+@pytest.mark.parametrize("value", ["version", "package", "feature", "none"])
+def test_tr3_keep_values_must_all_be_affirmative(value):
+    domain = "version, package, feature, none"
+    spec = _TR3.replace(domain, domain.replace(value, "not " + value))
+    assert not inventory._schema(inventory._normalize(spec))["all_keep_values"]
+
+
+@pytest.mark.parametrize("denial", [
+    "The value feature is not a valid keep value.", "Version is forbidden as a value of keep.",
+    "The keep property excludes package.", "Keep does not allow none.",
+])
+def test_tr3_negated_keep_value_overrides_an_affirmative_declaration(denial):
+    assert not inventory._schema(inventory._normalize(_TR3 + " " + denial))["all_keep_values"]
+
+
+@pytest.mark.parametrize("denial", ["forbids install", "prohibits remove", "cannot upgrade",
+                                    "does not permit upgrade", "does not support install"])
+def test_tr3_request_denials_override_an_affirmative_declaration(denial):
+    spec = _TR3 + " The request " + denial + "."
+    assert not inventory._schema(inventory._normalize(spec))["request_operations"]
+
+
+def test_tr3_operation_denial_before_request_is_scoped_to_the_clause():
+    spec = _TR3 + " Upgrade is not allowed in the request."
+    assert not inventory._schema(inventory._normalize(spec))["request_operations"]
+
+
+def test_primer_cannot_supply_missing_affirmative_tr3_type_evidence():
+    spec = inventory._schema(inventory._normalize(_TR3.replace("installed flag is boolean", "installed field")))
+    primer = inventory._schema(inventory._normalize(_TR3))
+    assert not inventory._semantics(spec, primer)["installed_state"]
 
 
 def test_mathematical_glyphs_survive_text_normalization():
@@ -663,10 +818,26 @@ def test_d53_collection_infrastructure_alone_does_not_establish_reports(prose, s
 
 @pytest.mark.parametrize("prose,generated", [
     ("Problem reports generated from user requests.", False),
+    ("CUDF problems could be generated.", False),
+    ("CUDF instances were generated from real user requests.", False),
+    ("This database receives documents in the CUDF format that are generated and collected "
+     "by all distribution editors.", False),
+    ("CUDF problems could be randomly generated.", False),
+    ("Synthetic instances were generated from community requests.", False),
+    ("Randomly generated and collected by distribution editors, these CUDF instances are public.", False),
+    ("Some user requests are converted to synthetic benchmark instances.", False),
+    ("Synthetic annotations accompany real user benchmark problems.", False),
+    ("These problems are used for artificial intelligence research.", False),
+    ("We generated 500 benchmark problems.", False),
+    ("MISC also includes synthetically generated benchmark problems.", True),
+    ("The benchmark instances were artificially generated.", True),
+    ("The problem generator produced CUDF files.", True),
+    ("Randomly constructed problems.", True),
     ("Synthetic benchmarks.", True),
     ("Artificial problems.", True),
     ("Randomly generated instances.", True),
-    ("We generated 500 benchmark problems.", True),
+    ("Randomly constructed problems.", True),
+    ("A benchmark generator produced CUDF instances.", True),
 ])
 def test_d53_distinguishes_user_requests_from_generated_problems(prose, generated):
     evidence = inventory._d53(inventory._normalize(prose))
@@ -712,22 +883,26 @@ def test_conflicting_provenance_totals_remain_unresolved(bundle):
     assert not origin["distribution_evidence_consistent"]
 
 
-def _five_distribution_bundle(bundle, *, derivative=False, fault=None):
+def _five_distribution_bundle(bundle, *, derivative=False, fault=None, submitted=None):
     """Invent the positive evidence format without consulting any real provenance table."""
     sources, _ = bundle
     distributions = ["Debian", "Mandriva", "Gentoo", "Slackware", "Ubuntu" if derivative else "Arch Linux"]
+    if fault == "sixth_derivative":
+        distributions.append("Ubuntu")
     record = json.loads(sources["zenodo_record_json"])
     sources["deliverable_d53_pdf"] = _pdf(
-        "In 2010 users submitted 5 genuine community DUDF reports from five distributions: "
+        f"Users submitted {len(distributions)} genuine community DUDF reports from {len(distributions)} distributions: "
         + ", ".join(distributions) + ". The DUDF reports were converted to CUDF.")
-    columns = ["File", "MD5", "Distribution", "Ancestry", "Origin", "Submitted", "License"]
+    columns = ["File", "MD5", "Distribution", "Ancestry", "Origin", "Submitted", "License",
+               "Parent_ID", "Release_ID", "Near_Dup_Cluster_ID", "Near_Dup_Hash_Audit", "Mirror_Or_Derivative_Excluded"]
     rows = [columns]
     for index, distro in enumerate(distributions, 1):
         key = f"example{index}.cudf.bz2"
         md5 = f"{index:032x}" if fault != "duplicate" else "0" * 32
         record["files"].append(dict(key=key, size=1000, checksum="md5:" + md5))
+        ids = [sha256(f"{name}-{index}".encode()).hexdigest() for name in ("parent", "release", "cluster")]
         rows.append([key, md5, distro, "Debian" if distro == "Ubuntu" else distro, "community",
-                     f"2010-01-0{index}T12:00:00Z", "cc-by-4.0"])
+                     submitted or f"2010-01-0{index}T12:00:00Z", "cc-by-4.0", *ids, "verified", "verified"])
     if fault == "missing_row":
         rows.pop()
     elif fault == "mismatched_md5":
@@ -735,7 +910,7 @@ def _five_distribution_bundle(bundle, *, derivative=False, fault=None):
     elif fault == "synthetic":
         rows[1][4] = "generated"
     elif fault == "rights":
-        rows[1][-1] = "restricted"
+        rows[1][6] = "restricted"
     elif fault == "unverified_parent":
         rows[1][3] = "unknown"
     elif fault == "unknown_date":
@@ -744,6 +919,13 @@ def _five_distribution_bundle(bundle, *, derivative=False, fault=None):
         rows[1][2:4] = ["SUSE", "SUSE"]
     elif fault == "archive_rights":
         del record["metadata"]["license"]
+    elif fault == "legacy_manifest":
+        rows = [row[:7] for row in rows]
+    elif fault in ("Parent_ID", "Release_ID", "Near_Dup_Cluster_ID"):
+        column = columns.index(fault)
+        rows[-1][column] = rows[1][column]
+    elif fault in ("Near_Dup_Hash_Audit", "Mirror_Or_Derivative_Excluded"):
+        rows[1][columns.index(fault)] = "unverified"
     html = '<table id="cudf-provenance">'
     for row in rows:
         html += "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>"
@@ -765,11 +947,70 @@ def test_five_verified_independent_community_lineages(bundle):
     assert folds["unresolved_fields"] == []
     assert receipt["availability_and_rights"]["unbundled_file_manifest_available"]
     assert receipt["availability_and_rights"]["per_instance_provenance_manifest_verified"]
+    manifest = receipt["source_observations"]["provenance_manifest"]
+    assert len(manifest) == 5
+    payload = _canonical(receipt)
+    for index, row in enumerate(manifest, 1):
+        key = f"example{index}.cudf.bz2".encode()
+        assert key not in payload and "file" not in row
+        assert row["file_sha256"] == sha256(key).hexdigest() and row["md5"] == f"{index:032x}"
+
+
+def test_outcome_filename_blocks_even_an_otherwise_complete_manifest(bundle):
+    sources, _ = _five_distribution_bundle(bundle)
+    key = b"ranking-results.cudf.bz2"
+    for source in ("zenodo_record_json", "cudf_portal_html"):
+        sources[source] = sources[source].replace(b"example1.cudf.bz2", key)
+    receipt = _evaluate(bundle, _INCONCLUSIVE)
+    assert receipt["failure_reason"] == "PROHIBITED_OUTCOME_METADATA"
+    assert not receipt["five_fold_feasibility"]["five_independent_distribution_lineages_established"]
+    assert receipt["source_observations"]["provenance_manifest"][0]["file_sha256"] == sha256(key).hexdigest()
+    assert key not in _canonical(receipt)
+
+
+@pytest.mark.parametrize("submitted,expected", [
+    ("2004-12-31T23:59:59Z", _PENDING), ("2005-01-01T00:00:00Z", _ESTABLISHED),
+    ("2019-11-28T23:59:59Z", _ESTABLISHED), ("2019-11-29T00:00:00Z", _PENDING),
+    ("2099-01-01T12:00:00Z", _PENDING), ("2010-01-01T12:00:00+00:00", _PENDING),
+])
+def test_manifest_submissions_must_fall_within_utc_collection_bounds(bundle, submitted, expected):
+    receipt = _evaluate(_five_distribution_bundle(bundle, submitted=submitted), expected)
+    folds = receipt["five_fold_feasibility"]
+    assert folds["five_independent_distribution_lineages_established"] is (expected == _ESTABLISHED)
+    if expected == _PENDING:
+        assert not receipt["source_observations"]["provenance_manifest"]
+        assert folds["unresolved_fields"] == list(inventory._UNRESOLVED)
+
+
+@pytest.mark.parametrize("shared", ["Parent_ID", "Release_ID", "Near_Dup_Cluster_ID", "sixth_derivative"])
+def test_even_five_roots_cannot_override_shared_lineage_evidence(bundle, shared):
+    receipt = _evaluate(_five_distribution_bundle(bundle, fault=shared))
+    folds = receipt["five_fold_feasibility"]
+    assert len(folds["verified_manifest_ancestry_roots"]) == 5
+    assert not folds["five_independent_distribution_lineages_established"]
+    assert folds["unresolved_fields"] == list(inventory._UNRESOLVED)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("file", _OUTCOME_FILE), ("file_sha256", _OUTCOME_FILE), ("md5", "unreviewed"),
+    ("distribution", "unreviewed"), ("ancestry", "Ubuntu"), ("origin", "generated"),
+    ("submitted", "2099-01-01T12:00:00Z"), ("license", "restricted"),
+    ("parent_id", "unknown"), ("release_id", "unknown"), ("near_dup_cluster_id", "unknown"),
+    ("near_dup_hash_audit", "unknown"), ("mirror_or_derivative_excluded", "no"),
+    ("parent_id", None), ("release_id", None), ("near_dup_cluster_id", None), ("md5", None),
+    ("file_sha256", None),
+])
+def test_rehashed_manifest_rejects_unreviewed_or_shared_evidence(bundle, field, value):
+    receipt = _evaluate(_five_distribution_bundle(bundle), _ESTABLISHED)
+    rows = receipt["source_observations"]["provenance_manifest"]
+    rows[1][field] = rows[0][field] if value is None else value
+    _reject_after_rehash(receipt)
 
 
 @pytest.mark.parametrize("fault", [
     "missing_row", "duplicate", "mismatched_md5", "synthetic", "rights", "unverified_parent",
-    "unknown_date", "unmentioned", "link_only", "archive_rights",
+    "unknown_date", "unmentioned", "link_only", "archive_rights", "legacy_manifest",
+    "Near_Dup_Hash_Audit", "Mirror_Or_Derivative_Excluded",
 ])
 def test_five_community_names_alone_cannot_certify_lineages(bundle, fault):
     receipt = _evaluate(_five_distribution_bundle(bundle, fault=fault),
@@ -777,6 +1018,7 @@ def test_five_community_names_alone_cannot_certify_lineages(bundle, fault):
     folds = receipt["five_fold_feasibility"]
     assert folds["documented_authentic_distributions_count"] == 5
     assert not folds["five_independent_distribution_lineages_established"]
+    assert folds["unresolved_fields"] == list(inventory._UNRESOLVED)
     if fault == "link_only":
         assert receipt["source_observations"]["cudf_portal_html"]["manifest_link_present"]
 
@@ -789,16 +1031,42 @@ def test_debian_ubuntu_do_not_inflate_independent_ancestry_count(bundle):
     assert not folds["five_independent_distribution_lineages_established"]
 
 
-def test_misc_criteria_include_distant_labels_only_within_the_description_window(bundle):
-    for year, spelling in ((2010, "optimization"), (2011, "optimisation"), (2012, "optimization")):
-        bundle[0][f"misc_{year}_html"] = (
-            f"<h1>MISC {year}</h1><h2>{spelling} criteria</h2>"
-            + "Package selection. " * 10 + "<p>paranoid : minimize removals.</p>"
-            + "Version preference. " * 16 + "<p>trendy : prefer recent versions.</p>"
-            + "Further information. " * 8 + "<p>Custom software.</p>").encode()
+def test_misc_criteria_ignore_nearby_registration_and_ranking_prose(bundle):
+    bundle[0]["misc_2010_html"] = (
+        b"<p>Optimization criteria: paranoid</p><p>New user registration</p>"
+        b"<p>Solution ranking new! Number of packages removed.</p>"
+        b"<p>Registration criteria: user registration, custom software.</p>")
+    page = _evaluate(bundle)["source_observations"]["misc_2010_html"]
+    assert page["criteria"] == ["paranoid"]
+
+
+def test_misc_criteria_follow_track_definitions_by_year(bundle):
+    sources, _ = bundle
+    sources["misc_2010_html"] = (
+        b"<h2>Optimization criteria</h2>" + b"Package selection. " * 10
+        + b"<p>paranoid : minimize removals.</p>" + b"Version preference. " * 16
+        + b"<p>trendy : prefer recent versions.</p>")
+    sources["misc_2011_html"] = (
+        b"<h2>Optimisation criteria</h2><p>paranoid (1st track): ...</p>"
+        b"<p>trendy (2nd track): ...</p><p>user (3rd track): ...</p>")
+    sources["misc_2012_html"] = (
+        b"<h2>Optimization criteria</h2><p>solution ranking new!</p>"
+        b"<p>paranoid (1st track): minimize the number of packages removed.</p>"
+        b"<p>basic user (2nd track): ...</p><p>full user (3rd track): ...</p>")
     observations = _evaluate(bundle)["source_observations"]
-    for year in range(2010, 2013):
-        assert observations[f"misc_{year}_html"]["criteria"] == ["paranoid", "trendy"]
+    assert observations["misc_2010_html"]["criteria"] == ["paranoid", "trendy"]
+    assert observations["misc_2011_html"]["criteria"] == ["paranoid", "trendy", "user"]
+    assert observations["misc_2012_html"]["criteria"] == ["paranoid", "user"]
+
+
+@pytest.mark.parametrize("labels", [
+    b"User track. Custom criterion. -removed,+notuptodate,-unsat_recommends,-new",
+    b"User criteria. Custom track. Removed utility, notuptodate function, "
+    b"unsat_recommends criterion, new utility.",
+])
+def test_misc_criteria_accept_explicit_utility_terms(labels):
+    page = inventory._portal(inventory._Page(labels))
+    assert page["criteria"] == ["user", "custom", "removed", "notuptodate", "unsat_recommends", "new"]
 
 
 def test_ordinary_tables_links_scripts_and_unprojected_fields_cannot_supply_evidence(bundle):
@@ -882,6 +1150,29 @@ def test_offline_caller_cannot_switch_on_live_or_supply_an_archive_body(bundle, 
 @pytest.fixture
 def clean_receipt(bundle):
     return _evaluate(bundle)
+
+
+@pytest.mark.parametrize("path,value", [
+    (("metadata", "title"), _OUTCOME_TITLE),
+    (("metadata", "creators"), [{"name": _OUTCOME_TITLE, "affiliation": "Unreviewed", "orcid": "Raw"}]),
+    (("metadata", "title_sha256"), _OUTCOME_TITLE),
+    (("metadata", "creators_sha256"), "Unreviewed name"),
+    (("metadata", "creator_count"), 0), (("metadata", "creator_count"), 129),
+    (("metadata", "creator_count"), True), (("metadata", "publication_date"), "2019-02-29"),
+    (("metadata", "access_right"), "unreviewed"), (("metadata", "license", "id"), "solver-first"),
+    (("files", "archive_file", "key"), _OUTCOME_FILE),
+    (("files", "key"), _OUTCOME_FILE), (("files", "other_files_sha256"), _OUTCOME_FILE),
+    (("files", "other_files_sha256"), "a" * 64), (("files", "total_file_count"), 2),
+    (("files", "other_files_count"), False), (("files", "unbundled_instance_file_count"), 1),
+    (("files", "unbundled_manifest_file_count"), -1), (("files", "prohibited_outcome_filename_detected"), 0),
+    (("files", "prohibited_outcome_filename_detected"), True),
+])
+def test_rehashed_record_rejects_raw_metadata_filenames_and_invalid_categories(clean_receipt, path, value):
+    target = clean_receipt["source_observations"]["zenodo_record_json"]
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    _reject_after_rehash(clean_receipt)
 
 
 @pytest.mark.parametrize("key", _PROHIBITED)

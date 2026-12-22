@@ -46,8 +46,8 @@ def _identifier(value: str) -> bool:
     return type(value) is str and bool(value) and value.strip() == value
 
 
-def _check_ids(ids: tuple[str, ...]) -> None:
-    if (type(ids) is not tuple or not ids or not all(map(_identifier, ids))
+def _check_ids(ids: tuple[str, ...], *, allow_empty: bool = False) -> None:
+    if (type(ids) is not tuple or (not ids and not allow_empty) or not all(map(_identifier, ids))
             or len(set(ids)) != len(ids)):
         raise ValueError("expected distinct, nonempty immutable identifiers")
 
@@ -90,9 +90,11 @@ class ProjectDesignSpec:
     temporal: bool = False
     lag_embargo_days: int = 0
     requires_calibration_pool: bool = False
+    exclusive_groups: tuple[str, ...] = ()
 
     def __post_init__(self):
         _check_ids(self.source_ids)
+        _check_ids(self.exclusive_groups, allow_empty=True)
         if (not _identifier(self.project_id)
                 or type(self.units) is not tuple or type(self.edges) is not tuple
                 or any(type(u) is not ParentUnitSpec for u in self.units)
@@ -148,45 +150,99 @@ def _connected(nodes, neighbors):
         yield tuple(sorted(members))
 
 
-def build_parent_dependency_graph(
-    units: Iterable[ParentUnitSpec], edges: Iterable[DependencyEdge],
-) -> tuple[ParentComponent, ...]:
-    """Close all eight relations together before any role is assigned."""
-    parents, rows = {}, set()
-    for unit in units:
-        if (type(unit) is not ParentUnitSpec or unit.unit_id in parents
-                or not rows.isdisjoint(unit.row_ids)):
-            raise ValueError("invalid parent or duplicate unit/row ownership")
-        parents[unit.unit_id] = unit
-        rows.update(unit.row_ids)
-    neighbors, reasons = defaultdict(set), defaultdict(set)
+def _edge_keys(edges):
+    """Reject repeated declarations within one candidate, including reversals."""
     seen = set()
     for edge in edges:
         if (type(edge) is not DependencyEdge or not _identifier(edge.reason)
                 or edge.reason not in EDGE_REASONS):
             raise ValueError("unknown dependency reason")
         a, b = edge.left, edge.right
-        if (not _identifier(a) or not _identifier(b) or a == b
-                or a not in parents or b not in parents):
+        if not _identifier(a) or not _identifier(b) or a == b:
             raise ValueError("invalid dependency endpoints")
         key = (min(a, b), max(a, b), edge.reason)
         if key in seen:
             raise ValueError("duplicate undirected edge")
         seen.add(key)
+    return seen
+
+
+def _component(group, min_time, max_time, edge_reasons):
+    return ParentComponent(
+        tuple(u.unit_id for u in group), tuple(row for u in group for row in u.row_ids),
+        sum(u.core_rows for u in group), sum(u.challenge_rows for u in group),
+        min_time, max_time, edge_reasons,
+    )
+
+
+def _global_component_index(
+    declarations: Iterable[tuple[Iterable[ParentUnitSpec], Iterable[DependencyEdge]]],
+) -> dict[str, ParentComponent]:
+    """Close every parent and edge declaration before screening any candidate."""
+    parents, rows, links = {}, set(), set()
+    for units, edges in declarations:
+        local_ids = set()
+        for unit in units:
+            if type(unit) is not ParentUnitSpec or unit.unit_id in local_ids:
+                raise ValueError("invalid parent or duplicate unit ownership")
+            local_ids.add(unit.unit_id)
+            if unit.unit_id in parents:
+                if parents[unit.unit_id] != unit:
+                    raise ValueError("inconsistent alias parent metadata")
+                continue
+            if not rows.isdisjoint(unit.row_ids):
+                raise ValueError("duplicate row ownership across distinct parent units")
+            parents[unit.unit_id] = unit
+            rows.update(unit.row_ids)
+        links.update(_edge_keys(edges))
+
+    neighbors, reasons = defaultdict(set), defaultdict(set)
+    for a, b, reason in links:
+        if a not in parents or b not in parents:
+            raise ValueError("invalid dependency endpoints")
         neighbors[a].add(b)
         neighbors[b].add(a)
-        reasons[a].add(edge.reason)
+        reasons[a].add(reason)
 
-    components = []
+    index = {}
     for ids in _connected(parents, neighbors):
         group = tuple(parents[name] for name in ids)
-        components.append(ParentComponent(
-            ids, tuple(row for u in group for row in u.row_ids),
-            sum(u.core_rows for u in group), sum(u.challenge_rows for u in group),
-            min(u.min_time for u in group), max(u.max_time for u in group),
+        component = _component(
+            group, min(u.min_time for u in group), max(u.max_time for u in group),
             tuple(sorted({r for name in ids for r in reasons[name]})),
-        ))
+        )
+        for name in ids:
+            index[name] = component
+    return index
+
+
+def _project_components(
+    units: Iterable[ParentUnitSpec], index: Mapping[str, ParentComponent],
+) -> tuple[ParentComponent, ...]:
+    """Count only owned parents, retaining the global time span and reasons."""
+    # The first owned ID determines projection order even when the global root is external.
+    groups = defaultdict(list)
+    for unit in sorted(units, key=lambda u: u.unit_id):
+        groups[index[unit.unit_id].component_id].append(unit)
+    components = []
+    for root, group in groups.items():
+        whole = index[root]
+        if len(group) == whole.unit_count:
+            components.append(whole)
+        else:
+            components.append(_component(group, whole.min_time, whole.max_time, whole.edge_reasons))
     return tuple(components)
+
+
+def build_parent_dependency_graph(
+    units: Iterable[ParentUnitSpec], edges: Iterable[DependencyEdge], *,
+    projects: Iterable[ProjectDesignSpec] = (),
+) -> tuple[ParentComponent, ...]:
+    """Project closure onto the given units. Supply the full roster for portfolio use."""
+    units = tuple(units)
+    declarations = [(units, edges)]
+    declarations.extend((p.units, p.edges) for p in projects)
+    return _project_components(units, _global_component_index(declarations))
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,13 +311,18 @@ def _disjoint(groups):
 
 def verify_six_pool_allocation_witness(
     project_spec: ProjectDesignSpec, witness: AllocationWitness, requirements: Requirements,
+    *, projects: Iterable[ProjectDesignSpec] = (),
 ) -> bool:
-    """Reconstruct every membership and support bound without trusting solver totals."""
+    """Replay memberships and support bounds with all supplied candidate dependencies."""
+    graph = build_parent_dependency_graph(project_spec.units, project_spec.edges, projects=projects)
     floors = _requirements(project_spec, requirements)
+    return _verify_allocation(project_spec, witness, floors, graph)
+
+
+def _verify_allocation(project_spec, witness, floors, graph):
     if (type(witness) is not AllocationWitness or witness.status != _FEASIBLE
             or witness.project_id != project_spec.project_id or witness.pools.keys() != floors.keys()):
         return False
-    graph = build_parent_dependency_graph(project_spec.units, project_spec.edges)
     index = {c.component_id: c for c in graph}
     groups = {}
     for role, ids in witness.pools.items():
@@ -341,10 +402,14 @@ def _search(spec, components, requirements):
 
 def allocate_six_pools(
     project_spec: ProjectDesignSpec, requirements: Requirements,
+    *, projects: Iterable[ProjectDesignSpec] = (),
 ) -> AllocationWitness:
-    """Return a simultaneous witness or an explicit structural stop."""
-    graph = build_parent_dependency_graph(project_spec.units, project_spec.edges)
-    floors = _requirements(project_spec, requirements)
+    """Allocate intact components, including dependencies from the supplied roster."""
+    graph = build_parent_dependency_graph(project_spec.units, project_spec.edges, projects=projects)
+    return _allocate(project_spec, _requirements(project_spec, requirements), graph)
+
+
+def _allocate(project_spec, floors, graph):
     if len(graph) < sum(max(r.min_components, r.min_paired) for r in floors.values()):
         return AllocationWitness(project_spec.project_id, _TOO_FEW, {})
     if project_spec.temporal:
@@ -353,7 +418,7 @@ def allocate_six_pools(
     if pools is None:
         return AllocationWitness(project_spec.project_id, _NO_ALLOCATION, {})
     result = AllocationWitness(project_spec.project_id, _FEASIBLE, pools)
-    if not verify_six_pool_allocation_witness(project_spec, result, floors):
+    if not _verify_allocation(project_spec, result, floors, graph):
         raise ValueError("allocation failed independent replay")
     return result
 
@@ -404,14 +469,13 @@ class V3PortfolioAudit:
             object.__setattr__(self, "requirements", MappingProxyType(dict(self.requirements)))
 
 
-def _project_lineages(projects):
-    """Resolve aliases transitively, even through a failed or reserve project."""
+def _project_lineages(projects, index):
+    """Resolve physical lineage transitively, independently of catalog alternatives."""
     neighbors, owners = defaultdict(set), {}
     for i, project in enumerate(projects):
         for kind, ids in (
             ("project", (project.project_id,)), ("source", project.source_ids),
-            ("unit", (u.unit_id for u in project.units)),
-            ("row", (r for u in project.units for r in u.row_ids)),
+            ("component", (index[u.unit_id].component_id for u in project.units)),
         ):
             for name in ids:
                 first = owners.setdefault((kind, name), i)
@@ -420,15 +484,20 @@ def _project_lineages(projects):
     return {i: group[0] for group in _connected(range(len(projects)), neighbors) for i in group}
 
 
-def _extra(rank):
+def _is_c0(position, slot):
+    """Both the admitted project position and the slot are one-based."""
+    return (position + slot) % 2 == 0
+
+
+def _extra(position):
     # Ten extra challenge blocks and ten slots in each supplementary roster.
-    return 2 if rank < 2 else 1
+    return 2 if position <= 2 else 1
 
 
-def _portfolio_floors(spec, requirements, rank):
+def _portfolio_floors(spec, requirements, position):
     floors = _requirements(spec, requirements)
-    statistical = 2 + rank % 2
-    extra = _extra(rank)
+    statistical = sum(not _is_c0(position, slot) for slot in range(1, 6))
+    extra = _extra(position)
     for role, count in (
         ("witness", 5 - statistical),
         ("confirmation", statistical * CONFIRMATION_PLAN.max_probes),
@@ -441,46 +510,52 @@ def _portfolio_floors(spec, requirements, rank):
     return floors
 
 
-def _reserve_slots(rank, spec, allocation, bundles, rosters):
+def _reserve_slots(position, graph, allocation, bundles, rosters):
     """Bind actual components to every slot, including out-of-denominator uses."""
     pools = allocation.pools
-    graph = build_parent_dependency_graph(spec.units, spec.edges)
     paired = {c.component_id for c in graph if c.has_core_and_challenge}
     evaluation = iter(sorted(pools["unseen_eval"], key=lambda name: name not in paired))
     exact = iter(pools["witness"])
     statistical = iter(pools["confirmation"])
     j = sum(b.kind == "S-" for b in bundles)
-    extra = _extra(rank)
+    extra = _extra(position)
     for slot in range(1, 6):
         blocks = tuple(next(evaluation) for _ in range(1 + (slot <= extra)))
-        if (rank + slot) % 2:
+        if _is_c0(position, slot):
             kind, index, evidence = "C0", None, (next(exact),)
         else:
             j += 1
             kind, index = "S-", j
             evidence = tuple(next(statistical) for _ in range(CONFIRMATION_PLAN.max_probes))
-        bundles.append(MatchedBundle(spec.project_id, slot, kind, index, evidence, blocks))
+        bundles.append(MatchedBundle(allocation.project_id, slot, kind, index, evidence, blocks))
     for roster, count in zip(rosters, (extra, extra, extra, 1), strict=True):
         roster.extend(next(evaluation) for _ in range(count))
 
 
 def _assemble(projects, requirements):
-    lineages = _project_lineages(projects)
+    index = _global_component_index((p.units, p.edges) for p in projects)
+    lineages = _project_lineages(projects, index)
+    occupied_exclusive_groups: set[str] = set()
     chosen, exclusions, allocations = set(), [], []
     bundles = []
     rosters = ([], [], [], [])
     for i, spec in enumerate(projects):
+        if occupied_exclusive_groups.intersection(spec.exclusive_groups):
+            exclusions.append((spec.project_id, "EXCLUSIVE_GROUP_OCCUPIED"))
+            continue
         if lineages[i] in chosen:
             exclusions.append((spec.project_id, "SHARED_PROJECT_LINEAGE"))
             continue
-        rank = len(allocations)
-        floors = _portfolio_floors(spec, requirements, rank)
-        allocation = allocate_six_pools(spec, floors)
+        position = len(allocations) + 1
+        floors = _portfolio_floors(spec, requirements, position)
+        graph = _project_components(spec.units, index)
+        allocation = _allocate(spec, floors, graph)
         if allocation.status != _FEASIBLE:
             exclusions.append((spec.project_id, allocation.status))
             continue
-        _reserve_slots(rank, spec, allocation, bundles, rosters)
+        _reserve_slots(position, graph, allocation, bundles, rosters)
         chosen.add(lineages[i])
+        occupied_exclusive_groups.update(spec.exclusive_groups)
         allocations.append(allocation)
         if len(allocations) == K_MIN:
             break

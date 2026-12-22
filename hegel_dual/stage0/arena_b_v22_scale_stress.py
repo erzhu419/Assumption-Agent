@@ -218,6 +218,23 @@ def _canonical(q, env, pool_limit, node_limit, depth_limit, pay):
     return extend((), ())
 
 
+def classify_blind_support(sub, env, known_classes, *, max_canon_pool=4096,
+                           max_nodes=4096, max_depth=128, pay):
+    """Prepay one indexed lookup after the guarded canonical search finishes."""
+    if (type(known_classes) not in (set, frozenset)
+            or len(known_classes) > len(FROZEN_STRESS_MATRIX)
+            or not all(_hash(value) for value in known_classes)):
+        raise ValueError("invalid obstruction class index")
+    code, _ = _canonical(sub, env, min(4096, max_canon_pool), min(4096, max_nodes),
+                         min(128, max_depth), pay)
+    canon_digest = rep.digest(code)
+    pay("classification")
+    decision = ("KNOWN_OBSTRUCTION_CLASS" if canon_digest in known_classes
+                else "NOVEL_OBSTRUCTION_CLASS")
+    return dict(canonical_sha256=canon_digest, classification_compared_classes=len(known_classes),
+                classification_decision=decision)
+
+
 def _masks(edges):
     """Bit 23*(a-14)+(b-14) denotes exactly ((u,a),(v,b)), with u < v."""
     masks = defaultdict(int)
@@ -275,6 +292,20 @@ def _lean_high_water(pid):
     return 0.0
 
 
+def _source_commitment(source, names):
+    """Match the exact UTF-8 input to the pinned kernel, including diagnostic order."""
+    footer = "".join(f"#print axioms {name}\n" for name in names)
+    payload = (source.rstrip() + "\n" + footer).encode()
+    return dict(source_bytes=len(payload), source_sha256=sha256(payload).hexdigest())
+
+
+def _exact_axioms(report, names, empty):
+    """Only the six UNSAT declarations depend on the complete checker trio."""
+    trio = sorted(_TRIO)
+    return (report["axioms"] == (trio if _CHECKER in names else [])
+            and report.get("theorem_axioms") == {k: [] if k in empty else trio for k in names})
+
+
 def _replay_kernel(source, names, empty, timeout):
     """Bound the serial worker too, including import checks on a cold start."""
     timeout = min(_KERNEL_CAP, timeout)
@@ -306,16 +337,11 @@ def _replay_kernel(source, names, empty, timeout):
                 worker.kill()
                 worker.join()
     report["peak_rss_mb"] = peak
-    if report["verified"]:
-        deps = report.get("theorem_axioms", {})
-        if (set(deps) != set(names) or any(deps[name] for name in empty)
-                or any(not set(v) <= allowed for v in deps.values())
-                or (allowed and set(deps[_CHECKER]) != _TRIO)):
-            report.update(verified=False, reason="AXIOMS")
+    if report["verified"] and not _exact_axioms(report, names, empty):
+        report.update(verified=False, reason="AXIOMS")
     if report["wall_seconds"] > timeout or report["reason"] == "TIMEOUT":
         report.update(verified=False, reason="TIMEOUT", wall_seconds=time.monotonic() - start)
-        source = source.rstrip() + "\n" + "".join(f"#print axioms {name}\n" for name in names)
-        report.update(source_bytes=len(source.encode()), source_sha256=sha256(source.encode()).hexdigest())
+        report.update(_source_commitment(source, names))
     return report
 
 
@@ -325,6 +351,10 @@ def clearPair (y : Nat → Nat) (e : PairMask) : Bool :=
   Nat.beq (Nat.mod (Nat.shiftRight e.2.2 ((y e.1 - 14) * 23 + (y e.2.1 - 14))) 2) 0
 """
 _SAT_NAMES = ("PairMask", "clearPair", "rootDomains", "rootBans", "answer", "root_sat", "repacking_sat")
+
+
+def _sat_names(block_count):
+    return _SAT_NAMES + tuple(f"block{i}" for i in range(block_count))
 
 
 def _sat_source(encoded, assignment):
@@ -355,7 +385,7 @@ def verify_root_sat_lean435(req, env, encoded, assignment, timeout=30.0):
     if not _valid_root(req, env, encoded) or not verify_repacking_assignment(req, env, assignment):
         return _rejection("INVALID_ASSIGNMENT")
     source = _sat_source(encoded, assignment)
-    names = _SAT_NAMES + tuple(f"block{i}" for i in range(source.count("def block")))
+    names = _sat_names(source.count("def block"))
     report = _replay_kernel(source, names, names, deadline - time.monotonic())
     return dict(report, cnf_sha256=encoded.semantic_digest)
 
@@ -416,6 +446,13 @@ _UNSAT_NAMES = (_CHECKER, "cnf_unsat", "semantic_to_cnf", "repacking_unsat",
                 "support_unsat", *_EMPTY_NAMES, "root_unsat")
 
 
+def _unsat_source(root_encoded, sub_encoded, proof):
+    source, size = rep._lean_refutation(sub_encoded, proof)
+    source += rep._semantic_bridge(sub_encoded)
+    source += _restriction_source(root_encoded, sub_encoded)
+    return source, size
+
+
 def verify_root_unsat_via_restriction_lean435(root, sub, env, root_encoded, sub_encoded, proof,
                                              timeout=30.0):
     """Extend exactly the frozen denial source within the same isolated file."""
@@ -427,9 +464,7 @@ def verify_root_unsat_via_restriction_lean435(root, sub, env, root_encoded, sub_
             or sub_encoded.environment != env or not rep._authentic(sub_encoded)
             or not rep._well_formed(proof, sub_encoded)):
         return _rejection("INVALID_CERTIFICATE")
-    source, size = rep._lean_refutation(sub_encoded, proof)
-    source += rep._semantic_bridge(sub_encoded)
-    source += _restriction_source(root_encoded, sub_encoded)
+    source, size = _unsat_source(root_encoded, sub_encoded, proof)
     report = _replay_kernel(source, _UNSAT_NAMES, _EMPTY_NAMES, deadline - time.monotonic())
     return dict(report, cnf_sha256=root_encoded.semantic_digest, steps=len(proof),
                 proof_bytes=size, proof_sha256=rep.digest(proof))
@@ -622,12 +657,15 @@ def _phase(result, name):
 
 
 def _run_path(root, env, *, blind, sub=None, assignment=None, search_cap=_SEARCH_CAP,
-              kernel_cap=_KERNEL_CAP, root_cap=_ROOT_CAP, max_canon_pool=4096):
+              kernel_cap=_KERNEL_CAP, root_cap=_ROOT_CAP, max_canon_pool=4096,
+              known_obstruction_classes: frozenset[str] = frozenset()):
     start = time.monotonic()
     budget = _Budget(max(0, min(search_cap, _SEARCH_CAP)), start + min(root_cap, _ROOT_CAP))
     pay = budget.pay
     result = dict(outcome="UNKNOWN", reason="INVALID", hard_credit=0, incomplete_comparison=False,
                   support_size=0, deletion_witnesses=0, canonical_sha256=None,
+                  classification_decision="UNKNOWN" if blind else "NOT_APPLICABLE_REPLAY",
+                  classification_compared_classes=0,
                   lrat_steps=0, lrat_bytes=0, lrat_emit_sec=0.0, lean=None,
                   **{name + "_sec": 0.0 for name in _PHASES})
     try:
@@ -646,12 +684,13 @@ def _run_path(root, env, *, blind, sub=None, assignment=None, search_cap=_SEARCH
                     sub = _minimize(root, env, candidate, neighbors, pay)
                     result["deletion_witnesses"] = len(sub.active_stations)
             with _phase(result, "canon"):
-                pay("classification")
-                # A full SAT witness requires no obstruction comparison.
-                if sub is not None:
+                if sub is None:
+                    pay("classification")
+                    result["classification_decision"] = "NOT_APPLICABLE_SAT"
+                else:
                     result["support_size"] = len(sub.active_stations)
-                    code, _ = _canonical(sub, env, min(4096, max_canon_pool), 4096, 128, pay)
-                    result["canonical_sha256"] = rep.digest(code)
+                    result.update(classify_blind_support(sub, env, known_obstruction_classes,
+                                                         max_canon_pool=max_canon_pool, pay=pay))
         with _phase(result, "emit"):
             pay("translate")
             encoded = encode_repacking_to_cnf(root, env)
@@ -697,15 +736,19 @@ def _run_path(root, env, *, blind, sub=None, assignment=None, search_cap=_SEARCH
                   debits=dict(budget.counts))
     if result["total_sec"] >= min(root_cap, _ROOT_CAP):
         result.update(outcome="UNKNOWN", reason="TIMEOUT", hard_credit=0)
+    if blind and not result["hard_credit"]:
+        result["classification_decision"] = "UNKNOWN"
     result["status"] = "VERIFIED" if result["hard_credit"] else result["reason"]
     return result
 
 
 def run_blind_end_to_end_cell(root, env, *, search_cap=10_000, kernel_cap=30.0,
-                              root_cap=60.0, max_canon_pool=4096):
+                              root_cap=60.0, max_canon_pool=4096,
+                              known_obstruction_classes: frozenset[str] = frozenset()):
     """No request metadata or fixture identity is used to pick a candidate."""
     return _run_path(root, env, blind=True, search_cap=search_cap, kernel_cap=kernel_cap,
-                     root_cap=root_cap, max_canon_pool=max_canon_pool)
+                     root_cap=root_cap, max_canon_pool=max_canon_pool,
+                     known_obstruction_classes=known_obstruction_classes)
 
 
 _CONTROL_NAMES = (
@@ -838,14 +881,19 @@ def run_fcc_scale_stress_study(*, quick_subset=False):
     rep._import_closure("Init")
     controls = run_negative_controls()
     rows = []
+    seen_blind_classes = set()
     for cell in FROZEN_STRESS_MATRIX[:2] if quick_subset else FROZEN_STRESS_MATRIX:
         case = build_stress_case(cell)
         encoded = encode_repacking_to_cnf(case.root, case.env)
         row = _metadata(cell, case, encoded)
         row["replay"] = _run_path(case.root, case.env, blind=False,
                                   sub=case.support, assignment=case.assignment)
-        # Only the native request and environment cross this boundary.
-        row["blind"] = run_blind_end_to_end_cell(case.root, case.env)
+        # No planted support or replay result enters the blind baseline.
+        blind = run_blind_end_to_end_cell(
+            case.root, case.env, known_obstruction_classes=frozenset(seen_blind_classes))
+        if blind["status"] == "VERIFIED" and blind["outcome"] == "UNSAT":
+            seen_blind_classes.add(blind["canonical_sha256"])
+        row["blind"] = blind
         rows.append(row)
     finished = started + timedelta(seconds=time.monotonic() - start)
     body = dict(**_settings(), quick_subset=quick_subset, cells=rows, negative_controls=controls,
@@ -873,6 +921,7 @@ def _seconds(value):
 _KERNEL_REASONS = {"OK", "TIMEOUT", "KERNEL", "INFRA", "AXIOMS",
                    "INVALID_CERTIFICATE", "INVALID_ASSIGNMENT"}
 _PATH_KEYS = {"outcome", "reason", "status", "hard_credit", "incomplete_comparison",
+              "classification_decision", "classification_compared_classes",
               "support_size", "deletion_witnesses", "canonical_sha256", "lrat_steps",
               "lrat_emit_sec", "dpll_sweeps", "dpll_units", "dpll_learned_clauses",
               "lrat_bytes", "lean", "total_sec", "search_debits_spent", "debits",
@@ -890,6 +939,7 @@ def _check_kernel(report, row, path):
              and report["verified"] == (report["reason"] == "OK"))
     _require(type(report["source_bytes"]) is int and report["source_bytes"] >= 0)
     _require(_seconds(report["wall_seconds"]) and _seconds(report["peak_rss_mb"]))
+    _require(report["wall_seconds"] <= path["lean_sec"])
     for key in ("source_sha256", "proof_sha256"):
         if key in report:
             _require(_hash(report[key]))
@@ -900,27 +950,89 @@ def _check_kernel(report, row, path):
         _require(report["import_closure_sha256"] == rep._IMPORT_PINS[module])
     if "steps" in report or "proof_bytes" in report:
         _require((report["steps"], report["proof_bytes"]) == (path["lrat_steps"], path["lrat_bytes"]))
-    names = (set(_UNSAT_NAMES) if denial else
-             set(_SAT_NAMES) | {f"block{i}" for i in range((row["m"] + 47) // 48)})
+    names = set(_UNSAT_NAMES if denial else _sat_names((row["m"] + 47) // 48))
     deps = report.get("theorem_axioms", {})
     _require(type(deps) is dict and deps.keys() <= names)
     for axioms in [report["axioms"], *deps.values()]:
         _require(type(axioms) is list and axioms == sorted(set(axioms)) and set(axioms) <= _TRIO)
     if report["verified"]:
-        _require(set(report) == required | optional and deps.keys() == names)
+        _require(set(report) == required | optional)
         _require(report["source_bytes"] > 0 and 0 < report["wall_seconds"] <= _KERNEL_CAP
                  and report["peak_rss_mb"] > 0)
-        _require(report["axioms"] == (sorted(_TRIO) if denial else []))
-        _require(all(not deps[k] for k in (_EMPTY_NAMES if denial else names)))
+        _require(_exact_axioms(report, names, _EMPTY_NAMES if denial else names))
         if denial:
-            _require(set(deps[_CHECKER]) == _TRIO and report["steps"] > 0 and report["proof_bytes"] > 0)
+            _require(report["steps"] > 0 and report["proof_bytes"] > 0)
 
 
-def _check_path(path, row, blind):
+def _check_verified_source(path, case, encoded, blind):
+    """Rebuild deterministic kernel inputs without invoking Lean or trusting a reported support."""
+    report = path["lean"]
+    # Even a forged success on a large clique must stop at the frozen limits.
+    budget = _Budget(_SEARCH_CAP, time.monotonic() + _ROOT_CAP)
+    if blind:
+        candidate, assignment, neighbors = _discover(case.root, case.env, budget.pay)
+        sub = _minimize(case.root, case.env, candidate, neighbors, budget.pay) if candidate else None
+        if sub is not None:
+            code, _ = guarded_canonical_graph(sub, case.env)
+            _require(path["canonical_sha256"] == rep.digest(code))
+    else:
+        sub, assignment = case.support, case.assignment
+    if sub is None:
+        _require(path["support_size"] == 0 and assignment is not None)
+        source = _sat_source(encoded, assignment)
+        names = _sat_names(source.count("def block"))
+    else:
+        _require(path["support_size"] == len(sub.active_stations))
+        support = encode_repacking_to_cnf(sub, case.env)
+        proof = _paid_proof(support, budget)
+        _require(proof and report["proof_sha256"] == rep.digest(proof))
+        source, size = _unsat_source(encoded, support, proof)
+        _require(report["steps"] == len(proof) and report["proof_bytes"] == size)
+        names = _UNSAT_NAMES
+    _require(all(report[k] == v for k, v in _source_commitment(source, names).items()))
+
+
+def _check_verified_debits(path, blind):
+    counts = path["debits"]
+    size = path["support_size"]
+    _require(all(counts.get(k) == 1 for k in ("fallback", "storage", "validation", "verification")))
+    _require(counts.get("translate") == (2 if size else 1))
+    if size:
+        _require(counts.get("lrat") == 1)
+        _require(all(counts.get(k, 0) >= 1 for k in ("dpll_sweep", "learn", "emit_sweep")))
+    if blind:
+        _require(counts.get("graph") == counts.get("classification") == 1
+                 and counts.get("candidate", 0) >= 1)
+        if size:
+            _require(counts.get("minimize", 0) >= 1 and counts.get("canonical_node", 0) >= 1
+                     and counts.get("deletion") == counts.get("witness_check") == size)
+    elif not size:
+        _require(path["search_debits_spent"] == 5)
+
+
+def _check_classification(path, blind, known_classes):
+    digest = path["canonical_sha256"]
+    if digest is not None:
+        _require(blind and path["support_size"] > 0 and not path["incomplete_comparison"]
+                 and _hash(digest) and path["debits"].get("classification") == 1)
+    _require(path["classification_compared_classes"] == (len(known_classes) if digest else 0))
+    if not blind:
+        expected = "NOT_APPLICABLE_REPLAY"
+    elif path["outcome"] == "UNKNOWN":
+        expected = "UNKNOWN"
+    elif path["outcome"] == "SAT":
+        expected = "NOT_APPLICABLE_SAT"
+    else:
+        _require(digest is not None)
+        expected = "KNOWN_OBSTRUCTION_CLASS" if digest in known_classes else "NOVEL_OBSTRUCTION_CLASS"
+    _require(path["classification_decision"] == expected)
+
+
+def _check_path(path, row, blind, known_classes=frozenset()):
     _require(type(path) is dict and path.keys() == _PATH_KEYS)
     for key in ("support_size", "deletion_witnesses", "lrat_steps", "lrat_bytes",
                 "dpll_sweeps", "dpll_units", "dpll_learned_clauses",
-                "hard_credit", "search_debits_spent"):
+                "hard_credit", "search_debits_spent", "classification_compared_classes"):
         _require(type(path[key]) is int and path[key] >= 0)
     _require(path["support_size"] <= row["n"] and path["deletion_witnesses"] <= row["n"])
     _require(all(_seconds(path[key]) for key in path if key.endswith("_sec")))
@@ -941,22 +1053,23 @@ def _check_path(path, row, blind):
     _require(type(path["incomplete_comparison"]) is bool)
     if reason != "TIMEOUT":
         _require(path["incomplete_comparison"] is (reason == "CANONICALIZATION_BUDGET_EXCEEDED"))
-    _require(path["canonical_sha256"] is None or _hash(path["canonical_sha256"]))
     report = path["lean"]
     if report is not None:
         _check_kernel(report, row, path)
         _require(reason in (report["reason"], "TIMEOUT"))
+        if report["verified"]:
+            _check_verified_debits(path, blind)
     if reason == "OK":
         _require(path["status"] == "VERIFIED" and report and report["verified"])
         _require(path["outcome"] == ("UNSAT" if path["support_size"] else "SAT")
                  and path["hard_credit"] == 1 and path["total_sec"] < _ROOT_CAP)
-        if blind and path["support_size"]:
-            _require(path["deletion_witnesses"] == path["support_size"]
-                     and path["canonical_sha256"] is not None)
-        if not blind:
+        if blind:
+            _require(path["deletion_witnesses"] == path["support_size"])
+        else:
             _require(path["support_size"] == row["support_size"])
     else:
         _require(path["status"] == reason and path["outcome"] == "UNKNOWN" and path["hard_credit"] == 0)
+    _check_classification(path, blind, known_classes)
 
 
 def verify_export_sanitization(receipt):
@@ -967,13 +1080,20 @@ def verify_export_sanitization(receipt):
         cells = receipt["cells"]
         _require(type(cells) is list)
         matrix = FROZEN_STRESS_MATRIX[:2] if quick else FROZEN_STRESS_MATRIX
+        seen_blind_classes = set()
         for row, cell in zip(cells, matrix, strict=True):
             case = build_stress_case(cell)
-            metadata = _metadata(cell, case, encode_repacking_to_cnf(case.root, case.env))
+            encoded = encode_repacking_to_cnf(case.root, case.env)
+            metadata = _metadata(cell, case, encoded)
             _require(type(row) is dict and row.keys() == metadata.keys() | {"replay", "blind"})
             _require(canonical_json(metadata) == canonical_json({k: row[k] for k in metadata}))
             for key in ("replay", "blind"):
-                _check_path(row[key], row, key == "blind")
+                path = row[key]
+                _check_path(path, row, key == "blind", seen_blind_classes)
+                if path["lean"] is not None and path["lean"]["verified"]:
+                    _check_verified_source(path, case, encoded, key == "blind")
+            if row["blind"]["outcome"] == "UNSAT":
+                seen_blind_classes.add(row["blind"]["canonical_sha256"])
         controls = receipt["negative_controls"]
         _require(type(controls) is dict and controls.keys() == set(_CONTROL_NAMES))
         for value in controls.values():
@@ -981,12 +1101,16 @@ def verify_export_sanitization(receipt):
         start, finish = (datetime.fromisoformat(receipt[key])
                          for key in ("started_at_utc", "finished_at_utc"))
         _require(start.tzinfo == finish.tzinfo == timezone.utc and finish >= start)
+        elapsed_seconds = (finish - start).total_seconds()
+        serial_seconds = sum(row["replay"]["total_sec"] + row["blind"]["total_sec"] for row in cells)
+        _require(elapsed_seconds >= serial_seconds)
         body = dict(**_settings(), quick_subset=quick, cells=cells, negative_controls=controls,
                     started_at_utc=start.isoformat(timespec="microseconds"),
                     finished_at_utc=finish.isoformat(timespec="microseconds"),
-                    elapsed_seconds=(finish - start).total_seconds(), **_verdicts(cells, controls))
+                    elapsed_seconds=elapsed_seconds, **_verdicts(cells, controls))
         _require(canonical_json(receipt) == canonical_json(dict(body, body_sha256=_body_hash(body))))
-    except (TypeError, KeyError, IndexError, AttributeError, ValueError, OverflowError, RecursionError):
+    except (TypeError, KeyError, IndexError, AttributeError, ValueError, OverflowError, RecursionError,
+            _Exhausted, TimeoutError, CanonicalizationBudgetExceeded):
         raise ValueError("unsafe stress receipt") from None
 
 

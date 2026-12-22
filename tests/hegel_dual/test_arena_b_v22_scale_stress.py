@@ -142,11 +142,33 @@ def test_guarded_parity_and_independent_limits():
     assert stress.guarded_canonical_graph(q, env) == rep._canonical_graph(q, env)
 
 
+def test_blind_classification_matches_relabelled_support_and_prepays_lookup():
+    first = _case("path12")
+    second = _case("path12_high")
+    assert first.support.active_stations != second.support.active_stations
+    budget = stress._Budget(10000, time.monotonic() + 60)
+    novel = stress.classify_blind_support(first.support, first.env, frozenset(), pay=budget.pay)
+    assert novel["classification_decision"] == "NOVEL_OBSTRUCTION_CLASS"
+    assert novel["classification_compared_classes"] == 0
+    known = frozenset({novel["canonical_sha256"]})
+    match = stress.classify_blind_support(second.support, second.env, known, pay=budget.pay)
+    assert match["canonical_sha256"] == novel["canonical_sha256"]
+    assert match["classification_decision"] == "KNOWN_OBSTRUCTION_CLASS"
+    assert match["classification_compared_classes"] == 1
+    assert budget.counts["classification"] == 2
+    assert budget.counts["canonical_node"] > 0
+
+    with pytest.raises(stress.CanonicalizationBudgetExceeded):
+        stress.classify_blind_support(first.support, first.env, known, max_nodes=1, pay=budget.pay)
+    assert budget.counts["classification"] == 2
+
+
 def test_mechanical_dpll_stops_at_cumulative_cap():
     case = _case("clique14")
     path = stress._run_path(case.root, case.env, blind=False, sub=case.support)
     assert path["status"] == "BUDGET_EXHAUSTED"
     assert path["outcome"] == "UNKNOWN" and path["hard_credit"] == 0
+    assert path["classification_decision"] == "NOT_APPLICABLE_REPLAY"
     assert path["search_debits_spent"] == sum(path["debits"].values()) == 10000
     assert path["dpll_units"] > 0 and path["dpll_learned_clauses"] > 0
     assert 0 < path["lrat_emit_sec"] <= path["emit_sec"]
@@ -164,13 +186,24 @@ def test_blind_fallback(limits, reason):
     result = stress.run_blind_end_to_end_cell(case.root, case.env, **limits)
     assert result["reason"] == reason
     assert result["outcome"] == "UNKNOWN" and result["hard_credit"] == 0
+    assert result["classification_decision"] == "UNKNOWN"
+    assert result["classification_compared_classes"] == 0
     assert result["search_debits_spent"] <= limits.get("search_cap", 10000)
     assert result["incomplete_comparison"] == ("max_canon_pool" in limits)
+    if "max_canon_pool" in limits:
+        assert result["canonical_sha256"] is None and "classification" not in result["debits"]
     if "kernel_cap" in limits:
         assert result["support_size"] == result["deletion_witnesses"] == 6
         assert result["lrat_steps"] > 0 and result["canonical_sha256"]
         assert all(result["debits"][k] > 0 for k in
                    ("trial", "minimize", "deletion", "canonical_node", "lrat", "verification"))
+
+
+def test_invalid_blind_root_cannot_claim_a_classification():
+    case = _case("path6")
+    result = stress.run_blind_end_to_end_cell(case.support, case.env)
+    assert result["reason"] == "INVALID" and result["hard_credit"] == 0
+    assert result["classification_decision"] == "UNKNOWN"
 
 
 def test_blind_cannot_spend_above_frozen_cap():
@@ -212,6 +245,8 @@ def test_signed_cli_quick_receipt(signed_quick):
     assert body["sat_full_root_verdict"] == body["known_support_unsat_replay_verdict"] == "PASS"
     assert body["blind_end_to_end_verdict"] == "FAIL"
     assert body["overall_disposition"] == "REPLAY_ONLY_PASS_BLIND_DISCOVERY_FAIL"
+    assert body["elapsed_seconds"] >= sum(
+        row["replay"]["total_sec"] + row["blind"]["total_sec"] for row in body["cells"])
     stress.verify_export_sanitization(signed_quick)
 
 
@@ -225,6 +260,9 @@ def test_real_lean_compact_qualification(signed_quick, capsys):
         result = row["replay"]
         report = result["lean"]
         assert result["status"] == "VERIFIED" and report["verified"]
+        assert result["classification_decision"] == "NOT_APPLICABLE_REPLAY"
+        assert result["classification_compared_classes"] == 0
+        assert result["lean_sec"] >= report["wall_seconds"]
         assert 0 < report["wall_seconds"] <= 30 and report["peak_rss_mb"] > 0
         assert report["source_bytes"] > 0 and report["cnf_sha256"] == row["root_sha256"]
         with capsys.disabled():
@@ -233,12 +271,18 @@ def test_real_lean_compact_qualification(signed_quick, capsys):
     deps = sat["replay"]["lean"]["theorem_axioms"]
     assert "repacking_sat" in deps and all(v == [] for v in deps.values())
     deps = unsat["replay"]["lean"]["theorem_axioms"]
-    for name in (stress._CHECKER, "cnf_unsat", "semantic_to_cnf", "support_unsat", "root_unsat"):
+    for name in (stress._CHECKER, "cnf_unsat", "semantic_to_cnf", "repacking_unsat",
+                 "support_unsat", "root_unsat"):
         assert deps[name] == ["Classical.choice", "Quot.sound", "propext"]
     assert deps["projection_exact"] == deps["root_restricts_to_support"] == []
     assert unsat["support_size"] == 4 and unsat["replay"]["lrat_steps"] > 0
     assert sat["blind"]["outcome"] == "SAT"
+    assert sat["blind"]["classification_decision"] == "NOT_APPLICABLE_SAT"
+    assert sat["blind"]["classification_compared_classes"] == 0
+    assert sat["blind"]["debits"]["classification"] == 1
+    assert sat["blind"]["lean_sec"] >= sat["blind"]["lean"]["wall_seconds"]
     assert unsat["blind"]["incomplete_comparison"] and unsat["blind"]["hard_credit"] == 0
+    assert unsat["blind"]["classification_decision"] == "UNKNOWN"
 
 
 def test_all_negative_controls(signed_quick):
@@ -298,22 +342,142 @@ def test_kernel_rejects_incomplete_projection_independently():
     assert f'"line":{line}' in report["error"]
 
 
+def test_live_gate_rejects_weakened_root_axioms(monkeypatch, signed_quick):
+    report = deepcopy(signed_quick["cells"][1]["replay"]["lean"])
+    report["theorem_axioms"]["root_unsat"] = []
+    monkeypatch.setattr(rep, "_kernel", lambda *args, **kwargs: report)
+    checked = stress._replay_kernel("", stress._UNSAT_NAMES, stress._EMPTY_NAMES, 30.0)
+    assert not checked["verified"] and checked["reason"] == "AXIOMS"
+
+
+def _reject_rehashed(receipt):
+    receipt.pop("body_sha256")
+    receipt["body_sha256"] = sha256(stress.canonical_json(receipt)).hexdigest()
+    with pytest.raises(ValueError, match="unsafe stress receipt"):
+        stress.verify_export_sanitization(receipt)
+
+
+def _compact_blind_pair(monkeypatch, signed_quick, fail_first_blind=False):
+    # Exercise discovery, minimization, classification and proof emission on two
+    # compact relabelings. Substitute only the preflight, controls and kernel.
+    cells = (stress.StressCell("first", 14, 600, "restricted", 12),
+             stress.StressCell("second", 15, 900, "restricted", 12))
+    monkeypatch.setattr(stress, "FROZEN_STRESS_MATRIX", cells)
+    monkeypatch.setattr(rep, "qualify_lean435_lrat_checker", lambda: {"verified": True})
+    monkeypatch.setattr(rep, "_import_closure", lambda module: rep._IMPORT_PINS[module])
+    monkeypatch.setattr(stress, "run_negative_controls", lambda: signed_quick["negative_controls"])
+    results = iter((True, not fail_first_blind, True, True))
+
+    def kernel(source, names, empty, timeout):
+        if not next(results):
+            return stress._rejection("KERNEL")
+        report = deepcopy(signed_quick["cells"][1]["replay"]["lean"])
+        report.update(stress._source_commitment(source, names), wall_seconds=1e-9)
+        return report
+
+    monkeypatch.setattr(stress, "_replay_kernel", kernel)
+    return stress.run_fcc_scale_stress_study(quick_subset=True)
+
+
+@pytest.mark.parametrize("fail_first_blind", [False, True])
+def test_only_verified_blind_classes_carry_forward(monkeypatch, signed_quick, fail_first_blind):
+    receipt = _compact_blind_pair(monkeypatch, signed_quick, fail_first_blind)
+    first, second = (row["blind"] for row in receipt["cells"])
+    assert all(row["opportunity_credit"] == row["novelty_credit"] == 0 for row in receipt["cells"])
+    assert first["canonical_sha256"] == second["canonical_sha256"]
+    assert first["classification_compared_classes"] == 0
+    assert second["classification_compared_classes"] == int(not fail_first_blind)
+    assert second["debits"]["classification"] == 1
+    if fail_first_blind:
+        assert first["classification_decision"] == "UNKNOWN" and first["hard_credit"] == 0
+        assert second["classification_decision"] == "NOVEL_OBSTRUCTION_CLASS"
+        return
+    assert first["classification_decision"] == "NOVEL_OBSTRUCTION_CLASS"
+    assert second["classification_decision"] == "KNOWN_OBSTRUCTION_CLASS"
+
+
+def test_rejects_inconsistent_blind_class_history(monkeypatch, signed_quick):
+    receipt = _compact_blind_pair(monkeypatch, signed_quick)
+    for change in (dict(classification_decision="NOVEL_OBSTRUCTION_CLASS"),
+                   dict(classification_compared_classes=0),
+                   dict(classification_decision="NOVEL_OBSTRUCTION_CLASS", canonical_sha256="0"*64)):
+        changed = deepcopy(receipt)
+        changed["cells"][1]["blind"].update(change)
+        _reject_rehashed(changed)
+
+
+def test_rejects_missing_blind_unsat_debits(monkeypatch, signed_quick):
+    receipt = _compact_blind_pair(monkeypatch, signed_quick)
+    for operation in ("minimize", "deletion", "witness_check", "canonical_node", "lrat"):
+        changed = deepcopy(receipt)
+        path = changed["cells"][1]["blind"]
+        path["search_debits_spent"] -= path["debits"].pop(operation)
+        _reject_rehashed(changed)
+
+
+def test_rejects_zero_elapsed_even_with_matching_timestamps(signed_quick):
+    changed = deepcopy(signed_quick)
+    changed.update(elapsed_seconds=0.0, finished_at_utc=changed["started_at_utc"])
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("index,key", [(0, "replay"), (1, "replay"), (0, "blind")])
+def test_rejects_zero_lean_phase_with_positive_kernel_time(signed_quick, index, key):
+    changed = deepcopy(signed_quick)
+    path = changed["cells"][index][key]
+    assert path["lean"]["wall_seconds"] > 0
+    path["lean_sec"] = 0.0
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("index,key,operation", [
+    (0, "replay", "verification"), (0, "replay", "translate"),
+    (1, "replay", "lrat"), (1, "replay", "emit_sweep"),
+    (0, "blind", "graph"), (0, "blind", "candidate"), (0, "blind", "classification"),
+])
+def test_rejects_missing_mandatory_debits_even_when_total_matches(signed_quick, index, key, operation):
+    changed = deepcopy(signed_quick)
+    path = changed["cells"][index][key]
+    path["search_debits_spent"] -= path["debits"][operation]
+    path["debits"][operation] = 0
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("index,key", [(0, "replay"), (1, "replay"), (0, "blind"), (1, "blind")])
+@pytest.mark.parametrize("field,value", [("source_bytes", 1), ("source_sha256", "0"*64)],
+                         ids=["one-byte", "arbitrary-digest"])
+def test_rejects_false_source_commitments(monkeypatch, signed_quick, index, key, field, value):
+    changed = (_compact_blind_pair(monkeypatch, signed_quick) if (index, key) == (1, "blind")
+               else deepcopy(signed_quick))
+    changed["cells"][index][key]["lean"][field] = value
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("name", [
+    stress._CHECKER, "cnf_unsat", "semantic_to_cnf", "repacking_unsat", "support_unsat", "root_unsat",
+])
+def test_rejects_stripped_unsat_axioms(signed_quick, name):
+    changed = deepcopy(signed_quick)
+    changed["cells"][1]["replay"]["lean"]["theorem_axioms"][name] = []
+    _reject_rehashed(changed)
+
+
 def test_export_rejects_even_rehashed_tampering(signed_quick):
     for mutate in (
         lambda body: body.update(raw_table="not permitted"),
         lambda body: body.update(overall_disposition="ALL_THREE_PATHS_PASS"),
         lambda body: body["cells"][1].update(C=8400),
         lambda body: body["cells"][1]["blind"].update(hard_credit=1),
+        lambda body: body["cells"][0]["replay"].update(classification_decision="UNKNOWN"),
+        lambda body: body["cells"][0]["blind"].update(classification_decision="KNOWN_OBSTRUCTION_CLASS"),
+        lambda body: body["cells"][1]["blind"].update(classification_decision="NOVEL_OBSTRUCTION_CLASS"),
         lambda body: body["cells"][0]["replay"]["lean"].update(host_path="/private"),
         lambda body: body["cells"][0]["replay"]["lean"]["theorem_axioms"].update(
             repacking_sat=["Classical.choice"]),
     ):
         changed = deepcopy(signed_quick)
-        changed.pop("body_sha256")
         mutate(changed)
-        changed["body_sha256"] = sha256(stress.canonical_json(changed)).hexdigest()
-        with pytest.raises(ValueError):
-            stress.verify_export_sanitization(changed)
+        _reject_rehashed(changed)
 
 
 def test_key_reader_refuses_links_wrong_size_and_custody(tmp_path):
