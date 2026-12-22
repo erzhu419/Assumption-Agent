@@ -214,3 +214,94 @@ def test_flat_memory_resume_requires_checkpoint_bank(tmp_path, monkeypatch, stag
         train_rivals.main(argv)
     with pytest.raises(ValueError, match=error):
         training.load_checkpoint(checkpoint, model, *optim, manifest_digest=digest)
+
+
+def test_replay_limit_override_requires_resume_and_records_provenance(tmp_path, monkeypatch):
+    base_argv = ["--allow-uninitialized-rloo", "--ckpt-dir", str(tmp_path), "--groups-per-rank", "1",
+                 "--updates", "2", "--eval-steps", "", "--save-steps", "1",
+                 "--max-replay-logprob-diff", ".25"]
+    with pytest.raises(SystemExit):
+        train_rloo._parse_args([*base_argv, "--allow-replay-limit-override"])
+
+    manifest = build_release_manifest(0, 1, 0, 0)
+    model = _tiny_model()
+    monkeypatch.setattr(model.model, "save_pretrained", lambda *a, **kw: None, raising=False)
+    monkeypatch.setattr(torch, "multinomial", lambda *a, **kw: torch.tensor([[0]]))
+    args1 = train_rloo._parse_args([*base_argv, "--updates", "1"])
+    train_rloo.fit_rloo(model, manifest, args1)
+    ckpt = tmp_path / "latest.pt"
+    assert ckpt.is_file()
+
+    # Without the opt-in flag, changing --max-replay-logprob-diff still fails.
+    args_strict = train_rloo._parse_args([
+        "--allow-uninitialized-rloo", "--ckpt-dir", str(tmp_path), "--groups-per-rank", "1",
+        "--updates", "1", "--eval-steps", "", "--save-steps", "1",
+        "--resume-from", str(ckpt), "--max-replay-logprob-diff", "1.0",
+    ])
+    with pytest.raises(ValueError, match="RLOO configuration differs"):
+        train_rloo.fit_rloo(_tiny_model(), manifest, args_strict)
+
+    # Even with the opt-in flag, changing another hyperparameter (lr) still fails.
+    args_bad_lr = train_rloo._parse_args([
+        "--allow-uninitialized-rloo", "--ckpt-dir", str(tmp_path), "--groups-per-rank", "1",
+        "--updates", "1", "--eval-steps", "", "--save-steps", "1", "--lr", "2e-5",
+        "--resume-from", str(ckpt), "--max-replay-logprob-diff", "1.0",
+        "--allow-replay-limit-override",
+    ])
+    with pytest.raises(ValueError, match="RLOO configuration differs"):
+        train_rloo.fit_rloo(_tiny_model(), manifest, args_bad_lr)
+
+    # With the opt-in flag and identical hyperparameters, resume succeeds, completes the remaining
+    # step, records override provenance, and preserves that provenance across a subsequent resume.
+    model2 = _tiny_model()
+    monkeypatch.setattr(model2.model, "save_pretrained", lambda *a, **kw: None, raising=False)
+    args_two = train_rloo._parse_args([*base_argv, "--updates", "2"])
+    # Simulate a 2-step run that saves at step 1 and aborts at step 2 with drift 0.30 > 0.25.
+    gaps = iter([0.04, 0.30])
+    real_gather = training.gather
+
+    def gather_abort(value):
+        if isinstance(value, tuple) and len(value) == 4:
+            return [(*value[:3], next(gaps))]
+        return real_gather(value)
+
+    monkeypatch.setattr(training, "gather", gather_abort)
+    with pytest.raises(FloatingPointError, match="drift 0.3"):
+        train_rloo.fit_rloo(model2, manifest, args_two)
+    ckpt2 = tmp_path / "latest.pt"
+    assert torch.load(ckpt2, weights_only=True)["global_step"] == 1
+
+    # Resume from step 1 with relaxed limit 1.0 + opt-in flag, allowing step 2 (drift 0.30) to finish.
+    monkeypatch.setattr(training, "gather",
+                        lambda v: [(*v[:3], 0.30)] if isinstance(v, tuple) and len(v) == 4 else real_gather(v))
+    model3 = _tiny_model()
+    monkeypatch.setattr(model3.model, "save_pretrained", lambda *a, **kw: None, raising=False)
+    args3 = train_rloo._parse_args([
+        "--allow-uninitialized-rloo", "--ckpt-dir", str(tmp_path / "run3"), "--groups-per-rank", "1",
+        "--updates", "2", "--eval-steps", "", "--save-steps", "1",
+        "--resume-from", str(ckpt2), "--max-replay-logprob-diff", "1.0",
+        "--allow-replay-limit-override",
+    ])
+    summary = train_rloo.fit_rloo(model3, manifest, args3)
+    assert summary["steps"] == 2
+    assert summary["config"]["max_replay_logprob_diff"] == 1.0
+    assert summary["config"]["replay_limit_overrides"] == [
+        {"at_step": 1, "from_limit": 0.25, "to_limit": 1.0}
+    ]
+    assert summary["history"][1]["max_abs_sampling_replay_logprob_diff"] == 0.30
+    assert summary["history"][1]["replay_drift_warning"] is True
+
+    # A subsequent resume from the step-2 checkpoint without changing the limit preserves provenance.
+    ckpt3 = tmp_path / "run3/latest.pt"
+    model4 = _tiny_model()
+    monkeypatch.setattr(model4.model, "save_pretrained", lambda *a, **kw: None, raising=False)
+    args4 = train_rloo._parse_args([
+        "--allow-uninitialized-rloo", "--ckpt-dir", str(tmp_path / "run4"), "--groups-per-rank", "1",
+        "--updates", "2", "--eval-steps", "", "--save-steps", "1",
+        "--resume-from", str(ckpt3), "--max-replay-logprob-diff", "1.0",
+    ])
+    summary4 = train_rloo.fit_rloo(model4, manifest, args4)
+    assert summary4["config"]["replay_limit_overrides"] == [
+        {"at_step": 1, "from_limit": 0.25, "to_limit": 1.0}
+    ]
+

@@ -211,8 +211,19 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
         with training.sync_errors():
             saved_config = dict(max_replay_logprob_diff=MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
             saved_config.update(state["extra"]["config"])
+            overrides = list(saved_config.pop("replay_limit_overrides", ()))
+            if (getattr(args, "allow_replay_limit_override", False)
+                    and saved_config.get("max_replay_logprob_diff") != config["max_replay_logprob_diff"]):
+                overrides.append(dict(
+                    at_step=state["global_step"],
+                    from_limit=saved_config["max_replay_logprob_diff"],
+                    to_limit=config["max_replay_logprob_diff"],
+                ))
+                saved_config["max_replay_logprob_diff"] = config["max_replay_logprob_diff"]
             if saved_config != config:
                 raise ValueError("RLOO configuration differs from the checkpoint")
+            if overrides:
+                config["replay_limit_overrides"] = overrides
             step, cursor = state["global_step"], state["dataset_cursor"]
             global_groups = groups * training.world_size()
             if (step > args.updates or cursor != step * global_groups
@@ -307,6 +318,8 @@ def _add_rloo_args(parser):
     parser.add_argument("--max-replay-logprob-diff", type=float,
                         default=MAX_SAMPLING_REPLAY_LOGPROB_DIFF,
                         help="Reject RLOO training updates at or above this sampling/replay gap")
+    parser.add_argument("--allow-replay-limit-override", action="store_true",
+                        help="Permit changing --max-replay-logprob-diff when resuming from a checkpoint")
     parser.add_argument("--max-turns", type=int, default=12)
     parser.add_argument("--max-new-tokens", type=int, default=384)
     parser.add_argument("--eval-steps", default="0,16,32,64,128", help="Empty disables DEV selection")
@@ -321,7 +334,8 @@ def _validate_rloo_args(parser, args):
             or args.dual_step_size < 0 or not 0 <= args.kl_coef < math.inf
             or not 0 < args.max_replay_logprob_diff < math.inf
             or args.save_steps < 0 or (args.groups_per_rank is not None and args.groups_per_rank < 1)
-            or any(step < 0 for step in args.eval_steps)):
+            or any(step < 0 for step in args.eval_steps)
+            or (args.allow_replay_limit_override and not args.resume_from)):
         parser.error("Invalid training or sampling settings")
 
 
