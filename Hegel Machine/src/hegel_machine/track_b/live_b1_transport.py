@@ -820,11 +820,19 @@ class _BodyCapture:
     buffered: tuple | None = None
     on_complete: object = None
     captured: bytearray = field(default_factory=bytearray)
+    total_bytes: int = 0
+    bypassed_cache: bool = False
+    capture_overflow: bool = False
+    read_error: bool = False
     read_started: bool = False
-    capture_failed: bool = False
     capturing: bool = False
     stream_open: bool = False
     stream_eof: bool = False
+    eof_seen: bool = False
+    complete: bool = False
+    delivered: bool = False
+    may_have_relative: bool = False
+    _scan_tail: bytes = b""
 
     @contextmanager
     def reading(self, *, start=True):
@@ -834,71 +842,156 @@ class _BodyCapture:
         try:
             yield
         except BaseException:
-            self.read_started = self.capture_failed = True
+            self.read_started = self.read_error = True
             raise
         finally:
             self.capturing = False
 
     def append(self, chunk):
-        if not isinstance(chunk, (bytes, bytearray)) or len(self.captured) + len(chunk) > _JSON_CAPTURE_LIMIT:
-            self.capture_failed = True
-        elif not self.capture_failed:
+        if not isinstance(chunk, (bytes, bytearray)):
+            self.read_error = True
+            return
+        self.total_bytes += len(chunk)
+        if self.complete and chunk:
+            # A decoder that emits more bytes after declaring completion
+            # invalidates the earlier snapshot.
+            self.read_error = True
+            return
+        # Scan across the join without copying a potentially unbounded chunk.
+        if not self.may_have_relative:
+            join = self._scan_tail + chunk[:32]
+            self.may_have_relative = _may_have_relative_deadline(chunk) or _may_have_relative_deadline(join)
+            self._scan_tail = bytes(chunk[-32:]) if len(chunk) >= 32 else join[-32:]
+        if self.total_bytes > _JSON_CAPTURE_LIMIT:
+            self.capture_overflow = True
+            self.captured.clear()
+        elif not self.read_error:
             self.captured.extend(chunk)
+
+    @staticmethod
+    def decoder_pending(raw):
+        # A bounded decompression can exhaust the wire length and empty
+        # _decoded_buffer while the decoder still owns compressed input.
+        return bool(getattr(raw, "_decoded_buffer", None)
+                    or getattr(getattr(raw, "_decoder", None), "has_unconsumed_tail", False))
+
+    def chunked_unfinished(self, raw):
+        if (getattr(raw, "chunked", False) and not self.stream_eof
+                and getattr(raw, "chunk_left", None) != 0):
+            # read/read1 can delegate all chunk framing to http.client.
+            fp = getattr(raw, "_fp", None)
+            closed = getattr(fp, "isclosed", None)
+            return not (self.eof_seen and ((callable(closed) and closed())
+                        or getattr(fp, "chunk_left", None) == 0 or getattr(raw, "closed", False)))
+        return False
+
+    def delivery_complete(self):
+        raw = getattr(self.response, "raw", None)
+        if getattr(raw, "length_remaining", None) or self.decoder_pending(raw):
+            return False
+        if getattr(raw, "length_remaining", None) == 0 and not getattr(raw, "chunked", False):
+            return True
+        return self.eof_seen and not self.chunked_unfinished(raw)
 
     def unfinished(self):
         raw = getattr(self.response, "raw", None)
-        chunked = bool(getattr(raw, "chunked", False) and not self.stream_eof
-                       and getattr(raw, "chunk_left", None) != 0)
-        return bool(self.stream_open or chunked
-                    or getattr(raw, "length_remaining", None)
-                    or getattr(raw, "_decoded_buffer", None))
+        if ((self.stream_open and not self.delivery_complete())
+                or getattr(raw, "length_remaining", None) or self.decoder_pending(raw)):
+            return True
+        return self.chunked_unfinished(raw)
 
     def finish(self):
-        if self.unfinished():
-            self.capture_failed = True
-        if not self.capture_failed and self.buffered is None:
+        if self.complete or self.read_error or self.unfinished():
+            return
+        self.complete = True
+        if not self.capture_overflow:
             self.buffered = bytes(self.captured), getattr(self.response, "encoding", None)
             self.captured.clear()
-            if self.on_complete is not None:
-                self.on_complete(self.response, self.buffered)
+        self.notify_delivered()
 
-    def chunks(self, iterator):
+    def notify_delivered(self):
+        if not self.delivered:
+            self.delivered = True
+            if self.on_complete is not None:
+                self.on_complete(self.response, self.buffered, self.may_have_relative)
+
+    def chunks(self, iterator, *, allow_eof):
         # Release the guard between yields so a caller can switch accessors.
+        raw = getattr(self.response, "raw", None)
+        closed_on_delivery = False
         self.stream_open = True
         while True:
             with self.reading():
+                was_closed = getattr(raw, "closed", False)
                 try:
                     chunk = next(iterator)
                 except StopIteration:
                     self.stream_open = False
-                    self.stream_eof = True
+                    self.stream_eof = allow_eof and (not was_closed or closed_on_delivery)
+                else:
+                    # urllib3 can close on a short final read. Distinguish
+                    # that from a local close while the caller holds a chunk.
+                    if not was_closed and allow_eof and getattr(raw, "closed", False):
+                        closed_on_delivery = True
+                        self.eof_seen = True
+                    self.append(chunk)
+            if not self.stream_open:
+                if self.stream_eof:
                     self.finish()
-                    return
-                self.append(chunk)
+                return
+            if self.delivery_complete():
+                self.finish()
             yield chunk
 
     def access(self, name, operation, args, kwargs):
-        if self.capturing or self.buffered is not None:
+        if self.capturing:
+            return operation(*args, **kwargs)
+        if name != "iter_content" or self.total_bytes:
+            self.bypassed_cache = True
+        if self.complete:
             return operation(*args, **kwargs)
         if name == "iter_content" and (args[1] if len(args) > 1 else kwargs.get("decode_unicode")):
             # Capture bytes at raw.stream, before Requests converts to text.
             return operation(*args, **kwargs)
+        amount = args[0] if args else kwargs.get("amt", kwargs.get("size", kwargs.get("chunk_size")))
         if name in ("iter_content", "stream", "read_chunked"):
             # A custom iterator factory may itself call another accessor.
+            # stream(0) stops immediately without looking for remote EOF.
             with self.reading(start=False):
-                return self.chunks(iter(operation(*args, **kwargs)))
+                return self.chunks(iter(operation(*args, **kwargs)), allow_eof=amount != 0)
         with self.reading():
+            raw = getattr(self.response, "raw", None)
+            was_closed = getattr(raw, "closed", False)
             data = operation(*args, **kwargs)
             self.append(data)
-            amount = args[0] if args else kwargs.get("amt", kwargs.get("size"))
-            if ((name == "read" and (amount is None or amount < 0)) or (not data and amount != 0)
-                    or (getattr(self.response.raw, "length_remaining", None) == 0 and not self.unfinished())):
-                self.finish()
-            return data
+            closed_on_read = not was_closed and amount != 0 and getattr(raw, "closed", False)
+        if (closed_on_read
+                or (not was_closed and ((name == "read" and (amount is None or amount < 0))
+                                        or (amount != 0 and data == b"")))):
+            self.eof_seen = True
+        if self.delivery_complete():
+            self.finish()
+        return data
 
     def clear(self):
         self.captured.clear()
+        self._scan_tail = b""
         self.response = self.buffered = self.on_complete = None
+
+
+def _complete_local_body(response, capture):
+    """Use a Requests cache only when it covers every decoded byte from the start."""
+    if capture is None:
+        return _buffered_body(response)
+    if not capture.complete or capture.read_error or capture.unfinished():
+        return None
+    if capture.buffered is not None:
+        return capture.buffered
+    if not capture.bypassed_cache:
+        local = _buffered_body(response)
+        if local is not None and len(local[0]) == capture.total_bytes:
+            return local
+    return None
 
 
 @dataclass(repr=False)
@@ -921,9 +1014,8 @@ class _StopEvidence:
         if reply is None:
             local = _buffered_body(response)
             reply = self.observed[id(response)] = _StopReply(
-                response, local, placeholder=local is not None and getattr(response, "raw", False) is None)
-        if reply.buffered is None:
-            reply.buffered = _buffered_body(response)
+                response, local, complete=local is not None,
+                placeholder=local is not None and getattr(response, "raw", False) is None)
         return reply
 
     def decoded(self, envelope):
@@ -939,19 +1031,17 @@ class _StopEvidence:
     def resolve(self, result, *, returned, exc=None):
         # The watchdog is disarmed. Only inspect already completed local bytes.
         for reply in self.observed.values():
+            if reply.read_started and (not reply.complete or reply.read_error or reply.unfinished()):
+                self.invalid = True
+                continue
             if reply.decoded:
                 continue
-            local = reply.buffered or _buffered_body(reply.response)
+            local = _complete_local_body(reply.response, reply)
             raw = getattr(reply.response, "raw", None)
-            if local is None and reply.read_started:
-                if reply.capture_failed or reply.unfinished():
-                    self.invalid = True
-                    continue
-                local = bytes(reply.captured), getattr(reply.response, "encoding", None)
             if local is None:
                 # Consumption outside the guarded accessors leaves no usable
                 # evidence. A wholly unread reply does not justify another read.
-                if getattr(reply.response, "_content_consumed", False):
+                if reply.read_started or getattr(reply.response, "_content_consumed", False):
                     self.invalid = True
                 with suppress(AttributeError, OSError, TypeError, ValueError, NotImplementedError):
                     if raw.tell() > 0:
@@ -1039,13 +1129,13 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
     pending_restores = []
     completion = on_opening if on_opening is not None else (on_observe if on_response is None else None)
 
-    def capture_method(target, name, capture):
+    def capture_method(target, name, access):
         operation = getattr(target, name, None)
         if not callable(operation):
             return
 
         def wrapped(*args, **kwargs):
-            return capture.access(name, operation, args, kwargs)
+            return access(name, operation, args, kwargs)
 
         # A read-only raw object may still be covered by iter_content.
         with suppress(AttributeError, TypeError):
@@ -1054,34 +1144,45 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
     def capture_stream(response, reply):
         if id(response) in captures or _buffered_body(response) is not None:
             return
-        capture = reply or _BodyCapture(response, on_complete=completion)
-        captures[id(response)] = capture
-        capture_method(response, "iter_content", capture)
+        # Install hooks now, but distinguish a cache supplied before the first
+        # read from one populated after the wrapper has consumed a prefix.
+        captures[id(response)] = reply
+
+        def access(name, operation, args, kwargs):
+            capture = captures[id(response)]
+            if capture is None:
+                capture = captures[id(response)] = _BodyCapture(response, on_complete=completion)
+                if completion is not None:
+                    completion(response, capture=capture)
+            return capture.access(name, operation, args, kwargs)
+
+        capture_method(response, "iter_content", access)
         raw = getattr(response, "raw", None)
         if raw is not None:
-            raw_captures[id(raw)] = capture
+            raw_captures[id(raw)] = access
             for name in ("stream", "read", "read1", "read_chunked"):
                 # The class guards below already wrap urllib3's implementations.
                 if (not isinstance(raw, response_type)
                         or inspect.getattr_static(raw, name, None) is not getattr(response_type, name, None)):
-                    capture_method(raw, name, capture)
+                    capture_method(raw, name, access)
 
     def guard_capture(name, operation):
         def guarded(raw, *args, **kwargs):
-            capture = raw_captures.get(id(raw))
-            if capture is None or threading.current_thread() is not owner:
+            access = raw_captures.get(id(raw))
+            if access is None or threading.current_thread() is not owner:
                 return operation(raw, *args, **kwargs)
-            return capture.access(name, operation.__get__(raw), args, kwargs)
+            return access(name, operation.__get__(raw), args, kwargs)
         return guarded
 
     def observe(response):
         if response.status_code == 200:
-            if on_opening is not None:
-                on_opening(response)
-            if on_observe is not None:
-                on_observe(response)
+            if captures.get(id(response)) is None:
+                if on_opening is not None:
+                    on_opening(response)
+                if on_observe is not None:
+                    on_observe(response)
             reply = stop_evidence.observe(response) if stop_evidence is not None else None
-            if reply is not None or completion is not None:
+            if strict_json or completion is not None:
                 capture_stream(response, reply)
         elif on_opening is not None and unresolved_status(response.status_code):
             on_opening(None)
@@ -1164,15 +1265,15 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                         reply = stop_evidence.observe(response)
                     try:
                         capture = reply or captures.get(id(response))
-                        local = (capture and capture.buffered) or _buffered_body(response)
+                        local = _complete_local_body(response, capture)
                         if local is None and inspect.getattr_static(response, "content", None) is not None:
                             _ = response.content
-                            local = (capture and capture.buffered) or _buffered_body(response)
+                            capture = reply or captures.get(id(response))
+                            local = _complete_local_body(response, capture)
                         if local is not None:
-                            if reply is not None:
-                                reply.buffered = local
                             decoded = _decode_opening_json(*local)
                         else:
+                            require(capture is None, "incomplete B1 JSON response")
                             decoded = original_json(**{**json_kwargs, "parse_float": Decimal,
                                                        "parse_constant": _reject_json_constant,
                                                        "object_pairs_hook": _unique})
@@ -1199,7 +1300,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             finally:
                 pending_restores.clear()
                 for capture in captures.values():
-                    capture.clear()
+                    if capture is not None:
+                        capture.clear()
                 captures.clear()
                 raw_captures.clear()
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous)
@@ -2132,13 +2234,21 @@ def _timer_expired(remaining):
 
 @_exact_decimal
 def _elapsed_upper(start, end):
-    """Charge half a binary64 spacing at each distinct inspection endpoint."""
+    """Charge both binary64 conversion roundings at each distinct inspection endpoint."""
     start_f, end_f = float(start), float(end)
     dt = Decimal.from_float(end_f) - Decimal.from_float(start_f)
     if end_f == start_f:
         return dt
-    quant = (Decimal.from_float(math.ulp(start_f)) + Decimal.from_float(math.ulp(end_f))) / 2
-    return dt + quant
+
+    def endpoint_error(value):
+        # CPython can round integer nanoseconds before dividing by 1e9.
+        # Round outwards when locating the nanosecond spacing at a power of two.
+        ns_upper = math.nextafter(abs(value), math.inf) * 1_000_000_000.
+        require(math.isfinite(ns_upper), "invalid B1 inspection clock")
+        return (Decimal.from_float(math.ulp(value)) / 2
+                + Decimal.from_float(math.ulp(ns_upper)) / 2_000_000_000)
+
+    return dt + endpoint_error(start_f) + endpoint_error(end_f)
 
 
 def _cleanup_observation(adapter, window, at, *, anchor=None, utc=None, initial=False, pending=False):
@@ -2359,37 +2469,53 @@ def _guard_cleanup(adapter, window, inferred):
     return initial, limit
 
 
-def _may_have_relative_deadline(local):
+def _may_have_relative_deadline(data):
     # A JSON escape can hide part of a field name. Avoid extra clock reads
     # for bodies that cannot contain a relative lifetime.
-    return b'"deadline_remaining_s"' in local[0] or b"\\u" in local[0]
+    return b'"deadline_remaining_s"' in data or b"\\u" in data
 
 
 def _stamp_receipt(adapter, kind):
     """Keep each successful clock reading even if the other fails or the SDK unwinds."""
-    mono = stamp = fault = None
+    state = [None, None, None]  # Monotonic, UTC, acquisition fault. Survives interrupted publication.
+    setattr(adapter, f"_{kind}_receipt_state", state)
+    mono = stamp = None
     try:
         try:
             value = adapter.clock()
             require(finite(value), "invalid receipt clock")
-            mono = value
+            state[0] = mono = value
         except _WatchdogTimeout as exc:
-            fault = exc
+            state[2] = exc
             raise
         except (Exception, KeyboardInterrupt) as exc:
-            fault = exc
+            state[2] = exc
         try:
-            stamp = _utc(adapter.utc_now()).isoformat()
+            state[1] = stamp = _utc(adapter.utc_now()).isoformat()
         except _WatchdogTimeout as exc:
-            fault = exc
+            state[2] = exc
             raise
         except (Exception, KeyboardInterrupt) as exc:
-            if fault is None or isinstance(exc, KeyboardInterrupt):
-                fault = exc
+            if state[2] is None or isinstance(exc, KeyboardInterrupt):
+                state[2] = exc
     finally:
         setattr(adapter, f"_last_{kind}_received", (mono, stamp))
+
+
+def _finalize_receipt(adapter, kind):
+    """Publish any interrupted receipt after disarm, without taking a later sample."""
+    state = getattr(adapter, f"_{kind}_receipt_state", None)
+    if state is None:
+        return
+    mono, stamp, fault = state
+    if getattr(adapter, f"_last_{kind}_received", None) is None:
+        setattr(adapter, f"_last_{kind}_received", (mono, stamp))
+    if getattr(adapter, f"_{kind}_clock_error", None) is None:
+        if fault is None and (mono is None or stamp is None):
+            fault = _WatchdogTimeout("B1 SDK watchdog")
         if fault is not None:
             setattr(adapter, f"_{kind}_clock_error", _event(fault, "close", None)["diagnostic"])
+    setattr(adapter, f"_{kind}_receipt_state", None)
 
 
 class LiveB1ChamberAdapter:
@@ -2632,14 +2758,27 @@ class LiveB1ChamberAdapter:
         raise failure
 
     def account_snapshot(self):
-        self._last_account_received = self._account_clock_error = None
+        self._account_receipt_state = self._last_account_received = self._account_clock_error = None
+        streams = {}
 
-        def observe(response, local=None):
-            local = local or _buffered_body(response)
-            if self._last_account_received is None and local is not None and _may_have_relative_deadline(local):
+        def observe(response, local=None, may_have_relative=False, *, capture=None):
+            if capture is not None:
+                streams[id(response)] = capture
+                return
+            local = local or _complete_local_body(response, streams.get(id(response)))
+            if self._account_receipt_state is None and (
+                    may_have_relative or (local is not None and _may_have_relative_deadline(local[0]))):
                 _stamp_receipt(self, "account")
 
-        account = self.call(self._lab.get_account, on_observe=observe)
+        try:
+            account = self.call(self._lab.get_account, on_observe=observe)
+        finally:
+            _finalize_receipt(self, "account")
+        for stream in streams.values():
+            if stream.read_started:
+                require(stream.delivered and not stream.read_error
+                        and (not stream.may_have_relative or self._last_account_received is not None),
+                        "incomplete B1 account response")
         require(type(account) is dict, "invalid provider account")
         sessions, experiments = account.get("sessions"), account.get("experiments")
         require(type(sessions) is list and type(experiments) is list, "invalid provider activity")
@@ -2671,7 +2810,7 @@ class LiveB1ChamberAdapter:
     def open_session(self, chamber_id, config, duration):
         self._opening_watchdog_fired = False
         self._last_opening_timing, self._last_opening_identity = {}, {}
-        self._last_opening_received = self._opening_clock_error = None
+        self._opening_receipt_state = self._last_opening_received = self._opening_clock_error = None
         require(type(duration) is int and (chamber_id, config, duration) == (CHAMBER_ID, CONFIG, B1_GROSS_CAP),
                 "only the exact B1 booking is permitted")
         require(not self._opened and math.isfinite(self.deadline_ts), "missing or consumed B1 window")
@@ -2680,14 +2819,12 @@ class LiveB1ChamberAdapter:
         original = api.make_request
         requested = False
         opening_unresolved = opening_pending = capture_started = False
-        opening_response = buffered = None
-        receipt_attempted = False
+        opening_response = opening_capture = buffered = None
 
         def stamp_body(local):
-            nonlocal receipt_attempted
-            if receipt_attempted or (local is not None and not _may_have_relative_deadline(local)):
+            if self._opening_receipt_state is not None or (
+                    local is not None and not _may_have_relative_deadline(local[0])):
                 return
-            receipt_attempted = True
             _stamp_receipt(self, "opening")
 
         def on_pending(pending):
@@ -2696,16 +2833,29 @@ class LiveB1ChamberAdapter:
             nonlocal opening_pending
             opening_pending = pending
 
-        def on_opening(response, local=None):
-            nonlocal opening_unresolved, opening_response, buffered
+        def on_opening(response, local=None, may_have_relative=False, *, capture=None):
+            nonlocal opening_unresolved, opening_response, opening_capture, buffered
             opening_unresolved = True
             if response is None:
                 return
-            opening_response = response
+            if response is not opening_response:
+                opening_response, opening_capture, buffered = response, None, None
+            if capture is not None:
+                opening_capture = capture
+                return
             if buffered is None:
-                buffered = local or _buffered_body(response)
-                if buffered is not None:
+                buffered = local or _complete_local_body(response, opening_capture)
+                if buffered is not None or may_have_relative:
                     stamp_body(buffered)
+
+        def local_body(response):
+            if response is not opening_response:
+                return _complete_local_body(response, None)
+            if opening_capture is not None and (
+                    not opening_capture.delivered or opening_capture.read_error
+                    or (opening_capture.may_have_relative and self._opening_receipt_state is None)):
+                return None
+            return buffered or _complete_local_body(response, opening_capture)
 
         def project(body):
             payload = body.get("session") if type(body) is dict else None
@@ -2729,17 +2879,21 @@ class LiveB1ChamberAdapter:
                 return response
             # A synthetic SDK reply can supply its own JSON method. Whenever
             # local bytes exist, only their strict decode can supply evidence.
-            local = (buffered if opening_response is response else None) or _buffered_body(response)
+            local = local_body(response)
+            if opening_capture is not None and (response is not opening_response
+                                                or (local is None and opening_capture.read_started)):
+                return response
             custom_json = "json" in getattr(response, "__dict__", {})
             if local is None and not custom_json and inspect.getattr_static(response, "content", None) is not None:
                 # Requests' content property consumes a stream on first access.
                 _ = response.content
-                local = _buffered_body(response)
-            if local is None or custom_json:
+                local = local_body(response)
+            if custom_json or (local is None and opening_capture is None):
                 body = response.json()
-                if local is None:
-                    local = _buffered_body(response)
-            if status == 200:
+                local = local or local_body(response)
+            if local is None and opening_capture is not None:
+                return response
+            if status == 200 and opening_capture is None:
                 stamp_body(local)
             if local is not None:
                 try:
@@ -2767,11 +2921,12 @@ class LiveB1ChamberAdapter:
                     # Never retry an interrupted decode or projection.
                     self._last_opening_identity = {"session_id": None}
                     with suppress(Exception):
-                        local = buffered or _buffered_body(opening_response)
+                        local = local_body(opening_response)
                         if local is not None:
                             project(_decode_opening_json(*local))
             finally:
-                opening_response = None
+                _finalize_receipt(self, "opening")
+                opening_response = opening_capture = buffered = None
         return _LiveSession(self, session, self._last_opening_timing, self._last_opening_identity,
                             self._last_opening_received)
 
@@ -4532,6 +4687,7 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
             pair = fault = None
             if sdk_open:
                 adapter._before_open_invoke = None
+                _finalize_receipt(adapter, "opening")
                 record["opening_identity"] = dict(adapter._last_opening_identity)
                 record["opening_timing"] = dict(adapter._last_opening_timing)
                 pair = getattr(adapter, "_last_opening_received", None)
@@ -4782,6 +4938,7 @@ def _recover_opening(adapter, record, prior):
         try:
             wallet, active, experiments = _account_after(adapter)
         finally:
+            _finalize_receipt(adapter, "account")
             mono, stamp = _record_receipt(
                 record, "recovery_snapshot_received", getattr(adapter, "_last_account_received", None),
                 getattr(adapter, "_account_clock_error", None), previous)

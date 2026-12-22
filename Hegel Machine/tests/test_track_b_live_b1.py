@@ -2013,6 +2013,8 @@ def test_interrupted_request_keeps_cleanup_and_sealed_diagnostic(case):
 
 
 def test_real_clock_watchdog_converges_before_entry():
+    import gc
+
     adapter = object.__new__(ADAPTER_CLASS)
     windows = []
 
@@ -2021,6 +2023,9 @@ def test_real_clock_watchdog_converges_before_entry():
         windows.append(adapter.deadline_ts - started)
         return lambda: None, windows[-1]
 
+    # Collect cycles from earlier fixtures before timing these 20 calls.
+    # Automatic collection stays enabled throughout the measured interval.
+    gc.collect()
     start = time.monotonic()
     for _ in range(20):
         windows.clear()
@@ -9145,22 +9150,38 @@ def test_timer_inspection_never_undercharges_binary_endpoints():
                 assert live._timer_expired(Decimal(".000500") - charged)
 
 
+def test_timer_inspection_covers_double_rounding_of_nanosecond_clocks():
+    for offset_ns in range(128):
+        end = 37_000_006 * 10**9 + offset_ns - 1000
+        for duration_us in range(1, 1000):
+            start = end - duration_us * 1000
+            charged = live._elapsed_upper(float(start) / 1e9, float(end) / 1e9)
+            assert charged >= Decimal(duration_us) / 10**6, (offset_ns, duration_us)
+    assert live._elapsed_upper(37_000_000., 37_000_000.) == 0
+    with pytest.raises(ValueError, match="inspection clock"):
+        live._elapsed_upper(0., 1e300)
+
+
 @pytest.mark.parametrize("fallback", [False, True])
 @pytest.mark.parametrize("phase", ["entry", "http"])
-@pytest.mark.parametrize("delay,inspection_us", [
-    *((delay, None) for delay in ("floor", "feasible", "inspection", "cleanup_cap", "fresh", "last_1us", "last_2us")),
-    *((delay, us) for us in (500, 1000) for delay in ("last_1us", "last_2us")),
+@pytest.mark.parametrize("delay,inspection_us,deadline_ns", [
+    *((delay, None, None) for delay in (
+        "floor", "feasible", "inspection", "cleanup_cap", "fresh", "last_1us", "last_2us")),
+    *((delay, us, 9_000_006 * 10**9 + 32 + 25_250_000_000)
+      for us in (500, 1000) for delay in ("last_1us", "last_2us")),
+    *((delay, 500, 37_000_006 * 10**9 + offset)
+      for offset in (0, 44) for delay in ("last_1us", "last_2us")),
 ])
 def test_inferred_countdown_after_utc_observation(
-        case, sdk_http, sdk_timer, monkeypatch, fallback, phase, delay, inspection_us):
-    # Derive each large endpoint separately from integer nanoseconds.
-    # Subtracting the rounded spellings loses 2 ns on the 499 us interval.
-    origin_ns = 9_000_006 * 10**9 + 32
-    origin = (origin_ns - inspection_us * 1000) / 10**9 if inspection_us else 100.
-    deadline_ns = origin_ns + 25_250_000_000
+        case, sdk_http, sdk_timer, monkeypatch, fallback, phase, delay, inspection_us, deadline_ns):
+    # Round each endpoint independently, including the integer-to-float conversion.
+    def before_deadline(us):
+        return float(deadline_ns - us * 1000) / 1e9
+
     remainder_us = 1 if delay == "last_1us" else 2
     lifetime = 14. if delay in ("cleanup_cap", "fresh") else .25
     fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=lifetime)
+    origin = before_deadline(inspection_us) - fake.boot if inspection_us else 100.
     monkeypatch.setattr(type(fake), "START_CLOCK", origin)
     fake.now = origin
     clock, utc, stop = fake.clock, fake.utc_now, fake._lab.stop_session
@@ -9181,8 +9202,9 @@ def test_inferred_countdown_after_utc_observation(
             return round(timer(which)[0], 6), 0.
         if delay.startswith("last_"):
             if inspection_us:
-                sdk_timer.expiry = deadline_ns / 10**9
-                fake.now = (deadline_ns - remainder_us * 1000) / 10**9
+                assert fake.now == before_deadline(inspection_us)
+                sdk_timer.expiry = before_deadline(0)
+                fake.now = before_deadline(remainder_us)
                 return inspection_us / 10**6, 0.
             # A stale 1 ms reading can leave only 1 or 2 us at entry.
             sdk_timer.expiry = fake.now + .001
@@ -9228,7 +9250,7 @@ def test_inferred_countdown_after_utc_observation(
     recovery = record["recovery_observation"]
     assert recovery["release_outcome"] == ("authorized" if entries else "withdrawn")
     if delay in ("fresh", "last_1us", "last_2us"):
-        at = ((deadline_ns - remainder_us * 1000) / 10**9 if inspection_us else
+        at = (before_deadline(remainder_us) if inspection_us else
               samples[0] + {"fresh": .000001, "last_1us": .000999, "last_2us": .000998}[delay])
         if phase == "http":
             assert record["t_close_invoke"] == recovery["release_decision_at"] == samples[0]
@@ -11003,9 +11025,10 @@ def test_automatic_settlement_requires_positive_interval(case, sdk_http, sdk_tim
 
 
 @pytest.mark.parametrize("duration", [55.5, 58.5])
-@pytest.mark.parametrize("delay", [0., .5])
+@pytest.mark.parametrize("delay,size", [(0., None), (.5, None), (.5, 2**20), (.5, 2**20 + 1)])
 @pytest.mark.parametrize("stream", [False, True])
-def test_opening_ttl_precedes_handle_construction(case, sdk_http, sdk_timer, monkeypatch, duration, delay, stream):
+def test_opening_ttl_precedes_handle_construction(
+        case, sdk_http, sdk_timer, monkeypatch, duration, delay, size, stream):
     import requests
 
     fake = _mock_release_window(case, sdk_http, inferred=False, lifetime=62.)
@@ -11022,12 +11045,20 @@ def test_opening_ttl_precedes_handle_construction(case, sdk_http, sdk_timer, mon
         if sdk_http.calls == ["open"]:
             if duration == 55.5:
                 response._content = response._content.replace(b"deadline_remaining_s", br"\u0064eadline_remaining_s")
+            if size:
+                response._content = response._content.rjust(size)
             if stream:
                 data = response._content
 
                 def chunks(*args, **kwargs):
                     reads.append(fake.now)
-                    yield data
+                    if size:
+                        # Split the literal field name or the JSON escape across the last two chunks.
+                        split = data.index(br"\u0064" if duration == 55.5 else b'"deadline_remaining_s"') + 1
+                        yield data[:split]
+                        yield data[split:]
+                    else:
+                        yield data
 
                 response.raw = SimpleNamespace(stream=chunks)
                 response._content, response._content_consumed = False, False
@@ -11039,6 +11070,8 @@ def test_opening_ttl_precedes_handle_construction(case, sdk_http, sdk_timer, mon
         response = request(*args, **{**kwargs, "stream": True})
         assert not response._content_consumed
         assert response.json()["session"] == sdk_http.opening and response._content_consumed
+        if size:
+            assert len(response.content) == size
         fake.now += delay
         return response
 
@@ -11066,6 +11099,77 @@ def test_opening_ttl_precedes_handle_construction(case, sdk_http, sdk_timer, mon
                     dict(t_opening_received=None, opening_received_utc=None)):
         with pytest.raises(ValueError):
             _replay_rehashed_trace(case, dict(record, **changed))
+
+
+def _decode_fixed_before_teardown(response, accessor, fake, delay):
+    """Charge wrapper work after the final declared byte and before requesting StopIteration."""
+    raw = response.raw
+    size = raw.length_remaining
+    assert size > 0 and not response._content_consumed
+    if accessor == "read":
+        data = raw.read(size)
+    else:
+        chunks = response.iter_content(size) if accessor == "iter" else raw.stream(size)
+        data = next(chunks)
+    assert raw.length_remaining == 0 and raw.tell() == len(data) == size and live._watchdog_active()
+    result = json.loads(data)
+    fake.now += delay
+    if accessor != "read":
+        assert list(chunks) == []
+    return result
+
+
+@pytest.mark.parametrize("accessor", ["iter", "stream", "read"])
+@pytest.mark.parametrize("decision", ["grant_valid", "grant_expired", "admission", "refund"])
+def test_fixed_opening_receipt_precedes_iterator_teardown(
+        case, sdk_http, sdk_timer, monkeypatch, accessor, decision):
+    from io import BytesIO
+    from causalchamber.lab import api
+    import requests
+    import urllib3
+
+    fake = _mock_release_window(case, sdk_http, inferred=False, lifetime=62.)
+    fake.boot -= .5
+    _mock_unused(fake, sdk_http, 14 if decision == "refund" else 10)
+    sdk_http.opening["deadline_remaining_s"] = {"admission": 55.5, "refund": 58.5}.get(decision, 62.)
+    if decision.startswith("grant"):
+        _expire_mock_after(case, 25.5)
+    shift = .5 if decision == "grant_expired" else 0.
+    now, send = fake.utc_now, requests.adapters.HTTPAdapter.send
+    fake.utc_now = lambda: now() + timedelta(seconds=shift if fake.now == 124.75 else 0.)
+
+    def reply(adapter, request, **kwargs):
+        response = send(adapter, request, **kwargs)
+        if sdk_http.calls != ["open"]:
+            return response
+        body = response.content
+        headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+        raw = urllib3.response.HTTPResponse(body=BytesIO(body), status=200, preload_content=False, headers=headers)
+        return adapter.build_response(request, raw)
+
+    make_request = fake._lab._API.make_request
+
+    def request(method, path, *args, **kwargs):
+        if (method, path) != ("POST", "sessions"):
+            return make_request(method, path, *args, **kwargs)
+        response = api.requests.request(method, "https://offline.invalid/sessions", stream=True, json=args[0])
+        assert fake.now == 124.75
+        assert _decode_fixed_before_teardown(response, accessor, fake, .5)["session"] == sdk_http.opening
+        return response
+
+    with monkeypatch.context() as patch:
+        patch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+        patch.setattr(fake._lab._API, "make_request", request)
+        public, record = checked_sdk(case)
+    assert (record["t_opening_received"], record["t_open"]) == (124.75, 125.25)
+    assert record["opening_received_utc"] == (fake.start + timedelta(seconds=24.75 + shift)).isoformat()
+    assert sdk_http.calls.count("stop") == 1
+    assert ("batch" in sdk_http.calls) is (decision in ("grant_valid", "refund"))
+    assert public["passed"] is (decision == "grant_valid")
+    if decision == "refund":
+        assert not public["reconciled"]
+    with pytest.raises(ValueError):
+        _replay_rehashed_trace(case, dict(record, t_opening_received=record["t_open"]))
 
 
 @pytest.mark.parametrize("lost", [False, True])
@@ -11214,9 +11318,7 @@ def test_receipt_cannot_rescue_start_before_booking(lost):
     assert not live._start_fits_booking(record, start, 125.25, through="settlement")
 
 
-@pytest.mark.parametrize("settled", [False, True])
-@pytest.mark.parametrize("skew_us", [-1, 0, 1, 500_000])
-def test_lost_handle_keeps_receipt_utc_floor(case, sdk_http, sdk_timer, settled, skew_us):
+def _mock_lost_receipt(case, sdk_http, settled, skew_us):
     fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=62.)
     sdk_http.opening["deadline_remaining_s"] = 60
     now, account = fake.utc_now, fake.account_snapshot
@@ -11233,6 +11335,13 @@ def test_lost_handle_keeps_receipt_utc_floor(case, sdk_http, sdk_timer, settled,
         return account()
 
     fake.utc_now, fake.account_snapshot = wall, snapshot
+    return fake
+
+
+@pytest.mark.parametrize("settled", [False, True])
+@pytest.mark.parametrize("skew_us", [-1, 0, 1, 500_000])
+def test_lost_handle_keeps_receipt_utc_floor(case, sdk_http, sdk_timer, settled, skew_us):
+    fake = _mock_lost_receipt(case, sdk_http, settled, skew_us)
     public, record = checked_sdk(case)
     assert record["t_open"] is None and record["t_opening_received"] == 125.25
     peak = fake.start + timedelta(seconds=25.25, microseconds=skew_us)
@@ -11248,6 +11357,63 @@ def test_lost_handle_keeps_receipt_utc_floor(case, sdk_http, sdk_timer, settled,
                       dict(opening_received_utc=(peak - timedelta(microseconds=1)).isoformat())):
             with pytest.raises(ValueError, match="invalid event sequence"):
                 _replay_rehashed_trace(case, dict(record, **edits))
+
+
+@pytest.mark.parametrize("settled", [False, True])
+@pytest.mark.parametrize("stage,skew_us", [("publish", 1), ("publish", 500_000), ("clock", 0), ("utc_now", 0)])
+def test_real_watchdog_preserves_opening_receipt(case, sdk_http, settled, stage, skew_us):
+    import linecache
+    import sys
+
+    fake = _mock_lost_receipt(case, sdk_http, settled, skew_us)
+    peak = (fake.start + timedelta(seconds=25.25, microseconds=skew_us)).isoformat()
+    fired = []
+
+    def interrupt():
+        fired.append(live._watchdog_active())
+        signal.setitimer(signal.ITIMER_REAL, .005)
+        time.sleep(.1)
+        pytest.fail("watchdog did not interrupt receipt")
+
+    def before_publication(frame, event, arg):
+        if frame.f_code is not live._stamp_receipt.__code__:
+            return None
+        if (event == "line" and not fired and frame.f_locals["kind"] == "opening"
+                and linecache.getline(frame.f_code.co_filename, frame.f_lineno).lstrip().startswith(
+                    'setattr(adapter, f"_last_')):
+            assert (frame.f_locals["mono"], frame.f_locals["stamp"]) == (125.25, peak)
+            interrupt()
+        return before_publication
+
+    previous = sys.gettrace()
+    try:
+        if stage == "publish":
+            sys.settrace(before_publication)
+        else:
+            sample = getattr(fake, stage)
+
+            def slow_clock():
+                if not fired and sys._getframe(1).f_code is live._stamp_receipt.__code__:
+                    interrupt()
+                return sample()
+
+            setattr(fake, stage, slow_clock)
+        public, record = checked_sdk(case)
+    finally:
+        sys.settrace(previous)
+    assert fired == [True] and signal.getitimer(signal.ITIMER_REAL) == (0., 0.)
+    assert record["interruption"]["diagnostic"]["error_class"] == "TimeoutError"
+    assert not public["passed"] and not public["reconciled"]
+    assert record["t_opening_received"] == (None if stage == "clock" else 125.25)
+    if stage == "publish":
+        assert record["opening_received_utc"] == peak and "opening_received" not in record["clock_errors"]
+        assert "recovery_snapshot_utc" in record["clock_errors"] and sdk_http.calls == ["open"]
+        with pytest.raises(ValueError):
+            _replay_rehashed_trace(case, dict(record, t_opening_received=None, opening_received_utc=None))
+    else:
+        assert record["opening_received_utc"] is None
+        assert record["local_errors"]["opening_received"]["error_class"] == "TimeoutError"
+        assert sdk_http.calls.count("stop") <= int(not settled)
 
 
 @pytest.mark.parametrize("faults", [(), ("mono",), ("utc",), ("mono", "utc")])
@@ -11352,12 +11518,14 @@ def test_four_phase_deadlines_keep_nanosecond_precision():
                 assert live._session_interval(record, discovery=discovery) == (None, expected)
 
 
-@pytest.mark.parametrize("field,stream", [
-    ("expires_on", False), ("expires_at", False), ("deadline_remaining_s", False), ("deadline_remaining_s", True),
+@pytest.mark.parametrize("field,accessor", [
+    ("expires_on", "eager"), ("expires_at", "eager"), ("deadline_remaining_s", "eager"),
+    ("deadline_remaining_s", "json"), ("deadline_remaining_s", "iter"),
+    ("deadline_remaining_s", "stream"), ("deadline_remaining_s", "read"),
 ])
 @pytest.mark.parametrize("offset_us", [200_000, 250_000, 350_000, 375_000, 500_000])
 def test_snapshot_receipt_charges_account_wrapper_delay(
-        case, sdk_http, sdk_timer, monkeypatch, field, stream, offset_us):
+        case, sdk_http, sdk_timer, monkeypatch, field, accessor, offset_us):
     from io import BytesIO
     from causalchamber.lab import api
     import requests
@@ -11372,6 +11540,7 @@ def test_snapshot_receipt_charges_account_wrapper_delay(
              "deadline_remaining_s": offset_us / 1_000_000}[field]
     row = dict(sdk_http.opening, session_id=SID, **{field: value})
     body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    stream = accessor != "eager"
     if stream:
         body = body.replace(b"deadline_remaining_s", br"\u0064eadline_remaining_s")
     url = "https://offline.invalid/account"
@@ -11389,6 +11558,9 @@ def test_snapshot_receipt_charges_account_wrapper_delay(
     def get_account():
         response = api.requests.request("GET", url, stream=stream)
         assert response._content_consumed is (not stream)
+        if accessor in ("iter", "stream", "read"):
+            assert fake.now == 125.25
+            return _decode_fixed_before_teardown(response, accessor, fake, .25)["account"]
         result = response.json()["account"]
         assert response.raw.tell() == len(body) and fake.now == 125.25
         fake.now += .25
@@ -11505,3 +11677,409 @@ def test_watchdog_timeout_during_opening_receipt_records_timeout_diagnostic(case
     assert fired == [True] and record["t_opening_received"] == 125.25 and record["opening_received_utc"] is None
     assert record["local_errors"]["opening_received"]["error_class"] == "TimeoutError"
     assert not public["reconciled"] and not public["passed"]
+
+
+@pytest.mark.parametrize("inferred", [False, True], ids=["handle", "by-id"])
+@pytest.mark.parametrize("framing,accessor", [
+    (framing, accessor)
+    for framing in ("abandon", "post-close", "closed-iterator", "zero-read", "zero-stream", "length",
+                    "partial-chunked", "eof", "chunked")
+    for accessor in ("read", "read1")
+] + [("chunked", "iter_content"), ("chunked", "read_chunked")] + [
+    (framing, accessor) for framing in ("iterator-eof", "iterator-close") for accessor in ("iter_content", "stream")
+])
+def test_http_client_stop_requires_complete_delivery(case, sdk_http, sdk_timer, monkeypatch, inferred,
+                                                     framing, accessor):
+    from causalchamber.lab import api
+    from http.client import HTTPResponse
+    from io import BytesIO
+    import requests
+    import urllib3
+
+    fake = _mock_release_window(case, sdk_http, inferred=inferred, lifetime=14. if inferred else 58.5)
+    _mock_unused(fake, sdk_http, 14)
+    good = json.dumps({"session": sdk_http.stopping}).encode()
+    complete = framing in ("eof", "iterator-eof", "chunked")
+    tail = b"" if complete else b"NOT-JSON"
+    header = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+    data = good + tail
+    if framing == "length":
+        header += b"Content-Length: %d\r\n" % len(data)
+    if framing in ("partial-chunked", "chunked"):
+        header += b"Transfer-Encoding: chunked\r\n"
+        data = b"".join(b"%x\r\n" % len(part) + part + b"\r\n" for part in (good, tail) if part)
+        data += b"0\r\nX-Done: 1\r\n\r\n"
+    wire = header + b"\r\n" + data
+    send, ends, reads = requests.adapters.HTTPAdapter.send, [], []
+
+    class Source(BytesIO):
+        def close(self):
+            if not self.closed:
+                ends.append(self.tell())
+            super().close()
+
+    def reply(sender, request, **kwargs):
+        response = send(sender, request, **kwargs)
+        if sdk_http.calls[-1] != "stop":
+            return response
+        parser = HTTPResponse(SimpleNamespace(makefile=lambda _: Source(wire)), method="POST")
+        parser.begin()
+        raw = urllib3.response.HTTPResponse(body=parser, original_response=parser, status=200,
+                                            preload_content=False, headers=dict(parser.getheaders()))
+        return sender.build_response(request, raw)
+
+    def stop(sid, **kwargs):
+        with api.requests.request("POST", f"https://offline.invalid/sessions/{sid}/stop", stream=True) as r:
+            if framing == "chunked":
+                if accessor == "read":
+                    body = r.raw.read()
+                elif accessor == "read1":
+                    body = b"".join(iter(lambda: r.raw.read1(7), b""))
+                elif accessor == "iter_content":
+                    body = b"".join(r.iter_content(7))
+                else:
+                    body = b"".join(r.raw.read_chunked(7))
+            elif framing.startswith("iterator-"):
+                size = len(good) + int(complete)
+                chunks = r.iter_content(size) if accessor == "iter_content" else r.raw.stream(size)
+                body = next(chunks)
+                assert r.raw.closed is complete
+                if not complete:
+                    r.close()
+                assert list(chunks) == []
+            else:
+                consume = getattr(r.raw, accessor)
+                body = consume(len(good))
+                if framing in ("post-close", "closed-iterator"):
+                    r.close()
+                    assert r.raw.closed
+                if framing == "closed-iterator":
+                    assert list(r.iter_content(7)) == []
+                if framing == "zero-stream":
+                    assert list(r.raw.stream(amt=0)) == []
+                if framing in ("eof", "post-close", "zero-read"):
+                    assert consume(0 if framing == "zero-read" else 1) == b""
+            assert body == good and live._watchdog_active()
+            reads.append(body)
+            return json.loads(body)["session"]
+
+    fake._lab.stop_session = stop
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    public, record = checked_sdk(case)
+    assert reads == [good] and sdk_http.calls.count("stop") == 1
+    assert len(ends) == 1 and (ends[0] == len(wire)) is complete
+    expected = sdk_http.stopping if complete else {"session_id": None}
+    assert record["stop_response"] == record["http_stop_response"] == expected
+    assert live._billing(record)["matched"] is public["reconciled"] is complete
+    assert public["passed"] is (complete and not inferred)
+    if framing in ("post-close", "chunked"):
+        # Keep the billing decision unchanged to exercise the wire digest itself.
+        forged = None if complete else sdk_http.stopping
+        with pytest.raises(ValueError, match="unbound stop"):
+            _replay_rehashed_trace(case, dict(record, http_stop_response=forged))
+
+
+@pytest.mark.parametrize("accessor", ["read", "read1", "stream"])
+@pytest.mark.parametrize("drain", [False, True])
+def test_fixed_length_waits_for_compressed_tail(accessor, drain):
+    import gzip
+    from io import BytesIO
+    import urllib3
+
+    prefix = b'{"session":{"deadline_remaining_s":59}}'.ljust(128)
+    data = prefix + b" " * 8000
+    wire = gzip.compress(data)
+    assert len(wire) < len(prefix)
+    headers = {"Content-Length": str(len(wire)), "Content-Encoding": "gzip"}
+    raw = urllib3.response.HTTPResponse(body=BytesIO(wire), status=200, headers=headers, preload_content=False)
+    response = SimpleNamespace(raw=raw)
+    deliveries = []
+    capture = live._BodyCapture(response, on_complete=lambda *args: deliveries.append(args))
+
+    def consume():
+        return capture.access(accessor, getattr(raw, accessor), (len(prefix),), {"decode_content": True})
+
+    chunks = consume() if accessor == "stream" else iter(consume, b"")
+    assert next(chunks) == prefix and raw.length_remaining == 0
+    assert not deliveries and not capture.complete
+    if drain:
+        assert prefix + b"".join(chunks) == data
+        assert deliveries == [(response, (data, None), True)]
+    raw.close()
+    assert live._complete_local_body(response, capture) == ((data, None) if drain else None)
+
+
+@pytest.mark.parametrize("fault", ["none", "truncated_cache", "read_error", "bypass"])
+def test_overflow_requires_whole_cache_and_clean_reads(monkeypatch, fault):
+    monkeypatch.setattr(live, "_JSON_CAPTURE_LIMIT", 8)
+    data = b'{"session":{"deadline_remaining_s":59}}'
+    raw = SimpleNamespace(length_remaining=len(data), _decoded_buffer=b"")
+    response = SimpleNamespace(raw=raw, encoding="utf-8", _content_consumed=False)
+    deliveries = []
+    capture = live._BodyCapture(response, on_complete=lambda *args: deliveries.append(args))
+
+    def stream():
+        raw.length_remaining = 0
+        raw._decoded_buffer = data[19:]
+        yield data[:19]
+        if fault == "read_error":
+            raise OSError(CANARY)
+        raw._decoded_buffer = b""
+        yield data[19:]
+
+    chunks = capture.access("stream" if fault == "bypass" else "iter_content", stream, (), {})
+    assert next(chunks) == data[:19]
+    assert not deliveries and not capture.complete and capture.capture_overflow
+    if fault == "read_error":
+        with pytest.raises(OSError):
+            next(chunks)
+        assert capture.read_error and not deliveries
+    else:
+        assert next(chunks) == data[19:]
+        assert deliveries == [(response, None, True)] and capture.complete
+        assert list(chunks) == [] and len(deliveries) == 1
+    assert capture.total_bytes == (19 if fault == "read_error" else len(data))
+    response._content_consumed = True
+    response._content = data[:capture.total_bytes] if fault != "truncated_cache" else data[1:]
+    expected = (data, "utf-8") if fault == "none" else None
+    assert live._complete_local_body(response, capture) == expected
+    capture.clear()
+    assert not capture.captured and not capture._scan_tail and capture.response is None
+
+
+def _prepend_json_object(monkeypatch, sdk_http, operation, padding):
+    """Present two JSON objects in one fixed-length HTTP body."""
+    from io import BytesIO
+    import requests
+    import urllib3
+
+    prefix = b"{}" + b" " * padding
+    send = requests.adapters.HTTPAdapter.send
+
+    def reply(sender, request, **kwargs):
+        response = send(sender, request, **kwargs)
+        if sdk_http.calls[-1] != operation:
+            return response
+        data = prefix + response._content
+        headers = {"Content-Type": "application/json", "Content-Length": str(len(data))}
+        raw = urllib3.response.HTTPResponse(body=BytesIO(data), status=200, preload_content=False, headers=headers)
+        return sender.build_response(request, raw)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    return prefix
+
+
+@pytest.mark.parametrize("inferred", [False, True], ids=["handle", "by-id"])
+@pytest.mark.parametrize("accessor", ["content", "json"])
+@pytest.mark.parametrize("padding", [0, 1 << 20])
+def test_stop_rejects_cached_suffix(case, sdk_http, sdk_timer, monkeypatch, inferred, accessor, padding):
+    from causalchamber.lab import api
+
+    fake = _mock_release_window(case, sdk_http, inferred=inferred, lifetime=14. if inferred else 58.5)
+    _mock_unused(fake, sdk_http, 14)
+    prefix = _prepend_json_object(monkeypatch, sdk_http, "stop", padding)
+    suffix = json.dumps({"session": sdk_http.stopping}).encode()
+    consumed = []
+
+    def stop(sid, **kwargs):
+        response = api.requests.request("POST", f"https://offline.invalid/sessions/{sid}/stop", stream=True)
+        assert response.raw.read(len(prefix)) == prefix
+        if accessor == "json":
+            with pytest.raises(ValueError):
+                response.json()
+        assert response.content == suffix
+        consumed.append(response.raw.tell())
+        return json.loads(response.content)["session"]
+
+    fake._lab.stop_session = stop
+    public, record = checked_sdk(case)
+    assert consumed == [len(prefix) + len(suffix)] and sdk_http.calls.count("stop") == 1
+    assert record["stop_response"] == record["http_stop_response"] == {"session_id": None}
+    assert not live._billing(record)["matched"] and not public["reconciled"] and not public["passed"]
+    forged = dict(record, stop_response=sdk_http.stopping, http_stop_response=sdk_http.stopping)
+    with pytest.raises(ValueError, match="reconciliation"):
+        _replay_rehashed_trace(case, forged)
+
+
+@pytest.mark.parametrize("padding", [0, 1 << 20])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_opening_rejects_cached_suffix(case, sdk_http, sdk_timer, monkeypatch, padding, interrupted):
+    from causalchamber.lab import api
+
+    fake = _mock_release_window(case, sdk_http, inferred=False, lifetime=62.)
+    prefix = _prepend_json_object(monkeypatch, sdk_http, "open", padding)
+    suffix = json.dumps({"session": sdk_http.opening}).encode()
+    request, consumed = fake._lab._API.make_request, []
+
+    def receive(method, path, *args, **kwargs):
+        if path != "sessions":
+            return request(method, path, *args, **kwargs)
+        booking = dict(chamber_id=live.CHAMBER_ID, chamber_config=live.CONFIG, duration_seconds=90)
+        response = api.requests.request(method, "https://offline.invalid/sessions", json=booking, stream=True)
+        assert response.raw.read(len(prefix)) == prefix and response.content == suffix
+        consumed.append(response.raw.tell())
+        if interrupted:
+            _fire_sdk_alarm()
+        return response
+
+    def opening(*args, **kwargs):
+        fake._lab._API.make_request("POST", "sessions")
+        return SimpleNamespace(**DEVICE, session_id=SID, new_batch=FakeBatch,
+                               expires_on=sdk_http.opening["expires_on"],
+                               stop=lambda: fake._lab.stop_session(SID, verbose=False))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake._lab._API, "make_request", receive)
+        patch.setattr(fake._lab, "new_session", opening)
+        public, record = checked_sdk(case)
+    assert consumed == [len(prefix) + len(suffix)]
+    assert record["opening_identity"] == {"session_id": None} and record["opening_timing"] == {}
+    assert sdk_http.calls == (["open"] if interrupted else ["open", "stop"])
+    assert (record["t_open"] is None) is interrupted
+    assert not live._billing(record)["matched"] and not public["reconciled"] and not public["passed"]
+
+
+@pytest.mark.parametrize("inferred", [False, True], ids=["handle", "by-id"])
+@pytest.mark.parametrize("framing", ["close-delimited", "chunked"])
+@pytest.mark.parametrize("accessor", ["read", "read1"])
+def test_bounded_read_loop_accepts_short_complete_stop(
+        case, sdk_http, sdk_timer, monkeypatch, inferred, framing, accessor):
+    from causalchamber.lab import api
+    from http.client import HTTPResponse
+    from io import BytesIO
+    import requests
+    import urllib3
+
+    fake = _mock_release_window(case, sdk_http, inferred=inferred, lifetime=14. if inferred else 58.5)
+    _mock_unused(fake, sdk_http, 14)
+    good = json.dumps({"session": sdk_http.stopping}).encode()
+    if framing == "chunked":
+        wire = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + (b"%x\r\n" % len(good)) + good + b"\r\n0\r\nX-Done: 1\r\n\r\n")
+    else:
+        wire = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + good
+    send = requests.adapters.HTTPAdapter.send
+
+    def reply(sender, request, **kwargs):
+        response = send(sender, request, **kwargs)
+        if sdk_http.calls[-1] != "stop":
+            return response
+        parser = HTTPResponse(SimpleNamespace(makefile=lambda _: BytesIO(wire)), method="POST")
+        parser.begin()
+        raw = urllib3.response.HTTPResponse(body=parser, original_response=parser, status=200,
+                                            preload_content=False, headers=dict(parser.getheaders()))
+        return sender.build_response(request, raw)
+
+    def stop(sid, **kwargs):
+        with api.requests.request("POST", f"https://offline.invalid/sessions/{sid}/stop", stream=True) as r:
+            body = b"".join(iter(lambda: getattr(r.raw, accessor)(1024), b""))
+            assert body == good and r.raw.closed and live._watchdog_active()
+            return json.loads(body)["session"]
+
+    fake._lab.stop_session = stop
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    public, record = checked_sdk(case)
+    assert record["stop_response"] == record["http_stop_response"] == sdk_http.stopping
+    assert live._billing(record)["matched"] and public["reconciled"]
+    assert public["passed"] is (not inferred)
+
+
+@pytest.mark.parametrize("framing", ["close-delimited", "chunked"])
+@pytest.mark.parametrize("accessor", ["read", "read1", "stream"])
+@pytest.mark.parametrize("drain", [False, True])
+def test_parser_closed_compressed_stream_waits_for_decoder_drain(framing, accessor, drain):
+    import gzip
+    from http.client import HTTPResponse
+    from io import BytesIO
+    import urllib3
+
+    prefix = b'{"session":{"deadline_remaining_s":59}}'.ljust(128)
+    data = prefix + b" " * 8000
+    compressed = gzip.compress(data)
+    assert len(compressed) < len(prefix)
+    if framing == "chunked":
+        wire = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n"
+                + (b"%x\r\n" % len(compressed)) + compressed + b"\r\n0\r\n\r\n")
+    else:
+        wire = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\n"
+                b"Connection: close\r\n\r\n" + compressed)
+    parser = HTTPResponse(SimpleNamespace(makefile=lambda _: BytesIO(wire)), method="POST")
+    parser.begin()
+    raw = urllib3.response.HTTPResponse(body=parser, original_response=parser, status=200,
+                                        preload_content=False, headers=dict(parser.getheaders()))
+    response = SimpleNamespace(raw=raw, encoding=None)
+    deliveries = []
+    capture = live._BodyCapture(response, on_complete=lambda *args: deliveries.append(args))
+    if accessor == "stream":
+        chunks = capture.access("stream", raw.stream, (len(prefix),), {"decode_content": True})
+        assert next(chunks) == prefix and not deliveries and not capture.complete
+        if drain:
+            assert prefix + b"".join(chunks) == data
+            assert deliveries == [(response, (data, None), True)]
+    else:
+        first = capture.access(accessor, getattr(raw, accessor), (len(prefix),), {"decode_content": True})
+        assert first == prefix and not deliveries and not capture.complete
+        if drain:
+            rest = b"".join(iter(lambda: capture.access(
+                accessor, getattr(raw, accessor), (4096,), {"decode_content": True}), b""))
+            assert first + rest == data
+            assert deliveries == [(response, (data, None), True)]
+    raw.close()
+    assert live._complete_local_body(response, capture) == ((data, None) if drain else None)
+
+
+@pytest.mark.parametrize("accessor", ["iter", "stream", "read"])
+def test_close_delimited_opening_receipt_precedes_iterator_teardown(case, sdk_http, sdk_timer, monkeypatch, accessor):
+    from causalchamber.lab import api
+    from http.client import HTTPResponse
+    from io import BytesIO
+    import requests
+    import urllib3
+
+    fake = _mock_release_window(case, sdk_http, inferred=False, lifetime=62.)
+    fake.boot -= .5
+    _mock_unused(fake, sdk_http, 10)
+    sdk_http.opening["deadline_remaining_s"] = 55.5
+    send = requests.adapters.HTTPAdapter.send
+
+    def reply(sender, request, **kwargs):
+        response = send(sender, request, **kwargs)
+        if sdk_http.calls != ["open"]:
+            return response
+        wire = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + response.content
+        parser = HTTPResponse(SimpleNamespace(makefile=lambda _: BytesIO(wire)), method="POST")
+        parser.begin()
+        raw = urllib3.response.HTTPResponse(body=parser, original_response=parser, status=200,
+                                            preload_content=False, headers=dict(parser.getheaders()))
+        return sender.build_response(request, raw)
+
+    make_request = fake._lab._API.make_request
+
+    def request(method, path, *args, **kwargs):
+        if (method, path) != ("POST", "sessions"):
+            return make_request(method, path, *args, **kwargs)
+        response = api.requests.request(method, "https://offline.invalid/sessions", stream=True, json=args[0])
+        assert fake.now == 124.75
+        size = 1024
+        if accessor == "read":
+            data = response.raw.read(size)
+        else:
+            chunks = response.iter_content(size) if accessor == "iter" else response.raw.stream(size)
+            data = next(chunks)
+        assert response.raw.closed and live._watchdog_active()
+        assert json.loads(data)["session"] == sdk_http.opening
+        fake.now += .5
+        if accessor != "read":
+            assert list(chunks) == []
+        return response
+
+    with monkeypatch.context() as patch:
+        patch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+        patch.setattr(fake._lab._API, "make_request", request)
+        public, record = checked_sdk(case)
+    assert (record["t_opening_received"], record["t_open"]) == (124.75, 125.25)
+    assert "batch" not in sdk_http.calls and sdk_http.calls.count("stop") == 1
+    assert not public["passed"]
+    with pytest.raises(ValueError):
+        _replay_rehashed_trace(case, dict(record, t_opening_received=record["t_open"]))
