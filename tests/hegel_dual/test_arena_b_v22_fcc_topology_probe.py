@@ -681,7 +681,7 @@ def test_unpinned_decisive_stop_cannot_authorize_cudf_or_earn_credit(monkeypatch
     _decision(pinned, "DECISIVE_GEOGRAPHIC_STOP")
 
 
-@pytest.mark.parametrize("name,field", product(INPUTS, ("file_bytes", "git_blob_sha1", "file_sha256")))
+@pytest.mark.parametrize("name,field", tuple(product(INPUTS, ("file_bytes", "git_blob_sha1", "file_sha256"))))
 def test_each_pin_is_mandatory(synthetic_pins, name, field):
     pin = probe.PINNED_INPUTS[name]
     pin[field] = pin[field] + 1 if field == "file_bytes" else "0" * len(pin[field])
