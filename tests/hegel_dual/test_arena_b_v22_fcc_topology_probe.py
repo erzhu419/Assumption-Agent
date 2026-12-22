@@ -5,6 +5,7 @@ import io
 import json
 import signal
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from hashlib import sha1, sha256
 from itertools import combinations, product
 from pathlib import Path
@@ -84,8 +85,10 @@ def _roster():
 
 def _decision(receipt, expected):
     assert receipt["disposition"] == expected
-    assert receipt["cudf_fallback_authorized"] is (
-        expected in {"DECISIVE_GEOGRAPHIC_STOP", "DECISIVE_RESOURCE_STOP"})
+    authorized = receipt["enforce_pinned_digests"] and expected in {
+        "DECISIVE_GEOGRAPHIC_STOP", "DECISIVE_RESOURCE_STOP"}
+    assert receipt["cudf_fallback_authorized"] is authorized
+    assert receipt["negative_result_credit"] == int(authorized)
 
 
 def test_common_filters_before_two_distinct_city_passes():
@@ -127,6 +130,21 @@ def test_common_filters_before_two_distinct_city_passes():
     assert region["n"] == region["V"] == 2
     assert region["stage2"]["internal_station_edges"] == region["stage2"]["crossing_channel_bans"] == 1
     assert region["stage2"]["outside_partner_count"] == 1
+
+
+def test_channel_37_ban_is_counted_as_unsupported_without_creating_a_stage1_edge():
+    tables = Tables()
+    for station in (1, 2):
+        tables.add(station, (14, 37), rank=1)
+    tables.ban(1, 2, 37, 37)
+    receipt = tables.evaluate()
+    assert receipt["complete"] and receipt["fcc_tables"]["unique_undirected_pairs"] == 1
+    first, seattle = receipt["national_stage1"], receipt["regions"][0]
+    assert first["total_domain_entries"] == 2
+    assert first["station_edges"] == first["active_channel_bans"] == 0
+    assert seattle["stage1"]["internal_station_edges"] == seattle["stage1"]["internal_channel_bans"] == 0
+    assert first["unsupported_domain_channel_count"] == seattle["unsupported_domain_channel_count"] == 2
+    assert seattle["uncertain"] is True
 
 
 def test_empty_postcap_domains_preserved_and_flagged_even_if_second_pass_loses_neighbor():
@@ -203,6 +221,7 @@ def test_exact_city_seed_sets_and_ambiguity_diagnostics():
     receipt = tables.evaluate()
     seattle, miami, denver, boston = receipt["regions"][:4]
     assert seattle["case_mismatch"] and not seattle["absent_seed"] and seattle["uncertain"]
+    assert seattle["partial_case_variant_excluded"] is False
     assert seattle["title_case_matches"] == seattle["title_with_state_matches"] == 1
     assert miami["absent_seed"] and not miami["case_mismatch"] and miami["uncertain"]
     assert seattle["seed_count"] == miami["seed_count"] == seattle["n"] == miami["n"] == 0
@@ -214,6 +233,21 @@ def test_exact_city_seed_sets_and_ambiguity_diagnostics():
         assert region["contains_non_nominal_state_dma"]
         assert region["homonym_ambiguous"] and region["uncertain"]
     assert b"Portland, ME" not in _canonical(receipt)
+
+
+def test_partial_case_variant_exclusion_marks_exact_city_seed_uncertain():
+    tables = Tables()
+    tables.add(1, rank=1, city="SEATTLE")
+    tables.add(2, rank=1, city="Seattle")
+    receipt = tables.evaluate()
+    seattle = receipt["regions"][0]
+    assert seattle["seed_count"] == seattle["n"] == 1
+    assert seattle["casefold_matches"] == 2
+    assert seattle["case_mismatch"] is False
+    assert seattle["partial_case_variant_excluded"] is True
+    assert seattle["uncertain"] is True
+    seattle["partial_case_variant_excluded"] = False
+    _reject_after_rehash(receipt)
 
 
 def test_a_single_dma_can_still_span_states():
@@ -522,7 +556,7 @@ def test_frozen_policy_and_receipt_bindings():
                              file_sha256="6ecd6cf78a56720ae65409e931a7bca7ba5bf9942a610dd564fd3f6057499078"),
         "station_info": dict(path=f"{base}/station_info.csv", file_bytes=234166,
                              git_blob_sha1="941cb67b12ea5a5b9758e6d3da6676fa1721a018",
-                             file_sha256=None),
+                             file_sha256="15fac0678d5f7021e2d1c9be98c3307da117f826b438ec3ee9ada84b34578ff1"),
     }
     assert receipt["max_wall_seconds"] == 300.0 and 0 <= receipt["elapsed_seconds"] < 300
     assert receipt["reader_sha256"] == sha256(Path(probe.__file__).read_bytes()).hexdigest()
@@ -570,12 +604,14 @@ def clean_receipt():
     lambda r: r["regions"].pop(),
     lambda r: r["regions"][0].update(C=2),
     lambda r: r["regions"][0].update(n=True),
+    lambda r: r["regions"][0].update(casefold_matches=2),
     lambda r: r["regions"][0]["domain_size_histogram"].update({"123456789": 1}),
     lambda r: r["pairs"].pop(),
     lambda r: r["pairs"][0].update(shared_station_count=1),
     lambda r: r["enumeration"].update(exact_compatible_5_subset_count=791),
     lambda r: r.update(policy_sha256="0" * 64),
     lambda r: r.update(reader_sha256="0" * 64),
+    lambda r: r.update(clock_basis="wall clock"),
     lambda r: r.update(cudf_fallback_authorized=True),
     lambda r: r.update(disposition="DECISIVE_RESOURCE_STOP"),
 ])
@@ -612,34 +648,60 @@ def test_bad_body_sha256_rejected(clean_receipt):
         probe.verify_export_sanitization(dict(clean_receipt, body_sha256="0" * 64))
 
 
-@pytest.fixture
-def synthetic_pins(monkeypatch):
-    tables = _roster()
-    tables.ban(1, 2)
+def _pin_tables(monkeypatch, tables):
     sources = dict(zip(INPUTS, tables.raw()))
     pins = {key: dict(path=probe.PINNED_INPUTS[key]["path"], **_digests(data))
             for key, data in sources.items()}
-    pins["station_info"]["file_sha256"] = None
     monkeypatch.setattr(probe, "PINNED_INPUTS", pins)
     return sources
 
 
-@pytest.mark.parametrize("name,field", [
-    *product(INPUTS, ("file_bytes", "git_blob_sha1")),
-    ("domain", "file_sha256"), ("interference", "file_sha256"),
-])
+@pytest.fixture
+def synthetic_pins(monkeypatch):
+    tables = _roster()
+    tables.ban(1, 2)
+    return _pin_tables(monkeypatch, tables)
+
+
+def test_unpinned_decisive_stop_cannot_authorize_cudf_or_earn_credit(monkeypatch):
+    tables = _roster()
+    for u, v in combinations(range(1, 13), 2):
+        tables.ban(u, v)
+    receipt = tables.evaluate()
+    assert receipt["disposition"] == "DECISIVE_GEOGRAPHIC_STOP"
+    assert receipt["enforce_pinned_digests"] is False
+    assert receipt["cudf_fallback_authorized"] is False
+    assert receipt["negative_result_credit"] == 0
+    _reject_after_rehash(dict(receipt, cudf_fallback_authorized=True))
+    _reject_after_rehash(dict(receipt, negative_result_credit=1))
+
+    sources = _pin_tables(monkeypatch, tables)
+    pinned = probe.evaluate_fcc_static_topology(*sources.values())
+    assert pinned["enforce_pinned_digests"] is True
+    _decision(pinned, "DECISIVE_GEOGRAPHIC_STOP")
+
+
+@pytest.mark.parametrize("name,field", product(INPUTS, ("file_bytes", "git_blob_sha1", "file_sha256")))
 def test_each_pin_is_mandatory(synthetic_pins, name, field):
     pin = probe.PINNED_INPUTS[name]
     pin[field] = pin[field] + 1 if field == "file_bytes" else "0" * len(pin[field])
     receipt = probe.evaluate_fcc_static_topology(*synthetic_pins.values())
-    assert not receipt["complete"]
+    assert not receipt["complete"] and receipt["failure_reason"] == "PIN_MISMATCH"
+    assert not probe._pins_match(receipt["source_digests"], probe.PINNED_INPUTS)
+    pin[field] = None
+    assert not probe._pins_match(receipt["source_digests"], probe.PINNED_INPUTS)
+    del pin[field]
+    assert not probe._pins_match(receipt["source_digests"], probe.PINNED_INPUTS)
     _decision(receipt, "INCONCLUSIVE")
 
 
-def test_rehashed_receipt_cannot_substitute_an_unpinned_station_blob(synthetic_pins):
+@pytest.mark.parametrize("field", ["file_sha256", "git_blob_sha1"])
+def test_rehashed_receipt_cannot_substitute_a_station_digest(synthetic_pins, field):
     receipt = probe.evaluate_fcc_static_topology(*synthetic_pins.values())
     assert receipt["complete"] and receipt["enforce_pinned_digests"]
-    receipt["source_digests"]["station_info"]["git_blob_sha1"] = "0" * 40
+    station = receipt["source_digests"]["station_info"]
+    station[field] = "0" * len(station[field])
+    assert not probe._pins_match(receipt["source_digests"], probe.PINNED_INPUTS)
     _reject_after_rehash(receipt)
 
 
@@ -680,6 +742,47 @@ def test_cli_canonical_receipt_and_detached_signature(synthetic_pins, monkeypatc
     assert output.read_bytes() == payload
 
 
+@pytest.mark.parametrize("location", [
+    "workflow/key", "stage0_k0/key", "stage0_k0_v2/key", "stage0_k0_v21/key", "stage0_k0_v22/key",
+    "raw_cache/key", "key.CSV", "key.zip", "key.json", "key.jsonl",
+    "symlink", "hardlink", "oversized", "directory",
+])
+def test_cli_rejects_unsafe_signing_keys_before_open_or_acquisition(tmp_path, monkeypatch, location):
+    path = tmp_path / location
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if location in ("symlink", "hardlink"):
+        target = tmp_path / "operator.key"
+        target.write_bytes(bytes(32))
+        if location == "symlink":
+            path.symlink_to(target)
+        else:
+            path.hardlink_to(target)
+    elif location == "directory":
+        path.mkdir()
+    else:
+        path.write_bytes(bytes(33 if location == "oversized" else 32))
+    monkeypatch.setattr(probe, "open", lambda *a, **kw: pytest.fail("key opened"), raising=False)
+    monkeypatch.setattr(probe, "fetch_pinned_sources", lambda deadline: pytest.fail("acquisition reached"))
+    output = tmp_path / "receipt"
+    with pytest.raises(ValueError, match="signing key"):
+        probe.main(["--output", str(output), "--signing-key", str(path)])
+    assert not output.exists()
+
+
+def test_signing_key_must_match_the_file_checked_before_open(tmp_path, monkeypatch):
+    path, other = tmp_path / "operator.key", tmp_path / "other.key"
+    path.write_bytes(bytes(32))
+    other.write_bytes(bytes(range(32)))
+
+    def open_other(name, *args, **kwargs):
+        assert name == path
+        return open(other, *args, **kwargs)
+
+    monkeypatch.setattr(probe, "open", open_other, raising=False)
+    with pytest.raises(ValueError, match="signing key changed"):
+        probe._read_signing_key(path)
+
+
 @pytest.mark.parametrize("error", [TimeoutError, OSError])
 def test_cli_acquisition_failure_is_sanitized(monkeypatch, tmp_path, error):
     def fail(deadline):
@@ -711,6 +814,27 @@ def test_invalid_timeouts_refused_before_access(tmp_path, seconds):
         probe.main(["--output", str(tmp_path / "receipt"), "--timeout-seconds", seconds])
 
 
+def test_finish_uses_monotonic_microseconds_and_rejects_one_microsecond_of_drift(monkeypatch):
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz == timezone.utc
+            return started
+
+    ticks = iter((10_000_000_000, 11_234_567_999))
+    monkeypatch.setattr(probe, "datetime", FrozenClock)
+    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=lambda: 10.0, monotonic_ns=lambda: next(ticks)))
+    receipt = _roster().evaluate()
+    assert receipt["clock_basis"] == "UTC start plus monotonic elapsed time"
+    assert receipt["started_at_utc"] == started.isoformat(timespec="microseconds")
+    finished = datetime.fromisoformat(receipt["finished_at_utc"])
+    assert (finished - started).total_seconds() == receipt["elapsed_seconds"] == 1.234567
+    receipt["finished_at_utc"] = (finished + timedelta(microseconds=1)).isoformat(timespec="microseconds")
+    _reject_after_rehash(receipt)
+
+
 @pytest.mark.parametrize("cli", [False, True])
 def test_analysis_expires_on_the_original_deadline(synthetic_pins, monkeypatch, tmp_path, cli):
     now = 0.0
@@ -725,7 +849,7 @@ def test_analysis_expires_on_the_original_deadline(synthetic_pins, monkeypatch, 
         now = deadline - 20.0
         return synthetic_pins
 
-    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=tick))
+    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=tick, monotonic_ns=lambda: int(tick() * 1e9)))
     if cli:
         monkeypatch.setattr(probe, "fetch_pinned_sources", slow_fetch)
         path = tmp_path / "receipt"

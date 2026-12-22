@@ -10,13 +10,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import signal
+import stat
 import time
 from collections import Counter
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha1, sha256
 from http.client import HTTPException
 from itertools import combinations
@@ -36,6 +38,7 @@ V22_SPEC_SHA256 = "fb8d57c3263c4ba84cb5909506511d2b32eaf505a018bb2d21c931c13170b
 SATFC_REPO_URL = "https://github.com/newmanne/SATFC"
 SATFC_PINNED_COMMIT = "13d57ca964a0f255550d654e5c567a5953e4791c"
 MAX_WALL_SECONDS = 300.0
+_CLOCK_BASIS = "UTC start plus monotonic elapsed time"
 MAX_STATIONS_CUTOFF = 200
 MAX_TEMPLATE_CLAUSES_CUTOFF = 20_000
 REQUIRED_COMPATIBLE_REGIONS = 5
@@ -65,7 +68,8 @@ PINNED_INPUTS = MappingProxyType({
         file_sha256="6ecd6cf78a56720ae65409e931a7bca7ba5bf9942a610dd564fd3f6057499078")),
     "station_info": MappingProxyType(dict(
         path=f"{_INPUT_DIR}/station_info.csv", file_bytes=234166,
-        git_blob_sha1="941cb67b12ea5a5b9758e6d3da6676fa1721a018", file_sha256=None)),
+        git_blob_sha1="941cb67b12ea5a5b9758e6d3da6676fa1721a018",
+        file_sha256="15fac0678d5f7021e2d1c9be98c3307da117f826b438ec3ee9ada84b34578ff1")),
 })
 _ALLOWED = ("FacID", "Country", "City", "DMA", "Eligible", "Channel")
 _SEALED = frozenset({"Call", "Population", "Lat", "Lon"})
@@ -140,10 +144,11 @@ def _digest(raw):
 
 
 def _pins_match(digests, pins):
-    return digests.keys() == pins.keys() and all(
-        digests[name][field] == expected
-        for name, pin in pins.items() for field, expected in pin.items()
-        if field != "path" and expected is not None)
+    return digests.keys() == pins.keys() == PINNED_INPUTS.keys() and all(
+        pin.get("path") is not None and all(
+            pin.get(field) is not None and digests[name].get(field) == pin[field]
+            for field in ("file_bytes", "git_blob_sha1", "file_sha256"))
+        for name, pin in pins.items())
 
 
 class _DeadlineExpired(Exception):
@@ -378,6 +383,7 @@ class _Graph:
 def _national(stations, domains, directions, deadline):
     disjoint = dict.fromkeys(_EXCLUSIONS, 0)
     overlapping = dict.fromkeys(_EXCLUSIONS, 0)
+    unsupported = {}
     pre = {}
     post = {}
     for s, info in stations.items():
@@ -390,8 +396,10 @@ def _national(stations, domains, directions, deadline):
             for reason in reasons:
                 overlapping[reason] += 1
             continue
-        pre[s] = frozenset(c for c in domain if 14 <= c <= 51)
-        post[s] = frozenset(c for c in domain if 14 <= c <= MAX_CHANNEL)
+        # Count unsupported channels in the original band before filtering both graphs.
+        unsupported[s] = sum(14 <= c <= 51 and c not in UHF_CHANNELS for c in domain)
+        pre[s] = domain & UHF_CHANNELS
+        post[s] = frozenset(c for c in pre[s] if c <= MAX_CHANNEL)
 
     first, second = _Graph(pre), _Graph(post)
     for i, (((u, cu), (v, cv)), bits) in enumerate(directions.items()):
@@ -401,7 +409,7 @@ def _national(stations, domains, directions, deadline):
             first.add(u, v, bits)
             if cu in post[u] and cv in post[v]:
                 second.add(u, v, bits)
-    return first, second, dict(disjoint=disjoint, overlapping=overlapping)
+    return first, second, dict(disjoint=disjoint, overlapping=overlapping), unsupported
 
 
 def _seed_diagnostics(stations, universe, query, state, seeds):
@@ -415,7 +423,9 @@ def _seed_diagnostics(stations, universe, query, state, seeds):
     return dict(seed_count=len(seeds), exact_upper_matches=len(seeds), casefold_matches=folded,
                 title_case_matches=cities.count(query.title()),
                 title_with_state_matches=cities.count(f"{query.title()} {state}"),
-                case_mismatch=not seeds and folded > 0, absent_seed=not seeds and folded == 0,
+                case_mismatch=not seeds and folded > 0,
+                partial_case_variant_excluded=0 < len(seeds) < folded,
+                absent_seed=not seeds and folded == 0,
                 seed_distinct_dma_count=len(dmas), matches_multiple_dmas=len(dmas) > 1,
                 contains_non_nominal_state_dma=non_nominal,
                 contains_multiple_states_in_seed_dmas=len(set().union(*states)) > 1,
@@ -423,7 +433,8 @@ def _seed_diagnostics(stations, universe, query, state, seeds):
 
 
 def _uncertain(region):
-    return bool(region["case_mismatch"] or region["absent_seed"] or region["homonym_ambiguous"]
+    return bool(region["case_mismatch"] or region["partial_case_variant_excluded"]
+                or region["absent_seed"] or region["homonym_ambiguous"]
                 or region["stage1"]["empty_postcap_home_uhf_count"]
                 or region["unsupported_domain_channel_count"])
 
@@ -450,9 +461,8 @@ def _pair(a, b, shared, a_in_b, b_in_a):
 def _analyze(sources, deadline):
     domains, directions, tables = _tables(sources["domain"], sources["interference"], deadline)
     stations, info = _station_info(sources["station_info"], domains, deadline)
-    first, second, exclusions = _national(stations, domains, directions, deadline)
+    first, second, exclusions, unsupported = _national(stations, domains, directions, deadline)
     del directions
-    unsupported = {s: len(d - UHF_CHANNELS) for s, d in first.domains.items()}
     empty = {s for s, d in second.domains.items() if not d}
     empty_home = {s for s in empty if stations[s].home_band == "UHF"}
     pre_empty_home = sum(stations[s].home_band == "UHF" and d.isdisjoint(UHF_CHANNELS)
@@ -592,7 +602,7 @@ def _receipt(bindings, digests, enforced, timing, failure, analysis, summary):
         failure = "INPUT_INTEGRITY"
     body = dict(**bindings, **timing, enforce_pinned_digests=enforced, source_digests=digests,
                 timed_out=failure == "TIMEOUT", complete=failure is None, failure_reason=failure,
-                **(analysis or {}), **summary, cudf_fallback_authorized=decisive,
+                **(analysis or {}), **summary, cudf_fallback_authorized=bool(decisive and enforced),
                 negative_result_credit=int(decisive and enforced))
     return dict(body, body_sha256=_sha(canonical_json(body)))
 
@@ -648,9 +658,9 @@ def _run(sources, enforced, seconds):
     if type(seconds) not in (int, float) or not 0 <= seconds <= MAX_WALL_SECONDS:
         raise ValueError("the time budget must be between 0 and 300 seconds")
     bindings = _bindings()
-    started = datetime.now(timezone.utc).isoformat()
-    start = time.monotonic()
-    deadline = start + seconds
+    started = datetime.now(timezone.utc)
+    tick = time.monotonic_ns()
+    deadline = tick / 1_000_000_000 + seconds
     digests = {}
     failure = analysis = None
     try:
@@ -682,12 +692,15 @@ def _run(sources, enforced, seconds):
         failure = "TIMEOUT"
     except (HTTPException, OSError, ValueError):
         failure = "FETCH_ERROR"
-    elapsed = float(time.monotonic() - start)
+    elapsed_us = (time.monotonic_ns() - tick) // 1000
+    elapsed = elapsed_us / 1_000_000
+    finished = started + timedelta(microseconds=elapsed_us)
     if elapsed >= seconds:
         failure = "TIMEOUT"
     if failure:
         analysis, summary = None, _summary(None)
-    timing = dict(started_at_utc=started, finished_at_utc=datetime.now(timezone.utc).isoformat(),
+    timing = dict(clock_basis=_CLOCK_BASIS, started_at_utc=started.isoformat(timespec="microseconds"),
+                  finished_at_utc=finished.isoformat(timespec="microseconds"),
                   elapsed_seconds=elapsed, timeout_seconds=float(seconds))
     result = _receipt(bindings, digests, enforced, timing, failure, analysis, summary)
     verify_export_sanitization(result)
@@ -778,7 +791,9 @@ def _check_national(first, second, exclusions, info, tables):
     _require(all(second[k] <= first[k] for k in _NATIONAL_COUNTS))
     _require(first["unsupported_domain_channel_count"] <= n
              and first["empty_stage1_home_uhf_stations"] <= n
-             and n <= first["total_domain_entries"] <= min(38 * n, tables["domain_entry_count"])
+             and n <= first["total_domain_entries"] <= len(UHF_CHANNELS) * n
+             and first["total_domain_entries"] + first["unsupported_domain_channel_count"]
+             <= tables["domain_entry_count"]
              and first["active_channel_bans"] <= tables["unique_undirected_pairs"]
              and first["active_asymmetric_channel_bans"] <= tables["asymmetric_pair_count"])
     empty = second["empty_postcap_domain_stations"]
@@ -807,7 +822,8 @@ def _check_footprint(stage, national, post, seeds):
 
 
 def _check_region(region, rank, first, second):
-    flags = ("case_mismatch", "absent_seed", "matches_multiple_dmas", "homonym_ambiguous",
+    flags = ("case_mismatch", "partial_case_variant_excluded", "absent_seed",
+             "matches_multiple_dmas", "homonym_ambiguous",
              "contains_non_nominal_state_dma", "contains_multiple_states_in_seed_dmas",
              "uncertain", "exceeds_200_stations_and_20000_clauses")
     _counts(region, ("roster_rank", "seed_count", "exact_upper_matches", "casefold_matches",
@@ -824,6 +840,7 @@ def _check_region(region, rank, first, second):
     _require(region["exact_upper_matches"] == seeds and seeds + region["title_case_matches"] <= folded
              and folded + region["title_with_state_matches"] <= first["stations"]
              and region["case_mismatch"] == (not seeds and folded > 0)
+             and region["partial_case_variant_excluded"] == (0 < seeds < folded)
              and region["absent_seed"] == (not seeds and not folded)
              and bool(dmas) == bool(seeds) and dmas <= seeds
              and region["matches_multiple_dmas"] == (dmas > 1)
@@ -878,19 +895,22 @@ def verify_export_sanitization(receipt) -> None:
     """Check the closed aggregate grammar, regenerate decisions and authenticate the body digest."""
     try:
         _require(type(receipt) is dict)
-        timing = {k: receipt[k] for k in ("started_at_utc", "finished_at_utc", "elapsed_seconds", "timeout_seconds")}
-        for k in ("started_at_utc", "finished_at_utc"):
-            stamp = datetime.fromisoformat(timing[k])
-            _require(stamp.tzinfo == timezone.utc and stamp.isoformat() == timing[k])
-        _require(timing["started_at_utc"] <= timing["finished_at_utc"])
+        timing = {k: receipt[k] for k in ("clock_basis", "started_at_utc", "finished_at_utc",
+                                          "elapsed_seconds", "timeout_seconds")}
+        _require(timing["clock_basis"] == _CLOCK_BASIS)
+        started = datetime.fromisoformat(timing["started_at_utc"])
+        finished = datetime.fromisoformat(timing["finished_at_utc"])
+        for stamp, key in ((started, "started_at_utc"), (finished, "finished_at_utc")):
+            _require(stamp.tzinfo == timezone.utc and stamp.isoformat(timespec="microseconds") == timing[key])
         budget, elapsed = timing["timeout_seconds"], timing["elapsed_seconds"]
         _require(type(budget) is float and 0 <= budget <= MAX_WALL_SECONDS
-                 and type(elapsed) is float and math.isfinite(elapsed) and elapsed >= 0)
+                 and type(elapsed) is float and (finished - started).total_seconds() == elapsed >= 0)
         failure = receipt["failure_reason"]
         _require(failure in (None, "INPUT_INTEGRITY", "ANALYSIS_ERROR", "TIMEOUT", "FETCH_ERROR", "PIN_MISMATCH"))
         _require(elapsed < budget or failure == "TIMEOUT")
         digests, enforced = receipt["source_digests"], receipt["enforce_pinned_digests"]
         _check_sources(digests, enforced, failure)
+        _require(receipt["cudf_fallback_authorized"] is (receipt["disposition"] in _STOPS and enforced))
         analysis = None
         if failure in (None, "INPUT_INTEGRITY"):
             analysis = {k: receipt[k] for k in _ANALYSIS_KEYS}
@@ -900,6 +920,33 @@ def verify_export_sanitization(receipt) -> None:
         _require(canonical_json(receipt) == canonical_json(expected))
     except (TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, RecursionError):
         raise TopologySanitizationError("unsafe topology receipt") from None
+
+
+def _read_signing_key(path):
+    """Only read a 32-byte operator key with a single link outside data custody."""
+    path = Path(path).absolute()
+    custody = {"workflow", "stage0_k0", "stage0_k0_v2", "stage0_k0_v21", "stage0_k0_v22", "raw_cache"}
+    if custody.intersection(path.parts) or path.name.lower().endswith((".csv", ".zip", ".json", ".jsonl")):
+        raise ValueError("signing keys must be outside data custody")
+    if path.resolve(strict=True) != path:
+        raise ValueError("signing key links prohibited")
+
+    def check_file(info):
+        if not stat.S_ISREG(info.st_mode) or info.st_size != 32 or info.st_nlink != 1:
+            raise ValueError("expected a single regular 32-byte signing key file")
+
+    info = path.lstat()
+    check_file(info)
+    with open(path, "rb", buffering=0,
+              opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        opened = os.fstat(stream.fileno())
+        check_file(opened)
+        if not os.path.samestat(info, opened):
+            raise ValueError("signing key changed before opening")
+        key = stream.read(33)
+        if len(key) != 32:
+            raise ValueError("signing key size changed")
+        return key
 
 
 def main(argv=None) -> int:
@@ -919,7 +966,7 @@ def main(argv=None) -> int:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    key = (Ed25519PrivateKey.from_private_bytes(args.signing_key.read_bytes())
+    key = (Ed25519PrivateKey.from_private_bytes(_read_signing_key(args.signing_key))
            if args.signing_key else Ed25519PrivateKey.generate())
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     receipt = _run(None, True, args.timeout_seconds)

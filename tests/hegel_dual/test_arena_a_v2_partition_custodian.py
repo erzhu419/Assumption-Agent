@@ -293,14 +293,19 @@ def test_cal_exposure_dependencies_and_windows(result):
     assert flags["1"] == ["CAL_EXPOSED_FOR_KNEE_AND_ROW_SELECTION", "SHARED_MAKE_ACROSS_SPLITS"]
     assert "FULL_PANEL_WARD_CLUSTERING" in flags["3"]
     assert projects["3"]["compilation_lineage_status"] == "overlapping"
-    assert projects["4"]["physical_rigs"] == projects["4"]["cal_healthy_core_groups"] == 1
-    assert "ONLY_ONE_HEALTHY_CORE_GROUP_IN_CAL" in flags["4"]
+    assert projects["4"]["physical_rigs"] == 1
+    assert projects["4"]["cal_core_rows"] > 0 and projects["4"]["d1_d2_eval_core_rows"] == 0
+    assert "CORE_ROWS_ONLY_IN_CAL_ZERO_IN_D1_D2_EVAL" in flags["4"]
+    assert "cal_healthy_core_groups" not in projects["4"]
+    assert "ONLY_ONE_HEALTHY_CORE_GROUP_IN_CAL" not in flags["4"]
     assert projects["5"]["cal_batches"] == [1, 2, 3]
     assert projects["5"]["cal_drift_groups"] == projects["5"]["cal_challenge_rows"] == 0
     assert "SINGLE_SENSOR_ARRAY_ACROSS_SPLITS" in flags["5"]
-    assert projects["6"]["recurring_weight_configurations"] == 3 and projects["6"]["physical_fans"] == 1
-    assert projects["7"]["recurring_stations"] == projects["7"]["cal_units_verified"] == 12
-    assert projects["7"]["cal_groups_raw"] == 3 and "ALL_12_STATIONS_RECUR_ACROSS_ALL_SPLITS" in flags["7"]
+    assert projects["6"]["physical_fans"] == 1
+    assert "SINGLE_PHYSICAL_FAN_ACROSS_SPLITS" in flags["6"]
+    assert "recurring_weight_configurations" not in projects["6"]
+    assert "ALL_WEIGHT_CONFIGS_RECUR_ACROSS_SPLITS" not in flags["6"]
+    assert projects["7"]["cal_units_verified"] == 12 and projects["7"]["cal_groups_raw"] == 3
     assert projects["7"]["cal_time_window"] == dict(first="2013-03-03", last="2013-12-31")
     assert projects["8"]["cal_groups_raw"] == 25 and projects["8"]["cal_units_verified"] == 110
     assert projects["8"]["cal_gauges_per_region"] == [5] * 10 + [4] * 15
@@ -372,6 +377,94 @@ def test_no_decoder_sees_a_sealed_value(panel, result, monkeypatch):
         assert value.encode() not in output
     for field in ("cases", "block_rows", "block_ids", "reveal_order", "paid_probes"):
         assert audit.canonical_json(field) + b":" not in output
+
+
+def test_hydraulic_and_fan_keys_are_opaque_even_during_assignment_checks(panel, result, monkeypatch):
+    screen, manifest, report, masks, catalog = _unpack(panel)
+    arena = manifest["arena_a"]
+    for rank, prefix in (("4", "hyd_group_"), ("6", "fan_group_")):
+        owners = screen["sources"][rank]["bundles"].values()
+        bundles = {f"{prefix}{i}": owner for i, owner in enumerate(owners)}
+        screen["sources"][rank]["bundles"] = arena["sources"][rank]["bundles"] = bundles
+    k0_3_manifest._assign("A", arena)
+    poisoned = _bind(screen, manifest, report, masks, catalog)
+    original = audit._load
+
+    def trap(raw):
+        data = raw.encode() if isinstance(raw, str) else raw
+        assert b"hyd_group_" not in data and b"fan_group_" not in data
+        return original(raw)
+
+    monkeypatch.setattr(audit, "_load", trap)
+    for rank in ("4", "6"):
+        source = screen["sources"][rank]
+        facts = audit._project_facts(rank, source, {}, None)
+        assert audit._project(rank, facts, False) == result["projects"][rank]
+    observed = audit.audit_arena_a_partition(*poisoned, enforce_production_pins=False)
+    assert observed["projects"] == result["projects"]
+    assert observed["prohibited_actions"]["covariates_read"] == 0
+
+
+@pytest.mark.parametrize("rank", ["4", "6"])
+def test_opaque_client_commitments_bind_identity_and_ownership(panel, rank):
+    arena = json.loads(panel[1])["arena_a"]
+    raw = {key: audit.canonical_json(arena[key]) for key in audit._ARENA_FIELDS}
+    first, second = [record for record in arena["base_bundles"]
+                     if record["group"] == rank and record["split"] == "D1"]
+    original = second["client"]
+    second["client"] = first["client"]
+    raw["base_bundles"] = audit.canonical_json(arena["base_bundles"])
+    with pytest.raises(ValueError, match="invalid client ownership"):
+        audit._screened_sources(panel[0], raw)
+    first["client"] = original
+    raw["base_bundles"] = audit.canonical_json(arena["base_bundles"])
+    with pytest.raises(ValueError, match="assignment metadata changed"):
+        audit._screened_sources(panel[0], raw)
+
+
+def test_non_cal_gauge_identifiers_are_filtered_in_bytes(monkeypatch):
+    regions = {str(i): "Cal" for i in range(25)}
+    gauges = {str(1000 * i + 10): ["1980-10-02", "1980-11-06"] for i in range(25)}
+    non_cal = ("999111", "9" * 10000)
+    gauges.update(dict.fromkeys(non_cal, "sealed"))
+    forbidden = {audit.canonical_json(key) for key in non_cal}
+    source = dict(bundles={**regions, "999": "D1"}, splits={"Cal": dict(
+        rows=50, challenge=25, first="1980-10-02", last="1980-11-06")})
+    original = audit._load
+
+    def region_int(token):
+        assert token in regions
+        return int(token)
+
+    def cal_only(raw):
+        assert raw not in forbidden
+        return original(raw)
+
+    monkeypatch.setattr(audit, "int", region_int, raising=False)
+    monkeypatch.setattr(audit, "_load", cal_only)
+    assert audit._calendar("8", audit.canonical_json(gauges), source) == (25, [1] * 25)
+
+
+def test_beijing_cal_only_calendar_does_not_claim_verified_station_recurrence(panel):
+    screen, manifest, report, masks, catalog = _unpack(panel)
+    calendar = masks["masks"]["7"]
+    for station, days in calendar.items():
+        calendar[station] = [day for day in days if day.startswith("2013-")]
+    receipt = audit.audit_arena_a_partition(
+        *_bind(screen, manifest, report, masks, catalog), enforce_production_pins=False)
+    project = receipt["projects"]["7"]
+    assert project["cal_verified_stations"] == project["archive_station_files"] == 12
+    assert project["station_clusters_in_all_splits"] == 3
+    assert project["non_cal_station_recurrence_basis"] == (
+        "implied_by_3_cluster_x_4_year_grouping_design_and_12_archive_station_files_non_cal_sealed")
+    assert project["structural_constraints_and_deficits"] == [
+        "STATION_CLUSTERS_RECUR_ACROSS_ALL_SPLITS_BY_GROUPING_DESIGN",
+        "CAL_ONLY_FIRST_RETAINED_YEAR_2013", "FEWER_THAN_4_GROUPS_FOR_4_ROLES"]
+    assert "recurring_stations" not in project
+    assert "Only Cal station presence is verified" in project["dependency_grouping"]
+    assert project["lineage_status"] == "overlapping"
+    assert receipt["disposition"] == "HOLD_LEGACY_LINEAGE_UNRESOLVED_AND_CAL_INSUFFICIENT"
+    assert receipt["real_release_authorized"] is False
 
 
 def test_no_census_imports_or_forbidden_reader_paths():
@@ -667,23 +760,25 @@ def test_cli_rejects_input_alias_before_open(tmp_path, monkeypatch, pinned):
     assert not output.exists() and not output.with_suffix(".sig.json").exists()
 
 
+@pytest.mark.parametrize("split", _SPLITS)
+def test_hydraulic_core_rows_must_be_present_only_in_cal(panel, split):
+    source = json.loads(panel[0])["sources"]["4"]
+    bucket = source["splits"][split]
+    bucket["core"] = 0 if split == "Cal" else 1
+    bucket["challenge"] = bucket["rows"] - bucket["core"]
+    with pytest.raises(ValueError):
+        audit._project_facts("4", source, {}, None)
+
 
 @pytest.mark.parametrize("rank", ["4", "5", "6", "7", "R1"])
-def test_declared_lineage_requires_matching_group_metadata(rank):
+def test_declared_lineage_requires_matching_group_metadata(panel, rank):
     """A project label by itself cannot supply the required dependency evidence."""
-    groups = _bundles()[rank]
-    cal = dict(core=1, challenge=1)
-    source = dict(name="fixture", license="fixture", grouping_key="fixture", challenge_regime="fixture",
-                  bundles=groups, rows=2205, groups=len(groups), splits={"Cal": cal},
-                  exclusions=["single-fan scope (no cross-device claim)"])
-    if rank == "4":
-        groups["[100, 100, 0, 130]"] = "D1"
+    source = json.loads(panel[0])["sources"][rank]
+    groups = source["bundles"]
+    if rank in ("4", "6"):
+        source["exclusions"] = []
     elif rank == "5":
         groups["7"] = "Cal"
-    elif rank == "6":
-        for key in groups:
-            if json.loads(key)[0] == 3 and groups[key] == "Cal":
-                groups[key] = "D1"
     elif rank == "7":
         groups["1:2016"] = "Cal"
     else:

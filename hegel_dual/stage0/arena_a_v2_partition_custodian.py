@@ -91,6 +91,7 @@ _MANIFEST_FIELDS = (*_FROZEN, "manifest_sha256", "eligibility_masks_file_sha256"
 _ARENA_FIELDS = ("selected", "folds", "outer_folds", *_STREAMS, "total_rows", "total_groups", "sources")
 _SOURCE_FIELDS = ("rows", "groups", "units", "splits", "bundles", "exclusions", "license",
                   "grouping_key", "challenge_regime")
+_OPAQUE_BUNDLES = ("4", "6")
 _POLICY = dict(
     scope=AUTHORIZATION_SCOPE, ruling=TURN12_RULING_SHA256, stage1=STAGE1_PROTOCOL_SHA256,
     pins=_PINS, code=_CODE, cal_rows=_CAL, roles=_ROLES, minimum_per_role=1,
@@ -105,7 +106,7 @@ _POLICY = dict(
                           catalog=["Mod_ID", "Make", "Model", "Cell_Wafer_Type"]),
     excluded=["all outcomes and predictors", "raw covariates and value-derived proxies",
               "protected records and residuals", "statistical designs and orders", "CTMR holdout"],
-    prohibited_actions=_COUNTERS,
+    opaque_bundle_keys=_OPAQUE_BUNDLES, prohibited_actions=_COUNTERS,
 )
 
 
@@ -177,7 +178,7 @@ def _parts(raw, brackets, *, canonical=False):
         yield part.strip()
 
 
-def _members(raw, fields=None, *, body_hash=None):
+def _members(raw, fields=None, *, body_hash=None, opaque_keys=False):
     """Project raw values by key. Hash unselected members without decoding."""
     result, seen = {}, set()
     previous = None
@@ -187,7 +188,13 @@ def _members(raw, fields=None, *, body_hash=None):
     for part in _parts(raw.strip(), b"{}", canonical=body_hash is not None):
         match = _MEMBER.match(part)
         _require(match, "invalid object member")
-        key = _load(match[1])
+        if opaque_keys:
+            # These raw identifiers require no JSON escapes. Reject alternate
+            # encodings so one client cannot acquire two commitments.
+            _require(b"\\" not in match[1], "escaped bundle identifier")
+            key = _sha(match[1])
+        else:
+            key = _load(match[1])
         _require(key not in seen, "duplicate key")
         if body_hash is not None:
             _require(part[:match.end()] == canonical_json(key) + b":" and
@@ -258,17 +265,29 @@ def _check_assignment(arena, sources):
     """Check client ownership across all five uses without reconstructing designs."""
     owned, strata, slots, transitions, natural = set(), Counter(), Counter(), Counter(), Counter()
     generators = {rank: set() for rank in _RANKS}
+    owners = {
+        rank: source["bundles"] if rank in _OPAQUE_BUNDLES else
+        {_sha(canonical_json(key)): split for key, split in source["bundles"].items()}
+        for rank, source in sources.items()
+    }
     for use, count in _STREAMS.items():
-        records = _load(arena[use])
-        _require(type(records) is list and len(records) == count)
-        for index, record in enumerate(records):
-            rank, client, split = record["group"], record["client"], record["split"]
-            _require(split in ("D1", "D2", "Eval") and sources[rank]["bundles"][client] == split
+        records = list(_parts(arena[use], b"[]"))
+        _require(len(records) == count)
+        for index, raw in enumerate(records):
+            fields = _members(raw)
+            token = fields.pop("client")
+            record = {key: _load(value) for key, value in fields.items()}
+            rank, split = record["group"], record["split"]
+            client = _sha(token)
+            _require(split in ("D1", "D2", "Eval") and owners[rank].get(client) == split
                      and (rank, client) not in owned, "invalid client ownership")
             owned.add((rank, client))
             kind = {"unmodified": "unmodified", "transition_clients": "reserved"}.get(use, "intervened")
-            identity = _digest(["A", rank, split, client, kind])
-            expected = dict(id=identity, group=rank, split=split, client=client, stream_kind=kind)
+            # Reproduce the canonical identity array with its original quoted
+            # client token. Hydraulic and Fan labels never enter a decoder.
+            identity = _sha(b'["A",%s,%s,%s,%s]' % (
+                canonical_json(rank), canonical_json(split), token, canonical_json(kind)))
+            expected = dict(id=identity, group=rank, split=split, stream_kind=kind)
             if use == "base_bundles":
                 stratum = "C0" if index % 2 == 0 else "S-"
                 strata[stratum] += 1
@@ -333,6 +352,17 @@ def _check_splits(rank, source):
     _require(buckets["Cal"]["rows"] == _CAL[rank], "Cal denominator changed")
 
 
+def _source_metadata(rank, fields, keys):
+    source = {}
+    for key in keys:
+        if key == "bundles" and rank in _OPAQUE_BUNDLES:
+            owners = _members(fields[key], opaque_keys=True)
+            source[key] = {digest: _load(split) for digest, split in owners.items()}
+        else:
+            source[key] = _load(fields[key])
+    return source
+
+
 def _screened_sources(raw, arena):
     screen = _members(raw, ("selected", "folds", "sources"))
     for key, expected in (("selected", _RANKS), ("folds", _FOLDS)):
@@ -350,9 +380,9 @@ def _screened_sources(raw, arena):
         if rank == "7":
             extra.append("station_members")
         fields = _members(admitted[rank], (*_SOURCE_FIELDS, *extra))
-        source = {key: _load(fields[key]) for key in _SOURCE_FIELDS}
+        source = _source_metadata(rank, fields, _SOURCE_FIELDS)
         keys = (*_SOURCE_FIELDS, "eligible_dates_sha256") if rank in _MONTHS else _SOURCE_FIELDS
-        other = _select(frozen[rank], keys)
+        other = _source_metadata(rank, _members(frozen[rank], keys), keys)
         if rank in _MONTHS:
             source["eligible_dates_sha256"] = _hex(other["eligible_dates_sha256"])
         _require(canonical_json(source) == canonical_json(other), "screening and panel disagree")
@@ -408,7 +438,8 @@ def _calendar(rank, raw, source):
         _require(source["bundles"] == {f"cluster_{(7+i) % 16}": split
                                        for j, split in enumerate(_SPLITS) for i in range(4*j, 4*j+4)})
     if rank == "8":
-        _require(len(cal) == 25 and all(key == str(int(key)) for key in source["bundles"]))
+        _require(len(cal) == 25 and all(re.fullmatch(r"0|[1-9][0-9]*", key) for key in source["bundles"]))
+        cal_prefixes = {key.encode("ascii") for key in cal}
     prefix = {"7": b'"2013-', "R1": b'"2011-', "8": None}[rank]
     units, gauges, seasons = set(), Counter(), set()
     rows = challenge = 0
@@ -420,9 +451,11 @@ def _calendar(rank, raw, source):
         if rank == "8":
             # The gauge prefix alone is sufficient to reject all other lists.
             _require(re.fullmatch(rb'"[1-9]\d*"', match[1]))
-            region = str(int(match[1][1:-1]) // 1000)
-            if region not in cal:
+            raw_gauge = match[1][1:-1]
+            region_bytes = b"0" if len(raw_gauge) <= 3 else raw_gauge[:-3]
+            if region_bytes not in cal_prefixes:
                 continue
+            region = region_bytes.decode("ascii")
         if rank == "R1" and part.find(prefix, match.end()) < 0:
             continue
         active = False
@@ -513,13 +546,14 @@ def _catalog(data, source):
 
 def _project_facts(rank, source, calendars, catalog):
     """Reduce the permitted group labels to counts before building any export."""
-    bucket, cal = source["splits"]["Cal"], _cal_keys(source)
+    bucket = source["splits"]["Cal"]
     facts = dict(project_name=source["name"], license=source["license"],
                  grouping_key=source["grouping_key"], challenge_regime=source["challenge_regime"],
                  cal_core_rows=bucket["core"], cal_challenge_rows=bucket["challenge"],
-                 cal_groups_raw=len(cal), cal_units_verified=calendars.get(rank, (None,))[0],
+                 cal_groups_raw=bucket["groups"], cal_units_verified=calendars.get(rank, (None,))[0],
                  cal_time_window=({k: bucket[k] for k in ("first", "last")} if "first" in bucket else None))
     if rank == "1":
+        cal = _cal_keys(source)
         makes = {key.split("_", 1)[0] for key in cal}
         others = {key.split("_", 1)[0] for key in source["bundles"].keys() - cal}
         modules, brands, wafers = catalog
@@ -529,17 +563,13 @@ def _project_facts(rank, source, calendars, catalog):
         _require(source["rows"] == 1030 and source["groups"] == 24)
     elif rank == "4":
         _require(source["rows"] == 2205 and source["groups"] == 144)
-        healthy = 0
-        for key in cal:
-            cooler, valve, leak, accumulator = _load(key)
-            healthy += cooler >= 100 and valve >= 100 and leak <= 0 and accumulator >= 130
-        _require(healthy == 1)
+        _require(bucket["core"] > 0 and all(source["splits"][s]["core"] == 0 for s in ("D1", "D2", "Eval")))
+        _require(source["exclusions"] == ["Seconds 20..59 of all channels", "virtual efficiency (CE, CP, SE)",
+                                           "overlapping windows"])
     elif rank == "5":
         _require(source["bundles"] == {str(i+1): tuple(_SPLITS)[i*4//10] for i in range(10)})
     elif rank == "6":
         _require("single-fan scope (no cross-device claim)" in source["exclusions"])
-        for split in _SPLITS:
-            _require({_load(k)[0] for k, owner in source["bundles"].items() if owner == split} == {1, 2, 3})
     elif rank == "8":
         facts["cal_gauges_per_region"] = calendars[rank][1]
     return facts
@@ -550,14 +580,13 @@ def _project_facts(rank, source, calendars, catalog):
 _FLAGS = {
     "1": ["CAL_EXPOSED_FOR_KNEE_AND_ROW_SELECTION"],
     "3": ["FULL_PANEL_WARD_CLUSTERING", "RAW_COVARIATE_COUPLED_NO_CAL_SIDECAR", "LIMITED_CAL_GROUPS"],
-    "4": ["SINGLE_PHYSICAL_RIG_ACROSS_SPLITS", "ONLY_ONE_HEALTHY_CORE_GROUP_IN_CAL",
+    "4": ["SINGLE_PHYSICAL_RIG_ACROSS_SPLITS", "CORE_ROWS_ONLY_IN_CAL_ZERO_IN_D1_D2_EVAL",
           "RAW_COVARIATE_COUPLED_NO_CAL_SIDECAR"],
     "5": ["ZERO_CHALLENGE_ROWS_IN_CAL", "CAL_ONLY_BATCHES_1_TO_3_NO_DRIFT_GE_7",
           "SINGLE_SENSOR_ARRAY_ACROSS_SPLITS", "FEWER_THAN_4_GROUPS_FOR_4_ROLES",
           "RAW_COVARIATE_COUPLED_NO_CAL_SIDECAR"],
-    "6": ["SINGLE_PHYSICAL_FAN_ACROSS_SPLITS", "ALL_WEIGHT_CONFIGS_RECUR_ACROSS_SPLITS",
-          "RAW_COVARIATE_COUPLED_NO_CAL_SIDECAR"],
-    "7": ["ALL_12_STATIONS_RECUR_ACROSS_ALL_SPLITS", "CAL_ONLY_FIRST_RETAINED_YEAR_2013",
+    "6": ["SINGLE_PHYSICAL_FAN_ACROSS_SPLITS", "RAW_COVARIATE_COUPLED_NO_CAL_SIDECAR"],
+    "7": ["STATION_CLUSTERS_RECUR_ACROSS_ALL_SPLITS_BY_GROUPING_DESIGN", "CAL_ONLY_FIRST_RETAINED_YEAR_2013",
           "FEWER_THAN_4_GROUPS_FOR_4_ROLES"],
     "8": ["DISJOINT_REGIONS_AND_DECADE_1980_1990"],
     "R1": ["SYNCHRONOUS_CALENDAR_YEAR_2011_ACROSS_4_CAL_CLUSTERS", "MINIMAL_4_GROUPS_1_PER_ROLE"],
@@ -568,7 +597,9 @@ _DEPENDENCY = {
     "4": "All 144 component states and 2,205 cycles share one physical rig.",
     "5": "One 16-sensor array spans the ten chronological batches. Drift begins at batch 7.",
     "6": "Group configurations, lag windows and trajectories by the single physical fan.",
-    "7": "The same 12 stations recur in three clusters across 2013 through 2016. Group lag and target windows.",
+    "7": ("Three station clusters recur across 2013 through 2016 by grouping design. "
+          "Only Cal station presence is verified. Non-Cal station records remain sealed. "
+          "Group lag and target windows."),
     "8": "Clear at drainage region by decade only. Cal precedes the later water years starting in 1990.",
     "R1": "Clear at client cluster by year only. All four 2011 clusters share the Portuguese grid and calendar.",
 }
@@ -628,14 +659,17 @@ def _project(rank, facts, has_catalog):
         project.update(compilation_lineage_status="overlapping")
         exposure = "Full-panel Ward clustering used the ingredient matrix before splitting."
     elif rank == "4":
-        project.update(cal_healthy_core_groups=1, physical_rigs=1)
+        project.update(d1_d2_eval_core_rows=0, physical_rigs=1)
     elif rank == "5":
         project.update(cal_batches=[1, 2, 3], cal_drift_groups=0, physical_sensor_arrays=1)
     elif rank == "6":
-        project.update(recurring_weight_configurations=3, physical_fans=1)
+        project.update(physical_fans=1)
     elif rank == "7":
         _require(_count(units) == 12 and first.year == last.year == 2013)
-        project.update(recurring_stations=12, station_clusters=3)
+        project.update(cal_verified_stations=units, archive_station_files=12,
+                       station_clusters_in_all_splits=groups,
+                       non_cal_station_recurrence_basis=(
+                           "implied_by_3_cluster_x_4_year_grouping_design_and_12_archive_station_files_non_cal_sealed"))
     elif rank == "8":
         _require((first, last) == (date(1980, 10, 2), date(1990, 9, 27)))
         gauges = facts["cal_gauges_per_region"]
