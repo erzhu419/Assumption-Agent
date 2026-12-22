@@ -727,6 +727,18 @@ def _check_device(info):
     return dict(expected, codebase_version=info.get("codebase_version"))
 
 
+def _project_chamber_inspection(info):
+    require(any(c["chamber_config"] == CONFIG
+                and str(_config_version(c["config_version"])) == CONFIG_VERSION
+                for c in info["configs"]), "missing B1 configuration")
+    inspection = dict(chamber_id=info["chamber_id"], config=CONFIG, config_version=CONFIG_VERSION,
+                      model=info["chamber_model"], mode=info["mode"], chamber_state=info["chamber_state"],
+                      idle=info["session"] is None, codebase_version=info.get("codebase_version"))
+    if "positions_verified" in info:
+        inspection["positions_verified"] = info["positions_verified"]
+    return _check_device(inspection)
+
+
 def _position_evidence(grant, inspection):
     confirmed = grant["readback_and_start_positions_confirmed"]
     return dict(grant_confirmed=confirmed,
@@ -886,19 +898,43 @@ def _declared_content_length(response, raw):
     return length
 
 
-def _invalid_stream_origin(response):
+def _invalid_transfer_encoding(response, raw):
+    """Each declared list must describe exactly the one layer the parser removes."""
+    declared = False
+    for source in (raw, response):
+        tokens = [token.lower() for token in _header_tokens(source, "transfer-encoding")]
+        if tokens:
+            if tokens != ["chunked"]:
+                return True
+            declared = True
+    return declared and (not getattr(raw, "chunked", False)
+                         or _declared_content_length(response, raw) is not None)
+
+
+def _invalid_stream_origin(response, *, cache_only=False):
     raw = getattr(response, "raw", None)
-    if (_raw_told(raw) or 0) > 0 or getattr(raw, "_decoded_buffer", None):
+    # read_chunked can consume a whole chunk without advancing tell().
+    if getattr(raw, "chunked", False) and (getattr(raw, "chunk_left", None) is not None
+                                         or getattr(getattr(raw, "_fp", None), "chunk_left", None) is not None):
+        return True
+    if ((_raw_told(raw) or 0) > 0 or getattr(raw, "_decoded_buffer", None)
+            or getattr(raw, "_uncached_read_occurred", False) or getattr(raw, "_decoder", None) is not None
+            or getattr(raw, "_has_decoded_content", False)):
         return True
     try:
         remaining = raw.length_remaining
     except AttributeError:
-        # Simple in-memory iterators may have no HTTP framing metadata.
-        return False
+        # A CSV iterator without parser metadata can expose a lazy MIME
+        # header property. Leave it untouched until unfinished() checks both
+        # views with the delivered bytes already in custody.
+        if cache_only and isinstance(inspect.getattr_static(raw, "headers", None), property):
+            return _invalid_transfer_encoding(response, None)
+        return _invalid_transfer_encoding(response, raw)
     # urllib3 can treat a malformed length as unknown. Reject that
     # declaration even when the parser has no remaining count to compare.
     declared = _declared_content_length(response, raw)
-    return declared == -1 or (declared is not None and remaining is not None and declared != remaining)
+    return (_invalid_transfer_encoding(response, raw) or declared == -1
+            or (declared is not None and remaining is not None and declared != remaining))
 
 
 def _content_codings(raw):
@@ -959,6 +995,72 @@ def _decoder_incomplete(raw):
 
 
 @dataclass(repr=False)
+class _RawLedger:
+    """Count outermost urllib3 output even before a Requests response exists."""
+
+    raw: object
+    started_clean: bool
+    total_bytes: int = 0
+    digest_hasher: object = field(default_factory=sha256)
+    read_error: bool = False
+    capturing: bool = False
+    eof_seen: bool = False
+
+    @contextmanager
+    def reading(self):
+        self.capturing = True
+        try:
+            yield
+        except BaseException:
+            self.read_error = True
+            raise
+        finally:
+            self.capturing = False
+
+    def record(self, data):
+        if not isinstance(data, (bytes, bytearray)):
+            self.read_error = True
+            return
+        self.total_bytes += len(data)
+        self.digest_hasher.update(data)
+
+    def read(self, name, operation, args, kwargs):
+        with self.reading():
+            amount = args[0] if args else kwargs.get("amt")
+            if name in ("stream", "read_chunked"):
+                return self.chunks(iter(operation(self.raw, *args, **kwargs)), allow_eof=amount != 0)
+            was_closed = self.raw.closed
+            data = operation(self.raw, *args, **kwargs)
+            self.record(data)
+            if not was_closed and amount != 0 and (self.raw.closed or data == b""
+                    or (name == "read" and (amount is None or amount < 0))):
+                self.eof_seen = True
+            return data
+
+    def chunks(self, iterator, *, allow_eof):
+        # Release the guard between yields. A direct read may intervene.
+        while True:
+            with self.reading():
+                was_closed = self.raw.closed
+                try:
+                    data = next(iterator)
+                except StopIteration:
+                    if allow_eof and not was_closed:
+                        self.eof_seen = True
+                    return
+                self.record(data)
+                if allow_eof and not was_closed and self.raw.closed:
+                    self.eof_seen = True
+            yield data
+
+    def matches(self, data):
+        # A finished decoder alone cannot rule out another close-delimited member.
+        return (self.started_clean and not self.read_error and (self.raw.length_remaining == 0 or self.eof_seen)
+                and len(data) == self.total_bytes
+                and sha256(data).hexdigest() == self.digest_hasher.hexdigest())
+
+
+@dataclass(repr=False)
 class _BodyCapture:
     """Observe SDK reads without consuming the stream or duplicating nested reads."""
 
@@ -968,6 +1070,8 @@ class _BodyCapture:
     chunk_complete: set[int] = field(default_factory=set)
     captured: bytearray = field(default_factory=bytearray)
     total_bytes: int = 0
+    digest_hasher: object = field(default_factory=sha256)
+    total_sha256: str | None = None
     bypassed_cache: bool = False
     origin_invalid: bool = False
     cache_only: bool = False
@@ -1003,6 +1107,7 @@ class _BodyCapture:
         if chunk and not via_cache:
             self.bypassed_cache = True
         self.total_bytes += len(chunk)
+        self.digest_hasher.update(chunk)
         if self.complete and chunk:
             # A decoder that emits more bytes after declaring completion
             # invalidates the earlier snapshot.
@@ -1047,7 +1152,7 @@ class _BodyCapture:
 
     def unfinished(self):
         raw = getattr(self.response, "raw", None)
-        if ((self.stream_open and not self.delivery_complete())
+        if (_invalid_transfer_encoding(self.response, raw) or (self.stream_open and not self.delivery_complete())
                 or getattr(raw, "length_remaining", None) or self.decoder_pending(raw)):
             return True
         return self.chunked_unfinished(raw)
@@ -1055,6 +1160,7 @@ class _BodyCapture:
     def finish(self):
         if self.complete or self.origin_invalid or self.read_error or self.unfinished():
             return
+        self.total_sha256 = self.digest_hasher.hexdigest()
         self.complete = True
         if not self.capture_overflow:
             self.buffered = bytes(self.captured), getattr(self.response, "encoding", None)
@@ -1128,12 +1234,14 @@ class _BodyCapture:
         self.response = self.buffered = self.on_complete = None
 
 
-def _complete_local_body(response, capture):
+def _complete_local_body(response, capture, *, allow_unobserved_encoded=True):
     """Use a Requests cache only when it covers every decoded byte from the start."""
     if capture is None:
         local = _buffered_body(response)
         raw = getattr(response, "raw", None)
-        if local is None or raw is None:
+        if local is None or _invalid_transfer_encoding(response, raw):
+            return None
+        if raw is None:
             return local
         # An already populated cache cannot attest to a missing trailer.
         if getattr(raw, "chunked", False) or getattr(raw, "length_remaining", None) or _decoder_incomplete(raw):
@@ -1141,21 +1249,33 @@ def _complete_local_body(response, capture):
         declared, told = _declared_content_length(response, raw), _raw_told(raw)
         if declared == -1:
             return None
-        if _content_codings(raw):
+        encoded = _content_codings(raw)
+        if encoded:
             # Both counters refer to the encoded bytes, unlike the cache.
             if told == 0 or (declared is not None and told is not None and declared != told):
                 return None
         elif any(n is not None and n != len(local[0]) for n in (declared, told)):
             return None
+        ledgers = getattr(_watchdog, "raw_ledgers", None)
+        ledger = ledgers.get(id(raw)) if ledgers is not None else None
+        if ledger is not None:
+            if not ledger.matches(local[0]):
+                return None
+        elif ledgers is not None or not allow_unobserved_encoded:
+            # Standalone decoder checks can inspect a pre-drained cache. In a
+            # live call the wire count alone proves neither decoded origin
+            # nor EOF on a close-delimited stream, even for identity coding.
+            if encoded or (declared is None and getattr(raw, "length_remaining", 0) is None):
+                return None
         return local
     if capture.origin_invalid or not capture.complete or capture.read_error or capture.unfinished():
         return None
     if capture.buffered is not None:
         return capture.buffered
-    if not capture.bypassed_cache:
-        local = _buffered_body(response)
-        if local is not None and len(local[0]) == capture.total_bytes:
-            return local
+    local = _buffered_body(response)
+    if (local is not None and len(local[0]) == capture.total_bytes
+            and sha256(local[0]).hexdigest() == capture.total_sha256):
+        return local
     return None
 
 
@@ -1185,7 +1305,7 @@ class _StopEvidence:
         reply = self.observed.get(id(response))
         if reply is None:
             cached = _buffered_body(response) is not None
-            local = _complete_local_body(response, None) if cached else None
+            local = _complete_local_body(response, None, allow_unobserved_encoded=False) if cached else None
             advanced = not cached and _invalid_stream_origin(response)
             reply = self.observed[id(response)] = _StopReply(
                 response, local, complete=local is not None, origin_invalid=advanced, read_started=advanced,
@@ -1210,7 +1330,7 @@ class _StopEvidence:
                 continue
             if reply.decoded:
                 continue
-            local = _complete_local_body(reply.response, reply)
+            local = _complete_local_body(reply.response, reply, allow_unobserved_encoded=False)
             raw = getattr(reply.response, "raw", None)
             if local is None:
                 # Consumption outside the guarded accessors leaves no usable
@@ -1328,7 +1448,7 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
     def unresolved_status(status):
         return isinstance(status, int) and 100 <= status <= 200
 
-    captures, raw_captures, pending_transport = {}, {}, {}
+    captures, raw_captures, raw_ledgers, pending_transport = {}, {}, {}, {}
     pending_restores = []
     completion = on_opening if on_opening is not None else (on_observe if on_response is None else None)
 
@@ -1349,7 +1469,7 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             return
         # Install hooks now, but distinguish a cache supplied before the first
         # read from one populated after the wrapper has consumed a prefix.
-        if reply is None and _invalid_stream_origin(response):
+        if reply is None and _invalid_stream_origin(response, cache_only=on_response is not None):
             reply = _BodyCapture(response, origin_invalid=True, read_started=True, chunk_complete=chunk_complete,
                                  cache_only=on_response is not None)
             if completion is not None:
@@ -1377,10 +1497,20 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
 
     def guard_capture(name, operation):
         def guarded(raw, *args, **kwargs):
-            access = raw_captures.get(id(raw))
-            if access is None or threading.current_thread() is not owner:
+            if threading.current_thread() is not owner or not isinstance(raw, response_type):
                 return operation(raw, *args, **kwargs)
-            return access(name, operation.__get__(raw), args, kwargs)
+            ledger = raw_ledgers.get(id(raw))
+            if ledger is None:
+                source = SimpleNamespace(raw=raw, headers=getattr(raw, "headers", {}))
+                ledger = raw_ledgers[id(raw)] = _RawLedger(raw, started_clean=not _invalid_stream_origin(source))
+            if ledger.capturing:
+                return operation(raw, *args, **kwargs)
+
+            def read(*args, **kwargs):
+                return ledger.read(name, operation, args, kwargs)
+
+            access = raw_captures.get(id(raw))
+            return read(*args, **kwargs) if access is None else access(name, read, args, kwargs)
         return guarded
 
     def observe(response):
@@ -1404,9 +1534,15 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
     def check_transport(response):
         if id(response) not in pending_transport:
             return
-        # CSV custody uses the Requests cache. Wait for it before inspecting
-        # headers or decoder state, even if the SDK requested a stream.
         capture = captures.get(id(response))
+        cached = _buffered_body(response)
+        if (cached is None and capture is not None and capture.captured
+                and not capture.capture_overflow and not capture.origin_invalid):
+            # A late framing error can prevent Requests assigning _content
+            # after the complete CSV part has already crossed the parser.
+            on_observe(response, transport_complete=False, raw_bytes=bytes(capture.captured))
+            del pending_transport[id(response)]
+            return
         if capture is not None and (capture.stream_eof or capture.delivery_complete()):
             capture.finish()
         if (capture is not None and capture.origin_invalid and not capture.total_bytes and not capture.read_error
@@ -1415,8 +1551,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             # build_response. Only the independent cache and wire counts
             # can prove coverage here. The advanced stream stays invalid.
             capture = None
-        local = _complete_local_body(response, capture)
-        on_observe(response, transport_complete=local is not None and local == _buffered_body(response))
+        local = _complete_local_body(response, capture, allow_unobserved_encoded=False)
+        on_observe(response, transport_complete=local is not None and local == cached)
         del pending_transport[id(response)]
 
     def observe_status(raw):
@@ -1474,11 +1610,11 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                 # unread opening 200 must also remain explicit in recovery.
                 with suppress(Exception):
                     observe(response)
-                if (on_response is not None and response.status_code == 200
-                        and getattr(response, "_content_consumed", False)):
+                if on_response is not None and response.status_code == 200:
                     with suppress(Exception):
                         check_transport(response)
-                        on_response(response)
+                        if getattr(response, "_content_consumed", False):
+                            on_response(response)
                 with suppress(Exception):
                     response.close()
                 raise
@@ -1503,11 +1639,11 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                         reply = stop_evidence.observe(response)
                     try:
                         capture = reply or captures.get(id(response))
-                        local = _complete_local_body(response, capture)
+                        local = _complete_local_body(response, capture, allow_unobserved_encoded=False)
                         if local is None and inspect.getattr_static(response, "content", None) is not None:
                             _ = response.content
                             capture = reply or captures.get(id(response))
-                            local = _complete_local_body(response, capture)
+                            local = _complete_local_body(response, capture, allow_unobserved_encoded=False)
                         if local is not None:
                             decoded = _decode_opening_json(*local)
                         else:
@@ -1529,6 +1665,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             return response
 
     with GuardedSession() as session, ExitStack() as restore:
+        previous_ledgers = getattr(_watchdog, "raw_ledgers", None)
+
         def final_restore():
             # Local trailer cleanup itself can be interrupted at callback entry.
             # This outer stack unwinds after call() has disarmed the watchdog.
@@ -1544,6 +1682,8 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                     except Exception:
                         on_observe(response, transport_complete=False)
             finally:
+                raw_ledgers.clear()
+                _watchdog.raw_ledgers = previous_ledgers
                 pending_transport.clear()
                 pending_restores.clear()
                 for capture in captures.values():
@@ -1555,6 +1695,7 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
         restore.callback(final_restore)
+        _watchdog.raw_ledgers = raw_ledgers
         for prefix in ("http://", "https://"):
             session.mount(prefix, GuardedHTTPAdapter(max_retries=0))
         session.max_redirects = 0
@@ -1613,11 +1754,10 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             setattr(obj, name, value)
 
         begin = HTTPResponse.begin
+        read_status = HTTPResponse._read_status
         status_ambiguous = False
         in_tunnel = 0
         if on_opening is not None:
-            read_status = HTTPResponse._read_status
-
             def guard_tunnel(tunnel):
                 def guarded_tunnel(*args, **kwargs):
                     nonlocal in_tunnel
@@ -1630,38 +1770,46 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
                         in_tunnel -= 1
                 return guarded_tunnel
 
-            def guarded_status(response):
-                nonlocal status_ambiguous
-                if threading.current_thread() is not owner or in_tunnel:
-                    return read_status(response)
-                # The parser can consume the status line and be interrupted
-                # before its return tuple or response.status is assigned.
-                status_ambiguous = True
-                if on_pending is not None:
-                    on_pending(True)
-                result = read_status(response)
-                if result[1] == 200:
-                    on_opening(None)
-                elif result[1] >= 200:  # Only a final origin error rules out a booking.
-                    status_ambiguous = False
-                    if on_pending is not None:
-                        on_pending(False)
-                return result
-
             # urllib3 can provide its own backport of the CONNECT parser.
             for cls in dict.fromkeys((HTTPConnection, http, urllib3.connection.HTTPSConnection)):
                 if "_tunnel" in vars(cls):
                     replace(cls, "_tunnel", guard_tunnel(cls._tunnel))
-            replace(HTTPResponse, "_read_status", guarded_status)
+
+        def guard_headers(response):
+            enforce_budget()
+            if getattr(response, "fp", None) is not None and not isinstance(response.fp, _GuardedStream):
+                replace(response, "fp", _GuardedStream(response.fp))
+
+        def guarded_status(response):
+            nonlocal status_ambiguous
+            if threading.current_thread() is not owner:
+                return read_status(response)
+            # CONNECT reads status and headers directly, bypassing begin().
+            guard_headers(response)
+            if on_opening is None or in_tunnel:
+                return read_status(response)
+            # The parser can consume the status line and be interrupted
+            # before its return tuple or response.status is assigned.
+            status_ambiguous = True
+            if on_pending is not None:
+                on_pending(True)
+            result = read_status(response)
+            if result[1] == 200:
+                on_opening(None)
+            elif result[1] >= 200:  # Only a final origin error rules out a booking.
+                status_ambiguous = False
+                if on_pending is not None:
+                    on_pending(False)
+            return result
+
+        replace(HTTPResponse, "_read_status", guarded_status)
 
         def guarded_begin(response):
             nonlocal status_ambiguous
             if threading.current_thread() is not owner:
                 return begin(response)
             # getresponse() returns only after all interim and final headers.
-            enforce_budget()
-            if getattr(response, "fp", None) is not None and not isinstance(response.fp, _GuardedStream):
-                replace(response, "fp", _GuardedStream(response.fp))
+            guard_headers(response)
             if on_opening is None or in_tunnel:
                 return begin(response)
             status_ambiguous = False
@@ -2247,8 +2395,10 @@ class _SdkCsvReader:
     def __getattr__(self, name):
         return getattr(pd, name)
 
-    def observe_response(self, response, *, transport_complete=None):
+    def observe_response(self, response, *, transport_complete=None, raw_bytes=None):
         self._observed_response = response
+        if raw_bytes and self._raw_buffer is None and not self.extracted:
+            self._raw_buffer = raw_bytes
         if transport_complete is not None and self.transport_complete is not False:
             self.transport_complete = transport_complete
             if transport_complete is False:
@@ -2896,6 +3046,68 @@ def _finalize_receipt(adapter, kind):
     setattr(adapter, f"_{kind}_receipt_needed", False)
 
 
+def _sdk_json_projection(adapter, endpoint, project, operation, *args, **kwargs):
+    """Bind the SDK view to every consumed HTTP 200, including content-only readers."""
+    observed = {}
+    wire = None
+    account = endpoint == "account"
+
+    def observe(response, local=None, may_have_relative=False, *, capture=None):
+        key = id(response)
+        if capture is not None:
+            observed[key] = response, capture
+            return
+        _, stream = observed.setdefault(key, (response, None))
+        if not account or adapter._account_receipt_needed or adapter._account_receipt_state is not None:
+            return
+        local = local or _complete_local_body(response, stream, allow_unobserved_encoded=False)
+        if may_have_relative or (local is not None and _may_have_relative_deadline(local[0])):
+            adapter._account_receipt_needed = True
+            _stamp_receipt(adapter, "account")
+
+    def validate_bodies():
+        nonlocal wire
+        for response, stream in observed.values():
+            if stream is not None and stream.read_started:
+                require(stream.delivered and not stream.read_error
+                        and (not account or not stream.may_have_relative or adapter._last_account_received is not None),
+                        f"incomplete B1 {endpoint} response")
+            local = _complete_local_body(response, stream, allow_unobserved_encoded=False)
+            if local is None:
+                require(not _body_consumed(response, stream), f"incomplete B1 {endpoint} response")
+                continue
+            if getattr(response, "raw", None) is None and local[0] == b"{}":
+                continue  # Placeholder from a non-wire SDK double.
+            try:
+                envelope = _decode_opening_json(*local)
+            except (ValueError, LookupError) as exc:
+                raise ValueError(f"invalid B1 {endpoint} response") from exc
+            payload = envelope.get(endpoint, envelope) if type(envelope) is dict else envelope
+            snapshot = project(payload)
+            require(wire is None or snapshot == wire, f"ambiguous B1 {endpoint} responses")
+            wire = snapshot
+
+    try:
+        result = adapter.call(operation, *args, on_observe=observe, after_return=validate_bodies, **kwargs)
+    finally:
+        if account:
+            if adapter._account_receipt_state is None and adapter._last_account_received is None:
+                for response, stream in observed.values():
+                    delivered = (_complete_local_body(response, None, allow_unobserved_encoded=False)
+                                 if stream is None else None)
+                    if ((stream is not None and (stream.delivered or stream.complete) and stream.may_have_relative)
+                            or (delivered is not None and _may_have_relative_deadline(delivered[0]))):
+                        adapter._account_receipt_needed = True
+                        break
+            _finalize_receipt(adapter, "account")
+        observed.clear()
+    sdk = project(result)
+    if wire is None:
+        return sdk
+    require(_account_agrees(sdk, wire) if account else sdk == wire, f"conflicting B1 {endpoint} response")
+    return wire
+
+
 class LiveB1ChamberAdapter:
     deadline_ts = cleanup_ts = math.inf
 
@@ -3141,75 +3353,16 @@ class LiveB1ChamberAdapter:
     def account_snapshot(self):
         self._account_receipt_needed = False
         self._account_receipt_state = self._last_account_received = self._account_clock_error = None
-        observed = {}
-        wire_snapshots = []
-
-        def observe(response, local=None, may_have_relative=False, *, capture=None):
-            key = id(response)
-            if capture is not None:
-                observed[key] = response, capture
-                return
-            _, stream = observed.setdefault(key, (response, None))
-            if self._account_receipt_needed or self._account_receipt_state is not None:
-                return
-            local = local or _complete_local_body(response, stream)
-            if may_have_relative or (local is not None and _may_have_relative_deadline(local[0])):
-                self._account_receipt_needed = True
-                _stamp_receipt(self, "account")
-
-        def validate_bodies():
-            # The SDK may have parsed response.content without calling json().
-            for response, stream in observed.values():
-                if stream is not None and stream.read_started:
-                    require(stream.delivered and not stream.read_error
-                            and (not stream.may_have_relative or self._last_account_received is not None),
-                            "incomplete B1 account response")
-                local = _complete_local_body(response, stream)
-                if local is None:
-                    require(not _body_consumed(response, stream), "incomplete B1 account response")
-                elif getattr(response, "raw", None) is not None or local[0] != b"{}":
-                    try:
-                        envelope = _decode_opening_json(*local)
-                    except (ValueError, LookupError) as exc:
-                        raise ValueError("invalid B1 account response") from exc
-                    payload = envelope.get("account", envelope) if type(envelope) is dict else envelope
-                    wire_snapshots.append(_project_account_snapshot(payload))
-            if any(snapshot != wire_snapshots[0] for snapshot in wire_snapshots[1:]):
-                raise ValueError("ambiguous B1 account responses")
-
-        try:
-            account = self.call(self._lab.get_account, on_observe=observe, after_return=validate_bodies)
-        finally:
-            if self._account_receipt_state is None and self._last_account_received is None:
-                for response, stream in observed.values():
-                    delivered = _complete_local_body(response, None) if stream is None else None
-                    if ((stream is not None and (stream.delivered or stream.complete) and stream.may_have_relative)
-                            or (delivered is not None and _may_have_relative_deadline(delivered[0]))):
-                        self._account_receipt_needed = True
-                        break
-            _finalize_receipt(self, "account")
-            observed.clear()
-        sdk_snapshot = _project_account_snapshot(account)
-        if not wire_snapshots:
-            return sdk_snapshot
-        require(_account_agrees(sdk_snapshot, wire_snapshots[0]), "conflicting B1 account response")
-        return wire_snapshots[0]
+        return _sdk_json_projection(self, "account", _project_account_snapshot, self._lab.get_account)
 
     def transactions(self):
-        return _transactions(self.call(self._lab.get_transactions, verbose=False, fetch_max=20))
+        return _sdk_json_projection(self, "transactions", _transactions, self._lab.get_transactions,
+                                    verbose=False, fetch_max=20)
 
     def inspect_chamber(self, chamber_id, config):
         require((chamber_id, config) == (CHAMBER_ID, CONFIG), "not the B1 chamber")
-        info = self.call(self._lab.get_chamber, chamber_id, verbose=False)
-        require(any(c["chamber_config"] == CONFIG
-                    and str(_config_version(c["config_version"])) == CONFIG_VERSION
-                    for c in info["configs"]), "missing B1 configuration")
-        inspection = dict(chamber_id=info["chamber_id"], config=CONFIG, config_version=CONFIG_VERSION,
-                          model=info["chamber_model"], mode=info["mode"], chamber_state=info["chamber_state"],
-                          idle=info["session"] is None, codebase_version=info.get("codebase_version"))
-        if "positions_verified" in info:
-            inspection["positions_verified"] = info["positions_verified"]
-        return _check_device(inspection)
+        return _sdk_json_projection(self, "chamber", _project_chamber_inspection, self._lab.get_chamber,
+                                    chamber_id, verbose=False)
 
     @_sdk_boundary
     def open_session(self, chamber_id, config, duration):
@@ -3251,19 +3404,19 @@ class LiveB1ChamberAdapter:
                 opening_capture = capture
                 return
             if buffered is None:
-                buffered = local or _complete_local_body(response, opening_capture)
+                buffered = local or _complete_local_body(response, opening_capture, allow_unobserved_encoded=False)
                 if buffered is not None or may_have_relative:
                     stamp_body(buffered)
 
         def local_body(response):
             if response is not opening_response:
-                return _complete_local_body(response, None)
+                return _complete_local_body(response, None, allow_unobserved_encoded=False)
             if opening_capture is not None and (
                     not opening_capture.delivered or opening_capture.read_error
                     or (opening_capture.may_have_relative and self._opening_receipt_state is None
                         and not self._opening_receipt_needed)):
                 return None
-            return buffered or _complete_local_body(response, opening_capture)
+            return buffered or _complete_local_body(response, opening_capture, allow_unobserved_encoded=False)
 
         def project(body):
             payload = body.get("session") if type(body) is dict else None
@@ -3324,7 +3477,7 @@ class LiveB1ChamberAdapter:
         finally:
             api.make_request = original
             if self._opening_receipt_state is None and self._last_opening_received is None:
-                delivered = buffered or (_complete_local_body(opening_response, None)
+                delivered = buffered or (_complete_local_body(opening_response, None, allow_unobserved_encoded=False)
                                          if opening_capture is None else None)
                 if ((opening_capture is not None and (opening_capture.delivered or opening_capture.complete)
                      and opening_capture.may_have_relative)
@@ -4048,6 +4201,18 @@ def _first_active_observation(record):
     return None, None
 
 
+def _snapshot_start_limit(record):
+    """A genuine body receipt can tighten the upper bound before the wrapper returns."""
+    recovery = record["recovery_observation"]
+    at = recovery["snapshot_at"]
+    phase = "recovery_snapshot_received"
+    if (phase in record.get("clock_errors", ())
+            and record.get("local_errors", {}).get(phase, {}).get("error_class") != "TimeoutError"):
+        return at, None
+    received = recovery.get("snapshot_received_at")
+    return (min(at, received) if received is not None else at), recovery.get("snapshot_received_utc")
+
+
 def _relative_cutoff(bound, anchors, now, *, settlement=False):
     """Only a lost monotonic origin permits projection across earlier pairs."""
     cutoff = math.inf if bound.mono is None else _limit(bound.mono, bound.duration, now)
@@ -4184,6 +4349,8 @@ def _unused_fits(record, start, end, refund):
 @_exact_decimal
 def _session_covers_activity(record, refund=None, *, discovery=False):
     """Reconstruct discovery using only evidence available before the stop."""
+    if record.get("receipt_reversals"):
+        return False
     recovery = record["recovery_observation"]
     if recovery and recovery.get("release_outcome") == "withdrawn":
         return False
@@ -4237,9 +4404,14 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
         snapshot_at, snapshot = recovery["snapshot_at"], _utc_epoch(recovery["snapshot_utc"])
     if start is not None:
         first = snapshot_at if active or settled else observed_mono
+        limit = first
+        if active or settled:
+            limit, received_utc = _snapshot_start_limit(record)
+            if received_utc is not None and start > _utc_epoch(received_utc):
+                return False
         through = "release" if discovery else "settlement"
         if (start > observed or ((active or settled) and start > snapshot)
-                or not _start_fits_booking(record, start, first, through=through)):
+                or not _start_fits_booking(record, start, limit, through=through)):
             return False
     # Check the receipt reserve with evidence from that phase. Later stop
     # samples further restrict release and refunds, without repricing receipt.
@@ -4701,19 +4873,30 @@ def _record_receipt(record, phase, pair, fault, previous_utc):
     if pair is None and fault is None:
         return None, None
     mono, stamp = pair or (None, None)
-    if not finite(mono) or mono < record["last_clock"] or not finite(mono - record["t_start"]):
+    reversal = {}
+    if finite(mono) and mono < record["last_clock"]:
+        reversal["mono"] = mono
+        mono = None
+    elif not finite(mono) or not finite(mono - record["t_start"]):
         mono = None
     else:
         record["last_clock"] = mono
     if stamp is not None:
         try:
             instant = _utc(stamp)
-            stamp = instant.isoformat() if instant >= _utc(previous_utc) else None
+            stamp = instant.isoformat()
+            if instant < _utc(previous_utc):
+                reversal["utc"] = stamp
+                stamp = None
         except (ValueError, OverflowError):
             stamp = None
+    if reversal:
+        record.setdefault("receipt_reversals", {})[phase] = reversal
+        if fault is not None and fault["error_class"] == "KeyboardInterrupt":
+            _local_failure(record, "sigint", KeyboardInterrupt())
     if fault is not None or mono is None or stamp is None:
         record["clock_errors"].append(phase)
-        if fault is None:
+        if reversal or fault is None:
             _local_failure(record, phase, ValueError("missing or reversed receipt clock"))
         else:
             record["local_errors"][phase] = fault
@@ -4788,7 +4971,7 @@ def _record_cleanup_invoke(adapter, record):
 def _wrapper_lapse(record, window):
     """Classify a failed ownership check using just the wrapper prefix."""
     start, _ = _session_interval(record, discovery=True)
-    active_at, _ = _first_active_observation(record)
+    active_at, _ = _snapshot_start_limit(record)
     if start is not None and not _start_fits_booking(record, start, active_at, through="release"):
         return "chronology"
     if _timer_expired(window.seconds) or not _session_covers_activity(record, discovery=True):
@@ -4829,7 +5012,7 @@ def _close(adapter, stop, record):
     def check_inferred(bracket, remaining, *, pending):
         if bracket["anchor"] < decision:
             raise _InferredReleaseWithdrawn("clock_error")
-        reason = _inferred_lapse(bracket, remaining, window.last_utc, session_start, recovery["snapshot_at"])
+        reason = _inferred_lapse(bracket, remaining, window.last_utc, session_start, start_limit)
         if window.entered and bracket["utc"] is not None and reason != "clock_error":
             # Even a check that blocks HTTP can tighten the settlement bound.
             remember(bracket, http=True)
@@ -4874,6 +5057,7 @@ def _close(adapter, stop, record):
                 window.last_utc = _utc(stamp)
                 window.last_host = window.host_decision = host_decision
                 session_start, _ = _session_interval(record, discovery=True)
+                start_limit, _ = _snapshot_start_limit(record)
                 window.check_host_origin = session_start is not None
                 adapter._cleanup_inferred_check = check_inferred
             adapter.cleanup_ts = min(adapter.cleanup_ts, window.origin + float(window.seconds))
@@ -5357,9 +5541,13 @@ def _recover_opening(adapter, record, prior):
             wallet, active, experiments = _account_after(adapter)
         finally:
             _finalize_receipt(adapter, "account")
+            prior_mono = record["last_clock"]
             mono, stamp = _record_receipt(
                 record, "recovery_snapshot_received", getattr(adapter, "_last_account_received", None),
                 getattr(adapter, "_account_clock_error", None), previous)
+            if "mono" in record.get("receipt_reversals", {}).get("recovery_snapshot_received", {}):
+                # Discovery can begin well after the last opening observation.
+                observation["snapshot_prior_at"] = prior_mono
             if mono is not None:
                 observation["snapshot_received_at"] = mono
             if stamp is not None:
@@ -5781,6 +5969,8 @@ def _seal(fd, intent, record, replayed, cancel=None):
     rejected = {"provider_deadline_sha256": digest(evidence)} if evidence and evidence.get("invalid_sources") else {}
     if "postflight_reversal_utc" in record:
         rejected["postflight_reversal_utc"] = record["postflight_reversal_utc"]
+    if "receipt_reversals" in record:
+        rejected["receipt_reversals"] = record["receipt_reversals"]
     _log(fd, "closed", interruption=record["interruption"], close_interruption=record["close_interruption"],
          recovery_sha256=digest(record["recovery_observation"]),
          opening_timing_sha256=digest(record.get("opening_timing", {})),
@@ -5809,6 +5999,40 @@ def _seal(fd, intent, record, replayed, cancel=None):
     return _final_state(intent, record, screen, public, billing, manifest)
 
 
+def _verify_receipt_reversals(record, closed):
+    """Replay rejected readings against the last observation on each clock."""
+    recovery = record["recovery_observation"]
+    reason = "unbound B1 receipt reversal"
+    if "receipt_reversals" not in record:
+        require("receipt_reversals" not in closed and "snapshot_prior_at" not in (recovery or {}), reason)
+        return
+    reversals = record["receipt_reversals"]
+    require(type(reversals) is dict and reversals and reversals == closed.get("receipt_reversals")
+            and reversals.keys() <= {"opening_received", "recovery_snapshot_received"}, reason)
+    for phase, rejected in reversals.items():
+        require(type(rejected) is dict and rejected and rejected.keys() <= {"mono", "utc"}
+                and phase in record["clock_errors"]
+                and record["local_errors"][phase]["error_class"] == "ValueError", reason)
+        prior_mono, prior_utc = record["t0"], record["open_checked_utc"]
+        mono, stamp = record["t_opening_received"], record["opening_received_utc"]
+        if phase == "recovery_snapshot_received":
+            require(recovery is not None, reason)
+            prior_utc = stamp or prior_utc
+            if "mono" in rejected:
+                prior_mono = recovery.get("snapshot_prior_at")
+                require(finite(prior_mono) and finite(recovery["snapshot_at"])
+                        and (mono if mono is not None else record["t0"]) <= prior_mono <= recovery["snapshot_at"],
+                        reason)
+            mono, stamp = recovery.get("snapshot_received_at"), recovery.get("snapshot_received_utc")
+        if "mono" in rejected:
+            require(mono is None and finite(rejected["mono"]) and rejected["mono"] < prior_mono, reason)
+        if "utc" in rejected:
+            instant = _utc(rejected["utc"])
+            require(stamp is None and rejected["utc"] == instant.isoformat() and instant < _utc(prior_utc), reason)
+    require(("snapshot_prior_at" in (recovery or {})) ==
+            ("mono" in reversals.get("recovery_snapshot_received", {})), reason)
+
+
 def _verify_trace(record, events, grant, wire, *, passed=False):
     timing = record["timing"]
     inspection = _check_device(events[0]["inspection"])
@@ -5831,6 +6055,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and record["replay_interrupted"] is ("replay" in local)
             and record["deferred_interrupt"] is any(d["error_class"] == "KeyboardInterrupt" for d in local.values())
             and (not local or not passed), "unbound local interruption")
+    _verify_receipt_reversals(record, events[-1])
     require(all(key in record and record[key] == _project_stop_response(record[key])
                 for key in ("stop_response", "http_stop_response"))
             and events[-1].get("http_stop_response_sha256") == digest(record["http_stop_response"])
@@ -5889,6 +6114,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             reason = "clock_error" if wrapper_fault else _wrapper_lapse(wrapper, window)
             window.last_utc = first["utc"]
             start, _ = _session_interval(wrapper, discovery=True)
+            start_limit, _ = _snapshot_start_limit(wrapper)
             for candidate in checks[1:]:
                 require(reason is None, "unproven B1 release decision")
                 anchor, at, stamp = candidate["anchor"], candidate["at"], candidate["utc"]
@@ -5898,11 +6124,11 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
                     # monotonic stamps coincide. Only then check the trailing bound.
                     leading = dict(candidate, at=anchor)
                     reason = _inferred_lapse(leading, window.remaining(anchor, anchor, stamp), window.last_utc,
-                                             start, recovery["snapshot_at"])
+                                             start, start_limit)
                     require(reason is None or at == anchor, "expired before B1 release completion")
                 if reason is None:
                     reason = _inferred_lapse(candidate, window.remaining(at, anchor, stamp), window.last_utc,
-                                             start, recovery["snapshot_at"])
+                                             start, start_limit)
                 if stamp is not None:
                     window.tighten(anchor, stamp)
             if reason is None:

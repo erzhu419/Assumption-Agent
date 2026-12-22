@@ -4803,7 +4803,7 @@ def test_opening_status_hook_only_marks_success_and_restores_parser():
 
     original = HTTPResponse._read_status, HTTPResponse.begin
     seen = []
-    with live._sdk_http(send_budget=lambda: 1., on_opening=seen.append):
+    with live._sdk_http(send_budget=lambda: 1., on_opening=seen.append), live._watchdog_scope():
         for status in (100, 400, 409, 500, 200):
             stream = BytesIO(f"HTTP/1.1 {status} Test\r\n\r\n".encode())
             with HTTPResponse(SimpleNamespace(makefile=lambda mode: stream)) as parser:
@@ -6329,12 +6329,16 @@ def test_mime_defects_quarantine_complete_measurement_prefix(case, sdk_http, end
         assert source["csv_part_sha256s"] == [sha256(part["raw_csv_utf8"].encode()).hexdigest()]
 
 
-def _serve_csv_http_body(monkeypatch, sdk_http, framing, coding, ending, preloaded):
+def _serve_csv_http_body(monkeypatch, sdk_http, framing, coding, ending, preloaded, *,
+                         stream=False, raw_read=False, tamper=False):
     """Keep a valid multipart document intact while varying the outer HTTP evidence."""
     from io import BytesIO
     import requests
 
     body = f"--B1\r\nContent-Type: text/csv\r\n\r\n{sdk_http.parts[0]}\r\n--B1--\r\n".encode()
+    if ending == "short-epilogue":
+        # Leave the entire MIME document before the final, short Requests read.
+        body += b" " * 32768
     prefix = b"{}" if framing == "advanced" else b""
     short = framing in ("short", "short-permissive")
     wire = _framed_json(prefix + body + (b"x" if short else b""),
@@ -6344,6 +6348,9 @@ def _serve_csv_http_body(monkeypatch, sdk_http, framing, coding, ending, preload
     if coding == "unsupported":
         content_type += b"\r\nContent-Encoding: unsupported"
     wire = wire.replace(b"application/json", content_type, 1)
+    if ending == "trailer-short":
+        assert wire.endswith(b"Done: yes\r\n\r\n")
+        wire = wire[:-2]
     if framing == "invalid-length":
         wire = wire.replace(b"Content-Length: ", b"Content-Length: invalid", 1)
     raw = _parsed_http_response(BytesIO(wire[:-1] if short else wire))
@@ -6357,6 +6364,15 @@ def _serve_csv_http_body(monkeypatch, sdk_http, framing, coding, ending, preload
         cached.headers.update(raw.headers)
         assert cached.content == body
     send = requests.adapters.HTTPAdapter.send
+    if stream:
+        session_request = requests.Session.request
+
+        def stream_batch(session, *args, **kwargs):
+            if sdk_http.calls == ["open"]:
+                kwargs["stream"] = True
+            return session_request(session, *args, **kwargs)
+
+        monkeypatch.setattr(requests.Session, "request", stream_batch)
 
     def reply(sender, request, **kwargs):
         response = send(sender, request, **kwargs)
@@ -6369,9 +6385,19 @@ def _serve_csv_http_body(monkeypatch, sdk_http, framing, coding, ending, preload
         if preloaded:
             cached.request, cached.url = request, request.url
             return cached
-        return sender.build_response(request, raw)
+        response = sender.build_response(request, raw)
+        if raw_read:
+            response._content, response._content_consumed = raw.read(decode_content=True), True
+            assert response.content == body
+        if tamper:
+            # A different whitespace byte leaves the MIME structure and numbers intact.
+            changed = response.content.replace(b",  ", b",\t ", 1)
+            assert changed != body and len(changed) == len(body)
+            response._content = changed
+        return response
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    return body
 
 
 @pytest.mark.parametrize("framing,coding,ending,preloaded,large", [
@@ -6406,6 +6432,8 @@ def test_csv_qualification_requires_complete_http_body(
     if framing == "short" or (framing == "chunked" and not preloaded and not complete):
         # The parser itself refused delivery before the SDK could obtain a CSV.
         assert not record["response_received"]
+        if framing == "chunked":
+            _check_failed_parts(case, sdk_http, public, record, ["inspection_failed"])
         return
     assert record["response_received"]
     for binding in (record["schema"], read(case.out / live._MANIFEST)):
@@ -6422,6 +6450,83 @@ def test_csv_qualification_requires_complete_http_body(
         assert len(part["typed_rows"]) == 228
         counter = part["columns"].index("counter")
         assert [row[counter]["value"] for row in part["typed_rows"]] == list(range(228))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("framing,ending", [
+    ("chunked", "size-cut"), ("chunked", "trailer-cut"), ("chunked", "trailer-short"),
+    ("short", "short-epilogue"),
+], ids=["chunk-cut", "chunk-blank", "chunk-short", "short-length"])
+def test_late_csv_framing_error_quarantines_delivered_part(
+        case, sdk_http, sdk_timer, monkeypatch, framing, ending, stream):
+    body = _serve_csv_http_body(monkeypatch, sdk_http, framing, "identity", ending, False, stream=stream)
+    delivered = bytearray()
+    append = live._BodyCapture.append
+
+    def observe(capture, chunk, **kwargs):
+        if sdk_http.calls == ["open", "batch"]:
+            delivered.extend(chunk)
+        return append(capture, chunk, **kwargs)
+
+    monkeypatch.setattr(live._BodyCapture, "append", observe)
+    public, record = checked_sdk(case)
+    assert body.startswith(delivered) and delivered.startswith(body.rstrip(b" "))
+    assert live._billing(record)["matched"] is public["reconciled"] is True
+    _check_failed_parts(case, sdk_http, public, record, ["inspection_failed"])
+    for binding in (record["schema"], read(case.out / live._MANIFEST)):
+        assert binding["envelope_complete"] is False
+        assert binding["envelope_defects"] == ["IncompleteHttpResponseDefect"]
+    reader = case.fake._last_csv_reader
+    assert reader.visited == 0 and reader._raw_buffer is None
+
+
+def test_capture_overflow_binds_entire_stream_including_prefix():
+    suffix = b" " * (1 << 20) + b"{}"
+    response = SimpleNamespace(_content=suffix, _content_consumed=True)
+    capture = live._BodyCapture(response)
+    capture.append(b"{}")
+    capture.append(suffix)
+    assert capture.capture_overflow and not capture.captured
+    capture.finish()
+    assert capture.complete and capture.buffered is None
+    assert live._complete_local_body(response, capture) is None
+    response._content = b"{}" + suffix
+    assert capture.total_bytes == len(response._content)
+    assert capture.total_sha256 == sha256(response._content).hexdigest()
+    assert live._complete_local_body(response, capture) == (response._content, None)
+
+
+@pytest.mark.parametrize("coding", ["identity", "gzip"])
+@pytest.mark.parametrize("raw_read", [False, True], ids=["stream", "raw"])
+@pytest.mark.parametrize("size,tamper", [
+    (1_048_575, False), (1_048_576, False), (1_048_577, False), (1_048_577, True),
+])
+def test_csv_cache_agreement_at_capture_limit(
+        case, sdk_http, sdk_timer, monkeypatch, coding, raw_read, size, tamper):
+    # Distribute the padding among numeric fields, keeping all 228 measurements.
+    text, = sdk_http.parts
+    header, rows = text.split("\n", 1)
+    width = len(b"--B1\r\nContent-Type: text/csv\r\n\r\n\r\n--B1--\r\n") + len(text.encode())
+    places, extra = divmod(size - width, rows.count(","))
+    rows = rows.replace(",", "," + " " * places).replace(",", ", ", extra)
+    sdk_http.parts[0] = header + "\n" + rows
+    body = _serve_csv_http_body(monkeypatch, sdk_http, "fixed", coding, "complete", False,
+                                stream=True, raw_read=raw_read, tamper=tamper)
+    assert len(body) == size
+    public, record = checked_sdk(case)
+    assert sdk_http.calls == ["open", "batch", "stop"]
+    assert live._billing(record)["matched"] is public["reconciled"] is True
+    assert public["passed"] is record["csv_roundtrip_verified"] is (not tamper)
+    cached = sdk_http.parts[0].replace(",  ", ",\t ", 1) if tamper else sdk_http.parts[0]
+    for binding in (record["schema"], read(case.out / live._MANIFEST)):
+        assert binding["envelope_complete"] is (not tamper)
+        assert binding["envelope_defects"] == (["IncompleteHttpResponseDefect"] if tamper else [])
+        assert binding["csv_part_row_counts"] == [228]
+        assert binding["csv_part_sha256s"] == [sha256(cached.encode()).hexdigest()]
+    if tamper:
+        assert record["raw_filename"] == live._QUARANTINE
+    else:
+        assert record["raw_filename"] == live._CSV and len(record["rows"]) == 228
 
 
 @pytest.mark.parametrize("stage", ["transport", "capture"])
@@ -10690,7 +10795,10 @@ def test_strict_json_intake_for_stop_account_transactions_and_chamber():
             assert adapter.inspect_chamber(live.CHAMBER_ID, live.CONFIG)["config_version"] == "1.1"
         payload[0] = base_chamber.replace("VER", "1.10000000000000009").encode()
         with pytest.raises(ValueError, match="missing B1 configuration"):
+            live._project_chamber_inspection(live._decode_opening_json(payload[0], "utf-8")["chamber"])
+        with pytest.raises(live._ProviderFailure) as failure:
             adapter.inspect_chamber(live.CHAMBER_ID, live.CONFIG)
+        assert failure.value.fields["error_class"] == "ValueError"
 
         # 4. POST stop preserves sub-ULP unused_seconds & expires_on; _stop_agrees rejects 14-credit refund.
         payload[0] = (
@@ -11315,6 +11423,7 @@ def test_failed_opening_receipt_clock_preserves_cleanup_diagnostic(case, sdk_htt
     assert sdk_http.calls == ["open", "stop"] and record["clock_errors"] == ["opening_received"]
     assert (record["t_open"] is None) is lost
     assert record["local_errors"]["opening_received"]["error_class"] == "ValueError"
+    assert "receipt_reversals" not in record
     assert record["t_opening_received"] == 125.25 and record["opening_received_utc"] is None
     assert not public["reconciled"] and not public["passed"]
 
@@ -11648,12 +11757,13 @@ def test_recovered_opening_receipt_limits_inferred_stop(
     recovery = record["recovery_observation"]
     assert (record["t_opening_received"], record["opening_received_utc"]) == fake._last_opening_received
     assert fake._last_opening_received in live._provider_anchors(record, include_close_start=True)
+    assert "receipt_reversals" not in record
     assert recovery["snapshot_at"] == 125.25 + advance_us / 1_000_000
     assert (recovery["release_outcome"] == "authorized") is eligible
     assert sdk_http.calls == (["open", "stop"] if eligible else ["open"])
 
 
-def _mock_recovery_account(fake, sdk_http, monkeypatch, body, *, accessor="json"):
+def _mock_recovery_account(fake, sdk_http, monkeypatch, body, *, accessor="json", delay=0.):
     """Route only the first active snapshot through Requests and the SDK reader."""
     from causalchamber.lab import api
     import requests
@@ -11671,11 +11781,114 @@ def _mock_recovery_account(fake, sdk_http, monkeypatch, body, *, accessor="json"
     def get_account():
         response = api.requests.request("GET", url)
         envelope = response.json() if accessor == "json" else json.loads(response.content)
+        fake.now += delay
         return envelope["account"]
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
     fake._lab.get_account = get_account
     fake.account_snapshot = lambda: ADAPTER_CLASS.account_snapshot(fake) if sdk_http.calls == ["open"] else snapshot()
+
+
+@pytest.mark.parametrize("route", ["handle", "opening", "account"])
+@pytest.mark.parametrize("clock", ["mono", "utc", "both"])
+def test_witnessed_receipt_reversal_blocks_only_inferred_release(
+        case, sdk_http, sdk_timer, monkeypatch, route, clock):
+    fake = _mock_release_window(case, sdk_http, inferred=route != "handle", lifetime=62.)
+    if route == "account":
+        phase, prior = "recovery_snapshot_received", 125.25
+        row = dict(sdk_http.opening, session_id=SID, deadline_remaining_s=60)
+        body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+        _mock_recovery_account(fake, sdk_http, monkeypatch, body)
+    else:
+        phase, prior = "opening_received", 100.
+        sdk_http.opening["deadline_remaining_s"] = 60
+    bad_mono, bad_utc = prior - .000001, fake.start - timedelta(microseconds=1)
+    expected = {}
+    stamp = live._stamp_receipt
+
+    def reverse(adapter, kind):
+        assert kind == ("account" if route == "account" else "opening")
+        with monkeypatch.context() as patch:
+            if clock in ("mono", "both"):
+                patch.setattr(fake, "clock", lambda: bad_mono)
+                expected["mono"] = bad_mono
+            if clock in ("utc", "both"):
+                patch.setattr(fake, "utc_now", lambda: bad_utc)
+                expected["utc"] = bad_utc.isoformat()
+            stamp(adapter, kind)
+
+    monkeypatch.setattr(live, "_stamp_receipt", reverse)
+    public, record = checked_sdk(case)
+    assert not public["passed"] and not public["reconciled"]
+    assert sdk_http.calls.count("stop") == int(route == "handle")
+    assert record["receipt_reversals"] == {phase: expected}
+    assert record["local_errors"][phase]["error_class"] == "ValueError"
+    assert not live._session_covers_activity(record, discovery=True)
+    if route != "handle":
+        assert record["recovery_observation"]["release_outcome"] == "not_eligible"
+    # Even with the event changed to agree, an equal or missing reading cannot prove reversal.
+    events = [json.loads(line) for line in (case.out / "events.jsonl").read_bytes().splitlines()]
+    grant = read(case.out / live._GRANT)
+    with pytest.raises(ValueError, match="receipt reversal"):
+        live._verify_trace({k: v for k, v in record.items() if k != "receipt_reversals"}, events, grant, [])
+    for invalid in ({}, {phase: {}}, {"other": expected}, {phase: {"invalid": 0}},
+                    {phase: {"mono": prior}}, {phase: {"utc": fake.start.isoformat()}}):
+        events[-1]["receipt_reversals"] = invalid
+        with pytest.raises(ValueError, match="receipt reversal"):
+            live._verify_trace(dict(record, receipt_reversals=invalid), events, grant, [])
+
+
+@pytest.mark.parametrize("accessor", ["json", "content"])
+@pytest.mark.parametrize("delay", [0., .25])
+@pytest.mark.parametrize("offset_us", [-1, 0, 1])
+def test_active_body_receipt_limits_start_before_account_return(
+        case, sdk_http, sdk_timer, monkeypatch, accessor, delay, offset_us):
+    fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=62.)
+    received = fake.start + timedelta(seconds=25.25)
+    started = received + timedelta(microseconds=offset_us)
+    row = dict(sdk_http.opening, session_id=SID, started_on=started.timestamp(), deadline_remaining_s=60)
+    body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    _mock_recovery_account(fake, sdk_http, monkeypatch, body, accessor=accessor, delay=delay)
+    public, record = checked_sdk(case)
+    recovery = record["recovery_observation"]
+    assert recovery["snapshot_received_utc"] == received.isoformat()
+    assert recovery["snapshot_received_at"] == 125.25 and recovery["snapshot_at"] == 125.25 + delay
+    assert sdk_http.calls.count("stop") == int(offset_us <= 0)
+    assert public["reconciled"] is (offset_us <= 0)
+    if delay and offset_us == 1:
+        # Either genuine clock alone suffices, including after an interrupted conversion.
+        phase = "recovery_snapshot_received"
+        active, = recovery["active_sessions"]
+        absolute = {k: v for k, v in active.items() if k != "deadline_remaining_s"}
+        partial = dict(recovery, active_sessions=[absolute])
+        del partial["snapshot_received_at"], partial["snapshot_received_utc"]
+        assert live._session_covers_activity(dict(record, recovery_observation=partial), discovery=True)
+        for field in ("snapshot_received_at", "snapshot_received_utc"):
+            one_clock = dict(partial, **{field: recovery[field]})
+            timed_out = dict(record, recovery_observation=one_clock, clock_errors=[phase],
+                             local_errors={phase: {"error_class": "TimeoutError"}})
+            assert not live._session_covers_activity(timed_out, discovery=True)
+
+
+def test_inferred_entry_rechecks_start_against_body_receipt(case, sdk_http, sdk_timer, monkeypatch):
+    fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=62.)
+    row = dict(sdk_http.opening, session_id=SID, started_on=fake.start.timestamp() + 25.25, deadline_remaining_s=60)
+    body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    _mock_recovery_account(fake, sdk_http, monkeypatch, body, delay=.25)
+
+    def stall():
+        # This new projection falls between body delivery and wrapper return.
+        if sdk_http.calls != ["open", "account"]:
+            return
+        sdk_timer.on_cleanup = lambda: None
+        fake.now += .125
+        fake.start -= timedelta(seconds=.125)
+
+    sdk_timer.on_cleanup = stall
+    public, record = checked_sdk(case)
+    recovery = record["recovery_observation"]
+    assert recovery["release_outcome"] == "withdrawn" and recovery["release_reason"] == "chronology"
+    assert sdk_http.calls == ["open", "account"] and not public["reconciled"]
 
 
 @pytest.mark.parametrize("stage", ["before_delivery", "after_delivery", "early", "after", "mono", "utc", "publish"])
@@ -11945,6 +12158,102 @@ def test_account_snapshot_requires_agreeing_wire_and_sdk_views(monkeypatch, mode
     else:
         with pytest.raises(ValueError, match="conflicting B1 account response"):
             adapter.account_snapshot()
+    assert not replies
+
+
+@pytest.mark.parametrize("endpoint", ["chamber", "transactions"])
+@pytest.mark.parametrize("reader", ["json", "content"])
+@pytest.mark.parametrize("mode", [
+    "valid", "same", "ambiguous", "sdk", "duplicate", "precision", "NaN", "Infinity", "utf16",
+    "suffix", "incomplete", "unsupported-content", "unsupported-transfer", "placeholder",
+])
+def test_chamber_and_transactions_bind_whole_wire_view(monkeypatch, endpoint, reader, mode):
+    from causalchamber.lab import api
+    import requests
+
+    adapter = object.__new__(ADAPTER_CLASS)
+    adapter.deadline_ts = adapter.clock() + 4.
+    url = "https://offline.invalid/" + endpoint
+    if endpoint == "chamber":
+        payload = dict(chamber_id=live.CHAMBER_ID, chamber_model=live.CHAMBER_MODEL, mode=live.CHAMBER_MODE,
+                       chamber_state="ready", session=None, codebase_version=live.CODEBASE_VERSION,
+                       configs=[dict(chamber_config=live.CONFIG, config_version=1.1)], positions_verified=True)
+        changed = dict(payload, positions_verified=False)
+        expected = dict(DEVICE, mode=live.CHAMBER_MODE, chamber_state="ready", idle=True, positions_verified=True)
+        member, conflict = b'"session": null', b'"session": {"session_id":"busy"}'
+    else:
+        payload, changed, expected = [dict(CHARGE, note=CANARY)], [dict(CHARGE, amount=-3)], [CHARGE]
+        member, conflict = b'"amount": -90', b'"amount": -3'
+
+    body = json.dumps({endpoint: payload}).encode()
+    if mode == "duplicate":
+        body = body.replace(member, conflict + b", " + member)
+    elif mode == "precision":
+        # Ordinary binary64 decoding hides both differences.
+        if endpoint == "chamber":
+            body = body.replace(b'1.1', b'1.10000000000000009')
+        else:
+            body = body.replace(b'-90', b'-90.00000000000000009')
+    elif mode in ("NaN", "Infinity"):
+        body = b'{"extra":' + mode.encode() + b',' + body[1:]
+    elif mode == "utf16":
+        body = body.decode().encode("utf-16")
+    elif mode == "suffix":
+        body = b"{}" + body
+    replies = [body]
+    if mode in ("same", "ambiguous"):
+        replies.insert(0, json.dumps(payload if mode == "same" else changed).encode())
+
+    def reply(sender, request, **kwargs):
+        assert request.url == url
+        data = replies.pop(0)
+        if mode == "placeholder":
+            response = requests.Response()
+            response.status_code, response.request, response.url = 200, request, url
+            response._content, response._content_consumed = b"{}", True
+            return response
+        response = _fixed_json_response(sender, request, data)
+        if mode == "unsupported-content":
+            response.raw.headers["Content-Encoding"] = "unknown"
+        elif mode == "unsupported-transfer":
+            response.headers["Transfer-Encoding"] = "gzip"
+        return response
+
+    def fetch(*args, **kwargs):
+        while replies:
+            response = api.requests.request("GET", url, stream=True)
+            if mode == "suffix":
+                assert response.raw.read(2) == b"{}"
+            if mode == "incomplete":
+                assert response.raw.read(2) == body[:2]
+                return payload
+            value = response.json() if reader == "json" else json.loads(response.content)
+        if mode == "placeholder":
+            assert value == {}
+            return payload
+        if mode == "sdk":
+            return changed
+        if mode == "precision" and endpoint == "transactions":
+            # The SDK coerces the fractional charge to an integer.
+            value[endpoint][0]["amount"] = int(value[endpoint][0]["amount"])
+        return value[endpoint]
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
+    adapter._lab = SimpleNamespace(get_chamber=fetch, get_transactions=fetch)
+
+    def invoke():
+        if endpoint == "transactions":
+            return adapter.transactions()
+        return adapter.inspect_chamber(live.CHAMBER_ID, live.CONFIG)
+
+    if mode in ("valid", "same", "placeholder"):
+        assert invoke() == expected
+    elif mode == "sdk" or (mode == "precision" and endpoint == "transactions"):
+        with pytest.raises(ValueError, match=f"conflicting B1 {endpoint} response"):
+            invoke()
+    else:
+        with pytest.raises(live._ProviderFailure):
+            invoke()
     assert not replies
 
 
@@ -12244,7 +12553,7 @@ def test_overflow_requires_whole_cache_and_clean_reads(monkeypatch, fault):
     assert capture.total_bytes == (19 if fault == "read_error" else len(data))
     response._content_consumed = True
     response._content = data[:capture.total_bytes] if fault != "truncated_cache" else data[1:]
-    expected = (data, "utf-8") if fault == "none" else None
+    expected = (data, "utf-8") if fault in ("none", "bypass") else None
     assert live._complete_local_body(response, capture) == expected
     capture.clear()
     assert not capture.captured and not capture._scan_tail and capture.response is None
@@ -12642,10 +12951,14 @@ def _framed_json(body, framing, coding, ending):
     return header + b"\r\n" + data
 
 
-@pytest.mark.parametrize("route", ["open", "account", "handle", "id"])
-@pytest.mark.parametrize("mode", ["control", "suffix", "raw-prefix"])
-@pytest.mark.parametrize("padding", [0, 1 << 20])
-def test_http_handoff_requires_byte_zero(case, sdk_http, sdk_timer, monkeypatch, route, mode, padding):
+@pytest.mark.parametrize("route", ["open", "account", "handle", "id", "batch"])
+@pytest.mark.parametrize("coding,mode,padding", [
+    (None, mode, padding) for mode in ("control", "suffix", "raw-prefix") for padding in (0, 1 << 20)
+] + [
+    (coding, mode, 0) for coding in ("gzip", "deflate")
+    for mode in ("observed", "observed-suffix", "control", "suffix", "raw-prefix")
+] + [("chunked", mode, 0) for mode in ("fresh", "raw-prefix")])
+def test_http_handoff_requires_byte_zero(case, sdk_http, sdk_timer, monkeypatch, route, coding, mode, padding):
     from causalchamber.lab import api
     from io import BytesIO
     import requests
@@ -12662,18 +12975,38 @@ def test_http_handoff_requires_byte_zero(case, sdk_http, sdk_timer, monkeypatch,
         envelope = dict(account=dict(wallet=dict(credits=408), sessions=[], experiments=[]))
     else:
         envelope = dict(session=sdk_http.opening if route == "open" else sdk_http.stopping)
-    valid = mode == "control"
-    prefix = b"" if valid else b"{}"
-    suffix = b" " * padding + json.dumps(envelope).encode()
-    wire = _framed_json(prefix + suffix, "fixed", None, "complete")
+    valid = mode in ("observed", "fresh") or (mode == "control" and coding is None)
+    prefix = b"{}" if mode in ("raw-prefix", "suffix", "observed-suffix") else b""
+    if route == "batch":
+        suffix = f"--B1\r\nContent-Type: text/csv\r\n\r\n{sdk_http.parts[0]}\r\n--B1--\r\n".encode() + b" " * padding
+        if prefix and coding != "chunked":
+            prefix = b"--B1\r\nContent-Type: text/csv\r\n\r\nx\n1\n\r\n"
+    else:
+        suffix = b" " * padding + json.dumps(envelope).encode()
+    chunked = coding == "chunked"
+    wire = _framed_json(prefix + suffix, "chunked" if chunked else "fixed", None if chunked else coding, "complete")
+    if route == "batch":
+        wire = wire.replace(b"application/json", sdk_http.content_type.encode(), 1)
     raw = _parsed_http_response(BytesIO(wire))
-    if prefix:
-        assert raw.read(len(prefix)) == prefix
-    if mode != "raw-prefix":
+
+    def preload():
+        if prefix:
+            assert raw.read(len(prefix), decode_content=True) == prefix
         cached = requests.Response()
         cached.status_code, cached.encoding, cached.raw = 200, "utf-8", raw
         cached.headers.update(raw.headers)
         assert cached.content == suffix and raw.length_remaining == 0
+        return cached
+
+    partial = None
+    if mode == "raw-prefix":
+        if chunked:
+            partial = raw.read_chunked()
+            assert next(partial) == prefix and raw.tell() == 0
+        else:
+            assert raw.read(len(prefix), decode_content=True) == prefix
+    elif mode in ("control", "suffix"):
+        external = preload()
     send = requests.adapters.HTTPAdapter.send
 
     def reply(sender, request, **kwargs):
@@ -12684,23 +13017,138 @@ def test_http_handoff_requires_byte_zero(case, sdk_http, sdk_timer, monkeypatch,
             response = send(sender, request, **kwargs)
             if sdk_http.calls[-1] != operation:
                 return response
-        if mode == "raw-prefix":
-            assert raw.tell() == len(prefix) and raw.length_remaining == len(suffix)
+        if mode in ("raw-prefix", "fresh"):
+            if coding is None:
+                assert raw.tell() == len(prefix) and raw.length_remaining == len(suffix)
             return sender.build_response(request, raw)
+        cached = preload() if mode.startswith("observed") else external
         cached.request, cached.url = request, request.url
         return cached
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", reply)
-    public, record = checked_sdk(case)
-    assert sdk_http.calls.count(operation) == 1 and raw.tell() == len(prefix) + len(suffix)
+    try:
+        public, record = checked_sdk(case)
+    finally:
+        if partial is not None:
+            partial.close()
+    assert sdk_http.calls.count(operation) == 1
+    assert raw.tell() == (0 if chunked else int(raw.headers["Content-Length"]))
+    assert not getattr(live._watchdog, "raw_ledgers", None)
     if route == "open":
         assert ("batch" in sdk_http.calls) is valid
     elif route == "account":
         assert record["wallet_after"] == (408 if valid else None)
+    elif route == "batch":
+        assert record["schema"]["envelope_complete"] is valid
     else:
         assert record["http_stop_response"] == (sdk_http.stopping if valid else {"session_id": None})
-    assert live._billing(record)["matched"] is public["reconciled"] is valid
+    assert live._billing(record)["matched"] is public["reconciled"] is (valid or route == "batch")
     assert public["passed"] is (valid and not inferred)
+
+
+@pytest.mark.parametrize("raw_fields,combined,chunked,invalid", [
+    ([], None, False, False), ([], "chunked", True, False), (["ChUnKeD"], None, True, False),
+    (["chunked"], " CHUNKED\t", True, False), (["chunked"], "chunked", False, True),
+    (["gzip"], None, False, True), ([], "identity", False, True), ([""], "", False, True),
+    (["chunked"], "gzip, chunked", True, True), (["chunked, chunked"], None, True, True),
+    (["deflate", "chunked"], "chunked", True, True), (["chunked", "chunked"], "chunked", True, True),
+    (["chunked"], ",chunked", True, True), (["chunked, "], "chunked", True, True),
+])
+def test_transfer_layers_must_agree_with_parser(raw_fields, combined, chunked, invalid):
+    import urllib3
+
+    fields = urllib3.HTTPHeaderDict()
+    for value in raw_fields:
+        fields.add("Transfer-Encoding", value)
+    headers = {} if combined is None else {"transfer-encoding": combined}
+    raw = SimpleNamespace(headers=fields, chunked=chunked, chunk_left=None)
+    response = SimpleNamespace(headers=headers, raw=raw, _content=b"{}", _content_consumed=True)
+    assert live._invalid_transfer_encoding(response, raw) is invalid
+    assert live._invalid_stream_origin(response) is invalid
+    capture = live._BodyCapture(response, stream_eof=True)
+    assert capture.unfinished() is invalid
+    # A preloaded chunked cache lacks the parser's terminal trailer witness.
+    assert (live._complete_local_body(response, None) is None) is (invalid or chunked)
+    if not invalid and chunked:
+        fields["Content-Length"] = "2"
+        assert live._invalid_transfer_encoding(response, raw) and capture.unfinished()
+
+
+def test_csv_lazy_transfer_header_checked_before_accepting_cache():
+    class Body:
+        @property
+        def headers(self):
+            assert response._content_consumed
+            return {"Transfer-Encoding": "gzip"}
+
+    response = SimpleNamespace(raw=Body(), _content_consumed=False)
+    assert not live._invalid_stream_origin(response, cache_only=True)
+    capture = live._BodyCapture(response, cache_only=True)
+    capture.append(b"csv")
+    response._content, response._content_consumed = b"csv", True
+    capture.finish()
+    assert capture.unfinished() and not capture.complete
+    assert live._complete_local_body(response, capture) is None
+
+
+@pytest.mark.parametrize("state", [
+    {"_uncached_read_occurred": True}, {"_has_decoded_content": True}, {"_decoder": object()},
+    {"chunk_left": 0}, {"chunk_left": 1}, {"_fp": SimpleNamespace(chunk_left=0)},
+])
+def test_zero_wire_count_does_not_prove_fresh_chunked_stream(state):
+    raw = SimpleNamespace(chunked=True, tell=lambda: 0, **state)
+    assert live._invalid_stream_origin(SimpleNamespace(raw=raw))
+
+
+@pytest.mark.parametrize("mode", ["mixed", "suffix", "tamper", "caught", "advanced"])
+def test_encoded_cache_binds_first_guarded_read_through_last_byte(mode):
+    from io import BytesIO
+
+    body = b'{"session":{"session_id":"SID"}}'
+    with _parsed_http_response(BytesIO(_framed_json(body, "fixed", "gzip", "complete"))) as raw:
+        if mode == "advanced":
+            assert raw.read(2, decode_content=True) == body[:2]
+        with live._sdk_http(send_budget=lambda: 1.), live._watchdog_scope():
+            prefix = raw.read1(2, decode_content=True) if mode != "advanced" else b""
+            rest = b"".join(raw.stream(3, decode_content=True))
+            assert rest == body[2:]
+            if mode == "caught":
+                with pytest.raises(RuntimeError):
+                    raw.read(decode_content=False)
+            cached = prefix + rest
+            if mode == "suffix":
+                cached = rest
+            if mode == "tamper":
+                cached = cached.replace(b"SID", b"BAD")
+            response = SimpleNamespace(raw=raw, _content_consumed=True, _content=cached)
+            local = live._complete_local_body(response, None, allow_unobserved_encoded=False)
+            assert local == ((body, None) if mode == "mixed" else None)
+        assert live._complete_local_body(response, None, allow_unobserved_encoded=False) is None
+
+
+@pytest.mark.parametrize("coding", [None, "gzip"])
+def test_close_delimited_cache_needs_stream_end(coding):
+    from io import BytesIO
+
+    wire = _framed_json(b"{}", "close", coding, "complete")
+    with _parsed_http_response(BytesIO(wire)) as raw:
+        with live._sdk_http(send_budget=lambda: 1.), live._watchdog_scope():
+            data = raw.read1(len(wire), decode_content=True)
+            assert data == b"{}" and not live._decoder_incomplete(raw)
+            response = SimpleNamespace(raw=raw, _content_consumed=True, _content=data)
+            assert live._complete_local_body(response, None, allow_unobserved_encoded=False) is None
+            assert raw.read(decode_content=True) == b""
+            assert live._complete_local_body(response, None, allow_unobserved_encoded=False) == (data, None)
+
+    # A local close after a valid prefix also leaves matching byte counts.
+    with _parsed_http_response(BytesIO(wire + b"extra")) as raw:
+        with live._sdk_http(send_budget=lambda: 1.), live._watchdog_scope():
+            data = raw.read1(len(wire.split(b"\r\n\r\n", 1)[1]), decode_content=True)
+            assert data == b"{}"
+            raw.close()
+            response = SimpleNamespace(raw=raw, _content_consumed=True, _content=data)
+            assert live._complete_local_body(response, None, allow_unobserved_encoded=False) is None
+        assert live._complete_local_body(response, None, allow_unobserved_encoded=False) is None
 
 
 @pytest.mark.parametrize("length,expected", [
@@ -12821,7 +13269,8 @@ def test_opening_requires_framing_and_decoder_end(
         if accessor != "eager":
             patch.setattr(fake._lab._API, "make_request", receive)
         public, record = checked_sdk(case)
-    complete = ending == "complete"
+    # These preloaded encodings were drained before the guarded call.
+    complete = ending == "complete" and not preloaded
     assert live._billing(record)["matched"] is public["reconciled"] is public["passed"] is complete
     if complete:
         assert sdk_http.calls == ["open", "batch", "stop"]
@@ -12960,6 +13409,56 @@ def test_getresponse_stops_at_caught_status_or_header_alarm(interim, step):
         conn.close()
     assert reads == [(line, False) for line in lines[:step or None]]
     assert HTTPResponse.begin is begin and source.closed and "readline" not in vars(source)
+    assert not live._watchdog_active() and not any(signal.getitimer(signal.ITIMER_REAL))
+
+
+@pytest.mark.parametrize("opening", [False, True])
+@pytest.mark.parametrize("step", range(5))
+def test_connect_status_and_headers_stop_after_caught_alarm(opening, step):
+    from http.client import HTTPResponse
+    from io import BytesIO
+    import urllib3
+
+    lines = [b"HTTP/1.1 200 Connection Established\r\n", b"Proxy: one\r\n", b"Proxy: two\r\n", b"\r\n"]
+    reads, events, parsers = [], [], []
+
+    class Source(BytesIO):
+        def readline(self, *args):
+            line = super().readline(*args)
+            reads.append((line, live._watchdog_fired()))
+            if len(reads) == step:
+                with pytest.raises(OSError):
+                    _fire_sdk_alarm()
+                assert live._watchdog_fired()
+            return line
+
+    class Parser(HTTPResponse):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            parsers.append(self)
+
+    source = Source(b"".join(lines))
+    conn = urllib3.connection.HTTPSConnection("proxy.invalid")
+    conn.response_class = Parser
+    conn.set_tunnel("offline.invalid", 443)
+    conn.sock = SimpleNamespace(settimeout=lambda *_: None, sendall=lambda *_: None,
+                                makefile=lambda *_: source, close=lambda: None)
+    read_status = HTTPResponse._read_status
+    adapter = object.__new__(ADAPTER_CLASS)
+    adapter.deadline_ts = adapter.clock() + 2.
+    hooks = dict(on_opening=events.append if opening else None, on_pending=events.append)
+    try:
+        if step:
+            with pytest.raises(live._ProviderFailure) as error:
+                adapter.call(lambda: conn._tunnel(), **hooks)
+            assert error.value.fields["error_class"] == "TimeoutError"
+        else:
+            adapter.call(lambda: conn._tunnel(), **hooks)
+    finally:
+        conn.close()
+    parser, = parsers
+    assert source.closed and parser.fp is None and HTTPResponse._read_status is read_status
+    assert not events and reads == [(line, False) for line in lines[:step or None]]
     assert not live._watchdog_active() and not any(signal.getitimer(signal.ITIMER_REAL))
 
 
