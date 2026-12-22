@@ -1,4 +1,4 @@
-"""Turn 13 CUDF inventory tests using only invented metadata and in-memory responses."""
+"""Offline CUDF inventory tests using in-memory fixtures and public documentation excerpts."""
 
 import io
 import json
@@ -573,6 +573,34 @@ def test_negations_and_incomplete_keep_domain_fail_closed(bundle, before, after)
     _evaluate(bundle, _INCOMPATIBLE)
 
 
+def test_tr3_unspecified_order_and_fulfillment_preserve_defined_fields(bundle):
+    spec = _TR3.replace("The keep enumeration is (version, package, feature, none)",
+                        "The keep property has as possible values version, package, feature, or none")
+    bundle[0]["spec_tr3_pdf"] = _pdf(
+        spec + "\nthe order of all other properties in a package description stanza is not specified.\n"
+        "note that it is not specified how the requirements of the keep feature have to be fulfilled.")
+    assert _evaluate(bundle)["semantic_recoverability"] == dict.fromkeys(_SEMANTICS, True)
+
+
+@pytest.mark.parametrize("denial,denied", [
+    ("keep is not supported", {"keep"}),
+    ("depends is undefined", {"depends"}),
+    ("depends is not defined", {"depends"}),
+    ("conflicts is unsupported", {"conflicts"}),
+    ("the specification does not specify keep", {"keep"}),
+    ("the keep property is undefined", {"keep"}),
+    ("the tools do not provide the upgrade operation", {"upgrade"}),
+    ("unsupported field conflicts", {"conflicts"}),
+    ("the depends formula and conflicts list are unsupported", {"depends", "conflicts"}),
+])
+def test_tr3_direct_denials_only_remove_the_denied_fields(bundle, denial, denied):
+    bundle[0]["spec_tr3_pdf"] = _pdf(_TR3 + "\nIn a package stanza, " + denial + ".")
+    receipt = _evaluate(bundle, _INCOMPATIBLE)
+    fields = receipt["source_observations"]["spec_tr3_pdf"]["fields"]
+    assert set(fields) == set(inventory._FIELDS) - denied
+    assert not receipt["semantic_recoverability"]["all_core_cudf_semantics_specified"]
+
+
 def test_mathematical_glyphs_survive_text_normalization():
     text = inventory._normalize(_TR3.replace("!=, <, <=, >, >=", "≠, <, ≤, >, ≥"))
     assert inventory._schema(text)["operators"] == ["=", "!=", "<", "<=", ">", ">="]
@@ -594,6 +622,73 @@ def test_project_mentions_synthetic_or_hypothetical_reports_do_not_establish_aut
     origin = receipt["authenticity_and_provenance"]
     assert not origin["real_community_reports_documented"]
     assert origin["contributing_distributions"] == []
+
+
+def test_d53_section_2_3_user_reports_and_collection_date(bundle):
+    bundle[0]["deliverable_d53_pdf"] = _pdf(
+        "Mancoosi D5.3. May 9, 2011.\n"
+        "the specific goal of workpackage 5 is to to build a data base of problem reports generated "
+        "from such user requests to a meta-installer.\n"
+        "different vendors have set up the tools and infrastructure to collect upgrade problem reports "
+        "from their respective users.\n"
+        "follows a general project-wide scheme called dudf (distribution upgradeability description format) "
+        "... infrastructure from end-users to distribution editors and the translation from dudf to cudf.\n"
+        "2.3 State of the data base.\n"
+        "as of february 3, 2011, the data base contains 434 problem reports, coming from caixa magica and debian users.")
+    receipt = _evaluate(bundle, _PENDING)
+    origin = receipt["authenticity_and_provenance"]
+    assert origin["real_community_reports_documented"]
+    assert origin["stated_report_counts"] == [434]
+    assert origin["documented_authentic_report_count"] == 434
+    assert origin["contributing_distributions"] == ["Caixa Mágica", "Debian"]
+    assert origin["documented_authentic_distributions_count"] == 2
+    assert origin["collection_date_mentions"] == origin["collection_window_evidence"] == ["2011-02-03"]
+    assert origin["dudf_client_submission_documented"] and origin["dudf_to_cudf_translation_documented"]
+    assert not origin["generated_benchmark_problems_documented"]
+    assert not receipt["availability_and_rights"]["unbundled_file_manifest_available"]
+
+
+@pytest.mark.parametrize("prose,submitted", [
+    ("Vendors set up tools and infrastructure to collect upgrade problem reports from their respective users.", True),
+    ("DUDF infrastructure from end-users to distribution editors.", True),
+    ("Vendors might set up tools to collect upgrade problem reports from users.", False),
+    ("There is no DUDF infrastructure from end-users to distribution editors.", False),
+    ("Clients could submit DUDF reports.", False),
+])
+def test_d53_collection_infrastructure_alone_does_not_establish_reports(prose, submitted):
+    evidence = inventory._d53(inventory._normalize(prose))
+    assert evidence["dudf_client_submission_documented"] is submitted
+    assert not evidence["real_community_reports_documented"]
+
+
+@pytest.mark.parametrize("prose,generated", [
+    ("Problem reports generated from user requests.", False),
+    ("Synthetic benchmarks.", True),
+    ("Artificial problems.", True),
+    ("Randomly generated instances.", True),
+    ("We generated 500 benchmark problems.", True),
+])
+def test_d53_distinguishes_user_requests_from_generated_problems(prose, generated):
+    evidence = inventory._d53(inventory._normalize(prose))
+    assert evidence["generated_benchmark_problems_documented"] is generated
+    assert not evidence["real_community_reports_documented"]
+
+
+def test_d53_collection_dates_preserve_precision_and_reject_impossible_days(bundle):
+    bundle[0]["deliverable_d53_pdf"] = _pdf(
+        "As of 2012-02-29, the database contains 434 problem reports from Debian users. "
+        "The report collection period ran from May 2009 to February 29, 2012. "
+        "The report collection period included February 29, 2011 and 2011-04-31.")
+    origin = _evaluate(bundle)["authenticity_and_provenance"]
+    assert origin["collection_date_mentions"] == ["2009-05", "2012-02-29"]
+
+
+@pytest.mark.parametrize("value", ["2011-02-29", "2011-2-03", "2011-02-03T00:00:00", "February 3, 2011"])
+def test_rehashed_invalid_collection_dates_rejected(clean_receipt, value):
+    clean_receipt["source_observations"]["deliverable_d53_pdf"]["collection_date_mentions"] = [value]
+    origin = clean_receipt["authenticity_and_provenance"]
+    origin["collection_date_mentions"] = origin["collection_window_evidence"] = [value]
+    _reject_after_rehash(clean_receipt)
 
 
 def test_anonymous_distribution_count_is_preserved_without_assigning_names(bundle):
@@ -692,6 +787,18 @@ def test_debian_ubuntu_do_not_inflate_independent_ancestry_count(bundle):
     assert folds["documented_authentic_distributions_count"] == 5
     assert len(folds["verified_manifest_ancestry_roots"]) == 4
     assert not folds["five_independent_distribution_lineages_established"]
+
+
+def test_misc_criteria_include_distant_labels_only_within_the_description_window(bundle):
+    for year, spelling in ((2010, "optimization"), (2011, "optimisation"), (2012, "optimization")):
+        bundle[0][f"misc_{year}_html"] = (
+            f"<h1>MISC {year}</h1><h2>{spelling} criteria</h2>"
+            + "Package selection. " * 10 + "<p>paranoid : minimize removals.</p>"
+            + "Version preference. " * 16 + "<p>trendy : prefer recent versions.</p>"
+            + "Further information. " * 8 + "<p>Custom software.</p>").encode()
+    observations = _evaluate(bundle)["source_observations"]
+    for year in range(2010, 2013):
+        assert observations[f"misc_{year}_html"]["criteria"] == ["paranoid", "trendy"]
 
 
 def test_ordinary_tables_links_scripts_and_unprojected_fields_cannot_supply_evidence(bundle):

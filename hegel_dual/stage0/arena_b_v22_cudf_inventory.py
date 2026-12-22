@@ -432,7 +432,7 @@ class _Page(HTMLParser):
 
 def _portal(page):
     text = page.text
-    tracks = list(_windows(text, r"\b(?:tracks?|criteri(?:on|a)|objectives?|optimi[sz]ation)\b", 125))
+    tracks = list(_windows(text, r"\b(?:tracks?|criteri(?:on|a)|objectives?|optimi[sz]ation)\b", 650))
     criteria = _words(" ".join(tracks), _CRITERIA)
     return dict(editions=_words(text, _EDITIONS),
                 zenodo_record_referenced=page.zenodo or bool(_ZENODO_LINK.search(text)),
@@ -499,8 +499,14 @@ _OPS = ("=", "!=", "<", "<=", ">", ">=")
 _SCHEMA_FLAGS = ("cudf_2_0", "universe_closure", "positive_integer_versions",
                  "all_keep_values", "request_operations")
 _OPERATOR = re.compile(r"!=|<=|>=|=|<|>")
-_DENIAL = re.compile(r"\b(?:unsupported|undefined|(?:is|are) not (?:supported|specified|defined|provided)|"
-                     r"does not (?:support|specify|define))\b")
+_FIELD_NAME = r"\b(?:" + "|".join(_FIELDS) + r")\b"
+_FIELD_KIND = r"(?:property|field|stanza|feature|operation|obligation|semantics|formula|list)"
+_FIELD_REF = rf"{_FIELD_NAME}(?: {_FIELD_KIND})?"
+_DENIAL = re.compile(
+    rf"{_FIELD_REF}(?: (?:and|or) (?:the )?{_FIELD_REF})? (?:is|are) "
+    r"(?:unsupported|undefined|not (?:supported|specified|defined|provided))\b"
+    rf"|\b(?:does|do) not (?:support|specify|define|provide) (?:the )?{_FIELD_NAME}"
+    rf"|\b(?:unsupported|undefined) (?:{_FIELD_KIND} )?{_FIELD_NAME}")
 _PROPERTY_EVIDENCE = {
     "installed": r"bool(?:ean)?|true|false|state|status|installation|flag",
     "depends": r"vpkgformula|formula|dependenc(?:y|ies)|requires?|conjunction|hard",
@@ -516,11 +522,11 @@ def _windows(text, pattern, radius):
 
 def _schema(text):
     """Require field names and local evidence for types, domains and operations."""
-    fields = _words(text, _FIELDS)
+    # Unspecified ordering or implementation details can mention supported fields.
+    denied = {word for match in _DENIAL.finditer(text) for word in re.findall(_FIELD_NAME, match[0])}
+    fields = [word for word in _words(text, _FIELDS) if word not in denied]
     supported = set()
     for clause in re.split(r"[.;]\s+", text):
-        if _DENIAL.search(clause):
-            fields = [word for word in fields if word not in _words(clause, fields)]
         # Keep a type or meaning in the same clause as the property it describes.
         for field, hints in _PROPERTY_EVIDENCE.items():
             if field in clause and any(re.search(rf"\b(?:{hints})\b", window)
@@ -581,7 +587,8 @@ _CONTRIBUTORS = re.compile(
     r"(" + _GROUP + r")|(" + _GROUP + r") (?:users? |communities |clients? )?"
     r"(?:contribut\w*|submit\w*|sent|supplied|provided|reported|dudfs?\b)"
 )
-_REPORT = re.compile(r"\b(?:dudfs?|cudf (?:reports?|requests?|instances?)|upgrade (?:problem|request|report)s?)\b")
+_REPORT = re.compile(r"\b(?:dudfs?|problem reports?|cudf (?:reports?|requests?|instances?)|"
+                     r"upgrade (?:problem|request|report)s?)\b")
 _COUNT = re.compile(r"\b([1-9]\d{0,7}) (?:authentic |genuine |real |community |user |submitted |upgrade |"
                     r"problem |historical |collected |different |distinct |cudf )*"
                     r"(?:dudfs?|reports?|requests?|problems?|descriptions?|submissions?)\b")
@@ -593,9 +600,14 @@ _DIST_COUNT = re.compile(r"\b(" + "|".join(_NUMBERS[1:]) +
                          r"|[1-9]\d?) (?:different |distinct |linux |foss |contributing )*distributions?\b")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july",
            "august", "september", "october", "november", "december")
-_DATE = re.compile(r"\b(?:(" + "|".join(_MONTHS) + r") )?((?:19|20)\d{2})(-\d\d(?:-\d\d)?)?\b")
-_GENERATED = re.compile(r"\b(?:synthetic\w*|artificial\w*|randomly generated|generated|generator)\b")
+_ISO_DATE = r"(?:19|20)[0-9]{2}(?:-[0-9]{2}){0,2}"
+_DATE = re.compile(r"\b(?:(" + "|".join(_MONTHS) + r") (?:([0-9]{1,2}), )?)?(" + _ISO_DATE + r")\b(?!-[0-9])")
+_GENERATED = re.compile(r"\b(?:synthetic\w*|artificial\w*|randomly generated|generator|"
+                        r"generated(?! from (?:such )?user requests?\b))\b")
 _SUBMITTED = re.compile(r"\b(?:submitted|contributed|collected|gathered|received|sent|uploaded|provided)\b")
+_COLLECTION_TOOLS = re.compile(
+    r"\b(?:tools?|clients?|infrastructure) (?:to collect|for collecting) "
+    r"(?:dudfs?(?: reports?)?|upgrade problem reports?) from (?:their )?(?:respective )?(?:end[- ])?users?\b")
 _REAL = re.compile(r"\b(?:authentic|genuine|real(?:-world)?|community|communities|actual|users?|end-users?|historical)\b")
 _TRANSLATION = re.compile(
     r"\b(?:translat|convert|transform)\w* (?:\w+ ){0,4}dudfs?\b.{0,60}\b(?:to|into) (?:\w+ ){0,4}cudf\b"
@@ -603,14 +615,24 @@ _TRANSLATION = re.compile(
     r"|\bdudf[- ]to[- ]cudf\b")
 
 
+def _valid_collection_date(value):
+    if not re.fullmatch(_ISO_DATE, value):
+        return False
+    try:
+        date.fromisoformat(value + "-01" * (2 - value.count("-")))
+    except ValueError:
+        return False
+    return True
+
+
 def _collection_dates(clause):
-    for month, year, suffix in _DATE.findall(clause):
-        value = year + (f"-{_MONTHS.index(month) + 1:02d}" if month else suffix)
-        try:
-            date.fromisoformat(value + "-01" * (2 - value.count("-")))
-        except ValueError:
-            continue
-        yield value
+    for month, day, value in _DATE.findall(clause):
+        if month and len(value) == 4:
+            value += f"-{_MONTHS.index(month) + 1:02d}"
+            if day:
+                value += f"-{int(day):02d}"
+        if _valid_collection_date(value):
+            yield value
 
 
 def _d53(text):
@@ -636,12 +658,16 @@ def _d53(text):
             if re.search(r"\b(?:problems?|benchmarks?|instances?|requests?|misc|cudf)\b", clause):
                 generated = True
             continue
+        if re.search(r"\b(?:can|could|would|will|should|might|may(?! [0-9])|possible|planned|expected|needed|target)\b",
+                     clause):
+            continue
         submission = _SUBMITTED.search(clause)
+        if _COLLECTION_TOOLS.search(clause) or (dudf and re.search(
+                r"\bfrom end[- ]users? to distribution editors?\b", clause)):
+            submitted = True
         if (dudf and re.search(r"\b(?:submi\w*|upload\w*|sent|send\w*)\b", clause)
                 and re.search(r"\b(?:clients?|tools?)\b", clause)):
             submitted = True
-        if re.search(r"\b(?:can|could|would|will|should|might|possible|planned|expected|needed|target)\b", clause):
-            continue
         if re.search(r"\b(?:dudf|report|submission) collection (?:window|period)\b", clause):
             periods.update(_collection_dates(clause))
         numbers = _COUNT.findall(clause) + _TOTAL.findall(clause)
@@ -922,7 +948,7 @@ def _check_d53(item):
         numbers = item[key]
         _require(numbers == sorted(set(numbers)) and all(type(n) is int and 1 <= n <= limit for n in numbers))
     dates = item["collection_date_mentions"]
-    _require(dates == sorted(set(dates)) and all(list(_collection_dates(d)) == [d] for d in dates))
+    _require(dates == sorted(set(dates)) and all(_valid_collection_date(d) for d in dates))
     if not item["real_community_reports_documented"]:
         _require(not any(item[k] for k in ("stated_distribution_counts", "stated_report_counts",
                                            "contributing_distributions", "collection_date_mentions")))
