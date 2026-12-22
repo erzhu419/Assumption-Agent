@@ -75,10 +75,16 @@ _DECIMAL_CONTEXT = Context(prec=384)
 # Compare against the frozen bridge under its original decimal precision.
 _BRIDGE_CONTEXT = Context(prec=28)
 _DECIMAL_TOKEN = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
-_OFFSET_FRACTION = re.compile(r"([+-])[0-9]{2}(?::?[0-9]{2}){0,2}[.,]([0-9]+)\Z")
+_ISO_INSTANT = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?"
+    r"(?:[Zz]|([+-])(\d{2})(?:(?P<sep>:?)(\d{2})(?:(?P=sep)(\d{2})(?:[.,](\d+))?)?)?)\Z",
+    re.ASCII,
+)
 _BOOKED_END = "opening.started_on+booked_duration"
 _DURATION_END = "opening.started_on+duration_seconds"
-_HANDLE_DEADLINES = ("deadline_remaining_s", "expires_at", "expires_on")
+_ALTERNATE_DEADLINES = ("deadline_remaining_s", "expires_at")
+_HANDLE_DEADLINES = (*_ALTERNATE_DEADLINES, "expires_on")
+_RELATIVE_DEADLINES = ("deadline_remaining_s", "opening.deadline_remaining_s")
 DEFAULT_CAMPAIGN_DIR = PILOT_DIR / "bridge_b255_live_b1"
 _CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
 _CODE_ROOT = Path(__file__).absolute().parents[3]
@@ -396,19 +402,28 @@ def _exact_decimal(operation):
     return exact
 
 
+def _microseconds(digits):
+    require(not digits[6:].strip("0"), "unsupported B1 timestamp precision")
+    return int(digits[:6].ljust(6, "0"))
+
+
 def _utc(value):
-    """Preserve microsecond UTC offsets on both datetime and ISO inputs."""
-    stamp = datetime.fromisoformat(value) if isinstance(value, str) else value
+    """Validate complete instants before datetime can normalize a malformed offset."""
+    stamp = value
+    if isinstance(value, str):
+        match = _ISO_INSTANT.fullmatch(value)
+        require(match is not None, "invalid B1 timezone-aware instant")
+        year, month, day, hour, minute, second, fraction, sign, oh, _, om, os_, ofrac = match.groups("0")
+        require(int(oh) < 24 and int(om) < 60 and int(os_) < 60, "invalid B1 UTC offset")
+        offset = timedelta(hours=int(oh), minutes=int(om), seconds=int(os_), microseconds=_microseconds(ofrac))
+        stamp = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
+                         _microseconds(fraction), tzinfo=timezone(-offset if sign == "-" else offset))
     require(isinstance(stamp, datetime) and stamp.tzinfo is not None and stamp.utcoffset() is not None,
             "timezone-aware instant required")
-    if isinstance(value, str) and (match := _OFFSET_FRACTION.search(value)):
-        sign, digits = match.groups()
-        require(not digits[6:].strip("0"), "unsupported B1 UTC offset precision")
-        # CPython can collapse ±00:00:00.fraction to UTC during ISO parsing.
-        if stamp.utcoffset() == timedelta(0):
-            offset = timedelta(microseconds=int(sign + digits[:6].ljust(6, "0")))
-            stamp = stamp.replace(tzinfo=timezone(offset))
-    return stamp.astimezone(UTC)
+    try:
+        return stamp.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError("out-of-range B1 timestamp") from exc
 
 
 @_exact_decimal
@@ -465,6 +480,23 @@ def _session_timing(row):
     return timing
 
 
+def _opening_timing(row):
+    """Capture alternate deadlines before the SDK can round or discard them."""
+    timing = _session_timing(row)
+    for key in _ALTERNATE_DEADLINES:
+        if key in row:
+            raw = row[key]
+            if key == "expires_at" and type(raw) is str and not _DECIMAL_TOKEN.fullmatch(raw):
+                try:
+                    _utc(raw)
+                except (ValueError, OverflowError):
+                    raw = None
+                timing[key] = raw
+            else:
+                timing[key] = _json_timestamp(raw)
+    return timing
+
+
 def _session_observation(row):
     return {**_session_identity(row), **_session_timing(row)}
 
@@ -477,7 +509,10 @@ def _valid_session_timing(timing):
     try:
         stamps = [_utc_epoch(_json_timestamp(timing[key]))
                   for key in ("started_on", "expires_on") if key in timing]
-    except ValueError:
+        for key in _ALTERNATE_DEADLINES:
+            if key in timing:
+                _deadline_instant(key, timing[key], None)
+    except (ValueError, OverflowError):
         return False
     return all(value > 0 for value in stamps) and (len(stamps) < 2 or stamps[0] < stamps[1])
 
@@ -531,18 +566,24 @@ def _combined_timing(opening, *observations):
 
 
 @_exact_decimal
-def _stop_agrees(stop, session_id, refund, opening_timing):
-    if _combined_timing(opening_timing, stop) is None:
+def _stop_agrees(stop, session_id, refund, opening_timing, http_stop_response=None):
+    """Neither an omitted SDK echo nor a conversion can weaken the HTTP evidence."""
+    if _combined_timing(opening_timing, stop, http_stop_response) is None:
         return False
-    if stop is None:
-        return True
-    unused = _json_timestamp(stop.get("unused_seconds", refund), allow_zero=True)
-    if unused is None:
+    if stop is not None and http_stop_response is not None and any(
+            stop[key] != http_stop_response[key] for key in stop.keys() & http_stop_response.keys()):
         return False
-    unused = _decimal_seconds(unused)
-    return (_identity_agrees(_session_identity(stop), session_id)
-            and type(stop.get("refund", refund)) is int and stop.get("refund", refund) == refund
-            and 0 <= unused <= B1_GROSS_CAP and math.floor(unused) == refund)
+    for echo in (stop, http_stop_response):
+        if echo is None:
+            continue
+        unused = _json_timestamp(echo.get("unused_seconds", refund), allow_zero=True)
+        if (unused is None or not _identity_agrees(_session_identity(echo), session_id)
+                or type(echo.get("refund", refund)) is not int or echo.get("refund", refund) != refund):
+            return False
+        unused = _decimal_seconds(unused)
+        if not 0 <= unused <= B1_GROSS_CAP or math.floor(unused) != refund:
+            return False
+    return True
 
 
 def _recovery_agrees(observation, session_id, fresh):
@@ -571,8 +612,8 @@ def _recovery_agrees(observation, session_id, fresh):
 
 def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_after, session_id=None,
                               opening_refused=False, active_sessions=None, opening_uncertain=False,
-                              active_experiments=None, stop_response=None, recovery_observation=None,
-                              opening_timing=None, opening_identity=None):
+                              active_experiments=None, stop_response=None, http_stop_response=None,
+                              recovery_observation=None, opening_timing=None, opening_identity=None):
     """Financial reconciliation never releases the slot, even for a full refund."""
     before, cap = EXPECTED_INITIAL_WALLET, B1_GROSS_CAP
     after = wallet_after if _integer(wallet_after) else None
@@ -597,7 +638,7 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
         return audit
     idle = all(rows is None or (type(rows) is list and not rows) for rows in (active_sessions, active_experiments))
     if opening_refused:
-        if (idle and not audit["opening_uncertain"] and session_id is None and stop_response is None
+        if (idle and not audit["opening_uncertain"] and session_id is stop_response is http_stop_response is None
                 and not fresh and after == before):
             audit.update(matched=True, charge=0, refund=0, net_debit=0)
         return audit
@@ -619,7 +660,7 @@ def reconcile_b1_transactions(preflight_transactions, transactions, *, wallet_af
         if (idle and (discover or observed_id == session_id)
                 and _opening_agrees(opening_identity or {}, opening_timing or {}, observed_id)
                 and _recovery_agrees(recovery_observation, observed_id, fresh)
-                and _stop_agrees(stop_response, observed_id, refund, opening_timing or {})):
+                and _stop_agrees(stop_response, observed_id, refund, opening_timing or {}, http_stop_response)):
             audit.update(matched=True, opening_uncertain=False, session_id=observed_id)
     return audit
 
@@ -776,7 +817,11 @@ class _StopEvidence:
 
     def decoded(self, envelope):
         if type(envelope) is dict and type(envelope.get("session")) is dict:
-            self.projected = _project_stop_response(envelope["session"])
+            projected = _project_stop_response(envelope["session"])
+            if self.projected is not None and self.projected != projected:
+                self.invalid = True
+            else:
+                self.projected = projected
         else:
             self.invalid = True
 
@@ -790,14 +835,15 @@ class _StopEvidence:
                 except (ValueError, LookupError):
                     self.invalid = True
                 else:
-                    # Some adapters use an empty acknowledgement without ever
-                    # requesting JSON. A decoded {} is always a malformed echo.
-                    acknowledgement = not self.json_started and envelope == {} and (
-                        (returned and type(result) is dict) or isinstance(exc, TimeoutError))
+                    # A wrapper can catch the alarm and still return a dict.
+                    # Only a clean non-JSON return can acknowledge an empty object.
+                    acknowledgement = (not self.json_started and envelope == {} and returned
+                                       and type(result) is dict and exc is None)
                     if not acknowledgement:
                         self.decoded(envelope)
         if self.invalid:
-            return {"session_id": None}
+            self.projected = {"session_id": None}
+            return self.projected
         # A wrapper may deliberately omit an otherwise valid echo on return.
         return result if returned or result is not None else self.projected
 
@@ -806,7 +852,7 @@ class _StopEvidence:
 def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=None, on_observe=None,
               strict_json=False, stop_evidence=None):
     """Guard the SDK's Requests session and its urllib3 I/O on the watchdog thread."""
-    from http.client import HTTPResponse
+    from http.client import HTTPConnection, HTTPResponse
     import requests
     import urllib3
     from causalchamber.lab import api
@@ -974,42 +1020,69 @@ def _sdk_http(on_response=None, *, send_budget, retain_late=False, on_opening=No
             return session.request(method, url, **kwargs)
 
         def replace(obj, name, value, stack=restore):
-            had = name in vars(obj)
-            prior = vars(obj)[name] if had else None
+            slot = vars(obj)
+            had = name in slot
+            prior = slot.get(name)
+
+            def undo():
+                if slot.get(name) is value:
+                    if had:
+                        setattr(obj, name, prior)
+                    else:  # HTTPConnection.send can be inherited from http.client.
+                        delattr(obj, name)
+
+            # An alarm can arrive immediately after the assignment. A failed
+            # assignment to a read-only stream must leave nothing to undo.
+            stack.callback(undo)
             setattr(obj, name, value)
-            if had:
-                stack.callback(setattr, obj, name, prior)
-            else:  # HTTPConnection.send can be inherited from http.client.
-                stack.callback(delattr, obj, name)
 
         if on_opening is not None:
             read_status, begin = HTTPResponse._read_status, HTTPResponse.begin
-            pending_status = None
+            status_ambiguous = False
+            in_tunnel = 0
+
+            def guard_tunnel(tunnel):
+                def guarded_tunnel(*args, **kwargs):
+                    nonlocal in_tunnel
+                    if threading.current_thread() is not owner:
+                        return tunnel(*args, **kwargs)
+                    in_tunnel += 1
+                    try:
+                        return tunnel(*args, **kwargs)
+                    finally:
+                        in_tunnel -= 1
+                return guarded_tunnel
 
             def guarded_status(response):
-                nonlocal pending_status
-                if threading.current_thread() is not owner:
+                nonlocal status_ambiguous
+                if threading.current_thread() is not owner or in_tunnel:
                     return read_status(response)
-                pending_status = read_status(response)
-                if pending_status[1] == 200:
+                # The parser can consume the status line and be interrupted
+                # before its return tuple or response.status is assigned.
+                status_ambiguous = True
+                result = read_status(response)
+                if result[1] == 200:
                     on_opening(None)
-                return pending_status
+                elif result[1] != 100:  # Continue still awaits a final status.
+                    status_ambiguous = False
+                return result
 
             def guarded_begin(response):
-                nonlocal pending_status
-                if threading.current_thread() is not owner:
+                nonlocal status_ambiguous
+                if threading.current_thread() is not owner or in_tunnel:
                     return begin(response)
-                pending_status = None
+                status_ambiguous = False
                 try:
                     return begin(response)
                 finally:
-                    # An alarm can interrupt the callback before begin has
-                    # copied the parsed status onto the response.
-                    if pending_status and pending_status[1] == 200 and response.status != 200:
+                    if status_ambiguous or getattr(response, "status", None) == 200:
                         on_opening(None)
-                    pending_status = None
-                    observe_status(response)
+                    status_ambiguous = False
 
+            # urllib3 can provide its own backport of the CONNECT parser.
+            for cls in dict.fromkeys((HTTPConnection, http, urllib3.connection.HTTPSConnection)):
+                if "_tunnel" in vars(cls):
+                    replace(cls, "_tunnel", guard_tunnel(cls._tunnel))
             replace(HTTPResponse, "_read_status", guarded_status)
             replace(HTTPResponse, "begin", guarded_begin)
 
@@ -1413,6 +1486,17 @@ def _recover_boundary_csv(candidates, text, defects):
     return [] if "AmbiguousBoundaryDefect" in defects else resolved
 
 
+def _raw_header_values(raw):
+    """Snapshot separate Content-Type fields from a local HTTPHeaderDict without invoking overrides."""
+    container = getattr(raw, "_container", None)
+    if any(cls.__name__ == "HTTPHeaderDict" for cls in type(raw).__mro__) and type(container) is dict:
+        entry = container.get("content-type")
+        if isinstance(entry, (list, tuple)) and len(entry) > 1 and all(type(v) is str for v in entry[1:]):
+            return tuple(entry[1:])
+        return ()
+    return None
+
+
 @dataclass(repr=False)
 class _ResponseContentType:
     """Keep local header views only until Content-Type has been resolved."""
@@ -1420,24 +1504,39 @@ class _ResponseContentType:
     combined: object
     raw: object
     combined_value: str | None = None
-    raw_values: tuple = ()
-    raw_attempted: bool = False
+    raw_values: tuple | None = None
 
     def resolve(self):
         if self.combined_value is None:
             self.combined_value = self.combined.get("Content-Type", "")
         _check_watchdog()
-        if not self.raw_attempted:
+        if self.raw_values is None:
             # Recovery can still inspect untouched raw headers, but must
             # never repeat a getlist that was itself interrupted.
             getlist = getattr(self.raw, "getlist", None)
             _check_watchdog()
             if callable(getlist):
-                self.raw_attempted = True
-                self.raw_values = tuple(getlist("Content-Type"))
+                try:
+                    self.raw_values = tuple(getlist("Content-Type"))
+                except BaseException as exc:
+                    # A signal or trace hook can supply its own traceback
+                    # frame before the first instruction of getlist runs.
+                    tb = exc.__traceback__
+                    caller = tb.tb_next
+                    code = getattr(getlist, "__code__", None)
+                    if code is None:
+                        code = getattr(getattr(getlist, "__call__", None), "__code__", None)
+                    line_start = min((start for start, _, line in tb.tb_frame.f_code.co_lines()
+                                      if line == tb.tb_lineno), default=tb.tb_lasti)
+                    entered = (code is None or (caller is not None and caller.tb_frame.f_code is code)
+                               or tb.tb_lasti > line_start)
+                    if entered:
+                        snapshot = _raw_header_values(self.raw)
+                        self.raw_values = () if snapshot is None else snapshot
+                    raise
                 _check_watchdog()
             else:
-                self.raw_attempted = True
+                self.raw_values = ()
         return self.raw_values, self.combined_value
 
 
@@ -1708,6 +1807,7 @@ class _CleanupWindow:
     host_deadline: Decimal | None = None
     last_utc: datetime | None = None
     host_decision: float | None = None
+    last_anchor: float | None = None
     last_at: float | None = None
     entered: bool = False
     check_host_origin: bool = False
@@ -1804,7 +1904,7 @@ def _cleanup_observation(adapter, window, at, *, anchor=None, utc=None, initial=
     if check is not None:
         if not finite(at) or (window.last_at is not None and at < window.last_at):
             raise _InferredReleaseWithdrawn("clock_error")
-        window.last_at = at
+        window.last_anchor, window.last_at = anchor, at
         check(dict(anchor=anchor, at=at, utc=utc), remaining, pending=pending)
         if utc is not None:
             if window.last_utc is not None and _utc(utc) < window.last_utc:
@@ -2063,11 +2163,10 @@ class LiveB1ChamberAdapter:
                 raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
             after = None
             if initial is None:
-                # Without an absolute expiry there is no UTC bracket. The
-                # single host sample after getitimer charges the full gap.
-                if window.end is not None:
+                # Without an absolute expiry, installation supplies the
+                # pre-entry host sample. Refresh it for each HTTP check.
+                if window.end is not None or window.entered:
                     window.host_remaining(adapter=self)
-                host_after = window.last_host
                 if window.check_host_origin:
                     # Only the recovered clock can charge a pause within
                     # the wrapper bracket against the upper start bound.
@@ -2080,27 +2179,38 @@ class LiveB1ChamberAdapter:
                         raise _InferredReleaseWithdrawn("clock_error") from exc
             else:
                 after, remaining = _fresh_cleanup(self, window, initial)
-                remaining = min(_decimal_seconds(CLEANUP), remaining)
 
-            # UTC observation consumes both the lifetime and the countdown.
-            # Read the timer again, then charge inspection to each live clock
-            # without taking another UTC sample or extending either deadline.
+            # The countdown can be sampled anywhere inside this inspection.
+            # Charge the longest measured interval to its lower bound only.
+            if initial is None and after is not None:
+                window.host_remaining()
+            host_before = window.last_host
             armed, _ = signal.getitimer(signal.ITIMER_REAL)
             _check_watchdog()
+            elapsed = Decimal(0)
             left = _decimal_seconds(CLEANUP)
             if initial is None:
                 window.host_remaining()
-                left = min(left, window.host_deadline - _decimal_seconds(window.last_host),
-                           _limit(host_after, 1., window.last_host))
+                elapsed = _decimal_seconds(window.last_host) - _decimal_seconds(host_before)
+                left = min(left, window.host_deadline - _decimal_seconds(window.last_host), 1 - elapsed)
             if after is not None:
                 post = self.clock()
                 require(finite(post) and post >= after, "invalid B1 stop clock")
-                left = min(left, _limit(after, remaining, post))
-            if not armed > _TIMER_RESOLUTION_S or _timer_expired(left):
+                adapter_elapsed = _decimal_seconds(post) - _decimal_seconds(after)
+                elapsed = max(elapsed, adapter_elapsed)
+                if post > after:
+                    # Extend this UTC bracket, keeping SDK entry distinct
+                    # from subsequent HTTP checks on the same watchdog.
+                    remaining = _cleanup_observation(self, window, post, anchor=window.last_anchor,
+                                                     utc=window.last_utc.isoformat())
+                left = min(left, _decimal_seconds(CLEANUP) - adapter_elapsed, remaining)
+            armed_dec = _decimal_seconds(armed)
+            armed_low = armed_dec - elapsed
+            if _timer_expired(armed_low) or _timer_expired(left):
                 raise _InferredReleaseWithdrawn("expired") from TimeoutError("B1 cleanup watchdog expired")
-            if _decimal_seconds(armed) > left:
+            if armed_dec > left:
                 raise _InferredReleaseWithdrawn("watchdog")
-            return armed
+            return float(min(armed_low, left))
 
         def send_budget():
             if inferred:
@@ -2215,8 +2325,12 @@ class LiveB1ChamberAdapter:
                     # A late stop can still contradict the final wallet.
                     echo = stop_evidence.resolve(result, returned=returned, exc=exc)
                     failure.stop_response = _project_stop_response(echo)
+                    failure.http_stop_response = stop_evidence.projected
             finally:
                 if cleanup:
+                    # Both SDK cleanup routes share this boundary. Keep only
+                    # projected fields after disarm, independent of the return.
+                    self._last_http_stop_response = stop_evidence.projected
                     stop_evidence.response = stop_evidence.buffered = None
         raise failure
 
@@ -2275,7 +2389,7 @@ class LiveB1ChamberAdapter:
         def project(body):
             payload = body.get("session") if type(body) is dict else None
             require(type(payload) is dict, "invalid B1 opening response")
-            self._last_opening_timing = _session_timing(payload)
+            self._last_opening_timing = _opening_timing(payload)
             identity = _session_identity(payload)
             require(identity or self._last_opening_timing, "empty B1 opening response")
             self._last_opening_identity = identity
@@ -2703,7 +2817,7 @@ def _preflight(adapter):
 
 @_exact_decimal
 def _opening_bounds(timing, *, include_booked=False):
-    bounds = {}
+    bounds = {f"opening.{key}": timing[key] for key in _ALTERNATE_DEADLINES if key in timing}
     if "expires_on" in timing:
         bounds["opening.expires_on"] = _json_timestamp(timing["expires_on"])
     # Reject an invalid component independently. It must neither participate
@@ -2903,12 +3017,21 @@ def _session_interval(record, *, discovery):
     """Combine only the session timestamps available at this decision."""
     active = (record["recovery_observation"] or {}).get("active_sessions")
     row = active[0] if active and len(active) == 1 else None
-    timing = _combined_timing(record["opening_timing"], row, None if discovery else record["stop_response"])
+    stops = () if discovery else (record["stop_response"], record.get("http_stop_response"))
+    timing = _combined_timing(record["opening_timing"], row, *stops)
     if timing is None:
         return None
     try:
         start = _utc_epoch(timing["started_on"]) if "started_on" in timing else None
         end = _utc_epoch(timing["expires_on"]) if "expires_on" in timing else None
+        if record.get("t_open") is None:
+            # No handle returned. The last booking check is a conservative
+            # origin for a relative opening bound during recovery.
+            for key in _ALTERNATE_DEADLINES:
+                if key in record["opening_timing"]:
+                    limit = _deadline_instant(key, record["opening_timing"][key], record["open_checked_utc"])
+                    if limit is not None:
+                        end = min(end, limit) if end is not None else limit
         if start is not None:
             booked_end = _utc_epoch(start + B1_GROSS_CAP)
             end = min(end, booked_end) if end is not None else booked_end
@@ -2957,7 +3080,8 @@ def _settlement_remaining(record, explicit_end, mono, utc):
     limit, remaining = _lifetime_limits(record, explicit_end, include_settlement=True, now=mono)
     evidence = record["provider_deadline"]
     if evidence is not None:
-        if ("deadline_remaining_s" in evidence["sources"] and evidence["observed_utc"] is None
+        relative = evidence["sources"].keys() & _RELATIVE_DEADLINES
+        if (relative and evidence["observed_utc"] is None
                 and "open" in record.get("clock_errors", ())):
             # A live timer can fall back to booking. Neither boot clock can
             # establish the unused-time maximum for financial reconciliation.
@@ -2973,8 +3097,8 @@ def _settlement_remaining(record, explicit_end, mono, utc):
             elapsed = _utc_epoch(utc) - _utc_epoch(evidence["observed_utc"])
             if elapsed < 0:
                 return None
-            if "deadline_remaining_s" in evidence["sources"]:
-                duration = _decimal_seconds(evidence["sources"]["deadline_remaining_s"])
+            for source in relative:
+                duration = _decimal_seconds(evidence["sources"][source])
                 remaining = min(remaining, duration - elapsed)
     if utc is not None and limit is not None:
         remaining = min(remaining, limit - _utc_epoch(utc))
@@ -2984,7 +3108,6 @@ def _settlement_remaining(record, explicit_end, mono, utc):
 @_exact_decimal
 def _unused_fits(record, start, end, refund):
     """Intersect expiry and booked lifetime at the latest known pre-stop time."""
-    stop = record["stop_response"]
     active_at, active_utc = _first_active_observation(record)
     if record["t_close_invoke"] is not None:
         mono = record["t_close_invoke"]
@@ -3010,7 +3133,9 @@ def _unused_fits(record, start, end, refund):
     maximum = min(Decimal(B1_GROSS_CAP), remaining)
     if maximum < 0:
         return False
-    if stop is not None and "unused_seconds" in stop:
+    for stop in (record["stop_response"], record.get("http_stop_response")):
+        if stop is None or "unused_seconds" not in stop:
+            continue
         unused = _json_timestamp(stop["unused_seconds"], allow_zero=True)
         if unused is None or not 0 <= _decimal_seconds(unused) <= maximum:
             return False
@@ -3061,9 +3186,9 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
         observed_mono, observed_utc = recovery["observed_at"], recovery["observed_utc"]
     else:
         observed_mono, observed_utc = record["last_clock"], record["postflight_utc"]
-    # A direct handle with no session timing or stop echo may still have a
-    # provable ledger delta after a local UTC fault. Check all available
-    # activity bounds and keep the failed clock disqualifying the screen.
+    # With no SDK echo or absolute session timing, a direct handle can
+    # still prove the HTTP unused-time bound on the monotonic clock alone.
+    # A failed boot clock always disqualifies the screen.
     need_utc = discovery or recovery is not None or end is not None or record["stop_response"] is not None
     if (need_utc and observed_utc is None) or record["open_checked_utc"] is None:
         return False
@@ -3118,13 +3243,14 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
 @_exact_decimal
 def _deadline_instant(source, raw, observed):
     """Return the exact UTC epoch of a deadline, if its origin is known."""
-    require(source in ("opening.expires_on", _DURATION_END, _BOOKED_END, *_HANDLE_DEADLINES),
+    field = source.removeprefix("opening.")
+    require(source in (_DURATION_END, _BOOKED_END) or field in _HANDLE_DEADLINES,
             "unknown provider deadline")
-    if source == "expires_at" and type(raw) is str and not _DECIMAL_TOKEN.fullmatch(raw):
+    if field == "expires_at" and type(raw) is str and not _DECIMAL_TOKEN.fullmatch(raw):
         return _utc_epoch(_utc(raw))
     value = _utc_epoch(_json_timestamp(raw))
     require(value > 0, "invalid provider deadline")
-    if source == "deadline_remaining_s":
+    if source in _RELATIVE_DEADLINES:
         return None if observed is None else _utc_epoch(_utc_epoch(observed) + value)
     return value
 
@@ -3151,7 +3277,7 @@ def _deadline_evidence(candidates, observed_utc, opened, *, open_invoke=None, op
     for source, raw in candidates.items():
         if isinstance(raw, Decimal) or (type(raw) is str and _DECIMAL_TOKEN.fullmatch(raw)):
             raw = _json_timestamp(raw)
-        use_origin = source == "deadline_remaining_s" and (open_mono_valid or observed is None)
+        use_origin = source in _RELATIVE_DEADLINES and (open_mono_valid or observed is None)
         if raw is None or (not anchors and not use_origin):
             invalid.append(source)
             continue
@@ -3248,7 +3374,7 @@ def _provider_limits(record, *, include_recv, include_close_start, include_settl
                 cutoff = min(cutoff, boot_left)
             elif opened is None and include_close_start and record.get("t_close_start") is not None:
                 cutoff = min(cutoff, _limit(record["t_close_start"], boot_left))
-        if source == "deadline_remaining_s":
+        if source in _RELATIVE_DEADLINES:
             if opened is not None or observed is None:
                 cutoff = min(cutoff, _limit(opened if opened is not None else record["t0"], raw, now))
             if observed is None:
@@ -3421,9 +3547,7 @@ def _release_in_time(record):
                                          or (evidence and record["t_open_utc"] != evidence["observed_utc"])):
         return False
     start, end = _utc(record["t_close_start_utc"]), _utc(record["t_close_end_utc"])
-    previous = (record["t_recv_utc"] or record["submit_checked_utc"]
-                or record["dispatch_checked_utc"] or record["t_open_utc"]
-                or (record["recovery_observation"] or {}).get("observed_utc") or record["open_checked_utc"])
+    previous = _before_close(record)
     active_end, _ = _lifetime_limits(record)
     return (_utc(previous) <= start <= end and (active_end is None or _utc_epoch(end) <= active_end)
             and (evidence is None or _utc_epoch(end) <= _dispatch_expiry(record)))
@@ -3510,14 +3634,17 @@ def _sample_utc(adapter, record, phase, *, previous=None):
 
 def _before_close(record):
     recovery = record.get("recovery_observation")
-    if recovery:
-        return recovery["observed_utc"] or recovery.get("snapshot_utc") or record.get("open_checked_utc")
-    # A failed admission or receipt may itself contain a reversed reading.
-    # The surviving boot UTC is a lower bound even without a boot clock pair.
-    stamps = [stamp for key in ("t_recv_utc", "submit_checked_utc", "dispatch_checked_utc",
-                                "t_open_utc", "open_checked_utc")
-              if (stamp := record.get(key)) is not None]
-    return max(stamps, key=_utc) if stamps else None
+    # A refused gate can end with a reversal. Its earlier UTC readings
+    # still constrain cleanup and postflight even without an SDK call.
+    stamps = [record.get("preflight_utc"), record.get("open_checked_utc")]
+    stamps.extend(sample.get("utc") for sample in record.get("open_clock_samples") or ())
+    if recovery is not None:
+        stamps.extend((recovery.get("snapshot_utc"), recovery.get("observed_utc")))
+    else:
+        stamps.extend(record.get(key) for key in ("t_open_utc", "dispatch_checked_utc",
+                                                 "submit_checked_utc", "t_recv_utc"))
+        stamps.extend(sample.get("utc") for sample in record.get("submit_clock_samples") or ())
+    return max((stamp for stamp in stamps if stamp is not None), key=_utc, default=None)
 
 
 def _close_utc_in_order(record):
@@ -3604,7 +3731,8 @@ def _close(adapter, stop, record):
         # provisional leading pair, including when both endpoints coincide.
         checks = record.setdefault("close_http_samples", []) if http else recovery["release_checks"]
         first = 0 if http else 1
-        if len(checks) > first and checks[-1] == dict(bracket, at=bracket["anchor"]):
+        if (len(checks) > first and checks[-1]["anchor"] == bracket["anchor"]
+                and checks[-1]["utc"] == bracket["utc"] and checks[-1]["at"] <= bracket["at"]):
             checks[-1] = bracket
         elif len(checks) == first or checks[-1] != bracket:
             checks.append(bracket)
@@ -3625,7 +3753,7 @@ def _close(adapter, stop, record):
     try:
         try:
             for key in ("_last_cleanup_invoke_anchor", "_last_cleanup_invoke", "_last_cleanup_invoke_utc",
-                        "_cleanup_clock_error"):
+                        "_cleanup_clock_error", "_last_http_stop_response"):
                 if hasattr(adapter, key):
                     setattr(adapter, key, None)
             start = record["t_close_start"] = _sample(adapter, record, "close_start")
@@ -3691,6 +3819,7 @@ def _close(adapter, stop, record):
     finally:
         adapter._cleanup_window = None
         adapter._cleanup_inferred_check = None
+        record["http_stop_response"] = getattr(adapter, "_last_http_stop_response", None)
     _record_cleanup_invoke(adapter, record)
     if inferred:
         if record["t_close_invoke"] is not None:
@@ -3711,6 +3840,7 @@ def _close(adapter, stop, record):
     if error is not None:
         if isinstance(error, _ProviderFailure):
             record["stop_response"] = getattr(error, "stop_response", None)
+            record["http_stop_response"] = getattr(error, "http_stop_response", record["http_stop_response"])
         failure = _event(error, "close", record["actual_close_s"])
         record["close_interruption"] = failure
         if record["interruption"] is None:
@@ -3733,7 +3863,8 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
                   t_close_start=None, t_close_invoke_anchor=None, t_close_invoke=None, t_close_end=None,
                   actual_post_recv_gap_s=0., total_session_s=None,
                   actual_close_s=0., session_id=None, response_received=False, interruption=None,
-                  stop_response=None, recovery_observation=None, opening_identity={}, opening_timing={},
+                  stop_response=None, http_stop_response=None, recovery_observation=None,
+                  opening_identity={}, opening_timing={},
                   provider_deadline=None,
                   cleanup_ts=t0 + B1_GROSS_CAP, deadline_ts=t0 + B1_GROSS_CAP - CLEANUP,
                   close_interruption=None, breach=None, opening_refused=False, opening_uncertain=False)
@@ -4200,7 +4331,8 @@ def _billing(record):
         record["preflight_transactions"], record["postflight_transactions"],
         wallet_after=record["wallet_after"], session_id=record.get("cleanup_session_id", record["session_id"]),
         opening_refused=record["opening_refused"], opening_uncertain=record["opening_uncertain"],
-        stop_response=record.get("stop_response"), recovery_observation=record.get("recovery_observation"),
+        stop_response=record.get("stop_response"), http_stop_response=record.get("http_stop_response"),
+        recovery_observation=record.get("recovery_observation"),
         opening_timing=record["opening_timing"], opening_identity=record["opening_identity"],
         active_sessions=[] if record["active_session_count"] == 0 else [{}],
         active_experiments=[] if record["active_experiment_count"] == 0 else [{}])
@@ -4499,6 +4631,8 @@ def _seal(fd, intent, record, replayed, cancel=None):
         rejected["postflight_reversal_utc"] = record["postflight_reversal_utc"]
     _log(fd, "closed", interruption=record["interruption"], close_interruption=record["close_interruption"],
          recovery_sha256=digest(record["recovery_observation"]),
+         opening_timing_sha256=digest(record.get("opening_timing", {})),
+         http_stop_response_sha256=digest(record.get("http_stop_response")),
          close_http_samples_sha256=digest(record.get("close_http_samples", [])),
          t_close_invoke_anchor=record["t_close_invoke_anchor"],
          t_close_invoke=record["t_close_invoke"], t_close_invoke_utc=record["t_close_invoke_utc"],
@@ -4543,7 +4677,9 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and record["replay_interrupted"] is ("replay" in local)
             and record["deferred_interrupt"] is any(d["error_class"] == "KeyboardInterrupt" for d in local.values())
             and (not local or not passed), "unbound local interruption")
-    require(record["stop_response"] == _project_stop_response(record["stop_response"])
+    require(all(key in record and record[key] == _project_stop_response(record[key])
+                for key in ("stop_response", "http_stop_response"))
+            and events[-1].get("http_stop_response_sha256") == digest(record["http_stop_response"])
             and (record["recovery_observation"] is not None) == (record["opening_uncertain"] and record["t_open"] is None),
             "unbound stop or recovery")
     recovery = record["recovery_observation"]
@@ -4627,7 +4763,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     allowance = grant["host_allowance_s"]
     identity, opening = record["opening_identity"], record["opening_timing"]
     require(type(identity) is dict and identity == _session_identity(identity)
-            and type(opening) is dict and opening == _session_timing(opening)
+            and type(opening) is dict and opening == _opening_timing(opening)
             and (invoked or not (identity or opening))
             and (record["t_open_invoke"] is None or record["t_open_invoke"] == record["t0"])
             and invoked is (breach != "before_open"), "unbound B1 opening")
@@ -4667,7 +4803,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
                 and record["recovery_observation"]["stopped_session_id"] ==
                 (recovered if record["close_interruption"] is None else None), "unproven B1 cleanup")
     elif record["t_open"] is None:
-        require(record["t_close_end"] is None and record["stop_response"] is None
+        require(record["t_close_end"] is record["stop_response"] is record["http_stop_response"] is None
                 and (record["recovery_observation"] or {}).get("stopped_session_id") is None,
                 "unattributed B1 release")
     require(submitted is (record["t_send"] is not None)
@@ -4721,6 +4857,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
             and events[-2]["schema"] == record["schema"]
             and events[-1]["interruption"] == record["interruption"]
             and events[-1].get("recovery_sha256") == digest(recovery)
+            and events[-1].get("opening_timing_sha256") == digest(opening)
             and events[-1].get("close_http_samples_sha256") == digest(record.get("close_http_samples", []))
             and events[-1]["t_close_invoke_anchor"] == record["t_close_invoke_anchor"]
             and events[-1]["t_close_invoke"] == record["t_close_invoke"]
