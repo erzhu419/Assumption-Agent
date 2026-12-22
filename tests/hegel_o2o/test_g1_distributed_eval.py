@@ -47,7 +47,7 @@ def _eval_model(*args, **kwargs):
         if options["allow_mem"]:
             prefix = '<mem>{"op":"ADD","text":"episode note"}</mem>'
         elif options["allow_short_schema"]:
-            prefix = "<think>check</think>"
+            prefix = "<reason>check</reason>"
         else:
             prefix = ""
         return replace(turn, text=prefix + turn.text)

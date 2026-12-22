@@ -777,9 +777,7 @@ def test_eval_neural_arms_share_profile_and_keep_raw_failures():
         assert (temperature, greedy, max_new_tokens) == (.75, False, 100)
         calls.append((prompt, generator.initial_seed(), frozen))
         raw = abstain if frozen else "invalid"
-        if prompt.startswith("Check"):
-            raw = "<think>done</think>" + raw
-        if prompt.startswith("Reason"):
+        if prompt.startswith(("Check", "Reason")):
             raw = "<reason>done</reason>" + raw
         return SimpleNamespace(prompt="chat:" + prompt, text=raw, actor_ids=tuple(raw.encode()),
                                stop_reason="wire_complete" if frozen else "eos")
@@ -804,7 +802,7 @@ def test_eval_neural_arms_share_profile_and_keep_raw_failures():
     assert traces[1]["turns"][0]["executed_wire_action"] is None
     assert report["arms"]["hegel_o2o"]["mean_unsupported_attempts"] == 1
     assert report["arms"]["hegel_o2o"]["exec_rate"] == report["arms"]["hegel_o2o"]["parse_rate"] == 0
-    assert traces[3]["turns"][0]["raw_output"].startswith("<think>")
+    assert traces[3]["turns"][0]["raw_output"].startswith("<reason>")
     for row in traces:
         if row["arm"] != "hegel_o2o":
             assert row["turns"][0]["executed_wire_action"] == abstain

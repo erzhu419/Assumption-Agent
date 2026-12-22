@@ -182,16 +182,17 @@ def test_flat_views_preserve_all_public_fields_and_drop_lowest_ranked_notes():
 def test_rival_envelopes_and_stop_conditions():
     op = {"op": "ADD", "text": "paid"}
     mem = '<mem>{"op":"ADD","text":"paid"}</mem>'
-    for envelope, arm, result in ((mem, "flat_memory", op), ("<think>ok</think>", "standard_r1", None)):
+    for envelope, arm, result in ((mem, "flat_memory", op), ("<reason>ok</reason>", "standard_r1", None)):
         raw = "  " + envelope + "\n" + ABSTAIN
         assert parse_rival_output(arm, raw) == (result, ABSTAIN, True)
+        assert g1_eval.BASELINES[arm].wire(raw) == ABSTAIN
         assert _g1_model._wire_complete(raw) == (arm == "standard_r1")
         assert _g1_model._wire_complete(raw, allow_mem=arm == "flat_memory")
         assert not _g1_model._wire_complete(raw[:-1], allow_mem=arm == "flat_memory")
         assert not _g1_model._wire_complete(envelope + envelope + ABSTAIN, allow_mem=True)
     assert parse_rival_output("standard_r1", ABSTAIN) == (None, ABSTAIN, True)
     assert parse_rival_output("flat_memory", ABSTAIN) == (None, ABSTAIN, False)
-    assert not parse_rival_output("standard_r1", "<think>oops")[2]
+    assert not parse_rival_output("standard_r1", "<reason>oops")[2]
     assert not _g1_model._wire_complete("<mem>" + ABSTAIN)
     for invalid in ("oops", "[]", '{"op":[]}', '{"op":"UNKNOWN"}', '{"op":"UPDATE"}'):
         raw = f"<mem>{invalid}</mem>" + ABSTAIN
@@ -219,8 +220,9 @@ def test_memory_stops_at_the_json_boundary_only_for_flat_memory():
 
 
 @pytest.mark.parametrize("prefix", [
-    "<think>open", "<think>outer<think>inner</think>", "<think><think></think></think>",
-    "<think>first</think><think>second</think>", "</think>",
+    "<reason>open", "<reason>outer<reason>inner</reason>", "<reason><reason></reason></reason>",
+    "<reason>first</reason><reason>second</reason>", "</reason>", "<reason>oops</think>",
+    "<reason></reason>", "<reason> \n </reason>", "<think>legacy</think>",
 ])
 def test_malformed_reasoning_is_never_stripped_for_execution(prefix):
     raw = prefix + ABSTAIN
@@ -230,12 +232,26 @@ def test_malformed_reasoning_is_never_stripped_for_execution(prefix):
         parse_wire_actions(raw)
 
 
+@pytest.mark.parametrize("suffix", ["", ABSTAIN + " garbage", ABSTAIN + ABSTAIN])
+def test_standard_r1_requires_one_complete_wire_after_reasoning(suffix):
+    raw = "<reason>done</reason>" + suffix
+    assert parse_rival_output("standard_r1", raw) == (None, raw, False)
+    assert g1_eval.BASELINES["standard_r1"].wire(raw) == raw
+    assert not _g1_model._wire_complete(raw, allow_short_schema=True)
+
+
+def test_standard_r1_and_base_cot_keep_distinct_reasoning_rules():
+    raw = "<reason></reason>" + ABSTAIN
+    assert g1_eval.BASELINES["standard_r1"].wire(raw) == raw
+    assert g1_eval.BASELINES["base_cot"].wire(raw) == ABSTAIN
+
+
 def test_short_lift_spelling_still_requires_checked_arity_and_public_fields():
     spec = make_family_spec("D3", "mechanism", seed=4)
     rows = build_rival_sft_dataset(spec, "standard_r1")
     response = next(row["assistant_wire_action"] for row in rows
                     if row["turn_metadata"]["verb"] == "aufhebung_lift")
-    short = response.split("</think>")[1]
+    short = response.split("</reason>")[1]
     assert '{"S":["prev_x"]}' in short and '{"F":["x"]}' in short
     assert not _g1_model._wire_complete(short) and not _g1_model._wire_complete(response)
     assert _g1_model._wire_complete(response, allow_short_schema=True)
@@ -300,7 +316,9 @@ def test_sft_public_reference_actions_and_budgets_all_regimes(arm):
         if arm == "flat_memory":
             operations.add(op["op"])
         else:
-            assert response.startswith("<think>") and "receipts" in response
+            assert prompt.startswith("Check your plan in <reason>...</reason>, then emit one wire action.\n")
+            assert response.startswith("<reason>") and "receipts" in response and "</reason>" in response
+            assert all(tag not in prompt + response for tag in ("<think>", "</think>"))
         prefix, actor = encode_turn(tokenizer, messages, response)
         assert len(prefix) == meta["prefix_tokens"] <= 1152
         assert len(actor) == meta["actor_tokens"] <= 384
@@ -552,7 +570,7 @@ def test_trained_cli_evaluation_freezing_diagnostics_and_invalid_ops(folder, arm
                 text = ('<mem>{"op":"ADD","text":"first measurement"}</mem>'
                         '<probe>{"query":{"name":"' + probe + '"}}</probe>')
         elif prompt.startswith("Check"):
-            text = "<think>stop</think>" + ABSTAIN
+            text = "<reason>stop</reason>" + ABSTAIN
         else:
             text = ABSTAIN
         return SimpleNamespace(prompt=prompt, text=text, actor_ids=tuple(text.encode()),
@@ -658,13 +676,13 @@ def _rival_model(*args, **kwargs):
     encode, decode = tokenizer.encode, tokenizer.decode
 
     def encode_response(text, *, add_special_tokens):
-        if text.startswith(("<mem>", "<think>")):
+        if text.startswith(("<mem>", "<reason>")):
             return [i % 3 for i in text.encode()]
         tokenizer.flat = text.startswith("Use flat memory")
         return encode(text, add_special_tokens=add_special_tokens)
 
     def decode_response(ids, **kwargs):
-        envelope = '<mem>{"op":"ADD","text":"sampled"}</mem>' if tokenizer.flat else "<think>ok</think>"
+        envelope = '<mem>{"op":"ADD","text":"sampled"}</mem>' if tokenizer.flat else "<reason>ok</reason>"
         return envelope + decode(ids, **kwargs)
 
     tokenizer.encode, tokenizer.decode = encode_response, decode_response
@@ -861,7 +879,7 @@ def test_ragged_rival_update_replays_envelopes_and_uses_fixed_normalizer(name, m
     group = train_rloo.sample_group(model, spec, arm=arm)
     assert [len(r.turns) for r in group] == [1, 2, 2, 1]
     assert all(" p=" not in t.prompt for r in group for t in r.turns)
-    assert all(t.text.startswith("<mem>" if bank else "<think>") for r in group for t in r.turns)
+    assert all(t.text.startswith("<mem>" if bank else "<reason>") for r in group for t in r.turns)
     if bank:
         assert not bank.entries and all("sampled" not in r.turns[0].prompt for r in group)
         assert "sampled" in group[1].turns[1].prompt

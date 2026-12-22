@@ -67,8 +67,10 @@ class BaselineDriver:
 
     def wire(self, raw):
         tag = self.reasoning_tag
-        if tag in ("think", "mem"):
-            return parse_rival_output("standard_r1" if tag == "think" else "flat_memory", raw)[1]
+        if tag == "mem":
+            return parse_rival_output("flat_memory", raw)[1]
+        if self.flat and tag == "reason":
+            return parse_rival_output("standard_r1", raw)[1]
         if tag and raw.lstrip().startswith(f"<{tag}>") and f"</{tag}>" in raw:
             return raw.split(f"</{tag}>", 1)[1].strip()
         return raw
@@ -76,7 +78,7 @@ class BaselineDriver:
 
 BASELINES = {
     "base_cot": BaselineDriver("Reason in <reason>...</reason>, then emit one wire action.", "reason"),
-    "standard_r1": BaselineDriver(RIVAL_INSTRUCTIONS["standard_r1"], "think", flat=True),
+    "standard_r1": BaselineDriver(RIVAL_INSTRUCTIONS["standard_r1"], "reason", flat=True),
     "flat_memory": BaselineDriver(RIVAL_INSTRUCTIONS["flat_memory"], "mem", flat=True),
 }
 PUBLIC_POLICIES = {"reference": PublicReferenceSolver, "live_scheduler": LiveDeterministicScheduler}

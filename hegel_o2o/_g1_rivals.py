@@ -24,7 +24,7 @@ from .types import ActionVerb as V, _unique, format_wire_action, parse_wire_acti
 
 RIVAL_ARMS = ("standard_r1", "flat_memory")
 RIVAL_INSTRUCTIONS = {
-    "standard_r1": "Check your plan in <think>...</think>, then emit one wire action.",
+    "standard_r1": "Check your plan in <reason>...</reason>, then emit one wire action.",
     "flat_memory": 'Use flat memory via <mem>{"op":"ADD"|"UPDATE"|"DELETE"|"NOOP",...}</mem>, '
                    'then emit one wire action.',
 }
@@ -306,11 +306,16 @@ def split_rival_envelope(arm: str, raw: str) -> tuple[dict | None, str, bool]:
     _check_arm(arm)
     text = raw.lstrip()
     if arm == "standard_r1":
-        if not text.startswith("<think>"):
-            return None, raw, not text.startswith(("<think", "</think"))
-        body, close, suffix = text.removeprefix("<think>").partition("</think>")
-        wire = suffix.strip()
-        if not close or "<think>" in body or wire.startswith(("<think", "</think")):
+        wire = raw  # A single bare action is still allowed.
+        if text.startswith("<reason>"):
+            body, close, suffix = text.removeprefix("<reason>").partition("</reason>")
+            if not close or not _valid_text(body) or re.search(r"</?(?:reason|think)", body):
+                return None, raw, False
+            wire = suffix.strip()
+        # The host consumes the returned text even when the validity flag is false.
+        try:
+            _, = parse_wire_actions(wire, allow_short_schema=True)
+        except ValueError:
             return None, raw, False
         return None, wire, True
     if not text.startswith("<mem>"):
@@ -406,8 +411,8 @@ def _memory_op(state, visible):
 def _demonstration(session, state, action, tokenizer):
     messages, visible = _rival_view(session.arm, state, tokenizer, session.bank, 4)
     if session.bank is None:
-        envelope = (f"<think>B={state.remaining_budget}, {len(state.receipts)} receipts. "
-                    f"{action.verb.value}.</think>")
+        envelope = (f"<reason>B={state.remaining_budget}, {len(state.receipts)} receipts. "
+                    f"{action.verb.value}.</reason>")
     else:
         op = json.dumps(_memory_op(state, visible), separators=(",", ":"))
         envelope = f"<mem>{op}</mem>"
@@ -423,7 +428,7 @@ def _demonstration(session, state, action, tokenizer):
         try:
             prefix, actor = encode_turn(tokenizer, messages, envelope + wire)
         except TokenBudgetError:
-            envelope = (f"<think>{action.verb.value}</think>" if session.bank is None
+            envelope = (f"<reason>{action.verb.value}</reason>" if session.bank is None
                         else '<mem>{"op":"NOOP"}</mem>')
             prefix, actor = encode_turn(tokenizer, messages, envelope + wire)
     response = envelope + wire
