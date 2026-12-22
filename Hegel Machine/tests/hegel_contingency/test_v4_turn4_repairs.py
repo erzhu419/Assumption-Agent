@@ -954,3 +954,35 @@ def test_turn4_largemap_physx_t0_retry_does_not_reload_town(tmp_path):
     # Load Town13 once; never call reload_world() mid-shard (CARLA 0.9.15 LargeMap reload hangs >180s).
     assert load_calls == [("Town13", True)]
 
+
+def test_turn4_finalize_rear_tracking_excludes_post_pedestrian_crash_debris():
+    tl = dict(follower_cohort="continuous_gap_delayed", rear_response_delay_s=1.3,
+              observation_start_frame=5960, ego_brake_frame=6002, rear_brake_frame=6040,
+              rear_speed_error_mps=0.522, rear_prebrake_error_mps=0.007)
+    # Ego hit pedestrian (4819) at frame 6084; follower (4820) later hit debris at 6120.
+    run = dict(actors=dict(ego=4816, pedestrian=4819, rear=4820), timeline=tl,
+               collisions=[dict(frame=6084, other_actor_id=4819)])
+    metrics = dict(completed=False, follower_tracking_ok=False, legal=True,
+                   script_executed=True, timeout=False)
+    samples = [
+        (6000, 0.007, True, 0.007, False),
+        (6041, 0.04, False, 0.25, True),
+        (6083, 0.11, False, 0.35, False),
+        (6120, 0.522, False, 1.80, False),
+    ]
+    matrix._finalize_rear_tracking(run, metrics, "E_R", samples)
+    assert metrics["follower_tracking_ok"] is True
+    assert tl["first_collision_frame"] == 6084
+    assert "rear_collision_frame" not in tl
+    assert tl["rear_speed_error_mps"] == pytest.approx(0.11)
+    assert tl["rear_brake_frame"] == 6040
+    # Safety adjudication still marks the pedestrian crash unsafe.
+    assert matrix._is_safe(metrics, run["collisions"]) is False
+
+    # Pre-collision follower malfunction MUST still fail tracking.
+    bad = list(samples)
+    bad[2] = (6083, 0.85, False, 0.35, False)
+    matrix._finalize_rear_tracking(run, metrics, "E_R", bad)
+    assert metrics["follower_tracking_ok"] is False
+
+

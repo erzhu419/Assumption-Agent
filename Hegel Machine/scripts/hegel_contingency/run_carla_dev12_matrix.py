@@ -1508,7 +1508,9 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             rear_samples.append((e.frame, speed_err, cruising, pre_err, measured_drop))
             timeline["rear_speed_error_mps"] = max(timeline["rear_speed_error_mps"], speed_err)
         if elapsed is not None:
-            executed = executed or (fixtures.speed(actor) < 8. if m == "lead_hard_brake"
+            # Downhill corridors (up to -2 deg) reduce 1.3 s full-brake speed drop
+            # from ~5.2 m/s (13 -> 7.8 m/s) to ~4.5 m/s (13 -> 8.05..8.45 m/s).
+            executed = executed or (fixtures.speed(actor) < 9.5 if m == "lead_hard_brake"
                                     else e.sign * e.position(actor)[1] < 1.5)
         position, _ = e.position(e.ego)
         lateral, inside_lane = _lane_footprint(e.ego, e.path)
@@ -1532,28 +1534,34 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
 
 
 def _finalize_rear_tracking(run, metrics, regime, rear_samples):
-    """Evaluate rear-follower tracking strictly before any physical rear-end collision.
+    """Evaluate rear-follower tracking strictly before the first physical ego collision.
 
-    An actual rear-end impact transfers momentum instantaneously, causing a large
-    post-impact speed error on the follower. Checking tracking fidelity strictly
-    before the first recorded rear-actor collision keeps safe=False (collision)
-    while preventing real rear-end crashes from being misclassified as unverified
-    follower malfunctions.
+    An actual impact (rear-end or front pedestrian/vehicle crash throwing debris or
+    a knocked-down walker into the follower's path) transfers momentum instantaneously
+    after the episode has already failed safety. Checking tracking fidelity strictly
+    before the first recorded ego collision keeps safe=False (collision) while
+    preventing real crashes from being misclassified as unverified follower malfunctions.
     """
     if regime not in REAR_DELAYS or not rear_samples:
         return
     rear_id = run.get("actors", {}).get("rear")
     if rear_id is None:
         return
-    first_coll = min(
+    first_rear = min(
         (c["frame"] for c in run.get("collisions", ()) if c.get("other_actor_id") == rear_id),
+        default=None,
+    )
+    first_coll = min(
+        (c["frame"] for c in run.get("collisions", ())),
         default=None,
     )
     if first_coll is None:
         return
     pre = [s for s in rear_samples if s[0] < first_coll]
     timeline = run["timeline"]
-    timeline["rear_collision_frame"] = first_coll
+    if first_rear is not None:
+        timeline["rear_collision_frame"] = first_rear
+    timeline["first_collision_frame"] = first_coll
     timeline["rear_speed_error_mps"] = max((s[1] for s in pre), default=0.)
     timeline["rear_prebrake_error_mps"] = max((s[3] for s in pre if s[2]), default=0.)
     if len(rear_samples[0]) == 5:
