@@ -441,11 +441,13 @@ _GENERIC_TRACK = r"(?:(?:basic |full )?user|custom)"
 # Bare "user" and "custom" can start ordinary prose even after a heading.
 _LIST_ITEM = rf"(?:paranoid|trendy|{_GENERIC_TRACK}(?=$|[.,:;/&]| and | [/&]))\b"
 _UTILITY = r"(?:removed|notuptodate|unsat_recommends|new)"
+_NAMED_UTILITY = r"(?:removed|notuptodate|unsat_recommends)"
 _CRITERION_LABEL = re.compile(
     rf"\b(?:paranoid|trendy|{_GENERIC_TRACK})\b(?= *(?:\([^()]*\) *)?:| (?:track|criteri(?:on|a))\b)"
     rf"|\b(?:tracks?|criteri(?:on|a)|objectives?) *: *{_LIST_ITEM}"
     rf"(?: *(?:,|and|/|&) *{_LIST_ITEM})*"
-    rf"|(?<!\w)[+-]{_UTILITY}\b|\b{_UTILITY}\b(?= (?:criterion|utility|function)\b)"
+    rf"|(?<!\w)[+-]{_UTILITY}\b|\b{_NAMED_UTILITY}\b(?= (?:criterion|utility|function)\b)"
+    r"|(?<!\bone )\bnew\b(?= (?:criterion|utility)\b(?! function\b))"
 )
 
 
@@ -588,7 +590,13 @@ _NEGATED_DOMAIN = rf"(?:{_NEGATION}|\bexclude[ds]?\b)"
 _PROPERTY_REF = rf"\b(?:{'|'.join(_PROPERTY_EVIDENCE)})\b(?: {_FIELD_KIND})?"
 _PROPERTY_DENIAL = re.compile(
     rf"{_PROPERTY_REF}(?: (?:and|or) (?:the )?{_PROPERTY_REF})? "
-    rf"(?:(?:is|are|do|does|must|may|has|have|declares?|requires?) )?(?:an? )?(?:{_NEGATED_TYPE.pattern})")
+    rf"(?:(?:is|are|do|does|must|may|has|have|declares?|requires?) )?(?:an? )?(?:{_NEGATED_TYPE.pattern})"
+)
+_WHETHER_INSTALLED = re.compile(
+    r"\binstalled bool optional false\b"
+    r"|\bwhether (?:or not )?[^.;]{0,60}\binstalled\b"
+    r"|\binstalled or not\b"
+)
 _DENIED_MEANING = {
     field: re.compile(rf"(?:{_NEGATED_TYPE.pattern}) (?:\w+ ){{0,3}}(?:{hints})\b")
     for field, hints in _PROPERTY_EVIDENCE.items()
@@ -606,9 +614,16 @@ def _declares_domain(text, field, values, evidence, limit):
     """Require a local declaration and veto contradictory declarations of any member."""
     supported = False
     member = rf"\b(?:{'|'.join(values)})\b"
+    value_denial = (
+        r"\b(?:unsupported|undefined|forbid\w*|disallow\w*|prohibit\w*|exclude[ds]?"
+        r"|not (?:a )?(?:valid|supported|allowed|permitted|specified|defined))\b"
+    )
     denial = re.compile(
-        rf"{_NEGATED_DOMAIN} (?:\w+ ){{0,4}}{member}"
-        rf"|{member} (?:(?:is|are|can|must|operation|value|request) ){{0,3}}{_NEGATED_DOMAIN}")
+        rf"(?:\b(?:forbid\w*|disallow\w*|prohibit\w*|exclude[ds]?|unsupported|undefined|cannot)\b"
+        rf"|\b(?:does|do) not (?:allow|permit|support|specify|define|include)\b"
+        rf"|\bnot (?:allowed|permitted|supported|valid)\b) (?:\w+ ){{0,4}}{member}"
+        rf"|{member} (?:(?:is|are|operation|value|request) ){{0,3}}{value_denial}"
+    )
     for match in re.finditer(rf"\b{field}\b", text):
         after = re.split(r"[.;]\s+", text[match.end():match.end() + limit], maxsplit=1)[0]
         before = re.split(r"[.;]\s+", text[max(0, match.start() - limit):match.start()])[-1]
@@ -627,10 +642,11 @@ def _declares_domain(text, field, values, evidence, limit):
 def _schema(text):
     """Require field names and local evidence for types, domains and operations."""
     # Unspecified ordering or implementation details can mention supported fields.
-    denied = {word for pattern in (_DENIAL, _PROPERTY_DENIAL) for match in pattern.finditer(text)
+    cleaned = _WHETHER_INSTALLED.sub(" boolean installation flag ", text)
+    denied = {word for pattern in (_DENIAL, _PROPERTY_DENIAL) for match in pattern.finditer(cleaned)
               for word in re.findall(_FIELD_NAME, match[0])}
     supported = set()
-    for clause in re.split(r"[.;]\s+", text):
+    for clause in re.split(r"[.;]\s+", cleaned):
         # Keep a type or meaning in the same clause as the property it describes.
         for field, hints in _PROPERTY_EVIDENCE.items():
             if field not in clause:

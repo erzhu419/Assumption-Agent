@@ -1279,3 +1279,22 @@ def test_no_follow_and_descriptor_checks_for_operator_key(tmp_path, monkeypatch)
     monkeypatch.setattr(inventory.os, "open", checked_open)
     assert inventory._read_signing_key(path) == bytes(range(32))
     assert len(flags_seen) == 1 and flags_seen[0] & inventory.os.O_NOFOLLOW
+
+
+def test_tr3_optional_installed_flag_and_keep_must_not_be_removed_preserve_semantics(bundle):
+    sources, _ = bundle
+    extra = (
+        " installed bool optional false flag stating whether or not the package being described is installed. "
+        "installed: whether the package is installed or not. "
+        "the keep property constraints the possible evolutions of the installation: "
+        "version means that this particular version of a package must not be removed, "
+        "package means that at least one version of that package must remain installed."
+    )
+    sources["spec_tr3_pdf"] = _pdf(_TR3 + extra)
+    sources["misc_2011_html"] = (
+        b"<h1>MISC 2011</h1><p>Optimization criteria: paranoid : minimize removed; "
+        b"trendy : minimize outdated; user : user criteria. Note that one new utility function, namely sum().</p>"
+    )
+    receipt = _evaluate(bundle)
+    assert receipt["semantic_recoverability"] == dict.fromkeys(_SEMANTICS, True)
+    assert receipt["source_observations"]["misc_2011_html"]["criteria"] == ["paranoid", "trendy", "user"]
