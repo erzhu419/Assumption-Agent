@@ -905,7 +905,7 @@ def test_turn4_control_diverged_detects_first_tick_quintic_steer_while_ignoring_
     assert outcome.first_divergence_tick == 0 and outcome.reason == "applied_divergence"
 
 
-def test_turn4_largemap_physx_t0_retry_reloads_town(tmp_path):
+def test_turn4_largemap_physx_t0_retry_does_not_reload_town(tmp_path):
     from contextlib import contextmanager
     from test_v4_carla_dev29_and_telemetry import design
 
@@ -951,6 +951,6 @@ def test_turn4_largemap_physx_t0_retry_reloads_town(tmp_path):
             patch.object(matrix, "_freeze_b0_t0"):
         matrix._run_matrix(args)
     assert rollout_calls[0] == 3
-    # Initial load + reload on retries == 1 (after second _PhysXT0Mismatch).
-    assert load_calls == [("Town13", True), ("Town13", True)]
+    # Load Town13 once; never call reload_world() mid-shard (CARLA 0.9.15 LargeMap reload hangs >180s).
+    assert load_calls == [("Town13", True)]
 
