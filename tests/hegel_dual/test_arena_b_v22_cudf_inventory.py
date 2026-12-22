@@ -1285,7 +1285,8 @@ def test_tr3_optional_installed_flag_and_keep_must_not_be_removed_preserve_seman
     sources, _ = bundle
     extra = (
         " installed bool optional false flag stating whether or not the package being described is installed. "
-        "installed: whether the package is installed or not. "
+        "installed: whether the package is installed or not - was-installed: optional indication about previous status. "
+        "the value of installed is not considered among those stable package properties. "
         "the keep property constraints the possible evolutions of the installation: "
         "version means that this particular version of a package must not be removed, "
         "package means that at least one version of that package must remain installed."

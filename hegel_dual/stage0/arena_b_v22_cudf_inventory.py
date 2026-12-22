@@ -590,7 +590,10 @@ _NEGATED_DOMAIN = rf"(?:{_NEGATION}|\bexclude[ds]?\b)"
 _PROPERTY_REF = rf"\b(?:{'|'.join(_PROPERTY_EVIDENCE)})\b(?: {_FIELD_KIND})?"
 _PROPERTY_DENIAL = re.compile(
     rf"{_PROPERTY_REF}(?: (?:and|or) (?:the )?{_PROPERTY_REF})? "
-    rf"(?:(?:is|are|do|does|must|may|has|have|declares?|requires?) )?(?:an? )?(?:{_NEGATED_TYPE.pattern})"
+    r"(?:(?:is|are|do|does|must|may|has|have|declares?|requires?) )?(?:an? )?"
+    r"(?:\b(?:optional|soft|non[- ]boolean|unsupported|undefined|forbid\w*|disallow\w*|prohibit\w*)\b"
+    r"|\b(?:not|no|never|cannot)\b (?:\w+ ){0,2}"
+    r"\b(?:hard|constraint\w*|bool(?:ean)?|supported|specified|defined|provided|virtual|dependenc\w*|conflict\w*|required|enforced)\b)"
 )
 _WHETHER_INSTALLED = re.compile(
     r"\binstalled bool optional false\b"
@@ -598,7 +601,11 @@ _WHETHER_INSTALLED = re.compile(
     r"|\binstalled or not\b"
 )
 _DENIED_MEANING = {
-    field: re.compile(rf"(?:{_NEGATED_TYPE.pattern}) (?:\w+ ){{0,3}}(?:{hints})\b")
+    field: re.compile(
+        rf"(?:{_NEGATION}|\bnon[- ]boolean\b) (?:\w+ ){{0,3}}(?:{hints})\b"
+        if field == "installed" else
+        rf"(?:{_NEGATED_TYPE.pattern}) (?:\w+ ){{0,3}}(?:{hints})\b"
+    )
     for field, hints in _PROPERTY_EVIDENCE.items()
 }
 _KEEP_VALUES = ("version", "package", "feature", "none")
