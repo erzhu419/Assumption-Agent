@@ -24,6 +24,7 @@ def no_network(monkeypatch):
     def deny(*args, **kwargs):
         pytest.fail("The custodian tests must stay offline")
 
+    monkeypatch.setattr(socket, "socket", deny)
     monkeypatch.setattr(socket, "getaddrinfo", deny)
     monkeypatch.setattr(socket, "create_connection", deny)
     monkeypatch.setattr(urllib.request, "build_opener", deny)
@@ -83,7 +84,7 @@ def test_exact_frozen_endpoints():
     for name, url in _URLS.items():
         pin = pins[name]
         assert pin["method"] == "GET" and 0 < pin["max_bytes"] <= 512 * 1024
-        expected = ({"text/plain", "text/csv"} if name == "stations" else
+        expected = ({"text/plain", "text/csv", "text/tab-separated-values"} if name == "stations" else
                     {"application/json"} if url.startswith(_ZENODO) else
                     {"text/plain"} if url.startswith(_GITHUB) else {"text/html"})
         assert set(pin["content_types"]) == expected
@@ -283,6 +284,20 @@ _PASS = "METADATA_FEASIBILITY_CANDIDATE_FOR_GLOBAL_GRAPH_AUDIT"
 _INCONCLUSIVE = "INCONCLUSIVE_FETCH_OR_TIMEOUT"
 _UNKNOWN = "CONFLICTING_OR_UNRESOLVED_LICENSE"
 
+_UKDS_HEADING = (
+    b'<h2>Energy Systems Catapult. (2024). <i>Electrification of Heat Demonstration Project: '
+    b'Heat Pump Performance Cleansed Data, 2020-2023</i>. [data collection]. <i>2nd Edition. </i>'
+    b'UK Data Service. SN: 9050, <a href="http://doi.org/10.5255/UKDA-SN-9050-2">'
+    b'DOI: http://doi.org/10.5255/UKDA-SN-9050-2</a>. Contains public sector information licensed under the '
+    b'<a href="http://www.nationalarchives.gov.uk/doc/open-government-licence/version/2.0">'
+    b'Open Government Licence v2.0</a></h2>'
+)
+_QUANT_DESCRIPTION = (
+    "The QUANT dataset embodies a thorough initiative to assess the performance of commercial air quality "
+    "sensors relative to reference measurements over three years (December 2019 to October 2022), "
+    "across three UK urban sites: London, Manchester, and York."
+)
+
 
 def _zenodo(alias, description="", license_id="cc-by-4.0", **metadata):
     record = int(_URLS[alias].rsplit("/", 1)[1])
@@ -387,6 +402,87 @@ def test_first_cheap_impossibility_certificate(catalog, monkeypatch):
     assert receipt["global_graph_audit"] == "NOT_RUN"
 
 
+def test_ukds_heading_and_quant_deployment_stop_at_seven_lineages(catalog):
+    catalog["ukds_info"] = _UKDS_HEADING
+    catalog["quant"] = _zenodo("quant", _QUANT_DESCRIPTION)
+    receipt = custodian.evaluate_metadata_inventory(catalog)
+    custodian.verify_export_sanitization(receipt)
+    assert receipt["disposition"] == _STOP
+    assert receipt["optimistic_possible_lineages_count"] == 7
+    rows = _rows(receipt)
+    for candidate, limit in (("P2_BDG2", 19), ("P8B_CARE_FED", 6),
+                             ("R3_WIND_FED_ALT", 6), ("R4_BEARINGS", 32)):
+        assert rows[candidate]["optimistic_component_upper_bound"] == limit
+    assert rows["P5_UK_EOH"]["license_status"] == "BLOCKED_INELIGIBLE_LICENSE"
+    quant = rows["P8A_QUANT"]
+    assert quant["optimistic_component_upper_bound"] == 3
+    assert quant["optimistic_exclusion_reasons"] == [
+        "BELOW_40_COMPONENT_FLOOR", "COMMON_SHOCK_COLLAPSE_BELOW_40"]
+    assert receipt["prohibited_actions_confirmed_zero"] == dict.fromkeys(_ZERO, 0)
+    assert b"Catapult" not in _canonical(receipt) and b"Manchester" not in _canonical(receipt)
+
+
+@pytest.mark.parametrize("alias", ["ukds_info", "ukds_catalog"])
+def test_ukds_public_sector_grant_uri_and_text(alias):
+    for raw in (_UKDS_HEADING, _UKDS_HEADING.replace(b"Open Government Licence v2.0", b"grant"),
+                _UKDS_HEADING.replace(b"/version/2.0", b"/plain")):
+        assert custodian._observe(alias, raw)["license_codes"] == ["OGL_V2_0"]
+    conflict = _UKDS_HEADING.replace(b"v2.0", b"v3.0")
+    assert custodian._observe(alias, conflict)["license_codes"] == ["OGL_V2_0", "OGL_V3_0"]
+
+
+@pytest.mark.parametrize("prefix", [
+    b"The study is released under the", b"This collection is distributed under the",
+    b"Public-sector information is available under the", b"The data are licensed under the",
+])
+def test_ukds_scoped_grant_verbs(prefix):
+    raw = b"<p>" + prefix + b" <a>Open Government Licence v3.0</a></p>"
+    assert custodian._observe("ukds_catalog", raw)["license_codes"] == ["OGL_V3_0"]
+
+
+@pytest.mark.parametrize("prefix", [
+    b"Contains public sector information not licensed under the",
+    b"Except for public sector information licensed under the",
+    b"Other public sector information available under the",
+    b"An article distributed under the", b"Released under the",
+])
+def test_ukds_unscoped_or_negated_public_sector_grant(prefix):
+    raw = _UKDS_HEADING.replace(b"Contains public sector information licensed under the", prefix)
+    assert custodian._observe("ukds_info", raw)["license_codes"] == []
+
+
+@pytest.mark.parametrize("description", [
+    _QUANT_DESCRIPTION, "Sensors deployed across 3 British urban sites.",
+    "Three UK cities with reference monitors.", "Reference instruments at three sites.",
+    "Co-located in three UK cities.", "Colocated at 3 urban sites.",
+])
+def test_quant_deployment_phrasing(description):
+    assert custodian._observe("quant", _zenodo("quant", description))["markers"] == ["THREE_CITY_COLOCATION"]
+
+
+@pytest.mark.parametrize("description", [
+    "Not deployed across three UK urban sites.", "A subset was deployed across three UK urban sites.",
+    "Deployed across more than three UK urban sites.", "Deployed across at least 3 British cities.",
+    "Deployed across three UK urban sites and four other locations.",
+    "Sensors across three UK urban sites. Additional sites were added.",
+    "Sensors across three UK urban sites. Other UK sites also participated.",
+    "Sensors outside three UK urban sites used reference measurements.",
+    "Sensors across three UK urban sites. The deployment expanded to four UK urban sites.",
+    "Not deployed across three UK urban sites. Reference monitors in three UK urban sites.",
+])
+def test_quant_uncertain_deployment_keeps_eighth_slot(catalog, description):
+    catalog["quant"] = _zenodo("quant", description)
+    receipt = custodian.evaluate_metadata_inventory(catalog)
+    assert "SCOPE_UNRESOLVED" in receipt["source_observations"]["quant"]["markers"]
+    assert _rows(receipt)["P8A_QUANT"]["optimistic_component_upper_bound"] is None
+    assert receipt["disposition"] == _HOLD
+
+
+def test_quant_site_mention_without_deployment_is_insufficient():
+    raw = _zenodo("quant", "Reference measurements were reviewed. Three UK urban sites were proposed.")
+    assert custodian._observe("quant", raw)["markers"] == []
+
+
 def test_p5_fetch_unavailable_remains_possible(catalog):
     del catalog["ukds_info"]
     receipt = custodian.evaluate_metadata_inventory(catalog)
@@ -424,6 +520,105 @@ def test_conflicting_terms_cannot_certify_a_block(catalog):
     receipt = custodian.evaluate_metadata_inventory(catalog)
     assert _rows(receipt)[_ORDER[4]]["license_status"] == _UNKNOWN
     assert receipt["disposition"] == _HOLD
+
+
+@pytest.mark.parametrize("identifier, code", [
+    ("OGL-UK-3.0", "OGL_V3_0"), ("OGL-UK-2.0", "OGL_V2_0"),
+    ("CC-BY-4.0", "CC_BY_4_0"), ("CC-BY-SA-4.0", "CC_BY_SA_4_0"),
+])
+def test_spdx_license_identifiers_and_urls(identifier, code):
+    assert custodian._term(identifier) == code
+    assert custodian._term("https://spdx.org/licenses/" + identifier) == code
+    assert custodian._term("https://example.invalid/licenses/" + identifier) == "UNKNOWN"
+
+
+def _json_ld(value):
+    return b'<script type="application/ld+json">' + _canonical(value) + b'</script>'
+
+
+def test_eidc_dataset_license_and_unversioned_anchor():
+    uri = "https://spdx.org/licenses/OGL-UK-3.0"
+    raw = _json_ld({"@graph": [
+        {"@type": "Dataset", "license": {"@id": uri}, "description": "PRIVATE_DESCRIPTION",
+         "distribution": {"license": "MIT", "contentUrl": "unused.zip"}},
+        {"@id": uri, "@type": "CreativeWork", "name": "Open Government Licence v3",
+         "alternateName": "OGL-UK-3.0",
+         "sameAs": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"},
+        {"@type": "Article", "license": "OGL-UK-2.0"},
+    ]}) + (b'<a rel="license" href="https://eidc.ac.uk/licences/ogl/plain">'
+           b'This dataset is available under the terms of the Open Government Licence</a>')
+    receipt = custodian.evaluate_metadata_inventory({"eidc": raw})
+    assert receipt["source_observations"]["eidc"]["license_codes"] == ["OGL_V3_0"]
+    assert _rows(receipt)["P1_CAMELS_GB"]["license_status"] == "ELIGIBLE"
+    for token in (b"PRIVATE_DESCRIPTION", b"unused.zip", b"spdx.org", b"Open Government Licence"):
+        assert token not in _canonical(receipt)
+    unknown = raw + b'<meta name="dcterms.license" content="Unknown license">'
+    assert custodian._observe("eidc", unknown)["license_codes"] == ["OGL_V3_0", "UNKNOWN"]
+
+
+@pytest.mark.parametrize("text, codes", [
+    (b"License: Open Government Licence", ["OGL_V3_0"]),
+    (b"Open Government Licence v2.0", ["OGL_V2_0", "OGL_V3_0"]),
+    (b"CC BY 3.0", ["OGL_V3_0", "UNKNOWN"]),
+])
+def test_eidc_rel_license_preserves_explicit_conflicts(text, codes):
+    raw = (_json_ld({"@type": "Dataset", "license": "OGL-UK-3.0"})
+           + b'<a rel="license" href="/plain">' + text + b'</a>')
+    assert custodian._observe("eidc", raw)["license_codes"] == codes
+
+
+@pytest.mark.parametrize("grant, codes", [
+    ("OGL-UK-2.0", ["OGL_V2_0"]),
+    ({"name": "Open Government Licence v3"}, ["OGL_V3_0"]),
+    ({"sameAs": "https://creativecommons.org/licenses/by/4.0/"}, ["CC_BY_4_0"]),
+    ({"@id": "OGL-UK-3.0", "name": "OGL v2.0"}, ["OGL_V2_0", "OGL_V3_0"]),
+    (["CC-BY-SA-4.0", "CC BY 3.0"], ["CC_BY_SA_4_0", "UNKNOWN"]),
+])
+def test_json_ld_top_level_dataset_license(grant, codes):
+    raw = _json_ld({"@type": "https://schema.org/Dataset", "license": grant})
+    assert custodian._observe("eidc", raw)["license_codes"] == codes
+
+
+def test_json_ld_ignores_malformed_and_unrelated_grants():
+    raw = (b'<script type="application/ld+json">{"@type":"Dataset","license":"MIT",}</script>'
+           b'<script type="application/ld+json">{"@type":"Dataset","license":"MIT","license":"MIT"}</script>'
+           + _json_ld({"license": "MIT", "subject": {"@type": "Dataset", "license": "OGL-UK-2.0"}})
+           + b'<footer>' + _json_ld({"@type": "Dataset", "license": "MIT"}) + b'</footer>'
+           + b'<meta name="DC.license" content="CC BY 4.0">')
+    assert custodian._observe("eidc", raw)["license_codes"] == ["CC_BY_4_0"]
+
+
+def test_pangaea_only_open_access_dc_rights_is_neutral():
+    raw = (b'<meta name="DCTERMS.license" scheme="DCTERMS.URI" '
+           b'content="https://creativecommons.org/licenses/by/4.0/" />'
+           b'<meta name="DC.rights" scheme="DCTERMS.URI" content="info:eu-repo/semantics/openAccess" />')
+    assert custodian._observe("pangaea", raw)["license_codes"] == ["CC_BY_4_0"]
+    for other in (raw.replace(b"openAccess", b"restrictedAccess"), raw.replace(b"DC.rights", b"DC.license"),
+                  raw.replace(b"info:eu-repo/semantics/openAccess", b"Unknown terms")):
+        assert custodian._observe("pangaea", other)["license_codes"] == ["CC_BY_4_0", "UNKNOWN"]
+
+
+def test_bdg2_unported_license_preserves_three_way_conflict(catalog):
+    catalog["bdg2_master_license"] = b"Attribution-ShareAlike 4.0 Unported\n\nLicense text"
+    receipt = custodian.evaluate_metadata_inventory(catalog)
+    docs = receipt["source_observations"]
+    assert docs["bdg2"]["license_codes"] == ["CC_BY_4_0"]
+    assert docs["bdg2_v1_license"]["license_codes"] == ["MIT"]
+    assert docs["bdg2_master_license"]["license_codes"] == ["CC_BY_SA_4_0"]
+    assert _rows(receipt)["P2_BDG2"]["license_status"] == _UNKNOWN
+
+
+@pytest.mark.parametrize("header", [
+    b"<th>License</th>", b"<th>License<span>:</span></th>\n<!-- field -->",
+    b'<th><a href="/help">License</a></th>',
+])
+def test_ucar_license_table_cell(header):
+    cell = b'<td><pre><code> Creative Commons Attribution 4.0 International License. </code></pre></td>'
+    raw = b"<tr>" + header + cell + b"</tr>"
+    assert custodian._observe("ucar", raw)["license_codes"] == ["CC_BY_4_0"]
+    for unrelated in (b"<footer>" + raw + b"</footer>", b"<tr><th>Article</th>" + cell + b"</tr>",
+                      b"<tr><th>License</th><td></td>" + cell + b"</tr>"):
+        assert custodian._observe("ucar", unrelated)["license_codes"] == []
 
 
 @pytest.mark.parametrize("bad", [
@@ -472,6 +667,45 @@ def test_station_cluster_count_and_missing_division_fallback():
     raw += b"\n93\tAK\tAlias\t01"
     row = _rows(custodian.evaluate_metadata_inventory({"stations": raw}))[_ORDER[6]]
     assert row["optimistic_component_upper_bound"] is None
+
+
+def test_noaa_station_tsv_uses_wban_and_filters_countries():
+    raw = (b"WBAN\tCOUNTRY\tSTATE\tLOCATION\tVECTOR\tNAME\tLATITUDE\tLONGITUDE\tELEVATION\tSTATUS\t"
+           b"COMMISSIONING\tCLOSING\tOPERATION\tPAIRING\tNETWORK\tSTATION_ID\n")
+    for wban, country, state, status, station in (
+        ("1", "US", "CA", "Commissioned", "a"), ("1", "US", "CA", "Experimental", "b"),
+        ("2", " us ", "AK", "Non-comissioned", "c"), ("3", "US", "HI", "Test-site", "d"),
+        ("4", "CA", "AB", "Test-site", "e"), ("5", "RS", "ZZ", "Experimental", "f"),
+        ("6", "US", "PR", "Commissioned", "g"),
+    ):
+        raw += f"{wban}\t{country}\t{state}\tPRIVATE_LOCATION\t\t\t\t\t\t{status}\t\t\t\t\t\t{station}\n".encode()
+    response = io.BytesIO(raw)
+    response.status = 200
+    response.geturl = lambda: _URLS["stations"]
+    response.headers = {"Content-Type": "text/tab-separated-values", "Content-Length": str(len(raw))}
+    receipt = custodian.evaluate_metadata_inventory({"stations": custodian._read_document(response, "stations")})
+    assert receipt["source_observations"]["stations"]["counts"] == dict(
+        contiguous=1, alaska=1, hawaii=1, states=3, climate_divisions=None)
+    assert b"PRIVATE_LOCATION" not in _canonical(receipt)
+
+
+def test_noaa_station_identifier_fallbacks():
+    raw = b"STATION_NUMBER\tSTATION_ID\tSTATE\n1\tA\tCA\n1\tB\tCA"
+    assert custodian._station_counts(raw)["contiguous"] == 2
+    assert custodian._station_counts(b"STATION_NUMBER\tSTATE\n1\tCA")["contiguous"] == 1
+
+
+@pytest.mark.parametrize("raw", [
+    b"WBAN\tWBAN\tSTATION_ID\tSTATE\n1\t2\t3\tCA",
+    b"COUNTRY\tSTATE\tWBAN\nUS\tZZ\t1",
+    b"COUNTRY\tSTATE\tWBAN\nUS\tCA\t1\nCA\tAB",
+    b"COUNTRY\tSTATE\tWBAN\nCA\tAB\t1",
+    b"COUNTRY\tSTATE\tWBAN\n",
+    b"WBAN\tSTATION_ID\tSTATE\n1\tA\tCA\n1\tB\tAK",
+    b"STATION_NUMBER\tSTATION_ID\tSTATE\n1\tA\tCA\n2\tA\tAK",
+])
+def test_noaa_station_tsv_still_rejects_invalid_tables(raw):
+    assert custodian._observe("stations", raw)["status"] == "REJECTED_METADATA"
 
 
 def test_exact_one_paid_probe_sensitivity():

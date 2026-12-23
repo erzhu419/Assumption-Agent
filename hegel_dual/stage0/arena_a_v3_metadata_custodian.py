@@ -142,7 +142,8 @@ _ROUTES = (
     ("epa_airdata", "https://aqs.epa.gov/aqsweb/airdata/download_files.html", _HTML),
     ("epa_rights", "https://www.epa.gov/outdoor-air-quality-data/do-i-need-request-permission-use-monitoring-data-and-graphics-airdata", _HTML),
     ("uscrn", "https://www.ncei.noaa.gov/access/crn/overview.html", _HTML),
-    ("stations", "https://www.ncei.noaa.gov/pub/data/uscrn/products/stations.tsv", ("text/plain", "text/csv")),
+    ("stations", "https://www.ncei.noaa.gov/pub/data/uscrn/products/stations.tsv",
+     ("text/plain", "text/csv", "text/tab-separated-values")),
     ("noaa_rights", "https://library.noaa.gov/blogs/news-research-highlights/question-of-the-quarter-noaacopyright", _HTML),
     ("quant", _ZENODO + "10775692", _JSON),
     ("care_v6", _ZENODO + "15846963", _JSON),
@@ -315,13 +316,17 @@ def _term(value):
     value = re.sub(r" \(ogl\)| \(cc by(?:-sa)? 4\.0\)$", "", value)
     value = re.sub(r"\bv\.(?=[23])", "v", value)
     cc = re.fullmatch(r"https?://(?:www\.)?creativecommons\.org/licenses/(by(?:-nc)?(?:-sa|-nd)?)/([1-4]\.0)/?", value)
-    ogl = re.fullmatch(r"https?://(?:www\.)?nationalarchives\.gov\.uk/doc/open-government-licence/version/([23])/?", value)
+    ogl = re.fullmatch(r"https?://(?:www\.)?nationalarchives\.gov\.uk/doc/open-government-licence/"
+                       r"version/([23])(?:\.0)?/?", value)
+    spdx = re.fullmatch(r"(?:https?://spdx\.org/licenses/)?(ogl-uk-[23]\.0|cc-by(?:-sa)?-4\.0)/?", value)
     if cc:
         value = "cc " + cc[1] + " " + cc[2]
     if ogl:
         value = "ogl " + ogl[1]
+    if spdx:
+        value = spdx[1].replace("ogl-uk-", "ogl-")
     value = re.sub(r"[-_]+", " ", value)
-    value = re.sub(r"(?: international)?(?: (?:public )?licen[cs]e)?$", "", value)
+    value = re.sub(r"(?: international| unported)?(?: (?:public )?licen[cs]e)?$", "", value)
     for code, pattern in _LICENSE_PATTERNS:
         if re.fullmatch(pattern, value):
             return code
@@ -363,7 +368,9 @@ def _station_counts(raw):
         _require(len(indices) == 1 or (not indices and optional))
         return indices[0] if indices else None
 
-    ident = column(b"wban", b"stationid", b"stationnumber")
+    ident = next((column(key) for key in (b"wban", b"stationid", b"stationnumber") if key in columns), None)
+    _require(ident is not None)
+    country = column(b"country", optional=True)
     state = column(b"state", b"stateprov", b"stateprovince", b"statecode")
     division = column(b"climatedivision", b"climdiv", b"climatedivisionid", optional=True)
     stations = {}
@@ -372,6 +379,8 @@ def _station_counts(raw):
             continue
         row = line.split(b"\t")
         _require(len(row) == len(columns))
+        if country is not None and row[country].strip().upper() != b"US":
+            continue
         code = row[state].strip().decode("ascii").upper()
         if code in {"PR", "VI", "GU", "AS", "MP", "DC"}:
             continue
@@ -465,6 +474,35 @@ def _release_fields(raw, name):
     return record
 
 
+def _json_ld_terms(data):
+    """Read only Dataset grants at the root or in its immediate graph."""
+    def values(value):
+        return value if isinstance(value, list) else (value,)
+
+    def grant_terms(grant):
+        if isinstance(grant, str):
+            yield _term(grant)
+        elif isinstance(grant, dict):
+            for field in ("@id", "sameAs", "name"):
+                for value in values(grant.get(field)):
+                    if isinstance(value, str):
+                        yield _term(value)
+
+    try:
+        roots = values(_json(data))
+    except (ValueError, RecursionError):
+        return
+    dataset_types = ("Dataset", "https://schema.org/Dataset", "http://schema.org/Dataset")
+    for root in roots:
+        if not isinstance(root, dict):
+            continue
+        for node in (root, *values(root.get("@graph"))):
+            if not isinstance(node, dict) or not any(t in dataset_types for t in values(node.get("@type"))):
+                continue
+            for grant in values(node.get("license")):
+                yield from grant_terms(grant)
+
+
 class _CatalogPage(HTMLParser):
     """Project metadata fields without following links or collecting bodies of file tables."""
 
@@ -477,7 +515,9 @@ class _CatalogPage(HTMLParser):
         self.inventory = None
         self._skip = None
         self._catalog_script = False
+        self._json_ld = False
         self._license_label = False
+        self._license_link = False
 
     def handle_starttag(self, tag, attrs):
         if self._skip:
@@ -486,15 +526,22 @@ class _CatalogPage(HTMLParser):
         if (tag == "script" and props.get("id") == "parent-catalog"
                 and props.get("type") == "application/json" and self.name in _INVENTORY_SOURCES):
             self._catalog_script = True
+        elif tag == "script" and _normal(props.get("type") or "") == "application/ld+json":
+            self._json_ld = True
         elif tag in ("script", "style", "nav", "footer", "title", "noscript", "template"):
             self._skip = tag
         elif tag == "meta":
             field = (props.get("name") or props.get("property") or "").lower()
+            if field == "dc.rights" and (props.get("content") or "").strip() == "info:eu-repo/semantics/openAccess":
+                return
             if field in {"dc.rights", "dcterms.license", "dc.license", "data-license"}:
                 self.terms.add(_term(props.get("content")))
         elif tag in ("a", "link"):
+            if tag == "a":
+                self._license_link = self._license_label or (
+                    self.name == "eidc" and "license" in (props.get("rel") or "").lower().split())
             # Only an exact rights URI can yield a code. No href is retained.
-            if self._license_label or props.get("itemprop") == "license":
+            if self._license_link or self._license_label or props.get("itemprop") == "license":
                 code = _term(props.get("href"))
                 if code != "UNKNOWN":
                     self.terms.add(code)
@@ -504,7 +551,11 @@ class _CatalogPage(HTMLParser):
             self._skip = None
         if tag == "script":
             self._catalog_script = False
-        if tag in ("tr", "p", "dd", "li"):
+            self._json_ld = False
+        if tag == "a" and self._license_link:
+            self._license_link = False
+            self._license_label = False
+        if tag in ("tr", "p", "dd", "li") or (self.name == "ucar" and tag == "td"):
             self._license_label = False
 
     def handle_data(self, data):
@@ -514,16 +565,27 @@ class _CatalogPage(HTMLParser):
             _require(self.inventory is None)
             self.inventory = _json(data)
             return
+        if self._json_ld:
+            self.terms.update(_json_ld_terms(data))
+            return
         text = _normal(data)
         if not text:
             return
         name = self.name
         label = re.fullmatch(r"(?:(?:dataset|data|study|release) )?(?:licen[cs]e|rights|licensing)\b *:? *(.*)", text)
-        if label:
+        if self._license_link:
+            # An unversioned summary link can accompany a precise Dataset grant.
+            # Preserve explicit conflicting versions even outside the code list.
+            value = label[1] if label else text
+            term = _term(value)
+            if (term != "UNKNOWN" or re.search(r"\b(?:v(?:ersion)? ?\d+|\d+\.\d+|all rights reserved)\b", value)
+                    or (label and value and value not in {"ogl", "open government licence"})):
+                self.terms.add(term)
+        elif label:
             self._license_label = not label[1]
             if label[1]:
                 self.terms.add(_term(label[1]))
-        elif self._license_label:
+        elif self._license_label and not (name == "ucar" and text == ":"):
             term = _term(text)
             if term != "UNKNOWN":
                 self.terms.add(term)
@@ -533,8 +595,10 @@ class _CatalogPage(HTMLParser):
             grant = re.search(r"\b(?:licensed|available|released|distributed) under (?:the )?"
                               r"((?:uk )?(?:open government licen[cs]e|ogl)(?: for public sector information)? "
                               r"(?:v(?:ersion)? ?)?[23](?:\.0)?)\.?$", text)
-            if (re.search(r"\b(?:data|dataset|study|collection)\b", text)
-                    and not re.search(r"\b(?:no|not|except|previously|formerly|if|other|article|paper|or)\b", text)):
+            if (re.search(r"\b(?:data|dataset|study|collection|public[- ]sector information)\b",
+                          text[:grant.start()] if grant else text)
+                    and not re.search(r"\b(?:no|not|never|except|exceptions?|unless|excluding|previously|"
+                                      r"formerly|if|other|article|paper|or)\b", text)):
                 if grant:
                     self.terms.add(_term(grant[1]))
                 elif re.search(r"\b(?:(?:licensed|available|released|distributed) under(?: the)?|"
@@ -582,17 +646,25 @@ def _zenodo(name, raw):
         # Only the physical co-location clause and constituent grant are relevant.
         text = _normal(re.sub(r"<[^<>]{0,512}>", " ", meta.get("description", "")))
         text = re.sub(r"[\u2010-\u2013]", "-", text)
-        cities = r"\b(?:three|3) (?:uk |british )?cities\b"
-        colocated = r"\b(?:co[- ]?|col)locat(?:ed|ions?|ing)\b"
-        scope = (re.search(colocated + r"[^.!?]{0,180}" + cities, text)
-                 or re.search(cities + r"[^.!?]{0,180}" + colocated, text))
-        if scope:
+        locations = r"(?:uk |british )?(?:urban )?(?:cities|sites)\b"
+        three = r"\b(?:three|3) " + locations
+        evidence = (r"\b(?:(?:co[- ]?|col)locat(?:e[ds]?|ions?|ing)|"
+                    r"reference (?:measurements|monitors|instruments))\b")
+        scope = re.compile("|".join((
+            evidence + r".{0,180}" + three,
+            three + r".{0,180}" + evidence,
+            r"\bacross (?:at least |more than )?" + three,
+        )))
+        for clause in re.split(r"[.!?]", text):
+            if not scope.search(clause):
+                continue
             page.flags.add("THREE_CITY_COLOCATION")
-            clause = re.split(r"[.!?]", text[:scope.start()])[-1] + text[scope.start():].split(".", 1)[0]
-            if (re.search(r"\b(?:not|never|no|subset|some|more than|at least|additional|other|"
-                          r"elsewhere|example|including|four|outside|among|partly|beyond)\b", clause)
-                    or re.search(r"\b(?:additional cities|other cities)\b", text)):
+            if re.search(r"\b(?:not|never|no|subset|some|more than|at least|additional|other|"
+                         r"elsewhere|example|including|four|outside|among|partly|beyond)\b", clause):
                 page.flags.add("SCOPE_UNRESOLVED")
+                break
+        if "THREE_CITY_COLOCATION" in page.flags and re.search(r"\b(?:additional|other|four|4) " + locations, text):
+            page.flags.add("SCOPE_UNRESOLVED")
         if re.search(r"\b(?:reference|constituent) (?:data|streams) (?:are )?(?:licensed )?under "
                      r"(?:the )?(?:ogl|open government licence) v?3\.0\b", text):
             page.terms.add("OGL_V3_0")
