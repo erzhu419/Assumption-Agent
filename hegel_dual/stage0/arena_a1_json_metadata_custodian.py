@@ -36,6 +36,8 @@ import urllib.request
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
+from math import ceil
 from pathlib import Path
 from uuid import UUID
 
@@ -66,7 +68,8 @@ _ISOLATION = {
 }
 _MAX_BYTES = 512 * 1024
 _MAX_ID = 2**63 - 1
-_MIN_INTERVAL = 0.5
+_MIN_INTERVAL = Fraction(1, 2)
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_BRANCH_BYTES = 255
 _VISIBILITIES = ("public", "private", "internal")
 _AMBIGUOUS = "PROJECTION_AMBIGUOUS"
@@ -119,12 +122,29 @@ def _timestamp(value):
     return datetime.fromisoformat(value[:-1]).replace(tzinfo=timezone.utc)
 
 
-def _observation_cutoff(started_at_utc, finished_at_utc, expires_at_utc, max_wall_seconds):
-    started = _timestamp(started_at_utc)
-    finished = _timestamp(finished_at_utc)
-    expires = _timestamp(expires_at_utc)
-    wall_end = started + timedelta(seconds=max_wall_seconds)
-    return min(finished, expires, wall_end)
+def _epoch_seconds(instant: datetime) -> Fraction:
+    return Fraction((instant - _EPOCH) // timedelta(microseconds=1), 1_000_000)
+
+
+def _window_end(started: datetime, expires: datetime | None, max_wall: Fraction) -> Fraction:
+    """Exclusive upper bound given the truncated start and authorization expiry."""
+    wall_end = _epoch_seconds(started) + 1 + max_wall
+    return wall_end if expires is None else min(wall_end, _epoch_seconds(expires) + 1)
+
+
+def _event_cutoff(cutoff: datetime, remaining_requests: int, window_end: Fraction | None) -> datetime:
+    """Latest whole UTC second observable before all remaining dispatches."""
+    before = _epoch_seconds(cutoff) + 1
+    if window_end is not None:
+        _require(isinstance(window_end, Fraction))
+        before = min(before, window_end)
+    # The first remaining request could start immediately on receipt of this response.
+    before -= _min_dispatch_seconds(remaining_requests)
+    # For integral timestamps, ts < before iff ts <= ceil(before) - 1.
+    try:
+        return min(cutoff, _EPOCH + timedelta(seconds=ceil(before) - 1))
+    except OverflowError:
+        raise ValueError("observation outside UTC date range") from None
 
 
 def _utc_clock():
@@ -174,7 +194,8 @@ def _slug_hash(value):
     return _sha(value.lower().encode("ascii"))
 
 
-_ARCHIVED_SLUG_HASHES = frozenset(_slug_hash(s) for s in ARCHIVED_ORIGINAL_NOMINEE_SLUGS)
+_ARCHIVED_SLUG_LENGTHS = {_slug_hash(s): len(s.encode("ascii")) for s in ARCHIVED_ORIGINAL_NOMINEE_SLUGS}
+_ARCHIVED_SLUG_HASHES = frozenset(_ARCHIVED_SLUG_LENGTHS)
 
 
 def custodian_sha256():
@@ -212,11 +233,12 @@ class Nominee:
         }
 
 
-def _min_dispatch_seconds(total_requests: int) -> float:
+def _min_dispatch_seconds(total_requests: int) -> Fraction:
     return max(0, total_requests - 1) * _MIN_INTERVAL
 
 
-def _validate_frame(frame, *, total_requests=0):
+def _validate_frame(frame, *, total_requests=0) -> Fraction:
+    """Validate the frame and attempted prefix, returning the exact wall budget."""
     _keys(frame, {"nominees", "max_total_requests", "max_release_pages", "releases_per_page",
                   "max_bytes_per_endpoint", "max_wall_seconds"})
     entries = frame["nominees"]
@@ -230,7 +252,8 @@ def _validate_frame(frame, *, total_requests=0):
              and frame["max_total_requests"] == len(entries) * (2 + pages))
     # A stopped prefix may fit even when a full roster would exhaust the budget.
     _require(_integer(total_requests, 0, frame["max_total_requests"]))
-    _require(_min_dispatch_seconds(total_requests) <= wall, "dispatch schedule exceeds wall budget")
+    max_wall = Fraction(str(wall))
+    _require(_min_dispatch_seconds(total_requests) <= max_wall, "dispatch schedule exceeds wall budget")
     for entry in entries:
         _keys(entry, {"slot", "nominee_id", "repo_slug_sha256", "expected_repo_id_sha256",
                       "inclusion_reason_code"})
@@ -242,6 +265,7 @@ def _validate_frame(frame, *, total_requests=0):
         values = [e[field].lower() for e in entries if e[field] is not None]
         _require(len(set(values)) == len(values), "duplicate roster identity")
     _require(_ARCHIVED_SLUG_HASHES.isdisjoint(e["repo_slug_sha256"] for e in entries))
+    return max_wall
 
 
 @dataclass(frozen=True, slots=True)
@@ -555,12 +579,24 @@ def _valid_failure_code(kind, status):
     return status in _FAILURES or (kind == "repo" and _matches(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}", status))
 
 
+def _check_transport_bytes(event, cap):
+    size, status = event["bytes_read"], event["status"]
+    _require(_integer(size, 0, cap))
+    if status in ("REDIRECT", "HTTP_ERROR", "RATE_LIMIT", "INVALID_HEADERS"):
+        _require(size == 0, "body bytes recorded before a body read")
+    elif status == "BINARY":
+        _require(size > 0, "binary signature requires body bytes")
+    elif status == "BYTE_LIMIT":
+        # Either Content-Length exceeded the cap or an unbounded stream reached it.
+        _require(size in (0, cap), "inconsistent byte limit")
+
+
 def _policy_hash(frame):
     return _digest({
         "schema_version": SCHEMA_VERSION, "turn17_ruling_sha256": TURN17_RULING_SHA256,
         "turn18_ruling_sha256": TURN18_RULING_SHA256,
         "frame": frame, "base": _BASE, "paths": _PATHS, "headers": _HEADERS, "method": "GET",
-        "minimum_interval_seconds": _MIN_INTERVAL, "redirects": 0, "retries": 0,
+        "minimum_interval_seconds": float(_MIN_INTERVAL), "redirects": 0, "retries": 0,
         "fixed_roster_order": True, "replacement_endpoints": 0, "resumption_allowed": False,
         "count_dispatched_attempts_only": True,
         "terminal_failures": sorted(_TERMINAL_STATUSES | {_IDENTITY_FAILURE}),
@@ -802,7 +838,7 @@ class _Transport:
         attempted = False
         try:
             with _alarm(self.deadline):
-                self.next_request = time.monotonic() + _MIN_INTERVAL
+                self.next_request = time.monotonic() + float(_MIN_INTERVAL)
                 timeout = _remaining(self.deadline)
                 attempted = True
                 with self.opener.open(request, timeout=timeout) as response:
@@ -866,19 +902,23 @@ def _min_release_item_bytes(item) -> int:
     }))
 
 
-def _min_valid_json_bytes(kind: str, projection) -> int:
+def _min_valid_json_bytes(kind: str, projection, *, slug_len=None, id_len=None,
+                          parent_slug_len=None, parent_id_len=None) -> int:
     """Lower bound for a validated projection, using shortest legal redacted fields.
 
     All retained literals are ASCII with fixed JSON encodings. Compact encoding
     counts the required keys, quotes and separators. Escapes, extra fields and
-    whitespace can only add bytes. Hashes give no original field lengths.
+    whitespace can only add bytes. Known ASCII identity lengths replace the
+    three-byte slugs and one-digit IDs used for unknown identities.
     """
     if kind == "releases":
         return 2 + max(0, len(projection) - 1) + sum(_min_release_item_bytes(r) for r in projection)
 
     _require(kind in ("repo", "license"))
     minimal = {}
+    extra = 0
     if kind == "repo":
+        extra = (slug_len or 3) - 3 + (id_len or 1) - 1
         minimal = {
             "id": 1, "full_name": "a/b", "default_branch": "a",
             "private": projection["private"], "fork": projection["fork"],
@@ -889,9 +929,43 @@ def _min_valid_json_bytes(kind: str, projection) -> int:
         }
         if projection["fork"]:
             minimal["parent"] = {"id": 2, "full_name": "a/c"}
+            extra += (parent_slug_len or 3) - 3 + (parent_id_len or 1) - 1
     if projection["spdx_id"] != "UNKNOWN":
         minimal["license"] = {"spdx_id": projection["spdx_id"]}
-    return len(canonical_json(minimal))
+    return len(canonical_json(minimal)) + extra
+
+
+def _check_repo_bytes(log, roster: ProspectiveRoster | None = None):
+    """Check validated repository projections, including resolved negative observations."""
+    known_slug_len = _ARCHIVED_SLUG_LENGTHS.copy()
+    known_id_len = {}
+    if roster is not None:
+        for nominee in roster.nominees:
+            slug, identity = nominee.repo_slug, nominee.expected_repo_id
+            known_slug_len[_slug_hash(slug)] = len(slug.encode("ascii"))
+            if identity is not None:
+                known_id_len[_id_hash(identity)] = len(str(identity))
+
+    slack_by_id = {}
+    for event in log:
+        repo = event["projection"]
+        if repo is None or not event["endpoint"].endswith(".repo"):
+            continue
+        identity = repo["repo_id_sha256"]
+        minimum = _min_valid_json_bytes(
+            "repo", repo, slug_len=known_slug_len.get(repo["repo_slug_sha256"]),
+            id_len=known_id_len.get(identity),
+            parent_slug_len=known_slug_len.get(repo["parent_repo_slug_sha256"]),
+            parent_id_len=known_id_len.get(repo["parent_repo_id_sha256"]),
+        )
+        _require(event["bytes_read"] >= minimum, "insufficient repository identity bytes")
+        # Each distinct top-level ID needs room for its digits in every occurrence.
+        # Count the tightest occurrence once, using the generic one-digit minimum.
+        slack = event["bytes_read"] - _min_valid_json_bytes("repo", repo)
+        slack_by_id[identity] = min(slack_by_id.get(identity, slack), slack)
+    min_extra_digits = sum(len(str(k)) - 1 for k in range(1, len(slack_by_id) + 1))
+    _require(sum(slack_by_id.values()) >= min_extra_digits,
+             "insufficient bytes for distinct repository IDs")
 
 
 def _disposition(repo, license_data, releases, truncated, anomalies):
@@ -919,15 +993,13 @@ def _nominee_row(nominee, *, skipped=False, quarantined=False):
 
 def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
     """Seal the visited prefix at the first unresolved identity or global time/rate stop."""
-    _validate_frame(frame)
+    max_wall = _validate_frame(frame)
     if snapshot_time_fn is None:
         began = started_at_utc if started_at_utc is not None else _utc_now()
-        expiry = getattr(exchange, "expires_at", None)
-        expires = _utc_text(expiry) if expiry is not None else None
+        window_end = _window_end(_timestamp(began), getattr(exchange, "expires_at", None), max_wall)
 
         def snapshot_time_fn():
-            now = _utc_now()
-            return _observation_cutoff(began, now, expires or now, frame["max_wall_seconds"])
+            return _event_cutoff(_timestamp(_utc_now()), 0, window_end)
 
     log, rows = [], []
     stop = None
@@ -971,7 +1043,7 @@ def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
         _require(stop is None, "dispatch after global stop")
         alias = f"{slot}.{kind}" + (f".p{page}" if page is not None else "")
         event = None
-        if _min_dispatch_seconds(len(log) + 1) <= frame["max_wall_seconds"]:
+        if _min_dispatch_seconds(len(log) + 1) <= max_wall:
             event = exchange(slot, kind, page)
         if event is None:  # Deadline during pacing. The pending endpoint was never attempted.
             stop = ("TIMEOUT", "TIMEOUT", slot, alias)
@@ -982,7 +1054,7 @@ def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
                 event = {"pagination_next_advertised": False, "pagination_last_page": None, **event}
             fields.update(("pagination_next_advertised", "pagination_last_page"))
         _keys(event, fields)
-        _require(_integer(event["bytes_read"], 0, frame["max_bytes_per_endpoint"]))
+        _check_transport_bytes(event, frame["max_bytes_per_endpoint"])
         status, value = event["status"], event["projection"]
         if kind == "releases":
             _require(_valid_pagination(page, event["pagination_next_advertised"],
@@ -1089,18 +1161,21 @@ def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
     }
 
 
-def _replay(frame, log, stop_reason, cutoff):
+def _replay(frame, log, stop_reason, cutoff, *, window_end: Fraction | None = None):
     _require(type(log) is list)
     _validate_frame(frame, total_requests=len(log))
     _require(isinstance(cutoff, datetime) and cutoff.utcoffset() is not None)
     events = iter(log)
+    remaining = len(log)
 
     def exchange(slot, kind, page):
+        nonlocal remaining
         event = next(events, None)
         if event is None:
             _require(stop_reason == "TIMEOUT")
             return None
         _require(type(event) is dict and "endpoint" in event and type(event.get("status")) is str)
+        remaining -= 1
         result = event.copy()
         del result["endpoint"]
         if (kind == "repo" and result.get("projection") is not None
@@ -1108,9 +1183,11 @@ def _replay(frame, log, stop_reason, cutoff):
             result["status"] = "OK"  # Recompute the decision from the bounded projection.
         return result
 
-    summary = _collect(frame, exchange, snapshot_time_fn=lambda: cutoff)
+    summary = _collect(frame, exchange,
+                       snapshot_time_fn=lambda: _event_cutoff(cutoff, remaining, window_end))
     _require(summary["stop_reason"] == stop_reason, "inconsistent replay stop")
     _require(canonical_json(log) == canonical_json(summary["observed_access_log"]))
+    _check_repo_bytes(log)
     return summary
 
 
@@ -1118,7 +1195,6 @@ def _audit_repo(nominee, event, row, claims, quarantined, cutoff):
     """Check a claimed resolution and compare its entire identity set to all owners."""
     repo = event["projection"]
     _check_projection("repo", repo, observed_cutoff_utc=cutoff)
-    _require(event["bytes_read"] >= _min_valid_json_bytes("repo", repo))
     slot = nominee["slot"]
     identity, slug = repo["repo_id_sha256"], repo["repo_slug_sha256"]
     parent, parent_slug = repo["parent_repo_id_sha256"], repo["parent_repo_slug_sha256"]
@@ -1145,7 +1221,7 @@ def _audit_repo(nominee, event, row, claims, quarantined, cutoff):
         row["identity_status"] = "IDENTITY_ESTABLISHED"
 
 
-def _audit_access_prefix(frame, log, cutoff):
+def _audit_access_prefix(frame, log, cutoff, *, window_end=None):
     """Consume a fixed schedule against the log, independently of dispatch and replay."""
     claims = {n["slot"]: {("slug", n["repo_slug_sha256"])} for n in frame["nominees"]}
     for n in frame["nominees"]:
@@ -1182,7 +1258,7 @@ def _audit_access_prefix(frame, log, cutoff):
                 fields.update(("pagination_next_advertised", "pagination_last_page"))
             _keys(event, fields)
             _require(event["endpoint"] == endpoint, "out-of-order or unauthorized dispatch")
-            _require(_integer(event["bytes_read"], 0, frame["max_bytes_per_endpoint"]))
+            _check_transport_bytes(event, frame["max_bytes_per_endpoint"])
             if page is not None:
                 _require(_valid_pagination(page, event["pagination_next_advertised"],
                                            event["pagination_last_page"]))
@@ -1198,7 +1274,8 @@ def _audit_access_prefix(frame, log, cutoff):
                 break
 
             if suffix == "repo":
-                _audit_repo(nominee, event, row, claims, quarantined, cutoff)
+                observed = _event_cutoff(cutoff, len(log) - cursor, window_end)
+                _audit_repo(nominee, event, row, claims, quarantined, observed)
                 if slot in quarantined or status != "OK":
                     break
                 repo = value
@@ -1211,7 +1288,8 @@ def _audit_access_prefix(frame, log, cutoff):
                 continue
 
             pages.append(value)
-            capped = _validate_pages(pages, per_page, cap, observed_cutoff_utc=cutoff)
+            observed = _event_cutoff(cutoff, len(log) - cursor, window_end)
+            capped = _validate_pages(pages, per_page, cap, observed_cutoff_utc=observed)
             _require(event["bytes_read"] >= _min_valid_json_bytes("releases", value))
             anomalies = row["snapshot_anomalies"]
             advertised_last = _check_page_links(event, page, per_page, advertised_last,
@@ -1238,14 +1316,24 @@ def _audit_access_prefix(frame, log, cutoff):
     return rows, cause, trigger, quarantined
 
 
-def verify_access_log_and_summary(frame, summary, cutoff):
-    """Validate the submitted summary (or receipt) without calling the collector or replay."""
+def verify_access_log_and_summary(frame, summary, cutoff, *, roster: ProspectiveRoster | None = None,
+                                  window_end: Fraction | None = None):
+    """Validate the submitted summary (or receipt) independently of collection and replay.
+
+    The cutoff is inclusive. A signed window can further restrict observations
+    with an exclusive end in epoch seconds. The private roster supplies identity lengths.
+    """
     try:
         _require(isinstance(cutoff, datetime) and cutoff.utcoffset() is not None)
         log = summary["observed_access_log"]
         _require(type(log) is list)
         _validate_frame(frame, total_requests=len(log))
-        rows, cause, endpoint, quarantined = _audit_access_prefix(frame, log, cutoff)
+        if roster is not None:
+            _require(canonical_json(roster.public_frame()) == canonical_json(frame))
+        rows, cause, endpoint, quarantined = _audit_access_prefix(
+            frame, log, cutoff, window_end=window_end,
+        )
+        _check_repo_bytes(log, roster)
         visited = len(rows)
         for n in frame["nominees"][visited:]:
             rows.append(_nominee_row(n, skipped=True, quarantined=n["slot"] in quarantined))
@@ -1399,7 +1487,8 @@ def verify_export_sanitization(receipt, *, roster=None, human_auth_pubkey_hex=No
         raw = canonical_json(receipt)
         _require(json.loads(raw) == receipt)
         frame = receipt["frame"]
-        _validate_frame(frame)
+        attempts = len(receipt["observed_access_log"])
+        max_wall = _validate_frame(frame, total_requests=attempts)
         scope = _scope(
             frame, receipt["roster_sha256"], receipt["reviewed_git_head"], receipt["run_id"],
             receipt["operator_public_key_hex"], receipt["human_public_key_hex"],
@@ -1407,7 +1496,6 @@ def verify_export_sanitization(receipt, *, roster=None, human_auth_pubkey_hex=No
         )
         if roster is not None:
             _require(roster.roster_sha256 == scope["roster_sha256"])
-            _require(canonical_json(roster.public_frame()) == canonical_json(frame))
         if human_auth_pubkey_hex is not None:
             _require(scope["human_public_key_hex"] == human_auth_pubkey_hex)
         if witness_pubkey_hex is not None:
@@ -1417,16 +1505,17 @@ def verify_export_sanitization(receipt, *, roster=None, human_auth_pubkey_hex=No
         began, finished = receipt["started_at_utc"], receipt["finished_at_utc"]
         _check_gate(scope, auth, start, witness, began)
         started_dt, finished_dt = _timestamp(began), _timestamp(finished)
-        _require(started_dt <= finished_dt <= _timestamp(auth["expires_at_utc"]),
-                 "finish outside authorization interval")
-        elapsed = (finished_dt - started_dt).total_seconds()
-        _require(elapsed <= frame["max_wall_seconds"], "signed wall budget exceeded")
-        cutoff = _observation_cutoff(began, finished, auth["expires_at_utc"], frame["max_wall_seconds"])
-        verify_access_log_and_summary(frame, receipt, cutoff)
-        # Both UTC timestamps are truncated to whole seconds.
-        _require(elapsed + 1.0 >= _min_dispatch_seconds(receipt["total_requests"]),
+        expires_dt = _timestamp(auth["expires_at_utc"])
+        _require(started_dt <= finished_dt <= expires_dt, "finish outside authorization interval")
+        # Truncating both endpoints puts the duration strictly between elapsed ± 1.
+        elapsed = (finished_dt - started_dt) // timedelta(seconds=1)
+        _require(elapsed - 1 < max_wall, "signed wall budget exceeded")
+        _require(_min_dispatch_seconds(attempts) < elapsed + 1,
                  "signed interval too short for dispatch schedule")
-        summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"], cutoff)
+        window_end = _window_end(started_dt, expires_dt, max_wall)
+        verify_access_log_and_summary(frame, receipt, finished_dt, roster=roster, window_end=window_end)
+        summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"], finished_dt,
+                          window_end=window_end)
         body = _body(scope, frame, auth, start, witness, began, finished, summary)
         _check_signed(receipt, {**body, "body_sha256": _digest(body)}, scope["operator_public_key_hex"])
         if detached_signature is not None:

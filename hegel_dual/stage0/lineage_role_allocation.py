@@ -505,21 +505,9 @@ def _revision_errors(p: Placement, key: str, graph: _Graph, spec: AllocationSpec
             yield f"FUTURE_OR_HELDOUT_REVISION_DEPENDENCY: {key} ({name}, day {day})"
 
 
-def _availability_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
-    block = graph.blocks[p]
-    dates = graph.days[p.lineage]
-    if (type(block.revisions) is not tuple or not _ids(block.revisions)
-            or len(block.revisions) > len(block.clients)
-            or any(type(dates.get(key)) is not int for key in block.revisions)):
-        yield "missing or unbound revision"
-        return
-    days = [dates[key] for key in block.revisions]
-    if (days != sorted(set(days)) or
-            (p.slot.role in (Role.K0_WITNESS_GROUP, Role.TRANSITION_NEUTRAL_RESERVE,
-                             Role.TRANSITION_PAID_REDISCOVERY, Role.D1) and len(days) < 2)):
-        yield "unordered or missing old/new revisions"
+def _schedule_errors(block: Block, last_release: int, spec: AllocationSpec):
     if (type(block.last_input_day) is not int or type(block.decision_day) is not int
-            or block.last_input_day < max(days)
+            or block.last_input_day < last_release
             or block.last_input_day + spec.embargo_days >= block.decision_day):
         yield "input availability or embargo"
 
@@ -532,7 +520,18 @@ def _provenance_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
             or type(block.components) is not frozenset or not _ids(block.components)):
         yield "invalid client or release declaration"
         return
-    yield from _availability_errors(p, graph, spec)
+    dates = graph.days[p.lineage]
+    if (type(block.revisions) is not tuple or not _ids(block.revisions)
+            or len(block.revisions) > len(block.clients)
+            or any(type(dates.get(key)) is not int for key in block.revisions)):
+        yield "missing or unbound revision"
+        return
+    days = [dates[key] for key in block.revisions]
+    if days != sorted(set(days)):
+        yield "unordered occupied revisions"
+    elif p.slot.role == Role.EVAL:
+        # All Eval claims are frozen, including their proposed availability.
+        yield from _schedule_errors(block, days[-1], spec)
 
 
 def _namespace_errors(graph: _Graph, spec: AllocationSpec):
@@ -615,9 +614,12 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
             or len(block.clients) != _clients_required(slot, spec) or not _ids(block.components)):
         yield "native client quota, identity or component ledger"
         return
-    if not _ids(block.revisions):
+    if not _ids(block.revisions) or any(key not in graph.days[name] for key in block.revisions):
         yield "missing or unbound revision"
         return
+    if (role in (Role.K0_WITNESS_GROUP, Role.TRANSITION_NEUTRAL_RESERVE,
+                 Role.TRANSITION_PAID_REDISCOVERY, Role.D1) and len(block.revisions) < 2):
+        yield "missing old/new revisions"
     if role != Role.EVAL:
         # Filter only this offer, so another candidate for the slot may still work.
         held_out = ((graph.eval_clients.keys() & block.clients)
@@ -651,7 +653,8 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
             yield "unmodified K0 quota"
     for key in block.revisions:
         yield from _revision_errors(p, key, graph, spec, occupied=True)
-    yield from _availability_errors(p, graph, spec)
+    # Global provenance established strict release order for this client manifest.
+    yield from _schedule_errors(block, graph.days[name][block.revisions[-1]], spec)
 
 
 def _pair_errors(p: Placement, q: Placement, graph: _Graph, spec: AllocationSpec):
@@ -701,8 +704,11 @@ def verify_allocation(roster: Roster, assignment: Assignment, spec: AllocationSp
     error = _structure_error(roster)
     if error:
         return AllocationAuditResult((error,), ())
-    if any(type(p.slot) is not Slot for p in assignment):
-        return AllocationAuditResult(("invalid placement slot",), ())
+    if type(assignment) is not tuple:
+        return AllocationAuditResult(("NONCANONICAL_DECLARATION_TYPE: Assignment",), ())
+    if any(type(p) is not Placement or type(getattr(p, "slot", None)) is not Slot
+           or type(getattr(p, "lineage", None)) is not str for p in assignment):
+        return AllocationAuditResult(("NONCANONICAL_DECLARATION_TYPE: Placement",), ())
     graph = _Graph(roster)
     errors = list(_namespace_errors(graph, spec))
     if errors:

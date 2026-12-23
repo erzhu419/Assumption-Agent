@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from .lineage_role_allocation import (
-    AllocationSpec, Assignment, Block, DependencyEdge, Lineage, Mode, Revision, Role, Roster, Slot,
+    AllocationSpec, Assignment, Block, DependencyEdge, Lineage, Mode, Placement, Revision, Role, Roster, Slot,
 )
 
 
@@ -28,7 +28,7 @@ class StageTrace:
 
 @dataclass(frozen=True)
 class OracleAuditResult:
-    """Roster-level failures leave the binding digest and stage trace empty."""
+    """Noncanonical declarations cannot bind a digest, even if a schedule is feasible."""
 
     valid: bool
     violations: tuple[str, ...]
@@ -237,12 +237,15 @@ class _Declarations:
             # A broken release ledger cannot erase an identifiable client claim.
             native = (set(filter(_identifier, block.clients))
                       if type(block.clients) in (tuple, list, set, frozenset) else set())
-            bound = (key not in invalid_ledgers and name not in malformed
-                     and bool(native) and bool(block.components) and len(native) == len(block.clients)
-                     and not _missing_pair(block) and self.available(name, block, spec.embargo_days))
-            if slot.role == Role.EVAL and not bound:
+            ledger = None
+            if (key not in invalid_ledgers and name not in malformed and native
+                    and block.components and len(native) == len(block.clients)):
+                ledger = self._manifest(name, block)
+            # Only Eval offers must clear the embargo before placement.
+            if slot.role == Role.EVAL and (
+                    ledger is None or not self.available(name, block, spec.embargo_days)):
                 errors.append(f"{slot} {name}: invalid Eval ownership or availability")
-            ledger = tuple((rev, self.days[name][rev]) for rev in block.revisions) if bound else None
+                ledger = None
             for client in native:
                 owner, manifest = bindings.setdefault(client, (self.owner[name], ledger))
                 if owner != self.owner[name]:
@@ -250,26 +253,33 @@ class _Declarations:
                 if ledger is None or manifest != ledger:
                     errors.append(f"INCONSISTENT_CLIENT_PROVENANCE: {client}")
 
-    def available(self, name, block, embargo):
-        """Check release order and availability against the offering row."""
-        if (type(block.revisions) is not tuple or not 1 <= len(block.revisions) <= len(block.clients)
-                or type(block.last_input_day) is not int or type(block.decision_day) is not int
-                or block.decision_day <= block.last_input_day + embargo):
-            return False
-        previous = None
+    def _manifest(self, name, block):
+        """Bind each occupied release to its day on the declaring row."""
+        if not 1 <= len(block.revisions) <= len(block.clients):
+            return None
+        releases = []
         for key in block.revisions:
-            if not _identifier(key):
-                return False
             day = self.days[name].get(key)
-            if (type(day) is not int or day > block.last_input_day
-                    or (previous is not None and day <= previous)):
-                return False
-            previous = day
-        return True
+            if type(day) is not int or (releases and day <= releases[-1][1]):
+                return None
+            releases.append((key, day))
+        return tuple(releases)
+
+    def available(self, name, block, embargo):
+        """Check the schedule against the already ordered manifest."""
+        return (type(block.last_input_day) is int and type(block.decision_day) is int
+                and self.days[name][block.revisions[-1]] <= block.last_input_day
+                and block.decision_day > block.last_input_day + embargo)
 
 
 def _binding(roster, spec, plan, data, assignment):
     """Normalize unordered inputs, retaining all ordered manifests and chains."""
+    # An unused offer can have an invalid schedule. JSON may erase a day
+    # subclass or fail to encode it, so leave that roster unbound.
+    if any(type(block.last_input_day) is not int or type(block.decision_day) is not int
+           for block in data.offers.values()):
+        return ""
+
     def encode(value):
         if isinstance(value, (set, frozenset)):
             return sorted(value, key=str)
@@ -310,6 +320,7 @@ def _offer_issues(placement, stage, quota, roster, spec, data):
         yield "incomplete exposure history"
     if len(block.clients) != quota or len(set(block.clients)) != quota or not block.components:
         yield "invalid native client quota or component manifest"
+        return
     if not data.available(name, block, spec.embargo_days):
         yield "invalid occupied releases or embargo"
     if _missing_pair(block):
@@ -366,9 +377,14 @@ def oracle_verify_allocation(roster: Roster, assignment: Assignment,
             or any(type(edge) is not DependencyEdge for edge in roster.dependencies)
             or any(type(row) is not Lineage or type(row.blocks) is not tuple for row in roster.lineages)
             or any(type(block) is not Block or type(block.slot) is not Slot
-                   for row in roster.lineages for block in row.blocks)
-            or any(type(p.slot) is not Slot for p in assignment)):
+                   for row in roster.lineages for block in row.blocks)):
         return OracleAuditResult(False, ("invalid declaration type",), "", ())
+    if type(assignment) is not tuple:
+        return OracleAuditResult(False, ("NONCANONICAL_DECLARATION_TYPE: Assignment",), "", ())
+    for placement in assignment:
+        if (type(placement) is not Placement or type(vars(placement).get("slot")) is not Slot
+                or type(vars(placement).get("lineage")) is not str):
+            return OracleAuditResult(False, ("NONCANONICAL_DECLARATION_TYPE: Placement",), "", ())
     errors = []
     plan = _schedule(spec)
     data = _Declarations(roster, spec, errors)

@@ -22,6 +22,7 @@ from dataclasses import FrozenInstanceError
 from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
+from itertools import product
 import json
 from math import ceil
 import os
@@ -248,6 +249,36 @@ def test_minimum_wire_size_is_attained_by_compact_json(kind, payload):
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     projection = c._project_json(kind, raw)
     assert c._min_valid_json_bytes(kind, projection) == len(raw)
+
+
+def test_compact_json_boundary_matrix():
+    counts = [0, 0]
+
+    def check(kind, payload, slack=0):
+        raw = c.canonical_json(payload)
+        projection = c._project_json(kind, raw)
+        assert len(raw) == c._min_valid_json_bytes(kind, projection) + slack
+        counts[slack] += 1
+
+    flags = (False, True)
+    for spdx in (None, *sorted(c._SPDX)):
+        license_data = {} if spdx is None else {"license": {"spdx_id": spdx}}
+        check("license", license_data)
+        for visibility, fork, archived, disabled in product(c._VISIBILITIES, flags, flags, flags):
+            payload = MIN_REPO | license_data | {
+                "visibility": visibility, "private": visibility != "public", "fork": fork,
+                "archived": archived, "disabled": disabled,
+            }
+            if fork:
+                payload["parent"] = {"id": 2, "full_name": "c/d"}
+            # Internal and private have the same projection, with a one-byte size difference.
+            check("repo", payload, slack=int(visibility == "internal"))
+    check("releases", [])
+    for identity, published, draft, prerelease in product((1, 10, 2**63 - 1), (None, NOW), flags, flags):
+        check("releases", [MIN_RELEASE | {
+            "id": identity, "published_at": published, "draft": draft, "prerelease": prerelease,
+        }])
+    assert counts == [569, 256]
 
 
 @pytest.mark.parametrize("kind,payload", [
@@ -1774,11 +1805,15 @@ def test_cli_preserves_signed_timeout_receipt(offline, monkeypatch):
     assert_terminal(receipt, 2, "TIMEOUT", "N02.repo")
 
 
-def test_dispatch_schedule_must_fit_actual_signed_frame(offline_directory, monkeypatch):
+@pytest.mark.parametrize("wall,attempts,visited,trigger", [
+    (1.0, 2, 1, "N01.releases.p1"), (35.0, 70, 24, "N24.license"),
+])
+def test_dispatch_schedule_must_fit_actual_signed_frame(offline_directory, monkeypatch, wall, attempts,
+                                                        visited, trigger):
     assert [c._min_dispatch_seconds(n) for n in (0, 1, 2, 72)] == [0.0, 0.0, 0.5, 35.5]
     summary, _ = collect()
     assert summary["total_requests"] == 72
-    run = OfflineRun(offline_directory, roster_payload() | {"max_wall_seconds": 1.0})
+    run = OfflineRun(offline_directory, roster_payload() | {"max_wall_seconds": wall})
     frame, cutoff = run.roster.public_frame(), c._timestamp(NOW)
     # The exact lower bound is inclusive. The maximum request cap is not an actual count.
     c.verify_access_log_and_summary(frame | {"max_wall_seconds": 35.5}, summary, cutoff)
@@ -1790,8 +1825,10 @@ def test_dispatch_schedule_must_fit_actual_signed_frame(offline_directory, monke
     # Use valid authorizations for the short budget so the policy hash still matches.
     raw, _ = run.success(monkeypatch)
     short = json.loads(raw)
-    assert_terminal(short, 1, "TIMEOUT", "N01.releases.p1")
-    assert short["total_requests"] == 2
+    assert_terminal(short, visited, "TIMEOUT", trigger)
+    assert short["total_requests"] == attempts
+    if wall == 35.0:
+        short["finished_at_utc"] = paced_finish(short["started_at_utc"], 72)
     with pytest.raises(ValueError, match="dispatch schedule"):
         verify_resigned(run, short | summary)
 
@@ -1827,6 +1864,84 @@ def test_resigned_elapsed_time_must_accommodate_pacing_and_wall_limit(offline, m
                 verify_resigned(offline, receipt)
 
 
+def two_pages_for_first_nominee(url):
+    if url == PAGE_URL + "1":
+        return FakeResponse(url, [release(), release(2)])
+    if url == PAGE_URL + "2":
+        return FakeResponse(url, [])
+    return good_response(url)
+
+
+@pytest.mark.parametrize("attempts,elapsed,valid", [
+    (72, 34, False), (72, 35, True), (73, 35, False), (73, 36, True),
+    (3, 0, False), (3, 1, True),
+])
+def test_signed_dispatch_interval_boundaries(unbound, monkeypatch, attempts, elapsed, valid):
+    def respond(url):
+        if attempts == 3 and url == PAGE_URL + "1":
+            raise TimeoutError
+        return two_pages_for_first_nominee(url) if attempts == 73 else good_response(url)
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert receipt["total_requests"] == attempts
+    receipt["finished_at_utc"] = c._utc_text(c._timestamp(NOW) + timedelta(seconds=elapsed))
+    if valid:
+        verify_resigned(unbound, receipt)
+    else:
+        with pytest.raises(ValueError, match="signed interval too short"):
+            verify_resigned(unbound, receipt)
+
+
+@pytest.mark.parametrize("wall,attempts,elapsed", [(0.75, 2, 1), (35.75, 72, 36)])
+def test_fractional_wall_allows_crossing_whole_seconds(offline_directory, monkeypatch, wall, attempts,
+                                                       elapsed):
+    run = OfflineRun(offline_directory, roster_payload() | {"max_wall_seconds": wall})
+    origin = c._timestamp(NOW) + timedelta(milliseconds=800)
+    monkeypatch.setattr(c, "_utc_clock", lambda: origin + timedelta(seconds=c.time.monotonic()))
+    finished = c._utc_text(c._timestamp(NOW) + timedelta(seconds=elapsed))
+
+    def respond(url):
+        if url.startswith(REPO_URLS[23] + "/releases?"):
+            return FakeResponse(url, [release(24) | {"published_at": finished}])
+        return good_response(url)
+
+    raw, _ = run.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert receipt["started_at_utc"] == NOW and receipt["finished_at_utc"] == finished
+    assert receipt["total_requests"] == attempts and receipt["failed_requests"] == 0
+    if attempts == 2:
+        assert_terminal(receipt, 1, "TIMEOUT", "N01.releases.p1")
+    else:
+        assert_terminal(receipt, 24)
+        assert receipt["observed_access_log"][-1]["projection"][0]["published_at"] == finished
+
+
+@pytest.mark.parametrize("wall,valid", [(36.5, False), (36.50000000000001, True)])
+def test_signed_wall_tightens_first_observation_without_rounding(offline_directory, monkeypatch,
+                                                                wall, valid):
+    payload = roster_payload() | {"releases_per_page": 2, "max_wall_seconds": wall}
+    run = OfflineRun(offline_directory, payload)
+    raw, _ = run.success(monkeypatch, two_pages_for_first_nominee)
+    receipt = json.loads(raw)
+    log = receipt["observed_access_log"]
+    assert len(log) == 73
+    receipt["finished_at_utc"] = "2026-12-23T12:00:37Z"
+    log[0]["projection"]["created_at"] = AFTER_FIRST_RELEASE
+    for item in log[2]["projection"]:
+        item["published_at"] = AFTER_FIRST_RELEASE
+    # The finish alone permits +2s. The wall requires +2s < 1 + wall - 35.5s.
+    cutoff = c._timestamp(receipt["finished_at_utc"])
+    c.verify_access_log_and_summary(receipt["frame"], receipt, cutoff)
+    c._replay(receipt["frame"], log, receipt["stop_reason"], cutoff)
+    if valid:
+        verify_resigned(run, receipt)
+    else:
+        forbid_replay(monkeypatch)
+        with pytest.raises(ValueError):
+            verify_resigned(run, receipt)
+
+
 def test_reconciled_one_byte_successes_rejected_even_when_resigned(offline, monkeypatch):
     raw, _ = offline.success(monkeypatch)
     receipt = json.loads(raw)
@@ -1839,6 +1954,117 @@ def test_reconciled_one_byte_successes_rejected_even_when_resigned(offline, monk
         c._replay(receipt["frame"], log, receipt["stop_reason"], c._timestamp(NOW))
     forbid_replay(monkeypatch)
     assert_tampering_rejected(offline, receipt)
+
+
+def compact_responses(repos):
+    def respond(url):
+        if url.endswith("/license"):
+            return FakeResponse(url, {})
+        if "/releases?" in url:
+            return FakeResponse(url, [])
+        return FakeResponse(url, repos[url])
+
+    return respond
+
+
+def test_matched_repository_bytes_and_public_aggregate(offline_directory, monkeypatch):
+    payload = roster_payload()
+    repos = {}
+    for index, nominee in enumerate(payload["nominees"], 1):
+        slug = f"org-{index:02}/repo-{index:02}"
+        nominee.update(repo_slug=slug, expected_repo_id=1000 + index)
+        repos[f"https://api.github.com/repos/{slug}"] = MIN_REPO | {"id": 1000 + index, "full_name": slug}
+
+    run = OfflineRun(offline_directory, payload)
+    raw, _ = run.success(monkeypatch, compact_responses(repos))
+    receipt = json.loads(raw)
+    frame, log = receipt["frame"], receipt["observed_access_log"]
+    cutoff = c._timestamp(receipt["finished_at_utc"])
+    assert len(log) == 72 and receipt["total_bytes"] == 4464
+    assert all(e["bytes_read"] == 182 for e in log[::3])
+    assert c._min_valid_json_bytes("repo", log[0]["projection"]) == 168
+    assert c._min_valid_json_bytes("repo", log[0]["projection"], slug_len=14, id_len=4) == 182
+
+    # With one short record there is still enough aggregate slack in the public log.
+    log[0]["bytes_read"] -= 1
+    receipt["total_bytes"] -= 1
+    c.verify_access_log_and_summary(frame, receipt, cutoff)
+    with pytest.raises(ValueError, match="repository identity bytes"):
+        c.verify_access_log_and_summary(frame, receipt, cutoff, roster=run.roster)
+    with pytest.raises(ValueError, match="repository identity bytes"):
+        verify_resigned(run, receipt)
+
+    for event in log[::3]:
+        event["bytes_read"] = 168
+    receipt["total_bytes"] = sum(e["bytes_read"] for e in log)
+    assert receipt["total_bytes"] == 4128
+    with pytest.raises(ValueError, match="distinct repository IDs"):
+        c._replay(frame, log, receipt["stop_reason"], cutoff)
+    forbid_replay(monkeypatch)
+    with pytest.raises(ValueError, match="distinct repository IDs"):
+        c.verify_access_log_and_summary(frame, receipt, cutoff)
+    with pytest.raises(ValueError, match="repository identity bytes"):
+        verify_resigned(run, receipt)
+
+
+@pytest.mark.parametrize("size,duplicate", [(24, False), (32, False), (24, True)])
+def test_distinct_id_bytes_use_tightest_observation_including_negatives(no_delay, size, duplicate):
+    payload = roster_payload(size)
+    repos = {}
+    for index, nominee in enumerate(payload["nominees"], 1):
+        slug = "a/" + "0123456789abcdefghijklmnopqrstuvwxyz"[index]
+        nominee["repo_slug"] = slug
+        repo_data = MIN_REPO | {"full_name": slug, "id": index - int(duplicate and index > 3)}
+        if index == 1:
+            repo_data["full_name"] = "x/y"
+        elif index == 2:
+            repo_data.update(private=True, visibility="private")
+        elif index == 3 and duplicate:
+            # A roomier second occurrence of N01's ID cannot pay for another ID.
+            repo_data.update(id=1, default_branch="longer")
+        repos[f"https://api.github.com/repos/{slug}"] = repo_data
+
+    summary, _ = collect(compact_responses(repos), payload)
+    frame, cutoff = parse_roster(payload).public_frame(), c._timestamp(c._utc_now())
+    log = summary["observed_access_log"]
+    events = [e for e in log if e["endpoint"].endswith(".repo")]
+    assert [e["status"] for e in events[:3]] == ["IDENTITY_MISMATCH", "NONPUBLIC_REPOSITORY", "OK"]
+    assert sum(e["bytes_read"] == 169 for e in events) == size - int(duplicate) - 9
+    events[-1]["bytes_read"] -= 1
+    summary["total_bytes"] -= 1
+    with pytest.raises(ValueError, match="distinct repository IDs"):
+        c.verify_access_log_and_summary(frame, summary, cutoff)
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_compact_fork_requires_known_parent_lengths(offline_directory, monkeypatch, archived):
+    payload = roster_payload()
+    payload["nominees"][0]["repo_slug"] = "a/b"
+    parent = {"id": 1002, "full_name": repo_slug(2)}
+    if archived:
+        parent = {"id": 2, "full_name": min(c.ARCHIVED_ORIGINAL_NOMINEE_SLUGS)}
+    else:
+        payload["nominees"][1]["expected_repo_id"] = 1002
+    run = OfflineRun(offline_directory, payload)
+    fork = MIN_REPO | {"fork": True, "parent": parent}
+
+    def respond(url):
+        return FakeResponse(url, fork) if url.endswith("/a/b") else good_response(url)
+
+    raw, _ = run.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    first = receipt["observed_access_log"][0]
+    assert first["bytes_read"] == c._min_valid_json_bytes(
+        "repo", first["projection"], parent_slug_len=len(parent["full_name"]),
+        parent_id_len=len(str(parent["id"])),
+    )
+    first["bytes_read"] -= 1
+    receipt["total_bytes"] -= 1
+    if archived:
+        with pytest.raises(ValueError, match="repository identity bytes"):
+            c.verify_access_log_and_summary(receipt["frame"], receipt, c._timestamp(NOW))
+    with pytest.raises(ValueError, match="repository identity bytes"):
+        verify_resigned(run, receipt)
 
 
 @pytest.mark.parametrize("license_data,releases", [
@@ -2109,6 +2335,39 @@ def authorize_observation_window(run, expires):
     assert run.roster.max_wall_seconds == 180.0
 
 
+@pytest.mark.parametrize("created,published,valid", [
+    (0, 1, True), (1, 2, True), (2, 2, False), (36, 36, False),
+    (0, 3, False), (0, 36, False),
+])
+def test_per_event_observation_cutoffs(unbound, monkeypatch, created, published, valid):
+    authorize_observation_window(unbound, "2026-12-23T09:00:00Z")
+    paced_clock(monkeypatch, "2026-12-23T08:00:00Z")
+    raw, _ = unbound.success(monkeypatch)
+    receipt = json.loads(raw)
+    assert receipt["started_at_utc"] == "2026-12-23T08:00:00Z"
+    assert receipt["finished_at_utc"] == "2026-12-23T08:00:36Z"
+    frame, log = receipt["frame"], receipt["observed_access_log"]
+    assert len(log) == 72 and log[-1]["endpoint"] == "N24.releases.p1"
+    # Keep publication at or after creation so the nominee dispositions stay unchanged.
+    log[0]["projection"]["created_at"] = f"2026-12-23T08:00:{created:02}Z"
+    log[2]["projection"][0]["published_at"] = f"2026-12-23T08:00:{published:02}Z"
+    log[-1]["projection"][0]["published_at"] = receipt["finished_at_utc"]
+    cutoff = c._timestamp(receipt["finished_at_utc"])
+    if valid:
+        c.verify_access_log_and_summary(frame, receipt, cutoff)
+        replay = c._replay(frame, log, receipt["stop_reason"], cutoff)
+        assert replay["nominees"] == receipt["nominees"]
+        verify_resigned(unbound, receipt)
+    else:
+        with pytest.raises(ValueError):
+            c._replay(frame, log, receipt["stop_reason"], cutoff)
+        forbid_replay(monkeypatch)
+        with pytest.raises(ValueError):
+            c.verify_access_log_and_summary(frame, receipt, cutoff)
+        with pytest.raises(ValueError):
+            verify_resigned(unbound, receipt)
+
+
 ALIAS_NAME = {"full_name": "lab/program2"}
 ALIAS_PARENT = {"parent": {"id": 502, **ALIAS_NAME}}
 ALIAS_FORK = {"fork": True, **ALIAS_PARENT}
@@ -2305,6 +2564,51 @@ def test_signed_repo_failure_without_projection_cannot_reserve_identity(unbound,
     assert_first_repo_stop(json.loads(raw), unbound.opener.urls, status)
 
 
+@pytest.mark.parametrize("status,invalid_size", [
+    ("HTTP_ERROR", 524288), ("REDIRECT", 1), ("RATE_LIMIT", 1), ("INVALID_HEADERS", 1),
+    ("BINARY", 0), ("BYTE_LIMIT", 1), ("BYTE_LIMIT", 524287),
+])
+def test_impossible_transport_bytes_rejected_at_every_stage(unbound, monkeypatch, status, invalid_size):
+    def respond(url):
+        if status == "INVALID_HEADERS":
+            return FakeResponse(url, {}, headers={"Content-Type": "text/plain"})
+        if status == "BINARY":
+            return FakeResponse(url, b"\x00")
+        if status == "BYTE_LIMIT":
+            return FakeResponse(url, {}, headers={"Content-Length": "524289"})
+        return FakeResponse(url, {}, status={"HTTP_ERROR": 404, "REDIRECT": 302, "RATE_LIMIT": 429}[status])
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    frame, log = receipt["frame"], receipt["observed_access_log"]
+    [event] = log
+    assert event["endpoint"] == "N01.repo" and event["status"] == status
+    assert event["bytes_read"] == int(status == "BINARY")
+    event["bytes_read"] = receipt["total_bytes"] = invalid_size
+    exchange_result = {k: v for k, v in event.items() if k != "endpoint"}
+    with pytest.raises(ValueError):
+        c._collect(frame, lambda *args: exchange_result)
+    with pytest.raises(ValueError):
+        c._replay(frame, log, receipt["stop_reason"], c._timestamp(NOW))
+    forbid_replay(monkeypatch)
+    assert_tampering_rejected(unbound, receipt)
+
+
+@pytest.mark.parametrize("status,sizes", [
+    ("BINARY", (1, 512)), ("BYTE_LIMIT", (0, 512)), ("TRUNCATED", (0, 1, 512)),
+    ("TIMEOUT", (0, 1, 512)), ("TRANSPORT_ERROR", (0, 1, 512)), ("PROJECTION_AMBIGUOUS", (0, 1, 512)),
+])
+def test_transport_byte_boundaries_at_configured_cap(status, sizes):
+    frame = parse_roster(roster_payload() | {"max_bytes_per_endpoint": 512}).public_frame()
+    cutoff = c._timestamp(NOW)
+    for size in sizes:
+        event = {"status": status, "bytes_read": size, "projection": None}
+        summary = c._collect(frame, lambda *args: event)
+        assert summary["total_bytes"] == size and summary["total_requests"] == 1
+        c.verify_access_log_and_summary(frame, summary, cutoff)
+        assert c._replay(frame, summary["observed_access_log"], summary["stop_reason"], cutoff) == summary
+
+
 @OBSERVATION_WINDOWS
 @pytest.mark.parametrize("field", ["created_at", "published_at"])
 def test_resigned_observation_window(unbound, monkeypatch, field, expires, observed, finished, valid):
@@ -2318,7 +2622,8 @@ def test_resigned_observation_window(unbound, monkeypatch, field, expires, obser
     assert receipt["nominees"][0]["disposition"] == c._REVIEW
     receipt["finished_at_utc"] = finished
     log = receipt["observed_access_log"]
-    projection = log[0]["projection"] if field == "created_at" else log[2]["projection"][0]
+    # The final nominee can be observed in the finish second, including its two followups.
+    projection = log[-3]["projection"] if field == "created_at" else log[-1]["projection"][0]
     monkeypatch.setattr(c, "_utc_clock", lambda: pytest.fail("Replay consulted the current clock"))
     # Round 46 rejects late seals independently of the observations. Then check
     # the same metadata against a separate receipt ending at the signed limit.
@@ -2330,7 +2635,7 @@ def test_resigned_observation_window(unbound, monkeypatch, field, expires, obser
     projection[field] = observed
     if valid:
         if field == "created_at":
-            log[2]["projection"][0]["published_at"] = observed
+            log[-1]["projection"][0]["published_at"] = observed
         verify_resigned(unbound, receipt)
     else:
         with pytest.raises(ValueError):
@@ -2354,7 +2659,8 @@ def test_in_flight_observation_window(unbound, monkeypatch, field, expires, obse
             now = c._timestamp(finished)
             data = repo() | {field: observed} if is_repo else [release() | {field: observed}]
             return FakeResponse(url, data)
-        if url == REPO_URLS[1]:
+        # Stop at the next dispatch so no further pacing interval is needed after the response.
+        if url == (REPO_URLS[0] + "/license" if is_repo else REPO_URLS[1]):
             raise TimeoutError
         return good_response(url)
 

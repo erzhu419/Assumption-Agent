@@ -67,7 +67,7 @@ def _agree(roster, assignment, spec, expected):
 def test_oracle_shares_only_declaration_types_with_the_checker():
     tree = ast.parse(Path(oracle.__file__).read_bytes())
     allowed = {"AllocationSpec", "Assignment", "Block", "DependencyEdge", "Lineage",
-               "Mode", "Revision", "Role", "Roster", "Slot"}
+               "Mode", "Placement", "Revision", "Role", "Roster", "Slot"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert all(item.name.split(".")[0] in stdlib_module_names for item in node.names)
@@ -173,6 +173,87 @@ def test_r46_p1_01_noncanonical_revision_records(mode, mutation):
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_r47_p1_03_noncanonical_placements_cannot_bind_a_witness(mode):
+    class P(Placement):
+        pass
+
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    _, canonical = _replay(roster, assignment, spec, True)
+    forged = tuple(P(**vars(p)) for p in assignment)
+    audit, independent = _replay(roster, forged, spec, False)
+    for result in (audit, independent):
+        assert result.violations == ("NONCANONICAL_DECLARATION_TYPE: Placement",)
+    assert audit.uses == independent.stage_trace == ()
+    assert independent.binding_digest == ""
+    assert independent.binding_digest != canonical.binding_digest
+
+
+def test_assignment_types_are_checked_before_sorting_or_lookup():
+    class Name(str):
+        pass
+
+    spec = AllocationSpec()
+    roster, assignment = hypothetical_sizing_witness(spec)
+    first = assignment[0]
+    for malformed in (None, list(assignment), (object(),) + assignment[1:],
+                      (replace(first, lineage=Name(first.lineage)),) + assignment[1:],
+                      (replace(first, lineage=[]),) + assignment[1:]):
+        audit, independent = _replay(roster, malformed, spec, False)
+        assert audit.uses == independent.stage_trace == ()
+        assert independent.binding_digest == ""
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("quarantined", [False, True], ids=["unused", "quarantined"])
+def test_r47_p1_04_cal_embargo_only_disqualifies_the_offer(mode, quarantined):
+    spec = AllocationSpec(mode=mode, embargo_days=1)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.CAL, 1)
+    offer = replace(_block(roster, slot), clients=("altclient",), revisions=("ALTb",),
+                    components=frozenset({"ALT/support"}), last_input_day=157, decision_day=158)
+    alt = Lineage("ALT", (Revision("ALTa", 0, None), Revision("ALTb", 1, "ALTa")),
+                  (offer,), quarantined=quarantined)
+    roster = replace(roster, lineages=roster.lineages + (alt,))
+    _, report, _ = _agree(roster, assignment, spec, True)
+    assert Placement(slot, alt.name) not in report.assignment
+    selected = tuple(Placement(slot, alt.name) if p.slot == slot else p for p in assignment)
+    audit, independent = _replay(roster, selected, spec, False)
+    if not quarantined:
+        for result in (audit, independent):
+            assert any("embargo" in v for v in result.violations)
+        repaired = _update(roster, alt.name, blocks=(replace(offer, decision_day=159),))
+        _replay(repaired, selected, spec, True)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("role", [Role.D1, Role.D2])
+def test_r47_p1_04_one_occupied_release_is_a_local_role_constraint(mode, role):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(role, 1)
+    # The same 20 clients and schedule fit either position in the fold.
+    alt = allocation._invented_lineage("ALT", (Slot(Role.D1, 1),), spec)
+    offer = replace(alt.blocks[0], slot=slot, revisions=(alt.revisions[-1].key,),
+                    last_input_day=300, decision_day=303)
+    assert len(offer.clients) == 20
+    alt = replace(alt, blocks=(offer,), quarantined=True)
+    roster = replace(roster, lineages=roster.lineages + (alt,))
+    selected = tuple(Placement(slot, alt.name) if p.slot == slot else p for p in assignment)
+    _agree(roster, assignment, spec, True)
+    _replay(roster, selected, spec, False)
+
+    # Remove quarantine to isolate the role-specific minimum from class exclusion.
+    available = _update(roster, alt.name, quarantined=False)
+    _, report, _ = _agree(available, assignment, spec, True)
+    audit, independent = _replay(available, selected, spec, role == Role.D2)
+    if role == Role.D1:
+        assert Placement(slot, alt.name) not in report.assignment
+        for result in (audit, independent):
+            assert any("old/new" in v for v in result.violations)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
 @pytest.mark.parametrize("state", ["unused", "rejected", "quarantined"])
 def test_unique_non_eval_client_always_needs_a_bound_manifest(mode, state):
     spec = AllocationSpec(mode=mode)
@@ -182,11 +263,36 @@ def test_unique_non_eval_client_always_needs_a_bound_manifest(mode, state):
     offer = spare.blocks[0]
     roster = replace(roster, lineages=roster.lineages + (spare,))
     _agree(roster, assignment, spec, True)
-    for changes in ({"revisions": ()}, {"revisions": ("unknown",)},
-                    {"revisions": offer.revisions[::-1]}, {"revisions": offer.revisions[:1] * 2},
-                    {"last_input_day": spare.revisions[-1].day - 1}, {"decision_day": None}):
-        bad = _update(roster, spare.name, blocks=(replace(offer, **changes),))
+    for revisions in ((), ("unknown",), offer.revisions[::-1], offer.revisions[:1] * 2):
+        bad = _update(roster, spare.name, blocks=(replace(offer, revisions=revisions),))
         _assert_global_rejection(bad, assignment, spec, f"INCONSISTENT_CLIENT_PROVENANCE: {offer.clients[0]}")
+    early = replace(offer, last_input_day=spare.revisions[-1].day - 1)
+    unscheduled = _update(roster, spare.name, blocks=(early,))
+    _agree(unscheduled, assignment, spec, True)
+    selected = tuple(Placement(offer.slot, spare.name) if p.slot == offer.slot else p for p in assignment)
+    _replay(unscheduled, selected, spec, False)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_noncanonical_non_eval_dates_disqualify_only_the_offer_and_prevent_binding(mode):
+    class Day(int):
+        pass
+
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.CAL, 1)
+    spare = allocation._invented_lineage("ALT", (slot,), spec)
+    offer = spare.blocks[0]
+    roster = replace(roster, lineages=roster.lineages + (spare,))
+    selected = tuple(Placement(slot, spare.name) if p.slot == slot else p for p in assignment)
+    assert _replay(roster, selected, spec, True)[1].binding_digest
+    for changes in ({"last_input_day": float(offer.last_input_day)}, {"last_input_day": object()},
+                    {"decision_day": None}, {"decision_day": Day(offer.decision_day)}):
+        bad = _update(roster, spare.name, blocks=(replace(offer, **changes),))
+        _, report, unused = _agree(bad, assignment, spec, True)
+        assert Placement(slot, spare.name) not in report.assignment
+        _, chosen = _replay(bad, selected, spec, False)
+        assert unused.binding_digest == chosen.binding_digest == ""
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -216,7 +322,8 @@ def test_exact_declaration_types_are_required_before_indexing(kind, subclass):
     block = row.blocks[0]
     if kind == "placement-slot":
         forged = replace(assignment[0], slot=imitation(assignment[0].slot))
-        _replay(roster, (forged,) + assignment[1:], spec, False)
+        _, independent = _replay(roster, (forged,) + assignment[1:], spec, False)
+        assert independent.binding_digest == ""
         return
     if kind == "row":
         row = imitation(row)
@@ -1259,7 +1366,7 @@ def test_shared_eval_client_requires_stable_release_provenance(mode, alias):
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
-def test_shared_non_eval_client_cannot_have_unknown_availability(mode):
+def test_shared_non_eval_client_requires_consistent_releases_across_schedules(mode):
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     first = _row(roster, "W1")
@@ -1269,11 +1376,11 @@ def test_shared_non_eval_client_cannot_have_unknown_availability(mode):
     spare = replace(spare, revisions=first.revisions, blocks=(offer,))
     roster = replace(roster, lineages=roster.lineages + (spare,))
     _agree(roster, assignment, spec, True)
-    for changes in ({"last_input_day": None}, {"revisions": ("unbound",)}):
-        bad = _update(roster, spare.name, blocks=(replace(offer, **changes),))
-        audit, report, independent = _agree(bad, assignment, spec, False)
-        for result in (audit, report.audit, independent):
-            assert any("INCONSISTENT_CLIENT_PROVENANCE" in v for v in result.violations)
+    unscheduled = replace(offer, last_input_day=None)
+    _agree(_update(roster, spare.name, blocks=(unscheduled,)), assignment, spec, True)
+    for revisions in (("unbound",), offer.revisions[:1], offer.revisions[1:]):
+        bad = _update(roster, spare.name, blocks=(replace(unscheduled, revisions=revisions),))
+        _assert_global_rejection(bad, assignment, spec, f"INCONSISTENT_CLIENT_PROVENANCE: {offer.clients[0]}")
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
