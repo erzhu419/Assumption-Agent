@@ -138,6 +138,17 @@ def _id_hash(value):
     return _sha(str(value).encode("ascii"))
 
 
+def _slug_hash(value):
+    _require(_matches(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/"
+                      r"[A-Za-z0-9_.-]{1,100}", value))
+    name = value.split("/")[1].lower()
+    _require(name not in {".", ".."} and not name.endswith(".git"))
+    return _sha(value.lower().encode("ascii"))
+
+
+_ARCHIVED_SLUG_HASHES = frozenset(_slug_hash(s) for s in ARCHIVED_ORIGINAL_NOMINEE_SLUGS)
+
+
 def custodian_sha256():
     return _sha(Path(__file__).read_bytes())
 
@@ -159,17 +170,13 @@ class Nominee:
 
     def __post_init__(self):
         _check_slot(self.slot, self.nominee_id, self.inclusion_reason_code)
-        _require(_matches(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/"
-                          r"[A-Za-z0-9_.-]{1,100}", self.repo_slug))
-        name = self.repo_slug.split("/")[1].lower()
-        _require(name not in {".", ".."} and not name.endswith(".git"))
-        _require(self.repo_slug.lower() not in {s.lower() for s in ARCHIVED_ORIGINAL_NOMINEE_SLUGS})
+        _require(_slug_hash(self.repo_slug) not in _ARCHIVED_SLUG_HASHES)
         _require(self.expected_repo_id is None or _integer(self.expected_repo_id))
 
     def public(self):
         return {
             "slot": self.slot, "nominee_id": self.nominee_id,
-            "repo_slug_sha256": _sha(self.repo_slug.lower().encode("ascii")),
+            "repo_slug_sha256": _slug_hash(self.repo_slug),
             "expected_repo_id_sha256": (
                 None if self.expected_repo_id is None else _id_hash(self.expected_repo_id)
             ),
@@ -199,8 +206,7 @@ def _validate_frame(frame):
     for field in ("slot", "nominee_id", "repo_slug_sha256", "expected_repo_id_sha256"):
         values = [e[field].lower() for e in entries if e[field] is not None]
         _require(len(set(values)) == len(values), "duplicate roster identity")
-    excluded = {_sha(s.lower().encode("ascii")) for s in ARCHIVED_ORIGINAL_NOMINEE_SLUGS}
-    _require(excluded.isdisjoint(e["repo_slug_sha256"] for e in entries))
+    _require(_ARCHIVED_SLUG_HASHES.isdisjoint(e["repo_slug_sha256"] for e in entries))
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,7 +275,8 @@ _NUMBER = re.compile(rb"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _LICENSE_SCHEMA = {b"spdx_id": "spdx"}
 _SCHEMAS = {
     "repo": {
-        b"id": "id", b"fork": "bool", b"parent": {b"id": "id"}, b"created_at": "date",
+        b"id": "id", b"full_name": "slug", b"private": "bool", b"visibility": "visibility",
+        b"fork": "bool", b"parent": {b"id": "id", b"full_name": "slug"}, b"created_at": "date",
         b"default_branch": "branch", b"archived": "bool", b"disabled": "bool",
         b"license": _LICENSE_SCHEMA,
     },
@@ -383,19 +390,24 @@ class _Projector:
             _require(schema in (None, "bool"))
             return False
         if self.data[self.i] == 34:
-            _require(schema in (None, "spdx", "opaque", "branch", "date", "day_or_null"))
+            _require(schema in (None, "spdx", "opaque", "branch", "date", "day_or_null",
+                                "slug", "visibility"))
             value = self.string(keep=schema is not None)
             if schema is None:
                 return None
             if schema == "spdx":
                 return value if value in _SPDX else "UNKNOWN"
+            if schema == "slug":
+                return _slug_hash(value)
+            if schema == "visibility":
+                return "public" if value.isascii() and value.lower() == "public" else "nonpublic"
             _require(value)
             if schema == "branch":
                 return True
             if schema == "opaque":
                 return _sha(value.encode("utf-8"))
             _timestamp(value)
-            return value[:10]
+            return value
         match = _NUMBER.match(self.data, self.i)
         _require(match and schema in (None, "id"))
         self.i = match.end()
@@ -426,26 +438,28 @@ def _project_json(kind: str, raw: bytes):
         result = {"spdx_id": (data.get(b"license") or {}).get(b"spdx_id") or "UNKNOWN"}
         if kind == "repo":
             parent = data.get(b"parent")
-            _require(data[b"fork"] is (parent is not None))
             result.update(
                 repo_id_sha256=_id_hash(data[b"id"]),
+                repo_slug_sha256=data[b"full_name"],
+                private=data.get(b"private"), visibility=data.get(b"visibility"),
                 parent_repo_id_sha256=None if parent is None else _id_hash(parent[b"id"]),
+                parent_repo_slug_sha256=None if parent is None else parent.get(b"full_name"),
                 fork=data[b"fork"], created_at=data[b"created_at"],
                 default_branch_present=data[b"default_branch"],
                 archived=data.get(b"archived"), disabled=data.get(b"disabled"),
             )
-            _require(result["repo_id_sha256"] != result["parent_repo_id_sha256"])
+            _check_projection(kind, result)
         return result
     except (ValueError, IndexError, KeyError, TypeError):
         raise ValueError(_AMBIGUOUS) from None
 
 
-def _day(value):
-    _require(type(value) is str)
-    _timestamp(value + "T00:00:00Z")
+def _utc_second(value, observed_cutoff_utc):
+    instant = _timestamp(value)
+    _require(observed_cutoff_utc is None or instant <= observed_cutoff_utc)
 
 
-def _validate_pages(pages, per_page, max_pages):
+def _validate_pages(pages, per_page, max_pages, *, observed_cutoff_utc=None):
     """A tag and an ID must each identify exactly one observation in the snapshot."""
     try:
         _require(_integer(per_page, 1, 50) and _integer(max_pages, 1, 5))
@@ -459,7 +473,7 @@ def _validate_pages(pages, per_page, max_pages):
                             "target_commitish_sha256"})
                 _require(type(row["draft"]) is bool and type(row["prerelease"]) is bool)
                 if row["published_at"] is not None:
-                    _day(row["published_at"])
+                    _utc_second(row["published_at"], observed_cutoff_utc)
                 tag = row["tag_name_sha256"]
                 _require(_hex(tag) and _hex(row["target_commitish_sha256"]))
                 _require(_integer(row["id"]) and row["id"] not in ids and tag not in tags)
@@ -511,7 +525,7 @@ class _Rejected(Exception):
     pass
 
 
-def _header(headers, name):
+def _header(headers, name, *, lowercase=True):
     if hasattr(headers, "get_all"):
         values = headers.get_all(name, [])
     elif hasattr(headers, "items"):
@@ -522,7 +536,60 @@ def _header(headers, name):
         return None
     if len(values) != 1 or type(values[0]) is not str or "\r" in values[0] or "\n" in values[0]:
         raise _Rejected("INVALID_HEADERS")
-    return values[0].strip().lower()
+    value = values[0].strip(" \t")
+    return value.lower() if lowercase else value
+
+
+_LINK_ENTRY = re.compile(
+    r'<([^<>?\s]+)\?([^<>&\s]+)&([^<>&\s]+)>[ \t]*;[ \t]*rel[ \t]*=[ \t]*"(next|prev|first|last)"',
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _valid_pagination(page, has_next, last):
+    return type(has_next) is bool and (last is None or _integer(last, page + 1 if has_next else page))
+
+
+def _pagination(headers, url, page, per_page):
+    """Check the advertised schedule without retaining or following any URL."""
+    link = _header(headers, "Link", lowercase=False)
+    if link is None:
+        return False, None
+    endpoint = url.partition("?")[0]
+    targets = {}
+    for entry in link.split(","):
+        match = _LINK_ENTRY.fullmatch(entry.strip(" \t"))
+        if not match or match[1] != endpoint:
+            raise _Rejected("INVALID_HEADERS")
+        size, number = match[2], match[3]
+        if size.startswith("page="):
+            size, number = number, size
+        rel = match[4].lower()
+        if (rel in targets or size != f"per_page={per_page}"
+                or not _matches(r"page=[1-9][0-9]{0,18}", number)):
+            raise _Rejected("INVALID_HEADERS")
+        targets[rel] = int(number[5:])
+    for rel, expected in (("prev", page - 1), ("first", 1), ("next", page + 1)):
+        if rel in targets and targets[rel] != expected:
+            raise _Rejected("INVALID_HEADERS")
+    has_next, last = "next" in targets, targets.get("last")
+    if not _valid_pagination(page, has_next, last):
+        raise _Rejected("INVALID_HEADERS")
+    return has_next, last
+
+
+def _check_page_links(event, page, per_page, previous_last=None):
+    """A missing Link cannot cancel a last page advertised earlier in the pass."""
+    has_next, last = event["pagination_next_advertised"], event["pagination_last_page"]
+    size = len(event["projection"])
+    if previous_last is not None:
+        _require(last in (None, previous_last))
+        _require(not has_next or page < previous_last)
+        _require(size == 0 or page <= previous_last)
+        last = previous_last
+    if size < per_page:
+        _require(not has_next and (last is None or last <= page))
+    return last
 
 
 def _http_failure(status, headers):
@@ -588,8 +655,11 @@ _MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"\x1f\x8b", b"\x7fELF", b"%PDF-", b"\x8
           b"\xff\xd8\xff", b"GIF8", b"BZh", b"\xfd7zXZ", b"7z\xbc\xaf", b"Rar!", b"\x00")
 
 
-def _read_envelope(response, url, cap, deadline, event):
+def _read_envelope(response, url, cap, deadline, event, *, page=None, per_page=None):
     size = _response_size(response, url, cap)
+    if page is not None:
+        has_next, last = _pagination(response.headers, url, page, per_page)
+        event.update(pagination_next_advertised=has_next, pagination_last_page=last)
     limit = cap if size is None else size
     data = bytearray()
     while len(data) < limit:
@@ -640,6 +710,8 @@ class _Transport:
                                             per_page=self.roster.releases_per_page, page=page)
         request = urllib.request.Request(url, headers=_HEADERS, method="GET")
         event = {"status": "OK", "bytes_read": 0, "projection": None}
+        if kind == "releases":
+            event.update(pagination_next_advertised=False, pagination_last_page=None)
         attempted = False
         try:
             with _alarm(self.deadline):
@@ -648,8 +720,11 @@ class _Transport:
                 attempted = True
                 with self.opener.open(request, timeout=timeout) as response:
                     raw = _read_envelope(response, url, self.roster.max_bytes_per_endpoint,
-                                         self.deadline, event)
+                                         self.deadline, event, page=page,
+                                         per_page=self.roster.releases_per_page)
                 event["projection"] = _project_json(kind, raw)
+                if kind == "releases":
+                    _check_page_links(event, page, self.roster.releases_per_page)
         except _Rejected as exc:
             event["status"] = str(exc)
         except urllib.error.HTTPError as exc:
@@ -672,19 +747,24 @@ class _Transport:
         return event
 
 
-def _check_projection(kind, obj):
+def _check_projection(kind, obj, *, observed_cutoff_utc=None):
     if kind == "license":
         _keys(obj, {"spdx_id"})
     else:
-        _keys(obj, {"repo_id_sha256", "parent_repo_id_sha256", "fork", "created_at",
+        _keys(obj, {"repo_id_sha256", "repo_slug_sha256", "parent_repo_id_sha256",
+                    "parent_repo_slug_sha256", "private", "visibility", "fork", "created_at",
                     "default_branch_present", "archived", "disabled", "spdx_id"})
-        _require(_hex(obj["repo_id_sha256"]))
+        _require(_hex(obj["repo_id_sha256"]) and _hex(obj["repo_slug_sha256"]))
         parent = obj["parent_repo_id_sha256"]
         _require(parent is None or (_hex(parent) and parent != obj["repo_id_sha256"]))
+        parent_slug = obj["parent_repo_slug_sha256"]
+        _require(parent_slug is None or (parent is not None and _hex(parent_slug)
+                                         and parent_slug != obj["repo_slug_sha256"]))
         _require(obj["fork"] is (parent is not None) and obj["default_branch_present"] is True)
-        for flag in ("archived", "disabled"):
+        _require(obj["visibility"] in (None, "public", "nonpublic"))
+        for flag in ("archived", "disabled", "private"):
             _require(obj[flag] is None or type(obj[flag]) is bool)
-        _day(obj["created_at"])
+        _utc_second(obj["created_at"], observed_cutoff_utc)
     _require(obj["spdx_id"] == "UNKNOWN" or obj["spdx_id"] in _SPDX)
 
 
@@ -700,46 +780,85 @@ def _disposition(repo, license_data, releases, truncated):
     return _REVIEW
 
 
-def _collect(frame, exchange):
+def _collect(frame, exchange, *, snapshot_time_fn=None):
     """Use the same ordered state machine for acquisition and independent log replay."""
     _validate_frame(frame)
+    if snapshot_time_fn is None:
+        snapshot_time_fn = _utc_clock
     log, rows = [], []
     stop = None
     per_page = frame["releases_per_page"]
     max_pages = frame["max_release_pages"]
     quarantined = set()
-    known = {n["slot"]: {n["expected_repo_id_sha256"]} - {None} for n in frame["nominees"]}
-    parents = {}
+    id_to_slot = {n["expected_repo_id_sha256"]: n["slot"] for n in frame["nominees"]
+                  if n["expected_repo_id_sha256"] is not None}
+    slug_to_slot = {n["repo_slug_sha256"]: n["slot"] for n in frame["nominees"]}
+
+    def reserve(index, key):
+        # Retain all signed reservations, including those of unfetched nominees.
+        if key is not None:
+            other = index.setdefault(key, slot)
+            if other != slot:
+                quarantined.update((slot, other))
+
+    def record_identity(repo):
+        identity, parent = repo["repo_id_sha256"], repo["parent_repo_id_sha256"]
+        slug, parent_slug = repo["repo_slug_sha256"], repo["parent_repo_slug_sha256"]
+        row.update(repo_id_sha256=identity, parent_repo_id_sha256=parent)
+        # Reserve both identities and parents before any continuation, even on a mismatch.
+        reserve(id_to_slot, identity)
+        reserve(id_to_slot, parent)
+        reserve(slug_to_slot, slug)
+        reserve(slug_to_slot, parent_slug)
+        if parent_slug in _ARCHIVED_SLUG_HASHES:
+            quarantined.add(slot)
+        if slug != nominee["repo_slug_sha256"] or (expected is not None and identity != expected):
+            row["identity_status"] = "IDENTITY_MISMATCH"
+            quarantined.add(slot)
+            return "IDENTITY_MISMATCH"
+        if repo["private"] is True or repo["visibility"] not in (None, "public"):
+            row["identity_status"] = "NONPUBLIC_REJECTED"
+            return "NONPUBLIC_REPOSITORY"
+        row["identity_status"] = "IDENTITY_ESTABLISHED"
+        return "OK"
 
     def observe(kind, page=None):
-        nonlocal stop
+        nonlocal stop, advertised_last
         if stop:
             return None
         event = exchange(slot, kind, page)
         if event is None:  # Deadline during rate pacing, before a further attempt.
             stop = "TIMEOUT"
             return None
-        _keys(event, {"status", "bytes_read", "projection"})
+        fields = {"status", "bytes_read", "projection"}
+        if kind == "releases":
+            _keys(event, fields | {"pagination_next_advertised", "pagination_last_page"})
+            _require(_valid_pagination(page, event["pagination_next_advertised"],
+                                       event["pagination_last_page"]))
+        else:
+            _keys(event, fields)
         _require(_integer(event["bytes_read"], 0, frame["max_bytes_per_endpoint"]))
         status, value = event["status"], event["projection"]
         if status == "OK":
             _require(event["bytes_read"] > 0)
-            if kind == "releases":
-                try:
-                    _validate_pages([*pages, value], per_page, max_pages)
-                except ValueError:
-                    status, value = _AMBIGUOUS, None
-            else:
-                _check_projection(kind, value)
-                if kind == "repo" and expected is not None and expected != value["repo_id_sha256"]:
-                    status = "IDENTITY_MISMATCH"
+            try:
+                if kind == "releases":
+                    _validate_pages([*pages, value], per_page, max_pages,
+                                    observed_cutoff_utc=snapshot_time_fn())
+                    advertised_last = _check_page_links(event, page, per_page, advertised_last)
+                else:
+                    cutoff = snapshot_time_fn() if kind == "repo" else None
+                    _check_projection(kind, value, observed_cutoff_utc=cutoff)
+            except ValueError:
+                status, value = _AMBIGUOUS, None
+            if kind == "repo" and value is not None:
+                status = record_identity(value)
         else:
             _require(status in _FAILURES and value is None)
         if status in ("TIMEOUT", "RATE_LIMIT"):
             stop = status
         alias = f"{slot}.{kind}" + (f".p{page}" if page is not None else "")
-        log.append({"endpoint": alias, "status": status, "bytes_read": event["bytes_read"],
-                    "projection": value})
+        log.append({**event, "endpoint": alias, "status": status, "projection": value})
         row["endpoint_statuses"][alias] = status
         return value
 
@@ -755,27 +874,12 @@ def _collect(frame, exchange):
         if slot in quarantined:
             continue
         repo = observe("repo")
-        if repo is None:
-            continue
-        identity = repo["repo_id_sha256"]
-        parent = repo["parent_repo_id_sha256"]
-        row.update(repo_id_sha256=identity, parent_repo_id_sha256=parent,
-                   identity_status="IDENTITY_ESTABLISHED")
-        if expected is not None and identity != expected:
-            row["identity_status"] = "IDENTITY_MISMATCH"
-            quarantined.add(slot)
-        # A mismatched response cannot erase an earlier, signed identity reservation.
-        known[slot].add(identity)
-        parents[slot] = parent
-        for other, other_ids in known.items():
-            if other != slot and (identity in other_ids or identity == parents.get(other)
-                                  or parent in other_ids):
-                quarantined.update((slot, other))
-        if slot in quarantined:
+        if repo is None or slot in quarantined or row["identity_status"] != "IDENTITY_ESTABLISHED":
             continue
 
         license_data = observe("license")
         pages = []
+        advertised_last = None
         for page in range(1, max_pages + 1):
             result = observe("releases", page)
             if result is None:
@@ -783,6 +887,7 @@ def _collect(frame, exchange):
             pages.append(result)
             if len(result) < per_page or page == max_pages:
                 releases = [item for items in pages for item in items]
+                # A valid next link requires a full page. An explicit last link cannot clear the cap.
                 truncated = page == max_pages and len(result) == per_page
                 row["release_count_observed"] = len(releases)
                 row["releases_pagination_truncated"] = truncated
@@ -800,8 +905,9 @@ def _collect(frame, exchange):
     }
 
 
-def _replay(frame, log, stop_reason):
+def _replay(frame, log, stop_reason, finished_at_utc):
     _require(type(log) is list and len(log) <= frame["max_total_requests"])
+    cutoff = _timestamp(finished_at_utc)
     events = iter(log)
 
     def exchange(slot, kind, page):
@@ -809,14 +915,14 @@ def _replay(frame, log, stop_reason):
         if event is None:
             _require(stop_reason == "TIMEOUT")
             return None
-        _keys(event, {"endpoint", "status", "bytes_read", "projection"})
-        result = dict(event)
+        _require(type(event) is dict and "endpoint" in event and "status" in event)
+        result = event.copy()
         del result["endpoint"]
-        if result["status"] == "IDENTITY_MISMATCH":
-            result["status"] = "OK"  # Recompute the decision from the pinned identity.
+        if result["status"] in ("IDENTITY_MISMATCH", "NONPUBLIC_REPOSITORY"):
+            result["status"] = "OK"  # Recompute the decision from the bounded projection.
         return result
 
-    summary = _collect(frame, exchange)
+    summary = _collect(frame, exchange, snapshot_time_fn=lambda: cutoff)
     _require(canonical_json(log) == canonical_json(summary["observed_access_log"]))
     return summary
 
@@ -958,7 +1064,7 @@ def verify_export_sanitization(receipt, *, roster=None, human_auth_pubkey_hex=No
         began, finished = receipt["started_at_utc"], receipt["finished_at_utc"]
         _check_gate(scope, auth, start, witness, began)
         _require(_timestamp(began) <= _timestamp(finished))
-        summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"])
+        summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"], finished)
         body = _body(scope, frame, auth, start, witness, began, finished, summary)
         _check_signed(receipt, {**body, "body_sha256": _digest(body)}, scope["operator_public_key_hex"])
         if detached_signature is not None:
