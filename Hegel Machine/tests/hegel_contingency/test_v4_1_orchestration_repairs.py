@@ -1,5 +1,6 @@
 """Offline integration tests of V4.1 collection, Discover and held-out evaluation."""
 import ast
+from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
@@ -9,6 +10,8 @@ import pytest
 
 import test_v4_carla_dev29_and_telemetry as fixtures
 from hegel_contingency.contact_adjudication import extract_contact_profile
+from hegel_contingency.contracts import Command, Observation, Packet
+from hegel_contingency.receipts import CommandReceipt, EpisodeCouplingOutcome, TickReceipt
 from hegel_contingency.tree_schema import EMPTY_TREE
 
 screen = fixtures.screen
@@ -595,9 +598,6 @@ def test_proposer_reauthenticates_constrained_evidence_including_sentinel_safety
 
 @pytest.mark.parametrize("repair_secondary", [False, True])
 def test_staged_search_does_not_admit_inherited_secondary_contact(tmp_path, monkeypatch, repair_secondary):
-    from dataclasses import replace
-    from hegel_contingency.receipts import EpisodeCouplingOutcome
-
     manifest = fixtures.design(2)
     roots = matrix._partition_roots(manifest, "discover")[::4]
     tree = dict(EMPTY_TREE, library_version="v2")
@@ -726,3 +726,209 @@ def test_support_bank_firewall_precedes_any_matrix_read(tmp_path):
                           "--support-bank-shard", str(tmp_path / "halos_eval_only" / "bank.jsonl"))
     with pytest.raises(ValueError, match="FIREWALL_VIOLATION"):
         loop.run_loop(args)
+
+
+def _f10_trial(emergency=100, *, drift=None, length=195, impulse=None):
+    cruise, brake = Command(0., 0., 0.), Command(0., 0., 1.)
+    base = CommandReceipt.create(cruise, cruise, cruise, cruise, "base", "ACTIVE")
+    stop = CommandReceipt.create(cruise, brake, brake, brake, "visible_emergency", "ACTIVE")
+    trace = []
+    for i in range(length):
+        ns = i * 50_000_000
+        packet = Packet("speed", ns, ns, ("b" if i == drift else "a") * 64)
+        receipt = stop if emergency is not None and i >= emergency else base
+        trace.append(TickReceipt(Observation(ns, (packet,)), receipt, "f" * 64))
+    run = _contact_run() if impulse is None else _contact_run(("cross", 120))
+    if impulse is not None:
+        run["collisions"][0]["impulse_norm"] = impulse
+    profile = extract_contact_profile(dict(run, decisions=trace))
+    return dict(trace=trace, safe=not profile.event_count, contacts=set(profile.all_roles),
+                contact_profile=profile, rescue_eligible=bool(profile.event_count))
+
+
+@pytest.fixture
+def drift_pair():
+    base, ref, trial = _f10_trial(None), _f10_trial(), _f10_trial(drift=146, length=194)
+    b0, direct = matrix._couple(base, trial.copy()), matrix._couple(ref, trial.copy())
+    assert b0.first_divergence_tick == 100
+    assert direct == EpisodeCouplingOutcome(False, False, None, 146, "observation_mismatch")
+    return base, ref, trial, b0, direct
+
+
+def test_f10_preserves_traces_and_already_coupled_results(drift_pair):
+    base, ref, trial, b0, direct = drift_pair
+    assert loop._reconcile_post_emergency_physx_drift(None, None, None, None, b0) == (b0, None)
+    ref["contact_profile"] = trial["contact_profile"] = None
+    result, audit = loop._reconcile_post_emergency_physx_drift(*drift_pair)
+    assert result == EpisodeCouplingOutcome(
+        True, False, None, None, "coupled_through_visible_emergency_post_emg_physx_drift")
+    assert audit == dict(b0_divergence_tick=100, raw_failure_tick=146, raw_reason="observation_mismatch",
+                         safe=True, ref_len=195, trial_len=194)
+    assert matrix._couple(ref, trial.copy()) == direct
+    assert matrix._couple(base, ref.copy()) == b0
+    trial["contacts"] = {"rear"}
+    assert loop._reconcile_post_emergency_physx_drift(*drift_pair) == (direct, None)
+
+
+@pytest.mark.parametrize("tick,reason", [(99, "observation_mismatch"), (100, "observation_mismatch"),
+                                         (194, "unmatched_end"), (195, "outcome_mismatch")])
+def test_f10_requires_a_strictly_later_observation_mismatch(drift_pair, tick, reason):
+    direct = EpisodeCouplingOutcome(False, False, None, tick, reason)
+    assert loop._reconcile_post_emergency_physx_drift(*drift_pair[:4], direct) == (direct, None)
+
+
+@pytest.mark.parametrize("side", ["ref", "trial"])
+@pytest.mark.parametrize("fault", ["uncoupled", "no_divergence", "missing_trace", "short_trace",
+                                   "base_at_emergency", "tree_before", "tree_after"])
+def test_f10_requires_two_complete_emergency_only_traces(drift_pair, side, fault):
+    base, ref, trial, b0, direct = drift_pair
+    row = ref if side == "ref" else trial
+    trace = row["trace"]
+    if fault == "uncoupled":
+        trace[99] = _f10_trial(drift=99)["trace"][99]
+    elif fault == "no_divergence":
+        row["trace"] = base["trace"]
+    elif fault == "missing_trace":
+        del row["trace"]
+    elif fault == "short_trace":
+        row["trace"] = trace[:100]
+    else:
+        tick = {"base_at_emergency": 100, "tree_before": 56, "tree_after": -1}[fault]
+        reason = "base" if tick == 100 else "tree_override"
+        trace[tick] = replace(trace[tick], receipt=replace(trace[tick].receipt, arbitration_reason=reason))
+    if side == "trial" and fault in ("uncoupled", "no_divergence"):
+        b0 = matrix._couple(base, trial.copy())
+    assert loop._reconcile_post_emergency_physx_drift(base, ref, trial, b0, direct) == (direct, None)
+
+
+def test_f10_requires_matching_independent_b0_divergence_ticks(drift_pair):
+    base, _, trial, b0, direct = drift_pair
+    ref = _f10_trial(99)
+    assert matrix._couple(base, ref.copy()).first_divergence_tick == 99
+    assert loop._reconcile_post_emergency_physx_drift(base, ref, trial, b0, direct) == (direct, None)
+
+
+def test_f10_native_b0_failure_vetoes_even_two_successful_direct_pairs(monkeypatch):
+    key = ("0", "E_R", "exogenous")
+    base = dict(_f10_trial(None), family_uid="family")
+    trial = _f10_trial(drift=99)
+    ref = _f10_trial(56)
+    panel = object.__new__(loop.DiscoverPanel)
+    panel.reference = {key: {"B0": base}}
+    panel.emergency_reference = {key: {"B0_emg": ref}}
+    trials = {key: {loop.ARM: trial}}
+    monkeypatch.setattr(panel, "_load", lambda *args, **kwargs: trials)
+    with pytest.raises(ValueError, match="uncoupled Discover probe"):
+        panel._verify_probe(trials)
+    outcomes, _, _ = panel.evaluate("candidate", None, None, None, replay_shard="candidate.jsonl",
+                                    parent_trials={key: ref})
+    assert not outcomes[0].verified
+    for pairs in (panel.parent_coupling, panel.emergency_coupling):
+        assert pairs[loop._name(key)].first_divergence_tick == 56
+    assert panel.post_emergency_physx_drift == {"parent_coupling": {}, "emergency_coupling": {}}
+    assert matrix._couple(base, trial.copy()).coupling_failure_tick == 99
+
+
+@pytest.mark.parametrize("field,value", [
+    ("all_roles", ["rear"]), ("primary_roles", ["rear"]), ("first_tick", 121),
+    ("first_tick_by_role", [["cross", 121]]), ("event_count", 2), ("window_roles", []),
+    ("safe", True), ("safe", None), ("contact_profile", None), ("contact_profile", {}),
+])
+def test_f10_requires_identical_contact_semantics(field, value):
+    base = _f10_trial(None)
+    ref, trial = _f10_trial(impulse=3.), _f10_trial(drift=151, impulse=3.0000001, length=194)
+    trial["contact_profile"] = trial["contact_profile"].to_dict()
+    b0, direct = matrix._couple(base, trial.copy()), matrix._couple(ref, trial.copy())
+    assert loop._reconcile_post_emergency_physx_drift(base, ref, trial, b0, direct)[1]["safe"] is False
+    target = trial if field in trial else trial["contact_profile"]
+    target[field] = value
+    assert loop._reconcile_post_emergency_physx_drift(base, ref, trial, b0, direct) == (direct, None)
+
+
+@pytest.mark.parametrize("regime", ["N", "R"])
+def test_f10_benign_burden_limit_is_inclusive_and_symmetric(drift_pair, monkeypatch, regime):
+    _, ref, trial, _, direct = drift_pair
+    monkeypatch.setattr(loop, "_burden", lambda base, motion: motion)
+    ref["motion"], trial["motion"] = 0., 1e-4
+    assert loop._reconcile_post_emergency_physx_drift(*drift_pair, regime=regime)[1] is not None
+    for left, right in ((0., .000101), (.000101, 0.), (0., float("nan"))):
+        ref["motion"], trial["motion"] = left, right
+        assert loop._reconcile_post_emergency_physx_drift(*drift_pair, regime=regime) == (direct, None)
+
+
+@pytest.mark.parametrize("propose", [False, True])
+def test_f10_round_audits_and_engineering_replay(tmp_path, monkeypatch, propose):
+    manifest = fixtures.design(1)
+    tree = dict(EMPTY_TREE, library_version="v2")
+    split = dict(tree, root=dict(test=dict(feature="heavy", ge=1), no=tree["root"], yes=tree["root"]))
+    args = _discover_args(tmp_path, manifest, tree, "--dry-run-replay", "--roots", "0", "--rounds", "2",
+                          "--search-mode", "staged_search_v1", "--b0-emg-shard", str(tmp_path / "emg.jsonl"))
+    args.b0_b5_shard.touch()
+    args.b0_emg_shard.touch()
+    benign = _f10_trial(None)
+    benign["motion"] = matrix.telemetry.reference_motion(
+        dict(decisions=[fixtures.logged_tick("B0")] * 195, prehistory_s=3.5, completed=True))
+    native = dict(N=benign, R=benign, E=_f10_trial(None, impulse=1.), E_R=_f10_trial(None, impulse=2.))
+    emergency = dict(native, E_R=_f10_trial(impulse=3.))
+    incumbent = dict(native, E_R=_f10_trial(drift=146, impulse=3.0000001))
+    candidate = dict(native, E=_f10_trial(56), E_R=_f10_trial(drift=151, length=194, impulse=3.0000002))
+    # The next incumbent has no late mismatch. Its audit must start empty.
+    rows = dict(emg=emergency, incumbent_0=incumbent, candidate_0=candidate,
+                incumbent_1=dict(emergency, E=candidate["E"]) if propose else emergency)
+
+    def load(panel, path, arms, **kwargs):
+        panel.stack = ("irreversible_legacy", dict(client="0.9.15", server="0.9.15"), {}, "a" * 40)
+        panel.execution_options = ("predictive_v1", True)
+        panel.seal_digests = dict(B0="0" * 64, B5="5" * 64, B0_emg="e" * 64)
+        panel.policy_digest = loop.tree_digest(kwargs["tree"]) if "tree" in kwargs else None
+        trials = {}
+        for key in sorted(panel.keys):
+            family = panel.roots[key[0]]["family_uid"]
+            if path == args.b0_b5_shard:
+                base = dict(native[key[1]], family_uid=family)
+                trials[key] = dict(B0=base, B5=dict(base, coupling=matrix._couple(base, base.copy())))
+            else:
+                arm, = arms
+                trials[key] = {arm: dict(rows.get(path.stem, native)[key[1]], family_uid=family)}
+        return trials
+
+    edits = iter((split if propose else None, None))
+    monkeypatch.setattr(loop.DiscoverPanel, "_load", load)
+    monkeypatch.setattr(loop, "_propose", lambda *args: next(edits))
+    ledger = loop.run_loop(args)
+    first, second = screen._discover_rounds(args.out_dir, ledger)
+    world = "0/E_R/exogenous"
+    raw = dict(b0_divergence_tick=100, raw_failure_tick=146, raw_reason="observation_mismatch",
+               safe=False, ref_len=195, trial_len=195)
+    assert first["incumbent_post_emergency_physx_drift"] == {
+        "parent_coupling": {}, "emergency_coupling": {world: raw}}
+    assert all(e["verified"] for e in first["incumbent_b0_emg"])
+    assert first["t0_qualification"]["status"] == "QUALIFIED_T0"
+    assert second["incumbent_post_emergency_physx_drift"] == {"parent_coupling": {}, "emergency_coupling": {}}
+    assert "post_emergency_physx_drift" not in second
+    if propose:
+        for label in ("parent_coupling", "emergency_coupling"):
+            assert first[label][world] == dict(
+                coupled_through_divergence=True, diverged=False, first_divergence_tick=None,
+                coupling_failure_tick=None, reason="coupled_through_visible_emergency_post_emg_physx_drift")
+        assert first["post_emergency_physx_drift"] == {
+            "parent_coupling": {world: dict(raw, trial_len=194)},
+            "emergency_coupling": {world: dict(raw, raw_failure_tick=151, trial_len=194)}}
+        assert all(e["verified"] for e in first["candidate"] + first["b0_emg"])
+        assert first["search_advancement"]["failed_gates"] == []
+        assert first["status"] == "ADMITTED_FOR_DEV"
+    else:
+        assert "post_emergency_physx_drift" not in first
+    _, entry, digest = screen._admission(args.out_dir, manifest)
+    assert digest == ledger["admitted_policy_digest"]
+    assert entry.status == ("ADMITTED_FOR_DEV" if propose else "QUALIFIED_T0")
+    assert screen._verified_admitted_curve(args.out_dir, ledger)[0] == ledger["admitted_curve"]
+    if propose:
+        # Even with the drift reason and audit, a failed parent flag vetoes replay.
+        first["parent_coupling"][world]["coupled_through_divergence"] = False
+        path = args.out_dir / "round_0.json"
+        path.write_text(json.dumps(first))
+        ledger["rounds"][0]["sha256"] = loop._digest(path)
+        (args.out_dir / "ledger.json").write_text(json.dumps(ledger))
+        with pytest.raises(ValueError, match="uncoupled Discover candidate and parent"):
+            screen._admission(args.out_dir, manifest)

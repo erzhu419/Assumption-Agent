@@ -33,7 +33,7 @@ from hegel_contingency import continuation_bank as bank, dev_manifest_v2, tree_g
 from hegel_contingency import tree_promotion, tree_proposer, tree_revision, tree_runtime
 from hegel_contingency.contact_adjudication import compare_contact_profiles, extract_contact_profile
 from hegel_contingency.firewall import assert_no_forbidden_eval_path, assert_official_xml_path
-from hegel_contingency.receipts import canonical_digest
+from hegel_contingency.receipts import EpisodeCouplingOutcome, canonical_digest
 from hegel_contingency.tree_compile import compile_tree
 from hegel_contingency.tree_schema import EMPTY_TREE, parse, tree_digest
 
@@ -206,6 +206,55 @@ def _burden(base, motion):
     b = matrix._benign_burden(base["motion"], motion)
     effort = (b["prehistory_extra_brake_s"] or 0.) + (b["prehistory_steer_delta_s"] or 0.)
     return (b["speed_deficit_m"] / matrix.fixtures.F08_EGO_SPEED + effort) / b["horizon_seconds"]
+
+
+def _same_contact_semantics(ref_trial, trial):
+    """Compare contact roles and timing across native profiles and their JSON form."""
+    ref, candidate = ref_trial.get("contact_profile"), trial.get("contact_profile")
+    if ref is None or candidate is None:
+        # Legacy shards retain role sets even when there is no contact clock.
+        return ref is candidate and ref_trial.get("contacts") == trial.get("contacts")
+    left, right = _json(ref), _json(candidate)
+    fields = ("all_roles", "primary_roles", "first_tick", "first_tick_by_role", "event_count", "window_roles")
+    return (isinstance(left, dict) and isinstance(right, dict)
+            and all(k in left and k in right and left[k] == right[k] for k in fields))
+
+
+def _reconcile_post_emergency_physx_drift(base, ref_trial, trial, b0_coupling, direct, *, regime=None):
+    """Accept late sensor drift only after a shared, independently B0-verified emergency."""
+    if direct.coupled_through_divergence is True:
+        return direct, None
+    if b0_coupling.coupled_through_divergence is not True or b0_coupling.diverged is not True:
+        return direct, None
+    t_emg = b0_coupling.first_divergence_tick
+    if type(t_emg) is not int or t_emg < 0:
+        return direct, None
+    failure = direct.coupling_failure_tick
+    if direct.reason != "observation_mismatch" or type(failure) is not int or failure <= t_emg:
+        return direct, None
+
+    ref_trace, trial_trace = ref_trial.get("trace") or [], trial.get("trace") or []
+    for trace in (ref_trace, trial_trace):
+        if (t_emg >= len(trace) or trace[t_emg].receipt.arbitration_reason != "visible_emergency"
+                or any(step.receipt.arbitration_reason not in ("base", "visible_emergency") for step in trace)):
+            return direct, None
+    ref_vs_b0 = matrix._couple(base, ref_trial.copy())
+    if (ref_vs_b0.coupled_through_divergence is not True or ref_vs_b0.diverged is not True
+            or ref_vs_b0.first_divergence_tick != t_emg):
+        return direct, None
+    if (ref_trial.get("safe") is None or trial.get("safe") is None
+            or bool(ref_trial["safe"]) is not bool(trial["safe"])
+            or not _same_contact_semantics(ref_trial, trial)):
+        return direct, None
+    if regime in ("N", "R") and "motion" in ref_trial and "motion" in trial:
+        delta = abs(_burden(base, ref_trial["motion"]) - _burden(base, trial["motion"]))
+        if not isfinite(delta) or delta > 1e-4:
+            return direct, None
+
+    audit = dict(b0_divergence_tick=int(t_emg), raw_failure_tick=int(failure), raw_reason=str(direct.reason),
+                 safe=bool(trial["safe"]), ref_len=len(ref_trace), trial_len=len(trial_trace))
+    return EpisodeCouplingOutcome(
+        True, False, None, None, "coupled_through_visible_emergency_post_emg_physx_drift"), audit
 
 
 def _name(key):
@@ -500,7 +549,7 @@ class DiscoverPanel:
 
     def _verify_probe(self, trials):
         for key, panel in trials.items():
-            coupling = matrix._couple(self.reference[key]["B0"], panel[ARM])
+            coupling = matrix._couple(self.reference[key]["B0"], panel[ARM].copy())
             if not coupling.coupled_through_divergence:
                 raise ValueError(f"uncoupled Discover probe: {key}")
 
@@ -525,36 +574,47 @@ class DiscoverPanel:
 
     def evaluate(self, stem, tree, tree_path, support, *, collect_anchors=False, parent_trials=None,
                  replay_shard=None):
+        self.parent_coupling = {}
+        self.emergency_coupling = {}
+        self.post_emergency_physx_drift = {"parent_coupling": {}, "emergency_coupling": {}}
         anchors = {} if collect_anchors else None
         shard = replay_shard or self.run(stem, tree_path, support=support)
         if collect_anchors and self.args.stasis_cache == "verified_stasis_v1":
             self.raw_shards = {"incumbent": (shard, _digest(shard))}
         trials = self._load(shard, {ARM}, tree=tree, support=support, anchors=anchors)
         self.last_trials = {key: pair[ARM] for key, pair in trials.items()}
-        self.parent_coupling = {}
-        self.emergency_coupling = {}
         outcomes, requests, skipped = [], [], []
         self.burden_vectors = {}
         self.no_actionable_anchors = []
         for key, panel in trials.items():
+            episode_id = _name(key)
             base, trial = self.reference[key]["B0"], panel[ARM]
             # _couple consumes the right-hand trace. Retain it for independent
             # pairings, even if both policies diverged early from native B0.
             coupling = matrix._couple(base, trial.copy())
             verified = coupling.coupled_through_divergence
+
+            def compare(ref_trial, label):
+                direct = matrix._couple(ref_trial, trial.copy())
+                result, audit = _reconcile_post_emergency_physx_drift(
+                    base, ref_trial, trial, coupling, direct, regime=key[1])
+                if audit is not None:
+                    self.post_emergency_physx_drift[label][episode_id] = audit
+                return result
+
             if parent_trials is not None:
-                direct = matrix._couple(parent_trials[key], trial.copy())
-                self.parent_coupling[_name(key)] = direct
+                direct = compare(parent_trials[key], "parent_coupling")
+                self.parent_coupling[episode_id] = direct
                 verified &= direct.coupled_through_divergence
             if self.emergency_reference is not None:
-                direct = matrix._couple(self.emergency_reference[key]["B0_emg"], trial.copy())
-                self.emergency_coupling[_name(key)] = direct
+                self.emergency_coupling[episode_id] = compare(
+                    self.emergency_reference[key]["B0_emg"], "emergency_coupling")
             burden = _burden(base, trial["motion"]) if key[1] in ("N", "R") else 0.
             if key[1] in ("N", "R"):
-                self.burden_vectors[_name(key)] = matrix.telemetry.compute_full_horizon_burden(
+                self.burden_vectors[episode_id] = matrix.telemetry.compute_full_horizon_burden(
                     base["motion"], trial["motion"])
             outcome = tree_promotion.DevEpisodeOutcome(
-                _name(key), base["family_uid"], key[1], trial["safe"],
+                episode_id, base["family_uid"], key[1], trial["safe"],
                 protected_harm=matrix._protected_harm(base, trial), contact_profile=trial.get("contact_profile"),
                 verified=verified, burden=burden,
                 target_residual=float(not trial["safe"]) + burden)
@@ -937,6 +997,7 @@ def _discover_evidence(k, args, panel, proposer, tree, tree_path, support_path, 
                   incumbent=parent, incumbent_policy_digest=panel.policy_digest,
                   b0=panel.b0, noncontact_failures=panel.noncontact_failures,
                   incumbent_b0_emg=panel.emergency_outcomes(), skipped_residuals=skipped,
+                  incumbent_post_emergency_physx_drift=getattr(panel, "post_emergency_physx_drift", {}),
                   no_actionable_anchors=getattr(panel, "no_actionable_anchors", []),
                   status="NO_ADMISSIBLE_PROPOSAL", search_advancement=None,
                   execution_mode="VERIFIED_STASIS_REPLAY" if replay else
@@ -1066,6 +1127,7 @@ def run_loop(args):
                           candidate_support_sha256=_digest(fitted_path), policy_digest=panel.policy_digest,
                           parent_coupling=panel.parent_coupling, b0_emg=panel.emergency_outcomes(),
                           emergency_coupling=panel.emergency_coupling,
+                          post_emergency_physx_drift=getattr(panel, "post_emergency_physx_drift", {}),
                           promotion=_ledger(verdict), status=verdict.status.value)
             if (verdict.status == tree_promotion.PromotionStatus.ADMITTED_FOR_DEV
                     and not verdict.vs_b0.protected_harms):
