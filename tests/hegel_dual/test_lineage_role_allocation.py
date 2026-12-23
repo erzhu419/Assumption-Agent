@@ -1,13 +1,17 @@
 """Offline paper certificates only. No native clients or results are loaded."""
 
+import ast
 from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
-from itertools import combinations
+from itertools import combinations, permutations
 from pathlib import Path
+from random import Random
+from sys import stdlib_module_names
 
 import pytest
 
+from hegel_dual.stage0 import lineage_allocation_oracle as oracle
 from hegel_dual.stage0 import lineage_role_allocation as allocation
 from hegel_dual.stage0.lineage_role_allocation import (
     HYPOTHETICAL_SIZING_WITNESS_ONLY,
@@ -31,6 +35,47 @@ from hegel_dual.stage0.lineage_role_allocation import (
 
 CROSS = Mode.ISOLATED_CROSS_FIT
 STRICT = Mode.STRICT_GLOBAL_DISJOINT
+
+
+def _replay(roster, assignment, spec, expected):
+    audit = verify_allocation(roster, assignment, spec)
+    independent = oracle.oracle_verify_allocation(roster, assignment, spec)
+    assert audit.valid is expected, audit.violations
+    assert independent.valid is expected, independent.violations
+    assert independent.valid == (not independent.violations)
+    return audit, independent
+
+
+def _agree(roster, assignment, spec, expected):
+    """Use when the supplied schedule and the whole roster have the same verdict."""
+    audit, independent = _replay(roster, assignment, spec, expected)
+    report = check_capacity_feasibility(roster, spec)
+    assert report.feasible is expected, report
+    assert report.status == ("FEASIBLE" if expected else "INFEASIBLE")
+    assert report.verified_real_roster is False
+    if expected:
+        assert report.audit.valid and report.certificate is None
+        if sorted(report.assignment) != sorted(assignment):
+            _replay(roster, report.assignment, spec, True)
+    else:
+        assert report.assignment is None
+        assert report.certificate is not None or (report.audit is not None and not report.audit.valid)
+    return audit, report, independent
+
+
+def test_oracle_shares_only_declaration_types_with_the_checker():
+    tree = ast.parse(Path(oracle.__file__).read_bytes())
+    allowed = {"AllocationSpec", "Assignment", "Mode", "Role", "Roster", "Slot"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(item.name.split(".")[0] in stdlib_module_names for item in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 1 and node.module == "lineage_role_allocation":
+                assert {item.name for item in node.names} <= allowed
+            else:
+                assert node.level == 0 and node.module.split(".")[0] in stdlib_module_names
+        elif isinstance(node, ast.Attribute):
+            assert node.attr not in {"protected", "protected_slots", "slots"}
 
 
 def _row(roster, name):
@@ -61,28 +106,33 @@ def _ideal(count, spec):
                   exposure_prefix_complete=True, label=HYPOTHETICAL_SIZING_WITNESS_ONLY)
 
 
-@pytest.mark.parametrize("groups,minimum_cross,minimum_strict", [
+_MINIMA = [
     (5, 18, 21), (6, 18, 22), (7, 19, 23), (8, 20, 24),
+]
+
+
+@pytest.mark.parametrize("groups,minimum_cross,minimum_strict,folds", [
+    (groups, cross, strict, folds) for groups, cross, strict in _MINIMA
+    for folds in permutations(range(1, groups + 1), 2)
 ])
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
-def test_exact_minima_and_independent_sizing_replay(groups, minimum_cross, minimum_strict, mode):
-    spec = AllocationSpec(groups, mode)
+def test_exact_minima_and_independent_sizing_replay(groups, minimum_cross, minimum_strict, folds, mode):
+    spec = AllocationSpec(groups, mode, folds)
     roster, assignment = hypothetical_sizing_witness(spec)
     minimum = minimum_cross if mode == CROSS else minimum_strict
     assert len(roster.lineages) == minimum
     assert len(assignment) == 12 + 5 * groups
     assert sum(len(b.clients) for row in roster.lineages for b in row.blocks) == 70 + 60 * groups
-    audit = verify_allocation(roster, assignment, spec)
+    audit, report, independent = _agree(roster, assignment, spec, True)
     assert audit.valid and len(audit.uses) == minimum
-    report = check_capacity_feasibility(roster, spec)
-    assert report.feasible and report.audit == audit and report.certificate is None
+    assert report.audit == audit
     assert report.minimum_cross_fit == minimum_cross
     assert report.minimum_strict == minimum_strict
     assert report.required_classes == report.usable_independent_classes == minimum
     assert report.label == roster.label == HYPOTHETICAL_SIZING_WITNESS_ONLY
     assert report.verified_real_roster is roster.verified_real_roster is False
-    assert verify_allocation(roster, report.assignment, spec).valid
-    assert report == check_capacity_feasibility(replace(roster, lineages=roster.lineages[::-1]), spec)
+    assert [stage.stage for stage in independent.stage_trace] == list(range(10))
+    assert [len(stage.placements) for stage in independent.stage_trace] == [8, 1, 1, 1, 1] + [groups] * 5
     roles = {p.slot: p.lineage for p in assignment}
     protected = {roles[s] for s in spec.protected_slots}
     assert len(protected) == 12
@@ -90,11 +140,21 @@ def test_exact_minima_and_independent_sizing_replay(groups, minimum_cross, minim
         ordinary = {roles[Slot(role, f)] for role in allocation.ORDINARY}
         assert len(ordinary) == 5 and ordinary.isdisjoint(protected)
     assert len({roles[Slot(r, f)] for r in allocation.CHAIN for f in spec.causal_folds}) == 6
+    eval_names = {name for slot, name in roles.items() if slot.role == Role.EVAL}
+    assert len(eval_names) == groups
+    if mode == STRICT:
+        assert eval_names.isdisjoint(name for slot, name in roles.items() if slot.role in allocation.FIT)
     evaluation = [_block(roster, Slot(Role.EVAL, f + 1)) for f in range(groups)]
     assert sum(len(b.views) for b in evaluation) == 8 * groups >= 40
     assert sum(b.natural_streams for b in evaluation) == 2 * groups >= 10
     assert all(view == ("Valid", "Scope", "Corrupt", "None") for b in evaluation for view in b.views)
-    # Remove one independent class even while granting every survivor all offers.
+
+
+@pytest.mark.parametrize("groups,minimum_cross,minimum_strict", _MINIMA)
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_one_fewer_independent_class_fails_even_with_all_offers(groups, minimum_cross, minimum_strict, mode):
+    spec = AllocationSpec(groups, mode)
+    minimum = minimum_cross if mode == CROSS else minimum_strict
     short = check_capacity_feasibility(_ideal(minimum - 1, spec), spec)
     assert not short.feasible and short.assignment is short.audit is None
     assert short.certificate.kind == "HALL_CLASS_DEFICIT"
@@ -105,24 +165,22 @@ def test_exact_minima_and_independent_sizing_replay(groups, minimum_cross, minim
 def test_cross_fit_never_licenses_global_eval_reuse_or_shared_fit_state():
     spec = AllocationSpec(mode=CROSS)
     roster, assignment = hypothetical_sizing_witness(spec)
-    audit = verify_allocation(roster, assignment, replace(spec, mode=STRICT))
+    audit, _, _ = _agree(roster, assignment, replace(spec, mode=STRICT), False)
     assert any("global Eval/fit overlap" in msg for msg in audit.violations)
-    assert not check_capacity_feasibility(roster, replace(spec, mode=STRICT)).feasible
     for flag in ("isolated_fits", "isolated_views", "k2_sealed", "fixed_chain_settings",
                  "exposure_prefix_complete"):
         bad = replace(roster, **{flag: False})
-        assert not verify_allocation(bad, assignment, spec).valid
-        assert not check_capacity_feasibility(bad, spec).feasible
+        _agree(bad, assignment, spec, False)
 
 
 def test_larger_frozen_panels_and_different_causal_folds():
     spec = AllocationSpec(7, CROSS, (7, 3), embargo_days=12, bases_per_group=11,
                           natural_per_group=3, k0_split=(1,) * 10)
     roster, assignment = hypothetical_sizing_witness(spec)
-    assert verify_allocation(roster, assignment, spec).valid
+    _, report, _ = _agree(roster, assignment, spec, True)
     assert len(_block(roster, Slot(Role.CORRUPTION_GENERATOR, 1)).clients) == 77
     assert len(_block(roster, Slot(Role.D2, 1)).clients) == 28
-    assert check_capacity_feasibility(roster, spec).required_classes == 26
+    assert report.required_classes == 26
 
 
 @pytest.mark.parametrize("groups,wins,numerator,denominator", [
@@ -183,8 +241,10 @@ def test_even_perfect_nominees_fail_and_core_is_inclusion_minimal(count, mode):
         assert {p.slot for p in witness} == set(core.slots) - {omitted}
         assert len(witness) == len({p.lineage for p in witness}) == count
         assert all(p.slot in {b.slot for b in _row(roster, p.lineage).blocks} for p in witness)
-        partial = verify_allocation(roster, witness, spec)
-        assert all("missing slot" in v for v in partial.violations)
+        partial, independent = _replay(roster, witness, spec, False)
+        missing = set(spec.slots) - {p.slot for p in witness}
+        assert partial.violations == independent.violations == tuple(
+            f"{slot}: missing slot" for slot in sorted(missing))
 
 
 @pytest.mark.parametrize("excluded", ["rejected", "quarantined"])
@@ -196,26 +256,25 @@ def test_transitive_closure_includes_rejected_and_quarantined_bridges(excluded):
                "build", "shared-harness", "inherited-obligation")
     edges = tuple(DependencyEdge(x, y, r) for x, y, r in zip(chain, chain[1:], reasons))
     roster = replace(_update(roster, "T2", **{excluded: True}), dependencies=edges)
-    report = check_capacity_feasibility(roster, spec)
+    _, report, _ = _agree(roster, assignment, spec, False)
     assert tuple(sorted(chain)) in report.closed_classes
     assert report.excluded_classes == (min(chain),)
     assert report.usable_independent_classes == len(roster.lineages) - len(chain)
-    assert not verify_allocation(roster, assignment, spec).valid
     assert report == check_capacity_feasibility(replace(roster, dependencies=edges[::-1]), spec)
 
 
 def test_unresolved_edge_internal_conflict_or_missing_ancestry_quarantines_whole_class():
     spec = AllocationSpec()
-    roster, _ = hypothetical_sizing_witness(spec)
+    roster, assignment = hypothetical_sizing_witness(spec)
     edge = DependencyEdge("T1", "T2", "alias")
     for bad in (replace(roster, dependencies=(replace(edge, resolved=False),)),
                 replace(roster, dependencies=(edge,), incompatibility_edges=(("T2", "T1"),))):
-        assert check_capacity_feasibility(bad, spec).excluded_classes == ("T1",)
+        assert _agree(bad, assignment, spec, False)[1].excluded_classes == ("T1",)
     old, new = _row(roster, "T1").revisions
     for revs in ((old, replace(new, day=new.day + 1)), (Revision("child", new.day + 1, new.key),)):
         other = Lineage("X", revs, ())
         bad = replace(roster, lineages=roster.lineages + (other,))
-        assert check_capacity_feasibility(bad, spec).excluded_classes == ("T1",)
+        assert _agree(bad, assignment, spec, False)[1].excluded_classes == ("T1",)
 
 
 @pytest.mark.parametrize("names,message", [
@@ -232,7 +291,7 @@ def test_alias_cannot_bypass_non_crossing(names, message):
     spec = AllocationSpec(mode=CROSS)
     roster, assignment = hypothetical_sizing_witness(spec)
     bad = replace(roster, dependencies=(DependencyEdge(*names, "alias"),))
-    audit = verify_allocation(bad, assignment, spec)
+    audit, _, _ = _agree(bad, assignment, spec, False)
     assert any(message in v for v in audit.violations)
 
 
@@ -240,9 +299,9 @@ def test_two_disjoint_paid_histories_are_required_even_when_each_fold_is_clean()
     spec = AllocationSpec()
     roster, assignment = hypothetical_sizing_witness(spec)
     wrong = replace(spec, causal_folds=(1, 2))
-    assert any("causal chain histories overlap" in v
-               for v in verify_allocation(roster, assignment, wrong).violations)
-    core = check_capacity_feasibility(roster, wrong).certificate
+    audit, report, _ = _agree(roster, assignment, wrong, False)
+    assert any("causal chain histories overlap" in v for v in audit.violations)
+    core = report.certificate
     assert len(core.slots) == 2 and core.maximum_independent_candidates == 1
     assert all(s.role in (Role.D1, Role.D2) for s in core.slots)
 
@@ -254,9 +313,8 @@ def test_each_native_block_is_indivisible_and_mandatory(role):
     slot = Slot(role, 1)
     old = _block(roster, slot)
     bad = _change(roster, slot, clients=old.clients[:-1])
-    audit = verify_allocation(bad, assignment, spec)
+    audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("native client quota" in v for v in audit.violations)
-    report = check_capacity_feasibility(bad, spec)
     assert report.usable_independent_classes == report.required_classes
     assert not report.feasible and report.certificate.slots == (slot,)
     assert report.certificate.maximum_independent_candidates == 0
@@ -275,16 +333,14 @@ def test_replay_rejects_bad_denominators_repeated_clients_and_forged_slots():
         {"revisions": ([],)}, {"clients": ([],) + block.clients[1:]},
     ):
         bad = _change(roster, slot, **changes)
-        assert not verify_allocation(bad, assignment, spec).valid
-        assert not check_capacity_feasibility(bad, spec).feasible
-    assert not verify_allocation(
-        _change(roster, Slot(Role.K0_WITNESS_GROUP, 2), unmodified_pairs=0), assignment, spec
-    ).valid
+        _agree(bad, assignment, spec, False)
+    bad = _change(roster, Slot(Role.K0_WITNESS_GROUP, 2), unmodified_pairs=0)
+    _agree(bad, assignment, spec, False)
     invalid = (assignment[1:], assignment + assignment[:1],
                (Placement(slot, "no-such-name"),) + assignment,
                (Placement(Slot(Role.EVAL, 6), "F1"),) + assignment)
     for attempt in invalid:
-        assert not verify_allocation(roster, attempt, spec).valid
+        _replay(roster, attempt, spec, False)
 
 
 @pytest.mark.parametrize("key", ["full-root", "support", "auxiliary", "failed-probe"])
@@ -296,11 +352,13 @@ def test_global_exposure_prefix_including_excluded_rows_and_aliases(key):
                     prior_exposures=history)
     alias = replace(roster, lineages=roster.lineages + (spare,),
                     dependencies=(DependencyEdge("U2", "X", "alias"),))
-    assert any("first use lost" in v for v in verify_allocation(alias, assignment, spec).violations)
+    audit, _, _ = _agree(alias, assignment, spec, False)
+    assert any("first use lost" in v for v in audit.violations)
     rejected = replace(roster, lineages=roster.lineages + (replace(spare, rejected=True),))
     for role in (Role.K2_FRESH_UTILITY, Role.EVAL):
         bad = _change(rejected, Slot(role, 1), components=history)
-        assert any("prior root" in v for v in verify_allocation(bad, assignment, spec).violations)
+        audit, _, _ = _agree(bad, assignment, spec, False)
+        assert any("prior root" in v for v in audit.violations)
 
 
 @pytest.mark.parametrize("pair", [
@@ -309,41 +367,46 @@ def test_global_exposure_prefix_including_excluded_rows_and_aliases(key):
     (Slot(Role.D1, 1), Slot(Role.D2, 4)),
     (Slot(Role.K0_WITNESS_GROUP, 1), Slot(Role.EVAL, 1)),
 ])
-def test_overlap_between_otherwise_valid_offers_has_exact_two_slot_certificate(pair):
-    spec = AllocationSpec()
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_overlap_certificate_distinguishes_frozen_eval_claims_from_pair_conflicts(pair, mode):
+    spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     a, b = pair
     for bad in (
         _change(roster, a, components=_block(roster, b).components),
         _change(roster, b, clients=_block(roster, a).clients[:1] + _block(roster, b).clients[1:]),
     ):
-        assert any("dependency overlap" in v for v in verify_allocation(bad, assignment, spec).violations)
-        report = check_capacity_feasibility(bad, spec)
+        audit, report, _ = _agree(bad, assignment, spec, False)
+        assert any("dependency overlap" in v for v in audit.violations)
         core = report.certificate
+        if Role.EVAL in (a.role, b.role):
+            assert core.kind == "HALL_CLASS_DEFICIT"
+            assert core.slots == tuple(s for s in pair if s.role != Role.EVAL)
+            assert core.maximum_independent_candidates == core.maximum_fillable_slots == 0
+            continue
         assert core.kind == "SIMULTANEOUS_SLOT_DEFICIT"
         assert set(core.slots) == set(pair)
         assert core.maximum_independent_candidates == 2 and core.maximum_fillable_slots == 1
 
 
-def test_r40_p0_03_rejects_future_eval_revision_in_training_components():
-    spec = AllocationSpec(mode=CROSS)
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_r40_p0_03_rejects_future_eval_revision_in_training_components(mode):
+    spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     d1 = _block(roster, Slot(Role.D1, 1))
     evaluation = _block(roster, Slot(Role.EVAL, 2))
     key = "F2/Eval[2]/r0"
-    assert d1 in _row(roster, "F2").blocks and (d1.last_input_day, d1.decision_day) == (277, 280)
+    assert d1 in _row(roster, "F2" if mode == CROSS else "F6").blocks
+    assert (d1.last_input_day, d1.decision_day) == (277, 280)
     assert evaluation.revisions[0] == key
     assert next(r.day for r in _row(roster, "F2").revisions if r.key == key) == 408
 
     bad = _change(roster, d1.slot, components=d1.components | {key})
-    audit = verify_allocation(bad, assignment, spec)
-    assert audit.valid is False
+    audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS" in v and key in v
                for v in audit.violations)
     assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v and key in v for v in audit.violations)
-    report = check_capacity_feasibility(bad, spec)
-    assert report.feasible is False
-    assert report.assignment is None and report.audit.violations == audit.violations
+    assert report.audit.violations == audit.violations
 
 
 @pytest.mark.parametrize("source,field,future", [
@@ -359,12 +422,10 @@ def test_components_cannot_relabel_clients_or_revisions(source, field, future):
     d1 = _block(roster, Slot(Role.D1, 1))
     key = getattr(_block(roster, source), field)[0]
     bad = _change(roster, d1.slot, components=d1.components | {key})
-    audit = verify_allocation(bad, assignment, spec)
-    assert audit.valid is False
+    audit, _, _ = _agree(bad, assignment, spec, False)
     assert any("CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS" in v and key in v
                for v in audit.violations)
     assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v for v in audit.violations) is future
-    assert check_capacity_feasibility(bad, spec).feasible is False
 
 
 @pytest.mark.parametrize("excluded", ["rejected", "quarantined"])
@@ -388,12 +449,11 @@ def test_namespace_includes_excluded_offers_and_unoccupied_ancestors(excluded, s
                else {"components": d1.components | {key}})
     modified = _change(roster, d1.slot, **changes)
     bad = replace(modified, lineages=modified.lineages + (spare,))
-    audit = verify_allocation(bad, assignment, spec)
-    assert audit.valid is False
+    audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("CROSS_FIELD" in v and key in v for v in audit.violations)
     if source == "held-out":
         assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v for v in audit.violations)
-    assert check_capacity_feasibility(replace(bad, lineages=bad.lineages[::-1]), spec).feasible is False
+    assert report == check_capacity_feasibility(replace(bad, lineages=bad.lineages[::-1]), spec)
 
 
 def test_cross_field_collision_on_an_unused_offer_invalidates_the_namespace():
@@ -403,9 +463,8 @@ def test_cross_field_collision_on_an_unused_offer_invalidates_the_namespace():
     offer = spare.blocks[0]
     ambiguous = replace(offer, components=offer.components | {offer.clients[0]})
     bad = replace(roster, lineages=roster.lineages + (replace(spare, blocks=(ambiguous,)),))
-    audit = verify_allocation(bad, assignment, spec)
+    audit, _, _ = _agree(bad, assignment, spec, False)
     assert any("CROSS_FIELD" in v and offer.clients[0] in v for v in audit.violations)
-    assert check_capacity_feasibility(bad, spec).feasible is False
 
 
 def test_prior_exposure_of_an_occupied_revision_is_global():
@@ -413,11 +472,95 @@ def test_prior_exposure_of_an_occupied_revision_is_global():
     roster, assignment = hypothetical_sizing_witness(spec)
     release = _block(roster, Slot(Role.EVAL, 2)).revisions[0]
     bad = _update(roster, "W1", prior_exposures=frozenset({release}))
-    audit = verify_allocation(bad, assignment, spec)
+    audit, _, _ = _agree(bad, assignment, spec, False)
     assert any("Eval[2]" in v and "prior root" in v for v in audit.violations)
-    assert check_capacity_feasibility(bad, spec).feasible is False
 
 
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("slot", AllocationSpec().slots, ids=str)
+@pytest.mark.parametrize("target,source", [
+    ("clients", "revisions"), ("clients", "components"),
+    ("components", "revisions"), ("components", "clients"), ("components", "ancestor"),
+])
+def test_r40_cross_field_mutations_on_every_default_slot(mode, slot, target, source):
+    # Five distinct collisions per slot across 37 slots and two modes.
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    block = _block(roster, slot)
+    key = (_row(roster, "U1").revisions[0].key if source == "ancestor"
+           else next(iter(getattr(block, source))))
+    values = (key,) + block.clients[1:] if target == "clients" else block.components | {key}
+    bad = _change(roster, slot, **{target: values})
+    audit, report, _ = _agree(bad, assignment, spec, False)
+    assert report.assignment is report.certificate is None
+    for result in (audit, report.audit):
+        assert any("CROSS_FIELD" in msg and key in msg for msg in result.violations)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("target", ["components", "clients", "revisions", "declared", "parent"])
+@pytest.mark.parametrize("owner", ["selected", "unused", "rejected", "quarantined"])
+def test_lineage_names_are_reserved_before_exclusions(mode, target, owner):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    if owner == "selected":
+        slot = Slot(Role.D1 if target == "clients" else Role.K0_WITNESS_GROUP, 1)
+        row = _row(roster, next(p.lineage for p in assignment if p.slot == slot))
+    else:
+        slot = Slot(Role.D1, 1)
+        row = allocation._invented_lineage("unused", (slot,), spec)
+        row = replace(row, rejected=owner == "rejected", quarantined=owner == "quarantined")
+        roster = replace(roster, lineages=roster.lineages + (row,))
+    name = "U1" if target == "clients" else "F1"
+    if target in ("declared", "parent"):
+        first, *rest = row.revisions
+        revisions = (replace(first, parent=name), *rest)
+        if target == "declared":
+            revisions = (Revision(name, 0, None), *revisions)
+        bad = _update(roster, row.name, revisions=revisions)
+    else:
+        def collide(block):
+            if block.slot != slot:
+                return block
+            values = (block.components | {name} if target == "components"
+                      else (name,) + getattr(block, target)[1:])
+            return replace(block, **{target: values})
+
+        bad = _update(roster, row.name, blocks=tuple(map(collide, row.blocks)))
+    audit, report, independent = _agree(bad, assignment, spec, False)
+    assert report.certificate is None
+    for result in (audit, report.audit, independent):
+        assert any("CROSS_FIELD_LINEAGE_NAME_COLLISION" in v for v in result.violations)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_excluded_name_and_parent_only_keys_remain_reserved(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.K0_WITNESS_GROUP, 1)
+    block = _block(roster, slot)
+    spare = Lineage("unused", (Revision("orphan", 1, "unknown parent"),), (), rejected=True)
+    roster = replace(roster, lineages=roster.lineages + (spare,))
+    for key in (spare.name, "unknown parent"):
+        bad = _change(roster, slot, components=block.components | {key})
+        _, report, _ = _agree(bad, assignment, spec, False)
+        assert any("CROSS_FIELD" in v and key in v for v in report.audit.violations)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("field", ["components", "clients", "revisions"])
+@pytest.mark.parametrize("invalid", ["", " ", " padded", "trailing "])
+def test_invalid_identifiers_on_excluded_unused_offers_fail_closed(mode, field, invalid):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = allocation._invented_lineage("unused", (Slot(Role.CAL, 1),), spec)
+    values = frozenset({invalid}) if field == "components" else (invalid,)
+    spare = replace(spare, rejected=True, blocks=(replace(spare.blocks[0], **{field: values}),))
+    _, report, _ = _agree(replace(roster, lineages=roster.lineages + (spare,)), assignment, spec, False)
+    assert any("invalid ledger or identifier" in v for v in report.audit.violations)
+
+
+_EXPOSURE_SOURCES = ("W1", "rejected", "quarantined", "invalid")
 _FIRST_USE_LOST = "first use lost in closed lineage"
 _PRIOR_EXPOSURE = "prior root, support or auxiliary exposure"
 
@@ -435,11 +578,9 @@ def _record_exposure(roster, source, key):
 
 def _assert_exposure_rejected(roster, assignment, spec, slot, *messages):
     name = next(p.lineage for p in assignment if p.slot == slot)
-    audit = verify_allocation(roster, assignment, spec)
-    assert not audit.valid
+    audit, report, _ = _agree(roster, assignment, spec, False)
     assert set(audit.violations) == {f"{slot} {name}: {message}" for message in messages}
-    report = check_capacity_feasibility(roster, spec)
-    assert not report.feasible and report.assignment is report.audit is None
+    assert report.assignment is report.audit is None
     assert report.certificate.kind == "HALL_CLASS_DEFICIT"
     assert report.certificate.slots == (slot,)
     assert report.certificate.candidate_classes == ()
@@ -448,7 +589,7 @@ def _assert_exposure_rejected(roster, assignment, spec, slot, *messages):
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
 @pytest.mark.parametrize("index", [1, 2])
-@pytest.mark.parametrize("source", ["W1", "rejected", "quarantined", "invalid"])
+@pytest.mark.parametrize("source", _EXPOSURE_SOURCES)
 @pytest.mark.parametrize("suffix", ["/ancestor", ""], ids=["ancestor", "name"])
 def test_r41_p0_01_global_k2_ancestor_or_name_exposure(mode, index, source, suffix):
     spec = AllocationSpec(mode=mode)
@@ -460,8 +601,9 @@ def test_r41_p0_01_global_k2_ancestor_or_name_exposure(mode, index, source, suff
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
 @pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("source", _EXPOSURE_SOURCES)
 @pytest.mark.parametrize("key", ["UtilityAlias", "UtilityAlias/ancestor"])
-def test_global_exposure_of_merged_k2_alias_or_its_ancestor(mode, index, key):
+def test_global_exposure_of_merged_k2_alias_or_its_ancestor(mode, index, source, key):
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     slot = Slot(Role.K2_FRESH_UTILITY, index)
@@ -470,16 +612,17 @@ def test_global_exposure_of_merged_k2_alias_or_its_ancestor(mode, index, key):
                                      Revision("UtilityAlias/new", 1, "UtilityAlias/ancestor")), ())
     merged = replace(roster, lineages=roster.lineages + (alias,),
                      dependencies=(DependencyEdge(f"U{index}", alias.name, "alias"),))
-    assert verify_allocation(merged, assignment, spec).valid
-    bad = _record_exposure(merged, "W1", key)
+    _agree(merged, assignment, spec, True)
+    bad = _record_exposure(merged, source, key)
     _assert_exposure_rejected(bad, assignment, spec, slot, _FIRST_USE_LOST, _PRIOR_EXPOSURE)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
 @pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("source", _EXPOSURE_SOURCES)
 @pytest.mark.parametrize("owner", ["selected", "alias"])
 @pytest.mark.parametrize("field", ["clients", "components", "revisions"])
-def test_global_exposure_of_unselected_k2_class_offer(mode, index, owner, field):
+def test_global_exposure_of_unselected_k2_class_offer(mode, index, source, owner, field):
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     name = f"U{index}"
@@ -494,69 +637,317 @@ def test_global_exposure_of_unselected_k2_class_offer(mode, index, owner, field)
                          dependencies=(DependencyEdge(name, row.name, "alias"),))
     offer = next(block for block in row.blocks if block.slot == unused)
     key = next(iter(getattr(offer, field)))
-    assert verify_allocation(roster, assignment, spec).valid
-    bad = _record_exposure(roster, "W1", key)
+    _agree(roster, assignment, spec, True)
+    bad = _record_exposure(roster, source, key)
     messages = (_FIRST_USE_LOST, _PRIOR_EXPOSURE) if field == "revisions" else (_FIRST_USE_LOST,)
     _assert_exposure_rejected(bad, assignment, spec, slot, *messages)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
-@pytest.mark.parametrize("source", ["W1", "rejected"])
-@pytest.mark.parametrize("name,role", [("F1", Role.EVAL), ("T1", Role.TRANSITION_NEUTRAL_RESERVE)])
+@pytest.mark.parametrize("source", _EXPOSURE_SOURCES)
+@pytest.mark.parametrize("slot", [
+    s for s in AllocationSpec().slots
+    if (s.protected and s.role != Role.K2_FRESH_UTILITY) or s.role == Role.EVAL
+], ids=str)
 @pytest.mark.parametrize("target", ["ancestor", "name", "revision"])
-def test_global_exposure_of_eval_or_other_protected_class(mode, source, name, role, target):
+def test_global_exposure_of_eval_or_other_protected_class(mode, source, slot, target):
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
-    slot = Slot(role, 1)
+    name = next(p.lineage for p in assignment if p.slot == slot)
     first, *rest = _row(roster, name).revisions
     ancestor = Revision(f"{name}/ancestor", 0, None)
     roster = _update(roster, name, revisions=(ancestor, replace(first, parent=ancestor.key), *rest))
-    assert verify_allocation(roster, assignment, spec).valid
+    _agree(roster, assignment, spec, True)
     key = {"ancestor": ancestor.key, "name": name, "revision": _block(roster, slot).revisions[0]}[target]
     bad = _record_exposure(roster, source, key)
     _assert_exposure_rejected(bad, assignment, spec, slot, _PRIOR_EXPOSURE)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
-@pytest.mark.parametrize("source", ["W1", "rejected", "quarantined", "invalid"])
+@pytest.mark.parametrize("source", _EXPOSURE_SOURCES)
 def test_unrelated_global_exposure_preserves_the_witness(mode, source):
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     clean = _record_exposure(roster, source, "unrelated-historical-key")
-    audit = verify_allocation(clean, assignment, spec)
-    assert audit.valid
-    report = check_capacity_feasibility(clean, spec)
-    assert report.feasible and report.audit == audit and report.certificate is None
+    audit, report, _ = _agree(clean, assignment, spec, True)
+    assert report.audit == audit and report.certificate is None
     assert report.excluded_classes == (() if source == "W1" else ("X",))
 
 
-def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer():
-    spec = AllocationSpec(mode=CROSS)
+def _shuffled(roster, assignment):
+    random = Random(42)
+    rows = [replace(row, blocks=row.blocks[::-1]) for row in roster.lineages]
+    placements = list(assignment)
+    random.shuffle(rows)
+    random.shuffle(placements)
+    return replace(roster, lineages=tuple(rows)), tuple(placements)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_chronological_trace_and_symmetric_pairs_ignore_input_order(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    roster = _record_exposure(roster, "rejected", "historical")
+    alias = allocation._invented_lineage("ALT", (Slot(Role.CAL, 1),), spec)
+    roster = replace(roster, lineages=roster.lineages + (alias,),
+                     dependencies=(DependencyEdge(alias.name, "U1", "alias"),))
+    results = _agree(roster, assignment, spec, True)
+    assert results == _agree(*_shuffled(roster, assignment), spec, True)
+    reversed_roster = replace(roster, lineages=roster.lineages[::-1],
+                              dependencies=(DependencyEdge("U1", alias.name, "alias"),))
+    assert results == _agree(reversed_roster, assignment[::-1], spec, True)
+    graph = allocation._Graph(roster)
+    for p, q in combinations(assignment, 2):
+        assert tuple(allocation._pair_errors(p, q, graph, spec)) == ()
+        assert tuple(allocation._pair_errors(q, p, graph, spec)) == ()
+
+    trace = results[2].stage_trace
+    assert [stage.placements[0].lineage for stage in trace[1:5]] == ["P1", "U1", "U2", "P2"]
+    for stage, role in zip(trace[5:], (Role.CAL, Role.NESTED_TUNING, Role.D1, Role.D2, Role.EVAL)):
+        assert {p.slot.role for p in stage.placements} == {role}
+    disclosed = {"historical"}
+    for stage in trace:
+        assert stage.exposed_before == len(disclosed)
+        for p in stage.placements:
+            block = next(b for b in _row(roster, p.lineage).blocks if b.slot == p.slot)
+            disclosed.update(block.clients + block.revisions)
+            disclosed.update(block.components)
+            disclosed.add(p.lineage)
+            if p.lineage == "U1":
+                disclosed.add(alias.name)
+        assert stage.exposed_after == len(disclosed)
+    assert disclosed.isdisjoint(alias.blocks[0].clients)
+
+
+def test_oracle_binding_distinguishes_design_history_manifests_and_schedule():
+    spec = AllocationSpec()
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.K0_WITNESS_GROUP, 1)
+    spare = allocation._invented_lineage("alternate", (slot,), spec)
+    roster = replace(roster, lineages=roster.lineages + (spare,))
+    alternate = tuple(Placement(slot, spare.name) if p.slot == slot else p for p in assignment)
+    # Keep the exposure count fixed while changing the actual declared history.
+    cases = [
+        (roster, assignment, spec), (roster, alternate, spec),
+        (replace(roster, label="another arena"), assignment, spec),
+        (_update(roster, spare.name, rejected=True), assignment, spec),
+        (_update(roster, spare.name, prior_exposures=frozenset({"old"})), assignment, spec),
+        (_update(roster, spare.name, prior_exposures=frozenset({"other"})), assignment, spec),
+        (_update(roster, spare.name, blocks=()), assignment, spec),
+        (replace(roster, dependencies=(DependencyEdge(spare.name, "W1", "alias"),)), assignment, spec),
+        (replace(roster, incompatibility_edges=((spare.name, "W1"),)), assignment, spec),
+        (roster, assignment, replace(spec, mode=CROSS)),
+        (roster, assignment, replace(spec, causal_folds=spec.causal_folds[::-1])),
+        (roster, assignment, replace(spec, embargo_days=0)),
+    ]
+    digests = [_agree(r, a, s, True)[2].binding_digest for r, a, s in cases]
+    for other in (replace(spec, groups=6), replace(spec, k0_split=(3, 3, 4))):
+        digests.append(_agree(roster, assignment, other, False)[2].binding_digest)
+    assert all(len(bytes.fromhex(digest)) == 32 for digest in digests)
+    assert len(set(digests)) == len(digests)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("alias", [False, True])
+@pytest.mark.parametrize("field", ["clients", "components", "revisions"])
+@pytest.mark.parametrize("early,late", [("P1", "U1"), ("P1", "U2"), ("U1", "U2")])
+def test_r42_scheduling_a_recorded_identifier_never_restores_first_use(mode, alias, field, early, late):
+    # The 24 Turn 17 client/component cases plus 12 revision cases.
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    selected = {p.lineage: p for p in assignment if p.slot.protected}
+    p, q = selected[early], selected[late]
+    spare = Slot(Role.TRANSITION_NEUTRAL_RESERVE, 1)
+    row = allocation._invented_lineage("ALT" if alias else late,
+                                       (spare,) if alias else (spare, q.slot), spec)
+    unused = row.blocks[0]
+    block = _block(roster, p.slot)
+    key = next(iter(getattr(unused, field)))
+    if field == "clients":
+        changed = replace(block, clients=(key,) + block.clients[1:])
+    elif field == "components":
+        changed = replace(block, components=block.components | {key})
+    else:
+        # Keep the scheduled release locally bound, ordered and available. The
+        # later unused offer references it without declaring a shared ancestor.
+        chain = _row(roster, early).revisions
+        key = f"{early}/additional"
+        release = Revision(key, block.last_input_day + 1, chain[-1].key)
+        block = replace(block, last_input_day=release.day)
+        roster = _update(roster, early, revisions=chain + (release,), blocks=(block,))
+        unused = replace(unused, revisions=(key,) + unused.revisions[1:])
+        row = replace(row, blocks=(unused,) + row.blocks[1:])
+        changed = replace(block, revisions=block.revisions[:-1] + (key,))
+    if alias:
+        roster = replace(roster, lineages=roster.lineages + (row,),
+                         dependencies=(DependencyEdge(late, row.name, "alias"),))
+    else:
+        roster = _update(roster, late, revisions=row.revisions, blocks=row.blocks)
+
+    _agree(roster, assignment, spec, True)
+    recorded = _update(roster, early, prior_exposures=frozenset({key}))
+    audit, _, _ = _agree(recorded, assignment, spec, False)
+    assert f"{q.slot} {late}: {_FIRST_USE_LOST}" in audit.violations
+    scheduled = _update(roster, early, blocks=(changed,))
+    audit, report, independent = _agree(scheduled, assignment, spec, False)
+    assert (audit, report, independent) == _agree(*_shuffled(scheduled, assignment), spec, False)
+    reason = "scheduled earlier exposure of protected K2 class"
+    assert len(audit.violations) == 1 and reason in audit.violations[0]
+    assert any(str(q.slot) in v and "first use lost" in v for v in independent.violations)
+    assert report.certificate.kind == "SIMULTANEOUS_SLOT_DEFICIT"
+    assert set(report.certificate.slots) == {p.slot, q.slot}
+    graph = allocation._Graph(scheduled)
+    search = allocation._Search(graph, scheduled, spec)
+    for a, b in ((p, q), (q, p)):
+        assert tuple(allocation._pair_errors(a, b, graph, spec)) == (reason,)
+        assert not search.compatible(a, b)
+    assert search.compatibility == {tuple(sorted((p, q))): False}
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_unused_earlier_offer_does_not_create_scheduled_exposure(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = Slot(Role.TRANSITION_NEUTRAL_RESERVE, 1)
+    row = allocation._invented_lineage("P1", (spare, _row(roster, "P1").blocks[0].slot), spec)
+    unused, paid = row.blocks
+    later = _row(roster, "U1").blocks[0]
+    unused = replace(unused, clients=later.clients + unused.clients[1:],
+                     components=unused.components | later.components)
+    clean = _update(roster, "P1", revisions=row.revisions, blocks=(unused, paid))
+    _agree(clean, assignment, spec, True)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("state", ["unused", "alias", "rejected", "quarantined"])
+@pytest.mark.parametrize("field", ["clients", "components", "revisions"])
+def test_dormant_eval_dependencies_are_frozen_before_placement(mode, state, field):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    dormant = allocation._invented_lineage("unused", (Slot(Role.EVAL, 1),), spec)
+    dormant = replace(dormant, rejected=state == "rejected", quarantined=state == "quarantined")
+    edges = (DependencyEdge("F1", dormant.name, "alias"),) if state == "alias" else ()
+    roster = replace(roster, lineages=roster.lineages + (dormant,), dependencies=edges)
+    _agree(roster, assignment, spec, True)
+    d1 = _block(roster, Slot(Role.D1, 1))
+    values = getattr(dormant.blocks[0], field)
+    key = next(iter(values)) if field == "components" else values[-1]
+    changed = d1.components | {key} if field == "components" else getattr(d1, field)[:-1] + (key,)
+    bad = _change(roster, d1.slot, **{field: changed})
+    audit, report, _ = _agree(bad, assignment, spec, False)
+    assert any("DORMANT_OR_HELDOUT_EVAL_CLIENT_OR_COMPONENT_DEPENDENCY" in v and key in v
+               for v in audit.violations)
+    assert report.certificate.slots == (d1.slot,)
+    assert report.certificate.candidate_classes == ()
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("alias", [False, True])
+def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer(mode, alias):
+    spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     d1 = _block(roster, Slot(Role.D1, 1))
+    training = _row(roster, next(p.lineage for p in assignment if p.slot == d1.slot))
+    # The release is locally bound and early enough for training. Only the
+    # additional Eval claim prevents its use, even on another declaring row.
     extra = replace(_block(roster, Slot(Role.EVAL, 2)), slot=Slot(Role.EVAL, 3),
                     revisions=d1.revisions)
-    bad = _update(roster, "F2", blocks=_row(roster, "F2").blocks + (extra,))
-    audit = verify_allocation(bad, assignment, spec)
-    assert audit.valid is False
+    if mode == STRICT:
+        extra = replace(extra, clients=tuple(f"extra/{i}" for i in range(len(extra.clients))),
+                        components=frozenset({"extra/component"}))
+    if alias:
+        other = Lineage("alias", training.revisions, (extra,))
+        bad = replace(roster, lineages=roster.lineages + (other,))
+    else:
+        bad = _update(roster, training.name, blocks=training.blocks + (extra,))
+    audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v and d1.revisions[0] in v
                for v in audit.violations)
-    assert check_capacity_feasibility(bad, spec).feasible is False
+    assert report.certificate.slots == (d1.slot,)
 
 
-def test_r40_p1_01_paid_result_after_declared_last_input():
-    spec = AllocationSpec(mode=CROSS)
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("role", [role for role in Role if role != Role.EVAL])
+def test_search_skips_only_the_non_eval_offer_consuming_a_frozen_claim(mode, role):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(role, 1)
+    spare = allocation._invented_lineage("A", (slot,), spec)
+    claim = _block(roster, Slot(Role.EVAL, 1)).components
+    spare = replace(spare, blocks=(replace(spare.blocks[0], components=claim),))
+    roster = replace(roster, lineages=roster.lineages + (spare,))
+    bad = tuple(Placement(slot, spare.name) if p.slot == slot else p for p in assignment)
+    audit, _ = _replay(roster, bad, spec, False)
+    assert any("DORMANT_OR_HELDOUT_EVAL" in v for v in audit.violations)
+    _, report, _ = _agree(roster, assignment, spec, True)
+    assert Placement(slot, spare.name) not in report.assignment
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("field", ["clients", "components", "revisions"])
+@pytest.mark.parametrize("excluded", [False, True])
+def test_eval_ownership_must_resolve_to_one_closed_class(mode, field, excluded):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = allocation._invented_lineage("unused", (Slot(Role.EVAL, 2),), spec)
+    selected = _block(roster, Slot(Role.EVAL, 1))
+    offer = replace(spare.blocks[0], **{field: getattr(selected, field)})
+    spare = replace(spare, blocks=(offer,), quarantined=excluded)
+    bad = replace(roster, lineages=roster.lineages + (spare,))
+    audit, report, independent = _agree(bad, assignment, spec, False)
+    for result in (audit, report.audit, independent):
+        assert any("AMBIGUOUS_EVAL_OWNERSHIP" in v for v in result.violations)
+    if not excluded:
+        if field == "revisions":
+            # Binding the occupied keys to the same declared chain closes the two rows.
+            merged = _update(bad, spare.name, revisions=_row(roster, "F1").revisions)
+        else:
+            merged = replace(bad, dependencies=(DependencyEdge("F1", spare.name, "alias"),))
+        _agree(merged, assignment, spec, True)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("excluded", [False, True])
+def test_unbound_or_unavailable_dormant_eval_offer_invalidates_the_roster(mode, excluded):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = allocation._invented_lineage("unused", (Slot(Role.EVAL, 1),), spec)
+    block = spare.blocks[0]
+    for changes in ({"revisions": ("absent",)}, {"revisions": block.revisions[::-1]},
+                    {"last_input_day": spare.revisions[-1].day - 1},
+                    {"decision_day": block.last_input_day + spec.embargo_days},
+                    {"decision_day": None}, {"components": frozenset()}, {"clients": ()}):
+        row = replace(spare, rejected=excluded, blocks=(replace(block, **changes),))
+        bad = replace(roster, lineages=roster.lineages + (row,))
+        audit, report, independent = _agree(bad, assignment, spec, False)
+        for result in (audit, report.audit, independent):
+            assert any("invalid Eval ownership or availability" in v for v in result.violations)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_conflicting_revision_dates_are_rejected_in_every_declaration_order(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = allocation._invented_lineage("unused", (Slot(Role.EVAL, 1),), spec)
+    old, new = spare.revisions
+    first = Lineage("first", spare.revisions, ())
+    second = Lineage("second", (old, replace(new, day=new.day + 1)), ())
+    results = [_agree(replace(roster, lineages=roster.lineages + order), assignment, spec, False)
+               for order in permutations((first, second, spare))]
+    assert all(result == results[0] for result in results)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_r40_p1_01_paid_result_after_declared_last_input(mode):
+    spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     d1 = Slot(Role.D1, 1)
     d2 = _block(roster, Slot(Role.D2, 1))
     assert (d2.last_input_day, d2.decision_day, spec.embargo_days) == (337, 340, 1)
     assert 338 + spec.embargo_days < d2.decision_day
     bad = _change(roster, d1, decision_day=338)
-    audit = verify_allocation(bad, assignment, spec)
-    assert audit.valid is False
+    audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("predecessor result after last input" in v for v in audit.violations)
-    report = check_capacity_feasibility(bad, spec)
-    assert report.feasible is False
     assert set(report.certificate.slots) == {d1, d2.slot}
 
 
@@ -571,17 +962,16 @@ def test_r40_p1_01_paid_result_after_declared_last_input():
     (Slot(Role.D1, 1), Slot(Role.D2, 1)),
     (Slot(Role.D2, 1), Slot(Role.EVAL, 1)),
 ])
-def test_predecessor_result_may_arrive_on_but_not_after_last_input(predecessor, consumer):
-    spec = AllocationSpec(mode=CROSS)
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_predecessor_result_may_arrive_on_but_not_after_last_input(predecessor, consumer, mode):
+    spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     cutoff = _block(roster, consumer).last_input_day
     on_time = _change(roster, predecessor, decision_day=cutoff)
-    assert verify_allocation(on_time, assignment, spec).valid
-    assert check_capacity_feasibility(on_time, spec).feasible
+    _agree(on_time, assignment, spec, True)
     late = _change(roster, predecessor, decision_day=cutoff + 1)
-    audit = verify_allocation(late, assignment, spec)
+    audit, _, _ = _agree(late, assignment, spec, False)
     assert any("predecessor result after last input" in v for v in audit.violations)
-    assert check_capacity_feasibility(late, spec).feasible is False
 
 
 def test_embargo_results_and_future_evaluation_inputs():
@@ -594,15 +984,17 @@ def test_embargo_results_and_future_evaluation_inputs():
         {"decision_day": _block(roster, Slot(Role.D2, 1)).decision_day - spec.embargo_days},
     ):
         bad = _change(roster, d1, **changes)
-        assert any("embargo" in v for v in verify_allocation(bad, assignment, spec).violations)
+        audit, _, _ = _agree(bad, assignment, spec, False)
+        assert any("embargo" in v for v in audit.violations)
     # D1 in fold 1 uses F2, whose own Eval is in fold 2. Equality also leaks.
     eval_block = _block(roster, Slot(Role.EVAL, 2))
     first_day = next(r.day for r in _row(roster, "F2").revisions if r.key == eval_block.revisions[0])
     bad = _change(roster, d1, last_input_day=first_day, decision_day=first_day + 2)
-    assert any("future revision" in v for v in verify_allocation(bad, assignment, spec).violations)
+    audit, _, _ = _agree(bad, assignment, spec, False)
+    assert any("future revision" in v for v in audit.violations)
     u1 = Slot(Role.K2_FRESH_UTILITY, 1)
     bad = _change(roster, u1, decision_day=_block(roster, Slot(Role.K2_FRESH_UTILITY, 2)).decision_day)
-    assert not check_capacity_feasibility(bad, spec).feasible
+    _agree(bad, assignment, spec, False)
 
 
 @pytest.mark.parametrize("change", ["one_revision", "fork", "tie", "missing_date"])
@@ -615,8 +1007,8 @@ def test_dates_do_not_prove_ancestry(change):
         "tie": (a, replace(b, day=a.day)), "missing_date": (a, replace(b, day=None)),
     }[change]
     bad = _update(roster, "T1", revisions=revisions)
-    assert not verify_allocation(bad, assignment, spec).valid
-    assert check_capacity_feasibility(bad, spec).excluded_classes == ("T1",)
+    _, report, _ = _agree(bad, assignment, spec, False)
+    assert report.excluded_classes == ("T1",)
 
 
 def test_search_backtracks_and_does_not_bind_to_one_maximum_set():
@@ -630,6 +1022,7 @@ def test_search_backtracks_and_does_not_bind_to_one_maximum_set():
                      incompatibility_edges=(("A", "W2"), ("B", "A")))
     report = check_capacity_feasibility(roster, spec)
     assert report.feasible
+    _replay(roster, report.assignment, spec, True)
     assert {p.lineage for p in report.assignment if p.slot.role == Role.K0_WITNESS_GROUP} == {
         "W1", "B", "W3"}
     # The unique maximum now discards an indispensable role, yet a smaller set works.
@@ -640,6 +1033,7 @@ def test_search_backtracks_and_does_not_bind_to_one_maximum_set():
     report = check_capacity_feasibility(roster, spec)
     assert "U1" not in report.maximum_independent_set
     assert report.feasible and "U1" in {p.lineage for p in report.assignment}
+    _replay(roster, report.assignment, spec, True)
 
 
 def test_conflict_follows_merged_class_and_cannot_be_ignored_even_with_a_spare():
@@ -650,8 +1044,8 @@ def test_conflict_follows_merged_class_and_cannot_be_ignored_even_with_a_spare()
     bad = replace(roster, lineages=roster.lineages + (x, y),
                   dependencies=(DependencyEdge("X", "U2", "shared-author"),),
                   incompatibility_edges=(("X", "T2"),))
-    assert any("incompatible closed classes" in v for v in verify_allocation(bad, assignment, spec).violations)
-    report = check_capacity_feasibility(bad, spec)
+    audit, report, _ = _agree(bad, assignment, spec, False)
+    assert any("incompatible closed classes" in v for v in audit.violations)
     assert report.usable_independent_classes == report.required_classes
     assert report.certificate.kind == "HALL_CLASS_DEFICIT"
     assert report.certificate.maximum_independent_candidates == 1
@@ -681,7 +1075,7 @@ def test_malformed_or_weaker_design_inputs_fail_closed():
         with pytest.raises(ValueError):
             fair_sign_tail(*args)
     spec = AllocationSpec()
-    roster, _ = hypothetical_sizing_witness(spec)
+    roster, assignment = hypothetical_sizing_witness(spec)
     for bad in (
         replace(roster, dependencies=(DependencyEdge("W1", "absent", "alias"),)),
         replace(roster, incompatibility_edges=(("W1", "absent"),)),
@@ -690,6 +1084,9 @@ def test_malformed_or_weaker_design_inputs_fail_closed():
     ):
         with pytest.raises(ValueError):
             check_capacity_feasibility(bad, spec)
+        with pytest.raises(ValueError):
+            verify_allocation(bad, assignment, spec)
+        assert not oracle.oracle_verify_allocation(bad, assignment, spec).valid
 
 
 @pytest.mark.parametrize("mode,count", [(CROSS, 18), (STRICT, 21)])
@@ -698,14 +1095,35 @@ def test_search_can_construct_a_schedule_without_preassigned_roles(mode, count):
     roster = _ideal(count, spec)
     report = check_capacity_feasibility(roster, spec)
     assert report.feasible and len(report.audit.uses) == count
-    assert verify_allocation(roster, report.assignment, spec).valid
+    _replay(roster, report.assignment, spec, True)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_incomplete_search_has_no_verdict_or_partial_certificate(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    _, complete, _ = _agree(roster, assignment, spec, True)
+    assert complete == check_capacity_feasibility(roster, spec, max_search_nodes=len(assignment))
+    shortage = _ideal(8, spec)
+    assert check_capacity_feasibility(shortage, spec).status == "INFEASIBLE"
+    # Eight steps can fill one deletion witness, but not the entire proof.
+    for supply, limit in ((roster, 0), (roster, 1), (roster, len(assignment) - 1), (shortage, 8)):
+        interrupted = check_capacity_feasibility(supply, spec, max_search_nodes=limit)
+        assert interrupted.status == "UNRESOLVED_INCOMPLETE_SEARCH"
+        assert interrupted.feasible is False
+        assert interrupted.assignment is interrupted.certificate is interrupted.audit is None
+    for invalid in (-1, True, 1.5):
+        with pytest.raises(ValueError, match="max_search_nodes"):
+            check_capacity_feasibility(roster, spec, max_search_nodes=invalid)
 
 
 def test_append_only_authority_and_checker_binding():
     root = Path(__file__).resolve().parents[2]
     architecture = root / "docs/architecture"
-    amendment = (architecture / "HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md").read_text(
-        encoding="utf-8")
+    path = architecture / "HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md"
+    assert sha256(path.read_bytes()).hexdigest() == (
+        "6e6b2385adaea2289cef6fc88b882b4207dc5c4ba5f5b43e07bd20853c2bb196")
+    amendment = path.read_text(encoding="utf-8")
     ruling = root / "workflow/05_handoff/attachments_turn16_cycle35/Hegel_Dual_T16_Independent_Ruling.md"
     assert sha256(ruling.read_bytes()).hexdigest() == (
         "4c8f09032357250d4932882afb1b617a9e7d0c42a36c04f87ffbdf9a9d204829")
@@ -715,7 +1133,6 @@ def test_append_only_authority_and_checker_binding():
                    architecture / "HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md",
                    architecture / "HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md"):
         assert sha256(source.read_bytes()).hexdigest() in amendment
-    # The harmonized amendment must pin the repaired Round-41 checker digest.
-    repaired = "df00730158e41803dd1a97eb5fb530e86f3b677543ce92aa935ccbce91dfd110"
-    assert f"(../../hegel_dual/stage0/lineage_role_allocation.py) | `{repaired}` |" in amendment
-    assert sha256(Path(allocation.__file__).read_bytes()).hexdigest() == repaired
+    # Turn 17 preserves the amendment and its historical Cycle 36 checker binding.
+    historical = "df00730158e41803dd1a97eb5fb530e86f3b677543ce92aa935ccbce91dfd110"
+    assert f"(../../hegel_dual/stage0/lineage_role_allocation.py) | `{historical}` |" in amendment

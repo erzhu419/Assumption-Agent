@@ -1,0 +1,1115 @@
+"""Offline qualification of the structured A-1 inventory using invented inputs."""
+
+import ast
+from dataclasses import FrozenInstanceError
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import urllib.error
+import urllib.request
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from hegel_dual.stage0 import arena_a1_json_metadata_custodian as c
+
+
+@pytest.fixture(autouse=True)
+def deny_transport(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Unexpected network or opener access during offline qualification")
+
+    for name in ("socket", "getaddrinfo", "create_connection"):
+        monkeypatch.setattr(socket, name, forbidden)
+    monkeypatch.setattr(urllib.request, "build_opener", forbidden)
+
+
+def test_import_and_attribute_isolation():
+    forbidden = {
+        "arena_a1_metadata_inventory", "HTMLParser", "html", "markdown_it",
+        "RIGHTS_RESTRICTION", "NORMATIVE_SAFETY_CLAUSE", "CONFIGURATION_SCOPE",
+    }
+    for node in ast.walk(ast.parse(Path(c.__file__).read_bytes())):
+        if isinstance(node, ast.ImportFrom):
+            assert forbidden.isdisjoint((node.module or "").split("."))
+        elif isinstance(node, ast.alias):
+            assert forbidden.isdisjoint(node.name.split("."))
+            assert node.asname not in forbidden
+        elif isinstance(node, ast.Attribute):
+            assert node.attr not in forbidden
+        elif isinstance(node, ast.Name):
+            assert node.id not in forbidden
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            assert forbidden.isdisjoint(node.value.split("."))
+
+
+def roster_payload(size=24):
+    return {"nominees": [
+        {"slot": f"N{i:02}", "nominee_id": f"TEST_{i:02}",
+         "repo_slug": f"invented{i:02}/control-{i:02}", "expected_repo_id": None,
+         "inclusion_reason_code": "CONTROL_PROGRAM"}
+        for i in range(1, size + 1)
+    ]}
+
+
+def parse_roster(payload):
+    return c.ProspectiveRoster.from_json(c.canonical_json(payload))
+
+
+@pytest.mark.parametrize("size", [24, 32])
+def test_frozen_roster_and_defaults(size):
+    payload = roster_payload(size)
+    roster = parse_roster(payload)
+    assert [n.slot for n in roster.nominees] == [n["slot"] for n in payload["nominees"]]
+    assert roster.max_release_pages == 2 and roster.releases_per_page == 20
+    assert roster.max_total_requests == size * 4
+    assert roster.max_bytes_per_endpoint == 512 * 1024 and roster.max_wall_seconds == 180.0
+    with pytest.raises(FrozenInstanceError):
+        roster.nominees[0].slot = "N19"
+    with pytest.raises(FrozenInstanceError):
+        roster.max_release_pages = 1
+    payload["nominees"].reverse()
+    assert parse_roster(payload).roster_sha256 != roster.roster_sha256
+
+
+@pytest.mark.parametrize("size", [0, 23, 33])
+def test_roster_size_rejected(size):
+    with pytest.raises(ValueError):
+        parse_roster(roster_payload(size))
+
+
+@pytest.mark.parametrize("key", ["slot", "nominee_id", "repo_slug", "expected_repo_id"])
+def test_repeated_identity_rejected(key):
+    payload = roster_payload()
+    first, second = payload["nominees"][:2]
+    first["expected_repo_id"] = 1
+    second[key] = first[key].swapcase() if key in {"nominee_id", "repo_slug"} else first[key]
+    with pytest.raises(ValueError):
+        parse_roster(payload)
+
+
+@pytest.mark.parametrize("key,archived", [
+    ("repo_slug", ("PX4/PX4-Autopilot", "commaai/openpilot", "ros-navigation/navigation2",
+                   "JMRI/JMRI", "LinuxCNC/linuxcnc", "esphome/esphome", "foxBMS/foxbms-2",
+                   "EVerest/EVerest")),
+    ("nominee_id", ("PX4_AUTOPILOT", "OPENPILOT", "NAVIGATION2", "JMRI", "LINUXCNC",
+                    "ESPHOME", "FOXBMS_2", "EVEREST")),
+])
+def test_originals_excluded_even_with_case_changes(key, archived):
+    payload = roster_payload()
+    for original in archived:
+        for spelling in (original, original.swapcase()):
+            payload["nominees"][0][key] = spelling
+            with pytest.raises(ValueError):
+                parse_roster(payload)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("slot", "N00"), ("slot", "N1"), ("slot", "N33"), ("slot", "N01\n"),
+    ("nominee_id", ""), ("repo_slug", "org/.."), ("repo_slug", "org/a%2Fb"),
+    ("repo_slug", "org/repo?query"), ("repo_slug", "org/repo/extra"),
+    ("expected_repo_id", 0), ("expected_repo_id", True), ("expected_repo_id", 1.0),
+    ("inclusion_reason_code", "arbitrary text"), ("extra", "FIELD"),
+])
+def test_invalid_nominee_field(key, value):
+    payload = roster_payload()
+    payload["nominees"][0][key] = value
+    with pytest.raises(ValueError):
+        parse_roster(payload)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("max_release_pages", 0), ("max_release_pages", 6), ("max_release_pages", True),
+    ("releases_per_page", 0), ("releases_per_page", 51), ("releases_per_page", 2.0),
+    ("max_bytes_per_endpoint", 0), ("max_bytes_per_endpoint", 524289),
+    ("max_total_requests", 95), ("max_total_requests", 97), ("max_total_requests", 96.0),
+    ("max_wall_seconds", 0.0), ("max_wall_seconds", 300.1), ("max_wall_seconds", True),
+    ("roster_sha256", "a" * 64), ("unapproved", "FIELD"),
+])
+def test_invalid_roster_policy(key, value):
+    with pytest.raises(ValueError):
+        parse_roster({**roster_payload(), key: value})
+
+
+def test_noncanonical_roster_encoding():
+    with pytest.raises(ValueError):
+        c.ProspectiveRoster.from_json(json.dumps(roster_payload(), indent=2).encode())
+
+
+def repo(repo_id=1):
+    return {"id": repo_id, "fork": False, "parent": None, "created_at": "2020-02-29T12:00:00Z",
+            "default_branch": "private-branch-name", "archived": False, "disabled": False,
+            "license": {"spdx_id": "MIT"}}
+
+
+def release(release_id=1):
+    return {"id": release_id, "published_at": "2024-10-12T06:05:04Z",
+            "draft": False, "prerelease": False, "tag_name": f"opaque-tag-{release_id}",
+            "target_commitish": "opaque-target"}
+
+
+def project(kind, payload):
+    return c._project_json(kind, c.canonical_json(payload))
+
+
+def test_opaque_fields_and_utc_dates():
+    source = repo(2**63 - 1) | {"fork": True, "parent": {"id": 12}}
+    row = project("repo", source)
+    assert row["repo_id_sha256"] == sha256(str(source["id"]).encode()).hexdigest()
+    assert row["parent_repo_id_sha256"] == sha256(b"12").hexdigest()
+    assert row["created_at"] == "2020-02-29" and row["default_branch_present"] is True
+    assert row["spdx_id"] == "MIT"
+    assert not {"id", "parent", "default_branch"} & row.keys()
+    assert b"private-branch-name" not in c.canonical_json(row)
+    item = release() | {"tag_name": "v2/opaque-\u03b1"}
+    [observed] = project("releases", [item])
+    assert observed["published_at"] == "2024-10-12"
+    for key in ("tag_name", "target_commitish"):
+        assert observed[key + "_sha256"] == sha256(item[key].encode()).hexdigest()
+        assert key not in observed
+    assert project("releases", [release() | {"published_at": None}])[0]["published_at"] is None
+
+
+@pytest.mark.parametrize("kind", ["repo", "license"])
+def test_unknown_spdx_never_exports_custom_text(kind):
+    payload = repo() if kind == "repo" else {}
+    payload["license"] = {"spdx_id": "Custom-Proprietary-License"}
+    row = project(kind, payload)
+    assert row["spdx_id"] == "UNKNOWN"
+    assert b"Custom-Proprietary-License" not in c.canonical_json(row)
+
+
+@pytest.mark.parametrize("patch", [
+    {"fork": True, "parent": None}, {"fork": False, "parent": {"id": 5}},
+    {"fork": True, "parent": {"id": False}}, {"fork": True, "parent": {}},
+    {"fork": 0}, {"archived": 1}, {"disabled": "false"}, {"default_branch": ""},
+    {"created_at": "2023-02-29T00:00:00Z"}, {"created_at": "2024-01-01T00:00:00+00:00"},
+    {"id": True}, {"id": 0}, {"id": 2**63}, {"id": 2.0}, {"id": "2"},
+])
+def test_repo_ambiguities(patch):
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        project("repo", repo() | patch)
+
+
+@pytest.mark.parametrize("patch", [
+    {"id": False}, {"id": 2**63}, {"id": -1}, {"draft": 0}, {"prerelease": None},
+    {"tag_name": ""}, {"tag_name": 1}, {"target_commitish": ""}, {"target_commitish": False},
+    {"published_at": "2024-01-01"}, {"published_at": "2024-10-12T06:05:60Z"},
+])
+def test_invalid_release_fields(patch):
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        project("releases", [release() | patch])
+
+
+@pytest.mark.parametrize("extra", [
+    b'"fork":false', br'"\u0066ork":true', br'"extra":{"a":1,"\u0061":2}',
+    b'"extra":{"x":null,"x":null}', b'"extra":"\xff"', b'"extra":"\x00"',
+    br'"extra":"\q"', br'"extra":"\ud800"', b'"extra":NaN', b'"extra":01',
+    b'"extra":[0,]', b'"extra":' + b'[' * 64 + b']' * 64,
+])
+def test_invalid_json_even_inside_discarded_envelope(extra):
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        c._project_json("repo", b"{" + extra + b"," + c.canonical_json(repo())[1:])
+
+
+def test_exact_depth_boundary_and_trailing_garbage():
+    raw = b'{"extra":' + b"[" * 63 + b"]" * 63 + b"," + c.canonical_json(repo())[1:]
+    assert c._project_json("repo", raw) == project("repo", repo())
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        c._project_json("repo", raw + b"\n{}")
+
+
+def validate_pages(*pages, per_page=2, max_pages=2):
+    projected = [project("releases", page) for page in pages]
+    return c._validate_pages(projected, per_page, max_pages)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("change", [
+    {"published_at": "2025-01-01T00:00:00Z"}, {"target_commitish": "other-target"},
+])
+def test_same_tag_different_release_never_first_wins(reverse, change):
+    first = release()
+    second = first | {"id": 2} | change
+    pair = [second, first] if reverse else [first, second]
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        validate_pages(pair)
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        validate_pages(pair[:1], pair[1:], per_page=1)
+
+
+@pytest.mark.parametrize("patch", [
+    {"tag_name": "another"}, {"target_commitish": "another"}, {"published_at": None},
+    {"draft": True}, {"prerelease": True},
+])
+def test_same_id_conflicting_release(patch):
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        validate_pages([release(), release() | patch])
+
+
+@pytest.mark.parametrize("pages", [
+    [[], [1]], [[1], [2]], [[1, 2], [2]], [[1, 2], [1, 2]], [[1, 2, 3]],
+])
+def test_ambiguous_pagination(pages):
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        validate_pages(*[[release(i) for i in page] for page in pages])
+
+
+def test_truncation_only_at_full_cap():
+    assert validate_pages([]) is False
+    assert validate_pages([release(1), release(2)], [release(3)]) is False
+    assert validate_pages([release(1), release(2)], [release(3), release(4)]) is True
+
+
+IGNORED_TEXT = (
+    "non-commercial.7z", "No redistribution of station data.csv",
+    "No redistribution of station data (1).csv", "- No redistribution. See manual.pdf",
+    'Safety must stop. See "No redistribution of station data (1).csv".',
+    'See "Safety must stop (1).csv".', 'See “Safety must stop (1).csv”.',
+    r'See "C:\docs\Safety must stop (1).csv".',
+    "- No redistribution as stated in the attached license.tar.gz",
+    "- No redistribution per license.pdf", "- No redistribution of docs/file.tar.gz.",
+    "Filename: 'Safety must stop (1).csv'", "Filename:'Safety must stop (1).csv'",
+    "Safety must stop. Filename:'No redistribution of station data (1).csv'",
+    "- No redistribution of ./firmware", "- No redistribution of ./firmware.bin",
+    "Safety must stop.\n   No redistribution.", "Safety must stop.\n    No redistribution.",
+    "- Safety must stop.\n    No redistribution.", "    Safety must stop.",
+    "Safety must stop.\n[m]: /manual\n  \"No redistribution.\"",
+    'Safety must stop.\n\n[Read the manual][m]\n\n[m]: /manual\n  "No redistribution."',
+    'Safety must stop.\n\n[Read the manual][m]\n\n[m]: /manual\n"No redistribution."',
+    '[Read the manual][m]\n\n[m]: /manual\n  "Safety must stop."',
+    '[Read](<./part 1) manual.pdf> "Safety must stop.")',
+    'Safety must stop. [Read](<./part 1) manual.pdf> "No redistribution.")',
+    "<p>\n    No redistribution.\n</p>", "    <body>Safety must stop.</body>",
+    '<div role="treegrid grid"><div role="row group"><div role="gridcell cell">'
+    'Safety must stop.</div></div></div>',
+    '<div role="table"><div role="row"><div role="cell">Safety must stop.</div></div></div>',
+    '<p>Safety must stop.</p>\n<div role="treegrid grid">\n    </div><p>No redistribution.</p>',
+    "Proprietary", "All rights reserved", "SECRET_BODY",
+)
+
+
+@pytest.mark.parametrize("kind", ["repo", "license", "releases"])
+def test_envelope_isolation_and_counterexample_invariance(monkeypatch, kind):
+    base = {"repo": repo(), "license": {"license": {"spdx_id": "MIT"}}, "releases": release()}[kind]
+
+    def observe(extra):
+        item = base | extra
+        return project(kind, [item] if kind == "releases" else item)
+
+    baseline = observe({})
+    original = json.loads
+    forbidden = {json.dumps(token, ensure_ascii=escape)[1:-1].encode()
+                 for token in IGNORED_TEXT for escape in (True, False)}
+
+    def restricted_loads(data, *args, **kwargs):
+        raw = data.encode() if isinstance(data, str) else bytes(data)
+        if any(token in raw for token in forbidden):
+            pytest.fail("Discarded text reached the JSON decoder")
+        return original(data, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", restricted_loads)
+    for token in IGNORED_TEXT:
+        fields = dict.fromkeys(("description", "body", "content", "html_url", "download_url", "name"), token)
+        fields.update(assets=[{"name": token, "id": 999}], author={"name": token, "fork": True})
+        assert observe(fields) == baseline
+
+
+@pytest.fixture
+def no_delay(monkeypatch):
+    monkeypatch.setattr(c, "_MIN_INTERVAL", 0.0)
+
+
+class FakeResponse(BytesIO):
+    def __init__(self, url, payload, *, status=200, headers=None):
+        raw = payload if isinstance(payload, bytes) else c.canonical_json(payload)
+        super().__init__(raw)
+        self.url = url
+        self.status = status
+        self.headers = {"Content-Type": "application/json", "Content-Length": str(len(raw))}
+        self.headers.update(headers or {})
+        self.read_sizes = []
+
+    def geturl(self):
+        return self.url
+
+    def read(self, amount):
+        self.read_sizes.append(amount)
+        return super().read(amount)
+
+
+REPO_URLS = [f"https://api.github.com/repos/{entry['repo_slug']}"
+             for entry in roster_payload(32)["nominees"]]
+
+
+def good_response(url):
+    base, separator, endpoint = url.partition("/releases?")
+    if separator:
+        assert endpoint.endswith("&page=1")
+        payload = [release(REPO_URLS.index(base) + 1)]
+    elif url.endswith("/license"):
+        assert url.removesuffix("/license") in REPO_URLS
+        payload = {"license": {"spdx_id": "MIT"}}
+    else:
+        payload = repo(REPO_URLS.index(url) + 1)
+    return FakeResponse(url, payload)
+
+
+class FakeOpener:
+    def __init__(self, callback=good_response):
+        self.callback = callback
+        self.requests = []
+
+    @property
+    def urls(self):
+        return [request.full_url for request in self.requests]
+
+    def open(self, request, *, timeout):
+        assert 0 < timeout <= 300
+        self.requests.append(request)
+        return self.callback(request.full_url)
+
+
+def collect(callback=good_response, payload=None):
+    roster = parse_roster(payload if payload is not None else roster_payload())
+    opener = FakeOpener(callback)
+    frame = roster.public_frame()
+    summary = c._collect(frame, c._Transport(roster, opener))
+    assert summary == c._replay(frame, summary["observed_access_log"], summary["stop_reason"])
+    assert summary["total_requests"] == len(opener.requests)
+    return summary, opener
+
+
+def test_exact_allowlist_headers_and_short_page_stop(no_delay):
+    summary, opener = collect()
+    assert opener.urls == [
+        url + suffix for url in REPO_URLS[:24]
+        for suffix in ("", "/license", "/releases?per_page=20&page=1")
+    ]
+    for request in opener.requests:
+        assert request.get_method() == "GET" and request.data is None
+        assert {name.lower(): value for name, value in request.header_items()} == {
+            "accept-encoding": "identity", "accept": "application/vnd.github+json, application/json",
+        }
+    assert summary["failed_requests"] == 0 and summary["stop_reason"] == "END_OF_ROSTER"
+    assert all(row["disposition"] == "JSON_METADATA_OBSERVED_HUMAN_REVIEW_REQUIRED"
+               for row in summary["nominees"])
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_redirect_handler_never_follows_or_drains(code):
+    handler = c._NoRedirect()
+    url = REPO_URLS[0]
+    response = FakeResponse(url, b"unused", status=code, headers={"Location": REPO_URLS[1]})
+    assert handler.redirect_request(None, response, code, "", response.headers, REPO_URLS[1]) is None
+    assert getattr(handler, f"http_error_{code}")(None, response, code, "", response.headers) is response
+    assert response.read_sizes == []
+
+
+def read_repo(response, cap=512 * 1024):
+    roster = parse_roster(roster_payload() | {"max_bytes_per_endpoint": cap})
+    transport = c._Transport(roster, FakeOpener(lambda url: response))
+    event = transport("N01", "repo", None)
+    assert response.closed
+    return event
+
+
+@pytest.mark.parametrize("headers", [
+    {"Content-Type": "text/plain"}, {"Content-Type": "application/json; charset=latin1"},
+    {"Content-Type": 'application/json; charset="utf-8'},
+    {"Content-Type": "text/html"}, {"Content-Encoding": "gzip"}, {"Content-Range": "bytes 0-1/2"},
+    {"Content-Disposition": 'attachment; filename="data.json"'}, {"Content-Length": "-1"},
+    {"Content-Length": "+99"}, {"content-length": "1"}, {"Transfer-Encoding": "chunked"},
+])
+def test_invalid_transport_headers_prevent_reads(headers):
+    response = FakeResponse(REPO_URLS[0], repo(), headers=headers)
+    assert read_repo(response)["status"] == "INVALID_HEADERS"
+    assert response.read_sizes == []
+
+
+@pytest.mark.parametrize("prefix", [
+    b"PK\x03\x04", b"\x1f\x8b", b"\x7fELF", b"%PDF-", b"\x89PNG", b"\xff\xd8\xff",
+    b"GIF8", b"BZh", b"\xfd7zXZ", b"7z\xbc\xaf", b"Rar!", b"\x00",
+])
+def test_binary_signatures_rejected_before_projection(prefix, monkeypatch):
+    monkeypatch.setattr(c, "_project_json", lambda *args: pytest.fail("Binary reached projection"))
+    response = FakeResponse(REPO_URLS[0], prefix + c.canonical_json(repo()))
+    assert read_repo(response)["status"] == "BINARY"
+
+
+def test_byte_caps_do_not_read_a_sentinel_and_declared_length_must_arrive():
+    url = REPO_URLS[0]
+    body = c.canonical_json(repo())
+    cap = len(body)
+    declared = FakeResponse(url, body + b"x")
+    assert read_repo(declared, cap)["status"] == "BYTE_LIMIT"
+    assert declared.read_sizes == []
+    for data in (body, body + b"x"):
+        unknown = FakeResponse(url, data)
+        del unknown.headers["Content-Length"]
+        assert read_repo(unknown, cap) == {
+            "status": "BYTE_LIMIT", "projection": None, "bytes_read": cap,
+        }
+        assert unknown.read_sizes == [cap]
+    short = FakeResponse(url, body, headers={"Content-Length": str(cap + 1)})
+    assert read_repo(short)["status"] == "TRUNCATED"
+    exact = FakeResponse(url, body, headers={"Content-Type": "application/vnd.github+json; charset=UTF-8"})
+    assert read_repo(exact, cap)["status"] == "OK"
+    unknown = FakeResponse(url, body)
+    del unknown.headers["Content-Length"]
+    assert read_repo(unknown, cap + 1)["status"] == "OK"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "alarm", "rate_limit"])
+def test_terminal_failure_preserves_only_attempted_prefix(failure, no_delay):
+    def respond(url):
+        if url == REPO_URLS[1] + "/license":
+            if failure == "timeout":
+                raise TimeoutError
+            if failure == "alarm":
+                signal.raise_signal(signal.SIGALRM)
+            return FakeResponse(url, {}, status=429)
+        return good_response(url)
+
+    previous = signal.getsignal(signal.SIGALRM)
+    summary, opener = collect(respond)
+    assert signal.getsignal(signal.SIGALRM) == previous
+    log = summary["observed_access_log"]
+    assert [event["endpoint"] for event in log] == [
+        "N01.repo", "N01.license", "N01.releases.p1", "N02.repo", "N02.license",
+    ]
+    assert opener.urls[-1] == REPO_URLS[1] + "/license"
+    expected = "RATE_LIMIT" if failure == "rate_limit" else "TIMEOUT"
+    assert log[-1]["status"] == summary["stop_reason"] == expected
+    assert summary["failed_requests"] == 1
+    assert all(not row["endpoint_statuses"] for row in summary["nominees"][2:])
+
+
+@pytest.mark.parametrize("case,status", [
+    ("redirect", "REDIRECT"), ("location", "REDIRECT"), ("wrong_url", "REDIRECT"),
+    ("missing", "HTTP_ERROR"), ("connection", "TRANSPORT_ERROR"),
+    ("absent_id", "PROJECTION_AMBIGUOUS"), ("bad_id", "PROJECTION_AMBIGUOUS"),
+])
+def test_failed_identity_stops_nominee_before_continuation(case, status, no_delay):
+    def respond(url):
+        if url != REPO_URLS[0]:
+            return good_response(url)
+        if case == "connection":
+            raise OSError("invented transport failure")
+        response = FakeResponse(url, repo(False) if case == "bad_id" else repo())
+        if case == "absent_id":
+            return FakeResponse(url, {k: v for k, v in repo().items() if k != "id"})
+        if case == "wrong_url":
+            response.url = REPO_URLS[1]
+        if case == "location":
+            response.headers["Location"] = url
+        response.status = {"missing": 404, "redirect": 302}.get(case, 200)
+        return response
+
+    summary, opener = collect(respond)
+    assert opener.urls[:2] == REPO_URLS[:2]
+    row = summary["nominees"][0]
+    assert row["identity_status"] == "IDENTITY_UNESTABLISHED"
+    assert row["endpoint_statuses"] == {"N01.repo": status}
+    assert row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
+    assert row["repo_id_sha256"] is None and row["release_count_observed"] is None
+
+
+def test_bound_identity_mismatch_stops_before_continuation(no_delay):
+    payload = roster_payload()
+    payload["nominees"][0]["expected_repo_id"] = 1000
+    payload["nominees"][1]["expected_repo_id"] = 2
+    summary, opener = collect(payload=payload)
+    assert opener.urls[:2] == REPO_URLS[:2]
+    first, second = summary["nominees"][:2]
+    assert first["endpoint_statuses"] == {"N01.repo": "IDENTITY_MISMATCH"}
+    assert first["identity_status"] == "IDENTITY_MISMATCH"
+    assert second["identity_status"] == "IDENTITY_ESTABLISHED"
+    assert second["repo_id_sha256"] == sha256(b"2").hexdigest()
+
+
+@pytest.mark.parametrize("relationship", ["same_id", "parent_first", "child_first", "prebound_parent"])
+def test_alias_discovery_quarantines_both_and_stops_further_access(relationship, no_delay):
+    payload = roster_payload()
+    if relationship == "prebound_parent":
+        payload["nominees"][1]["expected_repo_id"] = 2
+
+    def respond(url):
+        if relationship == "same_id" and url == REPO_URLS[1]:
+            return FakeResponse(url, repo(1))
+        child = 2 if relationship == "parent_first" else 1
+        if relationship != "same_id" and url == REPO_URLS[child - 1]:
+            return FakeResponse(url, repo(child) | {"fork": True, "parent": {"id": 3 - child}})
+        return good_response(url)
+
+    summary, opener = collect(respond, payload)
+    assert all(row["disposition"] == "QUARANTINED_ALIAS_OR_IDENTITY_CONFLICT"
+               for row in summary["nominees"][:2])
+    if relationship == "prebound_parent":
+        assert opener.urls[:2] == [REPO_URLS[0], REPO_URLS[2]]
+    else:
+        assert opener.urls[3:5] == REPO_URLS[1:3]
+
+
+@pytest.mark.parametrize("patch,disposition", [
+    ({"fork": True, "parent": {"id": 99}}, "BLOCKED_FORK_OR_RESTRICTED_SPDX"),
+    ({"license": {"spdx_id": "SSPL-1.0"}}, "BLOCKED_FORK_OR_RESTRICTED_SPDX"),
+    ({"license": None}, "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"),
+    ({"license": {"spdx_id": "BSD-2-Clause"}}, "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"),
+    ({"archived": True}, "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"),
+])
+def test_diagnostic_disposition(patch, disposition, no_delay):
+    summary, _ = collect(lambda url: FakeResponse(url, repo() | patch)
+                         if url == REPO_URLS[0] else good_response(url))
+    assert summary["nominees"][0]["disposition"] == disposition
+
+
+@pytest.mark.parametrize("case", ["empty", "short", "full", "repeated_id", "same_tag", "overfull"])
+def test_bounded_pass_pagination(case, no_delay):
+    base = REPO_URLS[0] + "/releases?per_page=2&page="
+    first = [release(1), release(2)]
+    second = [release(3), release(4)]
+    if case == "empty":
+        first = []
+    elif case == "short":
+        second = second[:1]
+    elif case == "repeated_id":
+        second[0] = first[1]
+    elif case == "same_tag":
+        second[0] = first[1] | {"id": 3, "published_at": "2024-11-01T00:00:00Z"}
+    elif case == "overfull":
+        first.append(release(3))
+
+    def respond(url):
+        if url.startswith(base):
+            return FakeResponse(url, {base + "1": first, base + "2": second}[url])
+        return good_response(url)
+
+    payload = roster_payload() | {"releases_per_page": 2, "max_release_pages": 2}
+    summary, opener = collect(respond, payload)
+    row = summary["nominees"][0]
+    pages = 1 if case in ("empty", "overfull") else 2
+    assert [url for url in opener.urls if url.startswith(base)] == [base + str(i + 1) for i in range(pages)]
+    assert row["releases_pagination_truncated"] is (case == "full")
+    assert row["release_count_observed"] == {"empty": 0, "short": 3, "full": 4}.get(case)
+    if case != "short":
+        assert row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
+    if case in ("overfull", "same_tag", "repeated_id"):
+        assert row["endpoint_statuses"][f"N01.releases.p{pages}"] == "PROJECTION_AMBIGUOUS"
+
+
+HEAD = "1" * 40
+RUN = "bf053172-9864-45b3-8792-2369c4d52a16"
+NOW = "2026-12-23T12:00:00Z"
+
+
+def public(key):
+    return key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    ).hex()
+
+
+def signed(fields, key):
+    message = {k: v for k, v in fields.items() if k != "signature_hex"}
+    return {**message, "signature_hex": key.sign(c.canonical_json(message)).hex()}
+
+
+class OfflineRun:
+    def __init__(self, directory):
+        self.base = directory
+        self.output = directory / "output"
+        self.output.mkdir()
+        self.operator, self.human, self.witness = [
+            Ed25519PrivateKey.from_private_bytes(bytes([i]) * 32) for i in (1, 2, 3)
+        ]
+        self.key = directory / "operator.key"
+        self.key.write_bytes(bytes([1]) * 32)
+        self.roster_file = directory / "roster.json"
+        payload = roster_payload()
+        payload["nominees"][0]["expected_repo_id"] = 1
+        self.roster_file.write_bytes(c.canonical_json(payload))
+        self.roster = c.load_roster(self.roster_file)
+        self.auth_file = directory / "authorization.json"
+        self.witness_file = directory / "witness.json"
+        self.options = {
+            "--reviewed-git-head": HEAD, "--run-id": RUN, "--signing-key": self.key,
+            "--roster-file": self.roster_file, "--output-dir": self.output,
+            "--human-auth-pubkey-hex": public(self.human), "--human-authorization-file": self.auth_file,
+            "--witness-pubkey-hex": public(self.witness), "--external-witness-file": self.witness_file,
+        }
+        self.scope = c.authorization_scope(
+            self.roster, HEAD, RUN, public(self.operator), public(self.human),
+            public(self.witness), self.output,
+        )
+        self.scope.update(review_basis_sha256=sha256(b"invented scope and review basis").hexdigest(),
+                          issued_at_utc="2026-12-23T11:00:00Z", expires_at_utc="2026-12-23T13:00:00Z")
+        self.authorize()
+
+    def authorize(self, auth_patch=None, witness_patch=None, *, human=None, witness=None):
+        self.auth = signed(self.scope | (auth_patch or {}), human or self.human)
+        self.auth_file.write_bytes(c.canonical_json(self.auth))
+        start = c.start_commitment(self.auth, self.operator)
+        self.commitment = signed({
+            **c.witness_scope(start), "witnessed_at_utc": "2026-12-23T11:30:00Z",
+            **(witness_patch or {}),
+        }, witness or self.witness)
+        self.witness_file.write_bytes(c.canonical_json(self.commitment))
+
+    def run(self):
+        return c.main([str(part) for item in self.options.items() for part in item])
+
+    def success(self, monkeypatch, callback=good_response):
+        opener = FakeOpener(callback)
+        monkeypatch.setattr(c, "_build_opener", lambda: opener)
+        assert self.run() == 0
+        raw = (self.output / "inventory.json").read_bytes()
+        detached = (self.output / "inventory.sig").read_bytes()
+        self.operator.public_key().verify(detached, raw)
+        c.verify_export_sanitization(raw, roster=self.roster, human_auth_pubkey_hex=public(self.human),
+                                     witness_pubkey_hex=public(self.witness), detached_signature=detached)
+        assert len(opener.urls) == json.loads(raw)["total_requests"]
+        return raw, detached
+
+
+@pytest.fixture
+def offline(tmp_path, monkeypatch):
+    def reject_opener():
+        pytest.fail("Pre-access checks must complete before constructing an opener")
+
+    def checkout(head):
+        assert head == HEAD
+
+    monkeypatch.setattr(c, "_build_opener", reject_opener)
+    monkeypatch.setattr(c, "_verify_checkout", checkout)
+    monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp(NOW))
+    monkeypatch.setattr(c.time, "sleep", lambda seconds: None)
+    return OfflineRun(tmp_path)
+
+
+@pytest.mark.parametrize("option", [
+    "--reviewed-git-head", "--run-id", "--roster-file", "--signing-key", "--output-dir",
+    "--human-authorization-file", "--human-auth-pubkey-hex", "--external-witness-file",
+    "--witness-pubkey-hex",
+])
+def test_missing_cli_prerequisite_never_opens(offline, option):
+    del offline.options[option]
+    assert offline.run() == 2
+    assert not list(offline.output.iterdir())
+
+
+@pytest.mark.parametrize("head", ["0" * 40, "A" * 40, "1" * 39, "2" * 40])
+def test_unreviewed_or_invalid_head(offline, head):
+    offline.options["--reviewed-git-head"] = head
+    assert offline.run() == 2
+
+
+@pytest.mark.parametrize("patch", [
+    {"expires_at_utc": NOW}, {"expires_at_utc": "2026-12-23T11:50:00Z"},
+    {"issued_at_utc": "2026-12-23T12:01:00Z"}, {"review_basis_sha256": "0" * 64},
+    {"roster_sha256": "1" * 64}, {"custodian_sha256": "2" * 64},
+    {"endpoint_policy_sha256": "3" * 64}, {"reviewed_git_head": "a" * 40},
+    {"run_id": "d2f82b4a-035f-4011-92a9-a513bbf0c44e"}, {"text": "SECRET_BODY"},
+])
+def test_invalid_human_scope_even_when_signed_and_witnessed(offline, patch):
+    offline.authorize(patch)
+    assert offline.run() == 2
+    assert not list(offline.output.iterdir())
+
+
+@pytest.mark.parametrize("patch", [
+    {"run_id": "d2f82b4a-035f-4011-92a9-a513bbf0c44e"}, {"start_sha256": "9" * 64},
+    {"witnessed_at_utc": "2026-12-23T10:59:59Z"}, {"witnessed_at_utc": "2026-12-23T12:00:01Z"},
+    {"operator_public_key_hex": "a" * 64}, {"reviewed_git_head": "6" * 40},
+    {"roster_sha256": "3" * 64}, {"custodian_sha256": "1" * 64}, {"endpoint_policy_sha256": "2" * 64},
+])
+def test_unbound_or_out_of_window_external_witness(offline, patch):
+    offline.authorize(witness_patch=patch)
+    assert offline.run() == 2
+
+
+@pytest.mark.parametrize("case", [
+    "bad_human_signature", "bad_witness_signature", "missing_human_file", "missing_witness_file",
+    "same_witness", "same_human", "same_reviewers", "untrusted_witness", "short_roster",
+    "substitution", "dirty", "noncanonical", "local_only",
+])
+def test_gate_fails_before_access(offline, monkeypatch, case):
+    if case == "bad_human_signature":
+        offline.authorize(human=offline.witness)
+    elif case == "bad_witness_signature":
+        offline.authorize(witness=offline.human)
+    elif case == "missing_human_file":
+        offline.options["--human-authorization-file"] = offline.base / "missing"
+    elif case == "missing_witness_file":
+        offline.options["--external-witness-file"] = offline.base / "missing"
+    elif case == "same_witness":
+        offline.options["--witness-pubkey-hex"] = public(offline.operator)
+        offline.authorize({"witness_public_key_hex": public(offline.operator)}, witness=offline.operator)
+    elif case == "same_human":
+        offline.options["--human-auth-pubkey-hex"] = public(offline.operator)
+        offline.authorize({"human_public_key_hex": public(offline.operator)}, human=offline.operator)
+    elif case == "same_reviewers":
+        offline.options["--witness-pubkey-hex"] = public(offline.human)
+        offline.authorize({"witness_public_key_hex": public(offline.human)}, witness=offline.human)
+    elif case == "untrusted_witness":
+        offline.options["--witness-pubkey-hex"] = "f" * 64
+    elif case in ("short_roster", "substitution"):
+        offline.roster_file.write_bytes(c.canonical_json(roster_payload(23 if case == "short_roster" else 24)))
+    elif case == "dirty":
+        def dirty(head):
+            raise ValueError("invented dirty checkout")
+        monkeypatch.setattr(c, "_verify_checkout", dirty)
+    elif case == "noncanonical":
+        offline.auth_file.write_bytes(offline.auth_file.read_bytes() + b"\n")
+    else:
+        offline.witness_file.write_bytes(c.canonical_json({"witnessed_at_utc": NOW}))
+    assert offline.run() == 2
+    assert not list(offline.output.iterdir())
+
+
+@pytest.mark.parametrize("case", [
+    "key_symlink", "key_hardlink", "key_parent_link", "key_short", "key_long", "key_directory",
+    "output_link", "output_parent_link", "output_file", "output_missing", "other_directory",
+    "inventory.json", "inventory.sig", "existing_symlink", "existing_hardlink",
+])
+def test_file_custody_and_exclusive_creation(offline, case):
+    link = offline.base / "link"
+    key = offline.key
+    directory = offline.output
+    if case == "key_symlink":
+        link.symlink_to(key)
+        key = link
+    elif case == "key_hardlink":
+        os.link(key, link)
+    elif case == "key_parent_link":
+        link.symlink_to(offline.base)
+        key = link / key.name
+    elif case in ("key_short", "key_long"):
+        key.write_bytes(b"x" * (31 if case == "key_short" else 33))
+    elif case == "key_directory":
+        key = offline.base
+    elif case == "output_link":
+        link.symlink_to(directory)
+        directory = link
+    elif case == "output_parent_link":
+        link.symlink_to(offline.base)
+        directory = link / directory.name
+    elif case == "output_file":
+        directory = key
+    elif case == "output_missing":
+        directory = link
+    elif case == "other_directory":
+        link.mkdir()
+        directory = link
+    elif case == "existing_symlink":
+        (directory / "inventory.sig").symlink_to(link)
+    elif case == "existing_hardlink":
+        os.link(offline.roster_file, directory / "inventory.json")
+    else:
+        (directory / case).write_bytes(b"preserved")
+    before = {p.name: p.read_bytes() if p.is_file() else None for p in offline.output.iterdir()}
+    offline.options.update({"--signing-key": key, "--output-dir": directory})
+    assert offline.run() == 2
+    assert before == {p.name: p.read_bytes() if p.is_file() else None for p in offline.output.iterdir()}
+
+
+@pytest.mark.parametrize("name", ["workflow", "stage0_k0_v22", "RAW_CACHE", "custody", "stage0_arena_b"])
+@pytest.mark.parametrize("option", ["--signing-key", "--output-dir"])
+def test_protected_components(offline, name, option):
+    protected = offline.base / name
+    protected.mkdir()
+    if option == "--signing-key":
+        path = protected / "key"
+        path.write_bytes(offline.key.read_bytes())
+    else:
+        path = protected
+        with pytest.raises(ValueError):
+            with c._directory(path):
+                pytest.fail("Protected directory opened")
+    offline.options[option] = path
+    assert offline.run() == 2
+
+
+def test_offline_cli_signatures_and_no_reuse(offline, monkeypatch, capsys):
+    raw, detached = offline.success(monkeypatch)
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["inventory_sha256"] == sha256(raw).hexdigest()
+    assert printed["signature_sha256"] == sha256(detached).hexdigest()
+    assert set(p.name for p in offline.output.iterdir()) == {"inventory.json", "inventory.sig"}
+    receipt = json.loads(raw)
+    assert c.canonical_json(receipt) == raw
+    c.verify_export_sanitization(receipt)
+    assert receipt["schema_version"] == "hegel_dual.arena_a1.json_metadata_custodian.v2"
+    assert receipt["turn17_ruling_sha256"] == "e05b7705f6e0d352da79542d74217ad282b25c2a6f8baa06ca31718361e65d55"
+    assert receipt["custodian_sha256"] == sha256(Path(c.__file__).read_bytes()).hexdigest()
+    assert receipt["roster_sha256"] == sha256(c.canonical_json(offline.roster.payload())).hexdigest()
+    assert receipt["endpoint_policy_sha256"] == c.endpoint_policy_sha256(offline.roster)
+    assert receipt["source_admission"] == "NONE" and receipt["census_execution"] == "HOLD"
+    assert receipt["unresolved_items"] == [
+        "COMPLETE_AUTHORSHIP", "COMPLETE_ANCESTRY_DAG", "NATIVE_PROPERTY_SEMANTICS",
+        "PER_ASSET_LEGAL_GRANTS", "SIGNED_STRUCTURED_HUMAN_REVIEW",
+    ]
+    assert receipt["envelope_isolation"] == {
+        "transport_separate_from_projection": True, "discarded_fields_never_deserialized": True,
+        "free_text_classification_enabled": False,
+    }
+    assert receipt["total_requests"] == 72 and len(receipt["nominees"]) == 24
+    assert receipt["total_bytes"] == sum(event["bytes_read"] for event in receipt["observed_access_log"])
+    for word in (b"private-branch-name", b"opaque-tag-", b"opaque-target", b'"expected_repo_id"',
+                 b'"repo_id"', b'"parent"', b"https://", b"SECRET_BODY"):
+        assert word not in raw
+    for obj, signer in ((receipt["human_authorization"], offline.human),
+                        (receipt["start_commitment"], offline.operator),
+                        (receipt["external_witness"], offline.witness), (receipt, offline.operator)):
+        payload = {k: v for k, v in obj.items() if k != "signature_hex"}
+        signer.public_key().verify(bytes.fromhex(obj["signature_hex"]), c.canonical_json(payload))
+    body = {k: v for k, v in receipt.items() if k not in ("body_sha256", "signature_hex")}
+    assert sha256(c.canonical_json(body)).hexdigest() == receipt["body_sha256"] == printed["body_sha256"]
+    monkeypatch.setattr(c, "_build_opener", lambda: pytest.fail("Replayed authorization"))
+    assert offline.run() == 2
+    assert (offline.output / "inventory.json").read_bytes() == raw
+
+
+def test_verifier_rejects_wrong_external_pins_bytes_and_signatures(offline, monkeypatch):
+    raw, detached = offline.success(monkeypatch)
+    for invalid in (raw + b"\n", raw[:-1], b'{"extra":true,' + raw[1:], raw.replace(b'"NONE"', b'"GO"')):
+        with pytest.raises(ValueError):
+            c.verify_export_sanitization(invalid)
+    for kw in ({"detached_signature": detached[:-1]}, {"detached_signature": b"x" * 64},
+               {"human_auth_pubkey_hex": public(offline.witness)},
+               {"witness_pubkey_hex": public(offline.operator)}, {"roster": parse_roster(roster_payload())}):
+        with pytest.raises(ValueError):
+            c.verify_export_sanitization(raw, **kw)
+    for field in ("body_sha256", "signature_hex"):
+        record = json.loads(raw)
+        record[field] = "a" * len(record[field])
+        with pytest.raises(ValueError):
+            c.verify_export_sanitization(record)
+
+
+def test_resigning_cannot_bypass_schema_or_replay(offline, monkeypatch):
+    raw, _ = offline.success(monkeypatch)
+
+    def change(path, value):
+        body = json.loads(raw)
+        del body["signature_hex"], body["body_sha256"]
+        item = body
+        for part in path[:-1]:
+            item = item[part]
+        item[path[-1]] = value
+        body["body_sha256"] = sha256(c.canonical_json(body)).hexdigest()
+        with pytest.raises(ValueError):
+            c.verify_export_sanitization(signed(body, offline.operator))
+
+    for key in ("custodian_sha256", "endpoint_policy_sha256", "roster_sha256", "turn17_ruling_sha256"):
+        change([key], "f" * 64)
+    for name in ("start_commitment", "human_authorization", "external_witness"):
+        change([name, "signature_hex"], "1" * 128)
+    for field in ("draft", "prerelease"):
+        change(["observed_access_log", 2, "projection", 0, field], 0)
+    for path, value in [
+        (["source_admission"], "GO"), (["census_execution"], "GO"), (["extra"], "SECRET_BODY"),
+        (["unresolved_items"], []), (["envelope_isolation", "free_text_classification_enabled"], 0),
+        (["frame", "max_wall_seconds"], 44.0), (["total_requests"], 71), (["total_bytes"], 0),
+        (["failed_requests"], True), (["stop_reason"], "TIMEOUT"), (["nominees"], []),
+        (["nominees", 0, "disposition"], "APPROVED"), (["nominees", 0, "release_count_observed"], True),
+        (["nominees", 0, "endpoint_statuses", "N01.repo"], "TIMEOUT"),
+        (["nominees", 0, "repo_id_sha256"], "a" * 64), (["nominees", 0, "new"], "SECRET_BODY"),
+        (["observed_access_log", 0, "endpoint"], "N02.repo"),
+        (["observed_access_log", 0, "projection", "archived"], 0),
+        (["observed_access_log", 0, "projection", "fork"], True),
+        (["observed_access_log", 0, "projection", "repo_id_sha256"], "Z" * 64),
+        (["observed_access_log", 1, "projection", "name"], "SECRET_BODY"),
+        (["observed_access_log", 1, "projection", "spdx_id"], "SECRET_BODY"),
+        (["observed_access_log", 2, "projection", 0, "id"], True),
+        (["observed_access_log", 2, "projection", 0, "published_at"], "2024-04-31"),
+        (["observed_access_log", 2, "projection", 0, "tag_name_sha256"], "raw-tag"),
+        (["observed_access_log", 2, "projection", 0, "target_commitish_sha256"], "raw-target"),
+        (["observed_access_log", 2, "status"], "PROJECTION_AMBIGUOUS"),
+        (["observed_access_log", 2, "bytes_read"], 524289),
+        (["observed_access_log"], json.loads(raw)["observed_access_log"][:-1]),
+    ]:
+        change(path, value)
+
+
+def test_cli_preserves_signed_timeout_receipt(offline, monkeypatch):
+    def timeout(url):
+        if url == REPO_URLS[1]:
+            raise TimeoutError
+        return good_response(url)
+
+    raw, _ = offline.success(monkeypatch, timeout)
+    receipt = json.loads(raw)
+    assert receipt["total_requests"] == 4 and receipt["stop_reason"] == "TIMEOUT"
+    assert receipt["observed_access_log"][-1] == {
+        "endpoint": "N02.repo", "bytes_read": 0, "projection": None, "status": "TIMEOUT",
+    }
+    assert len(receipt["nominees"]) == 24
+    assert all(row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
+               for row in receipt["nominees"][1:])
+
+
+@pytest.mark.parametrize("relationship", ["alias", "child"])
+def test_mismatch_keeps_the_prebound_identity_reserved(relationship, no_delay):
+    payload = roster_payload()
+    payload["nominees"][0]["expected_repo_id"] = 901
+
+    def respond(url):
+        if url == REPO_URLS[1]:
+            data = repo(901) if relationship == "alias" else repo(2) | {"fork": True, "parent": {"id": 901}}
+            return FakeResponse(url, data)
+        return good_response(url)
+
+    summary, opener = collect(respond, payload)
+    assert opener.urls[:3] == REPO_URLS[:3]
+    assert all(row["disposition"] == "QUARANTINED_ALIAS_OR_IDENTITY_CONFLICT"
+               for row in summary["nominees"][:2])
+
+
+@pytest.mark.parametrize("headers", [{"Retry-After": "10"}, {"X-RateLimit-Remaining": "0"}])
+@pytest.mark.parametrize("raised", [True, False])
+def test_explicit_rate_limit_stops_even_on_http_error(headers, raised, no_delay):
+    def limited(url):
+        if raised:
+            raise urllib.error.HTTPError(url, 403, "refused", headers, None)
+        return FakeResponse(url, {}, status=403, headers=headers)
+
+    summary, opener = collect(limited)
+    assert opener.urls == REPO_URLS[:1]
+    assert summary["stop_reason"] == "RATE_LIMIT"
+
+
+def test_expiry_mid_pass_prevents_further_attempts(offline, monkeypatch):
+    def expire(url):
+        monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp(offline.auth["expires_at_utc"]))
+        return good_response(url)
+
+    raw, _ = offline.success(monkeypatch, expire)
+    receipt = json.loads(raw)
+    assert receipt["stop_reason"] == "TIMEOUT"
+    assert [e["endpoint"] for e in receipt["observed_access_log"]] == ["N01.repo"]
+
+
+def test_deadline_before_attempt_has_no_fictitious_access(monkeypatch):
+    roster = parse_roster(roster_payload())
+    opener = FakeOpener()
+    transport = c._Transport(roster, opener)
+    clock = iter([1.0, 1.0, transport.deadline + 1.0])
+    monkeypatch.setattr(c.time, "monotonic", lambda: next(clock))
+    summary = c._collect(roster.public_frame(), transport)
+    assert summary["stop_reason"] == "TIMEOUT"
+    assert opener.urls == summary["observed_access_log"] == []
+
+
+def test_preexisting_alarm_blocks_pass(offline, monkeypatch):
+    monkeypatch.setattr(c.signal, "getitimer", lambda timer: (1.0, 0.0))
+    assert offline.run() == 2
+    assert not list(offline.output.iterdir())
+
+
+@pytest.mark.parametrize("kind,page", [
+    ("license", 1), ("repo", "extra"), ("releases", 0), ("releases", 3),
+    ("releases", "1&other=2"), ("releases", True), ("unapproved", None),
+])
+def test_transport_rejects_unscheduled_paths_and_pages(kind, page):
+    opener = FakeOpener()
+    transport = c._Transport(parse_roster(roster_payload()), opener)
+    with pytest.raises(ValueError):
+        transport("N01", kind, page)
+    assert not opener.urls
+
+
+def test_maximum_frame_request_and_page_limits(no_delay):
+    def full_pages(url):
+        if "/releases?" not in url:
+            return good_response(url)
+        base, number = url.split("/releases?per_page=50&page=")
+        assert base in REPO_URLS and number in "12345"
+        start = (int(number) - 1) * 50
+        return FakeResponse(url, [release(start + i) for i in range(1, 51)])
+
+    payload = roster_payload(32) | {
+        "max_release_pages": 5, "releases_per_page": 50,
+        "max_wall_seconds": 300.0, "max_total_requests": 224,
+    }
+    roster = parse_roster(payload)
+    assert parse_roster(roster.payload() | {"roster_sha256": roster.roster_sha256}) == roster
+    summary, opener = collect(full_pages, payload)
+    assert summary["total_requests"] == len(set(opener.urls)) == 224
+    assert all(n["release_count_observed"] == 250 and n["releases_pagination_truncated"]
+               and n["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
+               for n in summary["nominees"])
+
+
+@pytest.mark.parametrize("invalid", [b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80",
+                                      b"\xf0\x90\x80", br"\udc00", br"\ud800\u0061"])
+def test_strict_utf8_in_nested_discarded_values(invalid):
+    raw = b'{"license":{"name":"' + invalid + b'","spdx_id":"MIT"}}'
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        c._project_json("license", raw)
+
+
+def test_nested_opaque_and_discarded_strings_with_real_utf8():
+    item = release() | {"tag_name": "opaque-\U0001f4a1", "target_commitish": "a\\b/c"}
+    escaped = project("releases", [item])
+    raw = json.dumps([item | {"body": "\U0001f4a1\nSECRET_BODY"}], ensure_ascii=False).encode()
+    assert c._project_json("releases", raw) == escaped
+    assert escaped[0]["tag_name_sha256"] == sha256(item["tag_name"].encode()).hexdigest()
+
+
+def test_signed_cli_never_decodes_or_exports_envelope_text(offline, monkeypatch):
+    marker = "SECRET_BODY"
+    original_loads = json.loads
+
+    def guarded(data, *args, **kwargs):
+        assert marker not in (data if isinstance(data, str) else data.decode())
+        return original_loads(data, *args, **kwargs)
+
+    def respond(url):
+        with good_response(url) as response:
+            data = original_loads(response.getvalue())
+        item = data[0] if isinstance(data, list) else data
+        item.update(description=marker, body=marker, content=marker, assets=[{"name": marker}])
+        if "license" in item:
+            item["license"].update(name=marker, html_url=marker)
+        return FakeResponse(url, data)
+
+    monkeypatch.setattr(json, "loads", guarded)
+    raw, _ = offline.success(monkeypatch, respond)
+    assert marker.encode() not in raw
+    assert original_loads(raw)["failed_requests"] == 0
+
+
+@pytest.mark.parametrize("case", ["clean", "other_head", "dirty", "different_source", "different_ruling"])
+def test_checkout_preflight_with_invented_git_responses(monkeypatch, case):
+    read_bytes = Path.read_bytes
+    ruling = b"invented independent review"
+
+    def invented_ruling(path):
+        if path.name == "Hegel_Dual_T17_Independent_Ruling.md":
+            return b"changed" if case == "different_ruling" else ruling
+        return read_bytes(path)
+
+    def local_git(command, *, env, stderr):
+        assert command[:3] == ["git", "--no-optional-locks", "-C"]
+        assert env["GIT_NO_LAZY_FETCH"] == "1"
+        action = command[4]
+        if action == "rev-parse":
+            return (("2" * 40 if case == "other_head" else HEAD) + "\n").encode()
+        if action == "status":
+            return b" M changed.py" if case == "dirty" else b""
+        assert command[4:] == ["show", f"{HEAD}:hegel_dual/stage0/arena_a1_json_metadata_custodian.py"]
+        return b"unreviewed" if case == "different_source" else Path(c.__file__).read_bytes()
+
+    monkeypatch.setattr(Path, "read_bytes", invented_ruling)
+    monkeypatch.setattr(c, "TURN17_RULING_SHA256", sha256(ruling).hexdigest())
+    monkeypatch.setattr(c.subprocess, "check_output", local_git)
+    if case == "clean":
+        c._verify_checkout(HEAD)
+    else:
+        with pytest.raises(ValueError):
+            c._verify_checkout(HEAD)
