@@ -992,7 +992,10 @@ def test_git_no_legacy_edits():
                    "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_B_V2_3_BD_AMENDMENT.md",
                    "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_B_V2_3_B1_ENTRY_AND_K2_PROOF.md",
                    "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md",
-                   "docs/architecture/HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md"))
+                   "docs/architecture/HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md",
+                   "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md",
+                   "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_B_V2_4_COURSE_TIMETABLING.md",
+                   "docs/architecture/HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_4_DRAFT.md"))
     paths = git("diff", "--name-only", "60ccfe5b4")
     assert all(p in locked or p.startswith(("hegel_dual/", "tests/hegel_dual/")) for p in paths)
     # The three Cycle-1 clarifications supersede the original protocol pin.
