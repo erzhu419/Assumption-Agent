@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
@@ -103,12 +103,24 @@ def _timestamp(value):
     return datetime.fromisoformat(value[:-1]).replace(tzinfo=timezone.utc)
 
 
+def _observation_cutoff(started_at_utc, finished_at_utc, expires_at_utc, max_wall_seconds):
+    started = _timestamp(started_at_utc)
+    finished = _timestamp(finished_at_utc)
+    expires = _timestamp(expires_at_utc)
+    wall_end = started + timedelta(seconds=max_wall_seconds)
+    return min(finished, expires, wall_end)
+
+
 def _utc_clock():
     return datetime.now(timezone.utc)
 
 
+def _utc_text(instant):
+    return instant.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def _utc_now():
-    return _utc_clock().isoformat(timespec="seconds").replace("+00:00", "Z")
+    return _utc_text(_utc_clock())
 
 
 def canonical_json(value) -> bytes:
@@ -747,25 +759,41 @@ class _Transport:
         return event
 
 
-def _check_projection(kind, obj, *, observed_cutoff_utc=None):
+_REPO_IDENTITY_FIELDS = frozenset({
+    "repo_id_sha256", "repo_slug_sha256", "parent_repo_id_sha256", "parent_repo_slug_sha256",
+    "private", "visibility", "fork",
+})
+
+
+def _check_repo_identity(obj):
+    _require(_hex(obj["repo_id_sha256"]) and _hex(obj["repo_slug_sha256"]))
+    parent = obj["parent_repo_id_sha256"]
+    _require(parent is None or (_hex(parent) and parent != obj["repo_id_sha256"]))
+    parent_slug = obj["parent_repo_slug_sha256"]
+    _require(parent_slug is None or (parent is not None and _hex(parent_slug)
+                                     and parent_slug != obj["repo_slug_sha256"]))
+    _require(type(obj["fork"]) is bool)
+    _require(obj["private"] is None or type(obj["private"]) is bool)
+    _require(obj["visibility"] in (None, "public", "nonpublic"))
+
+
+def _check_projection(kind, obj):
     if kind == "license":
         _keys(obj, {"spdx_id"})
     else:
-        _keys(obj, {"repo_id_sha256", "repo_slug_sha256", "parent_repo_id_sha256",
-                    "parent_repo_slug_sha256", "private", "visibility", "fork", "created_at",
-                    "default_branch_present", "archived", "disabled", "spdx_id"})
-        _require(_hex(obj["repo_id_sha256"]) and _hex(obj["repo_slug_sha256"]))
-        parent = obj["parent_repo_id_sha256"]
-        _require(parent is None or (_hex(parent) and parent != obj["repo_id_sha256"]))
-        parent_slug = obj["parent_repo_slug_sha256"]
-        _require(parent_slug is None or (parent is not None and _hex(parent_slug)
-                                         and parent_slug != obj["repo_slug_sha256"]))
-        _require(obj["fork"] is (parent is not None) and obj["default_branch_present"] is True)
-        _require(obj["visibility"] in (None, "public", "nonpublic"))
-        for flag in ("archived", "disabled", "private"):
+        _keys(obj, _REPO_IDENTITY_FIELDS | {"created_at", "default_branch_present", "archived",
+                                           "disabled", "spdx_id"})
+        _check_repo_identity(obj)
+        _require(obj["default_branch_present"] is True)
+        for flag in ("archived", "disabled"):
             _require(obj[flag] is None or type(obj[flag]) is bool)
-        _utc_second(obj["created_at"], observed_cutoff_utc)
+        _timestamp(obj["created_at"])
     _require(obj["spdx_id"] == "UNKNOWN" or obj["spdx_id"] in _SPDX)
+
+
+def _check_repo_observation(repo, *, created_after_cutoff):
+    _require(repo["fork"] is (repo["parent_repo_id_sha256"] is not None)
+             and not created_after_cutoff, _AMBIGUOUS)
 
 
 def _disposition(repo, license_data, releases, truncated):
@@ -780,11 +808,18 @@ def _disposition(repo, license_data, releases, truncated):
     return _REVIEW
 
 
-def _collect(frame, exchange, *, snapshot_time_fn=None):
+def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
     """Use the same ordered state machine for acquisition and independent log replay."""
     _validate_frame(frame)
     if snapshot_time_fn is None:
-        snapshot_time_fn = _utc_clock
+        began = started_at_utc if started_at_utc is not None else _utc_now()
+        expiry = getattr(exchange, "expires_at", None)
+        expires = _utc_text(expiry) if expiry is not None else None
+
+        def snapshot_time_fn():
+            now = _utc_now()
+            return _observation_cutoff(began, now, expires or now, frame["max_wall_seconds"])
+
     log, rows = [], []
     stop = None
     per_page = frame["releases_per_page"]
@@ -810,7 +845,7 @@ def _collect(frame, exchange, *, snapshot_time_fn=None):
         reserve(id_to_slot, parent)
         reserve(slug_to_slot, slug)
         reserve(slug_to_slot, parent_slug)
-        if parent_slug in _ARCHIVED_SLUG_HASHES:
+        if slug in _ARCHIVED_SLUG_HASHES or parent_slug in _ARCHIVED_SLUG_HASHES:
             quarantined.add(slot)
         if slug != nominee["repo_slug_sha256"] or (expected is not None and identity != expected):
             row["identity_status"] = "IDENTITY_MISMATCH"
@@ -819,8 +854,34 @@ def _collect(frame, exchange, *, snapshot_time_fn=None):
         if repo["private"] is True or repo["visibility"] not in (None, "public"):
             row["identity_status"] = "NONPUBLIC_REJECTED"
             return "NONPUBLIC_REPOSITORY"
-        row["identity_status"] = "IDENTITY_ESTABLISHED"
         return "OK"
+
+    def observe_repo(event):
+        repo = event["projection"]
+        if "identity_projection" in event:
+            # Replay a rejected observation without exporting its creation timestamp.
+            _require(event["status"] == _AMBIGUOUS and repo is None)
+            repo = event["identity_projection"]
+            _keys(repo, _REPO_IDENTITY_FIELDS | {"created_after_cutoff"})
+            _check_repo_identity(repo)
+            _require(type(repo["created_after_cutoff"]) is bool)
+        else:
+            _check_projection("repo", repo)
+
+        status = record_identity(repo)
+        if status != "OK":
+            return status, repo
+        # A creation date rejected at observation time might precede the eventual seal.
+        late = (repo["created_after_cutoff"] if "identity_projection" in event
+                else _timestamp(repo["created_at"]) > snapshot_time_fn())
+        try:
+            _check_repo_observation(repo, created_after_cutoff=late)
+        except ValueError:
+            event["identity_projection"] = {key: repo[key] for key in _REPO_IDENTITY_FIELDS}
+            event["identity_projection"]["created_after_cutoff"] = late
+            return _AMBIGUOUS, None
+        row["identity_status"] = "IDENTITY_ESTABLISHED"
+        return "OK", repo
 
     def observe(kind, page=None):
         nonlocal stop, advertised_last
@@ -835,11 +896,16 @@ def _collect(frame, exchange, *, snapshot_time_fn=None):
             _keys(event, fields | {"pagination_next_advertised", "pagination_last_page"})
             _require(_valid_pagination(page, event["pagination_next_advertised"],
                                        event["pagination_last_page"]))
+        elif kind == "repo" and "identity_projection" in event:
+            _keys(event, fields | {"identity_projection"})
         else:
             _keys(event, fields)
         _require(_integer(event["bytes_read"], 0, frame["max_bytes_per_endpoint"]))
         status, value = event["status"], event["projection"]
-        if status == "OK":
+        if kind == "repo" and (status == "OK" or "identity_projection" in event):
+            _require(event["bytes_read"] > 0)
+            status, value = observe_repo(event)
+        elif status == "OK":
             _require(event["bytes_read"] > 0)
             try:
                 if kind == "releases":
@@ -847,12 +913,9 @@ def _collect(frame, exchange, *, snapshot_time_fn=None):
                                     observed_cutoff_utc=snapshot_time_fn())
                     advertised_last = _check_page_links(event, page, per_page, advertised_last)
                 else:
-                    cutoff = snapshot_time_fn() if kind == "repo" else None
-                    _check_projection(kind, value, observed_cutoff_utc=cutoff)
+                    _check_projection(kind, value)
             except ValueError:
                 status, value = _AMBIGUOUS, None
-            if kind == "repo" and value is not None:
-                status = record_identity(value)
         else:
             _require(status in _FAILURES and value is None)
         if status in ("TIMEOUT", "RATE_LIMIT"):
@@ -860,7 +923,7 @@ def _collect(frame, exchange, *, snapshot_time_fn=None):
         alias = f"{slot}.{kind}" + (f".p{page}" if page is not None else "")
         log.append({**event, "endpoint": alias, "status": status, "projection": value})
         row["endpoint_statuses"][alias] = status
-        return value
+        return value if status == "OK" else None
 
     for nominee in frame["nominees"]:
         slot, expected = nominee["slot"], nominee["expected_repo_id_sha256"]
@@ -905,9 +968,8 @@ def _collect(frame, exchange, *, snapshot_time_fn=None):
     }
 
 
-def _replay(frame, log, stop_reason, finished_at_utc):
+def _replay(frame, log, stop_reason, cutoff):
     _require(type(log) is list and len(log) <= frame["max_total_requests"])
-    cutoff = _timestamp(finished_at_utc)
     events = iter(log)
 
     def exchange(slot, kind, page):
@@ -1064,7 +1126,8 @@ def verify_export_sanitization(receipt, *, roster=None, human_auth_pubkey_hex=No
         began, finished = receipt["started_at_utc"], receipt["finished_at_utc"]
         _check_gate(scope, auth, start, witness, began)
         _require(_timestamp(began) <= _timestamp(finished))
-        summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"], finished)
+        cutoff = _observation_cutoff(began, finished, auth["expires_at_utc"], frame["max_wall_seconds"])
+        summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"], cutoff)
         body = _body(scope, frame, auth, start, witness, began, finished, summary)
         _check_signed(receipt, {**body, "body_sha256": _digest(body)}, scope["operator_public_key_hex"])
         if detached_signature is not None:
@@ -1206,7 +1269,7 @@ def main(argv=None):
             stage = "single pass"
             opened = True
             transport = _Transport(roster, _build_opener(), _timestamp(auth["expires_at_utc"]))
-            summary = _collect(frame, transport)
+            summary = _collect(frame, transport, started_at_utc=began)
             stage = "inventory verification"
             body = _body(scope, frame, auth, start, witness, began, _utc_now(), summary)
             raw = canonical_json(_seal(body, key))
