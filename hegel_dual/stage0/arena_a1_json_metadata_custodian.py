@@ -1,4 +1,8 @@
-"""Turn 17 public JSON metadata diagnostics. No source admission or census.
+"""Turn 18 public JSON metadata diagnostics. No source admission or census.
+
+Turn 18 permits offline qualification with invented inputs only. A complete
+pass is diagnostic. An unresolved repository identity seals the observed
+prefix and leaves the rest of the roster unvisited.
 
 The private roster and the two authorizations use canonical JSON. To prepare a
 pass offline, sign the human scope returned by authorization_scope(), including
@@ -40,8 +44,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 
-SCHEMA_VERSION = "hegel_dual.arena_a1.json_metadata_custodian.v2"
+SCHEMA_VERSION = "hegel_dual.arena_a1.json_metadata_custodian.v3"
 TURN17_RULING_SHA256 = "e05b7705f6e0d352da79542d74217ad282b25c2a6f8baa06ca31718361e65d55"
+TURN18_RULING_SHA256 = "0557dacc39d28d0e2d04ba3596957408b7acd9c0da0cf4e7d102de80f3b9b3c3"
 ARCHIVED_ORIGINAL_NOMINEE_SLUGS = frozenset({
     "PX4/PX4-Autopilot", "commaai/openpilot", "ros-navigation/navigation2", "JMRI/JMRI",
     "LinuxCNC/linuxcnc", "esphome/esphome", "foxBMS/foxbms-2", "EVerest/EVerest",
@@ -66,6 +71,13 @@ _HOLD = "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
 _BLOCK = "BLOCKED_FORK_OR_RESTRICTED_SPDX"
 _REVIEW = "JSON_METADATA_OBSERVED_HUMAN_REVIEW_REQUIRED"
 _QUARANTINE = "QUARANTINED_ALIAS_OR_IDENTITY_CONFLICT"
+_SKIPPED = "SKIPPED_AFTER_GLOBAL_STOP"
+_END = "END_OF_ROSTER"
+_IDENTITY_FAILURE = "GLOBAL_IDENTITY_FAILURE"
+_DIAGNOSTIC = "DIAGNOSTIC_END_OF_ROSTER_NO_CLEARANCE"
+_HALTED = "HALTED_ZERO_CLEARANCE_NO_CAPACITY_CONCLUSION"
+_EMPTY_NEXT = "ADVERTISED_NEXT_EMPTY_PAGE"
+_EARLY_PUBLICATION = "RELEASE_PUBLISHED_BEFORE_REPO_CREATED"
 # Exact declared identifiers only. These tokens convey no grant or legal conclusion.
 _RESTRICTED = frozenset({"BUSL-1.1", "SSPL-1.0", "Elastic-2.0"})
 _SPDX = _RESTRICTED | frozenset({
@@ -453,12 +465,12 @@ def _project_json(kind: str, raw: bytes):
             result.update(
                 repo_id_sha256=_id_hash(data[b"id"]),
                 repo_slug_sha256=data[b"full_name"],
-                private=data.get(b"private"), visibility=data.get(b"visibility"),
+                private=data[b"private"], visibility=data[b"visibility"],
                 parent_repo_id_sha256=None if parent is None else _id_hash(parent[b"id"]),
-                parent_repo_slug_sha256=None if parent is None else parent.get(b"full_name"),
+                parent_repo_slug_sha256=None if parent is None else parent[b"full_name"],
                 fork=data[b"fork"], created_at=data[b"created_at"],
                 default_branch_present=data[b"default_branch"],
-                archived=data.get(b"archived"), disabled=data.get(b"disabled"),
+                archived=data[b"archived"], disabled=data[b"disabled"],
             )
             _check_projection(kind, result)
         return result
@@ -504,15 +516,39 @@ _FAILURES = frozenset({
     "REDIRECT", "HTTP_ERROR", "TRANSPORT_ERROR", "INVALID_HEADERS", "BINARY",
     "BYTE_LIMIT", "TRUNCATED", "TIMEOUT", "RATE_LIMIT", _AMBIGUOUS,
 })
+# No status without a validated repository body can authorize another request.
+_TRUSTWORTHY_REPO_NOBODY_STATUSES = frozenset()
+_RESOLVED_NEGATIVES = frozenset({"IDENTITY_MISMATCH", "NONPUBLIC_REPOSITORY"})
+_TERMINAL_STATUSES = frozenset({"TIMEOUT", "RATE_LIMIT"})
+
+
+def _valid_failure_code(kind, status):
+    # Preserve novel repo codes without admitting free text or a bodyless resolution.
+    if type(status) is not str or status == "OK" or status in _RESOLVED_NEGATIVES:
+        return False
+    return status in _FAILURES or (kind == "repo" and _matches(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}", status))
 
 
 def _policy_hash(frame):
     return _digest({
         "schema_version": SCHEMA_VERSION, "turn17_ruling_sha256": TURN17_RULING_SHA256,
+        "turn18_ruling_sha256": TURN18_RULING_SHA256,
         "frame": frame, "base": _BASE, "paths": _PATHS, "headers": _HEADERS, "method": "GET",
         "minimum_interval_seconds": _MIN_INTERVAL, "redirects": 0, "retries": 0,
-        "terminal_failures": ["TIMEOUT", "RATE_LIMIT"], "stop_on_short_page": True,
-        "require_identity_before_continuation": True, "envelope_isolation": _ISOLATION,
+        "fixed_roster_order": True, "replacement_endpoints": 0, "resumption_allowed": False,
+        "count_dispatched_attempts_only": True,
+        "terminal_failures": sorted(_TERMINAL_STATUSES | {_IDENTITY_FAILURE}),
+        "known_repo_failure_causes": sorted(_FAILURES),
+        "trustworthy_repo_nobody_statuses": sorted(_TRUSTWORTHY_REPO_NOBODY_STATUSES),
+        "resolved_repo_negatives_with_reservations": sorted(_RESOLVED_NEGATIVES),
+        "require_identity_before_continuation": True, "require_explicit_public_and_flags": True,
+        "require_complete_fork_parent": True, "stop_on_any_unresolved_repo": True,
+        "global_stop_absorbing": True, "unvisited_after_stop": _SKIPPED,
+        "post_identity_endpoint_failures_local_hold_unless_terminal": True,
+        "stop_on_short_page": True, "snapshot_anomalies_hold": [_EMPTY_NEXT, _EARLY_PUBLICATION],
+        "pass_status_on_completion": _DIAGNOSTIC, "pass_status_on_stop": _HALTED,
+        "pass_clearance_awarded": False, "usable_capacity_conclusion": False,
+        "envelope_isolation": _ISOLATION,
         "restricted_spdx": sorted(_RESTRICTED), "recognized_spdx": sorted(_SPDX),
         "unresolved_items": list(UNRESOLVED_ITEMS),
     })
@@ -734,9 +770,8 @@ class _Transport:
                     raw = _read_envelope(response, url, self.roster.max_bytes_per_endpoint,
                                          self.deadline, event, page=page,
                                          per_page=self.roster.releases_per_page)
+                # The collector checks page contents against current and earlier Link headers.
                 event["projection"] = _project_json(kind, raw)
-                if kind == "releases":
-                    _check_page_links(event, page, self.roster.releases_per_page)
         except _Rejected as exc:
             event["status"] = str(exc)
         except urllib.error.HTTPError as exc:
@@ -759,46 +794,32 @@ class _Transport:
         return event
 
 
-_REPO_IDENTITY_FIELDS = frozenset({
-    "repo_id_sha256", "repo_slug_sha256", "parent_repo_id_sha256", "parent_repo_slug_sha256",
-    "private", "visibility", "fork",
-})
-
-
-def _check_repo_identity(obj):
-    _require(_hex(obj["repo_id_sha256"]) and _hex(obj["repo_slug_sha256"]))
-    parent = obj["parent_repo_id_sha256"]
-    _require(parent is None or (_hex(parent) and parent != obj["repo_id_sha256"]))
-    parent_slug = obj["parent_repo_slug_sha256"]
-    _require(parent_slug is None or (parent is not None and _hex(parent_slug)
-                                     and parent_slug != obj["repo_slug_sha256"]))
-    _require(type(obj["fork"]) is bool)
-    _require(obj["private"] is None or type(obj["private"]) is bool)
-    _require(obj["visibility"] in (None, "public", "nonpublic"))
-
-
-def _check_projection(kind, obj):
+def _check_projection(kind, obj, *, observed_cutoff_utc=None):
     if kind == "license":
         _keys(obj, {"spdx_id"})
     else:
-        _keys(obj, _REPO_IDENTITY_FIELDS | {"created_at", "default_branch_present", "archived",
-                                           "disabled", "spdx_id"})
-        _check_repo_identity(obj)
+        _require(kind == "repo")
+        _keys(obj, {"repo_id_sha256", "repo_slug_sha256", "parent_repo_id_sha256",
+                    "parent_repo_slug_sha256", "private", "visibility", "fork", "created_at",
+                    "default_branch_present", "archived", "disabled", "spdx_id"})
+        for flag in ("private", "archived", "disabled", "fork"):
+            _require(type(obj[flag]) is bool)
+        _require(type(obj["visibility"]) is str and obj["visibility"] in ("public", "nonpublic"))
+        for field in ("repo_id_sha256", "repo_slug_sha256"):
+            _require(_hex(obj[field]))
+            parent = obj["parent_" + field]
+            if obj["fork"]:
+                _require(_hex(parent) and parent != obj[field])
+            else:
+                _require(parent is None)
         _require(obj["default_branch_present"] is True)
-        for flag in ("archived", "disabled"):
-            _require(obj[flag] is None or type(obj[flag]) is bool)
-        _timestamp(obj["created_at"])
-    _require(obj["spdx_id"] == "UNKNOWN" or obj["spdx_id"] in _SPDX)
+        _utc_second(obj["created_at"], observed_cutoff_utc)
+    _require(type(obj["spdx_id"]) is str and (obj["spdx_id"] == "UNKNOWN" or obj["spdx_id"] in _SPDX))
 
 
-def _check_repo_observation(repo, *, created_after_cutoff):
-    _require(repo["fork"] is (repo["parent_repo_id_sha256"] is not None)
-             and not created_after_cutoff, _AMBIGUOUS)
-
-
-def _disposition(repo, license_data, releases, truncated):
+def _disposition(repo, license_data, releases, truncated, anomalies):
     codes = {repo["spdx_id"], (license_data or {}).get("spdx_id", "UNKNOWN")}
-    if license_data is None or releases is None or truncated:
+    if license_data is None or releases is None or truncated or anomalies:
         return _HOLD
     if repo["fork"] or codes & _RESTRICTED:
         return _BLOCK
@@ -808,8 +829,19 @@ def _disposition(repo, license_data, releases, truncated):
     return _REVIEW
 
 
+def _nominee_row(nominee, *, skipped=False):
+    return {
+        "slot": nominee["slot"], "nominee_id": nominee["nominee_id"],
+        "disposition": _SKIPPED if skipped else _HOLD,
+        "identity_status": _SKIPPED if skipped else "IDENTITY_UNESTABLISHED",
+        "repo_id_sha256": None, "parent_repo_id_sha256": None, "endpoint_statuses": {},
+        "release_count_observed": None, "releases_pagination_truncated": False,
+        "snapshot_anomalies": [],
+    }
+
+
 def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
-    """Use the same ordered state machine for acquisition and independent log replay."""
+    """Seal the visited prefix at the first unresolved identity or global time/rate stop."""
     _validate_frame(frame)
     if snapshot_time_fn is None:
         began = started_at_utc if started_at_utc is not None else _utc_now()
@@ -851,102 +883,98 @@ def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
             row["identity_status"] = "IDENTITY_MISMATCH"
             quarantined.add(slot)
             return "IDENTITY_MISMATCH"
-        if repo["private"] is True or repo["visibility"] not in (None, "public"):
+        if repo["private"] is not False or repo["visibility"] != "public":
             row["identity_status"] = "NONPUBLIC_REJECTED"
             return "NONPUBLIC_REPOSITORY"
-        return "OK"
-
-    def observe_repo(event):
-        repo = event["projection"]
-        if "identity_projection" in event:
-            # Replay a rejected observation without exporting its creation timestamp.
-            _require(event["status"] == _AMBIGUOUS and repo is None)
-            repo = event["identity_projection"]
-            _keys(repo, _REPO_IDENTITY_FIELDS | {"created_after_cutoff"})
-            _check_repo_identity(repo)
-            _require(type(repo["created_after_cutoff"]) is bool)
-        else:
-            _check_projection("repo", repo)
-
-        status = record_identity(repo)
-        if status != "OK":
-            return status, repo
-        # A creation date rejected at observation time might precede the eventual seal.
-        late = (repo["created_after_cutoff"] if "identity_projection" in event
-                else _timestamp(repo["created_at"]) > snapshot_time_fn())
-        try:
-            _check_repo_observation(repo, created_after_cutoff=late)
-        except ValueError:
-            event["identity_projection"] = {key: repo[key] for key in _REPO_IDENTITY_FIELDS}
-            event["identity_projection"]["created_after_cutoff"] = late
-            return _AMBIGUOUS, None
         row["identity_status"] = "IDENTITY_ESTABLISHED"
-        return "OK", repo
+        return "OK"
 
     def observe(kind, page=None):
         nonlocal stop, advertised_last
-        if stop:
-            return None
+        _require(stop is None, "dispatch after global stop")
+        alias = f"{slot}.{kind}" + (f".p{page}" if page is not None else "")
         event = exchange(slot, kind, page)
-        if event is None:  # Deadline during rate pacing, before a further attempt.
-            stop = "TIMEOUT"
+        if event is None:  # Deadline during pacing. The pending endpoint was never attempted.
+            stop = ("TIMEOUT", "TIMEOUT", slot, alias)
             return None
         fields = {"status", "bytes_read", "projection"}
         if kind == "releases":
-            _keys(event, fields | {"pagination_next_advertised", "pagination_last_page"})
-            _require(_valid_pagination(page, event["pagination_next_advertised"],
-                                       event["pagination_last_page"]))
-        elif kind == "repo" and "identity_projection" in event:
-            _keys(event, fields | {"identity_projection"})
-        else:
-            _keys(event, fields)
+            if event["status"] != "OK":
+                event = {"pagination_next_advertised": False, "pagination_last_page": None, **event}
+            fields.update(("pagination_next_advertised", "pagination_last_page"))
+        _keys(event, fields)
         _require(_integer(event["bytes_read"], 0, frame["max_bytes_per_endpoint"]))
         status, value = event["status"], event["projection"]
-        if kind == "repo" and (status == "OK" or "identity_projection" in event):
-            _require(event["bytes_read"] > 0)
-            status, value = observe_repo(event)
-        elif status == "OK":
-            _require(event["bytes_read"] > 0)
+        if kind == "releases":
+            _require(_valid_pagination(page, event["pagination_next_advertised"],
+                                       event["pagination_last_page"]))
+        if status == "OK":
             try:
+                _require(event["bytes_read"] > 0)
                 if kind == "releases":
                     _validate_pages([*pages, value], per_page, max_pages,
                                     observed_cutoff_utc=snapshot_time_fn())
-                    advertised_last = _check_page_links(event, page, per_page, advertised_last)
+                    if advertised_next and not value:
+                        # Keep the empty observation even if it also contradicts an earlier last link.
+                        # A short page ends pagination and the anomaly makes the row a HOLD.
+                        anomalies.append(_EMPTY_NEXT)
+                    else:
+                        advertised_last = _check_page_links(event, page, per_page, advertised_last)
+                elif kind == "repo":
+                    # The cutoff also applies to mismatches, nonpublic repos and parent aliases.
+                    _check_projection(kind, value, observed_cutoff_utc=snapshot_time_fn())
+                    status = record_identity(value)
                 else:
                     _check_projection(kind, value)
             except ValueError:
                 status, value = _AMBIGUOUS, None
         else:
-            _require(status in _FAILURES and value is None)
-        if status in ("TIMEOUT", "RATE_LIMIT"):
-            stop = status
-        alias = f"{slot}.{kind}" + (f".p{page}" if page is not None else "")
-        log.append({**event, "endpoint": alias, "status": status, "projection": value})
+            # Transport failures never convey a trusted projection, even for a novel status.
+            value = None
+            if not _valid_failure_code(kind, status):
+                status = _AMBIGUOUS
+        if status in _TERMINAL_STATUSES:
+            stop = (status, status, slot, alias)
+        elif kind == "repo" and value is None and status not in _TRUSTWORTHY_REPO_NOBODY_STATUSES:
+            stop = (_IDENTITY_FAILURE, status, slot, alias)
+        observed = {**event, "endpoint": alias, "status": status, "projection": value}
+        log.append(observed)
         row["endpoint_statuses"][alias] = status
-        return value if status == "OK" else None
+        return observed
 
     for nominee in frame["nominees"]:
         slot, expected = nominee["slot"], nominee["expected_repo_id_sha256"]
-        row = {
-            "slot": slot, "nominee_id": nominee["nominee_id"], "disposition": _HOLD,
-            "identity_status": "IDENTITY_UNESTABLISHED", "repo_id_sha256": None,
-            "parent_repo_id_sha256": None, "endpoint_statuses": {},
-            "release_count_observed": None, "releases_pagination_truncated": False,
-        }
-        rows.append(row)
+        row = _nominee_row(nominee)
         if slot in quarantined:
+            rows.append(row)
             continue
-        repo = observe("repo")
-        if repo is None or slot in quarantined or row["identity_status"] != "IDENTITY_ESTABLISHED":
+        event = observe("repo")
+        if event is None:
+            break
+        rows.append(row)
+        if stop:
+            break
+        if slot in quarantined or row["identity_status"] != "IDENTITY_ESTABLISHED":
             continue
-
-        license_data = observe("license")
+        repo = event["projection"]
+        license_event = observe("license")
+        if stop:
+            break
         pages = []
         advertised_last = None
+        advertised_next = False
+        anomalies = row["snapshot_anomalies"]
         for page in range(1, max_pages + 1):
-            result = observe("releases", page)
-            if result is None:
+            event = observe("releases", page)
+            if event is None or event["status"] != "OK":
                 break
+            result = event["projection"]
+            advertised_next = event["pagination_next_advertised"]
+            # Timestamps are fixed-width UTC seconds. A migration can explain earlier publication.
+            if _EARLY_PUBLICATION not in anomalies and any(
+                r["published_at"] is not None and r["published_at"] < repo["created_at"] for r in result
+            ):
+                anomalies.append(_EARLY_PUBLICATION)
             pages.append(result)
             if len(result) < per_page or page == max_pages:
                 releases = [item for items in pages for item in items]
@@ -954,15 +982,30 @@ def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
                 truncated = page == max_pages and len(result) == per_page
                 row["release_count_observed"] = len(releases)
                 row["releases_pagination_truncated"] = truncated
-                row["disposition"] = _disposition(repo, license_data, releases, truncated)
+                row["disposition"] = _disposition(repo, license_event["projection"], releases,
+                                                  truncated, anomalies)
                 break
+        if stop:
+            break
 
     for row in rows:
         if row["slot"] in quarantined:
             row["disposition"] = _QUARANTINE
+    # A preempted nominee is part of the processed prefix. A pending repo at timeout is not.
+    visited = len(rows)
+    rows.extend(_nominee_row(n, skipped=True) for n in frame["nominees"][visited:])
+    reason, cause, trigger_slot, trigger_endpoint = stop or (_END, None, None, None)
     _require(len(log) <= frame["max_total_requests"])
     return {
-        "nominees": rows, "observed_access_log": log, "stop_reason": stop or "END_OF_ROSTER",
+        "nominees": rows, "observed_access_log": log, "stop_reason": reason,
+        "terminal_record": {
+            "halted": stop is not None, "stop_reason": reason, "stop_cause": cause,
+            "trigger_slot": trigger_slot, "trigger_endpoint": trigger_endpoint,
+            "visited_nominee_count": visited, "skipped_nominee_count": len(rows) - visited,
+        },
+        "pass_status": _HALTED if stop else _DIAGNOSTIC, "pass_complete": stop is None,
+        "pass_clearance_awarded": False, "zero_clearance_enforced": True,
+        "usable_capacity_conclusion": False,
         "total_requests": len(log), "total_bytes": sum(e["bytes_read"] for e in log),
         "failed_requests": sum(e["status"] != "OK" for e in log),
     }
@@ -970,6 +1013,7 @@ def _collect(frame, exchange, *, started_at_utc=None, snapshot_time_fn=None):
 
 def _replay(frame, log, stop_reason, cutoff):
     _require(type(log) is list and len(log) <= frame["max_total_requests"])
+    _require(isinstance(cutoff, datetime) and cutoff.utcoffset() is not None)
     events = iter(log)
 
     def exchange(slot, kind, page):
@@ -977,16 +1021,179 @@ def _replay(frame, log, stop_reason, cutoff):
         if event is None:
             _require(stop_reason == "TIMEOUT")
             return None
-        _require(type(event) is dict and "endpoint" in event and "status" in event)
+        _require(type(event) is dict and "endpoint" in event and type(event.get("status")) is str)
         result = event.copy()
         del result["endpoint"]
-        if result["status"] in ("IDENTITY_MISMATCH", "NONPUBLIC_REPOSITORY"):
+        if (kind == "repo" and result.get("projection") is not None
+                and result["status"] in _RESOLVED_NEGATIVES):
             result["status"] = "OK"  # Recompute the decision from the bounded projection.
         return result
 
     summary = _collect(frame, exchange, snapshot_time_fn=lambda: cutoff)
+    _require(summary["stop_reason"] == stop_reason, "inconsistent replay stop")
     _require(canonical_json(log) == canonical_json(summary["observed_access_log"]))
     return summary
+
+
+def _audit_repo(nominee, event, row, claims, quarantined, cutoff):
+    """Check a claimed resolution and compare its entire identity set to all owners."""
+    repo = event["projection"]
+    _check_projection("repo", repo, observed_cutoff_utc=cutoff)
+    slot = nominee["slot"]
+    identity, slug = repo["repo_id_sha256"], repo["repo_slug_sha256"]
+    parent, parent_slug = repo["parent_repo_id_sha256"], repo["parent_repo_slug_sha256"]
+    observed = {("id", identity), ("slug", slug)}
+    if repo["fork"]:
+        observed.update({("id", parent), ("slug", parent_slug)})
+    for other, reserved in claims.items():
+        if other != slot and observed & reserved:
+            quarantined.update((other, slot))
+    claims[slot].update(observed)
+    if _ARCHIVED_SLUG_HASHES.intersection((slug, parent_slug)):
+        quarantined.add(slot)
+
+    row.update(repo_id_sha256=identity, parent_repo_id_sha256=parent)
+    if slug != nominee["repo_slug_sha256"] or nominee["expected_repo_id_sha256"] not in (None, identity):
+        _require(event["status"] == "IDENTITY_MISMATCH")
+        row["identity_status"] = "IDENTITY_MISMATCH"
+        quarantined.add(slot)
+    elif repo["private"] or repo["visibility"] != "public":
+        _require(event["status"] == "NONPUBLIC_REPOSITORY")
+        row["identity_status"] = "NONPUBLIC_REJECTED"
+    else:
+        _require(event["status"] == "OK")
+        row["identity_status"] = "IDENTITY_ESTABLISHED"
+
+
+def _audit_access_prefix(frame, log, cutoff):
+    """Consume a fixed schedule against the log, independently of dispatch and replay."""
+    claims = {n["slot"]: {("slug", n["repo_slug_sha256"])} for n in frame["nominees"]}
+    for n in frame["nominees"]:
+        if n["expected_repo_id_sha256"] is not None:
+            claims[n["slot"]].add(("id", n["expected_repo_id_sha256"]))
+    quarantined = set()
+    per_page, cap = frame["releases_per_page"], frame["max_release_pages"]
+    schedule = [("repo", None), ("license", None)]
+    schedule.extend((f"releases.p{p}", p) for p in range(1, cap + 1))
+    rows = []
+    cursor = 0
+    cause = trigger = None
+    for nominee in frame["nominees"]:
+        if cause is not None:
+            break
+        slot = nominee["slot"]
+        row = _nominee_row(nominee)
+        if slot in quarantined:
+            rows.append(row)
+            continue
+        pages = []
+        last = license_data = None
+        for suffix, page in schedule:
+            endpoint = f"{slot}.{suffix}"
+            if cursor == len(log):
+                # Only a pre-dispatch timeout can end an otherwise unfinished schedule.
+                cause, trigger = "TIMEOUT", endpoint
+                break
+            event = log[cursor]
+            cursor += 1
+            fields = {"endpoint", "status", "bytes_read", "projection"}
+            if page is not None:
+                fields.update(("pagination_next_advertised", "pagination_last_page"))
+            _keys(event, fields)
+            _require(event["endpoint"] == endpoint, "out-of-order or unauthorized dispatch")
+            _require(_integer(event["bytes_read"], 0, frame["max_bytes_per_endpoint"]))
+            if page is not None:
+                _require(_valid_pagination(page, event["pagination_next_advertised"],
+                                           event["pagination_last_page"]))
+            status, value = event["status"], event["projection"]
+            row["endpoint_statuses"][endpoint] = status
+            if value is None:
+                _require(_valid_failure_code(suffix, status))
+                if suffix == "repo" or status in ("TIMEOUT", "RATE_LIMIT"):
+                    cause, trigger = status, endpoint
+                    break
+                if suffix == "license":
+                    continue
+                break
+
+            _require(event["bytes_read"] > 0)
+            if suffix == "repo":
+                _audit_repo(nominee, event, row, claims, quarantined, cutoff)
+                if slot in quarantined or status != "OK":
+                    break
+                repo = value
+                continue
+            _require(status == "OK")
+            if suffix == "license":
+                _check_projection("license", value)
+                license_data = value
+                continue
+
+            pages.append(value)
+            capped = _validate_pages(pages, per_page, cap, observed_cutoff_utc=cutoff)
+            anomalies = row["snapshot_anomalies"]
+            if page > 1 and not value and log[cursor - 2]["pagination_next_advertised"]:
+                anomalies.append(_EMPTY_NEXT)
+            else:
+                last = _check_page_links(event, page, per_page, last)
+            for release in value:
+                published = release["published_at"]
+                if published and _timestamp(published) < _timestamp(repo["created_at"]):
+                    if _EARLY_PUBLICATION not in anomalies:
+                        anomalies.append(_EARLY_PUBLICATION)
+                    break
+            if len(value) < per_page or capped:
+                releases = [item for items in pages for item in items]
+                row.update(release_count_observed=len(releases), releases_pagination_truncated=capped,
+                           disposition=_disposition(repo, license_data, releases, capped, anomalies))
+                break
+        if row["endpoint_statuses"]:
+            rows.append(row)
+    _require(cursor == len(log), "extra dispatch after stop or end of roster")
+    # A later conflict can change a visited disposition without invalidating earlier attempts.
+    for row in rows:
+        if row["slot"] in quarantined:
+            row["disposition"] = _QUARANTINE
+    return rows, cause, trigger
+
+
+def verify_access_log_and_summary(frame, summary, cutoff):
+    """Validate the submitted summary (or receipt) without calling the collector or replay."""
+    try:
+        _validate_frame(frame)
+        _require(isinstance(cutoff, datetime) and cutoff.utcoffset() is not None)
+        log = summary["observed_access_log"]
+        _require(type(log) is list and len(log) <= frame["max_total_requests"])
+        rows, cause, endpoint = _audit_access_prefix(frame, log, cutoff)
+        visited = len(rows)
+        for n in frame["nominees"][visited:]:
+            rows.append(_nominee_row(n) | {"disposition": _SKIPPED, "identity_status": _SKIPPED})
+        _require(type(summary["nominees"]) is list
+                 and canonical_json(summary["nominees"]) == canonical_json(rows),
+                 "inconsistent visited prefix or skipped suffix")
+        halted = cause is not None
+        reason = _END
+        if halted:
+            reason = cause if cause in ("TIMEOUT", "RATE_LIMIT") else _IDENTITY_FAILURE
+        expected = {
+            "stop_reason": reason,
+            "terminal_record": {
+                "halted": halted, "stop_reason": reason, "stop_cause": cause,
+                "trigger_slot": endpoint.split(".")[0] if halted else None,
+                "trigger_endpoint": endpoint, "visited_nominee_count": visited,
+                "skipped_nominee_count": len(rows) - visited,
+            },
+            "pass_status": _HALTED if halted else _DIAGNOSTIC, "pass_complete": not halted,
+            "pass_clearance_awarded": False, "zero_clearance_enforced": True,
+            "usable_capacity_conclusion": False, "total_requests": len(log),
+            "total_bytes": sum(e["bytes_read"] for e in log),
+            "failed_requests": sum(e["status"] != "OK" for e in log),
+        }
+        # Canonical comparison distinguishes booleans from integer counts and floats.
+        _require(canonical_json({k: summary[k] for k in expected}) == canonical_json(expected),
+                 "inconsistent terminal record, clearance or attempt accounting")
+    except (KeyError, TypeError, IndexError, AttributeError, RecursionError, OverflowError):
+        raise ValueError("invalid access log or summary") from None
 
 
 def _public_key(key):
@@ -1024,6 +1231,7 @@ def _scope(frame, roster_hash, head, run_id, operator, human, witness, output_ha
     _require(len({operator, human, witness}) == 3, "independent signing keys required")
     return {
         "schema_version": SCHEMA_VERSION, "turn17_ruling_sha256": TURN17_RULING_SHA256,
+        "turn18_ruling_sha256": TURN18_RULING_SHA256,
         "run_id": run_id, "reviewed_git_head": head, "custodian_sha256": custodian_sha256(),
         "roster_sha256": roster_hash, "endpoint_policy_sha256": _policy_hash(frame),
         "operator_public_key_hex": operator, "human_public_key_hex": human,
@@ -1127,6 +1335,7 @@ def verify_export_sanitization(receipt, *, roster=None, human_auth_pubkey_hex=No
         _check_gate(scope, auth, start, witness, began)
         _require(_timestamp(began) <= _timestamp(finished))
         cutoff = _observation_cutoff(began, finished, auth["expires_at_utc"], frame["max_wall_seconds"])
+        verify_access_log_and_summary(frame, receipt, cutoff)
         summary = _replay(frame, receipt["observed_access_log"], receipt["stop_reason"], cutoff)
         body = _body(scope, frame, auth, start, witness, began, finished, summary)
         _check_signed(receipt, {**body, "body_sha256": _digest(body)}, scope["operator_public_key_hex"])
@@ -1222,6 +1431,8 @@ def _verify_checkout(head):
     _require(_sha(git("show", f"{head}:{relative}")) == custodian_sha256())
     ruling = root / "workflow/05_handoff/attachments_turn17_cycle36/Hegel_Dual_T17_Independent_Ruling.md"
     _require(_sha(ruling.read_bytes()) == TURN17_RULING_SHA256, "ruling pin mismatch")
+    ruling = root / "workflow/05_handoff/attachments_turn18_cycle37/Hegel_Dual_T18_Independent_Ruling.md"
+    _require(_sha(ruling.read_bytes()) == TURN18_RULING_SHA256, "ruling pin mismatch")
 
 
 def _build_opener():

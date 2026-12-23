@@ -1,4 +1,17 @@
-"""Offline qualification of the structured A-1 inventory using invented inputs."""
+"""Offline qualification of the structured A-1 inventory using invented inputs.
+
+Turn 18 §6.2 supersedes the following v2 expectations.
+* Missing public/operational fields, partial parents and fork contradictions
+  now fail projection. Valid fork controls supply both parent identifiers.
+* Unresolved or late repo observations halt the pass, even alongside aliases
+  or nonpublic flags. The former 70-attempt first-row failure now stops at one.
+  Only complete, in-window envelopes can reserve or quarantine an identity.
+* The unvisited suffix after any global stop is skipped, including after timeout.
+  A repo cutoff failure takes precedence over a later scheduled timeout.
+* Advertised empty pages and publication before creation require a local HOLD.
+  Valid cutoff controls therefore keep publication at or after creation.
+* Signed scope, policy and checkout now bind both rulings under schema v3.
+"""
 
 import ast
 from dataclasses import FrozenInstanceError
@@ -193,16 +206,12 @@ def test_unknown_spdx_never_exports_custom_text(kind):
     assert b"Custom-Proprietary-License" not in c.canonical_json(row)
 
 
-@pytest.mark.parametrize("patch", [
-    {"fork": True, "parent": None}, {"fork": False, "parent": {"id": 5}},
-])
-def test_fork_contradiction_rejected_after_identity_projection(patch):
-    projected = project("repo", repo() | patch)
-    assert projected["repo_id_sha256"] == sha256(b"1").hexdigest()
-    expected_parent = sha256(b"5").hexdigest() if patch["parent"] else None
-    assert projected["parent_repo_id_sha256"] == expected_parent
-    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
-        c._check_repo_observation(projected, created_after_cutoff=False)
+def test_nonfork_allows_absent_or_null_parent():
+    data = repo()
+    projected = project("repo", data)
+    del data["parent"]
+    assert project("repo", data) == projected
+    assert projected["parent_repo_id_sha256"] is projected["parent_repo_slug_sha256"] is None
 
 
 @pytest.mark.parametrize("patch", [
@@ -407,9 +416,51 @@ def collect(callback=good_response, payload=None):
     frame = roster.public_frame()
     summary = c._collect(frame, c._Transport(roster, opener))
     log = summary["observed_access_log"]
-    assert summary == c._replay(frame, log, summary["stop_reason"], c._timestamp(c._utc_now()))
+    cutoff = c._timestamp(c._utc_now())
+    c.verify_access_log_and_summary(frame, summary, cutoff)
+    assert summary == c._replay(frame, log, summary["stop_reason"], cutoff)
     assert summary["total_requests"] == len(opener.requests)
     return summary, opener
+
+
+def assert_terminal(summary, visited, cause=None, endpoint=None):
+    halted = cause is not None
+    reason = "END_OF_ROSTER"
+    if halted:
+        reason = cause if cause in ("TIMEOUT", "RATE_LIMIT") else "GLOBAL_IDENTITY_FAILURE"
+    assert summary["stop_reason"] == reason
+    assert summary["terminal_record"] == {
+        "halted": halted, "stop_reason": reason, "stop_cause": cause,
+        "trigger_slot": endpoint.split(".")[0] if endpoint else None,
+        "trigger_endpoint": endpoint, "visited_nominee_count": visited,
+        "skipped_nominee_count": len(summary["nominees"]) - visited,
+    }
+    assert summary["pass_status"] == ("HALTED_ZERO_CLEARANCE_NO_CAPACITY_CONCLUSION" if halted
+                                      else "DIAGNOSTIC_END_OF_ROSTER_NO_CLEARANCE")
+    assert summary["pass_complete"] is (not halted)
+    assert summary["pass_clearance_awarded"] is summary["usable_capacity_conclusion"] is False
+    assert summary["zero_clearance_enforced"] is True
+    for row in summary["nominees"][visited:]:
+        assert row["disposition"] == row["identity_status"] == "SKIPPED_AFTER_GLOBAL_STOP"
+        assert row["endpoint_statuses"] == {}
+        assert row["repo_id_sha256"] is row["parent_repo_id_sha256"] is None
+        assert row["release_count_observed"] is None
+
+
+def assert_first_repo_stop(summary, urls, cause="PROJECTION_AMBIGUOUS"):
+    assert urls == REPO_URLS[:1]
+    assert summary["total_requests"] == summary["failed_requests"] == 1
+    assert [row["slot"] for row in summary["nominees"]] == [f"N{i:02d}" for i in range(1, 25)]
+    assert_terminal(summary, 1, cause, "N01.repo")
+    [event] = summary["observed_access_log"]
+    assert event == {"endpoint": "N01.repo", "status": cause,
+                     "bytes_read": summary["total_bytes"], "projection": None}
+    row = summary["nominees"][0]
+    assert row["identity_status"] == "IDENTITY_UNESTABLISHED"
+    assert row["endpoint_statuses"] == {"N01.repo": cause}
+    assert row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
+    assert row["repo_id_sha256"] is row["parent_repo_id_sha256"] is None
+    assert row["release_count_observed"] is None
 
 
 def test_exact_allowlist_headers_and_short_page_stop(no_delay):
@@ -423,11 +474,13 @@ def test_exact_allowlist_headers_and_short_page_stop(no_delay):
         assert {name.lower(): value for name, value in request.header_items()} == {
             "accept-encoding": "identity", "accept": "application/vnd.github+json, application/json",
         }
-    assert summary["failed_requests"] == 0 and summary["stop_reason"] == "END_OF_ROSTER"
+    assert summary["total_requests"] == 72 and summary["failed_requests"] == 0
+    assert_terminal(summary, 24)
     for event in summary["observed_access_log"][2::3]:
         assert event["pagination_next_advertised"] is False and event["pagination_last_page"] is None
     assert all(row["disposition"] == "JSON_METADATA_OBSERVED_HUMAN_REVIEW_REQUIRED"
                for row in summary["nominees"])
+    assert all(row["snapshot_anomalies"] == [] for row in summary["nominees"])
 
 
 @pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
@@ -516,21 +569,29 @@ def test_terminal_failure_preserves_only_attempted_prefix(failure, no_delay):
     expected = "RATE_LIMIT" if failure == "rate_limit" else "TIMEOUT"
     assert log[-1]["status"] == summary["stop_reason"] == expected
     assert summary["failed_requests"] == 1
-    assert all(not row["endpoint_statuses"] for row in summary["nominees"][2:])
+    assert_terminal(summary, 2, expected, "N02.license")
 
 
 @pytest.mark.parametrize("case,status", [
     ("redirect", "REDIRECT"), ("location", "REDIRECT"), ("wrong_url", "REDIRECT"),
     ("missing", "HTTP_ERROR"), ("connection", "TRANSPORT_ERROR"),
+    ("timeout", "TIMEOUT"), ("rate_limit", "RATE_LIMIT"),
+    ("truncated", "TRUNCATED"), ("headers", "INVALID_HEADERS"),
     ("absent_id", "PROJECTION_AMBIGUOUS"), ("bad_id", "PROJECTION_AMBIGUOUS"),
     ("absent_name", "PROJECTION_AMBIGUOUS"),
 ])
-def test_failed_identity_stops_nominee_before_continuation(case, status, no_delay):
+def test_failed_identity_stops_entire_pass(case, status, no_delay):
     def respond(url):
         if url != REPO_URLS[0]:
             return good_response(url)
         if case == "connection":
             raise OSError("invented transport failure")
+        if case == "timeout":
+            raise TimeoutError
+        if case == "truncated":
+            return FakeResponse(url, b"x" * 30, headers={"Content-Length": "31"})
+        if case == "headers":
+            return FakeResponse(url, repo(), headers={"Content-Type": "text/plain"})
         response = FakeResponse(url, repo(False) if case == "bad_id" else repo())
         if case in ("absent_id", "absent_name"):
             missing = "id" if case == "absent_id" else "full_name"
@@ -539,16 +600,140 @@ def test_failed_identity_stops_nominee_before_continuation(case, status, no_dela
             response.url = REPO_URLS[1]
         if case == "location":
             response.headers["Location"] = url
-        response.status = {"missing": 404, "redirect": 302}.get(case, 200)
+        response.status = {"missing": 404, "redirect": 302, "rate_limit": 429}.get(case, 200)
         return response
 
     summary, opener = collect(respond)
-    assert opener.urls[:2] == REPO_URLS[:2]
-    row = summary["nominees"][0]
-    assert row["identity_status"] == "IDENTITY_UNESTABLISHED"
-    assert row["endpoint_statuses"] == {"N01.repo": status}
-    assert row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
-    assert row["repo_id_sha256"] is None and row["release_count_observed"] is None
+    assert_first_repo_stop(summary, opener.urls, status)
+    if case == "truncated":
+        assert summary["total_bytes"] == 30
+
+
+@pytest.mark.parametrize("patch,missing", [
+    pytest.param({"full_name": repo_slug(2)}, ["created_at"], id="missing_created"),
+    pytest.param({"full_name": repo_slug(2)}, ["default_branch"], id="missing_default"),
+    pytest.param({"full_name": repo_slug(2)}, ["id"], id="missing_ID"),
+    pytest.param({}, ["private", "visibility", "archived", "disabled"], id="no_public"),
+    pytest.param({"fork": True, "parent": {"id": 2}}, [], id="missing_parent_slug"),
+    ({"fork": True, "parent": {"id": 1, "full_name": repo_slug(2)}}, []),
+    ({"fork": True, "parent": {"id": 2, "full_name": "LAB/Program1"}}, []),
+    ({"fork": True, "parent": {"full_name": repo_slug(2)}}, []),
+    ({"fork": True}, ["parent"]), ({"fork": True}, []), ({}, ["fork"]),
+    ({"fork": False, "parent": {"id": 5}}, []),
+    ({"fork": False, "parent": {"id": 2, "full_name": repo_slug(2)}}, []),
+])
+def test_incomplete_or_inconsistent_repo_envelope(patch, missing, no_delay):
+    data = repo() | patch
+    for key in missing:
+        del data[key]
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        project("repo", data)
+    summary, opener = collect(lambda url: FakeResponse(url, data))
+    assert_first_repo_stop(summary, opener.urls)
+
+
+@pytest.mark.parametrize("field", ["private", "visibility", "archived", "disabled"])
+@pytest.mark.parametrize("bad_value", ["omitted", None, 0])
+def test_public_and_operational_fields_must_be_explicit_and_typed(field, bad_value, no_delay):
+    data = repo()
+    if bad_value == "omitted":
+        del data[field]
+    else:
+        data[field] = bad_value
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        project("repo", data)
+    summary, opener = collect(lambda url: FakeResponse(url, data))
+    assert_first_repo_stop(summary, opener.urls)
+
+
+def test_unknown_repo_failure_stops_by_default():
+    assert c._TRUSTWORTHY_REPO_NOBODY_STATUSES == frozenset()
+    frame = parse_roster(roster_payload()).public_frame()
+    calls = []
+
+    def exchange(slot, kind, page):
+        calls.append((slot, kind, page))
+        return {"status": "UNEXPECTED_STATUS", "bytes_read": 0, "projection": None}
+
+    summary = c._collect(frame, exchange)
+    assert calls == [("N01", "repo", None)]
+    assert_terminal(summary, 1, "UNEXPECTED_STATUS", "N01.repo")
+    assert summary["total_requests"] == summary["failed_requests"] == 1
+    cutoff = c._timestamp(c._utc_now())
+    c.verify_access_log_and_summary(frame, summary, cutoff)
+    assert c._replay(frame, summary["observed_access_log"], "GLOBAL_IDENTITY_FAILURE", cutoff) == summary
+
+
+@pytest.mark.parametrize("status", [
+    "OK", "IDENTITY_MISMATCH", "NONPUBLIC_REPOSITORY", "untrusted text https://example.invalid", None,
+])
+def test_bodyless_repo_cannot_claim_resolution_or_export_text(status):
+    frame, cutoff = parse_roster(roster_payload()).public_frame(), c._timestamp(NOW)
+
+    def exchange(slot, kind, page):
+        assert (slot, kind, page) == ("N01", "repo", None)
+        return {"status": status, "bytes_read": 0, "projection": None}
+
+    summary = c._collect(frame, exchange)
+    assert_terminal(summary, 1, "PROJECTION_AMBIGUOUS", "N01.repo")
+    c.verify_access_log_and_summary(frame, summary, cutoff)
+    summary["observed_access_log"][0]["status"] = status
+    summary["nominees"][0]["endpoint_statuses"]["N01.repo"] = status
+    summary["terminal_record"]["stop_cause"] = status
+    with pytest.raises(ValueError):
+        c.verify_access_log_and_summary(frame, summary, cutoff)
+
+
+@pytest.mark.parametrize("bad_tail", [b',"id":2}', b',"discarded":"\xff"}', b',"hidden": [}'])
+def test_bad_json_after_complete_repo_fields_stops_globally(no_delay, bad_tail):
+    raw = c.canonical_json(repo() | {"full_name": repo_slug(2)})[:-1] + bad_tail
+    summary, opener = collect(lambda url: FakeResponse(url, raw))
+    assert_first_repo_stop(summary, opener.urls)
+
+
+def test_mid_roster_failure_seals_quarantine_and_observed_prefix(no_delay):
+    def respond(url):
+        if url == REPO_URLS[0]:
+            return FakeResponse(url, repo() | {"full_name": "other/renamed"})
+        if url == REPO_URLS[2]:
+            return FakeResponse(url, b"{", headers={"Content-Length": "3"})
+        return good_response(url)
+
+    summary, opener = collect(respond)
+    assert opener.urls == [REPO_URLS[0], REPO_URLS[1], REPO_URLS[1] + "/license",
+                           REPO_URLS[1] + "/releases?per_page=20&page=1", REPO_URLS[2]]
+    assert summary["total_requests"] == 5 and summary["failed_requests"] == 2
+    assert_terminal(summary, 3, "TRUNCATED", "N03.repo")
+    first, second, third = summary["nominees"][:3]
+    assert first["disposition"] == c._QUARANTINE and first["identity_status"] == "IDENTITY_MISMATCH"
+    assert second["disposition"] == c._REVIEW and second["release_count_observed"] == 1
+    assert third["disposition"] == c._HOLD and third["endpoint_statuses"] == {"N03.repo": "TRUNCATED"}
+
+
+@pytest.mark.parametrize("kind", ["license", "releases"])
+@pytest.mark.parametrize("failure", ["HTTP_ERROR", "TRUNCATED", "PROJECTION_AMBIGUOUS"])
+def test_post_identity_failures_are_local_holds(kind, failure, no_delay):
+    failed = REPO_URLS[0] + ("/license" if kind == "license" else "/releases?per_page=20&page=1")
+
+    def respond(url):
+        if url != failed:
+            return good_response(url)
+        if failure == "HTTP_ERROR":
+            return FakeResponse(url, {}, status=404)
+        if failure == "TRUNCATED":
+            return FakeResponse(url, b"{", headers={"Content-Length": "3"})
+        return FakeResponse(url, b"{")
+
+    summary, opener = collect(respond)
+    assert_terminal(summary, 24)
+    first, second = summary["nominees"][:2]
+    assert first["identity_status"] == "IDENTITY_ESTABLISHED"
+    endpoint = "N01.license" if kind == "license" else "N01.releases.p1"
+    assert first["endpoint_statuses"][endpoint] == failure
+    assert first["disposition"] == c._HOLD and summary["failed_requests"] == 1
+    if kind == "releases":
+        assert first["release_count_observed"] is None
+    assert opener.urls.count(failed) == 1 and second["disposition"] == c._REVIEW
 
 
 def test_bound_identity_mismatch_stops_before_continuation(no_delay):
@@ -575,7 +760,8 @@ def test_alias_discovery_quarantines_both_and_stops_further_access(relationship,
             return FakeResponse(url, repo(2) | {"id": 1})
         child = 2 if relationship == "parent_first" else 1
         if relationship != "same_id" and url == REPO_URLS[child - 1]:
-            return FakeResponse(url, repo(child) | {"fork": True, "parent": {"id": 3 - child}})
+            parent = {"id": 3 - child, "full_name": "other/renamed"}
+            return FakeResponse(url, repo(child) | {"fork": True, "parent": parent})
         return good_response(url)
 
     summary, opener = collect(respond, payload)
@@ -588,7 +774,7 @@ def test_alias_discovery_quarantines_both_and_stops_further_access(relationship,
 
 
 @pytest.mark.parametrize("patch,disposition", [
-    ({"fork": True, "parent": {"id": 99}}, "BLOCKED_FORK_OR_RESTRICTED_SPDX"),
+    ({"fork": True, "parent": {"id": 99, "full_name": "other/parent"}}, "BLOCKED_FORK_OR_RESTRICTED_SPDX"),
     ({"license": {"spdx_id": "SSPL-1.0"}}, "BLOCKED_FORK_OR_RESTRICTED_SPDX"),
     ({"license": None}, "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"),
     ({"license": {"spdx_id": "BSD-2-Clause"}}, "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"),
@@ -630,6 +816,8 @@ def test_bounded_pass_pagination(case, no_delay):
     assert row["release_count_observed"] == {"empty": 0, "short": 3, "full": 4}.get(case)
     if case != "short":
         assert row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
+    if case == "empty":
+        assert row["snapshot_anomalies"] == []
     if case in ("overfull", "same_tag", "repeated_id"):
         assert row["endpoint_statuses"][f"N01.releases.p{pages}"] == "PROJECTION_AMBIGUOUS"
 
@@ -771,6 +959,7 @@ def test_signed_unbound_slug_collision_preempts_both_slots(unbound, monkeypatch,
         return good_response(url)
 
     receipt = run_against_control(unbound, monkeypatch, respond)
+    assert_terminal(receipt, 24)
     first, second = receipt["nominees"][:2]
     assert first["identity_status"] == "IDENTITY_MISMATCH"
     assert first["endpoint_statuses"] == {"N01.repo": "IDENTITY_MISMATCH"}
@@ -784,13 +973,14 @@ def test_signed_unbound_slug_collision_preempts_both_slots(unbound, monkeypatch,
 
 @pytest.mark.parametrize("patch", [
     {"private": True}, {"visibility": "private"}, {"visibility": "internal"},
-    {"visibility": ""}, {"visibility": "SECRET_BODY"},
+    {"visibility": "nonpublic"}, {"visibility": ""}, {"visibility": "SECRET_BODY"},
 ])
 def test_signed_nonpublic_repo_stops_before_continuation(unbound, monkeypatch, patch):
     def respond(url):
         return FakeResponse(url, repo() | patch) if url == REPO_URLS[0] else good_response(url)
 
     receipt = run_against_control(unbound, monkeypatch, respond)
+    assert_terminal(receipt, 24)
     first = receipt["nominees"][0]
     assert first["endpoint_statuses"] == {"N01.repo": "NONPUBLIC_REPOSITORY"}
     assert first["identity_status"] == "NONPUBLIC_REJECTED" and first["disposition"] == c._HOLD
@@ -801,7 +991,7 @@ def test_signed_nonpublic_repo_stops_before_continuation(unbound, monkeypatch, p
     assert projection["visibility"] == ("nonpublic" if "visibility" in patch else "public")
 
 
-def test_public_scope_and_canonical_slug_are_case_insensitive(no_delay):
+def test_case_insensitive_public_scope_does_not_allow_missing_flags(no_delay):
     def respond(url):
         if url == REPO_URLS[0]:
             return FakeResponse(url, repo() | {"full_name": "LAB/Program1", "visibility": "PuBliC"})
@@ -811,22 +1001,25 @@ def test_public_scope_and_canonical_slug_are_case_insensitive(no_delay):
             return FakeResponse(url, data)
         return good_response(url)
 
-    summary, _ = collect(respond)
-    assert all(row["disposition"] == c._REVIEW for row in summary["nominees"])
+    summary, opener = collect(respond)
+    assert summary["nominees"][0]["disposition"] == c._REVIEW
     assert summary["observed_access_log"][0]["projection"]["visibility"] == "public"
-    second = summary["observed_access_log"][3]["projection"]
-    assert second["visibility"] is None and second["private"] is None
+    assert opener.urls[3:] == [REPO_URLS[1]]
+    assert_terminal(summary, 2, "PROJECTION_AMBIGUOUS", "N02.repo")
+    assert summary["observed_access_log"][3]["projection"] is None
 
 
 @pytest.mark.parametrize("parent", ["lab/program2", *sorted(c.ARCHIVED_ORIGINAL_NOMINEE_SLUGS)])
 def test_signed_parent_name_preempts_continuation_and_unbound_alias(unbound, monkeypatch, parent):
     def respond(url):
         if url == REPO_URLS[0]:
-            data = repo() | {"fork": True, "parent": {"id": 502, "full_name": parent}}
+            parent_id = 2 if parent == repo_slug(2) else 502
+            data = repo() | {"fork": True, "parent": {"id": parent_id, "full_name": parent}}
             return FakeResponse(url, data)
         return good_response(url)
 
     receipt = run_against_control(unbound, monkeypatch, respond)
+    assert_terminal(receipt, 24)
     first, second = receipt["nominees"][:2]
     assert first["disposition"] == c._QUARANTINE and first["endpoint_statuses"] == {"N01.repo": "OK"}
     assert requests_for(unbound, 0) == [REPO_URLS[0]]
@@ -863,6 +1056,82 @@ PAGE_URL = RELEASES_URL + "?per_page=2&page="
 
 def link(page, relation):
     return f'<{PAGE_URL}{page}>; rel="{relation}"'
+
+
+@pytest.mark.parametrize("advertised,last", [
+    pytest.param(True, 2, id="empty_advertised"),
+    pytest.param(True, None, id="next_without_last"),
+    pytest.param(True, 3, id="next_and_later_last"),
+    pytest.param(False, None, id="unadvertised_probe"),
+])
+def test_empty_second_page_after_full_first(advertised, last, no_delay):
+    base = RELEASES_URL + "?per_page=1&page="
+
+    def respond(url):
+        if url == base + "1" and advertised:
+            header = f'<{base}2>; rel="next"'
+            if last is not None:
+                header += f', <{base}{last}>; rel="last"'
+            return FakeResponse(url, [release()], headers={"Link": header})
+        if url.endswith("&page=2"):
+            return FakeResponse(url, [])
+        return good_response(url)
+
+    summary, opener = collect(respond, roster_payload() | {"releases_per_page": 1})
+    assert_terminal(summary, 24)
+    assert opener.urls[2:4] == [base + "1", base + "2"]
+    assert summary["observed_access_log"][2]["pagination_next_advertised"] is advertised
+    first, second = summary["nominees"][:2]
+    assert first["snapshot_anomalies"] == (["ADVERTISED_NEXT_EMPTY_PAGE"] if advertised else [])
+    assert first["disposition"] == (c._HOLD if advertised else c._REVIEW)
+    assert second["disposition"] == c._REVIEW and second["snapshot_anomalies"] == []
+
+
+@pytest.mark.parametrize("second", ["empty", "failed", "capped"])
+def test_earlier_provenance_anomaly_survives_incomplete_pagination(unbound, monkeypatch, second):
+    def respond(url):
+        if url == PAGE_URL + "1":
+            early = {"published_at": "2010-01-01T00:00:00Z"}
+            return FakeResponse(url, [release() | early, release(2) | early],
+                                headers={"Link": link(2, "next")})
+        if url == PAGE_URL + "2":
+            if second == "failed":
+                return FakeResponse(url, {}, status=503)
+            return FakeResponse(url, [] if second == "empty" else [release(3), release(4)])
+        return good_response(url)
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert_terminal(receipt, 24)
+    first = receipt["nominees"][0]
+    expected = ["RELEASE_PUBLISHED_BEFORE_REPO_CREATED"]
+    if second == "empty":
+        expected.append("ADVERTISED_NEXT_EMPTY_PAGE")
+    assert first["snapshot_anomalies"] == expected and first["disposition"] == c._HOLD
+    assert first["release_count_observed"] == {"empty": 2, "failed": None, "capped": 4}[second]
+    assert first["releases_pagination_truncated"] is (second == "capped")
+    first["snapshot_anomalies"].clear()
+    with pytest.raises(ValueError):
+        verify_resigned(unbound, receipt)
+
+
+@pytest.mark.parametrize("later_draft", [False, True], ids=["release_before_repo", "later_page_draft"])
+def test_release_before_repo_is_unresolved_provenance(unbound, monkeypatch, later_draft):
+    early = release(3) | {"published_at": "2010-01-01T00:00:00Z", "draft": later_draft}
+
+    def respond(url):
+        if url == PAGE_URL + "1":
+            return FakeResponse(url, [release(), release(2)] if later_draft else [early])
+        if url == PAGE_URL + "2":
+            return FakeResponse(url, [early])
+        return good_response(url)
+
+    receipt = run_against_control(unbound, monkeypatch, respond)
+    assert_terminal(receipt, 24)
+    first, second = receipt["nominees"][:2]
+    assert first["snapshot_anomalies"] == ["RELEASE_PUBLISHED_BEFORE_REPO_CREATED"]
+    assert first["disposition"] == c._HOLD
+    assert second["disposition"] == c._REVIEW and second["snapshot_anomalies"] == []
 
 
 @pytest.mark.parametrize("header", [
@@ -990,6 +1259,10 @@ def test_signed_future_metadata_is_held(unbound, monkeypatch, field, future):
     assert event["status"] == "PROJECTION_AMBIGUOUS" and event["projection"] is None
     assert first["disposition"] == c._HOLD and first["release_count_observed"] is None
     assert len(requests_for(unbound, 0)) == (1 if field == "created_at" else 3)
+    if field == "created_at":
+        assert_first_repo_stop(receipt, unbound.opener.urls)
+    else:
+        assert_terminal(receipt, 24)
     assert future.encode() not in c.canonical_json(receipt)
 
 
@@ -1049,6 +1322,7 @@ def test_unreviewed_or_invalid_head(offline, head):
     {"expires_at_utc": NOW}, {"expires_at_utc": "2026-12-23T11:50:00Z"},
     {"issued_at_utc": "2026-12-23T12:01:00Z"}, {"review_basis_sha256": "0" * 64},
     {"roster_sha256": "1" * 64}, {"custodian_sha256": "2" * 64},
+    {"turn17_ruling_sha256": "a" * 64}, {"turn18_ruling_sha256": "b" * 64},
     {"endpoint_policy_sha256": "3" * 64}, {"reviewed_git_head": "a" * 40},
     {"run_id": "d2f82b4a-035f-4011-92a9-a513bbf0c44e"}, {"text": "SECRET_BODY"},
 ])
@@ -1171,6 +1445,15 @@ def test_protected_components(offline, name, option):
     assert offline.run() == 2
 
 
+@pytest.mark.parametrize("turn", [17, 18])
+def test_ruling_pins_independently_change_endpoint_policy(offline, monkeypatch, turn):
+    original = c.endpoint_policy_sha256(offline.roster)
+    monkeypatch.setattr(c, f"TURN{turn}_RULING_SHA256", "d" * 64)
+    assert c.endpoint_policy_sha256(offline.roster) != original
+    assert offline.run() == 2
+    assert not list(offline.output.iterdir())
+
+
 def test_offline_cli_signatures_and_no_reuse(offline, monkeypatch, capsys):
     raw, detached = offline.success(monkeypatch)
     printed = json.loads(capsys.readouterr().out)
@@ -1180,8 +1463,13 @@ def test_offline_cli_signatures_and_no_reuse(offline, monkeypatch, capsys):
     receipt = json.loads(raw)
     assert c.canonical_json(receipt) == raw
     c.verify_export_sanitization(receipt)
-    assert receipt["schema_version"] == "hegel_dual.arena_a1.json_metadata_custodian.v2"
+    assert receipt["schema_version"] == "hegel_dual.arena_a1.json_metadata_custodian.v3"
     assert receipt["turn17_ruling_sha256"] == "e05b7705f6e0d352da79542d74217ad282b25c2a6f8baa06ca31718361e65d55"
+    assert receipt["turn18_ruling_sha256"] == "0557dacc39d28d0e2d04ba3596957408b7acd9c0da0cf4e7d102de80f3b9b3c3"
+    for turn in (17, 18):
+        key = f"turn{turn}_ruling_sha256"
+        assert receipt[key] == receipt["human_authorization"][key]
+    assert_terminal(receipt, 24)
     assert receipt["custodian_sha256"] == sha256(Path(c.__file__).read_bytes()).hexdigest()
     assert receipt["roster_sha256"] == sha256(c.canonical_json(offline.roster.payload())).hexdigest()
     assert receipt["endpoint_policy_sha256"] == c.endpoint_policy_sha256(offline.roster)
@@ -1242,7 +1530,8 @@ def test_resigning_cannot_bypass_schema_or_replay(offline, monkeypatch):
         with pytest.raises(ValueError):
             c.verify_export_sanitization(signed(body, offline.operator))
 
-    for key in ("custodian_sha256", "endpoint_policy_sha256", "roster_sha256", "turn17_ruling_sha256"):
+    for key in ("custodian_sha256", "endpoint_policy_sha256", "roster_sha256",
+                "turn17_ruling_sha256", "turn18_ruling_sha256"):
         change([key], "f" * 64)
     for name in ("start_commitment", "human_authorization", "external_witness"):
         change([name, "signature_hex"], "1" * 128)
@@ -1320,8 +1609,8 @@ def test_cli_preserves_signed_timeout_receipt(offline, monkeypatch):
         "endpoint": "N02.repo", "bytes_read": 0, "projection": None, "status": "TIMEOUT",
     }
     assert len(receipt["nominees"]) == 24
-    assert all(row["disposition"] == "HOLD_INCOMPLETE_OR_AMBIGUOUS_METADATA"
-               for row in receipt["nominees"][1:])
+    assert receipt["nominees"][1]["disposition"] == c._HOLD
+    assert_terminal(receipt, 2, "TIMEOUT", "N02.repo")
 
 
 @pytest.mark.parametrize("relationship", ["alias", "child"])
@@ -1331,7 +1620,8 @@ def test_mismatch_keeps_the_prebound_identity_reserved(relationship, no_delay):
 
     def respond(url):
         if url == REPO_URLS[1]:
-            patch = {"id": 901} if relationship == "alias" else {"fork": True, "parent": {"id": 901}}
+            parent = {"id": 901, "full_name": "other/parent"}
+            patch = {"id": 901} if relationship == "alias" else {"fork": True, "parent": parent}
             return FakeResponse(url, repo(2) | patch)
         return good_response(url)
 
@@ -1361,7 +1651,8 @@ def test_expiry_mid_pass_prevents_further_attempts(offline, monkeypatch):
 
     raw, _ = offline.success(monkeypatch, expire)
     receipt = json.loads(raw)
-    assert receipt["stop_reason"] == "TIMEOUT"
+    assert_terminal(receipt, 1, "TIMEOUT", "N01.license")
+    assert receipt["total_requests"] == 1 and receipt["failed_requests"] == 0
     assert [e["endpoint"] for e in receipt["observed_access_log"]] == ["N01.repo"]
 
 
@@ -1371,9 +1662,17 @@ def test_deadline_before_attempt_has_no_fictitious_access(monkeypatch):
     transport = c._Transport(roster, opener)
     clock = iter([1.0, 1.0, transport.deadline + 1.0])
     monkeypatch.setattr(c.time, "monotonic", lambda: next(clock))
-    summary = c._collect(roster.public_frame(), transport)
-    assert summary["stop_reason"] == "TIMEOUT"
+    frame = roster.public_frame()
+    summary = c._collect(frame, transport)
+    assert_terminal(summary, 0, "TIMEOUT", "N01.repo")
     assert opener.urls == summary["observed_access_log"] == []
+    assert summary["total_requests"] == summary["total_bytes"] == summary["failed_requests"] == 0
+    cutoff = c._timestamp(NOW)
+    c.verify_access_log_and_summary(frame, summary, cutoff)
+    assert c._replay(frame, [], "TIMEOUT", cutoff) == summary
+    summary["terminal_record"]["trigger_endpoint"] = "N01.license"
+    with pytest.raises(ValueError):
+        c.verify_access_log_and_summary(frame, summary, cutoff)
 
 
 def test_preexisting_alarm_blocks_pass(offline, monkeypatch):
@@ -1455,14 +1754,16 @@ def test_signed_cli_never_decodes_or_exports_envelope_text(offline, monkeypatch)
     assert original_loads(raw)["failed_requests"] == 0
 
 
-@pytest.mark.parametrize("case", ["clean", "other_head", "dirty", "different_source", "different_ruling"])
+@pytest.mark.parametrize("case", ["clean", "other_head", "dirty", "different_source",
+                                  "different_ruling_17", "different_ruling_18"])
 def test_checkout_preflight_with_invented_git_responses(monkeypatch, case):
     read_bytes = Path.read_bytes
-    ruling = b"invented independent review"
+    rulings = {17: b"invented earlier ruling", 18: b"invented new ruling"}
 
     def invented_ruling(path):
-        if path.name == "Hegel_Dual_T17_Independent_Ruling.md":
-            return b"changed" if case == "different_ruling" else ruling
+        for turn, ruling in rulings.items():
+            if path.name == f"Hegel_Dual_T{turn}_Independent_Ruling.md":
+                return b"changed" if case == f"different_ruling_{turn}" else ruling
         return read_bytes(path)
 
     def local_git(command, *, env, stderr):
@@ -1477,7 +1778,8 @@ def test_checkout_preflight_with_invented_git_responses(monkeypatch, case):
         return b"unreviewed" if case == "different_source" else Path(c.__file__).read_bytes()
 
     monkeypatch.setattr(Path, "read_bytes", invented_ruling)
-    monkeypatch.setattr(c, "TURN17_RULING_SHA256", sha256(ruling).hexdigest())
+    for turn, ruling in rulings.items():
+        monkeypatch.setattr(c, f"TURN{turn}_RULING_SHA256", sha256(ruling).hexdigest())
     monkeypatch.setattr(c.subprocess, "check_output", local_git)
     if case == "clean":
         c._verify_checkout(HEAD)
@@ -1524,21 +1826,19 @@ def alias_responses(patch):
     return respond
 
 
-@pytest.mark.parametrize("patch,status", [
-    (ALIAS_NAME | {"created_at": AFTER_ALIAS_FINISH}, "IDENTITY_MISMATCH"),
-    (ALIAS_NAME | {"created_at": FUTURE}, "IDENTITY_MISMATCH"),
-    (ALIAS_NAME | {"id": 502, "created_at": AFTER_ALIAS_FINISH}, "IDENTITY_MISMATCH"),
-    (ALIAS_NAME | {"id": 502, "created_at": FUTURE}, "IDENTITY_MISMATCH"),
-    (ALIAS_FORK | {"created_at": AFTER_ALIAS_FINISH}, "PROJECTION_AMBIGUOUS"),
-    (ALIAS_FORK | {"created_at": FUTURE}, "PROJECTION_AMBIGUOUS"),
-    (ALIAS_FORK | {"private": True}, "NONPUBLIC_REPOSITORY"),
-    (ALIAS_NAME | {"private": True}, "IDENTITY_MISMATCH"),
-    (ALIAS_FORK | {"visibility": "private", "created_at": FUTURE}, "NONPUBLIC_REPOSITORY"),
-    (ALIAS_NAME | {"visibility": "private", "created_at": FUTURE}, "IDENTITY_MISMATCH"),
-    (ALIAS_PARENT | {"fork": False}, "PROJECTION_AMBIGUOUS"),
-    (ALIAS_PARENT | {"fork": False, "private": True, "created_at": FUTURE}, "NONPUBLIC_REPOSITORY"),
+@pytest.mark.parametrize("patch", [
+    ALIAS_NAME | {"created_at": AFTER_ALIAS_FINISH},
+    ALIAS_NAME | {"created_at": FUTURE},
+    ALIAS_NAME | {"id": 502, "created_at": AFTER_ALIAS_FINISH},
+    ALIAS_NAME | {"id": 502, "created_at": FUTURE},
+    ALIAS_FORK | {"created_at": AFTER_ALIAS_FINISH},
+    ALIAS_FORK | {"created_at": FUTURE},
+    ALIAS_FORK | {"visibility": "private", "created_at": FUTURE},
+    ALIAS_NAME | {"visibility": "private", "created_at": FUTURE},
+    ALIAS_PARENT | {"fork": False},
+    ALIAS_PARENT | {"fork": False, "private": True, "created_at": FUTURE},
 ])
-def test_signed_combined_alias_failure(unbound, monkeypatch, patch, status):
+def test_signed_partial_alias_failure_stops_before_any_continuation(unbound, monkeypatch, patch):
     authorize_observation_window(unbound, WINDOW_EXPIRY)
     now = c._timestamp(WINDOW_START)
     monkeypatch.setattr(c, "_utc_clock", lambda: now)
@@ -1553,6 +1853,17 @@ def test_signed_combined_alias_failure(unbound, monkeypatch, patch, status):
     receipt = json.loads(raw)
     assert receipt["started_at_utc"] == WINDOW_START and receipt["finished_at_utc"] == ALIAS_FINISH
     assert all(n.expected_repo_id is None for n in unbound.roster.nominees[:2])
+    assert_first_repo_stop(receipt, unbound.opener.urls)
+    assert b"identity_projection" not in raw and b"lab/program" not in raw
+
+
+@pytest.mark.parametrize("patch,status", [
+    (ALIAS_FORK | {"private": True}, "NONPUBLIC_REPOSITORY"),
+    (ALIAS_NAME | {"private": True}, "IDENTITY_MISMATCH"),
+])
+def test_signed_nonpublic_alias_retains_all_reservations(unbound, monkeypatch, patch, status):
+    receipt = run_against_control(unbound, monkeypatch, alias_responses(patch))
+    assert_terminal(receipt, 24)
     assert requests_for(unbound, 0) == [REPO_URLS[0]] and requests_for(unbound, 1) == []
     assert receipt["total_requests"] == 67 and receipt["failed_requests"] == 1
     first, second = receipt["nominees"][:2]
@@ -1560,11 +1871,10 @@ def test_signed_combined_alias_failure(unbound, monkeypatch, patch, status):
     assert first["endpoint_statuses"] == {"N01.repo": status} and second["endpoint_statuses"] == {}
     assert first["identity_status"] == {
         "IDENTITY_MISMATCH": "IDENTITY_MISMATCH", "NONPUBLIC_REPOSITORY": "NONPUBLIC_REJECTED",
-        "PROJECTION_AMBIGUOUS": "IDENTITY_UNESTABLISHED",
     }[status]
     event = receipt["observed_access_log"][0]
     assert event["status"] == status
-    evidence = event["projection"] or event["identity_projection"]
+    evidence = event["projection"]
     expected_id = sha256(str(patch.get("id", 501)).encode()).hexdigest()
     assert evidence["repo_id_sha256"] == first["repo_id_sha256"] == expected_id
     assert evidence["repo_slug_sha256"] == sha256(patch.get("full_name", repo_slug(1)).encode()).hexdigest()
@@ -1572,57 +1882,55 @@ def test_signed_combined_alias_failure(unbound, monkeypatch, patch, status):
         sha256(b"502").hexdigest() if "parent" in patch else None)
     assert evidence["parent_repo_slug_sha256"] == (
         sha256(b"lab/program2").hexdigest() if "parent" in patch else None)
-    assert b"lab/program" not in raw and b"https://" not in raw and b"private-branch-name" not in raw
-
-    # Sign the future-only control with the same keys, roster, authorization and seal times.
-    control, _ = collect(alias_responses({"created_at": patch.get("created_at", FUTURE)}),
-                         unbound.roster.payload())
-    assert control["total_requests"] == 70 and control["failed_requests"] == 1
-    assert control["nominees"][0]["disposition"] == c._HOLD
-    assert control["nominees"][1]["disposition"] == c._REVIEW
-    control_raw = verify_resigned(unbound, receipt | control)
-    assert sha256(raw).digest() != sha256(control_raw).digest()
+    assert b"private-branch-name" not in c.canonical_json(receipt)
 
 
 @pytest.mark.parametrize("change", ["quarantine", "schedule", "status", "parent", "late", "extra"])
-def test_resigned_combined_failure_requires_exact_quarantine_and_evidence(unbound, monkeypatch, change):
-    raw, _ = unbound.success(monkeypatch, alias_responses(ALIAS_FORK | {"created_at": FUTURE}))
+def test_resigned_alias_requires_exact_quarantine_and_evidence(unbound, monkeypatch, change):
+    raw, _ = unbound.success(monkeypatch, alias_responses(ALIAS_FORK))
     receipt = json.loads(raw)
     event = receipt["observed_access_log"][0]
-    assert event["status"] == "PROJECTION_AMBIGUOUS" and event["projection"] is None
+    assert event["status"] == "OK"
     assert receipt["nominees"][1]["disposition"] == c._QUARANTINE
     if change == "quarantine":
         receipt["nominees"][1]["disposition"] = c._HOLD
     elif change == "schedule":
         # Reinsert an internally consistent three-request N02 observation after the conflict.
-        control, _ = collect(alias_responses({"created_at": FUTURE}), unbound.roster.payload())
+        control, _ = collect(alias_responses({}), unbound.roster.payload())
         receipt["nominees"][1] = control["nominees"][1]
-        receipt["observed_access_log"][1:1] = control["observed_access_log"][1:4]
+        receipt["observed_access_log"][1:1] = control["observed_access_log"][3:6]
         receipt["total_requests"] += 3
         receipt["total_bytes"] = sum(e["bytes_read"] for e in receipt["observed_access_log"])
     elif change == "status":
-        event["status"] = receipt["nominees"][0]["endpoint_statuses"]["N01.repo"] = "OK"
-        receipt["failed_requests"] = 0
+        event["status"] = receipt["nominees"][0]["endpoint_statuses"]["N01.repo"] = "IDENTITY_MISMATCH"
+        receipt["failed_requests"] = 1
     elif change == "parent":
-        event["identity_projection"]["parent_repo_slug_sha256"] = sha256(b"other/parent").hexdigest()
+        event["projection"]["parent_repo_slug_sha256"] = sha256(b"other/parent").hexdigest()
     elif change == "late":
-        event["identity_projection"]["created_after_cutoff"] = False
+        event["projection"]["created_at"] = FUTURE
     else:
-        event["identity_projection"]["full_name"] = "SECRET_BODY"
+        event["identity_projection"] = {"full_name": "SECRET_BODY"}
     with pytest.raises(ValueError):
         verify_resigned(unbound, receipt)
 
 
-def test_expected_id_mismatch_reserves_every_conflicting_slot(offline_directory, monkeypatch):
+@pytest.mark.parametrize("complete", [True, False])
+def test_expected_id_mismatch_reserves_every_conflicting_slot(offline_directory, monkeypatch, complete):
     payload = roster_payload()
     for index, expected in ((0, 501), (1, 502), (3, 504)):
         payload["nominees"][index]["expected_repo_id"] = expected
     run = OfflineRun(offline_directory, payload)
-    # Four independent collisions, with an unexpected ID, nonpublic scope and contradictory fork.
+    # Four independent collisions can only be resolved from a complete, in-window envelope.
     patch = {"id": 502, "full_name": repo_slug(3), "parent": {"id": 504, "full_name": repo_slug(5)},
-             "private": True, "fork": False, "created_at": FUTURE}
+             "private": True, "fork": True}
+    if not complete:
+        patch.update(fork=False, created_at=FUTURE)
     raw, _ = run.success(monkeypatch, alias_responses(patch))
     receipt = json.loads(raw)
+    if not complete:
+        assert_first_repo_stop(receipt, run.opener.urls)
+        return
+    assert_terminal(receipt, 24)
     assert receipt["nominees"][0]["identity_status"] == "IDENTITY_MISMATCH"
     assert receipt["observed_access_log"][0]["status"] == "IDENTITY_MISMATCH"
     assert all(row["disposition"] == c._QUARANTINE for row in receipt["nominees"][:5])
@@ -1637,16 +1945,22 @@ def test_expected_id_mismatch_reserves_every_conflicting_slot(offline_directory,
 
 
 @pytest.mark.parametrize("prebound", [False, True])
-def test_expected_id_mismatch_reserves_observed_id_despite_other_failures(offline_directory, monkeypatch,
-                                                                        prebound):
+@pytest.mark.parametrize("complete", [True, False])
+def test_expected_id_mismatch_needs_complete_envelope(offline_directory, monkeypatch, prebound, complete):
     payload = roster_payload()
     payload["nominees"][0]["expected_repo_id"] = 501
     if prebound:
         payload["nominees"][1]["expected_repo_id"] = 502
     run = OfflineRun(offline_directory, payload)
-    patch = {"id": 502, "private": True, "fork": True, "parent": None, "created_at": FUTURE}
+    patch = {"id": 502, "private": True}
+    if not complete:
+        patch.update(fork=True, parent=None, created_at=FUTURE)
     raw, _ = run.success(monkeypatch, alias_responses(patch))
     receipt = json.loads(raw)
+    if not complete:
+        assert_first_repo_stop(receipt, run.opener.urls)
+        return
+    assert_terminal(receipt, 24)
     first, second = receipt["nominees"][:2]
     assert first["endpoint_statuses"] == {"N01.repo": "IDENTITY_MISMATCH"}
     assert first["disposition"] == second["disposition"] == c._QUARANTINE
@@ -1655,29 +1969,20 @@ def test_expected_id_mismatch_reserves_observed_id_despite_other_failures(offlin
     assert requests_for(run, 1) == ([] if prebound else [REPO_URLS[1]])
 
 
-def test_ambiguous_archived_parent_stays_quarantined_after_late_seal(unbound, monkeypatch):
+def test_late_seal_cannot_recover_ambiguous_archived_parent(unbound, monkeypatch):
     archived = sorted(c.ARCHIVED_ORIGINAL_NOMINEE_SLUGS)[0]
     patch = {"fork": True, "parent": {"id": 502, "full_name": archived},
              "created_at": ONE_SECOND_LATER}
 
-    def respond(url):
-        if url == REPO_URLS[0]:
-            return FakeResponse(url, repo() | patch)
-        if url == REPO_URLS[1]:
-            monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp("2026-12-23T12:00:02Z"))
-        return good_response(url)
-
-    raw, _ = unbound.success(monkeypatch, respond)
+    raw, _ = unbound.success(monkeypatch, alias_responses(patch))
     receipt = json.loads(raw)
-    assert receipt["finished_at_utc"] > ONE_SECOND_LATER
-    assert receipt["nominees"][0]["disposition"] == c._QUARANTINE
-    assert receipt["nominees"][1]["disposition"] == c._REVIEW
-    event = receipt["observed_access_log"][0]
-    assert event["status"] == "PROJECTION_AMBIGUOUS" and event["projection"] is None
-    assert event["identity_projection"]["created_after_cutoff"] is True
-    expected_parent = sha256(archived.lower().encode()).hexdigest()
-    assert event["identity_projection"]["parent_repo_slug_sha256"] == expected_parent
+    receipt["finished_at_utc"] = "2026-12-23T12:00:02Z"
+    raw = verify_resigned(unbound, receipt)
+    assert_first_repo_stop(json.loads(raw), unbound.opener.urls)
     assert archived.encode() not in raw and ONE_SECOND_LATER.encode() not in raw
+    receipt["observed_access_log"][0]["identity_projection"] = {"created_after_cutoff": True}
+    with pytest.raises(ValueError):
+        verify_resigned(unbound, receipt)
 
 
 @pytest.mark.parametrize("status", ["PROJECTION_AMBIGUOUS", "TRANSPORT_ERROR", "BINARY", "BYTE_LIMIT"])
@@ -1695,14 +2000,7 @@ def test_signed_repo_failure_without_projection_cannot_reserve_identity(unbound,
         return FakeResponse(url, c.canonical_json(repo() | ALIAS_NAME) + b"}")
 
     raw, _ = unbound.success(monkeypatch, respond)
-    receipt = json.loads(raw)
-    first, second = receipt["nominees"][:2]
-    event = receipt["observed_access_log"][0]
-    assert event["status"] == status and event["projection"] is None and "identity_projection" not in event
-    assert first["disposition"] == c._HOLD and first["identity_status"] == "IDENTITY_UNESTABLISHED"
-    assert first["repo_id_sha256"] is None and first["parent_repo_id_sha256"] is None
-    assert requests_for(unbound, 0) == [REPO_URLS[0]]
-    assert second["disposition"] == c._REVIEW and len(requests_for(unbound, 1)) == 3
+    assert_first_repo_stop(json.loads(raw), unbound.opener.urls, status)
 
 
 @OBSERVATION_WINDOWS
@@ -1724,6 +2022,8 @@ def test_resigned_observation_window(unbound, monkeypatch, field, expires, obser
     verify_resigned(unbound, receipt)
     projection[field] = observed
     if valid:
+        if field == "created_at":
+            log[2]["projection"][0]["published_at"] = observed
         verify_resigned(unbound, receipt)
     else:
         with pytest.raises(ValueError):
@@ -1752,7 +2052,10 @@ def test_in_flight_observation_window(unbound, monkeypatch, field, expires, obse
     raw, _ = unbound.success(monkeypatch, respond)
     receipt = json.loads(raw)
     assert receipt["started_at_utc"] == WINDOW_START and receipt["finished_at_utc"] == finished
-    assert receipt["stop_reason"] == "TIMEOUT"
+    if is_repo and not valid:
+        assert_first_repo_stop(receipt, unbound.opener.urls)
+    else:
+        assert receipt["stop_reason"] == "TIMEOUT"
     event = receipt["observed_access_log"][0 if is_repo else 2]
     if valid:
         assert event["status"] == "OK"
@@ -1788,3 +2091,156 @@ def test_direct_collection_bounds_a_later_page_draft(unbound, monkeypatch, expir
     assert first["endpoint_statuses"]["N01.releases.p1"] == "OK"
     assert first["endpoint_statuses"]["N01.releases.p2"] == "PROJECTION_AMBIGUOUS"
     assert first["disposition"] == c._HOLD and first["release_count_observed"] is None
+
+
+def forbid_replay(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("The independent check must validate the submitted record before replay")
+
+    monkeypatch.setattr(c, "_collect", forbidden)
+    monkeypatch.setattr(c, "_replay", forbidden)
+
+
+@pytest.fixture
+def stopped_receipt(unbound, monkeypatch):
+    def respond(url):
+        if url == REPO_URLS[0]:
+            # N02 is preempted within the prefix. N05 is still unvisited when N03 fails.
+            data = repo() | ALIAS_NAME | {"fork": True, "parent": {"id": 5, "full_name": repo_slug(5)}}
+            return FakeResponse(url, data)
+        if url == REPO_URLS[2]:
+            return FakeResponse(url, b"{", headers={"Content-Length": "2"})
+        pytest.fail("Unexpected dispatch beyond the two authorized attempts")
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert_terminal(receipt, 3, "TRUNCATED", "N03.repo")
+    assert receipt["total_requests"] == receipt["failed_requests"] == 2
+    assert [e["endpoint"] for e in receipt["observed_access_log"]] == ["N01.repo", "N03.repo"]
+    first, second = receipt["nominees"][:2]
+    assert first["disposition"] == second["disposition"] == c._QUARANTINE
+    assert second["endpoint_statuses"] == {}
+    forbid_replay(monkeypatch)
+    c.verify_access_log_and_summary(unbound.roster.public_frame(), receipt, c._timestamp(NOW))
+    return receipt
+
+
+def assert_tampering_rejected(run, receipt):
+    with pytest.raises(ValueError):
+        c.verify_access_log_and_summary(run.roster.public_frame(), receipt, c._timestamp(NOW))
+    with pytest.raises(ValueError):
+        verify_resigned(run, receipt)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("halted", False), ("halted", 1), ("stop_reason", "END_OF_ROSTER"),
+    ("stop_cause", "PROJECTION_AMBIGUOUS"), ("trigger_slot", "N02"),
+    ("trigger_endpoint", "N03.license"), ("visited_nominee_count", 2),
+    ("skipped_nominee_count", 22), ("visited_nominee_count", 3.0),
+])
+def test_independent_check_rejects_inconsistent_terminal_record(stopped_receipt, unbound, key, value):
+    stopped_receipt["terminal_record"][key] = value
+    assert_tampering_rejected(unbound, stopped_receipt)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("total_requests", 3), ("total_bytes", 0), ("failed_requests", 1),
+    ("stop_reason", "TIMEOUT"), ("pass_status", "DIAGNOSTIC_END_OF_ROSTER_NO_CLEARANCE"),
+    ("pass_complete", True), ("pass_clearance_awarded", True), ("pass_clearance_awarded", 0),
+    ("zero_clearance_enforced", False), ("usable_capacity_conclusion", True),
+])
+def test_independent_check_rejects_accounting_or_clearance_changes(stopped_receipt, unbound, key, value):
+    stopped_receipt[key] = value
+    assert_tampering_rejected(unbound, stopped_receipt)
+
+
+@pytest.mark.parametrize("change", [
+    "missing_terminal", "missing_visit", "removed_quarantine", "suffix_status", "suffix_disposition",
+    "suffix_identity", "extra_dispatch", "reordered_prefix", "partial_projection",
+])
+def test_independent_check_rejects_fabricated_prefix_or_suffix(stopped_receipt, unbound, change):
+    rows, log = stopped_receipt["nominees"], stopped_receipt["observed_access_log"]
+    if change == "missing_terminal":
+        del stopped_receipt["terminal_record"]
+    elif change == "missing_visit":
+        del rows[1]
+    elif change == "removed_quarantine":
+        rows[0]["disposition"] = c._HOLD
+    elif change == "suffix_status":
+        rows[3]["endpoint_statuses"] = {"N04.repo": "OK"}
+    elif change == "suffix_disposition":
+        rows[4]["disposition"] = c._QUARANTINE
+    elif change == "suffix_identity":
+        rows[-1]["identity_status"] = "IDENTITY_ESTABLISHED"
+    elif change == "extra_dispatch":
+        # Reconcile the totals and move the claimed terminal point past the first stop.
+        log.append(log[-1] | {"endpoint": "N04.repo"})
+        rows[3].update(disposition=c._HOLD, identity_status="IDENTITY_UNESTABLISHED",
+                       endpoint_statuses={"N04.repo": "TRUNCATED"})
+        stopped_receipt.update(total_requests=3, failed_requests=3,
+                               total_bytes=sum(e["bytes_read"] for e in log))
+        stopped_receipt["terminal_record"].update(trigger_slot="N04", trigger_endpoint="N04.repo",
+                                                  visited_nominee_count=4, skipped_nominee_count=20)
+    elif change == "reordered_prefix":
+        log.reverse()
+    else:
+        log[-1]["identity_projection"] = {"created_after_cutoff": True}
+    assert_tampering_rejected(unbound, stopped_receipt)
+
+
+@pytest.mark.parametrize("suffix,cause,endpoint", [
+    ("", "PROJECTION_AMBIGUOUS", "N24.repo"),
+    ("/license", "TIMEOUT", "N24.license"),
+    ("/releases?per_page=20&page=1", "RATE_LIMIT", "N24.releases.p1"),
+])
+def test_last_slot_failure_cannot_claim_end_of_roster(no_delay, monkeypatch, suffix, cause, endpoint):
+    def respond(url):
+        if url != REPO_URLS[23] + suffix:
+            return good_response(url)
+        if cause == "TIMEOUT":
+            raise TimeoutError
+        return FakeResponse(url, b"{", status=429 if cause == "RATE_LIMIT" else 200)
+
+    summary, _ = collect(respond)
+    assert_terminal(summary, 24, cause, endpoint)
+    frame, cutoff = parse_roster(roster_payload()).public_frame(), c._timestamp(NOW)
+    with pytest.raises(ValueError):
+        c._replay(frame, summary["observed_access_log"], "END_OF_ROSTER", cutoff)
+    forbid_replay(monkeypatch)
+    summary.update(stop_reason="END_OF_ROSTER", pass_complete=True,
+                   pass_status="DIAGNOSTIC_END_OF_ROSTER_NO_CLEARANCE")
+    summary["terminal_record"].update(halted=False, stop_reason="END_OF_ROSTER",
+                                      trigger_slot=None, trigger_endpoint=None, stop_cause=None)
+    with pytest.raises(ValueError):
+        c.verify_access_log_and_summary(frame, summary, cutoff)
+
+
+@pytest.mark.parametrize("change", ["missing_flag", "nonpublic", "mismatch", "parent_alias", "late"])
+def test_independent_check_rejects_unauthorized_followups(no_delay, monkeypatch, change):
+    summary, _ = collect()
+    frame = parse_roster(roster_payload()).public_frame()
+    forbid_replay(monkeypatch)
+    row = summary["nominees"][0]
+    event = summary["observed_access_log"][0]
+    projection = event["projection"]
+    if change == "missing_flag":
+        del projection["disabled"]
+    elif change == "late":
+        projection["created_at"] = FUTURE
+    elif change == "parent_alias":
+        projection.update(fork=True, parent_repo_id_sha256=sha256(b"2").hexdigest(),
+                          parent_repo_slug_sha256=frame["nominees"][1]["repo_slug_sha256"])
+        row.update(parent_repo_id_sha256=projection["parent_repo_id_sha256"], disposition=c._QUARANTINE)
+    else:
+        if change == "nonpublic":
+            projection["private"] = True
+            event["status"] = "NONPUBLIC_REPOSITORY"
+            row.update(identity_status="NONPUBLIC_REJECTED", disposition=c._HOLD)
+        else:
+            projection["repo_slug_sha256"] = sha256(b"other/renamed").hexdigest()
+            event["status"] = "IDENTITY_MISMATCH"
+            row.update(identity_status="IDENTITY_MISMATCH", disposition=c._QUARANTINE)
+        row["endpoint_statuses"]["N01.repo"] = event["status"]
+        summary["failed_requests"] = 1
+    with pytest.raises(ValueError):
+        c.verify_access_log_and_summary(frame, summary, c._timestamp(NOW))

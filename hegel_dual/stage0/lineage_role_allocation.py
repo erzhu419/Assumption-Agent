@@ -135,10 +135,14 @@ class Block:
     """One indivisible offer for one slot. Days are integer public calendar days.
 
     Revision keys enumerate all occupied releases, oldest first. Client IDs are
-    canonical native positions. Components include all other dependency IDs
-    (including full roots, supports and aids). These three namespaces and lineage
-    names are disjoint across the roster. The last input day includes predecessor results.
-    Views are indexed by matched base.
+    canonical native positions. Each client inherits the block's release manifest
+    and the first occupied revision's day as its first availability. Offers for
+    the same client may differ in last_input_day and decision_day.
+
+    Components include all other dependency IDs (including full roots, supports
+    and aids). These three namespaces and lineage names are disjoint across the
+    roster. The last input day includes predecessor results. Views are indexed
+    by matched base.
     """
     slot: Slot
     clients: tuple[str, ...]
@@ -255,8 +259,11 @@ def _ids(values) -> bool:
 
 
 def _ordered(revisions: tuple[Revision, ...]) -> bool:
+    if (type(revisions) is not tuple or len(revisions) < 2
+            or not all(isinstance(r, Revision) for r in revisions)):
+        return False
     keys = tuple(r.key for r in revisions)
-    return (type(revisions) is tuple and len(keys) >= 2 and _ids(keys) and len(set(keys)) == len(keys)
+    return (_ids(keys) and len(set(keys)) == len(keys)
             and all(type(r.day) is int for r in revisions)
             and revisions[0].parent is None
             and all(a.day < b.day and b.parent == a.key
@@ -282,6 +289,7 @@ class _Graph:
         self.invalid_chains = set()
         self.days = {}
         offer_ids = defaultdict(set)
+        eval_ids = defaultdict(set)
         adjacent = {name: set() for name in rows}
         bad = set()
         owners = {}
@@ -296,10 +304,13 @@ class _Graph:
             if row.rejected is not False or row.quarantined is not False:
                 bad.add(row.name)
             self.days[row.name] = {}
-            for rev in row.revisions:
+            revisions = row.revisions if isinstance(row.revisions, (tuple, list)) else ()
+            for rev in revisions:
+                if not isinstance(rev, Revision):
+                    continue
                 if _ids((rev.key,)):
                     self.days[row.name][rev.key] = rev.day
-                    if metadata.setdefault(rev.key, rev) != rev:
+                    if type(rev.day) is not int or metadata.setdefault(rev.key, rev) != rev:
                         conflicting_revisions.add(rev.key)
                 for key in (rev.key,) if rev.parent is None else (rev.key, rev.parent):
                     if not _ids((key,)):
@@ -327,6 +338,8 @@ class _Graph:
                         if type(key) is str:
                             index[key].add(placement)
                             offer_ids[row.name].add(key)
+                            if block.slot.role == Role.EVAL:
+                                eval_ids[row.name].add(key)
 
         for key in conflicting_revisions:
             self.invalid_chains.update(self.revision_rows[key])
@@ -371,12 +384,15 @@ class _Graph:
         self.class_members = {}
         self.class_offer_ids = {}
         self.class_identifiers = {}
+        self.eval_ownership = {}
         for root, members in self.members.items():
             self.class_members[root] = set(members)
             self.class_offer_ids[root] = {key for name in members for key in offer_ids[name]}
-            self.class_identifiers[root] = (
-                self.class_revisions[root] | self.class_members[root] | self.class_offer_ids[root]
-            )
+            identity = frozenset(self.class_revisions[root] | self.class_members[root])
+            self.class_identifiers[root] = identity | self.class_offer_ids[root]
+            # Eval history covers every Eval offer, including dormant aliases.
+            # K2 above also protects unused offers for all other roles.
+            self.eval_ownership[root] = identity.union(*(eval_ids[name] for name in members))
 
         self.excluded = {self.root[name] for name in bad | self.invalid_chains}
         self.conflicts = {root: set() for root in self.members}
@@ -473,6 +489,7 @@ def _availability_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
     block = graph.blocks[p]
     dates = graph.days[p.lineage]
     if (type(block.revisions) is not tuple or not _ids(block.revisions)
+            or len(block.revisions) > len(block.clients)
             or any(type(dates.get(key)) is not int for key in block.revisions)):
         yield "missing or unbound revision"
         return
@@ -485,6 +502,18 @@ def _availability_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
             or block.last_input_day < max(days)
             or block.last_input_day + spec.embargo_days >= block.decision_day):
         yield "input availability or embargo"
+
+
+def _client_provenance(p: Placement, graph: _Graph, spec: AllocationSpec) -> tuple[tuple[str, int], ...] | None:
+    """Bind clients to an ordered release manifest with verified availability."""
+    block = graph.blocks[p]
+    if (p.lineage in graph.invalid_chains
+            or type(block.clients) is not tuple or not _ids(block.clients)
+            or len(set(block.clients)) != len(block.clients)
+            or type(block.components) is not frozenset or not _ids(block.components)
+            or any(_availability_errors(p, graph, spec))):
+        return None
+    return tuple((key, graph.days[p.lineage][key]) for key in block.revisions)
 
 
 def _namespace_errors(graph: _Graph, spec: AllocationSpec):
@@ -507,11 +536,28 @@ def _namespace_errors(graph: _Graph, spec: AllocationSpec):
         for key, offers in sorted(claims.items()):
             if len({graph.root[p.lineage] for p in offers}) > 1:
                 yield f"AMBIGUOUS_EVAL_OWNERSHIP: {key}"
+    bindings = {}
     for p in sorted(graph.eval_offers):
-        block = graph.blocks[p]
-        if (p.lineage in graph.invalid_chains or not block.clients or not block.components
-                or any(_availability_errors(p, graph, spec))):
+        bindings[p] = _client_provenance(p, graph, spec)
+        if bindings[p] is None:
             yield f"{p.slot} {p.lineage}: invalid Eval ownership or availability"
+
+    # Compare alternatives within a closed class before choosing any slots.
+    # An unused offer in another class does not constitute scheduled exposure.
+    by_owner = defaultdict(list)
+    for client, claims in graph.clients.items():
+        if len(claims) > 1:
+            for p in claims:
+                by_owner[graph.root[p.lineage], client].append(p)
+    for (root, client), offers in sorted(by_owner.items()):
+        if len(offers) < 2:
+            continue
+        for p in offers:
+            if p not in bindings:
+                bindings[p] = _client_provenance(p, graph, spec)
+        manifests = {bindings[p] for p in offers}
+        if None in manifests or len(manifests) != 1:
+            yield f"INCONSISTENT_CLIENT_PROVENANCE: {client} ({root})"
 
 
 def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationSpec):
@@ -560,12 +606,18 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
                     | (graph.eval_components.keys() & block.components))
         for key in sorted(held_out):
             yield f"DORMANT_OR_HELDOUT_EVAL_CLIENT_OR_COMPONENT_DEPENDENCY: dependency overlap at {key}"
-    class_exposed = (slot.protected or role == Role.EVAL) and (
-        not graph.prior.isdisjoint(graph.class_revisions[root])
-        or not graph.prior.isdisjoint(graph.class_members[root])
-    )
-    if (class_exposed or graph.prior.intersection(block.clients)
-            or graph.prior.intersection(block.components) or graph.prior.intersection(block.revisions)):
+        class_exposed = slot.protected and (
+            not graph.prior.isdisjoint(graph.class_revisions[root])
+            or not graph.prior.isdisjoint(graph.class_members[root])
+        )
+        exposed = (class_exposed or not graph.prior.isdisjoint(block.clients)
+                   or not graph.prior.isdisjoint(block.components)
+                   or not graph.prior.isdisjoint(block.revisions))
+    else:
+        # Only the recorded prefix is tested here. Scheduled ancestral fits
+        # separately prove their chronology and avoid all frozen Eval claims.
+        exposed = not graph.prior.isdisjoint(graph.eval_ownership[root])
+    if exposed:
         yield "prior root, support or auxiliary exposure"
     if role == Role.EVAL:
         if (roster.isolated_views is not True or type(block.views) is not tuple
@@ -580,9 +632,6 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
             yield "unmodified K0 quota"
     for key in block.revisions:
         yield from _revision_errors(p, key, graph, spec, occupied=True)
-    if len(block.revisions) > len(block.clients):
-        yield "missing or unbound revision"
-        return
     yield from _availability_errors(p, graph, spec)
 
 

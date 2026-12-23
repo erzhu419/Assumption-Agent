@@ -64,7 +64,7 @@ def _identifier(key):
 
 
 def _chain_valid(revisions):
-    if type(revisions) is not tuple or len(revisions) < 2:
+    if len(revisions) < 2:
         return False
     seen = set()
     parent = day = None
@@ -75,6 +75,12 @@ def _chain_valid(revisions):
         seen.add(rev.key)
         parent, day = rev.key, rev.day
     return True
+
+
+def _missing_pair(block):
+    return (block.slot.role in (Role.K0_WITNESS_GROUP, Role.TRANSITION_NEUTRAL_RESERVE,
+                                Role.TRANSITION_PAID_REDISCOVERY, Role.D1)
+            and len(block.revisions) < 2)
 
 
 class _Declarations:
@@ -107,9 +113,14 @@ class _Declarations:
                 self.prior.update(row.prior_exposures)
             if row.rejected is not False or row.quarantined is not False:
                 invalid.add(name)
-            if not _chain_valid(row.revisions):
+            # Keep identifiable releases in the closure even on malformed rows.
+            declared = row.revisions if isinstance(row.revisions, (tuple, list)) else ()
+            revisions = [rev for rev in declared if hasattr(rev, "key")
+                         and hasattr(rev, "parent") and hasattr(rev, "day")]
+            if (type(row.revisions) is not tuple or len(revisions) != len(declared)
+                    or not _chain_valid(revisions)):
                 malformed.add(name)
-            for rev in row.revisions:
+            for rev in revisions:
                 for key in (rev.key,) if rev.parent is None else (rev.key, rev.parent):
                     if not _identifier(key):
                         errors.append(f"{name}: invalid release identity")
@@ -123,7 +134,7 @@ class _Declarations:
                     declarers[rev.key].add(name)
                     self.days[name][rev.key] = rev.day
                     value = (rev.day, rev.parent)
-                    if metadata.setdefault(rev.key, value) != value:
+                    if type(rev.day) is not int or metadata.setdefault(rev.key, value) != value:
                         inconsistent.add(rev.key)
             for block in row.blocks:
                 key = block.slot, name
@@ -197,18 +208,38 @@ class _Declarations:
                 self.excluded.add(a)
             self.conflicts.add(frozenset((a, b)))
 
+        # Include dormant claims from every declaring row, even if excluded.
+        owned = {root: ids.copy() for root, ids in self.identity.items()}
         for identifier, claims in sorted(self.eval_claims.items()):
-            if len({self.owner[name] for _, name in claims}) > 1:
+            owners = {self.owner[name] for _, name in claims}
+            if len(owners) > 1:
                 errors.append(f"AMBIGUOUS_EVAL_OWNERSHIP: {identifier}")
-        for (slot, name), block in sorted(self.offers.items()):
-            if slot.role == Role.EVAL and (
-                    name in malformed or not block.clients or not block.components
-                    or not self.available(name, block, spec.embargo_days)):
+            for root in owners:
+                owned[root].add(identifier)
+        self.eval_ownership = {root: frozenset(ids) for root, ids in owned.items()}
+
+        # Each client inherits the offer's ordered releases. The first release
+        # gives its first availability, while decision_day can vary by offer.
+        bindings = {}
+        for key, block in sorted(self.offers.items()):
+            slot, name = key
+            native = set(block.clients) if key not in self.invalid_ledgers else set()
+            bound = (name not in malformed and bool(native) and bool(block.components)
+                     and len(native) == len(block.clients) and not _missing_pair(block)
+                     and self.available(name, block, spec.embargo_days))
+            if slot.role == Role.EVAL and not bound:
                 errors.append(f"{slot} {name}: invalid Eval ownership or availability")
+            ledger = tuple((rev, self.days[name][rev]) for rev in block.revisions) if bound else None
+            for client in native:
+                identity = self.owner[name], client
+                if identity not in bindings:
+                    bindings[identity] = ledger
+                elif ledger is None or bindings[identity] != ledger:
+                    errors.append(f"INCONSISTENT_CLIENT_PROVENANCE: {client}")
 
     def available(self, name, block, embargo):
         """Check release order and availability against the offering row."""
-        if (type(block.revisions) is not tuple or not block.revisions
+        if (type(block.revisions) is not tuple or not 1 <= len(block.revisions) <= len(block.clients)
                 or type(block.last_input_day) is not int or type(block.decision_day) is not int
                 or block.decision_day <= block.last_input_day + embargo):
             return False
@@ -266,10 +297,9 @@ def _offer_issues(placement, stage, quota, roster, spec, data):
         yield "incomplete exposure history"
     if len(block.clients) != quota or len(set(block.clients)) != quota or not block.components:
         yield "invalid native client quota or component manifest"
-    if not data.available(name, block, spec.embargo_days) or len(block.revisions) > quota:
+    if not data.available(name, block, spec.embargo_days):
         yield "invalid occupied releases or embargo"
-    if (slot.role in (Role.K0_WITNESS_GROUP, Role.TRANSITION_NEUTRAL_RESERVE,
-                      Role.TRANSITION_PAID_REDISCOVERY, Role.D1) and len(block.revisions) < 2):
+    if _missing_pair(block):
         yield "missing old/new releases"
     if slot.role == Role.K0_WITNESS_GROUP:
         minimum = 1 if slot.index <= 2 else 0
@@ -370,7 +400,8 @@ def oracle_verify_allocation(roster: Roster, assignment: Assignment,
                 # Each such fit must separately prove its ancestry below.
                 cross_fit = slot.role == Role.EVAL and spec.mode == Mode.ISOLATED_CROSS_FIT
                 history = data.prior if cross_fit else cumulative_exposed
-                if not history.isdisjoint(data.identity[root]):
+                protected = data.eval_ownership[root] if slot.role == Role.EVAL else data.identity[root]
+                if not history.isdisjoint(protected):
                     errors.append(f"{label}: prior class exposure")
             errors.extend(f"{label}: {issue}" for issue in _class_issues(placement, used, plan, spec, data))
             used[root].append(placement)
