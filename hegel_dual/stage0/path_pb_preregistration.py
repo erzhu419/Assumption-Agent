@@ -114,8 +114,8 @@ def validate_coverage_funnel(
         if (type(codes) is not tuple
                 or any(type(c) is not str or c not in FUNNEL_REASON_CODES for c in codes)
                 or len(set(codes)) != len(codes) or (low < denominator and not codes)
-                or ("UNRESOLVED" in codes and not unknown)
-                or ("EXCLUDED" in codes and not excluded)
+                or (unknown > 0) != ("UNRESOLVED" in codes)
+                or (excluded > 0) != ("EXCLUDED" in codes)
                 or (skipped > 0) != ("SKIPPED_AFTER_GLOBAL_STOP" in codes)):
             raise ValueError(f"{stage}: invalid or missing reason codes")
         matches = [c for c in codes if c.startswith("MATCHING_")]
@@ -287,6 +287,34 @@ def evaluate_k3_mechanism_criteria(
     return K3Criteria(not failures, failures)
 
 
+def _validate_exposure_record(record: ExposureRecord) -> None:
+    if type(record) is not ExposureRecord:
+        raise ValueError("invalid exposure record")
+    labels = (
+        record.ledger_id, record.study_track, record.arena_or_suite,
+        record.item_id, record.exposure_kind, record.exposed_at_stage,
+    )
+    if any(type(s) is not str or not s.strip() or s != s.strip() for s in labels):
+        raise ValueError("nonempty canonical exposure labels required")
+    for label in labels:
+        label.encode("utf-8")
+    if record.arena_or_suite not in {"Q1": ARENAS, "Q2": SUITES}.get(record.study_track, ()):
+        raise ValueError("exposure outside the declared study track")
+    if record.eligible_for_future_confirmation is not False:
+        raise ValueError("every exposure is permanently excluded from confirmation")
+
+
+def _validate_exposure_records(records: tuple[ExposureRecord, ...]) -> None:
+    if type(records) is not tuple:
+        raise ValueError("immutable exposure sequence required")
+    for record in records:
+        _validate_exposure_record(record)
+        if (record.ledger_id, record.study_track) != (
+            records[0].ledger_id, records[0].study_track
+        ):
+            raise ValueError("mixed exposure ledgers")
+
+
 @dataclass(frozen=True, slots=True)
 class ExposureRecord:
     ledger_id: str
@@ -298,16 +326,7 @@ class ExposureRecord:
     eligible_for_future_confirmation: bool = False
 
     def __post_init__(self) -> None:
-        labels = (self.ledger_id, self.study_track, self.arena_or_suite, self.item_id,
-                  self.exposure_kind, self.exposed_at_stage)
-        if any(type(s) is not str or not s.strip() or s != s.strip() for s in labels):
-            raise ValueError("nonempty canonical exposure labels required")
-        for label in labels:
-            label.encode("utf-8")
-        if self.arena_or_suite not in {"Q1": ARENAS, "Q2": SUITES}.get(self.study_track, ()):
-            raise ValueError("exposure outside the declared study track")
-        if self.eligible_for_future_confirmation is not False:
-            raise ValueError("every exposure is permanently excluded from confirmation")
+        _validate_exposure_record(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,16 +336,10 @@ class ExposureLedger:
     records: tuple[ExposureRecord, ...]
 
     def __post_init__(self) -> None:
-        if type(self.records) is not tuple:
-            raise ValueError("immutable exposure sequence required")
-        for record in self.records:
-            if type(record) is not ExposureRecord or record.eligible_for_future_confirmation is not False:
-                raise ValueError("invalid exposure record")
-            if (record.ledger_id, record.study_track) != (self.records[0].ledger_id,
-                                                         self.records[0].study_track):
-                raise ValueError("mixed exposure ledgers")
+        _validate_exposure_records(self.records)
 
     def canonical_json(self) -> str:
+        _validate_exposure_records(self.records)
         return json.dumps([asdict(r) for r in self.records], sort_keys=True,
                           ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
@@ -393,7 +406,8 @@ def _check_timing(event: FutureTraceEventSpec, previous: FutureTraceEventSpec | 
         if previous.budget != event.budget or previous.dispatch_tick is None:
             raise ValueError("changed budget or missing predecessor dispatch")
         ready = previous.return_tick
-        gap = (PACING_NS + event.precision_ns - 1) // event.precision_ns
+        required_span_ns = PACING_NS + (event.precision_ns - 1) + 2 * event.uncertainty_ns
+        gap = (required_span_ns + event.precision_ns - 1) // event.precision_ns
         allowed = max(ready, previous.dispatch_tick + gap)
     if (event.next_allowed_tick != allowed
             or not ready <= event.observation_tick <= event.return_tick):
@@ -403,8 +417,7 @@ def _check_timing(event: FutureTraceEventSpec, previous: FutureTraceEventSpec | 
     if dispatch is not None and not _integer(dispatch):
         raise ValueError("dispatch must be a native integer tick")
     tick = event.observation_tick if dispatch is None else dispatch
-    if event.wait_ticks is not None and (
-            not _integer(event.wait_ticks) or event.wait_ticks != tick - ready):
+    if not _integer(event.wait_ticks) or event.wait_ticks != tick - ready:
         raise ValueError("wait does not match setup or preceding return")
     anchor = event.origin_utc_ns + (tick - event.origin_tick) * event.precision_ns
     if (event.utc_low_ns != anchor - event.uncertainty_ns
@@ -450,6 +463,7 @@ def _check_reader(event: FutureTraceEventSpec, prior_bytes: int) -> None:
     if (reached >= READER_STAGES.index("BODY_CHUNK")) != (size > 0):
         raise ValueError("byte count inconsistent with reader stage")
     if branch == "BINARY" and (stage != "BODY_CHUNK" or size > BINARY_LIMIT
+                               or size - last > 4
                                or event.terminal_reason not in ("GLOBAL_IDENTITY_FAILURE",
                                                                 "INCOMPLETE_EVIDENCE")):
         raise ValueError("impossible binary detection")

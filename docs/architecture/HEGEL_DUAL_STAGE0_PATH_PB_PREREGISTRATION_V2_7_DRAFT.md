@@ -20,25 +20,25 @@ The reviewed Git head is `bdb1736d6e8803f13f1449da98d1910f8ba8b33e`. Turn 19 con
 
 | Controlling bytes | SHA-256 |
 |---|---|
-| [Turn 19 ruling](../../workflow/05_handoff/attachments_turn19_cycle38/Hegel_Dual_T19_Independent_Ruling.md) | `982114eda410a65b62b70b3dcc58ef339a94e58ec016f8289ff8967a683dc896` |
-| [Turn 19 checker](../../workflow/05_handoff/attachments_turn19_cycle38/Hegel_Dual_T19_Evidence_Check.py) | `a7dfe9bd1233567d4690641a42738331d38f16559781c52417f8cc3ab640b2a0` |
+| [Turn 19 ruling](../../workflow/05_handoff/attachments_turn19_cycle38/Hegel_Dual_T19_Independent_Ruling.md) *(packet/handoff evidence, Git-excluded)* | `982114eda410a65b62b70b3dcc58ef339a94e58ec016f8289ff8967a683dc896` |
+| [Turn 19 checker](../../workflow/05_handoff/attachments_turn19_cycle38/Hegel_Dual_T19_Evidence_Check.py) *(packet/handoff evidence, Git-excluded)* | `a7dfe9bd1233567d4690641a42738331d38f16559781c52417f8cc3ab640b2a0` |
 | [Statistical amendment v2.6](HEGEL_DUAL_STAGE0_STATISTICAL_AMENDMENT_V2_6_DRAFT.md) | `74a19877e83aa1d7fdc6cdd899ede44e7b8bc0f682007c24e2ba0d8e501f783a` |
 | [B-CFG paper roster v2.6](HEGEL_DUAL_STAGE0_ARENA_B_V2_6_CFG_ROSTER_AND_FEASIBILITY.md) | `8af10c7b1a949290c39da79367426fecec0c4cd601938ab81adb87ba0cbbe886` |
 | [A-1 v2.5](HEGEL_DUAL_STAGE0_ARENA_A1_V2_5_EXPANSION_AND_POWER.md) | `e17596f16dc62c08caab538e3bb1680a07754ad8bec695575ba651dcf3f37526` |
 | [SJER v2.4](HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_4_DRAFT.md) | `cc1ce8556b7d86467c7947061580d3904d4db46091ed9a6d80e7fb6ac8e0c92a` |
 | [Retired free-text parser](../../hegel_dual/stage0/arena_a1_metadata_inventory.py) | `6e3ca239156fb828f930eb8c6dd566e680c3b28a261e82280ff14496434beca6` |
 | [Frozen Schema v3 custodian](../../hegel_dual/stage0/arena_a1_json_metadata_custodian.py) | `c2f0638cf8bcf32ff6d5b654ade49a92eee7a572e6d68c97fe36e2951c1e5d1c` |
-| [path_pb_preregistration.py](../../hegel_dual/stage0/path_pb_preregistration.py) | `8b81555acf65812cce517cc0e62c64f50082555a641428d6136183a63424c6c8` |
+| [path_pb_preregistration.py](../../hegel_dual/stage0/path_pb_preregistration.py) | `a667f21f68434341694c1d5f59f2662a3132514fb58c40fbfbdb1dfc6a9071a3` |
 
 **Editorial correction.** Tracks 38-3 and 38-4 have **zero outstanding findings at `bdb1736d6`**. They are accepted as planning records only. Round 46 raised R46-P2-01 and R46-P2-03. Both closed. Section 8 preserves their original text and closure rows. The older 9/9 and 5/5 dispositions cover named cases only. Round 48 retains one P0 and five P1s. T19-P1-01 adds a separate P1 without changing that history.
 
-**Scope ledger.** This track adds only this draft, the pure design checker above and its [offline tests](../../tests/hegel_dual/test_path_pb_preregistration.py). No changes to the 23 existing pins or documents, legacy guards, historical records, allocator, oracle, Stage 1, Hegel Machine or custodians. The one authorized allocator repair is a separate track. No real roster, candidate metadata, source, license, benchmark, outcome, holdout, enrollment, custody reservation, screen, retry, admission, solver, Lean, census, K1–K3, experiment, synthetic performance campaign or live model call is in scope. No signed release is inferred from these hashes.
+**Scope ledger.** This track adds this draft, the pure design checker above and its [offline tests](../../tests/hegel_dual/test_path_pb_preregistration.py), plus its v2.7 pin in `tests/hegel_dual/test_m0_full.py` and allowlist entry in `tests/hegel_dual/test_core_and_worlds.py`. No changes to the 23 existing pins or documents, legacy guard predicates, historical records, allocator, oracle, Stage 1, Hegel Machine or custodians. The one authorized allocator repair is a separate track. No real roster, candidate metadata, source, license, benchmark, outcome, holdout, enrollment, custody reservation, screen, retry, admission, solver, Lean, census, K1–K3, experiment, synthetic performance campaign or live model call is in scope. No signed release is inferred from these hashes. Links marked *(packet/handoff evidence, Git-excluded)* resolve inside the delivered handoff packet and local worktree rather than a clean Git tree alone; their cryptographic digests are pinned above.
 
 **Permanent dispositions.** Retain the complete SJER §1 ledger, original hashes, sealed partitions, signatures, readers, failures, exposure and chronology limitations. In particular keep the following dispositions.
 
 - K0 v1.4 remains permanently sealed (700 files, lock `644a1f610afee9fa89801a39f6e77fad43f106bcc3ce3db1d2f725965afd5867`). K0 v2.0 remains on permanent simultaneous joint HOLD (lock `2ab7d4c55c11694d204dfc806ee0d24055de30f1632caa6eeb42ffdb9d37ea8d`). Old Arena A `49/4/8/1`, its witnesses, pairs and repeated denials give **zero successor credit**. Preserve the unresolved A partition, frozen Stage 1, K0 and confirmation views, schedules, reveal orders, predictors, Eval replies, entropy and single ledger. The 400-target CTMR holdout stays unmounted even for deduplication.
 - Batteries remains a retired negative result. B v2.1 retains `STOP_IRRECOVERABLE_PROVENANCE`. Preserve A v3.0 Run 1 HOLD and Run 2 `STOP_OPTIMISTIC_UPPER_BOUND_BELOW_8` ($7<8$), retired portal and closed A-2. CUDF stays parked outside the program, with no streaming scan or substitute. Disclose this sequential selection history.
-- Retain FCC scale and qualification STOPs, the retired regional frame ($10<11$), spent B2 static audit and `STOP_SOURCE_OR_POPULATION_BLOCKER`. B2 supplement and controller stay blocked. B1 remains unconsumed, including preflight, reservation and replay. Keep the signed receipt and [erratum 27a](../../workflow/05_handoff/27a_turn16_cycle35_dossier_erratum.md) (`29dbe7fff28d6ca20ae5a107eac6e37c9050a021f4816e714798806451a0ceee`), including the negative last argument `-1.6982509349240957`. No FCC rescue or transfer.
+- Retain FCC scale and qualification STOPs, the retired regional frame ($10<11$), spent B2 static audit and `STOP_SOURCE_OR_POPULATION_BLOCKER`. B2 supplement and controller stay blocked. B1 remains unconsumed, including preflight, reservation and replay. Keep the signed receipt and [erratum 27a](../../workflow/05_handoff/27a_turn16_cycle35_dossier_erratum.md) *(packet/handoff evidence, Git-excluded)* (`29dbe7fff28d6ca20ae5a107eac6e37c9050a021f4816e714798806451a0ceee`), including the negative last argument `-1.6982509349240957`. No FCC rescue or transfer.
 - Keep all eight historical A-1 HOLDs sealed (final 7,082 bytes `43b21e3d3aab8cfd9b361715d872351ca63f969209f26543cfa902d0f7f9946d`), zero clearance, no retry, no reuse of the retired parser. Preserve both historical digests, local-order-only, key provenance, embedded-key, attestation and contemporaneous review limitations. The old eight-lead exception grants no new access.
 
 ## 2. Q1 · Can authentic work be assembled?
@@ -69,7 +69,7 @@ $L$ counts verified survivors through that stage. $U$ counts all still possible 
 
 Only the first three rows can be completed from the frame and a future metadata pass alone. A **positive metadata row = 0 usable clients**. Rows four through nine require separately approved evidence. No solution, feasibility or opportunity labels, free text or answer-bearing fields enter Q1. “Retained incompatible” is a coverage requirement on the issuer's unfiltered stream. Keep individual outcomes sealed. Require native finite control obligations for A-1 and bounded declarative product requests with original pins for B-CFG. No fabricated infeasible variants, issue mining, solved-only sampling, security cases or synthetic negatives.
 
-Use only the checker's closed reason vocabulary. Record `EXCLUDED`, `UNRESOLVED`, `SKIPPED_AFTER_GLOBAL_STOP` and the applicable `IDENTITY_CONFLICT`, `RIGHTS_GAP`, `ISSUER_UNVERIFIED`, `DEMAND_GAP`, `DEPENDENCY_MERGE`, `CONFLICT`, `PRIOR_EXPOSURE`, `CHRONOLOGY_GAP` or `CAPACITY_DEFICIT`. Only the final row can carry `MATCHING_VERIFIED`, `MATCHING_IMPOSSIBLE` or `MATCHING_UNRESOLVED`. Bind the reason to the underlying review or deficit witness. The checker validates the declaration. Independent reviewers must establish its truth.
+Use only the checker's closed reason vocabulary. Require `EXCLUDED`, `UNRESOLVED` and `SKIPPED_AFTER_GLOBAL_STOP` whenever and only whenever their corresponding cumulative counts are positive, alongside the applicable `IDENTITY_CONFLICT`, `RIGHTS_GAP`, `ISSUER_UNVERIFIED`, `DEMAND_GAP`, `DEPENDENCY_MERGE`, `CONFLICT`, `PRIOR_EXPOSURE`, `CHRONOLOGY_GAP` or `CAPACITY_DEFICIT`. Only the final row can carry `MATCHING_VERIFIED`, `MATCHING_IMPOSSIBLE` or `MATCHING_UNRESOLVED`. Bind the reason to the underlying review or deficit witness. The checker validates the declaration. Independent reviewers must establish its truth.
 
 ### 2.2 Optional later native descriptive arm
 
@@ -267,7 +267,7 @@ Keep separate append-only ledgers for Q1 and Q2, independent of each other and o
 | `exposed_at_stage` | Stage of first access for this occurrence |
 | `eligible_for_future_confirmation` | Literal JSON `false` only, permanently |
 
-Use nonempty UTF-8 strings without surrounding whitespace for the first six fields. `ExposureLedger.records` is an immutable tuple. Encode a JSON array in append order with sorted record keys, compact separators, no ASCII escaping of Unicode, no nonfinite values and no trailing newline. SHA-256 covers those exact UTF-8 bytes. Bind each successive prefix digest and event count under external witness. Never rewrite a prefix. A digest alone cannot demonstrate completeness. Check both ledgers against every proposed future cohort through identity, ancestry, components and aliases. Permanently exclude all exposed items and dependent copies. Uncertain overlap blocks confirmation.
+Use nonempty UTF-8 strings without surrounding whitespace for the first six fields. `ExposureLedger.records` is an immutable tuple, and serialization re-validates every record and ledger invariant so post-construction mutation cannot emit an invalid or confirmation-eligible digest. Encode a JSON array in append order with sorted record keys, compact separators, no ASCII escaping of Unicode, no nonfinite values and no trailing newline. SHA-256 covers those exact UTF-8 bytes. Bind each successive prefix digest and event count under external witness. Never rewrite a prefix. A digest alone cannot demonstrate completeness. Check both ledgers against every proposed future cohort through identity, ancestry, components and aliases. Permanently exclude all exposed items and dependent copies. Uncertain overlap blocks confirmation.
 
 ## 6. Future Schema v4 event trace · paper requirements only
 
@@ -293,7 +293,7 @@ No proposed metadata field authenticates an issuer. ISSUER_AUTHENTICATED and eve
 
 Use integer native monotonic ticks from one `origin_tick` before setup. Bind the same `setup_done_tick`, `wall_deadline_tick`, `origin_utc_ns`, `expiry_utc_ns`, positive `precision_ns` $p$ per tick and nonnegative `uncertainty_ns` $u$ across the trace. Widen uncertainty for all anchor error and drift. For tick $t$ use $a=\mathrm{origin\_utc\_ns}+(t-\mathrm{origin\_tick})p$ and closed `(utc_low_ns, utc_high_ns)` equal to $[a-u,a+p-1+u]$. Anchor the dispatch tick, or the observation tick for a no-start event. Store native times, never infer boundary compliance from rounded seconds.
 
-First readiness is setup completion. Subsequent readiness is previous return. Bind wait as dispatch (or no-start observation) minus readiness. The earliest allowed start is initially setup completion and thereafter the maximum of readiness and previous dispatch plus $\lceil500{,}000{,}000/p\rceil$ ticks. Include setup and pacing in the same budget. Require the following **on every actual start**.
+First readiness is setup completion. Subsequent readiness is previous return. Require an explicit nonnegative integer `wait_ticks` equal to dispatch (or no-start observation) minus readiness on every event; omitting `wait_ticks` fails closed. The earliest allowed start is initially setup completion and thereafter the maximum of readiness and previous dispatch plus $\lceil(500{,}000{,}000+(p-1)+2u)/p\rceil$ ticks, guaranteeing conservative elapsed time $\mathrm{utc\_low\_ns}-\mathrm{prev\_utc\_high\_ns}\ge 500{,}000{,}000$ across tick quantization and anchor uncertainty while preserving exact half-second equality when $p=1$ and $u=0$. Include setup and pacing in the same budget. Require the following **on every actual start**.
 
 ```text
 dispatch_tick >= next_allowed_tick
@@ -317,7 +317,7 @@ Every non-completion absorbs the remaining suffix. Distinguish skipped endpoints
 
 ### 6.3 Reader, identity and independent replay
 
-Record `event_bytes`, `cumulative_bytes` equal to previous total plus the event, and `final_chunk_bytes` bounded by both the event length and 16,384. The attained stage controls field availability. `NONE` has no reader, bytes or headers. `HEADERS` allows status only and zero bytes. A zero-byte error branch cannot report pagination. From `PAGINATION` onward allow only approved opaque Link state (NEXT, LAST, ABSENT) on an eligible branch. `BODY_CHUNK` first permits positive byte and final-chunk counts. **BINARY ≤ 16,388 bytes** with the 16,384-byte reader. Binary stops at BODY_CHUNK. `PROJECTION` permits only approved typed fields. `COMPLETED` requires a validated projection and finalized counts. Keep affirmative public fields, snapshot consistency, empty advertised-page rejection and quarantine retention. Reject impossible presence, missing mandatory evidence, counts on unavailable branches and premature suffix clearance.
+Record `event_bytes`, `cumulative_bytes` equal to previous total plus the event, and `final_chunk_bytes` bounded by both the event length and 16,384. The attained stage controls field availability. `NONE` has no reader, bytes or headers. `HEADERS` allows status only and zero bytes. A zero-byte error branch cannot report pagination. From `PAGINATION` onward allow only approved opaque Link state (NEXT, LAST, ABSENT) on an eligible branch. `BODY_CHUNK` first permits positive byte and final-chunk counts. **BINARY ≤ 16,388 bytes** with the 16,384-byte reader and **`event_bytes - final_chunk_bytes <= 4`** (at most four bytes may precede the detecting final chunk for five-byte initial signatures). Binary stops at BODY_CHUNK. `PROJECTION` permits only approved typed fields. `COMPLETED` requires a validated projection and finalized counts. Keep affirmative public fields, snapshot consistency, empty advertised-page rejection and quarantine retention. Reject impossible presence, missing mandatory evidence, counts on unavailable branches and premature suffix clearance.
 
 Before continuing after each repository, independently check the actual record length against its permitted encoding, committed slug length, positive decimal ID width, equality commitments, fork flag and parent presence and length. Bind each ID to exactly one identity and each identity to its stable ID, including parent references across records. Check distinctness where required, alias collisions, self-parenting, conflicting parentage and global consistency across the whole prefix. A total byte histogram cannot prove this. If privacy prevents the requisite check, stop unresolved.
 
@@ -345,7 +345,7 @@ Real allocation remains blocked by R39-P1-02. Turn 19 also records R48-P1-05 and
 
 ## 8. Closed audit history
 
-The following [Round 46](../../workflow/05_handoff/09_round46_tier1_cycle38_audit.md) excerpts are historical findings reproduced verbatim. Obsolete figures inside them have no standing as design inputs.
+The following [Round 46](../../workflow/05_handoff/09_round46_tier1_cycle38_audit.md) *(packet/handoff evidence, Git-excluded)* excerpts are historical findings reproduced verbatim. Obsolete figures inside them have no standing as design inputs.
 
 #### R46-P2-01 — Strict sizing helpers permit reducing mandatory protected classes
 
@@ -377,14 +377,14 @@ The corrected probabilities are mathematically sound.
 
 **Recommendation:** Remove the preliminary comparison or identify its provenance explicitly. Retain the independently reproducible binomial calculation.
 
-[Round 47 closures](../../workflow/05_handoff/09_round47_tier1_cycle38_reaudit.md)
+[Round 47 closures](../../workflow/05_handoff/09_round47_tier1_cycle38_reaudit.md) *(packet/handoff evidence, Git-excluded)*
 
 | Finding | Disposition | Evidence |
 |---|---|---|
 | R46-P2-01 | **CLOSED** | All three sizing helpers raised `ValueError` for protected counts 11, 10 and 0. Counts 12 and 13 succeeded. G13/d8 floors were 33 and 34. Pagination maxima were 56 and 48. |
 | R46-P2-03 | **CLOSED** | Both obsolete percentages removed. All three required numerical strings retained. Both documents preserve the complete 59-key Turn-18 status block verbatim. Amendment engine digest matches current source. |
 
-[Round 48 closures](../../workflow/05_handoff/09_round48_tier1_cycle38_final_audit.md)
+[Round 48 closures](../../workflow/05_handoff/09_round48_tier1_cycle38_final_audit.md) *(packet/handoff evidence, Git-excluded)*
 
 | Finding | Disposition | Evidence |
 |---|---|---|
