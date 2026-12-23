@@ -1,7 +1,7 @@
 """Offline paper certificates only. No native clients or results are loaded."""
 
 import ast
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
 from itertools import combinations, permutations
@@ -48,11 +48,12 @@ def _replay(roster, assignment, spec, expected):
 
 
 def _agree(roster, assignment, spec, expected):
-    """Use when the supplied schedule and the whole roster have the same verdict."""
+    """Use for canonical inputs whose schedule and whole roster have the same verdict."""
     audit, independent = _replay(roster, assignment, spec, expected)
     report = check_capacity_feasibility(roster, spec)
     assert report.feasible is expected, report
     assert report.status == ("FEASIBLE" if expected else "INFEASIBLE")
+    assert report.invalid_input is False and independent.binding_digest
     assert report.verified_real_roster is False
     if expected:
         assert report.audit.valid and report.certificate is None
@@ -60,7 +61,24 @@ def _agree(roster, assignment, spec, expected):
             _replay(roster, report.assignment, spec, True)
     else:
         assert report.assignment is None
-        assert report.certificate is not None or (report.audit is not None and not report.audit.valid)
+        assert report.certificate is not None and report.audit is None
+    return audit, report, independent
+
+
+# Turn 19 changes the former ValueError and INFEASIBLE expectations for
+# ambiguous names/offers, bad edges, R46/R47 types and invalid global ledgers.
+# All are unbound input errors. A deficit now requires a certificate. Untyped
+# dates and histories fail before ownership or ancestry diagnostics, even on
+# unused offers. Integer dates that miss a non-Eval embargo still filter locally.
+def _invalid_input(roster, assignment, spec):
+    audit, independent = _replay(roster, assignment, spec, False)
+    report = check_capacity_feasibility(roster, spec)
+    assert report.invalid_input is True and report.status == "INVALID_INPUT"
+    assert report.feasible is report.verified_real_roster is False
+    assert report.assignment is report.certificate is None
+    assert report.audit == audit and audit.violations
+    assert audit.uses == independent.stage_trace == ()
+    assert independent.binding_digest == ""
     return audit, report, independent
 
 
@@ -68,16 +86,18 @@ def test_oracle_shares_only_declaration_types_with_the_checker():
     tree = ast.parse(Path(oracle.__file__).read_bytes())
     allowed = {"AllocationSpec", "Assignment", "Block", "DependencyEdge", "Lineage",
                "Mode", "Placement", "Revision", "Role", "Roster", "Slot"}
+    imported = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert all(item.name.split(".")[0] in stdlib_module_names for item in node.names)
         elif isinstance(node, ast.ImportFrom):
             if node.level == 1 and node.module == "lineage_role_allocation":
-                assert {item.name for item in node.names} <= allowed
+                imported.extend(item.name for item in node.names)
             else:
                 assert node.level == 0 and node.module.split(".")[0] in stdlib_module_names
         elif isinstance(node, ast.Attribute):
             assert node.attr not in {"protected", "protected_slots", "slots"}
+    assert len(imported) == 11 and set(imported) == allowed
 
 
 def _row(roster, name):
@@ -102,9 +122,7 @@ def _change(roster, slot, **changes):
 
 
 def _assert_global_rejection(roster, assignment, spec, message):
-    audit, report, independent = _agree(roster, assignment, spec, False)
-    assert report.certificate is None and audit == report.audit
-    assert audit.uses == independent.stage_trace == ()
+    audit, report, independent = _invalid_input(roster, assignment, spec)
     assert report == check_capacity_feasibility(roster, spec, max_search_nodes=0)
     for result in (audit, report.audit, independent):
         assert any(message in v for v in result.violations), result.violations
@@ -274,7 +292,7 @@ def test_unique_non_eval_client_always_needs_a_bound_manifest(mode, state):
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
-def test_noncanonical_non_eval_dates_disqualify_only_the_offer_and_prevent_binding(mode):
+def test_noncanonical_non_eval_dates_invalidate_even_unused_offers(mode):
     class Day(int):
         pass
 
@@ -289,10 +307,8 @@ def test_noncanonical_non_eval_dates_disqualify_only_the_offer_and_prevent_bindi
     for changes in ({"last_input_day": float(offer.last_input_day)}, {"last_input_day": object()},
                     {"decision_day": None}, {"decision_day": Day(offer.decision_day)}):
         bad = _update(roster, spare.name, blocks=(replace(offer, **changes),))
-        _, report, unused = _agree(bad, assignment, spec, True)
-        assert Placement(slot, spare.name) not in report.assignment
-        _, chosen = _replay(bad, selected, spec, False)
-        assert unused.binding_digest == chosen.binding_digest == ""
+        _invalid_input(bad, assignment, spec)
+        _invalid_input(bad, selected, spec)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -342,6 +358,294 @@ def test_non_roster_without_a_label_is_rejected_cleanly():
     _assert_global_rejection(SimpleNamespace(), (), AllocationSpec(), "invalid")
 
 
+def _forged(record, **overrides):
+    """Simulate a frozen instance whose constructor checks have been bypassed."""
+    copy = replace(record)
+    vars(copy).update(overrides)
+    return copy
+
+
+def _bad_shapes(record):
+    yield _forged(record, extra=True)
+    for key in vars(record):
+        copy = replace(record)
+        del vars(copy)[key]
+        yield copy
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_r48_p1_05_cannot_remove_cal_or_override_design_fields(mode):
+    @dataclass(frozen=True)
+    class BadSpec(AllocationSpec):
+        slots: tuple = ()
+
+    class PropertyTrap(AllocationSpec):
+        @property
+        def protected_slots(self):
+            raise AssertionError("subclass property accessed")
+
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    cal = Slot(Role.CAL, 1)
+    slots = tuple(s for s in spec.slots if s != cal)
+    short = tuple(p for p in assignment if p.slot != cal)
+    assert len(short) == 36 and len(assignment) == 37
+    _replay(roster, short, spec, False)
+    for bad in (BadSpec(mode=mode, slots=slots), PropertyTrap(mode=mode),
+                SimpleNamespace(**vars(spec)), _forged(spec, slots=slots),
+                _forged(spec, protected_slots=()), *_bad_shapes(spec)):
+        _invalid_input(roster, short, bad)
+        _invalid_input(roster, assignment, bad)
+        with pytest.raises(ValueError):
+            hypothetical_sizing_witness(bad)
+        with pytest.raises(ValueError):
+            allocation.exclusive_lower_bound(bad, mode)
+    with pytest.raises(ValueError):
+        allocation.exclusive_lower_bound(spec, mode.value)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_r48_p1_05_rechecks_every_design_primitive(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    cases = {
+        "groups": (4, 5.0, True),
+        "mode": (mode.value, str.__new__(Mode, mode.value), None),
+        "bases_per_group": (7, 8.0, False),
+        "natural_per_group": (1, 2.0, True),
+        "embargo_days": (-1, 0.0, True),
+        "causal_folds": ([1, 4], (1,), (1, 2, 3), (1, 1), (0, 4), (1, 6), (True, 4), ([], 4)),
+        "k0_split": ([4, 3, 3], (5, 5), (4, 6, 0), (4, 7, -1), (4, 3, 2), (True, 4, 5), (4.0, 3, 3)),
+    }
+    for key, values in cases.items():
+        for value in values:
+            changes = {key: value}
+            with pytest.raises(ValueError):
+                AllocationSpec(**changes)
+            bad = _forged(spec, **changes)
+            _invalid_input(roster, assignment, bad)
+            with pytest.raises(ValueError):
+                allocation.exclusive_lower_bound(bad, mode)
+            with pytest.raises(ValueError):
+                hypothetical_sizing_witness(bad)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_t19_exact_raw_records_and_primitives_even_on_excluded_rows(mode):
+    class Text(str):
+        pass
+
+    class RosterSubclass(Roster):
+        pass
+
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    assert vars(roster)["verified_real_roster"] is False
+    for bad in (SimpleNamespace(**vars(roster)), RosterSubclass(roster.lineages),
+                _forged(roster, verified_real_roster=True), _forged(roster, verified_real_roster=0),
+                replace(roster, label=Text("design")), *_bad_shapes(roster)):
+        _invalid_input(bad, assignment, spec)
+        with pytest.raises(ValueError):
+            turn16_bounds(bad)
+    for flag in ("isolated_fits", "isolated_views", "fixed_chain_settings", "k2_sealed",
+                 "exposure_prefix_complete"):
+        _invalid_input(replace(roster, **{flag: 1}), assignment, spec)
+
+    alt = replace(allocation._invented_lineage("ALT", (Slot(Role.CAL, 1),), spec), quarantined=True)
+    block = alt.blocks[0]
+
+    def reject(row):
+        _invalid_input(replace(roster, lineages=roster.lineages + (row,)), assignment, spec)
+
+    for row in (*_bad_shapes(alt), replace(alt, rejected=0), replace(alt, quarantined=1),
+                replace(alt, name=Text("ALT")), replace(alt, name=" ALT"), replace(alt, name=""),
+                replace(alt, prior_exposures=frozenset({" "})), replace(alt, prior_exposures=frozenset({1}))):
+        reject(row)
+    for rev in _bad_shapes(alt.revisions[0]):
+        reject(replace(alt, revisions=(rev,) + alt.revisions[1:]))
+    for offer in (*_bad_shapes(block), replace(block, natural_streams=False), replace(block, unmodified_pairs=0.0),
+                  replace(block, views=((Text("Valid"),),)), replace(block, views=((1,),)),
+                  replace(block, components=frozenset({Text("support")}))):
+        reject(replace(alt, blocks=(offer,)))
+    slot = block.slot
+    for bad in (*_bad_shapes(slot), _forged(slot, role=slot.role.value),
+                _forged(slot, role=str.__new__(Role, slot.role.value)), _forged(slot, index=True),
+                _forged(slot, index=0), _forged(slot, index=1.0)):
+        reject(replace(alt, blocks=(replace(block, slot=bad),)))
+        audit, replay = _replay(roster, (Placement(bad, alt.name),), spec, False)
+        assert audit.uses == replay.stage_trace == () and replay.binding_digest == ""
+    for placement in _bad_shapes(assignment[0]):
+        audit, replay = _replay(roster, (placement,) + assignment[1:], spec, False)
+        assert audit.uses == replay.stage_trace == () and replay.binding_digest == ""
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_t19_edges_require_one_unambiguous_pair_per_relation(mode):
+    class Name(str):
+        pass
+
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    alt = allocation._invented_lineage("ALT", (Slot(Role.CAL, 1),), spec)
+    roster = replace(roster, lineages=roster.lineages + (alt,))
+    pair = ("W1", "ALT")
+    for invalid in (("W1", "W1"), ("W1", "absent"), ("W1", " ALT"), ("", "ALT"),
+                    (Name("W1"), "ALT"), ("W1", []), (1, "ALT")):
+        _invalid_input(replace(roster, incompatibility_edges=(invalid,)), assignment, spec)
+        _invalid_input(replace(roster, dependencies=(DependencyEdge(*invalid, "alias"),)), assignment, spec)
+    for edges in ((("W1",),), (("W1", "W2", "W3"),), (["W1", "W2"],),
+                  (pair, pair), (pair, pair[::-1])):
+        _invalid_input(replace(roster, incompatibility_edges=edges), assignment, spec)
+    edge = DependencyEdge(*pair, "alias")
+    reverse = DependencyEdge(*pair[::-1], "alias")
+    for malformed in (*_bad_shapes(edge), replace(edge, reason=""), replace(edge, reason=" "),
+                      replace(edge, reason=1), replace(edge, resolved=1)):
+        _invalid_input(replace(roster, dependencies=(malformed,)), assignment, spec)
+    for other in (edge, reverse, replace(edge, reason="ancestry"), replace(reverse, resolved=False)):
+        _invalid_input(replace(roster, dependencies=(edge, other)), assignment, spec)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_t19_tuple_conflicts_bind_and_preserve_the_capacity_verdict(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    alt = allocation._invented_lineage("ALT", (Slot(Role.CAL, 1),), spec)
+    roster = replace(roster, lineages=roster.lineages + (alt,))
+    clean = _agree(roster, assignment, spec, True)[2]
+    unused = replace(roster, incompatibility_edges=(("W1", "ALT"),))
+    fixed = _agree(unused, assignment, spec, True)[2]
+    assert fixed.binding_digest != clean.binding_digest
+    reverse = replace(unused, incompatibility_edges=(("ALT", "W1"),))
+    assert _agree(reverse, assignment, spec, True)[2] == fixed
+    active = replace(roster, incompatibility_edges=(("W1", "W2"),))
+    audit, report, conflict = _agree(active, assignment, spec, False)
+    assert any("incompatible closed classes" in v for v in audit.violations)
+    assert conflict.binding_digest not in (clean.binding_digest, fixed.binding_digest)
+    assert report.certificate.kind == "HALL_CLASS_DEFICIT"
+    assert oracle.oracle_verify_allocation(active, assignment, spec) == conflict
+
+
+def _bad_containers(values):
+    """Also catch attempts to inspect a foreign container without consuming it."""
+    class Trap:
+        def __iter__(self):
+            raise AssertionError("noncanonical container inspected")
+
+        __len__ = __iter__
+        __getitem__ = __iter__
+
+    class TupleSubclass(Trap, tuple):
+        pass
+
+    class FrozenSubclass(Trap, frozenset):
+        pass
+
+    items = tuple(values)
+    assert items
+    for once in (iter(items), (v for v in items)):
+        yield once
+        assert list(once) == list(items)
+    yield list(items)
+    yield set(items)
+    yield Trap()
+    if type(values) is tuple:
+        yield TupleSubclass(items)
+        yield frozenset(items)
+    else:
+        yield FrozenSubclass(items)
+        yield items
+
+
+def _repeat_rejection(roster, assignment, spec, *, assignment_only=False):
+    def verify():
+        audit = verify_allocation(roster, assignment, spec)
+        assert not audit.valid and audit.violations and audit.uses == ()
+        return audit
+
+    def replay():
+        result = oracle.oracle_verify_allocation(roster, assignment, spec)
+        assert not result.valid and result.violations
+        assert result.binding_digest == "" and result.stage_trace == ()
+        return result
+
+    def search():
+        report = check_capacity_feasibility(roster, spec)
+        if assignment_only:
+            # Search takes no assignment. Its canonical roster verdict is unchanged.
+            active = roster.incompatibility_edges == (("W1", "W2"),)
+            assert report.status == ("INFEASIBLE" if active else "FEASIBLE")
+        else:
+            assert report.status == "INVALID_INPUT" and report.invalid_input and not report.feasible
+            assert report.assignment is report.certificate is None
+            assert report.audit.violations and report.audit.uses == ()
+        return report
+
+    seen = {}
+    for order in ((replay, verify, search), (search, replay, verify),
+                  (verify, search, replay), (replay, replay)):
+        for call in order:
+            result = call()
+            assert result == seen.setdefault(call, result)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("right", ["ALT", "W2"], ids=["unused", "active"])
+@pytest.mark.parametrize("field", [
+    "incompatibility_edges", "pair", "dependencies", "lineages", "revisions", "blocks",
+    "prior_exposures", "clients", "occupied", "components", "views", "view", "assignment",
+    "causal_folds", "k0_split",
+])
+def test_t19_repeated_api_orders_never_consume_noncanonical_containers(mode, right, field):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    alt = allocation._invented_lineage("ALT", (Slot(Role.CAL, 1),), spec)
+    pair = ("W1", right)
+    roster = replace(roster, lineages=roster.lineages + (alt,), incompatibility_edges=(pair,))
+    roster = _update(roster, "F1", prior_exposures=frozenset({"unrelated-history"}))
+    row = _row(roster, "F1")
+    block = _block(roster, Slot(Role.EVAL, 1))
+    if field in ("causal_folds", "k0_split"):
+        for bad in _bad_containers(getattr(spec, field)):
+            forged = _forged(spec, **{field: bad})
+            _repeat_rejection(roster, assignment, forged)
+            with pytest.raises(ValueError):
+                hypothetical_sizing_witness(forged)
+            with pytest.raises(ValueError):
+                allocation.exclusive_lower_bound(forged, mode)
+        return
+    if field == "assignment":
+        for bad in _bad_containers(assignment):
+            _repeat_rejection(roster, bad, spec, assignment_only=True)
+        return
+    if field == "dependencies":
+        roster = replace(roster, dependencies=(DependencyEdge(*pair, "alias"),), incompatibility_edges=())
+    if field in ("dependencies", "lineages", "incompatibility_edges"):
+        original = getattr(roster, field)
+    elif field in ("blocks", "revisions", "prior_exposures"):
+        original = getattr(row, field)
+    elif field == "pair":
+        original = pair
+    elif field == "view":
+        original = block.views[0]
+    else:
+        original = block.revisions if field == "occupied" else getattr(block, field)
+    for bad in _bad_containers(original):
+        if field in ("dependencies", "lineages", "incompatibility_edges"):
+            changed = replace(roster, **{field: bad})
+        elif field in ("blocks", "revisions", "prior_exposures"):
+            changed = _update(roster, row.name, **{field: bad})
+        elif field == "pair":
+            changed = replace(roster, incompatibility_edges=(bad,))
+        elif field == "view":
+            changed = _change(roster, block.slot, views=(bad,) + block.views[1:])
+        else:
+            key = "revisions" if field == "occupied" else field
+            changed = _change(roster, block.slot, **{key: bad})
+        _repeat_rejection(changed, assignment, spec)
+        with pytest.raises(ValueError):
+            turn16_bounds(changed)
+
+
 def _ideal(count, spec):
     # Grant every class every possible role. Scarcity alone must still cause a STOP.
     rows = tuple(allocation._invented_lineage(f"L{i:02d}", spec.slots, spec) for i in range(count))
@@ -366,6 +670,7 @@ def test_exact_minima_and_independent_sizing_replay(groups, minimum_cross, minim
     assert len(roster.lineages) == minimum
     assert len(assignment) == 12 + 5 * groups
     assert sum(len(b.clients) for row in roster.lineages for b in row.blocks) == 70 + 60 * groups
+    assert len(_block(roster, Slot(Role.CORRUPTION_GENERATOR, 1)).clients) == 8 * groups
     audit, report, independent = _agree(roster, assignment, spec, True)
     assert audit.valid and len(audit.uses) == minimum
     assert report.audit == audit
@@ -548,10 +853,14 @@ def test_unresolved_edge_internal_conflict_or_missing_ancestry_quarantines_whole
                 replace(roster, dependencies=(edge,), incompatibility_edges=(("T2", "T1"),))):
         assert _agree(bad, assignment, spec, False)[1].excluded_classes == ("T1",)
     old, new = _row(roster, "T1").revisions
-    for revs in ((old, replace(new, day=new.day + 1)), (Revision("child", new.day + 1, new.key),)):
-        other = Lineage("X", revs, ())
-        bad = replace(roster, lineages=roster.lineages + (other,))
-        assert _agree(bad, assignment, spec, False)[1].excluded_classes == ("T1",)
+    # Contradictory release dates invalidate T1's manifest. A short chain on
+    # an alias with no client claims only excludes the class.
+    contradictory = Lineage("X", (old, replace(new, day=new.day + 1)), ())
+    bad = replace(roster, lineages=roster.lineages + (contradictory,))
+    assert _invalid_input(bad, assignment, spec)[1].excluded_classes == ("T1",)
+    incomplete = Lineage("X", (Revision("child", new.day + 1, new.key),), ())
+    bad = replace(roster, lineages=roster.lineages + (incomplete,))
+    assert _agree(bad, assignment, spec, False)[1].excluded_classes == ("T1",)
 
 
 @pytest.mark.parametrize("names,message", [
@@ -609,13 +918,17 @@ def test_replay_rejects_bad_denominators_repeated_clients_and_forged_slots():
     block = _block(roster, slot)
     for changes in (
         {"views": block.views[1:]}, {"views": (("None",) * 4,) + block.views[1:]},
-        {"natural_streams": 1}, {"clients": block.clients[:1] * 10},
+        {"natural_streams": 1},
+    ):
+        _agree(_change(roster, slot, **changes), assignment, spec, False)
+    for changes in (
+        {"clients": block.clients[:1] * 10},
         {"clients": "abcdefghij"}, {"components": frozenset()},
         {"revisions": ("absent",)}, {"revisions": block.revisions[::-1]},
         {"revisions": ([],)}, {"clients": ([],) + block.clients[1:]},
     ):
         bad = _change(roster, slot, **changes)
-        _agree(bad, assignment, spec, False)
+        _invalid_input(bad, assignment, spec)
     bad = _change(roster, Slot(Role.K0_WITNESS_GROUP, 2), unmodified_pairs=0)
     _agree(bad, assignment, spec, False)
     invalid = (assignment[1:], assignment + assignment[:1],
@@ -685,7 +998,7 @@ def test_r40_p0_03_rejects_future_eval_revision_in_training_components(mode):
     assert next(r.day for r in _row(roster, "F2").revisions if r.key == key) == 408
 
     bad = _change(roster, d1.slot, components=d1.components | {key})
-    audit, report, _ = _agree(bad, assignment, spec, False)
+    audit, report, _ = _invalid_input(bad, assignment, spec)
     assert any("CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS" in v and key in v
                for v in audit.violations)
     assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v and key in v for v in audit.violations)
@@ -705,7 +1018,7 @@ def test_components_cannot_relabel_clients_or_revisions(source, field, future):
     d1 = _block(roster, Slot(Role.D1, 1))
     key = getattr(_block(roster, source), field)[0]
     bad = _change(roster, d1.slot, components=d1.components | {key})
-    audit, _, _ = _agree(bad, assignment, spec, False)
+    audit, _, _ = _invalid_input(bad, assignment, spec)
     assert any("CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS" in v and key in v
                for v in audit.violations)
     assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v for v in audit.violations) is future
@@ -732,7 +1045,7 @@ def test_namespace_includes_excluded_offers_and_unoccupied_ancestors(excluded, s
                else {"components": d1.components | {key}})
     modified = _change(roster, d1.slot, **changes)
     bad = replace(modified, lineages=modified.lineages + (spare,))
-    audit, report, _ = _agree(bad, assignment, spec, False)
+    audit, report, _ = _invalid_input(bad, assignment, spec)
     assert any("CROSS_FIELD" in v and key in v for v in audit.violations)
     if source == "held-out":
         assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v for v in audit.violations)
@@ -746,7 +1059,7 @@ def test_cross_field_collision_on_an_unused_offer_invalidates_the_namespace():
     offer = spare.blocks[0]
     ambiguous = replace(offer, components=offer.components | {offer.clients[0]})
     bad = replace(roster, lineages=roster.lineages + (replace(spare, blocks=(ambiguous,)),))
-    audit, _, _ = _agree(bad, assignment, spec, False)
+    audit, _, _ = _invalid_input(bad, assignment, spec)
     assert any("CROSS_FIELD" in v and offer.clients[0] in v for v in audit.violations)
 
 
@@ -774,7 +1087,7 @@ def test_r40_cross_field_mutations_on_every_default_slot(mode, slot, target, sou
            else next(iter(getattr(block, source))))
     values = (key,) + block.clients[1:] if target == "clients" else block.components | {key}
     bad = _change(roster, slot, **{target: values})
-    audit, report, _ = _agree(bad, assignment, spec, False)
+    audit, report, _ = _invalid_input(bad, assignment, spec)
     assert report.assignment is report.certificate is None
     for result in (audit, report.audit):
         assert any("CROSS_FIELD" in msg and key in msg for msg in result.violations)
@@ -810,7 +1123,7 @@ def test_lineage_names_are_reserved_before_exclusions(mode, target, owner):
             return replace(block, **{target: values})
 
         bad = _update(roster, row.name, blocks=tuple(map(collide, row.blocks)))
-    audit, report, independent = _agree(bad, assignment, spec, False)
+    audit, report, independent = _invalid_input(bad, assignment, spec)
     assert report.certificate is None
     for result in (audit, report.audit, independent):
         assert any("CROSS_FIELD_LINEAGE_NAME_COLLISION" in v for v in result.violations)
@@ -826,7 +1139,7 @@ def test_excluded_name_and_parent_only_keys_remain_reserved(mode):
     roster = replace(roster, lineages=roster.lineages + (spare,))
     for key in (spare.name, "unknown parent"):
         bad = _change(roster, slot, components=block.components | {key})
-        _, report, _ = _agree(bad, assignment, spec, False)
+        _, report, _ = _invalid_input(bad, assignment, spec)
         assert any("CROSS_FIELD" in v and key in v for v in report.audit.violations)
 
 
@@ -839,7 +1152,7 @@ def test_invalid_identifiers_on_excluded_unused_offers_fail_closed(mode, field, 
     spare = allocation._invented_lineage("unused", (Slot(Role.CAL, 1),), spec)
     values = frozenset({invalid}) if field == "components" else (invalid,)
     spare = replace(spare, rejected=True, blocks=(replace(spare.blocks[0], **{field: values}),))
-    _, report, _ = _agree(replace(roster, lineages=roster.lineages + (spare,)), assignment, spec, False)
+    _, report, _ = _invalid_input(replace(roster, lineages=roster.lineages + (spare,)), assignment, spec)
     assert any("invalid ledger or identifier" in v for v in report.audit.violations)
 
 
@@ -1065,8 +1378,13 @@ def test_r42_scheduling_a_recorded_identifier_never_restores_first_use(mode, ali
     audit, _, _ = _agree(recorded, assignment, spec, False)
     assert f"{q.slot} {late}: {_FIRST_USE_LOST}" in audit.violations
     scheduled = _update(roster, early, blocks=(changed,))
-    audit, report, independent = _agree(scheduled, assignment, spec, False)
-    assert (audit, report, independent) == _agree(*_shuffled(scheduled, assignment), spec, False)
+    if field == "components":
+        results = _agree(scheduled, assignment, spec, False)
+        assert results == _agree(*_shuffled(scheduled, assignment), spec, False)
+    else:
+        results = _invalid_input(scheduled, assignment, spec)
+        assert results == _invalid_input(*_shuffled(scheduled, assignment), spec)
+    audit, report, independent = results
     reason = "scheduled earlier exposure of protected K2 class"
     if field == "components":
         assert len(audit.violations) == 1 and reason in audit.violations[0]
@@ -1313,7 +1631,7 @@ def test_eval_ownership_must_resolve_to_one_closed_class(mode, field, excluded):
     offer = replace(spare.blocks[0], **{field: getattr(selected, field)})
     spare = replace(spare, blocks=(offer,), quarantined=excluded)
     bad = replace(roster, lineages=roster.lineages + (spare,))
-    audit, report, independent = _agree(bad, assignment, spec, False)
+    audit, report, independent = _invalid_input(bad, assignment, spec)
     for result in (audit, report.audit, independent):
         assert any("AMBIGUOUS_EVAL_OWNERSHIP" in v for v in result.violations)
     if not excluded:
@@ -1324,7 +1642,7 @@ def test_eval_ownership_must_resolve_to_one_closed_class(mode, field, excluded):
             merged = replace(bad, dependencies=(DependencyEdge("F1", spare.name, "alias"),))
             if field == "clients":
                 # An alias resolves the owner but leaves two distinct release histories.
-                audit, report, independent = _agree(merged, assignment, spec, False)
+                audit, report, independent = _invalid_input(merged, assignment, spec)
                 for result in (audit, report.audit, independent):
                     assert any("INCONSISTENT_CLIENT_PROVENANCE" in v for v in result.violations)
                 merged = _update(merged, spare.name, revisions=_row(roster, "F1").revisions,
@@ -1351,18 +1669,20 @@ def test_shared_eval_client_requires_stable_release_provenance(mode, alias):
             offer if b.slot == dormant.slot else b for b in row.blocks))
 
     _agree(with_offer(alternative), assignment, spec, True)
+    _assert_global_rejection(with_offer(replace(alternative, last_input_day=None)),
+                             assignment, spec, "invalid block declaration")
     for changes in (
         {"revisions": block.revisions[1:]},  # A different first availability.
         {"revisions": block.revisions[:1]},  # Same first day, different provenance.
-        {"revisions": ("unknown",)}, {"last_input_day": None},
+        {"revisions": ("unknown",)},
         {"decision_day": alternative.last_input_day + spec.embargo_days},
     ):
         bad = with_offer(replace(alternative, **changes))
-        audit, report, independent = _agree(bad, assignment, spec, False)
+        audit, report, independent = _invalid_input(bad, assignment, spec)
         for result in (audit, report.audit, independent):
             assert any("INCONSISTENT_CLIENT_PROVENANCE" in v and client in v
                        for v in result.violations)
-        assert (audit, report, independent) == _agree(*_shuffled(bad, assignment), spec, False)
+        assert (audit, report, independent) == _invalid_input(*_shuffled(bad, assignment), spec)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -1376,7 +1696,10 @@ def test_shared_non_eval_client_requires_consistent_releases_across_schedules(mo
     spare = replace(spare, revisions=first.revisions, blocks=(offer,))
     roster = replace(roster, lineages=roster.lineages + (spare,))
     _agree(roster, assignment, spec, True)
-    unscheduled = replace(offer, last_input_day=None)
+    _invalid_input(_update(roster, spare.name, blocks=(replace(offer, last_input_day=None),)),
+                   assignment, spec)
+    # An unavailable integer cutoff still tests local filtering with a valid schema.
+    unscheduled = replace(offer, last_input_day=first.revisions[-1].day - 1)
     _agree(_update(roster, spare.name, blocks=(unscheduled,)), assignment, spec, True)
     for revisions in (("unbound",), offer.revisions[:1], offer.revisions[1:]):
         bad = _update(roster, spare.name, blocks=(replace(unscheduled, revisions=revisions),))
@@ -1393,13 +1716,14 @@ def test_unbound_or_unavailable_dormant_eval_offer_invalidates_the_roster(mode, 
     for changes in ({"revisions": ("absent",)}, {"revisions": block.revisions[::-1]},
                     {"last_input_day": spare.revisions[-1].day - 1},
                     {"decision_day": block.last_input_day + spec.embargo_days},
-                    {"decision_day": None}, {"components": frozenset()}, {"clients": ()},
+                    {"components": frozenset()}, {"clients": ()},
                     {"clients": block.clients[:1]}, {"clients": block.clients[:1] * 10}):
         row = replace(spare, rejected=excluded, blocks=(replace(block, **changes),))
         bad = replace(roster, lineages=roster.lineages + (row,))
-        audit, report, independent = _agree(bad, assignment, spec, False)
-        for result in (audit, report.audit, independent):
-            assert any("invalid Eval ownership or availability" in v for v in result.violations)
+        _assert_global_rejection(bad, assignment, spec, "invalid Eval ownership or availability")
+    row = replace(spare, rejected=excluded, blocks=(replace(block, decision_day=None),))
+    _assert_global_rejection(replace(roster, lineages=roster.lineages + (row,)),
+                             assignment, spec, "invalid block declaration")
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -1412,9 +1736,7 @@ def test_missing_or_untyped_dormant_eval_revision_history_fails_closed(mode):
                     (old, replace(new, day=float(new.day)))):
         row = replace(spare, revisions=history, quarantined=True)
         bad = replace(roster, lineages=roster.lineages + (row,))
-        audit, report, independent = _agree(bad, assignment, spec, False)
-        for result in (audit, report.audit, independent):
-            assert any("invalid Eval ownership or availability" in v for v in result.violations)
+        _assert_global_rejection(bad, assignment, spec, "invalid revision declaration")
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -1425,7 +1747,7 @@ def test_conflicting_revision_dates_are_rejected_in_every_declaration_order(mode
     old, new = spare.revisions
     first = Lineage("first", spare.revisions, ())
     second = Lineage("second", (old, replace(new, day=new.day + 1)), ())
-    results = [_agree(replace(roster, lineages=roster.lineages + order), assignment, spec, False)
+    results = [_invalid_input(replace(roster, lineages=roster.lineages + order), assignment, spec)
                for order in permutations((first, second, spare))]
     assert all(result == results[0] for result in results)
 
@@ -1500,7 +1822,11 @@ def test_dates_do_not_prove_ancestry(change):
         "tie": (a, replace(b, day=a.day)), "missing_date": (a, replace(b, day=None)),
     }[change]
     bad = _update(roster, "T1", revisions=revisions)
-    _, report, _ = _agree(bad, assignment, spec, False)
+    _, report, _ = _invalid_input(bad, assignment, spec)
+    if change == "missing_date":
+        # An untyped revision is rejected before constructing closed classes.
+        assert not report.closed_classes
+        return
     assert report.excluded_classes == ("T1",)
 
 
@@ -1575,11 +1901,9 @@ def test_malformed_or_weaker_design_inputs_fail_closed():
         replace(roster, lineages=roster.lineages * 2),
         _update(roster, "W1", blocks=_row(roster, "W1").blocks * 2),
     ):
+        _invalid_input(bad, assignment, spec)
         with pytest.raises(ValueError):
-            check_capacity_feasibility(bad, spec)
-        with pytest.raises(ValueError):
-            verify_allocation(bad, assignment, spec)
-        assert not oracle.oracle_verify_allocation(bad, assignment, spec).valid
+            turn16_bounds(bad)
 
 
 @pytest.mark.parametrize("groups,mode,count", [
@@ -1596,17 +1920,26 @@ def test_search_can_construct_a_schedule_without_preassigned_roles(groups, mode,
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
 def test_incomplete_search_has_no_verdict_or_partial_certificate(mode):
-    spec = AllocationSpec(mode=mode)
+    spec = AllocationSpec(groups=5, mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
+    assert len(roster.lineages) == (21 if mode == STRICT else 18)
+    assert sum(len(b.clients) for row in roster.lineages for b in row.blocks) == 370
+    assert len(_block(roster, Slot(Role.CORRUPTION_GENERATOR, 1)).clients) == 40
     _, complete, _ = _agree(roster, assignment, spec, True)
     assert complete == check_capacity_feasibility(roster, spec, max_search_nodes=len(assignment))
+    short = check_capacity_feasibility(replace(roster, lineages=roster.lineages[:-1]), spec)
+    assert short.usable_independent_classes == (20 if mode == STRICT else 17)
+    assert short.status == "INFEASIBLE" and short.certificate and not short.invalid_input
+    malformed = replace(roster, incompatibility_edges=(("W1", "W1"),))
+    _, invalid, _ = _invalid_input(malformed, assignment, spec)
+    assert invalid == check_capacity_feasibility(malformed, spec, max_search_nodes=0)
     shortage = _ideal(8, spec)
     assert check_capacity_feasibility(shortage, spec).status == "INFEASIBLE"
     # Eight steps can fill one deletion witness, but not the entire proof.
     for supply, limit in ((roster, 0), (roster, 1), (roster, len(assignment) - 1), (shortage, 8)):
         interrupted = check_capacity_feasibility(supply, spec, max_search_nodes=limit)
         assert interrupted.status == "UNRESOLVED_INCOMPLETE_SEARCH"
-        assert interrupted.feasible is False
+        assert interrupted.feasible is interrupted.invalid_input is False
         assert interrupted.assignment is interrupted.certificate is interrupted.audit is None
     for invalid in (-1, True, 1.5):
         with pytest.raises(ValueError, match="max_search_nodes"):

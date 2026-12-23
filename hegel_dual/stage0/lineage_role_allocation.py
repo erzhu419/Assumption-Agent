@@ -8,7 +8,7 @@ no data acquisition, solver interface, outcome field or execution authority.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from fractions import Fraction
 from itertools import combinations
@@ -44,6 +44,10 @@ ORDINARY = FIT + (Role.EVAL,)
 CHAIN = (Role.D1, Role.D2, Role.EVAL)
 
 
+def _canonical_mode(mode) -> bool:
+    return type(mode) is Mode and any(mode is choice for choice in Mode)
+
+
 @dataclass(frozen=True, order=True)
 class Slot:
     role: Role
@@ -61,6 +65,18 @@ class Slot:
         return f"{self.role.value}[{self.index}]"
 
 
+def _valid_design(raw: dict) -> bool:
+    groups, folds, split = raw["groups"], raw["causal_folds"], raw["k0_split"]
+    return (_canonical_mode(raw["mode"]) and type(groups) is int and groups >= 5
+            and type(raw["bases_per_group"]) is int and raw["bases_per_group"] >= 8
+            and type(raw["natural_per_group"]) is int and raw["natural_per_group"] >= 2
+            and type(raw["embargo_days"]) is int and raw["embargo_days"] >= 0
+            and type(folds) is tuple and len(folds) == 2
+            and all(type(f) is int and 1 <= f <= groups for f in folds) and folds[0] != folds[1]
+            and type(split) is tuple and len(split) >= 3
+            and all(type(n) is int and n > 0 for n in split) and sum(split) == 10)
+
+
 @dataclass(frozen=True)
 class AllocationSpec:
     groups: int = 5
@@ -72,39 +88,42 @@ class AllocationSpec:
     k0_split: tuple[int, ...] = (4, 3, 3)
 
     def __post_init__(self):
-        if (not isinstance(self.mode, Mode) or type(self.groups) is not int or self.groups < 5
-                or type(self.bases_per_group) is not int or self.bases_per_group < 8
-                or type(self.natural_per_group) is not int or self.natural_per_group < 2
-                or type(self.embargo_days) is not int or self.embargo_days < 0
-                or type(self.causal_folds) is not tuple or type(self.k0_split) is not tuple
-                or len(self.causal_folds) != 2 or len(set(self.causal_folds)) != 2
-                or any(type(f) is not int or not 1 <= f <= self.groups for f in self.causal_folds)
-                or len(self.k0_split) < 3 or any(type(n) is not int or n < 1 for n in self.k0_split)
-                or sum(self.k0_split) != 10):
+        if not _valid_design(vars(self)):
             raise ValueError("invalid allocation design")
 
     @property
     def protected_slots(self) -> tuple[Slot, ...]:
-        counts = (
-            (Role.K0_WITNESS_GROUP, len(self.k0_split)),
-            (Role.TWIN_IMPOSSIBLE_ROSTER, 1),
-            (Role.TWIN_RESOLVABLE_ROSTER, 1),
-            (Role.TRANSITION_NEUTRAL_RESERVE, 2),
-            (Role.TRANSITION_PAID_REDISCOVERY, 2),  # K2 setup and separate K3 rediscovery
-            (Role.CORRUPTION_GENERATOR, 1),
-            (Role.K2_FRESH_UTILITY, 2),
-        )
-        return tuple(Slot(role, i + 1) for role, count in counts for i in range(count))
+        return _protected_slots(self)
 
     @property
     def slots(self) -> tuple[Slot, ...]:
-        return self.protected_slots + tuple(
-            Slot(role, f) for f in range(1, self.groups + 1) for role in ORDINARY
-        )
+        return _required_slots(self)
+
+
+def _protected_slots(spec: AllocationSpec) -> tuple[Slot, ...]:
+    counts = (
+        (Role.K0_WITNESS_GROUP, len(spec.k0_split)),
+        (Role.TWIN_IMPOSSIBLE_ROSTER, 1),
+        (Role.TWIN_RESOLVABLE_ROSTER, 1),
+        (Role.TRANSITION_NEUTRAL_RESERVE, 2),
+        (Role.TRANSITION_PAID_REDISCOVERY, 2),  # K2 setup and separate K3 rediscovery
+        (Role.CORRUPTION_GENERATOR, 1),
+        (Role.K2_FRESH_UTILITY, 2),
+    )
+    return tuple(Slot(role, i + 1) for role, count in counts for i in range(count))
+
+
+def _required_slots(spec: AllocationSpec) -> tuple[Slot, ...]:
+    """Derive demands from the design fields, independent of caller-supplied properties."""
+    return _protected_slots(spec) + tuple(
+        Slot(role, f) for f in range(1, spec.groups + 1) for role in ORDINARY
+    )
 
 
 def exclusive_lower_bound(spec: AllocationSpec, mode: Mode) -> tuple[Slot, ...]:
     """A clique of incompatible uses. The paper construction attains this bound."""
+    if not _canonical_spec(spec) or not _canonical_mode(mode):
+        raise ValueError("invalid allocation design or mode")
     evaluation = tuple(Slot(Role.EVAL, f + 1) for f in range(spec.groups))
     if mode == Mode.STRICT_GLOBAL_DISJOINT:
         ordinary = evaluation + tuple(Slot(role, 1) for role in FIT)
@@ -112,7 +131,7 @@ def exclusive_lower_bound(spec: AllocationSpec, mode: Mode) -> tuple[Slot, ...]:
         ordinary = tuple(Slot(role, f) for f in spec.causal_folds for role in CHAIN)
     else:
         ordinary = evaluation
-    return spec.protected_slots + ordinary
+    return _protected_slots(spec) + ordinary
 
 
 def fair_sign_tail(positives: int, groups: int) -> Fraction:
@@ -185,7 +204,8 @@ class Roster:
     k2_sealed: bool = False
     exposure_prefix_complete: bool = False
     label: str = "UNVERIFIED_DESIGN_INPUT"
-    verified_real_roster: bool = field(default=False, init=False)
+    # Materialize the fixed flag in every instance, including dataclass replacements.
+    verified_real_roster: bool = field(default_factory=bool, init=False)
 
 
 @dataclass(frozen=True, order=True)
@@ -224,7 +244,7 @@ class FailingSubset:
 
 @dataclass(frozen=True)
 class CapacityFeasibilityReport:
-    """An interrupted search supplies neither a verdict nor a deficit certificate."""
+    """Only a completed search over valid declarations can prove a deficit."""
 
     label: str
     closed_classes: tuple[tuple[str, ...], ...]
@@ -236,6 +256,7 @@ class CapacityFeasibilityReport:
     assignment: Assignment | None
     audit: AllocationAuditResult | None
     certificate: FailingSubset | None
+    invalid_input: bool = False
     verified_real_roster: bool = field(default=False, init=False)
 
     @property
@@ -244,10 +265,12 @@ class CapacityFeasibilityReport:
 
     @property
     def feasible(self) -> bool:
-        return self.audit is not None and self.audit.valid
+        return not self.invalid_input and self.audit is not None and self.audit.valid
 
     @property
     def status(self) -> str:
+        if self.invalid_input:
+            return "INVALID_INPUT"
         if self.feasible:
             return "FEASIBLE"
         if self.audit is None and self.certificate is None:
@@ -255,23 +278,114 @@ class CapacityFeasibilityReport:
         return "INFEASIBLE"
 
 
-def _ids(values) -> bool:
-    return bool(values) and all(type(v) is str and v.strip() == v and v for v in values)
+_RECORD_KEYS = {
+    cls: frozenset(f.name for f in fields(cls))
+    for cls in (AllocationSpec, Roster, Lineage, Revision, Block, Slot, DependencyEdge, Placement)
+}
+
+
+def _record(value, cls) -> bool:
+    """Reject overrides and missing instance fields, even those with class defaults."""
+    if type(value) is not cls:
+        return False
+    raw = vars(value)
+    return (type(raw) is dict and all(type(key) is str for key in raw)
+            and raw.keys() == _RECORD_KEYS[cls])
+
+
+def _canonical_spec(spec: AllocationSpec) -> bool:
+    return _record(spec, AllocationSpec) and _valid_design(vars(spec))
+
+
+def _identifier(value) -> bool:
+    return type(value) is str and bool(value) and value.strip() == value
+
+
+def _canonical_slot(slot: Slot) -> bool:
+    return (_record(slot, Slot) and type(slot.role) is Role
+            and any(slot.role is role for role in Role) and type(slot.index) is int and slot.index >= 1)
+
+
+def _assignment_error(assignment: Assignment) -> str | None:
+    if type(assignment) is not tuple:
+        return "NONCANONICAL_DECLARATION_TYPE: Assignment"
+    for p in assignment:
+        if not _record(p, Placement) or not _canonical_slot(p.slot) or type(p.lineage) is not str:
+            return "NONCANONICAL_DECLARATION_TYPE: Placement"
+    return None
+
+
+def _lineage_error(row: Lineage) -> str | None:
+    if (not _record(row, Lineage) or not _identifier(row.name)
+            or type(row.rejected) is not bool or type(row.quarantined) is not bool
+            or type(row.blocks) is not tuple):
+        return "invalid lineage declaration"
+    if type(row.prior_exposures) is not frozenset or not all(map(_identifier, row.prior_exposures)):
+        return f"{row.name}: invalid exposure prefix"
+    if type(row.revisions) is not tuple:
+        return f"{row.name}: invalid revision declaration"
+    for rev in row.revisions:
+        if (not _record(rev, Revision) or not _identifier(rev.key) or type(rev.day) is not int
+                or (rev.parent is not None and not _identifier(rev.parent))):
+            return f"{row.name}: invalid revision declaration"
+    offered = set()
+    for block in row.blocks:
+        if (not _record(block, Block) or not _canonical_slot(block.slot)
+                or type(block.last_input_day) is not int or type(block.decision_day) is not int
+                or type(block.natural_streams) is not int or type(block.unmodified_pairs) is not int
+                or type(block.views) is not tuple
+                or any(type(view) is not tuple or any(type(v) is not str for v in view)
+                       for view in block.views)):
+            return f"{row.name}: invalid block declaration"
+        if block.slot in offered:
+            return f"{row.name}: duplicate block offer"
+        offered.add(block.slot)
+        for values, kind in ((block.clients, tuple), (block.revisions, tuple), (block.components, frozenset)):
+            if type(values) is not kind or not all(map(_identifier, values)):
+                return f"{row.name}: invalid ledger or identifier"
+    return None
+
+
+def _new_pair(left, right, names, seen) -> bool:
+    # Names have already passed the identifier check. Compare raw endpoints
+    # here, since distinct names may later collapse into one closed class.
+    if (type(left) is not str or type(right) is not str
+            or left not in names or right not in names or left == right):
+        return False
+    pair = frozenset((left, right))
+    if pair in seen:
+        return False
+    seen.add(pair)
+    return True
 
 
 def _structure_error(roster: Roster) -> str | None:
-    """Check record types before using declarations as graph or placement keys."""
-    if type(roster) is not Roster or type(roster.lineages) is not tuple:
+    """Validate the whole roster, including dormant offers, before graph construction."""
+    if (not _record(roster, Roster) or type(roster.lineages) is not tuple
+            or type(roster.dependencies) is not tuple or type(roster.incompatibility_edges) is not tuple
+            or type(roster.label) is not str or roster.verified_real_roster is not False
+            or any(type(flag) is not bool for flag in (
+                roster.isolated_fits, roster.isolated_views, roster.fixed_chain_settings,
+                roster.k2_sealed, roster.exposure_prefix_complete))):
         return "invalid roster declaration"
+    names = set()
     for row in roster.lineages:
-        if type(row) is not Lineage or type(row.blocks) is not tuple:
-            return "invalid lineage declaration"
-        for block in row.blocks:
-            if type(block) is not Block or type(block.slot) is not Slot:
-                return f"{row.name}: invalid block or slot declaration"
-    if (type(roster.dependencies) is not tuple
-            or any(type(edge) is not DependencyEdge for edge in roster.dependencies)):
-        return "invalid dependency declaration"
+        error = _lineage_error(row)
+        if error:
+            return error
+        if row.name in names:
+            return "duplicate lineage name"
+        names.add(row.name)
+    dependencies = set()
+    for edge in roster.dependencies:
+        if (not _record(edge, DependencyEdge) or type(edge.resolved) is not bool
+                or not _identifier(edge.reason) or not _new_pair(edge.left, edge.right, names, dependencies)):
+            return "invalid or duplicate dependency declaration"
+    conflicts = set()
+    for edge in roster.incompatibility_edges:
+        if (type(edge) is not tuple or len(edge) != 2
+                or not _new_pair(edge[0], edge[1], names, conflicts)):
+            return "invalid or duplicate incompatibility edge"
     return None
 
 
@@ -285,12 +399,10 @@ def _ordered(revisions: tuple[Revision, ...]) -> bool:
 
 
 class _Graph:
-    """Close dependencies before applying any exclusions or contracting conflicts."""
+    """Close a preflighted roster before applying exclusions or contracting conflicts."""
 
     def __init__(self, roster: Roster):
         rows = {row.name: row for row in roster.lineages}
-        if len(rows) != len(roster.lineages) or (rows and not _ids(rows)):
-            raise ValueError("ambiguous nominee IDs")
         self.lineage_names = set(rows)
         self.blocks = {}
         # Index declarations before exclusions. An ancestor need not occupy a block,
@@ -299,7 +411,6 @@ class _Graph:
         self.revision_blocks = defaultdict(set)
         self.clients = defaultdict(set)
         self.components = defaultdict(set)
-        self.declaration_errors = set()
         self.invalid_chains = set()
         self.days = {}
         offer_ids = defaultdict(set)
@@ -310,56 +421,36 @@ class _Graph:
         metadata = {}
         conflicting_revisions = set()
         for row in rows.values():
-            if (type(row.prior_exposures) is not frozenset
-                    or row.prior_exposures and not _ids(row.prior_exposures)):
-                raise ValueError("invalid exposure prefix")
-            if row.rejected is not False or row.quarantined is not False:
+            if row.rejected or row.quarantined:
                 bad.add(row.name)
             self.days[row.name] = {}
-            revisions = row.revisions if type(row.revisions) in (tuple, list) else ()
-            valid_schema = type(row.revisions) is tuple
-            for rev in revisions:
-                release = getattr(rev, "key", None)
-                parent = getattr(rev, "parent", "")
+            for rev in row.revisions:
                 # Identifiable keys still close dependencies through excluded rows.
-                for key in (release, parent):
-                    if not _ids((key,)):
+                for key in (rev.key, rev.parent):
+                    if key is None:
                         continue
                     self.revision_rows[key].add(row.name)
                     other = owners.setdefault(key, row.name)
                     adjacent[row.name].add(other)
                     adjacent[other].add(row.name)
-                if (type(rev) is not Revision or type(getattr(rev, "day", None)) is not int
-                        or not _ids((release,)) or (parent is not None and not _ids((parent,)))):
-                    valid_schema = False
-                    continue
-                self.days[row.name][release] = rev.day
-                if metadata.setdefault(release, rev) != rev:
-                    conflicting_revisions.add(release)
-            if not valid_schema:
-                self.declaration_errors.add(f"{row.name}: invalid revision declaration")
-            if not valid_schema or not _ordered(revisions):
+                self.days[row.name][rev.key] = rev.day
+                if metadata.setdefault(rev.key, rev) != rev:
+                    conflicting_revisions.add(rev.key)
+            if not _ordered(row.revisions):
                 self.invalid_chains.add(row.name)
             for block in row.blocks:
                 placement = Placement(block.slot, row.name)
-                if placement in self.blocks:
-                    raise ValueError(f"ambiguous block for {placement}")
                 self.blocks[placement] = block
-                for keys, index, kind in (
-                    (block.revisions, self.revision_blocks, tuple),
-                    (block.clients, self.clients, tuple),
-                    (block.components, self.components, frozenset),
+                for keys, index in (
+                    (block.revisions, self.revision_blocks),
+                    (block.clients, self.clients),
+                    (block.components, self.components),
                 ):
-                    if type(keys) is not kind or (keys and not _ids(keys)):
-                        self.declaration_errors.add(f"{block.slot} {row.name}: invalid ledger or identifier")
-                    if type(keys) not in (tuple, frozenset, list, set):
-                        continue
                     for key in keys:
-                        if type(key) is str:
-                            index[key].add(placement)
-                            offer_ids[row.name].add(key)
-                            if block.slot.role == Role.EVAL:
-                                eval_ids[row.name].add(key)
+                        index[key].add(placement)
+                        offer_ids[row.name].add(key)
+                        if block.slot.role == Role.EVAL:
+                            eval_ids[row.name].add(key)
 
         for key in conflicting_revisions:
             self.invalid_chains.update(self.revision_rows[key])
@@ -372,11 +463,9 @@ class _Graph:
         self.eval_components = self._eval_claims(self.components)
 
         for edge in roster.dependencies:
-            if edge.left not in rows or edge.right not in rows:
-                raise ValueError("unknown dependency endpoint")
             adjacent[edge.left].add(edge.right)
             adjacent[edge.right].add(edge.left)
-            if edge.resolved is not True or not _ids((edge.reason,)):
+            if not edge.resolved:
                 bad.update((edge.left, edge.right))
 
         self.root = {}
@@ -417,8 +506,6 @@ class _Graph:
         self.excluded = {self.root[name] for name in bad | self.invalid_chains}
         self.conflicts = {root: set() for root in self.members}
         for left, right in roster.incompatibility_edges:
-            if left not in rows or right not in rows:
-                raise ValueError("unknown incompatibility endpoint")
             a, b = self.root[left], self.root[right]
             if a == b:
                 self.excluded.add(a)
@@ -499,31 +586,26 @@ def _revision_errors(p: Placement, key: str, graph: _Graph, spec: AllocationSpec
     held_out = key in graph.eval_revisions and (not occupied or p.slot.role != Role.EVAL)
     for name in sorted(graph.revision_rows.get(key, ())):
         day = graph.days[name].get(key)
-        if (held_out or type(day) is not int or type(block.last_input_day) is not int
-                or type(block.decision_day) is not int or day > block.last_input_day
+        if (held_out or day is None or day > block.last_input_day
                 or day + spec.embargo_days >= block.decision_day):
             yield f"FUTURE_OR_HELDOUT_REVISION_DEPENDENCY: {key} ({name}, day {day})"
 
 
 def _schedule_errors(block: Block, last_release: int, spec: AllocationSpec):
-    if (type(block.last_input_day) is not int or type(block.decision_day) is not int
-            or block.last_input_day < last_release
+    if (block.last_input_day < last_release
             or block.last_input_day + spec.embargo_days >= block.decision_day):
         yield "input availability or embargo"
 
 
 def _provenance_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
     block = graph.blocks[p]
-    if (p.lineage in graph.invalid_chains
-            or type(block.clients) is not tuple or not _ids(block.clients)
-            or len(set(block.clients)) != len(block.clients)
-            or type(block.components) is not frozenset or not _ids(block.components)):
+    if (p.lineage in graph.invalid_chains or not block.clients or not block.components
+            or len(set(block.clients)) != len(block.clients)):
         yield "invalid client or release declaration"
         return
     dates = graph.days[p.lineage]
-    if (type(block.revisions) is not tuple or not _ids(block.revisions)
-            or len(block.revisions) > len(block.clients)
-            or any(type(dates.get(key)) is not int for key in block.revisions)):
+    if (not block.revisions or len(block.revisions) > len(block.clients)
+            or any(key not in dates for key in block.revisions)):
         yield "missing or unbound revision"
         return
     days = [dates[key] for key in block.revisions]
@@ -536,7 +618,6 @@ def _provenance_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
 
 def _namespace_errors(graph: _Graph, spec: AllocationSpec):
     """Check global identifiers and ownership even for unused or excluded offers."""
-    yield from sorted(graph.declaration_errors)
     releases = graph.revision_rows.keys() | graph.revision_blocks.keys()
     for key in sorted(graph.lineage_names & (releases | graph.clients.keys() | graph.components.keys())):
         yield f"CROSS_FIELD_LINEAGE_NAME_COLLISION: {key}"
@@ -606,15 +687,11 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
     if role == Role.K2_FRESH_UTILITY and (
             graph.history[root] or not graph.prior.isdisjoint(graph.class_identifiers[root])):
         yield "first use lost in closed lineage"
-    if (type(block.clients) is not tuple or type(block.revisions) is not tuple
-            or type(block.components) is not frozenset):
-        yield "invalid client, revision or component ledger"
-        return
-    if (not _ids(block.clients) or len(set(block.clients)) != len(block.clients)
-            or len(block.clients) != _clients_required(slot, spec) or not _ids(block.components)):
+    if (len(set(block.clients)) != len(block.clients)
+            or len(block.clients) != _clients_required(slot, spec) or not block.components):
         yield "native client quota, identity or component ledger"
         return
-    if not _ids(block.revisions) or any(key not in graph.days[name] for key in block.revisions):
+    if not block.revisions or any(key not in graph.days[name] for key in block.revisions):
         yield "missing or unbound revision"
         return
     if (role in (Role.K0_WITNESS_GROUP, Role.TRANSITION_NEUTRAL_RESERVE,
@@ -641,15 +718,13 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
     if exposed:
         yield "prior root, support or auxiliary exposure"
     if role == Role.EVAL:
-        if (roster.isolated_views is not True or type(block.views) is not tuple
-                or type(block.natural_streams) is not int or block.natural_streams != spec.natural_per_group
+        if (not roster.isolated_views or block.natural_streams != spec.natural_per_group
                 or len(block.views) != spec.bases_per_group
                 or any(view != CONDITIONS for view in block.views)):
             yield "matched bases, four isolated conditions or natural streams"
     if role == Role.K0_WITNESS_GROUP:
         # Preassign one untouched pair in each of the first two independent groups.
-        if (type(block.unmodified_pairs) is not int
-                or not int(slot.index <= 2) <= block.unmodified_pairs <= spec.k0_split[slot.index - 1]):
+        if not int(slot.index <= 2) <= block.unmodified_pairs <= spec.k0_split[slot.index - 1]:
             yield "unmodified K0 quota"
     for key in block.revisions:
         yield from _revision_errors(p, key, graph, spec, occupied=True)
@@ -701,19 +776,16 @@ def _pair_errors(p: Placement, q: Placement, graph: _Graph, spec: AllocationSpec
 
 def verify_allocation(roster: Roster, assignment: Assignment, spec: AllocationSpec) -> AllocationAuditResult:
     """Replay raw placements from scratch, without trusting any search or capacity result."""
-    error = _structure_error(roster)
+    if not _canonical_spec(spec):
+        return AllocationAuditResult(("invalid allocation design",), ())
+    error = _assignment_error(assignment) or _structure_error(roster)
     if error:
         return AllocationAuditResult((error,), ())
-    if type(assignment) is not tuple:
-        return AllocationAuditResult(("NONCANONICAL_DECLARATION_TYPE: Assignment",), ())
-    if any(type(p) is not Placement or type(getattr(p, "slot", None)) is not Slot
-           or type(getattr(p, "lineage", None)) is not str for p in assignment):
-        return AllocationAuditResult(("NONCANONICAL_DECLARATION_TYPE: Placement",), ())
     graph = _Graph(roster)
     errors = list(_namespace_errors(graph, spec))
     if errors:
         return AllocationAuditResult(tuple(errors), ())
-    expected = set(spec.slots)
+    expected = set(_required_slots(spec))
     seen = set()
     uses = defaultdict(list)
     valid = []
@@ -748,16 +820,18 @@ class _Search:
         self.graph = graph
         self.spec = spec
         self.remaining_nodes = max_search_nodes
-        self.domains = {s: [] for s in spec.slots}
+        self.slots = _required_slots(spec)
+        self.domains = {s: [] for s in self.slots}
         for p in sorted(graph.blocks):
             if p.slot in self.domains and not any(_block_errors(p, graph, roster, spec)):
                 self.domains[p.slot].append(p)
         self.compatibility = {}
         self.cliques = [exclusive_lower_bound(spec, spec.mode)]
         self.capacity = {}
+        protected = _protected_slots(spec)
         for f in range(1, spec.groups + 1):
             evaluations = range(1, spec.groups + 1) if spec.mode == Mode.STRICT_GLOBAL_DISJOINT else (f,)
-            self.cliques.append(spec.protected_slots + tuple(Slot(role, f) for role in FIT)
+            self.cliques.append(protected + tuple(Slot(role, f) for role in FIT)
                                 + tuple(Slot(Role.EVAL, i) for i in evaluations))
 
     def compatible(self, p: Placement, q: Placement) -> bool:
@@ -824,41 +898,43 @@ def check_capacity_feasibility(roster: Roster, spec: AllocationSpec, *,
     """Decide capacity, counting attempted placements across search and certificate construction."""
     if max_search_nodes is not None and (type(max_search_nodes) is not int or max_search_nodes < 0):
         raise ValueError("max_search_nodes must be a nonnegative integer or None")
+    error = _structure_error(roster) if _canonical_spec(spec) else "invalid allocation design"
+    if error:
+        return CapacityFeasibilityReport(
+            Roster.label, (), (), (), 0, 0, 0,
+            None, AllocationAuditResult((error,), ()), None, invalid_input=True,
+        )
+    graph = _Graph(roster)
+    classes = tuple(tuple(sorted(v)) for v in graph.members.values())
+    excluded = tuple(sorted(graph.excluded))
+    errors = tuple(_namespace_errors(graph, spec))
+    if errors:
+        return CapacityFeasibilityReport(
+            roster.label, classes, excluded, (), 0, 0, 0,
+            None, AllocationAuditResult(errors, ()), None, invalid_input=True,
+        )
     strict = exclusive_lower_bound(spec, Mode.STRICT_GLOBAL_DISJOINT)
     cross = exclusive_lower_bound(spec, Mode.ISOLATED_CROSS_FIT)
     required = strict if spec.mode == Mode.STRICT_GLOBAL_DISJOINT else cross
-    error = _structure_error(roster)
-    if error:
-        return CapacityFeasibilityReport(
-            roster.label if type(roster) is Roster else Roster.label,
-            (), (), (), len(strict), len(cross), len(required),
-            None, AllocationAuditResult((error,), ()), None,
-        )
-    graph = _Graph(roster)
     maximum = graph.maximum()
     assignment = audit = certificate = None
-    errors = tuple(_namespace_errors(graph, spec))
-    if errors:
-        audit = AllocationAuditResult(errors, ())
-    else:
-        search = _Search(graph, roster, spec, max_search_nodes)
-        try:
-            if len(maximum) < len(required):
-                certificate = search.minimal_failure(required[:len(maximum) + 1])
-            else:
-                assignment = search.find(spec.slots)
-                if assignment is None:
-                    certificate = search.minimal_failure(spec.slots)
-        except _IncompleteSearch:
-            # An interrupted branch proves neither a deficit nor a complete witness.
-            assignment = certificate = None
+    search = _Search(graph, roster, spec, max_search_nodes)
+    try:
+        if len(maximum) < len(required):
+            certificate = search.minimal_failure(required[:len(maximum) + 1])
+        else:
+            assignment = search.find(search.slots)
+            if assignment is None:
+                certificate = search.minimal_failure(search.slots)
+    except _IncompleteSearch:
+        # An interrupted branch proves neither a deficit nor a complete witness.
+        assignment = certificate = None
     if assignment is not None:
         audit = verify_allocation(roster, assignment, spec)
         if not audit.valid:
             raise AssertionError(audit.violations)
     return CapacityFeasibilityReport(
-        roster.label, tuple(tuple(sorted(v)) for v in graph.members.values()),
-        tuple(sorted(graph.excluded)), maximum, len(strict), len(cross), len(required),
+        roster.label, classes, excluded, maximum, len(strict), len(cross), len(required),
         assignment, audit, certificate,
     )
 
@@ -879,6 +955,9 @@ class NecessaryBound:
 
 def turn16_bounds(roster: Roster) -> tuple[NecessaryBound, NecessaryBound]:
     """Alternative §2 relaxations, granting unlimited native supply to each usable class."""
+    error = _structure_error(roster)
+    if error:
+        raise ValueError(error)
     alpha = len(_Graph(roster).maximum())
     common = tuple(Slot(role, 1) for role in FIT) + tuple(
         Slot(Role.TRANSITION_NEUTRAL_RESERVE, i) for i in (1, 2)
@@ -895,7 +974,7 @@ def _invented_lineage(name: str, slots: tuple[Slot, ...], spec: AllocationSpec) 
     revisions = []
     blocks = []
     spacing = spec.embargo_days + 2
-    order = sorted(spec.slots, key=lambda s: (_stage(s), s))
+    order = sorted(_required_slots(spec), key=lambda s: (_stage(s), s))
     for slot in sorted(slots, key=order.index):
         prefix = f"{name}/{slot}"
         day = (1 + order.index(slot)) * 4 * spacing
@@ -921,6 +1000,8 @@ def _invented_lineage(name: str, slots: tuple[Slot, ...], spec: AllocationSpec) 
 
 def hypothetical_sizing_witness(spec: AllocationSpec) -> tuple[Roster, Assignment]:
     """Construct an upper bound independently of search. No row denotes an actual lead."""
+    if not _canonical_spec(spec):
+        raise ValueError("invalid allocation design")
     names = {
         Role.K0_WITNESS_GROUP: "W", Role.TWIN_IMPOSSIBLE_ROSTER: "I",
         Role.TWIN_RESOLVABLE_ROSTER: "R", Role.TRANSITION_NEUTRAL_RESERVE: "T",
@@ -928,7 +1009,7 @@ def hypothetical_sizing_witness(spec: AllocationSpec) -> tuple[Roster, Assignmen
         Role.K2_FRESH_UTILITY: "U",
     }
     offers = defaultdict(list)
-    for slot in spec.protected_slots:
+    for slot in _protected_slots(spec):
         offers[names[slot.role] + str(slot.index)].append(slot)
 
     # Put the two preregistered causal folds three positions apart in the cycle.
