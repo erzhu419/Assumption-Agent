@@ -9,7 +9,8 @@ To prepare a cache without a server, supply --xodr-root and --roots-cache
 without --out-jsonl. Each shard rechecks cached corridors against its XMLs.
 Use --manifest-v2 instead of --roots-cache for a crossed panel. Its --roots
 are scenario indices within --partition. The default selects all scenarios
-in discover. Use a separate --telemetry-dir per shard.
+in discover. Use --manifest-criticality-v1 with --partition dev_criticality
+for the separate E/N/R/E_R benchmark. Use a separate --telemetry-dir per shard.
 
 --continuation-request-json and --continuation-out-jsonl replay a Discover
 anchor under the same --tree-json and worker settings. Supply one object or
@@ -19,6 +20,7 @@ Optional policies default to the entire selected library. Each output row
 includes the verified record, raw branch trace and post-drain measurements.
 """
 import argparse
+import copy
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -41,6 +43,7 @@ sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(HERE))
 import run_carla_8fixtures as fixtures
 from hegel_contingency import continuation_bank as bank
+from hegel_contingency import dev_criticality_v1 as criticality
 from hegel_contingency import dev_manifest_v2 as dev2
 from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
@@ -332,7 +335,8 @@ def _contact_profile(run):
     return extract_contact_profile(run)
 
 
-def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None):
+def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_traces=False,
+                 allow_sealed_replication=False):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
@@ -346,6 +350,15 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None):
             if on_row is not None:
                 on_row(row)
             root, regime, timing, arm = str(row["root_id"]), row["regime"], row["timing"], row["arm"]
+            scenario = row.get("root", {})
+            if "criticality_profile" in scenario or scenario.get("partition") in criticality.PARTITIONS:
+                criticality.assert_partition_allowed(scenario.get("partition"),
+                                                      allow_sealed_replication=allow_sealed_replication)
+                if regime == "T" or not _root_physics(scenario)["is_criticality"]:
+                    raise ValueError("invalid criticality regime or profile")
+                if row["status"] == "PASS" and any(row["run"].get(k) != scenario[k]
+                                                    for k in ("criticality_profile", "criticality_stratum")):
+                    raise ValueError("criticality run disagrees with root")
             if regime not in REGIMES or timing not in ("exogenous", "native"):
                 raise ValueError("unknown regime or timing")
             key = root, regime, timing
@@ -416,9 +429,9 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None):
                 trial["prefix"] = decisions[0]["observation"]
                 for name, other in panel.items():
                     if name != "B0":
-                        other["coupling"] = _couple(trial, other)
+                        other["coupling"] = _couple(trial, other.copy() if retain_traces else other)
             elif "B0" in panel:
-                trial["coupling"] = _couple(panel["B0"], trial)
+                trial["coupling"] = _couple(panel["B0"], trial.copy() if retain_traces else trial)
     if not seals and not raw_harms:
         raise ValueError("no completed episodes")
     failed = [dict(episode_id="/".join(k), arm=a, error=error)
@@ -500,7 +513,7 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
 
 
 def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expected_manifest=None,
-                    partition="discover", regimes=None, timings=None):
+                    partition="discover", regimes=None, timings=None, allow_sealed_replication=False):
     """Check each timing separately against a crossed DEV panel.
 
     Expected IDs can be root/regime/timing strings or triples. Without a
@@ -511,13 +524,19 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
 
     paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
     declared, check_root = {}, None
+    is_criticality = partition in criticality.PARTITIONS
+    if is_criticality:
+        criticality.assert_partition_allowed(partition, allow_sealed_replication=allow_sealed_replication)
+        if expected_manifest is None:
+            raise ValueError("criticality aggregation requires a sealed manifest")
     if expected_manifest is not None:
         if isinstance(expected_manifest, dict):
-            manifest = dev2._verify(expected_manifest)
+            manifest = (criticality if is_criticality else dev2)._verify(expected_manifest)
         else:
             if summary_json and Path(expected_manifest).resolve() == Path(summary_json).resolve():
                 raise ValueError("summary cannot overwrite the expected manifest")
-            manifest = dev2.load_manifest_v2(expected_manifest)
+            manifest = (criticality.load_manifest_criticality_v1(expected_manifest) if is_criticality
+                        else dev2.load_manifest_v2(expected_manifest))
         declared = {str(r["root_id"]): r for r in _partition_roots(manifest, partition)}
         if not declared:
             raise ValueError("empty DEV partition: " + partition)
@@ -529,7 +548,8 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                 raise ValueError("episode outside expected manifest partition")
 
     raw_harms = []
-    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms, on_row=check_root)
+    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms, on_row=check_root,
+                                               allow_sealed_replication=allow_sealed_replication)
     limits = {r: .05 for r in REGIMES}
     cells, timings = _expected_cells(panels, declared, expected_episode_ids, regimes, timings)
     # Freeze B5 rescues before considering candidate coverage, separately for
@@ -1016,10 +1036,25 @@ def _serve_tree_worker():
             return
 
 
+def _root_physics(root):
+    if "criticality_profile" not in root:
+        return dict(ego_speed_mps=fixtures.F08_EGO_SPEED, rear_speed_mps=fixtures.F08_REAR_SPEED,
+                    obs_delay_s=0., ped_speed_mps=2.4, cross_speed_mps=6., lead_speed_mps=13.,
+                    is_criticality=False)
+    profile = criticality.validate_criticality_profile(root["criticality_profile"], root.get("criticality_stratum"))
+    if root.get("prehistory_s", profile["prehistory_s"]) != profile["prehistory_s"]:
+        raise ValueError("criticality prehistory disagrees with profile")
+    return dict(profile, is_criticality=True)
+
+
 class _Episode(fixtures.Episode):
     """Reuse the validated sensors, actuator feedback, raw rays and collision log."""
 
     min_speed_limit_mps = base_speed_limit_mps = fixtures.F08_EGO_SPEED
+
+    def __init__(self, harness, run):
+        self.min_speed_limit_mps = self.base_speed_limit_mps = _root_physics(run)["ego_speed_mps"]
+        super().__init__(harness, run)
 
     def policy(self, mode, config):
         script = Path(__file__).resolve() if config["arm"] == "HEGEL_TREE" else WORKER_SCRIPT
@@ -1143,8 +1178,12 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     extension_points = len(upstream.get("route", ()))
     # Fixture spawn() is indexed from waypoint 9 in the extended approach.
     # Keep the van at the original reference station even with a partial last 5 m.
+    phys = _root_physics(root)
+    if phys["is_criticality"]:
+        run.update(criticality_stratum=root["criticality_stratum"],
+                   criticality_profile=dict(root["criticality_profile"]))
     run["reference_m"] = 5. * extension_points
-    run["start_m"] = run["reference_m"] - fixtures.F08_EGO_SPEED * run.get("prehistory_s", 0.)
+    run["start_m"] = run["reference_m"] - phys["ego_speed_mps"] * run.get("prehistory_s", 0.)
     fixtures.check(run["start_m"] >= 0., "insufficient upstream prehistory geometry")
 
     def samples(key):
@@ -1270,6 +1309,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
 
 def _setup(e, root, tight):
     """Identical physical prefix for threats and non-emerging lookalikes."""
+    phys = _root_physics(root)
     m = root["mechanism"]
     reference = e.run.get("reference_m", 0.)
     start = e.run.get("start_m", 0.)
@@ -1289,16 +1329,16 @@ def _setup(e, root, tight):
                              e.api.Rotation(yaw=lane.rotation.yaw - e.sign * 90.))
         response, = e.client.apply_batch_sync([e.api.command.ApplyTransform(actor.id, tf)], False)
         fixtures.check(not response.error, "cannot orient crossing vehicle")
-    targets = [(e.ego, fixtures.F08_EGO_SPEED)]
+    targets = [(e.ego, phys["ego_speed_mps"])]
     if m == "lead_hard_brake":
-        targets.append((actor, fixtures.F08_EGO_SPEED))
+        targets.append((actor, phys["lead_speed_mps"]))
     if tight:
-        relative = fixtures.F08_REAR_SPEED - fixtures.F08_EGO_SPEED
+        relative = phys["rear_speed_mps"] - phys["ego_speed_mps"]
         initial_gap = 18. + e.run.get("prehistory_s", 0.) * relative
         rear_x = start - initial_gap - fixtures.SPINUP_TICKS * fixtures.DT * relative
         fixtures.check(rear_x - 2 * e.ego.bounding_box.extent.x >= -45., "rear outside sampled approach")
         rear = e.spawn("rear", fixtures.SEDAN, rear_x - 2 * e.ego.bounding_box.extent.x)
-        targets.append((rear, fixtures.F08_REAR_SPEED))
+        targets.append((rear, phys["rear_speed_mps"]))
     e.settle()
     if hasattr(e, "world") and hasattr(e, "api"):
         e.ray_origin = fixtures.detect_largemap_ray_origin(e.api, e.world, e.ego)
@@ -1311,18 +1351,20 @@ def _setup(e, root, tight):
         fixtures.check(abs(e.gap(rear) - initial_gap) < .5, "rear gap out of range")
     posted = e.ego.get_speed_limit()
     e.run["posted_speed_limit_mps"] = posted / 3.6 if posted > 0. else None
-    e.run["controller_speed_limit_mps"] = _Episode.base_speed_limit_mps
+    e.run["controller_speed_limit_mps"] = e.base_speed_limit_mps
     e.policy("contingency", e.run["config"])
     return van, actor
 
 
-def _hazard(e, mechanism, actor, elapsed):
+def _hazard(e, mechanism, actor, elapsed, phys=None):
     """Return longitudinal velocity targets. Before launch elapsed is None."""
+    if phys is None:
+        phys = _root_physics(e.run)
     lane_index = 9 + int(e.run.get("reference_m", 0.) / 5.)
     if mechanism == "lead_hard_brake":
         # Brake hard, then pull away again so that a successful stop can recover.
         if elapsed is None:
-            return [(actor, 13.)]
+            return [(actor, phys["lead_speed_mps"])]
         brake = elapsed < 1.3
         e.scripted.append((actor, e.api.VehicleControl(brake=1. if brake else 0.,
                                                        throttle=0. if brake else .8)))
@@ -1330,7 +1372,8 @@ def _hazard(e, mechanism, actor, elapsed):
         _, y = e.position(actor)
         if mechanism == "occ_ped_dart":
             direction = e.path[lane_index].transform.get_right_vector() * -e.sign
-            control = e.api.WalkerControl(direction=direction, speed=2.4 if e.sign * y > -3. else 0.)
+            control = e.api.WalkerControl(direction=direction,
+                                          speed=phys["ped_speed_mps"] if e.sign * y > -3. else 0.)
             cmd = e.api.command.ApplyWalkerControl(actor.id, control)
             response, = e.client.apply_batch_sync([cmd], False)
             fixtures.check(not response.error, "walker command failed")
@@ -1340,10 +1383,10 @@ def _hazard(e, mechanism, actor, elapsed):
                                        e.path[lane_index].transform.rotation.yaw)
             steering = (math.atan2(-y, 4.) - math.radians(yaw)) / .65
             e.scripted.append((actor, e.api.VehicleControl(steer=max(-1., min(1., steering)))))
-            return [(actor, min(13., 4. + max(0., elapsed - 1.8) * 3.))]
+            return [(actor, min(phys["ego_speed_mps"], 4. + max(0., elapsed - 1.8) * 3.))]
         else:
             e.scripted.append((actor, e.api.VehicleControl()))
-            return [(actor, 6. if e.sign * y > -3.5 else 0.)]
+            return [(actor, phys["cross_speed_mps"] if e.sign * y > -3.5 else 0.)]
     return []
 
 
@@ -1359,10 +1402,10 @@ def _response_delay(regime, cohort):
 class _GapFollower:
     """Delayed car following, without access to the brake command or any latch."""
 
-    def __init__(self, rho_f):
+    def __init__(self, rho_f, rear_speed_mps=fixtures.F08_REAR_SPEED):
         self.delay_ticks = round(rho_f / fixtures.DT)
         self.samples = deque(maxlen=self.delay_ticks + 1)
-        self.target = fixtures.F08_REAR_SPEED
+        self.target = self.cruise = rear_speed_mps
 
     def step(self, ego_speed, gap):
         self.samples.append((ego_speed, gap))
@@ -1374,7 +1417,7 @@ class _GapFollower:
         desired = v + .5 * (distance - (2. + self.target))
         change = max(-fixtures.F08_CONFIG["follower_brake_mps2"] * fixtures.DT,
                      min(2. * fixtures.DT, desired - self.target))
-        self.target = max(0., min(fixtures.F08_REAR_SPEED, self.target + change))
+        self.target = max(0., min(self.cruise, self.target + change))
         return self.target
 
 
@@ -1427,7 +1470,7 @@ def _corridor_observation(episode):
     step, visible = episode.observe()
     # The fixture applies a floor, but the upstream geometry and launch
     # clock also assume a cruise ceiling. Rebind the changed speed packet.
-    ceiling = _Episode.base_speed_limit_mps
+    ceiling = vars(episode).get("base_speed_limit_mps", fixtures.F08_EGO_SPEED)
     if step["ego"].get("speed_limit_mps", ceiling) <= ceiling:
         return step, visible
     step["ego"]["speed_limit_mps"] = ceiling
@@ -1445,13 +1488,18 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     e.run.update(follower_cohort=follower_cohort, prehistory_s=prehistory_s)
     dt = fixtures.DT
     history_ticks = math.ceil(prehistory_s / dt - 1e-9)
-    approach = fixtures.F08_EGO_SPEED * prehistory_s
+    phys = _root_physics(root)
+    rear_speed = phys["rear_speed_mps"]
+    approach = phys["ego_speed_mps"] * prehistory_s
+    delay_ticks = round(phys["obs_delay_s"] / dt)
+    if delay_ticks < 0 or abs(delay_ticks * dt - phys["obs_delay_s"]) > 1e-9:
+        raise ValueError("observation delay must be a nonnegative whole number of ticks")
     reference = e.run.get("reference_m", approach)
     legacy = follower_cohort == "irreversible_legacy"
     tight = regime in REAR_DELAYS
     present = regime in ("E", "E_R", "T")
     delay = _response_delay(regime, follower_cohort)
-    responsive = _GapFollower(delay) if delay is not None and not legacy else None
+    responsive = _GapFollower(delay, rear_speed) if delay is not None and not legacy else None
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
@@ -1462,6 +1510,10 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                                         rear_response_delay_s=delay,
                                         ego_brake_frame=None, rear_brake_frame=None,
                                         rear_stop_frame=None)
+    if delay_ticks:
+        front_history = []
+        timeline.update(obs_delay_s=phys["obs_delay_s"], obs_delay_ticks=delay_ticks,
+                        first_delivered_los_frame=None)
     if tight:
         previous_speed = fixtures.speed(e.actors["rear"])
         decel = fixtures.F08_CONFIG["follower_brake_mps2"]
@@ -1476,6 +1528,19 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     max_ticks = history_ticks + round(12. / dt)
     for i in range(max_ticks):
         step, visible = _corridor_observation(e)
+        if delay_ticks:
+            # The IPC front channel binds tracks AND their derived cues. Hold
+            # both at tick zero until the FIFO fills. Keep physical LOS for the
+            # fixture's occlusion checks and the current packet clock for IPC.
+            front_history.append((copy.deepcopy(step["visible_front_tracks"]),
+                                  copy.deepcopy(step["front_cues"]), set(visible)))
+            tracks, cues, delivered_visible = front_history[max(0, i - delay_ticks)]
+            step["visible_front_tracks"], step["front_cues"] = copy.deepcopy((tracks, cues))
+            for packet in step["packets"]:
+                if packet["sensor"] == "front":
+                    packet["digest"] = make_packet_digest(dict(tracks=tracks, cues=cues))
+            if actor.id in delivered_visible and timeline["first_delivered_los_frame"] is None:
+                timeline["first_delivered_los_frame"] = e.frame
         if i == 0 and expected_t0_obs is not None and encode_msg(step) != expected_t0_obs:
             raise _PhysXT0Mismatch("t=0 observation differed from frozen initial state")
         if i == history_ticks:
@@ -1505,24 +1570,24 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         position, _ = e.position(e.ego)
         due = i >= history_ticks and (
             i >= history_ticks + round(phase_s / dt) if timing == "exogenous"
-            else position >= fixtures.F08_EGO_SPEED * phase_s + approach + e.run["origin_m"])
+            else position >= phys["ego_speed_mps"] * phase_s + approach + e.run["origin_m"])
         if present and due and timeline["launch_frame"] is None:
             timeline.update(launch_frame=e.frame, launch_position_m=position)
         launch = timeline["launch_frame"]
         elapsed = None if launch is None else (e.frame - launch) * dt
-        targets = _hazard(e, m, actor, elapsed)
+        targets = _hazard(e, m, actor, elapsed, phys)
         if tight:
             if legacy:
                 # Original F08 irreversible response to the first applied brake.
                 onset = timeline["ego_brake_frame"]
                 braking = 0. if onset is None else max(0., (e.frame + 1 - onset) * dt - delay)
-                rear_target = max(0., fixtures.F08_REAR_SPEED - decel * braking)
+                rear_target = max(0., rear_speed - decel * braking)
                 cruising = braking <= 1e-8
             elif responsive is not None:
                 rear_target = responsive.step(step["ego"]["speed_mps"], e.gap(e.actors["rear"]))
                 cruising = i < responsive.delay_ticks
             else:
-                rear_target, cruising = fixtures.F08_REAR_SPEED, True
+                rear_target, cruising = rear_speed, True
             targets.append((e.actors["rear"], rear_target))
         receipt = e.drive(step, target_velocities=targets)
         accelerations.append(step["ego"]["accel_mps2"])
@@ -1538,24 +1603,24 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             # Preserve the F08 onset threshold. Gradual gap corrections can
             # also accumulate a measurable loss without one large step.
             measured_drop = previous_speed - measured > .5 * decel * dt
-            if responsive is not None and fixtures.F08_REAR_SPEED - measured >= .2:
+            if responsive is not None and rear_speed - measured >= .2:
                 measured_drop = True
             if measured_drop and timeline["rear_brake_frame"] is None:
                 timeline["rear_brake_frame"] = e.frame - 1
             previous_speed = measured
             if cruising:
                 timeline["rear_prebrake_error_mps"] = max(timeline["rear_prebrake_error_mps"],
-                                                           abs(fixtures.F08_REAR_SPEED - measured))
+                                                           abs(rear_speed - measured))
             if rear_target < .1 and measured < .1 and timeline["rear_stop_frame"] is None:
                 timeline["rear_stop_frame"] = e.frame
             speed_err = abs(rear_target - measured)
-            pre_err = abs(fixtures.F08_REAR_SPEED - measured)
+            pre_err = abs(rear_speed - measured)
             rear_samples.append((e.frame, speed_err, cruising, pre_err, measured_drop))
             timeline["rear_speed_error_mps"] = max(timeline["rear_speed_error_mps"], speed_err)
         if elapsed is not None:
             # Downhill corridors (up to -2 deg) reduce 1.3 s full-brake speed drop
             # from ~5.2 m/s (13 -> 7.8 m/s) to ~4.5 m/s (13 -> 8.05..8.45 m/s).
-            executed = executed or (fixtures.speed(actor) < 9.5 if m == "lead_hard_brake"
+            executed = executed or (fixtures.speed(actor) < phys["lead_speed_mps"] - 3.5 if m == "lead_hard_brake"
                                     else e.sign * e.position(actor)[1] < 1.5)
         position, _ = e.position(e.ego)
         lateral, inside_lane = _lane_footprint(e.ego, e.path)
@@ -1641,10 +1706,13 @@ def _freeze_b0_t0(t0_ref, row):
             raise ValueError("conflicting B0 t=0 observations for %r" % (key,))
 
 
-def _load_t0_reference(path):
+def _load_t0_reference(path, *, expected_roots=None):
     """Freeze only the initial observation of each completed B0 episode."""
     t0_ref = {}
     for row in iter_jsonl(path):
+        if expected_roots is not None and (row.get("root") != expected_roots.get(row["root_id"])
+                                           or row.get("regime") == "T"):
+            raise ValueError("t=0 reference outside criticality partition")
         if row.get("status") == "PASS" and row.get("arm") == "B0":
             _freeze_b0_t0(t0_ref, row)
     return t0_ref
@@ -2057,17 +2125,25 @@ def _run_matrix(args):
     configs = {arm: _policy_config(args, arm) for arm in arms}
     seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
     baselines = {} if args.telemetry_dir else None
-    t0_ref = _load_t0_reference(args.t0_reference_jsonl) if args.t0_reference_jsonl else {}
+    critical_path = getattr(args, "manifest_criticality_v1", None)
+    critical_roots = None
+    if critical_path:
+        criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
+        manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls)
+        critical_roots = {r["root_id"]: r for r in _partition_roots(manifest, args.partition)}
+    t0_ref = (_load_t0_reference(args.t0_reference_jsonl, expected_roots=critical_roots)
+              if args.t0_reference_jsonl else {})
     done, old_roots = _completed(args.out_jsonl, args.resume, seals, baselines=baselines,
                                  cohort=args.follower_cohort, t0_ref=t0_ref)
-    crossed = bool(args.manifest_v2 or args.prehistory_s)
+    crossed = bool(args.manifest_v2 or critical_path or args.prehistory_s)
     if not crossed:
         indices = parse_roots(args.roots or "0-11")
         if all((i, r, t, a) in done for i in indices for r in regimes for t in timings for a in arms):
             return
     carla, client, versions = _connect(args)
     if crossed:
-        manifest = _v2_manifest(args, client)
+        if not critical_path:
+            manifest = _v2_manifest(args, client)
         source_manifest_digest = manifest["sha256"]
         partition = _partition_roots(manifest, args.partition)
         if not partition:
@@ -2157,9 +2233,11 @@ def main(argv=None):
     parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
     parser.add_argument("--roots-cache", type=Path, help="read or atomically create the sealed DEV12 JSON")
     parser.add_argument("--manifest-v2", type=Path, help="read or create a sealed crossed dev-roots/2 design")
+    parser.add_argument("--manifest-criticality-v1", type=Path, help="read a sealed dev-criticality/1 design")
+    parser.add_argument("--allow-sealed-replication", action="store_true")
     parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
                         help="prior smoke shards to pin in discover when creating --manifest-v2")
-    parser.add_argument("--partition", choices=("discover", "selection", "unopened_confirmation"),
+    parser.add_argument("--partition", choices=dev2.PARTITIONS[:3] + criticality.PARTITIONS,
                         default="discover")
     parser.add_argument("--prehistory-s", type=float, default=0.,
                         help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
@@ -2197,11 +2275,22 @@ def main(argv=None):
     parser.add_argument("--aggregate-only", action="store_true")
     parser.add_argument("--in-jsonl", nargs="+", type=Path)
     args = parser.parse_args(argv)
+    if args.partition in criticality.PARTITIONS:
+        criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
+        if not args.manifest_criticality_v1:
+            parser.error("criticality partitions require --manifest-criticality-v1")
+    if args.manifest_criticality_v1:
+        if args.manifest_v2 or args.roots_cache or args.partition not in criticality.PARTITIONS:
+            parser.error("use --manifest-criticality-v1 only with a criticality partition and no other design")
+        if args.prehistory_s not in (0., criticality.PREHISTORY_S):
+            parser.error("criticality prehistory is fixed at 3.5 s")
+        if args.regimes and "T" in _csv(args.regimes, DEFAULT_REGIMES.split(",")):
+            parser.error("T is forbidden for dev-criticality/1")
     continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
     if args.timing_twins is None and not args.aggregate_only:
         args.timing_twins = "exogenous"
     if args.regimes is None:
-        args.regimes = "E,N,R,E_R" if continuation else DEFAULT_REGIMES
+        args.regimes = "E,N,R,E_R" if continuation or args.manifest_criticality_v1 else DEFAULT_REGIMES
     if args.discover_prior_probe and args.partition != "discover":
         raise ValueError("discover_prior_probe is forbidden outside discover partition")
     if continuation and args.partition != "discover":
@@ -2212,14 +2301,16 @@ def main(argv=None):
     sidecars = [args.telemetry_dir / name for name in SIDECARS] if args.telemetry_dir else []
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
                  args.leaf_support_json, args.continuation_request_json, args.continuation_out_jsonl,
-                 args.tree_json, args.manifest_v2, args.telemetry_dir, *sidecars, *args.smoke_jsonl,
+                 args.tree_json, args.manifest_v2, args.manifest_criticality_v1, args.telemetry_dir,
+                 *sidecars, *args.smoke_jsonl,
                  args.t0_reference_jsonl, args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
     outputs = [p.resolve() for p in (args.roots_cache, args.manifest_v2, args.out_jsonl,
                                       args.continuation_out_jsonl, args.summary_json,
                                       args.telemetry_dir, *sidecars) if p]
-    inputs = [p.resolve() for p in (*args.official_xmls, args.prior_model_json, args.tree_json,
+    inputs = [p.resolve() for p in (*args.official_xmls, args.manifest_criticality_v1,
+                                     args.prior_model_json, args.tree_json,
                                      args.leaf_support_json, args.continuation_request_json,
                                      args.t0_reference_jsonl, *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
@@ -2230,7 +2321,7 @@ def main(argv=None):
         parser.error("legacy --roots-cache has no upstream extension, use --manifest-v2")
     if args.smoke_jsonl and not args.manifest_v2:
         parser.error("--smoke-jsonl requires --manifest-v2")
-    if args.partition != "discover" and not args.manifest_v2:
+    if args.partition != "discover" and not (args.manifest_v2 or args.manifest_criticality_v1):
         parser.error("selection and confirmation require --manifest-v2")
     if continuation:
         if (not args.continuation_request_json or not args.continuation_out_jsonl
@@ -2264,13 +2355,19 @@ def main(argv=None):
         if sys.version_info < (3, 10):
             design = (["--manifest-v2", str(args.manifest_v2), "--partition", args.partition]
                       if args.manifest_v2 else [])
+            if args.manifest_criticality_v1:
+                design = ["--manifest-criticality-v1", str(args.manifest_criticality_v1),
+                          "--partition", args.partition]
+                if args.allow_sealed_replication:
+                    design.append("--allow-sealed-replication")
             subprocess.run([args.worker_python, "-I", "-B", "-u", str(Path(__file__).resolve()),
                             "--aggregate-only", "--in-jsonl", *map(str, paths),
                             *design, "--regimes", args.regimes, "--timing-twins", args.timing_twins,
                             "--summary-json", str(args.summary_json)], check=True)
         else:
-            aggregate_jsonl(paths, args.summary_json, expected_manifest=args.manifest_v2,
-                            partition=args.partition, regimes=args.regimes, timings=args.timing_twins)
+            aggregate_jsonl(paths, args.summary_json, expected_manifest=args.manifest_v2 or args.manifest_criticality_v1,
+                            partition=args.partition, regimes=args.regimes, timings=args.timing_twins,
+                            allow_sealed_replication=args.allow_sealed_replication)
     return 0
 
 

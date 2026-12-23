@@ -1,0 +1,369 @@
+"""Read-only analysis of one paired DEV-Criticality-v1 timing and partition.
+
+Each named arm has its own shard group and policy seal, so different trees
+can share the native HEGEL_TREE worker name. No model or server is required.
+"""
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import re
+from statistics import mean
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_carla_dev12_matrix as matrix
+import run_v4_online_hegel_loop as loop
+from hegel_contingency import dev_criticality_v1 as criticality, tree_telemetry as telemetry
+from hegel_contingency.contact_adjudication import compare_contact_profiles
+from hegel_contingency.firewall import assert_no_forbidden_eval_path
+from hegel_contingency.ipc_protocol import encode_msg, make_packet_digest
+
+
+REGIMES = ("E", "E_R", "N", "R")
+REFERENCES = ("B0", "B0_emg")
+EPS_N = (.01, .025, .05, .075, .10)
+EPS_R = .05
+DT = matrix.fixtures.DT
+
+
+def _los_delay(run, profile):
+    """A lead already visible at bootstrap is delivered immediately. A late
+    reveal can be right-censored by the end of the episode.
+    """
+    timeline = run["timeline"]
+    delay = round(profile["obs_delay_s"] / DT)
+    start = timeline["observation_start_frame"]
+    end = start + len(run["decisions"])
+    raw = timeline["first_los_frame"]
+    if delay and not {"obs_delay_ticks", "obs_delay_s", "first_delivered_los_frame"} <= timeline.keys():
+        raise ValueError("missing perception delay evidence")
+    delivered = timeline.get("first_delivered_los_frame", raw)
+    if (timeline.get("obs_delay_ticks", 0) != delay or timeline.get("obs_delay_s", 0.) != profile["obs_delay_s"]
+            or any(f is not None and (type(f) is not int or not start <= f < end) for f in (raw, delivered))):
+        raise ValueError("invalid perception delay clock")
+    expected = raw if raw is None or raw == start else raw + delay
+    if delivered != (expected if expected is not None and expected < end else None):
+        raise ValueError("delivered LOS disagrees with perception delay")
+    return dict(ticks=None if delivered is None else delivered - raw,
+                bootstrap=raw == start, censored=raw is not None and delivered is None)
+
+
+def _load_groups(manifest, partition, groups, allow_sealed_replication):
+    roots = {str(r["root_id"]): r for r in matrix._partition_roots(manifest, partition)}
+    if not roots:
+        raise ValueError("empty criticality partition")
+    panels, policies, stack, drift = defaultdict(dict), {}, None, []
+
+    def verify(row):
+        nonlocal stack
+        root = roots.get(str(row["root_id"]))
+        if (root is None or row["root_id"] != root["root_id"]
+                or row["status"] != "PASS" or row["regime"] not in REGIMES
+                or row.get("partition", partition) != partition or row["mechanism"] != root["mechanism"]
+                or encode_msg(row["root"]) != encode_msg(root)):
+            raise ValueError("failed or unexpected criticality episode or root")
+        run, seal, metrics = row["run"], row["seal"], row["metrics"]
+        speed = root["criticality_profile"]["ego_speed_mps"]
+        if (not isinstance(seal["sources"], dict) or not seal["sources"]
+                or run["source_manifest_digest"] != manifest["sha256"]
+                or run["seed"] != matrix.fixtures.SEED + root["root_id"]
+                or run["prehistory_s"] != root["prehistory_s"]
+                or run["controller_speed_limit_mps"] != speed):
+            raise ValueError("unbound criticality stack or scenario")
+        identity = (seal["sources"], seal["code_commit"], run["versions"], run["follower_cohort"], row["timing"])
+        if stack is None:
+            stack = identity
+        elif stack != identity:
+            raise ValueError("inconsistent sources, commit, CARLA versions, follower or timing across shards")
+        loop._verify_trajectory(root, run, metrics, partition)
+        for tick in run["decisions"]:
+            step = tick["observation"]
+            if (step["ego"]["speed_limit_mps"] != speed or any(
+                    p["capture_ns"] != step["decision_ns"] or p["arrival_ns"] != step["decision_ns"]
+                    for p in step["packets"] if p["sensor"] == "front")):
+                raise ValueError("criticality speed ceiling or front packet clock mismatch")
+        if (metrics["script_executed"] is not True or metrics["follower_tracking_ok"] is not True
+                or not matrix._follower_tracking_ok(row["regime"], run["timeline"], metrics)
+                or row["safe"] != matrix._adjudicate(run, metrics, seal["settings"])):
+            raise ValueError("unverified criticality outcome")
+        key = (str(row["root_id"]), row["regime"], row["timing"])
+        delays[key, row["arm"]] = _los_delay(run, root["criticality_profile"])
+
+    for label, native, paths in groups:
+        delays = {}
+        loaded, seals, _, failed = matrix._load_panels(
+            paths, on_row=verify, retain_traces=True, allow_sealed_replication=allow_sealed_replication)
+        if label is not None:
+            if len(seals) != 1 or set(seals).intersection(("B0", "B5", "B0_emg")):
+                raise ValueError("expected a single candidate policy for " + label)
+            native = tuple(seals)
+        expected = {(rid, regime, stack[-1]) for rid in roots for regime in REGIMES}
+        if failed or set(loaded) != expected or any(set(p) != set(native) for p in loaded.values()):
+            raise ValueError("incomplete or unexpected paired panel for " + (label or ",".join(native)))
+        for arm in native:
+            name = label or arm
+            if name in policies:
+                raise ValueError("duplicate arm " + name)
+            policies[name] = dict(worker_arm=arm, seal_digest=seals[arm].digest())
+            for key, panel in loaded.items():
+                trial = panel[arm]
+                trial["los"] = delays[key, arm]
+                if trial["contact_profile"] is None:
+                    raise ValueError("missing full-horizon contact evidence")
+                panels[key][name] = trial
+        # References arrive first. Free each candidate's tick receipts before
+        # loading another tree, retaining only outcomes and motion for scoring.
+        if "B0_emg" in native:
+            drift.extend(_couple_panel(panels))
+        elif label is not None:
+            drift.extend(_couple_panel(panels, names=[label]))
+    for panel in panels.values():
+        for ref in REFERENCES:
+            del panel[ref]["trace"]
+    metadata = dict(sources_sha256=make_packet_digest(stack[0]), code_commit=stack[1],
+                    carla_versions=stack[2], follower_cohort=stack[3], timing=stack[4])
+    return roots, panels, policies, metadata, drift
+
+
+def _couple_panel(panels, names=None):
+    """F10 applies only to the second comparison, never to the B0 gate."""
+    audit = []
+    for key, panel in sorted(panels.items()):
+        base, emergency = panel["B0"], panel["B0_emg"]
+        for name in panel if names is None else names:
+            if name == "B0":
+                continue
+            trial = panel[name]
+            coupling = matrix._couple(base, trial.copy())
+            if not coupling.coupled_through_divergence:
+                raise ValueError(f"uncoupled B0 vs {name} {key}: {coupling.reason}")
+            if name == "B0_emg":
+                continue
+            direct = matrix._couple(emergency, trial.copy())
+            if not direct.coupled_through_divergence and key[1] == "E_R":
+                direct, drift = loop._reconcile_post_emergency_physx_drift(
+                    base, emergency, trial, coupling, direct, regime=key[1])
+                if drift:
+                    audit.append(dict(episode_id="/".join(key), arm=name, **drift))
+            if not direct.coupled_through_divergence:
+                raise ValueError(f"uncoupled B0_emg vs {name} {key}: {direct.reason}")
+            del trial["trace"]
+    return audit
+
+
+def _classify(panel):
+    if panel["B0"]["safe"]:
+        return "R0"
+    return "R1" if panel["B0_emg"]["safe"] else "R2"
+
+
+def _headroom(panels, regime):
+    scenarios, families, delays = {}, {}, []
+    for (rid, r, _), panel in panels.items():
+        if r == regime:
+            family = panel["B0"]["family_uid"]
+            delays.extend(t["los"] for t in panel.values())
+            scenarios[rid] = _classify(panel)
+            families[family] = max(scenarios[rid], families.get(family, "R0"))
+
+    def counts(values):
+        return {k: sum(v == k for v in values) for k in ("R0", "R1", "R2")}
+
+    return dict(scenarios=counts(scenarios.values()), families=counts(families.values()),
+                by_scenario=scenarios, by_family=families, los_delay=_delay_summary(delays))
+
+
+def _comparison(panels, arm, reference):
+    wins = losses = primary = secondary = 0
+    rescues, families = [], set()
+    for key, panel in panels.items():
+        ref, trial = panel[reference], panel[arm]
+        change = compare_contact_profiles(ref["contact_profile"], trial["contact_profile"],
+                                          ref_safe=ref["safe"], cand_safe=trial["safe"])
+        # Assign a mixed regression to primary once, as in tree_promotion.
+        primary += change.primary_regression
+        secondary += change.secondary_regression and not change.primary_regression
+        losses += change.safe_loss
+        if not ref["safe"] and trial["safe"]:
+            wins += 1
+            if key[1] in ("E", "E_R") and _classify(panel) == "R2":
+                rescues.append("/".join(key))
+                families.add(ref["family_uid"])
+    return dict(wins=wins, losses=losses, H_full=primary + secondary,
+                primary_harms=primary, secondary_harms=secondary,
+                r2_rescues=len(rescues), r2_families=len(families), r2_episode_ids=sorted(rescues),
+                r2_by_regime={r: sum(k.split("/")[1] == r for k in rescues) for r in ("E", "E_R")})
+
+
+def _burdens(roots, panels, arm, regime):
+    legacy, vectors = [], []
+    for (rid, r, _), panel in panels.items():
+        if r != regime:
+            continue
+        speed = roots[rid]["criticality_profile"]["ego_speed_mps"]
+        base, trial = panel["B0"]["motion"], panel[arm]["motion"]
+        fixed = matrix._benign_burden(base, trial)
+        effort = (fixed["prehistory_extra_brake_s"] or 0.) + (fixed["prehistory_steer_delta_s"] or 0.)
+        legacy.append((fixed["speed_deficit_m"] / speed + effort) / fixed["horizon_seconds"])
+        vectors.append(telemetry.compute_full_horizon_burden(base, trial, v_ref=speed))
+    return mean(legacy), {k: mean(v[k] for v in vectors) for k in vectors[0]}
+
+
+def _delay_summary(samples):
+    measured = [s["ticks"] for s in samples if s["ticks"] is not None]
+    revealed = [s["ticks"] for s in samples if s["ticks"] is not None and not s["bootstrap"]]
+    return dict(measured=len(measured), bootstrap=sum(s["bootstrap"] for s in samples),
+                censored=sum(s["censored"] for s in samples),
+                mean_ticks=mean(measured) if measured else None,
+                mean_seconds=mean(measured) * DT if measured else None,
+                post_bootstrap_mean_ticks=mean(revealed) if revealed else None,
+                post_bootstrap_mean_seconds=mean(revealed) * DT if revealed else None)
+
+
+def _arm_report(roots, panels, name):
+    safety = {}
+    for regime in REGIMES:
+        values = [p[name]["safe"] for k, p in panels.items() if k[1] == regime]
+        safety[regime] = dict(safe=sum(values), total=len(values), rate=sum(values) / len(values))
+    c_n, n = _burdens(roots, panels, name, "N")
+    c_r, r = _burdens(roots, panels, name, "R")
+    return dict(safety=safety, c_n=c_n, c_r=c_r, full_horizon_burden=dict(N=n, R=r),
+                los_delay=_delay_summary([p[name]["los"] for p in panels.values()]),
+                vs_b0=_comparison(panels, name, "B0"), vs_b0_emg=_comparison(panels, name, "B0_emg"))
+
+
+def _frontier(arms, comparator):
+    rows = []
+    for eps in EPS_N:
+        entries = {}
+        for name, arm in arms.items():
+            comparison = arm[comparator]
+            admissible = arm["c_n"] <= eps and arm["c_r"] <= EPS_R and comparison["H_full"] == 0
+            entries[name] = dict(admissible=admissible, E=arm["safety"]["E"]["rate"],
+                                 E_R=arm["safety"]["E_R"]["rate"], r2_rescues=comparison["r2_rescues"],
+                                 r2_families=comparison["r2_families"], H_full=comparison["H_full"])
+
+        def rank(name):
+            row = entries[name]
+            return (-(row["E"] + row["E_R"]), -row["r2_rescues"], arms[name]["c_n"], arms[name]["c_r"], name)
+
+        winner = min((k for k, v in entries.items() if v["admissible"]), key=rank, default=None)
+        rows.append(dict(eps_n=eps, eps_r=EPS_R, arms=entries, winner=winner))
+    return rows
+
+
+def _summary(roots, panels, names):
+    arms = {name: _arm_report(roots, panels, name) for name in names}
+    return dict(scenarios=len({k[0] for k in panels}), families=len({p["B0"]["family_uid"] for p in panels.values()}),
+                headroom={r: _headroom(panels, r) for r in ("E", "E_R")}, arms=arms,
+                los_delay=_delay_summary([t["los"] for p in panels.values() for t in p.values()]),
+                frontier={k: _frontier(arms, k) for k in ("vs_b0_emg", "vs_b0")})
+
+
+def evaluate(manifest_criticality_v1, *, b0_emg_shards, b0_b5_shards=None, b0_shards=None, b5_shards=None,
+             arms=None, partition="dev_criticality", allow_sealed_replication=False):
+    criticality.assert_partition_allowed(partition, allow_sealed_replication=allow_sealed_replication)
+    manifest = criticality.load_manifest_criticality_v1(manifest_criticality_v1)
+    if bool(b0_b5_shards) == bool(b0_shards) or (b0_b5_shards and b5_shards):
+        raise ValueError("choose combined or separate B0/B5 shards")
+    groups = [(None, ("B0", "B5"), b0_b5_shards)] if b0_b5_shards else [(None, ("B0",), b0_shards)]
+    if b5_shards:
+        groups.append((None, ("B5",), b5_shards))
+    groups.append((None, ("B0_emg",), b0_emg_shards))
+    for label, paths in (arms or {}).items():
+        if label in ("B0", "B5", "B0_emg") or not re.fullmatch(r"[A-Za-z0-9_.-]+", label):
+            raise ValueError("invalid or reserved arm name")
+        groups.append((label, None, paths))
+    roots, panels, policies, stack, drift = _load_groups(manifest, partition, groups, allow_sealed_replication)
+    strata = {s: _summary(roots, {k: p for k, p in panels.items() if roots[k[0]]["criticality_stratum"] == s},
+                          policies) for s in criticality.STRATA}
+    return dict(benchmark="DEV-Criticality-v1", partition=partition, manifest_sha256=manifest["sha256"],
+                stack=stack, policies=policies, post_emergency_physx_drift_count=len(drift),
+                post_emergency_physx_drift=drift, overall=_summary(roots, panels, policies), strata=strata,
+                family_rule="Highest reactive class across the four mechanisms, separately per regime",
+                winner_rule="Maximize mean E and E_R safety, then R2 rescues, then minimize c_n, c_r, and arm name")
+
+
+def _markdown(report):
+    lines = [f"# DEV-Criticality-v1 · {report['partition']}", "", f"Manifest `{report['manifest_sha256']}`",
+             "", f"Post-emergency E_R drift reconciliations against B0_emg: {report['post_emergency_physx_drift_count']}",
+             "", report["family_rule"] + ".", "", report["winner_rule"] + "."]
+
+    def table(headers, rows):
+        lines.extend(["", "| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)])
+        for row in rows:
+            lines.append("| " + " | ".join(f"{v:.6g}" if isinstance(v, float) else str(v) for v in row) + " |")
+
+    for title, summary in [("Overall", report["overall"]), *report["strata"].items()]:
+        lines.extend(["", f"## {title} · {summary['scenarios']} scenarios in {summary['families']} families"])
+        table(["Regime", "Unit", "R0", "R1", "R2"],
+              ([r, unit, *h[unit].values()] for r, h in summary["headroom"].items()
+               for unit in ("scenarios", "families")))
+        arms = summary["arms"]
+        table(["Arm", "Measured LOS", "Bootstrap", "Censored", "Mean ticks", "Mean seconds", "Ticks after bootstrap"],
+              ([name, d["measured"], d["bootstrap"], d["censored"], d["mean_ticks"], d["mean_seconds"],
+                d["post_bootstrap_mean_ticks"]] for name, a in arms.items() for d in [a["los_delay"]]))
+        table(["Arm", *REGIMES, "c_n", "c_r"],
+              ([name, *[f"{s['safe']}/{s['total']} ({s['rate']:.2%})" for s in a["safety"].values()],
+                a["c_n"], a["c_r"]] for name, a in arms.items()))
+        table(["Arm", "Reference", "Wins", "Losses", "R2 rescues", "R2 families", "H_full", "Primary", "Secondary"],
+              ([name, ref, c["wins"], c["losses"], c["r2_rescues"], c["r2_families"], c["H_full"],
+                c["primary_harms"], c["secondary_harms"]] for name, a in arms.items()
+               for ref in REFERENCES for c in [a["vs_" + ref.lower()]]))
+        fields = ("C_progress", "C_brake", "C_steer", "C_jerk", "C_lateral", "C_completion", "full_horizon_scalar")
+        table(["Arm", "Regime", *fields],
+              ([name, regime, *(v[k] for k in fields)] for name, a in arms.items()
+               for regime, v in a["full_horizon_burden"].items()))
+        for ref, frontier in summary["frontier"].items():
+            lines.extend(["", f"### Frontier {ref} · H_full = 0 and c_r ≤ {EPS_R}"])
+            table(["eps_n", "Arm", "Admissible", "E", "E_R", "R2 rescues", "R2 families", "Winner"],
+                  ([row["eps_n"], name, v["admissible"], v["E"], v["E_R"], v["r2_rescues"],
+                    v["r2_families"], row["winner"] or "—"] for row in frontier for name, v in row["arms"].items()))
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest-criticality-v1", type=Path, required=True)
+    parser.add_argument("--partition", choices=criticality.PARTITIONS, default="dev_criticality")
+    parser.add_argument("--allow-sealed-replication", action="store_true")
+    baseline = parser.add_mutually_exclusive_group(required=True)
+    baseline.add_argument("--b0-b5-shards", type=Path, nargs="+")
+    baseline.add_argument("--b0-shards", type=Path, nargs="+")
+    parser.add_argument("--b5-shards", type=Path, nargs="+")
+    parser.add_argument("--b0-emg-shards", type=Path, nargs="+", required=True)
+    parser.add_argument("--arm", action="append", default=[], metavar="NAME=PATH[,PATH...]")
+    parser.add_argument("--out-json", type=Path)
+    parser.add_argument("--out-md", type=Path)
+    args = parser.parse_args(argv)
+    criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
+    arms = {}
+    for spec in args.arm:
+        label, _, paths = spec.partition("=")
+        if not label or label in arms or not all(paths.split(",")):
+            parser.error("expected a unique --arm NAME=PATH[,PATH...]")
+        arms[label] = [Path(p) for p in paths.split(",")]
+    inputs = [args.manifest_criticality_v1, *(args.b0_b5_shards or args.b0_shards), *(args.b5_shards or ()),
+              *args.b0_emg_shards, *(p for paths in arms.values() for p in paths)]
+    outputs = [p for p in (args.out_json, args.out_md) if p]
+    for path in inputs + outputs:
+        assert_no_forbidden_eval_path(path)
+    if len({p.resolve() for p in inputs + outputs}) != len(inputs + outputs):
+        parser.error("manifest, shards and reports must have distinct paths")
+    if any(p.exists() and any(p.samefile(src) for src in inputs) for p in outputs):
+        parser.error("reports cannot overwrite inputs")
+    report = evaluate(args.manifest_criticality_v1, b0_b5_shards=args.b0_b5_shards, b0_shards=args.b0_shards,
+                      b5_shards=args.b5_shards, b0_emg_shards=args.b0_emg_shards, arms=arms,
+                      partition=args.partition, allow_sealed_replication=args.allow_sealed_replication)
+    result = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
+    for path in outputs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(result + "\n" if path == args.out_json else _markdown(report), encoding="utf-8")
+    if not args.out_json and not args.out_md:
+        print(result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
