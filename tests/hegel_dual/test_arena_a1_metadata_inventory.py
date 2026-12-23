@@ -304,6 +304,285 @@ def test_round40_document_evidence(sources, document, markers, disposition):
     assert row["nominee_disposition"] == disposition
 
 
+def _assert_document(sources, document, markers, disposition, *, ambiguous=False):
+    """Give only the document under test a chance to supply evidence for F1."""
+    raw = document.encode()
+    result = inv.evaluate_metadata_inventory({
+        **sources, "F1.doc1": raw, "F1.doc2": b"Publisher information.",
+    })
+    inv.verify_export_sanitization(result)
+    row = result["nominees"][0]
+    assert row["doc_endpoint_statuses"] == [AMBIGUOUS if ambiguous else "OK", "OK"]
+    assert row["raw_sha256"]["F1.doc1"] == _sha(raw)
+    assert set(row["normative_clause_markers"]) == markers
+    assert row["license_status"] == (RESTRICTED if RIGHTS_MARKER in markers else OPEN)
+    assert row["nominee_disposition"] == disposition
+    assert result["nominees"][1]["nominee_disposition"] == LEAD
+
+
+@pytest.mark.parametrize(("document", "digest", "markers", "disposition", "ambiguous"), [
+    ('Safety must stop. See "No redistribution of station data (1).csv".',
+     "aa46618e80ddb60ad81466e56c78b3850232e3005bea8f85129d2b17b6e9a6d7",
+     {SAFETY_MARKER}, LEAD, False),
+    ("Safety must stop.\n\n- No redistribution as stated in the attached license.tar.gz",
+     "20a6c531c57c6c5921bc0e445fbb564d1e4c432a2568810dd68e644707b9023e",
+     set(), HOLD, True),
+    ('[Read the manual][m]\n\n[m]: /manual\n"Safety must stop."',
+     "9f44cfaecce9adbf80eedac79403e39debe3cda23565b3fad8ca0053710529f7",
+     set(), HOLD, False),
+    ('Safety must stop.\n\n[Read the manual][m]\n\n[m]: /manual\n"No redistribution."',
+     "15ac94f24441b1da20b6622a31b7420d10761041d8ddba820777352f7a54dd80",
+     {SAFETY_MARKER}, LEAD, False),
+    ('[Read the manual][m]\n\n[m]: /manual\n"Safety must stop.',
+     "0a0224310e728f692e27d746d1326bac6ebcf7cf45d42ce9a516d28053a2cd6d",
+     set(), HOLD, True),
+    ("<p>Safety must stop.</p>\n<p>\n    No redistribution.\n</p>",
+     "f86e271f77fc55f1e53cb2a4274878d7b8ee7009c781ec1e1570f9945367e3c9",
+     {SAFETY_MARKER, RIGHTS_MARKER}, BLOCK, False),
+])
+def test_round41_counterexample_bytes(sources, document, digest, markers, disposition, ambiguous):
+    assert _sha(document.encode()) == digest
+    _assert_document(sources, document, markers, disposition, ambiguous=ambiguous)
+
+
+@pytest.mark.parametrize("entry", [
+    "See 'No redistribution of station data (1).tar.gz'.",
+    'See "All rights reserved (1).csv".',
+    'See "No redistribution of station A (1).csv".',
+    'See "No redistribution [copy #2] (1).csv".',
+    'See "No redistribution [copy (2)].csv".',
+    'See "No redistribution (v2) [copy].tar.xz".',
+    'See "docs/No redistribution + @#&~%_- (1).tar.bz2".',
+    r'See "docs\No redistribution (v2).7z".',
+    """The robot's records don't include 'No redistribution (1).csv'.""",
+    """See ('No redistribution (1).csv') and "non-commercial.7z".""",
+    "File: No redistribution of station data (1).csv",
+    "File: No redistribution",
+    "- Filename: No redistribution of station data (1).tar.gz",
+    "Attachment: No redistribution [copy #2] (1).pdf",
+    "See No redistribution of station data.csv.",
+    "Consult No commercial use archive.zip",
+    "Refer to No redistribution of station data.csv",
+    "No redistribution of station data archive.csv",
+    "- docs/non-commercial.csv",
+    "Please read the attached manual.pdf",
+])
+def test_filename_boundaries_preserve_only_visible_safety(sources, entry):
+    _assert_document(sources, "Safety must stop. " + entry, {SAFETY_MARKER}, LEAD)
+
+
+@pytest.mark.parametrize("entry", [
+    'See "Safety must stop (1).csv".',
+    "See 'Safety must stop (1).tar.gz'.",
+    'See "Safety must stop [copy] (v2).pdf".',
+    'See "Configuration (1).csv" and "Revision 2024-01-01 (1).pdf".',
+    "Filename: Safety must stop (1).csv",
+    "Filename: Safety must stop",
+    "Safety must stop.csv",
+])
+def test_filenames_cannot_supply_markers(sources, entry):
+    _assert_document(sources, entry, set(), HOLD)
+
+
+@pytest.mark.parametrize("entry", [
+    '"No redistribution. See manual.pdf"',
+    "'No redistribution! See license.tar.gz'",
+    '"No redistribution; consult terms.txt"',
+    '"No redistribution: see data.csv"',
+    'File: "No redistribution. See manual.pdf"',
+    "- No redistribution. See manual.pdf",
+    "- No redistribution. See license.tar.gz",
+    "- File: manual.pdf may not be redistributed.",
+    '- File: "manual (1).pdf" may not be redistributed.',
+    "Filename: manual (1).pdf may not be redistributed.",
+    "File: manual (1).pdf. No redistribution.",
+])
+def test_prose_separated_from_filenames_retains_rights(sources, entry):
+    _assert_document(sources, entry, {RIGHTS_MARKER}, BLOCK)
+
+
+@pytest.mark.parametrize("entry", [
+    '"No redistribution per license.pdf"',
+    "'No redistribution, see data.csv'",
+    '"No redistribution as stated in license.tar.gz"',
+    '"No redistribution (1.csv"',
+    '"No redistribution 1).csv"',
+    '"No redistribution [copy.csv"',
+    '"No redistribution copy].csv"',
+    '"No redistribution ([copy)].csv"',
+    '"No redistribution [copy(].csv"',
+    "'No redistribution [copy)].csv'",
+    'See "No redistribution (1).csv.',
+    'See "manual.pdf and more text.',
+    'Read manual.pdf "today.',
+    "See 'No redistribution (1).csv",
+    "File: No redistribution (1.csv",
+    "File: No redistribution per license.pdf",
+    "- No redistribution per license.pdf",
+    "- No redistribution governed by policy.pdf",
+    "- No redistribution pursuant to agreement.pdf",
+    "- No redistribution without permission in terms.txt",
+    "- No redistribution in license.pdf",
+    "- No redistribution as stated in the attached license.tar.gz",
+    "No redistribution of station data public archive.csv",
+    "No redistribution the license.pdf",
+    "No redistribution [draft] policy.pdf",
+    "No redistribution [draft](docs) policy.pdf",
+    "No [link] redistribution per license.pdf",
+    "No redistribution __per__ license.pdf",
+    "No **redistribution** per **license.pdf**",
+    "No redistribution (draft) policy.pdf",
+    "No redistribution - license.pdf",
+    "No redistribution -- license.pdf",
+    "No redistribution /docs/ license.pdf",
+    r"No redistribution docs\terms license.pdf",
+    "No redistribution, see data.csv",
+    "No redistribution per\tlicense.pdf",
+    "No redistribution per license.pdf. More text.",
+    "Safety must stop. No redistribution per license.pdf",
+    "Safety must stop. No redistribution as stated in the attached license.tar.gz",
+    "Safety must stop. See No redistribution per license.pdf",
+    "Safety must stop! Consult No redistribution under license.pdf",
+    "Safety must stop? Refer to No redistribution per license.pdf",
+    "Safety must stop; No redistribution per license.pdf",
+    "Safety must stop per manual.pdf",
+    "Users shall consult manual.pdf",
+    "Stop under instructions.pdf",
+    "Configuration as described in settings.pdf",
+    "Revision 2024-01-01 according to records.txt",
+])
+def test_ambiguous_filename_boundaries_hold_the_nominee(sources, entry):
+    _assert_document(sources, entry, set(), HOLD, ambiguous=True)
+
+
+@pytest.mark.parametrize("indent", ["", " ", "  ", "   ", "    ", "\t"])
+@pytest.mark.parametrize(("prefix", "title", "markers", "disposition"), [
+    ("", '"Safety must stop."', set(), HOLD),
+    ("Safety must stop.\n\n", '"No redistribution."', {SAFETY_MARKER}, LEAD),
+])
+def test_reference_title_indentation_never_supplies_evidence(
+        sources, indent, prefix, title, markers, disposition):
+    document = f"{prefix}[Read the manual][m]\n\n[m]: /manual\n{indent}{title}"
+    _assert_document(sources, document, markers, disposition)
+
+
+@pytest.mark.parametrize("definition", [
+    '[m]:\n/manual\n"Safety must stop."',
+    '[m]: </my manual>\n"Safety must stop."',
+    "[m]:\n  </my manual> 'Safety must stop.'",
+    "[m]: /manual\n'Safety must\nstop.'",
+    r"[m]: /manual (Read \(this\) first. Safety must stop.)",
+])
+def test_reference_destination_and_title_end_before_visible_prose(sources, definition):
+    document = f"[Read][m]\n\n{definition}\nNo redistribution."
+    _assert_document(sources, document, {RIGHTS_MARKER}, BLOCK)
+
+
+@pytest.mark.parametrize("reference", [
+    '[m]: /manual\n"Safety must stop.',
+    "[m]: /manual\n'Safety must stop.",
+    "[m]: /manual\n(Safety must stop.",
+    '[m]: /manual\n"First line\n\nNo redistribution."',
+    "[m]: /manual\n(Inner (title) Safety must stop.)",
+    '[m]: /manual\n"Closed" No redistribution.',
+    "[m]:",
+    "[m]:\n  \n/manual",
+    "[m]: </my manual",
+    '[Read](/manual "See ) Safety must stop.)',
+    "[Read](/manual 'No redistribution.)",
+])
+def test_ambiguous_markdown_reference_boundaries(sources, reference):
+    _assert_document(sources, reference, set(), HOLD, ambiguous=True)
+
+
+@pytest.mark.parametrize("inline", [
+    '[Read](/manual "See ) Safety must stop.")',
+    r'[Read](/manual "See \"quoted\" ) Safety must stop.")',
+    r"![Read](/manual 'See \'quoted\' ) Safety must stop.')",
+    '[Read](/manual "See &quot; ) Safety must stop.")',
+    "[Read](/manual 'See &#39; ) Safety must stop.')",
+])
+def test_inline_title_parentheses_cannot_end_a_link(sources, inline):
+    _assert_document(sources, inline, set(), HOLD)
+    _assert_document(sources, inline + " No redistribution.", {RIGHTS_MARKER}, BLOCK)
+
+
+def test_inline_triple_backticks_do_not_open_a_fence(sources):
+    document = "```No redistribution.```\nSafety must stop."
+    _assert_document(sources, document, {SAFETY_MARKER}, LEAD)
+
+
+@pytest.mark.parametrize("html", [
+    "<p>\n\tNo redistribution.\n</p>",
+    "<div>\n    <p>\n        No redistribution.\n    </p>\n</div>",
+    "<p>\n    No redistribut&#105;on.\n</p>",
+    "<!DOCTYPE html><html><body>\n\n    No redistribution.\n</body></html>",
+    "<!doctype html>\n\n    No redistribution.",
+    "<html>\n\n    No redistribution.\n</html>",
+    "<body>\n\n    No redistribution.\n</body>",
+])
+def test_visible_html_indentation_preserves_restrictions(sources, html):
+    _assert_document(sources, html, {RIGHTS_MARKER}, BLOCK)
+
+
+def test_markdown_exclusion_does_not_create_a_blank_source_line(sources):
+    document = "<div>Safety must stop.\n[m]: /manual\n    No redistribution.\n</div>"
+    _assert_document(sources, document, {SAFETY_MARKER, RIGHTS_MARKER}, BLOCK)
+
+
+@pytest.mark.parametrize("html", [
+    "<p>Safety must stop.</p>\n<p>\n    <code>No redistribution.</code>\n</p>",
+    "<p>Safety must stop.</p>\n\n    No redistribution.",
+    "<p>Safety must stop.<p>Publisher.</p>\n\n    No redistribution.",
+    "<ul><li>Safety must stop.<li>Publisher.</ul>\n\n    No redistribution.",
+    "<p>Safety must stop.<nav>Publisher.</nav>\n    No redistribution.",
+    "<p>Safety must stop.<div hidden>Publisher.</div>\n    No redistribution.",
+])
+def test_html_code_and_indentation_after_closed_fragments_are_excluded(sources, html):
+    _assert_document(sources, html, {SAFETY_MARKER}, LEAD)
+
+
+@pytest.mark.parametrize("html", [
+    "<div>\nSafety must stop.\n\n    No redistribution.\n</div>",
+    "<div>Safety must stop.\n\n<span>Index</span>\n    No redistribution.\n</div>",
+    "<p>Safety must stop.\n \t\n\tNo redistribution.</p>",
+    "<?instruction?>Safety must stop.",
+    '<div role="treegrid grid"><span role="row group"></div></span>',
+    '<div role="treegrid grid" />Safety must stop.</div>',
+])
+def test_ambiguous_html_structure_fails_closed(sources, html):
+    _assert_document(sources, html, set(), HOLD, ambiguous=True)
+
+
+@pytest.mark.parametrize("html", [
+    '<div role="treegrid grid"><div role="row group">'
+    '<div role="gridcell cell">Safety must stop.</div></div></div>',
+    '<div role="treegrid grid">\n  <div role="row group">\n'
+    '  <div role="gridcell cell">Safety must stop.</div>\n  </div>\n</div>',
+    '<div role="treegrid grid"><span role="row group">'
+    '<div>Safety must stop.</div></span></div>',
+])
+def test_nested_aria_roles_cannot_supply_safety(sources, html):
+    _assert_document(sources, html, set(), HOLD)
+
+
+@pytest.mark.parametrize("role", [
+    "presentation table", "none\tGRID", "code", "math", "figure", "form", "button",
+    "search", "menu", "menubar", "menuitem", "toolbar", "tablist", "tab", "tooltip",
+    "img", "tree", "treeitem",
+])
+def test_opaque_aria_role_tokens_hide_only_their_contents(sources, role):
+    html = f'<div role="{role}">No redistribution.</div>Safety must stop.'
+    _assert_document(sources, html, {SAFETY_MARKER}, LEAD)
+
+
+@pytest.mark.parametrize("role", ["presentation", "none"])
+def test_neutral_roles_preserve_prose_and_aria_hidden_trims_whitespace(sources, role):
+    html = (f'<div role="{role}">Safety must stop.</div>'
+            '<span aria-hidden=" TRUE ">No redistribution.</span>')
+    _assert_document(sources, html, {SAFETY_MARKER}, LEAD)
+
+
 def test_filename_extensions_cannot_supply_rights_evidence(sources):
     extensions = (
         b"7z xz gz bz2 zip tar tgz tar.gz tar.xz tar.bz2 csv tsv json jsonl pdf md txt rst "

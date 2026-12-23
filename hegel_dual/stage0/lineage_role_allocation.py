@@ -269,6 +269,7 @@ class _Graph:
         self.revision_blocks = defaultdict(set)
         self.clients = defaultdict(set)
         self.components = defaultdict(set)
+        offer_ids = defaultdict(set)
         adjacent = {name: set() for name in rows}
         bad = set()
         owners = {}
@@ -303,6 +304,7 @@ class _Graph:
                     for key in keys:
                         if type(key) is str:
                             index[key].add(placement)
+                            offer_ids[row.name].add(key)
         for edge in roster.dependencies:
             if edge.left not in rows or edge.right not in rows:
                 raise ValueError("unknown dependency endpoint")
@@ -326,6 +328,24 @@ class _Graph:
                 self.history[name].update(rows[current].prior_exposures)
                 self.prior.update(rows[current].prior_exposures)
                 stack.extend(adjacent[current])
+
+        # First use covers every member's declarations, including unused offers
+        # and ancestors that never occupy a block. Excluded rows still supply history.
+        self.class_revisions = {}
+        self.class_members = {}
+        self.class_offer_ids = {}
+        self.class_identifiers = {}
+        for root, members in self.members.items():
+            self.class_revisions[root] = {
+                key for name in members for rev in rows[name].revisions
+                for key in (rev.key, rev.parent) if key is not None
+            }
+            self.class_members[root] = set(members)
+            self.class_offer_ids[root] = {key for name in members for key in offer_ids[name]}
+            self.class_identifiers[root] = (
+                self.class_revisions[root] | self.class_members[root] | self.class_offer_ids[root]
+            )
+
         self.excluded = {self.root[name] for name in bad}
         self.conflicts = {root: set() for root in self.members}
         for left, right in roster.incompatibility_edges:
@@ -455,7 +475,8 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
         yield "K2 results or settings unsealed"
     if role in (Role.K2_FRESH_UTILITY, Role.EVAL) and roster.exposure_prefix_complete is not True:
         yield "exposure prefix incomplete"
-    if role == Role.K2_FRESH_UTILITY and graph.history[root]:
+    if role == Role.K2_FRESH_UTILITY and (
+            graph.history[root] or not graph.prior.isdisjoint(graph.class_identifiers[root])):
         yield "first use lost in closed lineage"
     if (type(block.clients) is not tuple or type(block.revisions) is not tuple
             or type(block.components) is not frozenset):
@@ -468,8 +489,12 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
     if not _ids(block.revisions):
         yield "missing or unbound revision"
         return
-    if (graph.prior.intersection(block.clients) or graph.prior.intersection(block.components)
-            or graph.prior.intersection(block.revisions)):
+    class_exposed = (slot.protected or role == Role.EVAL) and (
+        not graph.prior.isdisjoint(graph.class_revisions[root])
+        or not graph.prior.isdisjoint(graph.class_members[root])
+    )
+    if (class_exposed or graph.prior.intersection(block.clients)
+            or graph.prior.intersection(block.components) or graph.prior.intersection(block.revisions)):
         yield "prior root, support or auxiliary exposure"
     if role == Role.EVAL:
         if (roster.isolated_views is not True or type(block.views) is not tuple

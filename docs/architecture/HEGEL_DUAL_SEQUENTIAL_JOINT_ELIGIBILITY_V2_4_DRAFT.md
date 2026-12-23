@@ -51,7 +51,7 @@ LIVE_LLM_SPEND = ZERO
 | [Joint eligibility v2.3](HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md) | `c807886c41e228f1afa1e0356fb8a5b5470dc7b116b67f4b25cfe0a5eba4dd85` |
 | [A-1 control verification](HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md) | `7a5a8e6a5dd7f71e652728001b7d861297a04f2067624741765b69671f2b5012` |
 | [B v2.3 B1 entry and K2 proof](HEGEL_DUAL_STAGE0_ARENA_B_V2_3_B1_ENTRY_AND_K2_PROOF.md) | `628c32842555d0f7935ede4440cd3ed4c321dc9d9a0bf564cfc67bff5ec3abe6` |
-| [In-memory allocation checker](../../hegel_dual/stage0/lineage_role_allocation.py) | `5fe8d024d7852f00ff97e644853921aa260bd7a35e64a78586dca85361012d62` |
+| [In-memory allocation checker](../../hegel_dual/stage0/lineage_role_allocation.py) | `df00730158e41803dd1a97eb5fb530e86f3b677543ce92aa935ccbce91dfd110` |
 
 ### 1.1 Custody and chronology
 

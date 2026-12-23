@@ -309,10 +309,15 @@ _OPAQUE = frozenset("""
 """.split())
 _OPAQUE_ROLES = frozenset("""
     table row cell grid gridcell rowgroup columnheader rowheader treegrid
-    navigation banner contentinfo complementary
+    navigation banner contentinfo complementary code math figure form button
+    search menu menubar menuitem toolbar tablist tab tooltip img tree treeitem
 """.split())
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 _BLOCKS = frozenset("div section article main p ul ol li dl dd dt br hr h1 h2 h3 h4 h5 h6".split())
+_P_CLOSERS = (_BLOCKS - {"br"}) | frozenset("""
+    address aside blockquote details fieldset figcaption figure footer form header
+    hgroup menu nav pre search table
+""".split())
 _HIDDEN_CLASS = re.compile(
     r"(?:^|[-_\s])(?:badge|examples?|highlight|sidebar|breadcrumb|navigation|toc|footer|"
     r"header|diff|patch|filelist|test-results?|proof|sourcecode|hidden|d-none)(?:$|[-_\s])", re.I)
@@ -320,27 +325,77 @@ _HIDDEN_CLASS = re.compile(
 
 def _excluded_attribute(name, value):
     value = (value or "").casefold()
-    return (name == "hidden" or (name == "aria-hidden" and value == "true")
-            or (name == "role" and value.strip() in _OPAQUE_ROLES)
+    return (name == "hidden" or (name == "aria-hidden" and value.strip() == "true")
+            or (name == "role" and any(token in _OPAQUE_ROLES for token in value.split()))
             or (name == "style" and re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", value))
             or (name in ("id", "class", "role") and _HIDDEN_CLASS.search(value)))
 
 
+def _excluded_tag(tag, attrs):
+    return tag not in _VOID and (tag in _OPAQUE or any(_excluded_attribute(*pair) for pair in attrs))
+
+
 class _Prose(HTMLParser):
     def __init__(self):
-        # Decode references separately so an encoded newline cannot change
-        # the source line numbers used to isolate indented code.
+        # Defer entity decoding until after both source indentation and
+        # inline delimiters have been resolved.
         super().__init__(convert_charrefs=False)
         self.hidden = []
+        self.visible_tags = []
+        self.is_full_html_doc = False
+        self.last_blank_line = 0
         self.parts = []
         self.indented = set()
+        self.blank_lines = set()
+
+    def handle_decl(self, decl):
+        if re.match(r"doctype\s+html\b", decl, re.I):
+            self.is_full_html_doc = True
+
+    def handle_pi(self, data):
+        raise ValueError("unsupported processing instruction")
+
+    @property
+    def html_blank_seen(self):
+        # Closing a nested element restores the enclosing block's start line.
+        return bool(self.visible_tags) and self.visible_tags[-1][1] < self.last_blank_line
+
+    def _close_visible(self, tag, scope=()):
+        """Close through a matching tag without crossing an enclosing list or block."""
+        for index in range(len(self.visible_tags) - 1, -1, -1):
+            current, _ = self.visible_tags[index]
+            if current == tag:
+                del self.visible_tags[index:]
+                return
+            if current in scope:
+                return
 
     def handle_starttag(self, tag, attrs):
-        # Count same-tag descendants even when only the outer tag has a role.
-        if tag not in _VOID and (tag in _OPAQUE or (self.hidden and self.hidden[-1] == tag)
-                                 or any(_excluded_attribute(*pair) for pair in attrs)):
+        if self.hidden:
+            # A same-name descendant can shadow any excluded ancestor.
+            if tag in self.hidden or _excluded_tag(tag, attrs):
+                self.hidden.append(tag)
+            return
+        if tag in ("html", "body"):
+            self.is_full_html_doc = True
+        excluded = _excluded_tag(tag, attrs)
+        number, _ = self.getpos()
+        if not excluded and not self.is_full_html_doc and number in self.indented:
+            if not self.visible_tags:
+                return
+            if self.html_blank_seen:
+                raise ValueError("ambiguous HTML/Markdown indentation")
+        # Even an excluded block implicitly ends a preceding paragraph.
+        if tag in _P_CLOSERS:
+            self._close_visible("p", _P_CLOSERS)
+        if tag == "li":
+            self._close_visible("li", ("ul", "ol", "menu"))
+        if excluded:
             self.hidden.append(tag)
-        if not self.hidden and tag in _BLOCKS:
+            return
+        if tag not in _VOID:
+            self.visible_tags.append((tag, number))
+        if tag in _BLOCKS:
             self.parts.append("\n\n")
             if re.fullmatch("h[1-6]", tag):
                 self.parts.append("#" * int(tag[1]) + " ")
@@ -348,7 +403,7 @@ class _Prose(HTMLParser):
                 self.parts.append("- ")
 
     def handle_startendtag(self, tag, attrs):
-        _require(tag not in _OPAQUE or tag == "svg")
+        _require(tag == "svg" or (tag not in self.hidden and not _excluded_tag(tag, attrs)))
         if not self.hidden and tag == "br":
             self.parts.append("\n\n")
 
@@ -357,24 +412,36 @@ class _Prose(HTMLParser):
             self.hidden.pop()
             if not self.hidden:
                 self.parts.append(" " if tag in ("a", "code", "kbd", "samp", "svg") else "\n\n")
-        elif tag in _OPAQUE:
+        elif tag in self.hidden or tag in _OPAQUE:
             raise ValueError("ambiguous excluded region")
-        elif not self.hidden and tag in _BLOCKS:
-            self.parts.append("\n\n")
+        elif not self.hidden:
+            self._close_visible(tag)
+            if tag in _BLOCKS:
+                self.parts.append("\n\n")
 
     def handle_data(self, data):
-        if not self.hidden:
-            if self.indented:
-                start, _ = self.getpos()
-                data = "\n".join("" if number in self.indented else line
-                                 for number, line in enumerate(data.split("\n"), start))
-            self.parts.append(data)
+        if self.hidden:
+            return
+        if self.indented and not self.is_full_html_doc:
+            lines = data.split("\n")
+            start, _ = self.getpos()
+            for index, line in enumerate(lines):
+                number = start + index
+                if not self.visible_tags:
+                    if number in self.indented:
+                        lines[index] = ""
+                elif number in self.blank_lines:
+                    self.last_blank_line = number
+                elif number in self.indented and line.strip() and self.html_blank_seen:
+                    raise ValueError("ambiguous HTML/Markdown indentation")
+            data = "\n".join(lines)
+        self.parts.append(data)
 
     def handle_charref(self, name):
-        self.handle_data(unescape(f"&#{name};"))
+        self.handle_data(f"&#{name};")
 
     def handle_entityref(self, name):
-        self.handle_data(unescape(f"&{name};"))
+        self.handle_data(f"&{name};")
 
     def parse_comment(self, i, report=True):
         # The whole bounded document is fed once. HTMLParser's EOF recovery
@@ -391,6 +458,12 @@ class _Prose(HTMLParser):
         # tag could make its closing tag end an excluded region too early.
         lines = []
         for line, indented in _markdown_lines(text):
+            if line is None:
+                # A removed Markdown block separates paragraphs but is
+                # distinct from a blank source line inside an HTML fragment.
+                line = ""
+            elif not line.strip():
+                self.blank_lines.add(len(lines) + 1)
             if indented:
                 self.indented.add(len(lines) + 1)
             lines.append(line)
@@ -401,21 +474,44 @@ class _Prose(HTMLParser):
 
 
 _FENCE = re.compile(r"\s*(\x60{3,}|~{3,})(.*)")
-_REFERENCE = re.compile(r" {0,3}\[[^\]]+\]:[ \t]*\S+(?:[ \t]+(.+))?")
+_REFERENCE = re.compile(r" {0,3}\[[^\]]+\]:(.*)")
+_DESTINATION = re.compile(r"(?:<(?:\\.|[^<>\\])*>|[^\s<>]+)(?:[ \t]+(.+))?")
 _TITLE_END = {'"': '"', "'": "'", "(": ")"}
 _INLINE = re.compile(r"\x60+|!\[|\[|\]")
+_LABEL_DELIMITERS = re.compile(r"\[[()\[\]]*\]")
 _EXTENSION = r"\.[a-z0-9][a-z0-9+_-]{0,15}\b"
 _FILENAME = re.compile(_EXTENSION)
 _FILE_END = re.compile(_EXTENSION + r"$")
-_FILE_TARGET = rf"[\w/\\-][\w /\\-]*(?:\.[\w+-]+)*{_EXTENSION}"
-_QUOTED_FILE = re.compile(rf"""(["']){_FILE_TARGET}\1""")
-_FILE_REFERENCE = re.compile(rf"(?<=[.!?;])(\s+(?:see|consult|refer to)\s+){_FILE_TARGET}(?=[.!?;]?$)")
-_FILE_FIELD = re.compile(
-    r"\b(?:file(?:name)?|path|download|attachment)s?\s*:.*?"
-    rf"""(?:{_EXTENSION}["']?(?=[,.!?;]?(?:\s|$))|(?=[.!?;](?:\s|$)|$))""")
-_MIXED_FILE = re.compile(
-    r"""[,:="()–—]|\b(?:(?:may|must|shall|do) not|cannot)\b|"""
-    r"\s(?:-+|/|see|consult|refer to|except|unless|according to|applies to|under|is|are)(?:\s|$)")
+_FILE_REFERENCE = re.compile(r"^(?:see|consult|refer to)\s+")
+_FILE_LABEL = r"\b(?:file(?:name)?|path|download|attachment)s?\s*:\s*"
+_FILE_FIELD = re.compile(rf"""{_FILE_LABEL}([^:]*?{_EXTENSION}(?=,?(?:\s|$))|[^:"']+$)""")
+_FILE_CHARS = re.compile(r"[\w\s()\[\]+@#&~%./\\'-]+")
+_PROSE_PUNCTUATION = re.compile(r"""[,:;="'()\[\]–—/\\]|--|(?<!\S)-(?!\S)""")
+_FILE_CONNECTORS = frozenset("""
+    as at by for from in into on onto per to under upon via with within without about
+    above across after against along among around before behind below beneath beside
+    between beyond concerning despite during except inside near outside over past
+    regarding since through throughout toward towards until unless while when where
+    whether because although though if than and or nor but yet so
+    is are was were be been being am has have had do does did may shall can cannot
+    could should would will not only see consult refer read check view open follow
+    apply applies applied state states stated specify specifies specified describe
+    describes described define defines defined list lists listed attach attaches
+    attached contain contains contained detail details detailed outline outlines
+    outlined govern governs governed find found show shown give given set include
+    includes included including exclude excludes excluded excluding require requires
+    required prohibit prohibits prohibited forbid forbids forbidden restrict restricts
+    restricted permit permits permitted allow allows allowed authorize authorizes
+    authorized redistribute redistributed distribute distributed copy copied modify
+    modified pursuant subject according enclosed referenced linked herein therein
+    hereof thereof hereunder here there
+""".split())
+# A determiner can belong to a delimited title ("All rights reserved").
+# Without a delimiter, it is additional evidence of prose.
+_PROSE_CUES = _FILE_CONNECTORS | frozenset("""
+    a an the this that these those such its our your their my any all each every some
+""".split())
+_CLAUSE_BREAK = r"[!?;]|\.(?=\s|$)"
 _BULLET = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 _HEADING = re.compile(r"^(#{1,6})\s+")
 
@@ -426,7 +522,8 @@ def _skip_reference_title(title, lines):
     _require(end)
     part = title[1:]
     while True:
-        for match in re.finditer(r"""\\.|["')]""", part):
+        for match in re.finditer(r"""\\.|["'()]""", part):
+            _require(end != ")" or match[0] != "(")
             if match[0] == end:
                 _require(not part[match.end():].strip())
                 return
@@ -452,7 +549,7 @@ def _markdown_lines(text):
         indent = len(line) - len(content)
         if after_reference:
             after_reference = False
-            if indent and content[:1] in _TITLE_END:
+            if content[:1] in _TITLE_END:
                 _skip_reference_title(content, lines)
                 continue
 
@@ -464,15 +561,19 @@ def _markdown_lines(text):
             continue
         if bullet := _BULLET.match(content):
             list_indent = indent + bullet.end()
-        if match := _FENCE.fullmatch(line):
+        match = _FENCE.fullmatch(line)
+        if match and (match[1][0] == "~" or "\x60" not in match[2]):
             fence = match[1]
-            yield "", False
-        elif definition := _REFERENCE.fullmatch(line.rstrip()):
-            if definition[1]:
-                _skip_reference_title(definition[1], lines)
+            yield None, False
+        elif definition := _REFERENCE.fullmatch(line):
+            target = definition[1].strip() or next(lines, "").strip()
+            destination = _DESTINATION.fullmatch(target)
+            _require(destination)
+            if destination[1]:
+                _skip_reference_title(destination[1], lines)
             else:
                 after_reference = True
-            yield "", False
+            yield None, False
         else:
             yield line, False
     _require(fence is None)
@@ -480,12 +581,19 @@ def _markdown_lines(text):
 
 def _balanced_end(text, start, left, right):
     depth = 1
+    quote = None
     i = start
     while i < len(text):
         char = text[i]
         i += 1
         if char == "\\":
             i += 1
+        elif quote:
+            if char == quote:
+                quote = None
+        elif left == "(" and char in "\"'" and text[i - 2].isspace():
+            # Parentheses in a quoted link title belong to the title.
+            quote = char
         elif char == left:
             depth += 1
         elif char == right:
@@ -510,6 +618,10 @@ def _without_inline(text):
             _require(text[pos:pos + 1] != "\x60")
         else:
             pos = _balanced_end(text, match.end(), "[", "]")
+            # Preserve only delimiter structure for the filename checks.
+            # In particular, a label may be a copy suffix inside a quote.
+            yield re.sub(r"[^\[\]()]", "", text[match.start():pos])
+            yield " "
             if text[pos:pos + 1] == "(":
                 pos = _balanced_end(text, pos + 1, "(", ")")
             else:
@@ -553,27 +665,87 @@ def _has_date(clause):
     return False
 
 
-def _without_files(line):
-    """Exclude standalone entries and keep sentence boundaries around inline paths."""
-    line = _FILE_FIELD.sub("", line).strip()
-    line = _QUOTED_FILE.sub(" ", line)
-    line = _FILE_REFERENCE.sub(r"\1", line)
-    if _FILE_END.search(line) and not re.search(r"[.!?;]\s", line):
-        # A bare entry can include spaces. A weak separator or prose cue
-        # leaves the start of an unquoted filename uncertain.
-        prefix = line.rpartition(" ")[0]
-        _require(not _MIXED_FILE.search(prefix))
-        return ""
+def _check_delimited_file(name):
+    """Validate a quoted or labeled name, including nested copy/version suffixes."""
+    _require(_FILE_CHARS.fullmatch(name))
+    stack = []
+    closing = {"(": ")", "[": "]"}
+    tail = name.rfind(" ") + 1
+    for match in re.finditer(r"[\[\]()]|\w+", name):
+        token = match[0]
+        if token in closing:
+            stack.append(closing[token])
+        elif token in (")", "]"):
+            _require(stack and stack.pop() == token)
+        elif not stack and match.start() < tail and token in _FILE_CONNECTORS:
+            raise ValueError("ambiguous mixed prose and filename")
+    _require(not stack)
+    return " "
 
+
+def _strip_quoted_files(line):
+    """Isolate complete quoted filenames without treating contractions as quotes."""
+    if not _FILENAME.search(line):
+        return line
+    parts = []
+    pos = 0
+    quote = None
+    for match in re.finditer(r"""["']""", line):
+        i = match.start()
+        if quote is None:
+            if match[0] == "'" and i and not (line[i - 1].isspace() or line[i - 1] in "([{"):
+                continue
+            quote = match[0]
+            start = i
+        elif match[0] == quote:
+            if quote == "'" and line[i - 1].isalnum() and line[i + 1:i + 2].isalnum():
+                continue
+            name = line[start + 1:i].strip()
+            if _FILE_END.search(name) and not re.search(r"\.\s|[!?;:]", name):
+                # Consume a direct label too, so it cannot absorb later prose.
+                parts.append(re.sub(_FILE_LABEL + "$", "", line[pos:start]))
+                parts.append(_check_delimited_file(name))
+                pos = i + 1
+            quote = None
+    _require(quote is None)
+    parts.append(line[pos:])
+    return "".join(parts)
+
+
+def _file_segment(segment):
+    """Only discard a whole multi-word entry when its prefix can be a bare name."""
+    segment = _FILE_FIELD.sub(lambda match: _check_delimited_file(match[1].strip()), segment)
+    segment = " ".join(segment.split())
+    if _FILE_END.search(segment):
+        target = _FILE_REFERENCE.sub("", segment)
+        prefix = target.rpartition(" ")[0]
+        if not prefix:
+            return ""
+        if (len(target.split()) <= 6 and not _PROSE_PUNCTUATION.search(prefix)
+                and _PROSE_CUES.isdisjoint(re.findall(r"\w+", prefix))):
+            return ""
+        prose = " ".join(_LABEL_DELIMITERS.sub(" ", prefix).split())
+        if any(pattern.search(prose) for pattern in (_RIGHTS, _MODAL, _SAFETY, _SCOPE, _REVISION)):
+            raise ValueError("ambiguous mixed prose and filename")
+
+    # Neutral prose or a non-terminal filename. Strip only individual file
+    # tokens and paths, leaving ordinary text and slash-separated dates intact.
     words = []
-    for word in line.split():
+    for word in _LABEL_DELIMITERS.sub(" ", segment).split():
         path = ("/" in word or "\\" in word) and not _DATE.fullmatch(word.strip(".,;!?()"))
-        if _FILENAME.search(word) or path or word.startswith("www."):
-            if word[-1] in ".!?;":
-                words.append(word[-1])
-        else:
+        if not (_FILENAME.search(word) or path or word.startswith("www.")):
             words.append(word)
     return " ".join(words)
+
+
+def _without_files(line):
+    """Check each candidate independently and keep boundaries between clauses."""
+    line = line.replace("**", "").replace("__", "")
+    line = _strip_quoted_files(" ".join(line.split()))
+    parts = re.split(f"({_CLAUSE_BREAK})", line)
+    for i in range(0, len(parts), 2):
+        parts[i] = _file_segment(parts[i])
+    return " ".join(parts).strip()
 
 
 def _clauses(visible):
@@ -594,17 +766,17 @@ def _clauses(visible):
             _require(not line.startswith(("@@ ", "+++ ", "--- ", "diff --git ")))
             line = _without_files(line[bullet.end():] if bullet else line)
         if paragraph and (not line or heading or bullet):
-            yield from re.split(r"[!?;]|[.](?=\s|$)", " ".join(paragraph))
+            yield from re.split(_CLAUSE_BREAK, " ".join(paragraph))
             paragraph.clear()
         if line:
-            paragraph.append(line.replace("**", "").replace("__", ""))
+            paragraph.append(line)
 
 
 def _documentation(raw):
     """Classify only isolated clauses. No text, titles or snippets survive."""
     _require(not raw.lstrip().startswith((b"{", b'["', b"[{")))
     text = _Prose().extract(raw.decode("utf-8-sig"))
-    visible = "".join(_without_inline(text))
+    visible = unescape("".join(_without_inline(text)))
     # Refuse residual markup and structured payloads mislabeled as prose.
     _require(not re.search(r'<[!?/a-zA-Z]|-->|{\s*"', visible))
     markers = set()

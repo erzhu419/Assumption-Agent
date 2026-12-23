@@ -418,6 +418,118 @@ def test_prior_exposure_of_an_occupied_revision_is_global():
     assert check_capacity_feasibility(bad, spec).feasible is False
 
 
+_FIRST_USE_LOST = "first use lost in closed lineage"
+_PRIOR_EXPOSURE = "prior root, support or auxiliary exposure"
+
+
+def _record_exposure(roster, source, key):
+    history = frozenset({key})
+    if source == "W1":
+        return _update(roster, source, prior_exposures=history)
+    revisions = (Revision("X/old", 1, None), Revision("X/new", 2, "X/old"))
+    spare = Lineage("X", revisions[:1] if source == "invalid" else revisions, (),
+                    rejected=source == "rejected", quarantined=source == "quarantined",
+                    prior_exposures=history)
+    return replace(roster, lineages=roster.lineages + (spare,))
+
+
+def _assert_exposure_rejected(roster, assignment, spec, slot, *messages):
+    name = next(p.lineage for p in assignment if p.slot == slot)
+    audit = verify_allocation(roster, assignment, spec)
+    assert not audit.valid
+    assert set(audit.violations) == {f"{slot} {name}: {message}" for message in messages}
+    report = check_capacity_feasibility(roster, spec)
+    assert not report.feasible and report.assignment is report.audit is None
+    assert report.certificate.kind == "HALL_CLASS_DEFICIT"
+    assert report.certificate.slots == (slot,)
+    assert report.certificate.candidate_classes == ()
+    assert report.certificate.maximum_independent_candidates == 0
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("source", ["W1", "rejected", "quarantined", "invalid"])
+@pytest.mark.parametrize("suffix", ["/ancestor", ""], ids=["ancestor", "name"])
+def test_r41_p0_01_global_k2_ancestor_or_name_exposure(mode, index, source, suffix):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.K2_FRESH_UTILITY, index)
+    bad = _record_exposure(roster, source, f"U{index}{suffix}")
+    _assert_exposure_rejected(bad, assignment, spec, slot, _FIRST_USE_LOST, _PRIOR_EXPOSURE)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("key", ["UtilityAlias", "UtilityAlias/ancestor"])
+def test_global_exposure_of_merged_k2_alias_or_its_ancestor(mode, index, key):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.K2_FRESH_UTILITY, index)
+    # This member sorts after the selected row and offers no blocks of its own.
+    alias = Lineage("UtilityAlias", (Revision("UtilityAlias/ancestor", 0, None),
+                                     Revision("UtilityAlias/new", 1, "UtilityAlias/ancestor")), ())
+    merged = replace(roster, lineages=roster.lineages + (alias,),
+                     dependencies=(DependencyEdge(f"U{index}", alias.name, "alias"),))
+    assert verify_allocation(merged, assignment, spec).valid
+    bad = _record_exposure(merged, "W1", key)
+    _assert_exposure_rejected(bad, assignment, spec, slot, _FIRST_USE_LOST, _PRIOR_EXPOSURE)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("owner", ["selected", "alias"])
+@pytest.mark.parametrize("field", ["clients", "components", "revisions"])
+def test_global_exposure_of_unselected_k2_class_offer(mode, index, owner, field):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    name = f"U{index}"
+    slot = Slot(Role.K2_FRESH_UTILITY, index)
+    unused = Slot(Role.CAL, 1)
+    if owner == "selected":
+        row = allocation._invented_lineage(name, (slot, unused), spec)
+        roster = _update(roster, name, revisions=row.revisions, blocks=row.blocks)
+    else:
+        row = allocation._invented_lineage("Alias", (unused,), spec)
+        roster = replace(roster, lineages=roster.lineages + (row,),
+                         dependencies=(DependencyEdge(name, row.name, "alias"),))
+    offer = next(block for block in row.blocks if block.slot == unused)
+    key = next(iter(getattr(offer, field)))
+    assert verify_allocation(roster, assignment, spec).valid
+    bad = _record_exposure(roster, "W1", key)
+    messages = (_FIRST_USE_LOST, _PRIOR_EXPOSURE) if field == "revisions" else (_FIRST_USE_LOST,)
+    _assert_exposure_rejected(bad, assignment, spec, slot, *messages)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("source", ["W1", "rejected"])
+@pytest.mark.parametrize("name,role", [("F1", Role.EVAL), ("T1", Role.TRANSITION_NEUTRAL_RESERVE)])
+@pytest.mark.parametrize("target", ["ancestor", "name", "revision"])
+def test_global_exposure_of_eval_or_other_protected_class(mode, source, name, role, target):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(role, 1)
+    first, *rest = _row(roster, name).revisions
+    ancestor = Revision(f"{name}/ancestor", 0, None)
+    roster = _update(roster, name, revisions=(ancestor, replace(first, parent=ancestor.key), *rest))
+    assert verify_allocation(roster, assignment, spec).valid
+    key = {"ancestor": ancestor.key, "name": name, "revision": _block(roster, slot).revisions[0]}[target]
+    bad = _record_exposure(roster, source, key)
+    _assert_exposure_rejected(bad, assignment, spec, slot, _PRIOR_EXPOSURE)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("source", ["W1", "rejected", "quarantined", "invalid"])
+def test_unrelated_global_exposure_preserves_the_witness(mode, source):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    clean = _record_exposure(roster, source, "unrelated-historical-key")
+    audit = verify_allocation(clean, assignment, spec)
+    assert audit.valid
+    report = check_capacity_feasibility(clean, spec)
+    assert report.feasible and report.audit == audit and report.certificate is None
+    assert report.excluded_classes == (() if source == "W1" else ("X",))
+
+
 def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer():
     spec = AllocationSpec(mode=CROSS)
     roster, assignment = hypothetical_sizing_witness(spec)
@@ -603,7 +715,7 @@ def test_append_only_authority_and_checker_binding():
                    architecture / "HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md",
                    architecture / "HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md"):
         assert sha256(source.read_bytes()).hexdigest() in amendment
-    # The harmonized amendment pins the repaired Round-40 checker digest.
-    repaired = "5fe8d024d7852f00ff97e644853921aa260bd7a35e64a78586dca85361012d62"
+    # The harmonized amendment must pin the repaired Round-41 checker digest.
+    repaired = "df00730158e41803dd1a97eb5fb530e86f3b677543ce92aa935ccbce91dfd110"
     assert f"(../../hegel_dual/stage0/lineage_role_allocation.py) | `{repaired}` |" in amendment
     assert sha256(Path(allocation.__file__).read_bytes()).hexdigest() == repaired

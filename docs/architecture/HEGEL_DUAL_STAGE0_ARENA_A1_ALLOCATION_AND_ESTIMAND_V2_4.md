@@ -11,7 +11,7 @@ This proposal repairs the paper allocation for `R39-P1-02`. It proves conditiona
 | [Turn 16 §§2, 4–6](../../workflow/05_handoff/attachments_turn16_cycle35/Hegel_Dual_T16_Independent_Ruling.md) | `4c8f09032357250d4932882afb1b617a9e7d0c42a36c04f87ffbdf9a9d204829` |
 | [A-1 control verification](HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md), especially §§2–5 | `7a5a8e6a5dd7f71e652728001b7d861297a04f2067624741765b69671f2b5012` |
 | [Sequential Joint Eligibility Record v2.3](HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md), abbreviated SJER | `c807886c41e228f1afa1e0356fb8a5b5470dc7b116b67f4b25cfe0a5eba4dd85` |
-| [In-memory allocation checker](../../hegel_dual/stage0/lineage_role_allocation.py) | `5fe8d024d7852f00ff97e644853921aa260bd7a35e64a78586dca85361012d62` |
+| [In-memory allocation checker](../../hegel_dual/stage0/lineage_role_allocation.py) | `df00730158e41803dd1a97eb5fb530e86f3b677543ce92aa935ccbce91dfd110` |
 
 The following block preserves the Turn 16 disposition verbatim. The limited metadata permission belongs to its own custody process. This track makes no contact with any source.
 
