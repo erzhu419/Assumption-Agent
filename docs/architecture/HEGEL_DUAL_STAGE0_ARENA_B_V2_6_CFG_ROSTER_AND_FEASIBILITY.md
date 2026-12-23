@@ -152,7 +152,7 @@ Use $K=24,27,29$ for $G=8,11,13$ respectively. The table uses rational inputs, s
 | 0.80 | 82.539531% | 68.127742% | 36.019103% | 12.973758% | 9.309309% | 0.866632% |
 | 0.75 | 59.351165% | 35.225608% | 15.300310% | 2.340995% | 2.516147% | 0.063310% |
 
-**Three losses per arena are the limit at G = 13.** At $q=0.90$ the chances are **60.0% per arena and 36.0% across both**. At $q=0.85$ they fall to **27.2% per arena and 7.4% across both**. The preliminary 23.8% and 5.7% figures are inconsistent with the specified tail. Summing zero through three losses at loss probability 0.15 gives $0.2720870772$ per arena before squaring.
+**Three losses per arena are the limit at G = 13.** At $q=0.90$ the chances are **60.0% per arena and 36.0% across both**. At $q=0.85$ they fall to **27.2% per arena and 7.4% across both**. Summing zero through three losses at loss probability 0.15 gives $0.2720870772$ per arena before squaring.
 
 These counts precede simultaneous chronological and role matching, scarcity of native incompatible requests and per-asset grant gaps. The [historical A-1 diagnostic, §3](../../workflow/05_handoff/29_turn17_cycle36_dossier.md) recorded **0/8 immediate clearances and 4/8 single-SPDX** results. All eight HOLDs remain sealed without retry. A single SPDX identifier cannot clear individual assets. This small, differently screened frame supplies no estimate of $q$ for either new roster.
 

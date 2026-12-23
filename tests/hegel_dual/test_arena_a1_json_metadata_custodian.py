@@ -11,13 +11,19 @@ Turn 18 §6.2 supersedes the following v2 expectations.
 * Advertised empty pages and publication before creation require a local HOLD.
   Valid cutoff controls therefore keep publication at or after creation.
 * Signed scope, policy and checkout now bind both rulings under schema v3.
+
+Round 46 fixtures pair private repositories with a matching visibility. The
+offline clock advances with dispatch pacing, including for clean controls.
+Signed finishes must stay inside both the wall budget and authorization.
 """
 
 import ast
 from dataclasses import FrozenInstanceError
+from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
 import json
+from math import ceil
 import os
 from pathlib import Path
 import signal
@@ -214,6 +220,47 @@ def test_nonfork_allows_absent_or_null_parent():
     assert projected["parent_repo_id_sha256"] is projected["parent_repo_slug_sha256"] is None
 
 
+MIN_REPO = {
+    "id": 1, "full_name": "a/b", "private": False, "visibility": "public", "fork": False,
+    "created_at": "2020-02-29T12:00:00Z", "default_branch": "a", "archived": False, "disabled": False,
+}
+MIN_RELEASE = {
+    "id": 1, "published_at": None, "draft": True, "prerelease": True,
+    "tag_name": "x", "target_commitish": "y",
+}
+
+
+@pytest.mark.parametrize("kind,payload", [
+    ("license", {}), ("license", {"license": {"spdx_id": "MIT"}}),
+    ("repo", MIN_REPO),
+    ("repo", MIN_REPO | {"private": True, "visibility": "PRIVATE", "archived": True, "disabled": True}),
+    ("repo", MIN_REPO | {"license": {"spdx_id": "BSD-3-Clause"}}),
+    ("repo", MIN_REPO | {"fork": True, "parent": {"id": 2, "full_name": "c/d"}}),
+    ("repo", MIN_REPO | {"private": True, "visibility": "private", "license": {"spdx_id": "MIT"},
+                         "fork": True, "parent": {"id": 2, "full_name": "c/d"}}),
+    ("releases", []), ("releases", [MIN_RELEASE]),
+    ("releases", [MIN_RELEASE, MIN_RELEASE | {
+        "id": 2**63 - 1, "published_at": "2024-01-01T00:00:00Z", "draft": False,
+        "prerelease": False, "tag_name": "z",
+    }]),
+])
+def test_minimum_wire_size_is_attained_by_compact_json(kind, payload):
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    projection = c._project_json(kind, raw)
+    assert c._min_valid_json_bytes(kind, projection) == len(raw)
+
+
+@pytest.mark.parametrize("kind,payload", [
+    ("license", {"license": {"spdx_id": "custom"}}),
+    ("repo", MIN_REPO | {"private": True, "visibility": "internal"}),
+    ("repo", repo(2**63 - 1) | {"default_branch": "release/α"}),
+    ("releases", [release() | {"tag_name": "α", "target_commitish": "💡"}]),
+])
+def test_wire_bound_allows_longer_or_discarded_fields(kind, payload):
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert c._min_valid_json_bytes(kind, c._project_json(kind, raw)) < len(raw)
+
+
 @pytest.mark.parametrize("patch", [
     {"fork": True, "parent": {"id": False}}, {"fork": True, "parent": {}},
     {"fork": True, "parent": {"full_name": "other/parent"}},
@@ -229,6 +276,22 @@ def test_nonfork_allows_absent_or_null_parent():
 def test_repo_ambiguities(patch):
     with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
         project("repo", repo() | patch)
+
+
+@pytest.mark.parametrize("branch", [
+    "a b", "a\tb", "a\u00a0b", "a\u2003b", "x..y", "x@{y", "/main", "main/", "x//y",
+    ".main", "main.", "a/.b", "a.lock", "a.lock/b", "-main", "@", "HEAD", "x" * 256,
+    *("a" + char + "b" for char in "~^:?*[\\"),
+    *("a" + chr(code) + "b" for code in (*range(32), 127)),
+])
+def test_invalid_branch_never_projects_to_present(branch):
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        project("repo", repo() | {"default_branch": branch})
+
+
+@pytest.mark.parametrize("branch", ["a", "release/v1.2", "feature/α", "x" * 255])
+def test_valid_branch_projects_to_presence_only(branch):
+    assert project("repo", repo() | {"default_branch": branch}) == project("repo", repo())
 
 
 @pytest.mark.parametrize("patch", [
@@ -355,9 +418,23 @@ def test_envelope_isolation_and_counterexample_invariance(monkeypatch, kind):
         assert observe(fields) == baseline
 
 
+def paced_clock(monkeypatch, start):
+    """Advance both clocks without sleeping. Round fractional dispatch times up for UTC."""
+    origin = c._timestamp(start)
+    elapsed = 0.0
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    monkeypatch.setattr(c.time, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(c.time, "sleep", advance)
+    monkeypatch.setattr(c, "_utc_clock", lambda: origin + timedelta(seconds=ceil(elapsed)))
+
+
 @pytest.fixture
 def no_delay(monkeypatch):
-    monkeypatch.setattr(c, "_MIN_INTERVAL", 0.0)
+    paced_clock(monkeypatch, NOW)
 
 
 class FakeResponse(BytesIO):
@@ -440,6 +517,10 @@ def assert_terminal(summary, visited, cause=None, endpoint=None):
     assert summary["pass_complete"] is (not halted)
     assert summary["pass_clearance_awarded"] is summary["usable_capacity_conclusion"] is False
     assert summary["zero_clearance_enforced"] is True
+    assert all(type(row["quarantined"]) is bool for row in summary["nominees"])
+    assert summary["quarantined_slots"] == sorted(
+        row["slot"] for row in summary["nominees"] if row["quarantined"]
+    )
     for row in summary["nominees"][visited:]:
         assert row["disposition"] == row["identity_status"] == "SKIPPED_AFTER_GLOBAL_STOP"
         assert row["endpoint_statuses"] == {}
@@ -894,7 +975,7 @@ class OfflineRun:
 
 
 @pytest.fixture
-def offline_directory(tmp_path, monkeypatch):
+def offline_directory(tmp_path, monkeypatch, no_delay):
     def reject_opener():
         pytest.fail("Pre-access checks must complete before constructing an opener")
 
@@ -903,8 +984,6 @@ def offline_directory(tmp_path, monkeypatch):
 
     monkeypatch.setattr(c, "_build_opener", reject_opener)
     monkeypatch.setattr(c, "_verify_checkout", checkout)
-    monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp(NOW))
-    monkeypatch.setattr(c.time, "sleep", lambda seconds: None)
     return tmp_path
 
 
@@ -930,12 +1009,19 @@ def verify_resigned(run, body):
     return raw
 
 
+def paced_finish(start, total_requests):
+    duration = timedelta(seconds=ceil(c._min_dispatch_seconds(total_requests)))
+    return c._utc_text(c._timestamp(start) + duration)
+
+
 def run_against_control(run, monkeypatch, callback):
-    """Compare signed observations with the same roster, commitments, directory and clock."""
+    """Compare signed observations with the same roster, commitments, directory and start."""
     raw, _ = run.success(monkeypatch, callback)
     receipt = json.loads(raw)
     clean, _ = collect(payload=run.roster.payload())
     body = {k: v for k, v in receipt.items() if k not in ("signature_hex", "body_sha256")}
+    # A shortened or halted pass cannot supply the finish time for a full control.
+    body["finished_at_utc"] = paced_finish(body["started_at_utc"], clean["total_requests"])
     control = c._seal(body | clean, run.operator)
     c.verify_export_sanitization(control, roster=run.roster)
     assert control["nominees"][0]["disposition"] == c._REVIEW
@@ -972,12 +1058,29 @@ def test_signed_unbound_slug_collision_preempts_both_slots(unbound, monkeypatch,
 
 
 @pytest.mark.parametrize("patch", [
-    {"private": True}, {"visibility": "private"}, {"visibility": "internal"},
-    {"visibility": "nonpublic"}, {"visibility": ""}, {"visibility": "SECRET_BODY"},
+    {"private": True, "visibility": "public"}, {"private": False, "visibility": "private"},
+    {"visibility": ""}, {"visibility": "???"}, {"default_branch": " "}, {"default_branch": "\u0000"},
+    {"visibility": "internal"}, {"visibility": " public"}, {"visibility": "public "},
+    {"visibility": "publİc"}, {"private": True, "visibility": "prıvate"},
+    {"visibility": "nonpublic"}, {"visibility": "SECRET_BODY"},
 ])
-def test_signed_nonpublic_repo_stops_before_continuation(unbound, monkeypatch, patch):
+def test_malformed_repo_stops_signed_pass_at_first_attempt(unbound, monkeypatch, patch):
+    data = repo() | patch
+    with pytest.raises(ValueError, match="PROJECTION_AMBIGUOUS"):
+        project("repo", data)
+    raw, _ = unbound.success(monkeypatch, lambda url: FakeResponse(url, data))
+    receipt = json.loads(raw)
+    assert_first_repo_stop(receipt, unbound.opener.urls)
+    assert receipt["terminal_record"]["skipped_nominee_count"] == 23
+    assert receipt["quarantined_slots"] == []
+
+
+@pytest.mark.parametrize("visibility", ["private", "internal", "PrIvAtE", "INTERNAL"])
+def test_signed_nonpublic_repo_advances_without_followups(unbound, monkeypatch, visibility):
     def respond(url):
-        return FakeResponse(url, repo() | patch) if url == REPO_URLS[0] else good_response(url)
+        if url == REPO_URLS[0]:
+            return FakeResponse(url, repo() | {"private": True, "visibility": visibility})
+        return good_response(url)
 
     receipt = run_against_control(unbound, monkeypatch, respond)
     assert_terminal(receipt, 24)
@@ -987,8 +1090,27 @@ def test_signed_nonpublic_repo_stops_before_continuation(unbound, monkeypatch, p
     assert requests_for(unbound, 0) == [REPO_URLS[0]]
     assert receipt["total_requests"] == 70 and receipt["failed_requests"] == 1
     projection = receipt["observed_access_log"][0]["projection"]
-    assert projection["private"] is patch.get("private", False)
-    assert projection["visibility"] == ("nonpublic" if "visibility" in patch else "public")
+    assert projection["private"] is True and projection["visibility"] == "nonpublic"
+    assert first["repo_id_sha256"] == projection["repo_id_sha256"]
+    assert unbound.opener.urls[1] == REPO_URLS[1] and receipt["quarantined_slots"] == []
+
+
+@pytest.mark.parametrize("change", [{"private": False}, {"visibility": "public"}])
+def test_resigned_contradictory_nonpublic_projection_is_invalid(unbound, monkeypatch, change):
+    def respond(url):
+        if url == REPO_URLS[0]:
+            return FakeResponse(url, repo() | {"private": True, "visibility": "private"})
+        return good_response(url)
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    log = receipt["observed_access_log"]
+    assert log[0]["status"] == "NONPUBLIC_REPOSITORY"
+    log[0]["projection"].update(change)
+    with pytest.raises(ValueError):
+        c._replay(receipt["frame"], log, receipt["stop_reason"], c._timestamp(NOW))
+    forbid_replay(monkeypatch)
+    assert_tampering_rejected(unbound, receipt)
 
 
 def test_case_insensitive_public_scope_does_not_allow_missing_flags(no_delay):
@@ -1085,6 +1207,39 @@ def test_empty_second_page_after_full_first(advertised, last, no_delay):
     assert first["snapshot_anomalies"] == (["ADVERTISED_NEXT_EMPTY_PAGE"] if advertised else [])
     assert first["disposition"] == (c._HOLD if advertised else c._REVIEW)
     assert second["disposition"] == c._REVIEW and second["snapshot_anomalies"] == []
+
+
+@pytest.mark.parametrize("last,empty_page", [(2, 2), (3, 2), (3, 3), (1, 2)])
+def test_signed_empty_page_covered_only_by_earlier_last(offline_directory, monkeypatch, last, empty_page):
+    run = OfflineRun(offline_directory, roster_payload() | {
+        "releases_per_page": 2, "max_release_pages": empty_page,
+    })
+
+    def respond(url):
+        if url == PAGE_URL + "1":
+            return FakeResponse(url, [release(), release(2)], headers={"Link": link(last, "last")})
+        if url == PAGE_URL + str(empty_page):
+            return FakeResponse(url, [])
+        if url == PAGE_URL + "2":
+            return FakeResponse(url, [release(3), release(4)])  # No Link on this middle page.
+        return good_response(url)
+
+    raw, _ = run.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert_terminal(receipt, 24)
+    assert receipt["total_requests"] == 72 + empty_page - 1
+    first, second = receipt["nominees"][:2]
+    assert first["endpoint_statuses"][f"N01.releases.p{empty_page}"] == "OK"
+    assert first["release_count_observed"] == 2 * (empty_page - 1)
+    assert second["disposition"] == c._REVIEW and second["snapshot_anomalies"] == []
+    if empty_page > last:
+        assert first["snapshot_anomalies"] == [] and first["disposition"] == c._REVIEW
+    else:
+        assert first["snapshot_anomalies"] == ["ADVERTISED_LAST_EMPTY_PAGE"]
+        assert first["disposition"] == c._HOLD
+        first.update(snapshot_anomalies=[], disposition=c._REVIEW)
+        forbid_replay(monkeypatch)
+        assert_tampering_rejected(run, receipt)
 
 
 @pytest.mark.parametrize("second", ["empty", "failed", "capped"])
@@ -1239,12 +1394,18 @@ def test_invalid_second_page_relations(header, no_delay):
 
 
 ONE_SECOND_LATER = "2026-12-23T12:00:01Z"
+AFTER_FIRST_RELEASE = "2026-12-23T12:00:02Z"
 FUTURE = "2099-01-01T00:00:00Z"
 
 
-@pytest.mark.parametrize("future", [ONE_SECOND_LATER, FUTURE])
+@pytest.mark.parametrize("near_future", [True, False])
 @pytest.mark.parametrize("field", ["created_at", "published_at"])
-def test_signed_future_metadata_is_held(unbound, monkeypatch, field, future):
+def test_signed_future_metadata_is_held(unbound, monkeypatch, field, near_future):
+    # The repository is observed at start, and the first release one second later.
+    future = ONE_SECOND_LATER if field == "created_at" else AFTER_FIRST_RELEASE
+    if not near_future:
+        future = FUTURE
+
     def respond(url):
         if field == "created_at" and url == REPO_URLS[0]:
             return FakeResponse(url, repo() | {field: future})
@@ -1253,7 +1414,7 @@ def test_signed_future_metadata_is_held(unbound, monkeypatch, field, future):
         return good_response(url)
 
     receipt = run_against_control(unbound, monkeypatch, respond)
-    assert receipt["finished_at_utc"] == NOW
+    assert receipt["finished_at_utc"] == paced_finish(NOW, receipt["total_requests"])
     first = receipt["nominees"][0]
     event = receipt["observed_access_log"][0 if field == "created_at" else 2]
     assert event["status"] == "PROJECTION_AMBIGUOUS" and event["projection"] is None
@@ -1269,15 +1430,13 @@ def test_signed_future_metadata_is_held(unbound, monkeypatch, field, future):
 def test_acquisition_uses_observation_time_even_if_release_precedes_sealing(unbound, monkeypatch):
     def respond(url):
         if url == PAGE_URL + "1":
-            future_draft = release(2) | {"published_at": ONE_SECOND_LATER, "draft": True}
+            future_draft = release(2) | {"published_at": AFTER_FIRST_RELEASE, "draft": True}
             return FakeResponse(url, [release(), future_draft])
-        if url == REPO_URLS[1]:
-            monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp("2026-12-23T12:00:02Z"))
         return good_response(url)
 
     raw, _ = unbound.success(monkeypatch, respond)
     receipt = json.loads(raw)
-    assert receipt["finished_at_utc"] == "2026-12-23T12:00:02Z"
+    assert receipt["finished_at_utc"] > AFTER_FIRST_RELEASE
     first = receipt["nominees"][0]
     assert first["endpoint_statuses"]["N01.releases.p1"] == "PROJECTION_AMBIGUOUS"
     assert first["disposition"] == c._HOLD and first["release_count_observed"] is None
@@ -1289,13 +1448,14 @@ def test_signed_observations_at_exact_snapshot_second_are_valid(unbound, monkeyp
         if url == REPO_URLS[0]:
             return FakeResponse(url, repo() | {"created_at": NOW})
         if url == PAGE_URL + "1":
-            return FakeResponse(url, [release() | {"published_at": NOW}])
+            return FakeResponse(url, [release() | {"published_at": ONE_SECOND_LATER}])
         return good_response(url)
 
     raw, _ = unbound.success(monkeypatch, respond)
     receipt = json.loads(raw)
     log = receipt["observed_access_log"]
-    assert log[0]["projection"]["created_at"] == log[2]["projection"][0]["published_at"] == NOW
+    assert log[0]["projection"]["created_at"] == NOW
+    assert log[2]["projection"][0]["published_at"] == ONE_SECOND_LATER
     assert receipt["nominees"][0]["disposition"] == c._REVIEW
     monkeypatch.setattr(c, "_utc_clock", lambda: pytest.fail("Replay consulted the current clock"))
     c.verify_export_sanitization(raw, roster=unbound.roster)
@@ -1580,13 +1740,14 @@ def test_resigning_cannot_bypass_schema_or_replay(offline, monkeypatch):
         change(path, value)
 
 
-@pytest.mark.parametrize("future", [ONE_SECOND_LATER, FUTURE])
+@pytest.mark.parametrize("future", ["2026-12-23T12:00:37Z", FUTURE])
 @pytest.mark.parametrize("field", ["created_at", "published_at"])
 def test_resigned_future_metadata_rejected_against_finish_time(unbound, monkeypatch, field, future):
     raw, _ = unbound.success(monkeypatch)
     body = json.loads(raw)
     del body["signature_hex"], body["body_sha256"]
-    assert body["finished_at_utc"] == NOW
+    # Even a one-second overrun of the 72-attempt finish must be rejected.
+    assert body["finished_at_utc"] == "2026-12-23T12:00:36Z"
     log = body["observed_access_log"]
     projection = log[0]["projection"] if field == "created_at" else log[2]["projection"][0]
     projection[field] = future
@@ -1611,6 +1772,142 @@ def test_cli_preserves_signed_timeout_receipt(offline, monkeypatch):
     assert len(receipt["nominees"]) == 24
     assert receipt["nominees"][1]["disposition"] == c._HOLD
     assert_terminal(receipt, 2, "TIMEOUT", "N02.repo")
+
+
+def test_dispatch_schedule_must_fit_actual_signed_frame(offline_directory, monkeypatch):
+    assert [c._min_dispatch_seconds(n) for n in (0, 1, 2, 72)] == [0.0, 0.0, 0.5, 35.5]
+    summary, _ = collect()
+    assert summary["total_requests"] == 72
+    run = OfflineRun(offline_directory, roster_payload() | {"max_wall_seconds": 1.0})
+    frame, cutoff = run.roster.public_frame(), c._timestamp(NOW)
+    # The exact lower bound is inclusive. The maximum request cap is not an actual count.
+    c.verify_access_log_and_summary(frame | {"max_wall_seconds": 35.5}, summary, cutoff)
+    with pytest.raises(ValueError, match="dispatch schedule"):
+        c.verify_access_log_and_summary(frame, summary, cutoff)
+    with pytest.raises(ValueError, match="dispatch schedule"):
+        c._replay(frame, summary["observed_access_log"], summary["stop_reason"], cutoff)
+
+    # Use valid authorizations for the short budget so the policy hash still matches.
+    raw, _ = run.success(monkeypatch)
+    short = json.loads(raw)
+    assert_terminal(short, 1, "TIMEOUT", "N01.releases.p1")
+    assert short["total_requests"] == 2
+    with pytest.raises(ValueError, match="dispatch schedule"):
+        verify_resigned(run, short | summary)
+
+
+def test_collection_never_dispatches_beyond_minimum_wall_budget(no_delay):
+    # Simulate an exchange that would ignore pacing and never signal a timeout.
+    frame = parse_roster(roster_payload() | {"max_wall_seconds": 0.75}).public_frame()
+    calls = []
+
+    def exchange(slot, kind, page):
+        calls.append((slot, kind, page))
+        payload = repo() if kind == "repo" else {}
+        return {"status": "OK", "projection": project(kind, payload),
+                "bytes_read": len(c.canonical_json(payload))}
+
+    summary = c._collect(frame, exchange)
+    assert calls == [("N01", "repo", None), ("N01", "license", None)]
+    assert_terminal(summary, 1, "TIMEOUT", "N01.releases.p1")
+    c.verify_access_log_and_summary(frame, summary, c._timestamp(NOW))
+
+
+def test_resigned_elapsed_time_must_accommodate_pacing_and_wall_limit(offline, monkeypatch):
+    raw, _ = offline.success(monkeypatch)
+    receipt = json.loads(raw)
+    assert receipt["total_requests"] == 72 and receipt["started_at_utc"] == NOW
+    assert receipt["finished_at_utc"] == paced_finish(NOW, 72)
+    for seconds in (-1, 0, 1, 34, 35, 36, 180, 181):
+        receipt["finished_at_utc"] = c._utc_text(c._timestamp(NOW) + timedelta(seconds=seconds))
+        if 35 <= seconds <= 180:  # The signed clock truncates seconds. The minimum is 35.5s.
+            verify_resigned(offline, receipt)
+        else:
+            with pytest.raises(ValueError):
+                verify_resigned(offline, receipt)
+
+
+def test_reconciled_one_byte_successes_rejected_even_when_resigned(offline, monkeypatch):
+    raw, _ = offline.success(monkeypatch)
+    receipt = json.loads(raw)
+    log = receipt["observed_access_log"]
+    assert receipt["total_requests"] == len(log) == 72 and all(e["status"] == "OK" for e in log)
+    for event in log:
+        event["bytes_read"] = 1
+    receipt["total_bytes"] = 72
+    with pytest.raises(ValueError):
+        c._replay(receipt["frame"], log, receipt["stop_reason"], c._timestamp(NOW))
+    forbid_replay(monkeypatch)
+    assert_tampering_rejected(offline, receipt)
+
+
+@pytest.mark.parametrize("license_data,releases", [
+    ({}, []), ({"license": {"spdx_id": "MIT"}}, [MIN_RELEASE]),
+])
+def test_signed_compact_responses_at_all_three_minima(offline_directory, monkeypatch, license_data, releases):
+    payload = roster_payload()
+    payload["nominees"][0]["repo_slug"] = MIN_REPO["full_name"]
+    run = OfflineRun(offline_directory, payload)
+    base = "https://api.github.com/repos/a/b"
+    responses = {
+        base: MIN_REPO | license_data, base + "/license": license_data,
+        base + "/releases?per_page=20&page=1": releases,
+    }
+
+    def respond(url):
+        return FakeResponse(url, responses[url]) if url in responses else good_response(url)
+
+    raw, _ = run.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert receipt["total_requests"] == 72 and receipt["failed_requests"] == 0
+    for kind, event in zip(("repo", "license", "releases"), receipt["observed_access_log"][:3]):
+        assert event["bytes_read"] == c._min_valid_json_bytes(kind, event["projection"])
+
+
+@pytest.mark.parametrize("index,kind,status,patch", [
+    (0, "repo", "OK", {"fork": True, "parent": {"id": 99, "full_name": "other/parent"}}),
+    (0, "repo", "NONPUBLIC_REPOSITORY", {"private": True, "visibility": "internal"}),
+    (0, "repo", "IDENTITY_MISMATCH", {"full_name": repo_slug(5)}),
+    (1, "license", "OK", {}),
+    (2, "releases", "OK", {}),
+])
+def test_each_projection_requires_its_full_minimum_wire_size(unbound, monkeypatch, index, kind, status,
+                                                             patch):
+    def respond(url):
+        return FakeResponse(url, repo() | patch) if url == REPO_URLS[0] else good_response(url)
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    frame, log = receipt["frame"], receipt["observed_access_log"]
+    event = log[index]
+    assert event["status"] == status
+    minimum = c._min_valid_json_bytes(kind, event["projection"])
+    assert event["bytes_read"] >= minimum > 2
+    event["bytes_read"] = minimum - 1
+    receipt["total_bytes"] = sum(e["bytes_read"] for e in log)
+
+    # An undersized exchange cannot authorize further access to a repository or
+    # reserve a colliding identity. Later endpoint failures only hold that row.
+    transport = c._Transport(unbound.roster, FakeOpener(respond))
+
+    def exchange(slot, endpoint, page):
+        result = transport(slot, endpoint, page)
+        if slot == "N01" and endpoint == kind:
+            result["bytes_read"] = minimum - 1
+        return result
+
+    summary = c._collect(frame, exchange)
+    assert summary["observed_access_log"][index]["status"] == "PROJECTION_AMBIGUOUS"
+    assert summary["quarantined_slots"] == []
+    if kind == "repo":
+        assert_first_repo_stop(summary, transport.opener.urls)
+    else:
+        assert_terminal(summary, 24)
+        assert summary["nominees"][0]["disposition"] == c._HOLD
+    with pytest.raises(ValueError):
+        c._replay(frame, log, receipt["stop_reason"], c._timestamp(NOW))
+    forbid_replay(monkeypatch)
+    assert_tampering_rejected(unbound, receipt)
 
 
 @pytest.mark.parametrize("relationship", ["alias", "child"])
@@ -1645,6 +1942,9 @@ def test_explicit_rate_limit_stops_even_on_http_error(headers, raised, no_delay)
 
 
 def test_expiry_mid_pass_prevents_further_attempts(offline, monkeypatch):
+    # Expiration must be reachable within this pass's 180-second wall budget.
+    offline.authorize({"expires_at_utc": ONE_SECOND_LATER})
+
     def expire(url):
         monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp(offline.auth["expires_at_utc"]))
         return good_response(url)
@@ -1789,6 +2089,7 @@ def test_checkout_preflight_with_invented_git_responses(monkeypatch, case):
 
 
 WINDOW_START = "2026-12-23T00:02:00Z"
+WINDOW_END = "2026-12-23T00:05:00Z"
 WINDOW_EXPIRY = "2026-12-23T00:10:00Z"
 EARLY_EXPIRY = "2026-12-23T00:03:10Z"
 OBSERVATION_WINDOWS = pytest.mark.parametrize("expires,observed,finished,valid", [
@@ -1833,10 +2134,10 @@ def alias_responses(patch):
     ALIAS_NAME | {"id": 502, "created_at": FUTURE},
     ALIAS_FORK | {"created_at": AFTER_ALIAS_FINISH},
     ALIAS_FORK | {"created_at": FUTURE},
-    ALIAS_FORK | {"visibility": "private", "created_at": FUTURE},
-    ALIAS_NAME | {"visibility": "private", "created_at": FUTURE},
+    ALIAS_FORK | {"private": True, "visibility": "private", "created_at": FUTURE},
+    ALIAS_NAME | {"private": True, "visibility": "private", "created_at": FUTURE},
     ALIAS_PARENT | {"fork": False},
-    ALIAS_PARENT | {"fork": False, "private": True, "created_at": FUTURE},
+    ALIAS_PARENT | {"fork": False, "private": True, "visibility": "private", "created_at": FUTURE},
 ])
 def test_signed_partial_alias_failure_stops_before_any_continuation(unbound, monkeypatch, patch):
     authorize_observation_window(unbound, WINDOW_EXPIRY)
@@ -1858,8 +2159,8 @@ def test_signed_partial_alias_failure_stops_before_any_continuation(unbound, mon
 
 
 @pytest.mark.parametrize("patch,status", [
-    (ALIAS_FORK | {"private": True}, "NONPUBLIC_REPOSITORY"),
-    (ALIAS_NAME | {"private": True}, "IDENTITY_MISMATCH"),
+    (ALIAS_FORK | {"private": True, "visibility": "internal"}, "NONPUBLIC_REPOSITORY"),
+    (ALIAS_NAME | {"private": True, "visibility": "private"}, "IDENTITY_MISMATCH"),
 ])
 def test_signed_nonpublic_alias_retains_all_reservations(unbound, monkeypatch, patch, status):
     receipt = run_against_control(unbound, monkeypatch, alias_responses(patch))
@@ -1895,11 +2196,12 @@ def test_resigned_alias_requires_exact_quarantine_and_evidence(unbound, monkeypa
     if change == "quarantine":
         receipt["nominees"][1]["disposition"] = c._HOLD
     elif change == "schedule":
-        # Reinsert an internally consistent three-request N02 observation after the conflict.
+        # Give the unauthorized N02 attempts enough time and retain both quarantine flags.
         control, _ = collect(alias_responses({}), unbound.roster.payload())
-        receipt["nominees"][1] = control["nominees"][1]
+        receipt["nominees"][1] = control["nominees"][1] | {"quarantined": True, "disposition": c._QUARANTINE}
         receipt["observed_access_log"][1:1] = control["observed_access_log"][3:6]
         receipt["total_requests"] += 3
+        receipt["finished_at_utc"] = paced_finish(receipt["started_at_utc"], receipt["total_requests"])
         receipt["total_bytes"] = sum(e["bytes_read"] for e in receipt["observed_access_log"])
     elif change == "status":
         event["status"] = receipt["nominees"][0]["endpoint_statuses"]["N01.repo"] = "IDENTITY_MISMATCH"
@@ -1922,7 +2224,7 @@ def test_expected_id_mismatch_reserves_every_conflicting_slot(offline_directory,
     run = OfflineRun(offline_directory, payload)
     # Four independent collisions can only be resolved from a complete, in-window envelope.
     patch = {"id": 502, "full_name": repo_slug(3), "parent": {"id": 504, "full_name": repo_slug(5)},
-             "private": True, "fork": True}
+             "private": True, "visibility": "private", "fork": True}
     if not complete:
         patch.update(fork=False, created_at=FUTURE)
     raw, _ = run.success(monkeypatch, alias_responses(patch))
@@ -1952,7 +2254,7 @@ def test_expected_id_mismatch_needs_complete_envelope(offline_directory, monkeyp
     if prebound:
         payload["nominees"][1]["expected_repo_id"] = 502
     run = OfflineRun(offline_directory, payload)
-    patch = {"id": 502, "private": True}
+    patch = {"id": 502, "private": True, "visibility": "private"}
     if not complete:
         patch.update(fork=True, parent=None, created_at=FUTURE)
     raw, _ = run.success(monkeypatch, alias_responses(patch))
@@ -2007,7 +2309,7 @@ def test_signed_repo_failure_without_projection_cannot_reserve_identity(unbound,
 @pytest.mark.parametrize("field", ["created_at", "published_at"])
 def test_resigned_observation_window(unbound, monkeypatch, field, expires, observed, finished, valid):
     authorize_observation_window(unbound, expires)
-    monkeypatch.setattr(c, "_utc_clock", lambda: c._timestamp(WINDOW_START))
+    paced_clock(monkeypatch, WINDOW_START)
     raw, _ = unbound.success(monkeypatch)
     receipt = json.loads(raw)
     assert receipt["started_at_utc"] == WINDOW_START
@@ -2018,7 +2320,12 @@ def test_resigned_observation_window(unbound, monkeypatch, field, expires, obser
     log = receipt["observed_access_log"]
     projection = log[0]["projection"] if field == "created_at" else log[2]["projection"][0]
     monkeypatch.setattr(c, "_utc_clock", lambda: pytest.fail("Replay consulted the current clock"))
-    # A late seal alone is valid. Only the successful observation changes below.
+    # Round 46 rejects late seals independently of the observations. Then check
+    # the same metadata against a separate receipt ending at the signed limit.
+    if finished > min(expires, WINDOW_END):
+        with pytest.raises(ValueError):
+            verify_resigned(unbound, receipt)
+        receipt["finished_at_utc"] = min(expires, WINDOW_END)
     verify_resigned(unbound, receipt)
     projection[field] = observed
     if valid:
@@ -2034,6 +2341,8 @@ def test_resigned_observation_window(unbound, monkeypatch, field, expires, obser
 @pytest.mark.parametrize("field", ["created_at", "published_at"])
 def test_in_flight_observation_window(unbound, monkeypatch, field, expires, observed, finished, valid):
     authorize_observation_window(unbound, expires)
+    # Model the last possible in-window response for each former late seal.
+    finished = min(finished, expires, WINDOW_END)
     is_repo = field == "created_at"
     now = c._timestamp(WINDOW_START)
     monkeypatch.setattr(c, "_utc_clock", lambda: now)
@@ -2041,7 +2350,7 @@ def test_in_flight_observation_window(unbound, monkeypatch, field, expires, obse
     def respond(url):
         nonlocal now
         if url == (REPO_URLS[0] if is_repo else PAGE_URL + "1"):
-            # The request began in time, but the response may arrive after a committed limit.
+            # Metadata may still claim a time later than the final response.
             now = c._timestamp(finished)
             data = repo() | {field: observed} if is_repo else [release() | {field: observed}]
             return FakeResponse(url, data)
@@ -2072,12 +2381,17 @@ def test_in_flight_observation_window(unbound, monkeypatch, field, expires, obse
     (EARLY_EXPIRY, "2026-12-23T00:03:11Z"),
     (WINDOW_EXPIRY, "2026-12-23T00:05:01Z"),
 ])
-def test_direct_collection_bounds_a_later_page_draft(unbound, monkeypatch, expiry, late):
+@pytest.mark.parametrize("endpoint", ["repo", "later_page_draft"])
+def test_direct_collection_bounds_late_in_flight_responses(unbound, monkeypatch, expiry, late, endpoint):
+    # Exercise arrivals beyond each limit directly, without claiming a valid late seal.
     now = c._timestamp(WINDOW_START)
     monkeypatch.setattr(c, "_utc_clock", lambda: now)
 
     def respond(url):
         nonlocal now
+        if endpoint == "repo" and url == REPO_URLS[0]:
+            now = c._timestamp(late)
+            return FakeResponse(url, repo() | {"created_at": late})
         if url == PAGE_URL + "1":
             return FakeResponse(url, [release(), release(2) | {"published_at": None}])
         if url == PAGE_URL + "2":
@@ -2087,6 +2401,9 @@ def test_direct_collection_bounds_a_later_page_draft(unbound, monkeypatch, expir
 
     transport = c._Transport(unbound.roster, FakeOpener(respond), c._timestamp(expiry))
     summary = c._collect(unbound.roster.public_frame(), transport)
+    if endpoint == "repo":
+        assert_first_repo_stop(summary, transport.opener.urls)
+        return
     first = summary["nominees"][0]
     assert first["endpoint_statuses"]["N01.releases.p1"] == "OK"
     assert first["endpoint_statuses"]["N01.releases.p2"] == "PROJECTION_AMBIGUOUS"
@@ -2099,6 +2416,30 @@ def forbid_replay(monkeypatch):
 
     monkeypatch.setattr(c, "_collect", forbidden)
     monkeypatch.setattr(c, "_replay", forbidden)
+
+
+def test_collision_quarantine_survives_http_stop_before_reserved_slot(unbound, monkeypatch):
+    def respond(url):
+        if url == REPO_URLS[0]:
+            return FakeResponse(url, repo() | {"full_name": repo_slug(5)})
+        assert url == REPO_URLS[1]
+        return FakeResponse(url, {}, status=503)
+
+    raw, _ = unbound.success(monkeypatch, respond)
+    receipt = json.loads(raw)
+    assert unbound.opener.urls == REPO_URLS[:2]
+    assert_terminal(receipt, 2, "HTTP_ERROR", "N02.repo")
+    assert receipt["quarantined_slots"] == ["N01", "N05"]
+    first, fifth = receipt["nominees"][0], receipt["nominees"][4]
+    assert first["quarantined"] is fifth["quarantined"] is True
+    assert first["disposition"] == c._QUARANTINE
+    assert fifth["disposition"] == fifth["identity_status"] == "SKIPPED_AFTER_GLOBAL_STOP"
+    assert fifth["endpoint_statuses"] == {}
+    # Removing both indications must still fail against independently reconstructed reservations.
+    fifth["quarantined"] = False
+    receipt["quarantined_slots"] = ["N01"]
+    forbid_replay(monkeypatch)
+    assert_tampering_rejected(unbound, receipt)
 
 
 @pytest.fixture
@@ -2120,6 +2461,8 @@ def stopped_receipt(unbound, monkeypatch):
     first, second = receipt["nominees"][:2]
     assert first["disposition"] == second["disposition"] == c._QUARANTINE
     assert second["endpoint_statuses"] == {}
+    assert receipt["quarantined_slots"] == ["N01", "N02", "N05"]
+    assert receipt["nominees"][4]["quarantined"] is True
     forbid_replay(monkeypatch)
     c.verify_access_log_and_summary(unbound.roster.public_frame(), receipt, c._timestamp(NOW))
     return receipt
@@ -2130,6 +2473,29 @@ def assert_tampering_rejected(run, receipt):
         c.verify_access_log_and_summary(run.roster.public_frame(), receipt, c._timestamp(NOW))
     with pytest.raises(ValueError):
         verify_resigned(run, receipt)
+
+
+@pytest.mark.parametrize("change", [
+    "missing_list", "unsorted", "duplicate", "omitted_slot", "missing_flag", "false_flag", "integer_flag",
+])
+def test_signed_quarantine_list_and_row_flags_are_mandatory(stopped_receipt, unbound, change):
+    slots = stopped_receipt["quarantined_slots"]
+    fifth = stopped_receipt["nominees"][4]
+    if change == "missing_list":
+        del stopped_receipt["quarantined_slots"]
+    elif change == "unsorted":
+        slots.reverse()
+    elif change == "duplicate":
+        slots.append("N05")
+    elif change == "omitted_slot":
+        slots.remove("N05")
+    elif change == "missing_flag":
+        del fifth["quarantined"]
+    elif change == "false_flag":
+        fifth["quarantined"] = False
+    else:
+        fifth["quarantined"] = 1
+    assert_tampering_rejected(unbound, stopped_receipt)
 
 
 @pytest.mark.parametrize("key,value", [
@@ -2219,28 +2585,33 @@ def test_last_slot_failure_cannot_claim_end_of_roster(no_delay, monkeypatch, suf
 def test_independent_check_rejects_unauthorized_followups(no_delay, monkeypatch, change):
     summary, _ = collect()
     frame = parse_roster(roster_payload()).public_frame()
-    forbid_replay(monkeypatch)
     row = summary["nominees"][0]
     event = summary["observed_access_log"][0]
     projection = event["projection"]
+    reason = None
     if change == "missing_flag":
         del projection["disabled"]
     elif change == "late":
         projection["created_at"] = FUTURE
-    elif change == "parent_alias":
-        projection.update(fork=True, parent_repo_id_sha256=sha256(b"2").hexdigest(),
-                          parent_repo_slug_sha256=frame["nominees"][1]["repo_slug_sha256"])
-        row.update(parent_repo_id_sha256=projection["parent_repo_id_sha256"], disposition=c._QUARANTINE)
     else:
-        if change == "nonpublic":
-            projection["private"] = True
-            event["status"] = "NONPUBLIC_REPOSITORY"
-            row.update(identity_status="NONPUBLIC_REJECTED", disposition=c._HOLD)
-        else:
-            projection["repo_slug_sha256"] = sha256(b"other/renamed").hexdigest()
-            event["status"] = "IDENTITY_MISMATCH"
-            row.update(identity_status="IDENTITY_MISMATCH", disposition=c._QUARANTINE)
+        # Use real projected sizes and consistent reservations to isolate the extra dispatches.
+        reason = "out-of-order or unauthorized dispatch"
+        patch = {
+            "nonpublic": {"private": True, "visibility": "private"},
+            "mismatch": {"full_name": "other/renamed"},
+            "parent_alias": {"fork": True, "parent": {"id": 2, "full_name": repo_slug(2)}},
+        }[change]
+        control, _ = collect(lambda url: FakeResponse(url, repo() | patch)
+                             if url == REPO_URLS[0] else good_response(url))
+        event.update(control["observed_access_log"][0])
+        summary["total_bytes"] = sum(e["bytes_read"] for e in summary["observed_access_log"])
+        summary["failed_requests"] = control["failed_requests"]
+        summary["quarantined_slots"] = control["quarantined_slots"]
+        for actual, expected in zip(summary["nominees"][:2], control["nominees"][:2]):
+            actual.update(quarantined=expected["quarantined"], disposition=expected["disposition"])
+        row.update(identity_status=control["nominees"][0]["identity_status"],
+                   parent_repo_id_sha256=event["projection"]["parent_repo_id_sha256"])
         row["endpoint_statuses"]["N01.repo"] = event["status"]
-        summary["failed_requests"] = 1
-    with pytest.raises(ValueError):
+    forbid_replay(monkeypatch)
+    with pytest.raises(ValueError, match=reason):
         c.verify_access_log_and_summary(frame, summary, c._timestamp(NOW))

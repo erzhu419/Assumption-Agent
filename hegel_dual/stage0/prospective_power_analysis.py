@@ -408,8 +408,10 @@ def strict_supply_accounting(
 
     Negative slack is a shortage. The JSON budget applies to one A-1 frame.
     """
-    for count in (G, d, frame_slots, protected):
+    for count in (G, d, frame_slots):
         _positive_count(count)
+    if type(protected) is not int or protected < 12:
+        raise ValueError("Turn 18 requires at least 12 protected classes")
     if d < 4:
         raise ValueError("each fold needs at least four development classes")
     classes = protected + G + d

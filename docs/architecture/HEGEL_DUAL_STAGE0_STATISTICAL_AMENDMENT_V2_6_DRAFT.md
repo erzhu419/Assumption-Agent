@@ -12,7 +12,7 @@
 | [Turn 18 independent checker](../../workflow/05_handoff/attachments_turn18_cycle37/Hegel_Dual_T18_Evidence_Check.py) | `77cec35169a803390abbbad7f88164c8d643f16c8371512e22e119a2b8d50e54` |
 | [SJER v2.4 draft, frozen](HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_4_DRAFT.md) | `cc1ce8556b7d86467c7947061580d3904d4db46091ed9a6d80e7fb6ac8e0c92a` |
 | [A-1 v2.5, frozen](HEGEL_DUAL_STAGE0_ARENA_A1_V2_5_EXPANSION_AND_POWER.md) | `e17596f16dc62c08caab538e3bb1680a07754ad8bec695575ba651dcf3f37526` |
-| [Cycle 38 prospective power engine](../../hegel_dual/stage0/prospective_power_analysis.py) | `44916d52fbcb3bbd0ed42ee12aeed4c1bcd2b8e73a29d16f1f21405eb9dde2ee` |
+| [Cycle 38 prospective power engine](../../hegel_dual/stage0/prospective_power_analysis.py) | `9ca05b8b2b58645616d6309f58d2ee6aff3930c2bca538d62da29ffc7df6c936` |
 
 The v2.5 digest of the Cycle 37 engine stays historical. This amendment changes the proposed group count and multiplicity decision only. All other SJER §§3–6 requirements and Turn 18 holds continue. The first unmet statistical condition is a defensible pre-data sampling law and complete-decision model.
 

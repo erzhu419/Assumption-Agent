@@ -325,8 +325,10 @@ class StrictCapacityFloor:
 
 
 def _check_counts(G: int, d: int, protected: int, frame_slots: int) -> None:
-    if any(type(n) is not int or n < 1 for n in (G, d, protected, frame_slots)):
+    if any(type(n) is not int or n < 1 for n in (G, d, frame_slots)):
         raise ValueError("expected positive integer counts")
+    if type(protected) is not int or protected < 12:
+        raise ValueError("Turn 18 requires at least 12 protected classes")
     if d < 4:
         raise ValueError("each fold needs four distinct development classes")
 

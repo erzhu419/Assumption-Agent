@@ -8,6 +8,7 @@ from itertools import combinations, permutations
 from pathlib import Path
 from random import Random
 from sys import stdlib_module_names
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,7 +66,8 @@ def _agree(roster, assignment, spec, expected):
 
 def test_oracle_shares_only_declaration_types_with_the_checker():
     tree = ast.parse(Path(oracle.__file__).read_bytes())
-    allowed = {"AllocationSpec", "Assignment", "Mode", "Role", "Roster", "Slot"}
+    allowed = {"AllocationSpec", "Assignment", "Block", "DependencyEdge", "Lineage",
+               "Mode", "Revision", "Role", "Roster", "Slot"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert all(item.name.split(".")[0] in stdlib_module_names for item in node.names)
@@ -97,6 +99,140 @@ def _change(roster, slot, **changes):
         replace(row, blocks=tuple(replace(b, **changes) if b.slot == slot else b for b in row.blocks))
         for row in roster.lineages
     ))
+
+
+def _assert_global_rejection(roster, assignment, spec, message):
+    audit, report, independent = _agree(roster, assignment, spec, False)
+    assert report.certificate is None and audit == report.audit
+    assert audit.uses == independent.stage_trace == ()
+    assert report == check_capacity_feasibility(roster, spec, max_search_nodes=0)
+    for result in (audit, report.audit, independent):
+        assert any(message in v for v in result.violations), result.violations
+    return independent
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("mutation", ["dormant", "selected", "eval-client", "unbound"])
+def test_r46_p0_01_cross_class_client_ownership(mode, mutation):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    cal = _block(roster, Slot(Role.CAL, 1))
+    client = (_block(roster, Slot(Role.EVAL, 1)) if mutation == "eval-client" else cal).clients[0]
+    occupied = "unknown" if mutation == "unbound" else "ALTb"
+    offer = replace(cal, clients=(client,), components=frozenset({"ALT/support"}), revisions=(occupied,))
+    alt = Lineage("ALT", (Revision("ALTa", 0, None), Revision("ALTb", 1, "ALTa")), (offer,))
+    bad = replace(roster, lineages=roster.lineages + (alt,))
+    if mutation == "selected":
+        assignment = tuple(Placement(cal.slot, alt.name) if p.slot == cal.slot else p for p in assignment)
+    _assert_global_rejection(bad, assignment, spec, f"AMBIGUOUS_CLIENT_OWNERSHIP: {client}")
+    # A fresh identifier repairs ownership but cannot repair an unbound release.
+    distinct = _update(bad, alt.name, blocks=(replace(offer, clients=("ALT/client",)),))
+    if mutation == "unbound":
+        _assert_global_rejection(distinct, assignment, spec, "INCONSISTENT_CLIENT_PROVENANCE: ALT/client")
+    else:
+        _agree(distinct, assignment, spec, True)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_two_excluded_non_eval_offers_still_need_one_owner_and_manifest(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    slot = Slot(Role.CAL, 1)
+    a = replace(allocation._invented_lineage("A", (slot,), spec), rejected=True)
+    b = allocation._invented_lineage("B", (slot,), spec)
+    client = a.blocks[0].clients[0]
+    offer = replace(b.blocks[0], clients=(client,), decision_day=b.blocks[0].decision_day + 1)
+    b = replace(b, blocks=(offer,), quarantined=True)
+    separate = replace(roster, lineages=roster.lineages + (a, b))
+    _assert_global_rejection(separate, assignment, spec, f"AMBIGUOUS_CLIENT_OWNERSHIP: {client}")
+    # Matching first days alone cannot reconcile two different releases.
+    merged = replace(separate, dependencies=(DependencyEdge("A", "B", "alias"),))
+    _assert_global_rejection(merged, assignment, spec, f"INCONSISTENT_CLIENT_PROVENANCE: {client}")
+    consistent = _update(merged, "B", revisions=a.revisions,
+                         blocks=(replace(offer, revisions=a.blocks[0].revisions),))
+    _agree(consistent, assignment, spec, True)
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("mutation", ["selected", "quarantined", "duplicate-subclass"])
+def test_r46_p1_01_noncanonical_revision_records(mode, mutation):
+    class RevisionSubclass(Revision):
+        pass
+
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    record = RevisionSubclass if mutation == "duplicate-subclass" else SimpleNamespace
+    copies = tuple(record(**vars(rev)) for rev in _row(roster, "F1").revisions)
+    if mutation == "selected":
+        bad = _update(roster, "F1", revisions=copies)
+    else:
+        alt = Lineage("ALT", copies, (), quarantined=mutation == "quarantined")
+        bad = replace(roster, lineages=roster.lineages + (alt,))
+    result = _assert_global_rejection(bad, assignment, spec, "invalid revision declaration")
+    assert result.binding_digest == ""
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+@pytest.mark.parametrize("state", ["unused", "rejected", "quarantined"])
+def test_unique_non_eval_client_always_needs_a_bound_manifest(mode, state):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = allocation._invented_lineage("ALT", (Slot(Role.D1, 1),), spec)
+    spare = replace(spare, rejected=state == "rejected", quarantined=state == "quarantined")
+    offer = spare.blocks[0]
+    roster = replace(roster, lineages=roster.lineages + (spare,))
+    _agree(roster, assignment, spec, True)
+    for changes in ({"revisions": ()}, {"revisions": ("unknown",)},
+                    {"revisions": offer.revisions[::-1]}, {"revisions": offer.revisions[:1] * 2},
+                    {"last_input_day": spare.revisions[-1].day - 1}, {"decision_day": None}):
+        bad = _update(roster, spare.name, blocks=(replace(offer, **changes),))
+        _assert_global_rejection(bad, assignment, spec, f"INCONSISTENT_CLIENT_PROVENANCE: {offer.clients[0]}")
+
+
+@pytest.mark.parametrize("mode", [STRICT, CROSS])
+def test_excluded_revision_schema_is_checked_even_without_offers(mode):
+    spec = AllocationSpec(mode=mode)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    first, last = Revision("ALTa", 1, None), Revision("ALTb", 2, "ALTa")
+    missing = replace(last)
+    object.__delattr__(missing, "day")
+    for rev in (missing, replace(last, day=None), replace(last, day=True), replace(last, day=2.0),
+                replace(last, key=[]), replace(last, key=" ALTb"), replace(last, parent=1)):
+        alt = Lineage("ALT", (first, rev), (), quarantined=True)
+        bad = replace(roster, lineages=roster.lineages + (alt,))
+        _assert_global_rejection(bad, assignment, spec, "invalid revision declaration")
+
+
+@pytest.mark.parametrize("kind", ["row", "block", "slot", "edge", "placement-slot"])
+@pytest.mark.parametrize("subclass", [False, True], ids=["namespace", "subclass"])
+def test_exact_declaration_types_are_required_before_indexing(kind, subclass):
+    def imitation(value):
+        record = type("Subclass", (type(value),), {}) if subclass else SimpleNamespace
+        return record(**vars(value))
+
+    spec = AllocationSpec()
+    roster, assignment = hypothetical_sizing_witness(spec)
+    row = allocation._invented_lineage("ALT", (Slot(Role.CAL, 1),), spec)
+    block = row.blocks[0]
+    if kind == "placement-slot":
+        forged = replace(assignment[0], slot=imitation(assignment[0].slot))
+        _replay(roster, (forged,) + assignment[1:], spec, False)
+        return
+    if kind == "row":
+        row = imitation(row)
+    elif kind == "block":
+        row = replace(row, blocks=(imitation(block),))
+    elif kind == "slot":
+        row = replace(row, blocks=(replace(block, slot=imitation(block.slot)),))
+    else:
+        edge = DependencyEdge("F1", row.name, "alias")
+        roster = replace(roster, dependencies=(imitation(edge),))
+    bad = replace(roster, lineages=roster.lineages + (row,))
+    _assert_global_rejection(bad, assignment, spec, "invalid")
+
+
+def test_non_roster_without_a_label_is_rejected_cleanly():
+    _assert_global_rejection(SimpleNamespace(), (), AllocationSpec(), "invalid")
 
 
 def _ideal(count, spec):
@@ -347,6 +483,11 @@ def test_each_native_block_is_indivisible_and_mandatory(role):
     slot = Slot(role, 1)
     old = _block(roster, slot)
     bad = _change(roster, slot, clients=old.clients[:-1])
+    if len(old.clients) == len(old.revisions) == 2:
+        # One client cannot occupy both releases. Test the quota separately
+        # with a valid manifest and one extra native position.
+        _assert_global_rejection(bad, assignment, spec, "INCONSISTENT_CLIENT_PROVENANCE")
+        bad = _change(roster, slot, clients=old.clients + ("extra",))
     audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("native client quota" in v for v in audit.violations)
     assert report.usable_independent_classes == report.required_classes
@@ -406,18 +547,19 @@ def test_overlap_certificate_distinguishes_frozen_eval_claims_from_pair_conflict
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     a, b = pair
-    for bad in (
-        _change(roster, a, components=_block(roster, b).components),
-        _change(roster, b, clients=_block(roster, a).clients[:1] + _block(roster, b).clients[1:]),
-    ):
-        audit, report, _ = _agree(bad, assignment, spec, False)
-        assert any("dependency overlap" in v for v in audit.violations)
-        core = report.certificate
-        if Role.EVAL in (a.role, b.role):
-            assert core.kind == "HALL_CLASS_DEFICIT"
-            assert core.slots == tuple(s for s in pair if s.role != Role.EVAL)
-            assert core.maximum_independent_candidates == core.maximum_fillable_slots == 0
-            continue
+    client = _block(roster, a).clients[0]
+    conflict = _change(roster, b, clients=(client,) + _block(roster, b).clients[1:])
+    _assert_global_rejection(conflict, assignment, spec, f"AMBIGUOUS_CLIENT_OWNERSHIP: {client}")
+
+    bad = _change(roster, a, components=_block(roster, b).components)
+    audit, report, _ = _agree(bad, assignment, spec, False)
+    assert any("dependency overlap" in v for v in audit.violations)
+    core = report.certificate
+    if Role.EVAL in (a.role, b.role):
+        assert core.kind == "HALL_CLASS_DEFICIT"
+        assert core.slots == tuple(s for s in pair if s.role != Role.EVAL)
+        assert core.maximum_independent_candidates == core.maximum_fillable_slots == 0
+    else:
         assert core.kind == "SIMULTANEOUS_SLOT_DEFICIT"
         assert set(core.slots) == set(pair)
         assert core.maximum_independent_candidates == 2 and core.maximum_fillable_slots == 1
@@ -802,15 +944,8 @@ def test_r42_scheduling_a_recorded_identifier_never_restores_first_use(mode, ali
     elif field == "components":
         changed = replace(block, components=block.components | {key})
     else:
-        # Keep the scheduled release locally bound, ordered and available. The
-        # later unused offer references it without declaring a shared ancestor.
-        chain = _row(roster, early).revisions
-        key = f"{early}/additional"
-        release = Revision(key, block.last_input_day + 1, chain[-1].key)
-        block = replace(block, last_input_day=release.day)
-        roster = _update(roster, early, revisions=chain + (release,), blocks=(block,))
-        unused = replace(unused, revisions=(key,) + unused.revisions[1:])
-        row = replace(row, blocks=(unused,) + row.blocks[1:])
+        # The later offer stays locally bound in the clean and recorded controls.
+        # Claiming its release from a distinct class leaves the earlier offer unbound.
         changed = replace(block, revisions=block.revisions[:-1] + (key,))
     if alias:
         roster = replace(roster, lineages=roster.lineages + (row,),
@@ -826,10 +961,17 @@ def test_r42_scheduling_a_recorded_identifier_never_restores_first_use(mode, ali
     audit, report, independent = _agree(scheduled, assignment, spec, False)
     assert (audit, report, independent) == _agree(*_shuffled(scheduled, assignment), spec, False)
     reason = "scheduled earlier exposure of protected K2 class"
-    assert len(audit.violations) == 1 and reason in audit.violations[0]
-    assert any(str(q.slot) in v and "first use lost" in v for v in independent.violations)
-    assert report.certificate.kind == "SIMULTANEOUS_SLOT_DEFICIT"
-    assert set(report.certificate.slots) == {p.slot, q.slot}
+    if field == "components":
+        assert len(audit.violations) == 1 and reason in audit.violations[0]
+        assert any(str(q.slot) in v and "first use lost" in v for v in independent.violations)
+        assert report.certificate.kind == "SIMULTANEOUS_SLOT_DEFICIT"
+        assert set(report.certificate.slots) == {p.slot, q.slot}
+    else:
+        error = "AMBIGUOUS_CLIENT_OWNERSHIP" if field == "clients" else "INCONSISTENT_CLIENT_PROVENANCE"
+        assert report.certificate is None
+        for result in (audit, report.audit, independent):
+            assert any(error in v for v in result.violations)
+    # Check pairwise freshness even when the roster already failed before search.
     graph = allocation._Graph(scheduled)
     search = allocation._Search(graph, scheduled, spec)
     for a, b in ((p, q), (q, p)):
@@ -846,10 +988,15 @@ def test_unused_earlier_offer_does_not_create_scheduled_exposure(mode):
     row = allocation._invented_lineage("P1", (spare, _row(roster, "P1").blocks[0].slot), spec)
     unused, paid = row.blocks
     later = _row(roster, "U1").blocks[0]
-    unused = replace(unused, clients=later.clients + unused.clients[1:],
-                     components=unused.components | later.components)
+    # P1 may offer the same native positions at two different decision times.
+    # Only its unused alternative shares support with the selected K2 block.
+    paid = replace(paid, clients=unused.clients, revisions=unused.revisions)
+    unused = replace(unused, components=unused.components | later.components)
     clean = _update(roster, "P1", revisions=row.revisions, blocks=(unused, paid))
     _agree(clean, assignment, spec, True)
+    exposed = _change(clean, paid.slot, components=paid.components | later.components)
+    audit, _, _ = _agree(exposed, assignment, spec, False)
+    assert any("scheduled earlier exposure of protected K2 class" in v for v in audit.violations)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -859,12 +1006,15 @@ def test_unused_earlier_alias_does_not_expose_a_later_k2_spare(mode):
     reserve = Role.TRANSITION_NEUTRAL_RESERVE
     earlier = allocation._invented_lineage("SPARE", (Slot(reserve, 2),), spec)
     later = allocation._invented_lineage("ALT", (Slot(reserve, 1),), spec)
-    shared = replace(earlier.blocks[0], clients=later.blocks[0].clients,
-                     components=later.blocks[0].components)
+    shared = replace(earlier.blocks[0], components=later.blocks[0].components)
     edges = (DependencyEdge("P1", earlier.name, "alias"), DependencyEdge("U1", later.name, "alias"))
     clean = replace(roster, lineages=roster.lineages + (replace(earlier, blocks=(shared,)), later),
                     dependencies=edges)
     _agree(clean, assignment, spec, True)
+    paid = _row(clean, "P1").blocks[0]
+    exposed = _change(clean, paid.slot, components=paid.components | shared.components)
+    audit, _, _ = _agree(exposed, assignment, spec, False)
+    assert any("scheduled earlier exposure of protected K2 class" in v for v in audit.violations)
 
 
 def _dormant_eval(spec, alias):
@@ -905,8 +1055,11 @@ def test_t18_p0_01_prior_only_dormant_eval_exposure(mode, alias, field):
         early = _row(roster, "W1").blocks[0]
         values = (key,) + early.clients[1:] if field == "clients" else early.components | {key}
         scheduled = _change(roster, early.slot, **{field: values})
-        _, report, _ = _agree(scheduled, assignment, spec, False)
-        assert report.certificate.slots == (early.slot,)
+        if field == "clients":
+            _assert_global_rejection(scheduled, assignment, spec, f"AMBIGUOUS_CLIENT_OWNERSHIP: {key}")
+        else:
+            _, report, _ = _agree(scheduled, assignment, spec, False)
+            assert report.certificate.slots == (early.slot,)
 
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
@@ -981,6 +1134,12 @@ def test_dormant_eval_dependencies_are_frozen_before_placement(mode, state, fiel
     key = next(iter(values)) if field == "components" else values[-1]
     changed = d1.components | {key} if field == "components" else getattr(d1, field)[:-1] + (key,)
     bad = _change(roster, d1.slot, **{field: changed})
+    if field == "clients":
+        _assert_global_rejection(bad, assignment, spec, f"AMBIGUOUS_CLIENT_OWNERSHIP: {key}")
+        return
+    if field == "revisions":
+        _assert_global_rejection(bad, assignment, spec, "INCONSISTENT_CLIENT_PROVENANCE")
+        return
     audit, report, _ = _agree(bad, assignment, spec, False)
     assert any("DORMANT_OR_HELDOUT_EVAL_CLIENT_OR_COMPONENT_DEPENDENCY" in v and key in v
                for v in audit.violations)
@@ -990,7 +1149,8 @@ def test_dormant_eval_dependencies_are_frozen_before_placement(mode, state, fiel
 
 @pytest.mark.parametrize("mode", [STRICT, CROSS])
 @pytest.mark.parametrize("alias", [False, True])
-def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer(mode, alias):
+@pytest.mark.parametrize("shared_client", [False, True])
+def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer(mode, alias, shared_client):
     spec = AllocationSpec(mode=mode)
     roster, assignment = hypothetical_sizing_witness(spec)
     d1 = _block(roster, Slot(Role.D1, 1))
@@ -999,15 +1159,20 @@ def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer(mo
     # additional Eval claim prevents its use, even on another declaring row.
     extra = replace(_block(roster, Slot(Role.EVAL, 2)), slot=Slot(Role.EVAL, 3),
                     revisions=d1.revisions)
-    # Isolate the occupied-release embargo from any client provenance conflict.
-    extra = replace(extra, clients=tuple(f"extra/{i}" for i in range(len(extra.clients))),
-                    components=frozenset({"extra/component"}))
+    # A shared client inherits the same releases in both offers. Its provenance
+    # is consistent even though its frozen Eval claim bars scheduled training.
+    clients = tuple(f"extra/{i}" for i in range(len(extra.clients)))
+    if shared_client:
+        clients = (d1.clients[0],) + clients[1:]
+    extra = replace(extra, clients=clients, components=frozenset({"extra/component"}))
     if alias:
         other = Lineage("alias", training.revisions, (extra,))
         bad = replace(roster, lineages=roster.lineages + (other,))
     else:
         bad = _update(roster, training.name, blocks=training.blocks + (extra,))
     audit, report, _ = _agree(bad, assignment, spec, False)
+    if shared_client:
+        assert any(f"dependency overlap at {d1.clients[0]}" in v for v in audit.violations)
     assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v and d1.revisions[0] in v
                for v in audit.violations)
     assert report.certificate.slots == (d1.slot,)

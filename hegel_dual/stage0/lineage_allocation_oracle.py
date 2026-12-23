@@ -11,7 +11,9 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from hashlib import sha256
 
-from .lineage_role_allocation import AllocationSpec, Assignment, Mode, Role, Roster, Slot
+from .lineage_role_allocation import (
+    AllocationSpec, Assignment, Block, DependencyEdge, Lineage, Mode, Revision, Role, Roster, Slot,
+)
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,8 @@ class StageTrace:
 
 @dataclass(frozen=True)
 class OracleAuditResult:
+    """Roster-level failures leave the binding digest and stage trace empty."""
+
     valid: bool
     violations: tuple[str, ...]
     binding_digest: str
@@ -63,14 +67,21 @@ def _identifier(key):
     return type(key) is str and bool(key) and key.strip() == key
 
 
+def _canonical_revision(record):
+    if type(record) is not Revision:
+        return False
+    fields = vars(record)
+    return (_identifier(fields.get("key")) and type(fields.get("day")) is int
+            and "parent" in fields and (fields["parent"] is None or _identifier(fields["parent"])))
+
+
 def _chain_valid(revisions):
     if len(revisions) < 2:
         return False
     seen = set()
     parent = day = None
     for rev in revisions:
-        if (not _identifier(rev.key) or rev.key in seen or rev.parent != parent
-                or type(rev.day) is not int or (day is not None and rev.day <= day)):
+        if rev.key in seen or rev.parent != parent or (day is not None and rev.day <= day):
             return False
         seen.add(rev.key)
         parent, day = rev.key, rev.day
@@ -98,7 +109,7 @@ class _Declarations:
         inconsistent = set()
         releases, clients, components = set(), set(), set()
         self.offers = {}
-        self.invalid_ledgers = set()
+        invalid_ledgers = set()
         self.days = defaultdict(dict)
         self.prior = set()
         self.contents = defaultdict(set)
@@ -114,28 +125,28 @@ class _Declarations:
             if row.rejected is not False or row.quarantined is not False:
                 invalid.add(name)
             # Keep identifiable releases in the closure even on malformed rows.
-            declared = row.revisions if isinstance(row.revisions, (tuple, list)) else ()
-            revisions = [rev for rev in declared if hasattr(rev, "key")
-                         and hasattr(rev, "parent") and hasattr(rev, "day")]
-            if (type(row.revisions) is not tuple or len(revisions) != len(declared)
-                    or not _chain_valid(revisions)):
+            declared = row.revisions if type(row.revisions) in (tuple, list) else ()
+            revisions = tuple(filter(_canonical_revision, declared))
+            if type(row.revisions) is not tuple or len(revisions) != len(declared):
+                errors.append(f"{name}: invalid revision declaration")
                 malformed.add(name)
-            for rev in revisions:
-                for key in (rev.key,) if rev.parent is None else (rev.key, rev.parent):
+            elif not _chain_valid(revisions):
+                malformed.add(name)
+            for rev in declared:
+                for key in (getattr(rev, "key", None), getattr(rev, "parent", None)):
                     if not _identifier(key):
-                        errors.append(f"{name}: invalid release identity")
                         continue
                     releases.add(key)
                     identities[name].add(key)
                     other = release_owner.setdefault(key, name)
                     adjacent[name].add(other)
                     adjacent[other].add(name)
-                if _identifier(rev.key):
-                    declarers[rev.key].add(name)
-                    self.days[name][rev.key] = rev.day
-                    value = (rev.day, rev.parent)
-                    if type(rev.day) is not int or metadata.setdefault(rev.key, value) != value:
-                        inconsistent.add(rev.key)
+            for rev in revisions:
+                declarers[rev.key].add(name)
+                self.days[name][rev.key] = rev.day
+                value = (rev.day, rev.parent)
+                if metadata.setdefault(rev.key, value) != value:
+                    inconsistent.add(rev.key)
             for block in row.blocks:
                 key = block.slot, name
                 if key in self.offers:
@@ -147,7 +158,7 @@ class _Declarations:
                 ):
                     if type(values) is not kind or not all(map(_identifier, values)):
                         errors.append(f"{block.slot} {name}: invalid identifier ledger")
-                        self.invalid_ledgers.add(key)
+                        invalid_ledgers.add(key)
                         continue
                     ledger.update(values)
                     self.contents[key].update(values)
@@ -223,18 +234,20 @@ class _Declarations:
         bindings = {}
         for key, block in sorted(self.offers.items()):
             slot, name = key
-            native = set(block.clients) if key not in self.invalid_ledgers else set()
-            bound = (name not in malformed and bool(native) and bool(block.components)
-                     and len(native) == len(block.clients) and not _missing_pair(block)
-                     and self.available(name, block, spec.embargo_days))
+            # A broken release ledger cannot erase an identifiable client claim.
+            native = (set(filter(_identifier, block.clients))
+                      if type(block.clients) in (tuple, list, set, frozenset) else set())
+            bound = (key not in invalid_ledgers and name not in malformed
+                     and bool(native) and bool(block.components) and len(native) == len(block.clients)
+                     and not _missing_pair(block) and self.available(name, block, spec.embargo_days))
             if slot.role == Role.EVAL and not bound:
                 errors.append(f"{slot} {name}: invalid Eval ownership or availability")
             ledger = tuple((rev, self.days[name][rev]) for rev in block.revisions) if bound else None
             for client in native:
-                identity = self.owner[name], client
-                if identity not in bindings:
-                    bindings[identity] = ledger
-                elif ledger is None or bindings[identity] != ledger:
+                owner, manifest = bindings.setdefault(client, (self.owner[name], ledger))
+                if owner != self.owner[name]:
+                    errors.append(f"AMBIGUOUS_CLIENT_OWNERSHIP: {client}")
+                if ledger is None or manifest != ledger:
                     errors.append(f"INCONSISTENT_CLIENT_PROVENANCE: {client}")
 
     def available(self, name, block, embargo):
@@ -348,10 +361,21 @@ def _class_issues(placement, used, plan, spec, data):
 def oracle_verify_allocation(roster: Roster, assignment: Assignment,
                              spec: AllocationSpec) -> OracleAuditResult:
     """Replay declarations in simultaneous stages, without searching for repairs."""
+    if (type(roster) is not Roster or type(roster.lineages) is not tuple
+            or type(roster.dependencies) is not tuple
+            or any(type(edge) is not DependencyEdge for edge in roster.dependencies)
+            or any(type(row) is not Lineage or type(row.blocks) is not tuple for row in roster.lineages)
+            or any(type(block) is not Block or type(block.slot) is not Slot
+                   for row in roster.lineages for block in row.blocks)
+            or any(type(p.slot) is not Slot for p in assignment)):
+        return OracleAuditResult(False, ("invalid declaration type",), "", ())
     errors = []
     plan = _schedule(spec)
     data = _Declarations(roster, spec, errors)
-    errors.sort()
+    if errors:
+        # A malformed declaration cannot bind a schedule. In particular, vars()
+        # could serialize an imitation revision exactly like a canonical one.
+        return OracleAuditResult(False, tuple(sorted(errors)), "", ())
     batches = defaultdict(list)
     missing = set(plan)
     for placement in sorted(assignment):
@@ -381,8 +405,6 @@ def oracle_verify_allocation(roster: Roster, assignment: Assignment,
             if key not in data.offers:
                 errors.append(f"{label}: missing offer")
                 continue
-            if key in data.invalid_ledgers:
-                continue  # Already rejected while indexing the declarations.
             issues = tuple(_offer_issues(placement, stage, plan[slot][1], roster, spec, data))
             if issues:
                 errors.extend(f"{label}: {issue}" for issue in issues)

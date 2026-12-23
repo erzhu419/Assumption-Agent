@@ -485,6 +485,20 @@ def test_strict_supply(g, positions, peak, d):
         assert sizes.frame_survival_probability(1) == 0
 
 
+@pytest.mark.parametrize("protected", [11, 10, 0, 12.0, True])
+def test_strict_supply_rejects_invalid_protected_counts(protected):
+    with pytest.raises(ValueError, match="^Turn 18 requires at least 12 protected classes$"):
+        power.strict_supply_accounting(13, d=8, protected=protected)
+
+
+def test_strict_supply_protected_class_floor():
+    default = power.strict_supply_accounting(13, d=8)
+    assert default == power.strict_supply_accounting(13, d=8, protected=12)
+    extra = power.strict_supply_accounting(13, d=8, protected=13)
+    assert (default.min_classes_per_arena, extra.min_classes_per_arena) == (33, 34)
+    assert default.frame_survival_probability(1) == extra.frame_survival_probability(1) == 0
+
+
 def test_frame_survival_includes_exactly_29_and_custom_frame_counts():
     frame = power.strict_supply_accounting(13)
     expected = sum(comb(32, j) * 17**(32-j) * 3**j for j in range(4))

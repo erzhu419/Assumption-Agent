@@ -178,6 +178,26 @@ def test_strict_capacity_and_count_stop(g, d, classes, losses, native, c1, uses,
         assert floor.optimistic_stop_triggered(bound) is (bound < 12 + g + d)
 
 
+@pytest.mark.parametrize("protected", [11, 10, 0, 12.0, True])
+@pytest.mark.parametrize("helper", [cfg.strict_capacity_floor, cfg.pagination_triage_coverage])
+def test_strict_counts_reject_invalid_protected_counts(helper, protected):
+    with pytest.raises(ValueError, match="^Turn 18 requires at least 12 protected classes$"):
+        helper(13, d=8, protected=protected)
+
+
+def test_protected_class_floor_for_capacity_and_pagination():
+    floor = cfg.strict_capacity_floor(13, d=8)
+    assert floor == cfg.strict_capacity_floor(13, d=8, protected=12)
+    extra = cfg.strict_capacity_floor(13, d=8, protected=13)
+    assert (floor.min_classes_per_arena, extra.min_classes_per_arena) == (33, 34)
+    assert floor.optimistic_stop_triggered(32) and extra.optimistic_stop_triggered(32)
+
+    page = cfg.pagination_triage_coverage(13)
+    assert page == cfg.pagination_triage_coverage(13, protected=12)
+    smaller = cfg.pagination_triage_coverage(13, protected=13)
+    assert (page.max_observed_release_uses, smaller.max_observed_release_uses) == (56, 48)
+
+
 def test_nonstandard_frame_and_protected_reserve_change_stop():
     floor = cfg.strict_capacity_floor(9, protected=14, frame_slots=36)
     assert floor.min_classes_per_arena == 27

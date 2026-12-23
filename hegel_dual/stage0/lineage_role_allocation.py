@@ -135,9 +135,10 @@ class Block:
     """One indivisible offer for one slot. Days are integer public calendar days.
 
     Revision keys enumerate all occupied releases, oldest first. Client IDs are
-    canonical native positions. Each client inherits the block's release manifest
-    and the first occupied revision's day as its first availability. Offers for
-    the same client may differ in last_input_day and decision_day.
+    canonical native positions. Each client has one closed owner across the
+    roster and inherits the block's release manifest and the first occupied
+    revision's day as its first availability. Offers for the same client may
+    differ in last_input_day and decision_day.
 
     Components include all other dependency IDs (including full roots, supports
     and aids). These three namespaces and lineage names are disjoint across the
@@ -258,13 +259,26 @@ def _ids(values) -> bool:
     return bool(values) and all(type(v) is str and v.strip() == v and v for v in values)
 
 
+def _structure_error(roster: Roster) -> str | None:
+    """Check record types before using declarations as graph or placement keys."""
+    if type(roster) is not Roster or type(roster.lineages) is not tuple:
+        return "invalid roster declaration"
+    for row in roster.lineages:
+        if type(row) is not Lineage or type(row.blocks) is not tuple:
+            return "invalid lineage declaration"
+        for block in row.blocks:
+            if type(block) is not Block or type(block.slot) is not Slot:
+                return f"{row.name}: invalid block or slot declaration"
+    if (type(roster.dependencies) is not tuple
+            or any(type(edge) is not DependencyEdge for edge in roster.dependencies)):
+        return "invalid dependency declaration"
+    return None
+
+
 def _ordered(revisions: tuple[Revision, ...]) -> bool:
-    if (type(revisions) is not tuple or len(revisions) < 2
-            or not all(isinstance(r, Revision) for r in revisions)):
-        return False
+    """Check ancestry after validating the individual records."""
     keys = tuple(r.key for r in revisions)
-    return (_ids(keys) and len(set(keys)) == len(keys)
-            and all(type(r.day) is int for r in revisions)
+    return (len(keys) >= 2 and len(set(keys)) == len(keys)
             and revisions[0].parent is None
             and all(a.day < b.day and b.parent == a.key
                     for a, b in zip(revisions, revisions[1:])))
@@ -285,7 +299,7 @@ class _Graph:
         self.revision_blocks = defaultdict(set)
         self.clients = defaultdict(set)
         self.components = defaultdict(set)
-        self.invalid_ids = set()
+        self.declaration_errors = set()
         self.invalid_chains = set()
         self.days = {}
         offer_ids = defaultdict(set)
@@ -299,27 +313,33 @@ class _Graph:
             if (type(row.prior_exposures) is not frozenset
                     or row.prior_exposures and not _ids(row.prior_exposures)):
                 raise ValueError("invalid exposure prefix")
-            if not _ordered(row.revisions):
-                self.invalid_chains.add(row.name)
             if row.rejected is not False or row.quarantined is not False:
                 bad.add(row.name)
             self.days[row.name] = {}
-            revisions = row.revisions if isinstance(row.revisions, (tuple, list)) else ()
+            revisions = row.revisions if type(row.revisions) in (tuple, list) else ()
+            valid_schema = type(row.revisions) is tuple
             for rev in revisions:
-                if not isinstance(rev, Revision):
-                    continue
-                if _ids((rev.key,)):
-                    self.days[row.name][rev.key] = rev.day
-                    if type(rev.day) is not int or metadata.setdefault(rev.key, rev) != rev:
-                        conflicting_revisions.add(rev.key)
-                for key in (rev.key,) if rev.parent is None else (rev.key, rev.parent):
+                release = getattr(rev, "key", None)
+                parent = getattr(rev, "parent", "")
+                # Identifiable keys still close dependencies through excluded rows.
+                for key in (release, parent):
                     if not _ids((key,)):
-                        self.invalid_ids.add(f"{row.name}: invalid revision or parent identifier")
                         continue
                     self.revision_rows[key].add(row.name)
                     other = owners.setdefault(key, row.name)
                     adjacent[row.name].add(other)
                     adjacent[other].add(row.name)
+                if (type(rev) is not Revision or type(getattr(rev, "day", None)) is not int
+                        or not _ids((release,)) or (parent is not None and not _ids((parent,)))):
+                    valid_schema = False
+                    continue
+                self.days[row.name][release] = rev.day
+                if metadata.setdefault(release, rev) != rev:
+                    conflicting_revisions.add(release)
+            if not valid_schema:
+                self.declaration_errors.add(f"{row.name}: invalid revision declaration")
+            if not valid_schema or not _ordered(revisions):
+                self.invalid_chains.add(row.name)
             for block in row.blocks:
                 placement = Placement(block.slot, row.name)
                 if placement in self.blocks:
@@ -331,7 +351,7 @@ class _Graph:
                     (block.components, self.components, frozenset),
                 ):
                     if type(keys) is not kind or (keys and not _ids(keys)):
-                        self.invalid_ids.add(f"{block.slot} {row.name}: invalid ledger or identifier")
+                        self.declaration_errors.add(f"{block.slot} {row.name}: invalid ledger or identifier")
                     if type(keys) not in (tuple, frozenset, list, set):
                         continue
                     for key in keys:
@@ -504,21 +524,20 @@ def _availability_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
         yield "input availability or embargo"
 
 
-def _client_provenance(p: Placement, graph: _Graph, spec: AllocationSpec) -> tuple[tuple[str, int], ...] | None:
-    """Bind clients to an ordered release manifest with verified availability."""
+def _provenance_errors(p: Placement, graph: _Graph, spec: AllocationSpec):
     block = graph.blocks[p]
     if (p.lineage in graph.invalid_chains
             or type(block.clients) is not tuple or not _ids(block.clients)
             or len(set(block.clients)) != len(block.clients)
-            or type(block.components) is not frozenset or not _ids(block.components)
-            or any(_availability_errors(p, graph, spec))):
-        return None
-    return tuple((key, graph.days[p.lineage][key]) for key in block.revisions)
+            or type(block.components) is not frozenset or not _ids(block.components)):
+        yield "invalid client or release declaration"
+        return
+    yield from _availability_errors(p, graph, spec)
 
 
 def _namespace_errors(graph: _Graph, spec: AllocationSpec):
-    """Check global identifiers and Eval ownership even for unused or excluded offers."""
-    yield from sorted(graph.invalid_ids)
+    """Check global identifiers and ownership even for unused or excluded offers."""
+    yield from sorted(graph.declaration_errors)
     releases = graph.revision_rows.keys() | graph.revision_blocks.keys()
     for key in sorted(graph.lineage_names & (releases | graph.clients.keys() | graph.components.keys())):
         yield f"CROSS_FIELD_LINEAGE_NAME_COLLISION: {key}"
@@ -536,28 +555,28 @@ def _namespace_errors(graph: _Graph, spec: AllocationSpec):
         for key, offers in sorted(claims.items()):
             if len({graph.root[p.lineage] for p in offers}) > 1:
                 yield f"AMBIGUOUS_EVAL_OWNERSHIP: {key}"
+    # Validate each offer once. The first occupied release fixes availability,
+    # independently of when this particular offer would be used.
     bindings = {}
-    for p in sorted(graph.eval_offers):
-        bindings[p] = _client_provenance(p, graph, spec)
-        if bindings[p] is None:
-            yield f"{p.slot} {p.lineage}: invalid Eval ownership or availability"
+    for p, block in sorted(graph.blocks.items()):
+        if not block.clients and p not in graph.eval_offers:
+            continue  # No client claim. The slot quota is checked at placement.
+        issues = tuple(_provenance_errors(p, graph, spec))
+        if issues:
+            bindings[p] = None
+            if p in graph.eval_offers:
+                yield f"{p.slot} {p.lineage}: invalid Eval ownership or availability"
+            for issue in issues:
+                yield f"{p.slot} {p.lineage}: {issue}"
+        else:
+            bindings[p] = tuple((key, graph.days[p.lineage][key]) for key in block.revisions)
 
-    # Compare alternatives within a closed class before choosing any slots.
-    # An unused offer in another class does not constitute scheduled exposure.
-    by_owner = defaultdict(list)
-    for client, claims in graph.clients.items():
-        if len(claims) > 1:
-            for p in claims:
-                by_owner[graph.root[p.lineage], client].append(p)
-    for (root, client), offers in sorted(by_owner.items()):
-        if len(offers) < 2:
-            continue
-        for p in offers:
-            if p not in bindings:
-                bindings[p] = _client_provenance(p, graph, spec)
+    for client, offers in sorted(graph.clients.items()):
+        if len({graph.root[p.lineage] for p in offers}) != 1:
+            yield f"AMBIGUOUS_CLIENT_OWNERSHIP: {client}"
         manifests = {bindings[p] for p in offers}
         if None in manifests or len(manifests) != 1:
-            yield f"INCONSISTENT_CLIENT_PROVENANCE: {client} ({root})"
+            yield f"INCONSISTENT_CLIENT_PROVENANCE: {client}"
 
 
 def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationSpec):
@@ -679,11 +698,18 @@ def _pair_errors(p: Placement, q: Placement, graph: _Graph, spec: AllocationSpec
 
 def verify_allocation(roster: Roster, assignment: Assignment, spec: AllocationSpec) -> AllocationAuditResult:
     """Replay raw placements from scratch, without trusting any search or capacity result."""
+    error = _structure_error(roster)
+    if error:
+        return AllocationAuditResult((error,), ())
+    if any(type(p.slot) is not Slot for p in assignment):
+        return AllocationAuditResult(("invalid placement slot",), ())
     graph = _Graph(roster)
+    errors = list(_namespace_errors(graph, spec))
+    if errors:
+        return AllocationAuditResult(tuple(errors), ())
     expected = set(spec.slots)
     seen = set()
     uses = defaultdict(list)
-    errors = list(_namespace_errors(graph, spec))
     valid = []
     for p in sorted(assignment):
         if p.slot not in expected:
@@ -792,11 +818,18 @@ def check_capacity_feasibility(roster: Roster, spec: AllocationSpec, *,
     """Decide capacity, counting attempted placements across search and certificate construction."""
     if max_search_nodes is not None and (type(max_search_nodes) is not int or max_search_nodes < 0):
         raise ValueError("max_search_nodes must be a nonnegative integer or None")
-    graph = _Graph(roster)
-    maximum = graph.maximum()
     strict = exclusive_lower_bound(spec, Mode.STRICT_GLOBAL_DISJOINT)
     cross = exclusive_lower_bound(spec, Mode.ISOLATED_CROSS_FIT)
     required = strict if spec.mode == Mode.STRICT_GLOBAL_DISJOINT else cross
+    error = _structure_error(roster)
+    if error:
+        return CapacityFeasibilityReport(
+            roster.label if type(roster) is Roster else Roster.label,
+            (), (), (), len(strict), len(cross), len(required),
+            None, AllocationAuditResult((error,), ()), None,
+        )
+    graph = _Graph(roster)
+    maximum = graph.maximum()
     assignment = audit = certificate = None
     errors = tuple(_namespace_errors(graph, spec))
     if errors:
