@@ -272,8 +272,11 @@ def test_replay_rejects_bad_denominators_repeated_clients_and_forged_slots():
         {"natural_streams": 1}, {"clients": block.clients[:1] * 10},
         {"clients": "abcdefghij"}, {"components": frozenset()},
         {"revisions": ("absent",)}, {"revisions": block.revisions[::-1]},
+        {"revisions": ([],)}, {"clients": ([],) + block.clients[1:]},
     ):
-        assert not verify_allocation(_change(roster, slot, **changes), assignment, spec).valid
+        bad = _change(roster, slot, **changes)
+        assert not verify_allocation(bad, assignment, spec).valid
+        assert not check_capacity_feasibility(bad, spec).feasible
     assert not verify_allocation(
         _change(roster, Slot(Role.K0_WITNESS_GROUP, 2), unmodified_pairs=0), assignment, spec
     ).valid
@@ -320,6 +323,153 @@ def test_overlap_between_otherwise_valid_offers_has_exact_two_slot_certificate(p
         assert core.kind == "SIMULTANEOUS_SLOT_DEFICIT"
         assert set(core.slots) == set(pair)
         assert core.maximum_independent_candidates == 2 and core.maximum_fillable_slots == 1
+
+
+def test_r40_p0_03_rejects_future_eval_revision_in_training_components():
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    d1 = _block(roster, Slot(Role.D1, 1))
+    evaluation = _block(roster, Slot(Role.EVAL, 2))
+    key = "F2/Eval[2]/r0"
+    assert d1 in _row(roster, "F2").blocks and (d1.last_input_day, d1.decision_day) == (277, 280)
+    assert evaluation.revisions[0] == key
+    assert next(r.day for r in _row(roster, "F2").revisions if r.key == key) == 408
+
+    bad = _change(roster, d1.slot, components=d1.components | {key})
+    audit = verify_allocation(bad, assignment, spec)
+    assert audit.valid is False
+    assert any("CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS" in v and key in v
+               for v in audit.violations)
+    assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v and key in v for v in audit.violations)
+    report = check_capacity_feasibility(bad, spec)
+    assert report.feasible is False
+    assert report.assignment is None and report.audit.violations == audit.violations
+
+
+@pytest.mark.parametrize("source,field,future", [
+    (Slot(Role.D1, 1), "clients", False),
+    (Slot(Role.D1, 1), "revisions", False),
+    (Slot(Role.CAL, 1), "revisions", False),
+    (Slot(Role.EVAL, 2), "clients", False),
+    (Slot(Role.D2, 1), "revisions", True),
+])
+def test_components_cannot_relabel_clients_or_revisions(source, field, future):
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    d1 = _block(roster, Slot(Role.D1, 1))
+    key = getattr(_block(roster, source), field)[0]
+    bad = _change(roster, d1.slot, components=d1.components | {key})
+    audit = verify_allocation(bad, assignment, spec)
+    assert audit.valid is False
+    assert any("CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS" in v and key in v
+               for v in audit.violations)
+    assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v for v in audit.violations) is future
+    assert check_capacity_feasibility(bad, spec).feasible is False
+
+
+@pytest.mark.parametrize("excluded", ["rejected", "quarantined"])
+@pytest.mark.parametrize("source,target", [
+    ("client", "components"), ("component", "clients"), ("ancestor", "components"),
+    ("ancestor", "clients"), ("held-out", "components"), ("held-out", "clients"),
+])
+def test_namespace_includes_excluded_offers_and_unoccupied_ancestors(excluded, source, target):
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    d1 = _block(roster, Slot(Role.D1, 1))
+    spare = allocation._invented_lineage("X", (Slot(Role.EVAL, 1),), spec)
+    offer = spare.blocks[0]
+    # The Eval releases predate D1, so only their held-out role forbids their use as inputs.
+    revisions = (Revision("ancestor", 0, None), Revision(offer.revisions[0], 1, "ancestor"),
+                 Revision(offer.revisions[1], 2, offer.revisions[0]))
+    spare = replace(spare, revisions=revisions, **{excluded: True})
+    key = {"client": offer.clients[0], "component": next(iter(offer.components)),
+           "ancestor": revisions[0].key, "held-out": revisions[1].key}[source]
+    changes = ({"clients": (key,) + d1.clients[1:]} if target == "clients"
+               else {"components": d1.components | {key}})
+    modified = _change(roster, d1.slot, **changes)
+    bad = replace(modified, lineages=modified.lineages + (spare,))
+    audit = verify_allocation(bad, assignment, spec)
+    assert audit.valid is False
+    assert any("CROSS_FIELD" in v and key in v for v in audit.violations)
+    if source == "held-out":
+        assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v for v in audit.violations)
+    assert check_capacity_feasibility(replace(bad, lineages=bad.lineages[::-1]), spec).feasible is False
+
+
+def test_cross_field_collision_on_an_unused_offer_invalidates_the_namespace():
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    spare = allocation._invented_lineage("X", (Slot(Role.CAL, 1),), spec)
+    offer = spare.blocks[0]
+    ambiguous = replace(offer, components=offer.components | {offer.clients[0]})
+    bad = replace(roster, lineages=roster.lineages + (replace(spare, blocks=(ambiguous,)),))
+    audit = verify_allocation(bad, assignment, spec)
+    assert any("CROSS_FIELD" in v and offer.clients[0] in v for v in audit.violations)
+    assert check_capacity_feasibility(bad, spec).feasible is False
+
+
+def test_prior_exposure_of_an_occupied_revision_is_global():
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    release = _block(roster, Slot(Role.EVAL, 2)).revisions[0]
+    bad = _update(roster, "W1", prior_exposures=frozenset({release}))
+    audit = verify_allocation(bad, assignment, spec)
+    assert any("Eval[2]" in v and "prior root" in v for v in audit.violations)
+    assert check_capacity_feasibility(bad, spec).feasible is False
+
+
+def test_occupied_training_revision_cannot_belong_to_an_unselected_eval_offer():
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    d1 = _block(roster, Slot(Role.D1, 1))
+    extra = replace(_block(roster, Slot(Role.EVAL, 2)), slot=Slot(Role.EVAL, 3),
+                    revisions=d1.revisions)
+    bad = _update(roster, "F2", blocks=_row(roster, "F2").blocks + (extra,))
+    audit = verify_allocation(bad, assignment, spec)
+    assert audit.valid is False
+    assert any("FUTURE_OR_HELDOUT_REVISION_DEPENDENCY" in v and d1.revisions[0] in v
+               for v in audit.violations)
+    assert check_capacity_feasibility(bad, spec).feasible is False
+
+
+def test_r40_p1_01_paid_result_after_declared_last_input():
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    d1 = Slot(Role.D1, 1)
+    d2 = _block(roster, Slot(Role.D2, 1))
+    assert (d2.last_input_day, d2.decision_day, spec.embargo_days) == (337, 340, 1)
+    assert 338 + spec.embargo_days < d2.decision_day
+    bad = _change(roster, d1, decision_day=338)
+    audit = verify_allocation(bad, assignment, spec)
+    assert audit.valid is False
+    assert any("predecessor result after last input" in v for v in audit.violations)
+    report = check_capacity_feasibility(bad, spec)
+    assert report.feasible is False
+    assert set(report.certificate.slots) == {d1, d2.slot}
+
+
+@pytest.mark.parametrize("predecessor,consumer", [
+    (Slot(Role.TRANSITION_NEUTRAL_RESERVE, 2), Slot(Role.TRANSITION_PAID_REDISCOVERY, 1)),
+    (Slot(Role.TRANSITION_PAID_REDISCOVERY, 1), Slot(Role.K2_FRESH_UTILITY, 1)),
+    (Slot(Role.K2_FRESH_UTILITY, 1), Slot(Role.K2_FRESH_UTILITY, 2)),
+    (Slot(Role.K2_FRESH_UTILITY, 2), Slot(Role.TRANSITION_PAID_REDISCOVERY, 2)),
+    (Slot(Role.TRANSITION_PAID_REDISCOVERY, 2), Slot(Role.CAL, 1)),
+    (Slot(Role.CAL, 1), Slot(Role.NESTED_TUNING, 1)),
+    (Slot(Role.NESTED_TUNING, 1), Slot(Role.D1, 1)),
+    (Slot(Role.D1, 1), Slot(Role.D2, 1)),
+    (Slot(Role.D2, 1), Slot(Role.EVAL, 1)),
+])
+def test_predecessor_result_may_arrive_on_but_not_after_last_input(predecessor, consumer):
+    spec = AllocationSpec(mode=CROSS)
+    roster, assignment = hypothetical_sizing_witness(spec)
+    cutoff = _block(roster, consumer).last_input_day
+    on_time = _change(roster, predecessor, decision_day=cutoff)
+    assert verify_allocation(on_time, assignment, spec).valid
+    assert check_capacity_feasibility(on_time, spec).feasible
+    late = _change(roster, predecessor, decision_day=cutoff + 1)
+    audit = verify_allocation(late, assignment, spec)
+    assert any("predecessor result after last input" in v for v in audit.violations)
+    assert check_capacity_feasibility(late, spec).feasible is False
 
 
 def test_embargo_results_and_future_evaluation_inputs():
@@ -449,7 +599,11 @@ def test_append_only_authority_and_checker_binding():
         "4c8f09032357250d4932882afb1b617a9e7d0c42a36c04f87ffbdf9a9d204829")
     disposition = ruling.read_text(encoding="utf-8").split("## Machine-readable disposition")[1].strip()
     assert disposition in amendment
-    for source in (ruling, Path(allocation.__file__),
+    for source in (ruling,
                    architecture / "HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md",
                    architecture / "HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md"):
         assert sha256(source.read_bytes()).hexdigest() in amendment
+    # The harmonized amendment pins the repaired Round-40 checker digest.
+    repaired = "5fe8d024d7852f00ff97e644853921aa260bd7a35e64a78586dca85361012d62"
+    assert f"(../../hegel_dual/stage0/lineage_role_allocation.py) | `{repaired}` |" in amendment
+    assert sha256(Path(allocation.__file__).read_bytes()).hexdigest() == repaired

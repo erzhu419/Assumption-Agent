@@ -64,11 +64,11 @@ PROTOCOL_PINS = {
     "docs/architecture/HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md":
         "c807886c41e228f1afa1e0356fb8a5b5470dc7b116b67f4b25cfe0a5eba4dd85",
     "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md":
-        "dd6f4fff7dbea37fd2d6c53c4e0b0fb46187ea282f3ee7f3f95b8df7a95ecf2e",
+        "6cc64ec6cbbf555733b28863905e4b168ed63b9dacae49e3dabacd1b0b9fb3b4",
     "docs/architecture/HEGEL_DUAL_STAGE0_ARENA_B_V2_4_COURSE_TIMETABLING.md":
         "3c934ecf86a25005009e24a6ce4ecb171625c8f7ecc80cfe54795642c2de386f",
     "docs/architecture/HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_4_DRAFT.md":
-        "d1f57cd94c023a73b363825e872ad596fcb5347237f2096261ef9247ba8e8863",
+        "ace3b39a2905d411bd028bb8d13595ea27c6fe97add6c0024f3973dc5ba91139",
 }
 
 

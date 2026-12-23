@@ -25,6 +25,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
+from html import unescape
 from html.parser import HTMLParser
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
@@ -306,6 +307,10 @@ _OPAQUE = frozenset("""
     a svg math noscript template iframe object canvas figure figcaption form button
     aside textarea select blockquote samp kbd output video audio
 """.split())
+_OPAQUE_ROLES = frozenset("""
+    table row cell grid gridcell rowgroup columnheader rowheader treegrid
+    navigation banner contentinfo complementary
+""".split())
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 _BLOCKS = frozenset("div section article main p ul ol li dl dd dt br hr h1 h2 h3 h4 h5 h6".split())
 _HIDDEN_CLASS = re.compile(
@@ -316,17 +321,22 @@ _HIDDEN_CLASS = re.compile(
 def _excluded_attribute(name, value):
     value = (value or "").casefold()
     return (name == "hidden" or (name == "aria-hidden" and value == "true")
+            or (name == "role" and value.strip() in _OPAQUE_ROLES)
             or (name == "style" and re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", value))
             or (name in ("id", "class", "role") and _HIDDEN_CLASS.search(value)))
 
 
 class _Prose(HTMLParser):
     def __init__(self):
-        super().__init__()
+        # Decode references separately so an encoded newline cannot change
+        # the source line numbers used to isolate indented code.
+        super().__init__(convert_charrefs=False)
         self.hidden = []
         self.parts = []
+        self.indented = set()
 
     def handle_starttag(self, tag, attrs):
+        # Count same-tag descendants even when only the outer tag has a role.
         if tag not in _VOID and (tag in _OPAQUE or (self.hidden and self.hidden[-1] == tag)
                                  or any(_excluded_attribute(*pair) for pair in attrs)):
             self.hidden.append(tag)
@@ -354,7 +364,17 @@ class _Prose(HTMLParser):
 
     def handle_data(self, data):
         if not self.hidden:
+            if self.indented:
+                start, _ = self.getpos()
+                data = "\n".join("" if number in self.indented else line
+                                 for number, line in enumerate(data.split("\n"), start))
             self.parts.append(data)
+
+    def handle_charref(self, name):
+        self.handle_data(unescape(f"&#{name};"))
+
+    def handle_entityref(self, name):
+        self.handle_data(unescape(f"&{name};"))
 
     def parse_comment(self, i, report=True):
         # The whole bounded document is fed once. HTMLParser's EOF recovery
@@ -367,32 +387,94 @@ class _Prose(HTMLParser):
         raise ValueError("unsupported declaration")
 
     def extract(self, text):
-        self.feed(text)
+        # Keep indented tags in the HTML stream. Dropping a nested opening
+        # tag could make its closing tag end an excluded region too early.
+        lines = []
+        for line, indented in _markdown_lines(text):
+            if indented:
+                self.indented.add(len(lines) + 1)
+            lines.append(line)
+        self.feed("\n".join(lines))
         self.close()
         _require(not self.hidden and not self.rawdata)
         return "".join(self.parts)
 
 
 _FENCE = re.compile(r"\s*(\x60{3,}|~{3,})(.*)")
+_REFERENCE = re.compile(r" {0,3}\[[^\]]+\]:[ \t]*\S+(?:[ \t]+(.+))?")
+_TITLE_END = {'"': '"', "'": "'", "(": ")"}
 _INLINE = re.compile(r"\x60+|!\[|\[|\]")
-_FILENAME = re.compile(r"\.[a-zA-Z][a-zA-Z0-9+_-]{0,15}\b")
-_FILE_LIST = re.compile(r"\b(?:file(?:name)?|path|download|attachment)s?\s*:", re.I)
+_EXTENSION = r"\.[a-z0-9][a-z0-9+_-]{0,15}\b"
+_FILENAME = re.compile(_EXTENSION)
+_FILE_END = re.compile(_EXTENSION + r"$")
+_FILE_TARGET = rf"[\w/\\-][\w /\\-]*(?:\.[\w+-]+)*{_EXTENSION}"
+_QUOTED_FILE = re.compile(rf"""(["']){_FILE_TARGET}\1""")
+_FILE_REFERENCE = re.compile(rf"(?<=[.!?;])(\s+(?:see|consult|refer to)\s+){_FILE_TARGET}(?=[.!?;]?$)")
+_FILE_FIELD = re.compile(
+    r"\b(?:file(?:name)?|path|download|attachment)s?\s*:.*?"
+    rf"""(?:{_EXTENSION}["']?(?=[,.!?;]?(?:\s|$))|(?=[.!?;](?:\s|$)|$))""")
+_MIXED_FILE = re.compile(
+    r"""[,:="()–—]|\b(?:(?:may|must|shall|do) not|cannot)\b|"""
+    r"\s(?:-+|/|see|consult|refer to|except|unless|according to|applies to|under|is|are)(?:\s|$)")
 _BULLET = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 _HEADING = re.compile(r"^(#{1,6})\s+")
 
 
-def _without_fences(text):
+def _skip_reference_title(title, lines):
+    """Consume a quoted title through its unescaped closing delimiter."""
+    end = _TITLE_END.get(title[0])
+    _require(end)
+    part = title[1:]
+    while True:
+        for match in re.finditer(r"""\\.|["')]""", part):
+            if match[0] == end:
+                _require(not part[match.end():].strip())
+                return
+        part = next(lines, "")
+        _require(part.strip())
+
+
+def _markdown_lines(text):
+    """Check original indentation before HTML and inline markup change it."""
     fence = None
-    for line in text.splitlines():
-        match = _FENCE.fullmatch(line)
+    list_indent = 0
+    after_reference = False
+    lines = iter(text.splitlines())
+    for line in lines:
         if fence:
+            match = _FENCE.fullmatch(line)
             if match and match[1].startswith(fence) and not match[2].strip():
                 fence = None
-        elif match:
+            continue
+
+        line = line.expandtabs(4)
+        content = line.lstrip(" ")
+        indent = len(line) - len(content)
+        if after_reference:
+            after_reference = False
+            if indent and content[:1] in _TITLE_END:
+                _skip_reference_title(content, lines)
+                continue
+
+        # A wrapped list item is indented relative to its content column.
+        if not content or indent < list_indent:
+            list_indent = 0
+        if indent >= list_indent + 4:
+            yield line, True
+            continue
+        if bullet := _BULLET.match(content):
+            list_indent = indent + bullet.end()
+        if match := _FENCE.fullmatch(line):
             fence = match[1]
-            yield ""
+            yield "", False
+        elif definition := _REFERENCE.fullmatch(line.rstrip()):
+            if definition[1]:
+                _skip_reference_title(definition[1], lines)
+            else:
+                after_reference = True
+            yield "", False
         else:
-            yield line
+            yield line, False
     _require(fence is None)
 
 
@@ -430,10 +512,9 @@ def _without_inline(text):
             pos = _balanced_end(text, match.end(), "[", "]")
             if text[pos:pos + 1] == "(":
                 pos = _balanced_end(text, pos + 1, "(", ")")
-            elif text[pos:pos + 1] == ":":
-                pos = text.find("\n", pos)
-                if pos == -1:
-                    return
+            else:
+                # Complete definitions were already consumed at block level.
+                _require(text[pos:pos + 1] != ":")
     yield text[pos:]
 
 
@@ -472,6 +553,29 @@ def _has_date(clause):
     return False
 
 
+def _without_files(line):
+    """Exclude standalone entries and keep sentence boundaries around inline paths."""
+    line = _FILE_FIELD.sub("", line).strip()
+    line = _QUOTED_FILE.sub(" ", line)
+    line = _FILE_REFERENCE.sub(r"\1", line)
+    if _FILE_END.search(line) and not re.search(r"[.!?;]\s", line):
+        # A bare entry can include spaces. A weak separator or prose cue
+        # leaves the start of an unquoted filename uncertain.
+        prefix = line.rpartition(" ")[0]
+        _require(not _MIXED_FILE.search(prefix))
+        return ""
+
+    words = []
+    for word in line.split():
+        path = ("/" in word or "\\" in word) and not _DATE.fullmatch(word.strip(".,;!?()"))
+        if _FILENAME.search(word) or path or word.startswith("www."):
+            if word[-1] in ".!?;":
+                words.append(word[-1])
+        else:
+            words.append(word)
+    return " ".join(words)
+
+
 def _clauses(visible):
     """Respect block and list boundaries, preserving soft wraps inside prose."""
     excluded_level = None
@@ -480,35 +584,27 @@ def _clauses(visible):
         line = line.strip().casefold()
         heading = _HEADING.match(line)
         bullet = _BULLET.match(line)
-        if not line or heading or bullet:
-            if paragraph:
-                yield from re.split(r"[!?;]|[.](?=\s|$)", " ".join(paragraph))
-                paragraph.clear()
         if heading:
             level = len(heading[1])
             if not excluded_level or level <= excluded_level:
                 excluded_level = level if _EXCLUDED_CONTEXT.search(line) else None
         if excluded_level or not line or "|" in line or line.startswith(">"):
-            continue
-        _require(not line.startswith(("@@ ", "+++ ", "--- ", "diff --git ")))
-        if bullet:
-            line = line[bullet.end():]
-        # File-list entries can contain spaces in their names. Drop the entire
-        # entry, including words preceding the extension. In ordinary prose
-        # remove lexical path tokens before testing for any policy vocabulary.
-        if bullet and _FILENAME.search(line):
-            continue
-        line = _FILE_LIST.split(line, maxsplit=1)[0]
-        words = [word for word in line.split() if not _FILENAME.search(word)
-                 and "://" not in word and not word.startswith("www.")]
-        paragraph.append(" ".join(words).replace("**", "").replace("__", ""))
+            line = ""
+        else:
+            _require(not line.startswith(("@@ ", "+++ ", "--- ", "diff --git ")))
+            line = _without_files(line[bullet.end():] if bullet else line)
+        if paragraph and (not line or heading or bullet):
+            yield from re.split(r"[!?;]|[.](?=\s|$)", " ".join(paragraph))
+            paragraph.clear()
+        if line:
+            paragraph.append(line.replace("**", "").replace("__", ""))
 
 
 def _documentation(raw):
     """Classify only isolated clauses. No text, titles or snippets survive."""
     _require(not raw.lstrip().startswith((b"{", b'["', b"[{")))
     text = _Prose().extract(raw.decode("utf-8-sig"))
-    visible = "".join(_without_inline("\n".join(_without_fences(text))))
+    visible = "".join(_without_inline(text))
     # Refuse residual markup and structured payloads mislabeled as prose.
     _require(not re.search(r'<[!?/a-zA-Z]|-->|{\s*"', visible))
     markers = set()

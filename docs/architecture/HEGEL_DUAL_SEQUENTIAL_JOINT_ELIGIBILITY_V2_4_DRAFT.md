@@ -51,6 +51,7 @@ LIVE_LLM_SPEND = ZERO
 | [Joint eligibility v2.3](HEGEL_DUAL_SEQUENTIAL_JOINT_ELIGIBILITY_V2_3.md) | `c807886c41e228f1afa1e0356fb8a5b5470dc7b116b67f4b25cfe0a5eba4dd85` |
 | [A-1 control verification](HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md) | `7a5a8e6a5dd7f71e652728001b7d861297a04f2067624741765b69671f2b5012` |
 | [B v2.3 B1 entry and K2 proof](HEGEL_DUAL_STAGE0_ARENA_B_V2_3_B1_ENTRY_AND_K2_PROOF.md) | `628c32842555d0f7935ede4440cd3ed4c321dc9d9a0bf564cfc67bff5ec3abe6` |
+| [In-memory allocation checker](../../hegel_dual/stage0/lineage_role_allocation.py) | `5fe8d024d7852f00ff97e644853921aa260bd7a35e64a78586dca85361012d62` |
 
 ### 1.1 Custody and chronology
 
@@ -123,6 +124,8 @@ Precommit a structural map family and observables before target outcomes. Bind a
 
 Use the [Track 36-2 whole-lineage contract §§2–3](HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md) in each arena separately. Count institutions in B and controller lineages in A-1. A class is the undirected transitive closure of upstream ancestry, shared authors, infrastructure, templates, parent/revision keys, aliases, inherited obligations, harnesses and near-clones, **including excluded rows**. Quarantine a class containing unresolved or rejected members. Contract conflicts. Exclude self-conflicted classes and never jointly use adjacent classes. No two selected blocks may share a client, occupied release, dependency component or local key even across fits.
 
+**Roster-wide namespace disjointness (R40-P0-03).** Before exclusions, index every declared revision (including unoccupied ancestors) and every offer, including unselected offers. The `revision_id`, `client_id` and `component_id` namespaces must be pairwise disjoint across the entire roster. A revision in `clients`, or a revision or client in `components`, invalidates the roster in both search and replay. Only the owning Eval offer may occupy its held-out releases. In particular, a future held-out Eval revision in D1 `components` fails even if the selected blocks share no occupied release.
+
 For $G$ folds with eight matched bases and two separate natural streams each, $m=10$. Supply all blocks together. The following labels are positions only.
 
 | Allocation | Closed classes | Required native positions |
@@ -153,7 +156,9 @@ The $12+5G$ column is a conservative blueprint for independent fits. Even then c
 
 Require the full lineage-by-role-by-fold certificate from `lineage_role_allocation.py` and an **independent verification before any backend build, solver qualification or census**. Require `check_capacity_feasibility(roster, spec)` followed by `verify_allocation(roster, assignment, spec)` and independently audited inputs and replay. Reconstruct class closure, every selected offer, conflicts, one-use restrictions, covered quotas, freshness and chronological dependencies independently of the proposed solution. A real signed roster is indispensable. On infeasibility give an explicit failing subset with a replayable deficit or conflict proof. Minimize the failing subset by deletion, retaining a witness for each one-slot deletion. Distinguish an insufficient independent set of eligible classes from a simultaneous block or chronology conflict. An incomplete search stays unresolved.
 
-For each decision require latest availability of every transitive input plus the frozen embargo (default one day) strictly before decision time. Apply the same rule to predecessor results. Enforce K0/twins/neutral/corruption before P1, then U1, U2, P2, Cal, nested tuning, D1, D2, Eval. In a permitted rotating class require authenticated ancestry and all training decisions before its earliest Eval revision across folds. Never rely on labels or timestamps alone. Keep the full exposure prefix and forbid feedback between fits.
+**Predecessor availability (R40-P1-01).** Record each paid predecessor result as available on its decision day. For every earlier protected stage and every earlier stage in the same fit, require both `predecessor.decision_day <= consumer.last_input_day` and `predecessor.decision_day + embargo <= consumer.decision_day`. The checker enforces the stricter boundary `consumer.last_input_day + embargo < consumer.decision_day`, so the predecessor must also clear the embargo strictly before the decision. Equality is allowed at the last input day only. A D1 result on day 338 cannot feed D2 with last input day 337, even if D2 decides on day 340 with a one-day embargo.
+
+For each decision require latest availability of every transitive input plus the frozen embargo (default one day) strictly before decision time. Enforce K0/twins/neutral/corruption before P1, then U1, U2, P2, Cal, nested tuning, D1, D2, Eval. In a permitted rotating class require authenticated ancestry and all training decisions before its earliest Eval revision across folds. Never rely on labels or timestamps alone. Keep the full exposure prefix and forbid feedback between fits.
 
 A blinded custodian must actually verify **10/3/2/1** in each arena. Require at least ten unique nonidentity cross-client negative opportunities across at least three independent groups, at least two on unmodified streams, and one binary indicator that **both** distinct neutral reserves pass O1–O5. Seal both plans before either search. Retain all eligible clients, failures and zero groups. No early exit on ordinary misses, substitution, retry, training on witnesses or partial release. Report independently signed aggregate eligibility only.
 
@@ -161,49 +166,106 @@ Even perfect metadata for all eight A-1 leads would leave at most eight classes,
 
 ## 4. Proposed estimand and decision procedure
 
-Apply [Track 36-2 §5](HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md) prospectively in both arenas. Preserve v2.3 §5 engineering thresholds. Freeze the group count, statistical population, dependency graph, sampling and randomization law, estimands, signs, strategies, margins, prices, masks, exclusions, tie rules and multiplicity family externally before any outcomes. No retrospective switch to a different $G$, comparator, population or procedure.
+Apply [Track 36-2 §5](HEGEL_DUAL_STAGE0_ARENA_A1_ALLOCATION_AND_ESTIMAND_V2_4.md) prospectively in both arenas. Retain v2.3 §5 engineering thresholds. Freeze the statistical population, dependency graph, sampling and randomization law, margins, masks and exclusions externally before outcomes.
 
 ### 4.1 Paired scoring and costs
 
-Within each arena let $g$ index independent unseen groups. In each group fix $n_g\ge8$ matched bases. Each base $i$ has $m_{gi}\ge1$ original scheduled full questions and four isolated advice views $v\in\{\mathrm{Valid,Scope,Corrupt,None}\}$. Write $N_g=\sum_{i=1}^{n_g}m_{gi}$ for the group denominator. Use identical questions, release times and potential response tapes across arms and views. Within arena, lineage, chronological window, base and question, commit blinded permutations of arm and advice order in advance. Rebuild each isolated run without moving any release in time. Let $s_{agivq}$ be 1 only for a correct independently certified full terminal answer by arm $a$ on question $q$ within all limits. For each view use
+**Authoritative weighting rule (R40-P1-02).** Use equal-base weighting for matched Eval and equal-stream weighting for natural Eval in each arena. Before outcomes freeze the groups, splits, ordered full questions, condition assignments, release windows, response tapes, strategies, fallbacks, prices, caps and error ledger. Pair arms on the same questions and tapes. Blind arm and advice order by committed permutations within arena, lineage, chronological window, base and question. Rebuild each run in isolation without moving any release.
+
+**Matched bases.** In group $g$ freeze $B_g\ge8$ bases. Base $b$ has the same $m_{gb}\ge1$ scheduled full questions in each of four isolated views $v\in\{1,2,3,4\}$, ordered Valid, Scope, Corrupt, None for scoring. Arm $a$ earns hard credit $H_{agbvq}=1$ exactly for an independently checked, correct full terminal answer of either sign within all limits. All other recorded outcomes earn $H=0$. A retry or scoped subclaim adds no credit.
+
+Compute both question scores $X$ before averaging. For `solve_rate` use $X=H$. For `net_utility` use $X=H-w/c$, where $w$ is actual work billed to that question and $c=C_g/(B_g m_{gb})$ is its accounting share of the common positive group cap for that view. Charge direct work to its question. Predeclare which questions each shared charge covers and distribute it once in proportion to their accounting shares. Use exact fractions for scoring. These shares do not change integer dispatch limits. The weighted net score for a view therefore equals its solve rate minus the actual invoice divided by $C_g$.
+
+For each metric take the question mean within each base and view, then the four-view mean within each base, then the mean over all bases. For comparator $r$ compute
 
 $$
-S_{agv}=\frac1{N_g}\sum_{i=1}^{n_g}\sum_{q=1}^{m_{gi}}s_{agivq},
-\qquad
-S_{ag}=\frac14\sum_v S_{agv},\qquad
-\Delta_g(a,b)=S_{ag}-S_{bg},\qquad
-\bar\Delta=\frac1G\sum_g\Delta_g.
+x_{agbv}=\frac{1}{m_{gb}}\sum_{q=1}^{m_{gb}}X_{agbvq},\qquad
+s_{agb}=\frac14\sum_{v=1}^4 x_{agbv},\qquad
+\bar\Delta_g(a,r)=\frac{1}{B_g}\sum_{b=1}^{B_g}(s_{agb}-s_{rgb}).
 $$
 
-Report every paired view difference $S_{agv}-S_{bgv}$, the four-way average and the equal-weight Scope+Corrupt average. Give each scheduled full question one total share across the four views, including when bases have different lengths. Weight groups equally. Freeze exactly eight bases per group for the sizing proposal. Predeclare the 40-base integrity panel as the first eight bases in each of the first five groups in locked order. Apply the original Valid, Scope and Corrupt gates there and proportional gates over all $N=\sum_g n_g$ bases. Require both. No discarding later or zero groups. Use the 90/5/5 Valid/Scope/Corrupt mixture only for its separate stress check. For natural streams use the separate frozen full-question denominator and cap per group, then weight groups equally. No mixing twins, probes, K0 or K2 into these denominators.
+Each view receives $1/4$ and each base $1/B_g$, regardless of length. Report all four paired condition contrasts $\bar\Delta_{gv}=B_g^{-1}\sum_b(x_{agbv}-x_{rgbv})$. Their equal mean gives $\bar\Delta_g$. Average Scope and Corrupt equally for combined stress. Use 90/5/5 Valid/Scope/Corrupt only for the separate mixture check.
 
-For each group and view give each arm the same positive integer budget $C_g$ with predeclared per-client ceilings. Rebill the common prefix independently per isolated view. Define $J=S$, net $J^{net}_{agv}=S_{agv}-\mathrm{actualSpent}_{agv}/C_g$ and use the same pairing and weights for net contrasts. Record actual itemized spend, unused capacity, and work to verified completion capped at the preregistered client limit, assigning that cap to misses for this metric only. Never pad invoices. A refusal, missing answer, late completion or `UNKNOWN` has zero solve credit with actual charges retained. A missing paired record, whole group, invoice or required test blocks inference. Never impute independent evidence. A false hard publication invalidates the run.
-
-Preserve identical hardware, worker limits, time, memory, proof rights, acquisition rights, prices, tuning rights, random tapes and deadlines except for the named intervention. Precharge actual discovery, tuning, probes, failed work, compilation, translation, minimization, proof emission and replay, maps, indexing, lookup, cache maintenance, invalidation, fitting, fallback and deployment. Retain the 16-unit core episode and A-1 §3 action prices separately from the surrounding work ledger. Clip children to remaining resources. No free prefixes, carryover, retrospective fastest route or offline subsidy.
-
-### 4.2 Formal inference and its limits
-
-**Engineering.** Require positive differences where specified in at least $\lceil4G/5\rceil$ groups. This gives 4/5, 5/6, 6/7 and 7/8 for the respective designs. Ties do not win. Under five independent fair no-tie signs the one-sided probability is
+**Natural streams.** Freeze $S_g\ge2$ separate streams with $n_{gs}\ge1$ scheduled questions in stream $s$ and a separate group cap $C_g^{\rm nat}$. Use the same two question scores with $c=C_g^{\rm nat}/(S_g n_{gs})$. Average within each stream first, then give each stream weight $1/S_g$.
 
 $$
-P(W\ge4)=\frac{\binom54+\binom55}{2^5}=\frac6{32}=0.1875.
+\bar\Delta_g^{\rm nat}(a,r)=\frac1{S_g}\sum_{s=1}^{S_g}
+\frac1{n_{gs}}\sum_{q=1}^{n_{gs}}(X^{\rm nat}_{agsq}-X^{\rm nat}_{rgsq}).
 $$
 
-This is an engineering gate only. No view, question, fold rerun, twin, K2 use or link permutation creates an independent Eval group.
+**Pooled-question weighting is forbidden.** A longer base or stream never receives extra weight. Seven singleton bases with paired differences $+1$ and one eight-question base with every difference $-1$ in every view give $(7-1)/8=+3/4$. The pooled value $-1/15$ is inadmissible. The same rule holds for streams of unequal length. The sizing example fixes $B_g=8$ and $S_g=2$. Keep the two panels separate and exclude twins, probes, K0 and K2 clients from both.
 
-**Formal proposal.** Target $G=8$ independently sampled and independently fitted Eval groups per arena. Six or seven are smaller prospective designs requiring express pre-data selection and justification. Five alone cannot sustain the proposed two-arena confirmatory claim. Freeze a defensible sampling frame and conditioning set. Require independent lineage and fit histories, including upstream learned inputs, for unconditional group inference. Shared fitted histories, common tuning or adaptive dependence can invalidate the sign law. Close dependencies and re-evaluate effective independent groups before outcomes. A shared frozen fit can support only a separately justified conditional claim about independent held-out draws given that fit. Without a valid sampling or randomization law report descriptive results only. A roster count alone proves neither exchangeability nor power.
+Within each panel use these weights for both metrics, all condition contrasts, paired signs, every K3 interaction cell and every permutation replay. Take the sign only after forming the paired group difference. Average groups equally, $\widehat\Delta=G^{-1}\sum_g\bar\Delta_g$, retaining all ties and zero groups. Write $J$ for the weighted solve score and $J^{\rm net}$ for its net counterpart.
 
-Predeclare as mandatory elementary contrasts full minus each efficacy comparator in §5 on the full unseen panel for both solve rate and net utility, including source ablation and each prior ablation. Include the five V1 stress contrasts on Scope+Corrupt for solve rate. Count the §5.3 invariant-open interaction once as the full-minus-masked solve contrast. The descendant-minus-predecessor improvement remains a required engineering gate. Do not test Flat-Exact for superiority. Integrity, K2, stress margins, within-condition diagnostics, intervention checks and numerical gates remain separate necessary checks. Report all signed vectors. Test positive sign prevalence separately from the required mean effect sizes.
+**Costs and integrity.** Match hardware, worker limits, time, memory, proof rights, acquisition and tuning rights, random tapes, prices, per-client ceilings and deadlines except for the named intervention. Bill the prefix afresh per isolated view. Keep independent evaluator costs separate. Precharge discovery, acquisition, search, probes, failed work, tuning, compilation, translation, minimization, proof emission and replay, maps, indexing, lookup, cache maintenance, invalidation, fitting, inference, fallback and deployment. Keep the 16-unit core episode and [A-1 control §3](HEGEL_DUAL_STAGE0_ARENA_A1_CONTROL_VERIFICATION.md) action prices separate from surrounding work. Refuse over-cap dispatch and clip children to remaining resources. Preserve actual itemized charges and unused capacity without padding, carryover, retrospective route selection or evaluator subsidy. Assign misses the client cap only for the separate capped work-to-target metric. False hard answers, unsupported hard credit, leakage, accounting faults or parity failures invalidate the run.
 
-For one elementary contrast use one strictly positive difference per independent group as a win. The one-sided null is $\Pr(\Delta_g>0)\le1/2$ for identically sampled independent groups, or a justified conditional bound of $1/2$ in each independent stratum. Do not assume a zero mean implies this null. Count tied scores as nonwins in the fixed denominator. An unavailable comparison blocks the claim. With $w$ wins use the exact fair-sign upper tail $p=2^{-G}\sum_{k=w}^G\binom Gk$, conservative under the bound. Independent symmetric no-tie signs give equality. Freeze sign orientation and exact rational comparisons before dispatch.
+### 4.2 Comparison manifest and inference
 
-| $G$ | All win | One nonwin | Consequence |
-|---:|---:|---:|---|
-| 6 | $1/64$ | $7/64$ | Only unanimity clears either cutoff. |
-| 7 | $1/128$ | $8/128$ | Only unanimity clears either cutoff. |
-| 8 | $1/256$ | $9/256$ | Seven wins can clear 0.05 but cannot clear 0.025. |
+**Exhaustive comparison manifest (R40-P1-03).** Apply this table separately in each arena. Full Eval means cold, cache-free K3 deployment on all matched bases and all four views of the same $G$ independent unseen groups. `Hegel-Dual` is full recursion with the aligned prior. Subtract the second arm from the first. Compare every named control separately, including controls sharing a row. A positive gain requires a strictly positive paired mean for each specified metric. Weight Eval groups equally. For K2 online utility alone, give U1 and U2 weight $1/2$ each. Margins in points refer to percentage points of `solve_rate`.
 
-Within each arena the alternative requires **every** mandatory contrast. Use the intersection-union test with $p_{\mathrm{arena}}=\max_j p_j$ against the union of elementary nulls. Apply Holm–Bonferroni across the two arena p-values at familywise 0.05. Sort ascending (A-1 first on exact ties), require the first $\le0.025$ then the second $\le0.05$. Stop at the first failure. Require both rejections and every engineering gate. Thus two 7/8 arena results fail, as do two 5/5 results ($1/32>0.025$). Two 6/6 results clear these sign thresholds. This licenses only the specified conjunction. No separate family of claims about individual comparisons, post hoc endpoints or inferred superiority of mean margins follows. Report minimum attainable p-values and prospective power under the actual budget before approval.
+**Uniform missingness rule for every row.** All comparisons are mandatory, including gates, diagnostics and parity.
+
+* For a scheduled question in an executed arm with a recorded outcome and invoice, timeout, `UNKNOWN`, refusal, exhaustion, lateness or no checked answer earns `0` hard credit. Retain the question in its original base or stream denominator and retain all actual charges. Never drop it.
+* A missing or unexecuted arm, group or mandatory comparison, or a missing paired record or invoice, gives `INFERENCE_BLOCKED -> HOLD`. Stop confirmatory inference in both arenas. Never impute a score, count missing evidence as a non-win, shrink $G$ or take a maximum over a partial family. Only a complete comparison can yield an observed tie.
+
+| Comparison or required control | Metric or exact check | Population / split | Status | Required result under the uniform missingness rule |
+|---|---|---|---|---|
+| `Hegel-Dual` vs `Flat-Strong` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains over the independently tuned unrestricted baseline |
+| `Hegel-Dual` vs `Direct Proof-First` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains over an unrestricted direct solver that attempts every root without a negative library |
+| `Hegel-Dual` vs `Local-Only` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains over local learning with cross-client `T-_C0` disabled throughout |
+| `Hegel-Dual` vs `Withheld-Prior` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains over removal of human library content and access |
+| `Hegel-Dual` vs `Permuted-Prior` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains over the frozen type-compatible permutation of prior bindings |
+| `Hegel-Dual` vs `Same-Pool Refit` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains over one refit on the identical ordered pool, including repeats and the full acquisition invoice |
+| `Hegel-Dual` vs `Source-Ablation` | `solve_rate`, `net_utility` | Full Eval | `CONFIRMATORY_PRIMARY` | Positive gains with the actual source versus an empty source at transfer, holding the policy, opportunities and prices fixed |
+| `Hegel-Dual` vs `D1-Only` | `solve_rate`, `net_utility` | Full Eval | `ENGINEERING_GATE` | Positive gains over learning without Round 2 |
+| Descendant $\widehat\pi_2$ minus predecessor $\widehat\pi_1$ | `solve_rate`, `net_utility` | Full Eval, paired checkpoints | `ENGINEERING_GATE` | Positive gains on both metrics |
+| `Hegel-Dual` vs frozen P000, `Open-Loop`, nonadaptive Batch, `Masked-Links` (masked recursion), Positive-Only | `solve_rate`, `net_utility` | Full Eval | `ENGINEERING_GATE` | At least 3 points and positive net gain over each arm. Require the group sign gate for solve versus `Open-Loop` at $z=1$ |
+| `Hegel-Dual` vs each of the same five arms | `solve_rate` | Matched Eval, combined stress and each stress view | `ENGINEERING_GATE` | At least 3 points on Scope+Corrupt and no decline on Scope or Corrupt separately |
+| `Hegel-Dual` vs frozen full policy | `solve_rate` | Matched 90/5/5 mixture and natural Eval separately | `ENGINEERING_GATE` | At most 2 points loss on each panel |
+| `Hegel-Dual` vs `Cache-Only` (equality, exact containment, unrestricted incremental reuse), `Local-CEGIS`, CTMR-style bridge/macro search, Trinity-style `Routing`, Dream-RSI-style `Replay` | `solve_rate`, `net_utility` | Full Eval | `ENGINEERING_GATE` | Positive gains over each control, including each cache variant |
+| P000 vs `Local-CEGIS` and CTMR-style search | `solve_rate`, useful reuses | Matched Eval and unmodified streams for reuse evidence | `ENGINEERING_GATE` | At least 5 points and the group sign gate against each, with at least three distinct useful reuses across at least two groups including an unmodified stream |
+| `Open-Loop` with vs without checked links | Queries, responses, fits, invoices, deployments, `solve_rate`, `net_utility` | K3 Round 2 and cold Eval in every group | `ENGINEERING_GATE` | Exact invariance under the acquisition mask |
+| Recursive vs masked acquisition, controlling for both open settings | Round-2 acquisition shift, paid response, `solve_rate` interaction, paired `net_utility` | K3 D2 and Full Eval | `ENGINEERING_GATE` | All 45 dispatch checks per group, at least two independent strictly positive paid chains and mean solve interaction at least 0.01 |
+| Paid enlargement vs fixed-old and failed-sham | `solve_rate`, `net_utility`, fresh applications | K2 online U1 and U2 only | `ENGINEERING_GATE` | At least two fresh applications, at least 3 points and positive net gain against each arm |
+| Paid enlargement vs enlarged-from-start | `solve_rate`, `net_utility` | K2 online U1 and U2 only | `ENGINEERING_GATE` | Within 2 points, report paired net |
+| Paid enlargement vs paid reconstruction, unrestricted memory and direct solving | `solve_rate`, `net_utility`, purchases and invoices | K2 online U1 and U2 only | `ATTRIBUTION_DIAGNOSTIC` | Record acquisition shifts and paired utility separately from unseen deployment |
+| Paired arm contrasts by advice view | `solve_rate`, `net_utility` | Matched Eval, Valid, Scope, Corrupt and None separately | `ATTRIBUTION_DIAGNOSTIC` | Report every condition contrast including ties. The stress gates above still apply |
+| P000 Valid and Corrupt vs None, Scope repair | Capped work, `solve_rate`, refutations, quarantines, repairs and replay | Locked 40-case panel and full matched panel separately | `ENGINEERING_GATE` | Pass all advice and integrity thresholds on both panels |
+| P000 and `Flat-Exact` twin exercises | `UNKNOWN` and separation counts | Dedicated impossible and resolvable rosters, scripted and blinded dispatch separately | `ENGINEERING_GATE` | 10/10 impossible remain `UNKNOWN` and at least 9/10 resolvable separate in each exercise |
+| Transport vs trivial, stale or wrong-scope sources, direct proof and source removal | Verified settlement and actual invoice | Each proposed transport on the same target | `ATTRIBUTION_DIAGNOSTIC` | Require genuine source dependence and withhold incremental credit if direct or ablated cost matches or beats transport |
+| Statistical-field mask, equal-cost dummy, paid value withholding, forced common decisions, sham, direct and inverse routine decoders | Dispatch, receipts, charges, `solve_rate`, `net_utility` | Paired K3 acquisition and cold Eval | `ATTRIBUTION_DIAGNOSTIC` | Audit information access, balance orientations and charge both decoders |
+| Response substitution, paid erasure and offline auditor changes | Checkpoints, traces, `solve_rate`, `net_utility` | K3 paid chains and sealed deployment replay | `ATTRIBUTION_DIAGNOSTIC` | Verify response dependence and unchanged online behavior under offline adjudication |
+| Observed vs 99 stratified link permutations | Rank of mean `solve_rate` interaction | K3 acquisition and Full Eval | `ATTRIBUTION_DIAGNOSTIC` | Rank at most 5 with ties against the observed assignment |
+| CoreEngine vs independent `Flat-Exact` | Actions, receipts, invalidations, invoices, outcomes, `solve_rate`, `net_utility` | Every matched execution path under identical grammar and budget | `PARITY_IDENTITY` | Exact tie throughout. Any mismatch invalidates the run |
+
+Only the seven `CONFIRMATORY_PRIMARY` rows contribute elementary tests. All other rows stay outside the maximum. Stress, natural streams, individual advice views, progression, the K3 interaction and its permutations add no hypotheses. Per-target transport attribution cannot replace either primary `Source-Ablation` test.
+
+**Engineering signs and independence.** Where the group sign gate applies, require at least 4/5 strict positives on the first five locked groups and at least $\lceil4G/5\rceil$ on the entire panel (5/6, 6/7 or 7/8). The five-group design is engineering only. For confirmatory inference predeclare $G\in\{6,7,8\}$ independent unseen Eval groups per arena. Target eight independently sampled and fitted groups. Six or seven require explicit pre-data justification. Never add groups after a miss.
+
+Freeze the sampling law, conditioning set, sign orientation, tie rules, margins and multiplicity family before outcomes. Verify lineage, sampling and fit independence, including upstream learned inputs. Shared training, generators, tuning or cross-fit feedback may couple signs. A common frozen fit requires an independently justified conditional sign law. Even $12+5G$ distinct classes alone cannot establish independence. Views, questions, seeds, folds, twins, K2 uses and permutations add zero groups. If dependence remains unresolved, hold confirmatory inference and report only descriptive effects and engineering checks.
+
+**Elementary sign tests.** For each primary comparator and metric, test $H_0\colon\Pr(\bar\Delta_g>0)\le1/2$ under independent identically sampled groups. With independent heterogeneous strata require the bound in every stratum and test only that joint null. Use exact unrounded scores. Count one win per strictly positive group difference. Observed ties and losses are non-wins and stay in $G$. With $k$ wins use the inclusive one-sided tail
+
+$$
+p_G(k)=2^{-G}\sum_{j=k}^{G}\binom Gj .
+$$
+
+Independent symmetric signs without ties give equality. The tail is conservative under the stated bounds. Use no magnitude ranks, mid-$p$, discarded zeros or randomized ties. Report all paired vectors. Sign tests concern direction only. The numerical mean margins remain mandatory.
+
+| Strict positives | Exact inclusive tail | Decimal |
+|---|---:|---:|
+| 4/5 | $6/32$ | 0.1875 |
+| 5/5 | $1/32$ | 0.03125 |
+| 5/6 | $7/64$ | 0.109375 |
+| 6/6 | $1/64$ | 0.015625 |
+| 6/7 | $8/128$ | 0.0625 |
+| 7/7 | $1/128$ | 0.0078125 |
+| 7/8 | $9/256$ | 0.03515625 |
+| 8/8 | $1/256$ | 0.00390625 |
+
+**Multiplicity and joint decision.** Within each arena take the maximum of exactly 14 elementary p-values (7 comparators × 2 metrics). The intersection-union test uses $p_{\rm arena}=\max_{1\le j\le14}p_j$ against the null that at least one required directional advantage is absent. Apply Holm–Bonferroni across the two arena p-values at familywise $0.05$. Sort ascending, placing A-1 first on an exact tie. Require $p_{(1)}\le0.025$ and then $p_{(2)}\le0.05$. Stop at the first failure. Both rejections and all applicable engineering, integrity, attribution, parity, cost and release gates in each arena are necessary for the joint claim. No pooling, error borrowing, post hoc selection or standalone superiority claims.
+
+Two 5/5 results fail the first Holm step, as do two 7/8 results. Two 6/6 results clear both sign thresholds. A 6/7 fails even the second threshold. Report attainable p-values and prospective power under the actual budget before approval. These calculations confer no efficacy or execution authority.
 
 ## 5. Required controls and exits in each arena
 
@@ -213,7 +275,9 @@ Blind Valid, Scope, Corrupt and None, preserving the native question. Valid advi
 
 Freeze panel, human vocabulary, compatible bindings, serialization, prices and prior permutation before labels under A-1 §6 and B §6. Cross these views with aligned, `withheld-prior` and `permuted-prior` at identical offer, template, token and total budget rights. Permute concept priorities by a precommitted fixed-point-free shuffle among semantically different compatible interfaces. Reject singleton strata and type-error cues. Keep null advice null. Require positive solve and after-cost effects over both ablations, with condition-wise contrasts disclosed.
 
-**Efficacy comparators.** Include frozen P000, invariant open-loop, nonadaptive batch, positive-only, masked-recursive, Local-Only, Local-CEGIS, tuned Flat-Strong, direct proof-first on every root, equality and exact containment caches, incremental unrestricted reuse, CTMR-style bridge/macro search, Dream-RSI-style replay, Trinity-style routing, source ablation, both prior controls and one-shot same-pool refit. Give refit the identical ordered paid pool with multiplicities and the entire collection invoice. Lock competent strategies before outcomes. Fund unrestricted invariant discovery, IC3/PDR and bounded trace search with replay in A-1, CSP/SAT propagation, matching, minimized cores and conflict learning in B. Require independent Flat-Exact parity on every path. The statistical-field mask, equal-cost dummy, paid value withholding, forced common decisions, balanced direct and inverse routine decoders, sham and erasure diagnose attribution.
+**Control execution.** Section 4.2 fixes the full comparator list and status of each comparison. Lock competent strategies before outcomes. Fund unrestricted invariant discovery, IC3/PDR and bounded trace search with replay in A-1, and CSP/SAT propagation, matching, minimized cores and conflict learning in B. Give refit the identical ordered paid pool with multiplicities and the entire collection invoice. Require independent `Flat-Exact` parity on every path.
+
+For the P000 advice checks, lock the first eight bases in each of the first five groups as the 40-case integrity panel. Apply the same rates separately to all $N=\sum_g B_g$ matched bases. Both panels must pass. These case counts do not change the paired scoring weights.
 
 | Engineering exit | Required result |
 |---|---|
@@ -222,28 +286,33 @@ Freeze panel, human vocabulary, compatible bindings, serialization, prices and p
 | P000 Valid vs None | At least 10% less capped work with no completion loss. |
 | P000 Corrupt | At least 36/40 exact refutations, no false formal refutation, at most 2/40 unnecessary Valid quarantines and at most 2 percentage points solve loss vs None. Also require at least $\lceil0.9N\rceil$ refutations and at most $\lfloor0.05N\rfloor$ unnecessary quarantines overall. |
 | P000 Scope | At least 36/40 and $\lceil0.9N\rceil$ overall independently proved core-covered repairs, 100% regression replay, zero silent weakenings. |
-| Useful transport | At least 5 percentage points solve gain over each of Local-CEGIS and CTMR-style, group signs per §4.2 and at least three distinct useful reuses across two groups including one unmodified stream. |
+| P000 useful transport | At least 5 percentage points solve gain over each of Local-CEGIS and CTMR-style, group signs per §4.2 and at least three distinct useful reuses across two groups including one unmodified stream. |
 
 ### 5.2 K2 utility stays separate
 
-On the dedicated paid setup and two first-use utility lineages require independently verified O1–O5, preservation, real map use and at least two fresh downstream applications. Test the second against the first and its whole intervening history. Fix setup caps and client deadlines. Require at least 3 percentage points solve gain over **each** fixed-old and failed-sham (failed O3, old carrier retained), positive paired net gains and performance within 2 points of enlarged-from-start. Include paid reconstruction, unrestricted memory and direct controls. Give U1 and U2 equal weight, retain misses and log each changed purchase, paid response, checked application and invoice. Charge setup once to the online budget. Report solve and net scores on this population alone. These clients supply no final Eval groups. Seal every K2 result, setting, proof, search artifact and selection decision against K3. K3 must rediscover the transition on its own paid, independent history.
+Freeze the paid setup, caps and client deadlines before U1 and U2. Require independently verified O1–O5, preservation, real map use and at least two fresh downstream applications. Check U2 against U1 and the whole intervening history. Give the two first uses equal weight, retain misses and log each changed Round-2 purchase, paid response, checked application and invoice. Charge setup once to the online budget. Report `solve_rate` and `net_utility` for the K2 controls in the manifest, including failed-sham (failed O3 with the old carrier retained). Seal all K2 results, settings, proofs, caches and selection decisions. K2 acquisition changes and utility supply zero final Eval groups. K3 must rediscover the transition on its own paid, independent history.
 
 ### 5.3 K3 acquisition and cold deployment
 
-For group $g$ use its cap $C=C_g$ and hold D1, initial checkpoint, response tape, decision windows, budget and unseen set $U_g$ fixed across interventions. Let $D_2^{m,z}$ contain ordered questions and responses for recursive or open schedule $m$ with checked negative-link access $z\in\{0,1\}$ at acquisition only. Let $F_C$ include paid learning and $P$ retain deployable parameters only. Use §4 weights.
+Fix group $g$'s D1 history, initial checkpoint, response tape, decision windows, budget $C=C_g$ and unseen set $U_g$ across interventions. Let $D_2^{m,z}$ contain ordered paid questions and responses for recursive or open schedule $m$ with access $z\in\{0,1\}$ to checked negative links at acquisition only. Let $F_C$ include paid transition and learning. Projection $P$ retains deployable parameters only. Start cold with the same frozen background.
 
 $$
-Y_g(m,z)=J_{U_g}(P F_C(D_1,D_2^{m,z})),\qquad
-I_g=[Y_g(\mathrm{rec},1)-Y_g(\mathrm{open},1)]-
-    [Y_g(\mathrm{rec},0)-Y_g(\mathrm{open},0)].
+\begin{aligned}
+Y_g(m,z)&=J_{U_g}(P F_C(D_1,D_2^{m,z})),\\
+I_g&=[Y_g(\mathrm{rec},1)-Y_g(\mathrm{open},1)]-
+     [Y_g(\mathrm{rec},0)-Y_g(\mathrm{open},0)],\\
+\bar I&=\frac1G\sum_g I_g .
+\end{aligned}
 $$
+
+Use the full matched weights in every cell. Repeat with $J^{\rm net}$ for paired net effects. The engineering threshold and permutation rank use $\bar I$ for `solve_rate`. Require a paid Round-2 acquisition shift and a verified downstream effect on cold unseen deployment.
 
 1. Mask `checked_neg_link` and direct derivatives, retaining proposals, positive links, menu, verifier and prices. Check timing and indirect leakage. Lock open-loop Round 2 before D1. Execute both settings and require identical substantive queries, responses, fitting, itemized invoices, deployment and scores per group. Record `open_loop_invariance_verified`. Failure stops attribution. Under invariance $I_g$ reduces to **one** recursive full-minus-masked contrast.
 2. Cross present, absent, stale, wrong-scope and shuffled links with qualifying D1, nonqualifying D1 and failed-transition histories in full, independent Flat-Exact and masked recursion. Verify all $5\cdot3\cdot3=45$ actual dispatches per group, invoices, evaluator calls and returned values. No extension on negative controls. Halt before dispatch on invalid underlying evidence.
 3. In at least two independent positive paid chains per arena capture the earliest differing query and index, paid response, first later read, changed checkpoint and paired unseen delta. Independently replay two admissible values and paid erasure through fitting, invalidation, projection and scoring. Require distinct checkpoints and oracle-matching score vectors for the two values and an altered full outcome on erasure. Verify `replay_verified`, `link_dependence_verified`, `numeric_response_dependence_verified` and `downstream_effect_verified`. Balance orientations and charge both routine decoders. Count only strictly positive chains.
 4. Strip identities, training archives, evidence, proofs, links, retrieval indexes, caches, solver state and replay access. Start cold from projected parameters and common frozen background. After `phase2_trace_sealed` all-accept, all-reject and mixed auditors must leave the online behavior unchanged.
-5. For link randomization freeze 99 draws and seeds before outcomes. Within each arena and group stratify by advice view, release window, typed menu, eligibility and guard, cost class and D1-history stratum. Shuffle whole exchangeable checked-link assignments within stratum, preserving multiplicities, missingness and dependency blocks. Keep open-loop fixed, replay the paid recursive path and rank mean $I_g$ with identical weights. Require strict superiority to at least 95/99. Ties count against the real assignment. With $T=\bar I$ report rank $r=1+\#\{T_{\rm perm}\ge T_{\rm obs}\}$ and tail $r/100$. Require $r\le5$. Require justified conditional exchangeability and sufficient movable blocks. Otherwise hold attribution. This is a diagnostic gate, adding zero groups or confirmatory hypotheses.
-6. Require at least 3 percentage points gain over **each** frozen, open-loop, batch, masked-recursive and positive-only arm on both full and combined Scope+Corrupt scores. No decline on either stress view separately. Require $\widehat\pi_2$ strictly better than $\widehat\pi_1$, D1-only strictly below full, recursive-minus-open at $z=1$ positive per §4.2 and $\bar I\ge0.01$. Allow at most 2 points loss vs frozen full on the 90/5/5 mixture and separately on natural streams. Require positive solve and net gains over the competitive controls. Direct solving, routine caching or same-pool refitting matching the gain defeats the stronger RSI interpretation. Report narrower findings and all nulls.
+5. Before outcomes commit seeds for 99 independent uniform draws from the within-stratum permutation group, allowing identity and repeats. Stratify by arena, group, release window, advice view, typed menu, eligibility, guard, cost and D1 history. Move whole exchangeable link blocks, preserving dependencies, multiplicities and missingness. Hold positions, legal visibility and response tapes fixed. Replay paid recursion with open-loop fixed. Recompute $T=\bar I$ with identical weights for every draw. Use descending rank $r=1+\#\{j:T_j\ge T_{\rm obs}\}$ with ties against the policy and report the tail $r/100$. Require $r\le5$, equivalent to strictly beating at least 95 of 99. Without sufficient movable blocks and conditional exchangeability of observed and randomized assignments, hold attribution. The 99 permutations add zero groups and zero confirmatory hypotheses.
+6. Apply the manifest's K3 margins, progression and group sign gates separately. A competent direct solver, cache, static policy or same-pool refit that reproduces the gain after costs defeats the stronger RSI claim. Report narrower findings and all nulls.
 
 ## 6. Conjunctive progression gates
 

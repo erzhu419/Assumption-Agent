@@ -79,6 +79,9 @@ AMBIGUOUS = "FIELD_SEPARATION_AMBIGUOUS"
 PARTIAL = "INVENTORY_PARTIAL_FETCH_OR_AMBIGUITY"
 COMPLETE = "INVENTORY_COMPLETE_DESIGN_LEADS_ONLY"
 DOC = b"<p>For this configuration the safety controller must stop. Revision 2024-01-01.</p>"
+SAFETY = b"Safety must stop.\n\n"
+SAFETY_MARKER = "NORMATIVE_SAFETY_CLAUSE"
+RIGHTS_MARKER = "RIGHTS_RESTRICTION"
 
 
 def _canonical(obj):
@@ -254,6 +257,93 @@ def test_excluded_document_fields_never_change_substantive_evidence(sources, noi
     _assert_isolated(sources, "F1.doc1", DOC + b"\n" + noise + b"\n")
 
 
+@pytest.mark.parametrize(("document", "markers", "disposition"), [
+    (SAFETY, [SAFETY_MARKER], LEAD),
+    (SAFETY + b"non-commercial.7z", [SAFETY_MARKER], LEAD),
+    (SAFETY + b"No redistribution of station data.csv", [SAFETY_MARKER], LEAD),
+    (SAFETY + b"- No redistribution of station data.csv", [SAFETY_MARKER], LEAD),
+    (SAFETY + b"File: No redistribution of station data.csv", [SAFETY_MARKER], LEAD),
+    (b'Safety must stop. See "No redistribution of station data.csv".', [SAFETY_MARKER], LEAD),
+    (b"Safety must stop. See No redistribution of station data.csv", [SAFETY_MARKER], LEAD),
+    (b"Safety must stop. See /docs/non-commercial/guide", [SAFETY_MARKER], LEAD),
+    (b"Safety must stop.csv", [], HOLD),
+    (b"Safety\nnon-commercial.7z\nUsers must read.", [], HOLD),
+    (b"Safety manual.pdf. Users must read.", [], HOLD),
+    (b"Release 2024/01/01.", ["DATED_REVISION_REFERENCE"], HOLD),
+    (SAFETY + b"- No redistribution.", [SAFETY_MARKER, RIGHTS_MARKER], BLOCK),
+    (SAFETY + b"- No redistribution. See manual.pdf", [SAFETY_MARKER, RIGHTS_MARKER], BLOCK),
+    (SAFETY + b"No redistribution.", [SAFETY_MARKER, RIGHTS_MARKER], BLOCK),
+    (b"- No redistribution.", [RIGHTS_MARKER], BLOCK),
+    (b"- No redistribution. See manual.pdf", [RIGHTS_MARKER], BLOCK),
+    (b"No redistribution.", [RIGHTS_MARKER], BLOCK),
+    (SAFETY + b'[Read the manual][m]\n\n[m]: /manual\n  "No redistribution."', [SAFETY_MARKER], LEAD),
+    (SAFETY + b'[m]: /manual\n  "No redistribution."', [SAFETY_MARKER], LEAD),
+    (b'[m]: /manual\n  "Safety must stop."', [], HOLD),
+    (SAFETY + b"    No redistribution.", [SAFETY_MARKER], LEAD),
+    (b"    No redistribution.", [], HOLD),
+    (b"    Safety must stop.", [], HOLD),
+    (b"\tNo redistribution. Safety must stop.", [], HOLD),
+    (b"    <p>No redistribution.</p>\n\t<div>Safety must stop.</div>", [], HOLD),
+    (b"    &#10;No redistribution.", [], HOLD),
+    (b"Index&NewLine;title\n    Safety must stop.", [], HOLD),
+    (b'<div role="table"><div role="row"><div role="cell">'
+     b'No redistribution. Safety must stop.</div></div></div>', [], HOLD),
+    (b'<div role="grid">\n    <div>Nested\n</div>\nNo redistribution.\n</div>', [], HOLD),
+    (b'    <div role="table">\nSafety must stop.\n    </div>', [], HOLD),
+])
+def test_round40_document_evidence(sources, document, markers, disposition):
+    sources["F1.doc1"] = document
+    sources["F1.doc2"] = b"Publisher information."
+    result = inv.evaluate_metadata_inventory(sources)
+    inv.verify_export_sanitization(result)
+    row = result["nominees"][0]
+    assert row["doc_endpoint_statuses"] == ["OK", "OK"]
+    assert row["raw_sha256"]["F1.doc1"] == _sha(document)
+    assert row["normative_clause_markers"] == markers
+    assert row["license_status"] == (RESTRICTED if RIGHTS_MARKER in markers else OPEN)
+    assert row["nominee_disposition"] == disposition
+
+
+def test_filename_extensions_cannot_supply_rights_evidence(sources):
+    extensions = (
+        b"7z xz gz bz2 zip tar tgz tar.gz tar.xz tar.bz2 csv tsv json jsonl pdf md txt rst "
+        b"html shtml htm xml yaml yml py c cc cpp h hpp java rs go js ts sh png jpg jpeg svg "
+        b"gif mp4 wav bin elf so dll jar whl deb rpm h5 hdf5 mat nc parquet dbc arxml log "
+        b"out err patch diff 8abc1234 123 7Z"
+    )
+    noise = b"\n".join(b"non-commercial." + ext for ext in extensions.split())
+    sources["F1.doc1"] = SAFETY
+    _assert_isolated(sources, "F1.doc1", SAFETY + noise)
+
+
+@pytest.mark.parametrize("noise", [
+    b"   [m]: /manual\n  'No redistribution.'",
+    b"[m]: /manual\n\t(No redistribution.)",
+    b'[m]: /manual\n  "Title spanning\nNo redistribution.\nmore lines."',
+    b"[m]: /manual 'Title spanning\nNo redistribution.'",
+    b"[m]: /manual\n  (Title spanning\nNo redistribution.)",
+    b'[m]: </manual>\n  "No redistribution."',
+    b'[m]: /manual\n  "An escaped \\"quote\\" and\nNo redistribution."',
+    b"    [not a link\n    No redistribution.",
+    b"\tNo redistribution.\n\tAll rights reserved.",
+    b"  \tNo redistribution.",
+])
+def test_markdown_blocks_end_before_following_prose(sources, noise):
+    sources["F1.doc1"] = SAFETY
+    _assert_isolated(sources, "F1.doc1", noise + b"\n" + SAFETY)
+
+
+@pytest.mark.parametrize("role", [
+    "table", "row", "cell", "grid", "gridcell", "rowgroup", "columnheader", "rowheader",
+    "treegrid", "navigation", "banner", "contentinfo", "complementary",
+])
+def test_aria_role_excludes_through_matching_close_only(sources, role):
+    hidden = (f'<div ROLE=" {role.upper()} "><div><div>Configuration.</div></div>'
+              'No redistribution.</div>').encode()
+    sources["F1.doc1"] = SAFETY
+    _assert_isolated(sources, "F1.doc1", hidden + SAFETY)
+
+
 def test_inline_mutations_preserve_the_only_normative_clause(sources):
     _assert_isolated(sources, "F1.doc1", DOC.replace(b"controller", (
         b"controller [No redistribution of station data.csv](https://example.com/x) "
@@ -330,6 +420,17 @@ def test_json_projection_never_decodes_unrequested_fields(sources, monkeypatch, 
     b"Users may not use this software for commercial purposes.",
     b"This software may not be redistributed.",
     b"- No redistribution.",
+    b"- No redistribution! See docs/non-commercial/manual.pdf",
+    b"- No redistribution? See manual.pdf and settings.7z",
+    b"No redistribut&#105;on.",
+    b"1. No redistribution; consult manual.tar.gz and index.7z",
+    b"- See manual.pdf. No redistribution.",
+    b"- File: manual.pdf. No redistribution.",
+    b"- File: manual.pdf may not be redistributed.",
+    b"- Redistribution is\n    prohibited.",
+    b"- Redistribution is\n\tprohibited.",
+    b"[m]: /manual\n  No redistribution.",
+    b'[m]: /manual\n  "A title"\nNo redistribution.',
     b"<h2>Examples</h2><p>Unrelated content</p><h2>Rights</h2><p>No redistribution.</p>",
 ])
 def test_permitted_rights_prose_overrides_permissive_spdx(sources, notice):
@@ -339,6 +440,7 @@ def test_permitted_rights_prose_overrides_permissive_spdx(sources, notice):
     ]
     sources["F1.doc2"] += b"\n" + notice
     row = _first(sources)
+    assert row["doc_endpoint_statuses"] == ["OK", "OK"]
     assert row["license_status"] == RESTRICTED
     assert row["normative_clause_markers"] == baseline["normative_clause_markers"] + ["RIGHTS_RESTRICTION"]
     assert row["nominee_disposition"] == BLOCK
@@ -346,6 +448,14 @@ def test_permitted_rights_prose_overrides_permissive_spdx(sources, notice):
 
 
 @pytest.mark.parametrize("ambiguous", [
+    b"No redistribution, see station data.csv",
+    b"- No redistribution - see station data.csv",
+    b"- Users must not redistribute station data.csv",
+    b"No redistribution applies to station data.csv",
+    b"License terms: No redistribution of station data.csv",
+    b'[m]: /manual\n  "Unclosed title\nNo redistribution.',
+    b"[m]: /manual (Unclosed title",
+    b'<div role="grid"><div>Nested</div>No redistribution.',
     b"<table><tr><td>All rights reserved.</td></tr>",
     b"<nav>No redistribution.",
     b"<!-- No redistribution.",

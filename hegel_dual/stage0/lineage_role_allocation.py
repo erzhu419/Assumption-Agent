@@ -136,7 +136,9 @@ class Block:
 
     Revision keys enumerate all occupied releases, oldest first. Client IDs are
     canonical native positions. Components include all other dependency IDs
-    (including full roots, supports and aids). Views are indexed by matched base.
+    (including full roots, supports and aids). These three namespaces are disjoint
+    across the roster. The last input day includes completed predecessor results.
+    Views are indexed by matched base.
     """
     slot: Slot
     clients: tuple[str, ...]
@@ -217,6 +219,8 @@ class FailingSubset:
 
 @dataclass(frozen=True)
 class CapacityFeasibilityReport:
+    """A namespace error yields a failed audit without an assignment or a slot deficit."""
+
     label: str
     closed_classes: tuple[tuple[str, ...], ...]
     excluded_classes: tuple[str, ...]
@@ -259,6 +263,12 @@ class _Graph:
         if len(rows) != len(roster.lineages) or (rows and not _ids(rows)):
             raise ValueError("ambiguous nominee IDs")
         self.blocks = {}
+        # Index declarations before exclusions. An ancestor need not occupy a block,
+        # and the same release can be declared on several rows of a closed class.
+        self.revision_rows = defaultdict(set)
+        self.revision_blocks = defaultdict(set)
+        self.clients = defaultdict(set)
+        self.components = defaultdict(set)
         adjacent = {name: set() for name in rows}
         bad = set()
         owners = {}
@@ -270,6 +280,7 @@ class _Graph:
             if row.rejected is not False or row.quarantined is not False or not _ordered(row.revisions):
                 bad.add(row.name)
             for rev in row.revisions:
+                self.revision_rows[rev.key].add(row.name)
                 if metadata.setdefault(rev.key, rev) != rev:
                     bad.add(row.name)
                 for key in (rev.key, rev.parent):
@@ -282,6 +293,16 @@ class _Graph:
                 if placement in self.blocks:
                     raise ValueError(f"ambiguous block for {placement}")
                 self.blocks[placement] = block
+                for keys, index in (
+                    (block.revisions, self.revision_blocks),
+                    (block.clients, self.clients),
+                    (block.components, self.components),
+                ):
+                    if type(keys) not in (tuple, frozenset, list, set):
+                        continue
+                    for key in keys:
+                        if type(key) is str:
+                            index[key].add(placement)
         for edge in roster.dependencies:
             if edge.left not in rows or edge.right not in rows:
                 raise ValueError("unknown dependency endpoint")
@@ -382,6 +403,33 @@ def _exclusive(a: Slot, b: Slot, spec: AllocationSpec) -> bool:
             and a.role in CHAIN and b.role in CHAIN)
 
 
+def _revision_errors(p: Placement, key: str, graph: _Graph, spec: AllocationSpec, *, occupied: bool):
+    block = graph.blocks[p]
+    # Only the Eval offer itself may occupy its releases. No dependency may use them.
+    held_out = any(owner.slot.role == Role.EVAL and (not occupied or owner != p)
+                   for owner in graph.revision_blocks.get(key, ()))
+    for name in sorted(graph.revision_rows.get(key, ())):
+        day = graph.days[name][key]
+        if (held_out or type(day) is not int or type(block.last_input_day) is not int
+                or type(block.decision_day) is not int or day > block.last_input_day
+                or day + spec.embargo_days >= block.decision_day):
+            yield f"FUTURE_OR_HELDOUT_REVISION_DEPENDENCY: {key} ({name}, day {day})"
+
+
+def _namespace_errors(graph: _Graph, spec: AllocationSpec):
+    """Ambiguous IDs invalidate the roster even if an affected offer is never selected."""
+    releases = graph.revision_rows.keys() | graph.revision_blocks.keys()
+    for ledger, reserved, violation in (
+        (graph.components, releases | graph.clients.keys(), "CROSS_FIELD_REVISION_OR_CLIENT_ID_IN_COMPONENTS"),
+        (graph.clients, releases, "CROSS_FIELD_REVISION_ID_IN_CLIENTS"),
+    ):
+        for key in sorted(ledger.keys() & reserved):
+            for p in sorted(ledger[key]):
+                yield f"{p.slot} {p.lineage}: {violation}: {key}"
+                for error in _revision_errors(p, key, graph, spec, occupied=False):
+                    yield f"{p.slot} {p.lineage}: {error}"
+
+
 def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationSpec):
     slot, name = p.slot, p.lineage
     if name not in graph.root:
@@ -416,7 +464,12 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
     if (not _ids(block.clients) or len(set(block.clients)) != len(block.clients)
             or len(block.clients) != _clients_required(slot, spec) or not _ids(block.components)):
         yield "native client quota, identity or component ledger"
-    if graph.prior.intersection(block.clients) or graph.prior.intersection(block.components):
+        return
+    if not _ids(block.revisions):
+        yield "missing or unbound revision"
+        return
+    if (graph.prior.intersection(block.clients) or graph.prior.intersection(block.components)
+            or graph.prior.intersection(block.revisions)):
         yield "prior root, support or auxiliary exposure"
     if role == Role.EVAL:
         if (roster.isolated_views is not True or type(block.views) is not tuple
@@ -430,8 +483,9 @@ def _block_errors(p: Placement, graph: _Graph, roster: Roster, spec: AllocationS
                 or not int(slot.index <= 2) <= block.unmodified_pairs <= spec.k0_split[slot.index - 1]):
             yield "unmodified K0 quota"
     dates = graph.days[name]
-    if (not _ids(block.revisions) or len(block.revisions) > len(block.clients)
-            or any(r not in dates for r in block.revisions)):
+    for key in block.revisions:
+        yield from _revision_errors(p, key, graph, spec, occupied=True)
+    if len(block.revisions) > len(block.clients) or any(r not in dates for r in block.revisions):
         yield "missing or unbound revision"
         return
     days = [dates[r] for r in block.revisions]
@@ -463,15 +517,18 @@ def _pair_errors(p: Placement, q: Placement, graph: _Graph, spec: AllocationSpec
         else:
             yield "causal chain histories overlap"
     if (set(x.clients).intersection(y.clients) or set(x.revisions).intersection(y.revisions)
-            or x.components.intersection(y.components) or x.components.intersection(y.clients)
-            or y.components.intersection(x.clients)):
+            or x.components.intersection(y.components)):
         yield "client, revision or dependency overlap"
 
     if _stage(a) > _stage(b):
         a, b, x, y, p, q = b, a, y, x, q, p
-    if (_stage(a) < _stage(b) and (a.protected or a.index == b.index)
-            and x.decision_day + spec.embargo_days >= y.decision_day):
-        yield "consumer order or result embargo"
+    # Compare every earlier protected stage and every earlier stage in this fit.
+    # The result is available on its decision day. The embargo applies at consumption.
+    if _stage(a) < _stage(b) and (a.protected or a.index == b.index):
+        if x.decision_day > y.last_input_day:
+            yield "predecessor result after last input"
+        if x.decision_day + spec.embargo_days >= y.decision_day:
+            yield "consumer order or result embargo"
     if left == right and a.role in FIT and b.role == Role.EVAL:
         chain = graph.days[q.lineage]
         if (x.revisions[-1] not in chain or x.decision_day >= chain[y.revisions[0]]
@@ -485,7 +542,7 @@ def verify_allocation(roster: Roster, assignment: Assignment, spec: AllocationSp
     expected = set(spec.slots)
     seen = set()
     uses = defaultdict(list)
-    errors = []
+    errors = list(_namespace_errors(graph, spec))
     valid = []
     for p in sorted(assignment):
         if p.slot not in expected:
@@ -586,18 +643,22 @@ def check_capacity_feasibility(roster: Roster, spec: AllocationSpec) -> Capacity
     strict = exclusive_lower_bound(spec, Mode.STRICT_GLOBAL_DISJOINT)
     cross = exclusive_lower_bound(spec, Mode.ISOLATED_CROSS_FIT)
     required = strict if spec.mode == Mode.STRICT_GLOBAL_DISJOINT else cross
-    search = _Search(graph, roster, spec)
     assignment = audit = certificate = None
-    if len(maximum) < len(required):
-        certificate = search.minimal_failure(required[:len(maximum) + 1])
+    errors = tuple(_namespace_errors(graph, spec))
+    if errors:
+        audit = AllocationAuditResult(errors, ())
     else:
-        assignment = search.find(spec.slots)
-        if assignment is None:
-            certificate = search.minimal_failure(spec.slots)
+        search = _Search(graph, roster, spec)
+        if len(maximum) < len(required):
+            certificate = search.minimal_failure(required[:len(maximum) + 1])
         else:
-            audit = verify_allocation(roster, assignment, spec)
-            if not audit.valid:
-                raise AssertionError(audit.violations)
+            assignment = search.find(spec.slots)
+            if assignment is None:
+                certificate = search.minimal_failure(spec.slots)
+    if assignment is not None:
+        audit = verify_allocation(roster, assignment, spec)
+        if not audit.valid:
+            raise AssertionError(audit.violations)
     return CapacityFeasibilityReport(
         roster.label, tuple(tuple(sorted(v)) for v in graph.members.values()),
         tuple(sorted(graph.excluded)), maximum, len(strict), len(cross), len(required),
