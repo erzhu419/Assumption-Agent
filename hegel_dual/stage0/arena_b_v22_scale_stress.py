@@ -645,6 +645,10 @@ storage fallback validation graph candidate probe trial greedy neighborhoods min
 deletion witness_check classification canonical_node translate dpll_sweep unit
 conflict learn decision lrat emit_sweep emit_hints emit_decision emit_learn verification
 """.split())
+_BLIND_OPERATIONS = frozenset("""
+graph candidate probe trial greedy neighborhoods minimize deletion witness_check
+classification canonical_node
+""".split())
 
 
 @contextmanager
@@ -955,6 +959,9 @@ def _check_kernel(report, row, path):
     _require(type(deps) is dict and deps.keys() <= names)
     for axioms in [report["axioms"], *deps.values()]:
         _require(type(axioms) is list and axioms == sorted(set(axioms)) and set(axioms) <= _TRIO)
+    if report["reason"] == "AXIOMS":
+        _require(deps.keys() == names and set(report["axioms"]) == set().union(*deps.values()))
+        _require(not _exact_axioms(report, names, _EMPTY_NAMES if denial else names))
     if report["verified"]:
         _require(set(report) == required | optional)
         _require(report["source_bytes"] > 0 and 0 < report["wall_seconds"] <= _KERNEL_CAP
@@ -1021,19 +1028,45 @@ def _check_verified_debits(path, blind):
         _require(path["search_debits_spent"] == 5)
 
 
-def _check_exhausted_debits(path, row, blind):
-    # Only the frozen nine-cliques exhaust the search budget. Both paths
-    # stop on single debits before the emitter can prepay a batch of hints.
-    counts = path["debits"]
+def _check_exhausted_debits(path, row, blind, *, case=None, proof_counts=None):
+    """Reconstruct the exact stopped prefix, including the last paid event."""
     _require(row["kind"] == "full_clique" and path["search_debits_spent"] == _SEARCH_CAP)
-    _require(all(counts.get(k) == 1 for k in ("fallback", "storage", "validation")))
-    _require(counts.get("emit_sweep", 0) == 0 and counts.get("verification", 0) == 0)
+    _require(path["lean"] is None and path["lean_sec"] == 0 and path["deletion_witnesses"] == 0
+             and path["lrat_steps"] == path["lrat_bytes"] == 0
+             and path["minimization_sec"] == path["canon_sec"] == 0)
     if blind:
-        _require(counts.get("graph") == 1 and counts.get("trial", 0) >= 1
-                 and path["support_size"] == 0)
+        _require(path["discovery_sec"] > 0 and path["emit_sec"] == 0 and path["support_size"] == 0)
     else:
-        _require(counts.get("translate") == 2 and counts.get("dpll_sweep", 0) >= 1
+        _require(path["discovery_sec"] == 0 and path["lrat_emit_sec"] > 0
                  and path["support_size"] == row["support_size"])
+    if case is None:
+        cell = next((c for c in FROZEN_STRESS_MATRIX if c.name == row["name"]), None)
+        _require(cell is not None and cell.kind == "full_clique")
+        case = build_stress_case(cell)
+    budget = _Budget(_SEARCH_CAP, time.monotonic() + _ROOT_CAP)
+    for operation in ("fallback", "storage", "validation"):
+        budget.pay(operation)
+    if not blind:
+        budget.pay("translate")  # Root encoding, also reconstructed for metadata.
+        budget.pay("translate")
+        support = encode_repacking_to_cnf(case.support, case.env)
+        # Only the original clauses determine this frozen DPLL trace. Share
+        # its counters within a single receipt check, never across runs.
+        if proof_counts is not None and support.clauses in proof_counts:
+            _require(path["debits"] == proof_counts[support.clauses])
+            return
+    try:
+        if blind:
+            _discover(case.root, case.env, budget.pay)
+        else:
+            _paid_proof(support, budget)
+    except _Exhausted:
+        expected = dict(budget.counts)
+        _require(path["debits"] == expected)
+        if not blind and proof_counts is not None:
+            proof_counts[support.clauses] = expected
+    else:
+        _require(False)
 
 
 def _check_classification(path, blind, known_classes):
@@ -1054,7 +1087,7 @@ def _check_classification(path, blind, known_classes):
     _require(path["classification_decision"] == expected)
 
 
-def _check_path(path, row, blind, known_classes=frozenset()):
+def _check_path(path, row, blind, known_classes=frozenset(), *, case=None, proof_counts=None):
     _require(type(path) is dict and path.keys() == _PATH_KEYS)
     for key in ("support_size", "deletion_witnesses", "lrat_steps", "lrat_bytes",
                 "dpll_sweeps", "dpll_units", "dpll_learned_clauses",
@@ -1068,6 +1101,8 @@ def _check_path(path, row, blind, known_classes=frozenset()):
     _require(type(counts) is dict and counts.keys() <= _OPERATIONS
              and all(type(n) is int and n >= 0 for n in counts.values())
              and sum(counts.values()) == path["search_debits_spent"] <= _SEARCH_CAP)
+    if not blind:
+        _require(not any(counts.get(k) for k in _BLIND_OPERATIONS))
     _require(path["dpll_sweeps"] == counts.get("dpll_sweep", 0)
              and path["dpll_units"] == counts.get("unit", 0)
              and path["dpll_learned_clauses"] == counts.get("learn", 0))
@@ -1080,14 +1115,23 @@ def _check_path(path, row, blind, known_classes=frozenset()):
     if reason != "TIMEOUT":
         _require(path["incomplete_comparison"] is (reason == "CANONICALIZATION_BUDGET_EXCEEDED"))
     report = path["lean"]
+    root_expired = path["total_sec"] >= _ROOT_CAP
+    kernel_expired = False
     if report is not None:
         _check_kernel(report, row, path)
-        _require(reason in (report["reason"], "TIMEOUT"))
+        _require(counts.get("verification") == 1 and path["lean_sec"] > 0)
+        _require(reason == ("TIMEOUT" if root_expired else report["reason"]))
+        # The clipped kernel timer and whole-path timer have different
+        # origins. Allow one millisecond only for a reported kernel timeout.
+        kernel_expired = report["reason"] == "TIMEOUT" and (
+            report["wall_seconds"] >= _KERNEL_CAP - 1e-3 or path["total_sec"] >= _ROOT_CAP - 1e-3)
         if report["verified"]:
-            _require(reason == ("TIMEOUT" if path["total_sec"] >= _ROOT_CAP else "OK"))
             _check_verified_debits(path, blind)
+    else:
+        _require(reason not in _KERNEL_REASONS or reason == "TIMEOUT")
+    _require((reason == "TIMEOUT") == (root_expired or kernel_expired))
     if reason == "BUDGET_EXHAUSTED":
-        _check_exhausted_debits(path, row, blind)
+        _check_exhausted_debits(path, row, blind, case=case, proof_counts=proof_counts)
     if reason == "OK":
         _require(path["status"] == "VERIFIED" and report and report["verified"])
         _require(path["outcome"] == ("UNSAT" if path["support_size"] else "SAT")
@@ -1110,6 +1154,7 @@ def verify_export_sanitization(receipt):
         _require(type(cells) is list)
         matrix = FROZEN_STRESS_MATRIX[:2] if quick else FROZEN_STRESS_MATRIX
         seen_blind_classes = set()
+        proof_counts = {}
         for row, cell in zip(cells, matrix, strict=True):
             case = build_stress_case(cell)
             encoded = encode_repacking_to_cnf(case.root, case.env)
@@ -1118,7 +1163,8 @@ def verify_export_sanitization(receipt):
             _require(canonical_json(metadata) == canonical_json({k: row[k] for k in metadata}))
             for key in ("replay", "blind"):
                 path = row[key]
-                _check_path(path, row, key == "blind", seen_blind_classes)
+                _check_path(path, row, key == "blind", seen_blind_classes,
+                            case=case, proof_counts=proof_counts)
                 if path["lean"] is not None and path["lean"]["verified"]:
                     _check_verified_work(path, case, encoded, key == "blind", seen_blind_classes)
             if row["blind"]["outcome"] == "UNSAT":

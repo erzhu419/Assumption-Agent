@@ -368,7 +368,8 @@ def signed_full():
     return receipt
 
 
-def test_rejects_early_verified_timeout_that_changes_class_history(signed_full):
+@pytest.mark.parametrize("kernel", ["verified", "AXIOMS", "absent"])
+def test_rejects_early_timeout_that_changes_class_history(signed_full, kernel):
     changed = deepcopy(signed_full)
     paths = {row["name"]: row["blind"] for row in changed["cells"]}
     first, second = paths["path12"], paths["path12_high"]
@@ -377,8 +378,46 @@ def test_rejects_early_verified_timeout_that_changes_class_history(signed_full):
     assert second["classification_compared_classes"] == 4
     first.update(status="TIMEOUT", reason="TIMEOUT", outcome="UNKNOWN",
                  classification_decision="UNKNOWN", hard_credit=0)
+    if kernel == "AXIOMS":
+        first["lean"].update(verified=False, reason="AXIOMS")
+    elif kernel == "absent":
+        first["lean"] = None
     second.update(classification_decision="NOVEL_OBSTRUCTION_CLASS", classification_compared_classes=3)
     _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("failure", ["KERNEL", "INFRA", "AXIOMS", "TIMEOUT"])
+def test_rejects_premature_timeout_even_with_failed_kernel(signed_quick, failure):
+    row = signed_quick["cells"][1]
+    path = deepcopy(row["replay"])
+    path.update(status="TIMEOUT", reason="TIMEOUT", outcome="UNKNOWN", hard_credit=0)
+    report = path["lean"]
+    report.update(verified=False, reason=failure)
+    if failure == "AXIOMS":
+        report["theorem_axioms"]["root_unsat"] = []
+    with pytest.raises(ValueError, match="unsafe stress receipt"):
+        stress._check_path(path, row, False)
+
+
+def test_exact_axioms_cannot_be_reported_as_axiom_failure(signed_quick):
+    changed = deepcopy(signed_quick)
+    path = changed["cells"][0]["blind"]
+    path.update(status="AXIOMS", reason="AXIOMS", outcome="UNKNOWN",
+                classification_decision="UNKNOWN", hard_credit=0)
+    path["lean"].update(verified=False, reason="AXIOMS")
+    changed.update(stress._verdicts(changed["cells"], changed["negative_controls"]))
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("wall,total", [(30.0, 31.0), (20.0, 59.9999)])
+def test_actual_kernel_timeout_can_precede_root_deadline(signed_quick, wall, total):
+    row = signed_quick["cells"][0]
+    path = deepcopy(row["replay"])
+    path.update(status="TIMEOUT", reason="TIMEOUT", outcome="UNKNOWN", hard_credit=0,
+                total_sec=total, lean_sec=total - path["emit_sec"])
+    path["lean"].update(verified=False, reason="TIMEOUT", wall_seconds=wall,
+                        axioms=[], theorem_axioms={})
+    stress._check_path(path, row, False)
 
 
 def test_verified_kernel_timeout_requires_root_deadline(signed_quick):
@@ -424,6 +463,31 @@ def test_exhausted_clique_requires_full_search_cap(signed_full, key, operation):
     path = deepcopy(row[key])
     path["debits"][operation] -= 1
     path["search_debits_spent"] -= 1
+    with pytest.raises(ValueError, match="unsafe stress receipt"):
+        stress._check_path(path, row, key == "blind")
+
+
+@pytest.mark.parametrize("key", ["blind", "replay"])
+def test_rejects_impossible_exhausted_clique_debits(signed_full, key):
+    changed = deepcopy(signed_full)
+    path = next(row[key] for row in changed["cells"] if row["name"] == "clique14")
+    counts = path["debits"]
+    if key == "blind":
+        counts["trial"] += counts.pop("candidate") + counts.pop("greedy")
+    else:
+        counts["trial"] = counts.pop("decision")
+    assert sum(counts.values()) == path["search_debits_spent"] == 10_000
+    _reject_rehashed(changed)
+
+
+@pytest.mark.parametrize("key,source,target", [
+    ("blind", "trial", "probe"), ("replay", "decision", "conflict"),
+])
+def test_exhaustion_rejects_redistribution_within_the_same_phase(signed_full, key, source, target):
+    row = next(row for row in signed_full["cells"] if row["name"] == "clique14")
+    path = deepcopy(row[key])
+    path["debits"][source] -= 1
+    path["debits"][target] += 1
     with pytest.raises(ValueError, match="unsafe stress receipt"):
         stress._check_path(path, row, key == "blind")
 
