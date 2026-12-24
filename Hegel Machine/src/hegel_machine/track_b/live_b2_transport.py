@@ -29,11 +29,11 @@ _PANDAS_MAJOR = int(pd.__version__.split(".", 1)[0])
 
 from . import bridge_ledger, bridge_replay, live_b1_transport as b1
 from .bridge_b255 import (
-    ECHO_TOLERANCE, HOLDS, PROTOCOL, ROW_METADATA, STANDARD_COLUMNS, canonical, digest,
+    ECHO_TOLERANCE, HOLDS, PROTOCOL, ROW_METADATA, STANDARD_COLUMNS, canonical, digest, finite as _bridge_finite,
     frame_map, plans, require, validate_request,
 )
 from .bridge_eval import day_digest, evaluate_day, evaluate_sweep, load_knots
-from .bridge_timing import CLEANUP, PREOPEN, STRESS, _price, boundary, derive_timing, host_allowance, serialize
+from .bridge_timing import BASE, CLEANUP, PREOPEN, STRESS, Profile, _price, derive_timing, host_allowance, serialize
 from .live_b1_transport import (
     CHAMBER_ID, CHAMBER_MODE, CHAMBER_MODEL, CODEBASE_VERSION, CONFIG, CONFIG_VERSION,
     EXECUTABLE_BUNDLE_SHA256, INACTIVE_BRIDGE_LEDGER_SHA256, P0_CLOSURE_SHA256,
@@ -45,16 +45,27 @@ from .live_b1_transport import (
 )
 from .p0_closure import ARCHIVE_DIR, C3_V5_ARCHIVE_DIR, PILOT_DIR, SESSION_ID
 
-GRANT_VERSION = "b2_r2_live_grant_v1"
+# Historical charges and the superseded proposal are independent of the new booking.
+FROZEN_TURN26_CAP_S = 110
+_B2_ATTEMPT_1_CHARGE = 110
+_TURN55_EXCEPTION_ID = "TRACKB-BRIDGE-B255-B2-R2-GROSS-EXCEPTION-v1"
+_TURN55_BUDGET = dict(previous_gross=290, incremental_gross=110, through_b2_r2=400,
+                      original_through_b2=200, original_ceiling=400, projected_through_b4=600)
+TURN55_B2_R2_REF_SHA256 = "a3ec7ec566d2bf7bcc8a666e5b2cdbc618e943838a9a11642c4ed0c7e227d43c"
+TURN57_B2_R2_110S_COMMIT = "fe767f43f09952f91b41b9969c69e96e17817561"
+
+GRANT_VERSION = "b2_r2_120s_live_grant_v1"
 BLOCK = "B2"
-B2_GROSS_CAP = 110
+B2_GROSS_CAP = 120
 EXPECTED_INITIAL_WALLET = 390
-MIN_WALLET_AFTER = 280
+MIN_WALLET_AFTER = 270
 B2_REQUEST_HARD_CAP_S = 54.
 _MAX_ABS_NTP_OFFSET_S = .15
-B2_BUDGET_EXCEPTION_ID = "TRACKB-BRIDGE-B255-B2-R2-GROSS-EXCEPTION-v1"
-_BUDGET = dict(previous_gross=290, incremental_gross=B2_GROSS_CAP, through_b2_r2=400,
-               original_through_b2=200, original_ceiling=400, projected_through_b4=600)
+B2_BUDGET_EXCEPTION_ID = "TRACKB-BRIDGE-B255-B2-R2-120S-GROSS-EXCEPTION-v1"
+COLD_START_POLICY = "cold_boot_safe_120s_superseding_warm_standard_v1"
+_BUDGET = dict(previous_gross=290, incremental_gross=B2_GROSS_CAP, through_b2_r2=410,
+               original_through_b2=200, original_ceiling=400, projected_through_b4=610)
+TURN58_EFFECTIVE_REF_SHA256 = "5d71e25226d12c0b575eef6637a084f7eb18357023d1e08f4b65503c26900494"
 _CAMPAIGN_NAME = "bridge_b255_live_b2_r2"
 DEFAULT_CAMPAIGN_DIR = PILOT_DIR / _CAMPAIGN_NAME
 _CODE_ROOT = Path(__file__).absolute().parents[3]
@@ -72,9 +83,17 @@ _B2_ATTEMPT_1_CODE = {
     _CODE[0]: "c598a3a3f253f1012babeb00caceeca13af7b6dd4cca7b1b36850aea12d03390",
     _CODE[1]: "dda76b26f5f63bc8a0a6a822f16551e8921ef68eee3df48b836290fb7fdaff25",
 }
-_PREDECESSORS = dict(b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256,
-                     b2_attempt_1_predecessor_sha256=B2_ATTEMPT_1_PREDECESSOR_SHA256,
-                     b2_attempt_1_commit=B2_ATTEMPT_1_COMMIT)
+_SESSION_POLICY = dict(frozen_turn26_cap_s=FROZEN_TURN26_CAP_S, session_cap_s=B2_GROSS_CAP,
+                       cold_start_policy=COLD_START_POLICY)
+_SUPERSESSION = dict(
+    b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256,
+    b2_attempt_1_predecessor_sha256=B2_ATTEMPT_1_PREDECESSOR_SHA256,
+    b2_attempt_1_commit=B2_ATTEMPT_1_COMMIT,
+    turn55_b2_r2_reference_sha256=TURN55_B2_R2_REF_SHA256,
+    turn58_effective_reference_sha256=TURN58_EFFECTIVE_REF_SHA256,
+    superseded_budget_exception_id=_TURN55_EXCEPTION_ID, budget_exception_id=B2_BUDGET_EXCEPTION_ID,
+    **_SESSION_POLICY,
+)
 ACCEPTED_B1_R2_COMMIT = "3d2fba492157b7a2e67cd1592cae1d008f0a6059"
 B1_LIVE_TRANSPORT_SHA256 = "e4c336fef319eedc4d71427f6a48f962e4576ac88d717c5fd43a2f2244170b11"
 B1_RUN_CLI_SHA256 = "fb88188cde7f984913776afdd8205c16910b6a9f63e60924ce56a87c9a82704f"
@@ -104,10 +123,10 @@ _FIXED = dict(
     inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256,
     executable_bundle_sha256=EXECUTABLE_BUNDLE_SHA256,
     p0_closure_sha256=P0_CLOSURE_SHA256, p1_inactive_sha256=P1_INACTIVE_SHA256,
-    **_PREDECESSORS, accepted_b1_r2_commit=ACCEPTED_B1_R2_COMMIT,
+    **_SUPERSESSION, accepted_b1_r2_commit=ACCEPTED_B1_R2_COMMIT,
     b1_live_code_sha256=_B1_CODE, plan_sha256=B2_PLAN_SHA256, wire_list_sha256=B2_WIRE_LIST_SHA256,
     request_wire_sha256s=list(B2_REQUEST_WIRE_SHA256S), frame_map_sha256=B2_FRAME_MAP_SHA256,
-    calibration_sha256=CALIBRATION_SHA256, budget_exception_id=B2_BUDGET_EXCEPTION_ID,
+    calibration_sha256=CALIBRATION_SHA256,
     **_DEVICE, mode=CHAMBER_MODE, sdk_version=SDK_VERSION,
     expected_initial_wallet=EXPECTED_INITIAL_WALLET, permitted_gross=B2_GROSS_CAP,
     min_wallet_after=MIN_WALLET_AFTER, max_bookings=1, max_requests=2, max_retries=0,
@@ -119,8 +138,7 @@ _VARIABLE = {
     "output_dir", "campaign_dir", "approved_transport_commit", "budget_exception_acknowledged",
     "budget_exception_evidence", "provider_limits_confirmed", "provider_limits_evidence",
     "readback_and_start_positions_confirmed", "readback_and_start_positions_evidence",
-    "host_ntp_sync_confirmed", "host_ntp_sync_evidence", "warm_standard_confirmed", "warm_standard_evidence",
-    "expires_utc", "grant_sha256",
+    "host_ntp_sync_confirmed", "host_ntp_sync_evidence", "expires_utc", "grant_sha256",
 }
 
 
@@ -143,7 +161,6 @@ def build_b2_grant_template(*, operator_authorization_ref="", expires_utc="", ou
                     budget_exception_acknowledged=False, budget_exception_evidence=budget_exception_evidence,
                     provider_limits_confirmed=False, provider_limits_evidence=provider_limits_evidence,
                     host_ntp_sync_confirmed=False, host_ntp_sync_evidence={},
-                    warm_standard_confirmed=False, warm_standard_evidence={},
                     readback_and_start_positions_confirmed=False, readback_and_start_positions_evidence="")
     return dict(template, grant_sha256=digest(template))
 
@@ -157,15 +174,17 @@ def _affirmative(text, *patterns):
 
 
 def _budget_evidence(text):
-    if not _affirmative(text, r"\b290\b", r"\b110\b", r"\b400\b", r"\b200\b", r"\b600\b"):
+    if not _affirmative(text, r"\b290\b", r"\b120\b", r"\b410\b", r"\b210\b",
+                        r"\b200\b", r"\b400\b", r"\b10\b", r"\b610\b"):
         return False
     gross = re.search(r"\bgross\b", text, re.I) and re.search(r"\bexception\b", text, re.I)
     return bool(gross or _affirmative(text, r"\bappend[- ]only\b", r"\bfrozen\b", r"\bledger\b"))
 
 
 def _provider_evidence(text):
-    if not _affirmative(text, r"\b(?:2|two)\s+(?:sequential|consecutive)\s+requests\b",
-                        r"\b110\s*(?:s|sec(?:ond)?s?)\b"):
+    if (not _affirmative(text, r"\b(?:2|two)\s+(?:sequential|consecutive)\s+requests\b",
+                         r"(?<!\.)\b120\s*(?:s|sec(?:ond)?s?)\b")
+            or re.search(r"\b110(?:\.0+)?\s*-?\s*(?:s|sec(?:ond)?s?)\b", text, re.I)):
         return False
     # Bind the row and MSR bounds to their respective operation counts.
     sections = re.split(r"\b(\d+)\s*(?:ops|operations)\b", text, flags=re.I)
@@ -189,10 +208,9 @@ def _campaign_root(path):
 
 
 def _check_freshness(grant, now):
-    for key in ("host_ntp_sync_evidence", "warm_standard_evidence"):
-        observed = grant[key]["observed_utc"]
-        require(type(observed) is str and -5 <= (now - _utc(observed)).total_seconds() <= 900,
-                f"stale or future B2-r2 {key}")
+    observed = grant["host_ntp_sync_evidence"]["observed_utc"]
+    require(type(observed) is str and -5 <= (now - _utc(observed)).total_seconds() <= 900,
+            "stale or future B2-r2 host_ntp_sync_evidence")
 
 
 def _check_preconditions(grant, now):
@@ -202,17 +220,6 @@ def _check_preconditions(grant, now):
             and b1._clean_text(ntp["source"], 256) and b1._clean_text(ntp["host"], 256)
             and finite(ntp["offset_s"]) and abs(ntp["offset_s"]) <= _MAX_ABS_NTP_OFFSET_S
             and finite(ntp["rtt_s"]) and 0 < ntp["rtt_s"] <= 1, "unverified execution host NTP sync")
-    warm = grant["warm_standard_evidence"]
-    require(grant["warm_standard_confirmed"] is True and type(warm) is dict
-            and warm.keys() == {"observed_utc", "last_loaded_session_id", "loaded_config",
-                                "loaded_config_version", "intervening_changes_verified_absent", "basis"}
-            and _identifier(warm["last_loaded_session_id"]) and warm["loaded_config"] == CONFIG
-            and warm["loaded_config_version"] == CONFIG_VERSION
-            and warm["intervening_changes_verified_absent"] is True
-            and _affirmative(warm["basis"], r"\bstandard\b", r"\bv?1\.1\b(?!\.\d)", r"\bloaded\b",
-                             r"\b(?:unchanged|absence of (?:intervening )?changes?|"
-                             r"changes? (?:verified |confirmed |are |were )?absent)\b"),
-            "unverified warm standard 1.1")
     _check_freshness(grant, now)
 
 
@@ -222,7 +229,8 @@ def validate_b2_grant(grant, *, now_utc=None):
         require(type(grant[key]) is type(value) and grant[key] == value, f"invalid B2 grant {key}")
     commit = grant["approved_transport_commit"]
     require(type(commit) is str and re.fullmatch("[0-9a-f]{40}", commit)
-            and commit not in (REVIEWED_OFFLINE_COMMIT, ACCEPTED_B1_R2_COMMIT, B2_ATTEMPT_1_COMMIT),
+            and commit not in (REVIEWED_OFFLINE_COMMIT, ACCEPTED_B1_R2_COMMIT, B2_ATTEMPT_1_COMMIT,
+                               TURN57_B2_R2_110S_COMMIT),
             "unapproved B2 revision")
     require(b1._clean_text(grant["operator_authorization_ref"], 256), "missing B2 operator authority")
     require(grant["budget_exception_acknowledged"] is True and _budget_evidence(grant["budget_exception_evidence"]),
@@ -240,7 +248,7 @@ def validate_b2_grant(grant, *, now_utc=None):
     _check_preconditions(grant, now)
     host, skew = grant["host_allowance_s"], grant["cross_host_skew_s"]
     require(finite(host) and 1 <= host <= 3 and finite(skew) and 0 <= skew <= 1, "invalid B2 clock allowances")
-    boundary(BLOCK, 0, elapsed=0., deadline_remaining=float(B2_GROSS_CAP), host_bound=host, boot_complete=False)
+    _b2_boundary(0, elapsed=0., deadline_remaining=float(B2_GROSS_CAP), host_bound=host, boot_complete=False)
     require(grant["live_b2_code_sha256"] == compute_live_b2_code_hashes(), "changed B2 code")
     require(grant["grant_sha256"] == digest({k: v for k, v in grant.items() if k != "grant_sha256"}),
             "changed B2 grant")
@@ -299,17 +307,26 @@ def _predecessor():
             and attempt["disposition"] == "failed_frozen_unmatched" and attempt["matched"] is False
             and attempt["wallet_before"] == review["b2_reference"]["expected_wallet"]
             and attempt["balance_after_charge"] == review["b2_reference"]["wallet_floor"]
-            and attempt["charge"] == B2_GROSS_CAP and attempt["refund"] == 84
+            and attempt["charge"] == _B2_ATTEMPT_1_CHARGE and attempt["refund"] == 84
+            and attempt["wallet_before"] - attempt["charge"] == attempt["balance_after_charge"]
+            and attempt["balance_after_charge"] + attempt["refund"] == attempt["wallet_after"]
             and attempt["wallet_after"] == EXPECTED_INITIAL_WALLET
-            and turn55["budget_history"]["gross"] == _BUDGET["previous_gross"], "invalid B2 attempt 1")
-    reference = dict(review["b2_reference"], **_BUDGET, budget_exception_id=B2_BUDGET_EXCEPTION_ID,
-                     campaign_dir_name=_CAMPAIGN_NAME, expected_wallet=EXPECTED_INITIAL_WALLET,
-                     wallet_floor=MIN_WALLET_AFTER, cap_s=B2_GROSS_CAP, cleanup_reserve_s=CLEANUP,
+            and turn55["budget_history"]["gross"] == _TURN55_BUDGET["previous_gross"], "invalid B2 attempt 1")
+    reference = dict(review["b2_reference"], **_TURN55_BUDGET, budget_exception_id=_TURN55_EXCEPTION_ID,
+                     campaign_dir_name=_CAMPAIGN_NAME, expected_wallet=attempt["wallet_after"],
+                     wallet_floor=280, cap_s=FROZEN_TURN26_CAP_S, cleanup_reserve_s=CLEANUP,
                      host_allowance_s=host_allowance(BLOCK), request_hard_cap_s=B2_REQUEST_HARD_CAP_S,
                      max_abs_ntp_offset_s=str(_MAX_ABS_NTP_OFFSET_S), settlement_skew_allowance_s=0,
                      max_bookings=_FIXED["max_bookings"], max_requests=_FIXED["max_requests"],
                      max_retries=_FIXED["max_retries"])
-    require(turn55["b2_r2_reference"] == reference, "changed B2-r2 reference")
+    original = turn55["b2_r2_reference"]
+    require(original == reference and digest(original) == TURN55_B2_R2_REF_SHA256,
+            "changed Turn-55 B2-r2 reference")
+    # Preserve every other field, including the original JSON numeric types.
+    effective = dict(original, budget_exception_id=B2_BUDGET_EXCEPTION_ID, cap_s=B2_GROSS_CAP,
+                     incremental_gross=_BUDGET["incremental_gross"], wallet_floor=MIN_WALLET_AFTER,
+                     through_b2_r2=_BUDGET["through_b2_r2"], projected_through_b4=_BUDGET["projected_through_b4"])
+    require(digest(effective) == TURN58_EFFECTIVE_REF_SHA256, "changed Turn-58 B2-r2 reference")
     return review, attempt
 
 
@@ -471,7 +488,7 @@ def verify_b2_offline_preflight(grant):
 
 
 _GENESIS = dict(_HOLDS, block=BLOCK, attempts=0, retries=0, purchases=0, gross_reserved=0,
-                inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256, **_PREDECESSORS)
+                inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256, **_SUPERSESSION)
 
 
 def _intent(grant, record, authority):
@@ -480,11 +497,10 @@ def _intent(grant, record, authority):
         "grant_sha256", "approved_transport_commit", "live_b2_code_sha256", "accepted_b1_r2_commit",
         "b1_live_code_sha256", "reviewed_offline_commit", "reviewed_offline_manifest_sha256",
         "executable_bundle_sha256", "plan_sha256", "wire_list_sha256", "request_wire_sha256s",
-        "frame_map_sha256", "calibration_sha256", "budget_exception_id", "output_dir")}
+        "frame_map_sha256", "calibration_sha256", "output_dir")}
     return dict(_GENESIS, **bindings, frozen=True, attempts=1, gross_reserved=B2_GROSS_CAP,
                 budget_exception=dict(evidence_sha256=digest(grant["budget_exception_evidence"]), **_BUDGET),
                 host_ntp_sync_evidence_sha256=digest(grant["host_ntp_sync_evidence"]),
-                warm_standard_evidence_sha256=digest(grant["warm_standard_evidence"]),
                 reconciled=False, passed=False, campaign_root=grant["campaign_dir"], authority_root=authority,
                 intent_utc=record["preflight_utc"], wallet_before=EXPECTED_INITIAL_WALLET,
                 preflight_transaction_ids=_transaction_ids(prior), preflight_transaction_sha256=digest(prior))
@@ -1113,10 +1129,36 @@ def _session_usage(record, q, now, until_utc=None):
     return spent, max(host, spent - wall)
 
 
+def _b2_boundary(completed, *, elapsed, deadline_remaining, host_spent=0., host_bound=0.,
+                 observed=STRESS, boot_complete=True, positions_verified=True, fresh=True,
+                 ambiguous=False, cap_s=B2_GROSS_CAP):
+    """Frozen boundary specialized to the single B2 schedule with a local session cap."""
+    require(positions_verified is True and fresh is True and ambiguous is False, "unverified boundary")
+    require(all(_bridge_finite(v) and v >= 0 for v in (elapsed, deadline_remaining, host_spent))
+            and host_spent <= elapsed and type(boot_complete) is bool, "invalid boundary clock")
+    model = STRESS.observe(**asdict(observed))
+    requests = plans()[BLOCK]
+    require(type(completed) is int and 0 <= completed <= len(requests), "unknown schedule boundary")
+    require((boot_complete and elapsed >= PREOPEN + model.boot) or
+            (not boot_complete and completed == elapsed == 0), "invalid opening")
+    positions = dict(pol_1=0., pol_2=0.)
+    for steps in requests[:completed]:
+        for op, key, value in steps:
+            if op == "SET" and key in positions:
+                positions[key] = value
+    remaining = sum(_price(steps, positions, model)[0] for steps in requests[completed:])
+    host_left = max(0., host_allowance(BLOCK, host_bound) - host_spent)
+    required = remaining + host_left + CLEANUP + (0. if boot_complete else PREOPEN + model.boot)
+    margin = min(cap_s - elapsed, deadline_remaining) - required
+    require(margin >= 0, "remaining work violates cap or deadline")
+    return dict(remaining_s=required, cleanup_s=CLEANUP, host_left_s=host_left, margin_s=margin,
+                branches=1, floors=asdict(model))
+
+
 def _admit_open(preopen, host):
     extra = max(0., preopen - PREOPEN)
-    return boundary(BLOCK, 0, elapsed=0., deadline_remaining=B2_GROSS_CAP - extra,
-                    host_bound=host, boot_complete=False)
+    return _b2_boundary(0, elapsed=0., deadline_remaining=B2_GROSS_CAP - extra,
+                        host_bound=host, boot_complete=False)
 
 
 def _admit_dispatch(record, q, model, now, host_bound):
@@ -1126,10 +1168,10 @@ def _admit_dispatch(record, q, model, now, host_bound):
     require(0 <= host <= host_allowance(BLOCK), "exhausted B2 host allowance")
     elapsed = timing["preopen_s"] + model.boot + spent
     _, _, remaining = _lifetime(record, now)
-    admission = boundary(BLOCK, q, elapsed=elapsed,
-                         deadline_remaining=min(timing["deadline_s"] - elapsed, float(remaining)),
-                         host_bound=host_bound, host_spent=host, observed=model,
-                         positions_verified=timing["positions_verified"])
+    admission = _b2_boundary(q, elapsed=elapsed,
+                             deadline_remaining=min(timing["deadline_s"] - elapsed, float(remaining)),
+                             host_bound=host_bound, host_spent=host, observed=model,
+                             positions_verified=timing["positions_verified"])
     require(remaining >= _decimal_seconds(admission["remaining_s"]), "insufficient B2 provider time")
     return admission
 
@@ -1561,11 +1603,108 @@ def _dates(record):
     return dict(started_on_utc=stamp, completed_utc=record["t_close_end_utc"], zurich_date=date)
 
 
+def _b2_admit(timing, observations, *, cap_s=B2_GROSS_CAP):
+    """Rebuild the frozen timing floors from each observed B2 prefix."""
+    schedule = plans()[BLOCK]
+    preopen = timing.get("preopen_s", PREOPEN)
+    require(_bridge_finite(preopen) and preopen >= PREOPEN
+            and _bridge_finite(timing["boot_s"]) and timing["boot_s"] >= 0
+            and _bridge_finite(timing["deadline_s"]) and timing["deadline_s"] >= 0, "invalid session clock")
+    require(_bridge_finite(timing["close_s"]) and timing["close_s"] >= CLEANUP, "cleanup budget")
+    model = STRESS.observe(boot=timing["boot_s"])
+    boot_charged = model.boot
+    elapsed, host = preopen + boot_charged, 0.
+    for q, observation in enumerate(observations):
+        entry = timing["requests"][q]
+        require(type(entry["request"]) is int and entry["request"] == q
+                and type(entry["steps_sha256"]) is str and entry["steps_sha256"] == digest(schedule[q])
+                and isinstance(entry["observed"], dict) and entry["observed"].keys() == asdict(BASE).keys(),
+                "unmatched request metadata")
+        require(all(_bridge_finite(entry[key]) and entry[key] >= 0 for key in (
+            "wall_s", "host_s", "evaluation_s", "policy_cpu_s", "release_to_dispatch_s"))
+            and 0 < entry["wall_s"] < B2_REQUEST_HARD_CAP_S and
+            entry["evaluation_s"] + entry["policy_cpu_s"] + entry["release_to_dispatch_s"] <= entry["host_s"],
+            "invalid request clock")
+        model = model.observe(**entry["observed"]).observe(**observation)
+        require(entry["observed"]["boot"] <= timing["boot_s"], "conflicting boot measurement")
+        elapsed += model.boot - boot_charged
+        boot_charged = model.boot
+        elapsed += entry["wall_s"] + entry["host_s"]
+        host += entry["host_s"]
+    require(host <= host_allowance(BLOCK), "host budget exceeded")
+    extra = timing["close_s"] - CLEANUP
+    return _b2_boundary(len(observations), elapsed=elapsed + extra,
+                        deadline_remaining=timing["deadline_s"] - elapsed - extra,
+                        host_spent=host, observed=model, fresh=timing["fresh"], ambiguous=timing["ambiguous"],
+                        positions_verified=timing["positions_verified"], cap_s=cap_s)
+
+
+def _b2_replay(rows, knots, *, timing, interruption=None, cap_s=B2_GROSS_CAP):
+    """Mirror bridge_replay.replay for B2, routing only admission through the local cap."""
+    require(BLOCK in plans() and "q4" not in BLOCK, "unknown or shadow-only schedule")
+    if isinstance(interruption, tuple):
+        require(len(interruption) == 2, "expected request and exception")
+        interruption = bridge_replay.interruption_event(BLOCK, interruption[1], request=interruption[0])
+    elif interruption is not None:
+        interruption = bridge_replay.validate_interruption(BLOCK, interruption)
+    if timing is None:
+        timing = bridge_replay.fixture_timing(BLOCK)
+    requests = plans()[BLOCK]
+    result = dict(**HOLDS, name=BLOCK, passed=False, planned=len(requests), attempted=0, received=0,
+                  diagnostic_reached=False, retries=0, prefix_decision_required=False,
+                  public={}, private=dict(boundaries=[], raw=[]))
+    private = result["private"]
+    received = []
+    opening = None
+    private.update(timing=bridge_replay._snapshot(timing), observations=[])
+    closing = interruption is not None and interruption.phase == "close"
+    try:
+        if interruption is not None and interruption.phase == "open":
+            return bridge_replay._stop(result, interruption)
+        private["boundaries"].append(_b2_admit(timing, private["observations"], cap_s=cap_s))
+        stop_at = interruption.request if interruption is not None else None
+        responses = [] if stop_at == 0 else bridge_replay._responses(BLOCK, rows, private, stop_at)
+        for q, steps in enumerate(requests):
+            result["attempted"] = q + 1
+            if stop_at == q:
+                return bridge_replay._stop(result, interruption)
+            require(q < len(responses), "missing request envelope")
+            part = responses[q]
+            # Preserve custody even when validation or timing lookup fails.
+            private["raw"].append(bridge_replay._raw_record(q, part))
+            result["received"] += 1
+            result["diagnostic_reached"] |= any(tag == "probe/diagnostic" for op, _, tag in steps if op == "MSR")
+            require("unpartitioned_payload" not in private, "ambiguous flat fixture")
+            opening = validate_request(BLOCK, q, part, opening)
+            require(isinstance(timing["requests"], list) and q < len(timing["requests"]) <= len(requests),
+                    "unmatched request metadata")
+            wall = timing["requests"][q]["wall_s"]
+            current = Profile(**private["boundaries"][-1]["floors"])
+            private["observations"].append(derive_timing(BLOCK, q, part, wall, current))
+            private["boundaries"].append(_b2_admit(timing, private["observations"], cap_s=cap_s))
+            sweep = evaluate_sweep(BLOCK, part, knots, opening=opening)
+            if not sweep["passed"]:
+                result["failed_sweep"] = sweep
+                if q == 0:
+                    result["missing_sweeps"] = sweep["missing_sweeps"]
+                raise ValueError("failed held-out sweep")
+            received.extend(part)
+        if closing:
+            return bridge_replay._stop(result, interruption)
+        result.update(evaluate_day(BLOCK, received, knots))
+    except (ValueError, KeyError, TypeError, IndexError, OverflowError, AttributeError):
+        return bridge_replay._stop(result, interruption if closing and result["received"] == len(requests) else None)
+    return result
+
+
 def _reports(record, knots):
     requests = record["requests"]
     parts = [r["rows"] for r in requests if r["response_received"]]
-    replayed = bridge_replay.replay(BLOCK, parts, knots, timing=record["timing"],
-                                    interruption=b1._frozen_event(record["interruption"]))
+    interruption = b1._frozen_event(record["interruption"])
+    replayed = _b2_replay(parts, knots, timing=record["timing"], interruption=interruption, cap_s=B2_GROSS_CAP)
+    counterfactual = bridge_replay.replay(BLOCK, parts, knots, timing=record["timing"], interruption=interruption)
+    diagnostic = dict(cap_s=FROZEN_TURN26_CAP_S, passed=bool(counterfactual["passed"]),
+                      stopped=bool(counterfactual.get("stopped", False)), replay_sha256=digest(counterfactual))
     billing = _billing(record)
     missing = [sign for sign, r in zip(("+1", "-1"), requests) if not r["csv_roundtrip_verified"]]
     missing.extend(("+1", "-1")[len(requests):])
@@ -1587,10 +1726,12 @@ def _reports(record, knots):
               and record["interruption"] is None and record["close_interruption"] is None
               and record["t_close_invoke"] is not None and _within_budget(record))
     dates = _dates(record)
-    day = dict(report, **dates, day_digest=day_hash, failed_sweep=failed, missing_sweeps=missing,
+    day = dict(report, **dates, **_SESSION_POLICY, frozen_110s_counterfactual=diagnostic,
+               day_digest=day_hash, failed_sweep=failed, missing_sweeps=missing,
                replay_sha256=digest(replayed), replay_passed=replayed["passed"],
                boundaries=replayed["private"]["boundaries"])
-    public = dict(_HOLDS, **dates, block=BLOCK, frozen=True, gross_reserved=B2_GROSS_CAP, retries=0,
+    public = dict(_HOLDS, **dates, **_SESSION_POLICY, frozen_110s_counterfactual_passed=diagnostic["passed"],
+                  block=BLOCK, frozen=True, gross_reserved=B2_GROSS_CAP, retries=0,
                   planned=2, attempted=len(requests), received=len(parts), passed=bool(passed),
                   missing_sweeps=missing, day_digest=day_hash, reconciled=billing["matched"],
                   opening_refused=billing["opening_refused"], opening_uncertain=billing["opening_uncertain"])
@@ -1618,7 +1759,7 @@ _FILES = {_GRANT, _PRIVATE, _PUBLIC, _DAY, _BILLING, "events.jsonl"}
 def _intent_event(record, grant):
     return dict(event="intent", when=record["preflight_utc"], inspection=record["inspection"],
                 t_preflight=record["t_preflight"], grant_sha256=grant["grant_sha256"],
-                **_PREDECESSORS, budget_exception_id=B2_BUDGET_EXCEPTION_ID)
+                **_SUPERSESSION)
 
 
 def _closed_event(record, billing):
@@ -1640,7 +1781,7 @@ def _final_state(intent, record, public, day, billing, manifest):
                    timing_sha256=digest(record["timing"]), private_sha256=digest(record),
                    raw_sdk_sha256=[r["raw_sdk_sha256"] for r in record["requests"]],
                    replay_sha256=day["replay_sha256"], day_sha256=digest(day), billing_sha256=digest(billing),
-                   manifest_sha256=digest(manifest), **_PREDECESSORS)
+                   manifest_sha256=digest(manifest), **_SUPERSESSION)
     return dict(intent, **receipt, receipt_sha256=digest(receipt))
 
 
@@ -1847,6 +1988,7 @@ def execute_b2_live(grant_path, *, campaign_dir=None, adapter_factory=None):
         adapter = (adapter_factory or LiveB2ChamberAdapter)()
         require(isinstance(adapter, LiveB2ChamberAdapter), "stock B2 transport required")
         login_end = _elapsed_clock()
+        _check_freshness(grant, _utc(adapter.utc_now()))
         try:
             prior, inspection = _preflight(adapter)
         except Exception:
