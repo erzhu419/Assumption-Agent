@@ -79,6 +79,8 @@ PROTOCOL_PINS = {
         "8af10c7b1a949290c39da79367426fecec0c4cd601938ab81adb87ba0cbbe886",
     "docs/architecture/HEGEL_DUAL_STAGE0_PATH_PB_PREREGISTRATION_V2_7_DRAFT.md":
         "00a187f860c574a003391f8d1cd7e8b6115c6f7538e543d0faa8109d92e34e0a",
+    "docs/architecture/HEGEL_DUAL_STAGE0_PATH_PB_T20_ADDENDUM_V2_8.md":
+        "b35ecc9ca0cd6252bce0e9b740ffafed49229e0cc915b4b88678239c13960e5a",
 }
 
 
