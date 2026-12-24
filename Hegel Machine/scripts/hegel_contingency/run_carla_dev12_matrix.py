@@ -1774,9 +1774,17 @@ def _check_ego_floor(e, tick):
         log = getattr(e, "log", None)
         if log is None:
             raise
-        if not log.snapshot():
+        # A settle contact cannot explain a floor drop during observation.
+        start = e.frame if tick == 0 else e.run.get("timeline", {}).get("observation_start_frame")
+
+        def observed_hits():
+            return [hit for hit in log.snapshot() if start is None or hit["frame"] >= start]
+
+        hits = observed_hits()
+        if not hits:
             log.drain()
-        e.run["collisions"] = log.snapshot()
+            hits = observed_hits()
+        e.run["collisions"] = hits
         if not e.run["collisions"]:
             raise
 
@@ -1812,6 +1820,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                                         rear_response_delay_s=delay,
                                         ego_brake_frame=None, rear_brake_frame=None,
                                         rear_stop_frame=None)
+    fixtures.clear_settle_contacts(e)
     if delay_ticks:
         front_history = []
         timeline.update(obs_delay_s=phys["obs_delay_s"], obs_delay_ticks=delay_ticks,
@@ -2299,6 +2308,9 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
         try:
             with _episode(carla, client, world, args, root, run, transparent_cache=transparent_cache) as e:
                 _setup(e, root, regime in REAR_DELAYS)
+                # Calibration has no rollout loop. Apply the same overlap
+                # check at sensor drain before accepting this observation.
+                run["timeline"] = dict(observation_start_frame=e.frame)
                 step, _ = _corridor_observation(e)
         except _PhysXT0Mismatch:
             if run.get("collisions"):

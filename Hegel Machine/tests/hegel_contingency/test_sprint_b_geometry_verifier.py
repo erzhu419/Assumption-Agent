@@ -1,6 +1,7 @@
 """Offline Sprint B regression tests. All scenes, panels and priors are synthetic."""
 from dataclasses import replace
 from hashlib import sha256
+from itertools import product
 import json
 import math
 from pathlib import Path
@@ -55,7 +56,7 @@ def scene(width=3.25, **kwargs):
     return SceneGeometry(replace(ego, **kwargs), CorridorObstacle(80., 85., 3., 4., 3.))
 
 
-def corner_margin(s, q, delay, *, t=None, brake_at=None):
+def corner_margin(s, q, delay, *, t=None):
     """Independent corner check using the factored quintic, by default every 1 ms."""
     e = s.ego
     start = delay + e.sigma
@@ -72,9 +73,6 @@ def corner_margin(s, q, delay, *, t=None, brake_at=None):
     d = e.y0 + q.lateral * prep - (e.y0 + q.lateral) * back
     rate = q.lateral * dp - (e.y0 + q.lateral) * db
     speed = e.v0 + e.a0 * np.minimum(t, s.T) - q.delta_v * prep
-    if brake_at is not None:
-        at_switch = e.v0 + e.a0*brake_at - q.delta_v * profile(brake_at - start, duration)[0]
-        speed = np.where(t < brake_at, speed, at_switch - e.max_decel*(t - brake_at))
     psi = e.psi0 * (1. - profile(t, .5)[0]) + np.arctan2(rate, np.maximum(1., speed))
     centre = d + e.box_offset_x * np.sin(psi) + e.box_offset_y * np.cos(psi)
     sin, cos = np.sin(psi + e.box_yaw_rad), np.cos(psi + e.box_yaw_rad)
@@ -84,24 +82,198 @@ def corner_margin(s, q, delay, *, t=None, brake_at=None):
             - max(e.pos_margin_y, e.lateral_tracking_margin_m))
 
 
+def switch_pose(s, q, switch):
+    """Independent nominal state of an immediate request at the override."""
+    e = s.ego
+    duration = s.T * q.duration_fraction
+
+    def position(u):
+        u = min(u, 1.)
+        return 6*u**5 - 15*u**4 + 10*u**3
+
+    u = min(switch / duration, 1.)
+    speed = e.v0 + e.a0*switch - q.delta_v*position(u)
+    rate = 30*(u-u*u)**2 / duration
+    psi = e.psi0*(1.-position(switch/.5)) + math.atan2(q.lateral*rate, max(1., speed))
+    return replace(e, v0=speed, a0=e.a0-q.delta_v*rate, psi0=psi, y0=e.y0+q.lateral*position(u))
+
+
+def stopped_edge(e):
+    """Integrate lateral speed to rest at <= 0.25 ms and project all four corners."""
+    t = np.linspace(0., e.v0/e.max_decel, math.ceil(4000*e.v0/e.max_decel) + 1)
+    u = np.zeros_like(t) if e.side_blocked else np.minimum(t/.5, 1.)
+    psi = e.psi0*(1.-10*u**3+15*u**4-6*u**5)
+    vy = (e.v0-e.max_decel*t)*np.sin(psi)
+    drift = np.r_[0., np.cumsum(.5*np.diff(t)*(vy[1:]+vy[:-1]))]
+    centre = e.y0 + drift + e.box_offset_x*np.sin(psi) + e.box_offset_y*np.cos(psi)
+    angle = psi + e.box_yaw_rad
+    return max(abs(centre+x*np.sin(angle)+y*np.cos(angle)).max()
+               for x in (-e.length/2, e.length/2) for y in (-e.width/2, e.width/2))
+
+
+class LincolnLaneTests(unittest.TestCase):
+    @staticmethod
+    def mkz(width, speed, switch):
+        ego = KinematicEnvelope(v0=speed, length=4.7918, width=2.1635, box_offset_x=.0293,
+                                y_min=-width/2, y_max=width/2, max_decel=8., rho=.2,
+                                lane_verifier_version="actual_v1")
+        # Off-lane reveal on the last 50 Hz sensor frame at or before
+        # the desired decision epoch, followed by the 0.2 s response.
+        onset = (round(100 * (switch - ego.rho)) // 2) * .02
+        return SceneGeometry(ego, CorridorObstacle(80., 85., 3., 4., onset))
+
+    def test_all_feasible_v3_shifts_survive_first_tick(self):
+        # All five speed reductions, both signs and both durations. Only
+        # immediate requests are eligible for activation on this tick.
+        feasible = set()
+        for width, speed, tick in product((3., 3.25, 3.5), (13., 15., 16.), range(2, 25)):
+            switch = tick / 10.
+            s = self.mkz(width, speed, switch)
+            rows = evaluate_backward_library(s, GRID_V3, (0.,))
+            for row in rows:
+                q = CONTRACTS[row.contract_id]
+                if not q.lateral:
+                    continue
+                case = (width, speed, q.contract_id, switch)
+                self.assertAlmostEqual(row.reveal_time + s.ego.rho, switch, msg=case)
+                if width <= 3.25 and abs(q.lateral) == .4:
+                    self.assertEqual(row.reason, "road", case)
+                    for elapsed in (0., .05):
+                        self.assertFalse(lattice.committed_lane_ok(s, q, elapsed, 0., override_s=switch), case)
+                if row.status == Feasibility.FEASIBLE:
+                    feasible.add((width, speed, switch))
+                    self.assertTrue(lattice.committed_lane_ok(s, q, .05, 0., override_s=switch), case)
+        self.assertEqual(len(feasible), 3 * 3 * 23)
+
+    def test_r95_e_measured_pose_and_lane_width_controls(self):
+        for width, lat, fits in ((3.25, .15, True), (3.5, .25, True), (3.5, .4, True), (3.25, .4, False)):
+            q = CONTRACTS[f"dv3/y{lat:g}/early"]
+            for tick in range(10, 49):
+                switch = tick / 20.
+                s = self.mkz(width, 14.51, switch)
+                measured = replace(s, ego=replace(s.ego, y0=-.0003, psi0=9.6e-5))
+                row = evaluate_backward_library(s, (GRID[0], q), (0.,), conditional_recovery=True)[1]
+                case = (width, lat, switch)
+                self.assertAlmostEqual(row.reveal_time + s.ego.rho, switch, msg=case)
+                if fits:
+                    self.assertEqual(row.continuation_mode, "STOP", case)
+                self.assertEqual(row.status == Feasibility.FEASIBLE, fits, case)
+                self.assertEqual(row.reason, "verified" if fits else "road", case)
+                for elapsed, current in ((0., s), (.05, measured)):
+                    self.assertEqual(lattice.committed_lane_ok(current, q, elapsed, 0., override_s=switch,
+                                                               conditional_recovery=True), fits, case)
+
+    def test_recovery_requires_both_return_and_straight_brake_clearance(self):
+        ego = replace(self.mkz(3.25, 14.51, 1.).ego, y0=.25)
+        self.assertTrue(lattice.recovery_lane_ok(ego))
+        # Heading initially cancels the box rotation. As it decays, the
+        # held box crosses the tracking margin even though a return fits.
+        tilted = replace(ego, psi0=-.08, box_yaw_rad=.08)
+        self.assertTrue(lattice._lane_return_ok(tilted, 0., tilted.y0, tilted.v0))
+        self.assertFalse(lattice.recovery_lane_ok(tilted))
+        held = replace(self.mkz(3.25, 14.51, 1.), ego=tilted)
+        self.assertFalse(lattice.committed_lane_ok(held, CONTRACTS["dv3/y0.25/early"], held.T, 0.,
+                                                   override_s=1.))
+        self.assertFalse(lattice.recovery_lane_ok(replace(ego, v0=2.)))
+
+
 class GeometryVerifierTests(unittest.TestCase):
-    def test_stop_uses_braked_speed_for_heading(self):
+    def test_straight_stop_translates_during_decay_and_with_blocked_steering(self):
+        ego = KinematicEnvelope(v0=16., length=4.79, width=2.16, psi0=.15, max_decel=8.,
+                                y_min=-1.625, y_max=1.625, lane_verifier_version="actual_v1")
+        self.assertLess(2.395*math.sin(.15)+1.08*math.cos(.15)+.15, ego.y_max)
+        self.assertAlmostEqual(stopped_edge(ego), 1.73603, places=5)
+        for sign in (-1., 1.):
+            for blocked in (False, True):
+                current = replace(ego, psi0=sign*.15, side_blocked=blocked)
+                self.assertFalse(lattice._straight_stop_ok(current, 0., 0., 16.))
+                self.assertFalse(lattice.recovery_lane_ok(current))
+            # A small heading is safe with steering but not when the
+            # 16 m braking distance is traveled at the original heading.
+            clear = replace(ego, psi0=sign*.03)
+            blocked = replace(clear, side_blocked=True)
+            self.assertLess(stopped_edge(clear)+.15, ego.y_max)
+            self.assertGreater(stopped_edge(blocked), ego.y_max)
+            self.assertTrue(lattice.recovery_lane_ok(clear))
+            self.assertFalse(lattice.recovery_lane_ok(blocked))
+
+    def test_emergency_at_quarter_second_cancels_quintic_through_rest(self):
+        s = replace(scene(3.5, v0=7., max_decel=8., rho=.25),
+                    obstacle=CorridorObstacle(80., 85., 3., 4.))
+        q = CONTRACTS["dv0/y0.4/early"]
+        # Continuing the lateral command would project the 1 s pose at
+        # 1 m/s, putting an outer corner 0.424 m across the boundary.
+        old = switch_pose(replace(s, ego=replace(s.ego, v0=1.)), q, 1.)
+        self.assertAlmostEqual(old.y0+2.4*math.sin(old.psi0)+1.05*math.cos(old.psi0), 2.17443, places=5)
+        pose = switch_pose(s, q, .25)
+        self.assertAlmostEqual(stopped_edge(pose), 1.12886, places=5)
+        self.assertLess(stopped_edge(pose), 1.75)
+        self.assertTrue(lattice._straight_stop_ok(pose, 0., pose.y0, pose.v0))
+        for verify in (evaluate_backward_library, lattice.evaluate_forward_library):
+            row = verify(s, (GRID[0], q), (0.,))[1]
+            self.assertEqual((row.status, row.continuation_mode), (Feasibility.FEASIBLE, "STOP"))
+            self.assertAlmostEqual(row.handback_s, .25+7./8.)
+        for switch in (0., .05, .25, .333, 1.051, 1.5, 2.5):
+            at = switch_pose(s, q, switch)
+            self.assertLess(stopped_edge(at)+.15, 1.75)
+            self.assertTrue(lattice.committed_lane_ok(replace(s, ego=at), q, switch, 0.,
+                                                       override_s=.25))
+
+    def test_canceled_shift_cannot_earn_front_clearance(self):
+        q = CONTRACTS["dv0/y0.4/early"]
+        # The old sweep clears the left edge by finishing the shift. The
+        # stopped vehicle instead reaches x=4.8125 with its front at 7.2125.
+        for obstacle in (CorridorObstacle(7.15, 7.6, -1.25, -.95),
+                         CorridorObstacle(7.15, 7.6, -3., -2.8, v_y=1.5)):
+            s = replace(scene(3.5, v0=7., max_decel=8., rho=.25), obstacle=obstacle)
+            for verify in (evaluate_backward_library, lattice.evaluate_forward_library):
+                row = verify(s, (GRID[0], q), (0.,))[1]
+                self.assertEqual((row.status, row.reason), (Feasibility.PHYSICALLY_INFEASIBLE, "front"))
+                self.assertAlmostEqual(row.front_margin, -.1625)
+            self.assertTrue(lattice.committed_front_contact(s, q, 0., 0., 0., .25))
+
+    def test_tick_two_retains_original_heading_decay(self):
+        q = CONTRACTS["dv0/y0.4/early"]
+        s = scene(3.5, v0=7., y0=.07, psi0=.20, max_decel=8.)
+        # The nominal path used to flip from +3.17 to -1.35 mm when
+        # the verifier restarted a half-second decay after 50 ms.
+        for elapsed in (0., .05):
+            at = switch_pose(s, q, elapsed)
+            with patch.object(lattice, "_lane_segment_ok", wraps=lattice._lane_segment_ok) as check:
+                fits = lattice.committed_lane_ok(replace(s, ego=at), q, elapsed, .07, override_s=1.)
+            args, kwargs = check.call_args_list[0]
+            residual, t = args[:2]
+            nominal = lattice._lane_segment_ok(*args, elapsed_s=kwargs["elapsed_s"])
+            self.assertTrue(nominal.all())
+            u = np.minimum((elapsed+t)/.5, 1.)
+            np.testing.assert_allclose(lattice._residual_heading(residual, t, kwargs["elapsed_s"]),
+                                       .2*(1.-10*u**3+15*u**4-6*u**5), atol=1.e-14)
+            # The full certificate must reject even tick 0 here. Immediate
+            # emergency drift would consume the 15 cm tracking reserve.
+            self.assertGreater(stopped_edge(at)+.15, 1.75)
+            self.assertFalse(fits)
+            # The same measured trajectory with sufficient reserve is
+            # accepted at both ticks, including the original nominal clock.
+            wider = replace(s, ego=replace(at, y_min=-1.9, y_max=1.9))
+            self.assertTrue(lattice.committed_lane_ok(wider, q, elapsed, .07, override_s=1.))
+
+    def test_intermediate_override_blocks_both_stop_and_rolling(self):
         s = replace(scene(v0=13.), obstacle=CorridorObstacle(80., 85., 3., 4.))
         q = CONTRACTS["dv0/y0.4/early"]
-        point = np.array([1.20])
-        self.assertAlmostEqual(s.ego.v0 - s.ego.max_decel*(1.20 - s.ego.rho), 7.6)
-        self.assertAlmostEqual(1000*corner_margin(s, q, 0., t=point), 10.494, places=3)
-        self.assertAlmostEqual(1000*corner_margin(s, q, 0., t=point, brake_at=.3), -16.101, places=3)
-        grid = (GRID[0], q)
+        self.assertGreater(corner_margin(s, q, 0.), 0.)
+        # The scheduled stop at .3 s and both endpoints fit. A different
+        # override off the 20 ms grid violates the tracking reserve.
+        for switch in (0., .3, s.T):
+            self.assertLess(stopped_edge(switch_pose(s, q, switch))+.15, s.ego.y_max)
+        self.assertGreater(stopped_edge(switch_pose(s, q, 1.113))+.15, s.ego.y_max)
+        for mode in ("STOP", "CONTINUE_CLEAR"):
+            self.assertFalse(lattice.committed_lane_ok(s, q, 0., 0., override_s=.3, continuation_mode=mode))
         for verify in (evaluate_backward_library, lattice.evaluate_forward_library):
-            stop = verify(s, grid, (0.,))[1]
-            self.assertEqual((stop.reveal_time, stop.continuation_mode, stop.reason), (0., "STOP", "road"))
-            self.assertEqual(stop.status, Feasibility.PHYSICALLY_INFEASIBLE)
-            # This off-lane obstacle still permits an unbraked continuation.
-            rolling = verify(s, grid, (0.,), conditional_recovery=True)[1]
-            self.assertEqual((rolling.continuation_mode, rolling.reason), ("CONTINUE_CLEAR", "verified"))
-            # A preempted shift never starts on STOP, but a breach by its
-            # nominal twin still blocks the request.
+            for conditional in (False, True):
+                row = verify(s, (GRID[0], q), (0.,), conditional_recovery=conditional)[1]
+                self.assertEqual((row.status, row.reason), (Feasibility.PHYSICALLY_INFEASIBLE, "road"))
+            # A preempted delay has no active lateral command. Its nominal
+            # twin still needs to fit.
             delayed = (GRID[0], CONTRACTS["dv0.5/y-0.4/full"])
             self.assertEqual(verify(s, delayed, (0., .5))[-1].reason, "base_override")
             slow = replace(s, ego=replace(s.ego, v0=10.26395))
@@ -118,7 +290,7 @@ class GeometryVerifierTests(unittest.TestCase):
                 row = verify(s, (GRID[0], q), (0.,), conditional_recovery=conditional)[1]
                 self.assertEqual((row.status, row.reason), (Feasibility.PHYSICALLY_INFEASIBLE, "road"))
 
-    def test_committed_suffix_uses_measured_pose_and_continues_braking_into_return(self):
+    def test_committed_suffix_uses_measured_pose_and_checks_benign_return(self):
         q = CONTRACTS["dv3/y-0.25/early"]
         fits = lattice.committed_lane_ok
         self.assertTrue(fits(scene(v0=13.), q, .05, 0.))
@@ -128,7 +300,8 @@ class GeometryVerifierTests(unittest.TestCase):
         # The early quintic has already finished. Restarting it from the
         # measured offset would incorrectly request another 0.25 m shift.
         self.assertTrue(fits(scene(v0=20., y0=-.25), q, 2.45, 0.))
-        self.assertFalse(fits(scene(v0=6., y0=-.25), q, 2.45, 0.))
+        self.assertTrue(fits(scene(v0=6., y0=-.25), q, 2.45, 0.))
+        self.assertFalse(fits(scene(v0=2., y0=-.25), q, 2.45, 0.))
         self.assertFalse(fits(scene(2.8, v0=13.), q, 2.55, 0.))
         invalid = scene(lane_geometry_valid=False)
         self.assertFalse(fits(invalid, q, .05, 0.))
@@ -140,13 +313,12 @@ class GeometryVerifierTests(unittest.TestCase):
         s = scene(2.8, v0=3., length=5.)
         s = replace(s, ego=replace(s.ego, width=2.), obstacle=CorridorObstacle(80., 85., 3., 4.))
         # Reveal now means braking at .35 s on the owned clock, stopping at .85 s.
-        self.assertAlmostEqual(1000*corner_margin(s, q, 0., t=np.array([.85]), brake_at=.35),
-                               -4.57, places=2)
-        self.assertFalse(lattice.committed_lane_ok(s, q, .05, 0.))
+        self.assertLess(stopped_edge(switch_pose(s, q, .35))+.15, 1.4)
+        self.assertTrue(lattice.committed_lane_ok(s, q, .05, 0.))
         self.assertTrue(lattice.committed_lane_ok(s, q, .05, 0., override_s=.10))
         self.assertTrue(lattice.committed_lane_ok(s, q, .05, 0., continuation_mode="CONTINUE_CLEAR"))
         # Loss of the front locus leaves the original STOP deadline in force.
-        self.assertFalse(lattice._committed_lane_ok(s.ego, s.T, q, .05, 0., override_s=.35))
+        self.assertTrue(lattice._committed_lane_ok(s.ego, s.T, q, .05, 0., override_s=.35))
         self.assertTrue(lattice._committed_lane_ok(s.ego, s.T, q, .05, 0., override_s=.35,
                                                    continuation_mode="CONTINUE_CLEAR"))
 
@@ -193,7 +365,9 @@ class GeometryVerifierTests(unittest.TestCase):
         offset = scene(psi0=.17, box_offset_x=.25)
         self.assertGreater(corner_margin(scene(), q, 0.), corner_margin(tilted, q, 0.))
         self.assertGreater(corner_margin(tilted, q, 0.), corner_margin(offset, q, 0.))
-        self.assertEqual(verdict(tilted), "verified")
+        self.assertGreater(corner_margin(tilted, q, 0.), 0.)
+        self.assertGreater(stopped_edge(tilted.ego)+.15, tilted.ego.y_max)
+        self.assertEqual(verdict(tilted), "road")
         self.assertEqual(verdict(offset), "road")
         # A 0.10 m evaluation allowance would incorrectly authorize these shifts.
         for s in (offset, scene(y0=.16), scene(box_offset_y=.17), scene(box_yaw_rad=.08)):
@@ -389,12 +563,41 @@ class WireAndPolicyTests(unittest.TestCase):
             self.assertEqual({r["contract_id"]: r["reason"] for r in rows if r["delay_s"] == 0.},
                              {key: r.reason for key, r in worker.executor._immediate.items()})
 
-    def _b5_worker(self, **options):
+    def _b5_worker(self, monitor_version="predictive_v1", **options):
         config = dict(arm="B5", library_version="v3", lane_verifier_version="actual_v1",
-                      monitor_version="predictive_v1", **options)
+                      monitor_version=monitor_version, **options)
         worker = arms.UnifiedPolicyWorkerServer()
         worker.handle(dict(cmd="reset", episode_id="owned", mode="contingency", config=config))
         return worker
+
+    def test_lane_monitor_can_veto_the_new_preparation_before_first_command(self):
+        worker = self._b5_worker()
+        with patch.object(arms, "committed_lane_ok", return_value=False) as monitor:
+            offer = worker.handle(step(**GEOMETRY))
+        monitor.assert_called_once()
+        _, contract, elapsed, initial_y = monitor.call_args.args
+        self.assertEqual((contract.contract_id, elapsed, initial_y), ("dv3/y-0.25/early", 0., 0.))
+        self.assertIsNotNone(monitor.call_args.kwargs["override_s"])
+        self._assert_straight_fallback(worker.handle(dict(cmd="feedback", applied=offer["u_selected"])))
+        self.assertIsNone(worker.executor.preparation)
+
+    def test_emergency_braking_disengages_lateral_handoff(self):
+        msg = step(**GEOMETRY)
+        crossing = [dict(kind="pedestrian", gap_m=10., lateral_m=2.4, speed_mps=2.4)]
+        for monitor in ("legacy_v0", "predictive_v1"):
+            worker = self._b5_worker(monitor)
+            for tick, front in enumerate((msg["visible_front_tracks"], msg["visible_front_tracks"], [], crossing)):
+                obs = ipc.make_step(tick * 50_000_000, msg["ego"], front, [], [],
+                                    [[10., .012 if tick == 3 else 0.]], [])
+                offer = worker.handle(obs)
+                row = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+                if tick == 2:
+                    self.assertEqual(row["phase"], "RECOVERING")
+                    self.assertLess(row["u_applied"]["steer"], 0.)
+            self.assertEqual((row["phase"], row["arbitration_reason"]), ("RECOVERING", "visible_emergency"))
+            self.assertTrue(row["emergency_active"])
+            self.assertNotEqual(row["u_proposed"]["steer"], row["u_base"]["steer"])
+            self.assertEqual(row["u_applied"], dict(row["u_base"], throttle=0., brake=1.))
 
     def test_loss_of_geometry_vetoes_owned_shift(self):
         worker = self._b5_worker()
@@ -476,8 +679,8 @@ class WireAndPolicyTests(unittest.TestCase):
                 self._assert_straight_fallback(drive(2, front=front, left_boundary_m=-1.4,
                                                      right_boundary_m=1.4, lane_width_m=2.8))
 
-    def test_narrowing_vetoes_scheduled_stop_on_first_tick(self):
-        # At this speed the last part of the scheduled brake overlaps the return.
+    def test_narrowing_keeps_scheduled_stop_with_clear_held_offset(self):
+        # The scheduled brake extends past T, when a benign return would start.
         speed = 6.99516
         msg = step(**dict(GEOMETRY, speed_mps=speed, speed_limit_mps=speed, ego_half_width_m=1.,
                           relative_heading_rad=0., ego_box_offset_x_m=0., ego_box_offset_y_m=0.,
@@ -496,12 +699,11 @@ class WireAndPolicyTests(unittest.TestCase):
         obs = ipc.make_step(1_500_000_000, narrow, msg["visible_front_tracks"], [], [], [[10., 0.]], [])
         s = arms.observation_to_scene_geometry(TrackSObservation.from_step(obs), worker.executor.config,
                                                lane_verifier_version="actual_v1")
-        for switch, mm in ((1.50, 32.52), (1.55, -4.57)):
-            t = np.linspace(1.50, switch + speed / s.ego.max_decel, 2001)
-            margin = corner_margin(s, prep.contract, 0., t=t, brake_at=switch)
-            self.assertAlmostEqual(1000*margin, mm, places=2)
+        for switch in (1.50, 1.55):
+            self.assertLess(stopped_edge(switch_pose(s, prep.contract, switch))+.15, 1.4)
         offer = worker.handle(obs)
-        self._assert_straight_fallback(worker.handle(dict(cmd="feedback", applied=offer["u_selected"])))
+        row = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        self.assertEqual((row["phase"], row["selected_contract_id"]), ("COMMITTED", prep.contract.contract_id))
 
     def test_recovery_rechecks_geometry_independently_of_steering_sign(self):
         for tick in (2, 3):

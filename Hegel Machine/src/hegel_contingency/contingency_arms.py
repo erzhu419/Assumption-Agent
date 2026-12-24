@@ -220,9 +220,10 @@ def _has_lane_geometry(state):
     return state.get("geometry_valid") is True and all(k in state for k in required)
 
 
-def _ego_envelope(state, config, lane_verifier_version):
+def _ego_envelope(state, config, lane_verifier_version, *, side_blocked=False):
     geometry = {}
     if lane_verifier_version == "actual_v1":
+        geometry["side_blocked"] = side_blocked
         geometry["lane_geometry_valid"] = _has_lane_geometry(state)
         if geometry["lane_geometry_valid"]:
             geometry.update(length=2. * state["ego_half_length_m"], width=2. * state["ego_half_width_m"],
@@ -246,7 +247,8 @@ def observation_to_scene_geometry(
     """
     if rear_mode not in ("hard_stop_legacy", "candidate_conditioned"):
         raise ValueError("invalid rear mode")
-    ego = _ego_envelope(observation.ego, config, lane_verifier_version)
+    ego = _ego_envelope(observation.ego, config, lane_verifier_version,
+                        side_blocked=bool(observation.visible_side_tracks))
     visible, van = _front(observation)
 
     # The primary box gates line of sight only for a hidden actor. An already
@@ -1368,15 +1370,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self.rear_feasible = row.rear_margin >= 0.
         return self.rear_feasible
 
-    def _lane_check(self, obs, scene, recovering_lateral):
-        """Recheck owned motion even if the front locus or steering direction changes."""
-        prep = self.preparation
+    def _lane_check(self, obs, scene, prep, recovering_lateral):
+        """Check the preparation offered this tick, including its first command."""
         owned = prep is not None and prep.contract.lateral != 0.
         if self.lane_verifier_version != "actual_v1" or not (owned or recovering_lateral):
             return True
         if not _has_lane_geometry(obs.ego):
             return False
-        ego = scene.ego if scene else _ego_envelope(obs.ego, self.config, self.lane_verifier_version)
+        ego = scene.ego if scene else _ego_envelope(
+            obs.ego, self.config, self.lane_verifier_version, side_blocked=bool(obs.visible_side_tracks))
         if owned:
             elapsed = (obs.decision_ns - prep.start_ns) / 1e9
             schedule = dict(initial_accel=prep.a0, override_s=prep.override_s,
@@ -1532,7 +1534,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             side_ok = False
         recovering_lateral = ((ramp is not None or machine.phase == ManeuverPhase.RECOVERING)
                               and (self._recovery_side != 0. or abs(delta_steer) > 1e-6))
-        lane_ok = self._lane_check(obs, scene, recovering_lateral)
+        lane_ok = self._lane_check(obs, scene, prep, recovering_lateral)
         physical_ok = lane_ok and ((rear_ok and front_ok and side_ok) or (prep is None and ramp is None))
         if prep is not None or ramp is not None or not lane_ok:
             self.physically_feasible = physical_ok
@@ -1583,6 +1585,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # this longitudinal override. Preserve the selected safe steering.
             selected = replace(selected, throttle=0., brake=1.)
             reason = "visible_emergency"
+
+        if (self.lane_verifier_version == "actual_v1"
+                and phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED, ManeuverPhase.RECOVERING)
+                and (self.emergency_active or selected.brake == 1.)):
+            # Drop the shift or handoff on the same tick as the override.
+            # Keep the monitor's longitudinal decision and the original proposal for audit.
+            steer = base_plan.steer if self._side_clear(obs, base_plan.steer) else 0.
+            selected = replace(selected, steer=steer)
 
         if self.common_monitor:
             state.update(telemetry=self.telemetry(causal_state=True), snapshot=self.snapshot, bound=self._bound,

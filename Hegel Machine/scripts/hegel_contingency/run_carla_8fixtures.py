@@ -90,6 +90,19 @@ class CollisionLog:
                                     normal_impulse=xyz(event.normal_impulse)))
             self.condition.notify_all()
 
+    def clear_pre_observation(self, observation_start_frame):
+        """Remove only pre-observation road landings, preserving raw evidence on overlap."""
+        with self.condition:
+            early = [row for row in self.events if row["frame"] < observation_start_frame]
+            for row in early:
+                other = row.get("other_actor_id")
+                if type(other) is not int or other != 0:
+                    raise RuntimeError("%s: pre-observation collision at frame %d with actor %r"
+                                       % (self.run_id, row["frame"], other))
+            if early:
+                self.events[:] = [row for row in self.events if row["frame"] >= observation_start_frame]
+            return len(early)
+
     def drain(self):
         # No further ticks. Keep the subscription open through a quiet interval.
         with self.condition:
@@ -100,6 +113,29 @@ class CollisionLog:
     def snapshot(self):
         with self.condition:
             return list(self.events)
+
+
+def clear_settle_contacts(episode):
+    """Count ground landings once across the initial check and final sensor drain."""
+    timeline = episode.run.setdefault("timeline", {})
+    cutoff = timeline.get("observation_start_frame")
+    if cutoff is None:
+        # A failed settle or first floor check never reached observation.
+        # If the first tick itself failed, all buffered callbacks are early.
+        cutoff = episode.frame + 1 if episode.frame is not None else math.inf
+    overlaps = []
+    for log in (getattr(episode, "log", None), *getattr(episode, "scene_logs", {}).values()):
+        if log is not None:
+            try:
+                count = log.clear_pre_observation(cutoff)
+            except RuntimeError as exc:
+                overlaps.append(str(exc))
+                continue
+            if count:
+                key = "settle_ground_contacts_cleared"
+                timeline[key] = timeline.get(key, 0) + count
+    if overlaps:
+        raise RuntimeError(", ".join(overlaps))
 
 
 def stationary_chain(run):
@@ -524,6 +560,7 @@ class Episode:
         self.actors["pedestrian"].apply_control(self.api.WalkerControl(direction=direction, speed=2.2))
 
     def policy(self, mode, config=None):
+        self.run["timeline"] = dict(observation_start_frame=self.frame)
         self.worker = WorkerProcessClient(self.worker_python)
         self.run["mode"] = mode
         self.run["config"] = dict(config or {})
@@ -696,19 +733,31 @@ class Episode:
             attempt(self.log.drain)
             attempt(self.sensor.stop)
             attempt(self.sensor.destroy)
+        for role, sensor in self.scene_sensors.items():
+            attempt(self.scene_logs[role].drain)
+            attempt(sensor.stop)
+            attempt(sensor.destroy)
+
+        # A settle callback can arrive after observation begins. Recheck only
+        # after all sensors stop, and finish cleanup even on a late overlap.
+        overlap = None
+        try:
+            clear_settle_contacts(self)
+        except RuntimeError as exc:
+            overlap = exc
         self.run["collisions"] = self.log.snapshot()
         roles = {actor_id: role for role, actor_id in self.run.get("actors", {}).items()}
         contacts = {}
-        for role, sensor in self.scene_sensors.items():
-            log = self.scene_logs[role]
-            attempt(log.drain)
-            attempt(sensor.stop)
-            attempt(sensor.destroy)
+        for role, log in self.scene_logs.items():
             for event in log.snapshot():
-                key = (event["frame"], event["actor_id"], event["other_actor_id"])
+                other = event.get("other_actor_id")
+                # Preserve malformed callbacks individually. An unhashable ID
+                # must not interrupt cleanup or mask the overlap error.
+                valid = type(other) is int
+                key = (event["frame"], event["actor_id"], other) if valid else len(contacts)
                 if key not in contacts:
                     contacts[key] = dict(event, actor_role=role, raw_event_count=0,
-                                         other_role=roles.get(event["other_actor_id"], "external"))
+                                         other_role=roles.get(other, "external") if valid else "external")
                 contacts[key]["raw_event_count"] += 1
         self.run["scene_contacts"] = list(contacts.values())
         if self.tm is not None:
@@ -723,7 +772,9 @@ class Episode:
             else:
                 worker, self.worker = self.worker, None
                 attempt(lambda: pool.release(self.worker_python, self.worker_script, worker,
-                                             healthy=self.worker_healthy and not failures))
+                                             healthy=self.worker_healthy and not failures and overlap is None))
+        if overlap is not None:
+            raise overlap
         check(not failures, "cleanup failed: " + ", ".join(failures))
 
 
@@ -784,6 +835,7 @@ def f01(h):
         e.spawn("lead", SEDAN, 5.1)
         rear = e.spawn("rear", "vehicle.carlamotors.carlacola", -14.)
         e.settle()
+        e.run["timeline"] = dict(observation_start_frame=e.frame)
         # Release ego parking/service brake into neutral coast (still 0.00 m/s < 0.1 m/s
         # pre-impact on flat road) so UE4 PhysX allows rear impact to push ego into lead.
         e.tick([(e.ego, e.api.VehicleControl(hand_brake=False, brake=0., throttle=0.)),
@@ -967,7 +1019,7 @@ def f06(h):
             walker = crossing(e, 35.)
             e.settle(7.)
             e.policy("base")
-            timeline = dict(construction_frame=e.run["snapshots"][0]["frame"],
+            timeline = dict(e.run["timeline"], construction_frame=e.run["snapshots"][0]["frame"],
                             origin_frame=e.frame, launch_frame=None, first_los_frame=None,
                             first_actuation_frame=None, clearance_frame=None,
                             skipped=False, timeout=False)
@@ -1019,6 +1071,7 @@ def f07(h):
     with h.episode("traffic_manager_pulse") as e:
         rear = e.spawn("rear", SEDAN, -10. - 2 * e.ego.bounding_box.extent.x)
         e.settle(7.)
+        e.run["timeline"] = dict(observation_start_frame=e.frame)
         e.tm = h.client.get_trafficmanager(h.args.tm_port)
         e.tm.set_synchronous_mode(True)
         e.tm.set_random_device_seed(SEED)

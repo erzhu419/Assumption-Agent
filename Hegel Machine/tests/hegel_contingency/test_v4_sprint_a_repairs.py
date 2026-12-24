@@ -93,6 +93,7 @@ def _episode():
 
 def test_rear_sensor_preserves_raw_counts_and_keeps_ego_pairs_separate():
     e = _episode()
+    e.run["timeline"] = dict(observation_start_frame=136)
     rear = e.spawn("rear", fixtures.SEDAN, -22.)
     sensor, log = e.scene_sensors["rear"], e.scene_logs["rear"]
     assert e.world.spawn_actor.call_args.kwargs["attach_to"] is rear
@@ -256,6 +257,25 @@ def test_r2_rescues_require_eligibility_contact_no_regression_and_reference_dive
     assert result["r2_episode_ids"] == ["0/E/exogenous", "1/E_R/exogenous"]
     assert result["r2_by_regime"] == {"E": 1, "E_R": 1} and result["H_full"] == 1
     assert evaluator._comparison(panels, "trial", "B0")["r2_rescues"] == 3
+
+
+def test_settle_count_preserves_contact_profile_trajectory_and_criticality(tmp_path, small, monkeypatch):
+    manifest = tmp_path / "manifest.json"
+    dev.save_manifest_criticality_v1(manifest, small)
+    rows = [row for arm in ("B0", "B5", "B0_emg") for row in islice(synthetic_rows(small, arm), 4)]
+    monkeypatch.setattr(matrix, "iter_jsonl", lambda path: iter(rows))
+
+    def evaluate():
+        return evaluator.evaluate(manifest, b0_b5_emg_shards=["combined"], exclude_roots="1-11")
+
+    baseline = evaluate()
+    for row in rows:
+        run = row["run"]
+        before = extract_contact_profile(run)
+        run["timeline"]["settle_ground_contacts_cleared"] = 2
+        assert extract_contact_profile(run) == before
+        loop._verify_trajectory(row["root"], run, row["metrics"], "dev_criticality")
+    assert evaluate() == baseline
 
 
 def test_scene_contact_reports_and_legacy_shards(tmp_path, small, monkeypatch):

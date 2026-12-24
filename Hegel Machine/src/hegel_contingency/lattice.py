@@ -76,6 +76,7 @@ class KinematicEnvelope:
     lane_geometry_valid: bool = True
     recovery_duration_s: float = 1.5
     lateral_tracking_margin_m: float = .15
+    side_blocked: bool = False
 
     def __post_init__(self):
         _finite(self.v0, self.y0, self.a0, self.length, self.width, self.sigma,
@@ -88,6 +89,7 @@ class KinematicEnvelope:
                        self.lateral_tracking_margin_m) < 0
                 or self.lane_verifier_version not in ("legacy", "actual_v1")
                 or type(self.lane_geometry_valid) is not bool
+                or type(self.side_blocked) is not bool
                 or self.y_min >= self.y_max
                 or (self.lane_verifier_version == "actual_v1" and self.lane_geometry_valid
                     and not self.y_min < 0. < self.y_max)):
@@ -409,7 +411,64 @@ def _lateral_limits_ok(shift, duration, j_max):
             & (60 * abs(shift) / duration**3 <= j_max))
 
 
-def _lane_segment_ok(e, t, start, duration, origin, shift, speed, accel=0., dv=0.):
+_HEADING_DECAY_S = .5
+
+
+def _residual_heading(e, t, elapsed_s=0.):
+    """Continue the original quintic from the measured residual, using Q(1-u) = 1-Q(u)."""
+    # Keep one control tick for a new tracking error near or after the deadline.
+    remaining = max(_FOLLOWER_DT, _HEADING_DECAY_S - elapsed_s)
+    u = np.maximum(0., remaining - t) / _HEADING_DECAY_S
+    return e.psi0 * _quintic(u) / _quintic(remaining / _HEADING_DECAY_S)
+
+
+def _stop_envelope_ok(e, low, high, speed, angle, direction, coast=0.):
+    """Bound every corner through rest for an interval of possible switch states.
+
+    The reference point translates by integral(v sin(psi) dt). For a residual
+    angle p decaying as p*(1-Q(u)), its magnitude is at most |p|*v*D*I(u),
+    where I integrates 1-Q and D is the decay duration. Independently, total
+    travel cannot exceed the coast plus braking distance. Zero steering on
+    a blocked side can retain the full heading over that entire distance.
+    """
+    c, s = abs(np.cos(e.box_yaw_rad)), abs(np.sin(e.box_yaw_rad))
+    x = abs(e.box_offset_x) + .5 * (e.length*c + e.width*s)
+    y = .5 * (e.width*c + e.length*s)
+    # Rotate the complete box about the vehicle reference point. Bound
+    # |sin(psi)| by |psi| and the change in cos(psi) by psi²/2.
+    pad = y + max(e.pos_margin_y, e.lateral_tracking_margin_m) + .5*abs(e.box_offset_y)*angle**2
+    v = np.maximum(0., speed)
+    reach = x + v * (coast + .5*v/e.max_decel)
+    if not e.side_blocked:
+        # Maximize x*(1-Q) + v*D*I jointly, so peak rotation and final
+        # translation are not charged simultaneously. Linear interpolation
+        # errs by at most h² max|f''|/8, also between these decay nodes.
+        travel = v * _HEADING_DECAY_S
+        peak = np.maximum(x, .5*travel)
+        for i in range(1, 8):
+            u = i / 8.
+            residual = 1. - u**3 * (10. - 15.*u + 6.*u*u)
+            integral = u - u**4 * (2.5 - 3.*u + u*u)
+            peak = np.maximum(peak, x*residual + travel*integral)
+        error = (x*10./sqrt(3) + travel*1.875) / (8. * 8**2)
+        reach = np.minimum(reach, peak + error)
+    # Only the side toward the heading sees translation. Unknown signs
+    # (including a residual opposing the shift) must cover both directions.
+    left = np.where((direction > 0.) & (angle <= np.pi), x, reach)
+    right = np.where((direction < 0.) & (angle <= np.pi), x, reach)
+    return ((low + e.box_offset_y - pad - angle*left >= e.y_min - _ROUND_OFF_M)
+            & (high + e.box_offset_y + pad + angle*right <= e.y_max + _ROUND_OFF_M))
+
+
+def _straight_stop_ok(e, start, offset, speed, brake_at=0., *, elapsed_s=0.):
+    """Certify a straight hold from start through any coast and the braking horizon."""
+    psi = _residual_heading(e, start, elapsed_s)
+    clear = _stop_envelope_ok(e, offset, offset, speed, abs(psi), psi, np.maximum(0., brake_at - start))
+    return np.atleast_1d(clear).all(axis=-1)
+
+
+def _lane_segment_ok(e, t, start, duration, origin, shift, speed, accel=0., dv=0.,
+                     *, elapsed_s=0., stop_mask=None):
     """Certify the oriented box on every closed time interval of one quintic.
 
     Times are relative to the observation. Speed starts at the first grid
@@ -421,9 +480,11 @@ def _lane_segment_ok(e, t, start, duration, origin, shift, speed, accel=0., dv=0
     linear = speed + accel * (t - t[..., :1])
     psi = np.arctan2(shift * slope / duration, np.maximum(1., linear - dv*q))
     if e.psi0:
-        psi += e.psi0 * (1. - _quintic(np.minimum(t / .5, 1.)))
+        residual = _residual_heading(e, t, elapsed_s)
+        psi += residual
     sin_yaw, cos_yaw = np.sin(psi), np.cos(psi)
-    centre = origin + shift*q + e.box_offset_x * sin_yaw + e.box_offset_y * cos_yaw
+    offset = origin + shift*q
+    centre = offset + e.box_offset_x * sin_yaw + e.box_offset_y * cos_yaw
     if e.box_yaw_rad:
         yaw = psi + e.box_yaw_rad
         sin_yaw, cos_yaw = np.sin(yaw), np.cos(yaw)
@@ -441,50 +502,74 @@ def _lane_segment_ok(e, t, start, duration, origin, shift, speed, accel=0., dv=0
     critical = ((lo <= a) & (hi >= a)) | ((lo <= 1.-a) & (hi >= 1.-a))
     bend = np.where(critical, 10./sqrt(3), bend) / duration**2
 
-    # Q is nondecreasing. Bound both terms in d/dt atan2(d_dot, v),
-    # including the changing denominator under emergency braking.
+    # Q is nondecreasing. Bound both terms in d/dt atan2(d_dot, v).
     v_min = np.maximum(1., np.minimum(linear[..., :-1], linear[..., 1:]) - dv*q[..., 1:])
     v_rate = np.maximum(abs(accel), abs(accel - dv*peak))
     d_rate = abs(shift) * peak
     yaw_rate = (abs(shift) * bend + d_rate * v_rate / v_min) / v_min
     if e.psi0:
-        yaw_rate += (t[..., :-1] < .5) * (abs(e.psi0) * 1.875 / .5)
+        remaining = max(_FOLLOWER_DT, _HEADING_DECAY_S - elapsed_s)
+        scale = remaining / _HEADING_DECAY_S
+        # The scaled residual's largest slope is at the point nearest u=.5.
+        z = np.maximum(0., remaining - t) / _HEADING_DECAY_S
+        u_peak = np.clip(.5, z[..., 1:], z[..., :-1])
+        yaw_rate += (abs(e.psi0) * 30. * (u_peak*(1.-u_peak))**2
+                     / (_HEADING_DECAY_S * _quintic(scale)))
     # Each corner travels at most this far from its nearest endpoint.
     # The rotation radius includes both offsets, the width and any box yaw.
     arm = hypot(e.box_offset_x, e.box_offset_y) + .5 * hypot(e.length, e.width)
     between = .5 * np.diff(t) * (d_rate + arm * yaw_rate)
     eps = max(e.pos_margin_y, e.lateral_tracking_margin_m)
-    return (np.minimum(margin[..., :-1], margin[..., 1:]) - eps - between >= -_ROUND_OFF_M).all(axis=-1)
+    fits = np.minimum(margin[..., :-1], margin[..., 1:]) - eps - between >= -_ROUND_OFF_M
+    if stop_mask is not None:
+        # An override at ANY instant cancels the shift. Enclose every
+        # possible switch pose and speed in each closed interval, including
+        # deadlines between grid points, then brake with no further Q motion.
+        v_max = np.maximum(linear[..., :-1], linear[..., 1:]) - dv*q[..., :-1]
+        angle = np.arctan2(d_rate, v_min)
+        direction = shift
+        if e.psi0:
+            angle += abs(residual[..., :-1])
+            direction = np.where((shift * e.psi0 < 0.) & (residual[..., :-1] != 0.), 0., shift)
+        low = np.minimum(offset[..., :-1], offset[..., 1:])
+        high = np.maximum(offset[..., :-1], offset[..., 1:])
+        fits &= ~np.asarray(stop_mask) | _stop_envelope_ok(e, low, high, v_max, angle, direction)
+    return fits.all(axis=-1)
 
 
-def _lane_return_ok(e, T, end, speed):
+def _lane_return_ok(e, T, end, speed, *, elapsed_s=0., stop_mask=None):
     recovery = e.recovery_duration_s
     t = np.linspace(T, T + recovery, ceil(recovery / _SENSOR_PERIOD) + 1)
-    final_heading = e.psi0 * (1. - _quintic(min(1., (T + recovery) / .5)))
-    return (_lane_segment_ok(e, t, T, recovery, end, -end, speed)
+    final_heading = _residual_heading(e, T + recovery, elapsed_s)
+    return (_lane_segment_ok(e, t, T, recovery, end, -end, speed,
+                             elapsed_s=elapsed_s, stop_mask=stop_mask)
             & (abs(final_heading) <= .03))
 
 
-def _lane_paths_ok(e, T, start, duration, origin, lat, dv, brake_at):
-    """Check the complete nominal twin and the moving part of a STOP override."""
-    t = np.linspace(0., T, ceil(T / _SENSOR_PERIOD) + 1)
-    ok = _lane_segment_ok(e, t, start, duration, origin, lat, e.v0, e.a0, dv)
-    ok &= _lane_return_ok(e, T, origin + lat, e.v0 + e.a0*T - dv)
+def _lane_paths_ok(e, T, start, duration, origin, lat, dv, brake_at, *, elapsed_s=0.):
+    """Certify the benign twin and every emergency transition on the same clock."""
+    # A delayed request preempted before activation has no shift to cancel.
+    # Its entire nominal twin still needs lane and recovery clearance.
+    active = True if brake_at is None else (start <= 0.) | (brake_at[:, None] > start + 1.e-12)
+    # Even a completed preparation must certify the current pose at t=0.
+    t = np.linspace(0., T, max(1, ceil(T / _SENSOR_PERIOD)) + 1)
+    ok = _lane_segment_ok(e, t, start, duration, origin, lat, e.v0, e.a0, dv,
+                          elapsed_s=elapsed_s, stop_mask=active)
+    end = origin + lat
+    speed = e.v0 + e.a0*T - dv
+    ok &= _lane_return_ok(e, T, end, speed, elapsed_s=elapsed_s, stop_mask=active)
     if brake_at is not None:
-        # The pre-switch prefix was already checked at nominal speed. End
-        # exactly at rest or T, even if either event is between sensor ticks.
-        active = ok & (brake_at < T)
-        if active.any():
-            r = brake_at[active, None]
-            s, length = start[active], duration[active]
-            q = _quintic(np.clip((r - s) / length, 0., 1.))
-            v = np.maximum(0., e.v0 + e.a0*r - dv[active]*q)
-            span = np.minimum(T - r, v / e.max_decel)
-            # Clip the same grid per row so a policy's verdict is independent
-            # of the braking times of other candidates in the batch.
-            clock = r + np.minimum(span, t)
-            ok[active] = _lane_segment_ok(e, clock, s, length, origin[active], lat[active],
-                                          v, -e.max_decel)
+        canceled = ~active[:, 0]
+        if canceled.any():
+            r = brake_at[canceled, None]
+            v = np.maximum(e.v0, e.v0 + e.a0*r)
+            ok[canceled] &= _straight_stop_ok(e, 0., origin[canceled], v, r)
+        # An override later than T may coast at the completed offset before
+        # braking. All earlier switches are covered by the interval check.
+        late = brake_at > T
+        if late.any():
+            ok[late] &= _straight_stop_ok(e, T, end[late], speed[late], brake_at[late, None],
+                                          elapsed_s=elapsed_s)
     return ok
 
 
@@ -508,29 +593,10 @@ def _actual_lane_and_recovery_ok(scene, p, *, r=None, rolling=True):
     lat = p.lat[moving, None]
     brake_at = None
     if not rolling and r is not None:
-        switch = np.broadcast_to(r, p.lat.shape)[moving]
-        # A shift preempted before its first command has only a straight
-        # STOP path. Its requested benign twin still has to fit.
-        brake_at = np.where(switch <= p.start[moving] + 1.e-12, inf, switch)
+        brake_at = np.broadcast_to(r, p.lat.shape)[moving]
     ok[moving] = _lane_paths_ok(e, T, p.start[moving, None], p.duration[moving, None],
                                 np.full_like(lat, e.y0), lat, p.dv[moving, None], brake_at)
     return ok
-
-
-def _lane_interval_ok(e, lo, hi, start, duration, origin, shift, speed, accel=0., dv=0.):
-    """Check one part of the owned path at its exact speed and time endpoints."""
-    if hi <= lo:
-        return True
-    t = np.linspace(lo, hi, ceil((hi - lo) / _SENSOR_PERIOD) + 1)
-    return bool(_lane_segment_ok(e, t, start, duration, origin, shift, speed, accel, dv).all())
-
-
-def _braked_return_ok(e, T, end, speed, brake_at=0.):
-    """Check the moving part of a brake that overlaps the return."""
-    start = max(T, brake_at)
-    v = speed - e.max_decel * (start - brake_at)
-    stop = min(T + e.recovery_duration_s, start + v / e.max_decel)
-    return _lane_interval_ok(e, start, stop, T, e.recovery_duration_s, end, -end, v, -e.max_decel)
 
 
 def recovery_lane_ok(ego: KinematicEnvelope) -> bool:
@@ -538,8 +604,8 @@ def recovery_lane_ok(ego: KinematicEnvelope) -> bool:
     if ego.lane_verifier_version != "actual_v1":
         return True
     return bool(ego.lane_geometry_valid and _lateral_limits_ok(ego.y0, ego.recovery_duration_s, ego.j_max)
-                and _lane_return_ok(ego, 0., ego.y0, ego.v0)
-                and _braked_return_ok(ego, 0., ego.y0, ego.v0))
+                and _lane_return_ok(ego, 0., ego.y0, ego.v0, stop_mask=True)
+                and _straight_stop_ok(ego, 0., ego.y0, ego.v0))
 
 
 def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=0.,
@@ -561,56 +627,34 @@ def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=
     # position under tracking lag. Either can be closer to a boundary.
     origin = np.array([[initial_y], [ego.y0 - lat*q]])
     remaining = max(0., T - elapsed_s)
-    end = origin + lat
-    if not (_lateral_limits_ok(end, ego.recovery_duration_s, ego.j_max).all()
-            and _braked_return_ok(suffix, remaining, end, ego.v0)):
+    if not _lateral_limits_ok(origin + lat, ego.recovery_duration_s, ego.j_max).all():
         return False
-    if elapsed_s >= T:
-        # An owner can still be holding the absolute target until handback.
-        fits = _lane_return_ok(ego, 0., end, ego.v0).all()
-    else:
-        # Full braking may already be active. Do not grant a new response delay.
-        fits = _lane_paths_ok(suffix, remaining, np.full_like(origin, -elapsed_s),
-                              np.full_like(origin, duration), origin, np.full_like(origin, lat),
-                              np.full_like(origin, dv), np.zeros(len(origin))).all()
-    if not fits or continuation_mode != "STOP":
-        return bool(fits)
 
-    # A later brake can keep the vehicle moving into a steeper part of
-    # the shift or return. Use the same switch and speed as the contact checks.
-    if scene is not None:
-        profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s,
-                                    continuation_mode, conditional_recovery)
-        if profile is None:
-            return False
-        committed, _, switches, _, speeds = profile
-        reference = committed.ego
-        switch, speed = switches[1], speeds[1]
-    elif override_s is not None:
-        # Losing the front locus does not cancel the owned STOP deadline.
-        switch = max(0., override_s - elapsed_s)
-        if not isfinite(switch):
-            return False
-        reference = replace(suffix, a0=min(initial_accel, suffix.a0))
-        _, speed = _prefix(reference, remaining, -elapsed_s, duration, dv, switch)
-        if speed < 0.:
-            return False
-    else:
-        return True
-    if switch == 0.:
-        return True  # Already checked the immediate brake.
-    if reference.a0 != suffix.a0:
-        # The committed acceleration cap can lower speed even before the switch.
-        if not _lane_interval_ok(suffix, 0., min(switch, remaining), -elapsed_s, duration,
-                                 origin, lat, suffix.v0, reference.a0, dv):
-            return False
-        if not _lane_interval_ok(suffix, remaining, min(switch, remaining + ego.recovery_duration_s),
-                                 remaining, ego.recovery_duration_s, end, -end, speed):
-            return False
-    stop = switch + speed / ego.max_decel
-    return (_lane_interval_ok(suffix, switch, min(stop, remaining), -elapsed_s, duration,
-                              origin, lat, speed, -ego.max_decel)
-            and _braked_return_ok(suffix, remaining, end, speed, switch))
+    # Use the same acceleration cap and STOP clock as the contact checks.
+    # Immediate braking applies when the owned deadline has already arrived.
+    brake_at = None
+    if continuation_mode == "STOP":
+        if scene is not None:
+            profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s,
+                                        continuation_mode, conditional_recovery)
+            if profile is None:
+                return False
+            committed, _, switches, _, _ = profile
+            suffix = replace(suffix, a0=committed.ego.a0)
+            switch = switches[1]
+        else:
+            # Loss of the front locus cannot postpone the original deadline.
+            switch = 0. if override_s is None else max(0., override_s - elapsed_s)
+            if not isfinite(switch):
+                return False
+            suffix = replace(suffix, a0=min(initial_accel, suffix.a0))
+            _, speed = _prefix(suffix, remaining, -elapsed_s, duration, dv, switch)
+            if speed < 0.:
+                return False
+        brake_at = np.full(len(origin), switch)
+    return bool(_lane_paths_ok(suffix, remaining, np.full_like(origin, -elapsed_s),
+                               np.full_like(origin, duration), origin, np.full_like(origin, lat),
+                               np.full_like(origin, dv), brake_at, elapsed_s=elapsed_s).all())
 
 
 def committed_lane_ok(scene: SceneGeometry, contract: PreventiveContract,
@@ -827,6 +871,44 @@ def _front_windows(scene, p, *, connected=False):
     return (*(np.concatenate(parts, axis=-1) for parts in zip(*windows)), len(i))
 
 
+def _stop_windows(scene, p, r, nominal):
+    """Never credit a canceled shift with avoiding a front overlap after the switch."""
+    e = scene.ego
+    if e.lane_verifier_version != "actual_v1":
+        return nominal
+    interrupted = (p.lat != 0.) & (r < p.start + p.duration)
+    if not interrupted.any():
+        return nominal
+
+    # The stop certificate contains every corner within the lane. Reserve
+    # that band from r for interrupted shifts, retaining the exact nominal
+    # prefix and keeping this extra occupancy out of the benign twin.
+    i, first, last, faces, n_hazard = nominal
+    windows = [(i, first, last, np.broadcast_to(faces, (2, len(i))))]
+    pad = .5*e.length + e.pos_margin_s
+    for box in (scene.obstacle, *scene.solids):
+        hazard = box is scene.obstacle
+        begin, end = (box.t_onset, box.t_clear) if hazard else (0., inf)
+        if hazard and box.v_y:
+            a = begin + (e.y_min - box.y_hi) / box.v_y
+            b = begin + (e.y_max - box.y_lo) / box.v_y
+            begin, end = max(begin, min(a, b)), min(end, max(a, b))
+        elif box.y_hi < e.y_min or box.y_lo > e.y_max:
+            continue
+        entry = np.maximum(begin, r)
+        j = np.flatnonzero(interrupted & (entry <= end))
+        if not len(j):
+            continue
+        bounds = np.array([[box.s_lo - pad], [box.s_hi + pad]])
+        window = (j, entry[j], np.full(len(j), end), bounds.repeat(len(j), axis=1))
+        if hazard:
+            windows.insert(0, window)
+            n_hazard += len(j)
+        else:
+            windows.append(window)
+    return (*(np.concatenate(parts, axis=-1) for parts in zip(*windows)), n_hazard)
+
+
 def _benign_hits(scene, p, windows, positions):
     """Sweep the unbraked continuation through every stationary solid."""
     i, first, last, faces, start = windows
@@ -867,6 +949,7 @@ def _backward_front(scene, p, r, x, v, windows):
     The returned components concern front geometry alone, holding r fixed.
     """
     e = scene.ego
+    windows = _stop_windows(scene, p, r, windows)
     i, first, last, distance, _ = windows
     margin = np.full(len(r), inf)
     intervals = [((0., inf),)] * len(r)
@@ -1331,6 +1414,9 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         brake = np.maximum(0., v[idx] - br*(t-r[idx]))
         return np.where(t < r[idx], nominal_speed(t, idx), brake)
 
+    nominal = windows
+    if not rolling:
+        windows = _stop_windows(scene, p, r, nominal)
     i, first, last, _, solid_start = windows
     events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset],
               first, last[np.isfinite(last)]]
@@ -1366,7 +1452,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     benign_hit = np.zeros(len(r), bool)
     if solid_start < len(i):
         benign_s = s if rolling else integrate(nominal_speed)
-        benign_hit = _benign_hits(scene, p, windows,
+        benign_hit = _benign_hits(scene, p, nominal,
                                   lambda idx, t: benign_s[idx, np.searchsorted(times, t)])
     # Check every sample directly, independently of the crossing solver.
     pad = .5*e.width + e.pos_margin_y
@@ -1491,7 +1577,10 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         road &= contained
         intervals = [()] * n
 
-    dynamics &= (p.lat == 0.) | (stops >= p.start+p.duration)
+    # An actual_v1 STOP drops the shift at the switch. It need not finish
+    # the requested quintic before reaching rest.
+    if rolling or e.lane_verifier_version == "legacy":
+        dynamics &= (p.lat == 0.) | (stops >= p.start+p.duration)
     if rolling:
         dynamics &= e.v0 + e.a0 * scene.T - p.dv > 0.
     gap = gaps.minimum
