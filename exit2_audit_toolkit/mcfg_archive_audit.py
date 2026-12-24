@@ -485,9 +485,20 @@ def _audit_archive(root, pinned, replay_ids):
         audit_mutation_controls=_mutation_controls(samples, verifier) if pinned else {},
         metering_epistemic_boundary=dict(
             independently_rederived=(
-                "Archived input and proof bytes determine the initial dispatch, complete "
-                "_Index.__init__ scan, original CNF reconstruction, SAT assignment check, "
-                "UNSAT RUP replay, proof construction floors and emission."),
+                "For all 207 records, archived input bytes determine the initial dispatch and "
+                "complete _Index.__init__ scan (up to cap truncation). Independent proof-based "
+                "rederivation of original CNF reconstruction, SAT assignment check, UNSAT RUP "
+                "replay, proof construction floors and emission applies strictly to the 191 "
+                "credited records (132 primary and 59 sensitivity)."),
+            proofless_misses=(
+                "For the 16 proofless BUDGET_EXHAUSTED misses (13 primary, 2 expected exclusions "
+                "and 1 sensitivity), the low-level verifier returns before proof-based debit "
+                "reconciliation: 7 misses stop during CNF reconstruction and 7 emit symbols and "
+                "enter verification without retaining partial proof payloads (e.g., mod4-B records "
+                "994 emission and 12,869 verification units). Partial post-scan work on misses is "
+                "authenticated by pinned Commit 1 receipts and deterministic frozen-dispatcher "
+                "replay (16 boundary cases in release mode; 3 of the 7 symbol-emitting misses "
+                "are in the default release replay set)."),
             tape_checks=(
                 "Route selections, shared ownership, terminal evidence and cap refusal arithmetic "
                 "are checked against the recorded events. Both invoices agree on every record."),
