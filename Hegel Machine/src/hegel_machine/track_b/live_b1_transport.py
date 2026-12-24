@@ -65,7 +65,9 @@ CHAMBER_ID, CONFIG, CONFIG_VERSION = "lt-aeon-dlpv", "standard", "1.1"
 CHAMBER_MODEL, CHAMBER_MODE = "Light Tunnel Mk2", "interactive"
 CODEBASE_VERSION = "181cb9027176ae615ad878ac1578ea156609f927"
 SDK_VERSION = "1.0.0"
-EXPECTED_INITIAL_WALLET, B1_GROSS_CAP, MIN_WALLET_AFTER = 484, 90, 394
+EXPECTED_INITIAL_WALLET, B1_GROSS_CAP, MIN_WALLET_AFTER = 458, 90, 368
+B1_PRIOR_ATTEMPT_SESSION_ID, B1_PRIOR_ATTEMPT_NET_DEBIT = "63d78c6f-d57f-42f8-b8e4-a3f53466a521", 26
+B1_MAX_CROSS_HOST_SKEW_S = 3.0
 B1_REQUEST_HARD_CAP_S, B1_CLEANUP_RESERVE_S, B1_PREOPEN_S = 54., CLEANUP, PREOPEN
 _TIMER_RESOLUTION_S = 1e-6  # ITIMER_REAL uses a microsecond timeval.
 _TIMER_FLOOR = Decimal("0.000001")
@@ -88,7 +90,7 @@ _DURATION_END = "opening.started_on+duration_seconds"
 _ALTERNATE_DEADLINES = ("deadline_remaining_s", "expires_at")
 _HANDLE_DEADLINES = (*_ALTERNATE_DEADLINES, "expires_on")
 _RELATIVE_DEADLINES = ("deadline_remaining_s", "opening.deadline_remaining_s")
-DEFAULT_CAMPAIGN_DIR = PILOT_DIR / "bridge_b255_live_b1"
+DEFAULT_CAMPAIGN_DIR = PILOT_DIR / "bridge_b255_live_b1_r2"
 _CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
 _CODE_ROOT = Path(__file__).absolute().parents[3]
 _CODE = ("src/hegel_machine/track_b/live_b1_transport.py", "scripts/track_b/run_b1_live.py")
@@ -109,9 +111,9 @@ _FIXED = dict(
     allow_purchases=False, allow_reserve=False, allow_transfers=False, allow_refund_reuse=False,
     allow_successors=False,
 )
-_VARIABLE = {"operator_authorization_ref", "live_b1_code_sha256", "host_allowance_s", "output_dir",
-             "campaign_dir", "approved_transport_commit", "readback_and_start_positions_confirmed",
-             "readback_and_start_positions_evidence",
+_VARIABLE = {"operator_authorization_ref", "live_b1_code_sha256", "host_allowance_s", "cross_host_skew_s",
+             "output_dir", "campaign_dir", "approved_transport_commit",
+             "readback_and_start_positions_confirmed", "readback_and_start_positions_evidence",
              "expires_utc", "provider_limits_confirmed", "provider_limits_evidence", "grant_sha256"}
 _HOLD = "HOLD: provider admission for 162 ops / 38 MSR / 228 rows is not confirmed"
 _CONSUMED = "B1 authority slot already consumed; zero retries and zero reuse"
@@ -177,7 +179,8 @@ def compute_live_b1_code_hashes():
 
 
 def build_b1_grant_template(*, operator_authorization_ref="", expires_utc="", output_dir="b1",
-                            host_allowance_s=1.0, provider_limits_evidence="", campaign_dir=None):
+                            host_allowance_s=1.0, cross_host_skew_s=0.0,
+                            provider_limits_evidence="", campaign_dir=None):
     """Return an inactive template. No login, file creation or authority."""
     template = dict(_FIXED, authorized=False, provider_limits_confirmed=False,
                     campaign_dir=str(Path(campaign_dir or DEFAULT_CAMPAIGN_DIR).resolve()),
@@ -185,6 +188,7 @@ def build_b1_grant_template(*, operator_authorization_ref="", expires_utc="", ou
                     readback_and_start_positions_evidence="",
                     provider_limits_evidence=provider_limits_evidence, output_dir=output_dir,
                     live_b1_code_sha256=compute_live_b1_code_hashes(), host_allowance_s=host_allowance_s,
+                    cross_host_skew_s=cross_host_skew_s,
                     operator_authorization_ref=operator_authorization_ref, expires_utc=expires_utc)
     return dict(template, grant_sha256=digest(template))
 
@@ -257,6 +261,9 @@ def validate_b1_grant(grant, *, now_utc=None, expected_code_hashes=None, allow_u
             "expired B1 grant")
     host = grant["host_allowance_s"]
     require(type(host) in (float, int) and 1. <= host <= 3. and finite(host), "invalid host allowance")
+    skew = grant["cross_host_skew_s"]
+    require(type(skew) in (float, int) and 0. <= skew <= B1_MAX_CROSS_HOST_SKEW_S and finite(skew),
+            "invalid cross-host clock skew")
     require(type(grant["grant_sha256"]) is str and grant["grant_sha256"] ==
             digest({k: v for k, v in grant.items() if k != "grant_sha256"}), "changed B1 grant")
     boundary("B1", 0, elapsed=0., deadline_remaining=90., host_bound=host, boot_complete=False)
@@ -3144,14 +3151,19 @@ class LiveB1ChamberAdapter:
         self._last_clock = now
         return now
 
-    @staticmethod
-    def utc_now():
-        return datetime.now(UTC)
+    def utc_now(self):
+        origin = getattr(self, "_utc_origin", None)
+        mono = getattr(self, "_mono_origin", None)
+        if origin is None or mono is None:
+            return datetime.now(UTC)
+        return origin + timedelta(seconds=time.monotonic() - mono)
 
     def __init__(self):
         from causalchamber import lab
 
         self._opened = self._submitted = self._cleanup_attempted = False
+        self._mono_origin = time.monotonic()
+        self._utc_origin = datetime.now(UTC)
         env = os.getenv("CAUSALCHAMBER_USER") or os.getenv("CAUSALCHAMBER_PASSWORD")
         path = None if env else str(Path("~/.config/causalchamber/credentials.ini").expanduser())
         try:
@@ -4092,13 +4104,21 @@ def _start_in_bracket(start, anchor, at, utc, invoked, active_at):
 
 
 @_exact_decimal
+def _clock_skew(record):
+    skew = record.get("cross_host_skew_s", 0.0)
+    return _decimal_seconds(skew) if skew else Decimal(0)
+
+
+@_exact_decimal
 def _start_fits_booking(record, start, active_at, *, through):
-    """Require a feasible start in [t_open_invoke, active_at] without rejecting later forward UTC steps."""
+    """Require a feasible start in [t_open_invoke, active_at] within bounded cross-host NTP skew."""
     invoked = record["t_open_invoke"]
     start = _utc_epoch(start)
+    skew = _clock_skew(record)
     open_brackets = list(_gate_brackets(record, "open"))
-    if (invoked is None or active_at is None or not open_brackets or start < _utc_epoch(record["preflight_utc"])
-            or any(start < _utc_epoch(utc) for _, _, utc in open_brackets)):
+    if (invoked is None or active_at is None or not open_brackets
+            or start + skew < _utc_epoch(record["preflight_utc"])
+            or any(start + skew < _utc_epoch(utc) for _, _, utc in open_brackets)):
         return False
 
     def latest(brackets):
@@ -4113,12 +4133,12 @@ def _start_fits_booking(record, start, active_at, *, through):
         phase, at, stamp = "recovery_snapshot", recovery.get("snapshot_at"), recovery.get("snapshot_utc")
     if at is not None and stamp is not None and phase not in record.get("clock_errors", ()):
         initial.append((at, at, stamp))
-    if latest(initial) < _decimal_seconds(invoked):
+    if latest(initial) + skew < _decimal_seconds(invoked):
         return False
 
     # Every independent pair available at this decision still limits the latest possible start.
     preflight = _start_projection(start, record["t_preflight"], record["preflight_utc"])
-    return max(preflight, latest(_provider_brackets(record, through=through))) <= _decimal_seconds(active_at)
+    return max(preflight, latest(_provider_brackets(record, through=through))) - skew <= _decimal_seconds(active_at)
 
 
 @_exact_decimal
@@ -4127,7 +4147,8 @@ def _opening_started(record):
     if "started_on" not in record["opening_timing"]:
         return True
     start = _utc_epoch(record["opening_timing"]["started_on"])
-    return (start <= _utc_epoch(record["provider_deadline"]["observed_utc"])
+    skew = _clock_skew(record)
+    return (start - skew <= _utc_epoch(record["provider_deadline"]["observed_utc"])
             and _start_fits_booking(record, start, record["t_open"], through="boot"))
 
 
@@ -4361,7 +4382,7 @@ def _unused_fits(record, start, end, refund):
     remaining = _settlement_remaining(record, end, mono, _utc(utc) if utc is not None else None)
     if remaining is None:
         return False
-    maximum = min(Decimal(B1_GROSS_CAP), remaining)
+    maximum = min(Decimal(B1_GROSS_CAP), remaining + _clock_skew(record))
     if maximum < 0:
         return False
     for stop in (record["stop_response"], record.get("http_stop_response")):
@@ -4429,15 +4450,16 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
     observed = _utc_epoch(observed_utc) if observed_utc is not None else None
     if active or settled:
         snapshot_at, snapshot = recovery["snapshot_at"], _utc_epoch(recovery["snapshot_utc"])
+    skew = _clock_skew(record)
     if start is not None:
         first = snapshot_at if active or settled else observed_mono
         limit = first
         if active or settled:
             limit, received_utc = _snapshot_start_limit(record)
-            if received_utc is not None and start > _utc_epoch(received_utc):
+            if received_utc is not None and start - skew > _utc_epoch(received_utc):
                 return False
         through = "release" if discovery else "settlement"
-        if (start > observed or ((active or settled) and start > snapshot)
+        if (start - skew > observed or ((active or settled) and start - skew > snapshot)
                 or not _start_fits_booking(record, start, limit, through=through)):
             return False
     # Check the receipt reserve with evidence from that phase. Later stop
@@ -4466,7 +4488,7 @@ def _session_covers_activity(record, refund=None, *, discovery=False):
         if record[utc_key] is None and need_utc:
             return False
         utc = _utc(record[utc_key]) if record[utc_key] is not None else None
-        if start is not None and (_utc_epoch(utc) < start or mono < first):
+        if start is not None and (_utc_epoch(utc) + skew < start or mono < first):
             return False
         if mono_key in ("t_send", "t_recv"):
             if (_decimal_seconds(mono) > mono_end - _decimal_seconds(CLEANUP)
@@ -4748,7 +4770,7 @@ def _submission_window(record, admission, started, checked_utc, *, cutoff=math.i
     require(checked_utc >= _utc(evidence["observed_utc"]), "inconsistent B1 provider clock")
     if "started_on" in record.get("opening_timing", {}):
         start = _utc_epoch(record["opening_timing"]["started_on"])
-        require(_utc_epoch(checked_utc) >= start and _start_fits_booking(
+        require(_utc_epoch(checked_utc) + _clock_skew(record) >= start and _start_fits_booking(
             record, start, record["t_open"], through="submit"),
                 "B1 session start incompatible with booking")
     utc_left = _dispatch_expiry(record) - _utc_epoch(checked_utc)
@@ -5173,6 +5195,7 @@ def _run_session(adapter: B1TransportAdapter, grant, prior, fd, record, steps, w
     phase, phase_start, step = "open", t0, "before_open"
     adapter.deadline_ts, adapter.cleanup_ts = record["deadline_ts"], record["cleanup_ts"]
     allowance = grant["host_allowance_s"]
+    require(record.get("cross_host_skew_s", 0.0) == grant["cross_host_skew_s"], "unbound B1 clock skew")
     expiry = _utc(grant["expires_utc"])
 
     def mark_open():
@@ -6175,6 +6198,7 @@ def _verify_trace(record, events, grant, wire, *, passed=False):
     breach = record["breach"]
     expiry = _utc(grant["expires_utc"])
     allowance = grant["host_allowance_s"]
+    require(record.get("cross_host_skew_s", 0.0) == grant["cross_host_skew_s"], "unbound B1 clock skew")
     identity, opening = record["opening_identity"], record["opening_timing"]
     require(type(identity) is dict and identity == _session_identity(identity)
             and type(opening) is dict and opening == _opening_timing(opening)
@@ -6846,7 +6870,8 @@ def execute_b1_live(grant_path, *, campaign_dir=DEFAULT_CAMPAIGN_DIR, adapter_fa
         require(all(map(finite, (login_start, login_end, now))) and login_start <= login_end <= now,
                 "invalid login clock")
         record = dict(t_start=login_start, login_start=login_start, login_end=login_end, first_adapter_clock=now,
-                      last_clock=now, clock_errors=[], local_errors={}, deferred_interrupt=False)
+                      last_clock=now, clock_errors=[], local_errors={}, deferred_interrupt=False,
+                      cross_host_skew_s=grant["cross_host_skew_s"])
         prior, inspection = _preflight(adapter)
         record.update(preflight_transactions=prior, start_positions_evidence=_position_evidence(grant, inspection))
         checked = _sample(adapter, record, "preflight")

@@ -45,10 +45,10 @@ START_EVIDENCE = "Reviewed standard 1.1 readback schema and start positions pol_
 DEVICE = dict(chamber_id="lt-aeon-dlpv", config="standard", config_version="1.1",
               model="Light Tunnel Mk2", codebase_version="181cb9027176ae615ad878ac1578ea156609f927")
 SID = "00000000-0000-0000-0000-000000000001"
-PRIOR = dict(kind="reconciliation", amount=76, balance_after=484, session_id=SESSION_ID, transaction_id="old")
-CHARGE = dict(kind="charge", amount=-90, balance_after=394, session_id=SID, transaction_id="charge")
-CREDIT = dict(kind="reconciliation", amount=15, balance_after=409, session_id=SID, transaction_id="credit")
-TOPUP = dict(kind="topup", amount=484, balance_after=484, transaction_id="topup-0")
+PRIOR = dict(kind="reconciliation", amount=76, balance_after=458, session_id=SESSION_ID, transaction_id="old")
+CHARGE = dict(kind="charge", amount=-90, balance_after=368, session_id=SID, transaction_id="charge")
+CREDIT = dict(kind="reconciliation", amount=15, balance_after=383, session_id=SID, transaction_id="credit")
+TOPUP = dict(kind="topup", amount=458, balance_after=458, transaction_id="topup-0")
 
 
 @pytest.fixture(autouse=True)
@@ -321,7 +321,7 @@ class FakeB1Adapter:
         # The direct adapter returns a 15-credit refund even on a tight
         # 55.2 s handle. Keep that control feasible after the device span.
         self.boot, self.wall, self.close = 25.24, 40., 1.74
-        self.wallet, self.stop_refund, self.credit_kind = 484, 15, "reconciliation"
+        self.wallet, self.stop_refund, self.credit_kind = 458, 15, "reconciliation"
         self._refund = None
         self.info = dict(DEVICE, mode="interactive", chamber_state="ready", idle=True)
         self.session = SimpleNamespace(**DEVICE, session_id=SID, new_batch=FakeBatch, stop=self.stop,
@@ -540,7 +540,7 @@ def test_complete_one_use_booking(case, boot, refund, kind):
     assert fake.intent_at_open["state"]["preflight_transaction_count"] == 1
     assert fake.intent_at_open["state"]["preflight_transaction_ids"] == ["old"]
     for entry in (result.billing, result.state):
-        assert (entry["wallet_before"], entry["wallet_after"]) == (484, 394 + refund)
+        assert (entry["wallet_before"], entry["wallet_after"]) == (458, 368 + refund)
         assert (entry["charge"], entry["refund"], entry["net_debit"]) == (90, refund, 90 - refund)
         assert entry["session_id"] == SID
     assert result.screen["conditioning_screen_passed"] is True
@@ -639,7 +639,7 @@ def test_failed_final_sync_leaves_visible_unacknowledged_transition(case, monkey
 
 
 @pytest.mark.parametrize("field,value", [
-    ("wallet", 483), ("wallet", 500), ("wallet", 484.), ("active", [{"session_id": "busy"}]),
+    ("wallet", 457), ("wallet", 500), ("wallet", 458.), ("active", [{"session_id": "busy"}]),
     ("prior", None), ("prior", ["invalid"]), ("prior", [PRIOR, PRIOR]),
     ("chamber_state", "busy"), ("idle", False), ("idle", 1), ("mode", "queue"),
     ("config", "other"), ("config_version", "1.0"), ("model", "wrong"), ("chamber_id", "other"),
@@ -676,7 +676,7 @@ def test_postopen_breach_releases_without_submission(case, field, value):
         setattr(case.fake.session, field, value)
     result = sealed(case)
     assert "submit" not in case.fake.calls and case.fake.calls.count("stop") == 1
-    assert result.billing["wallet_after"] == 409
+    assert result.billing["wallet_after"] == 383
     assert result.private["breach"] or result.private["interruption"]
 
 
@@ -1150,7 +1150,7 @@ def test_definite_opening_refusal_requires_unchanged_account(case, code):
     case.fake.open_error = UserError(code, CANARY)
     result = sealed(case)
     assert result.state["opening_refused"] is True and result.state["opening_uncertain"] is False
-    assert result.state["wallet_after"] == 484 and result.state["session_id"] is None
+    assert result.state["wallet_after"] == 458 and result.state["session_id"] is None
     assert result.state["charge"] == result.state["refund"] == result.state["net_debit"] == 0
     assert "stop" not in case.fake.calls and "submit" not in case.fake.calls
     with pytest.raises(PermissionError, match=CONSUMED):
@@ -1203,7 +1203,7 @@ def test_ambiguous_open_requires_ownership_before_stopping(case, fault):
         data = snapshot()
         if "open" in fake.calls:
             if fault == "unchanged-wallet":
-                data["wallet_credits"] = 484
+                data["wallet_credits"] = 458
             elif fault == "wrong-config":
                 data["active_sessions"][0]["chamber_config"] = "other"
             elif fault == "active-experiment":
@@ -1279,7 +1279,7 @@ def test_unmatched_billing_suppresses_pass_and_freezes(case, fault):
 
 
 def test_transaction_identity_and_optional_fields():
-    def matched(prior, rows, *, session=SID, wallet=409, active=None, **options):
+    def matched(prior, rows, *, session=SID, wallet=383, active=None, **options):
         audit = live.reconcile_b1_transactions(
             prior, rows, wallet_after=wallet, session_id=session, active_sessions=active or [], **options)
         assert CANARY not in json.dumps(audit)
@@ -1289,23 +1289,23 @@ def test_transaction_identity_and_optional_fields():
     fresh = [dict(CREDIT, note=CANARY), dict(CHARGE, email=CANARY)]
     current = [*fresh, PRIOR]
     assert matched(prior, current)
-    assert matched([], [dict(CHARGE, transaction_id=1)], wallet=394)
-    assert not matched([], [dict(kind="charge", amount=-90, session_id=SID)], wallet=394)
+    assert matched([], [dict(CHARGE, transaction_id=1)], wallet=368)
+    assert not matched([], [dict(kind="charge", amount=-90, session_id=SID)], wallet=368)
     assert matched(prior, current, session=None, opening_uncertain=True)
     assert not matched(prior, current, session=None, opening_refused=True)
     assert not matched(prior, current, active=[dict(session_id=SID)])
-    assert not matched(prior, current, wallet=409.)
+    assert not matched(prior, current, wallet=383.)
     assert not matched(prior, [CREDIT, dict(CHARGE, balance_after=395), PRIOR])
     assert not matched(prior, [dict(CREDIT, balance_after=408), CHARGE, PRIOR])
     assert not matched(prior, [dict(CREDIT, kind="purchase"), CHARGE, PRIOR])
     assert not matched(prior, [*fresh, dict(PRIOR, amount=75)])
-    assert not matched([], [dict(CHARGE, session_id=SESSION_ID)], wallet=394, session=SESSION_ID)
+    assert not matched([], [dict(CHARGE, session_id=SESSION_ID)], wallet=368, session=SESSION_ID)
     reused = [dict(PRIOR, session_id=SID)]
     assert not matched(reused, [*fresh, *reused])
 
 
 @pytest.mark.parametrize("field,value", [
-    ("kind", 1), ("amount", True), ("balance_after", 484.), ("transaction_id", False), ("session_id", []),
+    ("kind", 1), ("amount", True), ("balance_after", 458.), ("transaction_id", False), ("session_id", []),
 ])
 def test_transaction_ids_validates_every_retained_row(field, value):
     with pytest.raises(ValueError, match="invalid transaction fields"):
@@ -1362,29 +1362,29 @@ def test_fresh_transaction_requires_id_and_integer_balance(index, field, invalid
         del rows[index][field]
     else:
         rows[index][field] = invalid
-    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=409, session_id=SID)["matched"]
+    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=383, session_id=SID)["matched"]
 
 
-@pytest.mark.parametrize("balance", [483, 484., None, True])
+@pytest.mark.parametrize("balance", [457, 458., None, True])
 def test_inconsistent_prior_balance_blocks_booking_and_reconciliation(case, balance):
     prior = case.fake.prior = [dict(PRIOR, balance_after=balance)]
     with pytest.raises(PermissionError):
         case.run()
     assert "open" not in case.fake.calls and not (case.root / "transition-0.json").exists()
     assert not live.reconcile_b1_transactions(prior, [CREDIT, CHARGE, *prior],
-                                               wallet_after=409, session_id=SID)["matched"]
+                                               wallet_after=383, session_id=SID)["matched"]
 
 
 @pytest.mark.parametrize("rows", [[PRIOR, CHARGE, CREDIT], [CHARGE, CREDIT, PRIOR],
                                   [CREDIT, PRIOR, CHARGE], [PRIOR, CREDIT, CHARGE]])
 def test_new_transactions_must_be_a_newest_first_prefix(rows):
-    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=409, session_id=SID)["matched"]
+    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=383, session_id=SID)["matched"]
 
 
 @pytest.mark.parametrize("amount", [0, -1])
 def test_no_nonpositive_credit_row(amount):
-    rows = [dict(CREDIT, amount=amount, balance_after=394), CHARGE, PRIOR]
-    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=394, session_id=SID)["matched"]
+    rows = [dict(CREDIT, amount=amount, balance_after=368), CHARGE, PRIOR]
+    assert not live.reconcile_b1_transactions([PRIOR], rows, wallet_after=368, session_id=SID)["matched"]
 
 
 @pytest.mark.parametrize("bad", ["sdk", "ledger", "serializer"])
@@ -1524,14 +1524,14 @@ def test_reused_session_never_dispatched_or_reconciled(case, session):
 def test_transaction_window_only_drops_oldest_suffix():
     prior = [dict(PRIOR, transaction_id=i) for i in range(20)]
     current = [CREDIT, CHARGE, *prior[:-2]]
-    kwargs = dict(wallet_after=409, session_id=SID)
+    kwargs = dict(wallet_after=383, session_id=SID)
     assert live.reconcile_b1_transactions(prior, current, **kwargs)["matched"]
     for bad in ([CREDIT, CHARGE, *prior[2:]], current[:-1], [CREDIT, CHARGE, *prior[:17], prior[-1]]):
         assert live.reconcile_b1_transactions(prior, bad, **kwargs)["matched"] is False
     assert not live.reconcile_b1_transactions(prior[:-1], [CREDIT, CHARGE, *prior[:-1]], **kwargs)["matched"]
     assert not live.reconcile_b1_transactions(prior[:4], [CREDIT, CHARGE, *prior[:3]], **kwargs)["matched"]
     oversized = [*prior, dict(PRIOR, transaction_id=20)]
-    assert not live.reconcile_b1_transactions(oversized, oversized, wallet_after=484, opening_refused=True)["matched"]
+    assert not live.reconcile_b1_transactions(oversized, oversized, wallet_after=458, opening_refused=True)["matched"]
 
 
 def test_csv_sealed_before_conversion_and_replay(case, monkeypatch):
@@ -1611,7 +1611,7 @@ def test_watchdog_deadlines_restoration_and_redaction(monkeypatch):
 
 @pytest.mark.parametrize("experiments", ["absent", None, (), {}])
 def test_sdk_account_requires_experiment_list(experiments):
-    account = dict(wallet=dict(credits=484), sessions=[])
+    account = dict(wallet=dict(credits=458), sessions=[])
     if experiments != "absent":
         account["experiments"] = experiments
     adapter = object.__new__(live.LiveB1ChamberAdapter)
@@ -1641,7 +1641,7 @@ def test_live_projection_and_single_use_with_stub_sdk():
                   started_on=100., duration_seconds=90, expires_on=190.)
     adapter._lab = SimpleNamespace(
         _API=SimpleNamespace(make_request=None),
-        get_account=lambda: dict(wallet=dict(credits=484, note=CANARY), email=CANARY,
+        get_account=lambda: dict(wallet=dict(credits=458, note=CANARY), email=CANARY,
                                  sessions=[dict(active, name=CANARY)],
                                  experiments=[dict(chamber_id="other", experiment_id="trial", status="queued",
                                                    note=CANARY, tags=[CANARY])]),
@@ -1652,7 +1652,7 @@ def test_live_projection_and_single_use_with_stub_sdk():
         new_session=lambda *a, **kw: calls.append((a, kw)) or session,
     )
     assert adapter.account_snapshot() == dict(
-        wallet_credits=484, active_sessions=[active],
+        wallet_credits=458, active_sessions=[active],
         active_experiments=[dict(experiment_id="trial", chamber_id="other", status="queued")])
     assert adapter.transactions() == [PRIOR] and adapter.inspect_chamber(live.CHAMBER_ID, live.CONFIG)["idle"]
     handle = adapter.open_session(live.CHAMBER_ID, live.CONFIG, 90)
@@ -1864,7 +1864,7 @@ def test_bad_clock_after_intent_refuses_before_booking(case, monkeypatch, delta)
     monkeypatch.setattr(live.B1AuthorityJournal, "begin_b1", bad_clock)
     public = case.run()
     assert public["passed"] is False and public["opening_refused"] is True
-    assert "open" not in case.fake.calls and case.fake.wallet == 484
+    assert "open" not in case.fake.calls and case.fake.wallet == 458
     assert "before_open" in read(case.out / "b1_private.json")["clock_errors"]
     assert read(case.root / "transition-1.json")["state"]["charge"] == 0
 
@@ -3215,7 +3215,7 @@ def test_watchdog_sample_is_the_invocation_boundary(case, monkeypatch, stage, de
         assert trace["timing"]["preopen_s"] == max(5., trace["actual_preopen_s"])
         if not passed:
             assert public["opening_refused"] and not public["opening_uncertain"]
-            assert trace["breach"] == "before_open" and fake.wallet == 484
+            assert trace["breach"] == "before_open" and fake.wallet == 458
     elif passed:
         assert trace["t_send"] == trace["t_submit_invoke"] == trace["t_dispatch_logged"] + .5
         request, = trace["timing"]["requests"]
@@ -3621,30 +3621,30 @@ def test_stop_projection_and_ledger_contradictions(conflict):
                duration_seconds=90, unused_seconds=15.999, notes=CANARY, email=CANARY)
     stop = live._project_stop_response({**raw, **conflict})
     assert CANARY not in str(stop)
-    audit = live.reconcile_b1_transactions([PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=409,
+    audit = live.reconcile_b1_transactions([PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=383,
                                            session_id=SID, stop_response=stop)
     assert audit["matched"] is (not conflict)
 
 
 @pytest.mark.parametrize("unused", [90., 90.5])
 def test_stop_bounds_unused_time_before_rounding(unused):
-    rows = [dict(CREDIT, amount=90, balance_after=484), CHARGE, PRIOR]
-    audit = live.reconcile_b1_transactions([PRIOR], rows, wallet_after=484, session_id=SID,
+    rows = [dict(CREDIT, amount=90, balance_after=458), CHARGE, PRIOR]
+    audit = live.reconcile_b1_transactions([PRIOR], rows, wallet_after=458, session_id=SID,
                                            stop_response=dict(refund=90, unused_seconds=unused))
     assert audit["matched"] is (unused == 90.)
 
 
 @pytest.mark.parametrize("fresh,wallet,active,matched", [
-    ([], 484, False, True), ([], 484, True, False), ([], 450, False, False),
-    ([], 394, False, False), ([], 409, False, False),
-    ([CHARGE], 394, True, True), ([CHARGE], 409, False, False),
-    ([CREDIT], 409, False, False), ([CREDIT, CHARGE], 409, False, True),
+    ([], 458, False, True), ([], 458, True, False), ([], 420, False, False),
+    ([], 368, False, False), ([], 383, False, False),
+    ([CHARGE], 368, True, True), ([CHARGE], 383, False, False),
+    ([CREDIT], 383, False, False), ([CREDIT, CHARGE], 383, False, True),
 ])
 def test_recovery_wallet_requires_matching_transaction_prefix(fresh, wallet, active, matched):
     observation = dict(observed_at=100., errors={}, wallet_credits=wallet, active_experiment_count=0,
                        active_sessions=[dict(session_id=SID, chamber_id=live.CHAMBER_ID)] if active else [],
                        fresh_transactions=fresh, stopped_session_id=None)
-    audit = live.reconcile_b1_transactions([PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=409,
+    audit = live.reconcile_b1_transactions([PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=383,
                                            opening_uncertain=True, recovery_observation=observation)
     assert audit["matched"] is matched and audit["opening_uncertain"] is (not matched)
 
@@ -3661,7 +3661,7 @@ def test_changed_recovery_charge_id_stays_uncertain(case):
     fake.change_history = change
     result = sealed(case, matched=False)
     observation = result.private["recovery_observation"]
-    assert observation["stopped_session_id"] == SID and observation["wallet_credits"] == 394
+    assert observation["stopped_session_id"] == SID and observation["wallet_credits"] == 368
     assert observation["fresh_transactions"] == [dict(CHARGE, transaction_id="discovery")]
     assert result.state["opening_uncertain"] and result.billing["transactions"][-1] == CHARGE
 
@@ -4364,7 +4364,7 @@ def test_constructor_failure_keeps_opening_evidence_before_recovery(case, sdk_ht
         # Even a closed session with a complete ledger cannot override a conflicting reply.
         for session_id in (None, SID):
             audit = live.reconcile_b1_transactions(
-                [PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=409, session_id=session_id,
+                [PRIOR], [CREDIT, CHARGE, PRIOR], wallet_after=383, session_id=session_id,
                 opening_uncertain=session_id is None, opening_identity=record["opening_identity"],
                 opening_timing=record["opening_timing"])
             assert not audit["matched"] and audit["opening_uncertain"]
@@ -4404,8 +4404,8 @@ def test_stop_bounds_must_cover_activity_without_erasing_debit(case, sdk_http, k
     assert sdk_http.calls == ["open", "batch", "stop"] and record["response_received"]
     assert public["passed"] is public["reconciled"] is passed
     billing = read(case.out / live._BILLING)
-    assert billing["matched"] is passed and billing["transactions"] == [dict(CREDIT, amount=5, balance_after=399), CHARGE]
-    assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (399, 90, 5, 85)
+    assert billing["matched"] is passed and billing["transactions"] == [dict(CREDIT, amount=5, balance_after=373), CHARGE]
+    assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (373, 90, 5, 85)
 
 
 @pytest.mark.parametrize("stage", ["discovery", "stop"])
@@ -4438,7 +4438,7 @@ def test_explicit_session_scope_conflict_preserves_ledger(case, sdk_http, stage,
     assert row[key] == (value if isinstance(value, str) else None)
     billing = read(case.out / live._BILLING)
     assert billing["charge"] == 90 and billing["transactions"][-1] == CHARGE
-    assert billing["net_debit"] == 90 - billing["refund"] == 484 - billing["wallet_after"]
+    assert billing["net_debit"] == 90 - billing["refund"] == 458 - billing["wallet_after"]
 
 
 @pytest.mark.parametrize("offset", [-1000, -45, -.000001, 0, 15, 1000])
@@ -4473,7 +4473,7 @@ def test_recovery_interval_precedes_stop_by_id(case, sdk_http, offset, source):
         billing = read(case.out / live._BILLING)
         assert "cleanup_session_id" not in record and billing["session_id"] is None
         assert billing["transactions"] == [CHARGE]
-        assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (394, 90, 0, 90)
+        assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (368, 90, 0, 90)
     else:
         events = [json.loads(line) for line in (case.out / "events.jsonl").read_bytes().splitlines()]
         for changes in (dict(snapshot_at=record["t0"] - 1), dict(snapshot_at=recovery["observed_at"] + 1),
@@ -4531,7 +4531,7 @@ def test_recovery_snapshot_limits_ownership_and_unused_time(
     billing = read(case.out / live._BILLING)
     assert billing["transactions"][-1] == CHARGE and billing["charge"] == 90
     assert billing["refund"] == (0 if seconds is None else fake.refund)
-    assert billing["net_debit"] == 90 - billing["refund"] == 484 - billing["wallet_after"]
+    assert billing["net_debit"] == 90 - billing["refund"] == 458 - billing["wallet_after"]
 
 
 def test_booking_start_integer_projection_oracle():
@@ -5276,7 +5276,7 @@ def test_postflight_limits_settled_snapshot_start(case, sdk_http, sdk_timer, mon
     public, record = checked_sdk(case)
     assert sdk_http.calls == ["open"] and not public["passed"]
     assert public["reconciled"] is not late and public["opening_uncertain"] is late
-    assert record["recovery_observation"]["wallet_credits"] == record["wallet_after"] == 484
+    assert record["recovery_observation"]["wallet_credits"] == record["wallet_after"] == 458
     assert read(case.out / live._BILLING)["refund"] == 90
 
 
@@ -5924,9 +5924,9 @@ def test_unused_seconds_bounded_by_receipt_before_rounding(case, sdk_http, unuse
     assert 90. - (record["t_recv"] - record["t0"]) == pytest.approx(20.26)
     assert public["reconciled"] is public["passed"] is matched
     billing = read(case.out / live._BILLING)
-    assert billing["transactions"] == [dict(CREDIT, amount=refund, balance_after=394 + refund), CHARGE]
+    assert billing["transactions"] == [dict(CREDIT, amount=refund, balance_after=368 + refund), CHARGE]
     assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (
-        394 + refund, 90, refund, 90 - refund)
+        368 + refund, 90, refund, 90 - refund)
 
 
 @pytest.mark.parametrize("explicit,refund,matched", [(True, 20, True), (True, 21, False),
@@ -6010,9 +6010,9 @@ def test_unused_intersects_duration_and_expiry_at_stop(case, sdk_http, monkeypat
     assert (record["t_recv"] is None) is (evidence in ("parse_failure", "recovery"))
     assert record["t_close_start_utc"] == (fake.utc_now() - timedelta(seconds=fake.close)).isoformat()
     billing = read(case.out / live._BILLING)
-    assert billing["transactions"] == [dict(CREDIT, amount=refund, balance_after=394 + refund), CHARGE]
+    assert billing["transactions"] == [dict(CREDIT, amount=refund, balance_after=368 + refund), CHARGE]
     assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (
-        394 + refund, 90, refund, 90 - refund)
+        368 + refund, 90, refund, 90 - refund)
 
 
 @pytest.mark.parametrize("delay,utc_step,unused,matched", [
@@ -6035,9 +6035,9 @@ def test_cleanup_invoke_bounds_refund_after_arming(case, sdk_http, sdk_timer, de
     assert record["actual_close_s"] == pytest.approx(delay + fake.close)
     assert record["actual_post_recv_gap_s"] == 0. and record["timing"]["close_s"] == 6.
     billing = read(case.out / live._BILLING)
-    assert billing["transactions"] == [dict(CREDIT, amount=fake.refund, balance_after=394 + fake.refund), CHARGE]
+    assert billing["transactions"] == [dict(CREDIT, amount=fake.refund, balance_after=368 + fake.refund), CHARGE]
     assert (billing["wallet_after"], billing["charge"], billing["refund"], billing["net_debit"]) == (
-        394 + fake.refund, 90, fake.refund, 90 - fake.refund)
+        368 + fake.refund, 90, fake.refund, 90 - fake.refund)
     if matched:
         events = [json.loads(line) for line in (case.out / "events.jsonl").read_bytes().splitlines()]
         for changes in (dict(t_close_invoke=record["t_close_start"] - 1.), dict(t_close_invoke=None),
@@ -6125,7 +6125,7 @@ def test_already_closed_booking_requires_unique_proof_and_consistent_reply(case,
     assert sdk_http.calls == ["open"] and not public["passed"] and record["t_open"] is None
     assert public["reconciled"] is matched and public["opening_uncertain"] is (not matched)
     billing = read(case.out / live._BILLING)
-    assert billing["wallet_after"] == 409 and record["recovery_observation"]["stopped_session_id"] is None
+    assert billing["wallet_after"] == 383 and record["recovery_observation"]["stopped_session_id"] is None
     if matched:
         assert billing["session_id"] == SID and billing["net_debit"] == 75
     elif evidence in ("past", "overlap", "future"):
@@ -6136,7 +6136,7 @@ def test_already_closed_booking_requires_unique_proof_and_consistent_reply(case,
 def test_unknown_session_id_requires_a_complete_fresh_prefix():
     for prefix, ok in (([CREDIT, CHARGE], True), ([CREDIT], False), ([CHARGE], False), ([], False)):
         billing = live.reconcile_b1_transactions(
-            [PRIOR], [*prefix, PRIOR], wallet_after=409, opening_identity={"session_id": SID},
+            [PRIOR], [*prefix, PRIOR], wallet_after=383, opening_identity={"session_id": SID},
             active_sessions=[], active_experiments=[])
         assert billing["matched"] is ok and billing["opening_uncertain"] is (not ok)
         assert billing["session_id"] == (SID if ok else None)
@@ -8088,7 +8088,7 @@ def test_already_settled_wallet_limits_start_on_both_clocks(case, sdk_http, star
     fake._lab.new_session, fake.change_history = lose_handle, delay_history
     public, record = checked_sdk(case)
     obs = record["recovery_observation"]
-    assert not obs["active_sessions"] and obs["wallet_credits"] == 409
+    assert not obs["active_sessions"] and obs["wallet_credits"] == 383
     assert obs["snapshot_at"] == obs["observed_at"] - 2.
     assert sdk_http.calls == ["open"] and not public["passed"]
     assert public["reconciled"] is matched and public["opening_uncertain"] is not matched
@@ -8184,7 +8184,7 @@ def test_stop_utc_bracket_charges_elapsed_time(case, sdk_http, sdk_timer, utc_el
     assert record["t_close_invoke"] == pytest.approx(record["t_close_end"] - fake.close)
     assert record["actual_close_s"] == pytest.approx(1. + fake.close)
     assert public["passed"] is public["reconciled"] is matched
-    assert read(case.out / live._BILLING)["wallet_after"] == 394 + int(unused)
+    assert read(case.out / live._BILLING)["wallet_after"] == 368 + int(unused)
     if matched and not utc_elapsed:
         assert record["t_open_utc"] == record["provider_deadline"]["observed_utc"]
         for change in (dict(t_open_utc=record["open_checked_utc"]), dict(t_close_invoke_anchor=None),
@@ -8215,7 +8215,7 @@ def test_refund_projects_activity_from_handle_through_submission(
     assert sdk_http.calls == ["open", "batch", "stop"] and record["breach"] is None
     assert public["passed"] is public["reconciled"] is matched
     billing = read(case.out / live._BILLING)
-    assert billing["transactions"] == [dict(CREDIT, amount=int(unused), balance_after=394 + int(unused)), CHARGE]
+    assert billing["transactions"] == [dict(CREDIT, amount=int(unused), balance_after=368 + int(unused)), CHARGE]
 
 
 @pytest.mark.parametrize("expiry,before,step,delays,expected", [
@@ -9056,7 +9056,7 @@ def test_full_refund_uses_fresh_settlement_evidence(case, sdk_http, sdk_timer, o
     public, record = checked_sdk(case)
     obs = record["recovery_observation"]
     assert sdk_http.calls == ["open"] and obs["active_sessions"] == []
-    assert obs["wallet_credits"] == 484 and len(obs["fresh_transactions"]) == (2 if settled else 0)
+    assert obs["wallet_credits"] == 458 and len(obs["fresh_transactions"]) == (2 if settled else 0)
     assert public["opening_uncertain"] is not matched and public["reconciled"] is matched
     billing = read(case.out / live._BILLING)
     assert (billing["charge"], billing["refund"], billing["net_debit"]) == (90, 90, 0)
@@ -9165,7 +9165,7 @@ def test_zero_net_full_refund_enforces_snapshot_chronology_when_recovery_history
     fake.change_history = fail_recovery_history
     public, record = checked_sdk(case)
     obs = record["recovery_observation"]
-    assert failed and obs["fresh_transactions"] is None and obs["wallet_credits"] == 484
+    assert failed and obs["fresh_transactions"] is None and obs["wallet_credits"] == 458
     assert not public["passed"] and not public["reconciled"] and public["opening_uncertain"]
     assert sdk_http.calls == ["open"]
 
@@ -9712,10 +9712,10 @@ def test_json_projection_keeps_valid_siblings_and_rejects_malformed_financial_pr
         charge = dict(CHARGE, **{field: bad})
         invalid = "" if field == "session_id" and bad is not None else None
         assert live._transactions([charge]) == [dict(CHARGE, **{field: invalid})]
-        assert not live.reconcile_b1_transactions([], [charge], wallet_after=394, session_id=SID)["matched"]
+        assert not live.reconcile_b1_transactions([], [charge], wallet_after=368, session_id=SID)["matched"]
     # Non-session prior rows (e.g. credit top-ups) with session_id=None remain valid in history.
     topup = dict(TOPUP, session_id=None)
-    assert live.reconcile_b1_transactions([topup], [CHARGE, topup], wallet_after=394, session_id=SID)["matched"]
+    assert live.reconcile_b1_transactions([topup], [CHARGE, topup], wallet_after=368, session_id=SID)["matched"]
 
 
 @pytest.mark.parametrize("field", ["started_on", "duration_seconds", "config_version", "session_id"])
@@ -10833,19 +10833,19 @@ def test_strict_json_intake_for_stop_account_transactions_and_chamber():
     with patch.object(requests.adapters.HTTPAdapter, "send", reply):
         # 1. GET account preserves sub-ULP Decimal timestamps and rejects duplicate keys.
         payload[0] = (
-            b'{"account":{"wallet":{"wallet_id":"w","credits":394},'
+            b'{"account":{"wallet":{"wallet_id":"w","credits":368},'
             b'"sessions":[{"session_id":"ses-subulp","chamber_id":"lt-aeon-dlpv","duration_seconds":90,'
             b'"started_on":1767225599.9999999,"expires_on":1767225683.7499999}],"experiments":[]}}'
         )
         snap = adapter.account_snapshot()
         assert snap["active_sessions"][0]["started_on"] == "1767225599.9999999"
         assert snap["active_sessions"][0]["expires_on"] == "1767225683.7499999"
-        payload[0] = b'{"account":{"wallet":{"credits":484,"credits":394},"sessions":[],"experiments":[]}}'
+        payload[0] = b'{"account":{"wallet":{"credits":458,"credits":368},"sessions":[],"experiments":[]}}'
         with pytest.raises(live._ProviderFailure):
             adapter.account_snapshot()
 
         # 2. GET transactions rejects duplicate JSON keys.
-        payload[0] = b'{"transactions":[{"kind":"charge","amount":-90,"amount":-1,"balance_after":394}]}'
+        payload[0] = b'{"transactions":[{"kind":"charge","amount":-90,"amount":-1,"balance_after":368}]}'
         with pytest.raises(live._ProviderFailure):
             adapter.transactions()
 
@@ -11862,7 +11862,7 @@ def test_witnessed_receipt_reversal_blocks_only_inferred_release(
     if route == "account":
         phase, prior = "recovery_snapshot_received", 125.25
         row = dict(sdk_http.opening, session_id=SID, deadline_remaining_s=60)
-        body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+        body = json.dumps(dict(account=dict(wallet=dict(credits=368), sessions=[row], experiments=[]))).encode()
         _mock_recovery_account(fake, sdk_http, monkeypatch, body)
     else:
         phase, prior = "opening_received", 100.
@@ -11912,7 +11912,7 @@ def test_active_body_receipt_limits_start_before_account_return(
     received = fake.start + timedelta(seconds=25.25)
     started = received + timedelta(microseconds=offset_us)
     row = dict(sdk_http.opening, session_id=SID, started_on=started.timestamp(), deadline_remaining_s=60)
-    body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    body = json.dumps(dict(account=dict(wallet=dict(credits=368), sessions=[row], experiments=[]))).encode()
     _mock_recovery_account(fake, sdk_http, monkeypatch, body, accessor=accessor, delay=delay)
     public, record = checked_sdk(case)
     recovery = record["recovery_observation"]
@@ -11938,7 +11938,7 @@ def test_active_body_receipt_limits_start_before_account_return(
 def test_inferred_entry_rechecks_start_against_body_receipt(case, sdk_http, sdk_timer, monkeypatch):
     fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=62.)
     row = dict(sdk_http.opening, session_id=SID, started_on=fake.start.timestamp() + 25.25, deadline_remaining_s=60)
-    body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    body = json.dumps(dict(account=dict(wallet=dict(credits=368), sessions=[row], experiments=[]))).encode()
     _mock_recovery_account(fake, sdk_http, monkeypatch, body, delay=.25)
 
     def stall():
@@ -11960,7 +11960,7 @@ def test_inferred_entry_rechecks_start_against_body_receipt(case, sdk_http, sdk_
 def test_real_watchdog_preserves_recovery_receipt(case, sdk_http, monkeypatch, stage):
     fake = _mock_release_window(case, sdk_http, inferred=True, lifetime=62.)
     row = dict(sdk_http.opening, session_id=SID, deadline_remaining_s=60)
-    data = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    data = json.dumps(dict(account=dict(wallet=dict(credits=368), sessions=[row], experiments=[]))).encode()
     _mock_recovery_account(fake, sdk_http, monkeypatch, data)
     record = _interrupt_receipt(case, "account", stage, 1)
     recovery = record["recovery_observation"]
@@ -12091,7 +12091,7 @@ def test_snapshot_receipt_charges_account_wrapper_delay(
     value = {"expires_at": end.isoformat(), "expires_on": end.timestamp(),
              "deadline_remaining_s": offset_us / 1_000_000}[field]
     row = dict(sdk_http.opening, session_id=SID, **{field: value})
-    body = json.dumps(dict(account=dict(wallet=dict(credits=394), sessions=[row], experiments=[]))).encode()
+    body = json.dumps(dict(account=dict(wallet=dict(credits=368), sessions=[row], experiments=[]))).encode()
     stream = accessor != "eager"
     if stream:
         body = body.replace(b"deadline_remaining_s", br"\u0064eadline_remaining_s")
@@ -12160,7 +12160,7 @@ def test_account_wire_timestamp_controls_release_and_settlement(
     row = dict(session_id=SID, chamber_id=live.CHAMBER_ID, duration_seconds=90,
                started_on=epoch + 25.24, expires_on=epoch + 35.25)
     row[field] = "TIMESTAMP"
-    account = dict(wallet=dict(credits=394), sessions=[row], experiments=[])
+    account = dict(wallet=dict(credits=368), sessions=[row], experiments=[])
     body = json.dumps({"account": account}).replace('"TIMESTAMP"', str(exact)).encode()
     _mock_recovery_account(fake, sdk_http, monkeypatch, body, accessor=accessor)
     public, record = checked_sdk(case)
@@ -12182,7 +12182,7 @@ def test_account_snapshot_requires_agreeing_wire_and_sdk_views(monkeypatch, mode
     adapter = object.__new__(ADAPTER_CLASS)
     adapter.deadline_ts = adapter.clock() + 4.
     url = "https://offline.invalid/account"
-    account = (b'{"wallet":{"credits":394},"sessions":[{"session_id":"SID",'
+    account = (b'{"wallet":{"credits":368},"sessions":[{"session_id":"SID",'
                b'"started_on":1767225625.250000001}],"experiments":[]}')
     replies = [account]
     if mode in ("same", "ambiguous"):
@@ -13812,3 +13812,48 @@ def test_preloaded_encoded_response_with_zero_wire_bytes_rejected():
     raw._has_decoded_content = True
     local = SimpleNamespace(raw=raw, _content=body, _content_consumed=True)
     assert live._complete_local_body(local, None) is None
+
+
+@pytest.mark.parametrize("bad_skew", [-0.1, 3.01, True, False, float("nan"), float("inf"), "1.0"])
+def test_b1_r2_invalid_cross_host_skew_rejected(grant, bad_skew):
+    now = datetime.now(UTC)
+    candidate = dict(grant, cross_host_skew_s=bad_skew, grant_sha256="0" * 64)
+    with pytest.raises(ValueError, match="invalid cross-host clock skew"):
+        live.validate_b1_grant(candidate, now_utc=now)
+
+
+@pytest.mark.parametrize("skew,offset,expect_pass", [
+    (0.0, -1.088, False),
+    (3.0, -1.088, True),
+    (3.0, -3.5, False),
+    (3.0, 1.5, True),
+])
+def test_b1_r2_cross_host_skew_tolerance_and_bound(case, sdk_http, skew, offset, expect_pass):
+    case.path.write_bytes(bridge.canonical(signed(**dict(case.grant, cross_host_skew_s=skew))))
+    start = (case.fake.start + timedelta(seconds=offset)).timestamp()
+    sdk_http.opening.update(started_on=start, expires_on=start + 90.0, duration_seconds=90)
+    sdk_http.stopping.update(
+        started_on=start, expires_on=start + 90.0, duration_seconds=90,
+        refund=case.fake.stop_refund, unused_seconds=case.fake.stop_refund + 0.45,
+    )
+    public, record = checked_sdk(case)
+    assert public["passed"] is public["reconciled"] is expect_pass
+    assert record["cross_host_skew_s"] == skew
+    if expect_pass:
+        assert sdk_http.calls == ["open", "batch", "stop"] and record["response_received"]
+    else:
+        assert sdk_http.calls == ["open", "stop"] and not record["response_received"]
+
+
+def test_b1_r2_live_adapter_utc_now_is_monotonic_steered(monkeypatch):
+    adapter = object.__new__(ADAPTER_CLASS)
+    base_utc = datetime(2026, 12, 24, 6, 0, 0, tzinfo=UTC)
+    adapter._mono_origin = 1000.0
+    adapter._utc_origin = base_utc
+    mono = iter([1005.25, 1030.75])
+    monkeypatch.setattr(live.time, "monotonic", lambda: next(mono))
+    first = adapter.utc_now()
+    second = adapter.utc_now()
+    assert first == base_utc + timedelta(seconds=5.25)
+    assert second == base_utc + timedelta(seconds=30.75)
+    assert second > first
