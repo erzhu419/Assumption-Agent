@@ -394,9 +394,12 @@ class Episode:
                            and len(raw_origin) == 2 else (0., 0.))
         self.worker_python = harness.args.worker_python
         self.actors = {}
+        self.spawn_road_z = {}
         self.frame = None
         self.sensor = self.worker = self.tm = None
         self.log = CollisionLog(run["name"])
+        self.scene_sensors = {}
+        self.scene_logs = {}
         self.blueprints = self.world.get_blueprint_library()
 
     def apply_controls(self, pairs):
@@ -415,8 +418,8 @@ class Episode:
             idx = int(pos)
             a, b = self.path[idx].transform, self.path[idx + 1].transform
             loc = transformed(self.api, a, (pos - idx) * 5., y, 0.)
-            loc.z = a.location.z + (pos - idx) * (b.location.z - a.location.z) + (
-                .95 if model == PERSON else .25)
+            self.spawn_road_z[role] = a.location.z + (pos - idx) * (b.location.z - a.location.z)
+            loc.z = self.spawn_road_z[role] + (.95 if model == PERSON else .25)
             transform = self.api.Transform(loc, a.rotation)
         bp = self.blueprints.find(model)
         if bp.has_attribute("is_invincible"):
@@ -433,6 +436,15 @@ class Episode:
             self.sensor = self.world.spawn_actor(self.blueprints.find("sensor.other.collision"),
                                                  self.api.Transform(), attach_to=actor)
             self.sensor.listen(self.log)
+        elif role == "rear" and callable(getattr(self.world, "spawn_actor", None)):
+            try:
+                sensor_bp = self.blueprints.find("sensor.other.collision")
+            except KeyError:  # Vehicle-only blueprint dictionaries in offline fixtures.
+                sensor_bp = None
+            if sensor_bp is not None:
+                self.scene_logs[role] = CollisionLog(self.run["name"] + ":" + role)
+                self.scene_sensors[role] = self.world.spawn_actor(sensor_bp, self.api.Transform(), attach_to=actor)
+                self.scene_sensors[role].listen(self.scene_logs[role])
         if model != PERSON:
             self.apply_controls([(actor, self.api.VehicleControl(hand_brake=True, brake=1.))])
         return actor
@@ -658,6 +670,20 @@ class Episode:
             attempt(self.sensor.stop)
             attempt(self.sensor.destroy)
         self.run["collisions"] = self.log.snapshot()
+        roles = {actor_id: role for role, actor_id in self.run.get("actors", {}).items()}
+        contacts = {}
+        for role, sensor in self.scene_sensors.items():
+            log = self.scene_logs[role]
+            attempt(log.drain)
+            attempt(sensor.stop)
+            attempt(sensor.destroy)
+            for event in log.snapshot():
+                key = (event["frame"], event["actor_id"], event["other_actor_id"])
+                if key not in contacts:
+                    contacts[key] = dict(event, actor_role=role, raw_event_count=0,
+                                         other_role=roles.get(event["other_actor_id"], "external"))
+                contacts[key]["raw_event_count"] += 1
+        self.run["scene_contacts"] = list(contacts.values())
         if self.tm is not None:
             attempt(lambda: self.actors["rear"].set_autopilot(False, self.tm.get_port()))
             attempt(lambda: self.tm.set_synchronous_mode(False))
@@ -696,7 +722,8 @@ class Harness:
 
     @contextmanager
     def episode(self, name, *, reload_world=False, seed=SEED):
-        run = dict(name=name, actors={}, models={}, snapshots=[], collisions=[], rays=[], decisions=[])
+        run = dict(name=name, actors={}, models={}, snapshots=[], collisions=[], scene_contacts=[],
+                   rays=[], decisions=[])
         self.runs.append(run)
         previous = self.world.get_settings()
         settings = self.world.get_settings()

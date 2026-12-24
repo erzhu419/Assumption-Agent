@@ -6,6 +6,7 @@ Missing optional measurements stay null, including tree data on legacy arms.
 """
 from copy import deepcopy
 from math import ceil, fsum, inf, isclose, isfinite
+from typing import Any, Mapping
 from uuid import uuid4
 
 from .ipc_protocol import make_packet_digest
@@ -415,6 +416,21 @@ def compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=87):
                 common_seconds=common / HZ, horizon_ticks=horizon_ticks, horizon_seconds=horizon_ticks / HZ,
                 missing_base_ticks=horizon_ticks - len(base),
                 missing_trial_ticks=horizon_ticks - len(trial))
+
+
+def compute_legacy_profile_burden(
+    base_motion: Mapping[str, Any],
+    trial_motion: Mapping[str, Any],
+    *,
+    v_ref: float = 13.0,
+    horizon_ticks: int = 87,
+) -> float:
+    """Normalize fixed-horizon lost distance at the profile's cruise speed."""
+    if type(v_ref) not in (int, float) or not isfinite(v_ref) or v_ref <= 0:
+        raise ValueError("expected a positive finite reference speed")
+    fixed = compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=horizon_ticks)
+    effort = (fixed["prehistory_extra_brake_s"] or 0.) + (fixed["prehistory_steer_delta_s"] or 0.)
+    return (fixed["speed_deficit_m"] / float(v_ref) + effort) / fixed["horizon_seconds"]
 
 
 def build_outcome_sidecar(manifest, row=None, *, base_motion=None, trial_motion=None,

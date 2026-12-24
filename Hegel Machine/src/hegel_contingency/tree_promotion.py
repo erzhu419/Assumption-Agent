@@ -238,10 +238,27 @@ def _b5_reference(b0, b5_rescue_ids, b5_outcomes):
     return rescues, all(e.verified for e in b5.values())
 
 
+def _emergency_reference(b0, trial, b0_emg_outcomes, required, failed):
+    """Keep measured harms visible even when the emergency panel is unverified."""
+    if b0_emg_outcomes is None:
+        if required:
+            failed.append("missing_emergency_reference")
+        return None, True
+    b0_emg_map = _paired_index(b0, b0_emg_outcomes)
+    verified = all(e.verified for e in b0_emg_map.values())
+    if not verified:
+        failed.append("unverified_emergency_pair")
+    emergency = _compare(b0_emg_map, trial)
+    if emergency.protected_harms:
+        failed.append("b0_emg_protected_harm")
+    return emergency, verified
+
+
 def evaluate_t0_qualification(
     t0_outcomes: Iterable[DevEpisodeOutcome], b0_outcomes: Iterable[DevEpisodeOutcome], *,
     b5_rescue_ids: Iterable[str] | None = None, b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
     b0_emg_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    require_b0_emg: bool = False,
     support_ok: bool, panel_complete: bool, eps_n: float = .05, eps_r: float = .05,
 ) -> DualLedgerEntry:
     """Qualify the initial guarded tree against native B0 at absolute burden limits."""
@@ -254,20 +271,20 @@ def evaluate_t0_qualification(
     if b5_rescue_ids is None and b5_outcomes is None:
         b5_rescue_ids = ()
     rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes)
-    complete = (panel_complete and b5_verified and trial.keys() == b0.keys()
+    failed = []
+    emergency, emg_verified = _emergency_reference(b0, trial, b0_emg_outcomes, require_b0_emg, failed)
+    complete = (panel_complete and b5_verified and emg_verified and trial.keys() == b0.keys()
                 and {"E", "N", "R"} <= {e.regime for e in b0.values()}
                 and all(e.verified for arm in (b0, trial) for e in arm.values()))
     vs_b0 = _compare(b0, trial)
-    emergency = (_compare(_paired_index(b0, b0_emg_outcomes), trial)
-                 if b0_emg_outcomes is not None else None)
     c_n = _root_mean(trial, lambda e: e.burden, "N")
     c_r = _root_mean(trial, lambda e: e.burden, "R")
-    failed = tuple(name for name, bad in (
+    failed.extend(name for name, bad in (
         ("b0_protected_harm", vs_b0.protected_harms), ("c_n", c_n is None or c_n > eps_n),
         ("c_r", c_r is None or c_r > eps_r), ("support_ok", not support_ok),
         ("incomplete_panel", not complete)) if bad)
     status = PromotionStatus.REJECTED if failed else PromotionStatus.QUALIFIED_T0
-    return DualLedgerEntry(status, failed, _compare(trial, trial), vs_b0, frozenset(),
+    return DualLedgerEntry(status, tuple(failed), _compare(trial, trial), vs_b0, frozenset(),
                            None, None, None, support_ok, complete, rescues, c_n, c_r,
                            frozenset(e.root_id for e in b0.values()), emergency)
 
@@ -277,6 +294,7 @@ def evaluate_dev_promotion(
     b0_outcomes: Iterable[DevEpisodeOutcome], *, b5_rescue_ids: Iterable[str] | None = None,
     b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
     b0_emg_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    require_b0_emg: bool = False,
     support_ok: bool, panel_complete: bool, eps_n: float = .05, eps_r: float = .05,
 ) -> DualLedgerEntry:
     """Evaluate one paired edit. Only development admission can be earned here.
@@ -294,9 +312,9 @@ def evaluate_dev_promotion(
     parent = _paired_index(b0, parent_outcomes)
     candidate = _paired_index(b0, candidate_outcomes, allow_missing=True)
     rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes)
-    panel_complete = panel_complete and b5_verified
-    emergency = (_compare(_paired_index(b0, b0_emg_outcomes), candidate)
-                 if b0_emg_outcomes is not None else None)
+    failed = []
+    emergency, emg_verified = _emergency_reference(b0, candidate, b0_emg_outcomes, require_b0_emg, failed)
+    panel_complete = panel_complete and b5_verified and emg_verified
 
     vs_parent, vs_b0 = _compare(parent, candidate), _compare(b0, candidate)
     lost = _compare(b0, parent).wins - vs_b0.wins
@@ -304,7 +322,6 @@ def evaluate_dev_promotion(
     panel_complete = (panel_complete and candidate.keys() == b0.keys()
                       and {"E", "N", "R"} <= {e.regime for e in b0.values()}
                       and all(e.verified for arm in (parent, candidate, b0) for e in arm.values()))
-    failed = []
     if vs_parent.protected_harms:
         failed.append("new_protected_harm")
     if lost:
@@ -374,12 +391,9 @@ def evaluate_search_advancement(
     parent = _index(parent_outcomes)
     if b5_rescue_ids is None and b5_outcomes is None:
         b5_rescue_ids = ()
-    emergency = None if b0_emg_outcomes is None else tuple(b0_emg_outcomes)
-    if emergency is not None and not all(e.verified for e in emergency):
-        panel_complete = False
     formal = evaluate_dev_promotion(
         parent.values(), candidate_outcomes, b0, b5_rescue_ids=b5_rescue_ids, b5_outcomes=b5_outcomes,
-        b0_emg_outcomes=emergency, support_ok=support_ok, panel_complete=panel_complete,
+        b0_emg_outcomes=b0_emg_outcomes, support_ok=support_ok, panel_complete=panel_complete,
         eps_n=eps_n, eps_r=eps_r)
     failed = _search_vetoes(formal)
     paired = formal.vs_parent

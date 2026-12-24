@@ -1486,6 +1486,20 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
             world.apply_settings(previous)
 
 
+def _check_settle_floor(e):
+    """Use each actor's nominal road height so grades do not look like free fall."""
+    spawn = getattr(e, "ego_spawn_transform", None)
+    if spawn is None or not isinstance(spawn.location.z, (int, float)):
+        return
+    road_z = spawn.location.z - .25
+    heights = vars(e).get("spawn_road_z", {})
+    for role, actor in dict(vars(e).get("actors", {}), ego=e.ego).items():
+        if hasattr(actor, "get_location"):
+            z = getattr(actor.get_location(), "z", None)
+            if isinstance(z, (int, float)) and z < heights.get(role, road_z) - 2.:
+                raise _PhysXT0Mismatch("actor dropped through largemap floor during settle")
+
+
 def _setup(e, root, tight):
     """Identical physical prefix for threats and non-emerging lookalikes."""
     phys = _root_physics(root)
@@ -1518,11 +1532,12 @@ def _setup(e, root, tight):
         fixtures.check(rear_x - 2 * e.ego.bounding_box.extent.x >= -45., "rear outside sampled approach")
         rear = e.spawn("rear", fixtures.SEDAN, rear_x - 2 * e.ego.bounding_box.extent.x)
         targets.append((rear, phys["rear_speed_mps"]))
-    e.settle()
-    if hasattr(e.ego, "get_location") and getattr(e, "ego_spawn_transform", None) is not None:
-        z = getattr(e.ego.get_location(), "z", None)
-        if isinstance(z, (int, float)) and abs(z - (e.ego_spawn_transform.location.z - .25)) > 2.:
-            raise _PhysXT0Mismatch("ego dropped through largemap floor during settle")
+    try:
+        e.settle()
+    except AssertionError:
+        _check_settle_floor(e)
+        raise
+    _check_settle_floor(e)
     if hasattr(e, "world") and hasattr(e, "api"):
         e.ray_origin = fixtures.detect_largemap_ray_origin(e.api, e.world, e.ego)
         e.run["largemap_ray_origin"] = list(e.ray_origin)
@@ -1816,7 +1831,8 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             break
     e._rear_samples = rear_samples
     tracking = _follower_tracking_ok(regime, timeline)
-    return dict(script_executed=executed, legal=legal, completed=completed and tracking,
+    return dict(script_executed=executed, legal=legal, geometric_completed=bool(completed),
+                completed=bool(completed and tracking),
                 ticks=i + 1, horizon_seconds=(i + 1) * dt,
                 follower_tracking_ok=tracking,
                 timeout=not completed and i == max_ticks - 1, progress_m=position - e.run["origin_m"],
@@ -1827,42 +1843,40 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
 
 
 def _finalize_rear_tracking(run, metrics, regime, rear_samples):
-    """Evaluate rear-follower tracking strictly before the first physical ego collision.
-
-    An actual impact (rear-end or front pedestrian/vehicle crash throwing debris or
-    a knocked-down walker into the follower's path) transfers momentum instantaneously
-    after the episode has already failed safety. Checking tracking fidelity strictly
-    before the first recorded ego collision keeps safe=False (collision) while
-    preventing real crashes from being misclassified as unverified follower malfunctions.
-    """
+    """Exclude impact dynamics from tracking while keeping ego and scene contacts separate."""
     if regime not in REAR_DELAYS or not rear_samples:
         return
     rear_id = run.get("actors", {}).get("rear")
-    if rear_id is None:
+    collisions = run.get("collisions", ())
+    first_rear = min((c["frame"] for c in collisions
+                      if rear_id is not None and c.get("other_actor_id") == rear_id), default=None)
+    first_ego_coll = min((c["frame"] for c in collisions), default=None)
+    first_rear_scene_coll = min((c["frame"] for c in run.get("scene_contacts", ())
+                                 if c.get("actor_role") == "rear"), default=None)
+    cutoff = min((f for f in (first_ego_coll, first_rear_scene_coll) if f is not None), default=None)
+    if cutoff is None:
         return
-    first_rear = min(
-        (c["frame"] for c in run.get("collisions", ()) if c.get("other_actor_id") == rear_id),
-        default=None,
-    )
-    first_coll = min(
-        (c["frame"] for c in run.get("collisions", ())),
-        default=None,
-    )
-    if first_coll is None:
-        return
-    pre = [s for s in rear_samples if s[0] < first_coll]
+    pre = [s for s in rear_samples if s[0] < cutoff]
     timeline = run["timeline"]
+    timeline["tracking_cutoff_frame"] = cutoff
+    if first_ego_coll is not None:
+        timeline["first_collision_frame"] = first_ego_coll
     if first_rear is not None:
         timeline["rear_collision_frame"] = first_rear
-    timeline["first_collision_frame"] = first_coll
+    if first_rear_scene_coll is not None:
+        timeline["first_scene_collision_frame"] = first_rear_scene_coll
     timeline["rear_speed_error_mps"] = max((s[1] for s in pre), default=0.)
     timeline["rear_prebrake_error_mps"] = max((s[3] for s in pre if s[2]), default=0.)
     if len(rear_samples[0]) == 5:
         # A drop measured on the impact frame would backdate onset by one tick.
         timeline["rear_brake_frame"] = next((s[0] - 1 for s in pre if s[4]), None)
+    elif timeline.get("rear_brake_frame") is not None and timeline["rear_brake_frame"] + 1 >= cutoff:
+        timeline["rear_brake_frame"] = None
     tracking = _follower_tracking_ok(regime, timeline)
     metrics["follower_tracking_ok"] = tracking
-    if not tracking:
+    if "geometric_completed" in metrics:
+        metrics["completed"] = bool(metrics["geometric_completed"] and tracking)
+    elif not tracking:
         metrics["completed"] = False
 
 
@@ -2063,7 +2077,7 @@ def _connect(args):
 
 def _new_run(args, root, name, regime, config, versions, source_manifest_digest):
     return dict(name=name, seed=fixtures.SEED + root["root_id"], config=config, actors={}, models={},
-               snapshots=[], collisions=[], rays=[], decisions=[], versions=versions,
+               snapshots=[], collisions=[], scene_contacts=[], rays=[], decisions=[], versions=versions,
                prehistory_s=root.get("prehistory_s", args.prehistory_s),
                source_manifest_digest=source_manifest_digest,
                follower_cohort=args.follower_cohort,

@@ -188,7 +188,7 @@ def _choose_anchor(decisions):
 
 
 def choose_anchor_v2(decisions):
-    """Use the first full-bank opportunity or the first supported approach."""
+    """Retrospective diagnostic for Discover-48 parity, preferring a later full-bank opportunity."""
     approach = None
     for i, r in _entry_anchors(decisions):
         if r.get("leaf_support_state") != "ACTIVE" or r.get("library_complete", True) is not True:
@@ -201,11 +201,22 @@ def choose_anchor_v2(decisions):
     return approach
 
 
-def _burden(base, motion):
+def choose_anchor_causal(decisions):
+    """Stop at the first supported full-bank opportunity or approach."""
+    for i, r in _entry_anchors(decisions):
+        if r.get("leaf_support_state") != "ACTIVE" or r.get("library_complete") is not True:
+            continue
+        immediate, wait = r.get("j_imm_full"), r.get("w_wait_full")
+        if ((immediate is not None and wait is not None and immediate > wait + 1e-9)
+                or r["snapshot"].get("overlap_bp", 10001) <= 6000):
+            return i
+    return None
+
+
+def _burden(base, motion, *, v_ref=None):
     """Normalize lost distance by cruise distance and control effort by elapsed time."""
-    b = matrix._benign_burden(base["motion"], motion)
-    effort = (b["prehistory_extra_brake_s"] or 0.) + (b["prehistory_steer_delta_s"] or 0.)
-    return (b["speed_deficit_m"] / matrix.fixtures.F08_EGO_SPEED + effort) / b["horizon_seconds"]
+    return matrix.telemetry.compute_legacy_profile_burden(
+        base["motion"], motion, v_ref=matrix.fixtures.F08_EGO_SPEED if v_ref is None else v_ref)
 
 
 def _same_contact_semantics(ref_trial, trial):
