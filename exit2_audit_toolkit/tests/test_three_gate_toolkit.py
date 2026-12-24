@@ -165,6 +165,17 @@ class VerifierChecks(unittest.TestCase):
         self.assertEqual([r["excluded_at_50000"] for r in rows], [False, False, True, True])
         self.assertEqual([r["entry_exceeds_50000"] for r in rows], [False]*3+[True])
 
+    def test_mcfg_table_cap_and_explicit_extension(self):
+        self.assertEqual(g2.mcfg_tariff(24)["tables"], 24)
+        for count in (0, 25, 70):
+            with self.assertRaises(ValueError):
+                g2.mcfg_tariff(count)
+        with self.assertRaises(ValueError):
+            g2.mcfg_tariff(71, allow_algebraic_extension=True)
+        row = g2.mcfg_tariff(25, allow_algebraic_extension=True)
+        self.assertEqual((row["entry"], row["support_floor"]), (92015, 94063))
+        self.assertIs(row["algebraic_extension_beyond_24_table_cap"], True)
+
     def test_ring_debits_and_proofs(self):
         for bits, sat in product(range(4, 9), (False, True)):
             root = g2.ring_automaton(bits, sat)
@@ -344,6 +355,66 @@ class AdapterChecks(unittest.TestCase):
         self.assertEqual(adapter.audit_table(self.table)["certificate"].verdict,
                          V.AFFORDABLE_DIRECT_SUBSTITUTE)
 
+    def test_impossible_margins_and_direct_substitution(self):
+        for settings, expected, gain in (
+            (dict(min_extra_solves=2), V.IMPOSSIBLE, F(33, 2)),
+            (dict(min_positive_blocks=2), V.IMPOSSIBLE, F(33, 2)),
+            (dict(prefix_price_per_block="69/8"), V.AFFORDABLE_DIRECT_SUBSTITUTE, 0),
+            (dict(prefix_price_per_block=1000), V.AFFORDABLE_DIRECT_SUBSTITUTE, -F(7931, 4)),
+        ):
+            with self.subTest(settings=settings):
+                table = dict(deepcopy(self.table), **settings)
+                report = adapter.audit_table(table)
+                cert = report["certificate"]
+                self.assertEqual(cert.verdict, expected)
+                self.assertEqual(report["per_client"]["max_extra_solves"], 1)
+                self.assertEqual(report["per_client"]["price_test"]["total_paid_gain"], gain)
+                if expected == V.AFFORDABLE_DIRECT_SUBSTITUTE:
+                    witness = cert.witness_or_obstruction["direct_substitute"]
+                    self.assertEqual((witness["action"], witness["solves"], witness["utility"],
+                                      witness["max_router_paid_gain"]),
+                                     ("quick", 3, F(117, 10), gain))
+                for row in table["rows"]:
+                    row.update(work_lo=row["work"], work_hi=row["work"])
+                self.assertEqual(adapter.audit_table(table)["certificate"].verdict, expected)
+
+    def test_unique_champion_breadth_with_intervals(self):
+        self.table["min_positive_blocks"] = 2
+        for row in self.table["rows"]:
+            if row["action"] == "steady":
+                row["work"] = 2
+        point = adapter.audit_table(self.table)
+        self.assertEqual(point["best_fixed_utility_champion"], "steady")
+        self.assertEqual(point["per_client"]["price_test"]["block_net"], [F(26, 5), 10])
+        self.assertEqual(point["certificate"].verdict, V.PASSING_WITNESS)
+        for row in self.table["rows"]:
+            row.update(work_lo=row["work"], work_hi=row["work"])
+        for high in (2, 3):
+            # Even at the high endpoint, steady remains the unique champion.
+            self.table["rows"][0]["work_hi"] = high
+            report = adapter.audit_table(self.table)
+            interval = report["rectangular_interval"]
+            self.assertEqual(interval["is_degenerate"], high == 2)
+            self.assertFalse(interval["conservative_all_comparator_breadth_guaranteed"])
+            self.assertEqual(report["certificate"].verdict, V.PASSING_WITNESS)
+
+    def test_interval_endpoints_and_breadth(self):
+        self.table["min_positive_blocks"] = 2
+        row = self.table["rows"][0]
+        # quick always wins over [1, 3], leaving no paid gain in the east.
+        row.update(work_lo=1, work_hi=3)
+        result = adapter.audit_table(self.table)
+        self.assertGreater(result["rectangular_interval"]["optimistic_paid_gain"], 0)
+        self.assertEqual(result["certificate"].verdict, V.IMPOSSIBLE)
+        # At zero work steady takes the lead, making both blocks positive.
+        row["work_lo"] = 0
+        self.assertEqual(adapter.audit_table(self.table)["certificate"].verdict,
+                         V.INSUFFICIENT_EVIDENCE)
+        row["work"] = 0
+        row.pop("work_lo")
+        row.pop("work_hi")
+        self.assertEqual(adapter.audit_table(self.table)["certificate"].verdict, V.PASSING_WITNESS)
+
     def test_small_block_compression_preserves_all_cells(self):
         matrix = {"1": {"a": (0, -2), "b": (1, 2), "c": (1, 1)},
                   "2": {"a": (1, 3), "b": (1, 2), "c": (0, -2)},
@@ -497,6 +568,11 @@ class ReplayChecks(unittest.TestCase):
                 claim_id="trace-cross-check", cap=c, reward_per_solve=2*c, prefix_price_per_block=c,
                 min_extra_solves=5, min_positive_blocks=6, direct_actions=menu, oracle_actions=menu,
                 tie_order=menu, rows=rows))
+            official_pc = next(cert for cert in self.replay["certificates"]
+                               if cert.claim_id == f"jssp_v1_{jssp.PC}_{cap}")
+            self.assertEqual(result["certificate"].verdict, V.IMPOSSIBLE)
+            self.assertEqual(result["certificate"].verdict, official_pc.verdict)
+            self.assertEqual(result["per_client"]["max_extra_solves"], {"2.0": 1, "2.5": 2}[cap])
             self.assertTrue(all(w["solved"] and w["action"] == menu[1]
                                 for w in result["cell_flips"]["witness"]))
             self.assertEqual(result["cell_flips"]["distance"], self.replay["cell_flips"][cap]["distance"])
@@ -547,21 +623,19 @@ class PlanningChecks(unittest.TestCase):
 
 class CommandChecks(unittest.TestCase):
     def test_sibling_discovery_and_failure(self):
-        # Simulate both absent and present paths without mutating repository files.
-        with patch.object(Path, "is_file", return_value=False):
-            self.assertEqual(cli.mcfg_diagnostics_replay(), {"status": "NOT_BUNDLED_YET"})
-        with patch.object(Path, "is_file", return_value=True), patch.object(cli, "import_module") as load:
-            load.side_effect = ModuleNotFoundError(name="exit2_audit_toolkit.mcfg_diagnostics")
-            self.assertEqual(cli.mcfg_diagnostics_replay(), {"status": "NOT_BUNDLED_YET"})
-            load.side_effect = None
-            verify = load.return_value.verify_archive
-            verify.return_value = {"verified": True, "cases_checked": 10}
-            self.assertEqual(cli.mcfg_diagnostics_replay(), verify.return_value)
-            verify.assert_called_once_with(cli.DATA/"mcfg_diagnostics_v1/archive_v1",
-                                           run_mutation_controls=True)
-            verify.side_effect = ValueError("bad ledger")
-            with self.assertRaisesRegex(ValueError, "bad ledger"):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cli, "DATA", Path(tmp)):
+            with self.assertRaisesRegex(cli.ArchiveAuditError, "MISSING_ARCHIVE"):
                 cli.mcfg_diagnostics_replay()
+            self.assertEqual(cli.mcfg_diagnostics_replay(allow_missing=True),
+                             dict(status="DEV_UNBUNDLED", verified=False, reason="MISSING_ARCHIVE"))
+        with patch("exit2_audit_toolkit.mcfg_archive_audit.import_module") as load:
+            load.side_effect = ModuleNotFoundError(name="exit2_audit_toolkit.mcfg_diagnostics")
+            with self.assertRaisesRegex(cli.ArchiveAuditError, "MISSING_VERIFIER"):
+                cli.mcfg_diagnostics_replay()
+            self.assertFalse(cli.mcfg_diagnostics_replay(allow_missing=True)["verified"])
+            load.side_effect = ModuleNotFoundError(name="other_dependency")
+            with self.assertRaisesRegex(cli.ArchiveAuditError, "VERIFIER_IMPORT_FAILED"):
+                cli.mcfg_diagnostics_replay(allow_missing=True)
 
     def test_direct_directory_command(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -569,6 +643,29 @@ class CommandChecks(unittest.TestCase):
             subprocess.run([sys.executable, *FLAGS, str(PACKAGE), "audit-table", "--input",
                             str(EXAMPLE), "--out", str(dest)], cwd=tmp, check=True, timeout=10)
             self.assertEqual(dest.read_bytes(), canonical_json_bytes(adapter.audit_table(adapter.load_table(EXAMPLE))))
+
+    def test_exact_cap_beyond_float_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, dest = Path(tmp)/"table.json", Path(tmp)/"result.json"
+            table = json.loads(EXAMPLE.read_bytes())
+            table["cap"] = "1e309"
+            source.write_text(json.dumps(table), encoding="utf-8")
+            expected = canonical_json_bytes(adapter.audit_table(adapter.load_table(source)))
+            self.assertEqual(json.loads(expected)["claim"]["thresholds"]["cap"],
+                             {"exact": f"{10**309}/1", "rounded": None, "rounded_overflow": True})
+            subprocess.run([sys.executable, *FLAGS, str(PACKAGE), "audit-table", "--input",
+                            str(source), "--out", str(dest)], cwd=tmp, check=True, timeout=10)
+            self.assertEqual(dest.read_bytes(), expected)
+
+    def test_table_overflow_reports_cli_input_error(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("sys.stderr") as stderr:
+            dest = Path(tmp)/"result.json"
+            with patch.object(cli, "audit_table", side_effect=OverflowError("quantity too large")):
+                with self.assertRaises(SystemExit) as error:
+                    cli.main(["audit-table", "--input", str(EXAMPLE), "--out", str(dest)])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("invalid reward table", stderr.write.call_args.args[0])
+            self.assertFalse(dest.exists())
 
     def test_two_clean_isolated_exports(self):
         # -I ignores cwd and PYTHONPATH. Copy the package straight into a
@@ -613,6 +710,20 @@ def clean_export_run(root):
     assert {"gate1", "gate2", "gate3", "controls", "generic_adapter_example", "jssp_trace_replay",
             "jssp_corruption_controls", "planning_appendix", "mcfg_diagnostics_replay"} <= report.keys()
     assert "host_metadata" not in report
+    diagnostics = report["mcfg_diagnostics_replay"]
+    assert diagnostics["stored_report_matches"] and diagnostics["verified"]
+    assert diagnostics["cases_checked"] == diagnostics["mandatory_records_checked"] == 207
+    assert len(diagnostics["pinned_receipts"]) == 5
+    assert len(diagnostics["dispatcher_replay_ids"]) == 16
+    assert {"mod2-A", "mod2-B", "hard_c40-G1"} <= set(diagnostics["dispatcher_replay_ids"])
+    assert diagnostics["audit_mutation_controls"] == dict.fromkeys((
+        "repriced_inspection_hard_c40_G1", "repriced_inspection_mod2_A", "repriced_search_mod2_A",
+        "repriced_construction_mod2_A", "forged_invalid_certificate_mod2_B",
+        "missing_or_conflicting_bundle"), True)
+    boundary = diagnostics["metering_epistemic_boundary"]
+    assert "BlindMCFGTarget" in boundary["blind_input_boundary"]
+    assert boundary["counterfactual_validation_bill"] == {
+        "mod2-A": {"extra_units": 12927, "total_units": 62845}, "credited_primaries_above_50000": 12}
     certs = json.loads(files["certificates.json"])
     assert len(certs) == len({c["claim_id"] for c in certs}) >= 23
     assert {c["verdict"] for c in certs} == set(V)

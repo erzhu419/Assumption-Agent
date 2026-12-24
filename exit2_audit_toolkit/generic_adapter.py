@@ -19,7 +19,7 @@ or interval tables. See data/examples/generic_reward_table_example.json.
 import csv
 from fractions import Fraction
 import json
-from itertools import product
+from itertools import chain, combinations, product
 from pathlib import Path
 
 from .gate3_economic_frontier import (
@@ -85,6 +85,7 @@ def _normalize(table):
     rows = table["rows"]
     require(isinstance(rows, list) and rows, "empty table")
     matrix, intervals, membership = {}, {}, {}
+    is_degenerate = True
     known_ids = {"client_id": {}, "block_id": {}}
 
     def identifier(row, field):
@@ -104,6 +105,7 @@ def _normalize(table):
         w = rational(row["work"])
         lo, hi = rational(row.get("work_lo", w)), rational(row.get("work_hi", w))
         require(0 <= lo <= w <= hi <= cap, "work outside bounds or cap")
+        is_degenerate = is_degenerate and lo == w == hi
         matrix[i][a] = (int(y), rho-w if y else -cap)
         intervals.setdefault(i, {})[a] = (rho-hi, rho-lo) if y else (-cap, -cap)
     require(all(set(row) == set(order) for row in matrix.values()), "incomplete reward matrix")
@@ -117,7 +119,7 @@ def _normalize(table):
     prices = [rational(price[b] if isinstance(price, dict) else price) for b in blocks]
     require(min(prices) >= 0, "negative prefix")
     return (matrix, intervals, blocks, prices, [a for a in order if a in direct],
-            [a for a in order if a in oracle], cap, rho)
+            [a for a in order if a in oracle], cap, rho, is_degenerate)
 
 
 def _client_options(matrix, clients, oracle, base_s, base_r):
@@ -178,7 +180,75 @@ def _routing(matrix, blocks, prices, oracle, champions, smin, k, constant):
                 max_extra_solves=max_extra, price_test=sensitivity, frontier=dp)
 
 
-def _interval_audit(bounds, blocks, prices, direct, oracle, dp):
+def _can_pass_against(bounds, blocks, prices, plan, champion, floors, ceiling, k):
+    """Test simultaneous breadth and total gain when a champion can switch.
+
+    Fix the champion's total reward T. Start its cells high and others low.
+    A decrease in a champion cell and an increase in a chosen rival cell
+    each supply one unit of gain to their block. Shared cells cancel.
+    The respective budgets are ceiling - T and T - rival's fixed floor.
+
+    By max-flow/min-cut, each subset of the k required blocks must have
+    strictly positive combined headroom after capping each action's supply
+    by its budget. Any unused supply can be spent without hurting breadth,
+    so test the total separately. Strict margins leave room to respect tie
+    order by spending slightly less on any higher-priority rival.
+    """
+    gains, widths = [], []
+    for clients, price in zip(blocks.values(), prices):
+        gain, width = -price, dict.fromkeys(floors, 0)
+        for i in clients:
+            a, row = plan[i], bounds[i]
+            if a != champion:
+                gain += row[a][1] - row[champion][0]
+                width[champion] += row[champion][1] - row[champion][0]
+                if a in floors:
+                    width[a] += row[a][1] - row[a][0]
+        gains.append(gain)
+        widths.append(width)
+
+    def feasible(required):
+        # A subset's unconstrained gain loses max(0, T - base) on the
+        # champion and sum(max(0, limit - T)) on the rivals. The latter
+        # sum is the maximum over prefixes of the descending limits.
+        # Intersect the resulting strict linear inequalities in T.
+        # This champion can win at its ceiling (including tie priority).
+        # Any smaller total strictly above the largest floor also wins
+        # when rivals start low.
+        lower, upper = None, None
+        floor_max = max(floors.values())
+        subsets = (subset for size in range(1, min(k+1, len(gains)))
+                   for subset in combinations(required, size))
+        for subset in chain((range(len(gains)),), subsets):
+            gain = sum(gains[b] for b in subset)
+            if gain <= 0:
+                return False
+            base = ceiling - sum(widths[b][champion] for b in subset)
+            upper = base + gain if upper is None else min(upper, base + gain)
+            if upper <= floor_max:
+                return False
+            limits = [floor + sum(widths[b][a] for b in subset)
+                      for a, floor in floors.items() if a != champion]
+            for count, limit in enumerate(sorted(limits, reverse=True), 1):
+                gain -= limit
+                threshold = -gain / count
+                if count == 1:
+                    if gain + base <= 0:
+                        return False
+                else:
+                    threshold = max(threshold, -(gain + base) / (count - 1))
+                lower = threshold if lower is None else max(lower, threshold)
+                if lower >= min(ceiling, upper):
+                    return False
+        return True
+
+    positive = [b for b, gain in enumerate(gains) if gain > 0]
+    return any(feasible(required) for required in combinations(positive, k))
+
+
+def _interval_audit(bounds, blocks, prices, direct, oracle, pc, is_degenerate):
+    dp = pc["frontier"]
+    k = dp["min_positive_blocks"]
     ids = sorted(bounds)
     choices = []
     for i in ids:
@@ -187,10 +257,21 @@ def _interval_audit(bounds, blocks, prices, direct, oracle, dp):
         row = bounds[i]
         best = max(oracle, key=lambda a: row[a][0])
         choices.append([a for a in oracle if a == best or row[a][1] > row[best][0]])
-    plans = (dict(zip(ids, p)) for p in product(*choices))
-    result = rectangular_bound(bounds, direct, plans)
+
+    def plans():
+        return (dict(zip(ids, p)) for p in product(*choices))
+
+    result = rectangular_bound(bounds, direct, plans())
+    result["is_degenerate"] = is_degenerate
     result["optimistic_paid_gain"] = result["bound"] - sum(prices)
-    result["point_witness_guaranteed"] = False
+    # A fixed action can win exactly when it wins at its high endpoint
+    # with all rivals low. This also minimizes every gain against it.
+    floors = {a: sum(row[a][0] for row in bounds.values()) for a in direct}
+    ceilings = {a: sum(row[a][1] for row in bounds.values()) for a in direct}
+    possible = [a for a in direct
+                if max(direct, key=lambda x: ceilings[x] if a == x else floors[x]) == a]
+    result.update(possible_utility_champions=possible, point_witness_guaranteed=False,
+                  conservative_all_comparator_breadth_guaranteed=False)
     if dp["feasible"]:
         # A sufficient robustness test even if the utility champion changes.
         # Against each comparator, lower the selected cells and raise its
@@ -202,15 +283,43 @@ def _interval_audit(bounds, blocks, prices, direct, oracle, dp):
         for a in direct:
             thresholds = [sum(bounds[i][policy[i]][0] - bounds[i][a][1]
                               for i in clients if policy[i] != a) for clients in blocks.values()]
-            worst[a] = price_test(thresholds, prices, dp["min_positive_blocks"])
+            worst[a] = price_test(thresholds, prices, k)
         result.update(worst_by_comparator=worst,
-                      point_witness_guaranteed=all(r["passed"] for r in worst.values()))
+                      point_witness_guaranteed=all(worst[a]["passed"] for a in possible),
+                      conservative_all_comparator_breadth_guaranteed=all(
+                          r["positive_blocks"] >= k for r in worst.values()))
+
+    def endpoint(a, worst):
+        # Every solve pays more than a miss. Row maxima thus attain both
+        # the solve ceiling and all block utility ceilings simultaneously.
+        own, rival = (1, 0) if worst else (0, 1)
+
+        def gain(row):
+            return max(row[x][own if x == a else rival] for x in oracle) - row[a][own]
+
+        thresholds = [sum(gain(bounds[i]) for i in clients) for clients in blocks.values()]
+        return price_test(thresholds, prices, k)
+
+    passes, fails = dp["feasible"], not dp["feasible"]
+    if not is_degenerate and pc["max_extra_solves"] >= dp["min_extra_solves"]:
+        if passes:
+            fails = any(not endpoint(a, True)["passed"] for a in possible)
+        elif result["optimistic_paid_gain"] > 0:
+            if k <= 1:
+                passes = True  # Positive total implies at least one positive block.
+            elif len(possible) == 1:
+                passes = endpoint(possible[0], False)["passed"]
+            else:
+                passes = any(_can_pass_against(bounds, blocks, prices, plan, a, floors,
+                                               ceilings[a], k)
+                             for a in possible for plan in plans())
+    result.update(passing_possible=passes, failing_possible=fails)
     return result
 
 
 def audit_table(table):
     """Return the claim, both oracle classes and a scoped Gate III certificate."""
-    matrix, bounds, blocks, prices, direct, oracle, cap, rho = _normalize(table)
+    matrix, bounds, blocks, prices, direct, oracle, cap, rho, is_degenerate = _normalize(table)
     smin, k = table["min_extra_solves"], table["min_positive_blocks"]
     require(type(smin) is int and smin >= 0 and type(k) is int and 0 <= k <= len(blocks),
             "invalid solve margin or breadth")
@@ -221,7 +330,7 @@ def audit_table(table):
                                direct, oracle, smin)
     interval = None
     if any("work_lo" in row for row in table["rows"]):
-        interval = _interval_audit(bounds, blocks, prices, direct, oracle, pc["frontier"])
+        interval = _interval_audit(bounds, blocks, prices, direct, oracle, pc, is_degenerate)
     facts = ("One action per client with independent block decisions.",
              "Each verified solve earns the stated reward. Misses debit the cap.",
              "One prefix debit per block. Ties use the supplied priority.",
@@ -233,18 +342,31 @@ def audit_table(table):
                            cap=cap, reward_per_solve=rho, prices=dict(zip(blocks, prices))),
                       ("Complete verified cells", "Attaining plan or exhaustive frontier"), facts)
     dp = pc["frontier"]
-    nominal = V.PASSING_WITNESS if dp["feasible"] else V.AFFORDABLE_DIRECT_SUBSTITUTE
+    max_gain = pc["price_test"]["total_paid_gain"]
+    if dp["feasible"]:
+        nominal = V.PASSING_WITNESS
+    elif pc["max_extra_solves"] >= smin and max_gain <= 0:
+        nominal = V.AFFORDABLE_DIRECT_SUBSTITUTE
+    else:
+        nominal = V.IMPOSSIBLE
     verdict, reasons = nominal, []
-    if interval is not None and pc["max_extra_solves"] >= smin:
-        if interval["optimistic_paid_gain"] <= 0:
-            verdict = V.AFFORDABLE_DIRECT_SUBSTITUTE
-            reasons.append("Even optimistic rectangular paid gain is nonpositive.")
-        elif not interval["point_witness_guaranteed"]:
-            verdict = V.INSUFFICIENT_EVIDENCE
-            reasons.append("Optimistic headroom remains but no robust joint witness is certified.")
-    elif not dp["feasible"]:
-        reasons.append("No recorded per-client plan clears all margins against the fixed benchmarks.")
     obstruction = dict(champions=champions, frontier=dp, interval=interval)
+    if interval is not None and not is_degenerate:
+        if interval["passing_possible"] and interval["failing_possible"]:
+            verdict = V.INSUFFICIENT_EVIDENCE
+            reasons.append("Admissible work values yield both passing and failing joint frontiers.")
+        elif not interval["passing_possible"] and interval["optimistic_paid_gain"] > 0:
+            verdict = V.IMPOSSIBLE
+    if verdict == V.AFFORDABLE_DIRECT_SUBSTITUTE:
+        action = champions["best_fixed_utility_champion"]
+        fixed = champions["fixed_scores"][action]
+        obstruction["direct_substitute"] = dict(action=action, solves=fixed["solves"],
+                                                utility=fixed["reward"], max_router_paid_gain=max_gain)
+        reasons.append("The fixed utility champion matches or exceeds every paid router.")
+    elif verdict == V.IMPOSSIBLE:
+        reasons.append("The per-client solve ceiling falls short of the required margin."
+                       if pc["max_extra_solves"] < smin else
+                       "No per-client plan clears all margins against the fixed benchmarks.")
     cert = certificate(claim.claim_id, "III", verdict, L.LOGICAL_REPLAY, facts, obstruction,
                        reasons, {"point_table": nominal, "population": V.INSUFFICIENT_EVIDENCE})
     return dict(claim=claim, **champions, matched_menus=set(direct) == set(oracle),

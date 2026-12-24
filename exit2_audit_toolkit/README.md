@@ -11,10 +11,10 @@ Before training an adaptive solver selector, meta-learner, or recursive self-imp
 3. **Gate III — Joint Economic Frontier & Menu Sensitivity**: Separates best fixed solve and best fixed utility champions, verifies uniform-price ceilings $P < \min(\frac{1}{B}\sum_b t_b, t_{(k)})$, solves the exact dynamic-programming joint frontier over `(extra_solves, positive_blocks)` (verified against exhaustive enumeration), computes deterministic cell-flip distances, sharp rectangular simultaneous interval-uncertainty bounds, and auditable shared-work DAG bounds.
 
 Every audit returns a machine-readable certificate distinguishing:
-- `IMPOSSIBLE` (mathematically excluded under stated assumptions),
-- `AFFORDABLE_DIRECT_SUBSTITUTE` (closed by a lawful fixed portfolio or affordable chronological refit),
-- `PASSING_WITNESS` (all three gates cleared AND an explicitly enumerated deployable adaptive policy attains the advertised margin), and
-- `INSUFFICIENT_EVIDENCE` (missing bounds or unidentifiable intervals — explicitly distinct from exclusion).
+- `IMPOSSIBLE` (mathematically excluded under stated assumptions, including infeasible joint thresholds where no router in the declared menu meets the required margins),
+- `AFFORDABLE_DIRECT_SUBSTITUTE` (closed by an explicit affordable fixed comparator or chronological refit witness),
+- `PASSING_WITNESS` (for a single-gate check such as `audit-table`, an explicit hindsight policy witness clearing that gate's margins; for an all-gate control such as `controls.py::positive_passing_witness`, all three gates cleared AND an explicitly enumerated deployable adaptive policy attaining the advertised margins), and
+- `INSUFFICIENT_EVIDENCE` (missing bounds or non-degenerate interval uncertainty spanning passing and failing realizations — explicitly distinct from exclusion).
 
 ---
 
@@ -34,7 +34,7 @@ python3 -I -B -W error -m exit2_audit_toolkit run --out /tmp/exit2_audit_out
 ```
 
 This writes:
-- `audit_report.json` — full deterministic JSON report across Gates I–III, the 5 end-to-end controls (including the positive passing witness and inconclusive control), the generic adapter example, exact `20x15` JSSP **trace replay only** (`960` attempts, `586` solved schedules, `374` misses, `168` block records, 3-row menu table, `12` corruption controls), the Cycle 42 `M-CFG` independent archive verification (including 14+ fail-closed mutation controls), and the assumption-labeled planning appendix (`Q1` live screens excluded).
+- `audit_report.json` — full deterministic JSON report across Gates I–III, the 5 end-to-end controls (including the positive passing witness and inconclusive control), the generic adapter example, exact `20x15` JSSP **trace replay only** (`960` attempts, `586` solved schedules, `374` misses, `168` block records, 3-row menu table, `11` rejected corruptions + `1` accepted legitimate tie control), the Cycle 42 `M-CFG` independent archive verification & separate `mcfg_archive_audit.py` mandatory-operation / repriced-omission / terminal-classification audit, and the assumption-labeled planning appendix (`Q1` live screens excluded).
 - `certificates.json` — flat list of all machine-readable `AuditCertificate` objects.
 - `deterministic_sha256.json` — canonical SHA-256 hashes of the deterministic outputs. Running the command twice in two separate clean environments produces **byte-identical** `audit_report.json`, `certificates.json`, and `deterministic_sha256.json`.
 - `host_metadata.json` — machine-specific runtime metadata (Python version, platform, timestamp, wall time), intentionally isolated from deterministic digests.

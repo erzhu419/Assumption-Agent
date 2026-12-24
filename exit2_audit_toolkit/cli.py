@@ -1,11 +1,9 @@
 """Offline audit and reward-table commands. Usage is in the package docstring."""
 import argparse
 from datetime import datetime, timezone
-from importlib import import_module
-from pathlib import Path, PurePosixPath
+import gc
+from pathlib import Path
 import platform
-import tarfile
-import tempfile
 import time
 
 from . import __version__
@@ -15,59 +13,19 @@ from .gate2_verifier_floor import run_gate2
 from .gate3_economic_frontier import run_gate3
 from .generic_adapter import audit_table, load_table
 from .jssp_replay import run_jssp_corruption_controls, run_jssp_replay
+from .mcfg_archive_audit import ArchiveAuditError, audit_bundled_archive
 from .planning_appendix import run_planning_appendix
 from .schema import AuditCertificate, canonical_json_bytes, require, sha256_bytes
 
 DATA = Path(__file__).parent / "data"
-ARCHIVE_V1_TAR_SHA256 = "5d3f8f7a1ec92bd8ed5fb71c87fb311032a9e466208debd31d6260fc5e8f435d"
 
 
-def _safe_extract_archive_tar(tar_path: Path, dest: Path) -> Path:
-    require(sha256_bytes(tar_path.read_bytes()) == ARCHIVE_V1_TAR_SHA256,
-            "archive_v1.tar.gz SHA-256 mismatch")
-    with tarfile.open(tar_path, "r:gz") as tf:
-        for member in tf.getmembers():
-            rel = PurePosixPath(member.name)
-            require(not rel.is_absolute() and ".." not in rel.parts, "unsafe tar member path")
-            require(rel.parts and rel.parts[0] == "archive_v1", "unexpected tar root")
-            require(member.isdir() or member.isreg(), "disallowed tar member type")
-            target = dest.joinpath(*rel.parts)
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                src = tf.extractfile(member)
-                require(src is not None, "unreadable tar member")
-                target.write_bytes(src.read())
-    return dest / "archive_v1"
+def mcfg_diagnostics_replay(*, allow_missing=False):
+    return audit_bundled_archive(DATA / "mcfg_diagnostics_v1", allow_missing=allow_missing)
 
 
-def mcfg_diagnostics_replay():
-    """The sibling verifier owns its archive format. Never run a constructor."""
-    mcfg_dir = DATA / "mcfg_diagnostics_v1"
-    archive = mcfg_dir / "archive_v1"
-    tar_path = mcfg_dir / "archive_v1.tar.gz"
-    module = f"{__package__}.mcfg_diagnostics.independent_verifier"
-    absent = {"status": "NOT_BUNDLED_YET"}
-    has_raw = (archive / "outcome_ledger.json").is_file()
-    has_tar = tar_path.is_file()
-    if not has_raw and not has_tar:
-        return absent
-    try:
-        verifier = import_module(module)
-    except ModuleNotFoundError as exc:
-        if exc.name in (module, module.rsplit(".", 1)[0]):
-            return absent
-        raise
-    # An installed verifier's errors must propagate, never become missing data.
-    if has_raw:
-        return verifier.verify_archive(archive, run_mutation_controls=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        extracted = _safe_extract_archive_tar(tar_path, Path(tmp))
-        return verifier.verify_archive(extracted, run_mutation_controls=True)
-
-
-def build_report():
+def build_report(*, allow_missing=False):
+    diagnostics = mcfg_diagnostics_replay(allow_missing=allow_missing)
     example = DATA / "examples" / "generic_reward_table_example.json"
     return dict(
         toolkit=dict(version=__version__, track="GO_OFFLINE_THREE_GATE_TOOLKIT_AND_REPLAY_ONLY",
@@ -81,7 +39,7 @@ def build_report():
         jssp_trace_replay=run_jssp_replay(),
         jssp_corruption_controls=run_jssp_corruption_controls(),
         planning_appendix=run_planning_appendix(),
-        mcfg_diagnostics_replay=mcfg_diagnostics_replay(),
+        mcfg_diagnostics_replay=diagnostics,
     )
 
 
@@ -96,9 +54,9 @@ def _certificates(obj):
             yield from _certificates(x)
 
 
-def run(out):
+def run(out, *, allow_missing=False):
     start = time.perf_counter()
-    report = build_report()
+    report = build_report(allow_missing=allow_missing)
     certificates = sorted(_certificates(report), key=lambda c: (c.claim_id, c.gate))
     require(len({(c.claim_id, c.gate) for c in certificates}) == len(certificates),
             "duplicate certificate identity")
@@ -123,16 +81,28 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     full = commands.add_parser("run", help="Replay all bundled checks offline")
     full.add_argument("--out", type=Path, required=True, help="output directory")
+    full.add_argument("--dev-allow-unbundled", action="store_true",
+                      help="Development only. Mark missing M-CFG data or verifier as unverified.")
     table = commands.add_parser("audit-table", help="Audit an exact JSON or CSV reward table")
     table.add_argument("--input", type=Path, required=True)
     table.add_argument("--out", type=Path, required=True, help="output JSON file")
     args = parser.parse_args(argv)
     if args.command == "run":
-        print(canonical_json_bytes(run(args.out)).decode())
+        # Each ledger row creates thousands of short-lived, acyclic event
+        # lists. Avoid repeated cyclic garbage scans within a single row.
+        thresholds = gc.get_threshold()
+        try:
+            if thresholds[0] and thresholds[0] < 50_000:
+                gc.set_threshold(50_000)
+            print(canonical_json_bytes(run(args.out, allow_missing=args.dev_allow_unbundled)).decode())
+        except ArchiveAuditError as exc:
+            parser.error(f"M-CFG archive audit failed ({exc})")
+        finally:
+            gc.set_threshold(*thresholds)
     else:
         try:
             result = canonical_json_bytes(audit_table(load_table(args.input)))
-        except (KeyError, ValueError, TypeError, OSError) as exc:
+        except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
             parser.error(f"invalid reward table ({exc})")
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_bytes(result)

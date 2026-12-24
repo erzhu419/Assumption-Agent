@@ -114,9 +114,11 @@ def support_controls():
         tight_partition=tight, overlapping_cover=overlap, unbilled_counterexample=counter)
 
 
-def mcfg_tariff(tables, bans_per_table=192):
-    """Archived positive-hint UNSAT path with distinct four-option scopes."""
+def mcfg_tariff(tables, bans_per_table=192, *, allow_algebraic_extension=False):
+    """Price the archived UNSAT path, optionally extrapolating beyond 24 tables."""
     require(type(tables) is int and 1 <= tables <= 70, "expected distinct four-option scopes")
+    require(type(allow_algebraic_extension) is bool, "expected a boolean extension flag")
+    require(tables <= 24 or allow_algebraic_extension, "archived format permits at most 24 tables")
     require(type(bans_per_table) is int and 0 <= bans_per_table <= 4**4, "invalid ban count")
     bans = tables * bans_per_table
     clauses, literals = 56 + bans, 128 + 4 * bans
@@ -130,12 +132,15 @@ def mcfg_tariff(tables, bans_per_table=192):
     dual = uniform_support_bound(4**8, 4**(8 - 4), sum(hint.values()), entry)
     require(dual["support"] == 2048, "width-four hint floor")
     floor = int(dual["floor"])
-    return dict(tables=tables, bans_per_table=bans_per_table, bans=bans,
-                clauses=clauses, literals=literals,
-                reconstruction=reconstruction, rup_base=rup_base, dispatch=2, entry=entry,
-                marginal_hint=hint, dual=dual, support_floor=floor,
-                excluded_at_34000=floor > 34000, excluded_at_50000=floor > 50000,
-                entry_exceeds_50000=entry > 50000)
+    result = dict(tables=tables, bans_per_table=bans_per_table, bans=bans,
+                  clauses=clauses, literals=literals,
+                  reconstruction=reconstruction, rup_base=rup_base, dispatch=2, entry=entry,
+                  marginal_hint=hint, dual=dual, support_floor=floor,
+                  excluded_at_34000=floor > 34000, excluded_at_50000=floor > 50000,
+                  entry_exceeds_50000=entry > 50000)
+    if tables > 24:
+        result["algebraic_extension_beyond_24_table_cap"] = True
+    return result
 
 
 @dataclass(frozen=True)

@@ -24,7 +24,12 @@ def rational(value):
 
 def frac_record(value: Fraction) -> dict:
     x = rational(value)
-    return {"exact": f"{x.numerator}/{x.denominator}", "rounded": float(x)}
+    exact = f"{x.numerator}/{x.denominator}"
+    try:
+        rounded = float(x)
+    except OverflowError:
+        return {"exact": exact, "rounded": None, "rounded_overflow": True}
+    return {"exact": exact, "rounded": rounded}
 
 
 def _encode(obj):
