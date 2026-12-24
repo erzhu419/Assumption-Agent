@@ -28,10 +28,11 @@ from .firewall import assert_no_forbidden_eval_path
 from .guard import ManeuverPhase, RegularizedKnowledgeGuard, SupportRegion
 from .ipc_protocol import SCHEMA_VERSION, decode_msg, encode_msg, validate_request
 from .lattice import (
-    BASE, GRID, GRID_V2, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary, OccluderBox,
-    PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
-    committed_front_contact, committed_rear_gap, continuous_gap_follower_min_gap, evaluate_backward_library,
-    _lateral_windows, _profiles, _tracking_envelope,
+    BASE, GRID, GRID_V2, GRID_V3, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary,
+    OccluderBox, PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
+    committed_front_contact, committed_lane_ok, committed_rear_gap, continuous_gap_follower_min_gap,
+    evaluate_backward_library, recovery_lane_ok, _committed_lane_ok, _lateral_windows, _profiles,
+    _tracking_envelope,
 )
 from .locus_features import (
     B3ResidualModel, bind_front_history, extract_causal_locus_tensor, track_s_history_to_frames,
@@ -69,7 +70,7 @@ _HEURISTIC = ("B1", "B1+", "B2", "B3")
 _UNGUARDED_G6 = ("B4a", "B4b", "B4c")
 _NO_REAR = ("B4a", "B4c")
 _LONGITUDINAL = tuple(q for q in GRID if q.lateral == 0.)
-_GRID = {q.contract_id: q for q in GRID_V2}
+_GRID = {q.contract_id: q for q in GRID_V3}
 _HORIZON = 2.5
 _MONITOR_HORIZON = 3.
 _MONITOR_RANGE = 35.
@@ -208,10 +209,33 @@ def _tail(config, follower_tail):
     return ((config.follower_brake_mps2, config.follower_delay_s + .3),) if follower_tail else ()
 
 
+def _has_lane_geometry(state):
+    # Partial packets remain valid hc-ipc/1 observations, but cannot
+    # authorize a shift with assumed lane or vehicle dimensions.
+    required = ("lane_width_m", "left_boundary_m", "right_boundary_m", "relative_heading_rad",
+                "ego_half_length_m", "ego_half_width_m", "ego_box_offset_x_m",
+                "ego_box_offset_y_m", "ego_box_yaw_rad")
+    return state.get("geometry_valid") is True and all(k in state for k in required)
+
+
+def _ego_envelope(state, config, lane_verifier_version):
+    geometry = {}
+    if lane_verifier_version == "actual_v1":
+        geometry["lane_geometry_valid"] = _has_lane_geometry(state)
+        if geometry["lane_geometry_valid"]:
+            geometry.update(length=2. * state["ego_half_length_m"], width=2. * state["ego_half_width_m"],
+                            y_min=state["left_boundary_m"], y_max=state["right_boundary_m"],
+                            box_offset_x=state["ego_box_offset_x_m"], box_offset_y=state["ego_box_offset_y_m"],
+                            box_yaw_rad=state["ego_box_yaw_rad"], psi0=state["relative_heading_rad"])
+    return KinematicEnvelope(v0=state["speed_mps"], a0=state["accel_mps2"],
+                             y0=state["lateral_offset_m"], max_decel=config.ego_brake_mps2,
+                             rho=config.ego_delay_s, lane_verifier_version=lane_verifier_version, **geometry)
+
+
 def observation_to_scene_geometry(
     observation: TrackSObservation, config: TrackSConfig = TrackSConfig(), *,
     follower_tail: bool = False, previous: TrackSObservation | None = None,
-    rear_mode: str = "hard_stop_legacy",
+    rear_mode: str = "hard_stop_legacy", lane_verifier_version: str = "legacy",
 ) -> SceneGeometry | None:
     """Build a lane-frame scene, or None when there is no observed front locus.
 
@@ -220,10 +244,7 @@ def observation_to_scene_geometry(
     """
     if rear_mode not in ("hard_stop_legacy", "candidate_conditioned"):
         raise ValueError("invalid rear mode")
-    state = observation.ego
-    ego = KinematicEnvelope(v0=state["speed_mps"], a0=state["accel_mps2"],
-                            y0=state["lateral_offset_m"], max_decel=config.ego_brake_mps2,
-                            rho=config.ego_delay_s)
+    ego = _ego_envelope(observation.ego, config, lane_verifier_version)
     visible, van = _front(observation)
 
     # The primary box gates line of sight only for a hidden actor. An already
@@ -440,12 +461,12 @@ def _side_filtered(library, obs, *, ego=None):
     if ego is None and not obs.visible_side_tracks:
         return library
     clear = {0.: True}
-    for shift in (-.4, .4):
+    for shift in {_GRID[key].lateral for key in library.contracts} - {0.}:
         clear[shift] = (TrackSContingencyExecutor._side_clear(obs, shift) if ego is None
                         else _swept_clear(obs, ego, shift))
     if all(clear.values()):
         return library
-    allowed = {q.contract_id for q in GRID_V2 if clear[q.lateral]}
+    allowed = {key for key in library.contracts if clear[_GRID[key].lateral]}
     # Missing coverage cannot be used as a proof against a waiting policy.
     complete = library.complete and all(clear[_GRID[q].lateral] is not None for q in library.contracts)
     pools = {d: {k: v for k, v in pool.items() if v[0] in allowed}
@@ -742,7 +763,8 @@ class _TreePolicy:
         data = Path(path).read_bytes()
         self.file_sha256 = hashlib.sha256(data).hexdigest()
         tree = tree_schema.parse(data)
-        self.compiled = tree_compile.compile_tree(tree, library_version=library_version)
+        self.compiled = tree_compile.compile_tree(tree, library_version=library_version,
+                                                 upgrade_v2=library_version == "v3")
         self.runtime = tree_runtime
         self.ownership = tree_runtime.ManeuverOwnershipTracker()
 
@@ -792,7 +814,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 "action_consistent", "rear_mode", "library_version", "clean_projection",
                 "require_full_history", "tree_json_path", "leaf_support", "leaf_support_path",
                 "discover_prior_probe", "allow_learned_residual", "monitor_version",
-                "conditional_recovery", "wait_mode")
+                "conditional_recovery", "wait_mode", "lane_verifier_version")
         extra = {k: options.pop(k) for k in keys if k in options}
         return cls(arm, TrackSConfig(**options), **extra)
 
@@ -804,13 +826,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                  leaf_support_path: str | Path | None = None, leaf_support: dict | None = None,
                  discover_prior_probe: bool = False, allow_learned_residual: bool = False,
                  monitor_version: str = "legacy_v0", conditional_recovery: bool | None = None,
-                 wait_mode: str = "full_wait"):
+                 wait_mode: str = "full_wait", lane_verifier_version: str = "legacy"):
         predictive = monitor_version == "predictive_v1"
         if conditional_recovery is None:
             # An explicit False permits the V4 ablation with only the shared monitor.
             conditional_recovery = predictive
         if (arm not in ALL_ARMS or rear_mode not in ("hard_stop_legacy", "candidate_conditioned")
-                or library_version not in ("v1", "v2")
+                or library_version not in ("v1", "v2", "v3")
+                or lane_verifier_version not in ("legacy", "actual_v1")
                 or monitor_version not in ("legacy_v0", "predictive_v1")
                 or any(type(v) is not bool for v in (follower_tail, action_consistent, conditional_recovery,
                                                       clean_projection, require_full_history,
@@ -838,6 +861,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.policy = arm = _ALIASES.get(arm, arm)
         tree_arm = arm == "HEGEL_TREE"
         self.monitor_version = monitor_version
+        self.lane_verifier_version = lane_verifier_version
         self.conditional_recovery = conditional_recovery
         self.action_consistent = tree_arm or action_consistent
         self.wait_mode = wait_mode
@@ -859,10 +883,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 from .tree_guard import load_leaf_guards
                 self._leaf_guards = load_leaf_guards(self.tree.compiled, leaf_support)
         self.leaf_support_digest = canonical_digest(leaf_support) if leaf_support is not None else None
-        self.grid = GRID_V2 if self.library_version == "v2" else GRID
+        self.grid = {"v1": GRID, "v2": GRID_V2, "v3": GRID_V3}[self.library_version]
         self.common_monitor = (predictive or self.action_consistent or self.rear_mode == "candidate_conditioned"
                                or self.clean_projection or self.require_full_history
-                               or self.library_version == "v2" or arm == "B0_emg")
+                               or self.library_version in ("v2", "v3") or arm == "B0_emg")
         self.follower_tail = follower_tail
         self.thresholds = (thresholds if isinstance(thresholds, TriggerThresholds)
                            else TriggerThresholds(**(thresholds or {})))
@@ -888,6 +912,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         # Preserve the frozen settings digest for the original full-bank rule.
         if wait_mode != "full_wait":
             settings["wait_mode"] = wait_mode
+        if lane_verifier_version != "legacy":
+            settings["lane_verifier_version"] = lane_verifier_version
         self.settings = settings
         self.settings_digest = canonical_digest(settings)
         self.active_region = self.previous = self.preparation = None
@@ -1078,11 +1104,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return replace(self.thresholds, gamma_b=max(self.thresholds.gamma_b, gamma_b / 10_000),
                        gamma_d=max(self.thresholds.gamma_d, gamma_d / 10_000))
 
-    def _lattice(self, obs, scene, guard, ttc):
-        if scene is None:
-            if self.arm == "HEGEL_TREE":
-                self._route(obs, None, None)
-            return None
+    def _verified_library(self, obs, scene):
+        """The same grid, physical verification and side filter for execution and replay."""
         arm = self.policy
         if arm in _NO_REAR and self.rear_mode == "hard_stop_legacy":
             scene = replace(scene, rear=None)
@@ -1104,7 +1127,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if b.status != f.status:
                     key = "false_safe" if b.status == Feasibility.FEASIBLE else "false_unsafe"
                     self.parity[key].append(b.policy_id)
-        library = _side_filtered(library, obs, ego=scene.ego if self.common_monitor else None)
+        return _side_filtered(library, obs, ego=scene.ego if self.common_monitor else None)
+
+    def _lattice(self, obs, scene, guard, ttc):
+        if scene is None:
+            if self.arm == "HEGEL_TREE":
+                self._route(obs, None, None)
+            return None
+        arm = self.policy
+        library = self._verified_library(obs, scene)
         self._immediate = {r.contract_id: r for r in library.evaluations if r.delay_s == 0.}
         prior = self.front_prior_score
         pools, self.j_base = library.weighted_pools(prior)
@@ -1118,11 +1149,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 thresholds = self._route(obs, scene, best[0.] - self.j_050 if library.complete else None)
             # Use only the presently authorized mask at each prospective delay.
             # Keep full-bank diagnostics even on PASS and already-owned ticks.
-            policy_masks = None
-            if self.wait_mode == "policy_wait" and self.mask is not None:
+            mask, policy_masks = self.mask, None
+            if self.library_version == "v3" and mask is not None:
+                # The trigger's integer interface is limited to 28 bits. Its
+                # named-contract interface applies to every delay by default.
+                mask = {q.contract_id for i, q in enumerate(self.grid[1:]) if mask & (1 << i)}
+            elif self.wait_mode == "policy_wait" and self.mask is not None:
                 policy_masks = {d: self.mask for d in pools if d > 0.}
             decision = evaluate_action_consistent_trigger(
-                library, prior, mask=self.mask, thresholds=thresholds, guard_active=guard == "ACTIVE",
+                library, prior, mask=mask, thresholds=thresholds, guard_active=guard == "ACTIVE",
                 wait_mode=self.wait_mode, policy_wait_masks=policy_masks)
             self.library_complete = library.complete
             self._wait_decision = decision
@@ -1290,6 +1325,26 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self.rear_feasible = row.rear_margin >= 0.
         return self.rear_feasible
 
+    def _lane_check(self, obs, scene, recovering_lateral):
+        """Recheck owned motion even if the front locus or steering direction changes."""
+        prep = self.preparation
+        owned = prep is not None and prep.contract.lateral != 0.
+        if self.lane_verifier_version != "actual_v1" or not (owned or recovering_lateral):
+            return True
+        if not _has_lane_geometry(obs.ego):
+            return False
+        ego = scene.ego if scene else _ego_envelope(obs.ego, self.config, self.lane_verifier_version)
+        if owned:
+            elapsed = (obs.decision_ns - prep.start_ns) / 1e9
+            schedule = dict(initial_accel=prep.a0, override_s=prep.override_s,
+                            continuation_mode=prep.continuation_mode,
+                            conditional_recovery=self.conditional_recovery)
+            fits = (committed_lane_ok(scene, prep.contract, elapsed, prep.y0, **schedule) if scene else
+                    _committed_lane_ok(ego, _HORIZON, prep.contract, elapsed, prep.y0, **schedule))
+            if not fits:
+                return False
+        return not recovering_lateral or recovery_lane_ok(ego)
+
     def _front_solid_check(self, obs, scene, prep):
         """Veto demonstrated front contact even when a different leaf now routes."""
         if (not self.common_monitor or prep is None or scene is None
@@ -1333,7 +1388,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         features, ttc = _features(obs)
         self.front_prior_score = self._prior(features, tensor)
         scene = observation_to_scene_geometry(obs, self.config, follower_tail=self.follower_tail,
-                                              previous=self.previous, rear_mode=self.rear_mode)
+                                              previous=self.previous, rear_mode=self.rear_mode,
+                                              lane_verifier_version=self.lane_verifier_version)
         if self.rear_mode == "candidate_conditioned" or predictive:
             scene = self._record_rear(obs, scene)
             state["rear_history"] = self._prior_rear_history
@@ -1431,8 +1487,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         )
         if self.common_monitor and side and not _fresh(obs, "lidar"):
             side_ok = False
-        physical_ok = (rear_ok and front_ok and side_ok) or (prep is None and ramp is None)
-        if prep is not None or ramp is not None:
+        recovering_lateral = ((ramp is not None or machine.phase == ManeuverPhase.RECOVERING)
+                              and (self._recovery_side != 0. or abs(delta_steer) > 1e-6))
+        lane_ok = self._lane_check(obs, scene, recovering_lateral)
+        physical_ok = lane_ok and ((rear_ok and front_ok and side_ok) or (prep is None and ramp is None))
+        if prep is not None or ramp is not None or not lane_ok:
             self.physically_feasible = physical_ok
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
@@ -1453,7 +1512,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             if not rear_ok:
                 reason = "rear_gap_reject"
             into_solid = not front_ok and base_plan.steer * prep.contract.lateral > 0.
-            if into_solid or (abs(base_plan.steer) > 1e-3 and not self._side_clear(obs, base_plan.steer)):
+            if not lane_ok:
+                # Leave longitudinal arbitration to the shared monitor below.
+                selected = replace(base_plan, steer=0.)
+                reason = "physical_veto"
+            elif into_solid or (abs(base_plan.steer) > 1e-3 and not self._side_clear(obs, base_plan.steer)):
                 selected = replace(base_plan, steer=0.)
         elif not rear_ok:
             reason = "rear_gap_reject"
@@ -1466,7 +1529,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             if self.monitor_record["prefilter_triggered"] and (
                     self.emergency_active or self.monitor_record["unresolved_conflict"]):
                 self.continuation_mode = self.monitor_record["selected_mode"]
-                self.physically_feasible = not self.monitor_record["unresolved_conflict"]
+                self.physically_feasible = lane_ok and not self.monitor_record["unresolved_conflict"]
                 self.rear_margin_m = self.monitor_record["rear_margin_m"]
                 self.rear_min_gap_m = (self.rear_margin_m + self.config.rear_buffer_m + .1
                                        if self.rear_margin_m is not None else None)

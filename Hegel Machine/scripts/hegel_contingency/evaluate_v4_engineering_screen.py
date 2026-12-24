@@ -3,7 +3,10 @@
 Supply --discover-dir (the online loop output), --manifest-v2, --official-xmls,
 --selection-shard and --confirmation-shard. Each exogenous matrix needs B0 and
 HEGEL_TREE, plus B5 on Unopened Confirmation. Shards may be split across files.
-Optional --b0-emg-shard files must together cover both held-out partitions.
+The full screen accepts optional --b0-emg-shard files. Both staged screens
+require clocked candidate and B0_emg contacts for every cell. Selection-only
+takes no confirmation shards. Locked confirmation first replays selection for
+the same frozen policy.
 Alternatively use --compare-aulc-dirs DIR DIR ... to compare Discover ledgers.
 """
 import argparse
@@ -92,7 +95,8 @@ def _admission(directory, manifest):
     index = winner_index if staged else len(ledger["rounds"])
     tree = _read(directory / f"T_{index}.json")
     support = _read(directory / f"leaf_support_{index}.json", winner["support_sha256"])
-    compiled = loop.compile_tree(tree, library_version=version, allow_priority=False)
+    compiled = loop.compile_tree(tree, library_version=version, allow_priority=False,
+                                 upgrade_v2=version == "v3")
     if (compiled.tree_sha256 != winner["tree_sha256"]
             or not staged and (compiled.tree_sha256 != ledger["tree_sha256"]
                                or winner["support_sha256"] != ledger["leaf_support_sha256"])
@@ -200,9 +204,11 @@ def _partition(paths, manifest, partition, ledger, policy_digest, b0_emg_shards=
             config = run["config"]
             monitor = config.get("monitor_version", "legacy_v0")
             recovery = config.get("conditional_recovery", monitor == "predictive_v1")
-            execution_options.add((monitor, recovery))
+            verifier = config.get("lane_verifier_version", "legacy")
+            execution_options.add((monitor, recovery, verifier))
             if (len(execution_options) != 1 or config["library_version"] != ledger["library_version"]
                     or monitor != ledger.get("monitor_version", monitor)
+                    or verifier != ledger.get("lane_verifier_version", verifier)
                     or recovery != ledger.get("conditional_recovery", recovery)):
                 raise ValueError(f"unmatched {partition} B0_emg execution settings")
 
@@ -225,6 +231,9 @@ def _partition(paths, manifest, partition, ledger, policy_digest, b0_emg_shards=
     if any(not trial["coupling"].coupled_through_divergence
            for panel in panels.values() for arm, trial in panel.items() if arm != "B0"):
         raise ValueError(f"uncoupled {partition} pairs")
+    for (rid, regime, _), panel in panels.items():
+        if regime in ("N", "R"):
+            panel["B0"]["v_ref"] = matrix._root_physics(roots[rid])["ego_speed_mps"]
     return panels, seals
 
 
@@ -241,38 +250,104 @@ def _outcomes(panels, comparator="B0"):
         # Selection has no separate B0 argument at the screen boundary.
         harm = matrix._protected_harm(base, trial) or (base["safe"] and not trial["safe"])
         credited = trial["safe"] and (base["safe"] or base["rescue_eligible"])
-        burden = loop._burden(base, trial["motion"]) if key[1] in ("N", "R") else 0.
+        burden = 0.
+        if comparator == "B0" and key[1] in ("N", "R"):
+            burden = matrix.telemetry.compute_legacy_profile_burden(
+                base["motion"], trial["motion"], v_ref=base.get("v_ref", matrix.fixtures.F08_EGO_SPEED))
         candidate.append(DevEpisodeOutcome(*identity, credited, protected_harm=harm, burden=burden,
                                            contact_profile=trial.get("contact_profile")))
     return candidate, b0, b5
 
 
-def _vs_emergency(panels):
+def _vs_emergency(panels, *, staged=False):
+    # Only the historical full screen may use role-only contact evidence.
+    if staged and any(panel[arm].get("contact_profile") is None
+                      for panel in panels.values() for arm in (ARM, "B0_emg")):
+        raise ValueError("staged screen requires clocked contact_profile for all candidate and B0_emg episodes")
     candidate, emergency, _ = _outcomes(panels, "B0_emg")
     comparison = tree_promotion._compare(tree_promotion._index(emergency), tree_promotion._index(candidate))
     return loop._json(comparison)
 
 
+def _stage_report(emergency, candidate, seals, digest):
+    """Apply absolute, equally weighted family costs against B0 and both harm vetoes."""
+    indexed = tree_promotion._index(candidate)
+    c_n = tree_promotion._root_mean(indexed, lambda e: e.burden, "N")
+    c_r = tree_promotion._root_mean(indexed, lambda e: e.burden, "R")
+    failed = [name for name, bad in (
+        ("b0_protected_harm", any(e.protected_harm for e in candidate)),
+        ("b0_emg_protected_harm", emergency["protected_harms"]),
+        ("c_n", c_n is None or c_n > .05),
+        ("c_r", c_r is None or c_r > .05),
+    ) if bad]
+    return dict(policy_digest=digest, failed_gates=failed, c_n=c_n, c_r=c_r,
+                b0_emg_seal_digest=seals["B0_emg"].digest(), vs_b0_emg=emergency)
+
+
+def evaluate_selection_only(discover_dir, manifest_v2, official_xmls, selection_shards,
+                            b0_emg_shards=None):
+    """Screen an admitted policy without opening confirmation shards."""
+    return _evaluate(discover_dir, manifest_v2, official_xmls, selection_shards,
+                     None, b0_emg_shards, stage="selection_only")
+
+
+def evaluate_locked_confirmation(discover_dir, manifest_v2, official_xmls, selection_shards,
+                                 confirmation_shards, b0_emg_shards=None):
+    """Require a passing selection replay before evaluating the identical sealed policy."""
+    return _evaluate(discover_dir, manifest_v2, official_xmls, selection_shards,
+                     confirmation_shards, b0_emg_shards, stage="locked_confirmation")
+
+
 def evaluate_screen(discover_dir, manifest_v2, official_xmls, selection_shards, confirmation_shards,
                     b0_emg_shards=None):
-    manifest = dev_manifest_v2.load_manifest_v2(manifest_v2, official_xmls=official_xmls)
-    ledger, entry, digest = _admission(discover_dir, manifest)
+    """Retain the original full screen with optional diagnostic B0_emg comparisons."""
+    return _evaluate(discover_dir, manifest_v2, official_xmls, selection_shards,
+                     confirmation_shards, b0_emg_shards, stage="full")
+
+
+def _evaluate(discover_dir, manifest_v2, official_xmls, selection_shards,
+              confirmation_shards, b0_emg_shards, *, stage):
+    staged = stage != "full"
     if b0_emg_shards is not None:
         b0_emg_shards = tuple(b0_emg_shards)
+    if staged:
+        if not b0_emg_shards:
+            raise ValueError("staged screening requires nonempty B0_emg shards")
+        if not selection_shards or (stage == "locked_confirmation" and not confirmation_shards):
+            raise ValueError("missing staged screen shards")
+    manifest = dev_manifest_v2.load_manifest_v2(manifest_v2, official_xmls=official_xmls)
+    ledger, entry, digest = _admission(discover_dir, manifest)
     selection, seals = _partition(selection_shards, manifest, "selection", ledger, digest, b0_emg_shards)
+    sel = _vs_emergency(selection, staged=staged) if b0_emg_shards is not None else None
+    selected, _, _ = _outcomes(selection)
+    if staged:
+        initial = _stage_report(sel, selected, seals, digest)
+        if entry.root_ids.intersection(e.root_id for e in selected):
+            initial["failed_gates"].append("discover_overlap")
+        initial.update(stage="selection_only", selection_cells=len(selection),
+                       status=PromotionStatus.REJECTED.value if initial["failed_gates"] else "PASSED_SELECTION")
+        if stage == "selection_only" or initial["failed_gates"]:
+            return initial
+
     confirmation, frozen = _partition(confirmation_shards, manifest, "unopened_confirmation", ledger, digest,
                                       b0_emg_shards)
+    conf = _vs_emergency(confirmation, staged=staged) if b0_emg_shards is not None else None
     if any(frozen[arm] != seal for arm, seal in seals.items()):
         raise ValueError("mixed policy seals across partitions")
-    selected, _, _ = _outcomes(selection)
     confirmed, b0, b5 = _outcomes(confirmation)
     result = tree_promotion.evaluate_engineering_screen(
         entry, selected, confirmed, b0, b5, policy_digest=digest)
     report = dict(status=result.status.value, policy_digest=result.policy_digest,
                   selection_cells=len(selection), confirmation_cells=len(confirmation),
                   missing_pairs=0, uncoupled_pairs=0)
-    if b0_emg_shards is not None:
-        sel, conf = _vs_emergency(selection), _vs_emergency(confirmation)
+    if stage == "locked_confirmation":
+        report.update(_stage_report(conf, confirmed, frozen, digest),
+                      stage=stage, selection=initial)
+        if result.status == PromotionStatus.REJECTED:
+            report["failed_gates"].append("engineering_screen")
+        if report["failed_gates"]:
+            report["status"] = PromotionStatus.REJECTED.value
+    elif b0_emg_shards is not None:
         report.update(b0_emg_seal_digest=seals["B0_emg"].digest(),
                       selection_vs_b0_emg=sel, confirmation_vs_b0_emg=conf,
                       vs_b0_emg=dict(selection=sel, confirmation=conf))
@@ -470,6 +545,8 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--discover-dir", type=Path)
     mode.add_argument("--compare-aulc-dirs", type=Path, nargs="+")
+    parser.add_argument("--stage", choices=("full", "selection_only", "locked_confirmation"),
+                        default="full")
     parser.add_argument("--manifest-v2", type=Path)
     parser.add_argument("--official-xmls", type=Path, nargs=2)
     parser.add_argument("--selection-shard", type=Path, nargs="+")
@@ -479,13 +556,18 @@ def main(argv=None):
     inputs = args.manifest_v2, args.official_xmls, args.selection_shard, args.confirmation_shard
     try:
         if args.compare_aulc_dirs:
-            if any(inputs) or args.b0_emg_shard:
+            if any(inputs) or args.b0_emg_shard or args.stage != "full":
                 parser.error("screen inputs cannot be used with --compare-aulc-dirs")
             report = compare_aulc_dirs(args.compare_aulc_dirs)
+        elif args.stage == "selection_only":
+            if not all(inputs[:3]) or args.confirmation_shard:
+                parser.error("selection_only requires the manifest, both XMLs and only the selection partition")
+            report = evaluate_selection_only(args.discover_dir, *inputs[:3], b0_emg_shards=args.b0_emg_shard)
         else:
             if not all(inputs):
                 parser.error("screen requires the manifest, both XMLs and both partitions")
-            report = evaluate_screen(args.discover_dir, *inputs, b0_emg_shards=args.b0_emg_shard)
+            evaluate = evaluate_locked_confirmation if args.stage == "locked_confirmation" else evaluate_screen
+            report = evaluate(args.discover_dir, *inputs, b0_emg_shards=args.b0_emg_shard)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         parser.error(str(exc))
     print(json.dumps(loop._json(report), sort_keys=True, allow_nan=False))

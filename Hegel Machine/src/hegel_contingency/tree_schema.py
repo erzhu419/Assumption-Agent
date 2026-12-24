@@ -18,9 +18,13 @@ CUTS = {
 EMPTY_TREE = {"schema": "hegel-tree/1", "root": {"leaf": {"mode": "PASS"}}}
 _LIMIT = 16384
 # An omitted option inherits a document tag, otherwise it defaults to V1.
-# An explicit V1 option must never accept a V2 document.
 _AUTO_LIBRARY = object()
-_DV = {"v1": ("LIGHT", "FIRM", "ANY"), "v2": ("ZERO", "LIGHT", "FIRM", "ANY")}
+_DV = {
+    "v1": ("LIGHT", "FIRM", "ANY"),
+    "v2": ("ZERO", "LIGHT", "FIRM", "ANY"),
+    "v3": ("ZERO", "LIGHT", "FIRM", "ANY"),
+}
+_TAGS = {"v1": (), "v2": ("v2",), "v3": ("v2", "v3")}
 _LAT = ("ZERO", "AWAY", "ANY")
 _DURATION = ("EARLY", "FULL", "ANY")
 _GATE = ("STANDARD", "STRICT")
@@ -67,11 +71,13 @@ def _version(library_version, obj=None):
             type(library_version) is not str or library_version not in _DV):
         raise ValueError("unknown action library")
     if type(obj) is dict and "library_version" in obj:
-        if obj["library_version"] != "v2":
-            raise ValueError("only v2 trees and patches carry a library tag")
-        if library_version == "v1":
+        tag = obj["library_version"]
+        if tag not in ("v2", "v3"):
+            raise ValueError("only v2 and v3 trees and patches carry a library tag")
+        if library_version is _AUTO_LIBRARY:
+            return tag
+        if tag not in _TAGS[library_version]:
             raise ValueError("action library conflicts with document tag")
-        return "v2"
     return "v1" if library_version is _AUTO_LIBRARY else library_version
 
 
@@ -126,6 +132,15 @@ def _snapshot(obj):
 
 
 def validate_tree(obj, *, library_version=_AUTO_LIBRARY) -> dict:
+    """Standalone admission keeps its v1/v2 default. Pin v3 for its wider masks."""
+    tree, version = _validated_tree(obj, library_version)
+    if library_version is _AUTO_LIBRARY and version == "v3":
+        raise ValueError("standalone validation requires an explicit v3 library")
+    return tree
+
+
+def _validated_tree(obj, library_version):
+    """Resolve the action library on the same detached AST used for compilation."""
     tree = _snapshot(obj)
     version = _version(library_version, tree)
     tag = ("library_version",) if "library_version" in tree else ()
@@ -142,7 +157,7 @@ def validate_tree(obj, *, library_version=_AUTO_LIBRARY) -> dict:
             _fields(node, "test", "no", "yes")
             _check_test(node["test"])
             pending.extend((node["no"], node["yes"]))
-    return tree
+    return tree, version
 
 
 def validate_patch(obj, *, library_version=_AUTO_LIBRARY) -> dict:
@@ -181,8 +196,8 @@ def build_json_schema(library_version="v1") -> dict:
 
     def document(**fields):
         schema = obj(**fields)
-        if version == "v2":
-            schema["properties"]["library_version"] = enum("v2")
+        if _TAGS[version]:
+            schema["properties"]["library_version"] = enum(*_TAGS[version])
         return schema
 
     def enum(*values):

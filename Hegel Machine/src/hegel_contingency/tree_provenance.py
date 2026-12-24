@@ -7,13 +7,16 @@ from pathlib import Path
 import re
 
 from .contracts import _digest
-from .lattice import GRID_V2
+from .lattice import GRID, GRID_V2, GRID_V3
 from .receipts import canonical_digest
 from .seal import PolicySeal
-from .tree_compile import CompiledTree, GATES, GRID24, GRID28, compile_tree
+from .tree_compile import CompiledTree, GATES, GRID24, GRID28, GRID68, compile_tree
 from .tree_identity import canonical_leaf_uid
 from .tree_runtime import RouteDecision, route
 from .tree_schema import CUTS, FRONT, _version, build_json_schema
+
+
+_LIBRARIES = {"v1": (GRID24, GRID), "v2": (GRID28, GRID_V2), "v3": (GRID68, GRID_V3)}
 
 
 def compute_source_manifest(root_dir) -> dict[str, str]:
@@ -67,13 +70,13 @@ class TreeExecutionSeal:
         """Seal trusted compiler output. Supply the AST to check imported bytecode."""
         if tree is not None and compiled != compile_tree(
                 tree, offline=compiled.offline, allow_priority=compiled.allow_priority,
-                library_version=compiled.library_version):
+                library_version=compiled.library_version, upgrade_v2=compiled.library_version == "v3"):
             raise ValueError("compiler output does not match the supplied tree")
         compiled.verify_identity()
         manifest = compute_source_manifest(root_dir)
         version = compiled.library_version
         actions = build_json_schema(version)["$defs"]["LeafActionSpec"]
-        grid = GRID24 if version == "v1" else GRID28
+        grid, _ = _LIBRARIES[version]
         return cls(
             tree_sha256=compiled.tree_sha256, bytecode_sha256=compiled.bytecode_sha256,
             compiled_bytecode_digest=compiled.compiled_bytecode_digest,
@@ -160,8 +163,9 @@ class TreePathReceipt:
             if not any(masks):
                 raise ValueError("maneuver owner must be a requesting leaf")
         if selected_contract_id is not None:
+            _, contracts = _LIBRARIES[compiled.library_version]
             if not any(q.contract_id == selected_contract_id and any(m & (1 << i) for m in masks)
-                       for i, q in enumerate(GRID_V2[1:])):
+                       for i, q in enumerate(contracts[1:])):
                 raise ValueError("selected contract outside leaf mask")
         leaf = None if decision.status == "UNKNOWN" else decision.path
         uid = None if leaf is None else canonical_leaf_uid(compiled.tree_sha256, leaf)

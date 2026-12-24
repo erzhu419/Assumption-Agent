@@ -75,6 +75,25 @@ def _selected_roots(manifest, partition, exclude_roots):
     return {str(i): r for i, r in roots.items() if i not in excluded}, metadata
 
 
+def _check_ego_snapshots(run):
+    """Reject free fall before impact, retaining clocked crash dynamics."""
+    first_contact = min((event["frame"] for event in run.get("collisions", ())
+                         if type(event.get("frame")) is int and event["frame"] >= 0), default=None)
+    prev_frame = prev_z = None
+    for index, snapshot in enumerate(run.get("snapshots", ())):
+        frame = snapshot.get("frame", index)
+        if first_contact is not None and "frame" in snapshot and frame >= first_contact:
+            continue
+        for actor in snapshot["actors"]:
+            if actor["actor_id"] != run["actors"]["ego"]:
+                continue
+            z = actor.get("z")
+            if (actor.get("vz", 0.) < -5.
+                    or prev_z is not None and z is not None and frame == prev_frame + 1 and prev_z - z > 2.):
+                raise ValueError("ego floor-drop free-fall detected")
+            prev_frame, prev_z = frame, z
+
+
 def _load_groups(manifest, partition, groups, allow_sealed_replication, roots):
     panels, policies, stack, drift = defaultdict(dict), {}, None, []
 
@@ -87,6 +106,7 @@ def _load_groups(manifest, partition, groups, allow_sealed_replication, roots):
                 or encode_msg(row["root"]) != encode_msg(root)):
             raise ValueError("failed or unexpected criticality episode or root")
         run, seal, metrics = row["run"], row["seal"], row["metrics"]
+        _check_ego_snapshots(run)
         speed = root["criticality_profile"]["ego_speed_mps"]
         if (not isinstance(seal["sources"], dict) or not seal["sources"]
                 or run["source_manifest_digest"] != manifest["sha256"]

@@ -22,6 +22,11 @@ import subprocess
 SCHEMA_VERSION = "hc-ipc/1"
 _EGO = ("speed_mps", "accel_mps2", "yaw_rad", "lateral_offset_m", "speed_limit_mps",
         "curvature_inv_m", "red_light_stop_dist_m")
+_EGO_OPTIONAL = (
+    "lane_width_m", "left_boundary_m", "right_boundary_m", "relative_heading_rad",
+    "ego_half_length_m", "ego_half_width_m", "ego_box_offset_x_m", "ego_box_offset_y_m",
+    "ego_box_yaw_rad", "geometry_source", "geometry_valid",
+)
 _TRACKS = ("visible_front_tracks", "visible_rear_tracks", "visible_side_tracks")
 _LISTS = _TRACKS + ("packets", "route_waypoints_local", "front_cues")
 
@@ -97,12 +102,29 @@ def validate_step(step, *, last_ns=-1, seen=()):
     if type(decision) is not int or decision <= last_ns:
         raise ValueError("expected increasing nonnegative integer decision time")
     ego = step["ego"]
-    _fields(ego, _EGO)
+    _fields(ego, _EGO, _EGO_OPTIONAL)
     for key, value in ego.items():
         if key == "red_light_stop_dist_m" and value is None:
             continue
+        if key == "geometry_source":
+            if value not in ("map", "perception"):
+                raise ValueError("invalid lane geometry source")
+            continue
+        if key == "geometry_valid":
+            if type(value) is not bool:
+                raise ValueError("expected boolean geometry_valid")
+            continue
         if _number(value) < 0 and key in ("speed_mps", "speed_limit_mps", "red_light_stop_dist_m"):
             raise ValueError("negative ego speed or distance")
+        if key in ("lane_width_m", "ego_half_length_m", "ego_half_width_m") and value <= 0:
+            raise ValueError("expected positive " + key)
+    if "left_boundary_m" in ego and "right_boundary_m" in ego:
+        left, right = ego["left_boundary_m"], ego["right_boundary_m"]
+        if not left < 0. < right:
+            raise ValueError("lane boundaries must straddle the centreline")
+        if "lane_width_m" in ego and not math.isclose(
+                right - left, ego["lane_width_m"], rel_tol=0., abs_tol=1e-3):
+            raise ValueError("lane width does not match boundaries")
     for channel in _TRACKS:
         for track in step[channel]:
             _fields(track, ("gap_m", "speed_mps"), ("kind", "lateral_m"))

@@ -6,13 +6,16 @@ from typing import Tuple
 
 from .canonical import canonical_digest
 from .tree_schema import (
-    FRONT, _AUTO_LIBRARY, _check_action, _version, tree_digest, validate_patch, validate_tree,
+    FRONT, _AUTO_LIBRARY, _check_action, _validated_tree, _version, tree_digest, validate_patch,
 )
 
 
 GRID24 = tuple((dv, y, d) for dv in (500, 1000, 2000, 3000)
                for y in (-400, 0, 400) for d in ("EARLY", "FULL"))
 GRID28 = GRID24 + tuple((0, y, d) for y in (-400, 400) for d in ("EARLY", "FULL"))
+GRID68 = GRID28 + tuple((dv, y, d) for dv in (0, 500, 1000, 2000, 3000)
+                        for y in (-250, -150, 150, 250) for d in ("EARLY", "FULL"))
+_GRIDS = {"v1": GRID24, "v2": GRID28, "v3": GRID68}
 GATES = {"STANDARD": (500, 500), "STRICT": (1000, 1000)}
 PASS = (0, 0, 0, 0, 0)
 
@@ -23,9 +26,8 @@ def action_masks(action, *, library_version="v1") -> Tuple[int, int, int, int, i
     _check_action(action, version)
     if action["mode"] == "PASS":
         return PASS
-    grid = GRID24 if version == "v1" else GRID28
     masks = [0, 0, 0]
-    for i, (speed, shift, duration) in enumerate(grid):
+    for i, (speed, shift, duration) in enumerate(_GRIDS[version]):
         band = "ZERO" if speed == 0 else "LIGHT" if speed <= 1000 else "FIRM"
         if action["dv"] not in ("ANY", band) or action["duration"] not in ("ANY", duration):
             continue
@@ -65,11 +67,13 @@ class CompiledTree:
 
 
 def compile_tree(tree, *, offline=False, allow_priority=True,
-                 library_version=_AUTO_LIBRARY) -> CompiledTree:
-    if type(offline) is not bool or type(allow_priority) is not bool:
+                 library_version=_AUTO_LIBRARY, upgrade_v2=False) -> CompiledTree:
+    """Inherit a tree's tag. Widening a pinned v2 tree to v3 requires upgrade_v2=True."""
+    if any(type(flag) is not bool for flag in (offline, allow_priority, upgrade_v2)):
         raise ValueError("expected Boolean compiler options")
-    tree = validate_tree(tree, library_version=library_version)
-    version = _version(library_version, tree)
+    tree, version = _validated_tree(tree, library_version)
+    if tree.get("library_version") == "v2" and version == "v3" and not upgrade_v2:
+        raise ValueError("compiling a v2 document for v3 requires upgrade_v2=True")
     max_depth, max_leaves = (2, 3) if offline else (3, 6)
     code = []
     paths = []
@@ -103,27 +107,27 @@ def compile_tree(tree, *, offline=False, allow_priority=True,
 
 
 def compiled_bytecode_digest(tree, *, offline=False, allow_priority=True,
-                             library_version=_AUTO_LIBRARY) -> str:
+                             library_version=_AUTO_LIBRARY, upgrade_v2=False) -> str:
     """Bind the AST, resolved action library and code. Untagged trees default to V1."""
     return compile_tree(tree, offline=offline, allow_priority=allow_priority,
-                        library_version=library_version).compiled_bytecode_digest
+                        library_version=library_version, upgrade_v2=upgrade_v2).compiled_bytecode_digest
 
 
 def apply_patch(tree, patch, *, allowed_evidence, offline=False, allow_priority=True,
-                library_version=_AUTO_LIBRARY) -> dict:
+                library_version=_AUTO_LIBRARY, upgrade_v2=False) -> dict:
     """Validate the parent and the full edited tree before returning a detached AST."""
-    new = validate_tree(tree, library_version=library_version)
+    new, _ = _validated_tree(tree, library_version)
     parent = compile_tree(new, offline=offline, allow_priority=allow_priority,
-                          library_version=library_version)
-    # A tagged patch can opt into V2 only when the caller has not pinned V1.
-    option = "v2" if parent.library_version == "v2" else library_version
+                          library_version=library_version, upgrade_v2=upgrade_v2)
+    # A tagged patch can select a library only for an unpinned v1 parent.
+    option = parent.library_version if parent.library_version != "v1" else library_version
     patch = validate_patch(patch, library_version=option)
     if patch["parent"] != parent.tree_sha256:
         raise ValueError("stale tree")
     if isinstance(allowed_evidence, str) or patch["evidence"] not in allowed_evidence:
         raise ValueError("unregistered evidence")
     version = _version(option, patch)
-    if version == "v2":
+    if version != "v1":
         new["library_version"] = version
     node = new["root"]
     for bit in patch["target"]:
@@ -144,7 +148,7 @@ def apply_patch(tree, patch, *, allowed_evidence, offline=False, allow_priority=
     result = compile_tree(new, offline=offline, allow_priority=allow_priority, library_version=version)
     if parent.library_version != version:
         # A tagged proposal cannot silently widen an unrelated V1 ANY leaf.
-        # A caller deliberately upgrading the entire bank compiles the parent as V2.
+        # A deliberate bank upgrade compiles the parent with the new library.
         masks = {row[1]: row[2] for row in result.bytecode if row[0] == "L"}
         for row in parent.bytecode:
             if row[0] == "L" and row[1] != patch["target"] and masks[row[1]] != row[2]:

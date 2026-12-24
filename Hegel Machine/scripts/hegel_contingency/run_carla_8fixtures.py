@@ -38,6 +38,10 @@ def check(condition, message):
         raise AssertionError(message)
 
 
+class ActorFloorDrop(AssertionError):
+    """An actor failed to settle on the streamed road surface."""
+
+
 def xyz(vector):
     return vector.x, vector.y, vector.z
 
@@ -383,8 +387,9 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
 class Episode:
     min_speed_limit_mps = 0.0
 
-    def __init__(self, harness, run):
+    def __init__(self, harness, run, include_lane_geometry: bool = False):
         self.api, self.world, self.run = harness.api, harness.world, run
+        self.include_lane_geometry = include_lane_geometry
         self.client = getattr(harness, "client", None)
         self.path, self.sign = harness.path, harness.sign
         self.ego_spawn_transform = getattr(harness, "ego_spawn_transform", None)
@@ -412,6 +417,9 @@ class Episode:
     def spawn(self, role, model, x, y=0.):
         if role == "ego" and self.ego_spawn_transform is not None:
             transform = self.ego_spawn_transform
+            z = getattr(transform.location, "z", None)
+            if isinstance(z, (int, float)):
+                self.spawn_road_z[role] = z - .25
         else:
             # Original fixture placement on the nominal 5 m lane samples.
             pos = 9. + x / 5.
@@ -490,6 +498,15 @@ class Episode:
     def settle(self, initial_speed=0., rear_speed=None):
         for _ in range(24):
             self.tick()
+        for role, actor in self.actors.items():
+            if (role not in self.spawn_road_z or not callable(getattr(actor, "get_location", None))
+                    or not callable(getattr(actor, "get_velocity", None))):
+                continue
+            z = getattr(actor.get_location(), "z", None)
+            vz = getattr(actor.get_velocity(), "z", None)
+            if (isinstance(z, (int, float)) and isinstance(vz, (int, float))
+                    and not (z - self.spawn_road_z[role] >= -1. and abs(vz) <= 2.)):
+                raise ActorFloorDrop("actor floor-drop during settle: " + role)
         check(speed(self.ego) < .05, "ego failed to settle")
         if initial_speed:
             moving = [a for role, a in self.actors.items() if role in ("ego", "rear")]
@@ -617,6 +634,16 @@ class Episode:
                      lateral_offset_m=project(near.transform, tf.location)[1],
                      speed_limit_mps=max(self.min_speed_limit_mps, (limit if limit > 0 else 50.) / 3.6),
                      curvature_inv_m=bend, red_light_stop_dist_m=stop)
+        if getattr(self, "include_lane_geometry", False):
+            lane_width = float(near.lane_width)
+            box = ego.bounding_box
+            state.update(
+                lane_width_m=lane_width, left_boundary_m=-.5 * lane_width, right_boundary_m=.5 * lane_width,
+                relative_heading_rad=math.radians(angle_delta(tf.rotation.yaw, near.transform.rotation.yaw)),
+                ego_half_length_m=float(box.extent.x), ego_half_width_m=float(box.extent.y),
+                ego_box_offset_x_m=float(box.location.x), ego_box_offset_y_m=float(box.location.y),
+                ego_box_yaw_rad=math.radians(float(box.rotation.yaw)), geometry_source="map",
+                geometry_valid=bool(lane_width > 0 and box.extent.x > 0 and box.extent.y > 0))
         candidates, visible = [], set()
         for actor in self.actors.values():
             if actor is ego:

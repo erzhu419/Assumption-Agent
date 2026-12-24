@@ -175,7 +175,7 @@ def _fit_support(tree, samples, towns, library_version):
 def _support_ok(tree, support, version):
     # A PASS-only leaf never needs authority to actuate.
     return all(support["leaves"][row[1]]["status"] == "ACTIVE_ELIGIBLE"
-               for row in compile_tree(tree, library_version=version).bytecode
+               for row in compile_tree(tree, library_version=version, upgrade_v2=version == "v3").bytecode
                if row[0] == "L" and any(row[2][:3]))
 
 

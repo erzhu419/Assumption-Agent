@@ -28,7 +28,7 @@ import argparse
 import copy
 from collections import deque
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 import gzip
 import hashlib
 from itertools import product
@@ -113,6 +113,20 @@ def policy_seal(arm, config):
         if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit.lower()):
             raise RuntimeError("missing git checkout or valid 40-hex HEGEL_CODE_COMMIT/.code_commit")
     return dict(code_commit=commit, settings=settings, sources=sources)
+
+
+def _verify_prior_digest(args, seals):
+    """Pin every model-using arm before connecting to CARLA."""
+    required = getattr(args, "require_prior_digest", None)
+    if required is None:
+        return
+    if not args.prior_model_json:
+        raise ValueError("--require-prior-digest requires --prior-model-json")
+    if not isinstance(required, str) or not re.fullmatch("[0-9a-f]{64}", required):
+        raise ValueError("--require-prior-digest must be a SHA-256 hex digest")
+    priors = [seal["settings"].get("prior_sha256") for arm, seal in seals.items() if arm in PRIOR_ARMS]
+    if not priors or any(digest != required for digest in priors):
+        raise ValueError("prior digest mismatch with --require-prior-digest")
 
 
 def iter_jsonl(path):
@@ -1028,6 +1042,11 @@ def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_
     return roots
 
 
+def _continuation_vocabulary(version):
+    # V3 refines the lattice while retaining every V2 leaf action.
+    return "v2" if version == "v3" else version
+
+
 class _TreeRouter:
     """Worker-side routing only. Leave trigger, actuator and ownership checks intact."""
 
@@ -1046,7 +1065,7 @@ class _TreeRouter:
                 raise ValueError("invalid continuation anchor")
             if continuation_leaf_path is not None and continuation_leaf_path not in executor.tree.compiled.leaf_paths:
                 raise ValueError("unknown continuation leaf")
-            action = bank.continuation_action(policy, executor.library_version)
+            action = bank.continuation_action(policy, _continuation_vocabulary(executor.library_version))
             self.branch = tree_compile.compile_tree(
                 dict(schema="hegel-tree/1", root=dict(leaf=action)), library_version=executor.library_version)
         if support is not None:
@@ -1206,9 +1225,9 @@ class _Episode(fixtures.Episode):
 
     min_speed_limit_mps = base_speed_limit_mps = fixtures.F08_EGO_SPEED
 
-    def __init__(self, harness, run):
+    def __init__(self, harness, run, include_lane_geometry=False):
         self.min_speed_limit_mps = self.base_speed_limit_mps = _root_physics(run)["ego_speed_mps"]
-        super().__init__(harness, run)
+        super().__init__(harness, run, include_lane_geometry=include_lane_geometry)
         self.worker_pool = getattr(harness, "worker_pool", None)
         self.worker_healthy = False
 
@@ -1466,8 +1485,12 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
         manager = client.get_trafficmanager(args.tm_port)
         manager.set_synchronous_mode(True)
         manager.set_random_device_seed(run["seed"])
-        cls = _BranchEpisode if "continuation_policy" in run.get("config", {}) else _Episode
-        e = cls(harness, run)
+        config = run.get("config", {})
+        cls = _BranchEpisode if "continuation_policy" in config else _Episode
+        include_lane_geometry = bool(vars(args).get("include_lane_geometry")
+                                     or config.get("lane_verifier_version") == "actual_v1"
+                                     or config.get("library_version") == "v3")
+        e = cls(harness, run, include_lane_geometry=include_lane_geometry)
         try:
             e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
@@ -1534,6 +1557,8 @@ def _setup(e, root, tight):
         targets.append((rear, phys["rear_speed_mps"]))
     try:
         e.settle()
+    except fixtures.ActorFloorDrop as exc:
+        raise _PhysXT0Mismatch(str(exc)) from exc
     except AssertionError:
         _check_settle_floor(e)
         raise
@@ -1678,6 +1703,41 @@ def _corridor_observation(episode):
     return step, visible
 
 
+def _check_ego_floor_integrity(ego_z, road_z, ego_vz, tick):
+    if ego_z - road_z < -1.5 or ego_vz < -5.:
+        raise _PhysXT0Mismatch(
+            f"ego floor-drop at tick {tick}: z={ego_z}, road_z={road_z}, vz={ego_vz}")
+
+
+def _check_ego_floor(e, tick):
+    """Use local road height throughout the approach, including the final applied tick."""
+    if (e.run.get("collisions") or not callable(getattr(e.ego, "get_velocity", None))
+            or not callable(getattr(e.ego, "get_transform", None)) or not getattr(e, "path", None)):
+        return
+    location = getattr(e.ego.get_transform(), "location", None)
+    z, vz = getattr(location, "z", None), getattr(e.ego.get_velocity(), "z", None)
+    if not isinstance(z, (int, float)) or not isinstance(vz, (int, float)):
+        return
+    near = e.path[0] if len(e.path) == 1 else min(
+        e.path, key=lambda wp: location.distance(wp.transform.location))
+    road_z = getattr(near.transform.location, "z", None)
+    if not isinstance(road_z, (int, float)):
+        return
+    try:
+        _check_ego_floor_integrity(z, road_z, vz, tick)
+    except _PhysXT0Mismatch:
+        # Live episodes normally copy the asynchronous collision log only
+        # at close. Check pending impacts before classifying a drop.
+        log = getattr(e, "log", None)
+        if log is None:
+            raise
+        if not log.snapshot():
+            log.drain()
+        e.run["collisions"] = log.snapshot()
+        if not e.run["collisions"]:
+            raise
+
+
 def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None, expected_t0_obs=None):
     if follower_cohort is None:
         follower_cohort = e.run.get("follower_cohort", "irreversible_legacy")
@@ -1700,6 +1760,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     responsive = _GapFollower(delay, rear_speed) if delay is not None and not legacy else None
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
+    _check_ego_floor(e, 0)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
                "lead_hard_brake": .75, "occ_cross_emerg": 1.85}[m]
     timeline = e.run["timeline"] = dict(launch_frame=None, first_los_frame=None,
@@ -1788,6 +1849,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                 rear_target, cruising = rear_speed, True
             targets.append((e.actors["rear"], rear_target))
         receipt = e.drive(step, target_velocities=targets)
+        _check_ego_floor(e, i + 1)
         accelerations.append(step["ego"]["accel_mps2"])
         if receipt["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
             timeline["ego_brake_frame"] = e.frame - 1
@@ -1943,25 +2005,79 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
 SIDECARS = ("episode_manifest.jsonl", "decision_sidecar.jsonl", "outcome_sidecar.jsonl")
 
 
+def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history):
+    """Reconstruct an extended library from the same packets and recorded prior as the worker."""
+    from hegel_contingency import contingency_arms as arms
+    from hegel_contingency.lattice import BASE, DELAYS
+
+    scene = arms.observation_to_scene_geometry(
+        obs, executor.config, previous=previous, follower_tail=executor.follower_tail,
+        rear_mode=executor.rear_mode, lane_verifier_version=executor.lane_verifier_version)
+    if scene is None:
+        result = dict(diagnostic_scope="no_locus", mask=[], j_base=None, j_imm=None,
+                      j_000=None, j_025=None, j_050=None)
+        if anchor:
+            result["full_bank"] = dict(diagnostic_scope="no_locus", evaluations=[],
+                                       pools={str(d): {} for d in DELAYS})
+        return result
+    if scene.rear and executor.rear_mode == "candidate_conditioned":
+        scene = replace(scene, rear=replace(scene.rear, prior_history=prior_history))
+    library = executor._verified_library(obs, scene)
+    prior = receipt["front_prior_score"]
+    pools, base = library.weighted_pools(prior)
+    now = pools[0.]
+    immediate = [now[r.policy_id] for r in library.evaluations
+                 if r.delay_s == 0. and r.contract_id != BASE and r.policy_id in now]
+    reference = (executor.arm in ("B0", "B0_emg")
+                 or executor.policy in arms._HEURISTIC and not executor.action_consistent)
+    scope = "reference_grid" if reference else "lattice_replay"
+    best = {d: max(u for _, u in pool.values()) for d, pool in pools.items()}
+    result = dict(diagnostic_scope=scope, mask=[q for q, _ in immediate], j_base=base,
+                  j_imm=max((u for _, u in immediate), default=None),
+                  j_000=best[0.], j_025=best[.25], j_050=best[.5])
+    if anchor:
+        evaluations = []
+        for row in library.evaluations:
+            item = {k: telemetry._finite_row_value(v) for k, v in row._asdict().items()}
+            item.update(status=row.status.value, admitted_delays_s=[d for d in DELAYS if row.policy_id in pools[d]])
+            evaluations.append(item)
+        result["full_bank"] = dict(diagnostic_scope=scope, complete=library.complete, weighted=True,
+                                   front_prior_score=prior, evaluations=evaluations,
+                                   pools={str(d): {k: u for k, (_, u) in pool.items()} for d, pool in pools.items()})
+    return result
+
+
 def _bank_diagnostics(request):
-    from hegel_contingency.contingency_arms import _record_rear_sample
+    from hegel_contingency.contingency_arms import UnifiedContingencyExecutor, _record_rear_sample
     from hegel_contingency.track_s import DT, TrackSConfig, TrackSObservation
 
     config = request["config"]
+    executor = None
+    if config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1":
+        # The legacy telemetry adapter only knows v1/v2. Replay the physical
+        # options alone, without reopening any model, tree or support files.
+        keys = ("arm", "library_version", "lane_verifier_version", "follower_tail", "rear_mode",
+                "monitor_version", "conditional_recovery", "action_consistent", "clean_projection",
+                "require_full_history")
+        keys += tuple(f.name for f in fields(TrackSConfig))
+        executor = UnifiedContingencyExecutor.from_reset_config({k: config[k] for k in keys if k in config})
     max_delay = config.get("follower_delay_s", TrackSConfig().follower_delay_s) + .3
     history = deque(maxlen=round(max_delay / DT))
-    previous = None
+    previous = previous_obs = None
     for entry in request["ticks"]:
         step = entry["observation"]
         # Include non-anchor ticks in the same fresh rear history as the worker.
-        prior = _record_rear_sample(history, TrackSObservation.from_step(step),
-                                    previous["decision_ns"] if previous else None)
-        if entry["replay"]:
+        last_ns = previous_obs.decision_ns if previous_obs else None
+        obs = TrackSObservation.from_step(step, last_ns=last_ns if executor and previous_obs else -1)
+        prior = _record_rear_sample(history, obs, last_ns)
+        if entry["replay"] and executor is not None:
+            yield _geometry_bank(executor, obs, previous_obs, entry["receipt"], entry["anchor"], prior)
+        elif entry["replay"]:
             yield telemetry.bank_diagnostics(step, previous, entry["receipt"], config=config,
                                              is_anchor=entry["anchor"], prior_history=prior)
         else:
             yield {}
-        previous = step
+        previous, previous_obs = step, obs
 
 
 def _decision_records(manifest, run, baseline, worker_python):
@@ -2031,15 +2147,20 @@ def _policy_config(args, arm):
     # Omit default options on old arms so v1 workers still accept the reset.
     if arm in V4_ARMS or version != "v1":
         config["library_version"] = version
-    if arm != "B0":
+    verifier = getattr(args, "lane_verifier_version", None)
+    if not getattr(args, "lane_verifier_version_explicit", verifier is not None):
+        verifier = "actual_v1" if version == "v3" else "legacy"
+    if version == "v3" or verifier != "legacy":
+        config["lane_verifier_version"] = verifier
+    if arm != "B0" or version == "v3":
         monitor = getattr(args, "monitor_version", None)
         if monitor is None:
             v4 = version == "v2" and arm in ("HEGEL_TREE", "B0_emg", "B5", "G6", "Bforward")
-            monitor = "predictive_v1" if v4 else "legacy_v0"
+            monitor = "predictive_v1" if version == "v3" or v4 else "legacy_v0"
         recovery = getattr(args, "conditional_recovery", None)
         if recovery is None:
-            recovery = monitor == "predictive_v1"
-        if arm in V4_ARMS or version == "v2" or monitor != "legacy_v0" or recovery:
+            recovery = version == "v3" or monitor == "predictive_v1"
+        if arm in V4_ARMS or version != "v1" or monitor != "legacy_v0" or recovery:
             config.update(monitor_version=monitor, conditional_recovery=recovery)
     for key, default in (("rear_mode", "hard_stop_legacy"), ("clean_projection", False)):
         value = getattr(args, key)
@@ -2052,6 +2173,8 @@ def _policy_config(args, arm):
     if arm == "HEGEL_TREE":
         config.update(action_consistent=True, rear_mode="candidate_conditioned",
                       clean_projection=True, require_full_history=True)
+        if getattr(args, "allow_learned_residual", False):
+            config["allow_learned_residual"] = True
         if getattr(args, "discover_prior_probe", False):
             if args.partition != "discover":
                 raise ValueError("discover_prior_probe is forbidden outside discover partition")
@@ -2085,6 +2208,11 @@ def _new_run(args, root, name, regime, config, versions, source_manifest_digest)
                tm_port=args.tm_port, follower_control="scripted_target_velocity")
 
 
+def _discarded_retry_attempt(retries, exc, run):
+    return dict(attempt=retries, reason=str(exc), ticks=len(run.get("decisions", ())),
+                collisions=len(run.get("collisions", ())))
+
+
 def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, versions,
                            manifest_digest, config, transparent_cache):
     """Accept the first exact repeat across at most three independent wheel settles."""
@@ -2097,6 +2225,8 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                 _setup(e, root, regime in REAR_DELAYS)
                 step, _ = _corridor_observation(e)
         except _PhysXT0Mismatch:
+            if run.get("collisions"):
+                raise
             continue
         observation = encode_msg(step)
         if observation in seen:
@@ -2237,9 +2367,11 @@ def _run_continuations(args):
             raise ValueError("requested wait_mode disagrees with incumbent")
     args.wait_mode = incumbent_wait
     config = _policy_config(args, "HEGEL_TREE")
-    settings = policy_seal("HEGEL_TREE", config)["settings"]
+    seal = policy_seal("HEGEL_TREE", config)
+    _verify_prior_digest(args, {"HEGEL_TREE": seal})
+    settings = seal["settings"]
     version = config["library_version"]
-    policies = bank.continuation_policies(version)
+    policies = bank.continuation_policies(_continuation_vocabulary(version))
     jobs = {}
     for request in requests:
         rid, tick = request["root_id"], request["anchor_tick"]
@@ -2279,6 +2411,7 @@ def _run_continuations(args):
             for policy in selected:
                 branch_config = dict(config, continuation_policy=policy, continuation_anchor=tick,
                                      continuation_leaf_path=target)
+                discarded_attempts = []
                 for retries in range(MAX_T0_RETRIES):
                     run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
                                    versions, manifest["sha256"])
@@ -2289,9 +2422,10 @@ def _run_continuations(args):
                             metrics = _rollout(episode, root, regime, timing, expected_t0_obs=expected_t0)
                             rear_samples = getattr(episode, "_rear_samples", ())
                         break
-                    except _PhysXT0Mismatch:
-                        if retries + 1 == MAX_T0_RETRIES:
+                    except _PhysXT0Mismatch as exc:
+                        if run.get("collisions") or retries + 1 == MAX_T0_RETRIES:
                             raise
+                        discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, settings)
                 branch = run["decisions"]
@@ -2317,6 +2451,8 @@ def _run_continuations(args):
                            versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort,
                            physx_t0_retries=run["physx_t0_retries"],
                            **_continuation_telemetry(branch, tick, target, outcome, policy))
+                if discarded_attempts:
+                    row["discarded_retry_attempts"] = discarded_attempts
                 _append_jsonl_row(stream, row, output.suffix == ".gz")
 
 
@@ -2334,19 +2470,24 @@ def _load_arm_batch(args):
     if data.get("schema") != "arm-batch/1" or not isinstance(data.get("entries"), list) or not data["entries"]:
         raise ValueError("expected non-empty arm-batch/1 entries")
     path_fields = {"tree_json", "leaf_support_json", "prior_model_json", "telemetry_dir", "out_jsonl"}
-    choices = dict(library_version=("v1", "v2"), monitor_version=("legacy_v0", "predictive_v1"),
+    choices = dict(library_version=("v1", "v2", "v3"), monitor_version=("legacy_v0", "predictive_v1"),
+                   lane_verifier_version=("legacy", "actual_v1"),
                    wait_mode=WAIT_MODES, rear_mode=("hard_stop_legacy", "candidate_conditioned"))
-    switches = {"conditional_recovery", "action_consistent", "clean_projection", "discover_prior_probe"}
-    allowed = path_fields.union(switches, choices, {"label", "arm"})
+    switches = {"conditional_recovery", "action_consistent", "clean_projection", "discover_prior_probe",
+                "include_lane_geometry", "allow_learned_residual"}
+    allowed = path_fields.union(switches, choices, {"label", "arm", "require_prior_digest"})
     inputs = set(_input_paths(args))
     inputs.update(p.resolve() for p in (args.xodr_root, args.manifest_v2, args.roots_cache) if p)
     outputs = [args.summary_json.resolve()] if args.summary_json else []
     labels, shards = set(), []
+    cli_digest = getattr(args, "require_prior_digest", None)
     for row in data["entries"]:
         if (not isinstance(row, dict) or set(row) - allowed or row.get("arm") not in MATRIX_ARMS
                 or not isinstance(row.get("label"), str) or not row["label"].strip()
                 or row["label"] in labels or not row.get("out_jsonl")):
             raise ValueError("invalid arm batch entry or duplicate label")
+        if cli_digest is not None and row.get("require_prior_digest") not in (None, cli_digest):
+            raise ValueError("conflicting require_prior_digest between CLI and arm-batch entry")
         labels.add(row["label"])
         entry = copy.copy(args)
         for name, value in row.items():
@@ -2363,6 +2504,8 @@ def _load_arm_batch(args):
             setattr(entry, name, value)
         if row.get("wait_mode") is not None:
             entry.wait_mode_explicit = True
+        if row.get("lane_verifier_version") is not None:
+            entry.lane_verifier_version_explicit = True
         if entry.discover_prior_probe and entry.partition != "discover":
             raise ValueError("discover_prior_probe is forbidden outside discover partition")
         inputs.update(p.resolve() for p in (entry.tree_json, entry.leaf_support_json, entry.prior_model_json) if p)
@@ -2407,6 +2550,7 @@ def _collect_matrix(args, shards, *, batch=False):
     for index, (entry, arms) in enumerate(shards):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
         seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
+        _verify_prior_digest(entry, seals)
         done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
                                     cohort=args.follower_cohort, t0_ref=t0_ref)
         if batch and any(key[3] not in seals for key in done):
@@ -2469,6 +2613,7 @@ def _collect_matrix(args, shards, *, batch=False):
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
             run_args = (entry, root, name, regime, plan.config, versions, source_manifest_digest)
             run = _new_run(*run_args)
+            discarded_attempts = []
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
                        root=root, run=run, seal=plan.seal, safe=False, status="FAIL")
             try:
@@ -2493,9 +2638,11 @@ def _collect_matrix(args, shards, *, batch=False):
                             rear_samples = getattr(episode, "_rear_samples", ())
                             row["metrics"] = metrics
                         break
-                    except _PhysXT0Mismatch:
-                        if retries + 1 == MAX_T0_RETRIES:
+                    except _PhysXT0Mismatch as exc:
+                        # A late sensor callback during close must preserve the failed row.
+                        if run.get("collisions") or retries + 1 == MAX_T0_RETRIES:
                             raise
+                        discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                         run = row["run"] = _new_run(*run_args)
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
                 safe = _adjudicate(run, metrics, plan.seal["settings"])
@@ -2506,6 +2653,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
                 raise
             finally:
+                if discarded_attempts:
+                    run["discarded_retry_attempts"] = discarded_attempts
                 attempt = telemetry.build_episode_manifest(row)
                 row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
                 _append_jsonl_row(streams[entry.out_jsonl], row, entry.out_jsonl.suffix == ".gz")
@@ -2549,10 +2698,14 @@ def main(argv=None):
     parser.add_argument("--discover-prior-probe", action="store_true")
     parser.add_argument("--continuation-request-json", type=Path)
     parser.add_argument("--continuation-out-jsonl", type=Path)
-    parser.add_argument("--library-version", choices=("v1", "v2"),
+    parser.add_argument("--library-version", choices=("v1", "v2", "v3"),
                         help="pin the action library (default: inherit tree tag, otherwise v1)")
+    parser.add_argument("--include-lane-geometry", action="store_true",
+                        help="include map and box geometry on every arm for coupled comparisons with v3")
+    parser.add_argument("--lane-verifier-version", choices=("legacy", "actual_v1"),
+                        help="default to legacy for v1/v2 and actual_v1 for v3")
     parser.add_argument("--monitor-version", choices=("legacy_v0", "predictive_v1"),
-                        help="use predictive_v1 by default for V2 tree and comparator runs")
+                        help="use predictive_v1 by default for v3 and for v2 tree and comparator runs")
     parser.add_argument("--wait-mode", choices=WAIT_MODES, default="full_wait", action=_WaitModeAction)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")
@@ -2571,12 +2724,19 @@ def main(argv=None):
     parser.add_argument("--regimes")
     parser.add_argument("--timing-twins", nargs="?", const="exogenous,native")
     parser.add_argument("--prior-model-json", type=Path)
+    parser.add_argument("--allow-learned-residual", action="store_true",
+                        help="enable the learned residual ablation for HEGEL_TREE")
+    parser.add_argument("--require-prior-digest", metavar="SHA256",
+                        help="require this SHA-256 digest of --prior-model-json before any rollout")
     parser.add_argument("--out-jsonl", type=Path)
     parser.add_argument("--summary-json", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--aggregate-only", action="store_true")
     parser.add_argument("--in-jsonl", nargs="+", type=Path)
     args = parser.parse_args(argv)
+    args.lane_verifier_version_explicit = args.lane_verifier_version is not None
+    if not args.lane_verifier_version_explicit:
+        args.lane_verifier_version = "legacy"
     if args.partition in criticality.PARTITIONS:
         criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
         if not args.manifest_criticality_v1:
