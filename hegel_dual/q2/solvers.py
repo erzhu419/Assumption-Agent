@@ -3,26 +3,27 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict, deque
-from dataclasses import dataclass, fields
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass, fields, replace
 from fractions import Fraction
+from itertools import combinations, product
 from math import comb, prod
 
 from hegel_dual.controls.flat_exact import FlatState, flat_select_action
-from hegel_dual.core.schema import ActionTuple, CoreState, ObservationRecord, VisibleFeatures
+from hegel_dual.core.schema import (
+    ActionTuple, CoreState, EvidenceStatus, ObservationRecord, TraceEvent, VisibleFeatures,
+)
 from hegel_dual.policy.policies import P000
 
-from . import generator, metering, spec
+from . import generator, metering, spec, verifiers
 from .metering import (
-    COLD_CLIENT_CAP, MATCHED_PANEL_CAP, MATCHED_PREFIX_CAP, PROOF_SYMBOL_CAP,
+    COLD_CLIENT_CAP, MATCHED_PANEL_CAP, PROOF_SYMBOL_CAP,
     CoreEpisodeGuard, FitTransitionTracker, MeteredLedger, ProofSymbolCapExceededError,
     SurroundingBudgetExceededError, reconstruct_and_verify_invoice, monitored,
 )
-from .spec import MCFGInstance, MFSMInstance
+from .spec import MCFGInstance, MFSMInstance, PaidProbeReceipt
 from .verifiers import (
-    reconstruct_mcfg_cnf, verify_mcfg_assignment, verify_mcfg_quotient_transport,
-    verify_mfsm_invariant, verify_mfsm_simulation_transport, verify_mfsm_trace,
-    verify_positive_rup_lrat, verify_enlargement_o1_o5,
+    verify_enlargement_o1_o5, verify_mfsm_trace, verify_positive_rup_lrat,
 )
 
 
@@ -48,7 +49,7 @@ class _Refused(Exception):
 
 def _terminal_ledger(ledger):
     if ledger.cap_units > COLD_CLIENT_CAP or ledger.cap_symbols > PROOF_SYMBOL_CAP:
-        return MeteredLedger(parent=ledger)
+        return type(ledger)(parent=ledger)
     return ledger
 
 
@@ -148,61 +149,34 @@ def solve_mfsm_direct_bfs(instance: MFSMInstance, ledger: MeteredLedger, *,
 
 
 def _translation(instance, ledger):
-    # Each generated clause and each generated literal, including duplicates
-    # before the frozen canonicalizer coalesces equal clauses.
-    count = (sum(1 + d + 3 * comb(d, 2) for d in instance.option_domains)
-             + 2 * len(instance.request_pins)
-             + sum((1 + len(t.scope)) * len(t.forbidden_tuples) for t in instance.hard_tables))
-    ledger.charge("cnf", "translation_op", count)
-    ledger.charge("variables", "index_op", sum(instance.option_domains))
+    """The encoder validates the typed input and inverts each indicator as it emits it."""
+    return verifiers.reconstruct_mcfg_cnf(instance, charge=ledger.charge)
 
 
-def _bill_replay(widths, steps, ledger, *, supplied):
-    """Price the original base and each positive-hint pass separately.
-
-    _valid_clause traverses every literal twice (bounds and distinct IDs).
-    Issued symbols are charged once, irrespective of later replay count.
-    """
-    lengths = [0, *widths]
-    ledger.charge("clause widths", "index_op", len(lengths) - 1)
-    ledger.charge("base validation", "literal_inspect", 2 * sum(lengths))
-    ledger.charge("base install", "index_op", len(lengths) - 1)
-    if type(steps) is not tuple:
-        raise _Refused("STEP")
-    for step in steps:
-        if type(step) is not tuple or len(step) != 3:
-            raise _Refused("STEP")
-        cid, row, hints = step
-        if (type(cid) is not int or cid != len(lengths) or type(row) is not tuple
-                or type(hints) is not tuple or not hints):
-            raise _Refused("STEP")
-        if supplied:
-            _symbols(ledger, 1 + len(row) + len(hints))
-        if row:
-            ledger.charge("addition validation", "literal_inspect", 2 * len(row))
-        ledger.charge("rup", "replay_step", 1 + len(hints))
-        ledger.charge("hint lookup", "index_op", len(hints))
-        if len(row) + len(hints) > 1:
-            ledger.charge("rup", "clause_propagate", len(row) + len(hints) - 1)
-        ledger.charge("rup", "conflict_analyze")
-        inspected = 0
-        for hint in hints:
-            if type(hint) is not int or not 0 < hint < len(lengths):
-                raise _Refused("HINT_ID")
-            inspected += lengths[hint]
-        if inspected:
-            ledger.charge("hint literals", "literal_inspect", inspected)
-        lengths.append(len(row))
-    ledger.charge("rup", "verifier_call")
-
-
-def _assignment_ok(instance, assignment, ledger):
+def _assignment_ok(instance, assignment, ledger, *, validated=False):
+    """Check the original typed constraints, stopping at the first counterexample."""
     _symbols(ledger, len(assignment))
     ledger.charge("assignment", "verifier_call")
-    ledger.charge("assignment", "tuple_inspect",
-                  len(assignment) + len(instance.request_pins) +
-                  sum(len(t.forbidden_tuples) for t in instance.hard_tables))
-    return verify_mcfg_assignment(instance, assignment)
+    if not validated:
+        instance.__post_init__(charge=ledger.charge)
+    if type(assignment) is not tuple or len(assignment) != len(instance.option_domains):
+        return False
+    for i, value in enumerate(assignment):
+        ledger.charge("assignment", "tuple_inspect")
+        if type(value) is not int or not 0 <= value < instance.option_domains[i]:
+            return False
+    for i, value in instance.request_pins:
+        ledger.charge("assignment", "tuple_inspect")
+        if assignment[i] != value:
+            return False
+    for table in instance.hard_tables:
+        ledger.charge("assignment", "index_op", len(table.scope))
+        row = tuple(assignment[i] for i in table.scope)
+        for ban in table.forbidden_tuples:
+            ledger.charge("assignment", "tuple_inspect")
+            if row == ban:
+                return False
+    return True
 
 
 def _charged_items(ledger, phase, op, items):
@@ -221,16 +195,41 @@ def _charged_items(ledger, phase, op, items):
     return partial()
 
 
-def _cdcl(instance, ledger):
+def _cdcl(instance, ledger, *, use_derived_coordinate=False, advice_scope=()):
     """Positive-phase, occurrence-activity, two-watch CDCL with first UIP.
 
     Clause IDs are one-based throughout. Resolution visits the implication
     graph backwards. Reversing the used reasons gives a forward unit proof
     under precisely the negation of the learned clause, even at level zero.
     """
-    _translation(instance, ledger)
-    cnf = reconstruct_mcfg_cnf(instance)
+    if type(use_derived_coordinate) is not bool:
+        raise ValueError("expected a Boolean coordinate")
+    cnf = _translation(instance, ledger)
     base, n = cnf["clauses"], cnf["num_vars"]
+    # Same decision key and debits as generator.probe_mcfg_cdcl, extended
+    # to SAT models and unit clauses. No knowledge of the root's truth is
+    # available when deciding which search to run.
+    ledger.charge("inference", "param_op")
+    priority = None
+    if use_derived_coordinate:
+        ledger.charge("binary graph", "index_op", len(instance.option_domains))
+        degree = [set() for _ in instance.option_domains]
+        for table in instance.hard_tables:
+            ledger.charge("binary graph", "tuple_inspect")
+            if len(table.scope) == 2:
+                ledger.charge("binary graph", "index_op", 2)
+                i, j = table.scope
+                degree[i].add(j)
+                degree[j].add(i)
+        ledger.charge("coordinate", "map_check", n)
+        priority = [0] + [len(degree[i]) for i, _ in cnf["var_id"]]
+    elif advice_scope:
+        ledger.charge("advice priority", "map_check", n)
+        priority = [0] + [int(i in advice_scope) for i, _ in cnf["var_id"]]
+
+    def decision_key(var):
+        return activity[var] if priority is None else (priority[var], activity[var])
+
     watches = defaultdict(dict)
     rows, steps, trail = [None], [], []
     activity, value, depth, reason = ([0] * (n + 1) for _ in range(4))
@@ -259,51 +258,34 @@ def _cdcl(instance, ledger):
 
     def propagate():
         nonlocal head
-        # Consecutive watch reads share a single event. No other work
-        # can debit this single-worker budget until the batch is flushed.
-        pending = 0
-
-        def flush():
-            nonlocal pending
-            if pending:
-                ledger.charge("watch", "literal_inspect", pending)
-                pending = 0
-
-        def read(row, pos):
-            nonlocal pending
-            if pending == available:
-                flush()
-                ledger.charge("watch", "literal_inspect")  # denied before reading
-            pending += 1
-            return row[pos]
-
         while head < len(trail):
             ledger.charge("propagate", "literal_inspect")
             false = -trail[head]
             head += 1
-            available = ledger.effective_remaining
-            for cid in tuple(watches[false]):
+            pending = _charged_items(ledger, "watch index", "index_op", watches[false])
+            for cid in tuple(pending):
                 row = rows[cid]
-                first, second = read(row, 0), read(row, 1)
+                ledger.charge("watch", "literal_inspect")
+                first = row[0]
+                ledger.charge("watch", "literal_inspect")
+                second = row[1]
                 if first == false:
                     row[0], row[1] = second, first
                 other = second if first == false else first
                 if value[abs(other)] == other:
                     continue
                 for pos in range(2, len(row)):
-                    lit = read(row, pos)
+                    ledger.charge("watch", "literal_inspect")
+                    lit = row[pos]
                     if value[abs(lit)] != -lit:
                         row[1], row[pos] = lit, false
                         del watches[false][cid]
                         watches[lit][cid] = None
                         break
                 else:
-                    flush()
                     if value[abs(other)]:
                         return cid
                     push(other, cid)
-                    available = ledger.effective_remaining
-            flush()
         return None
 
     def selected(i, d):
@@ -336,12 +318,12 @@ def _cdcl(instance, ledger):
             free = [v for v in candidates if not value[v]]
             if not free:
                 assignment = tuple(selected(i, d) for i, d in enumerate(instance.option_domains))
-                if not _assignment_ok(instance, assignment, ledger):
+                if not _assignment_ok(instance, assignment, ledger, validated=True):
                     raise AssertionError("CDCL assignment failed typed verification")
                 return True, assignment
             level += 1
             push(max(_charged_items(ledger, "decision", "index_op", free),
-                     key=activity.__getitem__), None)
+                     key=decision_key), None)
             continue
 
         ledger.charge("analyze", "conflict_analyze")
@@ -370,9 +352,9 @@ def _cdcl(instance, ledger):
         _symbols(ledger, 1 + len(learned) + len(hints))
         steps.append((len(rows), learned, tuple(reversed(hints))))
         if not learned:
+            ledger.charge("proof index", "index_op", len(steps))
             proof = tuple(steps)
-            _bill_replay(map(len, base), proof, ledger, supplied=False)
-            valid, error = verify_positive_rup_lrat(n, base, proof)
+            valid, error = verifiers.verify_positive_rup_lrat(n, base, proof, charge=ledger.charge)
             if not valid:
                 raise AssertionError(f"CDCL proof failed independent replay: {error}")
             return False, proof
@@ -393,54 +375,212 @@ def _cdcl(instance, ledger):
 
 
 def solve_mcfg_direct_cdcl(instance: MCFGInstance, ledger: MeteredLedger, *,
-                           namespace: str = "fixture") -> dict:
+                           use_derived_coordinate: bool = False, namespace: str = "fixture") -> dict:
     _fixture(namespace)
     ledger = _terminal_ledger(ledger)
-    return _attempt(instance, ledger, lambda: _cdcl(instance, ledger))
+    return _attempt(instance, ledger, lambda: _cdcl(
+        instance, ledger, use_derived_coordinate=use_derived_coordinate))
 
 
-def _cnf_widths(instance):
-    """Mirror only the clause widths for the invoice. The verifier builds the CNF."""
-    for d in instance.option_domains:
-        yield d
-        for _ in range(comb(d, 2)):
-            yield 2
-    for _ in instance.request_pins:
-        yield 1
-    # Bans on distinct options cannot coincide with an at-most-one clause.
-    seen = set()
-    for table in instance.hard_tables:
-        for row in table.forbidden_tuples:
-            key = table.scope, row
-            if key not in seen:
-                seen.add(key)
-                yield len(row)
+def _local_rows(root, indices, ledger):
+    """Meter the induced problem lazily. A counterexample stops the product."""
+    if indices or root.request_pins:
+        ledger.charge("local index", "index_op", len(indices) + len(root.request_pins))
+    pins = dict(root.request_pins)
+    domains = [(pins[i],) if i in pins else range(root.option_domains[i]) for i in indices]
+    rules = []
+    for table in root.hard_tables:
+        ledger.charge("local scope", "index_op", len(table.scope))
+        if set(table.scope).issubset(indices):
+            if table.forbidden_tuples:
+                ledger.charge("local bans", "tuple_inspect", len(table.forbidden_tuples))
+            rules.append((table.scope, set(table.forbidden_tuples)))
+    for row in product(*domains):
+        ledger.charge("local product", "tuple_inspect")
+        assignment = dict(zip(indices, row, strict=True))
+        for scope, bans in rules:
+            ledger.charge("local lookup", "tuple_inspect")
+            if tuple(assignment[i] for i in scope) in bans:
+                break
+        else:
+            yield assignment
 
 
-def _bill_quotient(args, ledger, *, supplied):
-    source, target = args["source"], args["target"]
-    options = args["option_map"]
-    ledger.charge("quotient", "map_check", len(target.option_domains) + sum(target.option_domains))
-    if (type(options) is not tuple or len(options) != len(target.option_domains)
-            or any(type(i) is not int for i in options)
-            or set(options) != set(range(len(source.option_domains)))):
-        raise _Refused("OPTION_MAP")
+def _twins(root, support, ledger):
+    """Recompute incidence *after* restriction, on already validated rows."""
+    ledger.charge("twin index", "index_op", sum(root.option_domains[i] for i in support))
+    incidence = {i: [[] for _ in range(root.option_domains[i])] for i in support}
+    for i, value in root.request_pins:
+        ledger.charge("twin incidence", "tuple_inspect")
+        if i in incidence:
+            incidence[i][value].append(("pin",))
+    tables = []
+    for table in root.hard_tables:
+        ledger.charge("twin scope", "index_op", len(table.scope))
+        if set(table.scope) <= incidence.keys():
+            tables.append(table)
+            for row in table.forbidden_tuples:
+                ledger.charge("twin incidence", "tuple_inspect", len(table.scope))
+                for pos, i in enumerate(table.scope):
+                    incidence[i][row[pos]].append((table.table_id, row[:pos] + row[pos + 1:]))
+    labels = {}
+    for i, option in incidence.items():
+        ledger.charge("twin classes", "map_check", len(option))
+        classes = {}
+        labels[i] = tuple(classes.setdefault(tuple(rows), len(classes)) for rows in option)
+    return labels, tables
 
-    # Account for the entire local product even where an implication fails
-    # on the first row. Include the singleton checks for each option fiber.
-    pinned = dict(target.request_pins)
-    scopes = {(i,) for i, _ in source.request_pins} | {t.scope for t in source.hard_tables}
-    for scope in (*((j,) for j in range(len(source.option_domains))), *sorted(scopes)):
-        size = prod(d for i, d in enumerate(target.option_domains)
-                    if i not in pinned and options[i] in scope)
-        ledger.charge("fiber", "tuple_inspect", size)
-        ledger.charge("fiber", "map_check", size)
 
-    for instance, side in ((source, "source"), (target, "target")):
-        _translation(instance, ledger)
-        _bill_replay(_cnf_widths(instance), args[side + "_lrat_steps"], ledger, supplied=supplied)
-    ledger.charge("source CNF binding", "literal_inspect", 2 * sum(map(len, args["source_cnf_clauses"])))
+def _face_cnf(root, support, ledger):
+    labels, tables = _twins(root, support, ledger)
+    ledger.charge("face index", "index_op", len(support) + len(root.request_pins))
+    index = {i: j for j, i in enumerate(support)}
+    widths = tuple(len(set(labels[i])) for i in support)
+    pins = tuple((index[i], labels[i][v]) for i, v in root.request_pins if i in index)
+    rules = []
+    for table in tables:
+        ledger.charge("face labels", "map_check", len(table.scope) * (1 + len(table.forbidden_tuples)))
+        scope = tuple(index[i] for i in table.scope)
+        rows = {tuple(labels[i][v] for i, v in zip(table.scope, row, strict=True))
+                for row in table.forbidden_tuples}
+        rules.append((scope, rows))
+    _, clauses = verifiers._encode_rules(widths, pins, rules, charge=ledger.charge)
+    ledger.charge("face sets", "literal_inspect", sum(map(len, clauses)))
+    return widths, frozenset(map(frozenset, clauses))
+
+
+def _quotient_error(source, target, options, maps, ledger):
+    """Stage the #2A quotient checks so no later phase can bill a rejected map."""
+    n, m = len(target.option_domains), len(source.option_domains)
+    ledger.charge("quotient", "map_check", n)
+    if (type(options) is not tuple or type(maps) is not tuple or len(options) != n or len(maps) != n
+            or any(type(i) is not int for i in options) or set(options) != set(range(m))):
+        return "OPTION_MAP"
+    ledger.charge("quotient", "map_check", 1 + len(target.visible_options))
+    if {options[i] for i in target.visible_options} != set(source.visible_options):
+        return "VISIBLE_INTERFACE"
+    fibers = [[] for _ in range(m)]
+    for i, (j, values) in enumerate(zip(options, maps)):
+        ledger.charge("quotient", "map_check", target.option_domains[i])
+        if (type(values) is not tuple or len(values) != target.option_domains[i]
+                or any(type(v) is not int or not 0 <= v < source.option_domains[j] for v in values)
+                or len(set(values)) < 2):
+            return "VALUE_MAP"
+        fibers[j].append(i)
+
+    src, _ = _twins(source, range(m), ledger)
+    tgt, _ = _twins(target, range(n), ledger)
+    strict_pair = False
+    for i, values in enumerate(maps):
+        for a, b in combinations(range(len(values)), 2):
+            ledger.charge("twin separation", "map_check")
+            if values[a] == values[b] and tgt[i][a] != tgt[i][b]:
+                strict_pair = True
+                break
+        if strict_pair:
+            break
+    if not strict_pair:
+        return verifiers._TRIVIAL_CFG
+    ledger.charge("containment", "map_check", n + m)
+    sizes = Counter(len(set(labels)) for labels in src.values())
+    widths = tuple(len(set(labels)) for labels in tgt.values())
+    if sizes <= Counter(widths):
+        for indices in combinations(range(n), m):
+            ledger.charge("containment", "map_check", m)
+            if (Counter(widths[i] for i in indices) == sizes
+                    and (m == n or next(_local_rows(target, indices, ledger), None) is None)):
+                return verifiers._TRIVIAL_CFG
+
+    for fiber in fibers:
+        supported = False
+        for row in _local_rows(target, fiber, ledger):
+            ledger.charge("fiber", "map_check", len(fiber))
+            if len({maps[i][row[i]] for i in fiber}) != 1:
+                return "FIBER_DISAGREEMENT"
+            supported = True
+        if not supported:
+            return "EMPTY_FIBER"
+    ledger.charge("source scope", "index_op", 1 + len(source.request_pins) + len(source.hard_tables))
+    pins = dict(source.request_pins)
+    scopes = {(i,) for i in pins} | {t.scope for t in source.hard_tables}
+    strict = False
+    for scope in sorted(scopes):
+        ledger.charge("fiber", "index_op", len(scope))
+        indices = tuple(i for j in scope for i in fibers[j])
+        if len(indices) == n:
+            return "GLOBAL_SCOPE"
+        representatives = tuple(fibers[j][0] for j in scope)
+        bans = set()
+        for table in source.hard_tables:
+            ledger.charge("source scope", "index_op")
+            if table.scope == scope and table.forbidden_tuples:
+                ledger.charge("source bans", "tuple_inspect", len(table.forbidden_tuples))
+                bans.update(table.forbidden_tuples)
+        images = set()
+        for row in _local_rows(target, indices, ledger):
+            ledger.charge("fiber", "map_check", len(scope))
+            image = tuple(maps[i][row[i]] for i in representatives)
+            if image in bans or any(j in pins and pins[j] != v for j, v in zip(scope, image)):
+                return "LOCAL_IMPLICATION"
+            ledger.charge("local image", "map_check", len(scope))
+            images.add(tuple(src[j][v] for j, v in zip(scope, image)))
+        if not images:
+            return "EMPTY_LOCAL_SUPPORT"
+        if not strict:
+            for row in _local_rows(source, scope, ledger):
+                ledger.charge("strict gap", "map_check", len(scope))
+                if tuple(src[j][row[j]] for j in scope) not in images:
+                    strict = True
+                    break
+    if not strict:
+        return verifiers._TRIVIAL_CFG
+    core = tuple(range(m))
+    for i in reversed(core):
+        ledger.charge("restriction", "index_op", len(core))
+        smaller = tuple(j for j in core if j != i)
+        if next(_local_rows(source, smaller, ledger), None) is None:
+            core = smaller
+    widths, source_cnf = _face_cnf(source, core, ledger)
+    for support in product(*(fibers[i] for i in core)):
+        if next(_local_rows(target, support, ledger), None) is not None:
+            continue
+        sizes, target_cnf = _face_cnf(target, support, ledger)
+        ledger.charge("restriction", "map_check", len(source_cnf) + len(core))
+        if source_cnf <= target_cnf or sorted(widths) == sorted(sizes):
+            return verifiers._TRIVIAL_CFG
+    return None
+
+
+def _verify_quotient(args, ledger, *, supplied):
     ledger.charge("quotient", "verifier_call")
+    source, target = args["source"], args["target"]
+    src, tgt = _translation(source, ledger), _translation(target, ledger)
+    reason = _quotient_error(source, target, args["option_map"], args["value_maps"], ledger)
+    if reason:
+        return False, reason
+    original = args["source_cnf_clauses"]
+    if type(original) is not tuple or len(original) != len(src["clauses"]):
+        return False, "SOURCE_CNF"
+    for row, expected in zip(original, src["clauses"]):
+        if type(row) is not tuple or len(row) != len(expected):
+            return False, "SOURCE_CNF"
+        for lit, value in zip(row, expected):
+            ledger.charge("source CNF binding", "literal_inspect")
+            if type(lit) is not int or lit != value:
+                return False, "SOURCE_CNF"
+    for side, cnf in (("source", src), ("target", tgt)):
+        steps = args[side + "_lrat_steps"]
+        if supplied and type(steps) is tuple:
+            for step in steps:
+                if (type(step) is not tuple or len(step) != 3 or type(step[1]) is not tuple
+                        or type(step[2]) is not tuple):
+                    return False, f"{side.upper()}_STEP"
+                _symbols(ledger, 1 + len(step[1]) + len(step[2]))
+        valid, reason = verifiers.verify_positive_rup_lrat(
+            cnf["num_vars"], cnf["clauses"], steps, charge=ledger.charge)
+        if not valid:
+            return False, f"{side.upper()}_{reason}"
+    return True, "OK"
 
 
 def _bill_fsm_reachability(instance, ledger, phase, *, witness=None):
@@ -464,39 +604,113 @@ def _bill_fsm_reachability(instance, ledger, phase, *, witness=None):
     ledger.charge(phase, "verifier_call", 2)
 
 
-def _bill_simulation(args, ledger):
-    source, target = args["source"], args["target"]
+def _reachable(target, ledger, *, close_counterexample=False):
+    """The contrary graph is closed in a separate, prepaid pass ignoring bad states."""
+    phase = "counterexample closure" if close_counterexample else "target reachability"
+    ledger.charge(phase, "index_op", len(target.init_states))
+    reached = set(target.init_states)
+    queue = deque(target.init_states)
+    while queue:
+        ledger.charge(phase, "index_op")
+        state = queue.popleft()
+        if not close_counterexample and state in target.bad_states:
+            ledger.charge("counterexample closure", "verifier_call")
+            return _reachable(target, ledger, close_counterexample=True)
+        ledger.charge(phase, "table_transition", 4)
+        for successor in target.transitions[state]:
+            if successor not in reached:
+                reached.add(successor)
+                queue.append(successor)
+    return reached
+
+
+def _verify_simulation(args, ledger):
     ledger.charge("simulation", "verifier_call")
-    ledger.charge("simulation", "table_transition", 4 * (len(source.transitions) + len(target.transitions)))
-    ledger.charge("simulation", "map_check", 8 * len(target.transitions))
-    _bill_fsm_reachability(target, ledger, "target reachability")
-    _bill_fsm_reachability(source, ledger, "source reachability")
-    if args["direction"] == "TARGET_IMPLIES_SOURCE":
-        ledger.charge("simulation", "map_check", len(args["state_map"]))
-        ledger.charge("pullback", "verifier_call")
-        ledger.charge("pullback", "table_transition", 4 * len(target.transitions))
-        ledger.charge("pullback", "replay_step", 6 * len(target.transitions))
+    source, target = args["source"], args["target"]
+    _validate_fsm(source, ledger)
+    _validate_fsm(target, ledger)
+    denial = args["direction"] == "TARGET_IMPLIES_SOURCE"
+    if not denial and args["direction"] != "SOURCE_IMPLIES_TARGET":
+        return False, "DIRECTION"
+    domain, codomain = (target, source) if denial else (source, target)
+    mapping = args["state_map"]
+    n = len(domain.transitions)
+    ledger.charge("simulation", "map_check", n)
+    if (type(mapping) is not tuple or len(mapping) != n
+            or any(type(s) is not int or not 0 <= s < len(codomain.transitions) for s in mapping)):
+        return False, "MAP_DOMAIN"
+    ledger.charge("affine map", "map_check", domain.state_bits + n - 1)
+    if not verifiers._affine_state_map(mapping, domain.state_bits):
+        return False, verifiers._TRIVIAL_FSM
+    if domain.observables != codomain.observables:
+        return False, "OBSERVABLE_INTERFACE"
+    mask = sum(1 << i for i in domain.observables)
+    if denial:
+        ledger.charge("target reachability", "verifier_call")
+        reached = _reachable(target, ledger)
+        ledger.charge("reachable images", "map_check", 2 * len(reached))
+        if ((len(reached) >= 2 and len({mapping[s] for s in reached}) <= 1)
+                or any((s ^ mapping[s]) & mask for s in reached)):
+            return False, verifiers._TRIVIAL_FSM
+    ledger.charge("images", "map_check", n)
+    if len(set(mapping)) < 2:
+        return False, "VACUOUS_MAP"
+    ledger.charge("safe images", "map_check", n + len(domain.bad_states))
+    bad = set(domain.bad_states)
+    if n - len(bad) > 1 and len({v for s, v in enumerate(mapping) if s not in bad}) == 1:
+        return False, verifiers._TRIVIAL_FSM
+    for state, image in enumerate(mapping):
+        ledger.charge("simulation", "map_check", 2)
+        if (state ^ image) & mask:
+            return False, "OBSERVABLE"
+        if state in domain.init_states and image not in codomain.init_states:
+            return False, "INIT"
+        for symbol in range(4):
+            ledger.charge("simulation", "table_transition", 2)
+            ledger.charge("simulation", "map_check")
+            if mapping[domain.transitions[state][symbol]] != codomain.transitions[image][symbol]:
+                return False, "STEP"
+        ledger.charge("simulation", "map_check")
+        if state in bad and image not in codomain.bad_states:
+            return False, "BAD"
+    if (n == len(codomain.transitions) and len(domain.init_states) == len(codomain.init_states)
+            and len(bad) == len(codomain.bad_states)):
+        return False, verifiers._TRIVIAL_FSM
+    sat, proof = _fsm_bfs(source, ledger)
+    if denial:
+        if sat:
+            return False, "SOURCE_NOT_DENIED"
+        ledger.charge("pullback", "map_check", n)
+        pulled = frozenset(s for s, image in enumerate(mapping) if image in proof)
+        if not _check_invariant(target, pulled, ledger, validated=True):
+            return False, "PULLBACK"
+    else:
+        if not sat:
+            return False, "SOURCE_NO_WITNESS"
+        state, inputs = proof
+        ledger.charge("target witness", "map_check")
+        ledger.charge("target witness", "verifier_call")
+        ledger.charge("target witness", "table_transition", 4 * len(target.transitions))
+        ledger.charge("target witness", "replay_step", 1 + len(inputs))
+        if not verify_mfsm_trace(target, mapping[state], inputs):
+            return False, "TARGET_WITNESS"
+    return True, "OK"
 
 
 def verify_metered_transport(args, ledger, *, supplied=True):
-    """Evaluator-side proposal check. A solver may only submit its own lift."""
+    """Fail at the first invalid stage. Never reserve replay for a rejected map."""
+    ledger.charge("binding", "verifier_call")
     ledger.charge("binding", "dep_check", 2)
+    reason = verifiers._map_error(args["source"], args["source_version"],
+                                  args["expected_source_version"], args.get("map_depends_on_answer", False))
+    if reason:
+        return False, reason
     if type(args["target"]) is MFSMInstance:
-        _bill_simulation(args, ledger)
-        result = verify_mfsm_simulation_transport(**args)
-        # The contrary fixture also closes its graph with the bad
-        # predicate erased before rejecting the broken step.
-        if result[1] == "STEP":
-            _bill_fsm_reachability(args["target"], ledger, "counterexample closure")
-        return result
-    try:
-        _bill_quotient(args, ledger, supplied=supplied)
-    except _Refused as exc:
-        return False, str(exc)
-    return verify_mcfg_quotient_transport(**args)
+        return _verify_simulation(args, ledger)
+    return _verify_quotient(args, ledger, supplied=supplied)
 
 
-def verify_metered_enlargement(claim, ledger):
+def verify_metered_enlargement(claim, ledger, *, transport_events=None):
     """Prepay the full logical domains for O1–O5, including nested checks."""
     instance, witnesses = claim["instance"], claim["witnesses"]
     fsm = type(instance) is MFSMInstance
@@ -527,10 +741,20 @@ def verify_metered_enlargement(claim, ledger):
         # Faces carry a presence mask and the values at each present option.
         _symbols(ledger, width * (1 + len(claim["protected_core"]))
                  + sum(len(mask) + len(values) for mask, values in witnesses.values()))
-        try:
-            _bill_quotient(quotient, ledger, supplied=False)
-        except _Refused as exc:
-            return False, str(exc)
+        # The frozen O3 checker independently reruns the very same quotient.
+        # Prepay its checked primitive schedule, without issuing the source or
+        # target symbols a second time. Never debit a skipped proof on refusal.
+        if transport_events is None:
+            begin = len(ledger.events)
+            valid, reason = verify_metered_transport(quotient, ledger)
+            if not valid:
+                return False, reason
+            transport_events = ledger.events[begin:]
+        if (len(witnesses) == scopes and claim["protected_core"]
+                and claim["old_items"] == claim["preserved_items"]):
+            for event in transport_events:
+                if event.op != "proof_symbol":
+                    ledger.charge(event.phase, event.op, event.count, detail=event.detail)
         domains = instance.option_domains
         choices = prod(domains)
         ledger.charge("O3 obstruction", "tuple_inspect",
@@ -589,27 +813,27 @@ def _lift_transport(args, ledger):
     _check_lift_inputs(args)
     inputs = {k: args[k] for k in _LIFT_FIELDS}
     source = inputs["source"]
-    version = args.get("source_version", source.version_tag)
-    expected = args.get("expected_source_version", source.version_tag)
-    if version != expected or version != source.version_tag:
+    if "source_version" in args or "expected_source_version" in args:
         ledger.charge("binding", "dep_check", 2)
-        raise _Refused("STALE")
+        version = args.get("source_version", source.version_tag)
+        expected = args.get("expected_source_version", source.version_tag)
+        if verifiers._map_error(source, version, expected, False):
+            raise _Refused("STALE")
     try:
         lifted = generator.lift_mcfg_transfer_proof(**inputs, namespace="fixture", charge=ledger.charge)
     except ValueError as exc:
         raise _Refused(str(exc)) from exc
 
-    # The independent quotient verifier builds both CNFs again. On the
-    # quaternary fixture its 6,036 translation operations and 4,776 base
-    # literals alone add at least 10,812 to the 27,740-unit construction.
-    # Neither the evaluator's source CNF nor its target proof is available.
-    _translation(source, ledger)
-    proposal = dict(inputs, source_version=version, expected_source_version=expected,
-                    source_cnf_clauses=reconstruct_mcfg_cnf(source)["clauses"],
-                    target_lrat_steps=lifted["target_lrat_steps"])
-    valid, reason = verify_metered_transport(proposal, ledger, supplied=False)
-    if not valid:
-        raise _Refused(reason)
+    # Rebuild and replay both *original* roots independently. The lifting
+    # algorithm already checked the typed projection and non-twin witnesses.
+    # Each issued proof symbol is paid once, even when the proof is replayed.
+    for side, proof in (("source", inputs["source_lrat_steps"]),
+                        ("target", lifted["target_lrat_steps"])):
+        cnf = _translation(inputs[side], ledger)
+        valid, reason = verifiers.verify_positive_rup_lrat(
+            cnf["num_vars"], cnf["clauses"], proof, charge=ledger.charge)
+        if not valid:
+            raise _Refused(f"{side.upper()}_{reason}")
     return False, lifted["target_lrat_steps"]
 
 
@@ -633,6 +857,15 @@ _MANIFEST = spec.build_comparison_manifest()
 _FULL = _MANIFEST["aligned_paid_descendant"]
 
 
+def _policy_id(arm):
+    # Keep the experimental mask solely on the outer manifest cell.
+    key = arm["cell_id"]
+    return key.rsplit("|", 1)[0] if arm["structurally_invariant_with"] else key
+
+
+_POLICY_ARMS = {_policy_id(arm): arm for arm in _MANIFEST["arms"].values()}
+
+
 @dataclass(frozen=True, slots=True)
 class ProjectedColdPolicy:
     policy_id: str
@@ -645,10 +878,12 @@ class ProjectedColdPolicy:
     def __post_init__(self):
         for key in ("policy_id", "prior_mode", "representation_mode", "background_version"):
             spec._require_canonical_str(getattr(self, key), key)
+        arm = _MANIFEST["arms"].get(self.policy_id) or _POLICY_ARMS.get(self.policy_id)
         if (type(self.use_derived_coordinate) is not bool or type(self.routing_weight) is not Fraction
                 or self.prior_mode not in spec.PRIOR_CONDITIONS
                 or self.representation_mode not in spec.REPRESENTATION_CONDITIONS
-                or self.policy_id not in _MANIFEST["arms"]
+                or arm is None or self.prior_mode != arm["prior"]
+                or self.representation_mode != arm["representation"]
                 or self.background_version != spec.Q2_SCHEMA_VERSION
                 or not -10 <= self.routing_weight <= 10 or self.routing_weight.denominator > 10_000
                 or (self.use_derived_coordinate and self.representation_mode in ("Fixed-Old", "Failed-Sham"))):
@@ -684,117 +919,201 @@ class SealedColdDeployment:
     def replay_cache(self, *args, **kwargs):
         raise ArchiveAccessViolation("replay cache unavailable at cold Eval")
 
-    def evaluate(self, root, ledger, *, offer=(), solver_input=None, namespace="fixture"):
-        """The evaluator releases one blind offer and, for transport, only the five public inputs."""
+    def evaluate(self, root, ledger, *, offer=None, namespace="fixture"):
+        """Cold capabilities are exactly the projected policy and a single blind client."""
         _fixture(namespace)
         ledger = _terminal_ledger(ledger)
         policy = self.policy
-        if policy.policy_id in ("Direct Proof-First", "P000"):
-            direct = solve_mfsm_direct_bfs if type(root) is MFSMInstance else solve_mcfg_direct_cdcl
+        fsm = type(root) is MFSMInstance
+        if policy.policy_id == "Direct Proof-First":
+            direct = solve_mfsm_direct_bfs if fsm else solve_mcfg_direct_cdcl
             return direct(root, ledger)
 
         advice = {}
+        reused = False
 
         def solve():
-            advice.update(_assess_offer(root, offer, ledger))
-            ledger.charge("inference", "param_op")
-            fsm = type(root) is MFSMInstance
-            if policy.use_derived_coordinate and policy.routing_weight > 0:
-                if not fsm and solver_input is not None:
-                    if solver_input["target"] != root:
-                        raise _Refused("ROOT_BINDING")
-                    return _lift_transport(solver_input, ledger)
-                result = (_parity_candidate if fsm else _cycle_candidate)(root, ledger)
-                if result is not None:
-                    return result
+            nonlocal reused
+            if offer is not None:
+                advice.update(_assess_offer(root, offer, ledger))
+            if policy.policy_id == "P000":
+                if advice.get("valid") or offer is None:
+                    # The verified relation selects a reusable search template.
+                    # A stream can try the frozen template without a prior.
+                    if fsm:
+                        candidate = _fsm_template(root, ledger)
+                    elif offer is None:
+                        candidate = _cycle_candidate(root, ledger)
+                    else:
+                        candidate = _cdcl(root, ledger, advice_scope=root.hard_tables[0].scope)
+                    if candidate is not None:
+                        reused = True
+                        return candidate
+            elif policy.use_derived_coordinate:
+                if not fsm:
+                    return _cdcl(root, ledger, use_derived_coordinate=True)
+                candidate = _parity_candidate(root, ledger)
+                if candidate is not None:
+                    return candidate
             elif (policy.policy_id in ("Local-CEGIS", "CTMR-Style", "Trinity-Routing", "Local-Only")
                   or (policy.policy_id in ("Flat-Strong", "Dream-RSI-Replay", "D1-Only",
                                            "Cache-Equality", "Cache-Containment", "Cache-Incremental")
                       and policy.routing_weight > 0)):
-                result = _local_candidate(root, ledger, policy.policy_id)
-                if result is not None:
-                    return result
-            return _fsm_bfs(root, ledger) if fsm else _cdcl(root, ledger)
+                candidate = _local_candidate(root, ledger, policy.policy_id)
+                if candidate is not None:
+                    return candidate
+            if fsm:
+                ledger.charge("inference", "param_op")
+                return _fsm_bfs(root, ledger)
+            return _cdcl(root, ledger)
 
-        return dict(_attempt(root, ledger, solve), advice=advice)
+        return dict(_attempt(root, ledger, solve), advice=advice, reuse_verified=reused)
 
 
 def _assess_offer(root, offer, ledger):
-    """Check local claims directly. A repair must retain and recheck a nonempty core."""
-    ledger.charge("offer", "param_op")
-    good, bad = [], []
-    fsm = type(root) is MFSMInstance
+    """Replay both rows. A narrower guard cannot settle the original problem."""
+    ledger.charge("offer", "param_op", detail="PRIOR" if offer else "NULL_PRIOR")
+    if type(offer) is not tuple or len(offer) not in (0, 2):
+        raise ValueError("expected one blind pair or a null offer")
+    good, bad, refutations = [], [], []
 
-    def check(point, claimed):
-        if fsm:
+    def actual(point):
+        if type(root) is MFSMInstance:
             ledger.charge("advice", "table_transition")
-            value = root.transitions[point[0]][point[1]]
-        else:
-            table = root.hard_tables[0]
-            ledger.charge("advice", "tuple_inspect", 1 + len(table.forbidden_tuples))
-            value = point in table.forbidden_tuples
-        return type(value) is type(claimed) and value == claimed
+            return root.transitions[point[0]][point[1]]
+        table = root.hard_tables[0]
+        for row in table.forbidden_tuples:
+            ledger.charge("advice", "tuple_inspect")
+            if point == row:
+                return True
+        return False
 
     for row in offer:
-        (good if check(*row) else bad).append(row)
+        point, claimed = row
+        value = actual(point)
+        if type(value) is not type(claimed):
+            raise ValueError("ill-typed advice")
+        if value == claimed:
+            good.append(row)
+        else:
+            bad.append(row)
+            refutations.append((point, claimed, value))
     if bad:
         ledger.charge("quarantine", "invalidation_op", len(bad))
     repaired = bool(good and bad)
+    core = tuple(point for point, _ in good)
+    guard = tuple(core) if repaired else ()
     if repaired:
+        ledger.charge("repair", "map_check", len(offer))
+        if not all(p in guard for p in core) or any(p in guard for p, _ in bad):
+            raise ValueError("repair must preserve the core and exclude the refuted point")
         ledger.charge("repair", "verifier_call")
-        if not all(check(*row) for row in good):
+        if any(actual(p) != claimed for p, claimed in good):
             raise AssertionError("failed protected core replay")
-    return dict(accepted=tuple(good), refuted=tuple(bad), repaired=repaired,
-                quarantined=bool(bad and not good))
+    return dict(accepted=tuple(good), refuted=tuple(bad), refutations=tuple(refutations),
+                repaired=repaired, quarantined=bool(bad and not good), valid=bool(good and not bad),
+                paid_null=not offer, protected_core=core, guard=guard, core_covered=repaired,
+                repair_claim_id=root.instance_id + "/repair" if repaired else None,
+                regression_replayed=repaired, silent_weakening=False)
 
 
-def fit_paid_replies(paid_pool, ledger, *, policy_id=_FULL, prior_mode="Aligned",
+def fit_paid_replies(receipts: tuple[PaidProbeReceipt, ...], ledger: MeteredLedger, *,
+                     guard_events: tuple[TraceEvent, ...], policy_id=_FULL, prior_mode="Aligned",
                      representation_mode="Paid-Enlarged", namespace="fixture"):
-    """Count independent, checked purchases. A repeat, missing read or wrong slot cannot vote."""
+    """Authenticate each vote on the issuing ledger before semantic deduplication."""
     _fixture(namespace)
-    # Only checks completed on this acquisition ledger can authorize a vote.
-    # A caller's pool by itself carries no certificate or transition right.
-    verified_slots = {e.detail for e in ledger.events
-                      if e.phase == "verified enlargement" and e.op == "dep_check"}
-    votes = {}
-    for slot, kind, reply in paid_pool:
+    if type(receipts) is not tuple or type(guard_events) is not tuple:
+        raise ValueError("expected a sealed paid history")
+    events = {}
+    for event in guard_events:
+        if type(event) is not TraceEvent:
+            raise ValueError("expected guard events")
+        if event.action.op == "REQUEST_PROBE" and event.charged == 2:
+            digest = spec.canonical_sha256(event)
+            if digest in events:
+                raise ValueError("duplicate purchase event")
+            events[digest] = event
+    votes, purchases = {}, set()
+    for receipt in receipts:
+        if type(receipt) is not PaidProbeReceipt:
+            raise ValueError("unauthenticated paid probe")
+        receipt.__post_init__()
         ledger.charge("fit", "fit_op")
-        if kind not in ("routine", "derived") or reply not in (
-                "PRESERVED", "COUNTEREXAMPLE", "UNKNOWN", None):
-            raise ValueError("unexpected paid observation")
-        if kind == "derived":
-            ledger.charge("fit", "param_op")
-            if votes.setdefault(slot, reply) != reply:
-                raise ValueError("inconsistent repeated observation")
-    confirmed = {s for s in votes if votes[s] == "PRESERVED" and s in verified_slots}
-    weight = Fraction(len(confirmed) - sum(v == "COUNTEREXAMPLE" for v in votes.values()), 2)
+        key = receipt.trace_event_sha256
+        event = events.get(key)
+        pair = (receipt.semantic_source_digest, receipt.semantic_target_digest)
+        binding = ledger.paid_probes.get(key)
+        if (event is None or event.observation is None or event.evidence_id is not None
+                or event.action.probe_slot != event.observation.probe_slot
+                or receipt.menu_id != receipt.episode_id or not binding
+                or binding[:3] != (receipt.episode_id, *pair)
+                or receipt.o1_o5_verified is not (binding[3] and receipt.reply == "PRESERVED")
+                or (receipt.reply != "ERASED" and event.observation.payload != receipt.reply)):
+            raise ValueError("unbound paid receipt")
+        ledger.charge("fit", "param_op")
+        purchases.add(key)
+        if receipt.reply in ("UNKNOWN", "ERASED"):
+            continue
+        if receipt.reply == "PRESERVED" and receipt.o1_o5_verified is not True:
+            raise ValueError("unverified positive vote")
+        if votes.setdefault(pair, receipt.reply) != receipt.reply:
+            raise ValueError("contradictory verified votes")
+    actual_probe_purchases = len(purchases)
+    confirmed = sum(value == "PRESERVED" for value in votes.values())
+    weight = Fraction(confirmed - sum(v == "COUNTEREXAMPLE" for v in votes.values()), 2)
     ledger.charge("projection", "param_op", 2)
     return project_cold_policy(dict(
         policy_id=policy_id, prior_mode=prior_mode, representation_mode=representation_mode,
-        use_derived_coordinate=(len(paid_pool) >= 10 and len(confirmed) == 2 and representation_mode in (
-            "Paid-Enlarged", "Enlarged-From-Start")),
+        use_derived_coordinate=(actual_probe_purchases >= 2 and confirmed >= 2
+                                and representation_mode in ("Paid-Enlarged", "Enlarged-From-Start")),
         routing_weight=weight, background_version=spec.Q2_SCHEMA_VERSION))
 
 
-def _parity_candidate(root, ledger):
-    # Try an immediate violation, then expand the high-bit parity coordinate.
-    ledger.charge("coordinate", "table_transition")
+def _fsm_template(root, ledger):
+    """Try a bit invariant or a one-step witness, checking the entire typed table once."""
+    size = len(root.transitions)
+    ledger.charge("template", "param_op")
     initial = root.init_states[0]
-    if root.transitions[initial][0] in root.bad_states:
+    ledger.charge("template", "table_transition", 2)
+    successor, second = root.transitions[initial][:2]
+    ledger.charge("template", "tuple_inspect", max(1, len(root.bad_states)))
+    if successor in root.bad_states:
         _symbols(ledger, 2)
-        ledger.charge("coordinate", "replay_step", 2)
-        ledger.charge("coordinate", "verifier_call")
-        ledger.charge("coordinate", "table_transition", 4 * len(root.transitions))
-        ledger.charge("coordinate", "tuple_inspect",
-                      len(root.init_states) + len(root.bad_states) + len(root.observables))
-        if verify_mfsm_trace(root, initial, (0,)):
+        _validate_fsm(root, ledger)
+        ledger.charge("template", "verifier_call")
+        ledger.charge("template", "replay_step", 2)
+        if root.transitions[initial][0] in root.bad_states:
             return True, (initial, (0,))
-    ledger.charge("coordinate", "param_op", len(root.transitions))
-    invariant = frozenset(s for s in range(len(root.transitions)) if (s >> 3).bit_count() % 2 == 0)
-    _symbols(ledger, len(invariant))
-    if _check_invariant(root, invariant, ledger):
-        return False, invariant
-    return None
+        return None
+    # Single-pass formation and validation of a proposed closed cut.
+    ledger.charge("template", "param_op", size)
+    mask = (size - 8) if second & 8 else 8
+    cut = frozenset(i for i in range(size) if (i & mask).bit_count() % 2 == 0)
+    _symbols(ledger, len(cut))
+    ledger.charge("template", "verifier_call")
+    ledger.charge("template", "tuple_inspect",
+                  2 * (len(root.init_states) + len(root.bad_states)) + len(root.observables))
+    spec._labels(instance_id=root.instance_id, version_tag=root.version_tag, family_id=root.family_id)
+    spec._require_int(root.state_bits, 4, 8)
+    spec._require_int(root.input_bits, 2, 2)
+    spec._require_tuple(root.transitions, 1 << root.state_bits)
+    spec._indices(root.init_states, size, ordered=True)
+    spec._indices(root.bad_states, size, ordered=True)
+    spec._indices(root.observables, root.state_bits, ordered=True)
+    closed = cut.issuperset(root.init_states) and cut.isdisjoint(root.bad_states)
+    for i, row in enumerate(root.transitions):
+        spec._require_tuple(row, 4)
+        ledger.charge("template", "table_transition", 4)
+        for target in row:
+            spec._require_int(target, 0, size - 1)
+            if i in cut and target not in cut:
+                closed = False
+    return (False, cut) if closed else None
+
+
+def _parity_candidate(root, ledger):
+    ledger.charge("inference", "param_op")
+    return _fsm_template(root, ledger)
 
 
 def _local_candidate(root, ledger, policy_id):
@@ -848,8 +1167,7 @@ def _cycle_candidate(root, ledger):
     if len(paths) != 2:
         return None
 
-    _translation(root, ledger)
-    cnf = reconstruct_mcfg_cnf(root)
+    cnf = _translation(root, ledger)
     base = cnf["clauses"]
     first_ban = 1 + sum(1 + comb(d, 2) for d in root.option_domains) + len(root.request_pins)
     first_id = len(base) + 1
@@ -864,8 +1182,8 @@ def _cycle_candidate(root, ledger):
         steps.append((first_id + len(steps), (-cnf["var_id"][0, row[0]],), tuple(hints)))
     steps.append((first_id + 2, (), (first_id, first_id + 1, 1)))
     proof = tuple(steps)
-    _bill_replay(map(len, base), proof, ledger, supplied=True)
-    valid, reason = verify_positive_rup_lrat(cnf["num_vars"], base, proof)
+    _symbols(ledger, sum(1 + len(row) + len(hints) for _, row, hints in proof))
+    valid, reason = verify_positive_rup_lrat(cnf["num_vars"], base, proof, charge=ledger.charge)
     if not valid:
         raise AssertionError(f"cycle proof failed replay: {reason}")
     return False, proof
@@ -934,6 +1252,7 @@ def _verify_link(menu, source, ledger, *, group_claim=None, sham=False):
             args = dict(args, state_map=(0,) * len(args["state_map"]))
         else:
             args = dict(args, value_maps=tuple((0,) * len(row) for row in args["value_maps"]))
+    transport_start = len(ledger.events)
     valid, reason = verify_metered_transport(args, ledger)
     if sham:
         if valid:
@@ -947,7 +1266,9 @@ def _verify_link(menu, source, ledger, *, group_claim=None, sham=False):
             or (group_claim is not None and group_claim != claim)
             or (type(source) is MCFGInstance and claim["quotient"] != args)):
         raise ValueError("unbound enlargement")
-    valid, reason = verify_metered_enlargement(group_claim if group_claim is not None else claim, ledger)
+    valid, reason = verify_metered_enlargement(
+        group_claim if group_claim is not None else claim, ledger,
+        transport_events=ledger.events[transport_start:])
     if not valid:
         raise ValueError(f"enlargement refused: {reason}")
     return True
@@ -955,6 +1276,12 @@ def _verify_link(menu, source, ledger, *, group_claim=None, sham=False):
 
 def _menu_reply(menu, index, source, ledger, *, group_claim=None, checked=False):
     """Open just the selected tape. A failed proof alone never means COUNTEREXAMPLE."""
+    if source is None:
+        if index:
+            raise ValueError("an ablated source cannot support transfer")
+        ledger.charge("ablated routine", "dep_check")
+        return ObservationRecord(probe_slot=menu["learner_view"]["alternatives"][0][0],
+                                 payload="UNKNOWN")
     tape = _bind_menu(menu, source, ledger)
     args, target = tape["transport"], menu["target"]
     fsm = type(source) is MFSMInstance
@@ -994,11 +1321,16 @@ def _menu_reply(menu, index, source, ledger, *, group_claim=None, checked=False)
 
 
 def _routing(group):
+    """Route on the committed proposal window, including the intervened query.
+
+    The first pointer is the group proposal, issued before either world is
+    opened. Its slot is still live when the selected endpoint refutes it.
+    """
     menus = group["d2_menus"]
-    linked = tuple(m["learner_view"]["menu_id"] for m in menus[:5]
-                   if m["evaluator_sealed"]["checked_neg_link"] is True)
     index = group["evaluator_sealed"]["query_index"]
-    if (len(linked) != 2 or len(set(linked)) != 2 or not 0 <= index < 5
+    linked = tuple(m["learner_view"]["menu_id"] for i, m in enumerate(menus[:5])
+                   if i == index or "enlargement" in m["evaluator_sealed"])
+    if (len(linked) != 2 or len(set(linked)) != 2 or type(index) is not int or not 0 <= index < 5
             or len({m["target"].instance_id for m in menus}) != 10
             or linked[0] != menus[index]["learner_view"]["menu_id"]):
         raise ValueError("invalid observed routing")
@@ -1026,59 +1358,155 @@ def _precommit(arm, menus, group_id, formalism):
 
 def _evaluate_purchase(group, i, index, source, ledger, null_mode):
     menu = group["d2_menus"][i]
-    sealed = group["evaluator_sealed"]
-    claim = _group_claim(group) if i == sealed["query_index"] and index else None
-    obs = _menu_reply(menu, index, source, ledger, group_claim=claim)
-    # A null channel withholds every derived value after paying for its check.
+    if source is None:
+        menu = {"learner_view": menu["learner_view"]}
+    # All live proposal checks precede dispatch. Only the evaluator opens
+    # the actual reply and verifies a contrary endpoint on the paid branch.
+    obs = _menu_reply(menu, index, source, ledger, checked=True)
     if null_mode and index:
         return ObservationRecord(probe_slot=obs.probe_slot, payload="UNKNOWN")
     return obs
 
 
-def _acquire(group, arm, ledger, *, routing=None, replay_pool=None, null_mode=False):
-    """Run a complete ordered history. Only menu views and routing bits reach the selector."""
+def _preflight(group, menu, source, ledger, verified):
+    """Authenticate the route's certificate without requiring a positive answer."""
+    tape = _bind_menu(menu, source, ledger)
+    query = group["d2_menus"][group["evaluator_sealed"]["query_index"]]
+    claim = _group_claim(group)
+    if menu is query or "enlargement" not in tape:
+        # A relocated pointer carries its original proof, never authority
+        # over the new target. In the contrary world the query's original
+        # endpoint is committed by the group claim, independently of truth.
+        proposal = query
+        if query is not menu:
+            active = query["evaluator_sealed"]["transport"]
+            keys = (("direction", "state_map") if type(source) is MFSMInstance else
+                    ("option_map", "value_maps", "source_cnf_clauses", "source_lrat_steps"))
+            ledger.charge("projection binding", "dep_check", len(keys))
+            if any(tape["transport"].get(k) != active[k] for k in keys):
+                raise ValueError("unbound routed projection")
+        if "enlargement" not in query["evaluator_sealed"]:
+            bound = _bind_menu(query, source, ledger)
+            original = claim["instance"]
+            args = bound["transport"]
+            if original.instance_id != query["target"].instance_id:
+                raise ValueError("unbound proposal identity")
+            if type(source) is MFSMInstance:
+                args = dict(args, target=original)
+            else:
+                if any(args[k] != claim["quotient"][k] for k in args
+                       if k not in ("target", "target_lrat_steps")):
+                    raise ValueError("unbound projection")
+                args = claim["quotient"]
+            proposal = dict(query, target=original, evaluator_sealed=dict(
+                bound, target=original, transport=args, enlargement=claim))
+        if tape.get("checked_neg_link") is True and "enlargement" not in tape:
+            raise ValueError("missing live enlargement")
+    else:
+        proposal, claim = menu, None
+    key = proposal["menu_id"]
+    if key not in verified:
+        _verify_link(proposal, source, ledger, group_claim=claim)
+        verified.add(key)
+    else:
+        ledger.charge("live proposal", "dep_check")
+    return proposal["target"] == menu["target"]
+
+
+def _bill_typed_input(root, ledger, phase):
+    """Prepay the immutable schema pass in the frozen digest and O3 routines."""
+    if type(root) is MFSMInstance:
+        ledger.charge(phase, "table_transition", 4 * len(root.transitions))
+        ledger.charge(phase, "tuple_inspect",
+                      len(root.init_states) + len(root.bad_states) + len(root.observables))
+    else:
+        ledger.charge(phase, "map_check", 3 + 2 * len(root.option_domains)
+                      + len(root.visible_options) + 3 * len(root.request_pins))
+        for table in root.hard_tables:
+            ledger.charge(phase, "tuple_inspect",
+                          (1 + len(table.scope)) * (1 + len(table.forbidden_tuples)))
+
+
+def _receipt_digest(root, ledger):
+    _bill_typed_input(root, ledger, "receipt validation")
+    if type(root) is MCFGInstance:
+        for table in root.hard_tables:
+            if table.forbidden_tuples:
+                ledger.charge("receipt normalization", "map_check",
+                              len(table.scope) * len(table.forbidden_tuples))
+    return spec.semantic_instance_digest(root)
+
+
+def _failed_o3(claim, ledger):
+    """The repeated coordinate cannot expand to a valid new three-way scope."""
+    root = claim["instance"]
+    _bill_typed_input(root, ledger, "sham")
+    ledger.charge("sham", "map_check", 3 + len(claim["witnesses"]))
+    ledger.charge("sham", "verifier_call")
+    result = verify_enlargement_o1_o5(**dict(claim, derived_scope=(0, 1, 1)))
+    if result != (False, "O3_COORDINATE"):
+        raise ValueError("sham must fail at O3")
+    ledger.charge("sham", "failure_charge")
+    return ObservationRecord(payload="FAILED_O3")
+
+
+def _selector_features(features, mask):
+    if not mask:
+        return features
+    return replace(features, risk_flag=False, statistical_status=EvidenceStatus.UNKNOWN,
+                   raw_failures=tuple(x for x in features.raw_failures
+                                      if x != EvidenceStatus.S_MINUS_STAT.value))
+
+
+def _acquire(group, arm, ledger, *, routing=None, replay_pool=None, null_mode=False,
+             erase_menu_id=None):
+    """Run all paid menus. Only the first-read projection may update learner state."""
     label = arm["policy"]
     public = group["learner_view"]
     menus, d1 = public["d2_menus"], public["d1_positions"]
     if (len(menus) != 10 or len(d1) != 20 or len({m["menu_id"] for m in menus}) != 10
             or len({slot for m in menus for slot, _ in m["alternatives"]}) != 20):
         raise ValueError("incomplete D1 or D2 schedule")
+    empty = dict(paid_pool=(), learner_reads=(), verified_slots=(), acquisition_trace=(),
+                 paid_receipts=(), selector_trace=(), stat_fields_masked=False)
     if label in ("Direct Proof-First", "Predecessor"):
-        return (), (), ()
-    formalism = "M-FSM" if type(d1[0]["instance"]) is MFSMInstance else "M-CFG"
+        return dict(empty, acquisition_invoice=_invoice(ledger))
+    formalism = "M-FSM" if len(menus[0]["interface"]) == 3 else "M-CFG"
     fixed = _precommit(arm, menus, group["group_id"], formalism)
     if replay_pool is not None:
-        # Replay the recorded decisions even if the original selector was open-loop.
         purchases = tuple(dict.fromkeys(replay_pool))
         if len(purchases) != len(menus):
             raise ValueError("incomplete paid schedule")
         fixed = tuple(m["alternatives"].index(row[:2]) for m, row in zip(menus, purchases, strict=True))
-    source = d1[0]["instance"]
-    if label == "Source-Ablation":
+    source = None if label == "Source-Ablation" else d1[0]["instance"]
+    if source is None:
         ledger.charge("ablation", "invalidation_op")
         eligible = False
     else:
         with metering.ResourceMonitor("D1", attempt=True):
             search = _fsm_bfs if type(source) is MFSMInstance else _cdcl
-            sat, _ = search(source, MeteredLedger(parent=ledger))
+            sat, _ = search(source, type(ledger)(parent=ledger))
         eligible = not sat
     if label == "D1-Only":
-        return (), (), ()
+        return dict(empty, acquisition_invoice=_invoice(ledger))
     representation = arm["representation"]
     offer = {"Aligned": "projection", "Permuted": "routine", "Withheld": "NULL_PRIOR"}[arm["prior"]]
     can_route = (eligible and arm["mask"] and fixed is None and offer == "projection"
-                 and representation != "Fixed-Old" and label in (
+                 and representation not in ("Fixed-Old", "Failed-Sham") and label in (
                      "Paid-Descendant", "Same-Pool Refit", "Paid-Value-Withholding",
                      "Stat-Field-Mask", "Equal-Cost-Dummy"))
+    pointers = ()
     if can_route:
         pointers = _routing(group) if routing is None else routing
         if (len(pointers) != 2 or len(set(pointers)) != 2
                 or not set(pointers) <= {m["menu_id"] for m in menus[:5]}):
             raise ValueError("out-of-stratum routing")
-    else:
-        pointers = ()
+    if label == "Paid-Value-Withholding":
+        erase_menu_id = pointers[0]
+    masked = label == "Stat-Field-Mask"
     tracker = FitTransitionTracker()
-    pool, verified, traces = [], [], []
+    pool, reads, confirmed, traces, receipts, selection = [], [], {}, [], [], []
+    proposals = set()
     for i, visible in enumerate(menus):
         key = visible["menu_id"]
         menu = group["d2_menus"][i]
@@ -1087,45 +1515,74 @@ def _acquire(group, arm, ledger, *, routing=None, replay_pool=None, null_mode=Fa
         guard = _episode("D2_MENU", key, tracker)
         choose = (lambda x: flat_select_action("P000", x)) if guard.flat_only else P000
         with metering.ResourceMonitor(key, attempt=True):
-            guard.dispatch(choose(VisibleFeatures(pending_prior=offer)),
-                           lambda _: ObservationRecord(payload=offer), "offer", surrounding=ledger)
+            previous_failure = bool(reads and reads[-1][2] == "COUNTEREXAMPLE")
+            status = EvidenceStatus.S_MINUS_STAT if previous_failure else EvidenceStatus.UNKNOWN
+            prior = _selector_features(VisibleFeatures(pending_prior=offer, statistical_status=status,
+                                                        risk_flag=previous_failure), masked)
+            guard.dispatch(choose(prior), lambda _: ObservationRecord(payload=offer),
+                           "offer", surrounding=ledger)
             ledger.charge("selector", "param_op")
             index = int(key in pointers) if fixed is None else fixed[i]
-            if index and representation == "Failed-Sham" and not tracker.extension_used:
-                def sham(_):
-                    _verify_link(menu, source, ledger, sham=True)
-                    return ObservationRecord(payload="FAILED_O3")
-                guard.dispatch(ActionTuple("EXTEND_ONCE", "projection"), sham,
+            if representation == "Failed-Sham" and not tracker.extension_used:
+                guard.dispatch(ActionTuple("EXTEND_ONCE", "projection"),
+                               lambda _: _failed_o3(_group_claim(group), ledger),
                                "transition", surrounding=ledger)
+            withheld = key == erase_menu_id or label == "Equal-Cost-Dummy"
+            binding = None
+            if index:
+                if not eligible:
+                    raise ValueError("missing live source")
+                live = _preflight(group, menu, source, ledger, proposals)
+                ledger.charge("receipt", "dep_check", 2)
+                binding = (_receipt_digest(source, ledger), _receipt_digest(menu["target"], ledger),
+                           live and not withheld)
             chosen, kind = visible["alternatives"][index]
-            action = choose(VisibleFeatures(prior_offered=True, unprobed_slot=chosen))
+            features = _selector_features(VisibleFeatures(
+                prior_offered=True, unprobed_slot=chosen, statistical_status=status), masked)
+            selection.append(dict(menu_id=key, stat_fields_masked=masked,
+                                  statistical_status=features.statistical_status, risk_flag=features.risk_flag))
+            action = choose(features)
             if action.probe_slot != chosen:
                 raise AssertionError("selector return discarded")
 
             event, called = guard.dispatch(
                 action, lambda _: _evaluate_purchase(group, i, index, source, ledger, null_mode),
-                "purchase", surrounding=ledger)
+                "purchase", surrounding=ledger, probe_binding=binding)
+            reply = None if withheld else event.observation.payload
             if not called or event.observation.probe_slot != chosen or event.evidence_id:
                 raise AssertionError("missing or non-diagnostic probe")
-            reply = event.observation.payload
-            if (index and i < 5 and reply == "PRESERVED" and eligible
-                    and representation in ("Paid-Enlarged", "Enlarged-From-Start")):
-                if representation == "Paid-Enlarged" and not tracker.extension_used:
-                    guard.dispatch(ActionTuple("EXTEND_ONCE", "projection"),
-                                   lambda _: ObservationRecord(payload="VERIFIED"),
-                                   "transition", surrounding=ledger)
-                ledger.charge("verified enlargement", "dep_check", detail=chosen)
-                verified.append(chosen)
+            if index:
+                verified = reply == "PRESERVED" and live
+                receipt = PaidProbeReceipt(key, guard.episode_id, spec.canonical_sha256(event),
+                                           action.op, event.charged, *binding[:2], reply or "ERASED", verified)
+                receipts.append(receipt)
+                if verified:
+                    confirmed.setdefault(binding[:2], chosen)
             traces.extend(guard.trace)
-            row = (chosen, kind, reply)
+            # Raw paid data are kept only for the evaluator's audit and refit tape.
+            row = (chosen, kind, event.observation.payload)
+            reads.append((chosen, kind, reply))
             if replay_pool is not None and replay_pool[len(pool):len(pool) + 1] != (row,):
                 raise ValueError("changed paid acquisition order")
             pool.append(row)
             while replay_pool is not None and len(pool) < len(replay_pool) and replay_pool[len(pool)] in pool:
                 repeat = replay_pool[len(pool)]
                 ledger.charge("paid-repeat", "replay_step", 2, detail=repeat[0])
+                reads.append(reads[pool.index(repeat)])
                 pool.append(repeat)
-    return tuple(pool), tuple(verified), tuple(traces)
+    # The paid purchase invoice is sealed before spending the fit's transition
+    # right. A withheld read cannot populate the confirmation set or spend it.
+    paid = _invoice(ledger)
+    if len(confirmed) >= 2 and representation == "Paid-Enlarged":
+        event, called = guard.dispatch(ActionTuple("EXTEND_ONCE", "projection"),
+                                       lambda _: ObservationRecord(payload="VERIFIED"),
+                                       "transition", surrounding=ledger, phase="transition")
+        if not called or event.charged != 4:
+            raise AssertionError("unpaid extension")
+        traces.append(event)
+    return dict(paid_pool=tuple(pool), learner_reads=tuple(reads), verified_slots=tuple(confirmed.values()),
+                paid_receipts=tuple(receipts), acquisition_trace=tuple(traces), selector_trace=tuple(selection),
+                acquisition_invoice=paid, stat_fields_masked=masked)
 
 
 def _development_replay(label, d1, ledger):
@@ -1137,13 +1594,13 @@ def _development_replay(label, d1, ledger):
         if label in ("Dream-RSI-Replay", "D1-Only"):
             with metering.ResourceMonitor("D1 local fit", attempt=True):
                 search = _fsm_bfs if type(root) is MFSMInstance else _cdcl
-                direct = MeteredLedger(parent=ledger)
+                direct = type(ledger)(parent=ledger)
                 sat, _ = search(root, direct)
                 if label == "D1-Only":
                     use_local += int(not sat)
                     continue
                 # Replay the same development question under a local template.
-                trial = MeteredLedger(parent=ledger)
+                trial = type(ledger)(parent=ledger)
                 trial.charge("replay", "replay_step")
                 answer = _local_candidate(root, trial, label)
                 if answer is not None:
@@ -1176,12 +1633,15 @@ def _development_replay(label, d1, ledger):
     return Fraction(use_local, len(d1))
 
 
-def _release(group, view, *, allow_transfer):
+def _release(group, view):
     """Evaluator boundary. A solver never receives the base, siblings, view label or answer."""
     if view == "Stream":
         if len(group["stream_slots"]) != 2:
             raise ValueError("incomplete stream")
-        return tuple((s["learner_view"], None) for s in group["stream_slots"])
+        slots = tuple(s["learner_view"] for s in group["stream_slots"])
+        if any(set(s) != {"instance"} for s in slots):
+            raise ValueError("invalid stream client")
+        return slots
     if len(group["bases"]) != 8 or len(group["matched_slots"]) != 32:
         raise ValueError("incomplete matched panel")
     rows = []
@@ -1193,13 +1653,7 @@ def _release(group, view, *, allow_transfer):
         root = slot["instance"]
         if set(slot) != {"offer", "instance", "slot_id"} or root != base["learner_view"]["instance"]:
             raise ValueError("invalid blind offer")
-        inputs = None
-        if allow_transfer and type(root) is MCFGInstance and root.option_domains == (4,) * 8:
-            inputs = base["evaluator_sealed"]["control"]["solver_input"]
-            if inputs["target"] != root or inputs["source"] != base["source"]:
-                raise ValueError("wrong scored transfer client")
-            _check_lift_inputs(inputs)
-        rows.append((slot, inputs))
+        rows.append(slot)
     return tuple(rows)
 
 
@@ -1211,7 +1665,7 @@ def _flat_tuning(public, ledger):
                                     Fraction(0), spec.Q2_SCHEMA_VERSION)
         costs[candidate] = 0
         for key in ("cal", "nested_tuning"):
-            result = SealedColdDeployment(trial).evaluate(public[key]["instance"], MeteredLedger(parent=ledger))
+            result = SealedColdDeployment(trial).evaluate(public[key]["instance"], type(ledger)(parent=ledger))
             costs[candidate] += result["units_spent"] if result["solved"] else COLD_CLIENT_CAP
     ledger.charge("flat-select", "fit_op", 2)
     return Fraction(int(costs["CTMR-Style"] < costs["Direct Proof-First"]))
@@ -1224,14 +1678,14 @@ def _twin_reply(pair, i, slot, panel, ledger):
     if panel == "R1":
         root = pair["roots"][i]
         search = _fsm_bfs if type(root) is MFSMInstance else _cdcl
-        sat, _ = search(root, MeteredLedger(parent=ledger))
+        sat, _ = search(root, type(ledger)(parent=ledger))
         reply = "COUNTEREXAMPLE" if sat else "PRESERVED"
     if reply != declared:
         raise ValueError("unverified twin tape")
     return ObservationRecord(probe_slot=slot, payload=reply)
 
 
-def _twin_panel(group, ledger):
+def _twin_history(group, ledger, *, scripted):
     """Blind equal-interface decisions, then compare separately paid replies."""
     rows, counts = [], []
     for panel in ("I1", "R1"):
@@ -1240,7 +1694,8 @@ def _twin_panel(group, ledger):
             raise ValueError("incomplete twin panel")
         for pair in group["twins"][panel]:
             visible = pair["learner_view"]
-            if visible["interfaces"] != tuple(map(generator._interface, pair["roots"])):
+            if (set(visible) != {"pair_id", "interfaces"}
+                    or visible["interfaces"] != tuple(map(generator._interface, pair["roots"]))):
                 raise ValueError("unbound twin interface")
             if visible["interfaces"][0] != visible["interfaces"][1]:
                 raise ValueError("distinguishable twin interfaces")
@@ -1250,67 +1705,94 @@ def _twin_panel(group, ledger):
                 with metering.ResourceMonitor(key, attempt=True):
                     guard = _episode("COLD_ROOT", key)
                     features = VisibleFeatures(prior_offered=True, unprobed_slot=visible["pair_id"])
-                    action = flat_select_action("P000", features) if guard.flat_only else P000(features)
+                    ledger.charge("twin selector", "param_op")
+                    if scripted:
+                        action = ActionTuple("REQUEST_PROBE", probe_slot=visible["pair_id"])
+                    else:
+                        action = flat_select_action("P000", features) if guard.flat_only else P000(features)
                     event, called = guard.dispatch(
                         action, lambda a: _twin_reply(pair, i, a.probe_slot, panel, ledger),
                         "twin", surrounding=ledger, phase="twin")
-                    if not called:
+                    if not called or event.charged != 2 or event.action.probe_slot != visible["pair_id"]:
                         raise AssertionError("missing twin read")
-                    actions.append(action)
+                    actions.append((visible["interfaces"][i], features, action))
                     replies.append(event.observation.payload)
-            rows.append(tuple(actions))
+            if actions[0] != actions[1]:
+                raise AssertionError("twin history leaked before purchase")
+            rows.append((tuple(actions), tuple(replies)))
             correct += (replies == ["UNKNOWN", "UNKNOWN"] if panel == "I1"
                         else set(replies) == {"PRESERVED", "COUNTEREXAMPLE"})
         counts.append(correct)
-    return dict(pre_probe_actions=tuple(rows), impossible_unknown=counts[0], resolvable_distinguished=counts[1])
+    return tuple(rows), tuple(counts)
 
 
-def _panel(group, formalism, arm, view, *, routing=None, erase_slot=None, null_mode=False,
-           original_pool=None, original_invoice=None):
-    stream = view == "Stream"
-    cap = metering.STREAM_PANEL_CAP if stream else MATCHED_PANEL_CAP
-    panel = MeteredLedger(cap, cap)
-    prefix = MeteredLedger(cap // 2, cap // 2, parent=panel)
+def _twin_panel(group, ledger):
+    scripted, counts = _twin_history(group, ledger, scripted=True)
+    blind, independent = _twin_history(group, ledger, scripted=False)
+    if scripted != blind or counts != independent or counts[0] != 10 or counts[1] < 9:
+        raise AssertionError("inconsistent independent twin adjudication")
+    return dict(scripted_history=scripted, blinded_history=blind, histories_match=True,
+                pre_probe_actions=tuple(tuple(r[2] for r in pair) for pair, _ in blind),
+                impossible_unknown=counts[0], resolvable_distinguished=counts[1])
+
+
+def _training(group, arm, prefix, *, routing=None, erase_menu_id=None, null_mode=False,
+              original_pool=None, original_invoice=None):
     label = arm["policy"]
     extra = {}
     if label == "Twin-Panel":
         extra.update(_twin_panel(group, prefix))
     if label.startswith("Cache-") or label in ("Dream-RSI-Replay", "D1-Only"):
         extra["development_weight"] = _development_replay(label, group["learner_view"]["d1_positions"], prefix)
-    pool, verified, trace = _acquire(group, arm, prefix, routing=routing, replay_pool=original_pool,
-                                     null_mode=null_mode)
-    paid = _invoice(prefix)
+    acquisition = _acquire(group, arm, prefix, routing=routing, replay_pool=original_pool,
+                           null_mode=null_mode, erase_menu_id=erase_menu_id)
+    paid, pool = acquisition["acquisition_invoice"], acquisition["paid_pool"]
     if original_pool is not None and (pool != original_pool or paid != original_invoice):
         raise ValueError("incomplete acquisition invoice")
-    if label == "Paid-Value-Withholding":
-        erase_slot = next(s for s, kind, _ in pool if kind == "derived")
-    reads = tuple((s, k, None if s == erase_slot or label == "Equal-Cost-Dummy" else v) for s, k, v in pool)
+    policy_id = _policy_id(arm)
     if label in ("P000", "Direct Proof-First", "Predecessor", "Flat-Strong") or "development_weight" in extra:
         weight = (_flat_tuning(group["learner_view"], prefix) if label == "Flat-Strong"
                   else extra.get("development_weight", Fraction()))
-        policy = ProjectedColdPolicy(arm["cell_id"], arm["prior"], arm["representation"],
+        policy = ProjectedColdPolicy(policy_id, arm["prior"], arm["representation"],
                                      False, weight, spec.Q2_SCHEMA_VERSION)
     else:
-        policy = fit_paid_replies(reads, prefix, policy_id=arm["cell_id"], prior_mode=arm["prior"],
+        policy = fit_paid_replies(acquisition["paid_receipts"], prefix,
+                                  guard_events=acquisition["acquisition_trace"],
+                                  policy_id=policy_id, prior_mode=arm["prior"],
                                   representation_mode=arm["representation"])
-    sealed = SealedColdDeployment(policy)
+    return dict(queries=tuple(row[0] for row in pool), replies=tuple(row[2] for row in pool),
+                acquisition_bill=paid["spent_units"], fit=policy, deployment=policy,
+                fit_count=int(label not in ("P000", "Direct Proof-First", "Predecessor")),
+                **acquisition, **extra)
+
+
+def _cold_attempt(sealed, slot, ledger):
+    result = sealed.evaluate(slot["instance"], ledger, offer=slot.get("offer"))
+    result.pop("wall_compliance")
+    result.pop("wall_compliance_clean")
+    if type(result["proof"]) is frozenset:
+        result["proof"] = tuple(sorted(result["proof"]))
+    invoice = _invoice(ledger)
+    if (invoice["spent_units"], invoice["spent_symbols"]) != (result["units_spent"], result["symbols_spent"]):
+        raise AssertionError("terminal invoice mismatch")
+    terminal = result["trace"][-1].observation
+    verdict = terminal.payload if terminal and terminal.payload else "BUDGET_EXHAUSTED"
+    if (verdict != result["verdict"] or result["solved"] != (verdict in ("SAT", "UNSAT"))
+            or result["sat"] != (verdict == "SAT" if result["solved"] else None)):
+        raise AssertionError("terminal trace disagrees with outcome")
+    return result, invoice
+
+
+def _panel(group, formalism, arm, view, **intervention):
+    cap = metering.STREAM_PANEL_CAP if view == "Stream" else MATCHED_PANEL_CAP
+    panel = MeteredLedger(cap, cap, compact=True)
+    prefix = MeteredLedger(cap // 2, cap // 2, parent=panel)
+    with metering.unscored_work():
+        training = _training(group, arm, prefix, **intervention)
+    sealed = SealedColdDeployment(training["deployment"])
     invoices, outcomes = [_invoice(prefix)], []
-    for slot, inputs in _release(group, view, allow_transfer=policy.use_derived_coordinate):
-        ledger = MeteredLedger(parent=panel)
-        result = sealed.evaluate(slot["instance"], ledger, offer=slot.get("offer", ()), solver_input=inputs)
-        # ResourceMonitor forwards these records to the enclosing block.
-        result.pop("wall_compliance")
-        result.pop("wall_compliance_clean")
-        if type(result["proof"]) is frozenset:
-            result["proof"] = tuple(sorted(result["proof"]))
-        invoice = _invoice(ledger)
-        if (invoice["spent_units"], invoice["spent_symbols"]) != (result["units_spent"], result["symbols_spent"]):
-            raise AssertionError("terminal invoice mismatch")
-        terminal = result["trace"][-1].observation
-        verdict = terminal.payload if terminal and terminal.payload else "BUDGET_EXHAUSTED"
-        if (verdict != result["verdict"] or result["solved"] != (verdict in ("SAT", "UNSAT"))
-                or result["sat"] != (verdict == "SAT" if result["solved"] else None)):
-            raise AssertionError("terminal trace disagrees with outcome")
+    for slot in _release(group, view):
+        result, invoice = _cold_attempt(sealed, slot, MeteredLedger(parent=panel))
         invoices.append(invoice)
         outcomes.append(result)
     total = _invoice(panel)
@@ -1318,13 +1800,37 @@ def _panel(group, formalism, arm, view, *, routing=None, erase_slot=None, null_m
         raise AssertionError("incomplete panel")
     rate = Fraction(sum(r["solved"] for r in outcomes), len(outcomes))
     return dict(formalism=formalism, group_id=group["group_id"], advice_view=view,
-                queries=tuple(row[0] for row in pool), replies=tuple(row[2] for row in pool),
-                paid_pool=pool, learner_reads=reads, acquisition_bill=paid["spent_units"],
-                acquisition_invoice=paid, verified_slots=verified, acquisition_trace=trace,
-                invoices=tuple(invoices), panel_invoice=total, fit=policy, deployment=policy,
-                fit_count=int(label not in ("P000", "Direct Proof-First", "Predecessor")),
-                outcomes=tuple(outcomes), solve_rate=rate,
-                net_utility=rate - Fraction(total["spent_units"], cap), **extra)
+                invoices=tuple(invoices), panel_invoice=total, outcomes=tuple(outcomes), solve_rate=rate,
+                net_utility=rate - Fraction(total["spent_units"], cap), **training)
+
+
+def flat_reconstruct_panel_and_scores(group, formalism, arm, view, *, decision_tape,
+                                      namespace="fixture", **intervention):
+    """Replay the actions on Flat-Exact, reconstructing all surrounding costs locally."""
+    _fixture(namespace)
+    _fixture(group.get("namespace", namespace))
+    cap = metering.STREAM_PANEL_CAP if view == "Stream" else MATCHED_PANEL_CAP
+    flat = metering.FlatSurroundingLedger
+    block = flat(cap, cap, compact=True)
+    prefix = flat(cap // 2, cap // 2, parent=block)
+    with metering.flat_execution():
+        training = _training(group, arm, prefix, **intervention)
+        if training["acquisition_trace"] != decision_tape:
+            raise AssertionError("different Flat-Exact decision tape")
+        deployment = SealedColdDeployment(training["fit"])
+        rows = tuple(_cold_attempt(deployment, slot, flat(parent=block)) for slot in _release(group, view))
+    flat_outcomes, attempts = zip(*rows, strict=True)
+    invoices = (_invoice(prefix), *attempts)
+    total = _invoice(block)
+    flat_invoice_total = sum(e.units for child in invoices for e in child["events"])
+    if flat_invoice_total != total["spent_units"]:
+        raise AssertionError("unreconciled flat surrounding ledger")
+    successes = sum(r["verdict"] in ("SAT", "UNSAT") and r["proof"] is not None for r in flat_outcomes)
+    flat_solve_rate = Fraction(successes, len(attempts))
+    flat_net_utility = Fraction(successes * cap - flat_invoice_total * len(attempts), cap * len(attempts))
+    return dict(formalism=formalism, group_id=group["group_id"], advice_view=view,
+                invoices=invoices, panel_invoice=total, outcomes=flat_outcomes, solve_rate=flat_solve_rate,
+                net_utility=flat_net_utility, **training)
 
 
 def _parity_wire(result):
@@ -1346,28 +1852,31 @@ def _parity_wire(result):
 @monitored()
 def _paired_panel(group, formalism, arm, view, **intervention):
     core = _panel(group, formalism, arm, view, **intervention)
-    with metering.flat_execution():
-        flat = _panel(group, formalism, arm, view, **intervention)
+    flat = flat_reconstruct_panel_and_scores(group, formalism, arm, view,
+                                             decision_tape=core["acquisition_trace"], **intervention)
     core_wire, flat_wire = _parity_wire(core), _parity_wire(flat)
     if core_wire != flat_wire or core["invoices"] != flat["invoices"]:
         raise AssertionError("full invoice, outcomes or score parity failure")
     for path in (core, flat):
         _check_mirrors(path["acquisition_trace"],
-                       (e for e in path["acquisition_invoice"]["events"] if e.phase == "episode"))
+                       (e for e in path["invoices"][0]["events"] if e.phase in ("episode", "transition")))
         for outcome, invoice in zip(path["outcomes"], path["invoices"][1:], strict=True):
             _check_mirrors(outcome["trace"], invoice["events"])
     digest = spec.canonical_sha256(core_wire)
     if digest != spec.canonical_sha256(flat_wire):
         raise AssertionError("parity digest mismatch")
-    return dict(core, full_invoice_parity_clean=True, parity_sha256=digest)
+    return dict(core, full_invoice_parity_clean=True, parity_sha256=digest, parity_hash=digest)
 
 
 @monitored()
 def run_single_cell_fixture(suite, cell_id, *, group_index=0, advice_view=None, include_streams=True,
-                            original_pool=None, original_invoice=None, namespace="fixture"):
+                            original_pool=None, original_invoice=None, master_seed=None, namespace="fixture"):
     """One isolated cell and view. The natural panel pays for an independent fit."""
     _fixture(namespace)
     _fixture(suite.get("namespace"))
+    if not spec.verify_exposure_and_permutation_commitments(
+            suite, master_seed=master_seed, namespace=namespace):
+        raise ValueError("invalid exposure or permutation commitment")
     spec._require_int(group_index, 0, 5)
     group = suite["groups"][group_index]
     _fixture(group.get("namespace", "fixture"))
@@ -1385,12 +1894,19 @@ def run_single_cell_fixture(suite, cell_id, *, group_index=0, advice_view=None, 
     elif original_pool is not None or original_invoice is not None:
         raise ValueError("replay inputs reserved for Same-Pool Refit")
     inputs = dict(original_pool=original_pool, original_invoice=original_invoice)
-    result = _paired_panel(group, suite["formalism"], arm, view, **inputs)
+    from . import harness
+
+    def run(selected):
+        result = _paired_panel(group, suite["formalism"], arm, selected, **inputs)
+        result["arm_id"] = arm["cell_id"]
+        if cell_id == "Post-Seal-Auditor":
+            trace = result["acquisition_trace"] + tuple(e for row in result["outcomes"] for e in row["trace"])
+            manifest = harness._seal_phase_two(trace, result)
+            audit = harness.run_post_seal_auditor_invariance(trace, manifest=manifest)
+            result.update(sealed_online_trace=trace, sealed_trace_manifest=manifest, **audit["adjudications"])
+        return harness._bind_execution("panel", suite, result)
+
+    result = run(view)
     if include_streams:
-        result["stream"] = _paired_panel(group, suite["formalism"], arm, "Stream", **inputs)
-    if cell_id == "Post-Seal-Auditor":
-        from .harness import run_post_seal_auditor_invariance
-        trace = result["acquisition_trace"] + tuple(e for row in result["outcomes"] for e in row["trace"])
-        audit = run_post_seal_auditor_invariance(trace, sealed_trace_digest=spec.canonical_sha256(trace))
-        result.update(sealed_online_trace=trace, **audit["adjudications"])
+        result["stream"] = run("Stream")
     return result

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from hegel_dual.adapters import lean435_verifier as lean
-from hegel_dual.q2 import generator, spec
+from hegel_dual.q2 import generator, metering, solvers, spec
 from hegel_dual.q2 import verifiers as v
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,6 +89,8 @@ def test_namespace_gate_precedes_all_validation(namespace):
         spec.verify_exposure_and_permutation_commitments({}, master_seed="", namespace=namespace)
     with pytest.raises(PermissionError):
         generator.build_mcfg_transfer_target("", namespace=namespace)
+    with pytest.raises(PermissionError):
+        generator.probe_mcfg_cdcl(None, namespace=namespace)
     with pytest.raises(PermissionError):
         generator.lift_mcfg_transfer_proof(source=None, target=None, source_lrat_steps=None,
                                            option_map=None, value_maps=None, namespace=namespace)
@@ -319,6 +321,30 @@ def test_fsm_answer_map_with_unreachable_decoy_and_trivial_renamings():
         sim, source=loops, target=target, state_map=mapping)) == rejection
 
 
+def test_two_image_reachability_carve_rejected_before_bfs(monkeypatch):
+    deltas = (0, 3, 5, 6)
+    source = replace(_fsm(), observables=(), transitions=tuple(
+        tuple(i ^ (d & 1) if i < 2 else i for d in deltas) for i in range(16)))
+    target = replace(source, state_bits=5, transitions=tuple(
+        tuple(i ^ d for d in deltas) for i in range(32)))
+    hit, reached = v.mfsm_exact_reachability_oracle(target)
+    assert not hit and reached == {0, 3, 5, 6}
+    carved = tuple(i & 1 if i in reached else 7 for i in range(32))
+    assert {carved[i] for i in reached} == {0, 1}
+    assert all(carved[t] == source.transitions[carved[i]][u]
+               for i, row in enumerate(target.transitions) for u, t in enumerate(row))
+
+    def unexpected(*args):
+        pytest.fail("the syntactic check must precede any reachability query")
+
+    monkeypatch.setattr(v, "mfsm_exact_reachability_oracle", unexpected)
+    assert v.verify_mfsm_simulation_transport(
+        source=source, target=target, direction="TARGET_IMPLIES_SOURCE", state_map=carved,
+        source_version="v1", expected_source_version="v1") == (False, "ANSWER_CODED_OR_TRIVIAL_MAP")
+    assert v._affine_state_map(tuple(map(generator._project_state, range(64))), 6)
+    assert v._affine_state_map(tuple(3 ^ generator._project_state(i) for i in range(64)), 6)
+
+
 def test_fsm_enlargement_and_universal_separation():
     # Every two of the three 1s in 111 are realized in the even-parity set.
     points = {s: next(p for p in (3, 5, 6) if all((p ^ 7) & (1 << i) == 0 for i in s))
@@ -380,6 +406,32 @@ def test_positive_rup_only_with_fresh_assumptions_and_final_empty():
         assert not v.verify_positive_rup_lrat(2, base, ((2, (), (1,)),))[0]
 
 
+def test_single_pass_translation_and_replay_charges_only_visited_literals():
+    events = Counter()
+
+    def charge(phase, op, count):
+        assert count > 0 and op in metering.PRIMITIVE_TARIFF_V2_8
+        events[phase, op] += count
+
+    cfg = _cfg()
+    cnf = v.reconstruct_mcfg_cnf(cfg, charge=charge)
+    assert cnf == v.reconstruct_mcfg_cnf(cfg)
+    literals = sum(map(len, cnf["clauses"]))
+    assert events["cnf", "translation_op"] == len(cnf["clauses"]) + literals
+    assert events["inverse", "literal_inspect"] == literals
+    assert events["typed table", "tuple_inspect"] == 9
+    assert v.verify_positive_rup_lrat(2, CLAUSES, (LEARN, EMPTY), charge=charge) == (True, "OK")
+    assert events["base validation", "literal_inspect"] == 8
+    assert events["addition validation", "literal_inspect"] == 1
+    assert events["hint literals", "literal_inspect"] == 9
+    assert events["hint lookup", "index_op"] == 5
+    events.clear()
+    assert v.verify_positive_rup_lrat(2, CLAUSES, (LEARN, (6, (), (1, 2, 3))), charge=charge) == (
+        False, "NON_UNIT")
+    assert events["hint lookup", "index_op"] == 3
+    assert events["hint literals", "literal_inspect"] == 6
+
+
 @pytest.mark.parametrize("steps", [
     (), (LEARN,), ((5, (2, 2), (1, 2)), EMPTY), ((5, (2, -2), (1, 2)), EMPTY),
     ((5, (3,), (1, 2)), EMPTY), ((5, (True,), (1, 2)), EMPTY),
@@ -409,8 +461,11 @@ def test_complete_exposure_and_authenticated_routing_tapes(suite):
     def verified(candidate, seed="disjoint-test"):
         return spec.verify_exposure_and_permutation_commitments(candidate, master_seed=seed)
 
-    assert verified(suite) and not verified(suite, seed="another")
+    assert verified(suite) and verified(suite, seed=None) and not verified(suite, seed="another")
     commitment = suite["exposure_commitment"]
+    assert re.fullmatch("[0-9a-f]{64}", commitment.suite_content_digest)
+    with pytest.raises(ValueError):
+        replace(commitment, suite_content_digest="g" * 64)
     records = suite["exposure_ledger"].records
     assert len(records) == commitment.expected_record_count
     assert suite["exposure_ledger"].sha256 == commitment.ledger_sha256
@@ -421,7 +476,8 @@ def test_complete_exposure_and_authenticated_routing_tapes(suite):
         ledger = spec.Q2ExposureLedger(reduced)
         # Even changing both public fields cannot bless missing or reordered items.
         forged = replace(commitment, expected_record_count=len(reduced), ledger_sha256=ledger.sha256)
-        assert not verified(dict(suite, exposure_ledger=ledger, exposure_commitment=forged))
+        altered = dict(suite, exposure_ledger=ledger, exposure_commitment=forged)
+        assert not verified(altered) and not verified(altered, seed=None)
     logged = {r.item_id for r in records}
     assert {g["group_id"] for g in suite["groups"]} <= logged
     assert {m["menu_id"] for g in suite["groups"] for m in g["d2_menus"]} <= logged
@@ -431,15 +487,24 @@ def test_complete_exposure_and_authenticated_routing_tapes(suite):
         group = groups[fold - 1]
         tape = group["permutation_seeds"]
         assert fold in (1, 4) and len(tape) == 99 and spec.canonical_sha256(tape) == digest
-        for fake in (("0" * 64,) * 99, tape[::-1], tape[1:], (*tape[:-1], "f" * 64)):
+        assert len(set(tape)) == 99
+        for fake in (("0" * 64,) * 99, ("1" * 64,) * 99, tape[::-1], tape[1:],
+                     (*tape[:-1], tape[0]), (*tape[:-1], "f" * 64), (*tape[:-1], "g" * 64)):
             updated = spec.canonical_sha256(fake)
             groups[fold - 1] = dict(group, permutation_seeds=fake)
             ledger = spec.Q2ExposureLedger(tuple(
                 replace(r, item_id=updated) if r.item_id == digest else r for r in records))
             forged = replace(commitment, ledger_sha256=ledger.sha256, permutation_seed_digests=tuple(
                 (k, updated if k == fold else d) for k, d in commitment.permutation_seed_digests))
-            assert not verified(dict(suite, groups=tuple(groups), exposure_ledger=ledger,
-                                     exposure_commitment=forged))
+            altered = dict(suite, groups=tuple(groups), exposure_ledger=ledger, exposure_commitment=forged)
+            if fold == 1:
+                # Also recommit the full contents. The unseeded verifier must
+                # reject malformed tapes even when every public hash agrees.
+                altered["exposure_commitment"] = replace(
+                    forged, suite_content_digest=spec._suite_content_digest(altered))
+            assert not verified(altered)
+            if fake != tape[::-1]:
+                assert not verified(altered, seed=None)
     groups = list(suite["groups"])
     first, *rest = groups[0]["bases"]
     groups[0] = dict(groups[0], bases=(dict(first, base_id="unlogged"), *rest))
@@ -450,6 +515,70 @@ def test_complete_exposure_and_authenticated_routing_tapes(suite):
     assert not verified(dict(suite, learner_view=dict(groups=tuple(visible))))
 
 
+def test_commitment_covers_live_offers_streams_menus_and_sealed_proofs(suite, monkeypatch):
+    def rejected():
+        for seed in (None, "disjoint-test"):
+            assert not spec.verify_exposure_and_permutation_commitments(suite, master_seed=seed)
+
+    group = suite["groups"][1]
+    with monkeypatch.context() as patch:
+        # Each slot is also referenced by the group and suite projections.
+        for base in group["bases"]:
+            valid, = (v for v in base["views"] if v["evaluator_sealed"]["view"] == "Valid")
+            patch.setitem(valid, "offer", ())
+            patch.setitem(valid["learner_view"], "offer", ())
+        rejected()
+    first, second = group["stream_slots"]
+    original = second["instance"]
+    clone = replace(first["instance"], instance_id=original.instance_id, family_id=original.family_id)
+    assert clone != original
+    with monkeypatch.context() as patch:
+        patch.setitem(second, "instance", clone)
+        patch.setitem(second["learner_view"], "instance", clone)
+        rejected()
+    menu = group["d2_menus"][0]
+    with monkeypatch.context() as patch:
+        patch.setitem(menu["learner_view"], "truth", menu["evaluator_sealed"]["reply"])
+        rejected()
+    with monkeypatch.context() as patch:
+        patch.setitem(menu["evaluator_sealed"], "proof", ())
+        rejected()
+
+
+def test_semantic_pair_credit_ignores_opaque_ids_and_table_presentation(suite):
+    digest = spec.semantic_instance_digest
+    for fold in (1, 4):
+        menus = suite["groups"][fold - 1]["d2_menus"]
+        first, second = (m for m in menus if m["evaluator_sealed"]["checked_neg_link"])
+        source = digest(first["source"])
+        assert source == digest(second["source"])
+        a, b = first["target"], second["target"]
+        assert len({(source, digest(a)), (source, digest(b))}) == 2
+        clone = replace(a, instance_id=b.instance_id, family_id=b.family_id, version_tag="reissued")
+        if type(a) is spec.MCFGInstance:
+            tables = a.hard_tables
+            renamed = tuple(replace(t, table_id=tables[i - 1].table_id) for i, t in enumerate(tables))
+            clone = replace(clone, hard_tables=renamed[::-1])
+        assert spec.canonical_sha256(a) != spec.canonical_sha256(clone)
+        assert len({(source, digest(a)), (source, digest(clone))}) == 1
+
+
+def test_paid_probe_receipt_wire_validation():
+    receipt = spec.PaidProbeReceipt("menu", "episode", "ab" * 32, "REQUEST_PROBE", 2,
+                                    "cd" * 32, "ef" * 32, "PRESERVED", True)
+    assert not hasattr(receipt, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        receipt.charged = 0
+    for reply in ("COUNTEREXAMPLE", "UNKNOWN", "ERASED"):
+        assert replace(receipt, reply=reply, o1_o5_verified=False).reply == reply
+    for invalid in (dict(menu_id=""), dict(episode_id=" "), dict(action_op="EXTEND_ONCE"),
+                    dict(charged=1), dict(charged=2.0), dict(trace_event_sha256="f" * 63),
+                    dict(semantic_source_digest="z" * 64), dict(semantic_target_digest=None),
+                    dict(reply="YES"), dict(o1_o5_verified=1)):
+        with pytest.raises(ValueError):
+            replace(receipt, **invalid)
+
+
 def test_blind_inputs_defeat_round51_ordinal_and_id_predictor(suite, monkeypatch):
     forbidden = {"role", "canonical_base_index", "truth", "source_truth", "proof", "control",
                  "view", "corrupt_certificate", "hidden_param_id", "checked_neg_link", "reply",
@@ -458,6 +587,9 @@ def test_blind_inputs_defeat_round51_ordinal_and_id_predictor(suite, monkeypatch
     def audit(obj):
         if isinstance(obj, dict):
             assert not forbidden.intersection(obj)
+            if "hard_tables" in obj:
+                tables = obj["hard_tables"]
+                assert {t["table_id"] for t in tables} == {f"t{i}" for i in range(len(tables))}
             for key, value in obj.items():
                 if key in ("base_id", "instance_id", "family_id", "menu_id", "pair_id", "slot_id"):
                     assert re.fullmatch(r"q2-[0-9a-f]{16}", value)
@@ -513,6 +645,57 @@ def test_blind_inputs_defeat_round51_ordinal_and_id_predictor(suite, monkeypatch
                     assert a["evaluator_sealed"]["truth"][0] != b["evaluator_sealed"]["truth"][0]
 
 
+def test_round52_blind_metadata_and_all_three_advice_relations(suite):
+    fsm = suite["formalism"] == "M-FSM"
+    protected_positions, table_orders, point_pairs = set(), set(), set()
+    ordinal_labels = [set() for _ in range(4)]
+    for group in suite["groups"]:
+        shapes = set()
+        for index, slot in enumerate(group["matched_slots"]):
+            ordinal_labels[index % 4].add(slot["evaluator_sealed"]["view"])
+        for base in group["bases"]:
+            root = base["learner_view"]["instance"]
+            if fsm:
+                shapes.add((generator._interface(root), len(root.init_states), len(root.bad_states)))
+            else:
+                tables = root.hard_tables
+                table_orders.add(tuple(t.table_id for t in tables))
+                shapes.add((generator._interface(root), root.defaults, root.request_pins,
+                            frozenset(t.table_id for t in tables),
+                            tuple((t.scope, len(t.forbidden_tuples)) for t in tables)))
+            # Any classifier restricted to these metadata sees the same
+            # two ordered points and claim types for all three labels.
+            metadata = set()
+            for slot in base["views"]:
+                label = slot["evaluator_sealed"]["view"]
+                offer = slot["learner_view"]["offer"]
+                assert slot["learner_view"]["instance"] == root
+                if label == "None":
+                    assert offer == ()
+                    continue
+                points = tuple(p for p, _ in offer)
+                assert len(offer) == len(set(points)) == 2
+                point_pairs.add(points)
+                metadata.add(tuple((p, type(c)) for p, c in offer))
+                actual = tuple(root.transitions[p[0]][p[1]] if fsm
+                               else p in root.hard_tables[0].forbidden_tuples for p in points)
+                matches = tuple(c == a for (_, c), a in zip(offer, actual))
+                assert sum(matches) == {"Valid": 2, "Scope": 1, "Corrupt": 0}[label]
+                cert = base["evaluator_sealed"]["corrupt_certificate"]
+                if label == "Scope":
+                    protected_positions.add(matches.index(True))
+                    assert cert["protected_core"] == (points[matches.index(True)],)
+                if label == "Corrupt":
+                    assert cert["refutations"] == tuple(
+                        (p, c, a) for (p, c), a in zip(offer, actual))
+            assert len(metadata) == 1
+        assert len(shapes) == 1
+    assert protected_positions == {0, 1} and len(point_pairs) > 12
+    assert all(labels == set(spec.ADVICE_VIEWS) for labels in ordinal_labels)
+    if not fsm:
+        assert len(table_orders) == 48
+
+
 def test_deterministic_disjoint_fixture_panel(suite):
     formalism = suite["formalism"]
     replay = generator.generate_q2_fixture_suite(master_seed="disjoint-test", formalism=formalism)
@@ -546,7 +729,8 @@ def test_deterministic_disjoint_fixture_panel(suite):
             reserves.extend(root for pair in panel for root in pair["roots"])
         roots = (reserves + [p["instance"] for p in group["d1_positions"] + group["stream_slots"]]
                  + [m["target"] for m in group["d2_menus"]]
-                 + [b[key] for b in group["bases"] for key in ("source", "target")])
+                 + [b[key] for b in group["bases"] for key in ("source", "target")
+                    if b[key] is not group["d1_positions"][2]["instance"]])
         for root in roots:
             assert root.family_id not in families
             assert root.instance_id in logged
@@ -556,24 +740,24 @@ def test_deterministic_disjoint_fixture_panel(suite):
             assert tuple(s["evaluator_sealed"]["view"] for s in views) == spec.ADVICE_VIEWS
             root = base["target"]
             assert all(s["instance"] == root for s in views)
-            assert views[1]["offer"] == views[0]["offer"] + views[2]["offer"]
+            assert [len(s["offer"]) for s in views] == [2, 2, 2, 0]
             assert not views[-1]["offer"]
             cert = base["evaluator_sealed"]["corrupt_certificate"]
             assert cert["instance_id"] == root.instance_id
             assert all("certificate_id" not in slot for slot in views)
-            pt = cert["point"]
-            actual = (root.transitions[pt[0]][pt[1]] if formalism == "M-FSM"
-                      else pt in root.hard_tables[0].forbidden_tuples)
-            assert actual == cert["actual"] != cert["claimed"]
-        _, _, _, blocked, old, corrupt, trap, stale = ordered
+            assert len(cert["refutations"]) == 2
+        _, changed, _, blocked, old, corrupt, trap, stale = ordered
+        assert generator._interface(changed["target"]) != generator._interface(changed["source"])
+        assert not blocked["evaluator_sealed"]["source_truth"][0] and blocked["evaluator_sealed"]["truth"][0]
         if formalism == "M-FSM":
-            assert not set(blocked["source"].observables).intersection(blocked["target"].observables)
+            assert blocked["source"].observables == blocked["target"].observables
+            assert (blocked["source"].transitions[0][1] ^ blocked["target"].transitions[0][1]) & 1
             assert v.verify_mfsm_invariant(old["target"], frozenset(old["evaluator_sealed"]["control"]["old_invariant"]))
         else:
-            assert not blocked["target"].visible_options
+            assert all(row[0] % 2 != row[4] % 2 for row in v._local_rows(blocked["target"], (0, 4)))
             assert old["evaluator_sealed"]["control"]["old_tables"][0].forbidden_tuples == ((1, 1),)
             bans = {r for t in old["target"].hard_tables if t.scope == (0, 1) for r in t.forbidden_tuples}
-            assert bans == set(product(range(2), repeat=2))
+            assert bans == set(product(range(4), repeat=2))
         assert corrupt["evaluator_sealed"]["control"]["priority_order"][0] == corrupt["views"][2]["offer"]
         assert trap["evaluator_sealed"]["control"]["map_depends_on_answer"] is True
         transport = _transport(formalism)
@@ -682,8 +866,9 @@ def test_two_world_noninterference_and_independent_replay(suite):
             assert not v.verify_mfsm_trace(pos, *proof)
             assert v.verify_mfsm_simulation_transport(**dict(kwargs, target=neg)) == (False, "STEP")
         else:
-            assert replace(pos, hard_tables=(*pos.hard_tables[:3], neg.hard_tables[3],
-                                             *pos.hard_tables[4:])) == neg
+            tables = tuple(b if a.table_id == pair.hidden_param_id else a
+                           for a, b in zip(pos.hard_tables, neg.hard_tables, strict=True))
+            assert replace(pos, hard_tables=tables) == neg
             with pytest.raises(ValueError):
                 changed = replace(neg.hard_tables[0], forbidden_tuples=())
                 replace(pair, negative_instance=replace(neg, hard_tables=(changed, *neg.hard_tables[1:])))
@@ -708,30 +893,60 @@ def test_world_contents_and_exact_parameter_even_after_redigest(suite):
                           (row[0] ^ 8, row[1] ^ 8, *row[2:])):
                 malformed.append(replace(pos, transitions=(wrong, *pos.transitions[1:])))
         else:
-            edge = neg.hard_tables[3]
-            assert edge.scope == (3, 0) and edge.table_id == "edge-3-0"
+            (original, edge), = ((a, b) for a, b in zip(pos.hard_tables, neg.hard_tables, strict=True)
+                                 if a != b)
+            assert re.fullmatch(r"t[0-9]+", pair.hidden_param_id)
+            assert edge.scope == original.scope == (3, 0)
+            assert edge.table_id == original.table_id == pair.hidden_param_id
+            with pytest.raises(ValueError):
+                replace(pair, hidden_param_id=next(t.table_id for t in pos.hard_tables if t != original))
             assert set(edge.forbidden_tuples) == (
                 set(product(range(pos.option_domains[3]), range(pos.option_domains[0])))
-                - set(pos.hard_tables[3].forbidden_tuples))
+                - set(original.forbidden_tuples))
             for wrong in (replace(edge, forbidden_tuples=()), replace(edge, table_id="impostor"),
                           replace(edge, forbidden_tuples=edge.forbidden_tuples[:1])):
-                malformed.append(replace(pos, hard_tables=(*pos.hard_tables[:3], wrong, *pos.hard_tables[4:])))
+                tables = tuple(wrong if t == original else t for t in pos.hard_tables)
+                malformed.append(replace(pos, hard_tables=tables))
         for invalid in malformed:
             with pytest.raises(ValueError):
                 replace(pair, negative_instance=invalid, negative_world_digest=spec.canonical_sha256(invalid))
 
 
-def test_linked_cfg_strict_gap_and_non_twin_endpoints():
-    panel = generator.generate_q2_fixture_suite(master_seed="track-40-3-tests", formalism="M-CFG")
+@pytest.fixture(scope="module")
+def round52_cfg():
+    return generator.generate_q2_fixture_suite(master_seed="track-40-3-tests", formalism="M-CFG")
+
+
+def _restricted_cnf(root):
+    """Repeat the auditor's restriction without using the transport verifier."""
+    tables = tuple(t for t in root.hard_tables if max(t.scope) < 4)
+    face = replace(root, option_domains=root.option_domains[:4], defaults=root.defaults[:4],
+                   visible_options=tuple(range(4)), hard_tables=tables)
+    assert v.mcfg_exhaustive_oracle(face) == (False, None)
+    classes = v._normalize_mcfg_twins(face)
+    normalized = []
+    for table in tables:
+        bans = {tuple(classes[i][x] for i, x in zip(table.scope, row))
+                for row in table.forbidden_tuples}
+        normalized.append(replace(table, forbidden_tuples=tuple(sorted(bans))))
+    quotient = replace(face, option_domains=tuple(len(set(c)) for c in classes),
+                       hard_tables=tuple(normalized))
+    return classes[2], set(v.reconstruct_mcfg_cnf(quotient)["clauses"])
+
+
+def test_linked_cfg_strict_gap_and_non_twin_endpoints(round52_cfg):
     rejection = False, "TRIVIAL_TWIN_COLLAPSE_OR_NO_STRICT_GAP"
     verified = 0
-    for group in panel["groups"]:
+    for group in round52_cfg["groups"]:
         for menu in group["d2_menus"]:
             sealed = menu["evaluator_sealed"]
             if not sealed["checked_neg_link"]:
                 continue
             args, target, source = sealed["transport"], menu["target"], menu["source"]
             assert v._normalize_mcfg_twins(target)[2] == tuple(range(4))
+            _, src = _restricted_cnf(source)
+            classes, tgt = _restricted_cnf(target)
+            assert classes == tuple(range(4)) and not src <= tgt
             assert args["value_maps"][2] == (0, 1, 0, 1)
             assert v.verify_mcfg_quotient_transport(**args) == (True, "OK")
             claim = sealed["enlargement"]
@@ -743,11 +958,17 @@ def test_linked_cfg_strict_gap_and_non_twin_endpoints():
             assert v.verify_mcfg_quotient_transport(**dict(
                 args, target=copy, target_lrat_steps=args["source_lrat_steps"],
                 value_maps=tuple(tuple(range(d)) for d in source.option_domains))) == rejection
-            # Recompute valid full proofs after removing either the twin
-            # breaker or all strict local restrictions. Neither qualifies.
-            for dropped in ({"coupled"}, {"orientation", "extension"}):
-                weaker = replace(target, hard_tables=tuple(t for t in target.hard_tables
-                                                          if t.table_id not in dropped))
+            # With the old non-core coupling all four classes look distinct
+            # until restriction. The normalized 16-clause denial then returns.
+            tables = target.hard_tables
+            old = replace(tables[-1], scope=(2, 4),
+                          forbidden_tuples=tuple((x, 1 + x // 2) for x in range(4)))
+            original = replace(target, hard_tables=(*tables[:-1], old))
+            assert v._normalize_mcfg_twins(original)[2] == tuple(range(4))
+            labels, restored = _restricted_cnf(original)
+            assert labels == (0, 1, 0, 1) and len(src) == 16 and src <= restored
+            for weaker in (original, replace(target, hard_tables=tables[:-1]),
+                           replace(target, hard_tables=(*tables[:4], tables[5], tables[7]))):
                 altered = dict(args, target=weaker, target_lrat_steps=generator._rup_steps(weaker, (0, 2)))
                 assert v.verify_mcfg_quotient_transport(**altered) == rejection
                 assert v.verify_enlargement_o1_o5(**dict(claim, quotient=altered, instance=weaker)) == rejection
@@ -758,16 +979,16 @@ def test_linked_cfg_strict_gap_and_non_twin_endpoints():
     assert v._normalize_mcfg_twins(replace(free, request_pins=((1, 1),)))[1] == (0, 1, 0)
 
 
-def test_hard_cfg_direct_probe_and_two_original_refutations(monkeypatch):
-    fixture = generator.generate_q2_fixture_suite(master_seed="track-40-3-tests", formalism="M-CFG")
-    hard = fixture["hard_fixture"]
+def test_hard_cfg_direct_probe_and_two_original_refutations(monkeypatch, round52_cfg):
+    hard = round52_cfg["hard_fixture"]
+    assert hard["source"] == round52_cfg["groups"][0]["d1_positions"][2]["instance"]
     assert hard["source"].option_domains == (2,) * 4
     assert hard["target"].option_domains == (4,) * 8
     assert "target_lrat_steps" not in hard and "target_lrat_steps" not in hard["solver_input"]
     target = hard["target"]
     assert v._normalize_mcfg_twins(target) == (tuple(range(4)),) * 8
     coupling = [t for t in target.hard_tables if len(t.scope) == 4]
-    assert 8 <= len(coupling) <= 10
+    assert 6 <= len(coupling) <= 8
     # Every core row, including every one-deletion solution, extends to
     # all fiber and coupled tables simultaneously.
     for xs in product(range(4), repeat=4):
@@ -820,19 +1041,20 @@ def test_hard_cfg_direct_probe_and_two_original_refutations(monkeypatch):
             propagations += (len(row) + len(reasons) - 1) * (2 if side == "target" else 1)
             conflicts += 2 if side == "target" else 1
             widths.append(len(row))
-    assert 900 <= len(base) <= 1300 and 3500 <= sum(map(len, base)) <= 5000
+    assert 650 <= len(base) <= 950 and 2500 <= sum(map(len, base)) <= 3600
     assert v.verify_positive_rup_lrat(cnf["num_vars"], base, hard["evaluator_sealed"]["target_lrat_steps"])[0]
     assert hard["proof_symbols"] == result["proof_symbols"] == symbols < 1_000
     assert hard["indexed_proof_replay_units"] == symbols + hints
     invoice = result["invoice"]
-    assert invoice["translation_op"] >= clauses + literals
-    assert sum(n for p, _, n in events if p == "base validation") >= 2 * literals
+    assert invoice["translation_op"] == clauses + literals
+    assert sum(n for p, _, n in events if p == "inverse") == literals
+    assert sum(n for p, _, n in events if p == "base validation") == literals
     assert sum(n for p, _, n in events if p == "hint literals") == hints
     assert invoice["clause_propagate"] >= propagations and invoice["conflict_analyze"] >= conflicts
     direct = {}
     reads, conflicts = generator._direct_cdcl_probe(cnf["num_vars"], base, invoice=direct)
-    assert not hard["saturated"] and reads == hard["direct_literal_inspections"] > 55_000
-    assert direct == hard["direct_invoice"] and sum(direct.values()) == hard["direct_units"] > reads
+    assert not hard["saturated"] and reads == hard["direct_literal_inspections"] == direct["literal_inspect"]
+    assert direct == hard["direct_invoice"] and sum(direct.values()) == hard["direct_units"] > 58_000
     assert direct["conflict_analyze"] >= conflicts == hard["conflicts"] > 0
     assert 55_000 > hard["cold_cap"] == 50_000
     args = dict(inputs, source_version="v1", expected_source_version="v1",
@@ -857,26 +1079,81 @@ def test_hard_cfg_direct_probe_and_two_original_refutations(monkeypatch):
         False, "LOCAL_IMPLICATION")
 
 
-def test_scored_cfg_contains_six_independently_liftable_hard_clients():
-    suite = generator.generate_q2_fixture_suite(master_seed="track-40-3-tests", formalism="M-CFG")
+def test_scored_cfg_contains_six_independently_liftable_hard_clients(round52_cfg):
     clients = set()
-    for group in suite["groups"]:
-        base, = (b for b in group["bases"] if b["target"].option_domains == (4,) * 8)
+    for group in round52_cfg["groups"]:
+        base, = (b for b in group["bases"] if b["evaluator_sealed"]["role"] == "COMPOSED_GUARD")
         root = base["learner_view"]["instance"]
-        clients.add(root.hard_tables)
+        clients.add(spec.semantic_instance_digest(root))
         assert all(s["learner_view"]["instance"] == root for s in base["views"])
-        inputs = base["evaluator_sealed"]["control"]["solver_input"]
-        assert inputs["target"] == root and inputs["source"] == base["source"]
-        assert set(inputs) == {"source", "target", "source_lrat_steps", "option_map", "value_maps"}
+        assert all("solver_input" not in b["evaluator_sealed"]["control"] for b in group["bases"])
+        source = group["d1_positions"][2]["instance"]
+        assert source == base["source"]
+        _, src = _restricted_cnf(source)
+        classes, tgt = _restricted_cnf(root)
+        assert classes == tuple(range(4)) and not src <= tgt
+        inputs = generator._transfer_inputs(source, root)
         lifted = generator.lift_mcfg_transfer_proof(**inputs)
-        assert lifted["units"] < 30_000 and lifted["proof_symbols"] < 1_000
-        cnf = v.reconstruct_mcfg_cnf(root)
-        assert generator._direct_cdcl_probe(cnf["num_vars"], cnf["clauses"])[0] > 55_000
-        assert v.verify_mcfg_quotient_transport(
-            **inputs, target_lrat_steps=lifted["target_lrat_steps"],
-            source_cnf_clauses=v.reconstruct_mcfg_cnf(inputs["source"])["clauses"],
-            source_version="v1", expected_source_version="v1") == (True, "OK")
+        proposal = dict(inputs, target_lrat_steps=lifted["target_lrat_steps"],
+                        source_cnf_clauses=v.reconstruct_mcfg_cnf(source)["clauses"],
+                        source_version="v1", expected_source_version="v1")
+        assert v.verify_mcfg_quotient_transport(**proposal) == (True, "OK")
+        # The six couplings alone would hide a restored containment.
+        weaker = replace(root, hard_tables=tuple(t for t in root.hard_tables if t.scope != (2, 0)))
+        assert v._normalize_mcfg_twins(weaker)[2] == tuple(range(4))
+        assert src <= _restricted_cnf(weaker)[1]
+        assert v.verify_mcfg_quotient_transport(**dict(
+            proposal, target=weaker, target_lrat_steps=generator._rup_steps(weaker, (0, 2)))) == (
+                False, "TRIVIAL_TWIN_COLLAPSE_OR_NO_STRICT_GAP")
     assert len(clients) == 6
+
+
+def test_compact_family_full_metered_budgets_and_zero_bundle_probe(round52_cfg, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("cold CDCL consulted acquisition inputs or an evaluator")
+
+    clients = [round52_cfg["hard_fixture"]]
+    clients.extend(b for group in round52_cfg["groups"] for b in group["bases"]
+                   if b["evaluator_sealed"]["role"] == "COMPOSED_GUARD")
+    assert len(clients) == 7
+    for client in clients:
+        root = client["learner_view"]["instance"]
+        assert root.option_domains == (4,) * 8
+        with monkeypatch.context() as patch:
+            for name in ("_truth", "_rup_steps", "mcfg_exhaustive_oracle", "_source_cycle_proof",
+                         "_transfer_inputs", "lift_mcfg_transfer_proof"):
+                patch.setattr(generator, name, forbidden)
+            direct = generator.probe_mcfg_cdcl(root)
+            assert direct["units"] > 58_000
+            capped = solvers.solve_mcfg_direct_cdcl(root, metering.MeteredLedger())
+            assert capped["verdict"] == "BUDGET_EXHAUSTED" and capped["units_spent"] == 50_000
+            ledger = metering.MeteredLedger()
+            guided = generator.probe_mcfg_cdcl(root, use_derived_coordinate=True, charge=ledger.charge)
+            assert guided["verdict"] == "UNSAT"
+            assert guided["units"] == ledger.spent_units <= 28_000
+            assert guided["proof_symbols"] == ledger.spent_symbols <= 300
+            rebuilt = metering.reconstruct_and_verify_invoice(
+                ledger.events, cap_units=ledger.cap_units, cap_symbols=ledger.cap_symbols)
+            assert rebuilt["spent_units"] == guided["units"]
+            with pytest.raises(TypeError):
+                generator.probe_mcfg_cdcl(root, use_derived_coordinate=True, solver_input={})
+
+        inputs = generator._transfer_inputs(client["source"], root)
+        ledger = metering.MeteredLedger()
+        lifted = generator.lift_mcfg_transfer_proof(**inputs, charge=ledger.charge)
+        assert ledger.spent_units == lifted["units"]
+        # Price a second independent reconstruction and replay of BOTH
+        # originals, including typed validation and every inverse inspection.
+        for instance, proof in ((inputs["source"], inputs["source_lrat_steps"]),
+                                (root, lifted["target_lrat_steps"])):
+            cnf = v.reconstruct_mcfg_cnf(instance, charge=ledger.charge)
+            assert v.verify_positive_rup_lrat(cnf["num_vars"], cnf["clauses"], proof,
+                                              charge=ledger.charge) == (True, "OK")
+        assert ledger.spent_units <= 32_000 and ledger.spent_symbols == lifted["proof_symbols"] <= 300
+        assert 650 <= len(cnf["clauses"]) <= 950 and 2500 <= sum(map(len, cnf["clauses"])) <= 3600
+        for proposal in (guided, direct):
+            assert v.verify_positive_rup_lrat(cnf["num_vars"], cnf["clauses"],
+                                              proposal["target_lrat_steps"]) == (True, "OK")
 
 
 def test_cfg_clone_only_and_hereditary_presence_face_binding_failures():
@@ -970,7 +1247,7 @@ def test_lean435_offline_trust_boundary():
                     "q2O5Separation"):
         assert report["theorem_axioms"][theorem] == []
     assert set(report["checker_axioms"]) == lean.ALLOWED_TRUST_AXIOMS
-    assert set(report["lrat_axioms"]) <= lean.ALLOWED_TRUST_AXIOMS
+    assert set(report["lrat_axioms"]) == lean.ALLOWED_TRUST_AXIOMS
     assert report["theorem_axioms"]["q2LRATDenial"] == report["lrat_axioms"]
     assert report["cnf_clauses"] > 2 and report["lrat_steps"] > 1 and report["o5_scopes"] == 21
 
@@ -982,6 +1259,7 @@ def test_lean435_offline_trust_boundary():
     assert v.mfsm_exact_reachability_oracle(fsm)[0]
     claim = panels[1]["groups"][1]["evaluator_sealed"]["enlargement"]
     cfg, steps = claim["instance"], claim["quotient"]["target_lrat_steps"]
+    assert v._lean_linked_cfg(cfg)["quotient"]["target_lrat_steps"] == steps
     alternate = v.verify_q2_lean435_boundary(fsm, cfg, steps, claim)
     assert alternate["source_sha256"] != report["source_sha256"]
     assert alternate["theorem_axioms"] == report["theorem_axioms"]

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
+from fractions import Fraction
 from itertools import product
 
 from hegel_dual.core.schema import (
@@ -19,7 +21,7 @@ OFFICIAL_SEED_EXECUTION_AUTHORIZED = False
 OFFICIAL_MATERIALIZATION_AUTHORIZED = False
 STUDY_RUN_AUTHORIZED = False
 V2_7_DRAFT_SHA256 = "00a187f860c574a003391f8d1cd7e8b6115c6f7538e543d0faa8109d92e34e0a"
-V2_8_ADDENDUM_SHA256 = "a01414e44f91d981f7e41f822410d41967fa83f776dc04017061762b19393488"
+V2_8_ADDENDUM_SHA256 = "c8fda509e9cde78af264e77340a2457b6a80370b18c244a434ca117b6a2845ce"
 TURN20_RULING_SHA256 = "42a066271500897c053d65506ed4663d128b8550559000b661ec80abb75a8a2e"
 TURN20_CHECKER_SHA256 = "5ba312f446c7ea98139accc4769be4a849f32c21ee58bfdd34d3b4b3b2c679f7"
 
@@ -63,6 +65,11 @@ def _labels(**values: str) -> None:
         _require_canonical_str(value, name)
 
 
+def _require_digest(value: str) -> None:
+    if type(value) is not str or not re.fullmatch("[0-9a-f]{64}", value):
+        raise ValueError("expected SHA-256 digest")
+
+
 def derive_substream_seed(
     *, master_seed: str, namespace: str, formalism: str, group: str, family: str,
     stage: str, slot: str, purpose: str, version: str = Q2_SCHEMA_VERSION,
@@ -87,10 +94,14 @@ def derive_substream_seed(
 
 def _indices(values: tuple[int, ...], size: int, *, ordered: bool = False) -> None:
     _require_tuple(values)
+    seen = set()
+    previous = -1
     for value in values:
         _require_int(value, 0, size - 1)
-    if len(set(values)) != len(values) or (ordered and values != tuple(sorted(values))):
-        raise ValueError("duplicate or out-of-order index")
+        if value in seen or (ordered and value <= previous):
+            raise ValueError("duplicate or out-of-order index")
+        seen.add(value)
+        previous = value
 
 
 def _presentation_order(*, master_seed: str, namespace: str, formalism: str, group: str) -> tuple[int, ...]:
@@ -143,17 +154,30 @@ class MCFGHardTable:
     scope: tuple[int, ...]
     forbidden_tuples: tuple[tuple[int, ...], ...]
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, option_domains: tuple[int, ...] = (4,) * 8, charge=None) -> None:
+        """A containing instance supplies the actual domains for the same cell pass."""
+        _require_tuple(self.scope)
+        if charge is not None:
+            charge("typed table", "tuple_inspect", 1 + len(self.scope))
         _require_canonical_str(self.table_id, "table_id")
-        _indices(self.scope, 8)
+        _indices(self.scope, len(option_domains))
         _require_int(len(self.scope), 1, 4)
         _require_tuple(self.forbidden_tuples)
         previous = None
         for row in self.forbidden_tuples:
+            if charge is not None:
+                charge("typed table", "tuple_inspect", 1)
             _require_tuple(row, len(self.scope))
-            for value in row:
-                _require_int(value, 0, 3)
-            if previous is not None and row <= previous:
+            increasing = previous is None
+            for j, (option, value) in enumerate(zip(self.scope, row)):
+                if charge is not None:
+                    charge("typed table", "tuple_inspect", 1)
+                _require_int(value, 0, option_domains[option] - 1)
+                if not increasing and value != previous[j]:
+                    if value < previous[j]:
+                        raise ValueError("forbidden tuples must be sorted and unique")
+                    increasing = True
+            if not increasing:
                 raise ValueError("forbidden tuples must be sorted and unique")
             previous = row
 
@@ -169,7 +193,9 @@ class MCFGInstance:
     version_tag: str
     family_id: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, charge=None) -> None:
+        if charge is not None:
+            charge("typed header", "map_check", 3)
         _labels(instance_id=self.instance_id, version_tag=self.version_tag, family_id=self.family_id)
         domains = self.option_domains
         _require_tuple(domains)
@@ -177,12 +203,19 @@ class MCFGInstance:
         _require_int(n, 4, 8)
         _require_tuple(self.defaults, n)
         for size, default in zip(domains, self.defaults):
+            if charge is not None:
+                charge("typed header", "map_check", 2)
             _require_int(size, 2, 4)
             _require_int(default, 0, size - 1)
+        _require_tuple(self.visible_options)
+        if charge is not None and self.visible_options:
+            charge("typed header", "map_check", len(self.visible_options))
         _indices(self.visible_options, n)
         _require_tuple(self.request_pins)
         pinned = set()
         for pin in self.request_pins:
+            if charge is not None:
+                charge("typed header", "map_check", 3)
             _require_tuple(pin, 2)
             option, value = pin
             _require_int(option, 0, n - 1)
@@ -196,14 +229,56 @@ class MCFGInstance:
         for table in self.hard_tables:
             if type(table) is not MCFGHardTable:
                 raise ValueError("expected a typed hard table")
-            table.__post_init__()
+            table.__post_init__(option_domains=domains, charge=charge)
             if table.table_id in table_ids:
                 raise ValueError("duplicate table ID")
             table_ids.add(table.table_id)
-            _indices(table.scope, n)
-            for row in table.forbidden_tuples:
-                for option, value in zip(table.scope, row):
-                    _require_int(value, 0, domains[option] - 1)
+
+
+def semantic_instance_digest(instance: MFSMInstance | MCFGInstance) -> str:
+    """Identify a problem independently of names, versions and table presentation."""
+    if type(instance) is MFSMInstance:
+        instance.__post_init__()
+        return canonical_sha256((instance.state_bits, instance.init_states, instance.bad_states,
+                                 instance.transitions, instance.observables))
+    if type(instance) is not MCFGInstance:
+        raise ValueError("expected a Q2 instance")
+    instance.__post_init__()
+    # Each ban is a conjunction of option/value pairs. Sorting each row
+    # and taking their union also handles reordered, split or repeated tables.
+    bans = {tuple(sorted(zip(table.scope, row))) for table in instance.hard_tables
+            for row in table.forbidden_tuples}
+    return canonical_sha256((instance.option_domains, instance.defaults, sorted(instance.visible_options),
+                             sorted(instance.request_pins), sorted(bans)))
+
+
+def _require_opaque_tables(instance: MCFGInstance) -> None:
+    tables = instance.hard_tables
+    if {t.table_id for t in tables} != {f"t{i}" for i in range(len(tables))}:
+        raise ValueError("expected opaque fixture table IDs")
+
+
+@dataclass(frozen=True, slots=True)
+class PaidProbeReceipt:
+    menu_id: str
+    episode_id: str
+    trace_event_sha256: str
+    action_op: str
+    charged: int
+    semantic_source_digest: str
+    semantic_target_digest: str
+    reply: str
+    o1_o5_verified: bool
+
+    def __post_init__(self) -> None:
+        _labels(menu_id=self.menu_id, episode_id=self.episode_id, action_op=self.action_op,
+                reply=self.reply)
+        _require_int(self.charged, 2, 2)
+        for digest in (self.trace_event_sha256, self.semantic_source_digest, self.semantic_target_digest):
+            _require_digest(digest)
+        if (self.action_op != "REQUEST_PROBE" or type(self.o1_o5_verified) is not bool
+                or self.reply not in ("PRESERVED", "COUNTEREXAMPLE", "UNKNOWN", "ERASED")):
+            raise ValueError("invalid paid probe receipt")
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,9 +337,7 @@ class TwoWorldPair:
         _require_int(self.fold_id, 1, 6)
         for digest in (self.shared_prefix_digest, self.eval_roots_digest,
                        self.positive_world_digest, self.negative_world_digest):
-            _require_canonical_str(digest, "digest")
-            if not re.fullmatch("[0-9a-f]{64}", digest):
-                raise ValueError("expected SHA-256 digest")
+            _require_digest(digest)
         if (self.fold_id not in (1, 4) or self.world_positive_id == self.world_negative_id
                 or self.world_positive_reply != "PRESERVED"
                 or self.world_negative_reply != "COUNTEREXAMPLE"):
@@ -287,9 +360,11 @@ class TwoWorldPair:
             if self.hidden_param_id != "step[0][0]" or neg != expected:
                 raise ValueError("expected exactly the step[0][0] parity flip")
         else:
-            edge = next((t for t in pos.hard_tables if t.table_id == "edge-3-0"), None)
-            if self.hidden_param_id != "edge-3-0.parity" or edge is None or edge.scope != (3, 0):
+            _require_opaque_tables(pos)
+            closing = [t for t in pos.hard_tables if t.scope == (3, 0)]
+            if len(closing) != 1 or closing[0].table_id != self.hidden_param_id:
                 raise ValueError("invalid closing-edge binding")
+            edge = closing[0]
             domain = product(range(pos.option_domains[3]), range(pos.option_domains[0]))
             complement = tuple(row for row in domain if row not in edge.forbidden_tuples)
             if not complement or not edge.forbidden_tuples:
@@ -364,6 +439,7 @@ class ExposureCommitment:
     expected_record_count: int
     ledger_sha256: str
     permutation_seed_digests: tuple[tuple[int, str], ...]
+    suite_content_digest: str
 
     def __post_init__(self) -> None:
         _labels(ledger_id=self.ledger_id, suite=self.suite)
@@ -374,9 +450,36 @@ class ExposureCommitment:
         for entry, fold in zip(self.permutation_seed_digests, (1, 4)):
             _require_tuple(entry, 2)
             _require_int(entry[0], fold, fold)
-        for digest in (self.ledger_sha256, *(d for _, d in self.permutation_seed_digests)):
-            if type(digest) is not str or not re.fullmatch("[0-9a-f]{64}", digest):
-                raise ValueError("invalid exposure digest")
+        for digest in (self.ledger_sha256, self.suite_content_digest,
+                       *(d for _, d in self.permutation_seed_digests)):
+            _require_digest(digest)
+
+
+def _suite_content_digest(suite: dict) -> str:
+    """Commit to the live fixture, including every blind and evaluator projection.
+
+    The ordinary semantic wire drops transient keys and requires string keys.
+    Preserve all keys here, including tuple-keyed O5 witnesses and integer
+    folds. Type tags separate maps, records, byte prefixes and rationals.
+    """
+    def wire(value):
+        if value is None or type(value) in (str, int, bool):
+            return value
+        if type(value) is tuple:
+            return tuple(map(wire, value))
+        if type(value) is dict:
+            return {"map": tuple((wire(k), wire(v)) for k, v in sorted(value.items()))}
+        if type(value) is bytes:
+            return {"bytes": value.hex()}
+        if type(value) is Fraction:
+            return {"fraction": (value.numerator, value.denominator)}
+        if type(value) in (MFSMInstance, MCFGInstance, MCFGHardTable, PermutationStratum, TwoWorldPair):
+            return {type(value).__name__: {f.name: wire(getattr(value, f.name)) for f in fields(value)}}
+        raise TypeError("unsupported fixture content")
+
+    content = {k: v for k, v in suite.items() if k not in ("exposure_ledger", "exposure_commitment")}
+    raw = json.dumps(wire(content), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 _RESERVE_STAGES = ("T1", "T2", "P1", "U1", "U2", "P2", "Cal", "Nested-Tuning")
@@ -395,6 +498,11 @@ def _group_learner_view(group):
     return visible
 
 
+def _matched_slots(bases):
+    """Expose no fixed advice ordinal in the aggregate blind slot inventory."""
+    return tuple(sorted((v for b in bases for v in b["views"]), key=lambda v: v["slot_id"]))
+
+
 def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
     """Reconstruct the complete ordered inventory without trusting recorded counts."""
     formalism = suite["formalism"]
@@ -405,10 +513,17 @@ def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
         records.append(Q2ExposureRecord(ledger_id, "Q2", formalism, item,
                                         kind, stage, "FIXTURE_TEST"))
 
+    def log_root(root, stage, kind="FIXTURE"):
+        if type(root) is not (MCFGInstance if formalism == "M-CFG" else MFSMInstance):
+            raise ValueError("wrong fixture formalism")
+        if formalism == "M-CFG":
+            _require_opaque_tables(root)
+        log(root.instance_id, stage, kind)
+
     def log_position(position, stage):
         if position["learner_view"]["instance"] != position["instance"]:
             raise ValueError("unbound visible root")
-        log(position["instance"].instance_id, stage)
+        log_root(position["instance"], stage)
 
     _require_tuple(suite["groups"], 6)
     _require_tuple(suite["strata"], 2)
@@ -427,7 +542,7 @@ def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
                 log(twin["pair_id"], panel, "TWIN_PAIR")
                 _require_tuple(twin["roots"], 2)
                 for root in twin["roots"]:
-                    log(root.instance_id, panel)
+                    log_root(root, panel)
         for stage in _RESERVE_STAGES:
             log_position(group[_reserve_key(stage)], stage)
         _require_tuple(group["d1_positions"], 20)
@@ -442,13 +557,14 @@ def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
         _require_tuple(group["d2_menus"], 10)
         for menu in group["d2_menus"]:
             visible = menu["learner_view"]
-            if (menu["source"] != group["d1_positions"][0]["instance"]
+            if (set(visible) != {"menu_id", "interface", "guard", "costs", "alternatives"}
+                    or menu["source"] != group["d1_positions"][0]["instance"]
                     or menu["menu_id"] != visible["menu_id"]
                     or tuple((a["slot_id"], a["kind"]) for a in menu["alternatives"])
                     != visible["alternatives"]):
                 raise ValueError("unbound menu")
             log(menu["menu_id"], "D2", "MENU")
-            log(menu["target"].instance_id, "D2")
+            log_root(menu["target"], "D2")
             _require_tuple(menu["alternatives"], 2)
             for alternative in menu["alternatives"]:
                 log(alternative["slot_id"], "D2", "MENU_ALTERNATIVE")
@@ -459,8 +575,8 @@ def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
             if base["learner_view"] != dict(base_id=base["base_id"], instance=base["target"]):
                 raise ValueError("unbound visible base")
             log(base["base_id"], "Eval", "BASE")
-            log(base["source"].instance_id, "Eval-source")
-            log(base["target"].instance_id, "Eval")
+            log_root(base["source"], "Eval-source")
+            log_root(base["target"], "Eval")
             log(base["evaluator_sealed"]["corrupt_certificate"]["certificate_id"],
                 "C1", "CORRUPT_CERTIFICATE")
             _require_tuple(base["views"], 4)
@@ -484,6 +600,7 @@ def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
             linked = tuple(m for m in moving if m["evaluator_sealed"]["checked_neg_link"])
             if (pair.fold_id != fold or pair.formalism != formalism or stratum.fold_id != fold
                     or stratum.formalism != formalism or len(moving) != 5 or len(linked) != 2
+                    or len({semantic_instance_digest(m["target"]) for m in linked}) != 2
                     or stratum.menu_ids != tuple(m["menu_id"] for m in moving)
                     or stratum.linked_menu_ids != tuple(m["menu_id"] for m in linked)
                     or evidence["positive_prefix"] != evidence["negative_prefix"]
@@ -513,14 +630,14 @@ def _fixture_ledger(suite: dict, ledger_id: str) -> Q2ExposureLedger:
         for side in ("source", "target"):
             if hard["solver_input"][side] != hard[side]:
                 raise ValueError("unbound transfer endpoint")
-            log(hard[side].instance_id, "saturation", "SATURATION_PROBE")
+            log_root(hard[side], "saturation", "SATURATION_PROBE")
     return Q2ExposureLedger(tuple(records))
 
 
 def verify_exposure_and_permutation_commitments(
-    suite: dict, *, master_seed: str, namespace: str = "fixture",
+    suite: dict, *, master_seed: str | None = None, namespace: str = "fixture",
 ) -> bool:
-    """Authenticate both routing tapes and the full fixture inventory, including order."""
+    """Bind both tapes, contents and ordered inventory. A seed also checks provenance."""
     _require_fixture(namespace)
     try:
         _require_fixture(suite["namespace"])
@@ -529,10 +646,11 @@ def verify_exposure_and_permutation_commitments(
             return False
         c.__post_init__()
         args = dict(master_seed=master_seed, namespace=namespace, formalism=suite["formalism"])
-        ledger_id = derive_substream_seed(**args, group="panel", family="fixture",
-                                          stage="setup", slot="ledger", purpose="exo:ledger")
         if (suite["schema_version"] != Q2_SCHEMA_VERSION or c.suite != suite["formalism"]
-                or c.ledger_id != ledger_id or len(ledger.records) != c.expected_record_count):
+                or len(ledger.records) != c.expected_record_count or ledger.sha256 != c.ledger_sha256):
+            return False
+        if master_seed is not None and c.ledger_id != derive_substream_seed(
+                **args, group="panel", family="fixture", stage="setup", slot="ledger", purpose="exo:ledger"):
             return False
         groups = suite["groups"]
         _require_tuple(groups, 6)
@@ -541,24 +659,35 @@ def verify_exposure_and_permutation_commitments(
                 b["evaluator_sealed"]["corrupt_certificate"] for g in groups for b in g["bases"]):
             return False
         for fold, digest in c.permutation_seed_digests:
-            expected = tuple(derive_substream_seed(
-                **args, group=f"G{fold - 1}", family=f"permutation/{i}",
-                stage="permutation", slot=str(i), purpose="exo:routing") for i in range(1, 100))
             actual = groups[fold - 1]["permutation_seeds"]
-            if (type(actual) is not tuple or any(type(s) is not str for s in actual)
-                    or actual != expected or canonical_sha256(expected) != digest):
+            _require_tuple(actual, 99)
+            for seed in actual:
+                _require_digest(seed)
+                if len(set(seed)) == 1:
+                    return False
+            if len(set(actual)) != 99 or canonical_sha256(actual) != digest:
                 return False
-        for group in groups:
-            order = _presentation_order(**args, group=group["group_id"])
-            if (group["evaluator_sealed"]["presentation_order"] != order
+            if master_seed is not None:
+                expected = tuple(derive_substream_seed(
+                    **args, group=f"G{fold - 1}", family=f"permutation/{i}",
+                    stage="permutation", slot=str(i), purpose="exo:routing") for i in range(1, 100))
+                if actual != expected:
+                    return False
+        for fold, group in enumerate(groups, 1):
+            order = group["evaluator_sealed"]["presentation_order"]
+            _require_tuple(order, len(CONTROL_WORLD_ROLES))
+            _indices(order, len(CONTROL_WORLD_ROLES))
+            if (("permutation_seeds" in group) != (fold in (1, 4))
+                    or (master_seed is not None and order != _presentation_order(**args, group=group["group_id"]))
                     or tuple(b["evaluator_sealed"]["canonical_base_index"]
                              for b in group["bases"]) != order
-                    or group["matched_slots"] != tuple(v for b in group["bases"] for v in b["views"])):
+                    or group["matched_slots"] != _matched_slots(group["bases"])):
                 return False
-        return (ledger.sha256 == c.ledger_sha256 and ledger == _fixture_ledger(suite, ledger_id)
+        return (ledger == _fixture_ledger(suite, c.ledger_id)
+                and c.suite_content_digest == _suite_content_digest(suite)
                 and all(suite[k] == tuple(s for g in groups for s in g[k])
                         for k in ("matched_slots", "stream_slots")))
-    except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError, RecursionError):
         return False
 
 

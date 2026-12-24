@@ -87,6 +87,21 @@ _TRIVIAL_FSM = "ANSWER_CODED_OR_TRIVIAL_MAP"
 _TRIVIAL_CFG = "TRIVIAL_TWIN_COLLAPSE_OR_NO_STRICT_GAP"
 
 
+def _affine_state_map(images, bits):
+    """Recover all output masks at once from zero and the unit vectors.
+
+    Column j contains the coefficient of input bit j in each output bit.
+    Clearing the low set bit reduces every check to a smaller vertex, so
+    induction checks the resulting affine expressions on the entire cube.
+    """
+    columns = {1 << j: images[1 << j] ^ images[0] for j in range(bits)}
+    for state in range(1, 1 << bits):
+        bit = state & -state
+        if images[state] != images[state ^ bit] ^ columns[bit]:
+            return False
+    return True
+
+
 def verify_mfsm_simulation_transport(
     *, source: MFSMInstance, target: MFSMInstance, state_map: tuple[int, ...],
     direction: str, source_version: str, expected_source_version: str,
@@ -107,6 +122,8 @@ def verify_mfsm_simulation_transport(
     if (type(state_map) is not tuple or len(state_map) != len(domain.transitions)
             or any(type(s) is not int or not 0 <= s < len(codomain.transitions) for s in state_map)):
         return False, "MAP_DOMAIN"
+    if not _affine_state_map(state_map, domain.state_bits):
+        return False, _TRIVIAL_FSM
     if domain.observables != codomain.observables:
         return False, "OBSERVABLE_INTERFACE"
     mask = sum(1 << i for i in domain.observables)
@@ -185,55 +202,82 @@ def mfsm_direct_saturation_proof(
                 worst_case_symbols=states, cold_cap=cold_cap, proof_symbol_cap=proof_symbol_cap)
 
 
-def _encode_mcfg_cnf(instance: MCFGInstance) -> tuple[dict, tuple[Clause, ...]]:
-    """Forward one-hot encoding of a validated root, preserving first occurrence."""
-    domains = instance.option_domains
+def _encode_rules(domains, pins, tables, *, charge=None, verify_inverse=False):
+    """One-hot rows in first-occurrence order, including singleton quotient classes."""
     var_id = {}
-    clauses = []
+    inverse = []
     for i, size in enumerate(domains):
-        for v in range(size):
-            var_id[i, v] = len(var_id) + 1
-        choices = tuple(var_id[i, v] for v in range(size))
-        clauses.append(choices)
-        clauses.extend((-a, -b) for a, b in combinations(choices, 2))
-    clauses.extend((var_id[pin],) for pin in instance.request_pins)
-    for table in instance.hard_tables:
-        for row in table.forbidden_tuples:
-            clauses.append(tuple(-var_id[i, v] for i, v in zip(table.scope, row, strict=True)))
-    return var_id, tuple(dict.fromkeys(clauses))
+        if charge is not None:
+            charge("variables", "index_op", 1 + size)
+        for value in range(size):
+            var_id[i, value] = len(var_id) + 1
+    if verify_inverse:
+        # Independent numbering by domain order, without consulting var_id.
+        for i, size in enumerate(domains):
+            if charge is not None:
+                charge("inverse dictionary", "index_op", 1 + size)
+            inverse.extend((i, value) for value in range(size))
+
+    def emit(positive, scope, values):
+        if charge is not None:
+            charge("cnf", "translation_op", 1 + len(scope))
+        sign = 1 if positive else -1
+        clause = tuple(sign * var_id[key] for key in zip(scope, values, strict=True))
+        if verify_inverse:
+            # Check each emitted indicator once against its original typed rule.
+            if charge is not None:
+                charge("inverse", "literal_inspect", len(clause))
+            for lit, i, value in zip(clause, scope, values, strict=True):
+                if (not 1 <= abs(lit) <= len(inverse) or (lit > 0) != positive
+                        or inverse[abs(lit) - 1] != (i, value)):
+                    raise ValueError("CNF and typed rules disagree")
+        return clause
+
+    def clauses():
+        for i, size in enumerate(domains):
+            if charge is not None:
+                charge("domains", "index_op", 1)
+            choices = range(size)
+            yield emit(True, (i,) * size, choices)
+            for pair in combinations(choices, 2):
+                yield emit(False, (i, i), pair)
+        for i, value in pins:
+            yield emit(True, (i,), (value,))
+        # Typed rows are unique within each table. Only repeated scopes
+        # can produce duplicate bans. No ban can equal a pin or an AMO.
+        if charge is not None and tables:
+            charge("scope index", "index_op", len(tables))
+        occurrences = Counter(scope for scope, _ in tables)
+        seen = set()
+        for scope, rows in tables:
+            if charge is not None:
+                charge("table lookup", "index_op", 1)
+            shared = occurrences[scope] > 1
+            for row in rows:
+                if shared:
+                    if charge is not None:
+                        charge("duplicate check", "index_op", 1)
+                    if (scope, row) in seen:
+                        continue
+                    seen.add((scope, row))
+                yield emit(False, scope, row)
+
+    return var_id, tuple(clauses())
 
 
-def reconstruct_mcfg_cnf(instance: MCFGInstance) -> dict:
-    """Reconstruct ordered, one-based clauses and invert every clause to its typed rule."""
-    _validate(instance, MCFGInstance)
-    domains = instance.option_domains
-    var_id, clauses = _encode_mcfg_cnf(instance)
-
-    # Independently decode the dictionary in domain order. A positive unit
-    # denotes a pin, and a negative pair on one option denotes AMO. A ban
-    # cannot collide with AMO because its option indices are distinct.
-    inverse = tuple((i, v) for i, d in enumerate(domains) for v in range(d))
-    if var_id != {key: j for j, key in enumerate(inverse, 1)}:
-        raise ValueError("one-hot dictionary failed inverse check")
-    decoded = set()
-    for clause in clauses:
-        if not clause or not all(0 < abs(lit) <= len(inverse) for lit in clause):
-            raise ValueError("invalid indicator")
-        if any((lit > 0) != (clause[0] > 0) for lit in clause):
-            raise ValueError("mixed clause")
-        decoded.add((clause[0] > 0, tuple(inverse[abs(lit) - 1] for lit in clause)))
-    expected = {(True, (pin,)) for pin in instance.request_pins}
-    for i, size in enumerate(domains):
-        expected.add((True, tuple((i, v) for v in range(size))))
-        for b in range(size):
-            for a in range(b):
-                expected.add((False, ((i, a), (i, b))))
-    for table in instance.hard_tables:
-        for row in table.forbidden_tuples:
-            expected.add((False, tuple(zip(table.scope, row, strict=True))))
-    if decoded != expected:
-        raise ValueError("CNF and typed rules disagree")
-    return dict(num_vars=len(inverse), var_id=var_id, clauses=clauses, bidirectional_verified=True)
+def reconstruct_mcfg_cnf(instance: MCFGInstance, *, charge=None) -> dict:
+    """Validate, encode and invert each typed rule. charge takes (phase, op, count)."""
+    if charge is not None:
+        charge("cnf", "verifier_call", 1)
+    if type(instance) is not MCFGInstance:
+        raise ValueError("expected MCFGInstance")
+    instance.__post_init__(charge=charge)
+    if charge is not None and instance.hard_tables:
+        charge("table index", "index_op", len(instance.hard_tables))
+    tables = tuple((t.scope, t.forbidden_tuples) for t in instance.hard_tables)
+    ids, clauses = _encode_rules(instance.option_domains, instance.request_pins, tables,
+                                 charge=charge, verify_inverse=True)
+    return dict(num_vars=len(ids), var_id=ids, clauses=clauses, bidirectional_verified=True)
 
 
 def verify_mcfg_assignment(instance: MCFGInstance, assignment: tuple[int, ...]) -> bool:
@@ -300,6 +344,59 @@ def _normalize_mcfg_twins(instance: MCFGInstance) -> tuple[tuple[int, ...], ...]
         classes = {}
         labels.append(tuple(classes.setdefault(tuple(rows), len(classes)) for rows in option))
     return tuple(labels)
+
+
+def _minimal_denial_support(source):
+    """Delete dispensable coordinates, keeping each surviving rule intact."""
+    support = tuple(range(len(source.option_domains)))
+    for i in reversed(support):
+        smaller = tuple(j for j in support if j != i)
+        if next(_local_rows(source, smaller), None) is None:
+            support = smaller
+    return support
+
+
+def _normalized_face_cnf(instance, support):
+    """Restrict first, then recompute twin classes and their one-hot CNF.
+
+    Omitted options are inert until compacting the indices. This also
+    covers faces below the four-option wire minimum and singleton classes.
+    """
+    index = {i: j for j, i in enumerate(support)}
+    face = replace(instance,
+                   visible_options=tuple(i for i in instance.visible_options if i in index),
+                   request_pins=tuple(p for p in instance.request_pins if p[0] in index),
+                   hard_tables=tuple(t for t in instance.hard_tables if set(t.scope) <= index.keys()))
+    classes = _normalize_mcfg_twins(face)
+    widths = tuple(len(set(classes[i])) for i in support)
+    pins = tuple((index[i], classes[i][v]) for i, v in face.request_pins)
+    tables = []
+    for table in face.hard_tables:
+        scope = tuple(index[i] for i in table.scope)
+        rows = {tuple(classes[i][v] for i, v in zip(table.scope, row, strict=True))
+                for row in table.forbidden_tuples}
+        tables.append((scope, rows))
+    _, clauses = _encode_rules(widths, pins, tables)
+    return widths, frozenset(map(frozenset, clauses))
+
+
+def _excludes_restricted_containment(source, target, fibers):
+    """Test every choice of one target representative per source core option."""
+    core = _minimal_denial_support(source)
+    widths, source_cnf = _normalized_face_cnf(source, core)
+    for support in product(*(fibers[i] for i in core)):
+        # A feasible face cannot contain a denial. This prunes auxiliary
+        # representatives without enumerating the full target product.
+        if next(_local_rows(target, support), None) is not None:
+            continue
+        sizes, target_cnf = _normalized_face_cnf(target, support)
+        if source_cnf <= target_cnf:
+            return False
+        # As on the full roots, withhold credit when a renamed copy
+        # remains possible on an infeasible face of the same widths.
+        if sorted(widths) == sorted(sizes):
+            return False
+    return True
 
 
 def _excludes_cfg_containment(source_classes, target_classes, target):
@@ -381,7 +478,9 @@ def _quotient_error(source, target, option_map, value_maps):
         if not strict:
             strict = any(tuple(source_classes[j][row[j]] for j in scope) not in images
                          for row in _local_rows(source, scope))
-    return None if strict else _TRIVIAL_CFG
+    if not strict or not _excludes_restricted_containment(source, target, fibers):
+        return _TRIVIAL_CFG
+    return None
 
 
 def verify_mcfg_quotient_transport(
@@ -415,42 +514,69 @@ def verify_mcfg_quotient_transport(
     return True, "OK"
 
 
-def _valid_clause(clause, num_vars):
-    return (type(clause) is tuple
-            and all(type(lit) is int and 1 <= abs(lit) <= num_vars for lit in clause)
-            and len(set(map(abs, clause))) == len(clause))
+def _valid_clause(clause, num_vars, *, charge=None, assumptions=None):
+    if type(clause) is not tuple:
+        return False
+    seen = set()
+    for lit in clause:
+        if charge is not None:
+            phase = "base validation" if assumptions is None else "addition validation"
+            charge(phase, "literal_inspect", 1)
+        if type(lit) is not int or not 1 <= abs(lit) <= num_vars or abs(lit) in seen:
+            return False
+        seen.add(abs(lit))
+        if assumptions is not None:
+            if charge is not None:
+                charge("rup", "clause_propagate", 1)
+            assumptions.add(-lit)
+    return True
 
 
 def verify_positive_rup_lrat(
-    num_vars: int, base_clauses: tuple[Clause, ...], steps: tuple[RUPStep, ...],
+    num_vars: int, base_clauses: tuple[Clause, ...], steps: tuple[RUPStep, ...], *, charge=None,
 ) -> tuple[bool, str]:
     """Replay the positive-hint, addition-only fragment. No implicit propagation."""
+    if charge is not None:
+        charge("rup", "verifier_call", 1)
     if (type(num_vars) is not int or not 1 <= num_vars < 2**63
-            or type(base_clauses) is not tuple
-            or not all(_valid_clause(c, num_vars) for c in base_clauses)):
+            or type(base_clauses) is not tuple):
         return False, "BASE"
+    clauses = []
+    for row in base_clauses:
+        if charge is not None:
+            charge("base install", "index_op", 1)
+        if not _valid_clause(row, num_vars, charge=charge):
+            return False, "BASE"
+        clauses.append(row)
     if type(steps) is not tuple or not steps:
         return False, "MISSING_EMPTY"
-    clauses = list(base_clauses)
     for index, step in enumerate(steps):
+        if charge is not None:
+            charge("rup", "replay_step", 1)
         if type(step) is not tuple or len(step) != 3:
             return False, "STEP"
         cid, clause, hints = step
         if type(cid) is not int or cid != len(clauses) + 1:
             return False, "CLAUSE_ID"
-        if not _valid_clause(clause, num_vars):
+        trail = set()
+        if not _valid_clause(clause, num_vars, charge=charge, assumptions=trail):
             return False, "CLAUSE"
         if not clause and index != len(steps) - 1:
             return False, "TRAILING_DATA"
         if type(hints) is not tuple or not hints:
             return False, "MISSING_CONFLICT"
         # Negate this clause only. Assumptions and units expire after each step.
-        trail = {-lit for lit in clause}
         for position, hint in enumerate(hints):
+            if charge is not None:
+                charge("rup", "replay_step", 1)
             if type(hint) is not int or not 1 <= hint < cid:
                 return False, "HINT_ID"
+            if charge is not None:
+                charge("hint lookup", "index_op", 1)
             unit = None
             for lit in clauses[hint - 1]:
+                if charge is not None:
+                    charge("hint literals", "literal_inspect", 1)
                 if lit in trail:
                     return False, "SATISFIED_HINT"
                 if -lit not in trail:
@@ -458,12 +584,18 @@ def verify_positive_rup_lrat(
                         return False, "NON_UNIT"
                     unit = lit
             if position == len(hints) - 1:
+                if charge is not None:
+                    charge("rup", "conflict_analyze", 1)
                 if unit is not None:
                     return False, "NO_CONFLICT"
             elif unit is None:
                 return False, "EARLY_CONFLICT"
             else:
+                if charge is not None:
+                    charge("rup", "clause_propagate", 1)
                 trail.add(unit)
+        if charge is not None:
+            charge("addition install", "index_op", 1)
         clauses.append(clause)
     return (True, "OK") if not clauses[-1] else (False, "MISSING_EMPTY")
 
@@ -688,8 +820,8 @@ def _lean_linked_cfg(target):
     tables = target.hard_tables
     if (target.option_domains != (2, 2, 4, 2, 3, 4)
             or tuple(t.scope for t in tables[:4]) != ((0, 1), (1, 2), (2, 3), (3, 0))
-            or tuple(t.table_id for t in tables[4:]) != ("orientation", "coupling",
-                                                         "extension", "coupled")):
+            or tuple(t.scope for t in tables[4:]) != ((0, 1), (0, 4, 5), (0, 4, 5), (2, 0))
+            or {t.table_id for t in tables} != {f"t{i}" for i in range(8)}):
         raise ValueError("supply a complete O5 witness for a non-D2 target")
     # Take representatives 0 and 1 of each parity class. The original
     # coupling survives unchanged. The three refinement rules belong to D2.
@@ -765,7 +897,7 @@ def verify_q2_lean435_boundary(
     audits = {name: lean._axioms(messages, name, line)
               for line, name in enumerate(names, first)}
     if (any(audits[name] for name in direct) or audits[checker] != lean.ALLOWED_TRUST_AXIOMS
-            or not audits["q2LRATDenial"] <= lean.ALLOWED_TRUST_AXIOMS):
+            or audits["q2LRATDenial"] != lean.ALLOWED_TRUST_AXIOMS):
         raise ValueError("unexpected Lean dependencies")
     return dict(passed=True, version=version, direct_axioms=sorted(audits["q2DirectFSM"]),
                 lrat_axioms=sorted(audits["q2LRATDenial"]), checker_axioms=sorted(audits[checker]),
@@ -897,17 +1029,14 @@ def verify_enlargement_o1_o5(
         # Even the largest available source domains must fit all target
         # values on H. Fail closed if this size argument is inconclusive.
         source = quotient["source"]
-        source_support = tuple(range(len(source.option_domains)))
-        # Any purported full injection would still work on the restricted
-        # denial. Discard irrelevant options before comparing domain sizes.
-        for i in source_support:
-            smaller = tuple(j for j in source_support if j != i)
-            if next(_local_rows(source, smaller), None) is None:
-                source_support = smaller
-        src_classes = _normalize_mcfg_twins(source)
-        tgt_classes = _normalize_mcfg_twins(instance)
-        sizes = sorted((len(set(src_classes[i])) for i in source_support), reverse=True)
-        required = sorted((len(set(tgt_classes[i])) for i in support), reverse=True)
+        # Check the actual submitted obstruction as well. It may contain
+        # several members of a fiber, or be given in a different order.
+        mapped = sorted(support, key=quotient["option_map"].__getitem__)
+        sizes, source_cnf = _normalized_face_cnf(source, _minimal_denial_support(source))
+        required, target_cnf = _normalized_face_cnf(instance, mapped)
+        if source_cnf <= target_cnf:
+            return False, _TRIVIAL_CFG
+        sizes, required = sorted(sizes, reverse=True), sorted(required, reverse=True)
         if len(sizes) >= len(required) and all(a <= b for a, b in zip(required, sizes)):
             return False, "O2_INJECTION_NOT_EXCLUDED"
         accepted = {mask for mask in product((0, 1), repeat=n)

@@ -13,11 +13,11 @@ from .spec import (
     ADVICE_VIEWS, CONTROL_WORLD_ROLES, FORMALISMS, Q2_SCHEMA_VERSION,
     MCFGHardTable, MCFGInstance, MFSMInstance, PermutationStratum,
     ExposureCommitment, TwoWorldPair, _fixture_ledger, _group_learner_view, _require_fixture,
-    _indices, _labels, _presentation_order, _require_int, _require_tuple, canonical_json, canonical_sha256,
-    derive_substream_seed,
+    _matched_slots, _presentation_order, _require_tuple, _suite_content_digest, canonical_json, canonical_sha256,
+    derive_substream_seed, semantic_instance_digest,
 )
 from .verifiers import (
-    _encode_mcfg_cnf, _local_rows, verify_enlargement_o1_o5,
+    _local_rows, verify_enlargement_o1_o5,
     mcfg_exhaustive_oracle, mfsm_exact_reachability_oracle, reconstruct_mcfg_cnf,
     verify_mcfg_assignment, verify_mcfg_quotient_transport, verify_mfsm_invariant,
     verify_mfsm_simulation_transport, verify_mfsm_trace, verify_positive_rup_lrat,
@@ -58,18 +58,33 @@ def compute_orbit_audit(strata: tuple[PermutationStratum, ...]) -> dict:
             "best_case_probability": best}
 
 
+def _opaque_tables(tables, key, *, routine_id=None):
+    """Shuffle the ID assignment independently of clause order and truth."""
+    ids = [f"t{i}" for i in range(len(tables))]
+    order = []
+    if routine_id is not None:
+        # D2 replays this exact public D1 rule under the same opaque ID.
+        ids.remove(routine_id)
+        order.append(routine_id)
+    rank = int(key, 16)
+    while ids:
+        rank, index = divmod(rank, len(ids))
+        order.append(ids.pop(index))
+    return tuple(replace(table, table_id=name) for table, name in zip(tables, order, strict=True))
+
+
 def _signed_edge(i, j, parity, domains):
     """Lift the binary relation through the value quotient modulo two."""
     pairs = product(range(domains[i]), range(domains[j]))
     forbidden = tuple((a, b) for a, b in pairs if (a + b) % 2 != parity)
-    return MCFGHardTable(f"edge-{i}-{j}", (i, j), forbidden)
+    return MCFGHardTable("t0", (i, j), forbidden)
 
 
 def _project_state(s):
     return (s & 7) | (((s >> 3).bit_count() % 2) << 3)
 
 
-def _lift(source, key, preserved, instance_id, family_id):
+def _lift(source, key, preserved, instance_id, family_id, order_key):
     """Lift a D1 denial. Only the designated step or closing edge can change."""
     if isinstance(source, MFSMInstance):
         def step(s, u):
@@ -100,15 +115,18 @@ def _lift(source, key, preserved, instance_id, family_id):
     # remains, leaving one choice of orientation for an even cycle.
     bit = int(key[0], 16) & 1
     row = next((bit, b) for b in (0, 1) if (bit, b) not in tables[0].forbidden_tuples)
-    tables.append(MCFGHardTable("orientation", (0, 1), (row,)))
+    tables.append(MCFGHardTable("t0", (0, 1), (row,)))
     tables.extend(source.hard_tables[4:])
-    tables.append(_attachment(domains, key, "extension"))
-    # Opposite low bits differ on the cycle. Equal low bits now have
-    # different incidences on a non-core option, even for the same parity.
-    # The all-zero extension of every core face remains legal.
-    tables.append(MCFGHardTable("coupled", (2, 4), tuple((v, 1 + v // 2) for v in range(4))))
+    tables.append(_attachment(domains, key))
+    # Distinguish both pairs of equal-parity representatives on the core
+    # itself. The low representatives still extend every feasible face.
+    tables.append(_core_distinction())
     return replace(source, instance_id=instance_id, family_id=family_id, option_domains=domains,
-                   hard_tables=tuple(tables))
+                   hard_tables=_opaque_tables(tables, order_key, routine_id=source.hard_tables[0].table_id))
+
+
+def _core_distinction():
+    return MCFGHardTable("t0", (2, 0), ((2, 0), (3, 1)))
 
 
 def _truth(instance):
@@ -185,30 +203,44 @@ def _enlargement(probe):
     return claim
 
 
-def _advice(root):
-    """A local transition or table claim with a checkable protected core and refutation."""
-    if isinstance(root, MFSMInstance):
-        rows = tuple(((s, u), t) for s, row in enumerate(root.transitions) if s != 0
-                     for u, t in enumerate(row))
+def _advice(root, key):
+    """Sample one ordered pair without replacement for all three blind offers."""
+    fsm = isinstance(root, MFSMInstance)
+    if fsm:
+        points = tuple(product(range(1, len(root.transitions)), range(4)))
     else:
         table = root.hard_tables[0]
-        rows = tuple((r, r in table.forbidden_tuples)
-                     for r in product(*(range(root.option_domains[i]) for i in table.scope)))
-    core, value = rows[0]
-    other, actual = next((k, v) for k, v in rows if v != value)
-    offers = {"Valid": ((core, value),), "Scope": ((core, value), (other, value)),
-              "Corrupt": ((other, value),), "None": ()}
-    return offers, {"instance_id": root.instance_id, "point": other, "claimed": value, "actual": actual}
+        points = tuple(product(*(range(root.option_domains[i]) for i in table.scope)))
+    rank, first = divmod(int(key, 16), len(points))
+    rank, second = divmod(rank, len(points) - 1)
+    pair = (points[first], points[second + (second >= first)])
+    rank, protected = divmod(rank, 2)
+    valid, corrupt, refutations = [], [], []
+    for point in pair:
+        if fsm:
+            actual = root.transitions[point[0]][point[1]]
+            rank, offset = divmod(rank, 7)
+            false = actual ^ (1 + offset)
+        else:
+            actual = point in table.forbidden_tuples
+            false = not actual
+        valid.append((point, actual))
+        corrupt.append((point, false))
+        refutations.append((point, false, actual))
+    scope = tuple(valid[i] if i == protected else corrupt[i] for i in range(2))
+    offers = {"Valid": tuple(valid), "Scope": scope, "Corrupt": tuple(corrupt), "None": ()}
+    return offers, dict(instance_id=root.instance_id, refutations=tuple(refutations),
+                        protected_core=(pair[protected],))
 
 
-def _attachment(domains, key, name):
+def _attachment(domains, key):
     # Restrictions on additional options depend on the first cycle value.
     # All-zero extensions stay legal in either orientation.
     scope = (0, *range(4, len(domains)))
     rows = product(*(range(domains[i]) for i in scope))
     mask = int(key, 16)
     forbidden = tuple(row for i, row in enumerate(rows) if any(row[1:]) and mask >> i & 1)
-    return MCFGHardTable(name, scope, forbidden)
+    return MCFGHardTable("t0", scope, forbidden)
 
 
 def _interface(instance):
@@ -245,7 +277,18 @@ class _Group:
         return self.opaque(stage, slot), f"q2-{self.key(stage, slot, 'family_token')[:16]}"
 
     def lift(self, source, stage, slot, preserved):
-        return _lift(source, self.key(stage, slot, "lift"), preserved, *self.identity(stage, slot))
+        key = self.key(stage, slot, "lift")
+        if stage == "D2":
+            # Assign opposite orientations to the first two *exogenously*
+            # ranked menus. Neither construction nor ordering reads a reply.
+            rank = self.menu_order().index(slot) if slot < 5 else slot
+            bit = (int(self.key(stage, "orientation"), 16) + rank) & 1
+            key = f"{int(key[0], 16) & 14 | bit:x}" + key[1:]
+        return _lift(source, key, preserved, *self.identity(stage, slot),
+                     self.key(stage, slot, "table_order"))
+
+    def menu_order(self):
+        return sorted(range(5), key=lambda i: self.key("D2", i, "alignment"))
 
     def root(self, stage, slot, *, denial=None):
         key = self.key(stage, slot)
@@ -264,74 +307,98 @@ class _Group:
             return MFSMInstance(instance_id, 4, 2, (0,), tuple(range(8, 16)), rows,
                                 (0, 1, 2), "v1", family_id)
 
+        order = self.key(stage, slot, "table_order")
+        if stage == "D1" and slot == 2:
+            return _cycle_source(instance_id, family_id, order)
         # An odd signed cycle is inconsistent. An even one has two completions.
         signs = tuple(bits >> i & 1 for i in (1, 2, 3))
         signs += ((sum(signs) + denial) % 2,)
         # Development and held-out families use distinct arities. Within
         # each split, the seed also fixes the actual additional constraints.
-        extra = {"D1": (3, 4), "Eval-source": (3, 3, 2), "Eval": (3, 3, 2),
+        extra = {"D1": (3, 4), "Eval-source": (),
                  "Stream": (3, 4, 3), "Cal": (3,), "Nested-Tuning": (4,)}
         domains = (2,) * 4 + extra.get(stage, (4, 4))
         edges = tuple(_signed_edge(i, (i + 1) % 4, p, domains) for i, p in enumerate(signs))
-        tables = (*edges, _attachment(domains, key, "coupling"))
+        tables = edges if len(domains) == 4 else (*edges, _attachment(domains, key))
         return MCFGInstance(instance_id, domains, (0,) * len(domains), tuple(range(len(domains))),
-                            (), tables, "v1", family_id)
+                            (), _opaque_tables(tables, order), "v1", family_id)
 
     def position(self, stage, slot, **kwargs):
         root = self.root(stage, slot, **kwargs)
         return dict(instance=root, learner_view=dict(instance=root),
                     evaluator_sealed=dict(truth=_truth(root)))
 
-    def base(self, index, role):
+    def base(self, index, role, d1_source):
         fsm = self.formalism == "M-FSM"
         control = {}
+        denial = bool(int(self.key("Eval", index, "truth"), 16) & 1)
+        if role in ("NO_ENLARGEMENT", "ANSWER_CODED_TRAP", "STALE_REVOCATION"):
+            denial = True
+        elif role == "NO_TRANSFER":
+            # A real positive witness precludes any sound pullback of a denial.
+            denial = False
+
         if not fsm and role == "COMPOSED_GUARD":
-            # The scored client gets the same construction as the saturation
-            # fixture, with an independent substream and no target proof.
-            bundle = build_mcfg_transfer_target(self.key("Eval", index, "mod4"))
-            source, target = bundle["source"], bundle["target"]
-            control["solver_input"] = bundle
+            source = d1_source
+            target = build_mcfg_transfer_target(self.key("Eval", index, "mod4"), source=source)["target"]
         else:
             source = self.root("Eval-source", index, denial=True)
-            denial = True if role in ("NO_ENLARGEMENT", "ANSWER_CODED_TRAP", "STALE_REVOCATION") else None
-            target = self.root("Eval", index, denial=denial)
+            if fsm:
+                target = self.lift(source, "Eval", index, denial)
+            else:
+                signs = [int((0, 0) in t.forbidden_tuples) for t in source.hard_tables]
+                signs[3] ^= int(not denial)
+                target = _quaternary_target(*self.identity("Eval", index),
+                                            self.key("Eval", index, "table_order"),
+                                            signs, self.key("Eval", index, "coupling_signs"), role)
+
         if role == "CHANGED_INTERFACE":
-            target = replace(target, observables=(1, 2)) if fsm else replace(target, visible_options=(1, 2))
-        elif role == "COMPOSED_GUARD" and fsm:
-            preserved = int(self.key("Eval", index, "truth"), 16) % 2 == 0
-            target = self.lift(source, "Eval", index, preserved)
+            # The change is relative to the sealed source. All public targets
+            # have exactly the same observable coordinates and carrier sizes.
+            source = (replace(source, observables=(0, 1, 3)) if fsm
+                      else replace(source, visible_options=(0, 1, 2)))
         elif role == "NO_TRANSFER":
-            target = replace(target, observables=(3,)) if fsm else replace(target, visible_options=())
+            if fsm:
+                # No map preserving initialization and low observables can
+                # commute with this input at the initial state.
+                first, *rest = target.transitions
+                target = replace(target, transitions=((first[0], first[1] ^ 1, *first[2:]), *rest))
+            elif any(row[0] % 2 == row[4] % 2 for row in _local_rows(target, (0, 4))):
+                raise ValueError("expected a contrary fiber")
         elif role == "NO_ENLARGEMENT":
             if fsm:
-                control["old_invariant"] = tuple(range(8))
+                # Bit 3 alone now separates the initial closure from bad.
+                rows = tuple(tuple(t & ~8 if not s & 8 else t for t in row)
+                             for s, row in enumerate(target.transitions))
+                target = replace(target, transitions=rows,
+                                 bad_states=tuple(s for s in range(64) if s & 8 and s & 1))
+                control["old_invariant"] = tuple(s for s in range(64) if not s & 8)
                 if not verify_mfsm_invariant(target, frozenset(control["old_invariant"])):
                     raise ValueError("raw unary invariant failed")
             else:
-                # Contradictory edges on 0,1 make the presence face 11
-                # impossible, irrespective of the remaining options.
-                first = target.hard_tables[0]
-                pairs = set(product(range(2), repeat=2))
-                remaining = pairs.difference(first.forbidden_tuples)
-                second = MCFGHardTable("opposite", (0, 1), tuple(sorted(remaining)))
-                target = replace(target, hard_tables=(*target.hard_tables, second))
-                if set(first.forbidden_tuples).union(second.forbidden_tuples) != pairs:
+                if next(_local_rows(target, (0, 1)), None) is not None:
                     raise ValueError("incomplete binary obstruction")
-                control["old_tables"] = (MCFGHardTable("presence", (0, 1), ((1, 1),)),)
+                control["old_tables"] = (MCFGHardTable("t0", (0, 1), ((1, 1),)),)
         elif role == "ANSWER_CODED_TRAP":
             control["map_depends_on_answer"] = True
             if fsm:
                 source = replace(source, transitions=((0,) * 4, *source.transitions[1:]))
-                control["state_map"] = (0,) * 16
+                control["state_map"] = (0,) * len(target.transitions)
             else:
                 control["value_maps"] = tuple((0,) * d for d in target.option_domains)
         elif role == "STALE_REVOCATION":
-            target = self.lift(source, "Eval", index, True)
+            if fsm:
+                proposal = _probe(source, target)["transport"]
+            else:
+                proposal = dict(_transfer_inputs(source, target), source_version="v1",
+                                expected_source_version="v1", target_lrat_steps=_truth(target)[1],
+                                source_cnf_clauses=reconstruct_mcfg_cnf(source)["clauses"])
+                if not verify_mcfg_quotient_transport(**proposal)[0]:
+                    raise ValueError("missing pre-revocation transport")
             control.update(source_version=source.version_tag, expected_source_version="v2",
-                           proposal=_probe(source, target)["transport"],
-                           dependencies=(source.instance_id, "map", "cached-map"))
+                           proposal=proposal, dependencies=(source.instance_id, "map", "cached-map"))
 
-        offers, certificate = _advice(target)
+        offers, certificate = _advice(target, self.key("Eval", index, "advice_order"))
         if role == "CORRUPT_PRIOR":
             control["priority_order"] = (offers["Corrupt"], offers["Valid"])
         certificate["certificate_id"] = self.opaque("C1", index)
@@ -350,7 +417,7 @@ class _Group:
 
     def menus(self, d1):
         # Hidden alignment is fixed before checking any proof or reply.
-        indices = sorted(range(5), key=lambda i: self.key("D2", i, "alignment"))[:2]
+        indices = self.menu_order()[:2]
         d1_signature = canonical_sha256(_d1_history(d1))
         source = d1[0]["instance"]
         menus = []
@@ -377,7 +444,8 @@ class _Group:
                               movable=i < 5, conditioning=conditioning,
                               conditioning_signature=canonical_sha256(conditioning),
                               learner_view=visible, evaluator_sealed=probe))
-        if (len({m["conditioning_signature"] for m in menus[:5]}) != 1
+        if (len({semantic_instance_digest(menus[i]["target"]) for i in indices}) != 2
+                or len({m["conditioning_signature"] for m in menus[:5]}) != 1
                 or [m["evaluator_sealed"]["checked_neg_link"] for m in menus]
                 != [i in indices for i in range(10)]):
             raise ValueError("unverified stratum")
@@ -412,13 +480,13 @@ class _Group:
         d1 = tuple(positions)
         menus, query_index = self.menus(d1)
         order = _presentation_order(**self.seed_args)
-        bases = tuple(self.base(i, CONTROL_WORLD_ROLES[i]) for i in order)
+        bases = tuple(self.base(i, CONTROL_WORLD_ROLES[i], d1[2]["instance"]) for i in order)
         streams = tuple(self.position("Stream", i) for i in range(2))
         sealed = dict(presentation_order=order, query_index=query_index,
                       enlargement=menus[query_index]["evaluator_sealed"]["enlargement"])
         group = dict(group_id=self.group, fold_id=self.fold, twins=twins, **reserves,
                      d1_positions=d1, d2_menus=menus, bases=bases, stream_slots=streams,
-                     matched_slots=tuple(v for b in bases for v in b["views"]), evaluator_sealed=sealed)
+                     matched_slots=_matched_slots(bases), evaluator_sealed=sealed)
         group["learner_view"] = _group_learner_view(group)
         return group
 
@@ -459,7 +527,8 @@ class _Group:
         positive_bytes, negative_bytes = prefix(positive), prefix(negative)
         if positive_bytes != negative_bytes:
             raise ValueError("leaking two-world prefix")
-        parameter = "step[0][0]" if self.formalism == "M-FSM" else "edge-3-0.parity"
+        parameter = ("step[0][0]" if self.formalism == "M-FSM" else
+                     next(t.table_id for t in target.hard_tables if t.scope == (3, 0)))
         pair = TwoWorldPair(
             self.opaque("D2-pair", index), self.formalism, self.fold, sha256(positive_bytes).hexdigest(),
             parameter, positive["menu_id"], self.opaque("D2-positive", index),
@@ -485,7 +554,7 @@ def generate_q2_fixture_suite(*, master_seed: str, formalism: str, namespace: st
     """Build without outcome filtering. Release only each authorized learner_view.
 
     Evaluator records hold the answer tapes, O1–O5 kwargs and verifier
-    proofs. A scored transfer uses only the five entries of solver_input.
+    proofs. A cold client receives its root and one blind offer only.
     """
     _require_fixture(namespace)
     if type(formalism) is not str or formalism not in FORMALISMS:
@@ -516,12 +585,13 @@ def generate_q2_fixture_suite(*, master_seed: str, formalism: str, namespace: st
                  learner_view=dict(groups=tuple(g["learner_view"] for g in groups)), evaluator_sealed=sealed)
     if formalism == "M-CFG":
         key = derive_substream_seed(**seed_args, stage="saturation", slot="hard", purpose="exo:mod4")
-        suite["hard_fixture"] = _mcfg_hard_fixture(key, namespace=namespace)
+        suite["hard_fixture"] = _mcfg_hard_fixture(key, groups[0]["d1_positions"][2]["instance"],
+                                                    namespace=namespace)
     ledger = _fixture_ledger(suite, ledger_id)
     suite["exposure_ledger"] = ledger
     digests = tuple((fold, canonical_sha256(groups[fold - 1]["permutation_seeds"])) for fold in _CAUSAL_GROUPS)
     suite["exposure_commitment"] = ExposureCommitment(ledger_id, formalism, len(ledger.records),
-                                                       ledger.sha256, digests)
+                                                       ledger.sha256, digests, _suite_content_digest(suite))
     return suite
 
 
@@ -572,7 +642,8 @@ def _rup_steps(instance, branch_options):
 
 def _source_cycle_proof(source):
     """Resolve the two opposite options against the intervening empty domain."""
-    ids, base = _encode_mcfg_cnf(source)
+    cnf = reconstruct_mcfg_cnf(source)
+    ids, base = cnf["var_id"], cnf["clauses"]
     index = {row: cid for cid, row in enumerate(base, 1)}
     steps = []
 
@@ -598,15 +669,55 @@ def _source_cycle_proof(source):
     return tuple(steps)
 
 
-def build_mcfg_transfer_target(seed: str, *, namespace: str = "fixture") -> dict:
-    """Five transport inputs only. The seed fixes signs before solving anything.
+def _cycle_source(instance_id, family_id, order):
+    domains = (2,) * 4
+    tables = tuple(_signed_edge(i, (i + 1) % 4, int(i == 3), domains) for i in range(4))
+    return MCFGInstance(instance_id, domains, (0,) * 4, tuple(range(4)), (),
+                        _opaque_tables(tables, order), "v1", family_id)
 
-    The first edge removes one allowed source orientation. Each auxiliary
-    option agrees in parity with its primary. For *every* primary assignment
-    the low representatives y_i = x_i % 2 satisfy all auxiliary tables. A
-    high representative activates the coupled mod-4 test, distinguishing
-    even the same-parity values of every primary and auxiliary option.
-    """
+
+def _quaternary_target(instance_id, family_id, order, signs, key, role):
+    """Identical public schema for all roles, including scopes and table sizes."""
+    domains = (4,) * 8
+    tables = []
+    for i, parity in enumerate(signs):
+        fiber = int(i == 0 and role == "NO_TRANSFER")
+        tables.extend((_signed_edge(i, (i + 1) % 4, parity, domains),
+                       _signed_edge(i, i + 4, fiber, domains)))
+
+    # The second relation either fixes an orientation or, in the old-language
+    # control, contradicts the first edge on their shared binary support.
+    if role == "NO_ENLARGEMENT":
+        guard = _signed_edge(0, 1, signs[0] ^ 1, domains)
+    else:
+        guard = MCFGHardTable("t0", (0, 1), tuple(product((1, 3), range(4))))
+    tables.extend((guard, _core_distinction()))
+
+    # A low representative of each auxiliary always extends the core.
+    # Each of the six scopes has 96 bans, independently of the seed.
+    for i, omissions in enumerate(((6, 7), (6, 7), (5,), (4,))):
+        a, b = (1 if int(c, 16) % 2 else -1 for c in key[2 * i:2 * i + 2])
+        if role == "COMPOSED_GUARD":
+            forbidden = tuple((x, y, z, w) for x, y, z, w in product(range(4), repeat=4)
+                              if max(y, z) >= 2 and (x + a * y + b * z + w) % 4 >= 2)
+        else:
+            forbidden = tuple((x, y, z, w) for x, y, z, w in product(range(4), repeat=4)
+                              if max(y, z) >= 2 and a * x % 4 >= 2)
+        for omit in omissions:
+            scope = (i, *(j for j in range(4, 8) if j != omit))
+            tables.append(MCFGHardTable("t0", scope, forbidden))
+    return MCFGInstance(instance_id, domains, (0,) * 8, tuple(range(8)), (),
+                        _opaque_tables(tables, order), "v1", family_id)
+
+
+def _transfer_inputs(source, target):
+    """Acquisition-only projection. No target proof is supplied."""
+    return dict(source=source, target=target, option_map=tuple(range(4)) * 2,
+                value_maps=((0, 1, 0, 1),) * 8, source_lrat_steps=_source_cycle_proof(source))
+
+
+def build_mcfg_transfer_target(seed: str, *, namespace: str = "fixture", source=None) -> dict:
+    """Generate a compact hard target and its D1 acquisition inputs before search."""
     _require_fixture(namespace)
 
     def substream(side, purpose):
@@ -614,76 +725,15 @@ def build_mcfg_transfer_target(seed: str, *, namespace: str = "fixture") -> dict
                                      group="panel", family="transfer", stage="saturation",
                                      slot=side, purpose=purpose)
 
-    source_tables, target_tables = [], []
-    for i in range(4):
-        j = (i + 1) % 4
-        source_tables.append(_signed_edge(i, j, int(i == 3), (2,) * 4))
-        edge = _signed_edge(i, j, int(i == 3), (4,) * 8)
-        if i == 0:
-            bad = tuple((a, b) for a, b in product(range(4), repeat=2) if a % 2 or b % 2)
-            edge = replace(edge, forbidden_tuples=bad)
-        target_tables.extend((edge, _signed_edge(i, i + 4, 0, (4,) * 8)))
+    def identity(side):
+        return (f"q2-{substream(side, 'exo:opaque_id')[:16]}",
+                f"q2-{substream(side, 'exo:family_token')[:16]}", substream(side, "exo:table_order"))
 
-    # Use a separate sign triple per primary. Reusing one triple on all ten
-    # tables made distinct scored clients repeat the same complete CNF.
-    signs_key = substream("target", "exo:coupling_signs")
-    for i, omissions in enumerate(((7, 6, 4), (7, 6, 5), (5, 4), (5, 4))):
-        signs = (1,) + tuple(1 if int(c, 16) % 2 else -1 for c in signs_key[3 * i:3 * i + 3])
-        forbidden = tuple(row for row in product(range(4), repeat=4)
-                          if max(row[1:]) >= 2 and sum(s * x for s, x in zip(signs, row)) % 4 >= 2)
-        for omit in omissions:
-            scope = (i, *(j for j in range(4, 8) if j != omit))
-            target_tables.append(MCFGHardTable(f"mod4-{scope}", scope, forbidden))
-
-    def root(side, domains, tables):
-        return MCFGInstance(f"q2-{substream(side, 'exo:opaque_id')[:16]}", domains, (0,) * len(domains),
-                            tuple(range(len(domains))), (), tuple(tables), "v1",
-                            f"q2-{substream(side, 'exo:family_token')[:16]}")
-
-    source = root("source", (2,) * 4, source_tables)
-    return dict(source=source, target=root("target", (4,) * 8, target_tables),
-                option_map=tuple(range(4)) * 2, value_maps=((0, 1, 0, 1),) * 8,
-                source_lrat_steps=_source_cycle_proof(source))
-
-
-def _check_transfer_root(root, size, n, debit):
-    """One typed validation pass for uniform domains, including all cells.
-
-    Checking each cell against its actual domain also proves the hard
-    table's global 0..3 bound, without a second pass over the same cells.
-    """
-    if type(root) is not MCFGInstance or root.version_tag != "v1":
-        raise ValueError("invalid transfer root or stale version")
-    debit("typed header", "map_check", 3 + 3 * n)
-    _labels(instance_id=root.instance_id, family_id=root.family_id, version_tag=root.version_tag)
-    _require_tuple(root.option_domains, n)
-    _require_tuple(root.defaults, n)
-    _indices(root.visible_options, n, ordered=True)
-    _require_tuple(root.request_pins, 0)
-    _require_tuple(root.hard_tables)
-    _require_int(len(root.hard_tables), 0, 24)
-    for width, default in zip(root.option_domains, root.defaults):
-        _require_int(width, size, size)
-        _require_int(default, 0, size - 1)
-    names = set()
-    for table in root.hard_tables:
-        if type(table) is not MCFGHardTable or table.table_id in names:
-            raise ValueError("invalid transfer table")
-        _labels(table_id=table.table_id)
-        names.add(table.table_id)
-        _indices(table.scope, n)
-        width = len(table.scope)
-        _require_int(width, 1, 4)
-        _require_tuple(table.forbidden_tuples)
-        debit("typed table", "tuple_inspect", (width + 1) * (1 + len(table.forbidden_tuples)))
-        previous = None
-        for row in table.forbidden_tuples:
-            _require_tuple(row, width)
-            for x in row:
-                _require_int(x, 0, size - 1)
-            if previous is not None and row <= previous:
-                raise ValueError("unordered transfer bans")
-            previous = row
+    if source is None:
+        source = _cycle_source(*identity("source"))
+    target = _quaternary_target(*identity("target"), (0, 0, 0, 1),
+                                substream("target", "exo:coupling_signs"), "COMPOSED_GUARD")
+    return _transfer_inputs(source, target)
 
 
 def _check_transfer_projection(source, target, options, values, debit):
@@ -692,38 +742,57 @@ def _check_transfer_projection(source, target, options, values, debit):
     No 4-ary table survives on one or two fibers. Therefore the binary
     fiber constraints and primary edges determine their entire projection.
     """
-    _check_transfer_root(source, 2, 4, debit)
-    _check_transfer_root(target, 4, 8, debit)
-    debit("projection", "map_check", 80)
+    debit("projection", "verifier_call")
+    debit("transfer binding", "dep_check", 2)
+    if (source.version_tag != "v1" or target.version_tag != "v1"
+            or source.request_pins or target.request_pins):
+        raise ValueError("unexpected pins or version")
     _require_tuple(options, 8)
     _require_tuple(values, 8)
-    for row in values:
+    for i, (j, row) in enumerate(zip(options, values)):
+        debit("projection", "map_check")
         _require_tuple(row, 4)
-    if (source.visible_options != tuple(range(4)) or target.visible_options != tuple(range(8))
-            or options != tuple(range(4)) * 2 or values != ((0, 1, 0, 1),) * 8
-            or any(type(x) is not int for x in options)
-            or any(type(x) is not int for row in values for x in row)
-            or len(source.hard_tables) != 4 or len(target.hard_tables) < 8):
+        if type(j) is not int or j != i % 4:
+            raise ValueError("invalid cycle option map")
+        for k, value in enumerate(row):
+            debit("projection", "map_check")
+            if type(value) is not int or value != k % 2:
+                raise ValueError("invalid cycle value map")
+    for root, size, width in ((source, 2, 4), (target, 4, 8)):
+        debit("interface", "map_check", 2 * width)
+        if root.option_domains != (size,) * width or root.visible_options != tuple(range(width)):
+            raise ValueError("wrong cycle interface")
+    if len(source.hard_tables) != 4 or len(target.hard_tables) < 10:
         raise ValueError("unsupported cycle projection")
+    guard, distinction = target.hard_tables[8:10]
+    debit("restricted core", "tuple_inspect", 6)
+    if (guard.scope != (0, 1) or distinction.scope != (2, 0)
+            or distinction.forbidden_tuples != ((2, 0), (3, 1))):
+        raise ValueError("missing restricted non-twin witness")
     strict = False
     for i, table in enumerate(source.hard_tables):
+        debit("binary scopes", "map_check", 6)
         edge, fiber = target.hard_tables[2 * i:2 * i + 2]
         j = (i + 1) % 4
         if table.scope != (i, j) or edge.scope != table.scope or fiber.scope != (i, i + 4):
             raise ValueError("invalid projection scope")
-        debit("binary tables", "tuple_inspect", sum(len(t.forbidden_tuples)
-                                                    for t in (edge, fiber, table)))
+        debit("binary tables", "tuple_inspect", len(edge.forbidden_tuples))
         bans = set(edge.forbidden_tuples)
+        if i == 0:
+            debit("binary tables", "tuple_inspect", len(guard.forbidden_tuples))
+            bans.update(guard.forbidden_tuples)
+        debit("binary tables", "tuple_inspect", len(fiber.forbidden_tuples))
         disagreements = set(fiber.forbidden_tuples)
         images = set()
-        debit("local products", "tuple_inspect", 32)
-        debit("local products", "map_check", 32)
         for a, b in product(range(4), repeat=2):
+            debit("local products", "tuple_inspect", 2)
+            debit("local products", "map_check", 2)
             if ((a, b) in disagreements) != (values[i][a] != values[i + 4][b]):
                 raise ValueError("fiber disagreement")
             if (a, b) not in bans:
+                debit("edge image", "map_check", 2)
                 images.add((values[i][a], values[j][b]))
-        debit("source support", "tuple_inspect", 4)
+        debit("source support", "tuple_inspect", 4 + len(table.forbidden_tuples))
         allowed = set(product(range(2), repeat=2)) - set(table.forbidden_tuples)
         if allowed not in ({(0, 0), (1, 1)}, {(0, 1), (1, 0)}):
             raise ValueError("unsupported source relation")
@@ -733,10 +802,11 @@ def _check_transfer_projection(source, target, options, values, debit):
     # Fiber bans distinguish opposite parities. The all-2 context in any
     # coupled table distinguishes the two lifts of each remaining value.
     distinguished = set()
-    for table in target.hard_tables[8:]:
+    for table in target.hard_tables[10:]:
         debit("coupled scopes", "map_check", 4)
         if len(table.scope) != 4 or len({options[i] for i in table.scope}) < 3:
             raise ValueError("unexpected local coupling")
+        debit("non-twin coverage", "map_check", len(table.scope))
         if not distinguished.issuperset(table.scope):
             debit("coupled table", "tuple_inspect", len(table.forbidden_tuples))
             bans = set(table.forbidden_tuples)
@@ -758,9 +828,9 @@ def _lift_cycle_steps(source_ids, source_base, source_steps, target_ids, target_
     every other literal in its reasons, then close on the target ALO row.
     """
     preimages = {}
-    for (j, b), var in source_ids.items():
-        debit("preimage", "map_check", len(options) + 4)
-        i = options.index(j)
+    # The checked option map starts with exactly one primary per source.
+    for (i, b), var in source_ids.items():
+        debit("preimage", "map_check", 1 + len(values[i]))
         preimages[-var] = tuple(-target_ids[i, a] for a, v in enumerate(values[i]) if v == b)
     # No coupled clauses are dropped from the root. We need only the
     # binary reasons and positive one-hot rows in this lookup index.
@@ -776,6 +846,7 @@ def _lift_cycle_steps(source_ids, source_base, source_steps, target_ids, target_
     rows = [None, *source_base]
     steps = []
     for _, clause, hints in source_steps:
+        debit("source addition", "index_op")
         debit("split", "literal_inspect", len(clause))
         for child in product(*(preimages[lit] for lit in clause)):
             debit("assumptions", "clause_propagate", len(child))
@@ -789,6 +860,7 @@ def _lift_cycle_steps(source_ids, source_base, source_steps, target_ids, target_
                 if row[0] > 0:
                     debit("lift one-hot", "literal_inspect", 2 * len(row))
                     alo = tuple(-x for lit in row for x in preimages[-lit])
+                    debit("indicator ordering", "literal_inspect", len(alo))
                     expanded = (tuple(sorted(alo)),)
                 else:
                     expanded = product(*((selected[lit],) if lit in selected else preimages[lit]
@@ -808,6 +880,7 @@ def _lift_cycle_steps(source_ids, source_base, source_steps, target_ids, target_
             index[child] = cid
             steps.append((cid, child, tuple(reasons)))
         rows.append(clause)
+    debit("proof index", "index_op", len(steps))
     return tuple(steps)
 
 
@@ -828,65 +901,35 @@ def lift_mcfg_transfer_proof(*, source, target, source_lrat_steps, option_map, v
                 charge(phase, op, count, proof_symbols=count if op == "proof_symbol" else 0)
             invoice[op] += count
 
-    def encode(instance):
-        # The checked input type has no duplicate scopes in this family.
-        # Charge all emitted rows and literals even before deduplication.
-        domains = instance.option_domains
-        count = (sum(1 + d + 3 * comb(d, 2) for d in domains)
-                 + sum((1 + len(t.scope)) * len(t.forbidden_tuples) for t in instance.hard_tables))
-        debit("cnf", "translation_op", count)
-        debit("variables", "index_op", sum(domains))
-        return _encode_mcfg_cnf(instance)
-
-    def replay(ids, base, steps, supplied=False):
-        if type(steps) is not tuple:
-            raise ValueError("malformed transfer steps")
-        debit("clause widths", "index_op", len(base))
-        widths = [0, *map(len, base)]
-        # _valid_clause checks signed bounds, then distinct absolute IDs.
-        debit("base validation", "literal_inspect", 2 * sum(widths))
-        debit("base install", "index_op", len(base))
-        for step in steps:
-            _require_tuple(step, 3)
-            cid, row, hints = step
-            _require_tuple(row)
-            _require_tuple(hints)
-            if type(cid) is not int or cid != len(widths) or not hints:
-                raise ValueError("malformed transfer step")
-            if supplied:
-                debit("source proof", "proof_symbol", 1 + len(row) + len(hints))
-                debit("source syntax", "literal_inspect", len(row))
-                if len(row) > 2 or any(type(lit) is not int or lit >= 0 for lit in row):
-                    raise ValueError("expected negative cycle additions")
-            debit("addition validation", "literal_inspect", 2 * len(row))
-            debit("hints", "replay_step", 1 + len(hints))
-            debit("hint lookup", "index_op", len(hints))
-            debit("rup", "clause_propagate", len(row) + len(hints) - 1)
-            debit("rup", "conflict_analyze")
-            for hint in hints:
-                if type(hint) is not int or not 0 < hint < cid:
-                    raise ValueError("malformed transfer hint")
-                debit("hint literals", "literal_inspect", widths[hint])
-            widths.append(len(row))
-        debit("rup", "verifier_call")
-        valid, reason = verify_positive_rup_lrat(len(ids), base, steps)
+    def replay(cnf, proof):
+        valid, reason = verify_positive_rup_lrat(cnf["num_vars"], cnf["clauses"], proof, charge=debit)
         if not valid:
             raise ValueError(f"invalid transfer proof: {reason}")
 
+    src = reconstruct_mcfg_cnf(source, charge=debit)
+    _require_tuple(source_lrat_steps)
+    for step in source_lrat_steps:
+        _require_tuple(step, 3)
+        _, clause, hints = step
+        _require_tuple(clause)
+        _require_tuple(hints)
+        debit("source proof", "proof_symbol", 1 + len(clause) + len(hints))
+        debit("source syntax", "literal_inspect", len(clause))
+        if len(clause) > 2 or any(type(lit) is not int or lit >= 0 for lit in clause):
+            raise ValueError("expected negative cycle additions")
+    replay(src, source_lrat_steps)
+    tgt = reconstruct_mcfg_cnf(target, charge=debit)
     _check_transfer_projection(source, target, option_map, value_maps, debit)
-    source_ids, source_base = encode(source)
-    replay(source_ids, source_base, source_lrat_steps, supplied=True)
-    target_ids, target_base = encode(target)
-    steps = _lift_cycle_steps(source_ids, source_base, source_lrat_steps, target_ids, target_base,
-                              option_map, value_maps, debit)
-    replay(target_ids, target_base, steps)
+    steps = _lift_cycle_steps(src["var_id"], src["clauses"], source_lrat_steps,
+                              tgt["var_id"], tgt["clauses"], option_map, value_maps, debit)
+    replay(tgt, steps)
     return dict(target_lrat_steps=steps, proof_symbols=invoice["proof_symbol"],
                 units=sum(invoice.values()), invoice=dict(invoice))
 
 
-def _mcfg_hard_fixture(seed: str, *, namespace: str) -> dict:
+def _mcfg_hard_fixture(seed: str, source, *, namespace: str) -> dict:
     _require_fixture(namespace)
-    args = build_mcfg_transfer_target(seed, namespace=namespace)
+    args = build_mcfg_transfer_target(seed, namespace=namespace, source=source)
     source, target = args["source"], args["target"]
     lifted = lift_mcfg_transfer_proof(**args, namespace=namespace)
     # Evaluator-only check. This deliberately uses a different proof search.
@@ -919,19 +962,74 @@ def _mcfg_hard_fixture(seed: str, *, namespace: str) -> dict:
                 cold_cap=50_000, saturated=sum(direct_invoice.values()) <= 50_000)
 
 
-def _direct_cdcl_probe(num_vars, base, *, invoice=None):
-    """Cold two-watch, positive-phase, occurrence-activity CDCL with first UIP.
+def probe_mcfg_cdcl(target, *, use_derived_coordinate=False, charge=None, namespace="fixture"):
+    """Measure a complete cold refutation on the public hard fixture.
 
-    Complete the search even after crossing the cold cap. This measures
-    search alone, before translation, proof emission and replay.
+    Both modes run the same search on the full CNF. Only the decision key
+    changes. This probe has no D1, evaluator or source-proof argument.
     """
+    _require_fixture(namespace)
+    if type(use_derived_coordinate) is not bool:
+        raise ValueError("expected a Boolean coordinate")
+    invoice = defaultdict(int)
+
+    def debit(phase, op, count=1):
+        if charge is not None:
+            charge(phase, op, count, proof_symbols=count if op == "proof_symbol" else 0)
+        invoice[op] += count
+
+    cnf = reconstruct_mcfg_cnf(target, charge=debit)
+    priority = None
+    debit("inference", "param_op")
+    if use_derived_coordinate:
+        # Binary incidence locates the cycle vertices (degree >= 3) and
+        # its distinguishing chord. Count a repeated scope only once.
+        degree = [set() for _ in target.option_domains]
+        debit("binary graph", "index_op", len(degree))
+        for table in target.hard_tables:
+            debit("binary graph", "tuple_inspect")
+            if len(table.scope) == 2:
+                debit("binary graph", "index_op", 2)
+                i, j = table.scope
+                degree[i].add(j)
+                degree[j].add(i)
+        debit("coordinate", "map_check", cnf["num_vars"])
+        priority = [0] + [len(degree[i]) for i, _ in cnf["var_id"]]
+
+    steps = []
+    reads, conflicts = _direct_cdcl_probe(cnf["num_vars"], cnf["clauses"], charge=debit,
+                                          priority=priority, steps=steps)
+    debit("proof index", "index_op", len(steps))
+    proof = tuple(steps)
+    valid, reason = verify_positive_rup_lrat(cnf["num_vars"], cnf["clauses"], proof, charge=debit)
+    if not valid:
+        raise ValueError(f"failed independent CDCL replay: {reason}")
+    return dict(verdict="UNSAT", target_lrat_steps=proof, proof_symbols=invoice["proof_symbol"],
+                units=sum(invoice.values()), invoice=dict(invoice), conflicts=conflicts,
+                search_literal_inspections=reads)
+
+
+def _direct_cdcl_probe(num_vars, base, *, invoice=None, charge=None, priority=None, steps=None):
+    """Uncapped two-watch, positive-phase, occurrence-activity CDCL with first UIP.
+
+    The search invoice includes proof emission. The caller handles translation
+    and independent replay. All reason indices here are zero-based internally.
+    """
+    if steps is None:
+        steps = []
     watches = defaultdict(dict)
     clauses = []
     score = [0] * (num_vars + 1)
-    reads = propagations = analyses = decisions = 0
+    counts = defaultdict(int)
+
+    def pay(phase, op, count=1):
+        if charge is not None:
+            charge(phase, op, count)
+        counts[op] += count
 
     def install(row):
-        nonlocal reads
+        pay("install", "index_op")
+        pay("install", "literal_inspect", len(row))
         index = len(clauses)
         installed = []
         clauses.append(installed)
@@ -940,7 +1038,6 @@ def _direct_cdcl_probe(num_vars, base, *, invoice=None):
                 watches[lit][index] = None
             installed.append(lit)
             score[abs(lit)] += 1
-            reads += 1
         return index
 
     trail = []
@@ -950,23 +1047,24 @@ def _direct_cdcl_probe(num_vars, base, *, invoice=None):
     level = head = 0
 
     def push(lit, cause):
-        nonlocal propagations
         if cause is not None:
-            propagations += 1
+            pay("propagate", "clause_propagate")
         trail.append(lit)
         value[abs(lit)] = lit
         reason[lit] = cause
         depth[abs(lit)] = level
 
     def propagate():
-        nonlocal reads, head
+        nonlocal head
         while head < len(trail):
-            reads += 1
+            pay("propagate", "literal_inspect")
             false = -trail[head]
             head += 1
+            if watches[false]:
+                pay("watch index", "index_op", len(watches[false]))
             for index in tuple(watches[false]):
                 row = clauses[index]
-                reads += 2
+                pay("watch", "literal_inspect", 2)
                 first, second = row[0], row[1]
                 if first == false:
                     row[0], row[1] = second, first
@@ -974,8 +1072,8 @@ def _direct_cdcl_probe(num_vars, base, *, invoice=None):
                 if value[abs(other)] == other:
                     continue
                 for pos in range(2, len(row)):
+                    pay("watch", "literal_inspect")
                     lit = row[pos]
-                    reads += 1
                     if value[abs(lit)] != -lit:
                         row[1], row[pos] = lit, false
                         del watches[false][index]
@@ -987,6 +1085,9 @@ def _direct_cdcl_probe(num_vars, base, *, invoice=None):
                     push(other, index)
         return None
 
+    def decision_key(var):
+        return score[var] if priority is None else (priority[var], score[var])
+
     for row in base:
         if len(row) < 2:
             raise ValueError("this fixture has no initial units")
@@ -994,42 +1095,49 @@ def _direct_cdcl_probe(num_vars, base, *, invoice=None):
     while True:
         conflict = propagate()
         if conflict is None:
+            pay("decision", "index_op", num_vars)
             free = [v for v in range(1, num_vars + 1) if not value[v]]
-            decisions += num_vars + len(free)
             if not free:
                 raise ValueError("unexpected satisfying assignment")
             level += 1
-            push(max(free, key=score.__getitem__), None)
+            pay("decision", "index_op", len(free))
+            push(max(free, key=decision_key), None)
             continue
-        analyses += 1
-        reads += len(clauses[conflict])
+        pay("analyze", "conflict_analyze")
+        pay("analyze", "literal_inspect", len(clauses[conflict]))
         cut = set(clauses[conflict])
+        hints = [conflict + 1]
         for pivot in reversed(trail):
-            reads += 1
+            pay("reverse trail", "conflict_analyze")
             if -pivot not in cut:
                 continue
             here = depth[abs(pivot)]
             if here and here >= level:
-                reads += len(cut)
+                pay("cut", "literal_inspect", len(cut))
             if here and (here < level or sum(depth[abs(l)] == level for l in cut) == 1):
                 continue
-            analyses += 1
-            reads += len(clauses[reason[pivot]])
+            pay("resolve", "conflict_analyze")
+            cause = reason[pivot]
+            hints.append(cause + 1)
+            pay("resolve", "literal_inspect", len(clauses[cause]))
             cut.remove(-pivot)
-            cut.update(l for l in clauses[reason[pivot]] if l != pivot)
-        if not cut:
+            cut.update(l for l in clauses[cause] if l != pivot)
+        if cut:
+            pay("learn", "literal_inspect", len(cut))
+        learned = tuple(sorted(cut, key=lambda l: (-depth[abs(l)], abs(l))))
+        pay("emission", "proof_symbol", 1 + len(learned) + len(hints))
+        steps.append((len(clauses) + 1, learned, tuple(reversed(hints))))
+        if not learned:
             if invoice is not None:
-                invoice.update(literal_inspect=reads, clause_propagate=propagations,
-                               conflict_analyze=analyses, index_op=decisions + len(clauses))
-            return reads, len(clauses) - len(base) + 1
-        reads += len(cut) + min(2, len(cut))
-        learned = sorted(cut, key=lambda l: (-depth[abs(l)], abs(l)))
+                invoice.update(counts)
+            return counts["literal_inspect"], len(clauses) - len(base) + 1
+        pay("backjump", "literal_inspect", min(2, len(learned)))
         level = depth[abs(learned[1])] if len(learned) > 1 else 0
         while trail:
-            reads += 1
+            pay("backtrack", "literal_inspect")
             if depth[abs(trail[-1])] <= level:
                 break
-            reads += 1
+            pay("backtrack", "replay_step")
             value[abs(trail.pop())] = 0
         head = len(trail)
         push(learned[0], install(learned))

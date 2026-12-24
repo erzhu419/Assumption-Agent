@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import resource
+import sys
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -22,7 +23,7 @@ from hegel_dual.core.engine import (
 from hegel_dual.core.schema import (
     EPISODE_BUDGET_CAP, ActionTuple, BudgetRecord, CoreState, ObservationRecord, TraceEvent,
 )
-from hegel_dual.q2.spec import _require_fixture
+from hegel_dual.q2.spec import _require_digest, _require_fixture, canonical_sha256
 
 
 TARIFF_VERSION = "hegel_dual.q2.tariff.v2_8"
@@ -81,7 +82,14 @@ class WallComplianceRecord:
     observed_wall_s: float = field(compare=False, metadata={"wire": False})
     compliant: bool = field(metadata={"wire": False})
     peak_rss_bytes: int = field(default=0, compare=False, metadata={"wire": False})
-    attempt: bool = field(default=False, metadata={"wire": False})
+    process_tree_memory_bytes: int = field(default=0, compare=False, metadata={"wire": False})
+    record_kind: str = field(default="BLOCK", metadata={"wire": False})
+    client_id: str = field(default="", metadata={"wire": False})
+    peak_virtual_bytes: int = field(default=0, compare=False, metadata={"wire": False})
+
+    @property
+    def attempt(self) -> bool:
+        return self.record_kind == "ATTEMPT"
 
     def verify(self) -> bool:
         limits = (self.worker_count, self.memory_limit_bytes, self.block_wall_cap_s,
@@ -90,14 +98,52 @@ class WallComplianceRecord:
         return (type(self.block_id) is str and bool(self.block_id.strip())
                 and all(type(v) is int for v in limits)
                 and limits == (WORKER_LIMIT, MEMORY_LIMIT_BYTES, BLOCK_WALL_CAP_S, ATTEMPT_WALL_CAP_S)
-                and type(self.attempt) is bool and self.compliant is True
-                and type(self.peak_rss_bytes) is int and 0 < self.peak_rss_bytes <= MEMORY_LIMIT_BYTES
+                and type(self.record_kind) is str and self.record_kind in ("BLOCK", "ATTEMPT")
+                and type(self.client_id) is str
+                and (bool(self.client_id.strip()) if self.attempt else self.client_id == "")
+                and self.compliant is True
+                and type(self.peak_rss_bytes) is int and type(self.process_tree_memory_bytes) is int
+                and 0 < self.peak_rss_bytes <= self.process_tree_memory_bytes <= MEMORY_LIMIT_BYTES
+                and type(self.peak_virtual_bytes) is int
+                and (self.peak_virtual_bytes >= self.peak_rss_bytes or
+                     (not sys.platform.startswith("linux") and self.peak_virtual_bytes == 0))
                 and type(self.observed_wall_s) in (int, float)
                 and math.isfinite(self.observed_wall_s) and 0 <= self.observed_wall_s <= cap)
 
 
 _worker = RLock()
 _monitor = ContextVar("q2_monitor", default=None)
+_unscored = ContextVar("q2_unscored", default=False)
+
+
+@contextmanager
+def unscored_work():
+    """Enforce nested deadlines, folding development and replay into the enclosing block."""
+    token = _unscored.set(True)
+    try:
+        yield
+    finally:
+        _unscored.reset(token)
+
+
+def _memory_peaks(*, closing):
+    """Conservative high-water bounds for this worker and its reaped descendants."""
+    scale = 1 if sys.platform == "darwin" else 1024
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale
+    children = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * scale
+    virtual = 0
+    # Both /proc counters retain their maxima. Read them once per completed
+    # interval, keeping frequent in-flight deadline checks inexpensive.
+    if closing and sys.platform.startswith("linux"):
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmHWM:"):
+                    rss = max(rss, int(line.split()[1]) * 1024)
+                elif line.startswith("VmPeak:"):
+                    virtual = int(line.split()[1]) * 1024
+    # VmPeak also includes unbacked reservations (e.g. thread stacks).
+    # Record it as the independent upper bound on the worker's RSS.
+    return rss, rss + children, virtual
 
 
 def reconcile_compliance(records: tuple[WallComplianceRecord, ...]) -> dict:
@@ -112,15 +158,19 @@ def reconcile_compliance(records: tuple[WallComplianceRecord, ...]) -> dict:
 class ResourceMonitor:
     """One synchronous worker. Nested attempts retain their enclosing block's deadline."""
 
-    def __init__(self, block_id: str, *, attempt: bool = False, worker_count: int = WORKER_LIMIT,
+    def __init__(self, block_id: str, *, attempt: bool = False, client_id: str | None = None,
+                 worker_count: int = WORKER_LIMIT,
                  memory_limit_bytes: int = MEMORY_LIMIT_BYTES, block_wall_cap_s: int = BLOCK_WALL_CAP_S,
                  attempt_wall_cap_s: int = ATTEMPT_WALL_CAP_S):
         limits = (worker_count, memory_limit_bytes, block_wall_cap_s, attempt_wall_cap_s)
+        if client_id is None:
+            client_id = block_id if attempt else ""
         if (type(block_id) is not str or not block_id.strip() or type(attempt) is not bool
+                or type(client_id) is not str or (not client_id.strip() if attempt else client_id != "")
                 or any(type(v) is not int for v in limits)
                 or limits != (WORKER_LIMIT, MEMORY_LIMIT_BYTES, BLOCK_WALL_CAP_S, ATTEMPT_WALL_CAP_S)):
             raise ValueError("invalid Q2 resource limits")
-        self.block_id, self.attempt = block_id, attempt
+        self.block_id, self.attempt, self.client_id = block_id, attempt, client_id
         self._records: list[WallComplianceRecord] = []
         self.record: WallComplianceRecord | None = None
         self._token = None
@@ -144,26 +194,27 @@ class ResourceMonitor:
 
     def _sample(self, *, closing=False):
         now = time.monotonic()
-        # Linux getrusage reports the process high-water mark in KiB.
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+        peak, tree, virtual = _memory_peaks(closing=closing)
         wall_ok = self._start <= now <= self._deadline
-        rss_ok = 0 < peak <= MEMORY_LIMIT_BYTES
+        rss_ok = (0 < peak <= tree <= MEMORY_LIMIT_BYTES
+                  and (not closing or not sys.platform.startswith("linux") or virtual >= peak))
         if closing:
             self.record = WallComplianceRecord(
                 self.block_id, WORKER_LIMIT, MEMORY_LIMIT_BYTES, BLOCK_WALL_CAP_S,
-                ATTEMPT_WALL_CAP_S, now - self._start, wall_ok and rss_ok, peak, self.attempt)
+                ATTEMPT_WALL_CAP_S, now - self._start, wall_ok and rss_ok, peak, tree,
+                "ATTEMPT" if self.attempt else "BLOCK", self.client_id, virtual)
             self._records.append(self.record)
         if not wall_ok:
             raise TimeoutError(f"Q2 wall cap exceeded in {self.block_id}")
         if not rss_ok:
-            raise MemoryError(f"Q2 peak RSS outside limits in {self.block_id}")
+            raise MemoryError(f"Q2 process tree exceeds memory limit in {self.block_id}")
 
     def __exit__(self, exc_type, exc_value, traceback):
         try:
             self._sample(closing=True)
         finally:
             _monitor.reset(self._token)
-            if self._parent is not None:
+            if self._parent is not None and not _unscored.get():
                 self._parent._records.extend(self._records)
             _worker.release()
 
@@ -179,11 +230,20 @@ def monitored(*, attempt=False):
         @wraps(function)
         def measured(*args, **kwargs):
             _require_fixture(kwargs.get("namespace", "fixture"))
-            with ResourceMonitor(function.__name__, attempt=attempt) as monitor:
+            target = args[0] if args else kwargs.get("instance")
+            client_id = getattr(target, "instance_id", None) if attempt else None
+            with ResourceMonitor(function.__name__, attempt=attempt, client_id=client_id) as monitor:
                 result = function(*args, **kwargs)
             report = monitor.summary()
             if not report["wall_compliance_clean"]:
                 raise RuntimeError("inconsistent Q2 resource records")
+            if "wall_compliance" in result:
+                # A matched result can be returned alongside an independently
+                # scored stream. Keep each client's attempt on its own panel.
+                panel = result["wall_compliance"]["records"]
+                if panel != monitor.records[:len(panel)]:
+                    raise AssertionError("unbound nested resource records")
+                report = reconcile_compliance((*panel, monitor.record))
             return dict(result, wall_compliance=report, wall_compliance_clean=True)
         return measured
     return decorate
@@ -214,25 +274,35 @@ def _price(op: str, count: int, proof_symbols: int) -> tuple[int, int]:
 
 
 class MeteredLedger:
-    """Append-only, single-worker accounting. Each ancestor receives its own ordered event."""
+    """Each ancestor receives its own ordered invoice. Compact panels run-length
+    encode adjacent inspection units, after each individual cap check."""
 
-    __slots__ = ("_cap_units", "_cap_symbols", "_events", "_parent", "_refused_op")
+    __slots__ = ("_cap_units", "_cap_symbols", "_events", "_parents", "_refused_op",
+                 "_paid_probes", "_compact", "_charges")
 
     def __init__(self, cap_units: int = COLD_CLIENT_CAP, cap_symbols: int = PROOF_SYMBOL_CAP,
-                 parent: MeteredLedger | None = None):
+                 parent: MeteredLedger | None = None, *, compact: bool = False):
         _integer(cap_units)
         _integer(cap_symbols)
-        if parent is not None and type(parent) is not MeteredLedger:
+        if type(compact) is not bool or (parent is not None and type(parent) is not MeteredLedger):
             raise ValueError("expected a parent ledger")
         self._cap_units = cap_units
         self._cap_symbols = cap_symbols
-        self._parent = parent
+        self._parents = () if parent is None else (parent, *parent._parents)
+        self._compact = compact if parent is None else parent._compact
+        self._charges = 0
         self._events: list[PrimitiveDebitEvent] = []
         self._refused_op: str | None = None
+        self._paid_probes = {}
+
+    @property
+    def paid_probes(self):
+        """Only successful, precharged D2 guard transitions populate this index."""
+        return MappingProxyType(self._paid_probes)
 
     @property
     def parent(self) -> MeteredLedger | None:
-        return self._parent
+        return self._parents[0] if self._parents else None
 
     @property
     def cap_units(self) -> int:
@@ -263,10 +333,7 @@ class MeteredLedger:
         return self.cap_units - self.spent_units
 
     def _lineage(self):
-        ledger = self
-        while ledger is not None:
-            yield ledger
-            ledger = ledger.parent
+        return (self, *self._parents)
 
     @property
     def effective_remaining(self) -> int:
@@ -280,30 +347,155 @@ class MeteredLedger:
 
     def charge(self, phase: str, op: str, count: int = 1, *, proof_symbols: int = 0,
                detail: str = "") -> PrimitiveDebitEvent:
-        return self._post(phase, op, count, proof_symbols, detail)
-
-    def _post(self, phase, op, count, proof_symbols, detail):
         _labels(phase, detail)
         units, proof_symbols = _price(op, count, proof_symbols)
-        if len(self._events) % 256 == 255:
+        self._charges += 1
+        if self._charges % 256 == 0:
             monitor = _monitor.get()
             if monitor is not None:
                 monitor._sample()
-        lineage = tuple(self._lineage())
+        lineage = self._lineage()
         # Check *all* ceilings before appending to any invoice, with symbol denials first.
+        if proof_symbols:
+            for ledger in lineage:
+                if proof_symbols > ledger._cap_symbols - ledger.spent_symbols:
+                    self._refused_op = ledger._refused_op = op
+                    raise ProofSymbolCapExceededError(op)
         for ledger in lineage:
-            if proof_symbols > ledger.cap_symbols - ledger.spent_symbols:
-                self._refused_op = ledger._refused_op = op
-                raise ProofSymbolCapExceededError(op)
-        for ledger in lineage:
-            if units > ledger.remaining:
+            if units > ledger._cap_units - ledger.spent_units:
                 self._refused_op = ledger._refused_op = op
                 raise SurroundingBudgetExceededError(op)
+        merge = (self._compact and not detail and not proof_symbols
+                 and op in ("literal_inspect", "tuple_inspect", "conflict_analyze", "table_transition"))
+        price = PRIMITIVE_TARIFF_V2_8[op]
         for ledger in lineage:
-            ledger._events.append(PrimitiveDebitEvent(
-                len(ledger._events), phase, op, count, PRIMITIVE_TARIFF_V2_8[op], units,
-                proof_symbols, detail, ledger.spent_units + units, ledger.spent_symbols + proof_symbols,
-            ))
+            rows = ledger._events
+            prev = rows[-1] if rows else None
+            total = units + (prev.cumulative_units if prev else 0)
+            symbols = proof_symbols + (prev.cumulative_symbols if prev else 0)
+            merge = (merge and prev is not None and prev.phase == phase and prev.op == op
+                     and not prev.detail and not prev.proof_symbols)
+            if merge:
+                rows[-1] = PrimitiveDebitEvent(prev.seq, phase, op, prev.count + count, price,
+                                               prev.units + units, 0, "", total, symbols)
+            else:
+                rows.append(PrimitiveDebitEvent(len(rows), phase, op, count, price, units,
+                                                 proof_symbols, detail, total, symbols))
+        return self._events[-1]
+
+
+class FlatSurroundingLedger:
+    """Flat-Exact accounting with independent counters, tariff application and cap checks."""
+
+    __slots__ = ("_cap_units", "_cap_symbols", "_parents", "_units", "_symbols", "_events",
+                 "_refused_op", "_paid_probes", "_compact", "_charges")
+
+    def __init__(self, cap_units: int = COLD_CLIENT_CAP, cap_symbols: int = PROOF_SYMBOL_CAP,
+                 parent: FlatSurroundingLedger | None = None, *, compact: bool = False):
+        _integer(cap_units)
+        _integer(cap_symbols)
+        if (type(compact) is not bool
+                or (parent is not None and type(parent) is not FlatSurroundingLedger)):
+            raise ValueError("expected a flat parent ledger")
+        self._parents = () if parent is None else (parent, *parent._parents)
+        self._compact = compact if parent is None else parent._compact
+        self._charges = 0
+        self._cap_units, self._cap_symbols = cap_units, cap_symbols
+        self._units = self._symbols = 0
+        self._events = []
+        self._refused_op = None
+        self._paid_probes = {}
+
+    @property
+    def parent(self):
+        return self._parents[0] if self._parents else None
+
+    @property
+    def cap_units(self):
+        return self._cap_units
+
+    @property
+    def cap_symbols(self):
+        return self._cap_symbols
+
+    @property
+    def spent_units(self):
+        return self._units
+
+    @property
+    def spent_symbols(self):
+        return self._symbols
+
+    @property
+    def events(self):
+        return tuple(self._events)
+
+    @property
+    def refused_op(self):
+        return self._refused_op
+
+    @property
+    def paid_probes(self):
+        return MappingProxyType(self._paid_probes)
+
+    @property
+    def remaining(self):
+        return self._cap_units - self._units
+
+    @property
+    def effective_remaining(self):
+        return min(p._cap_units - p._units for p in (self, *self._parents))
+
+    @staticmethod
+    def _quote(op, count, proof_symbols):
+        _integer(count, 1)
+        _integer(proof_symbols)
+        if type(op) is not str or op not in PRIMITIVE_TARIFF_V2_8:
+            raise ValueError("unknown tariff operation")
+        if op == "proof_symbol":
+            if proof_symbols not in (0, count):
+                raise ValueError("proof_symbol count must match units")
+            proof_symbols = count
+        return count * PRIMITIVE_TARIFF_V2_8[op], proof_symbols
+
+    def can_afford(self, op: str, count: int = 1, *, proof_symbols: int = 0) -> bool:
+        cost, symbols = self._quote(op, count, proof_symbols)
+        return all(row._units + cost <= row._cap_units and row._symbols + symbols <= row._cap_symbols
+                   for row in (self, *self._parents))
+
+    def charge(self, phase: str, op: str, count: int = 1, *, proof_symbols: int = 0,
+               detail: str = "") -> PrimitiveDebitEvent:
+        _labels(phase, detail)
+        cost, symbols = self._quote(op, count, proof_symbols)
+        self._charges += 1
+        if self._charges % 256 == 0 and (monitor := _monitor.get()) is not None:
+            monitor._sample()
+        rows = (self, *self._parents)
+        over_budget = None
+        for row in rows:
+            if row._symbols + symbols > row._cap_symbols:
+                row._refused_op = self._refused_op = op
+                raise ProofSymbolCapExceededError(op)
+            if row._units + cost > row._cap_units and over_budget is None:
+                over_budget = row
+        if over_budget is not None:
+            over_budget._refused_op = self._refused_op = op
+            raise SurroundingBudgetExceededError(op)
+        extend = (self._compact and not detail and not symbols and
+                  op in {"literal_inspect", "tuple_inspect", "conflict_analyze", "table_transition"})
+        price = PRIMITIVE_TARIFF_V2_8[op]
+        for row in rows:
+            row._units += cost
+            row._symbols += symbols
+            extend = extend and bool(row._events)
+            if extend:
+                last = row._events[-1]
+                extend = last.phase == phase and last.op == op and not (last.detail or last.proof_symbols)
+            actual = count + last.count if extend else count
+            if extend:
+                row._events.pop()
+            row._events.append(PrimitiveDebitEvent(len(row._events), phase, op, actual, price, actual * price,
+                                                   symbols, detail, row._units, row._symbols))
         return self._events[-1]
 
 
@@ -319,10 +511,14 @@ def reconstruct_and_verify_invoice(events: tuple[PrimitiveDebitEvent, ...], *,
         if type(event) is not PrimitiveDebitEvent:
             raise ValueError("invalid debit event")
         _labels(event.phase, event.detail)
-        for value in (event.seq, event.proof_symbols, event.cumulative_units, event.cumulative_symbols):
-            _integer(value)
-        for value in (event.count, event.unit_price, event.units):
-            _integer(value, 1)
+        # Each recomputed total is bounded by its 64-bit cap below. Require
+        # native integers even where equality alone would accept True or 1.0.
+        if (type(event.seq) is not int or type(event.cumulative_units) is not int
+                or type(event.cumulative_symbols) is not int or type(event.units) is not int
+                or type(event.unit_price) is not int or type(event.count) is not int
+                or type(event.proof_symbols) is not int or not 1 <= event.count <= cap_units
+                or not 0 <= event.proof_symbols <= cap_symbols):
+            raise ValueError("invalid invoice integer")
         if event.seq != seq or type(event.op) is not str or event.op not in PRIMITIVE_TARIFF_V2_8:
             raise ValueError("out-of-order or unknown debit")
         if event.op == "proof_symbol" and event.proof_symbols != event.count:
@@ -367,7 +563,8 @@ def flat_execution():
     """Run all nested episodes on the independent relational engine."""
     token = _flat_only.set(True)
     try:
-        yield
+        with unscored_work():
+            yield
     finally:
         _flat_only.reset(token)
 
@@ -472,13 +669,22 @@ class CoreEpisodeGuard:
         return event
 
     def dispatch(self, action: ActionTuple, evaluator_fn: Callable[[ActionTuple], ObservationRecord],
-                 rng_token: str, *, surrounding: MeteredLedger | None = None,
-                 phase: str = "episode") -> tuple[TraceEvent, bool]:
+                 rng_token: str, *, surrounding: MeteredLedger | FlatSurroundingLedger | None = None,
+                 phase: str = "episode",
+                 probe_binding: tuple[str, str, bool] | None = None) -> tuple[TraceEvent, bool]:
         if self.episode_kind == "D2_MENU":
             if action.op == "REQUEST_PROBE" and self.menu_consumed:
                 return self._deny_menu(action, rng_token), False
             if action.op in ("REQUEST_PROBE", "ABSTAIN_OR_STOP"):
                 self._menu_consumed = True
+        if probe_binding is not None:
+            if (self.episode_kind != "D2_MENU" or action.op != "REQUEST_PROBE"
+                    or type(surrounding) not in (MeteredLedger, FlatSurroundingLedger)
+                    or type(probe_binding) is not tuple or len(probe_binding) != 3
+                    or type(probe_binding[2]) is not bool):
+                raise ValueError("invalid D2 purchase binding")
+            _require_digest(probe_binding[0])
+            _require_digest(probe_binding[1])
         if (self.flat_state if self.flat_only else self.core_state).terminal:
             raise ValueError("episode already closed")
         if self.flat_only:
@@ -495,10 +701,9 @@ class CoreEpisodeGuard:
                               denied=True, clipped=core_ok), False
 
         if cost and surrounding is not None:
-            if self.flat_only:
-                surrounding._post(phase, "core_action_mirror", cost, 0, action.op)
-            else:
-                surrounding.charge(phase, "core_action_mirror", cost, detail=action.op)
+            debit = surrounding.charge(phase, "core_action_mirror", cost, detail=action.op)
+            if probe_binding is not None and (debit is None or debit.units != 2):
+                raise AssertionError("missing paid probe debit")
         if self.episode_kind == "D2_MENU" and action.op == "ABSTAIN_OR_STOP":
             return self._step(action, ObservationRecord(), rng_token, cost=cost, denied=False), False
         if action.op == "EXTEND_ONCE":
@@ -522,4 +727,11 @@ class CoreEpisodeGuard:
             self._step(action, ObservationRecord(outcome="UNAVAILABLE"), rng_token,
                        cost=cost, denied=False)
             raise
-        return self._step(action, observation, rng_token, cost=cost, denied=False), True
+        event = self._step(action, observation, rng_token, cost=cost, denied=False)
+        if (probe_binding is not None and event.charged == 2 and event.verdict == "UNKNOWN"
+                and observation.outcome == "OK" and observation.probe_slot == action.probe_slot):
+            key = canonical_sha256(event)
+            if key in surrounding._paid_probes:
+                raise ValueError("duplicate probe purchase")
+            surrounding._paid_probes[key] = (self.episode_id, *probe_binding)
+        return event, True

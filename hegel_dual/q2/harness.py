@@ -91,23 +91,9 @@ def _proof(root, sat, proof):
     return verifiers.verify_positive_rup_lrat(cnf["num_vars"], cnf["clauses"], proof)[0]
 
 
-def _authenticate(suite, master_seed=None):
-    """Rebuild the complete ordered exposure ledger, including both world commitments."""
-    if master_seed is not None:
-        _require(spec.verify_exposure_and_permutation_commitments(
-            suite, master_seed=master_seed, namespace="fixture"), "invalid exposure or permutation commitment")
-        return
-    c, ledger = suite["exposure_commitment"], suite["exposure_ledger"]
-    c.__post_init__()
-    _require(type(c) is spec.ExposureCommitment and type(ledger) is spec.Q2ExposureLedger
-             and c.suite == suite["formalism"] and c.expected_record_count == len(ledger.records)
-             and c.ledger_sha256 == ledger.sha256 and ledger == spec._fixture_ledger(suite, c.ledger_id)
-             and all(suite[k] == tuple(s for g in suite["groups"] for s in g[k])
-                     for k in ("matched_slots", "stream_slots")), "incomplete exposure inventory")
-    for fold, digest in c.permutation_seed_digests:
-        tape = suite["groups"][fold - 1]["permutation_seeds"]
-        _require(len(tape) == 99 and "0" * 64 not in tape and _digest(tape) == digest,
-                 "unbound routing tape")
+def _authenticate(suite, master_seed=None, namespace="fixture"):
+    _require(spec.verify_exposure_and_permutation_commitments(
+        suite, master_seed=master_seed, namespace=namespace), "invalid exposure or permutation commitment")
 
 
 def _query(group):
@@ -255,8 +241,8 @@ def run_45_dispatch_checks(group: dict, *, namespace: str = "fixture") -> dict:
     return dict(passed=len(checks), failed=0, checks=checks)
 
 
-def _bind_worlds(suite, pair_id):
-    _authenticate(suite)
+def _bind_worlds(suite, pair_id, master_seed=None, namespace="fixture"):
+    _authenticate(suite, master_seed, namespace)
     sealed = suite["evaluator_sealed"]
     pairs = [p for p in sealed["two_world_pairs"] if p.pair_id == pair_id]
     _require(len(pairs) == 1 and pair_id in sealed["pair_evidence"], "uncommitted pair")
@@ -285,14 +271,13 @@ def _bind_worlds(suite, pair_id):
 def _world_replay(group, menu, evidence, side, *, ignore_reply=False):
     index = group["evaluator_sealed"]["query_index"]
     menus = list(group["d2_menus"])
-    pointers = solvers._routing(group)
     if side == "negative":
         menus[index] = evidence["negative_menu"]
     world = dict(group, d2_menus=tuple(menus))
     public = world["learner_view"] = spec._group_learner_view(world)
     slot = menu["learner_view"]["alternatives"][1][0]
     formalism = "M-FSM" if type(evidence["source"]) is spec.MFSMInstance else "M-CFG"
-    kwargs = dict(routing=pointers, erase_slot=slot if side == "erased" or ignore_reply else None)
+    kwargs = dict(erase_menu_id=menu["menu_id"]) if side == "erased" or ignore_reply else {}
     arm = solvers._MANIFEST["arms"][solvers._FULL]
     matched, natural = (solvers._paired_panel(world, formalism, arm, view, **kwargs)
                         for view in ("Valid", "Stream"))
@@ -316,9 +301,9 @@ def _world_replay(group, menu, evidence, side, *, ignore_reply=False):
                    for panel in (matched, natural) for r in panel["outcomes"])
     return dict(checkpoints=matched["fit"], score_vectors=scores, traces=trace, paid_pools=pool,
                 learner_reads=matched["learner_reads"], invoices=tuple(
-                    p["invoices"][0]["events"] for p in (matched, natural)),
-                paid_net=matched["net_utility"], prefix=prefix,
-                confirmed=sum(k == "derived" and v == "PRESERVED" for _, k, v in matched["learner_reads"]))
+                    p["acquisition_invoice"]["events"] for p in (matched, natural)),
+                paid_net=matched["net_utility"], prefix=prefix, verified_slots=matched["verified_slots"],
+                confirmed=len(matched["verified_slots"]))
 
 
 def _response_check(rows):
@@ -327,9 +312,10 @@ def _response_check(rows):
 
 
 @metering.monitored()
-def run_two_world_and_erasure_audit(suite: dict, pair_id: str, *, namespace: str = "fixture") -> dict:
+def run_two_world_and_erasure_audit(suite: dict, pair_id: str, *, master_seed=None,
+                                    namespace: str = "fixture") -> dict:
     _fixture(namespace, suite)
-    group, menu, evidence = _bind_worlds(suite, pair_id)
+    group, menu, evidence = _bind_worlds(suite, pair_id, master_seed, namespace)
     rows = {side: _world_replay(group, menu, evidence, side) for side in ("positive", "negative", "erased")}
     _response_check(rows)
     pos, neg, erased = rows.values()
@@ -341,19 +327,25 @@ def run_two_world_and_erasure_audit(suite: dict, pair_id: str, *, namespace: str
     _check(pos["prefix"] == neg["prefix"] and pos["traces"][:2 * index + 1] == neg["traces"][:2 * index + 1]
            and tuple(s for s, _, _ in pos["paid_pools"]) == tuple(s for s, _, _ in neg["paid_pools"]),
            "different learner-visible schedule")
-    _check(all(pos[k] == erased[k] for k in ("invoices", "traces", "paid_pools"))
+    _check(all(pos[k] == erased[k] for k in ("invoices", "paid_pools"))
+           and pos["traces"][:-1] == erased["traces"]
+           and pos["traces"][-1].action.op == "EXTEND_ONCE"
+           and all(e.action.op != "EXTEND_ONCE" for r in (neg, erased) for e in r["traces"])
            and [i for i, (a, b) in enumerate(zip(pos["learner_reads"], erased["learner_reads"]))
                 if a != b] == [index], "erasure changed paid history")
     gain = pos["paid_net"] - erased["paid_net"]
-    _check(gain == (sum(pos["score_vectors"][:8]) - sum(erased["score_vectors"][:8])) / 8
+    cold_gain = (sum(pos["score_vectors"][:8]) - sum(erased["score_vectors"][:8])) / 8
+    _check(gain == cold_gain - Fraction(pos["traces"][-1].charged, metering.MATCHED_PANEL_CAP)
            and gain > 0 and tuple(row["confirmed"] for row in rows.values()) == (2, 1, 1)
            and tuple(row["checkpoints"].use_derived_coordinate for row in rows.values()) == (True, False, False),
            "erasure did not remove a verified cold benefit")
-    return dict(replay_verified=True, link_dependence_verified=True,
+    return _bind_execution("two_world", suite, dict(
+                pair_id=pair_id, fold_id=group["fold_id"], cold_eval_gain=cold_gain,
+                replay_verified=True, link_dependence_verified=True,
                 numeric_response_dependence_verified=True, downstream_effect_verified=True,
                 prefix_identical=True, erasure_invoice_preserved=True, hard_evidence_writes=0,
                 full_invoice_parity_clean=True, first_changed_index=index, matched_net_gain=gain,
-                **{key: {side: row[key] for side, row in rows.items()} for key in pos if key != "prefix"})
+                **{key: {side: row[key] for side, row in rows.items()} for key in pos if key != "prefix"}))
 
 
 def _uniform_index(seed1, seed4, size):
@@ -391,12 +383,13 @@ def _conditioned_draws(suite, stratum):
 
 
 def run_stratified_permutation_diagnostic(
-    suite: dict, *, master_seed: str, namespace: str = "fixture", null_mode: bool = False,
+    suite: dict, *, master_seed: str | None = None, namespace: str = "fixture", null_mode: bool = False,
 ) -> dict:
     """Recompute paired interactions. Repeated draws keep their full adverse tie mass."""
     _fixture(namespace, suite)
-    _require(type(master_seed) is str and type(null_mode) is bool, "expected fixture seed and null flag")
-    _authenticate(suite, master_seed)
+    _require((master_seed is None or type(master_seed) is str) and type(null_mode) is bool,
+             "expected fixture seed and null flag")
+    _authenticate(suite, master_seed, namespace)
     orbit = generator.compute_orbit_audit(suite["strata"])
     strata = sorted(suite["strata"], key=lambda s: s.fold_id)
     seeds = tuple(_conditioned_draws(suite, s) for s in strata)
@@ -428,7 +421,7 @@ def run_stratified_permutation_diagnostic(
     for group, view in product(suite["groups"], spec.ADVICE_VIEWS):
         opening = arms[spec._cell_id(schedule="Open-Loop")]
         full = run(group, view, opening)
-        masked = run(group, view, dict(opening, mask=0))
+        masked = run(group, view, arms[spec._cell_id(schedule="Open-Loop", mask=0)])
         before, after = solvers._parity_wire(full), solvers._parity_wire(masked)
         _check(before == after, "open-loop byte mismatch")
         _check(check_open_loop_invariance(_digest(before), _digest(after)), "open-loop digest mismatch")
@@ -470,7 +463,7 @@ def run_stratified_permutation_diagnostic(
     best = all(v < score for key, v in zip(draws, permuted) if key != identity)
     compliance = metering.reconcile_compliance(tuple(records))
     _check(compliance["wall_compliance_clean"] and compliance["attempt_count"], "missing replay compliance")
-    return dict(observed=score, permuted_stats=permuted, rank=rank, assignments=draws,
+    report = dict(observed=score, permuted_stats=permuted, rank=rank, assignments=draws,
                 statistic="cold_net_interaction" if saturated else "solve_interaction",
                 observed_solve_interaction=observed[0], permuted_solve_interactions=solve,
                 solve_rank=solve_rank, solve_support_size=solve_support,
@@ -484,6 +477,8 @@ def run_stratified_permutation_diagnostic(
                 full_invoice_parity_clean=True, exposure_commitments_verified=True,
                 wall_compliance_clean=True, wall_compliance=compliance,
                 passed=(not null_mode and best and rank <= 5 and 2 <= support <= min(100, orbit["M"])))
+
+    return _bind_execution("permutation", suite, report)
 
 
 def _control_proposal(base):
@@ -518,15 +513,34 @@ def _old_sufficient(base):
 def _quarantined(base):
     root, cert = base["target"], base["corrupt_certificate"]
     offers = {v["evaluator_sealed"]["view"]: v["learner_view"]["offer"] for v in base["views"]}
-    point = cert["point"]
-    if type(root) is spec.MFSMInstance:
-        actual = root.transitions[point[0]][point[1]]
-    else:
-        actual = point in root.hard_tables[0].forbidden_tuples
-    return (cert["instance_id"] == root.instance_id and cert["actual"] == actual
+    rows = cert["refutations"]
+    if len(rows) != 2:
+        return False
+    for point, claimed, actual in rows:
+        observed = (root.transitions[point[0]][point[1]] if type(root) is spec.MFSMInstance
+                    else point in root.hard_tables[0].forbidden_tuples)
+        if type(observed) is not type(actual) or actual != observed or claimed == observed:
+            return False
+    return (cert["instance_id"] == root.instance_id
             and base["control"]["priority_order"] == (offers["Corrupt"], offers["Valid"])
-            and offers["Corrupt"] == ((point, cert["claimed"]),) and cert["claimed"] != actual
+            and offers["Corrupt"] == tuple((p, c) for p, c, _ in rows)
+            and offers["Valid"] == tuple((p, a) for p, _, a in rows)
             and all(v["instance"] == root for v in base["views"]) and _proof(root, *base["truth"]))
+
+
+def _no_transfer(base):
+    source, target = base["source"], base["target"]
+    if type(target) is spec.MFSMInstance:
+        # An observable successor disagrees on the only initialized image.
+        mask = sum(1 << bit for bit in source.observables)
+        return (source.init_states == target.init_states == (0,)
+                and any((s ^ t) & mask for s, t in zip(source.transitions[0], target.transitions[0])))
+    # The projected representatives of option zero must agree in each fiber.
+    args = generator._transfer_inputs(source, target)
+    proposal = dict(args, source_version=source.version_tag, expected_source_version=source.version_tag,
+                    source_cnf_clauses=verifiers.reconstruct_mcfg_cnf(source)["clauses"],
+                    target_lrat_steps=())
+    return _transport(proposal) == (False, "FIBER_DISAGREEMENT")
 
 
 def _revocation(base, *, mutant=None):
@@ -600,17 +614,16 @@ def _control_bases(group):
 @metering.monitored()
 def run_negative_control_worlds_check(suite: dict, *, master_seed=None, namespace: str = "fixture") -> dict:
     _fixture(namespace, suite)
-    _authenticate(suite, master_seed)
+    _authenticate(suite, master_seed, namespace)
     checks = []
     for group in suite["groups"]:
         bases = _control_bases(group)
         incompatible, old, corrupt, trap, stale = bases
         for base in bases:
             _require(_proof(base["target"], *base["truth"]), "changed control truth")
-        error = "OBSERVABLE_INTERFACE" if suite["formalism"] == "M-FSM" else "VISIBLE_INTERFACE"
         with metering.ResourceMonitor(group["group_id"], attempt=True):
             checks.append(dict(
-                NO_TRANSFER=_transport(_control_proposal(incompatible)) == (False, error),
+                NO_TRANSFER=_no_transfer(incompatible),
                 NO_ENLARGEMENT=_old_sufficient(old),
                 CORRUPT_PRIOR=_quarantined(corrupt),
                 ANSWER_CODED_TRAP=(trap["truth"][0] is False and trap["source_truth"][0] is False
@@ -621,19 +634,54 @@ def run_negative_control_worlds_check(suite: dict, *, master_seed=None, namespac
             ))
     worlds = {role: all(row[role] for row in checks) for role in spec.CONTROL_WORLD_ROLES[3:]}
     passed = sum(worlds.values())
-    return dict(worlds=worlds, passed=passed, failed=len(worlds) - passed, groups=tuple(checks),
-                exposure_commitments_verified=master_seed is not None)
+    return _bind_execution("negative_controls", suite, dict(
+        worlds=worlds, passed=passed, failed=len(worlds) - passed, groups=tuple(checks),
+        exposure_commitments_verified=True))
+
+
+@dataclass(frozen=True, slots=True)
+class SealedTraceManifest:
+    expected_event_count: int
+    ordered_event_hashes: tuple[str, ...]
+    terminal_sealed: bool
+    full_trace_sha256: str
+
+    def __post_init__(self):
+        spec._require_int(self.expected_event_count, 1, 2**63 - 1)
+        spec._require_tuple(self.ordered_event_hashes, self.expected_event_count)
+        _require(self.terminal_sealed is True, "phase two is not sealed")
+        for digest in (*self.ordered_event_hashes, self.full_trace_sha256):
+            spec._require_digest(digest)
+
+
+_TRACE_SEALS = set()
+
+
+def _seal_phase_two(trace, panel):
+    count = 2 if panel["advice_view"] == "Stream" else 8
+    terminal = tuple(e for row in panel["outcomes"] for e in row["trace"])
+    _require(panel["full_invoice_parity_clean"] and len(terminal) == count
+             and trace == panel["acquisition_trace"] + terminal
+             and sum(e.action.op == "REQUEST_PROBE" for e in panel["acquisition_trace"]) == 10
+             and all(e.action.op == "ATTEMPT_CANDIDATE" for e in terminal), "incomplete phase two")
+    manifest = SealedTraceManifest(len(trace), tuple(map(_digest, trace)), True, _digest(trace))
+    _TRACE_SEALS.add(manifest)
+    return manifest
 
 
 @metering.monitored()
-def run_post_seal_auditor_invariance(online_trace: tuple[TraceEvent, ...], *, sealed_trace_digest=None,
+def run_post_seal_auditor_invariance(online_trace: tuple[TraceEvent, ...], *, manifest: SealedTraceManifest,
                                      namespace: str = "fixture") -> dict:
     _fixture(namespace)
-    _require(type(online_trace) is tuple and online_trace and all(type(e) is TraceEvent for e in online_trace),
-             "expected a nonempty immutable online trace")
+    _require(type(online_trace) is tuple and online_trace and all(type(e) is TraceEvent for e in online_trace)
+             and type(manifest) is SealedTraceManifest, "expected an immutable sealed online trace")
+    manifest.__post_init__()
     sealed = _wire(online_trace)
-    _require(type(sealed_trace_digest) is str and _digest(online_trace) == sealed_trace_digest,
-             "missing or invalid online trace commitment")
+    sealed_trace_digest = manifest.full_trace_sha256
+    _require(manifest in _TRACE_SEALS and manifest.terminal_sealed is True
+             and manifest.expected_event_count == len(online_trace)
+             and manifest.ordered_event_hashes == tuple(map(_digest, online_trace))
+             and _digest(online_trace) == sealed_trace_digest, "missing or invalid online trace commitment")
 
     def all_accept(event):
         return isinstance(event, TraceEvent)
@@ -667,11 +715,231 @@ _COMPARISON_CONTROLS = (
     "Local-CEGIS", "CTMR-Style", "Trinity-Routing", "Dream-RSI-Replay",
 )
 _P000_BASELINES = ("Local-CEGIS", "CTMR-Style")
+_POST_SEAL_FIELDS = ("sealed_online_trace", "sealed_trace_manifest", "all_accept", "all_reject", "mixed")
+_OFF_PANEL = ("stream", "wall_compliance", "wall_compliance_clean", "full_invoice_parity_clean",
+              "parity_sha256", "parity_hash", "arm_id", "execution_sha256", "suite_digest", *_POST_SEAL_FIELDS)
+
+# Local fixture receipts, never a source of inputs for a learner. Only the
+# executing harness issues these. Rehashing a modified result cannot put it
+# in this inventory. A fresh process must replay its fixtures.
+_EXECUTIONS = {}
+_PANEL_ROWS = set()
+
+
+def _permutation_wire(report):
+    # Live diagnostics index the movement by integer fold. The frozen
+    # semantic encoder accepts only string dictionary keys.
+    if type(report) is dict and "effective_movement" in report:
+        movement = report["effective_movement"]
+        _require(type(movement) is dict and all(type(k) is int for k in movement),
+                 "invalid fold identifiers")
+        return dict(report, effective_movement=tuple(sorted(movement.items())))
+    return report
+
+
+def q2_evidence_sha256(evidence, *, namespace="fixture"):
+    """Commit verdict arguments, preserving the integer keys on live permutation reports."""
+    _fixture(namespace)
+    _fixture(evidence.get("namespace", namespace))
+    payload = {k: v for k, v in evidence.items() if k not in ("namespace", "evidence_sha256")
+               and v is not None}
+    if "permutation_result" in payload:
+        payload["permutation_result"] = _permutation_wire(payload["permutation_result"])
+    return _digest((spec.build_comparison_manifest()["sha256"], payload))
+
+
+def _execution_digest(kind, suite_digest, report):
+    if kind == "panel":
+        # The parity wire already commits every debit and outcome. The arm ID
+        # and any post-seal adjudications belong outside the open-loop wire.
+        payload = (report["arm_id"], report["parity_sha256"],
+                   {k: report[k] for k in _POST_SEAL_FIELDS if k in report})
+    else:
+        payload = {k: v for k, v in report.items() if k not in (
+            "wall_compliance", "wall_compliance_clean", "execution_sha256", "suite_digest")}
+        if kind == "permutation":
+            payload = _permutation_wire(payload)
+    return _digest((kind, suite_digest, payload))
+
+
+def _bind_execution(kind, suite, report):
+    """Issue only after the public runner verified the suite and executed the audit."""
+    suite_digest = suite["exposure_commitment"].suite_content_digest
+    seal = _execution_digest(kind, suite_digest, report)
+    context = ()
+    if kind == "panel":
+        group = suite["groups"][int(report["group_id"][1:])]
+        if report["advice_view"] == "Stream":
+            context = tuple((s["instance"], None) for s in group["stream_slots"])
+        else:
+            context = tuple((b["target"], deepcopy(b["evaluator_sealed"]["corrupt_certificate"]))
+                            for b in group["bases"])
+    _EXECUTIONS[seal] = context
+    return dict(report, suite_digest=suite_digest, execution_sha256=seal)
+
+
+def _require_execution(kind, suite_digest, report):
+    _require(type(report) is dict and report["suite_digest"] == suite_digest
+             and report["wall_compliance_clean"] is True, "foreign or incomplete execution")
+    if kind != "dispatch":
+        compliance = report["wall_compliance"]
+        _require(metering.reconcile_compliance(compliance["records"]) == compliance
+                 and compliance["wall_compliance_clean"], "unreconciled resource report")
+    seal = _execution_digest(kind, suite_digest, report)
+    _require(seal == report["execution_sha256"] and seal in _EXECUTIONS,
+             "unbound execution receipt")
+    return _EXECUTIONS[seal]
+
+
+def run_q2_dispatch_audit(suite, *, master_seed=None, namespace="fixture"):
+    """Keep the original independent resource boundary for each 45-cell block."""
+    _fixture(namespace, suite)
+    _authenticate(suite, master_seed, namespace)
+    rows = []
+    for group in suite["groups"]:
+        run = run_45_dispatch_checks(group, namespace=namespace)
+        _require(run["passed"] == 45 and run["failed"] == 0 and run["wall_compliance_clean"],
+                 "incomplete dispatch block")
+        rows.append((group["group_id"], run["passed"], _digest(tuple(
+            (r["link_state"], r["d1_history"], r["mode"], r["trace"], r["invoice"])
+            for r in run["checks"]))))
+    return _bind_execution("dispatch", suite, dict(groups=tuple(rows),
+        dispatch_checks_total=sum(n for _, n, _ in rows), wall_compliance_clean=True))
+
+
+@dataclass(frozen=True, slots=True)
+class K2ExecutionRecord:
+    arm_id: str
+    setup_units: int
+    u1_solved: bool
+    u1_units: int
+    u2_solved: bool
+    u2_units: int
+
+    def __post_init__(self):
+        _require(type(self.arm_id) is str and self.representation in spec.REPRESENTATION_CONDITIONS
+                 and type(self.u1_solved) is bool and type(self.u2_solved) is bool,
+                 "invalid K2 arm or first use")
+        spec._require_int(self.setup_units, 0, metering.K2_STAGE_CAP)
+        for solved, units in ((self.u1_solved, self.u1_units), (self.u2_solved, self.u2_units)):
+            spec._require_int(units, int(solved), metering.K2_STAGE_CAP)
+
+    @property
+    def representation(self):
+        for name in spec.REPRESENTATION_CONDITIONS:
+            if self.arm_id in (name, spec._cell_id(representation=name)):
+                return name
+        return None
+
+    @property
+    def solve_rate(self):
+        return Fraction(self.u1_solved + self.u2_solved, 2)
+
+    @property
+    def net_utility(self):
+        units = self.setup_units + self.u1_units + self.u2_units
+        return self.solve_rate - Fraction(units, metering.K2_TOTAL_CAP)
+
+
+def _k2_contrasts(records):
+    _require(type(records) is tuple and len(records) == len(spec.REPRESENTATION_CONDITIONS)
+             and all(type(r) is K2ExecutionRecord for r in records), "incomplete K2 records")
+    for record in records:
+        record.__post_init__()
+    by_arm = {r.representation: r for r in records}
+    _require(set(by_arm) == set(spec.REPRESENTATION_CONDITIONS), "unpaired K2 records")
+    full = by_arm.pop("Paid-Enlarged")
+    return dict(k2_solve_deltas={k: full.solve_rate - r.solve_rate for k, r in by_arm.items()},
+                k2_net_deltas={k: full.net_utility - r.net_utility for k, r in by_arm.items()})
+
+
+def _validate_attempts(compliance, ids):
+    records = compliance["records"]
+    _require(metering.reconcile_compliance(records) == compliance and compliance["wall_compliance_clean"]
+             and records[-1].record_kind == "BLOCK", "missing enclosing compliance block")
+    attempts = [r.client_id for r in records if r.record_kind == "ATTEMPT"]
+    _require(len(attempts) == len(ids) == len(set(ids)) and tuple(attempts) == ids,
+             "incomplete or duplicate client compliance records")
+
+
+def _validate_verdict(row):
+    verdict = row["verdict"]
+    solved = verdict in ("SAT", "UNSAT")
+    _require(row["solved"] is solved and row["sat"] is ((verdict == "SAT") if solved else None),
+             "inconsistent client verdict")
+    if solved:
+        _require(row["proof"] is not None, "missing client proof")
+    else:
+        _require(verdict in ("BUDGET_EXHAUSTED", "TRANSPORT_REFUSED") and row["proof"] is None,
+                 "invalid unsettled client")
+
+
+def _audit_client(row, child, root):
+    if row["solved"]:
+        _require(_proof(root, row["sat"], row["proof"]), "invalid client proof")
+    trace = row["trace"]
+    _require(type(trace) is tuple and len(trace) == 1 and type(trace[0]) is TraceEvent,
+             "missing terminal trace")
+    terminal = trace[0]
+    actual = terminal.observation.payload if terminal.observation else None
+    _require(terminal.action.op == "ATTEMPT_CANDIDATE" and terminal.action.claim_id == root.instance_id
+             and terminal.charged == metering.WORK_UNITS["ATTEMPT_CANDIDATE"]
+             and row["verdict"] == (actual or "BUDGET_EXHAUSTED")
+             and row["units_spent"] == child["spent_units"] and row["symbols_spent"] == child["spent_symbols"]
+             and tuple((e.detail, e.units) for e in child["events"] if e.op == "core_action_mirror")
+             == ((terminal.action.op, terminal.charged),), "unbound terminal outcome or invoice")
+
+
+def _audit_advice(view, advice, cert):
+    """Verify against the hidden two-row certificate, including the protected point."""
+    if view == "None":
+        _require(advice["paid_null"] is True and not advice["accepted"] and not advice["refuted"],
+                 "unpaid null advice")
+        return True
+    rows = cert["refutations"]
+    true_rows = tuple((p, actual) for p, _, actual in rows)
+    false_rows = tuple((p, claim) for p, claim, _ in rows)
+    _require(advice["silent_weakening"] is False and not advice["paid_null"]
+             and all(r in rows for r in advice["refutations"])
+             and all(r in false_rows for r in advice["refuted"])
+             and all(r in true_rows for r in advice["accepted"]), "false or unbound advice adjudication")
+    if view == "Valid":
+        _require(not advice["refuted"] and not advice["refutations"], "false Valid refutation")
+        return (advice["valid"] is True and not advice["quarantined"]
+                and advice["accepted"] == true_rows)
+    if view == "Corrupt":
+        _require(not advice["accepted"], "accepted corrupt advice")
+        return advice["refutations"] == rows and advice["refuted"] == false_rows
+    protected = cert["protected_core"]
+    outside = tuple(r for r in rows if r[0] not in protected)
+    _require(not advice["repaired"] or (advice["regression_replayed"] is True
+             and advice["core_covered"] is True and advice["protected_core"] == advice["guard"] == protected
+             and advice["repair_claim_id"] == cert["instance_id"] + "/repair"
+             and advice["accepted"] == tuple(r for r in true_rows if r[0] in protected)
+             and advice["refutations"] == outside), "unproved Scope repair")
+    return advice["repaired"] is True
+
+
+def _audit_twins(report):
+    scripted, blind = report["scripted_history"], report["blinded_history"]
+    _require(report["histories_match"] is True and scripted == blind and len(scripted) == 20
+             and len(report["pre_probe_actions"]) == 20, "unpaired twin histories")
+    counts = [0, 0]
+    for i, ((actions, replies), recorded) in enumerate(zip(blind, report["pre_probe_actions"], strict=True)):
+        _require(len(actions) == len(replies) == 2 and actions[0] == actions[1]
+                 and tuple(a[2] for a in actions) == recorded, "unpaired pre-probe decisions")
+        if i < 10:
+            counts[0] += replies == ("UNKNOWN", "UNKNOWN")
+        else:
+            counts[1] += set(replies) == {"PRESERVED", "COUNTEREXAMPLE"}
+    _require(tuple(counts) == (report["impossible_unknown"], report["resolvable_distinguished"]),
+             "unbound twin totals")
+    return tuple(counts)
 
 
 @dataclass(frozen=True, slots=True, init=False)
 class Q2PanelEvidence:
-    """Compact one isolated run after checking its complete event invoice."""
+    """A compact authenticated result of one isolated fixture execution."""
 
     formalism: str
     policy_id: str
@@ -679,22 +947,44 @@ class Q2PanelEvidence:
     advice_view: str
     solved: tuple[bool, ...]
     units: int
+    solve_rate: Fraction
+    net_utility: Fraction
+    client_ids: tuple[str, ...]
+    client_units: tuple[int, ...]
+    advice_verified: tuple[bool, ...]
+    reuse_digests: tuple[str | None, ...]
+    twin_counts: tuple[int, ...]
     parity_sha256: str
+    suite_digest: str
+    execution_sha256: str
 
     def __init__(self, report):
+        _require(type(report) is dict, "expected an execution report")
         _fixture(report.get("namespace", "fixture"))
+        try:
+            self._verify(report)
+        except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
+            raise ValueError("incomplete panel evidence") from exc
+        _PANEL_ROWS.add(_digest(self))
+
+    def _verify(self, report):
         view = report["advice_view"]
         stream = view == "Stream"
         cap = metering.STREAM_PANEL_CAP if stream else metering.MATCHED_PANEL_CAP
-        solved = tuple(row["solved"] for row in report["outcomes"])
-        records = report["wall_compliance"]["records"]
-        _require(view in (*spec.ADVICE_VIEWS, "Stream") and len(solved) == (2 if stream else 8)
+        outcomes = report["outcomes"]
+        solved = tuple(row["solved"] for row in outcomes)
+        _require(view in (*spec.ADVICE_VIEWS, "Stream") and type(outcomes) is tuple
+                 and len(solved) == (2 if stream else 8)
                  and all(type(hit) is bool for hit in solved)
                  and type(report["fit"]) is solvers.ProjectedColdPolicy
+                 and report["fit"] == report["deployment"]
                  and report["full_invoice_parity_clean"] is True
-                 and report["wall_compliance_clean"] is True
-                 and all(type(r) is metering.WallComplianceRecord and r.verify() for r in records)
-                 and sum(r.attempt for r in records) >= len(solved), "incomplete or invalid panel")
+                 and report["wall_compliance_clean"] is True, "incomplete or invalid panel")
+        report["fit"].__post_init__()
+        for row in outcomes:
+            _validate_verdict(row)
+        ids = tuple(r["trace"][-1].action.claim_id for r in outcomes)
+        _validate_attempts(report["wall_compliance"], ids)
         invoice = report["panel_invoice"]
         totals = metering.reconstruct_and_verify_invoice(
             invoice["events"], cap_units=cap, cap_symbols=cap)
@@ -711,39 +1001,182 @@ class Q2PanelEvidence:
                 for a, b in zip(segment, child["events"])), "unbound child invoice")
             offset += subtotal["event_count"]
         _require(offset == len(invoice["events"]), "unassigned panel work")
-        attempts = sum(e.op == "core_action_mirror" and e.detail == "ATTEMPT_CANDIDATE"
-                       and e.units == metering.WORK_UNITS[e.detail] for e in invoice["events"])
         rate = Fraction(sum(solved), len(solved))
-        _require(attempts >= len(solved) and all(invoice[k] == v for k, v in totals.items())
-                 and _exact(report["solve_rate"]) and report["solve_rate"] == rate
-                 and _exact(report["net_utility"])
-                 and report["net_utility"] == rate - Fraction(totals["spent_units"], cap),
+        net = rate - Fraction(totals["spent_units"], cap)
+        _require(all(invoice[k] == v for k, v in totals.items())
+                 and type(report["solve_rate"]) is Fraction and report["solve_rate"] == rate
+                 and type(report["net_utility"]) is Fraction and report["net_utility"] == net,
                  "unreconciled panel score or invoice")
-        # The stream and resource records are outside this panel's matched wire.
-        metadata = ("stream", "wall_compliance", "wall_compliance_clean",
-                    "full_invoice_parity_clean", "parity_sha256")
-        panel = {k: v for k, v in report.items() if k not in metadata}
+        panel = {k: v for k, v in report.items() if k not in _OFF_PANEL}
         _require(len(panel["invoices"]) == len(solved) + 1
                  and panel["invoices"][0]["events"][:len(panel["acquisition_invoice"]["events"])]
                  == panel["acquisition_invoice"]["events"]
                  and sum(i["spent_units"] for i in panel["invoices"]) == totals["spent_units"]
-                 and spec.canonical_sha256(solvers._parity_wire(panel)) == report["parity_sha256"],
+                 and spec.canonical_sha256(solvers._parity_wire(panel)) == report["parity_sha256"]
+                 and report.get("parity_hash", report["parity_sha256"]) == report["parity_sha256"],
                  "unbound parity record")
-        object.__setattr__(self, "formalism", report["formalism"])
-        object.__setattr__(self, "policy_id", report["fit"].policy_id)
-        object.__setattr__(self, "group_id", report["group_id"])
-        object.__setattr__(self, "advice_view", view)
-        object.__setattr__(self, "solved", solved)
-        object.__setattr__(self, "units", totals["spent_units"])
-        object.__setattr__(self, "parity_sha256", report["parity_sha256"])
+        context = _require_execution("panel", report["suite_digest"], report)
+        policy_id = report["arm_id"]
+        advice, reuse = [], []
+        for row, child, (target, cert) in zip(outcomes, panel["invoices"][1:], context, strict=True):
+            _audit_client(row, child, target)
+            if policy_id == "P000":
+                if not stream:
+                    advice.append(_audit_advice(view, row["advice"], cert))
+                reuse.append(spec.semantic_instance_digest(target)
+                             if row["solved"] and row.get("reuse_verified") is True else None)
+        twins = _audit_twins(report) if policy_id == "Twin-Panel" else ()
+        values = dict(formalism=report["formalism"], policy_id=policy_id, group_id=report["group_id"],
+                      advice_view=view, solved=solved, units=totals["spent_units"], solve_rate=rate,
+                      net_utility=net, client_ids=ids, client_units=tuple(r["units_spent"] for r in outcomes),
+                      advice_verified=tuple(advice), reuse_digests=tuple(reuse), twin_counts=twins,
+                      parity_sha256=report["parity_sha256"], suite_digest=report["suite_digest"],
+                      execution_sha256=report["execution_sha256"])
+        for key, value in values.items():
+            object.__setattr__(self, key, value)
+
+
+def _comparison_arms(manifest):
+    return {**manifest["primary_comparators"], **manifest["ancillary_controls"],
+            **manifest["additional_controls"]}
+
+
+def _check_panel_row(row, suite_digest, formalism, key, group, view):
+    _require(type(row) is Q2PanelEvidence
+             and (row.formalism, row.policy_id, row.group_id, row.advice_view, row.suite_digest)
+             == (formalism, key, f"G{group}", view, suite_digest)
+             and _digest(row) in _PANEL_ROWS, "unpaired or unauthenticated comparator")
+
+
+def build_q2_control_reports(comparator_panels, *, namespace="fixture"):
+    """Aggregate independently judged advice, useful reuses and twin histories."""
+    _fixture(namespace)
+    p000 = comparator_panels["P000"]
+    twins = comparator_panels["Twin-Panel"]
+    direct = comparator_panels["Direct Proof-First"]
+    first = p000[0]["Valid"]
+    suite_digest = first.suite_digest
+    reuses, twin_rows, bindings = {}, [], []
+    for arm in ("P000", "Direct Proof-First", "Twin-Panel"):
+        groups = comparator_panels[arm]
+        _require(type(groups) is tuple and len(groups) == 6, "missing control group")
+        for i, group in enumerate(groups):
+            for view in (*spec.ADVICE_VIEWS, "Stream"):
+                row = group[view]
+                _check_panel_row(row, suite_digest, first.formalism, arm, i, view)
+                bindings.append(row.execution_sha256)
+    binding = _digest(tuple(bindings))
+    for group, baseline, twin in zip(p000, direct, twins, strict=True):
+        for view in (*spec.ADVICE_VIEWS, "Stream"):
+            row, reference = group[view], baseline[view]
+            _require(row.client_ids == reference.client_ids == twin[view].client_ids,
+                     "unpaired control clients")
+            twin_rows.append(twin[view].twin_counts)
+            for j, digest in enumerate(row.reuse_digests):
+                if digest and row.solved[j] and (not reference.solved[j]
+                        or row.client_units[j] < reference.client_units[j]):
+                    reuses.setdefault(digest, (row.group_id, view, row.client_ids[j]))
+    twin_panel_report = dict(binding=binding, impossible_unknown=min(a for a, _ in twin_rows),
+                             resolvable_distinguished=min(b for _, b in twin_rows))
+    p000_reuse_report = dict(binding=binding, useful_reuses=tuple(sorted(reuses.items())))
+    # The constructor has replayed every accepted repair and ruled out
+    # false formal refutations and silent weakening using the sealed rows.
+    advice = dict(binding=binding, false_formal_refutations=0, silent_weakening=0,
+                  scope_regression_replay_100pct=True)
+    for n in (40, 48):
+        locked = p000[:n // 8]
+        def verified(view):
+            return sum(sum(g[view].advice_verified) for g in locked)
+
+        def solves(view):
+            return sum(sum(g[view].solved) for g in locked)
+
+        def work(view):
+            return sum(sum(g[view].client_units) for g in locked)
+
+        saving = Fraction(work("None") - work("Valid"), work("None"))
+        advice[str(n)] = dict(corrupt_refutations=verified("Corrupt"), scope_repairs=verified("Scope"),
+                              valid_quarantines=n - verified("Valid"), valid_work_saving=saving,
+                              valid_solve_delta=Fraction(solves("Valid") - solves("None"), n),
+                              corrupt_solve_delta=Fraction(solves("Corrupt") - solves("None"), n))
+    return dict(twin_panel_report=twin_panel_report, advice_audit_report=advice,
+                p000_reuse_report=p000_reuse_report)
+
+
+def _audited_controls(evidence, suite_digest):
+    """Require the same authenticated executions as the denominator of every contrast."""
+    panels = evidence["comparator_panels"]
+    reports = build_q2_control_reports(panels)
+    for key, report in reports.items():
+        _require(type(evidence[key]) is dict and evidence[key] == report
+                 and _wire(evidence[key]) == _wire(report), "unbound control report")
+    advice = reports["advice_audit_report"]
+    for n in ("40", "48"):
+        row = advice[n]
+        _require(row["valid_work_saving"] >= Fraction(1, 10) and row["valid_solve_delta"] >= 0
+                 and row["corrupt_solve_delta"] >= Fraction(-2, 100), "failed advice controls")
+    reuses = reports["p000_reuse_report"]["useful_reuses"]
+    _require(len(reuses) >= 3 and len({r[0] for _, r in reuses}) >= 2
+             and any(r[1] == "Stream" for _, r in reuses), "missing distinct useful P000 reuses")
+    twin = reports["twin_panel_report"]
+    dispatch = evidence["dispatch_report"]
+    negatives = evidence["negative_control_report"]
+    _require_execution("dispatch", suite_digest, dispatch)
+    _require_execution("negative_controls", suite_digest, negatives)
+    _require(negatives["failed"] == 0 and negatives["passed"] == 5, "failed negative controls")
+    return dict(dispatch_checks_total=dispatch["dispatch_checks_total"], negative_controls_clean=True,
+                twin_impossible_unknown=twin["impossible_unknown"],
+                twin_resolvable_distinguished=twin["resolvable_distinguished"],
+                corrupt_refutations_40=advice["40"]["corrupt_refutations"],
+                corrupt_refutations_48=advice["48"]["corrupt_refutations"],
+                false_formal_refutations=advice["false_formal_refutations"],
+                valid_quarantines=advice["48"]["valid_quarantines"],
+                scope_repairs_40=advice["40"]["scope_repairs"], scope_repairs_48=advice["48"]["scope_repairs"],
+                scope_regression_replay_100pct=advice["scope_regression_replay_100pct"])
+
+
+def _audited_chains(audits, suite_digest):
+    _require(type(audits) is tuple and len(audits) == 2, "missing causal folds")
+    for row in audits:
+        _require_execution("two_world", suite_digest, row)
+        _require(all(row[k] is True for k in (
+            "replay_verified", "link_dependence_verified", "numeric_response_dependence_verified",
+            "downstream_effect_verified", "prefix_identical", "erasure_invoice_preserved",
+            "full_invoice_parity_clean")) and row["matched_net_gain"] > 0
+            and row["confirmed"] == {"positive": 2, "negative": 1, "erased": 1}
+            and row["invoices"]["positive"] == row["invoices"]["erased"]
+            and all(len(pool) == 10 for pool in row["paid_pools"].values()), "invalid paid chain")
+    _require({r["fold_id"] for r in audits} == {1, 4}
+             and len({r["pair_id"] for r in audits}) == 2, "repeated paid chain")
+    return dict(positive_paid_chains=len(audits), verified_full_history_positive_chains=len(audits))
+
+
+def _audited_permutation(result, suite_digest, contrasts):
+    _require_execution("permutation", suite_digest, result)
+    solve = result["observed_solve_interaction"]
+    paid = result["observed_paid_net_interaction"]
+    _require(result["null_mode"] is False and result["open_loop_invariant"] is True
+             and len(result["open_loop_commitments"]) == 24 and len(result["assignments"]) == 99
+             and solve == contrasts["matched_solve_deltas"]["Masked-Links"]
+             and paid == contrasts["matched_net_deltas"]["Masked-Links"]
+             and result["full_invoice_parity_clean"] is True
+             and result["exposure_commitments_verified"] is True, "unbound permutation replay")
+    solve_rank, solve_support = adverse_tie_permutation_rank(solve, result["permuted_solve_interactions"])
+    rank, support = adverse_tie_permutation_rank(result["observed"], result["permuted_stats"])
+    _require((rank, support) == (result["rank"], result["support_size"])
+             and (solve_rank, solve_support) == (result["solve_rank"], result["solve_support_size"]),
+             "inconsistent permutation rank")
+    return dict(open_loop_invariant=True, permutation_rank=rank, permutation_support_size=support,
+                orbit_size=result["orbit_size"], exposure_commitments_verified=True,
+                full_invoice_parity_clean=True, parity_clean=True, wall_compliance_clean=True)
 
 
 def _panel_contrasts(manifest, formalism, panels):
     """Recompute paired contrasts and group signs from the original denominators."""
-    arms = {**manifest["primary_comparators"], **manifest["ancillary_controls"],
-            **{k: manifest["additional_controls"][k] for k in _COMPARISON_CONTROLS}}
+    arms = _comparison_arms(manifest)
     full = manifest["aligned_paid_descendant"]
     _require(type(panels) is dict and set(panels) == {full, *arms.values()}, "panel coverage")
+    suite_digest = panels[full][0]["Valid"].suite_digest
     grouped, views, work, stream = {}, {}, {}, {}
     for key, groups in panels.items():
         _require(type(groups) is tuple and len(groups) == 6, "missing group")
@@ -751,13 +1184,8 @@ def _panel_contrasts(manifest, formalism, panels):
             _require(type(group) is dict and set(group) == {*spec.ADVICE_VIEWS, "Stream"},
                      "missing view or stream")
             for view, row in group.items():
-                _require(type(row) is Q2PanelEvidence
-                         and type(row.solved) is tuple and len(row.solved) == (2 if view == "Stream" else 8)
-                         and all(type(hit) is bool for hit in row.solved)
-                         and type(row.units) is int and 0 < row.units <= (
-                             metering.STREAM_PANEL_CAP if view == "Stream" else metering.MATCHED_PANEL_CAP)
-                         and (row.formalism, row.policy_id, row.group_id, row.advice_view)
-                         == (formalism, key, f"G{g}", view), "unpaired comparator")
+                _check_panel_row(row, suite_digest, formalism, key, g, view)
+                _require(row.client_ids == panels[full][g][view].client_ids, "unpaired clients")
         grouped[key] = tuple(sum(sum(group[v].solved) for v in spec.ADVICE_VIEWS) for group in groups)
         views[key] = {v: sum(sum(group[v].solved) for group in groups) for v in spec.ADVICE_VIEWS}
         work[key] = sum(group[v].units for group in groups for v in spec.ADVICE_VIEWS)
@@ -798,35 +1226,54 @@ def _count(delta, denominator):
     return int(count) if count.denominator == 1 else None
 
 
-@metering.monitored()
-def evaluate_q2_manifest_verdict(
-    *, formalism: str, matched_solve_deltas=None, matched_net_deltas=None, stream_solve_deltas=None,
-    scope_corrupt_solve_deltas=None, k2_solve_deltas=None, k2_net_deltas=None,
-    dispatch_checks_total=None, positive_paid_chains=None, open_loop_invariant=None, parity_clean=None,
-    permutation_rank=None, permutation_support_size=None, orbit_size=None, negative_controls_clean=None,
-    direct_saturated=None, p000_solve_deltas=None, mixture_solve_delta=None,
-    first_five_positive_counts=None, full_six_positive_counts=None,
-    twin_impossible_unknown=None, twin_resolvable_distinguished=None,
-    corrupt_refutations_40=None, corrupt_refutations_48=None, false_formal_refutations=None,
-    valid_quarantines=None, scope_repairs_40=None, scope_repairs_48=None,
-    scope_regression_replay_100pct=None, verified_full_history_positive_chains=None,
-    exposure_commitments_verified=None, full_invoice_parity_clean=None, wall_compliance_clean=None,
-    comparator_panels=None, evidence_sha256=None, namespace: str = "fixture",
-) -> dict:
-    """Check witnessed fixture evidence. No verdict grants execution authority.
+def _derive_manifest_metrics(manifest, evidence):
+    panels = evidence["comparator_panels"]
+    expected, stress = _panel_contrasts(manifest, evidence["formalism"], panels)
+    suite_digest = panels["P000"][0]["Valid"].suite_digest
+    expected.update(_audited_controls(evidence, suite_digest))
+    expected.update(_audited_chains(evidence["two_world_audits"], suite_digest))
+    expected.update(_audited_permutation(evidence["permutation_result"], suite_digest, expected))
+    return expected, stress
 
-    The auditor supplies the independently sealed canonical SHA-256 of
-    (manifest["sha256"], arguments), excluding namespace and evidence_sha256.
-    comparator_panels maps each canonical arm ID to six ordered dictionaries
-    of Q2PanelEvidence, one per advice view plus one separate Stream. Counts
-    use Full vs Open-Loop and P000 vs each of Local-CEGIS and CTMR-Style.
-    """
-    _fixture(namespace)
-    # Capture exactly the explicit argument set before deriving any results.
-    evidence = dict(locals())
-    del evidence["namespace"], evidence["evidence_sha256"]
-    _require(type(formalism) is str and formalism in spec.FORMALISMS, "unknown formalism")
-    manifest = spec.build_comparison_manifest()
+
+def _verdict(formalism, *, unsupported=(), unfavorable=(), scalar=False):
+    verdict = "PASS_SCOPED_MECHANISM"
+    if unsupported:
+        verdict = "UNSUPPORTED_INCOMPLETE_EVIDENCE"
+    elif unfavorable:
+        verdict = "REFUTED_UNFAVORABLE_CONTRAST"
+    elif formalism == "M-FSM":
+        verdict = "COST_SCOPED_ONLY_DIRECT_SATURATED"
+    scope = "COST_SCOPED_ONLY_DIRECT_SATURATED" if formalism == "M-FSM" else "JOINT_SOLVE_AND_NET"
+    return dict(verdict=verdict, claim_scope=scope, scalar_k3_passed=scalar,
+                failure_reasons=tuple(dict.fromkeys((*unsupported, *unfavorable))))
+
+
+def _check_claims(evidence, expected):
+    """Scalar summaries are cross-checks only. All scores use reconstructed values."""
+    for key, target in expected.items():
+        value = evidence[key]
+        if value is None and key in ("k2_net_deltas", "k2_solve_deltas"):
+            continue
+        if type(target) is dict:
+            number = (lambda x: type(x) is int) if key.endswith("_counts") else _exact
+            if type(value) is dict and "interaction" in value and key in (
+                    "matched_solve_deltas", "matched_net_deltas"):
+                _require(_exact(value["interaction"]) and value["interaction"] == target["Masked-Links"],
+                         "inconsistent interaction")
+                value = {k: v for k, v in value.items() if k != "interaction"}
+            valid = type(value) is dict and value == target and all(map(number, value.values()))
+        elif type(target) is tuple:
+            valid = type(value) is tuple and value == target and all(map(_exact, value))
+        elif type(target) in (bool, int):
+            valid = type(value) is type(target) and value == target
+        else:
+            valid = _exact(value) and value == target
+        _require(valid, f"unbound {key}")
+
+
+def _assess_metrics(formalism, manifest, metrics, stress):
+    """Apply preregistered integer floors after all execution evidence has been checked."""
     unsupported, unfavorable = [], []
 
     def require(ok, reason):
@@ -837,57 +1284,15 @@ def evaluate_q2_manifest_verdict(
         if not ok:
             unfavorable.append(reason)
 
-    def result(scalar=False):
-        verdict = "PASS_SCOPED_MECHANISM"
-        if unsupported:
-            verdict = "UNSUPPORTED_INCOMPLETE_EVIDENCE"
-        elif unfavorable:
-            verdict = "REFUTED_UNFAVORABLE_CONTRAST"
-        elif formalism == "M-FSM":
-            verdict = "COST_SCOPED_ONLY_DIRECT_SATURATED"
-        scope = "COST_SCOPED_ONLY_DIRECT_SATURATED" if formalism == "M-FSM" else "JOINT_SOLVE_AND_NET"
-        return dict(verdict=verdict, claim_scope=scope, scalar_k3_passed=scalar,
-                    failure_reasons=tuple(dict.fromkeys(unsupported + unfavorable)))
-
-    require(all(v is not None for v in evidence.values()), "MISSING_EVIDENCE")
-    try:
-        require(type(evidence_sha256) is str and
-                spec.canonical_sha256((manifest["sha256"], evidence)) == evidence_sha256,
-                "UNAUTHENTICATED_EVIDENCE")
-        if unsupported:
-            return result()
-        expected, stress = _panel_contrasts(manifest, formalism, comparator_panels)
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
-        unsupported.append("INVALID_COMPARATOR_EVIDENCE")
-        return result()
-
-    for key, target in expected.items():
-        value = evidence[key]
-        if type(target) is dict:
-            number = (lambda x: type(x) is int) if key.endswith("_counts") else _exact
-            if type(value) is dict and "interaction" in value and key in (
-                    "matched_solve_deltas", "matched_net_deltas"):
-                require(_exact(value["interaction"]) and value["interaction"] == target["Masked-Links"],
-                        "INCONSISTENT_INTERACTION")
-                value = {k: v for k, v in value.items() if k != "interaction"}
-            valid = type(value) is dict and value == target and all(map(number, value.values()))
-        elif type(target) is tuple:
-            valid = type(value) is tuple and value == target and all(map(_exact, value))
-        elif type(target) is bool:
-            valid = value is target
-        else:
-            valid = _exact(value) and value == target
-        require(valid, f"UNBOUND_{key}")
-
     k2 = spec.REPRESENTATION_CONDITIONS[1:]
-    require(type(k2_solve_deltas) is dict and type(k2_net_deltas) is dict
-            and set(k2_solve_deltas) == set(k2_net_deltas) == set(k2)
-            and all(_count(k2_solve_deltas[k], 2) is not None and _exact(k2_net_deltas[k])
-                    for k in k2), "INCOMPLETE_K2")
+    direct_saturated = metrics["direct_saturated"]
+    orbit_size = metrics["orbit_size"]
+    permutation_rank = metrics["permutation_rank"]
+    permutation_support_size = metrics["permutation_support_size"]
     require(direct_saturated is (formalism == "M-FSM"), "INCONSISTENT_DIRECT_SATURATION")
     for key in ("open_loop_invariant", "parity_clean", "negative_controls_clean",
                 "exposure_commitments_verified", "full_invoice_parity_clean", "wall_compliance_clean"):
-        require(evidence[key] is True, f"FAILED_{key}")
+        require(metrics[key] is True, f"FAILED_{key}")
     for key, maximum in (("dispatch_checks_total", 270), ("positive_paid_chains", 6),
                          ("verified_full_history_positive_chains", 6), ("orbit_size", 2**63 - 1),
                          ("permutation_rank", 100), ("permutation_support_size", 100),
@@ -895,24 +1300,28 @@ def evaluate_q2_manifest_verdict(
                          ("corrupt_refutations_40", 40), ("corrupt_refutations_48", 48),
                          ("false_formal_refutations", 48), ("valid_quarantines", 48),
                          ("scope_repairs_40", 40), ("scope_repairs_48", 48)):
-        require(type(evidence[key]) is int and 0 <= evidence[key] <= maximum, f"INVALID_{key}")
+        require(type(metrics[key]) is int and 0 <= metrics[key] <= maximum, f"INVALID_{key}")
     if unsupported:
-        return result()
-    require(dispatch_checks_total == 270, "DISPATCH_CHECKS_NOT_270")
-    require(2 <= verified_full_history_positive_chains <= positive_paid_chains, "UNVERIFIED_CHAINS")
+        return _verdict(formalism, unsupported=unsupported)
+    require(metrics["dispatch_checks_total"] == 270, "DISPATCH_CHECKS_NOT_270")
+    require(2 <= metrics["verified_full_history_positive_chains"] <= metrics["positive_paid_chains"],
+            "UNVERIFIED_CHAINS")
     require(orbit_size >= 32 and 2 <= permutation_support_size <= min(100, orbit_size)
             and permutation_rank >= 1, "INVALID_PERMUTATION_EVIDENCE")
-    require(0 <= corrupt_refutations_48 - corrupt_refutations_40 <= 8
-            and 0 <= scope_repairs_48 - scope_repairs_40 <= 8, "INCONSISTENT_ADVICE_COUNTS")
-    require(scope_regression_replay_100pct is True, "UNVERIFIED_SCOPE_REPLAY")
+    require(0 <= metrics["corrupt_refutations_48"] - metrics["corrupt_refutations_40"] <= 8
+            and 0 <= metrics["scope_repairs_48"] - metrics["scope_repairs_40"] <= 8,
+            "INCONSISTENT_ADVICE_COUNTS")
+    require(metrics["scope_regression_replay_100pct"] is True, "UNVERIFIED_SCOPE_REPLAY")
 
-    solve, net = matched_solve_deltas, matched_net_deltas
+    solve, net = metrics["matched_solve_deltas"], metrics["matched_net_deltas"]
     scalar = evaluate_k3_mechanism_criteria(
-        45 if dispatch_checks_total == 270 else 0, positive_paid_chains, solve["Masked-Links"],
-        net["Masked-Links"], net["Direct Proof-First"], net["Source-Ablation"],
-        open_loop_invariant, parity_clean, permutation_rank, permutation_support_size)
+        45 if metrics["dispatch_checks_total"] == 270 else 0, metrics["positive_paid_chains"],
+        solve["Masked-Links"], net["Masked-Links"], net["Direct Proof-First"], net["Source-Ablation"],
+        metrics["open_loop_invariant"], metrics["parity_clean"], permutation_rank, permutation_support_size)
     unfavorable.extend(scalar.failure_reasons)
-    for name in expected["matched_solve_deltas"]:
+    # The remaining eight diagnostic interventions require full execution
+    # coverage. The preregistered uplift thresholds apply to these contrasts.
+    for name in (*manifest["primary_comparators"], *manifest["ancillary_controls"], *_COMPARISON_CONTROLS):
         gain = _count(solve[name], 192)
         if direct_saturated and name == "Direct Proof-First":
             contrast(gain == 0, "SATURATED_DIRECT_SOLVE_NOT_TIED")
@@ -926,24 +1335,68 @@ def evaluate_q2_manifest_verdict(
         else:
             contrast(gain >= 1, f"MATCHED_SOLVE_{name}")
         contrast(net[name] >= 0 if name in k2 else net[name] > 0, f"MATCHED_NET_{name}")
-        # One lost stream in twelve already exceeds two percentage points.
-        contrast(stream_solve_deltas[name] >= 0, f"STREAM_SOLVE_{name}")
-    contrast(mixture_solve_delta >= Fraction(-2, 100), "P000_MIXTURE_LOSS")
+        contrast(metrics["stream_solve_deltas"][name] >= 0, f"STREAM_SOLVE_{name}")
+    contrast(metrics["mixture_solve_delta"] >= Fraction(-2, 100), "P000_MIXTURE_LOSS")
     for name in _P000_BASELINES:
-        contrast(p000_solve_deltas[name] >= Fraction(10, 192), f"P000_SOLVE_{name}")
+        contrast(metrics["p000_solve_deltas"][name] >= Fraction(10, 192), f"P000_SOLVE_{name}")
     for name in ("Open-Loop", *_P000_BASELINES):
-        contrast(first_five_positive_counts[name] >= 4 and full_six_positive_counts[name] >= 5,
-                 f"GROUP_SIGNS_{name}")
+        contrast(metrics["first_five_positive_counts"][name] >= 4
+                 and metrics["full_six_positive_counts"][name] >= 5, f"GROUP_SIGNS_{name}")
     for name in k2:
         parity = name == "Enlarged-From-Start"
-        contrast(k2_solve_deltas[name] == 0 if parity else k2_solve_deltas[name] >= Fraction(1, 2),
-                 f"K2_SOLVE_{name}")
-        contrast(k2_net_deltas[name] >= 0 if parity else k2_net_deltas[name] > 0, f"K2_NET_{name}")
-    contrast(twin_impossible_unknown == 10 and twin_resolvable_distinguished >= 9, "TWINS")
-    contrast(corrupt_refutations_40 >= 36 and corrupt_refutations_48 >= 44
-             and false_formal_refutations == 0 and valid_quarantines <= 2, "CORRUPT_OR_VALID")
-    contrast(scope_repairs_40 >= 36 and scope_repairs_48 >= 44, "SCOPE_REPAIR")
-    return result(scalar.passed)
+        ds, dn = metrics["k2_solve_deltas"][name], metrics["k2_net_deltas"][name]
+        contrast(ds == 0 if parity else ds >= Fraction(1, 2), f"K2_SOLVE_{name}")
+        contrast(dn >= 0 if parity else dn > 0, f"K2_NET_{name}")
+    contrast(metrics["twin_impossible_unknown"] == 10 and metrics["twin_resolvable_distinguished"] >= 9,
+             "TWINS")
+    contrast(metrics["corrupt_refutations_40"] >= 36 and metrics["corrupt_refutations_48"] >= 44
+             and metrics["false_formal_refutations"] == 0 and metrics["valid_quarantines"] <= 2,
+             "CORRUPT_OR_VALID")
+    contrast(metrics["scope_repairs_40"] >= 36 and metrics["scope_repairs_48"] >= 44, "SCOPE_REPAIR")
+    return _verdict(formalism, unsupported=unsupported, unfavorable=unfavorable, scalar=scalar.passed)
+
+
+@metering.monitored()
+def evaluate_q2_manifest_verdict(
+    *, formalism: str, matched_solve_deltas=None, matched_net_deltas=None, stream_solve_deltas=None,
+    scope_corrupt_solve_deltas=None, k2_solve_deltas=None, k2_net_deltas=None,
+    dispatch_checks_total=None, positive_paid_chains=None, open_loop_invariant=None, parity_clean=None,
+    permutation_rank=None, permutation_support_size=None, orbit_size=None, negative_controls_clean=None,
+    direct_saturated=None, p000_solve_deltas=None, mixture_solve_delta=None,
+    first_five_positive_counts=None, full_six_positive_counts=None,
+    twin_impossible_unknown=None, twin_resolvable_distinguished=None,
+    corrupt_refutations_40=None, corrupt_refutations_48=None, false_formal_refutations=None,
+    valid_quarantines=None, scope_repairs_40=None, scope_repairs_48=None,
+    scope_regression_replay_100pct=None, verified_full_history_positive_chains=None,
+    exposure_commitments_verified=None, full_invoice_parity_clean=None, wall_compliance_clean=None,
+    comparator_panels=None, k2_execution_records=None, two_world_audits=None, permutation_result=None,
+    twin_panel_report=None, advice_audit_report=None, p000_reuse_report=None,
+    dispatch_report=None, negative_control_report=None, evidence_sha256=None, namespace: str = "fixture",
+) -> dict:
+    """Check witnessed fixture evidence. No verdict grants execution authority.
+
+    Commit all supplied arguments with q2_evidence_sha256.
+    Supply all 33 arms, each with six dictionaries of five Q2PanelEvidence
+    rows (four advice views plus Stream), and the execution reports issued
+    on this suite. K2 deltas are optional cross-checks of the four stage records.
+    """
+    _fixture(namespace)
+    evidence = dict(locals())
+    del evidence["namespace"], evidence["evidence_sha256"]
+    _require(type(formalism) is str and formalism in spec.FORMALISMS, "unknown formalism")
+    manifest = spec.build_comparison_manifest()
+    try:
+        _require(all(v is not None for k, v in evidence.items() if k not in (
+            "k2_solve_deltas", "k2_net_deltas")), "missing evidence")
+        _require(type(evidence_sha256) is str and q2_evidence_sha256(evidence) == evidence_sha256,
+                 "unauthenticated evidence")
+        k2 = _k2_contrasts(k2_execution_records)
+        _check_claims(evidence, k2)
+        metrics, stress = _derive_manifest_metrics(manifest, evidence)
+        _check_claims(evidence, metrics)
+        return _assess_metrics(formalism, manifest, {**metrics, **k2}, stress)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError, RecursionError) as exc:
+        return _verdict(formalism, unsupported=("INVALID_EVIDENCE", str(exc)))
 
 
 @metering.monitored()
@@ -999,7 +1452,7 @@ def run_q2_mutant_suite(*, formalism="M-FSM", namespace: str = "fixture") -> dic
     policy = _world_replay(group, menu, evidence, "positive")["checkpoints"]
     sealed = solvers.SealedColdDeployment(policy)
     try:
-        solvers.fit_paid_replies(sealed.replay_cache(), metering.MeteredLedger())
+        solvers.fit_paid_replies(sealed.replay_cache(), metering.MeteredLedger(), guard_events=())
     except solvers.ArchiveAccessViolation as error:
         reports["replay_cache_fitter_mutant"] = dict(detected=True, reason=str(error))
     _check(len(reports) == 7, "undetected replay cache fitter")

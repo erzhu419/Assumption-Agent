@@ -123,18 +123,24 @@ def _reconcile(ledger):
 
 def test_monitor_nested_records_reconcile_off_wire():
     with metering.ResourceMonitor("panel") as block:
-        with metering.ResourceMonitor("client", attempt=True) as attempt:
+        with metering.ResourceMonitor("client", attempt=True, client_id="c1") as attempt:
             metering.MeteredLedger().charge("solve", "tuple_inspect")
     summary = block.summary()
     assert summary["wall_compliance_clean"] and summary["records"] == (attempt.record, block.record)
     assert summary["attempt_count"] == summary["block_count"] == 1
+    assert (attempt.record.record_kind, attempt.record.client_id) == ("ATTEMPT", "c1")
+    assert (block.record.record_kind, block.record.client_id) == ("BLOCK", "")
+    assert not replace(attempt.record, client_id="").verify()
+    assert not replace(block.record, record_kind="OTHER").verify()
     for entry in summary["records"]:
-        assert entry.verify() and 0 < entry.peak_rss_bytes <= 1 << 30
+        assert entry.verify() and 0 < entry.peak_rss_bytes <= entry.process_tree_memory_bytes <= 1 << 30
         assert canonical_json(entry) == "{}"
         assert not replace(entry, observed_wall_s=61).verify()
         assert not replace(entry, peak_rss_bytes=(1 << 30) + 1).verify()
+        assert not replace(entry, process_tree_memory_bytes=(1 << 30) + 1).verify()
     for patch in (dict(worker_count=True), dict(worker_count=2), dict(memory_limit_bytes=1 << 31),
-                  dict(attempt_wall_cap_s=11), dict(block_wall_cap_s=61)):
+                  dict(attempt_wall_cap_s=11), dict(block_wall_cap_s=61),
+                  dict(attempt=True, client_id=""), dict(client_id="c1")):
         with pytest.raises(ValueError):
             metering.ResourceMonitor("invalid", **patch)
 
@@ -149,8 +155,8 @@ def test_monitor_enforces_limits(monkeypatch, attempt, elapsed, memory_kib, exce
     now = 100
 
     def usage(who):
-        assert who == metering.resource.RUSAGE_SELF
-        return SimpleNamespace(ru_maxrss=memory_kib)
+        assert who in (metering.resource.RUSAGE_SELF, metering.resource.RUSAGE_CHILDREN)
+        return SimpleNamespace(ru_maxrss=memory_kib if who == metering.resource.RUSAGE_SELF else 0)
 
     monkeypatch.setattr(metering, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(metering.resource, "getrusage", usage)
@@ -158,6 +164,80 @@ def test_monitor_enforces_limits(monkeypatch, attempt, elapsed, memory_kib, exce
         with metering.ResourceMonitor("slow", attempt=attempt) as monitor:
             now += elapsed
     assert not monitor.record.compliant and not monitor.summary()["wall_compliance_clean"]
+
+
+def test_process_tree_memory_covers_linux_peaks_and_children(monkeypatch):
+    from io import StringIO
+    from types import SimpleNamespace
+
+    usage = {metering.resource.RUSAGE_SELF: 7, metering.resource.RUSAGE_CHILDREN: 29}
+
+    def proc(path, *, encoding):
+        assert path == "/proc/self/status"
+        return StringIO("VmPeak:   23 kB\nVmHWM:   17 kB\n")
+
+    monkeypatch.setattr(metering, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(metering, "open", proc, raising=False)
+    monkeypatch.setattr(metering.resource, "getrusage", lambda who: SimpleNamespace(ru_maxrss=usage[who]))
+    with metering.ResourceMonitor("panel") as panel:
+        pass
+    assert panel.record.peak_rss_bytes == 17 * 1024
+    assert panel.record.peak_virtual_bytes == 23 * 1024
+    assert panel.record.process_tree_memory_bytes == (17 + 29) * 1024
+    usage[metering.resource.RUSAGE_CHILDREN] = (1 << 20) - 16
+    with pytest.raises(MemoryError):
+        with metering.ResourceMonitor("panel") as panel:
+            pass
+    assert not panel.record.verify()
+
+
+def test_standalone_flat_accounting_and_guard_purchase_index(monkeypatch):
+    cls = metering.FlatSurroundingLedger
+    assert not issubclass(cls, metering.MeteredLedger)
+    monkeypatch.setattr(metering.MeteredLedger, "charge", lambda *a, **k: pytest.fail("shared debit"))
+    parent = cls(cap_units=4, cap_symbols=1)
+    child = cls(parent=parent)
+    with metering.flat_execution():
+        guard = _episode()
+        action = ActionTuple("REQUEST_PROBE", probe_slot="x")
+        binding = ("a" * 64, "b" * 64, True)
+        event, called = guard.dispatch(
+            action, lambda a: ObservationRecord(probe_slot=a.probe_slot, payload="PRESERVED"),
+            "buy", surrounding=child, probe_binding=binding)
+    assert called and event.charged == 2
+    assert child.paid_probes == {spec.canonical_sha256(event): (guard.episode_id, *binding)}
+    with pytest.raises(TypeError):
+        child.paid_probes["x"] = binding
+    child.charge("proof", "proof_symbol")
+    assert child.effective_remaining == 1 and not child.can_afford("proof_symbol")
+    with pytest.raises(metering.ProofSymbolCapExceededError):
+        child.charge("proof", "proof_symbol")
+    with pytest.raises(metering.SurroundingBudgetExceededError):
+        child.charge("verify", "literal_inspect", 2)
+    assert parent.events == child.events and child.spent_units == 3
+    _reconcile(child)
+    _reconcile(parent)
+
+
+@pytest.mark.parametrize("cls", (metering.MeteredLedger, metering.FlatSurroundingLedger))
+def test_compact_inspection_runs_retain_caps_and_order(cls):
+    panel = cls(cap_units=7, compact=True)
+    client = cls(parent=panel)
+    client.charge("base", "literal_inspect", 2)
+    previous = panel.events
+    client.charge("base", "literal_inspect")
+    client.charge("step", "literal_inspect")
+    client.charge("step", "literal_inspect", detail="row")
+    client.charge("step", "literal_inspect")
+    sibling = cls(parent=panel)
+    sibling.charge("step", "literal_inspect")
+    with pytest.raises(metering.SurroundingBudgetExceededError):
+        sibling.charge("step", "literal_inspect")
+    assert previous[0].count == 2
+    assert [e.count for e in panel.events] == [3, 1, 1, 1, 1]
+    assert panel.events[:-1] == client.events
+    for ledger in (client, sibling, panel):
+        _reconcile(ledger)
 
 
 def test_proof_symbol_count_is_bound_at_charge_and_reconstruction():
@@ -493,6 +573,23 @@ def test_direct_bfs_full_closure_and_longest_shortest_violation(bits, sat, monke
         assert verifiers.verify_mfsm_invariant(root, result["proof"])
 
 
+@pytest.mark.parametrize("sat, units", [(False, 4_619), (True, 3_083)])
+def test_eight_bit_full_observables_and_all_initial_states(sat, units):
+    n = 256
+    ring = spec.MFSMInstance(
+        "ring", 8, 2, (0,) if sat else tuple(range(n)), (255,) if sat else (),
+        tuple(((i + 1) % n,) * 4 for i in range(n)), tuple(range(8)), "v1", "cycle")
+    ledger = metering.MeteredLedger()
+    answer = solvers.solve_mfsm_direct_bfs(ring, ledger)
+    _check_solve_invoice(answer, ledger)
+    assert answer["solved"] and answer["sat"] is sat
+    assert (ledger.spent_units, ledger.spent_symbols) == (units, 256)
+    if sat:
+        assert len(answer["proof"][1]) == 255 and verifiers.verify_mfsm_trace(ring, *answer["proof"])
+    else:
+        assert verifiers.verify_mfsm_invariant(ring, answer["proof"])
+
+
 def _check_rup(root, proof):
     cnf = verifiers.reconstruct_mcfg_cnf(root)
     assert verifiers.verify_positive_rup_lrat(
@@ -524,8 +621,9 @@ def test_direct_cdcl_models_root_conflicts_and_learned_clauses():
             assert verifiers.verify_mcfg_assignment(case, result["proof"])
         else:
             base, additions, hints, symbols = _check_rup(case, result["proof"])
-            assert _phase_units(ledger, "base validation", "literal_inspect") == 2 * base
-            assert _phase_units(ledger, "addition validation", "literal_inspect") == 2 * additions
+            assert _phase_units(ledger, "inverse", "literal_inspect") == base
+            assert _phase_units(ledger, "base validation", "literal_inspect") == base
+            assert _phase_units(ledger, "addition validation", "literal_inspect") == additions
             assert _phase_units(ledger, "hint literals", "literal_inspect") == hints
             assert _phase_units(ledger, "install", "literal_inspect") == base + additions
             assert ledger.spent_symbols == symbols
@@ -569,44 +667,99 @@ def test_certified_transport_and_failed_version_checks(suite):
         assert ledger.spent_units > 2
 
 
+def test_contrary_transport_only_bills_executed_stages(suite, monkeypatch):
+    menu = next(m for m in suite["groups"][0]["d2_menus"]
+                if not m["evaluator_sealed"]["checked_neg_link"])
+    args = menu["evaluator_sealed"]["transport"]
+    ledger = metering.MeteredLedger()
+    if suite["formalism"] == "M-CFG":
+        def forbidden(*args, **kwargs):
+            pytest.fail("RUP executed despite a failed local implication")
+
+        monkeypatch.setattr(verifiers, "verify_positive_rup_lrat", forbidden)
+        assert solvers.verify_metered_transport(args, ledger) == (False, "LOCAL_IMPLICATION")
+        for phase in ("inverse", "twin incidence", "local product", "typed table"):
+            assert any(e.phase == phase for e in ledger.events)
+        assert not any(e.phase in ("rup", "base validation", "addition validation", "hint literals")
+                       for e in ledger.events)
+        assert ledger.spent_symbols == 0
+    else:
+        original = solvers._reachable
+        visits = []
+
+        def audited(target, ledger, *, close_counterexample=False):
+            if close_counterexample:
+                assert _phase_units(ledger, "counterexample closure", "verifier_call") == 1
+                visits.append(ledger.spent_units)
+            return original(target, ledger, close_counterexample=close_counterexample)
+
+        monkeypatch.setattr(solvers, "_reachable", audited)
+        assert solvers.verify_metered_transport(args, ledger) == (False, "STEP")
+        assert len(visits) == 1
+        assert _phase_units(ledger, "counterexample closure", "table_transition") > 0
+        # Even calling the closure is forbidden when its first debit cannot fit.
+        short = metering.MeteredLedger(cap_units=visits[0] - 1)
+        with pytest.raises(metering.SurroundingBudgetExceededError):
+            solvers.verify_metered_transport(args, short)
+        assert len(visits) == 1 and short.refused_op == "verifier_call"
+    _reconcile(ledger)
+
+
 def test_hard_cfg_direct_exhaustion_and_same_original_cnf_transport(monkeypatch):
     panel = generator.generate_q2_fixture_suite(master_seed="track-40-3-tests", formalism="M-CFG")
     hard = panel["hard_fixture"]
     clients = [hard["solver_input"]]
     for group in panel["groups"]:
-        base, = (b for b in group["bases"] if b["learner_view"]["instance"].option_domains == (4,) * 8)
-        inputs = base["evaluator_sealed"]["control"]["solver_input"]
-        assert inputs["target"] == base["learner_view"]["instance"]
-        clients.append(inputs)
+        base, = (b for b in group["bases"] if b["evaluator_sealed"]["role"] == "COMPOSED_GUARD")
+        source = group["d1_positions"][2]["instance"]
+        assert source == base["source"] and "solver_input" not in base["evaluator_sealed"]["control"]
+        clients.append(generator._transfer_inputs(source, base["learner_view"]["instance"]))
     assert len(clients) == 7
-    lift, verify = generator.lift_mcfg_transfer_proof, solvers.verify_mcfg_quotient_transport
-    constructed, verified = [], []
+    policy = solvers.ProjectedColdPolicy(
+        spec.build_comparison_manifest()["aligned_paid_descendant"], "Aligned", "Paid-Enlarged",
+        True, Fraction(1), spec.Q2_SCHEMA_VERSION)
+    cold = solvers.SealedColdDeployment(policy)
+    with pytest.raises(TypeError):
+        cold.evaluate(hard["target"], metering.MeteredLedger(), solver_input=clients[0])
+
+    lift = generator.lift_mcfg_transfer_proof
+    reconstruct = verifiers.reconstruct_mcfg_cnf
+    replay = verifiers.verify_positive_rup_lrat
+    constructed, encoded, verified = [], [], []
 
     def forbid_oracle(*args, **kwargs):
-        pytest.fail("solver consumed evaluator-only proof search")
+        pytest.fail("cold solver consumed an acquisition bundle or evaluator-only proof search")
 
     def construct(*, charge, namespace, **inputs):
         assert namespace == "fixture" and charge == ledger.charge and inputs == bundle
         before = ledger.spent_units
         lifted = lift(**inputs, charge=charge, namespace=namespace)
-        assert ledger.spent_units - before == lifted["units"] == hard["transport_units"] == 27_740
+        assert ledger.spent_units - before == lifted["units"] == hard["transport_units"] == 16_367
         constructed.append(lifted["target_lrat_steps"])
         return lifted
 
-    def check(**proposal):
-        assert all(proposal[k] == v for k, v in bundle.items())
-        assert proposal["target_lrat_steps"] == constructed[-1]
-        verified.append(proposal["target_lrat_steps"])
-        return verify(**proposal)
+    def encode(root, *, charge):
+        assert callable(charge)
+        encoded.append(root)
+        return reconstruct(root, charge=charge)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(generator, "_rup_steps", forbid_oracle)
-        patch.setattr(generator, "mcfg_exhaustive_oracle", forbid_oracle)
-        patch.setattr(generator, "lift_mcfg_transfer_proof", construct)
-        patch.setattr(solvers, "verify_mcfg_quotient_transport", check)
-        for bundle, expected in zip(clients, (744, 745, 738, 742, 736, 733, 768), strict=True):
-            root = bundle["target"]
-            assert set(bundle) == {"source", "target", "source_lrat_steps", "option_map", "value_maps"}
+    def check(n, clauses, proof, *, charge):
+        assert callable(charge)
+        verified.append(proof)
+        return replay(n, clauses, proof, charge=charge)
+
+    for bundle, expected in zip(clients, (844, 844, 844, 840, 844, 841, 841), strict=True):
+        root = bundle["target"]
+        assert set(bundle) == {"source", "target", "source_lrat_steps", "option_map", "value_maps"}
+        encoded.clear()
+        verified.clear()
+        with monkeypatch.context() as patch:
+            for module in (generator, verifiers):
+                patch.setattr(module, "reconstruct_mcfg_cnf", encode)
+                patch.setattr(module, "verify_positive_rup_lrat", check)
+            for name in ("_truth", "_rup_steps", "_source_cycle_proof", "_transfer_inputs",
+                         "mcfg_exhaustive_oracle", "lift_mcfg_transfer_proof"):
+                patch.setattr(generator, name, forbid_oracle)
             direct = metering.MeteredLedger()
             miss = solvers.solve_mcfg_direct_cdcl(root, direct)
             assert not miss["solved"] and miss["verdict"] == "BUDGET_EXHAUSTED"
@@ -618,26 +771,41 @@ def test_hard_cfg_direct_exhaustion_and_same_original_cnf_transport(monkeypatch)
                               ("decision", "index_op"), ("reverse trail", "conflict_analyze"),
                               ("backtrack", "replay_step")):
                 assert _phase_units(direct, phase, op) > 0
+            assert encoded == [root] and not verified
+            guided = metering.MeteredLedger()
+            hit = cold.evaluate(root, guided)
+            _check_solve_invoice(hit, guided)
+            assert hit["verdict"] == "UNSAT" and hit["solved"]
+            assert (guided.spent_units, guided.spent_symbols) == (18_638, 68)
+            assert encoded == [root, root] and verified == [hit["proof"]]
 
+            patch.setattr(generator, "lift_mcfg_transfer_proof", construct)
             ledger = metering.MeteredLedger()
             result = solvers.solve_with_certified_transport(bundle, ledger)
             _check_solve_invoice(result, ledger)
             assert result["solved"] and result["sat"] is False and result["verdict"] == "UNSAT"
-            assert result["proof"] == verified[-1] == constructed[-1]
-            source = _check_rup(bundle["source"], bundle["source_lrat_steps"])
-            target = _check_rup(root, result["proof"])
-            base, additions, hints, symbols = (a + b for a, b in zip(source, target, strict=True))
-            # Both the lift and independent replay perform the two passes
-            # of _valid_clause and inspect each hinted literal again.
-            assert _phase_units(ledger, "base validation", "literal_inspect") == 4 * base
-            assert _phase_units(ledger, "addition validation", "literal_inspect") == 4 * additions
-            assert _phase_units(ledger, "hint literals", "literal_inspect") == 2 * hints
-            assert _phase_units(ledger, "fiber", "map_check") == 4 * (4**2 + 4**4)
-            assert _phase_units(ledger, "fiber", "tuple_inspect") == 4 * (4**2 + 4**4)
-            assert _phase_units(ledger, "cnf", "translation_op") == 2 * 6_036 + 48
-            assert ledger.spent_symbols == symbols == 200 <= 250
-            assert ledger.spent_units == 49_063 < 50_000
-    assert len(verified) == len(constructed) == 7
+            assert result["proof"] == constructed[-1]
+            assert encoded[2:] == [bundle["source"], root] * 2
+            assert verified[1:] == [bundle["source_lrat_steps"], constructed[-1]] * 2
+
+        base, additions, hints, symbols = _check_rup(root, hit["proof"])
+        assert _phase_units(guided, "inverse", "literal_inspect") == base
+        assert _phase_units(guided, "base validation", "literal_inspect") == base
+        assert _phase_units(guided, "addition validation", "literal_inspect") == additions
+        assert _phase_units(guided, "hint literals", "literal_inspect") == hints
+        assert guided.spent_symbols == symbols
+        source = _check_rup(bundle["source"], bundle["source_lrat_steps"])
+        target = _check_rup(root, result["proof"])
+        base, additions, hints, symbols = (a + b for a, b in zip(source, target, strict=True))
+        assert _phase_units(ledger, "inverse", "literal_inspect") == 2 * base
+        assert _phase_units(ledger, "base validation", "literal_inspect") == 2 * base
+        assert _phase_units(ledger, "addition validation", "literal_inspect") == 2 * additions
+        assert _phase_units(ledger, "hint literals", "literal_inspect") == 2 * hints
+        assert _phase_units(ledger, "cnf", "translation_op") == 2 * 3_322
+        assert _phase_units(ledger, "non-twins", "tuple_inspect") > 0
+        assert ledger.spent_symbols == symbols == 200
+        assert ledger.spent_units == 29_867 < 50_000
+    assert len(constructed) == 7
     assert constructed[0] != hard["evaluator_sealed"]["target_lrat_steps"]
 
     bundle = clients[0]
@@ -645,15 +813,9 @@ def test_hard_cfg_direct_exhaustion_and_same_original_cnf_transport(monkeypatch)
     capped = solvers.solve_mcfg_direct_cdcl(bundle["target"], oversized)
     assert canonical_json(capped) == hard_miss
     assert capped["verdict"] == "BUDGET_EXHAUSTED" and oversized.spent_units == 50_000
-    assert oversized.spent_symbols == 744
+    assert oversized.spent_symbols == 844
 
-    # Even a single validation pass in the independent verifier exceeds
-    # the proposed ceiling once its second CNF construction is paid.
-    clauses = tuple(c for side in ("source", "target")
-                    for c in verifiers.reconstruct_mcfg_cnf(bundle[side])["clauses"])
-    lower_bound = hard["transport_units"] + len(clauses) + 2 * sum(map(len, clauses))
-    assert lower_bound == 38_552 > 35_000
-    short = metering.MeteredLedger(cap_units=35_000)
+    short = metering.MeteredLedger(cap_units=29_866)
     assert solvers.solve_with_certified_transport(bundle, short)["verdict"] == "BUDGET_EXHAUSTED"
     assert short.refused_op and short.spent_units <= short.cap_units
     _reconcile(short)
@@ -706,7 +868,11 @@ def test_cold_projection_is_a_sealed_parameter_copy():
             solvers.ProjectedColdPolicy(**dict(payload, **patch))
     for weight in (Fraction(10), Fraction(-10), Fraction(1, 10_000)):
         for mode in ("Fixed-Old", "Failed-Sham"):
-            policy = solvers.project_cold_policy(dict(payload, representation_mode=mode,
+            arm = spec._cell_id(representation=mode)
+            with pytest.raises(ValueError):
+                solvers.ProjectedColdPolicy(arm, "Aligned", "Paid-Enlarged", True,
+                                            Fraction(1), spec.Q2_SCHEMA_VERSION)
+            policy = solvers.project_cold_policy(dict(payload, policy_id=arm, representation_mode=mode,
                                                        use_derived_coordinate=False, routing_weight=weight))
             assert policy.routing_weight == weight and not policy.use_derived_coordinate
 
@@ -714,7 +880,7 @@ def test_cold_projection_is_a_sealed_parameter_copy():
 def _check_panel(report, slots, cap):
     assert report["full_invoice_parity_clean"] and len(report["parity_sha256"]) == 64
     assert report["wall_compliance_clean"]
-    assert report["wall_compliance"]["attempt_count"] >= 2 * len(slots)
+    assert report["wall_compliance"]["attempt_count"] == len(slots)
     assert all(r.verify() for r in report["wall_compliance"]["records"])
     assert type(report["solve_rate"]) is type(report["net_utility"]) is Fraction
     assert len(report["invoices"]) == len(slots) + 1
@@ -750,7 +916,8 @@ def test_all_73_arms_match_their_manifest_and_replay_paid_data(suite):
         policy = report["deployment"]
         assert isinstance(policy, solvers.ProjectedColdPolicy)
         assert (policy.policy_id, policy.prior_mode, policy.representation_mode) == (
-            cell, arm["prior"], arm["representation"])
+            solvers._policy_id(arm), arm["prior"], arm["representation"])
+        assert report["arm_id"] == cell
         stream = report["stream"]
         assert report["advice_view"] == "Valid" and stream["advice_view"] == "Stream"
         assert stream["fit"] is not report["fit"] and stream["invoices"] is not report["invoices"]
@@ -758,12 +925,12 @@ def test_all_73_arms_match_their_manifest_and_replay_paid_data(suite):
         _check_panel(stream, group["stream_slots"], metering.STREAM_PANEL_CAP)
         costs[aliases.get(cell, cell)] = report["acquisition_bill"]
         if arm["structurally_invariant_with"]:
-            # Compare the full experiment under z=0 and z=1 excluding only the arm label.
-            wire = tuple({k: row[k] for k in ("acquisition_trace", "paid_pool", "learner_reads",
-                                                "invoices", "outcomes", "solve_rate", "net_utility")}
-                         for row in (report, stream))
-            digest = spec.canonical_sha256(wire)
+            assert "|z" not in policy.policy_id
+            digest = report["parity_hash"], stream["parity_hash"]
             assert schedules.setdefault((arm["prior"], arm["representation"]), digest) == digest
+        if cell in ("Post-Seal-Auditor", "Twin-Panel", "P000", solvers._FULL):
+            for row in (report, stream):
+                assert harness.Q2PanelEvidence(row).policy_id == cell
         if cell == "Same-Pool Refit":
             for row in (report, stream):
                 assert row["fit_count"] == 1 and row["paid_pool"] == full["paid_pool"]
@@ -774,6 +941,18 @@ def test_all_73_arms_match_their_manifest_and_replay_paid_data(suite):
         if cell == "Twin-Panel":
             assert report["impossible_unknown"] == report["resolvable_distinguished"] == 10
             assert all(a == b for a, b in report["pre_probe_actions"])
+            assert report["histories_match"] and report["scripted_history"] == report["blinded_history"]
+            assert report["scripted_history"] is not report["blinded_history"]
+            assert len(report["scripted_history"]) == 20
+        if cell == "Stat-Field-Mask":
+            assert report["stat_fields_masked"] and not full["stat_fields_masked"]
+            assert all(r["stat_fields_masked"] and not r["risk_flag"] and
+                       r["statistical_status"] == EvidenceStatus.UNKNOWN for r in report["selector_trace"])
+        if arm["representation"] == "Failed-Sham":
+            transition, = (e for e in report["acquisition_trace"] if e.action.op == "EXTEND_ONCE")
+            assert transition.charged == 4 and transition.observation.payload == "FAILED_O3"
+            assert not policy.use_derived_coordinate
+            assert any(e.op == "failure_charge" for e in report["acquisition_invoice"]["events"])
         if cell == "Paid-Value-Withholding":
             assert report["paid_pool"] == full["paid_pool"] and not policy.use_derived_coordinate
             assert report["acquisition_invoice"] == full["acquisition_invoice"]
@@ -781,7 +960,9 @@ def test_all_73_arms_match_their_manifest_and_replay_paid_data(suite):
     assert len(schedules) == 12
     assert costs["Direct Proof-First"] == 0
     assert costs["Failed-Sham"] > costs["Fixed-Old"]
-    assert costs["Enlarged-From-Start"] < full["acquisition_bill"]
+    assert costs[spec._cell_id(representation="Failed-Sham", mask=0)] > costs["Fixed-Old"]
+    assert costs["Enlarged-From-Start"] == full["acquisition_bill"]
+    assert sum(e.charged for e in full["acquisition_trace"] if e.action.op == "EXTEND_ONCE") == 4
 
 
 def test_refit_requires_complete_ordered_pool_and_original_invoice(suite):
@@ -822,7 +1003,7 @@ def test_isolated_blind_advice_changes_decisions_and_leaves_streams_alone(suite)
         for base, outcome in zip(group["bases"], report["outcomes"], strict=True):
             advice = outcome["advice"]
             offer = base["views"][index]["learner_view"]["offer"]
-            assert advice["accepted"] + advice["refuted"] == offer
+            assert set(advice["accepted"] + advice["refuted"]) == set(offer)
             assert bool(advice["accepted"]) == (view in ("Valid", "Scope"))
             assert advice["quarantined"] == (view == "Corrupt")
             assert advice["repaired"] == (view == "Scope")
@@ -834,7 +1015,10 @@ def test_isolated_blind_advice_changes_decisions_and_leaves_streams_alone(suite)
                  stream_slots=tuple({"learner_view": s} for s in group["learner_view"]["stream_slots"]),
                  d1_positions=tuple({"learner_view": s} for s in group["learner_view"]["d1_positions"]))
     redacted = dict(suite, groups=(blind, *suite["groups"][1:]))
-    assert solvers.run_single_cell_fixture(redacted, "Paid-Descendant") == views["Valid"]
+    with pytest.raises(ValueError, match="commitment"):
+        solvers.run_single_cell_fixture(redacted, "Paid-Descendant")
+    assert solvers._release(blind, "Valid") == solvers._release(group, "Valid")
+    assert solvers._release(blind, "Stream") == solvers._release(group, "Stream")
     for incomplete in (dict(group, stream_slots=()), dict(group, bases=(dict(bases[0], views=()), *bases[1:]))):
         with pytest.raises(ValueError):
             solvers.run_single_cell_fixture(dict(suite, groups=(incomplete, *suite["groups"][1:])),
@@ -1000,17 +1184,38 @@ def test_active_dispatch_and_acquisition_reject_ineligible_enlargement(suite, at
         harness.run_45_dispatch_checks(altered)
     altered_suite = dict(suite, groups=(altered, *suite["groups"][1:]))
     with pytest.raises(ValueError, match=reason):
+        solvers._acquire(altered, solvers._MANIFEST["arms"][solvers._FULL],
+                         metering.MeteredLedger(metering.MATCHED_PREFIX_CAP))
+    with pytest.raises(ValueError, match="commitment"):
         solvers.run_single_cell_fixture(altered_suite, "Paid-Descendant", include_streams=False)
 
 
-def test_contrary_worlds_and_same_world_paid_erasure(suite):
+def test_contrary_worlds_and_same_world_paid_erasure(suite, monkeypatch):
+    acquire = solvers._acquire
+    interventions, audits = [], []
+
+    def observe(group, arm, ledger, **kwargs):
+        assert kwargs.get("routing") is None
+        result = acquire(group, arm, ledger, **kwargs)
+        if arm["cell_id"] == solvers._FULL:
+            menu = group["d2_menus"][group["evaluator_sealed"]["query_index"]]
+            reply = result["paid_receipts"][0].reply
+            interventions.append((menu["target"], kwargs.get("erase_menu_id"), reply))
+        return result
+
+    monkeypatch.setattr(solvers, "_acquire", observe)
     expected = {
-        ("M-FSM", 1): Fraction(7, 20_000), ("M-FSM", 4): Fraction(257, 800_000),
-        ("M-CFG", 1): Fraction(103_609, 800_000), ("M-CFG", 4): Fraction(26_027, 200_000),
+        ("M-FSM", 1): Fraction(41, 50_000), ("M-FSM", 4): Fraction(273, 200_000),
+        ("M-CFG", 1): Fraction(1613, 5000), ("M-CFG", 4): Fraction(57_177, 200_000),
     }
     assert tuple(p.fold_id for p in suite["evaluator_sealed"]["two_world_pairs"]) == (1, 4)
     for pair in suite["evaluator_sealed"]["two_world_pairs"]:
+        interventions.clear()
         report = harness.run_two_world_and_erasure_audit(suite, pair.pair_id)
+        audits.append(report)
+        assert interventions == ([(pair.positive_instance, None, "PRESERVED")] * 4
+                                 + [(pair.negative_instance, None, "COUNTEREXAMPLE")] * 4
+                                 + [(pair.positive_instance, pair.menu_id, "ERASED")] * 4)
         for flag in ("prefix_identical", "replay_verified", "link_dependence_verified",
                      "numeric_response_dependence_verified", "downstream_effect_verified",
                      "erasure_invoice_preserved"):
@@ -1027,7 +1232,13 @@ def test_contrary_worlds_and_same_world_paid_erasure(suite):
             event = purchases[index]
             assert event.observation.payload == value and event.observation.receipt is None
             assert event.evidence_id is None
-        assert report["traces"]["positive"] == report["traces"]["erased"]
+        assert report["traces"]["positive"][:-1] == report["traces"]["erased"]
+        assert report["traces"]["positive"][-1].action.op == "EXTEND_ONCE"
+        assert report["cold_eval_gain"] == report["matched_net_gain"] + Fraction(4, 800_000)
+        for side in ("negative", "erased"):
+            assert all(e.action.op != "EXTEND_ONCE" for e in report["traces"][side])
+            assert len(report["verified_slots"][side]) == 1
+            assert report["paid_pools"][side][index][0] not in report["verified_slots"][side]
         assert report["confirmed"] == {"positive": 2, "negative": 1, "erased": 1}
         assert all(p.use_derived_coordinate is (k == "positive") for k, p in report["checkpoints"].items())
         assert report["learner_reads"]["erased"][index][2] is None
@@ -1038,6 +1249,14 @@ def test_contrary_worlds_and_same_world_paid_erasure(suite):
         scores = report["score_vectors"]
         assert scores["positive"] != scores["negative"] and scores["positive"] != scores["erased"]
         assert report["invoices"]["positive"] == report["invoices"]["erased"]
+    digest = suite["exposure_commitment"].suite_content_digest
+    assert harness._audited_chains(tuple(audits), digest)["positive_paid_chains"] == 2
+    with pytest.raises(ValueError):
+        harness._audited_chains((audits[0], audits[0]), digest)
+    forged = dict(audits[0], matched_net_gain=Fraction(99))
+    forged["execution_sha256"] = harness._execution_digest("two_world", digest, forged)
+    with pytest.raises(ValueError):
+        harness._audited_chains((forged, audits[1]), digest)
 
 
 def test_world_audit_rejects_leakage_misbinding_and_forged_proofs(suite):
@@ -1070,7 +1289,7 @@ def test_negative_world_cannot_be_resealed_with_another_relation(suite):
     evidence = sealed["pair_evidence"][pair.pair_id]
     root = pair.negative_instance
     if type(root) is spec.MCFGInstance:
-        tables = tuple(replace(t, forbidden_tuples=()) if t.table_id == "edge-3-0" else t
+        tables = tuple(replace(t, forbidden_tuples=()) if t.table_id == pair.hidden_param_id else t
                        for t in root.hard_tables)
         root = replace(root, hard_tables=tables)
     else:
@@ -1083,7 +1302,21 @@ def test_negative_world_cannot_be_resealed_with_another_relation(suite):
         harness.run_two_world_and_erasure_audit(dict(suite, evaluator_sealed=patch), pair.pair_id)
 
 
-def test_precommitted_joint_permutations_retain_identity_repeats_and_ties(suite):
+def test_precommitted_joint_permutations_retain_identity_repeats_and_ties(suite, monkeypatch):
+    original = solvers._paired_panel
+    openings = []
+
+    def observe(group, formalism, arm, view, **kwargs):
+        if arm["schedule"] == "Open-Loop":
+            openings.append((group["fold_id"], view, arm["cell_id"]))
+        return original(group, formalism, arm, view, **kwargs)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("permutation replay used a transfer bundle")
+
+    monkeypatch.setattr(solvers, "_paired_panel", observe)
+    monkeypatch.setattr(generator, "lift_mcfg_transfer_proof", forbidden)
+    monkeypatch.setattr(generator, "_transfer_inputs", forbidden)
     observed = tuple(s.linked_menu_ids for s in suite["strata"])
     orbit = tuple(product(*(combinations(s.menu_ids, 2) for s in suite["strata"])))
     tapes = [suite["groups"][fold - 1]["permutation_seeds"] for fold in (1, 4)]
@@ -1094,6 +1327,9 @@ def test_precommitted_joint_permutations_retain_identity_repeats_and_ties(suite)
     with pytest.raises(TypeError):
         harness.run_stratified_permutation_diagnostic(suite, lambda _: Fraction(1))
     audit = harness.run_stratified_permutation_diagnostic(suite, master_seed="track-40-3-tests")
+    assert openings == [(fold, view, spec._cell_id(schedule="Open-Loop", mask=z))
+                        for fold, view, z in product(range(1, 7), spec.ADVICE_VIEWS, (1, 0))]
+    harness._require_execution("permutation", audit["suite_digest"], audit)
     assert audit["assignments"] == expected and len(audit["permuted_stats"]) == 99
     assert audit["orbit_size"] == 100 and audit["guaranteed_tie_mass"] == Fraction(1, 100)
     assert audit["effective_movement"] == {1: 10, 4: 10}
@@ -1111,13 +1347,13 @@ def test_precommitted_joint_permutations_retain_identity_repeats_and_ties(suite)
             assert statistic < audit["observed"]
     assert len(values) == audit["distinct_assignments"] < 100
     if suite["formalism"] == "M-CFG":
-        assert audit["identity_draw_count"] == 2 and audit["solve_rank"] == 3
+        assert audit["identity_draw_count"] == 2 and audit["solve_rank"] == 3 and audit["solve_support_size"] == 3
         assert audit["observed_solve_interaction"] == audit["observed"] == Fraction(1, 8)
         # Four fixed groups, plus one actual hard solve only when both pointers align.
         for draw, statistic in zip(expected, audit["permuted_stats"], strict=True):
             assert statistic == Fraction(4 + sum(a == b for a, b in zip(observed, draw)), 48)
     else:
-        assert audit["statistic"] == "cold_net_interaction"
+        assert audit["statistic"] == "cold_net_interaction" and audit["rank"] == 1
         assert audit["solve_rank"] == 100 and audit["observed_solve_interaction"] == 0
     null = harness.run_stratified_permutation_diagnostic(suite, master_seed="track-40-3-tests", null_mode=True)
     assert null["assignments"] == expected and null["open_loop_invariant"]
@@ -1145,6 +1381,12 @@ def test_truncated_inventory_and_recommitted_zero_tapes_fail_both_audits(suite):
                 audit(altered, master_seed="track-40-3-tests")
         with pytest.raises(ValueError):
             harness.run_negative_control_worlds_check(altered)
+        with pytest.raises(ValueError):
+            solvers.run_single_cell_fixture(altered, "P000")
+        with pytest.raises(ValueError):
+            harness.run_stratified_permutation_diagnostic(altered)
+        with pytest.raises(ValueError):
+            harness.run_two_world_and_erasure_audit(altered, suite["evaluator_sealed"]["two_world_pairs"][0].pair_id)
 
 
 def test_all_control_worlds(suite):
@@ -1159,33 +1401,35 @@ def test_all_control_worlds(suite):
         sealed = bases[index]["evaluator_sealed"]
         if role == "CORRUPT_PRIOR":
             cert = sealed["corrupt_certificate"]
-            sealed = dict(sealed, corrupt_certificate=dict(cert, claimed=cert["actual"]))
+            sealed = dict(sealed, corrupt_certificate=dict(cert, refutations=()))
         else:
             sealed = dict(sealed, control=dict(sealed["control"], map_depends_on_answer=False))
         bases[index] = dict(bases[index], evaluator_sealed=sealed)
         altered = dict(suite, groups=(dict(group, bases=tuple(bases)), *others))
-        audit = harness.run_negative_control_worlds_check(altered)
-        assert audit["failed"] == 1 and audit["worlds"][role] is False
+        with pytest.raises(ValueError, match="commitment"):
+            harness.run_negative_control_worlds_check(altered)
 
 
-def test_auditor_decisions_cannot_change_sealed_trace():
-    guard = _episode()
-    guard.dispatch(ActionTuple("OFFER_PRIOR", "projection"), lambda _: ObservationRecord(), "offer")
-    guard.dispatch(ActionTuple("REQUEST_PROBE", probe_slot="first"),
-                   lambda a: ObservationRecord(probe_slot=a.probe_slot), "first")
-    trace = guard.core_state.audit
+def test_auditor_decisions_cannot_change_sealed_trace(suite):
+    run = solvers.run_single_cell_fixture(suite, "Post-Seal-Auditor", include_streams=False)
+    trace, manifest = run["sealed_online_trace"], run["sealed_trace_manifest"]
     sealed = canonical_json(trace).encode()
-    digest = sha256(sealed).hexdigest()
-    for rows, commitment in (((), spec.canonical_sha256(())), (trace, None), (trace, "0" * 64),
-                             (trace[::-1], digest)):
+    assert manifest.terminal_sealed and manifest.expected_event_count == len(trace) == 28
+    assert manifest.ordered_event_hashes == tuple(map(spec.canonical_sha256, trace))
+    with pytest.raises(FrozenInstanceError):
+        manifest.terminal_sealed = False
+    for rows in ((), trace[:2], trace[::-1], trace[:2] * 14, trace + trace[:2]):
         with pytest.raises(ValueError):
-            harness.run_post_seal_auditor_invariance(rows, sealed_trace_digest=commitment)
-    report = harness.run_post_seal_auditor_invariance(trace, sealed_trace_digest=digest)
+            harness.run_post_seal_auditor_invariance(rows, manifest=manifest)
+        if rows:
+            rebound = harness.SealedTraceManifest(len(rows), tuple(map(spec.canonical_sha256, rows)),
+                                                  True, spec.canonical_sha256(rows))
+            with pytest.raises(ValueError):
+                harness.run_post_seal_auditor_invariance(rows, manifest=rebound)
+    report = harness.run_post_seal_auditor_invariance(trace, manifest=manifest)
     assert report["phase2_trace_sealed"] and report["invariant"]
-    assert report["adjudications"] == dict(all_accept=(True, True), all_reject=(False, False),
-                                           mixed=(False, True))
-    assert {x["accepted"] for x in report["summaries"].values()} == {0, 1, 2}
-    assert canonical_json(trace).encode() == sealed and report["online_sha256"] == digest
+    assert {x["accepted"] for x in report["summaries"].values()} == {0, 10, 28}
+    assert canonical_json(trace).encode() == sealed and report["online_sha256"] == sha256(sealed).hexdigest()
 
 
 def test_every_independent_mutant_is_detected(suite):
@@ -1219,19 +1463,150 @@ def test_deterministic_compute_envelope():
 
 
 def test_unpaid_or_repeated_votes_cannot_promote(suite):
-    run = solvers.run_single_cell_fixture(suite, "Paid-Descendant", include_streams=False)
-    assert not solvers.fit_paid_replies(run["paid_pool"], metering.MeteredLedger()).use_derived_coordinate
     ledger = metering.MeteredLedger(metering.MATCHED_PREFIX_CAP)
-    pool, slots, _ = solvers._acquire(suite["groups"][0], solvers._MANIFEST["arms"][solvers._FULL], ledger)
-    repeated = tuple((slots[0] if slot == slots[1] else slot, kind, value) for slot, kind, value in pool)
-    assert not solvers.fit_paid_replies(repeated, ledger).use_derived_coordinate
+    for slot in ("a", "b"):
+        ledger.charge("verified enlargement", "dep_check", detail=slot)
+    forged = (("a", "derived", "PRESERVED"), ("b", "derived", "PRESERVED")) * 5
+    with pytest.raises(ValueError, match="unauthenticated"):
+        solvers.fit_paid_replies(forged, ledger, guard_events=())
+    assert not ledger.paid_probes
+    group = suite["groups"][0]
+    result = solvers._acquire(group, solvers._MANIFEST["arms"][solvers._FULL], ledger)
+    receipts, trace = result["paid_receipts"], result["acquisition_trace"]
+    assert len(receipts) == len(ledger.paid_probes) == 2
+    assert all(type(r) is spec.PaidProbeReceipt and r.o1_o5_verified for r in receipts)
+    assert solvers.fit_paid_replies(receipts, ledger, guard_events=trace).use_derived_coordinate
+    assert not solvers.fit_paid_replies(receipts[:1] * 10, ledger, guard_events=trace).use_derived_coordinate
+    for source, events in ((ledger, ()), (metering.MeteredLedger(), trace), (ledger, trace * 2)):
+        with pytest.raises(ValueError):
+            solvers.fit_paid_replies(receipts, source, guard_events=events)
+    for changed in (dict(episode_id="wrong"), dict(trace_event_sha256="0" * 64),
+                    dict(semantic_target_digest="0" * 64), dict(o1_o5_verified=False)):
+        with pytest.raises(ValueError):
+            solvers.fit_paid_replies((receipts[0], replace(receipts[1], **changed)),
+                                     ledger, guard_events=trace)
+
+
+def test_semantically_cloned_linked_target_counts_once(suite):
+    group = suite["groups"][0]
+    menus = list(group["d2_menus"])
+    first, second = (i for i, m in enumerate(menus) if m["evaluator_sealed"]["checked_neg_link"])
+    old = menus[second]
+    clone = replace(menus[first]["target"], instance_id=old["target"].instance_id,
+                    family_id=old["target"].family_id)
+    assert clone != menus[first]["target"]
+    probe = generator._probe(old["source"], clone)
+    probe.update(enlargement=generator._enlargement(probe), replies=("PRESERVED", probe["reply"]))
+    menus[second] = dict(old, target=clone, evaluator_sealed=probe)
+    group = dict(group, d2_menus=tuple(menus))
+    ledger = metering.MeteredLedger(metering.MATCHED_PREFIX_CAP)
+    run = solvers._acquire(group, solvers._MANIFEST["arms"][solvers._FULL], ledger)
+    receipts = run["paid_receipts"]
+    assert len(ledger.paid_probes) == 2 and len(run["verified_slots"]) == 1
+    assert len({(r.semantic_source_digest, r.semantic_target_digest) for r in receipts}) == 1
+    assert not solvers.fit_paid_replies(receipts, ledger, guard_events=run["acquisition_trace"]).use_derived_coordinate
+    assert all(e.action.op != "EXTEND_ONCE" for e in run["acquisition_trace"])
+
+
+def test_stale_dependency_stops_ordinary_purchase_before_evaluation(suite, monkeypatch):
+    group = suite["groups"][0]
+    menus = list(group["d2_menus"])
+    i = group["evaluator_sealed"]["query_index"]
+    assert i == 2
+    tape = menus[i]["evaluator_sealed"]
+    stale = dict(tape["transport"], expected_source_version="v2")
+    menus[i] = dict(menus[i], evaluator_sealed=dict(tape, transport=stale))
+    original = solvers._evaluate_purchase
+    calls = []
+
+    def observe(group, i, index, *args):
+        calls.append((i, index))
+        return original(group, i, index, *args)
+
+    monkeypatch.setattr(solvers, "_evaluate_purchase", observe)
+    ledger = metering.MeteredLedger(metering.MATCHED_PREFIX_CAP)
+    with pytest.raises(ValueError, match="stale"):
+        solvers._acquire(dict(group, d2_menus=tuple(menus)), solvers._MANIFEST["arms"][solvers._FULL], ledger)
+    assert calls == [(0, 0), (1, 0)]
+    assert not any(e.detail == "EXTEND_ONCE" for e in ledger.events)
+
+
+@pytest.mark.parametrize("mutant", ("selector", "score"))
+def test_flat_surrounding_and_score_parity_is_independent(suite, monkeypatch, mutant):
+    assert not issubclass(metering.FlatSurroundingLedger, metering.MeteredLedger)
+    original, panel = metering.MeteredLedger.charge, solvers._panel
+
+    def drop(self, phase, op, *args, **kwargs):
+        if phase != "selector" or op != "param_op":
+            return original(self, phase, op, *args, **kwargs)
+
+    def inflate(*args, **kwargs):
+        result = panel(*args, **kwargs)
+        result["net_utility"] += Fraction(1, 800_000)
+        return result
+
+    if mutant == "selector":
+        monkeypatch.setattr(metering.MeteredLedger, "charge", drop)
+    else:
+        monkeypatch.setattr(solvers, "_panel", inflate)
+    with pytest.raises(AssertionError, match="parity"):
+        solvers.run_single_cell_fixture(suite, "P000", include_streams=False)
+
+
+def test_statistical_fields_are_removed_before_selection():
+    features = solvers.VisibleFeatures(prior_offered=True, unprobed_slot="u", risk_flag=True,
+                                       statistical_status=EvidenceStatus.S_MINUS_STAT,
+                                       raw_failures=("S_MINUS_STAT", "other"))
+    assert solvers.P000(features).op == "ABSTAIN_OR_STOP"
+    masked = solvers._selector_features(features, True)
+    assert masked.raw_failures == ("other",) and masked.statistical_status == EvidenceStatus.UNKNOWN
+    assert not masked.risk_flag and solvers.P000(masked).op == "REQUEST_PROBE"
+
+
+def test_ablated_source_never_reaches_any_menu(suite, monkeypatch):
+    original = solvers._menu_reply
+    seen = []
+
+    def inspect(menu, index, source, *args, **kwargs):
+        assert source is None and set(menu) == {"learner_view"} and index == 0
+        seen.append(menu["learner_view"]["menu_id"])
+        return original(menu, index, source, *args, **kwargs)
+
+    monkeypatch.setattr(solvers, "_menu_reply", inspect)
+    run = solvers.run_single_cell_fixture(suite, "Source-Ablation", include_streams=False)
+    assert seen == [m["menu_id"] for m in suite["groups"][0]["d2_menus"]] * 2
+    assert run["replies"] == ("UNKNOWN",) * 10
+
+
+def test_canonical_open_loop_cells_identical_on_full_committed_wire(suite):
+    results = [solvers.run_single_cell_fixture(suite, spec._cell_id(schedule="Open-Loop", mask=z),
+                                              include_streams=False) for z in (1, 0)]
+    assert results[0]["arm_id"] != results[1]["arm_id"]
+    for key in ("queries", "replies", "fit", "deployment", "outcomes", "solve_rate", "net_utility",
+                "parity_hash", "parity_sha256"):
+        assert canonical_json(results[0][key]) == canonical_json(results[1][key])
+    assert results[0]["invoices"] == results[1]["invoices"]
+
+
+def test_p000_blind_adjudication_cost_and_distinct_interventions(suite):
+    scores, digests, invoices, decisions = {}, set(), set(), set()
+    for view in spec.ADVICE_VIEWS:
+        run = solvers.run_single_cell_fixture(suite, "P000", advice_view=view, include_streams=False)
+        evidence = harness.Q2PanelEvidence(run)
+        assert all(evidence.advice_verified)
+        scores[view] = sum(evidence.client_units), evidence.solve_rate
+        digests.add(spec.canonical_sha256(run["outcomes"]))
+        invoices.add(evidence.units)
+        decisions.add(spec.canonical_sha256(tuple(r["advice"] for r in run["outcomes"])))
+    assert len(digests) == len(invoices) == len(decisions) == 4
+    assert 10 * scores["Valid"][0] <= 9 * scores["None"][0]
+    assert min(scores[v][1] for v in spec.ADVICE_VIEWS) >= scores["None"][1]
 
 
 _MANIFEST = spec.build_comparison_manifest()
 PRIMARY = tuple(_MANIFEST["primary_comparators"])
 ANCILLARY = ("P000", "Open-Loop", "Batch", "Masked-Links", "Positive-Only")
-ADDITIONAL = ("D1-Only", "Predecessor", "Cache-Equality", "Cache-Containment", "Cache-Incremental",
-              "Local-CEGIS", "CTMR-Style", "Trinity-Routing", "Dream-RSI-Replay")
+ADDITIONAL = tuple(_MANIFEST["additional_controls"])
 _UNSUPPORTED = "UNSUPPORTED_INCOMPLETE_EVIDENCE"
 _REFUTED = "REFUTED_UNFAVORABLE_CONTRAST"
 
@@ -1242,83 +1617,39 @@ def _witness(inputs):
     return inputs
 
 
-def _passing_manifest(formalism="M-CFG", *, misses=None, mixture_loss=False, moved_groups=0):
-    """Synthetic, completely paired integer outcomes for threshold arithmetic."""
-    extra = ("Local-CEGIS", "CTMR-Style")
-    labels = {**_MANIFEST["primary_comparators"], **_MANIFEST["ancillary_controls"],
-              **{name: name for name in ADDITIONAL}, "Full": _MANIFEST["aligned_paid_descendant"]}
+def _k2_records():
+    return tuple(harness.K2ExecutionRecord(
+        arm, 3, True, 20, arm in ("Paid-Enlarged", "Enlarged-From-Start"), 21)
+        for arm in spec.REPRESENTATION_CONDITIONS)
+
+
+def _threshold_metrics(formalism="M-CFG", *, misses=None, mixture_loss=False, moved_groups=0):
+    """Boundary arithmetic only. These synthetic metrics cannot witness an execution."""
+    comparisons = harness._comparison_arms(_MANIFEST)
+    baselines = ("Local-CEGIS", "CTMR-Style")
     saturated = formalism == "M-FSM"
-    losses = dict.fromkeys(labels, 1)
+    losses = dict.fromkeys(comparisons, 1)
     losses.update(dict.fromkeys(ANCILLARY, 6))
-    losses.update(dict.fromkeys(extra, 16))
+    losses.update(dict.fromkeys(baselines, 16))
     losses.update(dict.fromkeys(spec.REPRESENTATION_CONDITIONS[1:], 0))
-    losses["Full"] = 0
     if saturated:
         losses["Direct Proof-First"] = 0
     losses.update(misses or {})
-    panels = {}
-    positions = ((0, "Scope"), (1, "Corrupt"), (2, "Corrupt"),
-                 (3, "Valid"), (4, "Valid"), (5, "Valid"))
-    invoices = {}
-    for name, cell in labels.items():
-        config = _MANIFEST["arms"][cell]
-        policy = solvers.ProjectedColdPolicy(cell, config["prior"], config["representation"],
-                                             False, Fraction(0), spec.Q2_SCHEMA_VERSION)
-        groups = []
-        for g in range(6):
-            group = {}
-            for view in (*spec.ADVICE_VIEWS, "Stream"):
-                # First six misses cover all groups and include one Scope
-                # and two Corrupt clients. Further losses are in None.
-                lost = int((g, view) in positions[:min(6, losses[name])])
-                if view == "None":
-                    lost += sum(i % 6 == g for i in range(losses[name] - 6))
-                    if name == "CTMR-Style":
-                        lost += moved_groups * (g == 0) - int(4 <= g < 4 + moved_groups)
-                if mixture_loss and g < 5 and view == ("Valid" if name == "Full" else "None"):
-                    lost += 1
-                n = 2 if view == "Stream" else 8
-                key = (n, name == "Direct Proof-First")
-                if key not in invoices:
-                    ledger = metering.MeteredLedger()
-                    with metering.ResourceMonitor("panel") as block:
-                        ledger.charge("panel", "index_op", 100 + int(key[1]))
-                        children = [solvers._invoice(ledger)]
-                        for _ in range(n):
-                            with metering.ResourceMonitor("terminal", attempt=True):
-                                attempt = metering.MeteredLedger(parent=ledger)
-                                attempt.charge("terminal", "core_action_mirror", 2, detail="ATTEMPT_CANDIDATE")
-                                children.append(solvers._invoice(attempt))
-                    invoices[key] = solvers._invoice(ledger), tuple(children), block.summary()
-                invoice, children, compliance = invoices[key]
-                rate = Fraction(n - lost, n)
-                cost = Fraction(invoice["spent_units"], 200_000 if n == 2 else 800_000)
-                report = dict(formalism=formalism, fit=policy, group_id=f"G{g}", advice_view=view,
-                              outcomes=tuple({"solved": i >= lost} for i in range(n)),
-                              solve_rate=rate, net_utility=rate - cost,
-                              panel_invoice=invoice, invoices=children, acquisition_invoice=children[0])
-                report.update(parity_sha256=spec.canonical_sha256(solvers._parity_wire(report)),
-                              wall_compliance=compliance, full_invoice_parity_clean=True, wall_compliance_clean=True)
-                group[view] = harness.Q2PanelEvidence(report)
-            groups.append(group)
-        panels[cell] = tuple(groups)
-
-    matched = {k: Fraction(v, 192) for k, v in losses.items() if k != "Full"}
+    matched = {k: Fraction(v, 192) for k, v in losses.items()}
     net = matched.copy()
     net["Direct Proof-First"] += Fraction(1, 800_000)
-    k2 = {"Fixed-Old": Fraction(1, 2), "Failed-Sham": Fraction(1, 2), "Enlarged-From-Start": Fraction(0)}
-    signs = ("Open-Loop", *extra)
+    signs = ("Open-Loop", *baselines)
     first, all_six = dict.fromkeys(signs, 5), dict.fromkeys(signs, 6)
     first["CTMR-Style"] -= int(moved_groups > 0)
     all_six["CTMR-Style"] -= moved_groups
-    return _witness(dict(
-        formalism=formalism, matched_solve_deltas=matched, matched_net_deltas=net,
-        stream_solve_deltas=dict.fromkeys(matched, Fraction(0)), comparator_panels=panels,
+    return dict(
+        matched_solve_deltas=matched, matched_net_deltas=net,
+        stream_solve_deltas=dict.fromkeys(matched, Fraction(0)),
         scope_corrupt_solve_deltas=(Fraction(1, 48), Fraction(2, 48)),
-        p000_solve_deltas={k: matched[k] - matched["P000"] for k in extra},
+        p000_solve_deltas={k: matched[k] - matched["P000"] for k in baselines},
         mixture_solve_delta=Fraction(18 * (losses["P000"] - 3 - 5 * mixture_loss) + 3, 20 * 48),
         first_five_positive_counts=first, full_six_positive_counts=all_six,
-        k2_solve_deltas=k2, k2_net_deltas=k2.copy(), dispatch_checks_total=270, positive_paid_chains=2,
+        **harness._k2_contrasts(_k2_records()), dispatch_checks_total=270, positive_paid_chains=2,
         open_loop_invariant=True, parity_clean=True, permutation_rank=5, permutation_support_size=2,
         orbit_size=32, negative_controls_clean=True, direct_saturated=saturated,
         twin_impossible_unknown=10, twin_resolvable_distinguished=9,
@@ -1326,47 +1657,66 @@ def _passing_manifest(formalism="M-CFG", *, misses=None, mixture_loss=False, mov
         false_formal_refutations=0, valid_quarantines=2, scope_repairs_40=36, scope_repairs_48=44,
         scope_regression_replay_100pct=True, verified_full_history_positive_chains=2,
         exposure_commitments_verified=True, full_invoice_parity_clean=True, wall_compliance_clean=True,
-    ))
+    )
 
 
-def _expect_manifest_failure(inputs, expected=_UNSUPPORTED):
-    result = harness.evaluate_q2_manifest_verdict(**_witness(inputs))
+def _assess(metrics, formalism="M-CFG"):
+    stress = dict.fromkeys(ANCILLARY, metrics["scope_corrupt_solve_deltas"])
+    return harness._assess_metrics(formalism, _MANIFEST, metrics, stress)
+
+
+def _expect_failure(metrics, expected=_UNSUPPORTED):
+    result = _assess(metrics)
     assert result["verdict"] == expected and result["failure_reasons"], result
     return result
 
 
 def test_integer_floors_and_scalar_cannot_override_manifest():
-    result = harness.evaluate_q2_manifest_verdict(**_passing_manifest())
+    result = _assess(_threshold_metrics())
     assert result["verdict"] == "PASS_SCOPED_MECHANISM" and result["failure_reasons"] == ()
     assert result["scalar_k3_passed"] is True
     for count in (1, 2, 5):
-        failure = _expect_manifest_failure(_passing_manifest(misses={"Masked-Links": count}), _REFUTED)
+        failure = _expect_failure(_threshold_metrics(misses={"Masked-Links": count}), _REFUTED)
         assert failure["scalar_k3_passed"] is (count >= 2)
-    # Full beats P000 by +6/192, P000 beats both local baselines by +10/192.
     for label in ("P000", "Local-CEGIS", "CTMR-Style"):
-        inputs = _passing_manifest(misses={label: 5 if label == "P000" else 15})
-        assert _expect_manifest_failure(inputs, _REFUTED)["scalar_k3_passed"]
-    failure = _expect_manifest_failure(_passing_manifest(mixture_loss=True), _REFUTED)
+        metrics = _threshold_metrics(misses={label: 5 if label == "P000" else 15})
+        assert _expect_failure(metrics, _REFUTED)["scalar_k3_passed"]
+    failure = _expect_failure(_threshold_metrics(mixture_loss=True), _REFUTED)
     assert failure["failure_reasons"] == ("P000_MIXTURE_LOSS",)
-    assert harness.evaluate_q2_manifest_verdict(
-        **_passing_manifest(moved_groups=1))["verdict"] == "PASS_SCOPED_MECHANISM"
-    failure = _expect_manifest_failure(_passing_manifest(moved_groups=2), _REFUTED)
+    assert _assess(_threshold_metrics(moved_groups=1))["verdict"] == "PASS_SCOPED_MECHANISM"
+    failure = _expect_failure(_threshold_metrics(moved_groups=2), _REFUTED)
     assert failure["failure_reasons"] == ("GROUP_SIGNS_CTMR-Style",)
 
 
 def test_no_uncommitted_or_unbound_summary_can_pass():
-    inputs = _passing_manifest()
-    for key in ("evidence_sha256", "comparator_panels", "scope_repairs_40", "first_five_positive_counts"):
-        assert harness.evaluate_q2_manifest_verdict(
-            **{k: v for k, v in inputs.items() if k != key})["verdict"] == _UNSUPPORTED
-    inputs["matched_solve_deltas"]["Local-CEGIS"] = Fraction(-1)
-    inputs["matched_net_deltas"]["Local-CEGIS"] = Fraction(-1)
-    assert harness.evaluate_q2_manifest_verdict(**inputs)["verdict"] == _UNSUPPORTED
-    _expect_manifest_failure(inputs)
-    inputs = _passing_manifest()
-    groups = inputs["comparator_panels"]["P000"]
-    inputs["comparator_panels"]["P000"] = groups[::-1]
-    _expect_manifest_failure(inputs)
+    # Even the former passing arithmetic and a fresh caller commitment do
+    # not supply execution evidence. Each real report is required.
+    claims = dict(_threshold_metrics(), formalism="M-CFG", k2_execution_records=_k2_records())
+    fields = ("comparator_panels", "two_world_audits", "permutation_result", "twin_panel_report",
+              "advice_audit_report", "p000_reuse_report", "dispatch_report", "negative_control_report")
+    claims.update(dict.fromkeys(fields, ()))
+    for key in (*fields, "scope_repairs_40", "first_five_positive_counts", "k2_execution_records"):
+        partial = {k: v for k, v in claims.items() if k != key}
+        assert harness.evaluate_q2_manifest_verdict(**_witness(partial))["verdict"] == _UNSUPPORTED
+    assert harness.evaluate_q2_manifest_verdict(**claims)["verdict"] == _UNSUPPORTED
+    assert harness.evaluate_q2_manifest_verdict(**_witness(claims))["verdict"] == _UNSUPPORTED
+    claims["matched_solve_deltas"]["Local-CEGIS"] = Fraction(-1)
+    claims["matched_net_deltas"]["Local-CEGIS"] = Fraction(-1)
+    assert harness.evaluate_q2_manifest_verdict(**_witness(claims))["verdict"] == _UNSUPPORTED
+    claims["k2_net_deltas"]["Fixed-Old"] = Fraction(999)
+    result = harness.evaluate_q2_manifest_verdict(**_witness(claims))
+    assert result["verdict"] == _UNSUPPORTED
+    assert "unbound k2_net_deltas" in result["failure_reasons"]
+
+
+def test_fold_keys_are_bound_without_changing_live_permutation_result():
+    result = dict(effective_movement={4: 10, 1: 10}, rank=3)
+    receipt = harness._execution_digest("permutation", "a" * 64, result)
+    commitment = harness.q2_evidence_sha256(dict(permutation_result=result))
+    assert result["effective_movement"] == {1: 10, 4: 10}
+    result["effective_movement"][1] = 9
+    assert harness._execution_digest("permutation", "a" * 64, result) != receipt
+    assert harness.q2_evidence_sha256(dict(permutation_result=result)) != commitment
 
 
 def test_panel_evidence_rechecks_real_cell_invoice_and_scores(suite):
@@ -1375,6 +1725,7 @@ def test_panel_evidence_rechecks_real_cell_invoice_and_scores(suite):
         row = harness.Q2PanelEvidence(report)
         assert (row.formalism, row.group_id, row.advice_view) == (suite["formalism"], "G0", view)
         assert row.units == report["panel_invoice"]["spent_units"]
+        assert row.solve_rate == report["solve_rate"] and row.net_utility == report["net_utility"]
         with pytest.raises(ValueError, match="unreconciled"):
             harness.Q2PanelEvidence(dict(report, net_utility=report["net_utility"] + Fraction(1, 800_000)))
         with pytest.raises(ValueError, match="unreconciled"):
@@ -1382,18 +1733,96 @@ def test_panel_evidence_rechecks_real_cell_invoice_and_scores(suite):
             harness.Q2PanelEvidence(dict(report, panel_invoice=bad))
         with pytest.raises(ValueError, match="unbound parity"):
             harness.Q2PanelEvidence(dict(report, parity_sha256="0" * 64))
+        with pytest.raises(ValueError, match="unbound execution"):
+            harness.Q2PanelEvidence(dict(report, execution_sha256="0" * 64))
+        with pytest.raises(ValueError, match="unpaired"):
+            harness._check_panel_row(row, row.suite_digest, row.formalism, row.policy_id, 1, view)
 
 
-def test_omitted_arms_and_fractional_clients_cannot_clear_the_gate():
-    original = _passing_manifest()
-    for field in ("matched_solve_deltas", "matched_net_deltas", "stream_solve_deltas"):
-        inputs = dict(original, **{field: original[field].copy()})
-        del inputs[field]["Same-Pool Refit"]
-        _expect_manifest_failure(inputs)
+def test_wall_compliance_requires_enclosing_block_and_one_attempt_per_client(suite):
+    report = solvers.run_single_cell_fixture(suite, "P000", include_streams=False)
+    row = harness.Q2PanelEvidence(report)
+    records = report["wall_compliance"]["records"]
+    attempts = tuple(r for r in records if r.record_kind == "ATTEMPT")
+    blocks = tuple(r for r in records if r.record_kind == "BLOCK")
+    assert blocks and len(attempts) == 8 and {r.client_id for r in attempts} == set(row.client_ids)
+    assert all(r.process_tree_memory_bytes >= r.peak_rss_bytes > 0 for r in records)
+    for bad in ((attempts[0],) * 8, attempts, (attempts[0],) * 8 + blocks,
+                attempts[:-1] + blocks, attempts + attempts[:1] + blocks,
+                (replace(attempts[0], client_id="foreign"),) + attempts[1:] + blocks):
+        summary = metering.reconcile_compliance(bad)
+        with pytest.raises(ValueError, match="compliance"):
+            harness.Q2PanelEvidence(dict(report, wall_compliance=summary))
+
+
+def test_advice_evidence_replays_protected_point_and_false_rows(suite):
+    base = suite["groups"][0]["bases"][0]
+    cert = base["evaluator_sealed"]["corrupt_certificate"]
+    reports = {}
+    for view, slot in zip(spec.ADVICE_VIEWS, base["views"], strict=True):
+        ledger = metering.MeteredLedger()
+        result = solvers._assess_offer(base["target"], slot["learner_view"]["offer"], ledger)
+        assert ledger.spent_units and harness._audit_advice(view, result, cert)
+        reports[view] = result
+    for changed in (dict(guard=()), dict(core_covered=False), dict(silent_weakening=True),
+                    dict(regression_replayed=False), dict(repair_claim_id=base["target"].instance_id)):
+        with pytest.raises(ValueError):
+            harness._audit_advice("Scope", dict(reports["Scope"], **changed), cert)
+    false = dict(reports["Valid"], refutations=reports["Corrupt"]["refutations"])
+    with pytest.raises(ValueError):
+        harness._audit_advice("Valid", false, cert)
+
+
+def test_exhausted_client_and_rehashed_forged_proof_are_rejected(suite):
+    report = solvers.run_single_cell_fixture(suite, "P000", advice_view="None", include_streams=False)
+    original = harness.Q2PanelEvidence(report)
+    outcomes = report["outcomes"]
+    if suite["formalism"] == "M-CFG":
+        j = next(i for i, row in enumerate(outcomes) if row["verdict"] == "BUDGET_EXHAUSTED")
+        assert outcomes[j]["proof"] is outcomes[j]["sat"] is None
+        altered = dict(outcomes[j], solved=True)
+        with pytest.raises(ValueError, match="client verdict"):
+            harness._validate_verdict(altered)
+    else:
+        j = next(i for i, row in enumerate(outcomes) if row["solved"])
+        altered = dict(outcomes[j], proof=None)
+    patched = outcomes[:j] + (altered,) + outcomes[j + 1:]
+    rate = Fraction(sum(r["solved"] for r in patched), 8)
+    forged = dict(report, outcomes=patched, solve_rate=rate, net_utility=rate - Fraction(original.units, 800_000))
+    panel = {k: v for k, v in forged.items() if k not in harness._OFF_PANEL}
+    digest = spec.canonical_sha256(solvers._parity_wire(panel))
+    forged.update(parity_sha256=digest, parity_hash=digest)
+    forged["execution_sha256"] = harness._execution_digest("panel", forged["suite_digest"], forged)
+    with pytest.raises(ValueError):
+        harness.Q2PanelEvidence(forged)
+
+
+def test_all_33_authenticated_panel_entries_are_required():
+    by_label = harness._comparison_arms(_MANIFEST)
+    panels = dict.fromkeys((*by_label.values(), _MANIFEST["aligned_paid_descendant"]), ())
+    assert len(panels) == 33
+    assert set(by_label) == {*PRIMARY, *ANCILLARY, *spec.REPRESENTATION_CONDITIONS[1:], *ADDITIONAL}
+    for omitted in panels:
+        incomplete = {k: v for k, v in panels.items() if k != omitted}
+        with pytest.raises(ValueError, match="panel coverage"):
+            harness._panel_contrasts(_MANIFEST, "M-CFG", incomplete)
+    original = _threshold_metrics()
+    for label in by_label:
+        for field in ("matched_solve_deltas", "matched_net_deltas", "stream_solve_deltas"):
+            incomplete = dict(original, **{field: original[field].copy()})
+            del incomplete[field][label]
+            with pytest.raises(ValueError, match="unbound"):
+                harness._check_claims(incomplete, original)
+    _expect_failure(_threshold_metrics(misses={"Cache-Containment": 0}), _REFUTED)
+
+
+def test_fractional_clients_and_inconsistent_metrics_cannot_clear_the_gate():
+    original = _threshold_metrics()
     for field, arm, value in (
         ("matched_solve_deltas", "Direct Proof-First", Fraction(1, 100)),
         ("stream_solve_deltas", "P000", Fraction(-1, 12)),
         ("k2_solve_deltas", "Fixed-Old", Fraction(3, 4)),
+        ("k2_net_deltas", "Fixed-Old", Fraction(999)),
         ("matched_net_deltas", "Local-Only", True),
         ("first_five_positive_counts", "Open-Loop", 3),
         ("full_six_positive_counts", "CTMR-Style", 4),
@@ -1401,33 +1830,44 @@ def test_omitted_arms_and_fractional_clients_cannot_clear_the_gate():
     ):
         inputs = dict(original, **{field: original[field].copy()})
         inputs[field][arm] = value
-        _expect_manifest_failure(inputs)
+        with pytest.raises(ValueError, match="unbound"):
+            harness._check_claims(inputs, original)
 
 
-def test_all_primary_ancillary_and_additional_comparators_are_required():
-    original = _passing_manifest()
-    for label in (*PRIMARY, *ANCILLARY, *spec.REPRESENTATION_CONDITIONS[1:], *ADDITIONAL):
-        for field in ("matched_solve_deltas", "matched_net_deltas"):
-            incomplete = dict(original, **{field: original[field].copy()})
-            del incomplete[field][label]
-            _expect_manifest_failure(incomplete)
-    _expect_manifest_failure(_passing_manifest(misses={"Cache-Containment": 0}), _REFUTED)
+def test_k2_records_bind_stage_caps_and_reconstruct_exact_net():
+    records = _k2_records()
+    with pytest.raises(FrozenInstanceError):
+        records[0].setup_units = 10
+    for field in ("u1_units", "u2_units", "setup_units"):
+        for value in (-1, True, 100_001, Fraction(1)):
+            with pytest.raises(ValueError):
+                replace(records[0], **{field: value})
+    with pytest.raises(ValueError):
+        replace(records[0], u1_solved=1)
+    for bad in (records[1:], (records[0],) * 4, (None,) * 4):
+        with pytest.raises(ValueError):
+            harness._k2_contrasts(bad)
+    metrics = harness._k2_contrasts((replace(records[0], setup_units=4), *records[1:]))
+    assert metrics["k2_net_deltas"]["Fixed-Old"] == Fraction(1, 2) - Fraction(1, 300_000)
+    metrics["k2_net_deltas"]["Fixed-Old"] = Fraction(999)
+    with pytest.raises(ValueError, match="k2_net_deltas"):
+        harness._check_claims(metrics, harness._k2_contrasts(records))
 
 
 def test_k2_two_binary_first_use_thresholds():
     for comparator in ("Fixed-Old", "Failed-Sham"):
         for field in ("k2_solve_deltas", "k2_net_deltas"):
-            inputs = _passing_manifest()
+            inputs = _threshold_metrics()
             inputs[field][comparator] = Fraction(0)
-            assert _expect_manifest_failure(inputs, _REFUTED)["scalar_k3_passed"]
+            assert _expect_failure(inputs, _REFUTED)["scalar_k3_passed"]
     for delta in (-1, 1):
-        inputs = _passing_manifest()
+        inputs = _threshold_metrics()
         inputs["k2_solve_deltas"]["Enlarged-From-Start"] = Fraction(delta, 2)
-        assert _expect_manifest_failure(inputs, _REFUTED)["scalar_k3_passed"]
+        assert _expect_failure(inputs, _REFUTED)["scalar_k3_passed"]
 
 
 def test_every_engineering_gate_blocks_a_manifest_pass():
-    original = _passing_manifest()
+    original = _threshold_metrics()
     for change in (
         dict(dispatch_checks_total=269), dict(dispatch_checks_total=271), dict(positive_paid_chains=1),
         dict(open_loop_invariant=False), dict(parity_clean=False), dict(orbit_size=31),
@@ -1437,17 +1877,17 @@ def test_every_engineering_gate_blocks_a_manifest_pass():
         dict(full_invoice_parity_clean=False), dict(wall_compliance_clean=False),
         dict(scope_regression_replay_100pct=False), dict(twin_resolvable_distinguished=True),
     ):
-        _expect_manifest_failure(dict(original, **change))
+        _expect_failure(dict(original, **change))
     for change in (
         dict(permutation_rank=6), dict(twin_impossible_unknown=9), dict(twin_resolvable_distinguished=8),
         dict(corrupt_refutations_40=35, corrupt_refutations_48=43), dict(corrupt_refutations_48=43),
         dict(false_formal_refutations=1), dict(valid_quarantines=3),
         dict(scope_repairs_40=35, scope_repairs_48=43), dict(scope_repairs_48=43),
     ):
-        _expect_manifest_failure(dict(original, **change), _REFUTED)
+        _expect_failure(dict(original, **change), _REFUTED)
 
 
 def test_fsm_saturation_forbids_joint_solve_claim():
-    result = harness.evaluate_q2_manifest_verdict(**_passing_manifest("M-FSM"))
+    result = _assess(_threshold_metrics("M-FSM"), "M-FSM")
     assert result["claim_scope"] == result["verdict"] == "COST_SCOPED_ONLY_DIRECT_SATURATED"
     assert result["scalar_k3_passed"]
