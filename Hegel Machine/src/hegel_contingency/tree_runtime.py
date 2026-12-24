@@ -9,7 +9,7 @@ from typing import Dict, Optional, Tuple, Union
 
 from .canonical import quantize_bp
 from .tree_compile import CompiledTree
-from .tree_schema import CUTS
+from .tree_schema import cuts_for_version
 
 
 _FLAGS = frozenset(("heavy", "emerged", "left_clear", "right_clear"))
@@ -18,6 +18,8 @@ _RAW_NAMES = {
     "edge_proximity_bp": "near_occluder_edge", "expansion_milli": "dlogh_dt",
     "closing_milli": "corridor_closing_rate", "emerged": "sudden_emergence_flag",
     "priority_bp": "priority", "rear_ref_mm": "rear_ref_m", "vop500_bp": "vop500",
+    "stop_margin_mm": "stop_margin_m", "opt_loss_500_bp": "opt_loss_500",
+    "full_rear_margin_mm": "full_rear_margin_m",
 }
 
 
@@ -27,15 +29,15 @@ def _valid(feature, x):
             and (not feature.endswith("_bp") or 0 <= x <= 10000))
 
 
-def quantize_snapshot(raw_features: dict) -> Dict[str, int]:
-    """Quantize fresh values in natural units, keyed by catalog or source name.
+def quantize_snapshot(raw_features: dict, library_version: str = "v1") -> Dict[str, int]:
+    """Quantize fresh values in natural units for the selected predicate catalog.
 
     Bare scalars are pre-verified by the adapter. A measurement may instead
     carry value, valid, fresh and stale fields. Conflicting sources are absent.
     A catalog edge_proximity_bp input already represents 1 - near_occluder_edge.
     """
     snapshot = {}
-    for feature in CUTS:
+    for feature in cuts_for_version(library_version):
         source = _RAW_NAMES.get(feature)
         if source is not None and source in raw_features:
             if feature in raw_features:

@@ -18,22 +18,17 @@ from .conflict import (
     ConflictWorld, JointConflict, PredicateSplit, _finite, _name, _policy_panel,
     detect_joint_conflict, rank_predicate_splits,
 )
-from .continuation_bank import DISCOVER_REGIMES, continuation_action, continuation_policies
+from .continuation_bank import DevelopmentScope, _require_discover, continuation_action, continuation_policies
 from .receipts import canonical_digest
 from .tree_runtime import _valid
-from .tree_schema import CUTS
+from .tree_schema import V3_ONLY_CUTS, cuts_for_version
 
 
 CONTINUATION_BANK_V1 = frozenset(continuation_policies("v1"))
 CONTINUATION_BANK_V2 = frozenset(continuation_policies("v2"))
+CONTINUATION_BANK_V3 = frozenset(continuation_policies("v3"))
 CLASS_C_EXACT_HISTORY = "CLASS_C_EXACT_HISTORY"
 CLASS_C_DSL_ALIAS = "CLASS_C_DSL_ALIAS"
-
-
-def _require_discover(partition, regimes):
-    if partition != "discover" or not regimes or any(r not in DISCOVER_REGIMES for r in regimes):
-        raise ValueError("SEALED_WITNESS_VIOLATION: only Discover E/N/R/E_R worlds "
-                         "may be diagnosed for revision")
 
 
 class ResidualClass(str, Enum):
@@ -50,12 +45,26 @@ class V2EvidenceStatus(str, Enum):
     RESOLVED = "RESOLVED"
 
 
+def _require_training_partition(world):
+    """Check attribution before reading a world's outcomes or policy states."""
+    scope = getattr(world, "scope", None)
+    _require_discover(getattr(world, "partition", None), scope, regimes=(getattr(world, "regime", None),))
+    if hasattr(world, "regimes"):
+        raise ValueError("SEALED_WITNESS_VIOLATION: expected a single regime per world")
+    if scope is not None:
+        scope.assert_family_allowed(getattr(world, "root_id", None))
+        for name in ("family_id", "family_uid"):
+            family = getattr(world, name, None)
+            if family is not None:
+                scope.assert_family_allowed(family)
+
+
 @dataclass(frozen=True, slots=True)
 class ContinuationWorld(ConflictWorld):
     """Optional anchor information beyond the precomputed Boolean observables.
 
     Supply the causal, quantized feature vector to derive legal inclusive
-    predicates from CUTS. Only features observed in every world can split
+    predicates for its library. Only features observed in every world can split
     the leaf. A twin ID identifies identical histories independently of bins.
     target_loss is the measured residual of the current leaf at this anchor.
     """
@@ -70,8 +79,10 @@ class ContinuationWorld(ConflictWorld):
     policy_safe: Mapping[str, bool] | None = None
     policy_new_harm: Mapping[str, bool] | None = None
     family_id: str | None = None
+    scope: DevelopmentScope | None = None
 
     def __post_init__(self):
+        _require_training_partition(self)
         ConflictWorld.__post_init__(self)
         if self.library_version is not None:
             continuation_policies(self.library_version)
@@ -94,7 +105,8 @@ class ContinuationWorld(ConflictWorld):
             if not isinstance(self.features, Mapping):
                 raise ValueError("expected a feature mapping")
             features = dict(self.features)
-            if any(k not in CUTS or not _valid(k, v) for k, v in features.items()):
+            cuts = cuts_for_version(self.library_version or "v2")
+            if any(k not in cuts or not _valid(k, v) for k, v in features.items()):
                 raise ValueError("expected quantized tree features")
             object.__setattr__(self, "features", MappingProxyType(features))
 
@@ -114,9 +126,10 @@ class ResidualDiagnosis:
     outcome_digest: str | None = None
     v2_evidence_status: V2EvidenceStatus = V2EvidenceStatus.NOT_TESTED
     info_limit_kind: str | None = None
+    scope: DevelopmentScope | None = None
 
     def __post_init__(self):
-        _require_discover(self.partition, self.regimes)
+        _require_discover(self.partition, self.scope, regimes=self.regimes or ())
         if self.info_limit_kind is not None and (
                 self.residual_class != ResidualClass.CLASS_C_INFO_LIMIT
                 or self.info_limit_kind not in (CLASS_C_EXACT_HISTORY, CLASS_C_DSL_ALIAS)):
@@ -131,11 +144,12 @@ class ResidualDiagnosis:
         # require a finite number or a distinct, explicit sentinel.
         if split and split["gain"] == inf:
             split["gain"] = "inf"
-        digest = canonical_digest((
+        binding = (
             self.partition, sorted(self.regimes), self.leaf_path,
             self.residual_class.value if self.residual_class else None,
             self.witness_world_ids, split,
-        ))
+        )
+        digest = canonical_digest(binding if self.scope is None else (asdict(self.scope), binding))
         if self.evidence_digest and self.evidence_digest != digest:
             raise ValueError("residual evidence digest mismatch")
         object.__setattr__(self, "evidence_digest", digest)
@@ -154,6 +168,10 @@ class DiagnosisBundle:
     v2_evidence_status: V2EvidenceStatus
 
     @property
+    def scope(self):
+        return self.primary_diagnosis.scope
+
+    @property
     def actionable(self):
         diagnosis = self.repairable_diagnosis or self.primary_diagnosis
         if diagnosis.residual_class in (ResidualClass.CLASS_A_REPLACE, ResidualClass.CLASS_B_SPLIT):
@@ -161,26 +179,31 @@ class DiagnosisBundle:
         return None
 
 
-def _revision_panel(worlds, bank, library_version):
-    """Check provenance before opening losses, then freeze the scoped evidence."""
+def _training_worlds(worlds):
     worlds = tuple(worlds)
     for w in worlds:
-        _require_discover(getattr(w, "partition", None), (getattr(w, "regime", None),))
-        if hasattr(w, "regimes"):
-            raise ValueError("SEALED_WITNESS_VIOLATION: expected a single regime per world")
+        _require_training_partition(w)
+        if getattr(w, "scope", None) != getattr(worlds[0], "scope", None):
+            raise ValueError("SEALED_WITNESS_VIOLATION: mixed development scopes")
+    return worlds
+
+
+def _revision_panel(worlds, bank, library_version):
+    """Check provenance before opening losses, then freeze the scoped evidence."""
+    worlds = _training_worlds(worlds)
     if bank is None:
-        # Only a uniformly declared V1 panel may omit the lateral arm.
+        # Never drop an untested V3 arm when inferring the panel.
         if library_version is None:
-            library_version = "v1" if all(getattr(w, "library_version", None) == "v1"
-                                          for w in worlds) else "v2"
-        bank = CONTINUATION_BANK_V2 if library_version == "v2" else CONTINUATION_BANK_V1
+            versions = {getattr(w, "library_version", None) for w in worlds}
+            library_version = "v3" if "v3" in versions else "v1" if versions == {"v1"} else "v2"
+        bank = frozenset(continuation_policies(library_version))
     for original, row in zip(worlds, _policy_panel(worlds, bank)):
         target = getattr(original, "target_loss", None)
         if target is None:
             target = getattr(original, "current_loss", None)
         if target is None and not hasattr(original, "records"):
             target = original.losses_by_policy.get("CURRENT")
-        yield ContinuationWorld(
+        world = ContinuationWorld(
             row.world_id, row.root_id, row.group_key, row.losses_by_policy,
             row.acceptable_policies, row.predicates, row.policy_states,
             features=getattr(original, "features", None), twin_id=getattr(original, "twin_id", None),
@@ -191,7 +214,16 @@ def _revision_panel(worlds, bank, library_version):
             policy_safe=getattr(original, "policy_safe", None),
             policy_new_harm=getattr(original, "policy_new_harm", None),
             family_id=getattr(original, "family_id", None),
+            scope=getattr(original, "scope", None),
         )
+        # A V3 world can be projected onto a smaller policy bank, but its
+        # extra dimensions cannot supply a split for a legacy tree.
+        cuts = cuts_for_version(library_version or world.library_version or "v2")
+        excluded = V3_ONLY_CUTS.keys() - cuts.keys()
+        if (world.features is not None and not world.features.keys() <= cuts.keys()
+                or any(p.partition(">=")[0] in excluded for p in world.predicates)):
+            raise ValueError("predicate outside the requested library")
+        yield world
 
 
 def _twin_id(w):
@@ -200,12 +232,14 @@ def _twin_id(w):
 
 def _observables(rows, forbidden_features=()):
     """Drop unavailable tests, repeated features and tests separating known twins."""
-    vectors = [getattr(w, "features", None) for w in rows]
-    if all(v is None for v in vectors):
+    if all(w.features is None for w in rows):
         tests = [w.predicates for w in rows]
     else:
-        tests = [{f"{k}>={cut}": x >= cut for k, x in (v or {}).items() for cut in CUTS[k]}
-                 for v in vectors]
+        tests = []
+        for w in rows:
+            cuts = cuts_for_version(w.library_version or "v2")
+            tests.append({f"{k}>={cut}": x >= cut
+                          for k, x in (w.features or {}).items() for cut in cuts[k]})
     common = set.intersection(*(set(values) for values in tests))
     common = {p for p in common if p.partition(">=")[0] not in forbidden_features}
     twins = {}
@@ -221,7 +255,7 @@ def _observables(rows, forbidden_features=()):
 def _has_dsl_scope(rows, policy_universe, library_version, ancestor_features_by_leaf):
     # A bare custom conflict table can demonstrate exact twins and positive
     # splits, but supplies no evidence that its partial snapshot is exhaustive.
-    return (policy_universe in (None, CONTINUATION_BANK_V1, CONTINUATION_BANK_V2)
+    return (policy_universe in (None, CONTINUATION_BANK_V1, CONTINUATION_BANK_V2, CONTINUATION_BANK_V3)
             or library_version is not None or ancestor_features_by_leaf is not None
             or any(w.library_version or w.outcome_digest or w.target_loss is not None
                    or w.features is None and w.predicates for w in rows))
@@ -280,7 +314,7 @@ def _policy_complexity(policy):
         return 0
     if policy == "FULL_ADMISSIBLE":
         return 3
-    if policy not in CONTINUATION_BANK_V2:
+    if policy not in CONTINUATION_BANK_V3:
         return 1  # Equal cost for opaque custom actions.
     action = continuation_action(policy)
     return int(action["dv"] != "ZERO") + int(action["lat"] != "ZERO")
@@ -323,6 +357,7 @@ def _replacement_safety_constrained(rows, common):
 
 def matched_v2_evidence(worlds):
     """Compare the full V1 bank with the extra lateral arm on the same anchors."""
+    worlds = _training_worlds(worlds)
     if not all(CONTINUATION_BANK_V2 <= w.policy_states.keys()
                and "UNTESTED" not in w.policy_states.values() for w in worlds):
         return None, None
@@ -345,7 +380,7 @@ def diagnose_leaf_residuals(
 ) -> ResidualDiagnosis:
     """Diagnose a frozen group, leaving unsupported conclusions unclassified.
 
-    Only verified Discover rows may supply editable witnesses. Predicates
+    Only verified development rows may supply editable witnesses. Predicates
     must be frozen causal observables. Infer V1 only from explicitly V1 worlds.
     Record the current leaf's measured loss under the policy ID CURRENT or use
     ContinuationWorld.target_loss. Legacy replacements must improve at least
@@ -357,8 +392,8 @@ def diagnose_leaf_residuals(
     """
     if not isinstance(leaf_path, str) or len(leaf_path) > 3 or set(leaf_path) - {"0", "1"}:
         raise ValueError("expected a binary leaf path of depth at most three")
-    if library_version not in (None, "v1", "v2"):
-        raise ValueError("expected library_version v1 or v2")
+    if library_version is not None:
+        continuation_policies(library_version)
     if proposal_mode not in ("legacy_v0", "safety_constrained_v1"):
         raise ValueError("unknown proposal mode")
     rows = tuple(sorted(_revision_panel(continuation_worlds, policy_universe, library_version),
@@ -388,6 +423,7 @@ def diagnose_leaf_residuals(
 
     def diagnosis(kind=None, witness=(), **kwargs):
         return ResidualDiagnosis(leaf_path, kind, conflict, witness, regimes=regimes,
+                                 partition=rows[0].partition, scope=rows[0].scope,
                                  outcome_digest=outcome_digest, v2_evidence_status=status, **kwargs)
 
     if conflict.conflict_status == "INCOMPLETE_EVIDENCE":
@@ -444,6 +480,8 @@ def diagnose_leaf_bundle(
               for w in rows if any(value is not None for value in (
                   w.incumbent_safe, w.policy_safe, w.policy_new_harm, w.family_id))]
     digest = canonical_digest((leaf_path, evidence, safety) if safety else (leaf_path, evidence))
+    if primary.scope is not None:
+        digest = canonical_digest((asdict(primary.scope), digest))
     incomplete, limited, feasible = [], [], []
     for w in rows:
         if "UNTESTED" in w.policy_states.values():

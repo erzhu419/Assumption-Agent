@@ -18,7 +18,7 @@ from .guard import (
 from .receipts import canonical_digest
 from .tree_compile import CompiledTree
 from .tree_identity import canonical_leaf_uid
-from .tree_schema import CUTS
+from .tree_schema import cuts_for_version
 
 
 PHASE_LOCAL_GRID_BP = 500
@@ -74,6 +74,7 @@ def load_leaf_guards(compiled: CompiledTree, support: dict):
                for row in leaves.values()):
         return None
     paths = {canonical_leaf_uid(compiled.tree_sha256, path): path for path in compiled.leaf_paths}
+    cuts = cuts_for_version(compiled.library_version)
     guards = {}
     for key, entry in leaves.items():
         path = paths.get(key, key)
@@ -85,7 +86,7 @@ def load_leaf_guards(compiled: CompiledTree, support: dict):
         families, towns = entry.get("n_families"), entry.get("n_towns")
         if (entry.get("eligible") is not True or type(families) is not int or type(towns) is not int
                 or families < 4 or towns < 2 or families != entry.get("n_independent_roots")
-                or towns != entry.get("n_distinct_towns") or not dims or not set(dims).issubset(CUTS)
+                or towns != entry.get("n_distinct_towns") or not dims or not set(dims).issubset(cuts)
                 or entry.get("category") != ["tree"]):
             raise ValueError("invalid active leaf support")
         region = SupportRegion(("tree",), entry["center"], path or "root", families,

@@ -15,6 +15,12 @@ CUTS = {
     "priority_bp": (5000, 7500, 9000), "rear_ref_mm": (0, 1000, 3000),
     "left_clear": (1,), "right_clear": (1,), "vop500_bp": (250, 500, 1000),
 }
+V3_ONLY_CUTS = {
+    "stop_margin_mm": (-2000, 0, 3000, 8000),
+    "opt_loss_500_bp": (1000, 2500, 5000, 7500),
+    "full_rear_margin_mm": (0, 1000, 3000, 6000),
+}
+CUTS_V3 = {**CUTS, **V3_ONLY_CUTS}
 EMPTY_TREE = {"schema": "hegel-tree/1", "root": {"leaf": {"mode": "PASS"}}}
 _LIMIT = 16384
 # An omitted option inherits a document tag, otherwise it defaults to V1.
@@ -97,10 +103,16 @@ def _check_action(action, version):
         raise ValueError("invalid preparation action")
 
 
-def _check_test(test):
+def cuts_for_version(version):
+    """V1 and V2 share the frozen predicate catalog and its execution digest."""
+    return CUTS_V3 if _version(version) == "v3" else CUTS
+
+
+def _check_test(test, version):
     _fields(test, "feature", "ge")
     feature, cut = test["feature"], test["ge"]
-    if type(feature) is not str or type(cut) is not int or cut not in CUTS.get(feature, ()):
+    cuts = cuts_for_version(version)
+    if type(feature) is not str or type(cut) is not int or cut not in cuts.get(feature, ()):
         raise ValueError("unknown predicate or non-catalog cut")
 
 
@@ -155,7 +167,7 @@ def _validated_tree(obj, library_version):
             _check_action(node["leaf"], version)
         else:
             _fields(node, "test", "no", "yes")
-            _check_test(node["test"])
+            _check_test(node["test"], version)
             pending.extend((node["no"], node["yes"]))
     return tree, version
 
@@ -171,7 +183,7 @@ def validate_patch(obj, *, library_version=_AUTO_LIBRARY) -> dict:
         _check_action(patch["action"], version)
     elif patch.get("op") == "SPLIT":
         _fields(patch, *common, "test", "no", "yes")
-        _check_test(patch["test"])
+        _check_test(patch["test"], version)
         for side in ("no", "yes"):
             _check_action(patch[side], version)
     else:
@@ -212,7 +224,8 @@ def build_json_schema(library_version="v1") -> dict:
     leaf, test, node = ref("LeafActionSpec"), ref("PredicateExpr"), ref("Node")
     definitions = {
         "PredicateExpr": {"oneOf": [
-            obj(feature=enum(k), ge={"type": "integer", **enum(*v)}) for k, v in CUTS.items()
+            obj(feature=enum(k), ge={"type": "integer", **enum(*v)})
+            for k, v in cuts_for_version(version).items()
         ]},
         "LeafActionSpec": {"oneOf": [
             obj(mode=enum("PASS")),

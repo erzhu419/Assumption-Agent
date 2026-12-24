@@ -13,7 +13,7 @@ from .seal import PolicySeal
 from .tree_compile import CompiledTree, GATES, GRID24, GRID28, GRID68, compile_tree
 from .tree_identity import canonical_leaf_uid
 from .tree_runtime import RouteDecision, route
-from .tree_schema import CUTS, FRONT, _version, build_json_schema
+from .tree_schema import FRONT, _version, build_json_schema, cuts_for_version
 
 
 _LIBRARIES = {"v1": (GRID24, GRID), "v2": (GRID28, GRID_V2), "v3": (GRID68, GRID_V3)}
@@ -81,7 +81,8 @@ class TreeExecutionSeal:
             tree_sha256=compiled.tree_sha256, bytecode_sha256=compiled.bytecode_sha256,
             compiled_bytecode_digest=compiled.compiled_bytecode_digest,
             compiler_sha256=sha256(Path(__file__).with_name("tree_compile.py").read_bytes()).hexdigest(),
-            predicate_catalog_sha256=canonical_digest({"cuts": CUTS, "front": sorted(FRONT)}),
+            predicate_catalog_sha256=canonical_digest({"cuts": cuts_for_version(version),
+                                                       "front": sorted(FRONT)}),
             action_catalog_sha256=canonical_digest({"grid": grid, "grammar": actions}),
             threshold_catalog_sha256=canonical_digest(GATES), guard_bank_sha256=guard_bank_sha256,
             prior_sha256=prior_sha256, physical_library_sha256=physical_library_sha256,

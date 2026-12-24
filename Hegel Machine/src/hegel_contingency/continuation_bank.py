@@ -1,4 +1,4 @@
-"""Common-prefix evidence for Discover continuation experiments.
+"""Common-prefix evidence for developmental continuation experiments.
 
 The evaluator can verify traces and assemble three-state tables on Python 3.8.
 Only projection to conflict analysis or tree revision needs Python 3.10.
@@ -13,6 +13,7 @@ import sys
 from types import MappingProxyType
 from typing import Callable, Hashable, Iterable, Mapping, Optional, Sequence, Tuple
 
+from .canonical import canonical_digest
 from .ipc_protocol import encode_msg, validate_feedback
 from .tree_telemetry import control_diverged
 
@@ -25,11 +26,98 @@ CONTINUATION_BANK_V2 = (
     "PASS", "LIGHT_ZERO_FULL", "FIRM_ZERO_EARLY", "LIGHT_AWAY_FULL",
     "FIRM_AWAY_EARLY", "PURE_LAT_AWAY_EARLY", "FULL_ADMISSIBLE",
 )
+CONTINUATION_BANK_V3 = (
+    "PASS", "LIGHT_ZERO_FULL", "FIRM_ZERO_EARLY", "FIRM_ZERO_FULL",
+    "LIGHT_AWAY_FULL", "FIRM_AWAY_EARLY", "FIRM_AWAY_FULL",
+    "PURE_LAT_AWAY_EARLY", "FULL_ADMISSIBLE",
+)
+# The unversioned public alias is pinned by legacy V2 callers. New experiments
+# always select their complete bank through continuation_policies(version).
 CONTINUATION_BANK = CONTINUATION_BANK_V2
 FEASIBLE = "FEASIBLE"
 INFEASIBLE = "INFEASIBLE"
 UNTESTED = "UNTESTED"
 DISCOVER_REGIMES = ("E", "N", "R", "E_R")
+ALLOWED_TRAINING_SCOPES = frozenset({
+    ("dev-roots/2", "discover"), ("dev-criticality/1", "dev_criticality"),
+})
+
+
+def _name(value):
+    return type(value) is str and bool(value.strip())
+
+
+@dataclass(frozen=True)
+class DevelopmentScope:
+    """Immutable attribution for evidence. Never sent to the controller."""
+    manifest_schema: str
+    manifest_sha256: str
+    partition: str
+    eligible_family_digest: str
+    experiment_id: str
+    timing: str
+    regime_set: Tuple[str, ...]
+    eligible_families: Tuple[str, ...] = ()
+
+    def __post_init__(self):
+        families = self.eligible_families
+        if (not isinstance(families, Sequence) or isinstance(families, (str, bytes))
+                or not families or not all(_name(family) for family in families)):
+            raise ValueError("SEALED_WITNESS_VIOLATION: DevelopmentScope requires non-empty eligible_families")
+        if (not all(_name(s) for s in (self.manifest_schema, self.partition, self.manifest_sha256,
+                                      self.eligible_family_digest, self.experiment_id, self.timing))
+                or (self.manifest_schema, self.partition) not in ALLOWED_TRAINING_SCOPES
+                or not isinstance(self.regime_set, tuple) or not self.regime_set
+                or any(r not in DISCOVER_REGIMES for r in self.regime_set)
+                or len(set(self.regime_set)) != len(self.regime_set)):
+            raise ValueError("SEALED_WITNESS_VIOLATION: invalid developmental scope or regimes")
+        families = tuple(sorted(set(families)))
+        if self.eligible_family_digest != canonical_digest(list(families)):
+            raise ValueError("SEALED_WITNESS_VIOLATION: invalid eligible family digest or membership")
+        object.__setattr__(self, "eligible_families", families)
+
+    def assert_family_allowed(self, family_uid):
+        if family_uid not in self.eligible_families:
+            raise ValueError("SEALED_WITNESS_VIOLATION: family outside development scope")
+
+    @classmethod
+    def from_roots(cls, roots, **metadata):
+        """Bind both the digest and the membership list to the same selected roots."""
+        names = [root.get("family_uid") for root in roots]
+        if not names or not all(_name(name) for name in names):
+            raise ValueError("SEALED_WITNESS_VIOLATION: missing development families")
+        families = sorted(set(names))
+        return cls(**metadata, eligible_family_digest=canonical_digest(families),
+                   eligible_families=tuple(families))
+
+    @classmethod
+    def from_dict(cls, data):
+        if isinstance(data, cls):
+            return data
+        if not isinstance(data, Mapping) or not isinstance(data.get("regime_set"), (list, tuple)):
+            raise ValueError("SEALED_WITNESS_VIOLATION: expected a development scope")
+        try:
+            return cls(**dict(data, regime_set=tuple(data["regime_set"])))
+        except TypeError as exc:
+            raise ValueError("SEALED_WITNESS_VIOLATION: malformed development scope") from exc
+
+
+def _require_discover(partition, scope=None, *, regimes=None):
+    """Only legacy Discover callers may omit the experiment binding."""
+    if scope is None:
+        valid, allowed = partition == "discover", DISCOVER_REGIMES
+    elif isinstance(scope, DevelopmentScope):
+        valid, allowed = partition == scope.partition, scope.regime_set
+    else:
+        valid, allowed = False, ()
+    if not valid or (regimes is not None and (
+            not isinstance(regimes, (tuple, list, set, frozenset)) or not regimes
+            or any(r not in allowed for r in regimes))):
+        raise ValueError("SEALED_WITNESS_VIOLATION: unbound witness outside Discover or scoped dev_criticality")
+
+
+def eligible_family_digest(roots):
+    return canonical_digest(sorted({r["family_uid"] for r in roots}))
 
 
 def continuation_policies(library_version: str) -> Tuple[str, ...]:
@@ -37,10 +125,12 @@ def continuation_policies(library_version: str) -> Tuple[str, ...]:
         return CONTINUATION_BANK_V1
     if library_version == "v2":
         return CONTINUATION_BANK_V2
+    if library_version == "v3":
+        return CONTINUATION_BANK_V3
     raise ValueError("unknown continuation library_version")
 
 
-def continuation_action(policy: str, library_version: str = "v2") -> dict:
+def continuation_action(policy: str, library_version: str = "v3") -> dict:
     """Translate a bank ID into the same action used by the tree compiler."""
     if policy not in continuation_policies(library_version):
         raise ValueError("continuation policy outside requested library")
@@ -75,7 +165,7 @@ def summarize_continuation_execution(branch_trace: Sequence[Mapping], anchor_tic
     """
     _check_anchor(anchor_tick)
     if (anchor_tick >= len(branch_trace) or type(target_leaf) is not str
-            or policy not in CONTINUATION_BANK):
+            or policy not in CONTINUATION_BANK_V3):
         raise ValueError("expected a recorded anchor, target leaf and bank policy")
     reasons = Counter()
     feasible = passed = owned = applied = 0
@@ -162,15 +252,6 @@ def verify_common_prefix(anchor_trace: Sequence[Mapping], branch_trace: Sequence
     return prefix.hexdigest()
 
 
-def _name(value):
-    return type(value) is str and bool(value.strip())
-
-
-def _require_discover(partition, regime):
-    if partition != "discover" or regime not in DISCOVER_REGIMES:
-        raise ValueError("continuations require a Discover E/N/R/E_R world")
-
-
 @dataclass(frozen=True)
 class ContinuationRecord:
     """One bank arm at a world anchor, bound to verify_common_prefix's digest.
@@ -192,7 +273,7 @@ class ContinuationRecord:
             raise ValueError("world and root required")
         _check_anchor(self.anchor_tick)
         _check_digest(self.prefix_digest, "prefix_digest")
-        if self.policy not in CONTINUATION_BANK or self.status not in (FEASIBLE, INFEASIBLE, UNTESTED):
+        if self.policy not in CONTINUATION_BANK_V3 or self.status not in (FEASIBLE, INFEASIBLE, UNTESTED):
             raise ValueError("unknown continuation policy or status")
         if self.status == FEASIBLE:
             if (type(self.loss) not in (int, float) or not isfinite(self.loss)
@@ -219,10 +300,10 @@ def build_verified_continuation_records(
     """
     if (not isinstance(branch_traces, Mapping) or not branch_traces
             or not isinstance(outcomes, Mapping) or outcomes.keys() != branch_traces.keys()
-            or not set(branch_traces).issubset(CONTINUATION_BANK)):
+            or not set(branch_traces).issubset(CONTINUATION_BANK_V3)):
         raise ValueError("expected one trace and outcome per requested continuation policy")
     prefixes = {policy: verify_common_prefix(anchor_trace, branch_traces[policy], anchor_tick)
-                for policy in CONTINUATION_BANK if policy in branch_traces}
+                for policy in CONTINUATION_BANK_V3 if policy in branch_traces}
     records = []
     for policy, digest in prefixes.items():
         outcome = outcomes[policy]
@@ -247,10 +328,13 @@ class ContinuationWorld:
     regime: str = "E"
     library_version: str = "v2"
     current_loss: Optional[float] = None
+    scope: Optional[DevelopmentScope] = None
 
     def __post_init__(self):
         _check_anchor(self.anchor_tick)
-        _require_discover(self.partition, self.regime)
+        _require_discover(self.partition, self.scope, regimes=(self.regime,))
+        if self.scope is not None:
+            self.scope.assert_family_allowed(self.root_id)
         if self.current_loss is not None and (type(self.current_loss) not in (int, float)
                                               or not isfinite(self.current_loss)):
             raise ValueError("expected finite current_loss")
@@ -280,9 +364,11 @@ class ContinuationWorld:
 
     @property
     def outcome_digest(self):
-        """Bind each action to its measured outcome, anchor and Discover attribution."""
+        """Bind each action to its measured outcome, anchor and experiment."""
         data = dict(partition=self.partition, regime=self.regime, library_version=self.library_version,
                     current_loss=self.current_loss, records={p: asdict(r) for p, r in self.records.items()})
+        if self.scope is not None:
+            data["scope"] = asdict(self.scope)
         return sha256(encode_msg(data).encode("utf-8")).hexdigest()
 
     @property
@@ -315,7 +401,7 @@ class ContinuationWorld:
         return RevisionWorld(**fields, features=features, twin_id=twin_id,
                              target_loss=self.current_loss, partition=self.partition,
                              regime=self.regime, library_version=self.library_version,
-                             outcome_digest=self.outcome_digest)
+                             outcome_digest=self.outcome_digest, scope=self.scope)
 
 
 def build_conflict_worlds_from_continuations(
@@ -348,13 +434,20 @@ def build_conflict_worlds_from_continuations(
         features = dict(group_features[world_id])
         if "regimes" in features:
             raise ValueError("expected a single regime per continuation world")
-        _require_discover(features.get("partition", "discover"), features.get("regime", "E"))
+        scope = features.get("scope")
+        _require_discover(features.get("partition", "discover"), scope, regimes=(features.get("regime", "E"),))
+        if scope is not None:
+            for record in bank.values():
+                scope.assert_family_allowed(record.root_id)
+            for key in ("family_uid", "family_id", "root_id"):
+                if key in features:
+                    scope.assert_family_allowed(features.pop(key))
         if "target_loss" in features:
             target = features.pop("target_loss")
             current = features.setdefault("current_loss", target)
             if type(current) is not type(target) or current != target:
                 raise ValueError("inconsistent target_loss and current_loss")
-        metadata = {k: features.pop(k) for k in ("partition", "regime", "library_version", "current_loss")
+        metadata = {k: features.pop(k) for k in ("partition", "regime", "library_version", "current_loss", "scope")
                     if k in features}
         key = features.pop("group_key", None)
         if key is None or isinstance(key, str) and not _name(key):

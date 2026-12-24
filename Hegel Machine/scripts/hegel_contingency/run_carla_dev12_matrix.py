@@ -17,10 +17,11 @@ arm-batch/1 document with label, arm and out_jsonl per entry. For CPU runs,
 run --export-corridor-triggers-cache PATH on GPU --in-jsonl shards, then use
 --no-rendering-rollout --corridor-triggers-cache PATH --require-cached-triggers.
 
---continuation-request-json and --continuation-out-jsonl replay a Discover
+--continuation-request-json and --continuation-out-jsonl replay a developmental
 anchor under the same --tree-json and worker settings. Supply one object or
 {"requests":[...]} with root_id (manifest scenario ID), regime, timing,
 anchor_tick and anchor_trace_decisions (raw decisions including the anchor).
+DEV-Criticality requests must also carry the matching partition and scope.
 Optional policies default to the entire selected library. Each output row
 includes the verified record, raw branch trace and post-drain measurements.
 """
@@ -64,6 +65,7 @@ from hegel_contingency.ipc_protocol import (
 
 # The evaluator cannot import the Python 3.10 trigger implementation.
 WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
+ANCHOR_VERSIONS = ("legacy", "entry_v0", "causal_opportunity_v1", "causal_stopping_v1")
 
 
 class _WaitModeAction(argparse.Action):
@@ -188,7 +190,8 @@ def _unsupported_request(receipt):
     return True
 
 
-def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None, wait_mode=None):
+def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None, wait_mode=None,
+           causal_config=None):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
@@ -196,6 +199,13 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
 
     if not decisions:
         raise ValueError("empty episode")
+    # Legacy full_wait offers omit some stopping diagnostics. Recompute them
+    # from the incumbent and actual feedback, including all earlier opportunities.
+    replay = None
+    if causal_config is not None:
+        replay = _tree_worker()
+        replay.handle(dict(cmd="reset", mode="contingency", episode_id="causal_stopping_v1",
+                           config=causal_config))
     trace, seen, last_ns = [], set(), -1
     authority = None
     for tick in decisions:
@@ -253,6 +263,12 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
                                                    memory_after=final["controller_memory_digest"]))
         except AssertionError as exc:
             raise ValueError("worker trace disagrees with logged decision") from exc
+        if replay is not None:
+            replay.handle(step)
+            expected = replay.handle(dict(cmd="feedback", applied=final["u_applied"]))
+            for key in ("library_complete", "j_imm_full", "w_wait_full", "leaf_support_state", "trace_digest"):
+                if key not in final or type(final[key]) is not type(expected[key]) or final[key] != expected[key]:
+                    raise ValueError("causal_stopping_v1 replay mismatch for %s at tick %d" % (key, len(trace)))
         trace.append(TickReceipt(Observation(last_ns, packets), receipt,
                                  final["controller_memory_digest"]))
     return trace
@@ -376,6 +392,8 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
     parity = dict(ticks=0, parity_checked=0, false_safe=0, false_unsafe=0, parity_unresolved=0)
     for path in paths:
         for row in (iter_rows or iter_jsonl)(path):
+            if "probe" in row or "probe" in row.get("root", {}):
+                raise ValueError("developmental probe rows cannot enter matrix aggregation")
             if on_row is not None:
                 on_row(row)
             root, regime, timing, arm = str(row["root_id"]), row["regime"], row["timing"], row["arm"]
@@ -1042,11 +1060,6 @@ def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_
     return roots
 
 
-def _continuation_vocabulary(version):
-    # V3 refines the lattice while retaining every V2 leaf action.
-    return "v2" if version == "v3" else version
-
-
 class _TreeRouter:
     """Worker-side routing only. Leave trigger, actuator and ownership checks intact."""
 
@@ -1065,7 +1078,7 @@ class _TreeRouter:
                 raise ValueError("invalid continuation anchor")
             if continuation_leaf_path is not None and continuation_leaf_path not in executor.tree.compiled.leaf_paths:
                 raise ValueError("unknown continuation leaf")
-            action = bank.continuation_action(policy, _continuation_vocabulary(executor.library_version))
+            action = bank.continuation_action(policy, executor.library_version)
             self.branch = tree_compile.compile_tree(
                 dict(schema="hegel-tree/1", root=dict(leaf=action)), library_version=executor.library_version)
         if support is not None:
@@ -1169,7 +1182,32 @@ def _serve_tree_worker():
             return
 
 
+CROSSED_PROBE = "crossed_speed_delay_v1"
+PROBE_SPEEDS = (13., 15., 16.)
+PROBE_DELAYS = (0., .15, .30)
+
+
+def _probe_profile(hold, speed, delay):
+    """Only the development probe may decouple ego speed and front delivery."""
+    if (hold not in criticality.STRATA or type(speed) not in (int, float)
+            or type(delay) not in (int, float) or speed not in PROBE_SPEEDS or delay not in PROBE_DELAYS):
+        raise ValueError("invalid crossed probe profile")
+    profile = criticality.validate_criticality_profile(criticality.STRATA[hold], hold)
+    # The ordinary cut-in script caps acceleration at the stratum's ego speed.
+    profile.update(label=CROSSED_PROBE, cut_in_speed_mps=profile["ego_speed_mps"],
+                   ego_speed_mps=float(speed), obs_delay_s=float(delay))
+    return profile
+
+
 def _root_physics(root):
+    if "probe" in root:
+        profile = root.get("criticality_profile", {})
+        if (root["probe"] != CROSSED_PROBE or root.get("partition") != "dev_criticality"
+                or root.get("prehistory_s") != criticality.PREHISTORY_S
+                or encode_msg(profile) != encode_msg(_probe_profile(
+                    root.get("hold_actor_speeds_from"), profile.get("ego_speed_mps"), profile.get("obs_delay_s")))):
+            raise ValueError("invalid crossed probe root")
+        return dict(profile, is_criticality=True)
     if "criticality_profile" not in root:
         return dict(ego_speed_mps=fixtures.F08_EGO_SPEED, rear_speed_mps=fixtures.F08_REAR_SPEED,
                     obs_delay_s=0., ped_speed_mps=2.4, cross_speed_mps=6., lead_speed_mps=13.,
@@ -1369,8 +1407,12 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
     # Keep the van at the original reference station even with a partial last 5 m.
     phys = _root_physics(root)
     if phys["is_criticality"]:
-        run.update(criticality_stratum=root["criticality_stratum"],
-                   criticality_profile=dict(root["criticality_profile"]))
+        if "probe" in root:
+            run.update(probe=root["probe"], partition=root["partition"],
+                       hold_actor_speeds_from=root["hold_actor_speeds_from"])
+        else:
+            run["criticality_stratum"] = root["criticality_stratum"]
+        run["criticality_profile"] = dict(root["criticality_profile"])
     run["reference_m"] = 5. * extension_points
     run["start_m"] = run["reference_m"] - phys["ego_speed_mps"] * run.get("prehistory_s", 0.)
     fixtures.check(run["start_m"] >= 0., "insufficient upstream prehistory geometry")
@@ -1606,7 +1648,8 @@ def _hazard(e, mechanism, actor, elapsed, phys=None):
                                        e.path[lane_index].transform.rotation.yaw)
             steering = (math.atan2(-y, 4.) - math.radians(yaw)) / .65
             e.scripted.append((actor, e.api.VehicleControl(steer=max(-1., min(1., steering)))))
-            return [(actor, min(phys["ego_speed_mps"], 4. + max(0., elapsed - 1.8) * 3.))]
+            cap = phys.get("cut_in_speed_mps", phys["ego_speed_mps"])
+            return [(actor, min(cap, 4. + max(0., elapsed - 1.8) * 3.))]
         else:
             e.scripted.append((actor, e.api.VehicleControl()))
             return [(actor, phys["cross_speed_mps"] if e.sign * y > -3.5 else 0.)]
@@ -1965,24 +2008,48 @@ def _freeze_b0_t0(t0_ref, row):
             raise ValueError("conflicting B0 t=0 observations for %r" % (key,))
 
 
-def _load_t0_reference(path, *, expected_roots=None):
+def _reference_paths(value):
+    if value is None:
+        return ()
+    return value if isinstance(value, (list, tuple)) else (value,)
+
+
+def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False):
     """Freeze only the initial observation of each completed B0 episode."""
+    sealed = ("selection", "unopened_confirmation", "replication_sealed")
     t0_ref = {}
-    for row in iter_jsonl(path):
-        if expected_roots is not None and (row.get("root") != expected_roots.get(row["root_id"])
-                                           or row.get("regime") == "T"):
-            raise ValueError("t=0 reference outside criticality partition")
-        if row.get("status") == "PASS" and row.get("arm") == "B0":
-            _freeze_b0_t0(t0_ref, row)
+    for shard in _reference_paths(path):
+        for row in iter_jsonl(shard):
+            root = row.get("root")
+            if (row.get("regime") == "T" or row.get("partition") in sealed
+                    or isinstance(root, dict) and root.get("partition") in sealed):
+                raise ValueError("SEALED_WITNESS_VIOLATION: t=0 reference outside development partition")
+            if expected_roots is not None:
+                rid = row.get("root_id")
+                expected = expected_roots.get(rid) if type(rid) is int else None
+                # Standalone B5 retries predate full root receipts. Never use
+                # these observation-only records for tree training.
+                bare = (legacy_b5 and row.get("arm") == "B0" and "partition" not in row
+                        and "source_manifest_digest" not in row.get("run", {}))
+                root = row.get("root", expected if bare else None)
+                if (expected is None or root != expected
+                        or row.get("family_uid", expected.get("family_uid")) != expected.get("family_uid")
+                        or row.get("partition", expected.get("partition")) != expected.get("partition")):
+                    raise ValueError("SEALED_WITNESS_VIOLATION: t=0 reference outside development partition")
+            if row.get("status") == "PASS" and row.get("arm") == "B0":
+                _freeze_b0_t0(t0_ref, row)
     return t0_ref
 
 
-def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None):
+def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
+               probe=None):
     done, roots = set(), {}
     if path.exists() and path.stat().st_size:
         if not resume:
             raise FileExistsError("use --resume to continue an existing shard")
         for row in iter_jsonl(path):
+            if row.get("probe") != probe or row.get("root", {}).get("probe") != probe:
+                raise ValueError("probe and official shards cannot be resumed together")
             if row["status"] != "PASS":
                 continue
             root_id, arm = row["root_id"], row["arm"]
@@ -2119,15 +2186,25 @@ def _write_telemetry(directory, manifest, row, baseline, worker_python):
     episode_path, decision_path, outcome_path = (directory / name for name in SIDECARS)
     outcome = telemetry.build_outcome_sidecar(
         manifest, row, base_motion=baseline["motion"] if baseline else None)
+    tags = {"probe": row["probe"]} if "probe" in row else {}
     # Publish the attempt and every raw contact even if a diagnostic fails.
     for path, record in ((episode_path, manifest), (outcome_path, outcome)):
         assert_no_forbidden_eval_path(path)
         with path.open("a", encoding="utf-8") as stream:
-            stream.write(encode_msg(record))
+            stream.write(encode_msg(dict(record, **tags)))
     assert_no_forbidden_eval_path(decision_path)
     with decision_path.open("a", encoding="utf-8") as stream:
         for record in _decision_records(manifest, row["run"], baseline, worker_python):
-            stream.write(encode_msg(record))
+            stream.write(encode_msg(dict(record, **tags)))
+
+
+def _require_training_design(args):
+    if any(r.strip() == "T" for r in (getattr(args, "regimes", None) or "").split(",")):
+        raise ValueError("SEALED_WITNESS_VIOLATION: T cannot supply training evidence")
+    if (args.partition != "discover" and not (
+            args.partition == "dev_criticality" and getattr(args, "manifest_criticality_v1", None))):
+        raise ValueError("SEALED_WITNESS_VIOLATION: discover_prior_probe is forbidden outside discover partition "
+                         "or explicitly scoped dev_criticality")
 
 
 def _policy_config(args, arm):
@@ -2176,8 +2253,7 @@ def _policy_config(args, arm):
         if getattr(args, "allow_learned_residual", False):
             config["allow_learned_residual"] = True
         if getattr(args, "discover_prior_probe", False):
-            if args.partition != "discover":
-                raise ValueError("discover_prior_probe is forbidden outside discover partition")
+            _require_training_design(args)
             config["discover_prior_probe"] = True
         if getattr(args, "leaf_support_json", None):
             config["leaf_support_path"] = str(args.leaf_support_json.resolve(strict=True))
@@ -2308,18 +2384,48 @@ def _continuation_telemetry(branch, anchor, target, outcome, policy=None):
                 recovery_completed=recovered, outcome=outcome, **execution)
 
 
-def _verify_incumbent(trace, settings, worker_python):
+ANCHOR_DIMENSIONS = ("overlap_bp", "edge_proximity_bp")
+
+
+def _entry_anchors(decisions):
+    """Use the unmodified prefix including the decision at first divergence."""
+    for i, tick in enumerate(decisions):
+        r = tick["receipt"]
+        if (r["history_ready"] is True and r["route_status"] in ("PASS", "REQUEST")
+                and r.get("bound") is True and r.get("trigger_reason") != "unbound_locus"
+                and all(k in r["snapshot"] for k in ANCHOR_DIMENSIONS)
+                and r.get("j_base") is not None and not r.get("emergency_active")
+                and (i == 0 or decisions[i - 1]["receipt"]["phase"] == "BASE")):
+            yield i, r
+        if any(k in r and _control_diverged(r[k], r["u_base"]) for k in ("u_selected", "u_applied")):
+            break
+
+
+def choose_anchor_causal(decisions):
+    """Stop at the first supported full-bank opportunity or approach."""
+    for i, r in _entry_anchors(decisions):
+        if r.get("leaf_support_state") != "ACTIVE" or r.get("library_complete") is not True:
+            continue
+        immediate, wait = r.get("j_imm_full"), r.get("w_wait_full")
+        if ((immediate is not None and wait is not None and immediate > wait + 1e-9)
+                or r["snapshot"].get("overlap_bp", 10001) <= 6000):
+            return i
+    return None
+
+
+def _verify_incumbent(trace, settings, worker_python, *, causal_config=None):
     if any(d["receipt"].get("continuation_policy") is not None
            or d["receipt"].get("support_digest") != settings.get("leaf_support_sha256")
            or d["receipt"].get("discover_prior_probe") != settings.get("discover_prior_probe", False)
            or d["observation"]["decision_ns"] != i * 50000000 for i, d in enumerate(trace)):
         raise ValueError("anchor is not an incumbent tree trace")
-    _verify_worker_trace(trace, settings, worker_python)
+    _verify_worker_trace(trace, settings, worker_python, causal_config=causal_config)
 
 
-def _verify_worker_trace(trace, settings, worker_python):
+def _verify_worker_trace(trace, settings, worker_python, *, causal_config=None):
     request = dict(decisions=trace, arm="HEGEL_TREE", prior_sha256=settings.get("prior_sha256"),
-                   tree_sha256=settings["tree_sha256"], wait_mode=settings.get("wait_mode", "full_wait"))
+                   tree_sha256=settings["tree_sha256"], wait_mode=settings.get("wait_mode", "full_wait"),
+                   causal_config=causal_config)
     if sys.version_info >= (3, 10):
         _trace(**request)
     else:
@@ -2328,22 +2434,42 @@ def _verify_worker_trace(trace, settings, worker_python):
 
 
 def _run_continuations(args):
+    _require_training_design(args)
     data = decode_msg(args.continuation_request_json.read_bytes())
     requests = data.get("requests", [data])
-    regimes = _csv(args.regimes, ("E", "N", "R", "E_R"))
-    if (args.partition != "discover" or data.get("partition", "discover") != "discover"
+    regimes = _csv(args.regimes, bank.DISCOVER_REGIMES)
+    if (data.get("partition", args.partition) != args.partition or "regimes" in data or "probe" in data
             or "regime" in data and data["regime"] not in regimes
             or not isinstance(requests, list) or not requests
-            or any(not isinstance(r, dict) or r.get("partition", "discover") != "discover"
+            or any(not isinstance(r, dict) or r.get("partition", "discover") != args.partition
+                   or "regimes" in r or "probe" in r
                    or r.get("regime") not in regimes or r.get("timing") not in ("exogenous", "native")
                    for r in requests)):
-        raise ValueError("continuations require Discover E/N/R/E_R anchors")
-    if not args.manifest_v2 or not args.manifest_v2.is_file() or not args.tree_json:
-        raise ValueError("continuations require a sealed --manifest-v2 and incumbent --tree-json")
-    manifest = _v2_manifest(args, None)
-    partition = _partition_roots(manifest, "discover")
+        raise ValueError("SEALED_WITNESS_VIOLATION: expected developmental E/N/R/E_R anchors")
+    raw_scope = data.get("scope", requests[0].get("scope"))
+    scope = bank.DevelopmentScope.from_dict(raw_scope) if raw_scope is not None else None
+    if args.anchor_version is None:
+        args.anchor_version = data.get("anchor_version", requests[0].get("anchor_version"))
+    if (args.anchor_version is not None and args.anchor_version not in ANCHOR_VERSIONS
+            or data.get("anchor_version", args.anchor_version) != args.anchor_version):
+        raise ValueError("inconsistent continuation anchor_version")
+    for request in requests:
+        bank._require_discover(args.partition, scope, regimes=(request["regime"],))
+        if (request.get("scope") != raw_scope or scope and scope.timing != request["timing"]
+                or request.get("anchor_version", args.anchor_version) != args.anchor_version):
+            raise ValueError("SEALED_WITNESS_VIOLATION: inconsistent continuation scope")
+    critical = args.partition == "dev_criticality"
+    path = args.manifest_criticality_v1 if critical else args.manifest_v2
+    if not path or not path.is_file() or not args.tree_json:
+        raise ValueError("continuations require a sealed developmental manifest and incumbent --tree-json")
+    manifest = (criticality.load_manifest_criticality_v1(path, official_xmls=args.official_xmls)
+                if critical else _v2_manifest(args, None))
+    partition = _partition_roots(manifest, args.partition)
     roots = {partition[i]["root_id"]: partition[i]
              for i in parse_roots(args.roots or ":", len(partition))}
+    if scope and (scope.manifest_schema != manifest["schema"] or scope.manifest_sha256 != manifest["sha256"]
+                  or scope.eligible_family_digest != bank.eligible_family_digest(roots.values())):
+        raise ValueError("SEALED_WITNESS_VIOLATION: continuation scope differs from manifest or families")
     # Inherit omitted options from the incumbent. Every tick is checked
     # against the resulting wait rule during native trace verification.
     versions, wait_modes = set(), set()
@@ -2371,7 +2497,7 @@ def _run_continuations(args):
     _verify_prior_digest(args, {"HEGEL_TREE": seal})
     settings = seal["settings"]
     version = config["library_version"]
-    policies = bank.continuation_policies(_continuation_vocabulary(version))
+    policies = bank.continuation_policies(version)
     jobs = {}
     for request in requests:
         rid, tick = request["root_id"], request["anchor_tick"]
@@ -2384,8 +2510,14 @@ def _run_continuations(args):
                 or request.get("tree_sha256", settings["tree_sha256"]) != settings["tree_sha256"]
                 or not isinstance(selected, list) or not selected or any(p not in policies for p in selected)
                 or len(set(selected)) != len(selected)):
-            raise ValueError("invalid Discover anchor, incumbent or continuation bank")
-        _verify_incumbent(trace[:tick + 1], settings, args.worker_python)
+            raise ValueError("invalid developmental anchor, incumbent or continuation bank")
+        if scope is not None:
+            scope.assert_family_allowed(roots[rid]["family_uid"])
+        prefix = trace[:tick + 1]
+        causal = args.anchor_version == "causal_stopping_v1"
+        _verify_incumbent(prefix, settings, args.worker_python, causal_config=config if causal else None)
+        if causal and choose_anchor_causal(prefix) != tick:
+            raise ValueError("anchor_tick disagrees with causal_stopping_v1")
         target = trace[tick]["receipt"]["node_path"]
         if request.get("continuation_leaf_path", target) != target:
             raise ValueError("continuation target disagrees with anchor")
@@ -2444,13 +2576,17 @@ def _run_continuations(args):
                 record, = bank.build_verified_continuation_records(
                     trace, {policy: branch}, world_id=world_id, root_id=root["family_uid"],
                     anchor_tick=tick, outcomes={policy: outcome})
-                row = dict(asdict(record), branch_trace=branch, partition="discover", regime=regime,
+                row = dict(asdict(record), branch_trace=branch, partition=args.partition, regime=regime,
                            timing=timing, scenario_id=root["root_id"], library_version=version,
                            source_manifest_digest=manifest["sha256"], tree_sha256=run["tree_sha256"],
                            safe=safe, metrics=metrics, collisions=run["collisions"], actors=run["actors"],
                            versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort,
                            physx_t0_retries=run["physx_t0_retries"],
                            **_continuation_telemetry(branch, tick, target, outcome, policy))
+                if scope is not None:
+                    row["scope"] = asdict(scope)
+                if args.anchor_version:
+                    row["anchor_version"] = args.anchor_version
                 if discarded_attempts:
                     row["discarded_retry_attempts"] = discarded_attempts
                 _append_jsonl_row(stream, row, output.suffix == ".gz")
@@ -2460,7 +2596,7 @@ def _input_paths(args):
     return [p.resolve() for p in (*args.official_xmls, args.manifest_criticality_v1,
                                   args.prior_model_json, args.tree_json, args.leaf_support_json,
                                   args.continuation_request_json, args.arm_batch_json,
-                                  args.corridor_triggers_cache, args.t0_reference_jsonl,
+                                  args.corridor_triggers_cache, *_reference_paths(args.t0_reference_jsonl),
                                   *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
 
 
@@ -2506,8 +2642,8 @@ def _load_arm_batch(args):
             entry.wait_mode_explicit = True
         if row.get("lane_verifier_version") is not None:
             entry.lane_verifier_version_explicit = True
-        if entry.discover_prior_probe and entry.partition != "discover":
-            raise ValueError("discover_prior_probe is forbidden outside discover partition")
+        if entry.discover_prior_probe:
+            _require_training_design(entry)
         inputs.update(p.resolve() for p in (entry.tree_json, entry.leaf_support_json, entry.prior_model_json) if p)
         outputs.append(entry.out_jsonl.resolve())
         if entry.telemetry_dir:
@@ -2539,20 +2675,29 @@ def _collect_matrix(args, shards, *, batch=False):
     timings = _csv(args.timing_twins, ("exogenous", "native"))
     baselines = {} if any(entry.telemetry_dir for entry, _ in shards) else None
     critical_path = getattr(args, "manifest_criticality_v1", None)
-    critical_roots = None
+    probe_builder = getattr(args, "probe_builder", None)
+    partition = None
     if critical_path:
         criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
-        manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls)
-        critical_roots = {r["root_id"]: r for r in _partition_roots(manifest, args.partition)}
-    t0_ref = (_load_t0_reference(args.t0_reference_jsonl, expected_roots=critical_roots)
-              if args.t0_reference_jsonl else {})
+        manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls or None)
+        partition = (probe_builder(manifest) if probe_builder else _partition_roots(manifest, args.partition))
+    elif args.t0_reference_jsonl and args.manifest_v2 and args.partition == "discover":
+        manifest = _v2_manifest(args, None)
+        partition = _partition_roots(manifest, args.partition)
+    t0_ref = {}
+    if args.t0_reference_jsonl:
+        expected = None if partition is None else {r["root_id"]: r for r in partition}
+        t0_ref = _load_t0_reference(
+            args.t0_reference_jsonl, expected_roots=expected,
+            legacy_b5=not critical_path and not batch and not args.discover_prior_probe and shards[0][1] == ["B5"])
     plans, old_roots = [], {}
     for index, (entry, arms) in enumerate(shards):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
         seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
         _verify_prior_digest(entry, seals)
         done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
-                                    cohort=args.follower_cohort, t0_ref=t0_ref)
+                                    cohort=args.follower_cohort, t0_ref=t0_ref,
+                                    probe=CROSSED_PROBE if probe_builder else None)
         if batch and any(key[3] not in seals for key in done):
             raise ValueError("unexpected arm in batch shard")
         for i, root in previous.items():
@@ -2568,14 +2713,16 @@ def _collect_matrix(args, shards, *, batch=False):
             return
     carla, client, versions = _connect(args)
     if crossed:
-        if not critical_path:
+        if partition is None:
             manifest = _v2_manifest(args, client)
-        source_manifest_digest = manifest["sha256"]
-        partition = _partition_roots(manifest, args.partition)
+            partition = _partition_roots(manifest, args.partition)
         if not partition:
             raise ValueError("empty DEV partition: " + args.partition)
+        source_manifest_digest = partition[0]["source_manifest_digest"] if probe_builder else manifest["sha256"]
         roots = {r["root_id"]: r for r in partition}
-        indices = [partition[i]["root_id"] for i in parse_roots(args.roots or ":", len(partition))]
+        # The probe expands the requested corridors into all crossed scenarios.
+        indices = list(roots) if probe_builder else [
+            partition[i]["root_id"] for i in parse_roots(args.roots or ":", len(partition))]
     else:
         roots = discover_firewalled_dev12_roots(client, args.official_xmls, args.towns,
                                                 xodr_root=args.xodr_root, roots_cache=args.roots_cache)
@@ -2616,6 +2763,8 @@ def _collect_matrix(args, shards, *, batch=False):
             discarded_attempts = []
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
                        root=root, run=run, seal=plan.seal, safe=False, status="FAIL")
+            if probe_builder:
+                row["probe"] = CROSSED_PROBE
             try:
                 if current_town != root["town"]:
                     current_town = root["town"]
@@ -2665,8 +2814,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 print(name, row["status"], "safe=%s" % row["safe"], flush=True)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def _matrix_parser(*, description=__doc__, probe=False):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=20000)
     parser.add_argument("--tm-port", type=int, default=8000)
@@ -2676,28 +2825,42 @@ def main(argv=None):
     parser.add_argument("--corridor-triggers-cache", type=Path, help="sealed GPU depth proofs")
     parser.add_argument("--require-cached-triggers", action="store_true",
                         help="fail before any depth camera check on a cache miss")
-    parser.add_argument("--export-corridor-triggers-cache", type=Path, metavar="OUT_JSON",
-                        help="export depth proofs offline from --in-jsonl shards")
     parser.add_argument("--arm-batch-json", type=Path, help="run arm-batch/1 entries grouped by town")
     parser.add_argument("--official-xmls", nargs="+", type=Path,
-                        default=[Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
-    parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
-    parser.add_argument("--roots-cache", type=Path, help="read or atomically create the sealed DEV12 JSON")
-    parser.add_argument("--manifest-v2", type=Path, help="read or create a sealed crossed dev-roots/2 design")
-    parser.add_argument("--manifest-criticality-v1", type=Path, help="read a sealed dev-criticality/1 design")
-    parser.add_argument("--allow-sealed-replication", action="store_true")
-    parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
-                        help="prior smoke shards to pin in discover when creating --manifest-v2")
-    parser.add_argument("--partition", choices=dev2.PARTITIONS[:3] + criticality.PARTITIONS,
-                        default="discover")
-    parser.add_argument("--prehistory-s", type=float, default=0.,
-                        help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
+                        default=[] if probe else [Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
+    parser.add_argument("--manifest-criticality-v1", type=Path, required=probe,
+                        help="read a sealed dev-criticality/1 design")
+    if probe:
+        parser.add_argument("--partition", choices=("dev_criticality",), default="dev_criticality")
+        parser.set_defaults(xodr_root=None, roots_cache=None, manifest_v2=None, smoke_jsonl=[],
+                            prehistory_s=criticality.PREHISTORY_S, allow_sealed_replication=False,
+                            export_corridor_triggers_cache=None, discover_prior_probe=False,
+                            continuation_request_json=None, continuation_out_jsonl=None,
+                            summary_json=None, aggregate_only=False, in_jsonl=None)
+    else:
+        parser.add_argument("--export-corridor-triggers-cache", type=Path, metavar="OUT_JSON",
+                            help="export depth proofs offline from --in-jsonl shards")
+        parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
+        parser.add_argument("--roots-cache", type=Path, help="read or atomically create the sealed DEV12 JSON")
+        parser.add_argument("--manifest-v2", type=Path, help="read or create a sealed crossed dev-roots/2 design")
+        parser.add_argument("--allow-sealed-replication", action="store_true")
+        parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
+                            help="prior smoke shards to pin in discover when creating --manifest-v2")
+        parser.add_argument("--partition", choices=dev2.PARTITIONS[:3] + criticality.PARTITIONS,
+                            default="discover")
+        parser.add_argument("--prehistory-s", type=float, default=0.,
+                            help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
+        parser.add_argument("--discover-prior-probe", action="store_true")
+        parser.add_argument("--continuation-request-json", type=Path)
+        parser.add_argument("--continuation-out-jsonl", type=Path)
+        parser.add_argument("--anchor-version", choices=ANCHOR_VERSIONS,
+                            help="bind continuation rows to the online loop's anchor rule")
+        parser.add_argument("--summary-json", type=Path)
+        parser.add_argument("--aggregate-only", action="store_true")
+        parser.add_argument("--in-jsonl", nargs="+", type=Path)
     parser.add_argument("--follower-cohort", choices=FOLLOWER_COHORTS, default="irreversible_legacy")
     parser.add_argument("--tree-json", type=Path)
     parser.add_argument("--leaf-support-json", type=Path)
-    parser.add_argument("--discover-prior-probe", action="store_true")
-    parser.add_argument("--continuation-request-json", type=Path)
-    parser.add_argument("--continuation-out-jsonl", type=Path)
     parser.add_argument("--library-version", choices=("v1", "v2", "v3"),
                         help="pin the action library (default: inherit tree tag, otherwise v1)")
     parser.add_argument("--include-lane-geometry", action="store_true",
@@ -2716,11 +2879,12 @@ def main(argv=None):
     parser.add_argument("--clean-projection", action="store_true")
     parser.add_argument("--action-consistent", action="store_true")
     parser.add_argument("--telemetry-dir", type=Path)
-    parser.add_argument("--t0-reference-jsonl", type=Path, default=None,
-                        help="match initial observations from a frozen B0 matrix shard")
+    parser.add_argument("--t0-reference-jsonl", type=Path, action="append",
+                        help="match initial observations from a frozen B0 shard (repeat for multiple shards)")
     parser.add_argument("--towns", default=",".join(TOWNS), help="comma-separated discovery towns")
     parser.add_argument("--arms", default=DEFAULT_ARMS)
-    parser.add_argument("--roots", help="indices in the requested partition (all by default)")
+    parser.add_argument("--roots", help=("development corridor indices (all mechanisms)" if probe
+                                         else "indices in the requested partition (all by default)"))
     parser.add_argument("--regimes")
     parser.add_argument("--timing-twins", nargs="?", const="exogenous,native")
     parser.add_argument("--prior-model-json", type=Path)
@@ -2729,11 +2893,16 @@ def main(argv=None):
     parser.add_argument("--require-prior-digest", metavar="SHA256",
                         help="require this SHA-256 digest of --prior-model-json before any rollout")
     parser.add_argument("--out-jsonl", type=Path)
-    parser.add_argument("--summary-json", type=Path)
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--aggregate-only", action="store_true")
-    parser.add_argument("--in-jsonl", nargs="+", type=Path)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None):
+    parser = _matrix_parser()
+    return _run_cli(parser, parser.parse_args(argv))
+
+
+def _run_cli(parser, args):
     args.lane_verifier_version_explicit = args.lane_verifier_version is not None
     if not args.lane_verifier_version_explicit:
         args.lane_verifier_version = "legacy"
@@ -2761,11 +2930,10 @@ def main(argv=None):
     if args.timing_twins is None and not args.aggregate_only:
         args.timing_twins = "exogenous"
     if args.regimes is None:
-        args.regimes = "E,N,R,E_R" if continuation or args.manifest_criticality_v1 else DEFAULT_REGIMES
-    if args.discover_prior_probe and args.partition != "discover":
-        raise ValueError("discover_prior_probe is forbidden outside discover partition")
-    if continuation and args.partition != "discover":
-        raise ValueError("continuations are forbidden outside discover partition")
+        training = continuation or args.discover_prior_probe or args.manifest_criticality_v1
+        args.regimes = "E,N,R,E_R" if training else DEFAULT_REGIMES
+    if args.discover_prior_probe or continuation:
+        _require_training_design(args)
     args.towns = tuple(t.strip() for t in args.towns.split(","))
     for path in args.official_xmls:
         assert_official_xml_path(path)
@@ -2775,7 +2943,7 @@ def main(argv=None):
                  args.tree_json, args.manifest_v2, args.manifest_criticality_v1, args.telemetry_dir,
                  args.arm_batch_json, args.corridor_triggers_cache, args.export_corridor_triggers_cache,
                  *sidecars, *args.smoke_jsonl,
-                 args.t0_reference_jsonl, args.summary_json, *(args.in_jsonl or ())):
+                 *_reference_paths(args.t0_reference_jsonl), args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
     outputs = [p.resolve() for p in (args.roots_cache, args.manifest_v2, args.out_jsonl,

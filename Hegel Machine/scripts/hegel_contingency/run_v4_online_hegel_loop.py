@@ -1,9 +1,9 @@
-"""Run at most three Discover rounds on a sealed, exogenous E/N/R/E_R panel.
+"""Run at most three development rounds on a fixed, exogenous E/N/R/E_R panel.
 
-Use --roots as in run_carla_dev12_matrix.py (indices within Discover). Supply
-one immutable B0/B5 matrix shard, optionally covering a superset of these
-indices. The follower cohort is inherited from that shard. Each new tree gets
-a Discover probe or offline PASS-bank fit and a separate guarded rollout for scoring.
+Use --roots as in run_carla_dev12_matrix.py (indices within the training partition).
+Supply immutable B0/B5 shards, optionally covering a superset of these indices.
+DEV-Criticality requires B0_emg, either combined or separate. Each new tree
+gets a developmental probe or offline PASS-bank fit and a guarded rollout for scoring.
 
 --dry-run-replay [DIR] reads saved matrix JSONL files instead of calling CARLA.
 DIR defaults to the B0/B5 shard's directory. Expected stems are T_0_probe,
@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 import run_carla_dev12_matrix as matrix
-from hegel_contingency import continuation_bank as bank, dev_manifest_v2, tree_guard
+from hegel_contingency import continuation_bank as bank, dev_criticality_v1, dev_manifest_v2, tree_guard
 from hegel_contingency import tree_promotion, tree_proposer, tree_revision, tree_runtime
 from hegel_contingency.contact_adjudication import compare_contact_profiles, extract_contact_profile
 from hegel_contingency.firewall import assert_no_forbidden_eval_path, assert_official_xml_path
@@ -38,7 +38,9 @@ from hegel_contingency.tree_compile import compile_tree
 from hegel_contingency.tree_schema import EMPTY_TREE, parse, tree_digest
 
 REGIMES = bank.DISCOVER_REGIMES
-DIMENSIONS = ("overlap_bp", "edge_proximity_bp")
+DIMENSIONS = matrix.ANCHOR_DIMENSIONS
+_entry_anchors = matrix._entry_anchors
+choose_anchor_causal = matrix.choose_anchor_causal
 ANCHOR_MEASUREMENT_FLOOR = (250.0 ** 2, 250.0 ** 2)
 ARM = "HEGEL_TREE"
 BUDGET_SCHEMA = "logical-and-physical/1"
@@ -46,11 +48,26 @@ BUDGET_SCHEMA = "logical-and-physical/1"
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("init-tree-json", "manifest-v2", "b0-b5-shard", "out-dir"):
+    for name in ("init-tree-json", "out-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
+    designs = parser.add_mutually_exclusive_group(required=True)
+    designs.add_argument("--manifest-v2", type=Path)
+    designs.add_argument("--manifest-criticality-v1", type=Path)
+    parser.add_argument("--partition", choices=("discover", "dev_criticality"), default="discover")
+    refs = parser.add_mutually_exclusive_group(required=True)
+    refs.add_argument("--b0-b5-shard", type=Path, help="B0+B5, optionally with B0_emg")
+    refs.add_argument("--b0-shards", type=Path, nargs="+")
+    parser.add_argument("--b5-shards", type=Path, nargs="+")
+    parser.add_argument("--require-b0-emg", action="store_true")
     parser.add_argument("--official-xmls", type=Path, nargs="+", required=True)
     parser.add_argument("--arm-name", required=True)
-    parser.add_argument("--library-version", choices=("v1", "v2"), default="v2")
+    parser.add_argument("--experiment-id", help="shared experiment name across matched arms")
+    parser.add_argument("--library-version", choices=("v1", "v2", "v3"), default="v2")
+    parser.add_argument("--corridor-triggers-cache", type=Path)
+    parser.add_argument("--require-cached-triggers", action="store_true")
+    parser.add_argument("--no-rendering-rollout", action="store_true")
+    parser.add_argument("--lane-verifier-version", choices=("legacy", "actual_v1"))
+    parser.add_argument("--include-lane-geometry", action="store_true")
     parser.add_argument("--monitor-version", choices=("legacy_v0", "predictive_v1"), default="predictive_v1")
     parser.add_argument("--conditional-recovery", action=argparse.BooleanOptionalAction)
     parser.add_argument("--b0-emg-shard", type=Path)
@@ -59,11 +76,11 @@ def parse_args(argv=None):
                         default="legacy_ellipsoid")
     parser.add_argument("--wait-mode", choices=matrix.WAIT_MODES, default="full_wait",
                         action=matrix._WaitModeAction)
-    parser.add_argument("--anchor-version", choices=("entry_v0", "causal_opportunity_v1"),
-                        default="entry_v0")
+    parser.add_argument("--anchor-version", choices=matrix.ANCHOR_VERSIONS, default="entry_v0")
     parser.add_argument("--proposal-version", choices=("legacy_v0", "safety_constrained_v1"),
                         default="legacy_v0")
-    parser.add_argument("--search-mode", choices=("admitted_only", "staged_search_v1"),
+    parser.add_argument("--search-mode", choices=("admitted_only", "strict_v0", "staged_search_v1",
+                                                  "repair_staged_v1"),
                         default="admitted_only")
     parser.add_argument("--stasis-cache", choices=("none", "verified_stasis_v1"), default="none")
     parser.add_argument("--physical-budget-horizon", type=int,
@@ -77,12 +94,24 @@ def parse_args(argv=None):
     parser.add_argument("--carla-python", default="python3.8")
     parser.add_argument("--worker-python", default=sys.executable)
     parser.add_argument("--roots")
+    parser.add_argument("--exclude-roots", help="pre-rollout root IDs, e.g. 16-19,52-55")
     parser.add_argument("--dry-run-replay", nargs="?", const=True, type=Path)
     args = parser.parse_args(argv)
+    if bool(args.manifest_criticality_v1) != (args.partition == "dev_criticality"):
+        parser.error("--manifest-criticality-v1 and --partition dev_criticality must be used together")
+    if bool(args.b0_shards) != bool(args.b5_shards):
+        parser.error("provide both --b0-shards and --b5-shards, or --b0-b5-shard")
+    args.require_b0_emg |= bool(args.b0_emg_shard) or args.partition == "dev_criticality"
+    if args.require_b0_emg and args.b0_shards and not args.b0_emg_shard:
+        parser.error("separate shards with mandatory B0_emg require --b0-emg-shard")
+    if args.require_cached_triggers and not args.corridor_triggers_cache:
+        parser.error("--require-cached-triggers requires --corridor-triggers-cache")
+    if args.lane_verifier_version is None:
+        args.lane_verifier_version = "actual_v1" if args.library_version == "v3" else "legacy"
     if args.conditional_recovery is None:
         args.conditional_recovery = args.monitor_version == "predictive_v1"
     if args.dry_run_replay is True:
-        args.dry_run_replay = args.b0_b5_shard.parent
+        args.dry_run_replay = (args.b0_b5_shard or args.b0_shards[0]).parent
     if args.dry_run_replay and args.proposer_backend != "deterministic":
         parser.error("replay requires the deterministic proposer")
     if args.physical_budget_horizon is not None and args.physical_budget_horizon <= 0:
@@ -96,6 +125,13 @@ def _digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _reference_digest(args):
+    if args.b0_b5_shard:
+        return _digest(args.b0_b5_shard)
+    return canonical_digest({arm: [_digest(p) for p in paths]
+                             for arm, paths in (("B0", args.b0_shards), ("B5", args.b5_shards))})
 
 
 def _json(value):
@@ -120,20 +156,6 @@ def _write(path, data):
     with path.open("x", encoding="utf-8") as stream:
         json.dump(_json(data), stream, sort_keys=True, allow_nan=False, separators=(",", ":"))
     return path
-
-
-def _entry_anchors(decisions):
-    """Use the unmodified prefix including the decision at first divergence."""
-    for i, tick in enumerate(decisions):
-        r = tick["receipt"]
-        if (r["history_ready"] is True and r["route_status"] in ("PASS", "REQUEST")
-                and r.get("bound") is True and r.get("trigger_reason") != "unbound_locus"
-                and all(k in r["snapshot"] for k in DIMENSIONS)
-                and r.get("j_base") is not None and not r.get("emergency_active")
-                and (i == 0 or decisions[i - 1]["receipt"]["phase"] == "BASE")):
-            yield i, r
-        if any(k in r and matrix._control_diverged(r[k], r["u_base"]) for k in ("u_selected", "u_applied")):
-            break
 
 
 def _sample_rows(row):
@@ -201,22 +223,14 @@ def choose_anchor_v2(decisions):
     return approach
 
 
-def choose_anchor_causal(decisions):
-    """Stop at the first supported full-bank opportunity or approach."""
-    for i, r in _entry_anchors(decisions):
-        if r.get("leaf_support_state") != "ACTIVE" or r.get("library_complete") is not True:
-            continue
-        immediate, wait = r.get("j_imm_full"), r.get("w_wait_full")
-        if ((immediate is not None and wait is not None and immediate > wait + 1e-9)
-                or r["snapshot"].get("overlap_bp", 10001) <= 6000):
-            return i
-    return None
-
-
 def _burden(base, motion, *, v_ref=None):
     """Normalize lost distance by cruise distance and control effort by elapsed time."""
     return matrix.telemetry.compute_legacy_profile_burden(
         base["motion"], motion, v_ref=matrix.fixtures.F08_EGO_SPEED if v_ref is None else v_ref)
+
+
+def _reference_speed(root):
+    return root.get("criticality_profile", {}).get("ego_speed_mps", matrix.fixtures.F08_EGO_SPEED)
 
 
 def _same_contact_semantics(ref_trial, trial):
@@ -231,7 +245,8 @@ def _same_contact_semantics(ref_trial, trial):
             and all(k in left and k in right and left[k] == right[k] for k in fields))
 
 
-def _reconcile_post_emergency_physx_drift(base, ref_trial, trial, b0_coupling, direct, *, regime=None):
+def _reconcile_post_emergency_physx_drift(base, ref_trial, trial, b0_coupling, direct, *,
+                                         regime=None, v_ref=None):
     """Accept late sensor drift only after a shared, independently B0-verified emergency."""
     if direct.coupled_through_divergence is True:
         return direct, None
@@ -258,7 +273,8 @@ def _reconcile_post_emergency_physx_drift(base, ref_trial, trial, b0_coupling, d
             or not _same_contact_semantics(ref_trial, trial)):
         return direct, None
     if regime in ("N", "R") and "motion" in ref_trial and "motion" in trial:
-        delta = abs(_burden(base, ref_trial["motion"]) - _burden(base, trial["motion"]))
+        options = {} if v_ref is None else {"v_ref": v_ref}
+        delta = abs(_burden(base, ref_trial["motion"], **options) - _burden(base, trial["motion"], **options))
         if not isfinite(delta) or delta > 1e-4:
             return direct, None
 
@@ -324,13 +340,16 @@ def _verify_trajectory(root, run, metrics, partition, *, rescue_eligible=False):
 
 
 def _dev_gate(parent, candidate, b0, *, b5, noncontact_failures, support_ok, panel_complete,
-              qualify_t0=False, b0_emg=None):
+              qualify_t0=False, b0_emg=None, require_b0_emg=False, partition="discover", scope=None,
+              require_repair_clocks=False):
     options = dict(b5_rescue_ids=b5, support_ok=support_ok, panel_complete=panel_complete,
-                   b0_emg_outcomes=b0_emg)
+                   b0_emg_outcomes=b0_emg, partition=partition, scope=scope,
+                   require_b0_emg=require_b0_emg or b0_emg is not None or partition == "dev_criticality")
     if qualify_t0:
         entry = tree_promotion.evaluate_t0_qualification(candidate, b0, **options)
     else:
-        entry = tree_promotion.evaluate_dev_promotion(parent, candidate, b0, **options)
+        entry = tree_promotion.evaluate_dev_promotion(
+            parent, candidate, b0, require_repair_clocks=require_repair_clocks, **options)
     # Keep actual outcomes for residuals and parent regressions. Only B0
     # contact rescues contribute to the frozen-reference wins and D_E.
     if entry.vs_b0.wins & noncontact_failures:
@@ -343,14 +362,40 @@ def _dev_gate(parent, candidate, b0, *, b5, noncontact_failures, support_ok, pan
 class DiscoverPanel:
     """The manifest fixes the denominator before any candidate is run."""
 
+    partition = "discover"
+    scope = None
+    lane_verifier_version = "legacy"
+
     def __init__(self, args):
         self.args = args
         self.version = args.library_version
+        self.lane_verifier_version = getattr(args, "lane_verifier_version", "legacy")
         self.out = args.out_dir
-        manifest = dev_manifest_v2.load_manifest_v2(args.manifest_v2, official_xmls=args.official_xmls)
+        self.partition = getattr(args, "partition", "discover")
+        if self.partition == "dev_criticality" and getattr(args, "manifest_criticality_v1", None):
+            manifest = dev_criticality_v1.load_manifest_criticality_v1(
+                args.manifest_criticality_v1, official_xmls=args.official_xmls)
+        elif self.partition == "discover" and not getattr(args, "manifest_criticality_v1", None):
+            manifest = dev_manifest_v2.load_manifest_v2(args.manifest_v2, official_xmls=args.official_xmls)
+        else:
+            raise ValueError("SEALED_WITNESS_VIOLATION: incompatible training manifest and partition")
         self.manifest_digest = manifest["sha256"]
-        available = matrix._partition_roots(manifest, "discover")
+        available = matrix._partition_roots(manifest, self.partition)
         indices = matrix.parse_roots(args.roots or ":", len(available))
+        self.excluded = set()
+        if getattr(args, "exclude_roots", None):
+            self.excluded = set(matrix.parse_roots(args.exclude_roots, max(r["root_id"] for r in available) + 1))
+            if self.excluded - {r["root_id"] for r in available}:
+                raise ValueError("excluded root outside training partition")
+            indices = [i for i in indices if available[i]["root_id"] not in self.excluded]
+            if not indices:
+                raise ValueError("no training roots remain after exclusions")
+        self.root_spec = ",".join(map(str, indices))
+        self.scope = bank.DevelopmentScope.from_roots(
+            (available[i] for i in indices), manifest_schema=manifest["schema"],
+            manifest_sha256=self.manifest_digest, partition=self.partition,
+            experiment_id=getattr(args, "experiment_id", None) or canonical_digest(
+                [self.manifest_digest, sorted(indices)]), timing="exogenous", regime_set=REGIMES)
         self.roots = {str(r["root_id"]): r for r in available}
         self.keys = {(str(available[i]["root_id"]), r, "exogenous") for i in indices for r in REGIMES}
         self.towns = {str(available[i]["root_id"]): available[i]["town"] for i in indices}
@@ -362,8 +407,9 @@ class DiscoverPanel:
         self.support_bank = None
         self.support_bank_sha256 = None
         self.cost = 0
-        self.reference_digest = _digest(args.b0_b5_shard)
-        self.reference = self._load(args.b0_b5_shard, {"B0", "B5"})
+        self.reference_digest = _reference_digest(args)
+        sources = args.b0_b5_shard or (*args.b0_shards, *args.b5_shards)
+        self.reference = self._load(sources, {"B0", "B5"})
         self.b0 = []
         self.b5 = set()
         self.noncontact_failures = set()
@@ -379,9 +425,19 @@ class DiscoverPanel:
                 raise ValueError("uncoupled frozen B5 reference")
             if matrix._paired_outcome(key, pair, "B5").b5_rescued:
                 self.b5.add(_name(key))
-        if getattr(args, "b0_emg_shard", None):
+            pair["B5"].pop("trace", None)
+        if "B0_emg" in next(iter(self.reference.values())):
+            if getattr(args, "b0_emg_shard", None):
+                raise ValueError("duplicate combined and separate B0_emg references")
+            self.emergency_digest = self.reference_digest
+            self.emergency_reference = self.reference
+        elif getattr(args, "b0_emg_shard", None):
             self.emergency_digest = _digest(args.b0_emg_shard)
             self.emergency_reference = self._load(args.b0_emg_shard, {"B0_emg"})
+        elif getattr(args, "require_b0_emg", False) or self.partition == "dev_criticality":
+            raise ValueError("missing_emergency_reference: B0_emg is mandatory for this experiment")
+        if self.emergency_reference is not None:
+            args.require_b0_emg = True
             self.b0_emg = []
             for key, pair in self.emergency_reference.items():
                 base, emergency = self.reference[key]["B0"], pair["B0_emg"]
@@ -415,19 +471,21 @@ class DiscoverPanel:
                                         for k in ("u_selected", "u_applied"))):
                 raise ValueError("shared support requires an intervention-free PASS probe")
         anchors = dict(_entry_anchors(decisions[:stop]))
-        if anchors and config["library_version"] != self.version:
+        if anchors and (config["library_version"] != self.version
+                        or config.get("lane_verifier_version", "legacy") != self.lane_verifier_version):
             # The unrestricted lattice (in particular vop500_bp) depends on the grid.
             # Replay the PASS worker on the bank's own history and applied feedback.
             path = self.out / "support_bank_pass.json"
             assert_no_forbidden_eval_path(path)
-            document = dict(EMPTY_TREE, library_version="v2") if self.version == "v2" else EMPTY_TREE
+            document = dict(EMPTY_TREE, library_version=self.version) if self.version != "v1" else EMPTY_TREE
             if not path.exists():
                 _write(path, document)
             if parse(path.read_bytes()) != document:
                 raise ValueError("shared support replay tree must be PASS")
             worker = matrix._tree_worker()
-            worker.handle(dict(cmd="reset", episode_id="support", mode="contingency",
-                               config=dict(config, tree_json_path=str(path), library_version=self.version)))
+            options = dict(config, tree_json_path=str(path), library_version=self.version)
+            options["lane_verifier_version"] = self.lane_verifier_version
+            worker.handle(dict(cmd="reset", episode_id="support", mode="contingency", config=options))
             for i, tick in enumerate(decisions[:max(anchors) + 1]):
                 worker.handle(tick["observation"])
                 replay = worker.handle(dict(cmd="feedback", applied=tick["receipt"]["u_applied"]))
@@ -441,6 +499,11 @@ class DiscoverPanel:
                 yield str(root["root_id"]), root["family_uid"], r["snapshot"], r["occluder_sign"]
 
     def _load(self, path, arms, *, tree=None, support=None, samples=None, anchors=None, observations=None):
+        combined = arms == {"B0", "B5"} and not isinstance(path, tuple)
+        allowed = arms | {"B0_emg"} if combined else arms
+        paths = path if isinstance(path, tuple) else (path,)
+        if len(set(paths)) != len(paths):
+            raise ValueError("duplicate reference shards")
         compiled = compile_tree(tree, library_version=self.version) if tree else None
         support_sha = support_digest = None
         if support:
@@ -452,23 +515,25 @@ class DiscoverPanel:
             run, root = row["run"], row["root"]
             rid = str(row["root_id"])
             key = rid, row["regime"], row["timing"]
-            if (root.get("partition") != "discover" or row.get("partition", "discover") != "discover"
+            if (root.get("partition") != self.partition or row.get("partition", self.partition) != self.partition
                     or "regimes" in row or row["regime"] not in REGIMES or row["timing"] != "exogenous"
-                    or row["arm"] not in arms or row["status"] != "PASS"
+                    or row["arm"] not in allowed or row["status"] != "PASS"
                     or root != self.roots.get(rid) or row["mechanism"] != root["mechanism"]
                     or run["source_manifest_digest"] != self.manifest_digest
                     or run["seed"] != matrix.fixtures.SEED + int(rid)
                     or run["prehistory_s"] != root["prehistory_s"]):
-                raise ValueError("episode outside sealed Discover panel or failed attempt")
+                raise ValueError("SEALED_WITNESS_VIOLATION: episode outside sealed Discover "
+                                 "or scoped dev_criticality panel or failed attempt")
             if (run["follower_cohort"] not in matrix.FOLLOWER_COHORTS or any(
                     run["versions"].get(k, "").split("-")[0] != "0.9.15" for k in ("client", "server"))):
                 raise ValueError("unknown follower cohort or incompatible CARLA version")
             metrics = row["metrics"]
-            _verify_trajectory(root, run, metrics, "Discover", rescue_eligible=row.get("rescue_eligible"))
+            label = "Discover" if self.partition == "discover" else self.partition
+            _verify_trajectory(root, run, metrics, label, rescue_eligible=row.get("rescue_eligible"))
             if (metrics["script_executed"] is not True or not metrics["follower_tracking_ok"]
                     or not matrix._follower_tracking_ok(row["regime"], run["timeline"], metrics)
                     or row["safe"] != matrix._is_safe(metrics, run["collisions"])):
-                raise ValueError("unverified Discover outcome")
+                raise ValueError(f"unverified {label} outcome")
             stack = (run["follower_cohort"], run["versions"], row["seal"]["sources"],
                      row["seal"]["code_commit"])
             if self.stack is None:
@@ -488,11 +553,11 @@ class DiscoverPanel:
             if observations is not None:
                 version = config["library_version"]
                 empty = EMPTY_TREE
-                if version == "v2" and run["tree_sha256"] != tree_digest(empty):
-                    empty = dict(empty, library_version="v2")
+                if version != "v1" and run["tree_sha256"] != tree_digest(empty):
+                    empty = dict(empty, library_version=version)
                 source = compile_tree(empty, library_version=version)
                 if run["authority_mode"] != "DISCOVER_PRIOR_PROBE" or run.get("prior_sha256") is not None:
-                    raise ValueError("expected an empty Discover PASS support bank")
+                    raise ValueError(f"expected an empty {label} PASS support bank")
             if not source:
                 if config.get("action_consistent"):
                     raise ValueError("action-consistent comparator in frozen shard")
@@ -501,10 +566,11 @@ class DiscoverPanel:
                     or run["compiled_bytecode_digest"] != source.compiled_bytecode_digest
                     or run["leaf_support_digest"] != support_digest
                     or config["library_version"] != source.library_version
+                    or observations is None and config.get("lane_verifier_version", "legacy") != self.lane_verifier_version
                     or observations is None and config.get("wait_mode", "full_wait") != self.args.wait_mode
                     or config.get("discover_prior_probe", False) != (samples is not None or observations is not None)
                     or row["seal"]["settings"].get("leaf_support_sha256") != support_sha):
-                raise ValueError("unexpected Discover tree, support, wait_mode, library or episode")
+                raise ValueError(f"unexpected {label} tree, support, wait_mode, library or episode")
             decisions = run["decisions"]
             for tick in decisions:
                 receipt = tick["receipt"]
@@ -517,14 +583,44 @@ class DiscoverPanel:
             if observations is not None:
                 observations.extend(self._bank_observations(row))
             if anchors is not None:
-                choose = choose_anchor_v2 if self.args.anchor_version == "causal_opportunity_v1" else _choose_anchor
+                choose = {"causal_opportunity_v1": choose_anchor_v2,
+                          "causal_stopping_v1": choose_anchor_causal}.get(self.args.anchor_version, _choose_anchor)
                 index = choose(decisions)
                 if index is not None:
                     anchors[key] = decisions[:index + 1]
 
-        panels, seals, _, failures = matrix._load_panels([path], on_row=observe)
-        if failures or any(set(panels.get(k, {})) != arms for k in self.keys):
-            raise ValueError("incomplete Discover matrix")
+        options = getattr(self, "args", None)
+        legacy_replay = (self.partition == "discover" and self.version in ("v1", "v2")
+                         and getattr(options, "dry_run_replay", False))
+
+        def rows(shard):
+            for row in matrix.iter_jsonl(shard):
+                if isinstance(path, tuple) and row["arm"] != ("B0" if shard in self.args.b0_shards else "B5"):
+                    raise ValueError("unexpected arm in separate reference shard")
+                if row["root_id"] in getattr(self, "excluded", ()):
+                    if (row.get("root") != self.roots[str(row["root_id"])] or row.get("regime") not in REGIMES
+                            or row.get("partition", self.partition) != self.partition or "probe" in row):
+                        raise ValueError("SEALED_WITNESS_VIOLATION: invalid excluded reference")
+                    continue
+                # Early Discover recordings have a relative 20 Hz decision
+                # clock but no CARLA frame origin. This suffices for an empty
+                # event log only. observe() verifies the entire tick sequence.
+                run = row["run"]
+                if (legacy_replay and (options.require_b0_emg or row["arm"] == "B0_emg"
+                                       or options.search_mode == "repair_staged_v1")
+                        and row["metrics"].get("completed") is True
+                        and run["collisions"] == [] and run["decisions"]
+                        and "origin_frame" not in run and "observation_start_frame" not in run["timeline"]
+                        and "first_collision_frame" not in run["timeline"]):
+                    start = run["decisions"][0]["observation"]["decision_ns"] // 50_000_000
+                    row = dict(row, run=dict(run, timeline=dict(run["timeline"], observation_start_frame=start)))
+                yield row
+
+        panels, seals, _, failures = matrix._load_panels(
+            paths, on_row=observe, iter_rows=rows, retain_traces=combined)
+        expected = allowed if combined and "B0_emg" in seals else arms
+        if failures or any(set(panels.get(k, {})) != expected for k in self.keys):
+            raise ValueError("incomplete Discover or dev_criticality matrix")
         if support is not None:
             self.policy_digest = seals[ARM].digest()
         if not compiled and observations is None:
@@ -534,25 +630,39 @@ class DiscoverPanel:
     def run(self, stem, tree_path, *, support=None, requests=None):
         args = self.args
         path = (args.dry_run_replay or self.out) / (stem + ".jsonl")
+        if args.dry_run_replay and not path.exists() and path.with_suffix(".jsonl.gz").exists():
+            path = path.with_suffix(".jsonl.gz")
         assert_no_forbidden_eval_path(path)
+        design = (["--manifest-criticality-v1", str(args.manifest_criticality_v1)]
+                  if self.partition == "dev_criticality" else ["--manifest-v2", str(args.manifest_v2)])
         cmd = [args.carla_python, "-B", str(Path(matrix.__file__)), "--worker-python", args.worker_python,
                "--host", args.host, "--port", str(args.port), "--tm-port", str(args.tm_port),
-               "--manifest-v2", str(args.manifest_v2), "--partition", "discover",
-               "--official-xmls", *map(str, args.official_xmls), "--roots", args.roots or ":",
+               *design, "--partition", self.partition, "--official-xmls", *map(str, args.official_xmls),
+               "--roots", getattr(self, "root_spec", args.roots or ":"),
                "--follower-cohort", self.stack[0], "--regimes", ",".join(REGIMES),
                "--timing-twins", "exogenous", "--library-version", self.version,
+               "--anchor-version", args.anchor_version,
+               "--lane-verifier-version", args.lane_verifier_version,
                "--monitor-version", args.monitor_version,
                "--conditional-recovery" if args.conditional_recovery else "--no-conditional-recovery",
                "--arms", ARM, "--tree-json", str(tree_path)]
+        if args.corridor_triggers_cache:
+            cmd += ["--corridor-triggers-cache", str(args.corridor_triggers_cache)]
+        for flag in ("require_cached_triggers", "no_rendering_rollout", "include_lane_geometry"):
+            if getattr(args, flag):
+                cmd.append("--" + flag.replace("_", "-"))
         if args.wait_mode != "full_wait" or getattr(args, "wait_mode_explicit", False):
             cmd += ["--wait-mode", args.wait_mode]
         cmd += ["--leaf-support-json", str(support)] if support else ["--discover-prior-probe"]
         if requests:
-            request = _write(self.out / (stem + "_request.json"), {"requests": requests})
+            request = _write(self.out / (stem + "_request.json"),
+                             dict(partition=self.partition, scope=self.scope, requests=requests))
             cmd += ["--continuation-request-json", str(request), "--continuation-out-jsonl", str(path)]
             self.cost += sum(len(r["policies"]) for r in requests)
         else:
-            cmd += ["--out-jsonl", str(path), "--t0-reference-jsonl", str(args.b0_b5_shard)]
+            cmd += ["--out-jsonl", str(path)]
+            for shard in args.b0_shards or [args.b0_b5_shard]:
+                cmd += ["--t0-reference-jsonl", str(shard)]
             self.cost += len(self.keys)
         if not args.dry_run_replay:
             subprocess.run(cmd, check=True)
@@ -600,6 +710,7 @@ class DiscoverPanel:
         for key, panel in trials.items():
             episode_id = _name(key)
             base, trial = self.reference[key]["B0"], panel[ARM]
+            v_ref = _reference_speed(getattr(self, "roots", {}).get(key[0], {}))
             # _couple consumes the right-hand trace. Retain it for independent
             # pairings, even if both policies diverged early from native B0.
             coupling = matrix._couple(base, trial.copy())
@@ -608,7 +719,7 @@ class DiscoverPanel:
             def compare(ref_trial, label):
                 direct = matrix._couple(ref_trial, trial.copy())
                 result, audit = _reconcile_post_emergency_physx_drift(
-                    base, ref_trial, trial, coupling, direct, regime=key[1])
+                    base, ref_trial, trial, coupling, direct, regime=key[1], v_ref=v_ref)
                 if audit is not None:
                     self.post_emergency_physx_drift[label][episode_id] = audit
                 return result
@@ -620,10 +731,10 @@ class DiscoverPanel:
             if self.emergency_reference is not None:
                 self.emergency_coupling[episode_id] = compare(
                     self.emergency_reference[key]["B0_emg"], "emergency_coupling")
-            burden = _burden(base, trial["motion"]) if key[1] in ("N", "R") else 0.
+            burden = _burden(base, trial["motion"], v_ref=v_ref) if key[1] in ("N", "R") else 0.
             if key[1] in ("N", "R"):
                 self.burden_vectors[episode_id] = matrix.telemetry.compute_full_horizon_burden(
-                    base["motion"], trial["motion"])
+                    base["motion"], trial["motion"], v_ref=v_ref)
             outcome = tree_promotion.DevEpisodeOutcome(
                 episode_id, base["family_uid"], key[1], trial["safe"],
                 protected_harm=matrix._protected_harm(base, trial), contact_profile=trial.get("contact_profile"),
@@ -644,7 +755,8 @@ class DiscoverPanel:
                 continue
             prefix = anchors[key]
             requests.append(dict(
-                partition="discover", root_id=int(key[0]), regime=key[1], timing=key[2],
+                partition=self.partition, scope=_json(self.scope), root_id=int(key[0]), regime=key[1], timing=key[2],
+                anchor_version=getattr(self.args, "anchor_version", "entry_v0"),
                 world_id=outcome.episode_id, anchor_tick=len(prefix) - 1,
                 continuation_leaf_path=prefix[-1]["receipt"]["node_path"],
                 anchor_trace_decisions=prefix, tree_sha256=tree_digest(tree),
@@ -658,14 +770,22 @@ class DiscoverPanel:
                 for e in self.b0_emg]
 
     def gate(self, parent, candidate, support_ok, *, qualify_t0=False):
+        args = getattr(self, "args", None)
         return _dev_gate(
             parent, candidate, self.b0, b5=self.b5, noncontact_failures=self.noncontact_failures,
             support_ok=support_ok, qualify_t0=qualify_t0, b0_emg=self.emergency_outcomes(),
+            partition=self.partition, scope=self.scope,
+            require_b0_emg=getattr(args, "require_b0_emg", False),
+            require_repair_clocks=getattr(args, "search_mode", None) == "repair_staged_v1",
             panel_complete=len(parent) == len(candidate) == len(self.keys))
 
     def diagnose(self, k, tree_path, support, parent, requests, *, replay_shard=None):
         if not requests:
             return [], []
+        for req in requests:
+            if (req["partition"] != self.partition or req.get("scope") != _json(self.scope)
+                    or req["regime"] not in REGIMES or req["timing"] != "exogenous" or "probe" in req):
+                raise ValueError("SEALED_WITNESS_VIOLATION: request outside training scope")
         path = replay_shard or self.run(f"continuations_{k}", tree_path, support=support, requests=requests)
         if getattr(self, "raw_shards", None):
             self.raw_shards["continuations"] = (path, _digest(path))
@@ -680,7 +800,11 @@ class DiscoverPanel:
         for row in matrix.iter_jsonl(path):
             world_id, policy = row["world_id"], row["policy"]
             anchor = anchors.get(world_id)
-            if (anchor is None or row["partition"] != "discover" or "regimes" in row
+            legacy = (self.partition == "discover" and self.version != "v3" and "scope" not in row
+                      and getattr(getattr(self, "args", None), "dry_run_replay", False))
+            if (anchor is None or row["partition"] != self.partition or "regimes" in row or "probe" in row
+                    or not legacy and row.get("scope") != _json(self.scope)
+                    or "anchor_version" in row and row["anchor_version"] != anchor.get("anchor_version")
                     or row["regime"] not in REGIMES
                     or row["tree_sha256"] != compiled.tree_sha256
                     or row["source_manifest_digest"] != self.manifest_digest
@@ -690,14 +814,15 @@ class DiscoverPanel:
                     or row["root_id"] != current[world_id].root_id or policy not in policies
                     or (world_id, policy) in seen or any(row[key] != anchor[key] for key in (
                         "regime", "timing", "tree_sha256", "anchor_tick", "library_version"))):
-                raise ValueError("continuation outside requested Discover panel")
+                raise ValueError("SEALED_WITNESS_VIOLATION: continuation outside requested training panel")
             seen.add((world_id, policy))
             index = row["anchor_tick"]
             prefix, branch = anchor["anchor_trace_decisions"], row["branch_trace"]
             rid = str(anchor["root_id"])
             root = self.roots[rid]
             run = dict(decisions=branch, timeline=row["timeline"], prehistory_s=root["prehistory_s"])
-            _verify_trajectory(root, run, row["metrics"], "Discover continuation",
+            label = "Discover" if self.partition == "discover" else self.partition
+            _verify_trajectory(root, run, row["metrics"], f"{label} continuation",
                                rescue_eligible=row.get("rescue_eligible"))
             receipt = prefix[index]["receipt"]
             matrix._trace(branch, ARM, None, anchor["tree_sha256"], wait_mode=receipt.get("wait_mode", "full_wait"))
@@ -749,12 +874,12 @@ class DiscoverPanel:
             if record.status == bank.FEASIBLE and row["regime"] in ("N", "R"):
                 base = self.reference[rid, row["regime"], row["timing"]]["B0"]
                 motion = matrix.telemetry.reference_motion(run)
-                record = replace(record, loss=record.loss + _burden(base, motion))
+                record = replace(record, loss=record.loss + _burden(base, motion, v_ref=_reference_speed(root)))
             records[world_id][policy] = record
             incumbent = current[world_id]
             info = features.setdefault(world_id, dict(
                 group_key=(anchor["tree_sha256"], receipt["node_path"]), snapshot=receipt["snapshot"],
-                partition="discover", regime=row["regime"], library_version=self.version,
+                partition=self.partition, scope=_json(self.scope), regime=row["regime"], library_version=self.version,
                 current_loss=incumbent.residual, incumbent_safe=incumbent.safe, family_id=incumbent.root_id,
                 policy_safe={}, policy_new_harm={}))
             info["policy_safe"][policy] = row["safe"]
@@ -796,8 +921,11 @@ def _diagnose_group(path, evidence, version, ancestor_features_by_leaf=None, *, 
     """Rebuild the same typed, prefix-bound worlds at diagnosis and proposal time."""
     worlds = []
     for row in evidence:
-        if (row["partition"] != "discover" or "regimes" in row or row["regime"] not in REGIMES
-                or row["library_version"] != version):
+        scope = bank.DevelopmentScope.from_dict(row["scope"]) if row.get("scope") is not None else None
+        bank._require_discover(row["partition"], scope, regimes=(row["regime"],))
+        if scope is not None and "family_uid" in row:
+            scope.assert_family_allowed(row["family_uid"])
+        if "regimes" in row or "probe" in row or row["library_version"] != version:
             raise ValueError("unbound residual witness")
         records = {r["policy"]: bank.ContinuationRecord(**r) for r in row["records"]}
         if not records or len(records) != len(row["records"]):
@@ -806,7 +934,7 @@ def _diagnose_group(path, evidence, version, ancestor_features_by_leaf=None, *, 
         world = bank.ContinuationWorld(
             row["world_id"], row.get("root_id", first.root_id), row.get("anchor_tick", first.anchor_tick),
             row.get("prefix_digest", first.prefix_digest), row["group_key"], {}, records,
-            partition=row["partition"], regime=row["regime"], library_version=version,
+            partition=row["partition"], scope=scope, regime=row["regime"], library_version=version,
             current_loss=row["current_loss"])
         snapshot = row.get("snapshot")
         revision = world.to_revision_world(features=snapshot, twin_id=canonical_digest([world.prefix_digest, snapshot]))
@@ -827,11 +955,11 @@ def _measured_patch(parent, witness, worlds, version):
     """Choose a measured replacement, or minimize worst regret on each side of a split."""
     patch = dict(schema="tree-patch/1", parent=parent, target=witness.leaf_path,
                  evidence=witness.evidence_digest)
-    if version == "v2":
+    if version != "v1":
         patch["library_version"] = version
     if witness.replacement_policy:
         return dict(patch, op="REPLACE", action=bank.continuation_action(witness.replacement_policy, version))
-    test = tree_proposer._witness(witness)["test"]
+    test = tree_proposer._witness(witness, version)["test"]
 
     def best(side):
         rows = [w["records"] for w in worlds if (w["snapshot"][test["feature"]] >= test["ge"]) == side]
@@ -912,8 +1040,8 @@ def _propose(proposer, tree, diagnoses, evidence, version, proposal_mode="legacy
             # Bind the actual patch to the full experiment while projecting
             # only a count, class and permitted test into the proposer prompt.
             proof = digest
-            authorized = dict(tree_proposer._witness(witness), partition=witness.partition,
-                              regimes=witness.regimes, evidence_digest=proof)
+            authorized = dict(tree_proposer._witness(witness, version), partition=witness.partition,
+                              regimes=witness.regimes, scope=witness.scope, evidence_digest=proof)
         if measured:
             patch_digest = proposer.llm_callable.bind(compiled.tree_sha256, witness, selected, version, proof)
             proposer.llm_callable.untried -= 1
@@ -936,14 +1064,20 @@ def _propose(proposer, tree, diagnoses, evidence, version, proposal_mode="legacy
 
 
 def _ledger(entry):
-    return dict(**_json(entry), b5_retention=entry.b5_retention,
-                retained_b5_rescue_ids=sorted(entry.retained_b5_rescue_ids),
-                safety_score=entry.safety_score(), S_balanced=entry.balanced_safety_score())
+    report = dict(**_json(entry), b5_retention=entry.b5_retention,
+                  retained_b5_rescue_ids=sorted(entry.retained_b5_rescue_ids),
+                  safety_score=entry.safety_score(), S_balanced=entry.balanced_safety_score())
+    if not entry.evidence_errors:
+        report.pop("evidence_errors")
+    return report
 
 
 def _protocol(args):
     return dict(guard_version=args.guard_version, wait_mode=args.wait_mode,
                 anchor_version=args.anchor_version, proposal_version=args.proposal_version,
+                require_b0_emg=args.require_b0_emg, lane_verifier_version=args.lane_verifier_version,
+                include_lane_geometry=args.include_lane_geometry, no_rendering_rollout=args.no_rendering_rollout,
+                require_cached_triggers=args.require_cached_triggers,
                 search_mode=args.search_mode, stasis_cache=args.stasis_cache)
 
 
@@ -953,7 +1087,8 @@ def _cache_key(args, panel, tree_sha256, support_sha256, request_digest, policy_
     sources = {path.name: _digest(path) for path in (
         *package.glob("*.py"), Path(matrix.__file__), Path(matrix.fixtures.__file__), Path(__file__))}
     return canonical_digest(dict(
-        schema="discover-cache/1", manifest=panel.manifest_digest,
+        schema="development-cache/1", manifest=panel.manifest_digest, scope=_json(panel.scope),
+        triggers=_digest(args.corridor_triggers_cache) if args.corridor_triggers_cache else None,
         root_ids=sorted({int(rid) for rid, _, _ in panel.keys}), episodes=sorted(panel.keys),
         reference=panel.reference_digest, emergency_reference=getattr(panel, "emergency_digest", None),
         reference_seals=panel.seal_digests, support_bank=getattr(panel, "support_bank_sha256", None),
@@ -1004,7 +1139,8 @@ def _discover_evidence(k, args, panel, proposer, tree, tree_path, support_path, 
     parent, requests, skipped = panel.evaluate(
         f"incumbent_{source_round}", tree, tree_path, support_path, collect_anchors=True,
         **({"replay_shard": paths["incumbent"]} if replay else {}))
-    ledger = dict(round=k, parent_sha256=tree_digest(tree), parent_support_sha256=_digest(support_path),
+    ledger = dict(round=k, partition=panel.partition, scope=panel.scope,
+                  parent_sha256=tree_digest(tree), parent_support_sha256=_digest(support_path),
                   incumbent=parent, incumbent_policy_digest=panel.policy_digest,
                   b0=panel.b0, noncontact_failures=panel.noncontact_failures,
                   incumbent_b0_emg=panel.emergency_outcomes(), skipped_residuals=skipped,
@@ -1054,7 +1190,9 @@ def _discover_evidence(k, args, panel, proposer, tree, tree_path, support_path, 
 
 
 def run_loop(args):
-    for path in (args.init_tree_json, args.manifest_v2, args.b0_b5_shard, args.b0_emg_shard, args.support_bank_shard,
+    for path in (args.init_tree_json, args.manifest_v2, args.manifest_criticality_v1,
+                 args.b0_b5_shard, *(args.b0_shards or ()), *(args.b5_shards or ()),
+                 args.b0_emg_shard, args.support_bank_shard, args.corridor_triggers_cache,
                  args.out_dir, args.dry_run_replay):
         if path is not None:
             assert_no_forbidden_eval_path(path)
@@ -1126,11 +1264,18 @@ def run_loop(args):
             ledger["burden_legacy_v1"]["candidate"] = legacy
             ledger["full_horizon_burden"]["candidate"] = full
             search = None
-            if args.search_mode == "staged_search_v1":
-                search = tree_promotion.evaluate_search_advancement(
+            if args.search_mode in ("staged_search_v1", "repair_staged_v1"):
+                advance = (tree_promotion.evaluate_repair_advancement if args.search_mode == "repair_staged_v1"
+                           else tree_promotion.evaluate_search_advancement)
+                search = advance(
                     parent, trial, panel.b0, b5_rescue_ids=panel.b5,
                     b0_emg_outcomes=panel.emergency_outcomes(), support_ok=supported,
-                    panel_complete=len(parent) == len(trial) == len(panel.keys))
+                    require_b0_emg=(args.require_b0_emg or panel.b0_emg is not None
+                                    or panel.partition == "dev_criticality"),
+                    partition=panel.partition, scope=panel.scope,
+                    panel_complete=(len(parent) == len(trial) == len(panel.keys)
+                                    and (args.search_mode != "repair_staged_v1"
+                                         or "unverified_emergency_pair" not in baseline.failed_gates)))
                 # Match the formal gate's exclusion of non-contact B0 failures from rescue credit.
                 search = replace(search, vs_b0=verdict.vs_b0)
                 ledger["search_advancement"] = _ledger(search)
@@ -1148,7 +1293,8 @@ def run_loop(args):
                 rejected += 1
                 unsafe += int(bool(verdict.vs_b0.protected_harms or verdict.vs_parent.protected_harms
                                    or verdict.lost_protected_wins))
-                if search and search.status == tree_promotion.PromotionStatus.SEARCH_CANDIDATE:
+                if search and search.status in (tree_promotion.PromotionStatus.SEARCH_CANDIDATE,
+                                                tree_promotion.PromotionStatus.REPAIR_ONLY):
                     tree, support, active = candidate, fitted, search
                     ledger["status"] = search.status.value
         advancements.append(ledger["search_advancement"])
@@ -1157,7 +1303,7 @@ def run_loop(args):
         score = active.safety_score()
         curve.append((panel.cost, score))
         search_curve.append((panel.cost, tree_promotion.compute_primary_search_score(active)))
-        if admitted_curve[-1][0] < panel.cost:
+        if args.search_mode != "repair_staged_v1" and admitted_curve[-1][0] < panel.cost:
             admitted_curve.append((panel.cost, admitted_curve[-1][1]))
         balanced_scores.append(admitted_curve[-1][1])
         if ledger["execution_mode"] == "VERIFIED_STASIS_REPLAY":
@@ -1177,7 +1323,8 @@ def run_loop(args):
             cumulative_unsafe_proposals=unsafe, rejected_revisions=rejected,
             budget_schema=BUDGET_SCHEMA, stasis_from_round=stasis_from, physical_budget_horizon=horizon,
             AULC_physical=tree_promotion.compute_admitted_aulc(physical_admissions, final_budget=horizon),
-            AULC_admitted=tree_promotion.compute_admitted_aulc(admitted_curve),
+            physical_admitted_curve=physical_admissions,
+            AULC_admitted=tree_promotion.compute_admitted_aulc(admitted_curve, final_budget=panel.cost),
             AULC=tree_promotion.compute_aulc(curve, normalize=True),
             AULC_search_primary_v1=tree_promotion.compute_aulc(search_curve, normalize=True),
             search_primary_curve=search_curve, **admitted)
@@ -1187,15 +1334,15 @@ def run_loop(args):
                       **_protocol(args), **summary)
         path = _write(panel.out / f"round_{k}.json", ledger)
         rounds.append(dict(round=k, status=ledger["status"], file=path.name, sha256=_digest(path)))
-    if _digest(args.b0_b5_shard) != panel.reference_digest:
+    if _reference_digest(args) != panel.reference_digest:
         raise ValueError("frozen reference shard changed during refinement")
     if args.b0_emg_shard and _digest(args.b0_emg_shard) != panel.emergency_digest:
         raise ValueError("frozen emergency reference changed during refinement")
     if args.support_bank_shard and _digest(args.support_bank_shard) != panel.support_bank_sha256:
         raise ValueError("frozen support bank changed during refinement")
     eligible = {e.episode_id for e in panel.b0 if not e.safe} - panel.noncontact_failures
-    result = dict(arm_name=args.arm_name, partition="discover", regimes=REGIMES, timing="exogenous",
-                  discover_root_ids=sorted({int(rid) for rid, _, _ in panel.keys}),
+    result = dict(arm_name=args.arm_name, partition=panel.partition, scope=panel.scope, regimes=REGIMES,
+                  timing="exogenous", excluded_root_ids=sorted(getattr(panel, "excluded", ())),
                   follower_cohort=panel.stack[0], carla_versions=panel.stack[1],
                   sources_sha256=canonical_digest(panel.stack[2]), code_commit=panel.stack[3],
                   orchestrator_sha256=_digest(Path(__file__)), proposer_budget=asdict(proposer.budget),
@@ -1212,7 +1359,8 @@ def run_loop(args):
                   improved_upon_b0=balanced_scores[-1] > 0,
                   final_admitted_rescue_rate=len(admitted_wins & eligible) / len(eligible) if eligible else None,
                   **_protocol(args), **summary)
-    if args.b0_emg_shard:
+    result[panel.partition + "_root_ids"] = sorted({int(rid) for rid, _, _ in panel.keys})
+    if hasattr(panel, "emergency_digest"):
         result.update(b0_emg_seal_digest=panel.seal_digests["B0_emg"], b0_emg_sha256=panel.emergency_digest)
     _write(panel.out / "ledger.json", result)
     return _json(result)

@@ -71,6 +71,8 @@ _UNGUARDED_G6 = ("B4a", "B4b", "B4c")
 _NO_REAR = ("B4a", "B4c")
 _LONGITUDINAL = tuple(q for q in GRID if q.lateral == 0.)
 _GRID = {q.contract_id: q for q in GRID_V3}
+_FULL_FIRM_IDS = frozenset(q.contract_id for q in GRID_V3
+                           if q.duration_fraction == 1. and q.delta_v >= 2.)
 _HORIZON = 2.5
 _MONITOR_HORIZON = 3.
 _MONITOR_RANGE = 35.
@@ -484,6 +486,20 @@ def _best_now(library: NestedPolicyLibrary, prior: float | None):
            if r.delay_s == 0. and r.contract_id != BASE and r.policy_id in pools[0.])
     best = max(now, key=lambda row: (row[1], -abs(_GRID[row[0]].lateral)), default=None)
     return _GRID[best[0]] if best else None
+
+
+def _option_loss_500(library: NestedPolicyLibrary) -> float | None:
+    """Compare exact start times. The nested pools also include later starts."""
+    if not library.complete:
+        return None
+    feasible = {0.: set(), .5: set()}
+    for row in library.evaluations:
+        if (row.delay_s in feasible and row.contract_id != BASE
+                and row.status == Feasibility.FEASIBLE and row.reason != "base_override"
+                and row.policy_id in library.pools[row.delay_s]):
+            feasible[row.delay_s].add(row.contract_id)
+    now, later = feasible[0.], feasible[.5]
+    return 1. - len(now & later) / len(now) if now else None
 
 
 def _quintic(u):
@@ -1058,7 +1074,30 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return PreventiveContract(self.policy, delta, 0., .6)
         return None
 
-    def _route(self, obs, scene, vop500):
+    def _v3_features(self, obs, scene, library):
+        """Physical margins for the same fresh front locus used by the verifier."""
+        visible, van = _front(obs)
+        speed = obs.ego["speed_mps"]
+        margin = ((visible or van)["gap_m"] - speed * self.config.ego_delay_s
+                  - speed ** 2 / (2. * self.config.ego_brake_mps2))
+        values = {"stop_margin_m": margin}
+        if not _fresh(obs, "rear"):
+            return values
+        if scene.rear and library is not None:
+            # Evaluations retain side-blocked policies even after pool filtering.
+            rear = max((r.rear_margin for r in self._immediate.values()
+                        if r.delay_s == 0. and r.contract_id in _FULL_FIRM_IDS
+                        and r.status == Feasibility.FEASIBLE and r.policy_id in library.pools[0.]
+                        and math.isfinite(r.rear_margin)), default=None)
+            if rear is not None:
+                values["full_rear_margin_m"] = rear
+        if library is not None and _fresh(obs, "lidar"):
+            loss = _option_loss_500(library)
+            if loss is not None:
+                values["opt_loss_500"] = loss
+        return values
+
+    def _route(self, obs, scene, vop500, library=None):
         """All predicates refer to the common channel, before any leaf restriction."""
         if self.tree is None:
             # No configured tree is the empty PASS root, including before
@@ -1079,8 +1118,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 raw["rear_ref_mm"] = ref.rear_margin
             if vop500 is not None and _fresh(obs, "rear") and _fresh(obs, "lidar"):
                 raw["vop500_bp"] = vop500
+            if self.library_version == "v3":
+                raw.update(self._v3_features(obs, scene, library))
         runtime = self.tree.runtime
-        self.snapshot = runtime.quantize_snapshot(raw)
+        self.snapshot = (runtime.quantize_snapshot(raw, library_version="v3")
+                         if self.library_version == "v3" else runtime.quantize_snapshot(raw))
         route = runtime.route(self.tree.compiled, self.snapshot, self._sign)
         if self._leaf_guards is not None:
             from .tree_guard import assess_leaf_guard
@@ -1146,7 +1188,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if self.action_consistent:
             thresholds = self.thresholds
             if arm == "HEGEL_TREE":
-                thresholds = self._route(obs, scene, best[0.] - self.j_050 if library.complete else None)
+                thresholds = self._route(obs, scene, best[0.] - self.j_050 if library.complete else None,
+                                         library)
             # Use only the presently authorized mask at each prospective delay.
             # Keep full-bank diagnostics even on PASS and already-owned ticks.
             mask, policy_masks = self.mask, None

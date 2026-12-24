@@ -6,10 +6,12 @@ from hashlib import sha256
 import json
 import re
 
-from .continuation_bank import DISCOVER_REGIMES
+from .continuation_bank import DevelopmentScope, _require_discover
 from .receipts import canonical_digest
 from .tree_compile import compile_tree, apply_patch
-from .tree_schema import EMPTY_TREE, CUTS, FRONT, parse, validate_tree, validate_patch, tree_digest
+from .tree_schema import (
+    EMPTY_TREE, CUTS, FRONT, _check_test, cuts_for_version, parse, validate_tree, validate_patch, tree_digest,
+)
 
 
 def _require(condition, message="invalid tree or patch"):
@@ -27,13 +29,6 @@ def _digest(value):
 
 def _address(value):
     _require(isinstance(value, str) and re.fullmatch("[01]{0,3}", value), "invalid target")
-
-
-def _predicate(test, features):
-    _keys(test, "feature", "ge")
-    f, k = test["feature"], test["ge"]
-    _require(type(f) is str and f in features and type(k) is int and k in CUTS[f],
-             "undeclared predicate")
 
 
 SUMMARY_FIELDS = ("edge_proximity", "corridor_overlap", "expansion", "lateral_convergence",
@@ -68,52 +63,53 @@ def _evidence(values):
 
 def _check_library(obj, library_version):
     # The compiler supports explicit upgrades. Proposals must stay in one library.
-    _require(type(obj) is dict and library_version in ("v1", "v2")
+    _require(type(obj) is dict and library_version in ("v1", "v2", "v3")
              and obj.get("library_version", "v1") == library_version,
              "action library mismatch")
 
 
-def _check_discover(partition, regimes, regime=None):
-    _require(partition == "discover" and isinstance(regimes, (list, tuple, set, frozenset))
-             and regimes and all(isinstance(r, str) and r in DISCOVER_REGIMES for r in regimes),
-             "expected explicit Discover partition and regimes")
-    _require(regime is None or regime in regimes, "inconsistent witness regime")
+def _scope(witness):
+    data = witness.get("scope") if type(witness) is dict else getattr(witness, "scope", None)
+    return DevelopmentScope.from_dict(data) if data is not None else None
 
 
-def _witness(witness):
+def _witness(witness, library_version="v1"):
     """Project Stream D ResidualDiagnosis without copying world IDs, losses or policy names.
 
-    Only Discover diagnoses may cross this boundary. Raw evaluation rows and
+    Only developmental diagnoses may cross this boundary. Raw evaluation rows and
     arbitrary prose are never prompt inputs.
     """
     if type(witness) is dict:
         item = witness.copy()
-        _check_discover(item.pop("partition", None), item.pop("regimes", None))
+        _require_discover(item.pop("partition", None), _scope(witness), regimes=item.pop("regimes", None) or ())
+        item.pop("scope", None)
     else:
         _require(is_dataclass(witness) and not isinstance(witness, type), "expected a witness")
-        _check_discover(getattr(witness, "partition", None), getattr(witness, "regimes", None),
-                        getattr(witness, "regime", None))
+        regimes = getattr(witness, "regimes", None) or ()
+        _require_discover(getattr(witness, "partition", None), _scope(witness), regimes=regimes)
+        regime = getattr(witness, "regime", None)
+        _require(regime is None or regime in regimes, "inconsistent witness regime")
         conflict = getattr(witness, "conflict", None)
         if conflict is not None:
             _require(getattr(conflict, "conflict_status", None) in ("CONFLICT", "RESOLVED")
                      and not getattr(conflict, "untested_policies", ()), "incomplete continuation evidence")
         classes = {"CLASS_A_REPLACE": "A", "CLASS_B_SPLIT": "B"}
         kind = classes.get(getattr(witness, "residual_class", None))
-        _require(kind is not None, "expected Discover A/B")
+        _require(kind is not None, "expected developmental A/B")
         ids = getattr(witness, "witness_world_ids", ())
         _require(isinstance(ids, (tuple, list)), "expected witness IDs")
         item = {"class": kind, "target": getattr(witness, "leaf_path", None), "count": len(ids),
                 "evidence_digest": getattr(witness, "evidence_digest", None)}
         split = getattr(witness, "best_split", None)
         if kind == "B" and split is not None:
-            match = re.fullmatch(r"([a-z0-9_]+)>=(\d+)", getattr(split, "predicate", ""))
+            match = re.fullmatch(r"([a-z0-9_]+)>=(-?\d+)", getattr(split, "predicate", ""))
             _require(match, "unrecognized split")
             item["test"] = {"feature": match[1], "ge": int(match[2])}
     fields = ("class", "target", "count", "evidence_digest")
     if "test" in item:
         _keys(item, *fields, "test")
         _require(item["class"] == "B")
-        _predicate(item["test"], CUTS)
+        _check_test(item["test"], library_version)
         item["test"] = item["test"].copy()
     else:
         _keys(item, *fields)
@@ -134,11 +130,11 @@ class ProposalPromptBuilder:
         compile_tree(tree, offline=offline, allow_priority=allow_priority,
                      library_version=library_version)
         dv = "LIGHT/FIRM/ANY"
-        if library_version == "v2":
+        if library_version != "v1":
             dv = "ZERO/" + dv
-            instruction += (' Include "library_version":"v2" in the patch. '
+            instruction += (f' Include "library_version":"{library_version}" in the patch. '
                             'Use dv="ZERO" with lat="AWAY" for pure lateral preparation.')
-        cuts = {k: v for k, v in CUTS.items() if (not offline or k in FRONT)
+        cuts = {k: v for k, v in cuts_for_version(library_version).items() if (not offline or k in FRONT)
                 and (k != "priority_bp" or allow_priority)}
         payload = dict(tree=tree, parent=tree_digest(tree), allowed_evidence=sorted(allowed_evidence),
                        cuts=cuts, depth_limit=2 if offline else 3, leaf_limit=3 if offline else 6,
@@ -171,7 +167,8 @@ class ProposalPromptBuilder:
         for candidate in candidates:
             _keys(candidate, "target", "test", "evidence", "cluster_digest", "direction",
                   "positive_groups", "control_groups", "consistent_folds")
-            _predicate(candidate["test"], FRONT)
+            _check_test(candidate["test"], library_version)
+            _require(candidate["test"]["feature"] in FRONT, "undeclared predicate")
             _address(candidate["target"])
             _digest(candidate["cluster_digest"])
             _require(any(c["digest"] == candidate["cluster_digest"] for c in clusters),
@@ -198,12 +195,16 @@ class ProposalPromptBuilder:
     @classmethod
     def _online_request(cls, tree, allowed, witnesses, allow_priority, library_version):
         """Bind the prompt and subsequent patch checks to the same validated witnesses."""
-        clean = tuple(_witness(w) for w in witnesses)
+        witnesses = tuple(witnesses)
+        clean = tuple(_witness(w, library_version) for w in witnesses)
         _require(clean and {w["evidence_digest"] for w in clean} == allowed,
-                 "evidence must match Discover witnesses exactly")
+                 "evidence must match developmental witnesses exactly")
+        _require(len({_scope(w) for w in witnesses}) == 1, "SEALED_WITNESS_VIOLATION: mixed scopes")
         _require(allow_priority or not any(w.get("test", {}).get("feature") == "priority_bp"
                                            for w in clean), "priority disabled")
-        instruction = ("Repair a Discover witness. Copy its target and use its evidence_digest "
+        scope = _scope(witnesses[0])
+        partition = scope.partition if scope else "Discover"
+        instruction = (f"Repair a {partition} witness. Copy its target and use its evidence_digest "
                        "as evidence. For A use REPLACE to address missed rescue. "
                        "For B use SPLIT to separate conflicting requests.")
         prompt = cls._prompt(tree, allowed, False, allow_priority, instruction, library_version,
@@ -215,8 +216,8 @@ def _heuristic(tree, allowed, clusters, candidates, witnesses, library_version):
     """A reproducible baseline. Its response goes through the same parser and budget."""
     base = dict(schema="tree-patch/1", parent=tree_digest(tree), evidence=min(allowed),
                 target="", op="SPLIT")
-    if library_version == "v2":
-        base["library_version"] = "v2"
+    if library_version != "v1":
+        base["library_version"] = library_version
     prep = dict(mode="PREP", lat="ZERO", dv="LIGHT", duration="FULL", gate="STRICT")
     direction = "yes"
     if candidates:
@@ -232,7 +233,7 @@ def _heuristic(tree, allowed, clusters, candidates, witnesses, library_version):
         if first["class"] == "A":
             return dict(base, op="REPLACE", action=prep)
         base.update(test=first.get("test", dict(feature="rear_ref_mm", ge=1000)))
-        if library_version == "v2" and base["test"]["feature"] == "rear_ref_mm":
+        if library_version != "v1" and base["test"]["feature"] == "rear_ref_mm":
             lateral = dict(prep, dv="ZERO", lat="AWAY", duration="EARLY")
             return dict(base, no=lateral, yes=prep)
     elif "leaf" in tree["root"]:
@@ -286,6 +287,7 @@ class SchemeAProposer:
         allowed = _evidence(allowed_evidence)
         clusters, candidates = tuple(clusters), tuple(candidates)
         witnesses = tuple(witnesses)
+        scope = _scope(witnesses[0]) if witnesses else None
         if offline:
             _require(not witnesses, "online witnesses in offline arm")
             prompt = ProposalPromptBuilder.offline(tree, allowed_evidence=allowed, clusters=clusters,
@@ -303,6 +305,8 @@ class SchemeAProposer:
                    arm="text_only" if text_only else "video" if offline else "online",
                    prompt_sha256=sha256(prompt.encode()).hexdigest(), raw_response_sha256=None,
                    patch_digest=None, validation_status="BACKEND_ERROR")
+        if scope is not None:
+            log.update(partition=scope.partition, scope=asdict(scope))
         self.provenance.append(log)
         try:
             if self.llm_callable is None:
