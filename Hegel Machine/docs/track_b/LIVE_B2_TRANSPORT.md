@@ -44,7 +44,8 @@ The default authority is `workflow/02_p0_pilot/bridge_b255_live_b2_r2`. Historic
 
 ## One session and two gates
 
-Preflight requires an idle account with 390 credits and a matching newest balance, plus a ready idle interactive Light Tunnel Mk2 at `lt-aeon-dlpv`, standard 1.1. Inspection may omit the codebase. A conflicting value stops preflight and the opened session must supply the pinned version. The durable intent precedes the single 110 s booking. Prior session IDs are ineligible.
+Preflight requires an idle account with 390 credits, plus a ready idle interactive Light Tunnel Mk2 at `lt-aeon-dlpv`, standard 1.1. Inspection may omit the codebase. A conflicting value stops preflight and the opened session must supply the pinned version. The durable intent precedes the single 110 s booking. Prior session IDs are ineligible.
+Before intent, during reconciliation and on sealed readback, the 20 preflight transaction IDs must match B2 Attempt 1’s postflight IDs in order. The newest two rows must match its reconciliation and charge, including session, amounts and balances.
 
 | Ordered sweep | SET | MSR | Operations | Largest MSR | Rows | Stress time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

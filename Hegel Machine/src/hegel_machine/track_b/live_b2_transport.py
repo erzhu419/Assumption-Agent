@@ -67,6 +67,7 @@ B2_ATTEMPT_1_PREDECESSOR_PATH = _CODE_ROOT / "docs/track_b/TRACKB_TURN55_B2_PRED
 B2_ATTEMPT_1_PREDECESSOR_SHA256 = "e54fdd4d4d43169ba41699e832025c95f426c0f197441d960664f6562e12ad87"
 B2_ATTEMPT_1_COMMIT = "e005c93c63785bb8ed5466abfc50df70bd94d0c2"
 B2_ATTEMPT_1_SESSION_ID = "b1d5b581-4323-4d42-adae-5b72d37a7836"
+_B2_ATTEMPT_1_IDS_SHA256 = "c90f87966da2408f1e83f64ec15ac99114d2c521a65a13ea6f1710c8d19d2084"
 _B2_ATTEMPT_1_CODE = {
     _CODE[0]: "c598a3a3f253f1012babeb00caceeca13af7b6dd4cca7b1b36850aea12d03390",
     _CODE[1]: "dda76b26f5f63bc8a0a6a822f16551e8921ef68eee3df48b836290fb7fdaff25",
@@ -292,6 +293,9 @@ def _predecessor():
             and attempt["journal_approved_transport_commit"] == B2_ATTEMPT_1_COMMIT
             and attempt["live_b2_code_sha256"] == _B2_ATTEMPT_1_CODE
             and attempt["session_id"] == B2_ATTEMPT_1_SESSION_ID and attempt["slot_consumed"] is True
+            and attempt["postflight_transaction_ids_sha256"] == _B2_ATTEMPT_1_IDS_SHA256
+            and attempt["reconciliation_transaction_id"] == "646ad0d4-1f78-43dc-b345-062cd8b7eb79"
+            and attempt["charge_transaction_id"] == "d7ad5b3c-d955-44e4-b308-7f0e1027ec64"
             and attempt["disposition"] == "failed_frozen_unmatched" and attempt["matched"] is False
             and attempt["wallet_before"] == review["b2_reference"]["expected_wallet"]
             and attempt["balance_after_charge"] == review["b2_reference"]["wallet_floor"]
@@ -820,10 +824,28 @@ def _verify_raw(fd, req):
             b1._verify_quarantine(raw, req)
 
 
+def _prior_ids_sha256(attempt):
+    return attempt["postflight_transaction_ids_sha256"]
+
+
 def _prior(prior):
-    _transaction_ids(prior)
-    require(0 < len(prior) <= 20 and prior[0].get("balance_after") == EXPECTED_INITIAL_WALLET,
-            "missing current B2 transaction balance")
+    attempt = _predecessor()[1]
+    ids = _transaction_ids(prior)
+    require(len(prior) == 20 and digest(ids) == _prior_ids_sha256(attempt),
+            "changed B2 attempt 1 transaction page")
+    reconciliation, charge = prior[:2]
+    require(reconciliation.get("transaction_id") == attempt["reconciliation_transaction_id"]
+            and reconciliation.get("kind") == "reconciliation"
+            and reconciliation.get("session_id") == attempt["session_id"]
+            and reconciliation.get("amount") == attempt["refund"]
+            and reconciliation.get("balance_after") == EXPECTED_INITIAL_WALLET,
+            "changed B2 attempt 1 reconciliation")
+    require(charge.get("transaction_id") == attempt["charge_transaction_id"]
+            and charge.get("kind") == "charge"
+            and charge.get("session_id") == attempt["session_id"]
+            and charge.get("amount") == -attempt["charge"]
+            and charge.get("balance_after") == attempt["balance_after_charge"],
+            "changed B2 attempt 1 charge")
     return prior
 
 

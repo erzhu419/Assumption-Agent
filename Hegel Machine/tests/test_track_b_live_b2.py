@@ -452,6 +452,27 @@ def http_response(sender, request, body, content_type="application/json", *,
     return sender.build_response(request, raw)
 
 
+def attempt_1_page():
+    """Use the three public transaction pairs and synthetic older IDs."""
+    turn55 = read(live.B2_ATTEMPT_1_PREDECESSOR_PATH)
+    b1_attempts = turn55["b1_attempts"]
+    rows = []
+    for attempt in (turn55["b2_attempt_1"], b1_attempts["bridge_b255_live_b1_r2"],
+                    b1_attempts["bridge_b255_live_b1"]):
+        rows.append(dict(kind="reconciliation", amount=attempt["refund"], balance_after=attempt["wallet_after"],
+                         session_id=attempt["session_id"], transaction_id=attempt["reconciliation_transaction_id"]))
+        rows.append(dict(kind="charge", amount=-attempt["charge"], balance_after=attempt["balance_after_charge"],
+                         session_id=attempt["session_id"], transaction_id=attempt["charge_transaction_id"]))
+    rows[0]["memo"] = CANARY
+    for i in range(7):
+        balance = 484 + 2 * i
+        rows.append(dict(kind="reconciliation", amount=88, balance_after=balance,
+                         session_id=f"older-{i}", transaction_id=f"refund-{i}"))
+        rows.append(dict(kind="charge", amount=-90, balance_after=balance - 88,
+                         session_id=f"older-{i}", transaction_id=f"charge-{i}"))
+    return rows
+
+
 class LocalProvider:
     """A single paused clock and a fresh account for each test, with no SDK login."""
 
@@ -465,8 +486,7 @@ class LocalProvider:
         self.parts = csv_parts.copy()
         self.calls, self.wires, self.alarms, self.limits = [], [], [], []
         self.wallet = 390
-        self.history = [dict(kind="reconciliation", amount=84, balance_after=390,
-                             session_id=B2_ID, transaction_id="old", memo=CANARY)]
+        self.history = attempt_1_page()
         self.chamber = dict(chamber_id="lt-aeon-dlpv", chamber_model="Light Tunnel Mk2",
                             mode="interactive", chamber_state="ready", session=None,
                             codebase_version="181cb9027176ae615ad878ac1578ea156609f927",
@@ -511,7 +531,7 @@ class LocalProvider:
                                         sessions=self.active, experiments=self.experiments, email=CANARY))
         elif op == "history":
             assert request.url.endswith("?limit=20")
-            payload = dict(transactions=self.history)
+            payload = dict(transactions=self.history[:20])
         elif op == "inspect":
             self.now += self.preopen
             payload = dict(chamber=self.chamber)
@@ -573,6 +593,9 @@ class LocalProvider:
 @pytest.fixture
 def case(grant, tmp_path, csv_parts, monkeypatch, knots):
     provider = LocalProvider(tmp_path, grant, csv_parts)
+    # Pin once, before tests can alter the page or the provider can add new rows.
+    prior_digest = bridge.digest(live._transaction_ids(provider.history))
+    monkeypatch.setattr(live, "_prior_ids_sha256", lambda attempt: prior_digest)
 
     # Align grant validation and observations with the simulated Zurich rollover.
     class PreloginClock(datetime):
@@ -1114,10 +1137,78 @@ def test_http_409_at_stop_has_one_attempt_and_independent_billing(case):
     assert result.private["close_interruption"]["diagnostic"]["http_status"] == 409
 
 
-@pytest.mark.parametrize("change", ["rollover", "duplicate", "unrelated", "retained"])
+def test_prior_requires_real_turn55_postflight_ids():
+    pin = "c90f87966da2408f1e83f64ec15ac99114d2c521a65a13ea6f1710c8d19d2084"
+    attempt = live._predecessor()[1]
+    assert live._prior_ids_sha256(attempt) == attempt["postflight_transaction_ids_sha256"] == pin
+    synthetic = live._transactions(attempt_1_page())
+    assert len(synthetic) == 20 and bridge.digest(live._transaction_ids(synthetic)) != pin
+    with pytest.raises(ValueError, match="changed B2 attempt 1 transaction page"):
+        live._prior(synthetic)
+    private = PILOT_DIR / "bridge_b255_live_b2/b2/b2_private.json"
+    if private.is_file():
+        real = read(private)["postflight_transactions"]
+        observed = bridge.digest(live._transaction_ids(real))
+        assert observed == pin
+        live._prior(real)
+
+
+@pytest.mark.parametrize("refund,count", [(0, 1), (8, 2)])
+def test_matching_attempt_1_page_rolls_off_only_oldest_rows(case, refund, count):
+    prior = live._transactions(case.history)
+    case.refund, case.unused = refund, float(refund)
+    result = sealed(case, passed=True)
+    assert len(prior) == 20 and result.private["preflight_transactions"] == prior
+    current = result.private["postflight_transactions"]
+    assert len(current) == 20 and current[count:] == prior[:20 - count]
+    assert current[:count] == result.billing["transactions"]
+
+
+def assert_history_refused_before_intent(case):
+    with pytest.raises(PermissionError, match="B2 provider preflight failed"):
+        case.run()
+    assert case.calls == ["account", "history"]
+    assert not (case.root / TRANSITIONS[0]).exists()
+
+
+def test_different_account_with_same_wallet_path_refused_before_intent(case):
+    for i, row in enumerate(case.history):
+        row.update(transaction_id=f"other-tx-{i}", session_id=f"other-session-{i // 2}")
+    assert len(case.history) == 20 and case.wallet == 390
+    assert [r["balance_after"] for r in case.history[:3]] == [390, 306, 416]
+    assert_history_refused_before_intent(case)
+
+
+@pytest.mark.parametrize("change", ["incomplete", "swapped", "reordered"])
+def test_preflight_requires_complete_ordered_attempt_1_page(case, change):
+    if change == "incomplete":
+        case.history.pop()
+    elif change == "swapped":
+        case.history[:2] = reversed(case.history[:2])
+    else:
+        case.history[-2:] = reversed(case.history[-2:])
+    assert_history_refused_before_intent(case)
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("field,value", [
+    ("transaction_id", "other-tx"), ("session_id", SID), ("kind", "refund"), ("amount", 1), ("balance_after", 389),
+])
+def test_preflight_rejects_altered_attempt_1_entries(case, index, field, value):
+    case.history[index][field] = value
+    assert_history_refused_before_intent(case)
+
+
+def test_readback_rejects_divergent_attempt_1_page(case):
+    record = sealed(case, passed=True).private
+    record["preflight_transactions"][-1]["transaction_id"] = "different-oldest-id"
+    (case.out / "b2_private.json").write_bytes(bridge.canonical(record))
+    with pytest.raises(ValueError, match="changed B2 attempt 1 transaction page"):
+        live.verify_b2_sealed_bundle(case.out, case.root)
+
+
+@pytest.mark.parametrize("change", ["duplicate", "unrelated", "retained"])
 def test_full_history_binds_prior_page_and_only_one_charge(case, change, monkeypatch):
-    case.history.extend(dict(kind="topup", amount=1, balance_after=306-i, transaction_id=f"prior-{i}")
-                        for i in range(19))
     reply = case.reply
 
     def page(sender, request):
@@ -1128,12 +1219,10 @@ def test_full_history_binds_prior_page_and_only_one_charge(case, change, monkeyp
                 case.history[0]["session_id"] = B1_IDS[0]
             elif change == "retained":
                 case.history[-3]["amount"] += 1
-            case.history = case.history[:20]
         return reply(sender, request)
 
     monkeypatch.setattr(case, "reply", page)
-    ok = change == "rollover"
-    result = sealed(case, passed=ok, reconciled=ok)
+    result = sealed(case, reconciled=False)
     assert result.public["received"] == 2 and case.calls.count("stop") == 1
 
 
@@ -1166,11 +1255,11 @@ def test_recovery_decision_survives_a_later_failed_clock(case, monkeypatch):
     assert case.calls.count("stop") == 1
 
 
-@pytest.mark.parametrize("value", [live.SESSION_ID, *B1_IDS, B2_ID, "00000000-0000-0000-0000-000000000099"])
+@pytest.mark.parametrize("value", [live.SESSION_ID, *B1_IDS, B2_ID, "older-0"])
 def test_forbid_reusing_any_old_session(case, value):
     case.opening["session_id"] = value
     # Exercise the historical exclusions even after those IDs roll off the page.
-    case.history[0]["session_id"] = "00000000-0000-0000-0000-000000000099"
+    assert not live._new_id(value, case.history[6:])
     result = sealed(case, submissions=0, reconciled=False)
     assert not case.wires and not result.public["passed"]
 
