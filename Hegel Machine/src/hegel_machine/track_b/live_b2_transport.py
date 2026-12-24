@@ -1,4 +1,4 @@
-"""Single-use B2 transport and offline receipt verifier. Only execution constructs a provider."""
+"""Single-use B2-r2 transport and offline receipt verifier. Only execution constructs a provider."""
 from __future__ import annotations
 
 from collections import Counter
@@ -18,6 +18,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from zoneinfo import ZoneInfo
@@ -44,19 +45,35 @@ from .live_b1_transport import (
 )
 from .p0_closure import ARCHIVE_DIR, C3_V5_ARCHIVE_DIR, PILOT_DIR, SESSION_ID
 
-GRANT_VERSION = "b2_live_grant_v1"
+GRANT_VERSION = "b2_r2_live_grant_v1"
 BLOCK = "B2"
 B2_GROSS_CAP = 110
-EXPECTED_INITIAL_WALLET = 416
-MIN_WALLET_AFTER = 306
+EXPECTED_INITIAL_WALLET = 390
+MIN_WALLET_AFTER = 280
 B2_REQUEST_HARD_CAP_S = 54.
-B2_BUDGET_EXCEPTION_ID = "TRACKB-BRIDGE-B255-B2-GROSS-EXCEPTION-v1"
-DEFAULT_CAMPAIGN_DIR = PILOT_DIR / "bridge_b255_live_b2"
+_MAX_ABS_NTP_OFFSET_S = .15
+B2_BUDGET_EXCEPTION_ID = "TRACKB-BRIDGE-B255-B2-R2-GROSS-EXCEPTION-v1"
+_BUDGET = dict(previous_gross=290, incremental_gross=B2_GROSS_CAP, through_b2_r2=400,
+               original_through_b2=200, original_ceiling=400, projected_through_b4=600)
+_CAMPAIGN_NAME = "bridge_b255_live_b2_r2"
+DEFAULT_CAMPAIGN_DIR = PILOT_DIR / _CAMPAIGN_NAME
 _CODE_ROOT = Path(__file__).absolute().parents[3]
 _CODE = ("src/hegel_machine/track_b/live_b2_transport.py", "scripts/track_b/run_b2_live.py")
 _CALIBRATION = PILOT_DIR / "live_lt_aeon_dlpv_c3_v2/pilot_calibration.json"
-B1_LIVE_PREDECESSOR_PATH = _CODE_ROOT / "docs/track_b/TRACKB_TURN52_B1_PREDECESSOR.json"
+_TURN52_FILE = "docs/track_b/TRACKB_TURN52_B1_PREDECESSOR.json"
+B1_LIVE_PREDECESSOR_PATH = _CODE_ROOT / _TURN52_FILE
 B1_LIVE_PREDECESSOR_SHA256 = "7d7a6cb851008eb5e73b0cbebacaf680671b89a6f36ae18c506f7b4fa8ec2c8c"
+B2_ATTEMPT_1_PREDECESSOR_PATH = _CODE_ROOT / "docs/track_b/TRACKB_TURN55_B2_PREDECESSOR.json"
+B2_ATTEMPT_1_PREDECESSOR_SHA256 = "e54fdd4d4d43169ba41699e832025c95f426c0f197441d960664f6562e12ad87"
+B2_ATTEMPT_1_COMMIT = "e005c93c63785bb8ed5466abfc50df70bd94d0c2"
+B2_ATTEMPT_1_SESSION_ID = "b1d5b581-4323-4d42-adae-5b72d37a7836"
+_B2_ATTEMPT_1_CODE = {
+    _CODE[0]: "c598a3a3f253f1012babeb00caceeca13af7b6dd4cca7b1b36850aea12d03390",
+    _CODE[1]: "dda76b26f5f63bc8a0a6a822f16551e8921ef68eee3df48b836290fb7fdaff25",
+}
+_PREDECESSORS = dict(b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256,
+                     b2_attempt_1_predecessor_sha256=B2_ATTEMPT_1_PREDECESSOR_SHA256,
+                     b2_attempt_1_commit=B2_ATTEMPT_1_COMMIT)
 ACCEPTED_B1_R2_COMMIT = "3d2fba492157b7a2e67cd1592cae1d008f0a6059"
 B1_LIVE_TRANSPORT_SHA256 = "e4c336fef319eedc4d71427f6a48f962e4576ac88d717c5fd43a2f2244170b11"
 B1_RUN_CLI_SHA256 = "fb88188cde7f984913776afdd8205c16910b6a9f63e60924ce56a87c9a82704f"
@@ -86,7 +103,7 @@ _FIXED = dict(
     inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256,
     executable_bundle_sha256=EXECUTABLE_BUNDLE_SHA256,
     p0_closure_sha256=P0_CLOSURE_SHA256, p1_inactive_sha256=P1_INACTIVE_SHA256,
-    b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256, accepted_b1_r2_commit=ACCEPTED_B1_R2_COMMIT,
+    **_PREDECESSORS, accepted_b1_r2_commit=ACCEPTED_B1_R2_COMMIT,
     b1_live_code_sha256=_B1_CODE, plan_sha256=B2_PLAN_SHA256, wire_list_sha256=B2_WIRE_LIST_SHA256,
     request_wire_sha256s=list(B2_REQUEST_WIRE_SHA256S), frame_map_sha256=B2_FRAME_MAP_SHA256,
     calibration_sha256=CALIBRATION_SHA256, budget_exception_id=B2_BUDGET_EXCEPTION_ID,
@@ -101,6 +118,7 @@ _VARIABLE = {
     "output_dir", "campaign_dir", "approved_transport_commit", "budget_exception_acknowledged",
     "budget_exception_evidence", "provider_limits_confirmed", "provider_limits_evidence",
     "readback_and_start_positions_confirmed", "readback_and_start_positions_evidence",
+    "host_ntp_sync_confirmed", "host_ntp_sync_evidence", "warm_standard_confirmed", "warm_standard_evidence",
     "expires_utc", "grant_sha256",
 }
 
@@ -123,6 +141,8 @@ def build_b2_grant_template(*, operator_authorization_ref="", expires_utc="", ou
                     host_allowance_s=host_allowance_s, cross_host_skew_s=cross_host_skew_s,
                     budget_exception_acknowledged=False, budget_exception_evidence=budget_exception_evidence,
                     provider_limits_confirmed=False, provider_limits_evidence=provider_limits_evidence,
+                    host_ntp_sync_confirmed=False, host_ntp_sync_evidence={},
+                    warm_standard_confirmed=False, warm_standard_evidence={},
                     readback_and_start_positions_confirmed=False, readback_and_start_positions_evidence="")
     return dict(template, grant_sha256=digest(template))
 
@@ -136,7 +156,7 @@ def _affirmative(text, *patterns):
 
 
 def _budget_evidence(text):
-    if not _affirmative(text, r"\b90\b", r"\b290\b", r"\b490\b"):
+    if not _affirmative(text, r"\b290\b", r"\b110\b", r"\b400\b", r"\b200\b", r"\b600\b"):
         return False
     gross = re.search(r"\bgross\b", text, re.I) and re.search(r"\bexception\b", text, re.I)
     return bool(gross or _affirmative(text, r"\bappend[- ]only\b", r"\bfrozen\b", r"\bledger\b"))
@@ -167,13 +187,42 @@ def _campaign_root(path):
     return root
 
 
+def _check_freshness(grant, now):
+    for key in ("host_ntp_sync_evidence", "warm_standard_evidence"):
+        observed = grant[key]["observed_utc"]
+        require(type(observed) is str and -5 <= (now - _utc(observed)).total_seconds() <= 900,
+                f"stale or future B2-r2 {key}")
+
+
+def _check_preconditions(grant, now):
+    ntp = grant["host_ntp_sync_evidence"]
+    require(grant["host_ntp_sync_confirmed"] is True and type(ntp) is dict
+            and ntp.keys() == {"source", "host", "observed_utc", "offset_s", "rtt_s"}
+            and b1._clean_text(ntp["source"], 256) and b1._clean_text(ntp["host"], 256)
+            and finite(ntp["offset_s"]) and abs(ntp["offset_s"]) <= _MAX_ABS_NTP_OFFSET_S
+            and finite(ntp["rtt_s"]) and 0 < ntp["rtt_s"] <= 1, "unverified execution host NTP sync")
+    warm = grant["warm_standard_evidence"]
+    require(grant["warm_standard_confirmed"] is True and type(warm) is dict
+            and warm.keys() == {"observed_utc", "last_loaded_session_id", "loaded_config",
+                                "loaded_config_version", "intervening_changes_verified_absent", "basis"}
+            and _identifier(warm["last_loaded_session_id"]) and warm["loaded_config"] == CONFIG
+            and warm["loaded_config_version"] == CONFIG_VERSION
+            and warm["intervening_changes_verified_absent"] is True
+            and _affirmative(warm["basis"], r"\bstandard\b", r"\bv?1\.1\b(?!\.\d)", r"\bloaded\b",
+                             r"\b(?:unchanged|absence of (?:intervening )?changes?|"
+                             r"changes? (?:verified |confirmed |are |were )?absent)\b"),
+            "unverified warm standard 1.1")
+    _check_freshness(grant, now)
+
+
 def validate_b2_grant(grant, *, now_utc=None):
     require(type(grant) is dict and grant.keys() == _FIXED.keys() | _VARIABLE, "invalid B2 grant fields")
     for key, value in _FIXED.items():
         require(type(grant[key]) is type(value) and grant[key] == value, f"invalid B2 grant {key}")
     commit = grant["approved_transport_commit"]
     require(type(commit) is str and re.fullmatch("[0-9a-f]{40}", commit)
-            and commit not in (REVIEWED_OFFLINE_COMMIT, ACCEPTED_B1_R2_COMMIT), "unapproved B2 revision")
+            and commit not in (REVIEWED_OFFLINE_COMMIT, ACCEPTED_B1_R2_COMMIT, B2_ATTEMPT_1_COMMIT),
+            "unapproved B2 revision")
     require(b1._clean_text(grant["operator_authorization_ref"], 256), "missing B2 operator authority")
     require(grant["budget_exception_acknowledged"] is True and _budget_evidence(grant["budget_exception_evidence"]),
             "missing B2 gross exception")
@@ -185,10 +234,11 @@ def validate_b2_grant(grant, *, now_utc=None):
     root = grant["campaign_dir"]
     require(b1._clean_text(root, 4096) and str(_campaign_root(root)) == root
             and _safe_segment(grant["output_dir"]), "unsafe B2 destination")
-    require(type(grant["expires_utc"]) is str and _utc(grant["expires_utc"]) >
-            _utc(datetime.now(UTC) if now_utc is None else now_utc), "expired B2 grant")
+    now = datetime.now(UTC) if now_utc is None else _utc(now_utc)
+    require(type(grant["expires_utc"]) is str and _utc(grant["expires_utc"]) > now, "expired B2 grant")
+    _check_preconditions(grant, now)
     host, skew = grant["host_allowance_s"], grant["cross_host_skew_s"]
-    require(finite(host) and 1 <= host <= 3 and finite(skew) and 0 <= skew <= 3, "invalid B2 clock allowances")
+    require(finite(host) and 1 <= host <= 3 and finite(skew) and 0 <= skew <= 1, "invalid B2 clock allowances")
     boundary(BLOCK, 0, elapsed=0., deadline_remaining=float(B2_GROSS_CAP), host_bound=host, boot_complete=False)
     require(grant["live_b2_code_sha256"] == compute_live_b2_code_hashes(), "changed B2 code")
     require(grant["grant_sha256"] == digest({k: v for k, v in grant.items() if k != "grant_sha256"}),
@@ -217,11 +267,46 @@ def _predecessor():
     raw = _read_path(B1_LIVE_PREDECESSOR_PATH)
     require(len(raw) == 13768 and _sha(raw) == B1_LIVE_PREDECESSOR_SHA256, "changed Turn-52 predecessor")
     review = json.loads(raw, object_pairs_hook=_unique)
-    require(review["accepted_b1_r2_commit"] == ACCEPTED_B1_R2_COMMIT
+    require(raw == canonical(review) and review["accepted_b1_r2_commit"] == ACCEPTED_B1_R2_COMMIT
             and all(_FIXED[k] == v for k, v in review["frozen"].items())
             and _B1_CODE == review["attempts"][_ATTEMPTS[1][0]]["live_b1_code_sha256"]
             and b1.compute_live_b1_code_hashes() == _B1_CODE, "changed B1 code or review")
-    return review
+    raw = _read_path(B2_ATTEMPT_1_PREDECESSOR_PATH)
+    require(len(raw) == 9353 and _sha(raw) == B2_ATTEMPT_1_PREDECESSOR_SHA256, "changed Turn-55 predecessor")
+    turn55 = json.loads(raw, object_pairs_hook=_unique)
+    require(raw == canonical(turn55) and turn55["schema"] == "track_b_turn55_evidence_v1"
+            and turn55["authorized"] is False and turn55["permitted_gross"] == 0
+            and all(turn55[k] == "HOLD" for k in ("b2_r2", "b3", "b4", "p1"))
+            and turn55["frozen"] == review["frozen"] and turn55["b1_live_code_sha256"] == _B1_CODE
+            and turn55["accepted_b1_r2_commit"] == ACCEPTED_B1_R2_COMMIT
+            and turn55["turn52_file"] == _TURN52_FILE and turn55["turn52_bytes"] == 13768
+            and turn55["b1_live_predecessor_sha256"] == B1_LIVE_PREDECESSOR_SHA256, "invalid Turn-55 links")
+    for key, name, sid in _ATTEMPTS:
+        original = review["attempts"][key]
+        link = turn55["b1_attempts"][name]
+        expected = dict(original, **original["public"], turn52_key=key, turn52_entry_sha256=digest(original))
+        require(link["session_id"] == sid and all(expected[k] == v for k, v in link.items()),
+                "changed Turn-55 B1 history")
+    attempt = turn55["b2_attempt_1"]
+    require(attempt["campaign_dir_name"] == "bridge_b255_live_b2" and attempt["output_dir"] == "b2"
+            and attempt["journal_approved_transport_commit"] == B2_ATTEMPT_1_COMMIT
+            and attempt["live_b2_code_sha256"] == _B2_ATTEMPT_1_CODE
+            and attempt["session_id"] == B2_ATTEMPT_1_SESSION_ID and attempt["slot_consumed"] is True
+            and attempt["disposition"] == "failed_frozen_unmatched" and attempt["matched"] is False
+            and attempt["wallet_before"] == review["b2_reference"]["expected_wallet"]
+            and attempt["balance_after_charge"] == review["b2_reference"]["wallet_floor"]
+            and attempt["charge"] == B2_GROSS_CAP and attempt["refund"] == 84
+            and attempt["wallet_after"] == EXPECTED_INITIAL_WALLET
+            and turn55["budget_history"]["gross"] == _BUDGET["previous_gross"], "invalid B2 attempt 1")
+    reference = dict(review["b2_reference"], **_BUDGET, budget_exception_id=B2_BUDGET_EXCEPTION_ID,
+                     campaign_dir_name=_CAMPAIGN_NAME, expected_wallet=EXPECTED_INITIAL_WALLET,
+                     wallet_floor=MIN_WALLET_AFTER, cap_s=B2_GROSS_CAP, cleanup_reserve_s=CLEANUP,
+                     host_allowance_s=host_allowance(BLOCK), request_hard_cap_s=B2_REQUEST_HARD_CAP_S,
+                     max_abs_ntp_offset_s=str(_MAX_ABS_NTP_OFFSET_S), settlement_skew_allowance_s=0,
+                     max_bookings=_FIXED["max_bookings"], max_requests=_FIXED["max_requests"],
+                     max_retries=_FIXED["max_retries"])
+    require(turn55["b2_r2_reference"] == reference, "changed B2-r2 reference")
+    return review, attempt
 
 
 def _git(*args):
@@ -278,7 +363,56 @@ def _verify_attempt_1_seal(attempt):
             and public["frozen"] is True, "unverified B1 attempt 1 seal")
 
 
-def _verify_history(review):
+def _verify_b2_attempt_1_seal(attempt):
+    root = PILOT_DIR / attempt["campaign_dir_name"]
+    files = {**attempt["file_sha256"], _MANIFEST: attempt["custody_manifest_sha256"]}
+    transitions = attempt["transition_file_sha256"]
+    with _directory(root) as campaign, _directory(root / "b2") as fd:
+        require(set(os.listdir(fd)) == files.keys() == _FILES | {_MANIFEST}
+                and all(_sha(_read_at(fd, k)) == v for k, v in files.items()), "changed B2 attempt 1 custody")
+        journal = {name: _read_at(campaign, name) for name in transitions}
+        require(set(os.listdir(campaign)) == {"campaign.lock", "b2", *transitions}
+                and {k: _sha(v) for k, v in journal.items()} == transitions,
+                "changed B2 attempt 1 transitions")
+        final = json.loads(journal["transition-1.json"], object_pairs_hook=_unique)
+        require(final["predecessor"] == attempt["intent_sha256"]
+                and final["sha256"] == attempt["transition_1_state_sha256"]
+                and final["state"]["receipt_sha256"] == attempt["receipt_sha256"],
+                "changed B2 attempt 1 receipt")
+
+    # Turn 54 hashes its own runtime and Turn-52 predecessor relative to __file__.
+    # Only that code root moves. The imported pilot and calibration paths stay original.
+    hashes = {**_B2_ATTEMPT_1_CODE, _TURN52_FILE: B1_LIVE_PREDECESSOR_SHA256}
+    try:
+        blobs = {path: _git("show", f"{B2_ATTEMPT_1_COMMIT}:Hegel Machine/{path}") for path in hashes}
+    except (OSError, subprocess.CalledProcessError):
+        raise ValueError("cannot load Turn-54 B2 verifier") from None
+    require(all(_sha(blobs[path]) == pin for path, pin in hashes.items()), "changed Turn-54 B2 verifier")
+    with tempfile.TemporaryDirectory() as directory:
+        hist_root = Path(directory)
+        with _directory(hist_root) as fd:
+            _private_mode(fd, 0o700)
+        for name, data in blobs.items():
+            path = hist_root / name
+            with _directory(path.parent, create=True) as fd:
+                _write_at(fd, path.name, data)
+        mod = types.ModuleType("_hegel_b2_attempt1_verifier")
+        mod.__package__ = "hegel_machine.track_b"
+        mod.__file__ = str(hist_root / _CODE[0])
+        sys.modules[mod.__name__] = mod
+        try:
+            exec(compile(blobs[_CODE[0]], mod.__file__, "exec"), mod.__dict__)
+            require(mod._CODE_ROOT == hist_root and mod.PILOT_DIR == PILOT_DIR and mod._CALIBRATION == _CALIBRATION,
+                    "unbound Turn-54 B2 verifier")
+            with _roundtrip_pandas_csv():
+                public = mod.verify_b2_sealed_bundle(root / "b2", root)
+        finally:
+            sys.modules.pop(mod.__name__, None)
+    require(public == attempt["public"] and public["passed"] is False and public["reconciled"] is False
+            and public["frozen"] is True, "unverified B2 attempt 1 seal")
+
+
+def _verify_history(review, b2_attempt):
     frozen = review["turn26_file_sha256"]
     require(len(frozen) == 45 and all(_sha(_read_path(_CODE_ROOT / k)) == v for k, v in frozen.items()),
             "changed Turn-26 files")
@@ -297,6 +431,7 @@ def _verify_history(review):
     with _roundtrip_pandas_csv():
         require(b1.verify_b1_sealed_bundle(root / "b1", root) == review["attempts"][_ATTEMPTS[1][0]]["public"],
                 "unverified B1-r2 screen")
+    _verify_b2_attempt_1_seal(b2_attempt)
 
 
 def _verify_transport_commit(grant):
@@ -313,7 +448,7 @@ def _verify_transport_commit(grant):
 
 def verify_b2_offline_preflight(grant):
     validate_b2_grant(grant)
-    review = _predecessor()
+    review, b2_attempt = _predecessor()
     require(version("causalchamber") == SDK_VERSION and version("requests") == "2.34.2"
             and re.fullmatch(r"2\.[78]\.\d+", version("urllib3"))
             and PROTOCOL == _FIXED["bridge_protocol"] and b1.B1_REQUEST_HARD_CAP_S == B2_REQUEST_HARD_CAP_S,
@@ -326,14 +461,13 @@ def verify_b2_offline_preflight(grant):
             "changed offline ledger")
     load_knots(_CALIBRATION)
     _plan()
-    _verify_history(review)
+    _verify_history(review, b2_attempt)
     _verify_transport_commit(grant)
     return ledger
 
 
 _GENESIS = dict(_HOLDS, block=BLOCK, attempts=0, retries=0, purchases=0, gross_reserved=0,
-                inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256,
-                b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256)
+                inactive_bridge_ledger_sha256=INACTIVE_BRIDGE_LEDGER_SHA256, **_PREDECESSORS)
 
 
 def _intent(grant, record, authority):
@@ -344,9 +478,9 @@ def _intent(grant, record, authority):
         "executable_bundle_sha256", "plan_sha256", "wire_list_sha256", "request_wire_sha256s",
         "frame_map_sha256", "calibration_sha256", "budget_exception_id", "output_dir")}
     return dict(_GENESIS, **bindings, frozen=True, attempts=1, gross_reserved=B2_GROSS_CAP,
-                budget_exception=dict(evidence_sha256=digest(grant["budget_exception_evidence"]),
-                                      additional_gross=90, previous_gross=180, through_b2=290,
-                                      original_ceiling=400, projected_through_b4=490),
+                budget_exception=dict(evidence_sha256=digest(grant["budget_exception_evidence"]), **_BUDGET),
+                host_ntp_sync_evidence_sha256=digest(grant["host_ntp_sync_evidence"]),
+                warm_standard_evidence_sha256=digest(grant["warm_standard_evidence"]),
                 reconciled=False, passed=False, campaign_root=grant["campaign_dir"], authority_root=authority,
                 intent_utc=record["preflight_utc"], wallet_before=EXPECTED_INITIAL_WALLET,
                 preflight_transaction_ids=_transaction_ids(prior), preflight_transaction_sha256=digest(prior))
@@ -710,7 +844,8 @@ def _fresh(prior, current):
 
 
 def _new_id(sid, prior):
-    return (_identifier(sid) and sid != SESSION_ID and all(sid != old for _, _, old in _ATTEMPTS)
+    return (_identifier(sid) and sid not in (SESSION_ID, B2_ATTEMPT_1_SESSION_ID)
+            and all(sid != old for _, _, old in _ATTEMPTS)
             and all(row.get("session_id") != sid for row in prior))
 
 
@@ -1109,6 +1244,7 @@ class _Run:
             expiry = min(_project(self.expiry, m, u) for m, u in b1._grant_anchors(record))
             require(at < expiry and checked < self.expiry, "expired B2 grant")
             if booking:
+                _check_freshness(self.grant, checked)
                 preopen = _preopen_span(record, at, checked)
                 price = _admit_open(preopen, self.host)
                 last = at + (PREOPEN - preopen) + (B2_GROSS_CAP - price["remaining_s"])
@@ -1460,8 +1596,7 @@ _FILES = {_GRANT, _PRIVATE, _PUBLIC, _DAY, _BILLING, "events.jsonl"}
 def _intent_event(record, grant):
     return dict(event="intent", when=record["preflight_utc"], inspection=record["inspection"],
                 t_preflight=record["t_preflight"], grant_sha256=grant["grant_sha256"],
-                b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256,
-                budget_exception_id=B2_BUDGET_EXCEPTION_ID)
+                **_PREDECESSORS, budget_exception_id=B2_BUDGET_EXCEPTION_ID)
 
 
 def _closed_event(record, billing):
@@ -1483,7 +1618,7 @@ def _final_state(intent, record, public, day, billing, manifest):
                    timing_sha256=digest(record["timing"]), private_sha256=digest(record),
                    raw_sdk_sha256=[r["raw_sdk_sha256"] for r in record["requests"]],
                    replay_sha256=day["replay_sha256"], day_sha256=digest(day), billing_sha256=digest(billing),
-                   manifest_sha256=digest(manifest), b1_live_predecessor_sha256=B1_LIVE_PREDECESSOR_SHA256)
+                   manifest_sha256=digest(manifest), **_PREDECESSORS)
     return dict(intent, **receipt, receipt_sha256=digest(receipt))
 
 
@@ -1518,6 +1653,7 @@ def _verify_trace(fd, record, grant, knots, billing):
     host = grant["host_allowance_s"]
     _admit_open(record["t_preflight"] - record["t_start"], host)
     if record["opening_invoked"]:
+        _check_freshness(grant, _utc(record["open_checked_utc"]))
         require(record["t_start"] <= record["login_end"] <= record["t_preflight"] <= record["t0"]
                 and timing["preopen_s"] == max(PREOPEN, _preopen_span(record, record["t0"], record["open_checked_utc"]))
                 and record["t0"] == record["t_open_invoke"] == record["open_clock_samples"][-1]["after"]
@@ -1684,7 +1820,7 @@ def execute_b2_live(grant_path, *, campaign_dir=None, adapter_factory=None):
         journal = stack.enter_context(journal.locked(anchor=authority if authority is not journal else None))
         journal.check_unused(grant["output_dir"])
         require(str(journal.root) == grant["campaign_dir"], "changed B2 root")
-        require(_utc(grant["expires_utc"]) > datetime.now(UTC), "expired before B2 login")
+        validate_b2_grant(grant)
         start = _elapsed_clock()
         adapter = (adapter_factory or LiveB2ChamberAdapter)()
         require(isinstance(adapter, LiveB2ChamberAdapter), "stock B2 transport required")

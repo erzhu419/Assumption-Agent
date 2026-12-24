@@ -33,14 +33,19 @@ from track_b import run_b2_live as cli
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = "7d7a6cb851008eb5e73b0cbebacaf680671b89a6f36ae18c506f7b4fa8ec2c8c"
+B2_PIN = "e54fdd4d4d43169ba41699e832025c95f426c0f197441d960664f6562e12ad87"
+B2_COMMIT = "e005c93c63785bb8ed5466abfc50df70bd94d0c2"
+B2_ID = "b1d5b581-4323-4d42-adae-5b72d37a7836"
 SID = "00000000-0000-0000-0000-000000000002"
 B1_IDS = ("63d78c6f-d57f-42f8-b8e4-a3f53466a521", "8e8e2dd6-613a-4db5-a055-6590a4165289")
 CANARY = "SECRET_PROVIDER_TOKEN_XYZ"
 START = "Reviewed standard 1.1 readback schema and start positions pol_1=0, pol_2=0"
 LIMITS = ("Provider confirms 2 sequential requests, 93 ops / 176 rows with max MSR 16, "
           "91 ops / 160 rows with max MSR 12, 110 s session")
-EXCEPTION = ("Approved append-only B2 gross exception +90 credits, cumulative 290 and 490 gross, "
-             "preserving the frozen Turn-26 ledger")
+EXCEPTION = ("Approved append-only B2-r2 gross exception, 290 prior + 110 = 400 through r2 versus 200 planned, "
+             "600 projected through B4, preserving the frozen Turn-26 ledger")
+WARM = "Session log confirms standard v1.1 last loaded and intervening changes verified absent"
+OBSERVATIONS = ("host_ntp_sync_evidence", "warm_standard_evidence")
 HOLD = "B2 live transport is on HOLD (no action taken; authorized=false, permitted_gross=0)."
 STOP = "B2 stopped on HOLD. Check the campaign journal offline. No retry."
 TRANSITIONS = ("transition-0.json", "transition-1.json", "transition-1.committed")
@@ -81,12 +86,18 @@ def signed(grant, **changes):
 def grant(tmp_path):
     # This fictitious revision cannot pass the live checkout check.
     template = live.build_b2_grant_template(campaign_dir=tmp_path / "campaign")
+    now = datetime.now(UTC)
     return signed(template, authorized=True, operator_authorization_ref="offline-fixture-only",
                   approved_transport_commit="a" * 40, budget_exception_acknowledged=True,
                   budget_exception_evidence=EXCEPTION, provider_limits_confirmed=True,
                   provider_limits_evidence=LIMITS, readback_and_start_positions_confirmed=True,
                   readback_and_start_positions_evidence=START,
-                  expires_utc=(datetime.now(UTC) + timedelta(days=4)).isoformat())
+                  host_ntp_sync_confirmed=True, host_ntp_sync_evidence=dict(
+                      source="fixture NTP", host="offline WSL2", observed_utc=now.isoformat(), offset_s=-.1, rtt_s=.2),
+                  warm_standard_confirmed=True, warm_standard_evidence=dict(
+                      observed_utc=now.isoformat(), last_loaded_session_id=B2_ID, loaded_config="standard",
+                      loaded_config_version="1.1", intervening_changes_verified_absent=True, basis=WARM),
+                  expires_utc=(now + timedelta(days=4)).isoformat())
 
 
 @pytest.mark.parametrize("args", [[], ["--grant", "missing"], ["--execute-b2-live"]])
@@ -122,8 +133,10 @@ def test_cli_template_and_verify_only(grant, tmp_path, capsys, monkeypatch):
     template = json.loads(capsys.readouterr().out)
     assert template["authorized"] is template["budget_exception_acknowledged"] is False
     assert template["provider_limits_confirmed"] is template["readback_and_start_positions_confirmed"] is False
+    assert template["host_ntp_sync_confirmed"] is template["warm_standard_confirmed"] is False
+    assert template["host_ntp_sync_evidence"] == template["warm_standard_evidence"] == {}
     assert template["cross_host_skew_s"] == 0. and template["host_allowance_s"] == 1.
-    assert template["campaign_dir"] == str(PILOT_DIR / "bridge_b255_live_b2")
+    assert template["campaign_dir"] == str(PILOT_DIR / "bridge_b255_live_b2_r2")
     assert template == signed(template) and not list(tmp_path.iterdir())
     path = tmp_path / "test.json"
     path.write_bytes(bridge.canonical(grant))
@@ -155,12 +168,20 @@ def test_fixed_pins_and_invariance(grant):
     frozen = predecessor["turn26_file_sha256"]
     assert len(frozen) == 45
     assert {k: sha256((ROOT / k).read_bytes()).hexdigest() for k in frozen} == frozen
-    reference = predecessor["b2_reference"]
-    expected = dict(predecessor["frozen"], version="b2_live_grant_v1", block="B2", authorized=True,
+    raw = live.B2_ATTEMPT_1_PREDECESSOR_PATH.read_bytes()
+    assert len(raw) == 9353 and sha256(raw).hexdigest() == live.B2_ATTEMPT_1_PREDECESSOR_SHA256 == B2_PIN
+    turn55 = json.loads(raw)
+    assert bridge.canonical(turn55) == raw and turn55["frozen"] == predecessor["frozen"]
+    assert turn55["b2_attempt_1"]["session_id"] == live.B2_ATTEMPT_1_SESSION_ID == B2_ID
+    assert turn55["b2_attempt_1"]["live_b2_code_sha256"] == live._B2_ATTEMPT_1_CODE
+    reference = turn55["b2_r2_reference"]
+    assert reference["requests"] == predecessor["b2_reference"]["requests"]
+    expected = dict(predecessor["frozen"], version="b2_r2_live_grant_v1", block="B2", authorized=True,
                     b1_live_predecessor_sha256=PIN, accepted_b1_r2_commit=predecessor["accepted_b1_r2_commit"],
+                    b2_attempt_1_predecessor_sha256=B2_PIN, b2_attempt_1_commit=B2_COMMIT,
                     b1_live_code_sha256=b1.compute_live_b1_code_hashes(),
-                    budget_exception_id="TRACKB-BRIDGE-B255-B2-GROSS-EXCEPTION-v1",
-                    expected_initial_wallet=416, permitted_gross=110, min_wallet_after=306,
+                    budget_exception_id="TRACKB-BRIDGE-B255-B2-R2-GROSS-EXCEPTION-v1",
+                    expected_initial_wallet=390, permitted_gross=110, min_wallet_after=280,
                     max_bookings=1, max_requests=2, max_retries=0, allow_purchases=False,
                     allow_reserve=False, allow_transfers=False, allow_refund_reuse=False, allow_successors=False,
                     request_wire_sha256s=[r["wire_sha256"] for r in reference["requests"]])
@@ -176,16 +197,96 @@ def test_fixed_pins_and_invariance(grant):
         for k in ("src/hegel_machine/track_b/live_b2_transport.py", "scripts/track_b/run_b2_live.py")}
 
 
-def test_offline_preflight_checks_real_seals_and_rejects_changed_predecessor(grant, tmp_path, monkeypatch):
-    monkeypatch.setattr(live, "_verify_transport_commit", lambda g: None)
-    if all((PILOT_DIR / name / "transition-1.committed").is_file()
-           for name in ("bridge_b255_live_b1", "bridge_b255_live_b1_r2")):
-        live.verify_b2_offline_preflight(grant)
+@pytest.mark.parametrize("field", ["B1_LIVE_PREDECESSOR_PATH", "B2_ATTEMPT_1_PREDECESSOR_PATH"])
+def test_offline_preflight_rejects_changed_predecessor(grant, tmp_path, monkeypatch, field):
     path = tmp_path / "changed-predecessor.json"
-    path.write_bytes(live.B1_LIVE_PREDECESSOR_PATH.read_bytes() + b"\n")
-    monkeypatch.setattr(live, "B1_LIVE_PREDECESSOR_PATH", path)
-    with pytest.raises(REFUSAL):
+    raw = getattr(live, field).read_bytes()
+    path.write_bytes(raw[:-1] + b" ")
+    monkeypatch.setattr(live, field, path)
+    with pytest.raises(ValueError, match="changed Turn-.* predecessor"):
         live.verify_b2_offline_preflight(grant)
+
+
+@pytest.fixture
+def history():
+    if not all((PILOT_DIR / name).is_dir() for name in
+               ("bridge_b255_live_b1", "bridge_b255_live_b1_r2", "bridge_b255_live_b2")):
+        pytest.skip("requires the three sealed operator campaigns")
+    return read(live.B2_ATTEMPT_1_PREDECESSOR_PATH)["b2_attempt_1"]
+
+
+def test_offline_preflight_replays_three_real_seals(grant, history, monkeypatch):
+    # Only the new, uncommitted checkout lacks a real approval.
+    monkeypatch.setattr(live, "_verify_transport_commit", lambda g: None)
+    roundtrip = live._roundtrip_pandas_csv
+    replays = []
+    roots = []
+
+    def observe():
+        if "_hegel_b1_attempt1_verifier" in sys.modules:
+            replays.append("B1")
+        elif "_hegel_b2_attempt1_verifier" in sys.modules:
+            mod = sys.modules["_hegel_b2_attempt1_verifier"]
+            root = mod._CODE_ROOT
+            assert root != ROOT and S_IMODE(root.stat().st_mode) == 0o700
+            assert mod.PILOT_DIR == PILOT_DIR and mod._CALIBRATION == live._CALIBRATION
+            assert mod.compute_live_b2_code_hashes() == history["live_b2_code_sha256"]
+            assert mod.B1_LIVE_PREDECESSOR_PATH == root / "docs/track_b/TRACKB_TURN52_B1_PREDECESSOR.json"
+            roots.append(root)
+            replays.append("B2")
+        else:
+            replays.append("B1-r2")
+        return roundtrip()
+
+    monkeypatch.setattr(live, "_roundtrip_pandas_csv", observe)
+    live.verify_b2_offline_preflight(grant)
+    assert replays == ["B1", "B1-r2", "B2"]
+    assert "_hegel_b2_attempt1_verifier" not in sys.modules and not roots[0].exists()
+
+
+@pytest.mark.parametrize("changed", ["b2_private.json", "b2_custody_manifest.json", *TRANSITIONS])
+def test_history_rejects_changed_b2_bytes(history, monkeypatch, changed):
+    read_at = live._read_at
+
+    def tamper(fd, name):
+        return read_at(fd, name) + (b"\n" if name == changed else b"")
+
+    monkeypatch.setattr(live, "_read_at", tamper)
+    with pytest.raises(ValueError, match="changed B2 attempt 1"):
+        live._verify_b2_attempt_1_seal(history)
+
+
+def test_history_rejects_extra_b2_file(history, monkeypatch):
+    listdir = os.listdir
+
+    def extra(fd):
+        names = listdir(fd)
+        return names + ["extra"] if "b2_private.json" in names else names
+
+    monkeypatch.setattr(live.os, "listdir", extra)
+    with pytest.raises(ValueError, match="changed B2 attempt 1 custody"):
+        live._verify_b2_attempt_1_seal(history)
+
+
+def test_history_requires_original_receipt_and_failed_public(history):
+    with pytest.raises(ValueError, match="changed B2 attempt 1 receipt"):
+        live._verify_b2_attempt_1_seal(dict(history, receipt_sha256="0" * 64))
+    with pytest.raises(ValueError, match="unverified B2 attempt 1 seal"):
+        live._verify_b2_attempt_1_seal(dict(history, public=dict(history["public"], reconciled=True)))
+
+
+@pytest.mark.parametrize("changed", [*live._CODE, "docs/track_b/TRACKB_TURN52_B1_PREDECESSOR.json"])
+def test_history_rejects_changed_turn54_blobs(history, monkeypatch, changed):
+    git = live._git
+
+    def tamper(command, spec):
+        assert command == "show" and spec.startswith(B2_COMMIT + ":Hegel Machine/")
+        return git(command, spec) + (b"\n" if spec.endswith("/" + changed) else b"")
+
+    monkeypatch.setattr(live, "_git", tamper)
+    with pytest.raises(ValueError, match="changed Turn-54 B2 verifier"):
+        live._verify_b2_attempt_1_seal(history)
+    assert "_hegel_b2_attempt1_verifier" not in sys.modules
 
 
 @pytest.mark.parametrize("changed", [None, *live._CODE])
@@ -211,15 +312,16 @@ def test_checkout_binds_each_committed_file(grant, monkeypatch, changed):
 
 
 @pytest.mark.parametrize("field,value", [
+    ("version", "b2_live_grant_v1"), ("approved_transport_commit", B2_COMMIT),
     ("approved_transport_commit", "A" * 40), ("approved_transport_commit", "a" * 39),
     ("approved_transport_commit", live.REVIEWED_OFFLINE_COMMIT),
     ("approved_transport_commit", live.ACCEPTED_B1_R2_COMMIT),
     ("budget_exception_acknowledged", 1), ("budget_exception_evidence", "Pending " + EXCEPTION),
     ("budget_exception_evidence", "Revoked " + EXCEPTION),
     ("budget_exception_evidence", "Approved"), ("budget_exception_evidence", EXCEPTION + "x" * 1024),
-    ("budget_exception_evidence", EXCEPTION.replace("+90", "+80")),
-    ("budget_exception_evidence", EXCEPTION.replace("290", "200")),
-    ("budget_exception_evidence", EXCEPTION.replace("490", "400")),
+    ("budget_exception_id", "TRACKB-BRIDGE-B255-B2-GROSS-EXCEPTION-v1"),
+    *(("budget_exception_evidence", EXCEPTION.replace(n, "0")) for n in ("290", "110", "400", "200", "600")),
+    ("budget_exception_evidence", "Approved 290 110 400 200 600"),
     ("provider_limits_confirmed", False), ("provider_limits_evidence", "Unconfirmed " + LIMITS),
     ("provider_limits_evidence", LIMITS.replace("confirms", "prohibits")),
     ("provider_limits_evidence", LIMITS.replace("confirms", "may allow")),
@@ -234,7 +336,9 @@ def test_checkout_binds_each_committed_file(grant, monkeypatch, changed):
     ("provider_limits_evidence", LIMITS.replace("93 ops", "91 ops")),
     ("readback_and_start_positions_confirmed", False), ("readback_and_start_positions_evidence", "No " + START),
     ("readback_and_start_positions_evidence", START + ", pol_1=1"),
-    ("cross_host_skew_s", -.001), ("cross_host_skew_s", 3.001), ("cross_host_skew_s", False),
+    ("host_ntp_sync_confirmed", False), ("host_ntp_sync_confirmed", 1), ("host_ntp_sync_evidence", {}),
+    ("warm_standard_confirmed", False), ("warm_standard_confirmed", 1), ("warm_standard_evidence", {}),
+    ("cross_host_skew_s", -.001), ("cross_host_skew_s", 1.001), ("cross_host_skew_s", False),
     ("host_allowance_s", True), ("host_allowance_s", .999), ("host_allowance_s", 1.647),
     ("host_allowance_s", 3.), ("operator_authorization_ref", " "), ("output_dir", "../b1"),
     ("expires_utc", "2020-01-01T00:00:00Z"), ("expires_utc", "2099-01-01T00:00:00"),
@@ -245,9 +349,59 @@ def test_grant_refusals(grant, field, value):
         live.validate_b2_grant(signed(grant, **{field: value}))
 
 
+@pytest.mark.parametrize("key", OBSERVATIONS)
+def test_evidence_freshness_and_exact_fields(grant, key):
+    now = datetime.fromisoformat(grant[key]["observed_utc"])
+    evidence = grant[key]
+
+    def with_age(age):
+        observed = (now - timedelta(seconds=age)).isoformat()
+        return signed(grant, **{key: dict(evidence, observed_utc=observed)})
+
+    for age in (-5., 900.):
+        live.validate_b2_grant(with_age(age), now_utc=now)
+    for age in (-5.000001, 900.000001):
+        with pytest.raises(ValueError, match="stale or future"):
+            live.validate_b2_grant(with_age(age), now_utc=now)
+    for invalid in (dict(evidence, extra=True), dict(evidence, observed_utc="2026-12-24T13:00:00"),
+                    dict(evidence, observed_utc=0), {k: v for k, v in evidence.items() if k != "observed_utc"}):
+        with pytest.raises(REFUSAL):
+            live.validate_b2_grant(signed(grant, **{key: invalid}))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source", ""), ("source", "x" * 257), ("host", " WSL2"), ("host", "test\nhost"),
+    ("offset_s", True), ("offset_s", ".15"), ("offset_s", -.150001), ("offset_s", .150001),
+    ("rtt_s", False), ("rtt_s", 0), ("rtt_s", -.01), ("rtt_s", 1.000001),
+])
+def test_ntp_refusals(grant, field, value):
+    evidence = dict(grant["host_ntp_sync_evidence"], **{field: value})
+    with pytest.raises(ValueError, match="NTP"):
+        live.validate_b2_grant(signed(grant, host_ntp_sync_evidence=evidence))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("last_loaded_session_id", ""), ("last_loaded_session_id", "bad id"),
+    ("loaded_config", "led_matrix"), ("loaded_config_version", "1.1.1"),
+    ("intervening_changes_verified_absent", False), ("intervening_changes_verified_absent", 1),
+    ("basis", "Chamber ready and idle with standard 1.1 available"),
+    ("basis", "Last loaded standard v1.1, change records absent"),
+    ("basis", "Loaded standard 1.1 is absent"),
+    ("basis", "Last loaded standard 1.1"), ("basis", "Unconfirmed " + WARM),
+    ("basis", WARM.replace("v1.1", "1.1.2")), ("basis", WARM + " "), ("basis", WARM + "x" * 1024),
+])
+def test_warm_standard_refusals(grant, field, value):
+    evidence = dict(grant["warm_standard_evidence"], **{field: value})
+    with pytest.raises(ValueError, match="warm standard"):
+        live.validate_b2_grant(signed(grant, warm_standard_evidence=evidence))
+
+
 def test_grant_precision_and_hash_checks(grant, tmp_path):
     assert live.validate_b2_grant(grant) == grant
-    live.validate_b2_grant(signed(grant, host_allowance_s=1.6469, cross_host_skew_s=3.,
+    for offset in (-.15, 0, .15):
+        ntp = dict(grant["host_ntp_sync_evidence"], offset_s=offset, rtt_s=1)
+        live.validate_b2_grant(signed(grant, host_ntp_sync_evidence=ntp))
+    live.validate_b2_grant(signed(grant, host_allowance_s=1.6469, cross_host_skew_s=1.,
                                   readback_and_start_positions_evidence="standard 1.1 readback zero initial positions"))
     with pytest.raises(REFUSAL):
         live.validate_b2_grant(dict(grant, grant_sha256="0" * 64))
@@ -310,9 +464,9 @@ class LocalProvider:
         self.preopen, self.boot, self.wall = 5., 25., [33., 31.]
         self.parts = csv_parts.copy()
         self.calls, self.wires, self.alarms, self.limits = [], [], [], []
-        self.wallet = 416
-        self.history = [dict(kind="reconciliation", amount=48, balance_after=416,
-                             session_id=B1_IDS[1], transaction_id="old", memo=CANARY)]
+        self.wallet = 390
+        self.history = [dict(kind="reconciliation", amount=84, balance_after=390,
+                             session_id=B2_ID, transaction_id="old", memo=CANARY)]
         self.chamber = dict(chamber_id="lt-aeon-dlpv", chamber_model="Light Tunnel Mk2",
                             mode="interactive", chamber_state="ready", session=None,
                             codebase_version="181cb9027176ae615ad878ac1578ea156609f927",
@@ -369,9 +523,9 @@ class LocalProvider:
             if self.omit_start:
                 del self.opening["started_on"]
             self.now += self.boot
-            self.wallet = 306
+            self.wallet = 280
             self.active = [self.opening]
-            self.history.insert(0, dict(kind="charge", amount=self.charge, balance_after=306,
+            self.history.insert(0, dict(kind="charge", amount=self.charge, balance_after=280,
                                         session_id=self.opening["session_id"], transaction_id="charge"))
             payload = dict(session=self.opening.copy())
             if self.lose_handle:
@@ -401,10 +555,10 @@ class LocalProvider:
                 self.active = [self.opening]
             if self.postflight_activity == "experiment":
                 self.experiments = [dict(experiment_id="other")]
-            self.wallet = 306 + self.refund + self.wallet_error
+            self.wallet = 280 + self.refund + self.wallet_error
             if self.refund:
                 self.history.insert(0, dict(kind="reconciliation", amount=self.refund,
-                                            balance_after=306 + self.refund, session_id=self.opening["session_id"],
+                                            balance_after=280 + self.refund, session_id=self.opening["session_id"],
                                             transaction_id="refund", memo=CANARY))
             payload = dict(session=dict(session_id=self.opening["session_id"],
                                         refund=self.refund + self.echo_error, unused_seconds=self.unused))
@@ -419,6 +573,16 @@ class LocalProvider:
 @pytest.fixture
 def case(grant, tmp_path, csv_parts, monkeypatch, knots):
     provider = LocalProvider(tmp_path, grant, csv_parts)
+
+    # Align grant validation and observations with the simulated Zurich rollover.
+    class PreloginClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return provider.start
+
+    monkeypatch.setattr(live, "datetime", PreloginClock)
+    provider.grant = signed(grant, **{k: dict(grant[k], observed_utc=provider.start.isoformat())
+                                      for k in OBSERVATIONS})
 
     class Disconnected(live.LiveB2ChamberAdapter):
         def __init__(self):
@@ -483,7 +647,16 @@ def sealed(case, *, passed=False, reconciled=True, submissions=2, **changes):
     final = read(case.root / TRANSITIONS[1])
     assert final["predecessor"] == case.intent["sha256"] == bridge.digest(case.intent["state"])
     assert final["sha256"] == bridge.digest(final["state"])
-    assert case.intent["state"]["b1_live_predecessor_sha256"] == PIN
+    assert case.intent["predecessor"] == bridge.digest(live._GENESIS)
+    event = json.loads((case.out / "events.jsonl").read_bytes().splitlines()[0])
+    for item in (live._GENESIS, case.intent["state"], event, final["state"]):
+        assert item["b1_live_predecessor_sha256"] == PIN
+        assert item["b2_attempt_1_predecessor_sha256"] == B2_PIN and item["b2_attempt_1_commit"] == B2_COMMIT
+    for key in OBSERVATIONS:
+        assert case.intent["state"][key + "_sha256"] == bridge.digest(case.grant[key])
+    assert case.intent["state"]["budget_exception"] == dict(
+        evidence_sha256=bridge.digest(EXCEPTION), previous_gross=290, incremental_gross=110,
+        through_b2_r2=400, original_through_b2=200, original_ceiling=400, projected_through_b4=600)
     assert read(case.root / TRANSITIONS[2])["transition_sha256"] == bridge.digest(final)
     assert read(case.out / "b2_grant_copy.json") == case.grant
     billing = read(case.out / "b2_billing_reconciliation.json")
@@ -506,9 +679,9 @@ def test_two_stock_requests_replay_and_zurich_receipt(case, knots):
     assert case.first_persisted == (case.out / "raw_sdk_response_req0.csv").read_bytes()
     assert [len(wire) for wire in case.wires] == [93, 91]
     assert result.public["received"] == 2
-    assert result.billing["wallet_after"] == 314
+    assert result.billing["wallet_before"] == 390 and result.billing["wallet_after"] == 288
     assert [r["amount"] for r in result.billing["transactions"]] == [8, -110]
-    assert [r["balance_after"] for r in result.billing["transactions"]] == [314, 306]
+    assert [r["balance_after"] for r in result.billing["transactions"]] == [288, 280]
     timing = result.private["timing"]
     assert timing["synthetic"] is False and timing["positions_verified"] is True
     assert timing["boot_s"] == case.boot and timing["preopen_s"] == 5.
@@ -717,7 +890,7 @@ def test_request_cap_is_strict_even_with_skew(case, q):
     case.boot = 5.
     case.wall[q] = 54.
     case.refund = case.unused = 0
-    result = sealed(case, submissions=q + 1, cross_host_skew_s=3.)
+    result = sealed(case, submissions=q + 1, cross_host_skew_s=1.)
     assert case.calls.count("stop") == 1 and not result.public["passed"]
 
 
@@ -754,6 +927,36 @@ def test_suspension_during_evaluation_debits_host_budget(case, monkeypatch, befo
     assert timing["wall_s"] == case.wall[0] and timing["host_s"] == after
     assert "continuation" not in result.private["requests"][0]
     assert case.calls.count("stop") == 1
+
+
+def test_evidence_expires_during_offline_checks_before_login(case, monkeypatch):
+    def wait(grant):
+        live.validate_b2_grant(grant)
+        case.start += timedelta(seconds=901)
+
+    monkeypatch.setattr(live, "verify_b2_offline_preflight", wait)
+    with pytest.raises(ValueError, match="stale or future"):
+        case.run()
+    assert not case.adapters and not (case.root / TRANSITIONS[0]).exists()
+
+
+@pytest.mark.parametrize("key", OBSERVATIONS)
+def test_evidence_expires_during_inspection_before_intent(case, key):
+    observed = (case.start - timedelta(seconds=896)).isoformat()
+    with pytest.raises(ValueError, match="stale or future"):
+        case.run(**{key: dict(case.grant[key], observed_utc=observed)})
+    assert case.calls == ["account", "history", "inspect"]
+    assert not (case.root / TRANSITIONS[0]).exists()
+
+
+def test_evidence_expires_after_intent_before_booking(case, monkeypatch):
+    utc = case.utc_now
+    monkeypatch.setattr(case, "utc_now", lambda: utc() + timedelta(
+        seconds=.25 if (case.root / TRANSITIONS[0]).exists() else 0))
+    observed = (case.start - timedelta(seconds=895)).isoformat()
+    public = case.run(warm_standard_evidence=dict(case.grant["warm_standard_evidence"], observed_utc=observed))
+    assert "open" not in case.calls and public["opening_refused"] and public["frozen"] and not public["passed"]
+    assert (case.root / TRANSITIONS[2]).is_file()
 
 
 def test_preopen_refuses_before_intent_at_5647_ms(case):
@@ -848,7 +1051,7 @@ def test_wrong_booking_and_reordered_wires_stop_before_http(case):
     assert not case.calls
 
 
-@pytest.mark.parametrize("offset,skew,allowed", [(-1.088, 0., False), (-1.088, 3., True), (-3.001, 3., False)])
+@pytest.mark.parametrize("offset,skew,allowed", [(-1., 0., False), (-1., 1., True), (-1.001, 1., False)])
 def test_clock_skew_applies_only_to_start_and_settlement(case, offset, skew, allowed):
     case.offset = offset
     result = sealed(case, passed=allowed, reconciled=allowed, submissions=2 if allowed else 0,
@@ -873,21 +1076,21 @@ def test_wrong_duration_uses_one_second_emergency_stop(case):
 
 def test_positive_skew_cannot_extend_deadline(case):
     case.boot = 5.
-    case.lifetime = 80.
-    # Only 75 s remain at boot return. Both sweeps, host and cleanup need >77 s.
-    result = sealed(case, submissions=0, cross_host_skew_s=3.)
+    case.lifetime = 82.
+    # 77 s remain at boot return. Adding 1 s of skew would wrongly admit both sweeps.
+    result = sealed(case, submissions=0, cross_host_skew_s=1.)
     assert result.private["timing"]["deadline_s"] < 110
     assert case.calls.count("stop") == 1
 
 
 @pytest.mark.parametrize("refund,unused,skew,allowed", [
     (0, 0., 0., True), (21, 21., 0., True), (21, 21.001, 0., False),
-    (21, 21., 3., True), (21, 21.001, 3., False), (24, 24., 3., False),
+    (21, 21., 1., True), (21, 21.001, 1., False), (22, 22., 1., False), (24, 24., 1., False),
 ])
 def test_refund_ceiling_and_wallet_floor(case, refund, unused, skew, allowed):
     case.refund, case.unused = refund, unused
     result = sealed(case, passed=allowed, reconciled=allowed, cross_host_skew_s=skew)
-    assert result.billing["wallet_after"] == 306 + refund
+    assert result.billing["wallet_after"] == 280 + refund
 
 
 @pytest.mark.parametrize("fault", ["wallet_error", "echo_error", "charge"])
@@ -901,7 +1104,7 @@ def test_financial_mismatch_blocks_otherwise_passing_day(case, fault):
 def test_postflight_activity_blocks_settlement(case, activity):
     case.postflight_activity = activity
     result = sealed(case, reconciled=False)
-    assert result.billing["wallet_after"] == 314 and result.public["received"] == 2
+    assert result.billing["wallet_after"] == 288 and result.public["received"] == 2
 
 
 def test_http_409_at_stop_has_one_attempt_and_independent_billing(case):
@@ -913,7 +1116,7 @@ def test_http_409_at_stop_has_one_attempt_and_independent_billing(case):
 
 @pytest.mark.parametrize("change", ["rollover", "duplicate", "unrelated", "retained"])
 def test_full_history_binds_prior_page_and_only_one_charge(case, change, monkeypatch):
-    case.history.extend(dict(kind="topup", amount=1, balance_after=368-i, transaction_id=f"prior-{i}")
+    case.history.extend(dict(kind="topup", amount=1, balance_after=306-i, transaction_id=f"prior-{i}")
                         for i in range(19))
     reply = case.reply
 
@@ -963,11 +1166,11 @@ def test_recovery_decision_survives_a_later_failed_clock(case, monkeypatch):
     assert case.calls.count("stop") == 1
 
 
-@pytest.mark.parametrize("value", [*B1_IDS, "00000000-0000-0000-0000-000000000099"])
+@pytest.mark.parametrize("value", [live.SESSION_ID, *B1_IDS, B2_ID, "00000000-0000-0000-0000-000000000099"])
 def test_forbid_reusing_any_old_session(case, value):
     case.opening["session_id"] = value
-    if value not in B1_IDS:
-        case.history[0]["session_id"] = value
+    # Exercise the historical exclusions even after those IDs roll off the page.
+    case.history[0]["session_id"] = "00000000-0000-0000-0000-000000000099"
     result = sealed(case, submissions=0, reconciled=False)
     assert not case.wires and not result.public["passed"]
 
@@ -975,9 +1178,9 @@ def test_forbid_reusing_any_old_session(case, value):
 @pytest.mark.parametrize("fault", ["wallet", "history", "active", "experiments", "busy", "version", "codebase"])
 def test_provider_must_be_idle_funded_and_pinned_before_intent(case, fault):
     if fault == "wallet":
-        case.wallet = 458
+        case.wallet = 416
     elif fault == "history":
-        case.history[0]["balance_after"] = 415
+        case.history[0]["balance_after"] = 416
     elif fault == "active":
         case.active.append(case.opening)
     elif fault == "experiments":
@@ -1029,9 +1232,22 @@ def test_existing_intent_or_unsafe_lock_blocks_login(case, tmp_path, fault):
 
 def test_historical_campaign_paths_forbidden_before_lock(grant):
     for path in (PILOT_DIR / "bridge_b255_live_b1", PILOT_DIR / "bridge_b255_live_b1_r2",
-                 PILOT_DIR / "live_lt_aeon_dlpv_c3_v2", live.ARCHIVE_DIR, live.C3_V5_ARCHIVE_DIR):
+                 PILOT_DIR / "bridge_b255_live_b2", PILOT_DIR / "live_lt_aeon_dlpv_c3_v2",
+                 live.ARCHIVE_DIR, live.C3_V5_ARCHIVE_DIR):
         with pytest.raises(REFUSAL):
             live.validate_b2_grant(signed(grant, campaign_dir=str(path)))
+
+
+def test_readback_checks_evidence_at_recorded_preflight(case):
+    result = sealed(case, passed=True)
+    case.start += timedelta(days=1)
+    assert live.verify_b2_sealed_bundle(case.out, case.root) == result.public
+    observed = datetime.fromisoformat(result.private["preflight_utc"]) - timedelta(seconds=901)
+    for key in OBSERVATIONS:
+        stale = signed(case.grant, **{key: dict(case.grant[key], observed_utc=observed.isoformat())})
+        (case.out / "b2_grant_copy.json").write_bytes(bridge.canonical(stale))
+        with pytest.raises(ValueError, match="stale or future"):
+            live.verify_b2_sealed_bundle(case.out, case.root)
 
 
 def test_readback_rejects_all_changed_links(case, monkeypatch, tmp_path):
@@ -1053,10 +1269,11 @@ def test_readback_rejects_all_changed_links(case, monkeypatch, tmp_path):
         path.write_bytes(raw)
     assert live.verify_b2_sealed_bundle(case.out, case.root)["passed"]
     changed_pin = tmp_path / "changed-predecessor.json"
-    changed_pin.write_bytes(live.B1_LIVE_PREDECESSOR_PATH.read_bytes() + b"\n")
-    monkeypatch.setattr(live, "B1_LIVE_PREDECESSOR_PATH", changed_pin)
-    with pytest.raises(REFUSAL):
-        live.verify_b2_sealed_bundle(case.out, case.root)
+    for field in ("B1_LIVE_PREDECESSOR_PATH", "B2_ATTEMPT_1_PREDECESSOR_PATH"):
+        changed_pin.write_bytes(getattr(live, field).read_bytes() + b"\n")
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="changed Turn-.* predecessor"):
+            patch.setattr(live, field, changed_pin)
+            live.verify_b2_sealed_bundle(case.out, case.root)
 
 
 def test_live_adapter_login_credential_precedence_and_sigint(monkeypatch):
