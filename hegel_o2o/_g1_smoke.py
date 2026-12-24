@@ -63,22 +63,38 @@ def _fingerprint(bundle, optim, step, cursor, dual):
 
 
 def smoke_phase(bundle, manifest, args, resume):
-    from .train_rloo import _batch, _parents, rloo_update
+    from .train_rloo import _batch, _parents, _performance_config, _protocol_metadata, rloo_update
 
     with training.sync_errors():
         parents = _parents(manifest)
         digest = manifest.manifest_digest()
         optim = training.make_optimizer(bundle, args.lr, 2)
         checkpoint = args.ckpt_dir / "smoke.pt"
-        report = {}
+        config = _protocol_metadata(bundle, manifest, args, training.TrainingArm())
+        limit = args.max_replay_logprob_diff
+        if limit is None:
+            limit = MAX_SAMPLING_REPLAY_LOGPROB_DIFF
+        config.update(max_replay_logprob_diff=limit)
+        config.update(_performance_config(args))
+        report = dict(config=config, max_replay_logprob_diff=limit)
 
     def update(cursor, dual):
-        return rloo_update(bundle, _batch(parents, cursor, 2), dual, *optim,
+        specs = _batch(parents, cursor, 2, balance_ranks=args.balance_ranks)
+        return rloo_update(bundle, specs, dual, *optim,
                            max_turns=args.max_turns, max_new_tokens=args.max_new_tokens,
+                           protocol=args.protocol,
+                           decode_batch_size=args.decode_batch_size,
+                           replay_micro_batch_size=args.replay_micro_batch_size,
+                           max_replay_logprob_diff=limit,
                            kl_coef=args.kl_coef, dual_step_size=args.dual_step_size)
 
     if resume:
         state = training.load_checkpoint(checkpoint, bundle, *optim, manifest_digest=digest)
+        with training.sync_errors():
+            saved = dict((state["extra"] or {}).get("config", {}))
+            saved.setdefault("max_replay_logprob_diff", MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
+            if saved != config:
+                raise ValueError("Inconsistent smoke protocol, replay drift limit or batching")
         cursor, step = state["dataset_cursor"], state["global_step"]
         dual = state["dual_multipliers"]
     else:
@@ -88,6 +104,7 @@ def smoke_phase(bundle, manifest, args, resume):
         cursor, step = first["groups"], int(first["updated"])
         training.save_checkpoint(
             checkpoint, bundle, *optim, manifest_digest=digest, global_step=step,
+            extra=dict(config=config),
             epoch=cursor // len(parents), dataset_cursor=cursor, dual_multipliers=dual)
     report["checkpoint_sha256"] = _fingerprint(bundle, optim, step, cursor, dual)
     dual, result = update(cursor, dual)
@@ -133,6 +150,12 @@ def finish_phase(directory, report, memory, resume, *, use_execve=True):
         results = [first["first"], first["next"]]
         first["max_abs_sampling_replay_logprob_diff"] = max(
             r["max_abs_sampling_replay_logprob_diff"] for r in results)
+        # Older smoke reports stored the limit only in config, or used the legacy default.
+        limit = first.get("config", {}).get(
+            "max_replay_logprob_diff", first.get("max_replay_logprob_diff", MAX_SAMPLING_REPLAY_LOGPROB_DIFF))
+        first.setdefault("max_replay_logprob_diff", limit)
+        if first["max_replay_logprob_diff"] != limit or report.get("max_replay_logprob_diff", limit) != limit:
+            raise ValueError("Inconsistent smoke replay drift limit")
         first["memory_ok"] = None
         if first["device_type"] == "cuda":
             first["memory_ok"] = len(first["memory"]) == len(memory) == first["world_size"] and all(
@@ -141,7 +164,7 @@ def finish_phase(directory, report, memory, resume, *, use_execve=True):
         first["passed"] = (
             first["synchronized_overflow"] and first["checkpoint_parity"] and first["next_step_parity"]
             and first["memory_ok"] is not False and first["world_size"] >= 2
-            and first["max_abs_sampling_replay_logprob_diff"] < MAX_SAMPLING_REPLAY_LOGPROB_DIFF
+            and first["max_abs_sampling_replay_logprob_diff"] < limit
             and all(r["grad_norm"] is not None and math.isfinite(r["grad_norm"]) and r["grad_norm"] > 0
                     for r in results)
             and all(r["updated"] and r["tokens"] and r["trajectories"] == 8 * first["world_size"]

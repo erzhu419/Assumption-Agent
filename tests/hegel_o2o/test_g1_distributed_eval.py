@@ -171,6 +171,37 @@ def test_one_example_sft_after_synchronized_ddp_backward(tmp_path):
     _torchrun("ragged", tmp_path, workers=4)
 
 
+def _sft_failure_worker(_root):
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected SFT failure")
+
+    torch.distributed.init_process_group("gloo", timeout=timedelta(seconds=10))
+    try:
+        rank = training.rank()
+        bundle = _tiny_model()
+        optimizer, scaler, _ = training.make_optimizer(bundle, .001, 1)
+        batch = [train_sft.SFTExample((0, 1), (0,))] * 4
+        for size, owner, method in ((1, bundle, "score"), (2, bundle, "score_batch"),
+                                    (2, torch.Tensor, "backward")):
+            args = train_sft._parse_args(["--micro-batch-size", str(size)])
+            optimizer.zero_grad(set_to_none=True)
+            with pytest.MonkeyPatch.context() as patch:
+                if rank == 1:
+                    patch.setattr(owner, method, fail)
+                patch.setattr(training, "sync_gradients", lambda _: pytest.fail("Premature reduction"))
+                message = ("injected SFT failure" if rank else
+                           "Rank 1 failed: RuntimeError: injected SFT failure")
+                with pytest.raises(RuntimeError if rank else ValueError, match=message):
+                    train_sft._backward_batch(bundle, scaler, batch, args)
+            assert training.gather(rank) == [0, 1]
+    finally:
+        torch.distributed.destroy_process_group()
+
+
+def test_sft_rank_local_failure_reaches_peers_before_gradient_reduction(tmp_path):
+    _torchrun("sft_failure", tmp_path)
+
+
 def _fail_decode():
     raise MemoryError("decoding evaluation shard")
 
@@ -717,4 +748,5 @@ def test_parallel_dev_preserves_rloo_weights_metrics_and_rng(tmp_path):
 
 if __name__ == "__main__":
     {"rloo": _rloo_worker, "eval": _eval_worker, "setup": _setup_worker,
-     "ragged": _ragged_worker, "training_io": _training_io_worker}[sys.argv[1]](Path(sys.argv[2]))
+     "ragged": _ragged_worker, "sft_failure": _sft_failure_worker,
+     "training_io": _training_io_worker}[sys.argv[1]](Path(sys.argv[2]))

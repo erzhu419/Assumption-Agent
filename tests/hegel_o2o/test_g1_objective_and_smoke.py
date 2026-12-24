@@ -11,8 +11,9 @@ import torch
 
 from hegel_o2o import canary, train_rloo
 from hegel_o2o._g1_objective import _future, trajectory_backward, variable_length_rloo_loss
-from hegel_o2o._g1_smoke import finish_phase
+from hegel_o2o._g1_smoke import finish_phase, smoke_phase
 from hegel_o2o.g1_data import build_release_manifest, save_release_manifest
+from test_g1_training import _tiny_model
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"])
@@ -65,6 +66,44 @@ def test_smoke_requires_aligned_replay_and_positive_gradients(tmp_path, gap, gra
     saved = json.loads((tmp_path / "ddp_smoke_report.json").read_text())
     assert saved["checkpoint_parity"] and saved["next_step_parity"]
     assert saved["passed"] is passed
+
+
+@pytest.mark.parametrize("protocol", ["legacy", "closed_menu_v2"])
+@pytest.mark.parametrize("override, gap, passed", [
+    (None, .05, False), (.001, .001, False), (.1, .06, True),
+])
+def test_smoke_forwards_persists_and_enforces_replay_limit(
+        tmp_path, monkeypatch, protocol, override, gap, passed):
+    options = [] if override is None else ["--max-replay-logprob-diff", str(override)]
+    limit = .05 if override is None else override
+    args = train_rloo._parse_args(["--mode", "ddp-smoke", "--protocol", protocol,
+                                   "--ckpt-dir", str(tmp_path), "--decode-batch-size", "2", *options])
+    assert args.max_replay_logprob_diff == limit
+    manifest = build_release_manifest(0, 8, 0, 0)
+    forwarded = []
+
+    def update(bundle, specs, dual, *optim, **kwargs):
+        forwarded.append((kwargs["protocol"], kwargs["max_replay_logprob_diff"]))
+        # Supply two-rank totals, including gaps that a real update would already reject.
+        return dual, dict(updated=True, groups=4, tokens=48, trajectories=16, grad_norm=1.,
+                          max_abs_sampling_replay_logprob_diff=gap)
+
+    monkeypatch.setattr(train_rloo, "rloo_update", update)
+    memory = [dict.fromkeys(canary.PEAKS) for _ in range(2)]
+    for resume in (False, True):
+        report = smoke_phase(_tiny_model(), manifest, args, resume)
+        assert forwarded == [(protocol, limit)] * (3 if resume else 2)
+        assert report["max_replay_logprob_diff"] == report["config"]["max_replay_logprob_diff"] == limit
+        report["world_size"] = 2  # Match the synthetic update totals.
+        verdict = finish_phase(tmp_path, report, memory, resume, use_execve=False)
+        saved = json.loads((tmp_path / "ddp_smoke_report.json").read_text())
+        assert saved["max_replay_logprob_diff"] == saved["config"]["max_replay_logprob_diff"] == limit
+        if resume:
+            assert saved["checkpoint_parity"] and saved["next_step_parity"]
+            assert saved["passed"] is verdict is passed
+        else:
+            checkpoint = torch.load(tmp_path / "smoke.pt", weights_only=True)
+            assert checkpoint["extra"]["config"]["max_replay_logprob_diff"] == limit
 
 
 @pytest.mark.parametrize("save_peak,resume_peak,passed", [

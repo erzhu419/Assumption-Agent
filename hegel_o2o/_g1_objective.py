@@ -57,7 +57,7 @@ def variable_length_rloo_loss(actor_logps, ref_logps, advantages, *,
 
 
 def trajectory_backward(bundle, turns, advantage, scaler, *, divisor,
-                        kl_coef=0.01, temperature=0.8):
+                        kl_coef=0.01, temperature=0.8, replay_micro_batch_size=1):
     """Backpropagate one turn at a time with an exact detached suffix.
 
     Visit turns backwards to know every future KL cost before releasing the
@@ -67,11 +67,23 @@ def trajectory_backward(bundle, turns, advantage, scaler, *, divisor,
 
     if divisor <= 0:
         raise ValueError("Expected a positive number of local trajectories")
+    if replay_micro_batch_size < 1:
+        raise ValueError("Expected a positive replay microbatch size")
+    active = [(prefix, tokens) for prefix, tokens in reversed(turns) if len(tokens)]
+
+    def references():
+        for start in range(0, len(active), replay_micro_batch_size):
+            pairs = active[start:start + replay_micro_batch_size]
+            with torch.no_grad():
+                if replay_micro_batch_size == 1:
+                    scores = [bundle.score(*pairs[0], temperature=temperature, reference=True)]
+                else:
+                    scores = bundle.score_batch(pairs, temperature=temperature, reference=True)
+            yield from scores
+
     actor, reference, losses, suffix = [], [], [], None
-    for prefix, tokens in reversed(turns):
-        if not len(tokens):
-            continue
-        ref = bundle.score(prefix, tokens, temperature=temperature, reference=True).detach()
+    for (prefix, tokens), ref in zip(active, references(), strict=True):
+        ref = ref.detach()
         logps = bundle.score(prefix, tokens, temperature=temperature)
         if logps.shape != ref.shape or logps.shape != (len(tokens),):
             raise ValueError("Misaligned replay scores")

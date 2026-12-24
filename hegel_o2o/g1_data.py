@@ -340,10 +340,10 @@ def _step(episode, action):
     return episode.step_wire(format_wire_action(action, compact=True))
 
 
-def _expose_clients(episode):
+def _expose_clients(episode, *, step=_step):
     for client in sorted(episode.public_state().obligations, key=lambda o: o.obligation_id):
         if client.target_handle not in episode.public_state().exposed:
-            _step(episode, WireAction(V.ROUTE_TREE, client.target_handle))
+            step(episode, WireAction(V.ROUTE_TREE, client.target_handle))
 
 
 def _informative(state):
@@ -368,36 +368,37 @@ def _force_repair(episode):
     return tuple(actions)
 
 
-def _contrast(episode, name):
+def _contrast(episode, name, *, step=_step):
+    """Allow a training recorder to observe the shared paid setup, excluding either fork."""
     menu = _informative(episode.public_state())
     if name == 'probe_vs_probe':
         return menu[0].action(), menu[1].action()
     if name == 'abstain_vs_active':
         return WireAction(V.ABSTAIN), menu[0].action()
-    _expose_clients(episode)
+    _expose_clients(episode, step=step)
     if name == 'stop_vs_probe':
         return commit_action(episode.public_state()), menu[0].action()
     if menu[0].kind == 'bit':
         return None
     if episode.domain == 'D2':
         # Shared, paid polynomial repair isolates the marginal rank acquisition.
-        _step(episode, menu[0].action())
-        _step(episode, menu[1].action())
+        step(episode, menu[0].action())
+        step(episode, menu[1].action())
         state = episode.public_state()
         if any(q.kind == 'sort' and state.observed(q) != tuple(sorted(q.inputs, key=lambda r: r[0]))
                for q in menu):
             while (action := repair_action(episode.public_state(), force=True)) is not None:
                 if action.target_id != state.targets['poly']:
                     break
-                if _step(episode, action) is False:
+                if step(episode, action) is False:
                     return None
     else:
-        _step(episode, menu[0].action())
+        step(episode, menu[0].action())
         if episode.domain == 'D3':
-            _step(episode, menu[1].action())
+            step(episode, menu[1].action())
     action = repair_action(episode.public_state(), force=True)
     if action is not None and action.verb is V.ROUTE_TREE:
-        _step(episode, action)
+        step(episode, action)
     plan = _force_repair(deepcopy(episode))
     if not plan:
         return None

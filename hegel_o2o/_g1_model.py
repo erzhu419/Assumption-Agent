@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import re
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from . import canary
+if TYPE_CHECKING:
+    from torch import Tensor
+
+from . import _g1_option_a as option_a, canary
 from ._g1_public import TokenBudgetError, encode_prompt, validate_turn_tokens
 from ._g1_rivals import split_rival_envelope
 from ._g1_training import (
-    check_flat_memory_stamp, checkpoint_config, device, gather, load_flat_memory_bank, sync_errors,
-    weights_sha256, world_size, write_json,
+    TRAINING_PROVENANCE, check_flat_memory_stamp, checkpoint_config, device, gather,
+    load_flat_memory_bank, sync_errors, training_provenance, weights_sha256, world_size, write_json,
 )
 from .types import ActionVerb, _unique, parse_wire_actions
 
@@ -26,9 +33,17 @@ _ADAPTER_ARMS = {
 }
 
 
-def _wire_complete(text, *, allow_mem: bool = False, allow_short_schema: bool = False):
+def _wire_complete(text, *, allow_mem: bool = False, allow_short_schema: bool = False,
+                   protocol: str = "legacy", arm: str | None = None):
     if not text.rstrip().endswith(_WIRE_ENDS):
         return False
+    if protocol == "closed_menu_v2":
+        if arm is None:
+            arm = "flat_memory" if allow_mem else "standard_r1" if allow_short_schema else "hegel_o2o"
+        # A malformed memory operation may still have a complete scoreable wire.
+        return bool(option_a.parse_closed_menu_v2_output(arm, text)[1])
+    if protocol != "legacy":
+        raise ValueError("Unknown generation protocol")
     # Baseline arms may precede the wire with one envelope. Preserve
     # the original text for the host and use only the suffix for this check.
     wire = text.lstrip()
@@ -57,6 +72,68 @@ class GeneratedTurn:
     stop_reason: str = "wire_complete"
 
 
+@dataclass(frozen=True)
+class _WireTriggers:
+    size: int
+    close: frozenset[int]
+    whitespace: frozenset[int]
+
+
+def _wire_triggers(tokenizer):
+    """Use full decoding if the tokenizer cannot enumerate and decode every piece."""
+    try:
+        backend = getattr(tokenizer, "backend_tokenizer", None)
+        if backend is not None:
+            from tokenizers.decoders import ByteLevel
+
+            # Contextual decoders can rewrite a suffix across token boundaries.
+            if not isinstance(backend.decoder, ByteLevel):
+                return None
+        size = getattr(tokenizer, "vocab_size", 0)
+        if hasattr(tokenizer, "__len__"):
+            size = max(size, len(tokenizer))
+        if hasattr(tokenizer, "get_vocab"):
+            ids = set(tokenizer.get_vocab().values())
+            if hasattr(tokenizer, "get_added_vocab"):
+                ids.update(tokenizer.get_added_vocab().values())
+            size = max(size, len(ids))
+            if ids != set(range(size)):
+                return None
+        if size <= 0:
+            return None
+        close, whitespace = set(), set()
+        for token in range(size):
+            piece = tokenizer.decode([token], skip_special_tokens=False)
+            if ">" in piece:
+                close.add(token)
+            # ByteLevel can split UTF-8 whitespace across tokens. A continuation
+            # byte alone may decode as a replacement character or an empty string.
+            if not piece or piece.isspace() or "\ufffd" in piece:
+                whitespace.add(token)
+    except Exception:
+        # Optional tokenizer APIs can fail even when decoding full runs works.
+        return None
+    return _WireTriggers(size, frozenset(close), frozenset(whitespace))
+
+
+def _select_cache(cache, indices):
+    """Compact DynamicCache in place, or return a compact legacy tensor cache."""
+    import torch
+
+    for method in ("batch_select_indices", "reorder_cache"):
+        select = getattr(cache, method, None)
+        if select is not None:
+            result = select(indices)
+            return cache if result is None else result
+    if isinstance(cache, torch.Tensor):
+        return cache.index_select(0, indices)
+    if isinstance(cache, (tuple, list)):
+        return type(cache)(_select_cache(part, indices) for part in cache)
+    if cache is None or isinstance(cache, int):  # A shared length has no batch axis.
+        return cache
+    raise TypeError(f"Cannot select active rows from {type(cache).__name__}")
+
+
 def compute_dtype(local, precision="auto"):
     import torch
 
@@ -81,10 +158,20 @@ def _adapter_stamp(path, *, metadata_only=False):
         raise ValueError("Malformed adapter metadata")
     if path.is_file():
         config = checkpoint_config(stamp)
-        if "arm" in config:
-            if "arm" in stamp and stamp["arm"] != config["arm"]:
-                raise ValueError("Inconsistent checkpoint arm")
-            stamp["arm"] = config["arm"]
+        for key in ("arm", *TRAINING_PROVENANCE):
+            if key in config:
+                if key in stamp and stamp[key] != config[key]:
+                    raise ValueError(f"Inconsistent checkpoint {key}")
+                stamp[key] = config[key]
+        if (str(stamp.get("stage")).startswith("sft") and "sft_completed_updates" in config
+                and config["sft_completed_updates"] != stamp.get("global_step")):
+            raise ValueError("Inconsistent SFT checkpoint progress")
+    if stamp.get("protocol", "legacy") != "legacy":
+        if stamp["protocol"] not in option_a.PROTOCOLS:
+            raise ValueError("Unknown adapter protocol")
+        dataset = stamp.get("shared_dataset_sha256")
+        if not isinstance(dataset, str) or not re.fullmatch(r"[0-9a-f]{64}", dataset):
+            raise ValueError("Missing or invalid shared dataset SHA-256")
     return stamp
 
 
@@ -113,7 +200,8 @@ def adapter_metadata(path, *, arm, manifest_digest):
     if stamp["manifest_digest"] != manifest_digest:
         raise ValueError("Adapter manifest digest mismatch")
     return {k: stamp[k] for k in ("stage", "arm", "manifest_digest", "adapter_sha256", "digests",
-                                  "flat_memory_bank_sha256") if k in stamp}
+                                  "flat_memory_bank_sha256", *TRAINING_PROVENANCE)
+            if k in stamp}
 
 
 def _load_adapter(path, trainable, digests, *, expected_manifest_digest=None, expected_stage=None,
@@ -168,7 +256,7 @@ def _wrap_ddp(bundle):
             self.adapters = torch.nn.ParameterList(bundle.trainable.values())
 
         def forward(self, *args):
-            return bundle._score(*args)
+            return bundle._score_batch(*args)
 
     with sync_errors():
         actor = Actor()
@@ -190,14 +278,25 @@ class ModelBundle:
             self.model = model
             self.base_model = model.get_base_model()
             self.tokenizer = tokenizer
+            self._trigger_tokenizer = None
+            forward = getattr(self.base_model.base_model, "forward", self.base_model.base_model)
+            params = inspect.signature(forward).parameters
+            self._supports_masks = ("attention_mask" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()))
             self.digests = digests
             self.trainable = trainable
             self.device = next(iter(trainable.values())).device
             self.dtype = dtype
             weights = dict(model.named_parameters())
             self.reference = {k: weights[k.replace(".default.", ".reference.")] for k in trainable}
+            for p in self.reference.values():
+                p.requires_grad_(False)
             self.adapter_arm = None
             self.adapter_path = adapter
+            self.adapter_stage = None
+            self.adapter_protocol = None
+            self.shared_dataset_sha256 = None
+            self.training_provenance = {}
             self.flat_memory_bank_path = flat_memory_bank_path
             self.flat_memory_bank_sha256 = None
             if adapter is not None:
@@ -206,12 +305,16 @@ class ModelBundle:
                                         flat_memory_bank_path=flat_memory_bank_path,
                                         expected_manifest_digest=expected_manifest_digest,
                                         expected_stage=expected_stage)
-                self.adapter_arm = _ADAPTER_ARMS.get(stamp.get("stage"))
+                self.adapter_stage = stamp.get("stage")
+                self.adapter_arm = _ADAPTER_ARMS.get(self.adapter_stage)
+                self.adapter_protocol = stamp.get("protocol", "legacy")
+                self.shared_dataset_sha256 = stamp.get("shared_dataset_sha256")
+                self.training_provenance = training_provenance(stamp)
                 self.flat_memory_bank_sha256 = stamp.get("flat_memory_bank_sha256")
                 del stamp
             else:
                 initial = weights_sha256(trainable)
-            profile = initial, digests, str(dtype)
+            profile = initial, digests, str(dtype), self.adapter_protocol, self.training_provenance
         if world_size() > 1 and any(other != profile for other in gather(profile)):
             raise ValueError("Rank initialization mismatch")
         self.ddp = _wrap_ddp(self) if world_size() > 1 else None
@@ -236,8 +339,12 @@ class ModelBundle:
         if name not in ("default", "reference"):
             raise ValueError(name)
         self.model.set_adapter(name)
-        for k, p in self.model.named_parameters():
-            p.requires_grad_(name == "default" and k in self.trainable)
+        # PEFT 0.17 enables the selected adapter, even for a frozen reference.
+        # Only the two known adapter parameter sets ever change trainability.
+        for p in self.reference.values():
+            p.requires_grad_(False)
+        for p in self.trainable.values():
+            p.requires_grad_(name == "default")
 
     def _autocast(self):
         import torch
@@ -245,92 +352,223 @@ class ModelBundle:
         return (torch.autocast("cuda", dtype=self.dtype, cache_enabled=False)
                 if self.device.type == "cuda" else nullcontext())
 
-    def _score(self, prefix_ids, actor_ids, temperature):
+    def _padded_inputs(self, rows, *, left):
+        """Align real token positions independently of padding and cache length."""
         import torch
 
-        validate_turn_tokens(prefix_ids, actor_ids)
-        sequence = torch.tensor([(*prefix_ids, *actor_ids)], device=self.device, dtype=torch.long)
+        width = max(map(len, rows))
+        pad = getattr(self.tokenizer, "pad_token_id", None)
+        if pad is None:
+            pad = getattr(self.tokenizer, "eos_token_id", None)
+        if pad is None and any(len(row) < width for row in rows):
+            raise ValueError("Padding requires a pad or EOS token")
+        sequences, masks, positions = [], [], []
+        for row in rows:
+            n = len(row)
+            before = width - n if left else 0
+            after = width - n - before
+            sequences.append([pad] * before + list(row) + [pad] * after)
+            masks.append([0] * before + [1] * n + [0] * after)
+            positions.append([0] * before + list(range(n)) + [0] * after)
+        inputs = torch.tensor(sequences, device=self.device, dtype=torch.long)
+        if not self._supports_masks:
+            # Legacy causal models can ignore right padding and uniform prefixes.
+            if left and any(len(row) < width for row in rows):
+                raise ValueError("Unequal prefixes require a model with attention masks")
+            return inputs, {}
+        return inputs, dict(attention_mask=torch.tensor(masks, device=self.device),
+                            position_ids=torch.tensor(positions, device=self.device))
+
+    def _score_batch(self, pairs, temperature):
+        import torch
+
+        for prefix, actor in pairs:
+            validate_turn_tokens(prefix, actor)
+        rows = [(*prefix, *actor) for prefix, actor in pairs]
+        if len(rows) == 1:
+            sequence, options = torch.tensor(rows, device=self.device, dtype=torch.long), {}
+        else:
+            sequence, options = self._padded_inputs(rows, left=False)
         targets = sequence[:, 1:]
         mask = torch.zeros_like(targets, dtype=torch.bool)
-        mask[:, len(prefix_ids)-1:] = True
+        lengths = []
+        for i, (prefix, actor) in enumerate(pairs):
+            start = len(prefix) - 1
+            mask[i, start:start + len(actor)] = True
+            lengths.append(len(actor))
         with self._autocast():
             states = self.base_model.base_model(
-                input_ids=sequence, use_cache=False, return_dict=True).last_hidden_state
+                input_ids=sequence, **options, use_cache=False, return_dict=True).last_hidden_state
             logps, _ = canary.chunked_actor_logprobs_and_kl(
                 states[:, :-1], self.base_model.get_output_embeddings(), targets, mask,
                 chunk_size=64, temperature=temperature,
             )
-        return logps
+        return list(logps.split(lengths))
 
     def score(self, prefix_ids, actor_ids, *, temperature=canary.TEMPERATURE, reference=False):
+        return self.score_batch([(prefix_ids, actor_ids)], temperature=temperature,
+                                reference=reference)[0]
+
+    def score_batch(self, pairs: Sequence[tuple[Sequence[int], Sequence[int]]], *,
+                    temperature=canary.TEMPERATURE, reference=False) -> list[Tensor]:
+        """Score real actor positions only, in row order, with one chunked head."""
         import torch
 
+        if not pairs:
+            return []
         if reference:
             try:
-                self.set_adapter("reference")
                 with torch.no_grad():
-                    return self._score(prefix_ids, actor_ids, temperature)
+                    self.set_adapter("reference")
+                    return self._score_batch(pairs, temperature)
             finally:
                 self.set_adapter("default")
         # Even in no_sync(), DDP forward can collectively rebuild buckets after a
         # synced backward. Ragged batches score locally and reduce gradients explicitly.
         if self.ddp is not None and torch.is_grad_enabled() and self.ddp.require_backward_grad_sync:
-            return self.ddp(prefix_ids, actor_ids, temperature)
-        return self._score(prefix_ids, actor_ids, temperature)
+            return self.ddp(pairs, temperature)
+        return self._score_batch(pairs, temperature)
 
     def generate(self, messages, *, temperature=canary.TEMPERATURE, greedy=False,
                  max_new_tokens=384, generator=None, frozen=False, allow_mem: bool = False,
-                 allow_short_schema: bool = False):
+                 allow_short_schema: bool = False, protocol: str = "legacy", arm: str | None = None,
+                 return_logprobs: bool = True) -> GeneratedTurn:
+        return self.generate_batch(
+            [messages], temperature=temperature, greedy=greedy, max_new_tokens=max_new_tokens,
+            generators=[generator], frozen=frozen, allow_mem=allow_mem,
+            allow_short_schema=allow_short_schema, protocol=protocol, arm=arm,
+            return_logprobs=return_logprobs)[0]
+
+    def generate_batch(self, requests, *, temperature=canary.TEMPERATURE, greedy=False,
+                       max_new_tokens=384, generators=None, frozen=False, allow_mem: bool = False,
+                       allow_short_schema: bool = False, protocol: str = "legacy", arm: str | None = None,
+                       return_logprobs: bool = True) -> list[GeneratedTurn]:
+        """Decode one message sequence per request, with an independent RNG per row."""
         import torch
 
-        if not 1 <= max_new_tokens <= 384 or not 0 < temperature < float("inf"):
+        if (protocol not in option_a.PROTOCOLS or not 1 <= max_new_tokens <= 384
+                or not 0 < temperature < float("inf")):
             raise ValueError("Invalid sampling profile")
-        prompt, prefix = encode_prompt(self.tokenizer, messages)
+        if generators is None:
+            generators = [None] * len(requests)
+        if len(requests) != len(generators):
+            raise ValueError("Expected one generator per request")
+        if not requests:
+            return []
+        prompts = [encode_prompt(self.tokenizer, messages) for messages in requests]
+        if self._trigger_tokenizer is not self.tokenizer:
+            self._triggers = _wire_triggers(self.tokenizer)
+            self._trigger_tokenizer = self.tokenizer
         was_training = self.model.training
-        self.model.eval()
+        if frozen:
+            active = getattr(self.model, "active_adapter", getattr(self.model, "active", "default"))
+        if was_training:
+            self.model.eval()
         try:
             with (torch.no_grad(), self._autocast(),
                   self.model.disable_adapter() if frozen else nullcontext()):
-                return self._decode(prompt, prefix, temperature, greedy, max_new_tokens, generator,
-                                    allow_mem=allow_mem, allow_short_schema=allow_short_schema)
+                return self._decode(prompts, temperature, greedy, max_new_tokens, generators,
+                                    return_logprobs=return_logprobs, allow_mem=allow_mem,
+                                    allow_short_schema=allow_short_schema, protocol=protocol, arm=arm)
         finally:
-            self.model.train(was_training)
+            if frozen:
+                # Exiting PEFT's disable_adapter() can re-enable reference gradients.
+                self.set_adapter(active)
+            if was_training:
+                self.model.train()
 
-    def _decode(self, prompt, prefix, temperature, greedy, limit, generator, *,
-                allow_mem=False, allow_short_schema=False):
-        """Cache lifetime ends on return. Include the actual stop token in replay."""
+    def _decode(self, prompts, temperature, greedy, limit, generators, *, return_logprobs,
+                **wire_options):
+        """Keep original row indices across evictions. Replay includes the stop token."""
         import torch
 
         base = self.base_model
         eos = getattr(getattr(base, "generation_config", None), "eos_token_id", None)
         stops = set(eos if isinstance(eos, (tuple, list)) else [eos])
         stops.add(getattr(self.tokenizer, "eos_token_id", None))
-        inputs = torch.tensor([prefix], device=self.device)
-        cache, ids, logps, text = None, [], [], ""
-        stop_reason = "max_new_tokens"
-        for _ in range(limit):
-            result = base.base_model(input_ids=inputs, past_key_values=cache, use_cache=True,
-                                     return_dict=True)
+        active = list(range(len(prompts)))
+        if len(active) == 1:
+            inputs = torch.tensor([prompts[0][1]], device=self.device)
+            options = {}
+        else:
+            inputs, options = self._padded_inputs([prefix for _, prefix in prompts], left=True)
+        cache = None
+        ids = [[] for _ in prompts]
+        logps = [[] for _ in prompts]
+        texts = [""] * len(prompts)
+        reasons = ["max_new_tokens"] * len(prompts)
+        triggers = self._triggers
+        saw_close_angle = [False] * len(prompts)
+        for step in range(limit):
+            result = base.base_model(input_ids=inputs, **options, past_key_values=cache,
+                                     use_cache=True, return_dict=True)
             cache = result.past_key_values
             if cache is None:
                 raise RuntimeError("Missing KV cache")
-            logits = base.get_output_embeddings()(result.last_hidden_state[:, -1]).float() / temperature
+            logits = base.get_output_embeddings()(result.last_hidden_state[:, -1])
             del result
-            inputs = (logits.argmax(-1, keepdim=True) if greedy else
-                      torch.multinomial(logits.softmax(-1), 1, generator=generator))
-            logps.append(logits.log_softmax(-1).gather(-1, inputs).reshape(()))
-            ids.append(inputs.item())
-            if ids[-1] in stops:
-                stop_reason = "eos"
+            if greedy and not return_logprobs:
+                inputs = logits.argmax(-1, keepdim=True)
+            else:
+                log_probs = (logits.float() / temperature).log_softmax(-1)
+                if greedy:
+                    inputs = logits.argmax(-1, keepdim=True)
+                else:
+                    probs = log_probs.exp()
+                    inputs = torch.cat([torch.multinomial(probs[i:i+1], 1, generator=generators[row])
+                                        for i, row in enumerate(active)])
+                    del probs
+                if return_logprobs:
+                    selected = log_probs.gather(-1, inputs).flatten()
+                    for row, value in zip(active, selected.unbind(), strict=True):
+                        logps[row].append(value)
+                del log_probs
+            del logits
+
+            keep = []
+            for i, token in enumerate(inputs.flatten().tolist()):
+                row = active[i]
+                tokens = ids[row]
+                tokens.append(token)
+                if token in stops:
+                    # EOS belongs to the sampled trajectory but never to the host text.
+                    texts[row] = self.tokenizer.decode(tokens[:-1], skip_special_tokens=False) if len(tokens) > 1 else ""
+                    reasons[row] = "eos"
+                    continue
+                if triggers is not None and token >= triggers.size:
+                    # An unindexed token (e.g. added after caching) invalidates the shortcut.
+                    triggers = None
+                check = step + 1 == limit or triggers is None
+                if triggers is not None:
+                    if token in triggers.close:
+                        saw_close_angle[row] = check = True
+                    elif saw_close_angle[row] and token in triggers.whitespace:
+                        check = True
+                if check:
+                    texts[row] = self.tokenizer.decode(tokens, skip_special_tokens=False)
+                    if _wire_complete(texts[row], **wire_options):
+                        reasons[row] = "wire_complete"
+                        continue
+                keep.append(i)
+            if not keep or step + 1 == limit:
                 break
-            text = self.tokenizer.decode(ids, skip_special_tokens=False)
-            if _wire_complete(text, allow_mem=allow_mem, allow_short_schema=allow_short_schema):
-                stop_reason = "wire_complete"
-                break
+            if len(keep) < len(active):
+                indices = torch.tensor(keep, device=self.device)
+                cache = _select_cache(cache, indices)
+                active = [active[i] for i in keep]
+                inputs = inputs.index_select(0, indices)
+                options = {k: v.index_select(0, indices) for k, v in options.items()}
+            if options:
+                mask = options["attention_mask"]
+                options["attention_mask"] = torch.cat((mask, torch.ones_like(mask[:, :1])), dim=1)
+                options["position_ids"] = options["position_ids"][:, -1:] + 1
         del cache
-        validate_turn_tokens(prefix, ids)
-        return GeneratedTurn(prompt, text, prefix, tuple(ids), tuple(torch.stack(logps).tolist()),
-                             stop_reason)
+        turns = []
+        for row, (prompt, prefix) in enumerate(prompts):
+            validate_turn_tokens(prefix, ids[row])
+            scores = tuple(torch.stack(logps[row]).tolist()) if return_logprobs else ()
+            turns.append(GeneratedTurn(prompt, texts[row], prefix, tuple(ids[row]), scores, reasons[row]))
+        return turns
 
     def export(self, path, *, stage=None, manifest_digest=None, extra_metadata=None):
         self.verify_reference()

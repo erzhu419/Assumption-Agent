@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from pathlib import Path
 
+from . import _g1_option_a as option_a
 from ._g1_public import (
     PublicEpisodeState, TokenBudgetError, _GRAMMAR, _short, encode_prompt, encode_turn,
     serialize_episode_prompt,
@@ -274,12 +275,15 @@ def strip_tree_parent_links(prompt: str) -> str:
                      for line in prompt.split("\n"))
 
 
-def _rival_view(arm, state, tokenizer, memory_bank, top_k):
+def _rival_view(arm, state, tokenizer, memory_bank, top_k, *, protocol="legacy"):
     _check_arm(arm)
+    if protocol not in option_a.PROTOCOLS:
+        raise ValueError("Unknown rival protocol")
+    instructions = option_a.INSTRUCTIONS if protocol == "closed_menu_v2" else RIVAL_INSTRUCTIONS
     prompt = strip_tree_parent_links(serialize_episode_prompt(state, tokenizer))
     entries = (memory_bank.retrieve(prompt, top_k=top_k)
                if arm == "flat_memory" and memory_bank is not None else ())
-    base = RIVAL_INSTRUCTIONS[arm] + "\n" + prompt
+    base = instructions[arm] + "\n" + prompt
     while True:
         block = ""
         if arm == "flat_memory":
@@ -296,9 +300,10 @@ def _rival_view(arm, state, tokenizer, memory_bank, top_k):
 
 
 def format_rival_messages(arm: str, state: PublicEpisodeState, *, tokenizer=None,
-                          memory_bank: FlatMemoryBank | None = None, top_k: int = 4
+                          memory_bank: FlatMemoryBank | None = None, top_k: int = 4,
+                          protocol: str = "legacy"
                           ) -> list[dict[str, str]]:
-    return _rival_view(arm, state, tokenizer, memory_bank, top_k)[0]
+    return _rival_view(arm, state, tokenizer, memory_bank, top_k, protocol=protocol)[0]
 
 
 def split_rival_envelope(arm: str, raw: str) -> tuple[dict | None, str, bool]:
@@ -363,19 +368,30 @@ def parse_rival_output(arm: str, raw: str) -> tuple[dict | None, str, bool]:
 class RivalSession:
     """One fresh session per training sibling or evaluation episode."""
 
-    def __init__(self, arm, memory_bank=None):
+    def __init__(self, arm, memory_bank=None, *, protocol="legacy"):
         _check_arm(arm)
+        if protocol not in option_a.PROTOCOLS:
+            raise ValueError("Unknown rival protocol")
         self.arm = arm
+        self.protocol = protocol
+        self.retrieval_truncations = 0
         self.bank = None
         if arm == "flat_memory":
             self.bank = memory_bank.clone() if memory_bank is not None else FlatMemoryBank()
 
     def messages(self, state, tokenizer=None):
-        return format_rival_messages(self.arm, state, tokenizer=tokenizer, memory_bank=self.bank)
+        messages, entries = _rival_view(self.arm, state, tokenizer, self.bank, 4,
+                                        protocol=self.protocol)
+        if self.bank is not None:
+            self.retrieval_truncations += min(4, len(self.bank.entries)) - len(entries)
+        return messages
 
     def consume(self, state, raw):
-        op, wire, valid = parse_rival_output(self.arm, raw)
-        if op is None:
+        if self.protocol == "closed_menu_v2":
+            op, wire, valid = option_a.parse_closed_menu_v2_output(self.arm, raw)
+        else:
+            op, wire, valid = parse_rival_output(self.arm, raw)
+        if op is None or not valid:
             return None, wire, valid
         try:
             name = self.bank.apply_op(op, turn=len(state.receipts), domain=state.domain)

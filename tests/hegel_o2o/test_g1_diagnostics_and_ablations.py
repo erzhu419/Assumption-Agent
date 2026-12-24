@@ -329,6 +329,93 @@ def _rewrite_traces(directory, rows):
     (directory / "raw_traces.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
+@pytest.mark.parametrize("tamper", ["swapped_domain", "swapped_regime", "missing_parent"])
+def test_report_and_diagnostics_require_complete_manifest_strata(tmp_path, tamper):
+    manifest = build_release_manifest(0, 0, 6, 0, confirm_count=0)
+    path = tmp_path / "release.json"
+    save_release_manifest(manifest, path)
+    profile = g1_eval.InferenceProfile(protocol="closed_menu_v2")
+    if tamper == "missing_parent":
+        # Publish internally consistent counts and means for a subset under the original digest.
+        subset = replace(manifest, families=manifest.families[:-1])
+        summary = g1_eval.evaluate(subset, output_dir=tmp_path, profile=profile)
+        summary["manifest_digest"] = manifest.manifest_digest()
+        _g1_training.write_json(tmp_path / "eval_summary.json", summary)
+    else:
+        g1_eval.evaluate(manifest, output_dir=tmp_path, profile=profile)
+        rows = [json.loads(line) for line in (tmp_path / "raw_traces.jsonl").read_text().splitlines()]
+        by_stratum = {(r["domain"], r["regime"]): r for r in rows}
+        left = by_stratum["D1", "aligned"]
+        other = ("D2", "aligned") if tamper == "swapped_domain" else ("D1", "shift_primary")
+        right = by_stratum[other]
+        # Swapping only IDs preserves all observed strata and every published aggregate.
+        left["parent_id"], right["parent_id"] = right["parent_id"], left["parent_id"]
+        _rewrite_traces(tmp_path, rows)
+    with pytest.raises(ValueError, match="parent_id.*manifest"):
+        g1_report.build_report({"reference": tmp_path}, manifest_path=path)
+    for verify in (False, True):
+        with pytest.raises(SplitCustodyError, match="Incomplete parent_id|stratum mismatch"):
+            g1_diagnostics.build_report([tmp_path], manifest_path=path, verify_rebuild=verify)
+
+
+@pytest.mark.parametrize("field", ["episodes", "dev_count"])
+def test_report_and_diagnostics_reject_stale_evaluation_counts(tmp_path, field):
+    manifest = build_release_manifest(0, 0, 3, 0, confirm_count=0)
+    path = tmp_path / "release.json"
+    save_release_manifest(manifest, path)
+    summary = g1_eval.evaluate(manifest, output_dir=tmp_path)
+    header = summary if field == "episodes" else summary["dev_replay"]
+    header[field] += 1
+    _g1_training.write_json(tmp_path / "eval_summary.json", summary)
+    with pytest.raises(ValueError, match="episodes=|Trace count"):
+        g1_report.build_report({"reference": tmp_path})
+    for verify in (False, True):
+        with pytest.raises(ValueError, match="Trace count"):
+            g1_diagnostics.build_report([tmp_path], verify_rebuild=verify, manifest_path=path)
+
+
+@pytest.mark.parametrize("group,label", [(None, None), (None, "missing"),
+                                         ("per_domain", "D1"), ("per_regime", "shift_primary")])
+def test_report_and_diagnostics_reconcile_summary_aggregates(tmp_path, group, label):
+    manifest = build_release_manifest(0, 0, 6, 0, confirm_count=0)
+    profile = g1_eval.InferenceProfile(protocol="closed_menu_v2")
+    summary = g1_eval.evaluate_arms(manifest, ("reference", "live_scheduler"), output_dir=tmp_path,
+                                    profile=profile)
+    header = summary["arms"]["reference"]
+    metrics = header[group][label] if group else header
+    if label == "missing":
+        del metrics["mean_delivery_accuracy"]
+    else:
+        metrics["mean_delivery_accuracy"] = 0.5
+    _g1_training.write_json(tmp_path / "eval_summary.json", summary)
+    field = group or "mean_delivery_accuracy"
+    with pytest.raises(ValueError, match=f"Trace aggregates.*{field}"):
+        g1_report.build_report({"reference": tmp_path})
+    with pytest.raises(ValueError, match=f"Trace aggregates.*{field}"):
+        g1_diagnostics.build_report([tmp_path])
+    report = g1_diagnostics.build_report([tmp_path], verify_rebuild=True)
+    assert report["verification_passed"] is False
+    assert report["arms"]["reference"]["summary_mismatches"] == [field]
+    assert report["arms"]["reference"]["primary"]["rebuild"]["replay_mismatches"] == 0
+    assert report["arms"]["live_scheduler"]["summary_mismatches"] == []
+    assert "Evaluation summary disagrees with traces" in g1_diagnostics._markdown(report)
+
+
+def test_diagnostics_recompute_paired_intervals(tmp_path):
+    _dev_traces(tmp_path, ("reference", "live_scheduler"))
+    assert g1_diagnostics.build_report([tmp_path], verify_rebuild=True)["verification_passed"]
+    path = tmp_path / "eval_summary.json"
+    summary = json.loads(path.read_text())
+    field = "paired_family_bootstrap_ci"
+    summary[field]["reference - live_scheduler"] = [12345] * 3
+    _g1_training.write_json(path, summary)
+    with pytest.raises(ValueError, match=field):
+        g1_diagnostics.build_report([tmp_path])
+    report = g1_diagnostics.build_report([tmp_path], verify_rebuild=True)
+    assert not report["verification_passed"]
+    assert all(arm["summary_mismatches"] == [field] for arm in report["arms"].values())
+
+
 @pytest.mark.parametrize("field", ["arm", "split", "manifest_digest"])
 def test_missing_single_arm_summary_field(tmp_path, field):
     summary = g1_eval.evaluate(build_release_manifest(0, 0, 1, 0), output_dir=tmp_path)

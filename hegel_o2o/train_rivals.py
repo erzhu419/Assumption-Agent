@@ -28,6 +28,7 @@ def _parse_args(argv=None):
     parser.add_argument("--grad-accum-steps", type=int,
                         help="Override --global-batch-size with an explicit per-rank accumulation")
     parser.add_argument("--max-memory-entries", type=int, default=64)
+    train_sft._add_preference_args(parser)
     train_rloo._add_rloo_args(parser)
     parser.set_defaults(updates=128)
     args = parser.parse_args(argv)
@@ -43,6 +44,8 @@ def _parse_args(argv=None):
         parser.error("Epochs, batch size, accumulation and memory capacity must be positive")
     if supervised and args.sft_adapter:
         parser.error("--sft-adapter is only used for RLOO")
+    if args.design_b_weight and (not supervised or args.protocol != "closed_menu_v2"):
+        parser.error("--design-b-weight requires closed_menu_v2 SFT for rival arms")
     if not supervised and not args.sft_adapter and not args.allow_uninitialized_rloo:
         parser.error("--stage rloo requires --sft-adapter (or --allow-uninitialized-rloo for tests)")
     train_rloo._validate_rloo_args(parser, args)
@@ -66,6 +69,8 @@ def _training_arm(args, manifest):
         if args.sft_adapter is not None:
             digest = manifest.manifest_digest()
             stamp = adapter_metadata(args.sft_adapter, arm=args.arm, manifest_digest=digest)
+            if stamp.get("protocol", "legacy") != args.protocol:
+                raise ValueError("SFT adapter protocol mismatch")
             if stamp.get("arm") != args.arm or stamp.get("stage") != f"sft_{args.arm}":
                 raise ValueError("Expected a matching rival SFT adapter arm and stage")
             if stamp.get("manifest_digest") != digest:
@@ -80,6 +85,8 @@ def _training_arm(args, manifest):
             restart = adapter_metadata(source, arm=args.arm, manifest_digest=manifest.manifest_digest())
             if restart["stage"] != f"{args.stage}_{args.arm}":
                 raise ValueError("Checkpoint stage mismatch")
+            if restart.get("protocol", "legacy") != args.protocol:
+                raise ValueError("Checkpoint protocol mismatch")
             if stamp is not None and stamp["flat_memory_bank_sha256"] != restart["flat_memory_bank_sha256"]:
                 raise ValueError("Checkpoint and SFT flat memory bank SHA-256 mismatch")
             stamp = restart
@@ -104,6 +111,8 @@ def _training_arm(args, manifest):
 
 
 def _fit_sft(bundle, manifest, args, arm, parents):
+    if args.protocol == "closed_menu_v2":
+        return train_sft.fit_sft(bundle, manifest, args, arm=arm)
     with training.sync_errors():
         rows = build_rival_sft_dataset(manifest, arm.name, tokenizer=bundle.tokenizer,
                                        memory_bank=arm.bank)
@@ -124,7 +133,7 @@ def main(argv=None):
             training.seed_all(args.seed)
             args.ckpt_dir.mkdir(parents=True, exist_ok=True)
         manifest = training.load_manifest(args.manifest_path or args.ckpt_dir / "manifest.json",
-                                          args.manifest_digest)
+                                          args.manifest_digest, protocol=args.protocol)
         with training.sync_errors():
             parents = train_rloo._parents(manifest)
             digest = manifest.manifest_digest() if args.sft_adapter else None

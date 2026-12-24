@@ -14,6 +14,7 @@ from collections import Counter
 from fractions import Fraction as F
 from pathlib import Path
 
+from ._g1_option_a import INSTRUCTIONS, PROTOCOLS, parse_closed_menu_v2_output
 from ._g1_public import encode_turn
 from ._g1_training import (
     gather, make_optimizer, optimizer_step, rank, sync_errors, sync_gradients, weights_sha256,
@@ -118,12 +119,17 @@ def load_precision_bridge(manifest, path):
     return data
 
 
-def _replay(spec, row, actions, tokenizer):
+def _replay(spec, row, actions, tokenizer, *, protocol="legacy"):
     turns = []
 
     def capture(messages, wire, sizes, forced):
         if not forced or (not turns and messages[0]["content"] != row["prefix"]):
             raise ValueError("Bridge prefix or continuation mismatch")
+        if protocol == "closed_menu_v2":
+            # The frozen fixture contains bare, host-validated continuations.
+            if parse_closed_menu_v2_output("hegel_o2o", wire)[1] != wire:
+                raise ValueError("Closed-menu bridge wire mismatch")
+            messages = [dict(role="user", content=INSTRUCTIONS["hegel_o2o"] + "\n" + messages[0]["content"])]
         turns.append(encode_turn(tokenizer, messages, wire))
 
     result = run_episode(make_episode(spec), prefix=actions, on_turn=capture, tokenizer=tokenizer)
@@ -143,13 +149,15 @@ def _delta(before, trainable):
     return math.sqrt(squares), maximum
 
 
-def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
+def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5, protocol="legacy"):
     """Replay up to four global 32-trajectory batches with a fresh optimizer."""
     import torch
 
     from ._g1_objective import mean_violations, trajectory_backward
 
     with sync_errors():
+        if protocol not in PROTOCOLS:
+            raise ValueError("Unknown bridge protocol")
         if type(updates) is not int or not 1 <= updates <= 4 or 8 % world_size():
             raise ValueError("Choose 1 to 4 updates and 1, 2, 4 or 8 ranks")
         if rank() == 0 and not Path(path).exists():
@@ -164,6 +172,8 @@ def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
                        reference_sha256=bundle.verify_reference(),
                        initial_sha256=weights_sha256(bundle.trainable), lr=lr, updates=updates,
                        temperature=0.8, kl_coef=0.01, batch_size=32)
+        if protocol == "closed_menu_v2":
+            profile["protocol"] = protocol
         if profile["initial_sha256"] != profile["reference_sha256"]:
             raise ValueError("Bridge requires identical initial and frozen adapters")
     if any(p != profile for p in gather(profile)):
@@ -178,7 +188,7 @@ def run_precision_bridge(manifest, path, bundle, *, updates=1, lr=1e-5):
             with sync_errors():
                 row = data["prefixes"][step * 8 + group]
                 spec = specs[row["parent_id"]]
-                siblings = [_replay(spec, row, actions, bundle.tokenizer)
+                siblings = [_replay(spec, row, actions, bundle.tokenizer, protocol=protocol)
                             for actions in row["continuations"]]
                 scores = [compute_lagrangian_surrogate(o.net_utility, o.violations, dual)
                           for _, o in siblings]

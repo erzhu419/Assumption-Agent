@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from collections import defaultdict
 from dataclasses import fields
 from fractions import Fraction as F
@@ -12,13 +13,15 @@ from pathlib import Path
 from statistics import mean
 
 from ._g1_rivals import RIVAL_ARMS
-from ._g1_training import atomic_file, write_json
+from ._g1_training import (
+    TRAINING_PROVENANCE, atomic_file, check_unlocked_manifest, training_provenance, write_json,
+)
 from .g1_data import load_release_manifest
 from .g1_eval import (
-    ABLATION_ARMS, PRIMARY_ARMS, PUBLIC_POLICIES, InferenceProfile, _TRAINABLE,
-    _paired_family_bootstrap_quantiles, paired_family_bootstrap_ci,
+    ABLATION_ARMS, PRIMARY_ARMS, PUBLIC_POLICIES, InferenceProfile, _ArmMetrics, _TRAINABLE,
+    _evaluation_protocol, _paired_family_bootstrap_quantiles, paired_family_bootstrap_ci,
 )
-from .manifest import Split
+from .manifest import Split, SplitCustodyError
 
 
 METRICS = ("net_utility", "delivery_accuracy", "total_cost")
@@ -33,23 +36,84 @@ REGIME_MAP = {
     "shift_both": "shifted", "mechanism": "shifted", "sensor_shift": "shifted",
 }
 BOOTSTRAP = dict(n_boot=2000, seed=0)
+NEURAL_CONTROLS = ("flat_memory", "standard_r1", "base_cot", "frozen_hegel_tree")
+# Count thresholds apply to the frozen DEV denominators only. The two
+# original-budget demand rates are descriptive, including the strict subset.
+_DEV_SCREENS = {
+    "d1_non_twin_full_delivery": ("D1 non-twins, full delivery", 26, 51),
+    "d3_solvable_non_twin_full_delivery": ("D3 solvable non-twins, full delivery", 22, 43),
+    "d1_verified_shift_and_delivery": ("D1 admitted repair and full delivery", 9, 17),
+    "d3_law_verified_shift_and_delivery": ("D3 admitted law lift and full delivery", 7, 14),
+    "d3_sensor_verified_shift_and_delivery": ("D3 admitted sensor patch and full delivery", 7, 14),
+    "clamped_unsupported_admissions": ("Clamped parents with unsupported admissions", 0, 14),
+    "binding_demand_crossover": ("Binding demand crossover", 36, 45),
+    "demand_swap_crossover": ("Original demand crossover", None, 45),
+    "demand_swap_strict_crossover": ("Strict original demand crossover", None, 5),
+    "xor_complement_accuracy": ("XOR with both bits purchased", 41, 45),
+}
 
 
-def _load_arm(arm, directory, *, event_counts=None, manifest=None):
-    directory = Path(directory)
-    summary = json.loads((directory / "eval_summary.json").read_text(encoding="utf-8"))
+def _record_dev_observations(observations, row):
+    """Keep only per-parent flags. No nested trace enters a primary denominator."""
+    domain, regime, outcome = row["domain"], row["regime"], row["outcome"]
+    full = F(outcome["delivery_accuracy"]) == 1
+    admitted = outcome.get("lift_admitted")
+    for key in ("parse_ok", "exec_ok"):
+        observations[key].append(outcome.get(key))
+    if regime == "demand_twin":
+        observations["binding_demand_crossover"].append(row.get("binding_demand_crossover"))
+        observations["demand_swap_crossover"].append(row.get("demand_swap_crossover"))
+        if row.get("demand_swap_strict"):
+            observations["demand_swap_strict_crossover"].append(row.get("demand_swap_crossover"))
+    elif regime == "xor_twin":
+        bits = {t["probe_bit"] for t in row.get("turns", ()) if "probe_bit" in t}
+        observations["xor_complement_accuracy"].append(full and bits == {0, 1})
+    elif domain == "D1":
+        observations["d1_non_twin_full_delivery"].append(full)
+        if regime == "shift_primary":
+            observations["d1_verified_shift_and_delivery"].append(full and admitted)
+    elif domain == "D3":
+        if regime == "confounded":
+            observations["clamped_unsupported_admissions"].append(admitted)
+        else:
+            observations["d3_solvable_non_twin_full_delivery"].append(full)
+            if regime == "mechanism":
+                observations["d3_law_verified_shift_and_delivery"].append(full and admitted)
+            elif regime == "sensor_shift":
+                observations["d3_sensor_verified_shift_and_delivery"].append(full and admitted)
+
+
+def _arm_header(arm, directory):
+    summary = json.loads((Path(directory) / "eval_summary.json").read_text(encoding="utf-8"))
     arm_summary = summary if summary.get("arm") == arm else summary.get("arms", {}).get(arm)
     if not isinstance(arm_summary, dict):
         raise ValueError(f"Missing arm {arm} in evaluation summary")
     if any(not isinstance(summary.get(key), str) or not summary[key].strip()
            for key in ("manifest_digest", "split")):
         raise ValueError("Missing manifest_digest or split")
-    for field in ("manifest_digest", "split"):
-        if arm_summary.get(field, summary[field]) != summary[field]:
+    for field in ("manifest_digest", "split", "protocol"):
+        if field in summary and arm_summary.get(field, summary[field]) != summary[field]:
             raise ValueError(f"Summary {field} mismatch for {arm}")
-    for field in ("dtype", "profile", "adapter_sha256", "flat_memory_bank_sha256"):
+    if (arm_summary is not summary and "profile" in arm_summary and "profile" in summary
+            and _evaluation_protocol(arm_summary) != _evaluation_protocol(summary)):
+        raise ValueError(f"Summary profile protocol mismatch for {arm}")
+    for field in ("dtype", "profile", "adapter_sha256", "flat_memory_bank_sha256", *TRAINING_PROVENANCE):
         if field in arm_summary:
             summary[field] = arm_summary[field]
+    profile = summary.get("profile", {})
+    if not isinstance(profile, dict):
+        raise ValueError(f"Invalid evaluation profile for {arm}")
+    if "protocol" not in profile:
+        profile["protocol"] = _evaluation_protocol(summary)
+    return summary, arm_summary
+
+
+def _load_arm(arm, directory, *, event_counts=None, manifest=None, dev_observations=None, header=None):
+    directory = Path(directory)
+    summary, arm_summary = header or _arm_header(arm, directory)
+    profile = summary.get("profile")
+    protocol = profile["protocol"] if isinstance(profile, dict) else "legacy"
+    aggregates = _ArmMetrics(arm, protocol, recorded=arm_summary)
 
     # Discard prompts and nested demand-swap diagnostics as we stream the logs.
     labels = {}
@@ -66,8 +130,14 @@ def _load_arm(arm, directory, *, event_counts=None, manifest=None):
             domain, regime = row.get("domain"), row.get("regime")
             if not parent or domain not in DOMAINS or REGIME_MAP.get(regime, regime) not in REGIMES:
                 raise ValueError(f"Invalid parent_id, domain or regime for {arm}")
+            if protocol == "closed_menu_v2":
+                if parent in labels:
+                    raise ValueError(f"Duplicate closed_menu_v2 DEV parent_id {parent} for {arm}")
+                if dev_observations is not None:
+                    _record_dev_observations(dev_observations, row)
             if labels.setdefault(parent, (domain, regime)) != (domain, regime):
                 raise ValueError(f"Inconsistent strata for parent_id {parent}")
+            aggregates.add(row)
             outcome = row["outcome"]
             if event_counts is not None:
                 for field in event_counts:
@@ -86,9 +156,15 @@ def _load_arm(arm, directory, *, event_counts=None, manifest=None):
         if manifest.manifest_digest() != summary["manifest_digest"]:
             raise ValueError(f"manifest_digest mismatch with supplied manifest for {arm}")
         split = summary["split"].lower()
-        expected_parents = {s.parent_id for s in manifest.families if s.split == split}
-        if labels.keys() != expected_parents:
-            raise ValueError(f"parent_id set mismatch with supplied manifest for {arm} on {split}")
+        expected = {s.parent_id: (s.domain, s.regime) for s in manifest.families if s.split == split}
+        if labels != expected:
+            raise ValueError(f"parent_id or stratum mismatch with supplied manifest for {arm} on {split}")
+    if (summary["split"].lower() == Split.DEV
+            and (summary.get("dev_replay") or {}).get("dev_count", episodes) != episodes):
+        raise ValueError(f"Trace count differs from DEV replay summary for {arm}")
+    mismatches = aggregates.mismatches(arm_summary)
+    if mismatches:
+        raise ValueError(f"Trace aggregates differ from evaluation summary for {arm}: {mismatches}")
     # Average repeated trajectories within a parent before weighting parents equally.
     return summary, labels, {
         metric: {key: mean(values) for key, values in clusters.items()}
@@ -149,6 +225,8 @@ def _profile_warnings(summaries):
         except (TypeError, ValueError, OverflowError):
             warnings.append(f"{arm} has an invalid inference profile.")
             continue
+        if summary.get("protocol", parsed.protocol) != parsed.protocol:
+            warnings.append(f"{arm} has inconsistent evaluation and inference protocols.")
         profiles[arm] = parsed
     for name in names:
         values = {arm: getattr(profile, name) for arm, profile in profiles.items()}
@@ -239,10 +317,116 @@ def _checks(primary, overall, r2, comparisons, eligible, selected, harm_ub):
     return checks
 
 
-def _ablation_summary(arm, path, summaries, labels, scores, shifted, *, manifest=None):
+def _sha256(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _shared_digest(learned, field):
+    values = [row.get(field) for row in learned]
+    if values and all(_sha256(v) and v == values[0] for v in values):
+        return values[0]
+    return None
+
+
+def _trained_v2(arm, row, summary):
+    profile = summary.get("profile")
+    return (row["trained"] and row.get("protocol") == "closed_menu_v2"
+            and isinstance(profile, dict) and profile.get("protocol") == "closed_menu_v2"
+            and (arm != "flat_memory" or _sha256(row.get("flat_memory_bank_sha256"))))
+
+
+def _training_parity(learned, summaries):
+    """Certify matched CE and preference supervision only with complete evidence."""
+    if sum(row["trained"] for row in learned.values()) < 2:
+        return None
+    matched = None
+    for arm, row in learned.items():
+        if (not _trained_v2(arm, row, summaries[arm])
+                or row.get("sft_complete") is not True or row.get("rloo_initialized_from_sft") is not True
+                or not _sha256(row.get("shared_dataset_sha256"))
+                or not _sha256(row.get("shared_preference_sha256"))):
+            return False
+        for key in ("sft_epochs", "sft_global_batch_size", "sft_supervised_rows",
+                    "sft_completed_updates", "sft_target_updates",
+                    "design_b_pairs_applied"):
+            if type(row.get(key)) is not int or row[key] <= 0:
+                return False
+        for key in ("design_b_weight", "beta_dpo"):
+            if type(row.get(key)) not in (float, int) or not 0 < row[key] < math.inf:
+                return False
+        if row["sft_completed_updates"] != row["sft_target_updates"]:
+            return False
+        stamp = training_provenance(row)
+        if matched is not None and stamp != matched:
+            return False
+        matched = stamp
+    return True
+
+
+def _closed_menu_v2_checks(primary, overall, legacy, *, incompatible=(), frozen_usable=True,
+                           selected=None):
+    """Keep unavailable controls out of the corresponding closed-menu decisions."""
+    checks = {k: v for k, v in legacy.items()
+              if k not in ("coverage_non_inferior_1pp", "vs_frozen_hegel_tree_plus_4pp")}
+    checks.update(coverage_non_inferior_neural_1pp=None, vs_frozen_hegel_tree_delivery_plus_4pp=None)
+    if primary != "hegel_o2o":
+        return dict.fromkeys(checks)
+    hegel = overall[primary]
+    if selected in incompatible:
+        checks["primary_vs_strongest_learned_r2_ci_positive"] = None
+    if "standard_r1" in incompatible:
+        checks["vs_standard_r1_practical_bar"] = None
+    if "flat_memory" in incompatible:
+        checks["vs_flat_memory_stale_error_reduction_40pct"] = None
+    if not incompatible and all(a in overall for a in NEURAL_CONTROLS):
+        best = max(overall[a]["coverage_rate"] for a in NEURAL_CONTROLS)
+        checks["coverage_non_inferior_neural_1pp"] = hegel["coverage_rate"] + F(1, 100) >= best
+    if "frozen_hegel_tree" in incompatible:
+        checks["stop_loss_triggered"] = None
+    elif frozen_usable and "frozen_hegel_tree" in overall:
+        gain = hegel["delivery_accuracy"] - overall["frozen_hegel_tree"]["delivery_accuracy"]
+        checks["vs_frozen_hegel_tree_delivery_plus_4pp"] = gain >= F(4, 100)
+    return checks
+
+
+def _option_a_dev_screens(observations, arms):
+    """Report exact counts and leave missing evidence and partial DEV cohorts ungraded."""
+    def count(flags):
+        if flags and all(type(flag) is bool for flag in flags):
+            return sum(flags)
+
+    def usability(arm):
+        flags = observations[arm]
+        n = len(flags["parse_ok"])
+        parsed, executed = count(flags["parse_ok"]), count(flags["exec_ok"])
+        usable = None
+        if parsed is not None and executed is not None:
+            if arm in _TRAINABLE:
+                usable = F(parsed, n) >= F(95, 100) and F(executed, n) >= F(9, 10)
+            else:
+                usable = F(parsed, n) >= F(9, 10) and executed > 0
+        return dict(n_parents=n, parse_rate=parsed / n if parsed is not None else None,
+                    exec_rate=executed / n if executed is not None else None, usable=usable)
+
+    screens = {}
+    for key, (_, threshold, expected_n) in _DEV_SCREENS.items():
+        flags = observations["hegel_o2o"][key]
+        n, observed = len(flags), count(flags)
+        passed = None
+        if threshold is not None and n == expected_n and observed is not None:
+            passed = observed == 0 if key == "clamped_unsupported_admissions" else observed >= threshold
+        screens[key] = dict(count=observed, n_parents=n, rate=observed / n if observed is not None else None,
+                            threshold=threshold, expected_n=expected_n, passed=passed)
+    screens["trained_arms"] = {a: usability(a) for a, info in arms.items() if info["trained"]}
+    for arm in ("base_cot", "frozen_hegel_tree"):
+        screens[arm] = usability(arm) if arm in arms else None
+    return screens
+
+
+def _ablation_summary(arm, path, summaries, labels, scores, shifted, *, manifest=None, header=None):
     """Keep paired effects, diagnostic counts and provenance outside the gate."""
     events = dict(stale_target_commits=0, refused_schema_lifts=0)
-    summary, parents, values = _load_arm(arm, path, event_counts=events, manifest=manifest)
+    summary, parents, values = _load_arm(arm, path, event_counts=events, manifest=manifest, header=header)
     baseline = "hegel_o2o"
     control = summaries.get(baseline)
     precision, warnings = _precision({baseline: control, arm: summary} if control else {arm: summary})
@@ -286,10 +470,25 @@ def build_report(eval_dirs, *, primary_arm=None, selected_rival=None, manifest_p
         raise ValueError(f"Missing primary arm {primary_arm}")
     if selected_rival is not None and selected_rival not in RIVAL_ARMS:
         raise ValueError(f"Unknown selected rival {selected_rival}")
+    headers = {arm: _arm_header(arm, path) for arm, path in {**eval_dirs, **ablations}.items()}
+    protocol = _evaluation_protocol(headers[primary_arm][0])
+    if any(_evaluation_protocol(headers[a][0]) != protocol for a in ablations):
+        raise ValueError("Ablation protocol differs from the primary evaluation")
+    # Incompatible controls remain descriptive, but either v2 declaration requires DEV custody.
+    closed = False
+    for header, _ in headers.values():
+        if "closed_menu_v2" in (header.get("protocol"), (header.get("profile") or {}).get("protocol")):
+            if header["split"].lower() != Split.DEV:
+                raise SplitCustodyError("Closed-menu reports require DEV")
+            closed = True
+    if closed and manifest_path is not None:
+        check_unlocked_manifest(manifest_path)
     manifest = load_release_manifest(manifest_path) if manifest_path is not None else None
     summaries, labels, scores = {}, {}, {}
+    observations = defaultdict(lambda: defaultdict(list))
     for arm, path in eval_dirs.items():
-        summaries[arm], labels[arm], scores[arm] = _load_arm(arm, path, manifest=manifest)
+        summaries[arm], labels[arm], scores[arm] = _load_arm(
+            arm, path, manifest=manifest, dev_observations=observations[arm], header=headers[arm])
     summary, parents, primary = summaries[primary_arm], labels[primary_arm], scores[primary_arm]
     split = summary["split"].lower()
     for arm, other in summaries.items():
@@ -319,6 +518,8 @@ def build_report(eval_dirs, *, primary_arm=None, selected_rival=None, manifest_p
         )
         if arms[arm]["trained"]:
             arms[arm]["adapter_sha256"] = summaries[arm].get("adapter_sha256")
+        if closed and arm in _TRAINABLE:
+            arms[arm].update(training_provenance(summaries[arm]))
         if arm == "flat_memory":
             arms[arm]["flat_memory_bank_sha256"] = summaries[arm].get("flat_memory_bank_sha256")
         if arm != primary_arm:
@@ -366,10 +567,36 @@ def build_report(eval_dirs, *, primary_arm=None, selected_rival=None, manifest_p
         collateral_harm_boot_95_ub=boot_ub, collateral_harm_exact_95_ub=exact_ub,
         collateral_harm_95_ub=harm_ub, gate_g1b_checks=checks,
     )
+    if protocol == "closed_menu_v2":
+        report["protocol"] = "closed_menu_v2"
+        screens = report["option_a_dev_screens"] = _option_a_dev_screens(observations, arms)
+        warnings = report["closed_menu_v2_warnings"] = []
+        learned = {a: info for a, info in arms.items() if a in _TRAINABLE}
+        for key in ("shared_dataset_sha256", "shared_preference_sha256"):
+            report[key] = _shared_digest(learned.values(), key)
+        parity = _training_parity(learned, summaries)
+        if parity is False:
+            warnings.append("Learned arms have incomplete or mismatched training provenance.")
+        incompatible = set()
+        for arm in summaries.keys() & set(NEURAL_CONTROLS):
+            pair = {primary_arm: summary, arm: summaries[arm]}
+            if _profile_warnings(pair) or _precision(pair)[1]:
+                incompatible.add(arm)
+        flat = arms.get("flat_memory")
+        if flat and not _trained_v2("flat_memory", flat, summaries["flat_memory"]):
+            incompatible.add("flat_memory")
+            warnings.append("flat_memory comparisons require a trained closed_menu_v2 adapter and bank digest.")
+        frozen = screens["frozen_hegel_tree"]
+        frozen_usable = bool(frozen and frozen["usable"] is True)
+        if frozen and not frozen_usable:
+            warnings.append("frozen_hegel_tree delivery comparison requires ≥90% parse and positive execution.")
+        v2 = _closed_menu_v2_checks(primary_arm, overall, checks, incompatible=incompatible,
+                                    frozen_usable=frozen_usable, selected=selected)
+        report["closed_menu_v2_checks"] = dict(v2, training_parity_verified=parity)
     if ablations:
         report["causal_ablations"] = {
             arm: _ablation_summary(arm, path, summaries, labels, scores, regimes["shifted"],
-                                   manifest=manifest)
+                                   manifest=manifest, header=headers[arm])
             for arm, path in ablations.items()
         }
     return report
@@ -420,6 +647,66 @@ def _ablation_markdown(ablations):
     return lines
 
 
+def _check_table(checks):
+    lines = ["| Comparison | Criterion | Result |", "|:-----------|:----------|:-------|"]
+    for label, criterion, key in (
+        ("Learned arms", "Matched SFT and preferences with SFT-initialized RLOO", "training_parity_verified"),
+        ("DEV-selected learned rival", "R2 utility lower limit > 0",
+         "primary_vs_strongest_learned_r2_ci_positive"),
+        ("Collateral harm", "Upper limit < 5%", "collateral_harm_ub_lt_0_05"),
+        ("Coverage", "At most 1 pp below any comparator", "coverage_non_inferior_1pp"),
+        ("Coverage", "At most 1 pp below the best of all four neural controls",
+         "coverage_non_inferior_neural_1pp"),
+        ("Standard R1", "Gain ≥ 5 pp in accuracy or save ≥ 25% cost without accuracy loss",
+         "vs_standard_r1_practical_bar"),
+        ("Flat memory", "Reduce R2 delivery error by ≥ 40%", "vs_flat_memory_stale_error_reduction_40pct"),
+        ("Frozen tree", "Gain ≥ 0.04 utility or ≥ 4 pp in accuracy", "vs_frozen_hegel_tree_plus_4pp"),
+        ("Frozen tree", "Gain ≥ 4 pp in delivery accuracy", "vs_frozen_hegel_tree_delivery_plus_4pp"),
+        ("Stop-loss", "Frozen-tree utility contrast upper limit ≤ 0", "stop_loss_triggered"),
+    ):
+        if key in checks:
+            status = ({True: "Yes", False: "No"} if key == "stop_loss_triggered"
+                      else {True: "Pass", False: "Fail"})
+            result = status.get(checks[key], "Unavailable")
+            lines.append(f"| {label} | {criterion} | {result} |")
+    return lines
+
+
+def _dev_screen_markdown(screens):
+    def percent(rate):
+        return "—" if rate is None else f"{rate:.2%}"
+
+    status = {True: "Pass", False: "Fail", None: "—"}
+    lines = [
+        "", "### Option A DEV screens", "",
+        "These engineering screens leave partial cohorts ungraded. "
+        "Binding demand pairs carry no weight in primary outcomes.", "",
+        "| Hegel screen | Count | Rate | Target | Result |",
+        "|:-------------|------:|-----:|:-------|:-------|",
+    ]
+    for key, (label, minimum, expected_n) in _DEV_SCREENS.items():
+        screen = screens[key]
+        count = screen["count"]
+        observed = "—" if count is None else f"{count}/{screen['n_parents']}"
+        target = "—" if minimum is None else f"{'≥ ' if minimum else ''}{minimum}/{expected_n}"
+        lines.append(f"| {label} | {observed} | {percent(screen['rate'])} | {target} "
+                     f"| {status[screen['passed']]} |")
+    lines.extend([
+        "", "Trained arms require ≥95% parse and ≥90% execution. Frozen controls require "
+        "≥90% parse and at least one successful execution.", "",
+        "| Arm | Parents | Parse | Execution | Usability |",
+        "|:----|--------:|------:|----------:|:----------|",
+    ])
+    rates = dict(screens["trained_arms"])
+    for arm in ("base_cot", "frozen_hegel_tree"):
+        rates[arm] = screens[arm]
+    for arm, row in rates.items():
+        if row:
+            lines.append(f"| `{arm}` | {row['n_parents']} | {percent(row['parse_rate'])} "
+                         f"| {percent(row['exec_rate'])} | {status[row['usable']]} |")
+    return lines
+
+
 def _markdown(report):
     primary = report["primary_arm"]
     lines = [
@@ -464,24 +751,18 @@ def _markdown(report):
         f"{report['collateral_harm_95_ub']:.2%}, the larger of the bootstrap "
         f"({report['collateral_harm_boot_95_ub']:.2%}) and exact Clopper–Pearson "
         f"({report['collateral_harm_exact_95_ub']:.2%}) bounds.", "",
-        "| Comparison | Criterion | Result |", "|:-----------|:----------|:-------|",
+        *_check_table(report["gate_g1b_checks"]),
     ])
-    checks = report["gate_g1b_checks"]
-    for label, criterion, key in (
-        ("DEV-selected learned rival", "R2 utility lower limit > 0",
-         "primary_vs_strongest_learned_r2_ci_positive"),
-        ("Collateral harm", "Upper limit < 5%", "collateral_harm_ub_lt_0_05"),
-        ("Coverage", "At most 1 pp below any comparator", "coverage_non_inferior_1pp"),
-        ("Standard R1", "Gain ≥ 5 pp in accuracy or save ≥ 25% cost without accuracy loss",
-         "vs_standard_r1_practical_bar"),
-        ("Flat memory", "Reduce R2 delivery error by ≥ 40%", "vs_flat_memory_stale_error_reduction_40pct"),
-        ("Frozen tree", "Gain ≥ 0.04 utility or ≥ 4 pp in accuracy", "vs_frozen_hegel_tree_plus_4pp"),
-        ("Stop-loss", "Frozen-tree utility contrast upper limit ≤ 0", "stop_loss_triggered"),
-    ):
-        status = ({True: "Yes", False: "No"} if key == "stop_loss_triggered"
-                  else {True: "Pass", False: "Fail"})
-        result = status.get(checks[key], "Unavailable")
-        lines.append(f"| {label} | {criterion} | {result} |")
+    if "closed_menu_v2_checks" in report:
+        lines.extend([
+            "", "## `closed_menu_v2` checks", "",
+            "The closed-menu comparison leaves open-probe superiority unmeasured.", "",
+            *_check_table(report["closed_menu_v2_checks"]),
+        ])
+        for warning in report["closed_menu_v2_warnings"]:
+            lines.extend(["", f"> **Closed-menu warning** — {warning}"])
+    if "option_a_dev_screens" in report:
+        lines.extend(_dev_screen_markdown(report["option_a_dev_screens"]))
 
     lines.extend([
         "", "## Paired effects", "",
@@ -523,6 +804,8 @@ def main(argv=None):
     report = build_report(directories, primary_arm=args.primary_arm, selected_rival=args.selected_rival,
                           manifest_path=args.manifest_path)
     write_json(args.output_dir / "g1_comparison_report.json", report)
+    if "closed_menu_v2_checks" in report:
+        write_json(args.output_dir / "g1_report.json", report)
     with atomic_file(args.output_dir / "g1_comparison_table.md") as tmp:
         tmp.write_text(_markdown(report), encoding="utf-8")
     return report

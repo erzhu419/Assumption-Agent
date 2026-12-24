@@ -18,8 +18,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import canary
+from ._g1_option_a import PROTOCOLS
 from .g1_data import build_release_manifest, load_release_manifest, save_release_manifest
-from .manifest import SplitCustodyError
+from .manifest import Split, SplitCustodyError
 
 if TYPE_CHECKING:
     from ._g1_rivals import FlatMemoryBank
@@ -27,6 +28,17 @@ if TYPE_CHECKING:
 
 _FLAT_MEMORY_STAGES = ("sft_flat_memory", "rloo_flat_memory")
 _LOCAL_EVAL_SETUP = ContextVar("local_eval_setup", default=False)
+TRAINING_PROVENANCE = (
+    "protocol", "shared_dataset_sha256", "shared_preference_sha256", "sft_supervised_rows",
+    "sft_epochs", "sft_global_batch_size", "sft_completed_updates", "sft_target_updates",
+    "sft_complete", "design_b_pairs_applied",
+    "design_b_weight", "beta_dpo", "rloo_initialized_from_sft",
+)
+
+
+def training_provenance(source):
+    """Preserve missing fields on older artifacts so the report cannot certify them."""
+    return {key: source[key] for key in TRAINING_PROVENANCE if key in source}
 
 
 def checkpoint_config(stamp):
@@ -90,16 +102,38 @@ class TrainingArm:
             data["flat_memory_bank_sha256"] = self.bank.bank_sha256()
         return data
 
-    def export(self, bundle, path, stage, digest):
+    def export(self, bundle, path, stage, digest, *, config=None):
         options = {}
-        if self.name != "hegel_o2o":
-            options["extra_metadata"] = self.metadata()
+        metadata = self.metadata()
+        if config and config.get("protocol") == "closed_menu_v2":
+            metadata.update(training_provenance(config))
+        if metadata:
+            options["extra_metadata"] = metadata
         bundle.export(path, stage=self.stage(stage), manifest_digest=digest, **options)
         if self.bank is not None:
             self.bank.save(path / "flat_memory_bank.json")
 
 
+def add_performance_args(parser, *, suppress_defaults=False):
+    """Use the same stage-specific controls in all primary and rival launchers."""
+    import argparse
+
+    for name, help_text in (
+        ("micro-batch-size", "SFT examples per forward within a local optimizer step"),
+        ("decode-batch-size", "Concurrent RLOO episodes per rank"),
+        ("replay-micro-batch-size", "RLOO turns per frozen reference forward"),
+        ("eval-batch-size", "Concurrent DEV episodes per rank"),
+    ):
+        parser.add_argument("--" + name, type=canary._positive, help=help_text,
+                            default=argparse.SUPPRESS if suppress_defaults else 1)
+    parser.add_argument("--balance-ranks", action="store_true",
+                        default=argparse.SUPPRESS if suppress_defaults else False,
+                        help="Balance RLOO domains and regimes within each global update")
+
+
 def add_training_args(parser, *, ckpt_dir=None, lr=None, save_steps=None):
+    add_performance_args(parser)
+    parser.add_argument("--protocol", choices=PROTOCOLS, default="legacy")
     parser.add_argument("--manifest-path", type=Path)
     parser.add_argument("--manifest-digest")
     parser.add_argument("--model", default=canary.DEFAULT_MODEL)
@@ -110,8 +144,17 @@ def add_training_args(parser, *, ckpt_dir=None, lr=None, save_steps=None):
     parser.add_argument("--save-steps", type=int, default=save_steps, help="0 saves only at the end")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--lr", type=float, default=lr)
-    parser.add_argument("--warmup-steps", type=int, default=0)
+    parser.add_argument("--warmup-steps", type=int,
+                        help="Override warmup (legacy 0, closed_menu_v2 SFT 12 and RLOO 8)")
     parser.add_argument("--schedule", choices=("linear", "cosine"), default="cosine")
+
+
+def warmup_steps(args, updates, *, stage):
+    """Short CPU smoke schedules can finish before the production warmup."""
+    if args.warmup_steps is not None:
+        return args.warmup_steps
+    target = 12 if stage == "sft" else 8
+    return target if args.protocol == "closed_menu_v2" and updates >= target else 0
 
 
 def device():
@@ -202,6 +245,10 @@ def distributed(*, rendezvous=None):
         if create:
             options = {}
             if rendezvous:
+                # POSIX FileStore uses the raw URI path. Path.as_uri() escapes
+                # spaces, including those in local worktree names.
+                if os.name == "posix" and rendezvous.startswith("file://"):
+                    rendezvous = rendezvous.replace("%20", " ")
                 options.update(init_method=rendezvous, rank=int(os.environ["RANK"]),
                                world_size=int(os.environ["WORLD_SIZE"]))
             dist.init_process_group("nccl" if local.type == "cuda" else "gloo",
@@ -264,20 +311,32 @@ def write_json(path, data):
                        encoding="utf-8")
 
 
-def ensure_manifest(path):
+def ensure_manifest(path, *, protocol="legacy"):
     """Publish a missing release on rank zero before workers start local reads."""
+    if protocol not in PROTOCOLS:
+        raise ValueError("Unknown release protocol")
     path = Path(path)
     if rank() == 0 and not path.exists():
-        manifest = build_release_manifest()
+        manifest = (build_release_manifest(locked_pilot_count=0, confirm_count=0)
+                    if protocol == "closed_menu_v2" else build_release_manifest())
         with atomic_file(path) as tmp:
             save_release_manifest(manifest, tmp)
 
 
-def load_manifest(path, expected_digest=None):
+def check_unlocked_manifest(path):
+    """Check split labels before constructing any FamilySpec from a v2 release."""
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))["families"]
+    if any(row.get("split") not in (Split.TRAIN.value, Split.DEV.value) for row in rows):
+        raise SplitCustodyError("closed_menu_v2 requires a TRAIN/DEV-only manifest")
+
+
+def load_manifest(path, expected_digest=None, *, protocol="legacy"):
     if not _LOCAL_EVAL_SETUP.get():
         with sync_errors():
-            ensure_manifest(path)
+            ensure_manifest(path, protocol=protocol)
     with sync_errors():
+        if protocol == "closed_menu_v2":
+            check_unlocked_manifest(path)
         manifest = load_release_manifest(Path(path))
         digest = manifest.manifest_digest()
         if expected_digest is not None and digest != expected_digest:

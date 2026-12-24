@@ -5,29 +5,37 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from fractions import Fraction
+from itertools import combinations
 from pathlib import Path
 
 from ._g1_curves import bridge_markdown, precision_bridge, training_curves, training_markdown
-from ._g1_training import atomic_file, write_json
+from ._g1_option_a import parse_closed_menu_v2_output
+from ._g1_training import atomic_file, check_unlocked_manifest, write_json
 from .g1_data import _plain, build_release_manifest, iter_split, load_release_manifest
-from .g1_env import REGIMES, score_sealed_episode
-from .g1_eval import ABLATION_ARMS, _check_eval_split, _evaluation_episode, _policy_arm, _swap_demand
+from .g1_env import REGIMES, make_episode, score_sealed_episode
+from .g1_eval import (
+    ABLATION_ARMS, InferenceProfile, _ArmMetrics, _BINDING_VIEWS, _binding_score, _binding_views, _check_eval_split,
+    _demand_values, _evaluation_episode, _evaluation_protocol, _policy_arm, _swap_demand, paired_family_bootstrap_ci,
+)
 from .g1_report import _clopper_pearson_upper_95
 from .manifest import Split, SplitCustodyError
 from .types import ActionVerb, CommitVector, EpisodeState, TariffTable, parse_wire_actions
 
 _FAILURES = ("parse_fail", "exec_fail", "truncated", "budget_exhausted", "token_cap",
              "abstain", "commit")
+_V2_TRACE_FIELDS = frozenset(("binding_demand_pair", "demand_swap_strict", "retrieval_truncations",
+                              "binding_demand_crossover", "binding_demand_first_action_regret"))
 _REBUILD = ("trajectories", "checks", "certificate_mismatches", "replay_mismatches", "annotation_mismatches",
             "refutations", "suspensions", "revocations", "withdrawals", "direct_node_losses",
             "host_quarantine_events", "dependent_node_losses", "quarantined_episodes",
             "precommit_quarantined_episodes", "explicit_invalidate_blanket_turns")
 
 
-def _replay_specs(directory, summary, manifest_path, allow_locked_pilot):
+def _replay_specs(directory, summary, manifest_path, allow_locked_pilot, *, protocol="legacy"):
     split = Split(summary["split"])
-    _check_eval_split(split, allow_locked_pilot)
+    _check_eval_split(split, allow_locked_pilot, protocol=protocol)
     recipe = summary.get("dev_replay")
     path = Path(manifest_path) if manifest_path else directory / "manifest.json"
     if manifest_path is None and split is Split.DEV and recipe:
@@ -44,6 +52,8 @@ def _replay_specs(directory, summary, manifest_path, allow_locked_pilot):
             raise SplitCustodyError("DEV split digest mismatch. Supply the original --manifest-path")
     if not path.is_file():
         raise ValueError("Replaying this evaluation requires the original --manifest-path")
+    if protocol == "closed_menu_v2":
+        check_unlocked_manifest(path)
     manifest = load_release_manifest(path)
     if manifest.manifest_digest() != summary["manifest_digest"]:
         raise SplitCustodyError("Replay manifest digest mismatch")
@@ -55,13 +65,23 @@ def _verify(episode, totals):
     totals["certificate_mismatches"] += not episode.kernel.full_rebuild_verify()
 
 
-def _replay(spec, arm, trace, totals):
+@dataclass(frozen=True)
+class _Evidence:
+    sentinel: bool
+    bits: list[int]
+    accuracy: Fraction
+    binding: tuple[bool, Fraction] | None = None
+
+
+def _replay(spec, arm, trace, totals, *, binding=False, max_turns=InferenceProfile.max_turns, archived=False):
     """Count support lost on each transition, excluding directly negated targets."""
     episode = _evaluation_episode(spec, arm if arm in ABLATION_ARMS else None)
+    initial = episode.public_state() if binding else None
     kernel = episode.kernel
     totals["trajectories"] += 1
     quarantined = precommit = mismatch = False
     refusals = 0
+    error = None
     for index, turn in enumerate(trace["turns"]):
         if kernel.state is not EpisodeState.ACTIVE:
             mismatch = True
@@ -69,7 +89,6 @@ def _replay(spec, arm, trace, totals):
         grounded = kernel.grounded
         start = len(kernel.journal.entries)
         wire = turn["executed_wire_action"]
-        error = None
         try:
             # A failed parse has no executed wire. Reproduce its scoreable error.
             result = episode.step_wire(wire if wire is not None else turn["wire_action"])
@@ -106,23 +125,34 @@ def _replay(spec, arm, trace, totals):
     totals["quarantined_episodes"] += quarantined
     totals["precommit_quarantined_episodes"] += precommit
     totals["explicit_invalidate_blanket_turns"] += episode.activations["invalidate_blanket"]
-    # Generation limits are external to the host and cannot be inferred from wire text.
     recorded = trace["outcome"]
-    episode.truncated = recorded["truncated"]
+    # Only clean, still-active hosts can run out of turns or prompt space.
+    truncated = kernel.state is EpisodeState.ACTIVE and error is None and not episode.budget_exhausted
+    turns = len(trace["turns"])
+    mismatch |= turns > max_turns or recorded["truncated"] is not truncated
+    overflow = truncated and turns < max_turns
+    # Unversioned archives did not record the failed attempt to format the next turn.
+    if not archived or "prompt_overflow" in trace:
+        mismatch |= trace.get("prompt_overflow", False) is not overflow
+    episode.truncated = truncated
     outcome = score_sealed_episode(episode)
     actual = _plain(outcome)
     mismatch |= any(recorded.get(k) != v for k, v in actual.items())
     mismatch |= recorded.get("refused_schema_lifts", 0) != refusals
     mismatch |= recorded.get("stale_target_commits", 0) != getattr(kernel, "stale_target_commits", 0)
-    bits = []
+    bits, score = [], None
     if spec.regime in ("demand_twin", "xor_twin"):
         # Trust only measurements actually purchased during host replay.
         state = episode.public_state()
         menu = {p.handle: p.inputs[1] for p in state.probes if p.kind == "bit"}
         bits = [menu[r.handle] for r in state.receipts if r.accepted and r.verb is ActionVerb.PROBE]
         mismatch |= bits != _bits(trace)
+        if binding:
+            first = state.receipts[0] if state.receipts else None
+            bit = menu[first.handle] if first and first.accepted and first.verb is ActionVerb.PROBE else None
+            score = _binding_score(initial, bit, outcome)
     totals["replay_mismatches"] += mismatch
-    return bool(episode._sentinels), bits, outcome.delivery_accuracy
+    return _Evidence(bool(episode._sentinels), bits, outcome.delivery_accuracy, score)
 
 
 def _flags(trace):
@@ -137,7 +167,11 @@ def _flags(trace):
 class _Cohort:
     """Separate counters for primary and nested diagnostic trajectories."""
 
-    def __init__(self, verify):
+    def __init__(self, verify, profile):
+        self.protocol = profile.get("protocol", "legacy")
+        self.max_turns = profile.get("max_turns", InferenceProfile.max_turns)
+        self.archived = "protocol" not in profile
+        self.wire_mismatches = 0
         self.strata = defaultdict(Counter)
         self.flags = Counter()
         self.turns = Counter()
@@ -146,7 +180,7 @@ class _Cohort:
         self.episodes = 0
         self.ablation_counts = Counter()
 
-    def add(self, row, trace, spec):
+    def add(self, row, trace, spec, *, binding=False):
         self.episodes += 1
         self.strata[row["domain"]][row["regime"]] += 1
         self.flags.update(_flags(trace))
@@ -158,11 +192,28 @@ class _Cohort:
         if row["arm"] in ABLATION_ARMS:
             for key in ("stale_target_commits", "refused_schema_lifts"):
                 self.ablation_counts[key] += outcome[key]
+        if self.protocol == "closed_menu_v2":
+            # Verify the original response even without an ATMS replay. A successful
+            # parse must also leave the submitted wire unchanged at execution.
+            arm = _policy_arm(row["arm"])
+            for turn in trace["turns"]:
+                raw, wire = turn.get("raw_output"), turn.get("wire_action")
+                if (not isinstance(raw, str) or parse_closed_menu_v2_output(arm, raw)[1] != wire
+                        or turn["executed_wire_action"] not in (None, wire)):
+                    self.wire_mismatches += 1
+                    if self.rebuild is not None:
+                        self.rebuild["replay_mismatches"] += 1
+        elif (not _V2_TRACE_FIELDS.isdisjoint(trace)
+              or any("retrieval_truncations" in t
+                     or (isinstance(t.get("raw_output"), str) and t["raw_output"].lstrip().startswith("<calc>"))
+                     for t in trace["turns"])):
+            raise ValueError(f"Trace for {row['parent_id']} requires the closed_menu_v2 protocol")
         if self.rebuild is not None:
-            return _replay(spec, row["arm"], trace, self.rebuild)
+            return _replay(spec, row["arm"], trace, self.rebuild, binding=binding,
+                           max_turns=self.max_turns, archived=self.archived)
         # In legacy releases only the two binary tasks lack a sentinel.
         sentinel = row.get("sentinel_bearing", row["regime"] not in ("demand_twin", "xor_twin"))
-        return sentinel, _bits(trace), Fraction(outcome["delivery_accuracy"])
+        return _Evidence(sentinel, _bits(trace), Fraction(outcome["delivery_accuracy"]))
 
     def report(self):
         verbs = {}
@@ -170,9 +221,12 @@ class _Cohort:
             key = action.value
             verbs[key] = dict(total=self.turns[key], active_episodes=self.active[key],
                               active_episode_fraction=self.active[key] / self.episodes if self.episodes else None)
-        return dict(episodes=self.episodes, by_domain_regime=dict(self.strata),
-                    **{k + "_episodes": self.flags[k] for k in _FAILURES},
-                    mechanism_activations=verbs, rebuild=self.rebuild, **self.ablation_counts)
+        report = dict(episodes=self.episodes, by_domain_regime=dict(self.strata),
+                      **{k + "_episodes": self.flags[k] for k in _FAILURES},
+                      mechanism_activations=verbs, rebuild=self.rebuild, **self.ablation_counts)
+        if self.protocol == "closed_menu_v2":
+            report["raw_to_wire_mismatches"] = self.wire_mismatches
+        return report
 
 
 def _harm(parents, harmed):
@@ -302,13 +356,54 @@ def _sample(row, samples):
 
 
 class _Arm:
-    def __init__(self, verify):
-        self.primary, self.swaps = _Cohort(verify), _Cohort(verify)
+    def __init__(self, verify, profile):
+        self.protocol = profile.get("protocol", "legacy")
+        self.primary = _Cohort(verify, profile)
+        self.swaps = _Cohort(verify, profile)
+        self.binding = _Cohort(verify, profile)
+        self.binding_successes = 0
+        self.binding_regret = Fraction()
+        self.strict = self.strict_successes = 0
         self.parents, self.sentinels, self.harmed = set(), set(), set()
         self.demand = Counter(dict.fromkeys(("success", "parse_error", "no_probe", "wrong_first_bit"), 0))
         self.xor = Counter(dict.fromkeys(("success", "zero_bits", "one_bit", "two_bits_wrong_parity",
                                           "two_bits_invalid_delivery", "two_bits_no_commit"), 0))
         self.samples = defaultdict(dict)
+
+    def _binding_pair(self, row, spec, crossover):
+        pair = row.get("binding_demand_pair")
+        if not isinstance(pair, dict):
+            raise ValueError(f"Missing binding_demand_pair for {row['parent_id']}")
+        scores = []
+        views = _binding_views(spec) if spec else (None, None)
+        for name, view in zip(_BINDING_VIEWS, views):
+            trace = pair.get(name)
+            if not isinstance(trace, dict):
+                raise ValueError(f"Missing {name} for {row['parent_id']}")
+            _validate_trace(trace, row["arm"], name, primary=False)
+            scores.append(self.binding.add(row, trace, view, binding=True).binding)
+        success = row.get("binding_demand_crossover")
+        strict = row.get("demand_swap_strict")
+        try:
+            regret = Fraction(row.get("binding_demand_first_action_regret"))
+        except (ValueError, TypeError, ZeroDivisionError):
+            regret = None
+        if spec is not None:
+            high = max(spec.obligations_spec, key=lambda o: o.weight).query[1]
+            _, choices = _demand_values(make_episode(spec).public_state())
+            expected = choices == (high,)
+            self.primary.rebuild["annotation_mismatches"] += strict is not expected
+            strict = expected
+            expected = all(valid for valid, _ in scores)
+            exact = sum(gap for _, gap in scores) / 2
+            self.binding.rebuild["annotation_mismatches"] += (success is not expected) + (regret != exact)
+            success, regret = expected, exact
+        if type(success) is not bool or type(strict) is not bool or regret is None or regret < 0:
+            raise ValueError(f"Invalid binding demand annotations for {row['parent_id']}")
+        self.binding_successes += success
+        self.binding_regret += regret
+        self.strict += strict
+        self.strict_successes += strict and crossover
 
     def add(self, row, specs):
         domain, regime, parent = row["domain"], row["regime"], row["parent_id"]
@@ -319,20 +414,25 @@ class _Arm:
             spec = specs.get(parent)
             if not spec or (spec.domain, spec.regime) != (domain, regime):
                 raise SplitCustodyError(f"Parent or stratum mismatch for {parent}")
+            if self.primary.rebuild is None:
+                spec = None
         self.parents.add(parent)
-        sentinel, bits, accuracy = self.primary.add(row, row, spec)
-        if sentinel:
+        evidence = self.primary.add(row, row, spec)
+        bits, accuracy = evidence.bits, evidence.accuracy
+        if evidence.sentinel:
             self.sentinels.add(parent)
         if Fraction(row["outcome"]["violations"]["collateral_harm"]):
             self.harmed.add(parent)
         if regime == "demand_twin":
             swap, crossover = _demand_pair(row)
-            _, other, _ = self.swaps.add(row, swap, _swap_demand(spec) if spec else None)
+            other = self.swaps.add(row, swap, _swap_demand(spec) if spec else None).bits
             if spec is not None:
                 high = max(spec.obligations_spec, key=lambda o: o.weight).query[1]
                 expected = bits[:1] == [high] and other[:1] == [1 - high]
                 self.primary.rebuild["annotation_mismatches"] += crossover != expected
                 crossover = expected
+            if self.protocol == "closed_menu_v2":
+                self._binding_pair(row, spec, crossover)
             self.demand[_demand_result(row, crossover, bits, other)] += 1
         elif regime == "xor_twin":
             if spec is not None:
@@ -346,11 +446,22 @@ class _Arm:
         primary = self.primary.report()
         primary.update(unique_parent_ids=len(self.parents),
                        duplicate_parent_ids=self.primary.episodes - len(self.parents))
-        return dict(primary=primary, demand_swap=self.swaps.report(),
-                    collateral_harm=dict(all_parents=_harm(self.parents, self.harmed),
-                                         sentinel_bearing_parents=_harm(self.sentinels, self.harmed)),
-                    demand_swap_failures=self.demand, xor_failures=self.xor,
-                    representative_traces=dict(self.samples))
+        sentinel_harm = _harm(self.sentinels, self.harmed)
+        result = dict(primary=primary, demand_swap=self.swaps.report(),
+                      collateral_harm=dict(all_parents=_harm(self.parents, self.harmed),
+                                           sentinel_bearing_parents=sentinel_harm),
+                      demand_swap_failures=self.demand, xor_failures=self.xor,
+                      representative_traces=dict(self.samples))
+        if self.protocol == "closed_menu_v2":
+            n = self.binding.episodes // 2
+            result.update(
+                protocol=self.protocol, sentinel_bearing_harm=sentinel_harm,
+                binding_demand_pair=self.binding.report(), binding_demand_crossover_n=n,
+                binding_demand_crossover=self.binding_successes / n if n else None,
+                binding_demand_mean_first_action_regret=float(self.binding_regret / n) if n else None,
+                demand_swap_strict_n=self.strict,
+                demand_swap_strict_crossover=self.strict_successes / self.strict if self.strict else None)
+        return result
 
 
 def _analyze_directory(directory, verify_rebuild, manifest_path, allow_locked_pilot):
@@ -366,10 +477,18 @@ def _analyze_directory(directory, verify_rebuild, manifest_path, allow_locked_pi
     split = Split(summary["split"])
     if split not in (Split.DEV, Split.LOCKED_PILOT, Split.CONFIRM):
         raise SplitCustodyError("Expected an evaluation split")
-    specs = (_replay_specs(directory, summary, manifest_path, allow_locked_pilot)
-             if verify_rebuild else None)
+    profile = summary.get("profile") or {}
+    protocol = _evaluation_protocol(summary)
+    if "max_turns" in profile and (type(profile["max_turns"]) is not int or profile["max_turns"] < 1):
+        raise ValueError("Invalid max_turns in evaluation profile")
+    if protocol == "closed_menu_v2":
+        _check_eval_split(split, False, protocol=protocol)
+    specs = (_replay_specs(directory, summary, manifest_path, allow_locked_pilot, protocol=protocol)
+             if verify_rebuild or manifest_path is not None else None)
     metrics = summary["arms"] if "arms" in summary else {summary["arm"]: summary}
-    arms = {name: _Arm(verify_rebuild) for name in metrics}
+    arms = {name: _Arm(verify_rebuild, profile) for name in metrics}
+    aggregates = {name: _ArmMetrics(name, protocol, recorded=header) for name, header in metrics.items()}
+    paired = {name: {} for name in arms} if "paired_family_bootstrap_ci" in summary else {}
     with (directory / "raw_traces.jsonl").open(encoding="utf-8") as stream:
         for i, line in enumerate(stream, 1):
             row = json.loads(line)
@@ -384,13 +503,42 @@ def _analyze_directory(directory, verify_rebuild, manifest_path, allow_locked_pi
                 raise ValueError("Trace arm, split or manifest differs from the evaluation summary")
             _validate_trace(row, arm, source, primary=True)
             arms[arm].add(row, specs)
+            aggregates[arm].add(row)
+            if paired:
+                paired[arm][row["parent_id"]] = row["outcome"]["net_utility"]
     for name, arm in arms.items():
-        if not verify_rebuild and arm.primary.episodes != len(arm.parents):
+        duplicate = arm.primary.episodes != len(arm.parents)
+        if not verify_rebuild and duplicate:
             raise ValueError(f"Duplicate primary parent_id in {name}")
-        if not arm.parents or metrics[name].get("episodes", arm.primary.episodes) != arm.primary.episodes:
+        episodes = metrics[name].get("episodes")
+        if not arm.parents or type(episodes) is not int or episodes != arm.primary.episodes:
             raise ValueError(f"Trace count differs from evaluation summary for {name}")
+        # _Arm.add checked each observed stratum. Also require the entire split.
+        if specs is not None and arm.parents != specs.keys() and (manifest_path is not None or not duplicate):
+            raise SplitCustodyError(f"Incomplete parent_id set for {name} in the replay manifest")
+        if split is Split.DEV and (summary.get("dev_replay") or {}).get("dev_count", episodes) != episodes:
+            raise ValueError(f"Trace count differs from DEV replay summary for {name}")
+    bad_intervals = set()
+    if paired:
+        intervals = summary["paired_family_bootstrap_ci"]
+        if not isinstance(intervals, dict) or len(intervals) != len(arms) * (len(arms) - 1) // 2:
+            bad_intervals.update(arms)
+        else:
+            for a, b in combinations(arms, 2):
+                if f"{b} - {a}" in intervals:  # Summary keys are sorted independently of evaluation order.
+                    a, b = b, a
+                if (paired[a].keys() != paired[b].keys()
+                        or intervals.get(f"{a} - {b}") != list(paired_family_bootstrap_ci(paired[a], paired[b]))):
+                    bad_intervals.update((a, b))
+    for name, arm in arms.items():
+        mismatches = aggregates[name].mismatches(metrics[name])
+        if name in bad_intervals:
+            mismatches.append("paired_family_bootstrap_ci")
+        if mismatches and not verify_rebuild:
+            raise ValueError(f"Trace aggregates differ from evaluation summary for {name}: {mismatches}")
         trained = _policy_arm(name) in summary.get("trained_arms", [])
         yield dict(arm=name, eval_dir=str(directory), split=split.value, trained=trained,
+                   summary_mismatches=mismatches,
                    manifest_digest=summary["manifest_digest"],
                    adapter_sha256=summary.get("adapter_sha256") if trained else None,
                    **arm.report())
@@ -413,8 +561,9 @@ def build_report(eval_dirs, *, verify_rebuild=False, manifest_path=None, allow_l
         raise ValueError("No evaluation traces")
     if verify_rebuild:
         report["verification_passed"] = all(
-            row["primary"]["duplicate_parent_ids"] == 0 and all(
-                row[group]["rebuild"][metric] == 0 for group in ("primary", "demand_swap")
+            not row["summary_mismatches"] and row["primary"]["duplicate_parent_ids"] == 0 and all(
+                row[group]["rebuild"][metric] == 0
+                for group in ("primary", "demand_swap", "binding_demand_pair") if group in row
                 for metric in ("certificate_mismatches", "replay_mismatches", "annotation_mismatches"))
             for row in report["arms"].values())
     if sft_summary or rloo_summary:
@@ -443,6 +592,9 @@ def _arm_markdown(label, arm):
     if primary["duplicate_parent_ids"]:
         lines += [f"**Duplicate parent IDs** in {primary['duplicate_parent_ids']} primary rows. "
                   f"Only {primary['unique_parent_ids']} parents are unique.", ""]
+    if arm["summary_mismatches"]:
+        lines += ["**Evaluation summary disagrees with traces** for "
+                  + ", ".join(arm["summary_mismatches"]) + ".", ""]
     lines += _table(("Domain", "Regime", "Primary", "Demand swap"),
                     ((d, r, n, b.get(d, {}).get(r, 0))
                      for d in sorted(a) for r, n in sorted(a[d].items())))
@@ -460,14 +612,24 @@ def _arm_markdown(label, arm):
                      for k, v in verbs.items()))
     if primary["rebuild"] is not None:
         lines += ["### Host ATMS replay", ""]
-        lines += _table(("Measure", "Primary", "Demand swap"),
-                        ((k.replace("_", " "), primary["rebuild"][k], swap["rebuild"][k]) for k in _REBUILD))
+        groups = {"Primary": primary, "Demand swap": swap}
+        if "binding_demand_pair" in arm:
+            groups["Binding demand"] = arm["binding_demand_pair"]
+        lines += _table(("Measure", *groups),
+                        ((k.replace("_", " "), *(g["rebuild"][k] for g in groups.values()))
+                         for k in _REBUILD))
     lines += ["### Collateral harm", ""]
     lines += _table(("Population", "Parents", "Harmed", "Rate", "Exact 95% upper bound"),
                     ((k.replace("_", " "), v["n_parents"], v["harmed_parents"],
                       _percent(v["rate"]), _percent(v["exact_95_ub"]))
                      for k, v in arm["collateral_harm"].items()))
     lines += ["### Binary tasks", ""]
+    if "binding_demand_pair" in arm:
+        lines += _table(("Diagnostic", "Pairs", "Crossover", "Mean first-action regret"), [
+            ("Binding demand", arm["binding_demand_crossover_n"], _percent(arm["binding_demand_crossover"]),
+             arm["binding_demand_mean_first_action_regret"]),
+            ("Original budget, unique optimum", arm["demand_swap_strict_n"],
+             _percent(arm["demand_swap_strict_crossover"]), "—")])
     lines += _table(("Task", "Result", "Parents"),
                     ((task, k.replace("_", " "), n)
                      for task, results in (("Demand swap", arm["demand_swap_failures"]),
@@ -535,6 +697,8 @@ def main(argv=None):
     report = build_report(**vars(args))
     markdown = _markdown(report)
     write_json(output / "g1_diagnostics_report.json", report)
+    if any("binding_demand_pair" in arm for arm in report["arms"].values()):
+        write_json(output / "diagnostics.json", report)
     with atomic_file(output / "g1_diagnostics_report.md") as tmp:
         tmp.write_text(markdown, encoding="utf-8")
     return report

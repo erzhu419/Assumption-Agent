@@ -19,6 +19,8 @@ from statistics import fmean
 
 from . import _g1_training as training
 from ._g1_model import TokenBudgetError, adapter_metadata
+from ._g1_option_a import INSTRUCTIONS, PROTOCOLS, parse_closed_menu_v2_output
+from ._g1_policy import _commit_cost
 from ._g1_rivals import (
     MEMORY_OPS, RIVAL_ARMS, RIVAL_INSTRUCTIONS, FlatMemoryBank, RivalSession,
     build_offline_flat_memory_bank, parse_rival_output, strip_tree_parent_links,
@@ -32,6 +34,7 @@ from .g1_env import (
 )
 from .kernel import HegelKernel
 from .manifest import Split, SplitCustodyError, _assignment, family_hash
+from .reward_and_replay import A, B, FAIR, finite_bellman
 from .types import ActionVerb, EpisodeState, FrozenMap, _unique, parse_wire_actions
 
 
@@ -43,9 +46,11 @@ class InferenceProfile:
     seed: int = 0
     max_turns: int = 12
     max_new_tokens: int = 384
+    protocol: str = "legacy"
 
     def __post_init__(self):
-        if (self.precision not in ("auto", "fp16", "bf16") or not math.isfinite(self.temperature)
+        if (self.protocol not in PROTOCOLS or self.precision not in ("auto", "fp16", "bf16")
+                or not math.isfinite(self.temperature)
                 or self.temperature <= 0 or type(self.max_turns) is not int
                 or type(self.max_new_tokens) is not int
                 or not 1 <= self.max_new_tokens <= 384 or self.max_turns < 1):
@@ -93,9 +98,22 @@ def _policy_arm(arm):
     return "hegel_o2o" if arm in ABLATION_ARMS else arm
 
 
-def _check_eval_split(split, allow_locked_pilot):
+def _evaluation_protocol(metadata):
+    """Only unversioned legacy profiles may omit the inference protocol."""
+    profile = metadata.get("profile") or {}
+    if not isinstance(profile, dict):
+        raise ValueError("Invalid evaluation profile")
+    protocol = profile.get("protocol", "legacy")
+    if protocol not in PROTOCOLS or metadata.get("protocol", protocol) != protocol:
+        raise ValueError("Unknown or inconsistent evaluation protocol")
+    return protocol
+
+
+def _check_eval_split(split, allow_locked_pilot, *, protocol="legacy"):
     if split is Split.DEV:
         return
+    if protocol == "closed_menu_v2":
+        raise SplitCustodyError("Closed-menu evaluation requires DEV")
     if (type(split) is Split and split in (Split.LOCKED_PILOT, Split.CONFIRM)
             and allow_locked_pilot is True):
         return
@@ -111,6 +129,7 @@ class _Generation:
     stop_reason: str | None = None
     mem_op: str | None = None
     mem_op_valid: bool | None = None
+    retrieval_truncations: int | None = None
 
 
 class _UngatedDelivery:
@@ -195,12 +214,54 @@ class _AblationOutcome(EpisodeOutcome):
 def run_live_episode(spec, driver, *, tokenizer=None, max_turns=12, split=Split.DEV,
                      allow_locked_pilot=False, ablation_mode=None):
     """Shared wire loop. Trainers pass TRAIN explicitly. Only public data reach the driver."""
+    def single(indices, states, messages):
+        try:
+            return [driver(states[0], messages[0])]
+        except TokenBudgetError:
+            return [None]
+
+    return run_live_episodes([spec], single, tokenizer=tokenizer, max_turns=max_turns, split=split,
+                             allow_locked_pilot=allow_locked_pilot, ablation_mode=ablation_mode)[0]
+
+
+def run_live_episodes(specs, batch_driver, *, tokenizer=None, max_turns=12, split=Split.DEV,
+                      allow_locked_pilot=False, ablation_mode=None):
+    """Drive independent hosts one turn at a time, preserving each episode's original index.
+
+    The driver receives active indices, public states and messages. A None response
+    truncates just that row when its formatted prompt exceeds the token budget.
+    """
     if split is not Split.TRAIN:
         _check_eval_split(split, allow_locked_pilot)
-    if spec.split is not split or _assignment(family_hash(spec.parent_id)) is not split:
-        raise SplitCustodyError("Parent does not belong to the requested split")
     if max_turns < 1:
         raise ValueError("Positive turn limit required")
+    active = {}
+    for i, spec in enumerate(specs):
+        if spec.split is not split or _assignment(family_hash(spec.parent_id)) is not split:
+            raise SplitCustodyError("Parent does not belong to the requested split")
+        active[i] = _live_episode(spec, tokenizer, max_turns, ablation_mode)
+    results = [None] * len(active)
+    replies = [None] * len(active)
+    while active:
+        states, messages = [], []
+        for i, host in list(active.items()):
+            try:
+                state, request = host.send(replies[i])
+            except StopIteration as done:
+                results[i] = done.value
+                del active[i]
+                continue
+            states.append(state)
+            messages.append(request)
+        if active:
+            outputs = batch_driver(list(active), states, messages)
+            for i, output in zip(active, outputs, strict=True):
+                replies[i] = output
+    return results
+
+
+def _live_episode(spec, tokenizer, max_turns, ablation_mode):
+    """Yield each public decision and return the sealed outcome and ordered trace."""
     episode = _evaluation_episode(spec, ablation_mode)
     traces = []
     for _ in range(max_turns):
@@ -215,9 +276,8 @@ def run_live_episode(spec, driver, *, tokenizer=None, max_turns=12, split=Split.
             # Repeated actions can exhaust the receipt section before the turn limit.
             episode.truncated = True
             break
-        try:
-            generated = driver(state, [dict(role="user", content=prompt)])
-        except TokenBudgetError:
+        generated = yield state, [dict(role="user", content=prompt)]
+        if generated is None:
             episode.truncated = True
             break
         if isinstance(generated, str):
@@ -228,6 +288,8 @@ def run_live_episode(spec, driver, *, tokenizer=None, max_turns=12, split=Split.
             entry["stop_reason"] = generated.stop_reason
         if generated.mem_op_valid is not None:
             entry.update(mem_op=generated.mem_op, mem_op_valid=generated.mem_op_valid)
+        if generated.retrieval_truncations is not None:
+            entry["retrieval_truncations"] = generated.retrieval_truncations
         traces.append(entry)
         try:
             episode.step_wire(generated.wire)
@@ -261,36 +323,100 @@ def run_live_episode(spec, driver, *, tokenizer=None, max_turns=12, split=Split.
     return outcome, traces
 
 
+def _parent_generator(model, profile, parent_id):
+    import torch
+
+    # Independent per-parent streams permit reordering, sharding and matched demand swaps.
+    seed = hashlib.sha256(f"{profile.seed}/{parent_id}".encode()).digest()[:8]
+    return torch.Generator(device=model.device).manual_seed(int.from_bytes(seed, "big"))
+
+
 def _driver(arm, profile, model, parent_id, trained_arms, flat_memory_bank):
     if arm in PUBLIC_POLICIES:
         policy = PUBLIC_POLICIES[arm]()
         return lambda state, messages: policy.next_action(state)
 
-    import torch
+    generator = _parent_generator(model, profile, parent_id)
+    generate, _ = _neural_batch_driver(arm, profile, model, [generator], trained_arms, flat_memory_bank,
+                                       batched=False)
+    return lambda state, messages: generate([0], [state], [messages])[0]
 
-    # Independent per-parent streams permit reordering, sharding and matched demand swaps.
-    seed = hashlib.sha256(f"{profile.seed}/{parent_id}".encode()).digest()[:8]
-    rng = torch.Generator(device=model.device).manual_seed(int.from_bytes(seed, "big"))
-    baseline = BASELINES.get(arm)
-    rival = RivalSession(arm, flat_memory_bank) if arm in RIVAL_ARMS else None
 
-    def generate(state, messages):
-        if rival:
-            messages = rival.messages(state, model.tokenizer)
-        elif baseline:
-            messages = baseline.messages(messages[0]["content"])
-        output = model.generate(messages, temperature=profile.temperature, greedy=profile.greedy,
-                                max_new_tokens=profile.max_new_tokens, generator=rng,
-                                frozen=arm not in trained_arms, allow_mem=arm == "flat_memory",
-                                allow_short_schema=arm in RIVAL_ARMS)
-        if rival:
-            op, wire, valid = rival.consume(state, output.text)
-            return _Generation(output.prompt, output.text, wire, output.actor_ids, output.stop_reason, op,
-                               valid if arm == "flat_memory" else None)
-        wire = baseline.wire(output.text) if baseline else output.text
-        return _Generation(output.prompt, output.text, wire, output.actor_ids, output.stop_reason)
+def _generate_batch(model, requests, *, generators, **options):
+    """Isolate oversized prompts. The bundle validates all prefixes before sampling."""
+    try:
+        return model.generate_batch(requests, generators=generators, **options)
+    except TokenBudgetError:
+        if len(requests) == 1:
+            return [None]
+        mid = len(requests) // 2
+        return (_generate_batch(model, requests[:mid], generators=generators[:mid], **options)
+                + _generate_batch(model, requests[mid:], generators=generators[mid:], **options))
 
-    return generate
+
+def _neural_batch_driver(arm, profile, model, generators, trained_arms, flat_memory_bank, *,
+                         sampled_turns=None, batched=True):
+    """Share public prompts and wire parsing between evaluation and sampled RLOO turns."""
+    closed = profile.protocol == "closed_menu_v2"
+    baseline = (BaselineDriver(INSTRUCTIONS[arm], flat=arm == "base_cot")
+                if closed else BASELINES.get(arm))
+    rivals = [RivalSession(arm, flat_memory_bank, protocol=profile.protocol)
+              if arm in RIVAL_ARMS else None for _ in generators]
+    options = dict(temperature=profile.temperature, greedy=profile.greedy,
+                   max_new_tokens=profile.max_new_tokens, frozen=arm not in trained_arms,
+                   allow_mem=arm == "flat_memory", allow_short_schema=arm in RIVAL_ARMS)
+    if closed:
+        options.update(protocol=profile.protocol, arm=arm)
+    # Older single-turn drivers have no return_logprobs keyword.
+    if batched or hasattr(model, "generate_batch"):
+        options["return_logprobs"] = sampled_turns is not None
+
+    def generate(indices, states, messages):
+        results = [None] * len(indices)
+        pending, requests, streams = [], [], []
+        for slot, i in enumerate(indices):
+            state, request, rival = states[slot], messages[slot], rivals[i]
+            dropped = None
+            if rival:
+                before = rival.retrieval_truncations
+                try:
+                    request = rival.messages(state, model.tokenizer)
+                except TokenBudgetError:
+                    continue
+                if closed and arm == "flat_memory":
+                    dropped = rival.retrieval_truncations - before
+            elif baseline:
+                request = baseline.messages(request[0]["content"])
+            pending.append((slot, i, dropped))
+            requests.append(request)
+            streams.append(generators[i])
+        if not pending:
+            return results
+        if batched:
+            outputs = _generate_batch(model, requests, generators=streams, **options)
+        else:
+            try:
+                outputs = [model.generate(requests[0], generator=streams[0], **options)]
+            except TokenBudgetError:
+                return results
+        for (slot, i, dropped), output in zip(pending, outputs, strict=True):
+            if output is None:
+                continue
+            if sampled_turns is not None:
+                sampled_turns[i].append(output)
+            op = valid = None
+            if rivals[i]:
+                op, wire, valid = rivals[i].consume(states[slot], output.text)
+            elif closed:
+                _, wire, _ = parse_closed_menu_v2_output(arm, output.text)
+            else:
+                wire = baseline.wire(output.text) if baseline else output.text
+            results[slot] = _Generation(output.prompt, output.text, wire, output.actor_ids,
+                                        output.stop_reason, op, valid if arm == "flat_memory" else None,
+                                        dropped)
+        return results
+
+    return generate, rivals
 
 
 def _cluster_means(outcomes):
@@ -344,9 +470,12 @@ class _Result:
     xor_complement: bool | None
     turns: int
     token_cap_turns: int
+    demand_swap_strict: bool | None = None
+    binding_demand_crossover: bool | None = None
+    binding_demand_first_action_regret: Fraction | None = None
 
 
-def _metrics(rows):
+def _metrics(rows, *, protocol="legacy"):
     outcomes = [row.outcome for row in rows]
     metrics = {"episodes": len(rows)}
     if isinstance(outcomes[0], _AblationOutcome):
@@ -376,6 +505,16 @@ def _metrics(rows):
         eligible = [getattr(row, field) for row in rows if getattr(row, field) is not None]
         metrics[name] = fmean(eligible) if eligible else None
         metrics[name + "_n"] = len(eligible)
+    if protocol == "closed_menu_v2":
+        strict = [r.demand_swap for r in rows if r.demand_swap_strict]
+        binding = [r for r in rows if r.binding_demand_crossover is not None]
+        regret = sum(r.binding_demand_first_action_regret for r in binding)
+        metrics.update(
+            demand_swap_strict_n=len(strict),
+            demand_swap_strict_crossover=fmean(strict) if strict else None,
+            binding_demand_crossover_n=len(binding),
+            binding_demand_crossover=fmean(r.binding_demand_crossover for r in binding) if binding else None,
+            binding_demand_mean_first_action_regret=float(regret / len(binding)) if binding else None)
     return metrics
 
 
@@ -385,27 +524,123 @@ def _swap_demand(spec):
     return replace(spec, obligations_spec=swapped)
 
 
-def _run_parent(spec, arm, profile, model, split, allow_locked_pilot, trained_arms, flat_memory_bank):
-    def run(parent):
-        # Start a new memory session even for the diagnostic weight swap.
-        driver = _driver(_policy_arm(arm), profile, model, parent.parent_id, trained_arms, flat_memory_bank)
-        outcome, turns = run_live_episode(
-            parent, driver, tokenizer=model.tokenizer if arm not in PUBLIC_POLICIES else None,
-            max_turns=profile.max_turns, split=split, allow_locked_pilot=allow_locked_pilot,
-            ablation_mode=arm if arm in ABLATION_ARMS else None)
-        bits = [t["probe_bit"] for t in turns if "probe_bit" in t]
-        return outcome, dict(turns=turns, outcome=_plain(outcome)), bits
+def _demand_menu(state):
+    total = sum(o.weight for o in state.obligations)
+    clients = [((A, B)[o.query[1]], o.weight / total) for o in state.obligations]
+    tests = {str(q.inputs[1]): ((A, B)[q.inputs[1]], q.price) for q in state.probes}
+    return clients, tests, state.remaining_budget - _commit_cost(state)
 
-    outcome, raw, bits = run(spec)
+
+def _demand_values(state):
+    """Optimal value and first moves after reserving the common delivery bill."""
+    clients, tests, funds = _demand_menu(state)
+    if funds < 0:
+        return Fraction(), ("stop",)
+    best, choices = finite_bellman(clients, tests, 2, FAIR, lambda_c=state.lambda_c, remaining=funds)
+    return best, tuple(int(k) if k != "stop" else k for k in choices)
+
+
+_BINDING_VIEWS = ("binding_demand_original", "binding_demand_swapped")
+
+
+def _binding_views(spec):
+    original = replace(spec, budget=Fraction(1, 5))
+    return original, _swap_demand(original)
+
+
+def _binding_score(state, first_bit, outcome):
+    """Score the first action under optimal continuation, independently of the realized bit."""
+    best, choices = _demand_values(state)
+    high = max(state.obligations, key=lambda o: o.weight).query[1]
+    if choices != (high,):
+        raise ValueError("Binding demand budget must have a unique high-first optimum")
+    # Condition on both possible results of the purchased bit. The canonical
+    # tariffs leave only the delivery bill after a single purchase.
+    clients, tests, funds = _demand_menu(state)
+    probe = tests.pop(str(first_bit), None)
+    # Missing or invalid first probes forfeit the full public Bellman value.
+    value = Fraction()
+    if probe is not None and probe[1] <= funds:
+        observations, cost = probe
+        for result in (0, 1):
+            posterior = tuple(Fraction(int(bit == result), 2) for bit in observations)
+            continuation, _ = finite_bellman(clients, tests, 1, posterior, lambda_c=state.lambda_c,
+                                             remaining=funds - cost)
+            value += continuation / 2
+        value -= state.lambda_c * cost
+    success = (first_bit == high and outcome.state is EpisodeState.SEALED_COMMITTED
+               and outcome.parse_ok and outcome.exec_ok and not outcome.budget_exhausted)
+    return success, best - value
+
+
+def _run_parent(spec, arm, profile, model, split, allow_locked_pilot, trained_arms, flat_memory_bank):
+    return _run_parents([spec], arm, profile, model, split, allow_locked_pilot, trained_arms,
+                        flat_memory_bank, 1)[0]
+
+
+def _run_parents(specs, arm, profile, model, split, allow_locked_pilot, trained_arms,
+                 flat_memory_bank, batch_size):
+    # Run primary views together, then pack the auxiliary views into their own batches.
+    # Every view starts a fresh session with its parent's original RNG stream.
+    views = [(i, "primary", spec) for i, spec in enumerate(specs)]
+    for i, spec in enumerate(specs):
+        if spec.regime == "demand_twin":
+            views.append((i, "demand_swap", _swap_demand(spec)))
+            if profile.protocol == "closed_menu_v2":
+                views.extend((i, name, view) for name, view in zip(_BINDING_VIEWS, _binding_views(spec)))
+    results = [{} for _ in specs]
+    options = dict(tokenizer=model.tokenizer if arm not in PUBLIC_POLICIES else None,
+                   max_turns=profile.max_turns, split=split, allow_locked_pilot=allow_locked_pilot,
+                   ablation_mode=arm if arm in ABLATION_ARMS else None)
+    for start in range(0, len(views), batch_size):
+        chunk = views[start:start + batch_size]
+        parents = [view for _, _, view in chunk]
+        if batch_size == 1:
+            driver = _driver(_policy_arm(arm), profile, model, parents[0].parent_id,
+                             trained_arms, flat_memory_bank)
+            rows = [run_live_episode(parents[0], driver, **options)]
+        else:
+            generators = [_parent_generator(model, profile, p.parent_id) for p in parents]
+            driver, _ = _neural_batch_driver(_policy_arm(arm), profile, model, generators,
+                                             trained_arms, flat_memory_bank)
+            rows = run_live_episodes(parents, driver, **options)
+        for (i, name, _), row in zip(chunk, rows, strict=True):
+            results[i][name] = row
+    return [_parent_result(spec, arm, profile, rows) for spec, rows in zip(specs, results, strict=True)]
+
+
+def _parent_result(spec, arm, profile, rows):
+    def read(name):
+        outcome, turns = rows[name]
+        bits = [t["probe_bit"] for t in turns if "probe_bit" in t]
+        trace = dict(turns=turns, outcome=_plain(outcome))
+        # Prompt overflow stops the live loop before another turn can be recorded.
+        if outcome.truncated and len(turns) < profile.max_turns:
+            trace["prompt_overflow"] = True
+        return outcome, trace, bits
+
+    outcome, raw, bits = read("primary")
     raw.update(arm=arm, parent_id=spec.parent_id, split=spec.split.value,
                domain=spec.domain, regime=spec.regime,
                sentinel_bearing=any(o.untouched_sentinel for o in spec.obligations_spec))
     if spec.regime == "demand_twin":
         # Change only the two public weights. The second trace is diagnostic and
         # does not count as an independent parent or alter the mean utility.
-        _, raw["demand_swap"], other = run(_swap_demand(spec))
+        _, raw["demand_swap"], other = read("demand_swap")
         high = max(spec.obligations_spec, key=lambda o: o.weight).query[1]
         raw["demand_swap_crossover"] = bits[:1] == [high] and other[:1] == [1 - high]
+        if profile.protocol == "closed_menu_v2":
+            _, choices = _demand_values(make_episode(spec).public_state())
+            raw["demand_swap_strict"] = choices == (high,)
+            pair, scores = {}, []
+            for name, view in zip(_BINDING_VIEWS, _binding_views(spec)):
+                result, trace, _ = read(name)
+                pair[name] = trace
+                first = trace["turns"][0].get("probe_bit") if trace["turns"] else None
+                scores.append(_binding_score(make_episode(view).public_state(), first, result))
+            raw["binding_demand_pair"] = pair
+            raw["binding_demand_crossover"] = all(success for success, _ in scores)
+            raw["binding_demand_first_action_regret"] = str(sum(regret for _, regret in scores) / 2)
     if spec.regime == "xor_twin":
         # A lucky answer without the two complementary purchases is not evidence.
         raw["xor_complement_accuracy"] = set(bits) == {0, 1} and outcome.delivery_accuracy == 1
@@ -415,8 +650,11 @@ def _run_parent(spec, arm, profile, model, split, allow_locked_pilot, trained_ar
 def _result(outcome, raw):
     turns = raw["turns"]
     capped = sum(t.get("stop_reason") == "max_new_tokens" for t in turns)
+    regret = raw.get("binding_demand_first_action_regret")
     return _Result(raw["domain"], raw["regime"], outcome, raw.get("demand_swap_crossover"),
-                   raw.get("xor_complement_accuracy"), len(turns), capped)
+                   raw.get("xor_complement_accuracy"), len(turns), capped,
+                   raw.get("demand_swap_strict"), raw.get("binding_demand_crossover"),
+                   Fraction(regret) if regret is not None else None)
 
 
 def _evaluation_bank(manifest, *, adapter=None, path=None, expected_sha256=None):
@@ -437,8 +675,11 @@ def _evaluation_bank(manifest, *, adapter=None, path=None, expected_sha256=None)
 
 
 def _prepare_evaluation(manifest, arms, *, profile, model, split, allow_locked_pilot,
-                        trained_arms, adapter_path, flat_memory_bank):
-    _check_eval_split(split, allow_locked_pilot)
+                        trained_arms, adapter_path, flat_memory_bank, eval_batch_size=1):
+    profile = profile or InferenceProfile()
+    if type(eval_batch_size) is not int or eval_batch_size < 1:
+        raise ValueError("Positive evaluation batch size required")
+    _check_eval_split(split, allow_locked_pilot, protocol=profile.protocol)
     parents = dev_families(manifest) if split is Split.DEV else tuple(
         iter_split(manifest, split, allow_locked=allow_locked_pilot))
     if not parents:
@@ -448,7 +689,6 @@ def _prepare_evaluation(manifest, arms, *, profile, model, split, allow_locked_p
         raise ValueError("Expected distinct supported arms")
     if model is None and set(arms) - PUBLIC_POLICIES.keys():
         raise ValueError("Neural evaluation requires a loaded model")
-    profile = profile or InferenceProfile()
     policies = {_policy_arm(a) for a in arms}
     loaded_arm = getattr(model, "adapter_arm", None)
     # Online DEV selection supplies the current export instead of the initial SFT weights.
@@ -479,6 +719,10 @@ def _prepare_evaluation(manifest, arms, *, profile, model, split, allow_locked_p
             raise ValueError("Trained evaluation requires an adapter with stage and manifest metadata")
         stamp = adapter_metadata(adapter_path, arm=next(iter(trained_arms)),
                                  manifest_digest=metadata["manifest_digest"])
+        if stamp.get("protocol", "legacy") != profile.protocol:
+            raise ValueError("Adapter protocol differs from the inference profile")
+        if profile.protocol == "closed_menu_v2":
+            metadata.update(training.training_provenance(stamp))
         metadata["adapter_sha256"] = weights_sha256(model.trainable)
         if stamp.get("adapter_sha256") != metadata["adapter_sha256"]:
             raise ValueError("Trained adapter SHA-256 mismatch")
@@ -504,6 +748,14 @@ def _prepare_evaluation(manifest, arms, *, profile, model, split, allow_locked_p
         metadata["flat_memory_bank_sha256"] = flat_memory_bank.bank_sha256()
 
     def run(arm, indices):
+        if eval_batch_size > 1 and arm not in PUBLIC_POLICIES:
+            for start in range(0, len(indices), eval_batch_size):
+                chunk = indices[start:start + eval_batch_size]
+                rows = _run_parents([parents[i] for i in chunk], arm, profile, model, split,
+                                    allow_locked_pilot, trained_arms, flat_memory_bank, eval_batch_size)
+                for i, (row, raw) in zip(chunk, rows, strict=True):
+                    yield i, row, raw
+            return
         for i in indices:
             row, raw = _run_parent(parents[i], arm, profile, model, split, allow_locked_pilot,
                                    trained_arms, flat_memory_bank)
@@ -516,25 +768,78 @@ def _trace_line(raw):
     return json.dumps(raw, ensure_ascii=False, allow_nan=False) + "\n"
 
 
-def _summarize_arm(arm, rows, stream):
-    results, paired = [], {}
-    operations = dict.fromkeys((*MEMORY_OPS, "invalid"), 0)
+class _ArmMetrics:
+    """Use the same primary outcomes and group reduction for writing and checking summaries."""
+
+    def __init__(self, arm, protocol, *, recorded=None):
+        self.arm = arm
+        self.protocol = protocol
+        self.results = []
+        self.operations = dict.fromkeys((*MEMORY_OPS, "invalid"), 0)
+        self.dropped = 0
+        # Some legacy comparison inputs declare only a unique parent count.
+        self.count_only = recorded is not None and not any(
+            k.startswith(("mean_", "per_", "demand_swap", "binding_demand", "xor_complement"))
+            or k.endswith("_rate") or k in ("mechanism_activations", "flat_memory_ops",
+                                            "retrieval_truncations", "refused_schema_lifts", "stale_target_commits")
+            for k in recorded)
+
+    def add(self, raw, result=None):
+        if self.count_only:
+            return
+        try:
+            if result is None:
+                result = _result(_shard_outcome(raw), raw)
+            self.results.append(result)
+            if self.arm == "flat_memory":
+                for turn in raw["turns"]:
+                    self.operations[turn["mem_op"] if turn["mem_op_valid"] else "invalid"] += 1
+                    self.dropped += turn.get("retrieval_truncations", 0)
+        except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"Invalid trace for {self.arm} during summary reconciliation: {exc}") from exc
+
+    def summary(self):
+        summary = _metrics(self.results, protocol=self.protocol)
+        if self.arm == "flat_memory":
+            summary["flat_memory_ops"] = self.operations
+            if self.protocol == "closed_menu_v2":
+                summary["retrieval_truncations"] = self.dropped
+        for field in ("domain", "regime"):
+            groups = defaultdict(list)
+            for result in self.results:
+                groups[getattr(result, field)].append(result)
+            summary["per_" + field] = {
+                key: _metrics(rows, protocol=self.protocol) for key, rows in groups.items()}
+        return summary
+
+    def mismatches(self, recorded):
+        """Compare every published aggregate, allowing archived runs without token-cap rates."""
+        if self.count_only:
+            return []
+        try:
+            expected = self.summary()
+        except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"Invalid trace aggregates for {self.arm}: {exc}") from exc
+        if (self.protocol == "legacy" and "token_cap_turn_rate" not in recorded
+                and "token_cap_episode_rate" not in recorded):
+            expected.pop("token_cap_turn_rate")
+            expected.pop("token_cap_episode_rate")
+            for groups in ("per_domain", "per_regime"):
+                for row in expected[groups].values():
+                    row.pop("token_cap_turn_rate")
+                    row.pop("token_cap_episode_rate")
+        complete = "per_domain" in recorded or "per_regime" in recorded
+        return [k for k, value in expected.items()
+                if (complete and k not in recorded) or (k in recorded and recorded[k] != value)]
+
+
+def _summarize_arm(arm, rows, stream, *, protocol="legacy"):
+    metrics, paired = _ArmMetrics(arm, protocol), {}
     for row, raw in rows:
-        results.append(row)
+        metrics.add(raw, row)
         paired[raw["parent_id"]] = row.outcome
-        if arm == "flat_memory":
-            for turn in raw["turns"]:
-                operations[turn["mem_op"] if turn["mem_op_valid"] else "invalid"] += 1
         stream.write(_trace_line(raw))
-    summary = _metrics(results)
-    if arm == "flat_memory":
-        summary["flat_memory_ops"] = operations
-    for field in ("domain", "regime"):
-        groups = defaultdict(list)
-        for result in results:
-            groups[getattr(result, field)].append(result)
-        summary["per_" + field] = {key: _metrics(rows) for key, rows in groups.items()}
-    return summary, paired
+    return metrics.summary(), paired
 
 
 def _write_evaluation(output_dir, arms, metadata, rows_for_arm, *, distributed=False):
@@ -554,7 +859,8 @@ def _write_evaluation(output_dir, arms, metadata, rows_for_arm, *, distributed=F
             rows = rows_for_arm(arm)
             with sync():
                 if writer:
-                    summaries[arm], paired[arm] = _summarize_arm(arm, rows, stream)
+                    summaries[arm], paired[arm] = _summarize_arm(
+                        arm, rows, stream, protocol=metadata["profile"].get("protocol", "legacy"))
         # Flush and atomically publish on success. ExitStack rolls back on error.
         with sync():
             files.close()
@@ -579,7 +885,7 @@ def evaluate_arms(manifest, arms, *, output_dir, profile=None, model=None,
                   trained_arms: frozenset[str] | None = None,
                   adapter_path=None,
                   flat_memory_bank: FlatMemoryBank | None = None,
-                  distributed_eval: bool = False):
+                  distributed_eval: bool = False, eval_batch_size: int = 1):
     """Run matched arms. In distributed mode only rank zero publishes and returns the report."""
     world = training.world_size() if distributed_eval else 1
     if world > 1 and any(other != trained_arms for other in training.gather(trained_arms)):
@@ -587,10 +893,11 @@ def evaluate_arms(manifest, arms, *, output_dir, profile=None, model=None,
     with training.sync_errors() if world > 1 else nullcontext():
         arms, metadata, parents, run = _prepare_evaluation(
             manifest, arms, profile=profile, model=model, split=split, allow_locked_pilot=allow_locked_pilot,
-            trained_arms=trained_arms, adapter_path=adapter_path, flat_memory_bank=flat_memory_bank)
+            trained_arms=trained_arms, adapter_path=adapter_path, flat_memory_bank=flat_memory_bank,
+            eval_batch_size=eval_batch_size)
         if world > 1:
             # CLI models are loaded locally, so also check the initial reference weights here.
-            identity = json.dumps([arms, metadata, getattr(model, "reference_sha256", None)],
+            identity = json.dumps([arms, metadata, eval_batch_size, getattr(model, "reference_sha256", None)],
                                   sort_keys=True, allow_nan=False)
     if world == 1:
         def rows_for_arm(arm):
@@ -636,11 +943,12 @@ def evaluate(manifest, arm="reference", *, output_dir, profile=None, model=None,
              trained_arms: frozenset[str] | None = None,
              adapter_path=None,
              flat_memory_bank: FlatMemoryBank | None = None,
-             distributed_eval: bool = False):
+             distributed_eval: bool = False, eval_batch_size: int = 1):
     return evaluate_arms(manifest, (arm,), output_dir=output_dir, profile=profile, model=model,
                          split=split, allow_locked_pilot=allow_locked_pilot,
                          trained_arms=trained_arms, adapter_path=adapter_path,
-                         flat_memory_bank=flat_memory_bank, distributed_eval=distributed_eval)
+                         flat_memory_bank=flat_memory_bank, distributed_eval=distributed_eval,
+                         eval_batch_size=eval_batch_size)
 
 
 def _write_shard(manifest, arms, output_dir, shard_index, num_shards, **options):
@@ -711,6 +1019,9 @@ def _read_shards(paths):
         raise ValueError("Missing evaluation shards")
     arms, parents = metadata.pop("arms"), metadata.pop("parent_ids")
     split = Split(metadata["split"])
+    metadata["profile"]["protocol"] = _evaluation_protocol(metadata)
+    if metadata["profile"]["protocol"] == "closed_menu_v2":
+        _check_eval_split(split, False, protocol="closed_menu_v2")
     if (not arms or len(arms) != len(set(arms)) or not set(arms) <= set(ARMS)
             or not parents or len(parents) != len(set(parents))
             or split not in (Split.DEV, Split.LOCKED_PILOT, Split.CONFIRM)
@@ -729,6 +1040,10 @@ def merge_eval_shards(shard_dirs_or_files, output_dir, *, manifest=None, expecte
     try:
         shards, arms, parents, metadata = _read_shards(shard_dirs_or_files)
         split = metadata["split"]
+        if isinstance(manifest, (str, os.PathLike)):
+            if metadata["profile"]["protocol"] == "closed_menu_v2":
+                training.check_unlocked_manifest(manifest)
+            manifest = load_release_manifest(manifest)
         if expected_manifest_digest is not None and metadata["manifest_digest"] != expected_manifest_digest:
             raise ValueError("Evaluation shard manifest digest mismatch")
         if manifest is not None and (
@@ -778,11 +1093,13 @@ def main(argv=None):
     run.add_argument("--flat-memory-bank", type=Path)
     run.add_argument("--expected-digests", type=Path, help="JSON file of pinned SHA-256 digests")
     run.add_argument("--precision", choices=("auto", "bf16", "fp16"))
+    run.add_argument("--protocol", choices=PROTOCOLS)
     run.add_argument("--temperature", type=float)
     run.add_argument("--greedy", action=argparse.BooleanOptionalAction)
     run.add_argument("--seed", type=int)
     run.add_argument("--max-turns", type=int)
     run.add_argument("--max-new-tokens", type=int)
+    training.add_performance_args(run, suppress_defaults=True)
     args = parser.parse_args(argv)
     torchrun = int(os.environ.get("WORLD_SIZE", 1)) > 1
     if args.merge_shards:
@@ -794,8 +1111,7 @@ def main(argv=None):
                 parser.error(f"--merge-shards cannot be used with --{flag}")
         with training.sync_errors():
             if training.rank() == 0:
-                manifest = load_release_manifest(args.manifest_path) if args.manifest_path else None
-                report = merge_eval_shards(args.merge_shards, args.output_dir, manifest=manifest,
+                report = merge_eval_shards(args.merge_shards, args.output_dir, manifest=args.manifest_path,
                                            expected_manifest_digest=args.manifest_digest)
                 print(json.dumps(report, sort_keys=True, allow_nan=False), flush=True)
     else:
@@ -803,7 +1119,7 @@ def main(argv=None):
             parser.error("--manifest-path is required for evaluation")
         defaults = dict(distributed=False, shard_index=None, num_shards=None, arm=None, split=Split.DEV,
                         allow_locked_pilot=False, model=DEFAULT_MODEL, adapter=None, flat_memory_bank=None,
-                        expected_digests=None, **asdict(InferenceProfile()))
+                        expected_digests=None, eval_batch_size=1, **asdict(InferenceProfile()))
         args = argparse.Namespace(**(defaults | vars(args)))
         distributed = args.distributed or torchrun or training.world_size() > 1
         manual = args.shard_index is not None or args.num_shards is not None
@@ -822,7 +1138,7 @@ def main(argv=None):
 def _run_cli(parser, args, distributed):
     parallel = distributed and training.world_size() > 1
     with training.sync_errors() if parallel else nullcontext():
-        _check_eval_split(args.split, args.allow_locked_pilot)
+        _check_eval_split(args.split, args.allow_locked_pilot, protocol=args.protocol)
         arms = args.arm or ["reference"]
         policies = {_policy_arm(a) for a in arms}
         if "hegel_o2o" in policies and not args.adapter:
@@ -831,21 +1147,23 @@ def _run_cli(parser, args, distributed):
         if len(trained_arms) > 1:
             parser.error("A single --adapter cannot serve multiple trained arms")
         if parallel:
-            training.ensure_manifest(args.manifest_path)
+            training.ensure_manifest(args.manifest_path, protocol=args.protocol)
 
     local = training.local_eval_setup if parallel else nullcontext
     with local():
-        manifest = load_manifest(args.manifest_path, args.manifest_digest)
+        manifest = load_manifest(args.manifest_path, args.manifest_digest, protocol=args.protocol)
         stamp = {}
         if trained_arms:
             stamp = adapter_metadata(args.adapter, arm=next(iter(trained_arms)),
                                      manifest_digest=manifest.manifest_digest())
+            if stamp.get("protocol", "legacy") != args.protocol:
+                raise ValueError("Adapter protocol differs from the inference profile")
         bank = None
         if "flat_memory" in arms:
             bank = _evaluation_bank(manifest, adapter=args.adapter, path=args.flat_memory_bank,
                                     expected_sha256=stamp["flat_memory_bank_sha256"] if trained_arms else None)
         profile = InferenceProfile(args.precision, args.temperature, args.greedy, args.seed,
-                                   args.max_turns, args.max_new_tokens)
+                                   args.max_turns, args.max_new_tokens, args.protocol)
         neural = bool(set(arms) - PUBLIC_POLICIES.keys())
         expected = json.loads(args.expected_digests.read_text()) if neural and args.expected_digests else None
     with local():
@@ -857,7 +1175,8 @@ def _run_cli(parser, args, distributed):
                                flat_memory_bank_path=args.flat_memory_bank,
                                expected_manifest_digest=stamp.get("manifest_digest"))
     options = dict(profile=profile, model=model, split=args.split, allow_locked_pilot=args.allow_locked_pilot,
-                   trained_arms=trained_arms, adapter_path=args.adapter, flat_memory_bank=bank)
+                   trained_arms=trained_arms, adapter_path=args.adapter, flat_memory_bank=bank,
+                   eval_batch_size=args.eval_batch_size)
     if args.shard_index is not None:
         return _write_shard(manifest, arms, args.output_dir, args.shard_index, args.num_shards, **options)
     return evaluate_arms(manifest, arms, output_dir=args.output_dir, distributed_eval=distributed, **options)

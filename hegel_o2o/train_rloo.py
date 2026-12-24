@@ -21,9 +21,8 @@ from . import _g1_training as training, canary, g1_eval
 from ._g1_bridge import (
     build_precision_bridge, compare_precision_bridges, load_precision_bridge, run_precision_bridge,
 )
-from ._g1_model import GeneratedTurn, load_model
+from ._g1_model import GeneratedTurn, adapter_metadata, load_model
 from ._g1_objective import mean_violations, trajectory_backward, variable_length_rloo_loss
-from ._g1_rivals import RivalSession
 from ._g1_smoke import MAX_SAMPLING_REPLAY_LOGPROB_DIFF
 from .g1_data import _train, training_families
 from .g1_env import EpisodeOutcome
@@ -31,40 +30,59 @@ from .manifest import Split, SplitCustodyError
 from .reward_and_replay import (
     CONSTRAINTS, compute_lagrangian_surrogate, compute_rloo_advantages, update_dual_multipliers,
 )
-from .types import exact
+from .types import EpisodeState, exact
 
 GROUP_SIZE = 4
+
+
+def _default_replay_limit(protocol):
+    return .50 if protocol == "closed_menu_v2" else MAX_SAMPLING_REPLAY_LOGPROB_DIFF
 
 
 @dataclass(frozen=True)
 class Rollout:
     turns: tuple[GeneratedTurn, ...]
     outcome: EpisodeOutcome
+    retrieval_truncations: int = 0
 
 
-def sample_group(bundle, spec, *, max_turns=12, max_new_tokens=384, arm=training.TrainingArm()):
+def sample_group(bundle, spec, *, max_turns=12, max_new_tokens=384, arm=training.TrainingArm(),
+                 protocol: str = "legacy", decode_batch_size=1):
     """Draw exactly four independent siblings. Duplicates carry their original weight."""
     _train(spec)
-    siblings = []
-    generation_options = ({} if arm.name == "hegel_o2o" else
-                          dict(allow_mem=arm.name == "flat_memory", allow_short_schema=True))
-    for _ in range(GROUP_SIZE):
-        turns = []
-        session = None if arm.name == "hegel_o2o" else RivalSession(arm.name, arm.bank)
+    return _sample_groups(bundle, [spec], decode_batch_size=decode_batch_size, max_turns=max_turns,
+                          max_new_tokens=max_new_tokens, arm=arm, protocol=protocol)[0]
 
-        def driver(state, messages):
-            if session is not None:
-                messages = session.messages(state, bundle.tokenizer)
-            turn = bundle.generate(messages, temperature=canary.TEMPERATURE,
-                                   max_new_tokens=max_new_tokens, **generation_options)
-            # Replay the entire sampled sequence, including the envelope and stop token.
-            turns.append(turn)
-            return turn.text if session is None else session.consume(state, turn.text)[1]
 
-        outcome, _ = g1_eval.run_live_episode(
-            spec, driver, tokenizer=bundle.tokenizer, max_turns=max_turns, split=Split.TRAIN)
-        siblings.append(Rollout(tuple(turns), outcome))
-    return siblings
+def _sample_groups(bundle, specs, *, decode_batch_size, max_turns, max_new_tokens, arm, protocol):
+    """Draw independent sibling streams before any episode can consume a token."""
+    import torch
+
+    if decode_batch_size < 1:
+        raise ValueError("Expected a positive decode batch size")
+    profile = g1_eval.InferenceProfile(temperature=canary.TEMPERATURE, greedy=False, protocol=protocol,
+                                       max_turns=max_turns, max_new_tokens=max_new_tokens)
+    episodes = [spec for spec in specs for _ in range(GROUP_SIZE)]
+    # Single-row runs retain the original global sampling stream. For batches
+    # draw seeds from the checkpointed rank RNG before any episode consumes it.
+    batched = decode_batch_size > 1
+    generators = [None] * len(episodes)
+    if batched:
+        seeds = torch.empty(len(episodes), dtype=torch.int64, device=bundle.device).random_().tolist()
+        generators = [torch.Generator(device=bundle.device).manual_seed(seed) for seed in seeds]
+    rollouts = []
+    for start in range(0, len(episodes), decode_batch_size):
+        chunk = episodes[start:start + decode_batch_size]
+        streams = generators[start:start + decode_batch_size]
+        sampled = [[] for _ in chunk]
+        driver, sessions = g1_eval._neural_batch_driver(
+            arm.name, profile, bundle, streams, {arm.name}, arm.bank,
+            sampled_turns=sampled, batched=batched)
+        results = g1_eval.run_live_episodes(chunk, driver, tokenizer=bundle.tokenizer,
+                                            max_turns=max_turns, split=Split.TRAIN)
+        for turns, (outcome, _), session in zip(sampled, results, sessions, strict=True):
+            rollouts.append(Rollout(tuple(turns), outcome, session.retrieval_truncations if session else 0))
+    return [rollouts[i:i + GROUP_SIZE] for i in range(0, len(rollouts), GROUP_SIZE)]
 
 
 def group_variance_breakdown(groups, scores):
@@ -84,49 +102,85 @@ def group_variance_breakdown(groups, scores):
                 frac_groups_all_tied=tied / len(groups))
 
 
+def _group_audit(spec, outcomes, scores, gaps):
+    """Retain stratum and sibling order, including ties and failed executions."""
+    def ranks(values):
+        return [1 + sum(other > value for other in values) for value in values]
+
+    absolute = sorted(abs(gap) for row in gaps for gap in row)
+    quantiles = {f"p{q}": absolute[math.ceil(q * len(absolute) / 100) - 1] if absolute else None
+                 for q in (50, 95, 99)}
+    return dict(
+        parent_id=spec.parent_id, domain=spec.domain, regime=spec.regime,
+        utility_ranks=ranks([o.net_utility for o in outcomes]), penalized_ranks=ranks(scores),
+        violations={k: sum(int(o.violations[k]) for o in outcomes) for k in CONSTRAINTS.keys},
+        execution_failures=sum(not o.exec_ok for o in outcomes),
+        abstentions=sum(o.exec_ok and o.state is EpisodeState.SEALED_ABSTAINED for o in outcomes),
+        full_deliveries=sum(o.delivery_accuracy == 1 for o in outcomes),
+        token_abs_gap_quantiles=quantiles, trajectory_sampling_minus_replay=list(map(math.fsum, gaps)),
+        **group_variance_breakdown([outcomes], [scores]))
+
+
 def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *,
                 dual_step_size=F(1, 100), kl_coef=0.01, max_turns=12, max_new_tokens=384,
-                max_replay_logprob_diff: float = MAX_SAMPLING_REPLAY_LOGPROB_DIFF,
-                arm=training.TrainingArm()):
+                max_replay_logprob_diff: float | None = None,
+                arm=training.TrainingArm(), protocol: str = "legacy", decode_batch_size=1,
+                replay_micro_batch_size=1):
     """Consume a complete global batch under a single, immutable multiplier vector."""
     import torch
 
     with training.sync_errors():
+        if max_replay_logprob_diff is None:
+            max_replay_logprob_diff = _default_replay_limit(protocol)
         if not specs:
             raise SplitCustodyError("Empty training batch")
         if exact(dual_step_size) < 0 or not 0 <= kl_coef < math.inf:
             raise ValueError("Invalid dual step size or KL coefficient")
         if not 0 < max_replay_logprob_diff < math.inf:
             raise ValueError("Replay logprob drift limit must be finite and positive")
+        if min(decode_batch_size, replay_micro_batch_size) < 1:
+            raise ValueError("Expected positive decode and replay batch sizes")
         for spec in specs:
             _train(spec)
         frozen = MappingProxyType(dict(dual_multipliers))
         profile = (dict(frozen), len(specs), dual_step_size, kl_coef, max_turns, max_new_tokens,
-                   max_replay_logprob_diff, arm.metadata())
+                   max_replay_logprob_diff, arm.metadata(), protocol, decode_batch_size,
+                   replay_micro_batch_size)
     if any(p != profile for p in training.gather(profile)):
         raise ValueError("RLOO update differs across workers")
-    with training.sync_errors():
+    # Ragged episodes and replay are rank-local. Exchange failures once before
+    # reducing the metrics and gradients, without a barrier after each parent.
+    with training.sync_errors(), bundle.no_sync():
         optimizer.zero_grad(set_to_none=True)
-    groups, scores = [], []
-    losses, sampled_kl, gap, tokens = [], 0., 0., 0
-    count = len(specs) * GROUP_SIZE
-    for spec in specs:
-        # Sampling uses the local, inference-only decoder. Replay differentiates the actor.
-        with training.sync_errors():
-            siblings = sample_group(bundle, spec, max_turns=max_turns,
-                                    max_new_tokens=max_new_tokens, arm=arm)
+        sampled_groups = None
+        if decode_batch_size > 1:
+            sampled_groups = _sample_groups(
+                bundle, specs, decode_batch_size=decode_batch_size, max_turns=max_turns,
+                max_new_tokens=max_new_tokens, arm=arm, protocol=protocol)
+        groups, scores = [], []
+        losses, sampled_kl, gap, tokens = [], 0., 0., 0
+        prefix_tokens = retrieval_truncations = 0
+        audits = []
+        count = len(specs) * GROUP_SIZE
+        for index, spec in enumerate(specs):
+            siblings = (sampled_groups[index] if sampled_groups is not None else
+                        sample_group(bundle, spec, max_turns=max_turns, max_new_tokens=max_new_tokens,
+                                     arm=arm, protocol=protocol))
+            if protocol == "closed_menu_v2":
+                prefix_tokens += sum(len(t.prefix_ids) for r in siblings for t in r.turns)
+                retrieval_truncations += sum(r.retrieval_truncations for r in siblings)
             group = [r.outcome for r in siblings]
             groups.append(group)
             scores.append([compute_lagrangian_surrogate(o.net_utility, o.violations, frozen)
                            for o in group])
             advantages = compute_rloo_advantages(scores[-1])
-        with bundle.no_sync():
             replay = [trajectory_backward(
                 bundle, [(t.prefix_ids, t.actor_ids) for t in rollout.turns], advantage,
-                scaler, divisor=count, kl_coef=kl_coef)
+                scaler, divisor=count, kl_coef=kl_coef, replay_micro_batch_size=replay_micro_batch_size)
                 for rollout, advantage in zip(siblings, advantages, strict=True)]
-        with training.sync_errors():
+            gaps = []
             for rollout, stats in zip(siblings, replay, strict=True):
+                gaps.append([])
                 sampled = (v for t in rollout.turns for v in t.sampled_logprobs)
                 for a, r, s in zip(stats["actor_logprobs"], stats["reference_logprobs"],
                                    sampled, strict=True):
@@ -134,9 +188,12 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
                         raise FloatingPointError("Non-finite sampled or replayed log probability")
                     sampled_kl += a - r
                     gap = max(gap, abs(s - a))
+                    if protocol == "closed_menu_v2":
+                        gaps[-1].append(s - a)
                     tokens += 1
                 losses.append(stats["loss"])
-    with training.sync_errors():
+            if protocol == "closed_menu_v2":
+                audits.append(_group_audit(spec, group, scores[-1], gaps))
         outcomes = [o for group in groups for o in group]
         local = dict(loss=math.fsum(losses) / count, mean_net_utility=float(sum(
             o.net_utility for o in outcomes) / count), **group_variance_breakdown(groups, scores))
@@ -168,13 +225,35 @@ def rloo_update(bundle, specs, dual_multipliers, optimizer, scaler, scheduler, *
     )
     if max_replay_logprob_diff > MAX_SAMPLING_REPLAY_LOGPROB_DIFF:
         result["replay_drift_warning"] = bool(max_gap >= MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
+    if protocol == "closed_menu_v2":
+        counts = training.gather((prefix_tokens, retrieval_truncations, audits))
+        result.update(prefix_tokens=sum(c[0] for c in counts), replay_tokens=total,
+                      retrieval_truncations=sum(c[1] for c in counts),
+                      group_audit=[row for c in counts for row in c[2]])
     return dual, result
 
 
-def _batch(parents, cursor, groups_per_rank):
-    # Strided global order is invariant to a change in rank partitioning.
-    return [parents[(cursor + i * training.world_size() + training.rank()) % len(parents)]
+def _batch(parents, cursor, groups_per_rank, *, balance_ranks=False):
+    world, rank = training.world_size(), training.rank()
+    if not balance_ranks or world == 1:
+        return [parents[(cursor + i * world + rank) % len(parents)] for i in range(groups_per_rank)]
+
+    # Keep the original update's exact multiset even when it wraps the release.
+    # Assign long D3 parents first, twins last, reversing direction each round.
+    width = world * groups_per_rank
+    batch = sorted((parents[(cursor + i) % len(parents)] for i in range(width)),
+                   key=lambda p: (p.regime.endswith("_twin"), p.domain != "D3", p.domain, p.regime))
+    lane = (rank + cursor // width) % world
+    return [batch[i * world + (world - 1 - lane if i % 2 else lane)]
             for i in range(groups_per_rank)]
+
+
+def _performance_config(args):
+    """Keep pre-batching checkpoints resumable with the original settings."""
+    defaults = dict(decode_batch_size=1, replay_micro_batch_size=1, eval_batch_size=1,
+                    balance_ranks=False)
+    return {key: getattr(args, key) for key, default in defaults.items()
+            if getattr(args, key, default) != default}
 
 
 def _parents(manifest):
@@ -186,6 +265,37 @@ def _parents(manifest):
     return parents
 
 
+def _protocol_metadata(bundle, manifest, args, arm):
+    """Carry the exact SFT data provenance through RL checkpoints and exports."""
+    protocol = getattr(args, "protocol", "legacy")
+    loaded = getattr(bundle, "adapter_protocol", None)
+    provenance = getattr(bundle, "training_provenance", None)
+    stage = getattr(bundle, "adapter_stage", None)
+    if args.sft_adapter is not None:
+        if loaded is None or provenance is None or stage is None:
+            stamp = adapter_metadata(args.sft_adapter, arm=arm.name, manifest_digest=manifest.manifest_digest())
+            loaded, stage = stamp.get("protocol", "legacy"), stamp["stage"]
+            provenance = training.training_provenance(stamp)
+        if stage != arm.stage("sft"):
+            raise ValueError("Expected an SFT adapter for RLOO initialization")
+    if loaded is not None and loaded != protocol:
+        raise ValueError("SFT adapter protocol mismatch")
+    if protocol == "legacy":
+        return {}
+    if args.sft_adapter is None:
+        # The synthetic --allow-uninitialized-rloo path has no SFT stamp to inherit.
+        from ._g1_option_a import build_option_a_shared_decisions
+        _, dataset = build_option_a_shared_decisions(manifest)
+        return dict(protocol=protocol, shared_dataset_sha256=dataset, shared_preference_sha256=None,
+                    sft_epochs=0, sft_global_batch_size=0, sft_supervised_rows=0,
+                    sft_completed_updates=0, sft_target_updates=0,
+                    sft_complete=False, design_b_pairs_applied=0, design_b_weight=0.0,
+                    beta_dpo=None, rloo_initialized_from_sft=False)
+    if not provenance.get("shared_dataset_sha256"):
+        raise ValueError("Missing SFT shared dataset SHA-256")
+    return dict(provenance, rloo_initialized_from_sft=True)
+
+
 def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
     with training.sync_errors():
         parents = _parents(manifest)
@@ -195,12 +305,16 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
             if 8 % training.world_size():
                 raise ValueError("Specify --groups-per-rank for this world size")
             groups = 8 // training.world_size()
+        warmup = training.warmup_steps(args, args.updates, stage="rloo")
         config = dict(groups_per_rank=groups, dual_step_size=str(args.dual_step_size),
                       max_turns=args.max_turns, max_new_tokens=args.max_new_tokens, lr=args.lr,
                       max_replay_logprob_diff=args.max_replay_logprob_diff,
                       kl_coef=args.kl_coef, updates=args.updates, schedule=args.schedule,
-                      warmup_steps=args.warmup_steps, seed=args.seed, **arm.metadata())
-        optim = training.make_optimizer(bundle, args.lr, args.updates, args.warmup_steps, args.schedule)
+                      warmup_steps=warmup, seed=args.seed, **arm.metadata())
+        config.update(_protocol_metadata(bundle, manifest, args, arm))
+        config.update(_performance_config(args))
+        protocol = config.get("protocol", "legacy")
+        optim = training.make_optimizer(bundle, args.lr, args.updates, warmup, args.schedule)
         dual = dict.fromkeys(CONSTRAINTS.keys, F())
         step = cursor = 0
         history = []
@@ -212,7 +326,7 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
             saved_config = dict(max_replay_logprob_diff=MAX_SAMPLING_REPLAY_LOGPROB_DIFF)
             saved_config.update(state["extra"]["config"])
             overrides = list(saved_config.pop("replay_limit_overrides", ()))
-            if (getattr(args, "allow_replay_limit_override", False)
+            if (protocol == "legacy" and getattr(args, "allow_replay_limit_override", False)
                     and saved_config.get("max_replay_logprob_diff") != config["max_replay_logprob_diff"]):
                 overrides.append(dict(
                     at_step=state["global_step"],
@@ -256,14 +370,15 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
         try:
             with training.sync_errors():
                 if training.rank() == 0:
-                    arm.export(bundle, folder / "adapter", "rloo", digest)
+                    arm.export(bundle, folder / "adapter", "rloo", digest, config=config)
                 bundle.model.eval()
                 profile = g1_eval.InferenceProfile(precision=args.precision, seed=args.seed,
                                                    max_turns=args.max_turns,
-                                                   max_new_tokens=args.max_new_tokens)
+                                                   max_new_tokens=args.max_new_tokens, protocol=protocol)
             g1_eval.evaluate(manifest, arm.name, output_dir=folder, profile=profile,
                              model=bundle, split=Split.DEV, trained_arms=frozenset({arm.name}),
                              flat_memory_bank=arm.bank, adapter_path=folder / "adapter",
+                             eval_batch_size=config.get("eval_batch_size", 1),
                              distributed_eval=training.world_size() > 1)
         finally:
             with training.sync_errors():
@@ -274,9 +389,12 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
         select()
     while step < args.updates:
         dual, metrics = rloo_update(
-            bundle, _batch(parents, cursor, groups), dual, *optim, dual_step_size=args.dual_step_size,
+            bundle, _batch(parents, cursor, groups, balance_ranks=config.get("balance_ranks", False)),
+            dual, *optim, dual_step_size=args.dual_step_size,
             kl_coef=args.kl_coef, max_turns=args.max_turns, max_new_tokens=args.max_new_tokens,
-            max_replay_logprob_diff=args.max_replay_logprob_diff, arm=arm)
+            decode_batch_size=config.get("decode_batch_size", 1),
+            replay_micro_batch_size=config.get("replay_micro_batch_size", 1),
+            max_replay_logprob_diff=args.max_replay_logprob_diff, arm=arm, protocol=protocol)
         if metrics["updated"]:
             cursor += metrics["groups"]
             step += 1
@@ -301,7 +419,7 @@ def fit_rloo(bundle, manifest, args, *, arm=training.TrainingArm()):
                 dual_multipliers=dual, extra=dict(config=config, history=history))
     with training.sync_errors():
         if training.rank() == 0:
-            arm.export(bundle, args.ckpt_dir / "final_adapter", "rloo", digest)
+            arm.export(bundle, args.ckpt_dir / "final_adapter", "rloo", digest, config=config)
         return dict(steps=step, dataset_cursor=cursor, history=history, config=config,
                     overflow_count=len(history)-step, reference_sha256=bundle.verify_reference(),
                     snapshot_digests=bundle.digests, manifest_digest=digest)
@@ -316,8 +434,7 @@ def _add_rloo_args(parser):
     parser.add_argument("--dual-step-size", type=F, default=F(1, 100))
     parser.add_argument("--kl-coef", type=float, default=0.01)
     parser.add_argument("--max-replay-logprob-diff", type=float,
-                        default=MAX_SAMPLING_REPLAY_LOGPROB_DIFF,
-                        help="Reject RLOO training updates at or above this sampling/replay gap")
+                        help="Reject updates at or above this gap (smoke and legacy 0.05, v2 training 0.50)")
     parser.add_argument("--allow-replay-limit-override", action="store_true",
                         help="Permit changing --max-replay-logprob-diff when resuming from a checkpoint")
     parser.add_argument("--max-turns", type=int, default=12)
@@ -326,6 +443,14 @@ def _add_rloo_args(parser):
 
 
 def _validate_rloo_args(parser, args):
+    if args.protocol == "legacy" and args.warmup_steps is None:
+        args.warmup_steps = 0
+    if args.max_replay_logprob_diff is None:
+        args.max_replay_logprob_diff = (MAX_SAMPLING_REPLAY_LOGPROB_DIFF
+                                        if getattr(args, "mode", None) == "ddp-smoke"
+                                        else _default_replay_limit(args.protocol))
+    if args.protocol == "closed_menu_v2" and args.allow_replay_limit_override:
+        parser.error("The closed_menu_v2 replay drift limit must stay fixed on resume")
     try:
         args.eval_steps = {int(k) for k in args.eval_steps.split(",") if k}
     except ValueError:
@@ -368,10 +493,14 @@ def _run(args, resume_smoke):
         args.ckpt_dir.mkdir(parents=True, exist_ok=True)
         training.seed_all(args.seed)
     manifest = training.load_manifest(args.manifest_path or args.ckpt_dir / "manifest.json",
-                                      args.manifest_digest)
+                                      args.manifest_digest, protocol=args.protocol)
     with training.sync_errors():
         _parents(manifest)
         digest = manifest.manifest_digest()
+        if args.sft_adapter is not None:
+            stamp = adapter_metadata(args.sft_adapter, arm="hegel_o2o", manifest_digest=digest)
+            if stamp.get("protocol", "legacy") != args.protocol:
+                raise ValueError("SFT adapter protocol mismatch")
         expected = json.loads(args.expected_digests.read_text()) if args.expected_digests else None
         local = training.device()
     memory = {}
@@ -385,7 +514,8 @@ def _run(args, resume_smoke):
             name = "rloo_summary.json"
         elif args.mode == "precision-bridge":
             path = args.bridge_path or args.ckpt_dir / "bridge_inputs.json"
-            report = run_precision_bridge(manifest, path, bundle, updates=args.updates, lr=args.lr)
+            report = run_precision_bridge(manifest, path, bundle, updates=args.updates, lr=args.lr,
+                                          protocol=args.protocol)
             with training.sync_errors():
                 node = canary._logical_node(os.environ.get("SCHEDULEURM_NODE") or socket.gethostname())
                 dtype = str(bundle.dtype).split(".")[-1]
@@ -423,7 +553,8 @@ def main(argv=None):
         # Only a completed resume may replace the saved comparison baseline.
         if publish_failure:
             training.write_json(args.ckpt_dir / "ddp_smoke_report.json",
-                                dict(passed=False, error=str(exc)))
+                                dict(passed=False, error=str(exc),
+                                     max_replay_logprob_diff=args.max_replay_logprob_diff))
         raise
     if automatic and not restart:
         # execve retains the worker PID. Explicit save/resume lets the OS reclaim CUDA memory.
