@@ -48,14 +48,18 @@ class Problem:
 
 
 def build_probe(X_train: np.ndarray) -> np.ndarray:
-    """Cover both edges of each expanded training interval in 64 Latin samples."""
+    """Combine 64 Latin samples with 32 samples across the extrapolation margins."""
     lo, hi = X_train.min(axis=0), X_train.max(axis=0)
-    span = hi - lo
-    left = np.where(lo > 0, np.maximum(lo - 0.1 * span, 0.5 * lo), lo - 0.1 * span)
-    # Shift any clipped lower margin to the upper edge to retain the full span.
+    margin = 0.30 * (hi - lo)
+    left = np.where(lo > 0, np.maximum(lo - margin, 0.25 * lo), lo - margin)
+    right = hi + margin
     rng = np.random.default_rng(_SEED)
-    return np.column_stack([rng.permutation(np.linspace(a, a + 1.2 * width, 64))
-                            for a, width in zip(left, span)])
+    strata = (np.arange(64)[:, None] + rng.random((64, X_train.shape[1]))) / 64
+    latin = left + rng.permuted(strata, axis=0) * (right - left)
+    # Include each exact box edge and vary the other coordinates independently.
+    edges = np.vstack((np.linspace(left, lo, 16, endpoint=False),
+                       np.linspace(right, hi, 16, endpoint=False)))
+    return np.vstack((latin, rng.permuted(edges, axis=0)))
 
 
 def _official(name, rng):

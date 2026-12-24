@@ -60,11 +60,15 @@ def test_split_integrity_and_train_only_inputs(key, expected):
         assert radius[:-sizes[-1]].max() < radius[-sizes[-1]:].min()
         assert set(map(tuple, problem.X_test_ood)).isdisjoint(map(tuple, X[:-sizes[-1]]))
     probe = problem.X_probe
-    assert probe.shape == (64, d) and np.isfinite(probe).all()
-    np.testing.assert_allclose(np.ptp(probe, axis=0), 1.2 * np.ptp(problem.X_train, axis=0))
-    for j, low in enumerate(problem.X_train.min(axis=0)):
-        if low > 0:
-            assert probe[:, j].min() >= 0.5 * low
+    assert probe.shape == (96, d) and np.isfinite(probe).all()
+    lo, hi = problem.X_train.min(axis=0), problem.X_train.max(axis=0)
+    left, right = lo - 0.30 * (hi - lo), hi + 0.30 * (hi - lo)
+    left[lo > 0] = np.maximum(left[lo > 0], 0.25 * lo[lo > 0])
+    np.testing.assert_allclose(probe[64:].min(axis=0), left)
+    np.testing.assert_allclose(probe[64:].max(axis=0), right)
+    strata = np.floor(64 * (probe[:64] - left) / (right - left))
+    for column in strata.T:
+        np.testing.assert_array_equal(np.sort(column), np.arange(64))
     np.testing.assert_array_equal(probe, bench.build_probe(problem.X_train))
     contaminated = replace(problem, **{
         f"{axis}_{part}": None for axis in ("X", "y") for part in ("val", "test_id", "test_ood")
@@ -102,11 +106,20 @@ def test_cli_default_and_explicit_arms(subset, monkeypatch):
 @pytest.mark.parametrize("expr", [
     "__import__('os')", "open('x')", "eval('2')", "x0.real", "x0[0]", "c8", "x1", "1j",
     "False", "abs()", "sin(x0, x0)", "(lambda: 1)()", "x0 # text", "x0\n+1", "1e999",
-    "x0//2", "x0%2", "x0 if 1 else 0", "x00", "x0+" * 16 + "x0", "1+" * 20 + "1",
+    "x0//2", "x0%2", "x0 if 1 else 0", "x00", "1+" * 50 + "1",
 ])
 def test_ast_rejects_unavailable_expressions(expr):
     with pytest.raises(ValueError):
         compile_expression(expr, 1)
+
+
+def test_ast_budget_includes_operators_and_loads():
+    polynomial = "+".join(f"c{i}*x0**{i}" for i in range(8))
+    assert compile_expression(polynomial, 1).n_params == 8
+    # Replacing the final constant with a name adds one Load node to the 150.
+    compile_expression("x0+" * 37 + "1", 1)
+    with pytest.raises(ValueError, match="Expression exceeds 150 AST nodes"):
+        compile_expression("x0+" * 37 + "x0", 1)
 
 
 def test_safe_math_and_sparse_parameters():
@@ -192,8 +205,49 @@ def test_executable_diagnostics_and_clean_curves():
     assert "Even" in check("x0", "x0**2")[CLIFFS[3]]
 
 
+def test_oscillation_requires_multiple_cycles_on_an_even_grid():
+    x = np.random.default_rng(2026).permutation(2 * np.pi * np.linspace(0, 1, 48)**2)
+    X = x[:, None]
+    probe = bench.build_probe(X)
+    zero = np.zeros_like(x)
+
+    def oscillates(r):
+        return CLIFFS[3] in detect_cliffs(X, r, X, r, probe, zero, zero, np.zeros(len(probe)))
+
+    assert not oscillates(x - x.mean())
+    assert not oscillates((x - x.mean())**2 - 0.1)
+    assert oscillates(np.sin(4 * x))
+
+
+def test_extra_crossings_without_a_higher_harmonic_peak_are_ignored():
+    x = np.arange(128)
+    r = np.sin(2 * np.pi * x / len(x))
+    # Two isolated sign flips add four crossings but only bin one has a peak.
+    r[[32, 96]] *= -1
+    assert not evaluator._structured_residual(x, r)
+
+
+def test_boundary_detects_a_nearby_pole_despite_an_exact_fit():
+    X = np.linspace(1, 2, 128)[:, None]
+    expr = "1/(x0-0.66)"
+    y = compile_expression(expr, 1)(X)
+    result = evaluate_candidate(expr, X, y, X, y, bench.build_probe(X))
+    assert result["val_nmse"] == 0
+    assert result["diagnoses"][CLIFFS[0]] == (
+        "Nonfinite or blowup on extrapolated box (avoid poles/unbounded growth)")
+
+
 def _row(expr, score, *cliffs):
     return dict(expr=expr, val_nmse=score, cliffs=list(cliffs), diagnoses={})
+
+
+def test_validation_regression_requires_more_than_2_5_times_the_incumbent():
+    tree = CliffTree()
+    tree.record_evaluation(_row("x0", 1))
+    tree.record_evaluation(_row("x0**2", 2.5))
+    assert tree.validation_regressions == 0
+    tree.record_evaluation(_row("x0**3", 2.51))
+    assert tree.validation_regressions == 1
 
 
 def test_tree_preseeding_soft_reversal_and_strict_budget():
@@ -357,11 +411,27 @@ def test_live_syntax_repair_and_inclusive_billing(monkeypatch, tmp_path):
     row, = _read(next((tmp_path / "traces").glob("*.jsonl")))
     assert [a["status"] for a in row["attempts"]] == ["syntax_error", "syntax_error", "accepted"]
     assert [a["prompt"] for a in row["attempts"]] == requests
+    for i, error in enumerate(("Missing JSON object", "Unsupported syntax, literal, variable or function")):
+        assert row["attempts"][i]["parse_error"] == error
+        assert requests[i + 1] == (
+            f"Repair ({error}). Follow exact JSON schema & expression grammar.\n" + requests[0])
     assert all("open(" not in p for p in requests)
     assert row["raw_response"].startswith("```json") and row["tool_activity"] is False
     report = analyze.analyze(tmp_path)
     assert report["arms"][runner.ARMS[0]]["input_tokens"] == 330
     assert client.parse_codex_events(_events("a") + "\n" + _events("b"))["input_tokens"] == 220
+    row["attempts"][1]["parse_error"] = row["attempts"][0]["parse_error"]
+    with pytest.raises(ValueError, match="Invalid call ledger"):
+        runner._validate_turn(row)
+
+
+def test_repair_prompt_bounds_and_normalizes_the_error():
+    error = "  Bad\n\texpression   " + "x" * 100
+    prefix = f"Repair (Bad expression {'x' * 50}). Follow exact JSON schema & expression grammar.\n"
+    assert len(prefix) <= runner.REPAIR_RESERVE == 130
+    prompt = "p" * (3000 - runner.REPAIR_RESERVE)
+    assert client.repair_prompt(prompt, error) == prefix + prompt
+    assert client.repair_prompt("p" * 3000, error) == prefix + "p" * (3000 - len(prefix))
 
 
 @pytest.mark.parametrize("tool", ["command_execution", "file_change", "mcp_tool_call",
@@ -544,13 +614,14 @@ def test_prompt_budget_and_arm_boundaries():
     for arm in runner.ARMS:
         search = runner._Search(arm, p)
         prompt = runner.build_prompt(p, arm, history, search.tree, search.prior)
+        assert "Max 150 AST nodes and 150 chars per expression." in prompt
         assert ("K_human" in prompt) == (arm in runner.PRIOR_ARMS)
         assert ("\nT-\n" in prompt) == (arm in runner.TREE_ARMS)
         assert ("Worst expressions" in prompt) == (arm == runner.ARMS[1])
         assert ("c0+x0+4" in prompt) == (arm == runner.ARMS[0])
         assert ("c0+x0+5" in prompt) == (arm == runner.ARMS[1])
         long = [_row("x0+" + str(i)*147, i) for i in range(1, 10)]
-        assert len(runner.build_prompt(p, arm, long, search.tree, search.prior)) <= 3000
+        assert len(runner.build_prompt(p, arm, long, search.tree, search.prior)) <= 3000 - 130
     with pytest.raises(AssertionError, match="identifier"):
         runner.build_prompt(p, runner.ARMS[0], [_row("x0 # HaHN", 1)])
 

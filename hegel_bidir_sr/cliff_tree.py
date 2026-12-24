@@ -111,7 +111,7 @@ class CliffTree:
 
         # A validation regression is stored under generalization risk only in
         # this tree. A clean reversal takes precedence over the relative cutoff.
-        if not cliffs and not overturned and self.top3 and score > 1.5 * self.top3[0]:
+        if not cliffs and not overturned and self.top3 and score > 2.5 * self.top3[0]:
             cliffs = [CLIFFS[5]]
             diagnoses = {CLIFFS[5]: "Validation regression vs incumbent, no diagnostic"}
             self.validation_regressions += 1

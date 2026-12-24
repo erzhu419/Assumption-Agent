@@ -11,8 +11,10 @@ from tempfile import NamedTemporaryFile
 
 from .benchmarks import SUBSETS, build_train_summary, load_problem
 from .cliff_tree import CliffTree
-from .evaluator import evaluate_candidate, holdout_metrics
-from .llm_client import MAX_EXPR_CHARS, MAX_PROMPT_CHARS, REPAIR, TOKENS, parse_candidates, propose
+from .evaluator import MAX_AST_NODES, evaluate_candidate, holdout_metrics
+from .llm_client import (
+    MAX_EXPR_CHARS, MAX_PROMPT_CHARS, REPAIR_RESERVE, TOKENS, parse_candidates, propose, repair_prompt,
+)
 from .prior_alignment import PriorAlignmentState, profile_train_data
 
 ARMS = ("arm0_base_pos", "arm1_raw_reflect", "arm2_bidir_cliff",
@@ -36,7 +38,7 @@ def build_prompt(problem, arm, history=(), tree=None, prior=None):
         "Infer y. No tools, files or external information. Return only compact JSON "
         '{"candidates":[{"expr":"...","rationale":"..."}]} with exactly 3 different proposals.',
         f"Use {variables}, fitted c0..c7, numbers, + - * / **, sin cos tan exp log sqrt "
-        f"abs tanh sinh cosh arctan. Max 60 AST nodes and {MAX_EXPR_CHARS} chars per expression.",
+        f"abs tanh sinh cosh arctan. Max {MAX_AST_NODES} AST nodes and {MAX_EXPR_CHARS} chars per expression.",
         build_train_summary(problem),
         "Best expressions and validation NMSE",
         render(ranked[:5 if arm == ARMS[0] else 4]),
@@ -49,12 +51,12 @@ def build_prompt(problem, arm, history=(), tree=None, prior=None):
             prior.render_prior_summary(max_chars=750),
         ))
     if arm in TREE_ARMS:
-        room = MAX_PROMPT_CHARS - len(REPAIR) - len("\n".join(blocks)) - len("\nT-\n")
+        room = MAX_PROMPT_CHARS - REPAIR_RESERVE - len("\n".join(blocks)) - len("\nT-\n")
         blocks.extend(("T-", tree.render_cliff_summary(max_chars=min(room, 900))))
     prompt = "\n".join(blocks)
     if any(name in prompt.lower() for name in SPOILERS):
         raise AssertionError("Dataset identifier in prompt")
-    if len(prompt) + len(REPAIR) > MAX_PROMPT_CHARS:
+    if len(prompt) + REPAIR_RESERVE > MAX_PROMPT_CHARS:
         raise AssertionError("Prompt exceeds budget")
     return prompt
 
@@ -87,14 +89,18 @@ def _validate_turn(row, n_vars=None):
     results = row["fitted_candidates"] if row["status"] == "pending" else row["candidates"]
     if not 1 <= len(calls) <= 3 or len(results) != 3:
         raise ValueError("Invalid call or proposal count")
+    expected = row["prompt"]
     for i, call in enumerate(calls, 1):
-        expected = row["prompt"] if i == 1 else REPAIR + row["prompt"]
         if (call["attempt"] != i or call["tool_activity"] or call["error"]
                 or call["status"] != ("accepted" if i == len(calls) else "syntax_error")
                 or call["prompt"] != expected or call["prompt_chars"] != len(expected)
                 or len(expected) > MAX_PROMPT_CHARS
                 or any(name in expected.lower() for name in SPOILERS)):
             raise ValueError("Invalid call ledger")
+        if i < len(calls):
+            if not isinstance(call.get("parse_error"), str):
+                raise ValueError("Invalid call ledger")
+            expected = repair_prompt(row["prompt"], call["parse_error"])
     if (row["tool_activity"] or row["prompt_chars"] != len(row["prompt"])
             or any(sum(a[k] for a in calls) != row[k] for k in TOKENS)):
         raise ValueError("Inconsistent call totals")

@@ -20,6 +20,7 @@ CLIFFS = (
     "CLIFF_6_PARAM_FRAGILITY",
 )
 PENALTY = 1e300
+MAX_AST_NODES = 150
 _FUNCTIONS = {key: getattr(np, key) for key in (
     "sin", "cos", "tan", "exp", "log", "sqrt", "abs", "tanh", "sinh", "cosh", "arctan"
 )}
@@ -91,8 +92,8 @@ class _Expression:
         names = set()
         self._polynomial_only = True
         for i, node in enumerate(ast.walk(tree)):
-            if i >= 60:
-                raise ValueError("Expression exceeds 60 AST nodes")
+            if i >= MAX_AST_NODES:
+                raise ValueError(f"Expression exceeds {MAX_AST_NODES} AST nodes")
             if isinstance(node, ast.Name) and re.fullmatch("c[0-7]", node.id):
                 names.add(node.id)
             if isinstance(node, (ast.Call, ast.Div)):
@@ -300,14 +301,24 @@ def _slope(x, y):
     return float(dx @ (y - y.mean()) / (dx @ dx + 1e-20))
 
 
-def _structured_residual(r):
-    if r.size < 4:
+def _structured_residual(x_sorted, r_sorted):
+    """Require repeated sign changes and a distinct peak above the first harmonic."""
+    if r_sorted.size < 5:
         return False
-    r = r - r.mean()
-    a, b = r[:-1] - r[:-1].mean(), r[1:] - r[1:].mean()
-    lag = abs(a @ b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-24)
-    amplitude = np.abs(np.fft.rfft(r))[1:]
-    return lag > 0.55 or amplitude.max() / (amplitude.mean() + 1e-12) > 4.5
+    r = r_sorted - r_sorted.mean()
+    # Average tied coordinates so interpolation is independent of their row order.
+    if np.any(x_sorted[1:] == x_sorted[:-1]):
+        x_sorted, starts, counts = np.unique(x_sorted, return_index=True, return_counts=True)
+        if x_sorted.size < 5:
+            return False
+        r = np.add.reduceat(r, starts) / counts
+    grid = np.linspace(x_sorted[0], x_sorted[-1], x_sorted.size)
+    r_grid = np.interp(grid, x_sorted, r)
+    signs = np.signbit(r_grid[np.abs(r_grid) >= 1e-10 * r_grid.std()])
+    if np.count_nonzero(np.diff(signs)) < 4:
+        return False
+    amp = np.abs(np.fft.rfft(r_grid))[2:]
+    return bool(amp.max() / (amp.mean() + 1e-12) > 4.0)
 
 
 @np.errstate(all="ignore")
@@ -320,10 +331,10 @@ def detect_cliffs(X_train, y_train, X_val, y_val, X_probe, pred_train, pred_val,
     hits = {}
     peak = np.abs(y_train).max()
     std = np.std(y_train)
-    limit = max(12 * peak, 50 * std + abs(np.median(y_train)))
+    limit = max(6.0 * peak, 15.0 * std + abs(np.median(y_train)))
     finite_probe = np.isfinite(pred_probe).all()
     if not finite_probe or np.abs(pred_probe).max() > limit:
-        hits[CLIFFS[0]] = "Nonfinite or excessive boundary magnitude"
+        hits[CLIFFS[0]] = "Nonfinite or blowup on extrapolated box (avoid poles/unbounded growth)"
 
     finite = np.isfinite(pred_train).all() and np.isfinite(pred_val).all()
     margin = 1e-12 * max(1, peak)
@@ -344,8 +355,9 @@ def detect_cliffs(X_train, y_train, X_val, y_val, X_probe, pred_train, pred_val,
 
     if finite and val_error > 1e-3:
         residual = y_val - pred_val
-        if _structured_residual(residual[np.argsort(X_val[:, j])]):
-            hits[CLIFFS[3]] = f"Periodic or correlated residuals along x{j}"
+        order = np.argsort(X_val[:, j])
+        if _structured_residual(X_val[order, j], residual[order]):
+            hits[CLIFFS[3]] = f"Periodic residuals along x{j}"
         if len(residual) >= 4:
             order = np.argsort(np.linalg.norm(X_val, axis=1), kind="stable")
             losses = [np.mean(r * r) for r in np.array_split(residual[order], 4)]

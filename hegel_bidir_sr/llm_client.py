@@ -17,7 +17,14 @@ TOOL_TYPES = {"command_execution", "file_change", "mcp_tool_call", "web_search",
               "collab_tool_call", "dynamic_tool_call"}
 MAX_PROMPT_CHARS = 3000
 MAX_EXPR_CHARS = 150
-REPAIR = "Repair the syntax. Follow the exact schema and expression grammar.\n"
+REPAIR_RESERVE = 130
+
+
+def repair_prompt(prompt, parse_error):
+    """Prefix the original request with the most recent error on a single line."""
+    clean_err = " ".join(parse_error.split())
+    prefix = f"Repair ({clean_err[:65]}). Follow exact JSON schema & expression grammar.\n"
+    return (prefix + prompt)[:MAX_PROMPT_CHARS]
 
 
 def parse_candidates(text, n_vars):
@@ -148,7 +155,7 @@ def propose(prompt, n_vars, turn_idx, *, mock=False, attempts=None, checkpoint=N
     if attempts is None:
         attempts = []
     for i in range(max_retries + 1):
-        request = prompt if i == 0 else (REPAIR + prompt)[:MAX_PROMPT_CHARS]
+        request = prompt if i == 0 else repair_prompt(prompt, attempts[i - 1]["parse_error"])
         if i == len(attempts):
             call = {"attempt": i + 1, "prompt": request, "prompt_chars": len(request),
                     "status": "pending"}
