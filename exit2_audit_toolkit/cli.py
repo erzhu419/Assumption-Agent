@@ -33,7 +33,7 @@ def mcfg_diagnostics_replay():
             return absent
         raise
     # An installed verifier's errors must propagate, never become missing data.
-    return verifier.verify_archive(archive)
+    return verifier.verify_archive(archive, run_mutation_controls=True)
 
 
 def build_report():
@@ -41,8 +41,9 @@ def build_report():
     return dict(
         toolkit=dict(version=__version__, track="GO_OFFLINE_THREE_GATE_TOOLKIT_AND_REPLAY_ONLY",
                      dependencies=["Python >=3.10 standard library (PSF License Version 2)"],
-                     distribution="Internal offline audit. No redistribution rights asserted "
-                                  "for toolkit v1 or frozen pilot v1.",
+                     license="MIT License (exit2_audit_toolkit/LICENSE; author-created code and synthetic traces only)",
+                     distribution="Pre-publication internal offline review artifact "
+                                  "(SUBMISSION = HOLD; PUBLIC_RELEASE = HOLD_PENDING_TURN24_REVIEW).",
                      example_sha256=sha256_bytes(example.read_bytes())),
         gate1=run_gate1(), gate2=run_gate2(), gate3=run_gate3(),
         controls=run_controls(), generic_adapter_example=audit_table(load_table(example)),

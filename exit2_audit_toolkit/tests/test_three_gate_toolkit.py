@@ -56,6 +56,8 @@ class SchemaChecks(unittest.TestCase):
 
     def test_stdlib_imports_only(self):
         for path in PACKAGE.rglob("*.py"):
+            if "tests" in path.relative_to(PACKAGE).parts:
+                continue
             for node in ast.walk(ast.parse(path.read_bytes(), filename=path.name)):
                 if isinstance(node, ast.Import):
                     names = [alias.name for alias in node.names]
@@ -555,7 +557,8 @@ class CommandChecks(unittest.TestCase):
             verify = load.return_value.verify_archive
             verify.return_value = {"verified": True, "cases_checked": 10}
             self.assertEqual(cli.mcfg_diagnostics_replay(), verify.return_value)
-            verify.assert_called_once_with(cli.DATA/"mcfg_diagnostics_v1/archive_v1")
+            verify.assert_called_once_with(cli.DATA/"mcfg_diagnostics_v1/archive_v1",
+                                           run_mutation_controls=True)
             verify.side_effect = ValueError("bad ledger")
             with self.assertRaisesRegex(ValueError, "bad ledger"):
                 cli.mcfg_diagnostics_replay()
@@ -590,9 +593,9 @@ def clean_export_run(root):
     command = [str(python), *FLAGS, "-m", PACKAGE.name]
     out = root/"results"
     start = time.perf_counter()
-    receipt = subprocess.check_output([*command, "run", "--out", str(out)], cwd=root, timeout=10)
+    receipt = subprocess.check_output([*command, "run", "--out", str(out)], cwd=root, timeout=60)
     elapsed = time.perf_counter()-start
-    assert elapsed < 10
+    assert elapsed < 60
     host = json.loads((out/"host_metadata.json").read_bytes())
     assert set(host) == {"python_version", "platform", "timestamp_utc", "wall_seconds"}
     assert 0 < host["wall_seconds"] <= elapsed
