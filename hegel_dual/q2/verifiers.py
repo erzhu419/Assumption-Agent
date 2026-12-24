@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import deque
+from collections import Counter, deque
 from dataclasses import replace
 from itertools import combinations, product
 from math import prod
@@ -83,6 +83,10 @@ def _map_error(source, source_version, expected_source_version, map_depends_on_a
     return None
 
 
+_TRIVIAL_FSM = "ANSWER_CODED_OR_TRIVIAL_MAP"
+_TRIVIAL_CFG = "TRIVIAL_TWIN_COLLAPSE_OR_NO_STRICT_GAP"
+
+
 def verify_mfsm_simulation_transport(
     *, source: MFSMInstance, target: MFSMInstance, state_map: tuple[int, ...],
     direction: str, source_version: str, expected_source_version: str,
@@ -103,6 +107,18 @@ def verify_mfsm_simulation_transport(
     if (type(state_map) is not tuple or len(state_map) != len(domain.transitions)
             or any(type(s) is not int or not 0 <= s < len(codomain.transitions) for s in state_map)):
         return False, "MAP_DOMAIN"
+    if domain.observables != codomain.observables:
+        return False, "OBSERVABLE_INTERFACE"
+    mask = sum(1 << i for i in domain.observables)
+    if direction == "TARGET_IMPLIES_SOURCE":
+        # A denial needs the entire initialized closure. A counterexample
+        # trace ends early, so independently close the same graph in that case.
+        hit, reached = mfsm_exact_reachability_oracle(target)
+        if hit:
+            _, reached = mfsm_exact_reachability_oracle(replace(target, bad_states=()))
+        if ((len(reached) >= 2 and len({state_map[s] for s in reached}) <= 1)
+                or any((s ^ state_map[s]) & mask for s in reached)):
+            return False, _TRIVIAL_FSM
     if len(set(state_map)) < 2:
         return False, "VACUOUS_MAP"
     # A second image used solely to label bad states does not rescue a
@@ -110,10 +126,7 @@ def verify_mfsm_simulation_transport(
     bad = set(domain.bad_states)
     if len(state_map) - len(bad) > 1 and len({
             image for state, image in enumerate(state_map) if state not in bad}) == 1:
-        return False, "ANSWER_CODED"
-    if domain.observables != codomain.observables:
-        return False, "OBSERVABLE_INTERFACE"
-    mask = sum(1 << i for i in domain.observables)
+        return False, _TRIVIAL_FSM
     for state, image in enumerate(state_map):
         if (state ^ image) & mask:
             return False, "OBSERVABLE"
@@ -124,6 +137,14 @@ def verify_mfsm_simulation_transport(
                 return False, "STEP"
         if state in domain.bad_states and image not in codomain.bad_states:
             return False, "BAD"
+
+    # Different spellings of state or client IDs provide no gap. With
+    # equal carriers require an actual refinement of init or bad. This
+    # also excludes copies submitted with a non-bijective endomorphism.
+    if (len(domain.transitions) == len(codomain.transitions)
+            and len(domain.init_states) == len(codomain.init_states)
+            and len(domain.bad_states) == len(codomain.bad_states)):
+        return False, _TRIVIAL_FSM
 
     positive, proof = mfsm_exact_reachability_oracle(source)
     if direction == "TARGET_IMPLIES_SOURCE":
@@ -164,9 +185,8 @@ def mfsm_direct_saturation_proof(
                 worst_case_symbols=states, cold_cap=cold_cap, proof_symbol_cap=proof_symbol_cap)
 
 
-def reconstruct_mcfg_cnf(instance: MCFGInstance) -> dict:
-    """Reconstruct ordered, one-based clauses and invert every clause to its typed rule."""
-    _validate(instance, MCFGInstance)
+def _encode_mcfg_cnf(instance: MCFGInstance) -> tuple[dict, tuple[Clause, ...]]:
+    """Forward one-hot encoding of a validated root, preserving first occurrence."""
     domains = instance.option_domains
     var_id = {}
     clauses = []
@@ -180,7 +200,14 @@ def reconstruct_mcfg_cnf(instance: MCFGInstance) -> dict:
     for table in instance.hard_tables:
         for row in table.forbidden_tuples:
             clauses.append(tuple(-var_id[i, v] for i, v in zip(table.scope, row, strict=True)))
-    clauses = tuple(dict.fromkeys(clauses))
+    return var_id, tuple(dict.fromkeys(clauses))
+
+
+def reconstruct_mcfg_cnf(instance: MCFGInstance) -> dict:
+    """Reconstruct ordered, one-based clauses and invert every clause to its typed rule."""
+    _validate(instance, MCFGInstance)
+    domains = instance.option_domains
+    var_id, clauses = _encode_mcfg_cnf(instance)
 
     # Independently decode the dictionary in domain order. A positive unit
     # denotes a pin, and a negative pair on one option denotes AMO. A ban
@@ -251,6 +278,49 @@ def _local_rows(target, indices):
             yield assignment
 
 
+def _normalize_mcfg_twins(instance: MCFGInstance) -> tuple[tuple[int, ...], ...]:
+    """Return the dense class number of every raw value, independently per option.
+
+    Two values are interchangeable exactly when substituting one for the
+    other preserves every forbidden row and pin. A normalized option can
+    have just one value, so this quotient is not itself an MCFGInstance.
+    """
+    _validate(instance, MCFGInstance)
+    incidence = [[[] for _ in range(d)] for d in instance.option_domains]
+    for i, value in instance.request_pins:
+        incidence[i][value].append(("pin",))
+    for table in instance.hard_tables:
+        for row in table.forbidden_tuples:
+            for pos, i in enumerate(table.scope):
+                incidence[i][row[pos]].append((table.table_id, row[:pos] + row[pos + 1:]))
+    labels = []
+    for option in incidence:
+        # Filtering canonical, sorted rows at a fixed value preserves
+        # lexicographic order on the remaining coordinates.
+        classes = {}
+        labels.append(tuple(classes.setdefault(tuple(rows), len(classes)) for rows in option))
+    return tuple(labels)
+
+
+def _excludes_cfg_containment(source_classes, target_classes, target):
+    """Rule out even a renamed copy of the normalized source CNF.
+
+    A typed copy needs one target option of the same normalized width per
+    source option (the one-hot clauses). Every such induced target must
+    itself be UNSAT to contain the denied source. Refuse credit if these
+    tests leave a candidate, including isomorphic full endpoints.
+    """
+    sizes = Counter(len(set(values)) for values in source_classes)
+    widths = tuple(len(set(values)) for values in target_classes)
+    if not sizes <= Counter(widths):
+        return True
+    for indices in combinations(range(len(widths)), len(source_classes)):
+        if Counter(widths[i] for i in indices) == sizes:
+            if len(indices) == len(widths) or next(_local_rows(target, indices), None) is None:
+                return False
+    return True
+
+
 def _quotient_error(source, target, option_map, value_maps):
     n = len(target.option_domains)
     if (type(option_map) is not tuple or type(value_maps) is not tuple
@@ -268,6 +338,16 @@ def _quotient_error(source, target, option_map, value_maps):
             return "VALUE_MAP"
         fibers[j].append(i)
 
+    source_classes = _normalize_mcfg_twins(source)
+    target_classes = _normalize_mcfg_twins(target)
+    # A proper quotient has to identify two distinguishable target
+    # values. Extra aliases, even under a permutation, do not qualify.
+    if (not any(values[a] == values[b] and labels[a] != labels[b]
+                for values, labels in zip(value_maps, target_classes)
+                for a, b in combinations(range(len(values)), 2))
+            or not _excludes_cfg_containment(source_classes, target_classes, target)):
+        return _TRIVIAL_CFG
+
     # A fiber must admit an internal assignment. Each such row has a
     # well-defined image independent of the representative chosen below.
     for fiber in fibers:
@@ -281,21 +361,27 @@ def _quotient_error(source, target, option_map, value_maps):
 
     pins = dict(source.request_pins)
     scopes = {(i,) for i in pins} | {t.scope for t in source.hard_tables}
+    strict = False
     for scope in sorted(scopes):
         indices = tuple(i for j in scope for i in fibers[j])
         if len(indices) == n:
             return "GLOBAL_SCOPE"
         representatives = tuple(fibers[j][0] for j in scope)
         bans = {r for t in source.hard_tables if t.scope == scope for r in t.forbidden_tuples}
-        supported = False
+        images = set()
         for row in _local_rows(target, indices):
             image = tuple(value_maps[i][row[i]] for i in representatives)
             if image in bans or any(j in pins and pins[j] != v for j, v in zip(scope, image)):
                 return "LOCAL_IMPLICATION"
-            supported = True
-        if not supported:
+            images.add(tuple(source_classes[j][v] for j, v in zip(scope, image)))
+        if not images:
             return "EMPTY_LOCAL_SUPPORT"
-    return None
+        # Exhibit an allowed local source row with no target preimage,
+        # modulo source twins. No global UNSAT implication can witness this.
+        if not strict:
+            strict = any(tuple(source_classes[j][row[j]] for j in scope) not in images
+                         for row in _local_rows(source, scope))
+    return None if strict else _TRIVIAL_CFG
 
 
 def verify_mcfg_quotient_transport(
@@ -307,8 +393,8 @@ def verify_mcfg_quotient_transport(
     """Check target-to-source option and value maps and replay both original roots.
 
     option_map[i] names the source coordinate of target option i, with value
-    translation value_maps[i]. Success proves transport, without awarding credit
-    for strictness, novelty, cost or reuse.
+    translation value_maps[i]. Check a strict local projection after twin
+    normalization. Novelty, cost and reuse require separate evidence.
     """
     src = reconstruct_mcfg_cnf(source)
     tgt = reconstruct_mcfg_cnf(target)
@@ -382,42 +468,295 @@ def verify_positive_rup_lrat(
     return (True, "OK") if not clauses[-1] else (False, "MISSING_EMPTY")
 
 
-# Evaluator-owned unit fixtures only. The Lean root is reconstructed directly,
-# with no solver output, generated declaration or user-provided proof text.
+# Only validated numbers cross this boundary. The two programs below own
+# every identifier, definition, proof term and tactic used in the sandbox.
 _LEAN_UNIT = """import Std.Tactic.BVDecide.LRAT.Checker
 open Std.Tactic.BVDecide.LRAT
-def q2Even (x y z : Bool) : Bool := !(x ^^ y ^^ z)
-theorem q2Direct : (q2Even true true true, q2Even true true false,
-    q2Even true false true, q2Even false true true) = (false, true, true, true) := rfl
-theorem q2Translation (a b : Bool) :
-    ((a || b) && !(a && b)) = (a ^^ b) := by cases a <;> cases b <;> rfl
-theorem q2Restriction (a b c : Bool) :
-    ((a == b) && (b == c)) = true → (a == b) = true := by
-  cases a <;> cases b <;> cases c <;> decide
-theorem q2Projection (a b c : Bool) :
-    q2Even a b c = ((a ^^ b) == c) := by cases a <;> cases b <;> cases c <;> rfl
-def q2Root : Std.Sat.CNF Nat :=
-  ⟨#[.ofLiterals [(0, true)], .ofLiterals [(0, false)]]⟩
-theorem q2Denial : q2Root.Unsat :=
-  check_sound #[.addEmpty 3 #[1, 2]] q2Root (by with_unfolding_all rfl)
+set_option maxHeartbeats 6000000
+set_option maxRecDepth 4096
+abbrev Row := List Nat
+abbrev Pin := Nat × Nat
+abbrev Face := Row × Row
+structure CFG where
+  domains : Row
+  visible : Row
+  pins : List Pin
+  tables : List (Row × List Row)
+
+def atD {α} (xs : List α) (i : Nat) (d : α) : α := (xs.drop i).headD d
+def val (xs : Row) (i : Nat) := atD xs i 1000
+def readRow (xs scope : Row) := scope.map (val xs)
+def coords (g : CFG) := List.range g.domains.length
+
+def rules (g : CFG) : List (List (Pin × Bool)) :=
+  let domains := (coords g).flatMap fun i =>
+    let vs := List.range (val g.domains i)
+    (vs.map fun v => ((i,v),true)) :: (vs.flatMap fun v =>
+      (vs.drop (v+1)).map fun w => [((i,v),false),((i,w),false)])
+  let pins := g.pins.map fun p => [(p,true)]
+  let bans := g.tables.flatMap fun t =>
+    t.2.map fun r => (t.1.zip r).map fun p => (p,false)
+  domains ++ pins ++ bans.eraseDups
+
+def indicators (g : CFG) :=
+  (coords g).flatMap fun i => (List.range (val g.domains i)).map fun v => (i,v)
+
+def holds (g : CFG) (active a : Row) : Bool :=
+  a.length == g.domains.length &&
+  active.all (fun i => val a i < val g.domains i) &&
+  g.pins.all (fun p => !active.contains p.1 || val a p.1 == p.2) &&
+  g.tables.all (fun t =>
+    !(t.1.all active.contains) || !t.2.contains (readRow a t.1))
+
+def rows : Row → List Row
+  | [] => [[]]
+  | d :: ds => (List.range d).flatMap fun v => (rows ds).map (v :: ·)
+
+def locals (g : CFG) (active : Row) :=
+  let ds := (coords g).map fun i => if active.contains i then val g.domains i else 1
+  (rows ds).filter (holds g active)
+
+theorem both {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> cases h
+  exact ⟨rfl, rfl⟩
+
+theorem every {x : Row} {xs : List Row} {p : Row → Bool}
+    (hx : x ∈ xs) (h : xs.all p = true) : p x = true := by
+  induction hx with
+  | head => exact (both h).1
+  | tail _ _ ih => exact ih (both h).2
+"""
+
+_LEAN_CHECKS = """
+theorem q2TranslationCFG :
+    (rules target).map (List.map fun p => ((indicators target).idxOf p.1, p.2)) = cnf ∧
+    cnf.map (List.map fun p => (atD (indicators target) p.1 (99,99), p.2)) = rules target :=
+  ⟨rfl, rfl⟩
+
+def active (mask : Row) := (coords target).filter fun i => val mask i == 1
+def minus (i : Nat) := (coords target).filter (· != i)
+
+theorem q2RestrictionCFG :
+    locals target core = [] ∧ core.all (fun i => val excluded i == 1) = true ∧
+    core.all (fun i => !(locals target (minus i)).isEmpty) = true := ⟨rfl,rfl,rfl⟩
+
+def fiber (s : Row) := (coords target).filter fun i => s.contains (val omap i)
+def image (i v : Nat) := val (atD vmaps i []) v
+def project (a : Row) :=
+  (coords src).map fun j =>
+    let i := (fiber [j]).headD 1000
+    image i (val a i)
+
+def preserves (s : Row) :=
+  let is := fiber s
+  let xs := locals target is
+  !xs.isEmpty && xs.all fun a =>
+    let b := project a
+    holds src s b && is.all fun i => image i (val a i) == val b (val omap i)
+
+def typed :=
+  (coords target).all (fun i =>
+    let j := val omap i
+    let vs := atD vmaps i []
+    j < src.domains.length && vs.length == val target.domains i &&
+    vs.all (fun v => v < val src.domains j)) &&
+  (coords src).all (fun j => !(fiber [j]).isEmpty &&
+    (src.visible.contains j == (target.visible.map (val omap)).contains j))
+
+theorem q2ProjectionCFG : typed = true ∧
+    (coords src).all (fun j => preserves [j]) = true ∧
+    src.tables.all (fun t => preserves t.1) = true := ⟨rfl,rfl,rfl⟩
+
+def scopes := (coords target).flatMap fun i =>
+  [i] :: ((coords target).drop (i+1)).map (fun j => [i,j])
+def faceOK (w : Face) :=
+  w.1.length == target.domains.length && w.1.all (· < 2) &&
+  !(core.all (fun i => val w.1 i == 1)) &&
+  holds target (active w.1) w.2 && !holds target (coords target) w.2
+def agrees (s : Row) :=
+  let w := choose s
+  faceOK w && decide (readRow w.1 s = readRow excluded s)
+
+theorem q2O5Separation (s : Row) (hs : s ∈ scopes) (old : Row → Bool)
+    (ok : ∀ w : Face, faceOK w = true → old (readRow w.1 s) = true) :
+    old (readRow excluded s) = true := by
+  have allScopes : scopes.all agrees = true := by with_unfolding_all rfl
+  have ev := both (every hs allScopes)
+  exact (of_decide_eq_true ev.2 : readRow (choose s).1 s = readRow excluded s) ▸ ok (choose s) ev.1
+
+-- Keep the platform-specific hash buckets abstract. These proved lookup laws
+-- let cbv produce a kernel proof for every LRAT propagation step.
+open Std.Tactic.BVDecide.LRAT.Internal
+attribute [cbv_opaque] Assignment.insert Assignment.empty
+attribute [cbv_eval] Assignment.get?_empty
+
+@[cbv_eval] theorem lookup (a : Assignment) (k i : Nat) (b : Bool) :
+    (a.insert k b).get? i = if i == k then some b else a.get? i := by
+  by_cases h : i = k
+  · simp [h]
+  · simp [h, Assignment.get?_insert_of_ne (Ne.symm h)]
+
+def q2Root : Std.Sat.CNF Nat := ⟨(cnf.map (.ofLiterals ·)).toArray⟩
+theorem q2LRATDenial : q2Root.Unsat :=
+  check_sound proof q2Root (by cbv)
 """
 
 
-def verify_q2_lean435_boundary() -> dict:
-    """Compile a parity separation and a one-variable LRAT contradiction under bwrap."""
-    from hegel_dual.adapters import lean435_verifier as lean
+def _lean_list(items, render=str):
+    return "[" + ",".join(map(render, items)) + "]"
 
-    if re.search(r"\b(?:sorry\w*|admit|axiom|native_decide|ofReduce\w*|trustCompiler)\b", _LEAN_UNIT):
+
+def _lean_fsm(fsm):
+    sat, cert = mfsm_exact_reachability_oracle(fsm)
+    root = f"""
+def initial : Row := {_lean_list(fsm.init_states)}
+def bad : Row := {_lean_list(fsm.bad_states)}
+def transitions : List Row := {_lean_list(fsm.transitions, _lean_list)}
+"""
+    if sat:
+        start, path = cert
+        return root + f"""
+def inputs : Row := {_lean_list(path)}
+def finish := inputs.foldl (fun s u => val (atD transitions s []) u) {start}
+theorem q2DirectFSM :
+    initial.contains {start} = true ∧ inputs.all (· < 4) = true ∧
+    bad.contains finish = true := ⟨rfl,rfl,rfl⟩
+"""
+    return root + f"""
+def inv : Row := {_lean_list(sorted(cert))}
+theorem q2DirectFSM :
+    initial.all inv.contains = true ∧
+    inv.all (fun i => i < transitions.length && !bad.contains i &&
+      (atD transitions i []).all inv.contains) = true := ⟨rfl,rfl⟩
+"""
+
+
+def _lean_cfg(root):
+    tables = _lean_list(f"({_lean_list(t.scope)},{_lean_list(t.forbidden_tuples, _lean_list)})"
+                        for t in root.hard_tables)
+    return (f"⟨{_lean_list(root.option_domains)},{_lean_list(root.visible_options)},"
+            f"{_lean_list(root.request_pins)},{tables}⟩")
+
+
+def _lean_cfg_inputs(claim, clauses, steps):
+    """Serialize both endpoints and the *original*, ordered, one-based proof."""
+    target, quotient = claim["instance"], claim["quotient"]
+    support = claim.get("derived_scope") or tuple(range(len(target.option_domains)))
+
+    def witness(scope):
+        mask, row = claim["witnesses"][scope]
+        values = iter(row)
+        full = _lean_list(next(values) if b else d
+                          for b, d in zip(mask, target.defaults, strict=True))
+        return f"({_lean_list(scope)},({_lean_list(mask)},{full}))"
+
+    def action(step):
+        cid, row, hints = step
+        prefix = f".addRup {cid} #{_lean_list(row)}" if row else f".addEmpty {cid}"
+        return f"{prefix} #{_lean_list(hints)}"
+
+    # Std.Sat.CNF uses zero-based atoms. IntAction expects DIMACS literals.
+    def clause(row):
+        return _lean_list(f"({abs(lit) - 1},{'true' if lit > 0 else 'false'})" for lit in row)
+
+    return f"""
+def src : CFG := {_lean_cfg(quotient["source"])}
+def target : CFG := {_lean_cfg(target)}
+def core : Row := {_lean_list(support)}
+def excluded : Row := {_lean_list(claim["excluded_point"])}
+def omap : Row := {_lean_list(quotient["option_map"])}
+def vmaps : List Row := {_lean_list(quotient["value_maps"], _lean_list)}
+def choices : List (Row × Face) := {_lean_list(sorted(claim["witnesses"]), witness)}
+def choose (s : Row) : Face := ((choices.find? (fun p => p.1 == s)).getD ([],([],[]))).2
+def cnf : List (List (Nat × Bool)) := {_lean_list(clauses, clause)}
+def proof : Array IntAction := #{_lean_list(steps, action)}
+"""
+
+
+def _lean_default(formalism):
+    from .generator import generate_q2_fixture_suite
+
+    panel = generate_q2_fixture_suite(master_seed="lean-audit", formalism=formalism)
+    return panel["groups"][0]["evaluator_sealed"]["enlargement"]
+
+
+def _lean_linked_cfg(target):
+    """Recover the D1 rules from a generated D2 lift without a supplied map."""
+    from .generator import _enlargement, _probe
+
+    _validate(target, MCFGInstance)
+    tables = target.hard_tables
+    if (target.option_domains != (2, 2, 4, 2, 3, 4)
+            or tuple(t.scope for t in tables[:4]) != ((0, 1), (1, 2), (2, 3), (3, 0))
+            or tuple(t.table_id for t in tables[4:]) != ("orientation", "coupling",
+                                                         "extension", "coupled")):
+        raise ValueError("supply a complete O5 witness for a non-D2 target")
+    # Take representatives 0 and 1 of each parity class. The original
+    # coupling survives unchanged. The three refinement rules belong to D2.
+    edges = tuple(replace(t, forbidden_tuples=tuple(r for r in t.forbidden_tuples if max(r) < 2))
+                  for t in tables[:4])
+    source = replace(target, instance_id=target.instance_id + "/quotient",
+                     option_domains=(2,) * 4 + target.option_domains[4:],
+                     hard_tables=(*edges, tables[5]))
+    probe = _probe(source, target)
+    if not probe["checked_neg_link"]:
+        raise ValueError("expected a linked D2 denial")
+    try:
+        return _enlargement(probe)
+    except StopIteration as exc:
+        raise ValueError("missing D2 one-deletion witness") from exc
+
+
+def verify_q2_lean435_boundary(
+    mfsm_instance=None, mcfg_instance=None, mcfg_lrat_steps=None, o5_witness=None,
+) -> dict:
+    """Audit a trace/invariant and a linked CFG denial in a fresh pinned sandbox.
+
+    o5_witness supplies the complete verify_enlargement_o1_o5 arguments,
+    including the quotient. For generated linked D2 targets, the quotient
+    can be reconstructed if only the scope dictionary or target is supplied.
+    All five CFG declarations use one and the same target.
+    """
+    from hashlib import sha256
+
+    from hegel_dual.adapters import lean435_verifier as lean
+    from .spec import canonical_sha256
+
+    forbidden = re.compile(r"\b(?:sorry\w*|admit|axiom|native_decide|ofReduce\w*|trustCompiler)\b")
+    if forbidden.search(_LEAN_UNIT + _LEAN_CHECKS):
+        raise ValueError("forbidden Lean shortcut")
+    if type(o5_witness) is dict and "instance" in o5_witness:
+        claim = o5_witness
+    else:
+        claim = _lean_default("M-CFG") if mcfg_instance is None else _lean_linked_cfg(mcfg_instance)
+        if o5_witness is not None:
+            claim = dict(claim, witnesses=o5_witness)
+    if mcfg_instance is None:
+        mcfg_instance = claim["instance"]
+    _validate(mcfg_instance, MCFGInstance)
+    if claim["instance"] != mcfg_instance or not verify_enlargement_o1_o5(**claim)[0]:
+        raise ValueError("invalid or mismatched CFG O5 witness")
+    cnf = reconstruct_mcfg_cnf(mcfg_instance)
+    if mcfg_lrat_steps is None:
+        mcfg_lrat_steps = claim["quotient"]["target_lrat_steps"]
+    if not verify_positive_rup_lrat(cnf["num_vars"], cnf["clauses"], mcfg_lrat_steps)[0]:
+        raise ValueError("invalid CFG LRAT proof")
+    if mfsm_instance is None:
+        mfsm_instance = _lean_default("M-FSM")["instance"]
+    program = (_LEAN_UNIT + _lean_fsm(mfsm_instance)
+               + _lean_cfg_inputs(claim, cnf["clauses"], mcfg_lrat_steps) + _LEAN_CHECKS)
+    if forbidden.search(program):
         raise ValueError("forbidden Lean shortcut")
     lean._check_pins()
     version = lean._run(("/lean/bin/lean", "--version")).require().strip()
     if not version.startswith("Lean (version 4.35.0,") or lean.COMMIT not in version:
         raise ValueError("unqualified Lean version")
     checker = "Std.Tactic.BVDecide.LRAT.check_sound"
-    direct = ("q2Direct", "q2Translation", "q2Restriction", "q2Projection")
-    names = (*direct, checker, "q2Denial")
-    first = _LEAN_UNIT.count("\n") + 1
-    source = _LEAN_UNIT + "".join(f"#print axioms {name}\n" for name in names)
+    direct = ("q2DirectFSM", "q2TranslationCFG", "q2RestrictionCFG", "q2ProjectionCFG",
+              "q2O5Separation")
+    names = (*direct, checker, "q2LRATDenial")
+    first = program.count("\n") + 1
+    source = program + "".join(f"#print axioms {name}\n" for name in names)
     result = lean._run(lean._CHECK, source)
     result.require()
     messages = lean._messages(result)
@@ -426,11 +765,15 @@ def verify_q2_lean435_boundary() -> dict:
     audits = {name: lean._axioms(messages, name, line)
               for line, name in enumerate(names, first)}
     if (any(audits[name] for name in direct) or audits[checker] != lean.ALLOWED_TRUST_AXIOMS
-            or not audits["q2Denial"] <= lean.ALLOWED_TRUST_AXIOMS):
+            or not audits["q2LRATDenial"] <= lean.ALLOWED_TRUST_AXIOMS):
         raise ValueError("unexpected Lean dependencies")
-    return dict(passed=True, version=version, direct_axioms=sorted(audits["q2Direct"]),
-                lrat_axioms=sorted(audits["q2Denial"]), checker_axioms=sorted(audits[checker]),
-                theorem_axioms={name: sorted(axioms) for name, axioms in audits.items()})
+    return dict(passed=True, version=version, direct_axioms=sorted(audits["q2DirectFSM"]),
+                lrat_axioms=sorted(audits["q2LRATDenial"]), checker_axioms=sorted(audits[checker]),
+                theorem_axioms={name: sorted(axioms) for name, axioms in audits.items()},
+                source_sha256=sha256(source.encode()).hexdigest(),
+                mfsm_sha256=canonical_sha256(mfsm_instance), mcfg_sha256=canonical_sha256(mcfg_instance),
+                cnf_clauses=len(cnf["clauses"]), lrat_steps=len(mcfg_lrat_steps),
+                o5_scopes=len(claim["witnesses"]))
 
 
 def _bits(point, width):
@@ -461,7 +804,9 @@ def _face_assignment(root, mask, values):
     lifted = list(root.defaults)
     for i, value in zip(active, values):
         lifted[i] = value
-    return verify_mcfg_assignment(face, tuple(lifted))
+    assignment = tuple(lifted)
+    return (verify_mcfg_assignment(face, assignment)
+            and not verify_mcfg_assignment(root, assignment))
 
 
 def _check_obstruction(instance, support):
@@ -541,9 +886,11 @@ def verify_enlargement_o1_o5(
         support = derived_scope or tuple(range(n))
         if len(support) < 3 or not all(excluded[i] for i in support):
             return False, "O2"
-        if (type(quotient) is not dict or quotient.get("target") != instance
-                or not verify_mcfg_quotient_transport(**quotient)[0]):
+        if type(quotient) is not dict or quotient.get("target") != instance:
             return False, "O3_QUOTIENT"
+        valid, reason = verify_mcfg_quotient_transport(**quotient)
+        if not valid:
+            return False, reason if reason == _TRIVIAL_CFG else "O3_QUOTIENT"
         if not _check_obstruction(instance, support):
             return False, "O3_FACE"
         # An old injection must cover H, else it denies a feasible subface.
@@ -557,8 +904,10 @@ def verify_enlargement_o1_o5(
             smaller = tuple(j for j in source_support if j != i)
             if next(_local_rows(source, smaller), None) is None:
                 source_support = smaller
-        sizes = sorted((source.option_domains[i] for i in source_support), reverse=True)
-        required = sorted((instance.option_domains[i] for i in support), reverse=True)
+        src_classes = _normalize_mcfg_twins(source)
+        tgt_classes = _normalize_mcfg_twins(instance)
+        sizes = sorted((len(set(src_classes[i])) for i in source_support), reverse=True)
+        required = sorted((len(set(tgt_classes[i])) for i in support), reverse=True)
         if len(sizes) >= len(required) and all(a <= b for a, b in zip(required, sizes)):
             return False, "O2_INJECTION_NOT_EXCLUDED"
         accepted = {mask for mask in product((0, 1), repeat=n)
@@ -569,6 +918,13 @@ def verify_enlargement_o1_o5(
         return False, "O1_REPLAY"
     if not old_accepts(excluded):
         return False, "O2"
+    # Check failure of the entire old grammar independently of the
+    # submitted O5 witnesses. Even the strongest sound table on each
+    # unary or binary scope must admit the excluded projection. Signed
+    # bits, constants and single-option recodings preserve that agreement.
+    for scope in scopes:
+        if not any(all(point[i] == excluded[i] for i in scope) for point in accepted):
+            return False, "O2"
     if not accepted.issuperset(core):
         return False, "O4_CORE"
     examples = set()

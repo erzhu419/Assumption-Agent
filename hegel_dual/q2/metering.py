@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import resource
+import time
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import wraps
+from threading import RLock
 from types import MappingProxyType
 
 from hegel_dual.controls.flat_exact import (
@@ -71,8 +78,115 @@ class WallComplianceRecord:
     memory_limit_bytes: int = field(metadata={"wire": False})
     block_wall_cap_s: int = field(metadata={"wire": False})
     attempt_wall_cap_s: int = field(metadata={"wire": False})
-    observed_wall_s: float = field(metadata={"wire": False})
+    observed_wall_s: float = field(compare=False, metadata={"wire": False})
     compliant: bool = field(metadata={"wire": False})
+    peak_rss_bytes: int = field(default=0, compare=False, metadata={"wire": False})
+    attempt: bool = field(default=False, metadata={"wire": False})
+
+    def verify(self) -> bool:
+        limits = (self.worker_count, self.memory_limit_bytes, self.block_wall_cap_s,
+                  self.attempt_wall_cap_s)
+        cap = ATTEMPT_WALL_CAP_S if self.attempt else BLOCK_WALL_CAP_S
+        return (type(self.block_id) is str and bool(self.block_id.strip())
+                and all(type(v) is int for v in limits)
+                and limits == (WORKER_LIMIT, MEMORY_LIMIT_BYTES, BLOCK_WALL_CAP_S, ATTEMPT_WALL_CAP_S)
+                and type(self.attempt) is bool and self.compliant is True
+                and type(self.peak_rss_bytes) is int and 0 < self.peak_rss_bytes <= MEMORY_LIMIT_BYTES
+                and type(self.observed_wall_s) in (int, float)
+                and math.isfinite(self.observed_wall_s) and 0 <= self.observed_wall_s <= cap)
+
+
+_worker = RLock()
+_monitor = ContextVar("q2_monitor", default=None)
+
+
+def reconcile_compliance(records: tuple[WallComplianceRecord, ...]) -> dict:
+    """Recheck measurements independently of the semantic invoice and its digest."""
+    if type(records) is not tuple or not records or any(type(r) is not WallComplianceRecord for r in records):
+        raise ValueError("missing resource records")
+    attempts = sum(r.attempt for r in records)
+    return dict(records=records, block_count=len(records) - attempts,
+                attempt_count=attempts, wall_compliance_clean=all(r.verify() for r in records))
+
+
+class ResourceMonitor:
+    """One synchronous worker. Nested attempts retain their enclosing block's deadline."""
+
+    def __init__(self, block_id: str, *, attempt: bool = False, worker_count: int = WORKER_LIMIT,
+                 memory_limit_bytes: int = MEMORY_LIMIT_BYTES, block_wall_cap_s: int = BLOCK_WALL_CAP_S,
+                 attempt_wall_cap_s: int = ATTEMPT_WALL_CAP_S):
+        limits = (worker_count, memory_limit_bytes, block_wall_cap_s, attempt_wall_cap_s)
+        if (type(block_id) is not str or not block_id.strip() or type(attempt) is not bool
+                or any(type(v) is not int for v in limits)
+                or limits != (WORKER_LIMIT, MEMORY_LIMIT_BYTES, BLOCK_WALL_CAP_S, ATTEMPT_WALL_CAP_S)):
+            raise ValueError("invalid Q2 resource limits")
+        self.block_id, self.attempt = block_id, attempt
+        self._records: list[WallComplianceRecord] = []
+        self.record: WallComplianceRecord | None = None
+        self._token = None
+
+    @property
+    def records(self) -> tuple[WallComplianceRecord, ...]:
+        return tuple(self._records)
+
+    def __enter__(self):
+        if self._token is not None or self.record is not None:
+            raise RuntimeError("resource monitor already used")
+        if not _worker.acquire(blocking=False):
+            raise RuntimeError("Q2 single-worker limit exceeded")
+        self._parent = _monitor.get()
+        self._start = time.monotonic()
+        self._deadline = self._start + (ATTEMPT_WALL_CAP_S if self.attempt else BLOCK_WALL_CAP_S)
+        if self._parent is not None:
+            self._deadline = min(self._deadline, self._parent._deadline)
+        self._token = _monitor.set(self)
+        return self
+
+    def _sample(self, *, closing=False):
+        now = time.monotonic()
+        # Linux getrusage reports the process high-water mark in KiB.
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+        wall_ok = self._start <= now <= self._deadline
+        rss_ok = 0 < peak <= MEMORY_LIMIT_BYTES
+        if closing:
+            self.record = WallComplianceRecord(
+                self.block_id, WORKER_LIMIT, MEMORY_LIMIT_BYTES, BLOCK_WALL_CAP_S,
+                ATTEMPT_WALL_CAP_S, now - self._start, wall_ok and rss_ok, peak, self.attempt)
+            self._records.append(self.record)
+        if not wall_ok:
+            raise TimeoutError(f"Q2 wall cap exceeded in {self.block_id}")
+        if not rss_ok:
+            raise MemoryError(f"Q2 peak RSS outside limits in {self.block_id}")
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            self._sample(closing=True)
+        finally:
+            _monitor.reset(self._token)
+            if self._parent is not None:
+                self._parent._records.extend(self._records)
+            _worker.release()
+
+    def summary(self) -> dict:
+        if self.record is None:
+            raise RuntimeError("resource measurement unfinished")
+        return reconcile_compliance(self.records)
+
+
+def monitored(*, attempt=False):
+    """Attach a separate, rechecked compliance report to a fixture result."""
+    def decorate(function):
+        @wraps(function)
+        def measured(*args, **kwargs):
+            _require_fixture(kwargs.get("namespace", "fixture"))
+            with ResourceMonitor(function.__name__, attempt=attempt) as monitor:
+                result = function(*args, **kwargs)
+            report = monitor.summary()
+            if not report["wall_compliance_clean"]:
+                raise RuntimeError("inconsistent Q2 resource records")
+            return dict(result, wall_compliance=report, wall_compliance_clean=True)
+        return measured
+    return decorate
 
 
 def _integer(value: int, minimum: int = 0) -> None:
@@ -87,12 +201,16 @@ def _labels(phase: str, detail: str) -> None:
     detail.encode("utf-8")
 
 
-def _price(op: str, count: int, proof_symbols: int) -> int:
+def _price(op: str, count: int, proof_symbols: int) -> tuple[int, int]:
     if type(op) is not str or op not in PRIMITIVE_TARIFF_V2_8:
         raise ValueError("unknown tariff operation")
     _integer(count, 1)
     _integer(proof_symbols)
-    return PRIMITIVE_TARIFF_V2_8[op] * count
+    if op == "proof_symbol":
+        if proof_symbols and proof_symbols != count:
+            raise ValueError("proof_symbol count must match units")
+        proof_symbols = count
+    return PRIMITIVE_TARIFF_V2_8[op] * count, proof_symbols
 
 
 class MeteredLedger:
@@ -155,15 +273,22 @@ class MeteredLedger:
         return min(ledger.remaining for ledger in self._lineage())
 
     def can_afford(self, op: str, count: int = 1, *, proof_symbols: int = 0) -> bool:
-        units = _price(op, count, proof_symbols)
+        units, proof_symbols = _price(op, count, proof_symbols)
         return all(units <= ledger.remaining and
                    proof_symbols <= ledger.cap_symbols - ledger.spent_symbols
                    for ledger in self._lineage())
 
     def charge(self, phase: str, op: str, count: int = 1, *, proof_symbols: int = 0,
                detail: str = "") -> PrimitiveDebitEvent:
+        return self._post(phase, op, count, proof_symbols, detail)
+
+    def _post(self, phase, op, count, proof_symbols, detail):
         _labels(phase, detail)
-        units = _price(op, count, proof_symbols)
+        units, proof_symbols = _price(op, count, proof_symbols)
+        if len(self._events) % 256 == 255:
+            monitor = _monitor.get()
+            if monitor is not None:
+                monitor._sample()
         lineage = tuple(self._lineage())
         # Check *all* ceilings before appending to any invoice, with symbol denials first.
         for ledger in lineage:
@@ -200,6 +325,8 @@ def reconstruct_and_verify_invoice(events: tuple[PrimitiveDebitEvent, ...], *,
             _integer(value, 1)
         if event.seq != seq or type(event.op) is not str or event.op not in PRIMITIVE_TARIFF_V2_8:
             raise ValueError("out-of-order or unknown debit")
+        if event.op == "proof_symbol" and event.proof_symbols != event.count:
+            raise ValueError("proof_symbol count must match units")
         price = PRIMITIVE_TARIFF_V2_8[event.op]
         debit = event.count * price
         if event.unit_price != price or event.units != debit:
@@ -232,21 +359,50 @@ class FitTransitionTracker:
         self._extension_used |= extension_used
 
 
+_flat_only = ContextVar("q2_flat_only", default=False)
+
+
+@contextmanager
+def flat_execution():
+    """Run all nested episodes on the independent relational engine."""
+    token = _flat_only.set(True)
+    try:
+        yield
+    finally:
+        _flat_only.reset(token)
+
+
 class CoreEpisodeGuard:
     """A predeclared menu or root with identical CoreEngine and Flat-Exact decision tapes."""
 
     def __init__(self, episode_kind: str, episode_id: str, core_state: CoreState,
                  flat_state: FlatState, tracker: FitTransitionTracker | None = None, *,
-                 namespace: str = "fixture"):
+                 namespace: str = "fixture", flat_only: bool = False):
         _require_fixture(namespace)
         if (type(episode_kind) is not str or episode_kind not in ("D2_MENU", "COLD_ROOT")
-                or type(episode_id) is not str or not episode_id.strip()):
+                or type(episode_id) is not str or not episode_id.strip() or type(flat_only) is not bool):
             raise ValueError("invalid episode kind or ID")
         compare_canonical_parity(core_state, flat_state)
+        self.flat_only = flat_only or _flat_only.get()
         self.episode_kind, self.episode_id = episode_kind, episode_id
         self.core_state, self.flat_state = core_state, flat_state
+        self._menu_consumed = episode_kind == "D2_MENU" and (
+            bool(flat_state.probed_slots or flat_state.terminal) or
+            any(e.action.op in ("REQUEST_PROBE", "ABSTAIN_OR_STOP") for e in self.trace))
         self.tracker = FitTransitionTracker() if tracker is None else tracker
-        self.tracker._declare(episode_kind, episode_id, core_state.extension_used)
+        self.tracker._declare(episode_kind, episode_id, flat_state.extension_used)
+
+    @property
+    def menu_consumed(self) -> bool:
+        return self._menu_consumed
+
+    @property
+    def trace(self) -> tuple[TraceEvent, ...]:
+        return tuple(self.flat_state.log_tbl.values()) if self.flat_only else self.core_state.audit
+
+    @property
+    def spent(self) -> int:
+        return self.flat_state.budgets_tbl["episode"] if self.flat_only else self.core_state.budget.spent
 
     def _publish(self, core: CoreState, flat: FlatState) -> None:
         # The frozen comparator checks full canonical JSON before computing mismatch hashes.
@@ -254,12 +410,30 @@ class CoreEpisodeGuard:
         self.core_state, self.flat_state = core, flat
 
     def revoke_dependency(self, dep_id: str) -> None:
+        if self.flat_only:
+            self.flat_state = flat_revoke_dependency(self.flat_state, dep_id)
+            return
         self._publish(revoke_dependency(self.core_state, dep_id),
                       flat_revoke_dependency(self.flat_state, dep_id))
 
     def update_context(self, ctx_id: str, digest: str) -> None:
+        if self.flat_only:
+            self.flat_state = flat_update_context(self.flat_state, ctx_id, digest)
+            return
         self._publish(update_context(self.core_state, ctx_id, digest),
                       flat_update_context(self.flat_state, ctx_id, digest))
+
+    def _deny_menu(self, action: ActionTuple, rng_token: str) -> TraceEvent:
+        # A second request is a surrounding refusal, outside the frozen action
+        # tariff. Preserve both histories, even when a prior stop closed them.
+        event = TraceEvent(action, rng_token, None, "PROBE_REFUSED", 0, self.spent)
+        log = self.flat_state.log_tbl
+        flat = replace(self.flat_state, log_tbl={**log, len(log): event})
+        if self.flat_only:
+            self.flat_state = flat
+        else:
+            self._publish(replace(self.core_state, audit=(*self.trace, event)), flat)
+        return event
 
     def _step(self, action: ActionTuple, obs: ObservationRecord, rng_token: str, *,
               cost: int, denied: bool, clipped: bool = False) -> TraceEvent:
@@ -269,8 +443,19 @@ class CoreEpisodeGuard:
             # exhausted budget to exercise their own refusal and invalidation paths.
             core = replace(core, budget=BudgetRecord(EPISODE_BUDGET_CAP))
             flat = replace(flat, budgets_tbl={"episode": EPISODE_BUDGET_CAP})
-        core, event = core_step(core, action, obs, rng_token)
         flat, reference = flat_step(flat, action, obs, rng_token)
+        if self.flat_only:
+            if (reference.charged != (0 if denied else cost)
+                    or (denied and (reference.verdict != "BUDGET_EXHAUSTED"
+                                    or reference.observation is not None))):
+                raise AssertionError("inconsistent Flat-Exact debit")
+            if clipped:
+                reference = replace(reference, spent=self.spent)
+                flat = replace(flat, budgets_tbl=self.flat_state.budgets_tbl,
+                               log_tbl={**flat.log_tbl, len(self.flat_state.log_tbl): reference})
+            self.flat_state = flat
+            return reference
+        core, event = core_step(core, action, obs, rng_token)
         if event != reference or event.charged != (0 if denied else cost):
             raise AssertionError("divergent core, reference or surrounding debit")
         if denied and (event.verdict != "BUDGET_EXHAUSTED" or event.observation is not None):
@@ -289,24 +474,42 @@ class CoreEpisodeGuard:
     def dispatch(self, action: ActionTuple, evaluator_fn: Callable[[ActionTuple], ObservationRecord],
                  rng_token: str, *, surrounding: MeteredLedger | None = None,
                  phase: str = "episode") -> tuple[TraceEvent, bool]:
-        if self.core_state.terminal:
+        if self.episode_kind == "D2_MENU":
+            if action.op == "REQUEST_PROBE" and self.menu_consumed:
+                return self._deny_menu(action, rng_token), False
+            if action.op in ("REQUEST_PROBE", "ABSTAIN_OR_STOP"):
+                self._menu_consumed = True
+        if (self.flat_state if self.flat_only else self.core_state).terminal:
             raise ValueError("episode already closed")
-        # certified_map rechecks the entire dependency closure before granting a discount.
-        cost = 1 if certified_map(self.core_state, action) else WORK_UNITS[action.op]
-        core_ok = self.core_state.budget.spent + cost <= EPISODE_BUDGET_CAP
+        if self.flat_only:
+            # Obtain a quote on immutable rows without contacting the evaluator.
+            # This recomputes any live-map discount using only Flat-Exact joins.
+            _, quote = flat_step(self.flat_state, action, ObservationRecord(), rng_token)
+            cost, core_ok = quote.charged, quote.verdict != "BUDGET_EXHAUSTED"
+        else:
+            cost = 1 if certified_map(self.core_state, action) else WORK_UNITS[action.op]
+            core_ok = self.spent + cost <= EPISODE_BUDGET_CAP
         outer_ok = not cost or surrounding is None or surrounding.can_afford("core_action_mirror", cost)
         if not core_ok or not outer_ok:
             return self._step(action, ObservationRecord(), rng_token, cost=cost,
                               denied=True, clipped=core_ok), False
 
         if cost and surrounding is not None:
-            surrounding.charge(phase, "core_action_mirror", cost, detail=action.op)
+            if self.flat_only:
+                surrounding._post(phase, "core_action_mirror", cost, 0, action.op)
+            else:
+                surrounding.charge(phase, "core_action_mirror", cost, detail=action.op)
+        if self.episode_kind == "D2_MENU" and action.op == "ABSTAIN_OR_STOP":
+            return self._step(action, ObservationRecord(), rng_token, cost=cost, denied=False), False
         if action.op == "EXTEND_ONCE":
             if self.tracker.extension_used:
                 # Project the spent fit right into both engines. The frozen repeated
                 # attempt still costs four units, but buys no second evaluator reply.
-                self._publish(replace(self.core_state, extension_used=True),
-                              replace(self.flat_state, extension_used=True))
+                flat = replace(self.flat_state, extension_used=True)
+                if self.flat_only:
+                    self.flat_state = flat
+                else:
+                    self._publish(replace(self.core_state, extension_used=True), flat)
                 return self._step(action, ObservationRecord(), rng_token,
                                   cost=cost, denied=False), False
             self.tracker._extension_used = True
