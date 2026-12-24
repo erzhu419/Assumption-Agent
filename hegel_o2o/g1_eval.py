@@ -19,7 +19,7 @@ from statistics import fmean
 
 from . import _g1_training as training
 from ._g1_model import TokenBudgetError, adapter_metadata
-from ._g1_option_a import INSTRUCTIONS, PROTOCOLS, parse_closed_menu_v2_output
+from ._g1_option_a import PROTOCOLS, closed_menu_prompt, parse_closed_menu_v2_output
 from ._g1_policy import _commit_cost
 from ._g1_rivals import (
     MEMORY_OPS, RIVAL_ARMS, RIVAL_INSTRUCTIONS, FlatMemoryBank, RivalSession,
@@ -358,8 +358,7 @@ def _neural_batch_driver(arm, profile, model, generators, trained_arms, flat_mem
                          sampled_turns=None, batched=True):
     """Share public prompts and wire parsing between evaluation and sampled RLOO turns."""
     closed = profile.protocol == "closed_menu_v2"
-    baseline = (BaselineDriver(INSTRUCTIONS[arm], flat=arm == "base_cot")
-                if closed else BASELINES.get(arm))
+    baseline = BASELINES.get(arm)
     rivals = [RivalSession(arm, flat_memory_bank, protocol=profile.protocol)
               if arm in RIVAL_ARMS else None for _ in generators]
     options = dict(temperature=profile.temperature, greedy=profile.greedy,
@@ -385,6 +384,11 @@ def _neural_batch_driver(arm, profile, model, generators, trained_arms, flat_mem
                     continue
                 if closed and arm == "flat_memory":
                     dropped = rival.retrieval_truncations - before
+            elif closed:
+                prompt = request[0]["content"]
+                if arm == "base_cot":
+                    prompt = strip_tree_parent_links(prompt)
+                request = [dict(role="user", content=closed_menu_prompt(arm, prompt))]
             elif baseline:
                 request = baseline.messages(request[0]["content"])
             pending.append((slot, i, dropped))

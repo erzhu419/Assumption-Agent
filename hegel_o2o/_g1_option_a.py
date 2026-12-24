@@ -10,7 +10,8 @@ from fractions import Fraction as F
 
 from ._g1_contracts import unit_program
 from ._g1_dynamics import dynamics_program
-from ._g1_public import PublicEpisodeState, TokenBudgetError, encode_turn, serialize_episode_prompt
+from ._g1_policy import _commit_cost
+from ._g1_public import _GRAMMAR, PublicEpisodeState, TokenBudgetError, encode_turn, serialize_episode_prompt
 from .g1_data import (
     ForkPairRecord, GlobalForkBudget, LiveCounterfactualForkReplay, _contrast, _plain,
     _student_probes, _train, canonical_semantic_signature, dev_families, training_families,
@@ -25,17 +26,28 @@ from .types import (
 
 
 PROTOCOLS = ("legacy", "closed_menu_v2")
-_TREE = "Optionally compute in <calc>...</calc>, then emit exactly one strict XML wire action and stop."
-_LINEAR = "Briefly compute/plan in <reason>...</reason>, then emit exactly one strict XML wire action and stop."
+WIRE_TEMPLATES = """<probe>{"query":{"name":"<handle>","arguments":{}}}</probe>
+<route_tree>{"target_id":"<node>"}</route_tree>
+<refute>{"target_id":"<node>","witness":{"version":1,...}}</refute>
+<aufhebung_lift>{"target_id":"<node>","mode":"patch"|"schema_lift","artifact":...}</aufhebung_lift>
+<commit>{"deliveries":[{"obligation_id":"<id>","target_id":"<node>","value":<val>},...]}</commit>
+<abstain>{}</abstain>"""
+_WIRE = " then ONE strict XML wire tag (no prose, no markdown):\n" + WIRE_TEMPLATES
+_TREE = "Output ONLY optional <calc>...</calc>" + _WIRE
+_LINEAR = "Output ONLY brief <reason>...</reason>" + _WIRE
 INSTRUCTIONS = {
     "hegel_o2o": _TREE, "frozen_hegel_tree": _TREE,
     "hegel_o2o_no_lift": _TREE, "hegel_o2o_no_quarantine": _TREE,
     "base_cot": _LINEAR, "standard_r1": _LINEAR,
-    "flat_memory": 'Optionally compute in <calc>...</calc>, update memory via '
-                   '<mem>{"op":"ADD"|"UPDATE"|"DELETE"|"NOOP",...}</mem>, '
-                   'then emit one XML wire action and stop.',
+    "flat_memory": 'Output ONLY optional <calc>...</calc>, then '
+                   '<mem>{"op":"ADD"|"UPDATE"|"DELETE"|"NOOP",...}</mem>,' + _WIRE,
 }
 _INVALID = (None, "", False)
+
+
+def closed_menu_prompt(arm, prompt):
+    """Replace the generic wire grammar only in the v2 actor view."""
+    return INSTRUCTIONS[arm] + "\n" + prompt.replace(_GRAMMAR + "\n", "", 1)
 
 
 def _memory_suffix(text):
@@ -145,12 +157,12 @@ def _d1_fields(state, action):
 
     _require(all(type(p[k]) is int for k in ("audit_mod", "disc_div", "tax_div", "credit_div"))
              and all(type(o.query) is int for o in state.obligations), "Expected integer D1 inputs")
-    fields, values = [f"s={scale}"], {}
+    fields, values = [f"q={amount} y={y} s={scale}"], {}
     for client in sorted(state.obligations, key=lambda o: o.obligation_id):
         name = client.obligation_id
         if client.sentinel:
             values[name] = client.query % p["audit_mod"]
-            fields.append(f"A={values[name]}")
+            fields.append(f"A={client.query}%{p['audit_mod']}={values[name]}")
             continue
         gross = client.query * scale
         discount = _quotient(gross, p["disc_div"])
@@ -166,57 +178,73 @@ def _d1_fields(state, action):
     return " ".join(fields)
 
 
-def _integer(x):
-    _require(type(x) in (int, F) and x.denominator == 1, "Nonintegral scaled D3 equation")
-    return int(x)
+def _fraction(v):
+    return f"{v.numerator}" if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
 
 
 def _d3_fields(state, action):
-    p = state.nominal
+    alpha, gamma = state.nominal["alpha"], state.nominal["gamma"]
+    _require(type(alpha) in (int, F) and type(gamma) in (int, F), "Expected exact D3 coefficients")
 
-    def inputs(prev, x, a):
-        return _integer(2 * (x - prev)), _integer(16 * (p["alpha"] * x*x + p["gamma"] * a))
+    def terms(prev, x, a):
+        _require(all(type(v) in (int, F) for v in (prev, x, a)), "Expected exact D3 inputs")
+        ax2 = alpha * x * x
+        ga = gamma * a
+        nom = ax2 + ga
+        return x - prev, nom, f"ax2={_fraction(ax2)},ga={_fraction(ga)},nom={_fraction(nom)}"
 
-    rows, residuals = [], {}
+    fields, residuals = [], {}
     for receipt in state.receipts:
-        if receipt.verb != V.PROBE or not receipt.accepted:
+        if receipt.verb is not V.PROBE or not receipt.accepted:
             continue
         prev, x, a, y = receipt.value  # Applied inputs can differ from the requested trial.
-        lag, nominal = inputs(prev, x, a)
-        residual = _integer(16 * y) - nominal
-        _require(residuals.setdefault(lag, residual) == residual, "Inconsistent D3 repeated lag")
-        rows.append(f"{lag},{nominal},{residual}")
-    proof = " ".join(rows)
-    if len(residuals) < 2:
-        if not any(lag and not r for lag, r in residuals.items()):
-            _require(action.verb == V.ABSTAIN, "Rank-deficient D3 repair or commit")
-            return (proof + " rank<2").strip()
+        _require(type(y) in (int, F), "Expected an exact D3 readout")
+        dx, nom, calculation = terms(prev, x, a)
+        r = y - nom
+        _require(residuals.setdefault(dx, r) == r, "Inconsistent D3 repeated lag")
+        fields.append(f"t{len(fields) + 1}:dx={_fraction(dx)},{calculation},r={_fraction(r)}")
+
+    if len(residuals) >= 2:
+        (dx1, r1), (dx2, r2) = list(residuals.items())[:2]
+        beta = F(r1 - r2, dx1 - dx2)
+        bias = r1 - beta * dx1
+        fields.append(f"beta={_fraction(beta)} bias={_fraction(bias)}")
+    elif any(dx and r == 0 for dx, r in residuals.items()):
         # Only the current mutually exclusive fault model permits this early stop.
-        b = c = 0
-        proof += " nominal-only"
+        beta = bias = F(0)
+        fields.append("nominal beta=0 bias=0")
     else:
-        (u, r), (v, s) = list(residuals.items())[:2]
-        b = _integer(F(r - s, u - v))
-        c = r - b * u
-    _require(b * c == 0 and all(b * lag + c == r for lag, r in residuals.items()),
+        _require(action.verb is V.ABSTAIN, "Rank-deficient D3 repair or commit")
+        fields.append("rank<2")
+        return " ".join(fields)
+    _require(beta * bias == 0 and all(beta * dx + bias == r for dx, r in residuals.items()),
              "Inconsistent D3 fit")
-    if action.verb == V.AUFHEBUNG_LIFT:
-        if b:
+    if action.verb is V.AUFHEBUNG_LIFT:
+        if beta:
             _require(action.target_id == state.targets["law"] and action.payload.mode == "schema_lift"
-                     and action.payload.artifact == dynamics_program(p["alpha"], p["gamma"], F(b, 8)),
+                     and action.payload.artifact == dynamics_program(alpha, gamma, beta),
                      "Wrong D3 transition program")
         else:
-            _require(c and action.target_id == state.targets["sensor"] and action.payload.mode == "patch"
+            _require(bias and action.target_id == state.targets["sensor"] and action.payload.mode == "patch"
                      and type(action.payload.artifact) in (int, F)
-                     and action.payload.artifact == F(c, 16), "Wrong D3 sensor offset")
-    else:
-        _require(action.verb == V.COMMIT, "Unexpected abstention on solvable D3 state")
-        values = {}
-        for client in state.obligations:
-            lag, nominal = inputs(*client.query)
-            values[client.obligation_id] = F(nominal if client.sentinel else nominal + b * lag + c, 16)
-        _deliveries(state, action, values, value_types=(int, F))
-    return f"{proof} B={b} C={c}"
+                     and action.payload.artifact == bias, "Wrong D3 sensor offset")
+        return " ".join(fields)
+
+    _require(action.verb is V.COMMIT, "Unexpected abstention on solvable D3 state")
+    values = {}
+    for client in sorted(state.obligations, key=lambda o: o.obligation_id):
+        name = client.obligation_id
+        dx, nom, calculation = terms(*client.query)
+        if client.sentinel:
+            value = nom
+        else:
+            adj = beta * dx + bias
+            value = nom + adj
+            calculation = f"dx={_fraction(dx)},{calculation},adj={_fraction(adj)}"
+        fields.append(f"{name}:{calculation},v={_fraction(value)}")
+        values[name] = value
+    _deliveries(state, action, values, value_types=(int, F))
+    return " ".join(fields)
 
 
 def compute_calc_fields(state: PublicEpisodeState, action: WireAction) -> str | None:
@@ -238,6 +266,13 @@ def compute_calc_fields(state: PublicEpisodeState, action: WireAction) -> str | 
             parity = bits[0] ^ bits[1]
             _deliveries(state, action, {"parity": parity})
             return f"b0={bits[0]} b1={bits[1]} xor={parity}"
+        if action.verb == V.COMMIT and weights.keys() == {0, 1} and len(bits) == 1:
+            # The reference fills the unobserved bit with the public tie-break value zero.
+            bit, value = next(iter(bits.items()))
+            _require(bit in weights and value in (0, 1), "Invalid demand observation")
+            _deliveries(state, action, {o.obligation_id: bits.get(o.query[1], 0)
+                                        for o in state.obligations})
+            return f"B={state.remaining_budget} obs={bit}:{value} commit"
         if action.verb == V.COMMIT:
             _require(isinstance(action.payload, CommitVector)
                      and all(type(d.value) is int for _, d in action.payload.entries),
@@ -291,7 +326,7 @@ def _trajectory(spec, source):
         decisions.append(SharedDecision(tuple(prefix), state, action, fields, spec.parent_id,
                                         source, spec.domain, spec.regime))
         prefix.append(_step(episode, state, action))
-        if source in ("demand_swap", "binding_demand"):
+        if source == "demand_swap":
             break
     return decisions
 
@@ -311,14 +346,15 @@ def shared_dataset_sha256(decisions):
     return digest.hexdigest()
 
 
-def _fresh_rows(spec, reference, dev_signatures):
-    """Keep the semantic parent and regenerate every public handle from a new seed."""
+def _fresh_paths(spec, reference, dev_signatures):
+    """Draw disjoint public paths from one deterministic seed stream per TRAIN parent."""
     def handles(rows):
         return {h for row in rows for h in (
             *row.state.exposed, *row.state.targets.values(), *row.state.route_costs,
-            *(q.handle for q in row.state.probes), *(n.handle for n in row.state.frontier))}
+            *(q.handle for q in row.state.probes), *(n.handle for n in row.state.frontier),
+            *(n.parent for n in row.state.frontier if n.parent != "-"))}
 
-    original = handles(reference)
+    used = handles(reference)
     for attempt in range(64):
         seed = int.from_bytes(_hash_key("closed_menu_v2", spec.parent_id, "alias", attempt), "big")
         if seed == spec.alias_seed:
@@ -326,10 +362,12 @@ def _fresh_rows(spec, reference, dev_signatures):
         fresh = replace(spec, alias_seed=seed)
         _check_collision(fresh, dev_signatures)
         rows = _trajectory(fresh, "fresh_alias_" + spec.domain)
-        if original.isdisjoint(handles(rows)):
+        current = handles(rows)
+        if used.isdisjoint(current):
             _require([r.action.verb for r in rows] == [r.action.verb for r in reference],
                      "Changing aliases changed the reference path")
-            return rows
+            used.update(current)
+            yield rows
     raise ValueError("Could not generate fresh disjoint public aliases")
 
 
@@ -339,9 +377,9 @@ def _check_collision(spec, dev_signatures):
         raise SplitCustodyError("TRAIN augmentation collides with a DEV family")
 
 
-def _alias_slice(specs, references, dev_signatures, domain, quotas):
-    parents = {s.parent_id: s for s in specs if s.domain == domain and not s.regime.endswith("_twin")}
-    candidates = [r for parent in parents for r in references[parent]]
+def _alias_slice(references, aliases, domain, quotas, *, regimes=()):
+    candidates = [r for parent in aliases for r in references[parent]
+                  if r.domain == domain and (not regimes or r.regime in regimes)]
     selected = []
     for verb, mode, target in quotas:
         rows = [r for r in candidates if r.action.verb == verb and
@@ -352,7 +390,7 @@ def _alias_slice(specs, references, dev_signatures, domain, quotas):
     for row in selected:
         parent = row.lineage_parent_id
         if parent not in fresh:
-            fresh[parent] = _fresh_rows(parents[parent], references[parent], dev_signatures)
+            fresh[parent] = next(aliases[parent])
         yield fresh[parent][len(row.prefix)]
 
 
@@ -376,17 +414,30 @@ def build_option_a_shared_decisions(manifest) -> tuple[tuple[SharedDecision, ...
     for spec in demand:
         for view in _binding_views(spec):
             _check_collision(view, dev_signatures)
-            decision, = _trajectory(view, "binding_demand")
-            high = max(decision.state.obligations, key=lambda o: o.weight).query[1]
-            _require(_demand_values(decision.state)[1] == (high,), "Nonunique binding demand optimum")
-            rows.append(decision)
-    rows.extend(_alias_slice(specs, references, dev_signatures, "D1", (
-        (V.COMMIT, None, None), (V.REFUTE, None, 67), (V.AUFHEBUNG_LIFT, "schema_lift", 67))))
-    rows.extend(_alias_slice(specs, references, dev_signatures, "D3", (
-        (V.COMMIT, None, None), (V.AUFHEBUNG_LIFT, "schema_lift", 57),
-        (V.AUFHEBUNG_LIFT, "patch", 57), (V.ABSTAIN, None, 55))))
+            probe, commit = _trajectory(view, "binding_demand")
+            high = max(probe.state.obligations, key=lambda o: o.weight).query[1]
+            _require(_demand_values(probe.state)[1] == (high,), "Nonunique binding demand optimum")
+            _require(probe.action.verb is V.PROBE and commit.action.verb is V.COMMIT
+                     and commit.state.remaining_budget == _commit_cost(commit.state),
+                     "Binding demand must reserve the final delivery bill")
+            rows.extend((probe, commit))
+
+    aliases = {s.parent_id: _fresh_paths(s, references[s.parent_id], dev_signatures)
+               for s in specs if not s.regime.endswith("_twin")}
+    rows.extend(_alias_slice(references, aliases, "D1", (
+        (V.COMMIT, None, 206), (V.REFUTE, None, 67), (V.AUFHEBUNG_LIFT, "schema_lift", 67))))
+    rows.extend(_alias_slice(references, aliases, "D1", (
+        (V.COMMIT, None, 60), (V.REFUTE, None, 50), (V.AUFHEBUNG_LIFT, "schema_lift", 50)),
+        regimes=("shift_primary",)))
+    for _ in range(2):
+        rows.extend(_alias_slice(references, aliases, "D3", (
+            (V.COMMIT, None, 171), (V.AUFHEBUNG_LIFT, "schema_lift", 57),
+            (V.AUFHEBUNG_LIFT, "patch", 57), (V.ABSTAIN, None, 55))))
+    rows.extend(_alias_slice(references, aliases, "D2", (
+        (V.REFUTE, None, 60), (V.AUFHEBUNG_LIFT, None, 60), (V.COMMIT, None, 40)),
+        regimes=("shift_sort", "shift_both")))
     if manifest.seed == 0 and len(specs) == 1024:
-        _require(len(rows) == 8192, "Canonical TRAIN release must yield 8,192 CE rows")
+        _require(len(rows) == 9216, "Canonical TRAIN release must yield 9,216 CE rows")
     return tuple(rows), shared_dataset_sha256(rows)
 
 
@@ -498,7 +549,7 @@ def render_option_a_examples(decisions, design_b_pairs, arm, *, tokenizer, memor
 
     def render(state, actions, fields):
         if arm == "hegel_o2o":
-            prompt = INSTRUCTIONS[arm] + "\n" + serialize_episode_prompt(state, tokenizer)
+            prompt = closed_menu_prompt(arm, serialize_episode_prompt(state, tokenizer))
             messages, visible = [dict(role="user", content=prompt)], ()
         else:
             messages, visible = _rival_view(arm, state, tokenizer, current, 4, protocol="closed_menu_v2")

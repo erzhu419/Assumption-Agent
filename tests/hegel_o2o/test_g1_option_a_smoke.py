@@ -176,7 +176,7 @@ def test_design_b_digest_tracks_order_and_zero_weight_skips_pairs(tmp_path):
 def test_equal_update_counts_do_not_certify_different_sft_schedules(tmp_path):
     release = build_release_manifest(0, 12, 0, 0, confirm_count=0)
     learned, summaries = {}, {}
-    for arm, epochs, batch in (("hegel_o2o", 1, 55), ("standard_r1", 2, 110)):
+    for arm, epochs, batch in (("hegel_o2o", 1, 65), ("standard_r1", 2, 130)):
         bundle = _cpu_loader(arm)()
         bundle.export = lambda *args, **kwargs: None
         args = train_sft._parse_args(["--protocol", PROTOCOL, "--design-b-weight", ".25",

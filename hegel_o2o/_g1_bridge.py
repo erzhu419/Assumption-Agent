@@ -14,7 +14,7 @@ from collections import Counter
 from fractions import Fraction as F
 from pathlib import Path
 
-from ._g1_option_a import INSTRUCTIONS, PROTOCOLS, parse_closed_menu_v2_output
+from ._g1_option_a import PROTOCOLS, closed_menu_prompt, parse_closed_menu_v2_output
 from ._g1_public import encode_turn
 from ._g1_training import (
     gather, make_optimizer, optimizer_step, rank, sync_errors, sync_gradients, weights_sha256,
@@ -129,7 +129,7 @@ def _replay(spec, row, actions, tokenizer, *, protocol="legacy"):
             # The frozen fixture contains bare, host-validated continuations.
             if parse_closed_menu_v2_output("hegel_o2o", wire)[1] != wire:
                 raise ValueError("Closed-menu bridge wire mismatch")
-            messages = [dict(role="user", content=INSTRUCTIONS["hegel_o2o"] + "\n" + messages[0]["content"])]
+            messages = [dict(role="user", content=closed_menu_prompt("hegel_o2o", messages[0]["content"]))]
         turns.append(encode_turn(tokenizer, messages, wire))
 
     result = run_episode(make_episode(spec), prefix=actions, on_turn=capture, tokenizer=tokenizer)

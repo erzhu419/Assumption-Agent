@@ -279,11 +279,11 @@ def _rival_view(arm, state, tokenizer, memory_bank, top_k, *, protocol="legacy")
     _check_arm(arm)
     if protocol not in option_a.PROTOCOLS:
         raise ValueError("Unknown rival protocol")
-    instructions = option_a.INSTRUCTIONS if protocol == "closed_menu_v2" else RIVAL_INSTRUCTIONS
     prompt = strip_tree_parent_links(serialize_episode_prompt(state, tokenizer))
     entries = (memory_bank.retrieve(prompt, top_k=top_k)
                if arm == "flat_memory" and memory_bank is not None else ())
-    base = instructions[arm] + "\n" + prompt
+    base = (option_a.closed_menu_prompt(arm, prompt) if protocol == "closed_menu_v2"
+            else RIVAL_INSTRUCTIONS[arm] + "\n" + prompt)
     while True:
         block = ""
         if arm == "flat_memory":

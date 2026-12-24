@@ -16,9 +16,9 @@ COVERAGE = "coverage_non_inferior_neural_1pp"
 DELIVERY = "vs_frozen_hegel_tree_delivery_plus_4pp"
 PARITY = "training_parity_verified"
 TRAINING = dict(protocol="closed_menu_v2", shared_dataset_sha256="a" * 64,
-                shared_preference_sha256="b" * 64, sft_supervised_rows=8192,
+                shared_preference_sha256="b" * 64, sft_supervised_rows=9216,
                 sft_epochs=1, sft_global_batch_size=32,
-                sft_completed_updates=256, sft_target_updates=256, sft_complete=True,
+                sft_completed_updates=288, sft_target_updates=288, sft_complete=True,
                 design_b_pairs_applied=256, design_b_weight=.25, beta_dpo=.1,
                 rloo_initialized_from_sft=True)
 
@@ -173,10 +173,10 @@ def test_report_rejects_mismatched_training_hashes_and_sealed_manifest(tmp_path)
 
 @pytest.mark.parametrize("field,value", [
     ("shared_dataset_sha256", None), ("shared_preference_sha256", None),
-    ("shared_preference_sha256", "c" * 64), ("sft_supervised_rows", 8191),
+    ("shared_preference_sha256", "c" * 64), ("sft_supervised_rows", 9215),
     ("sft_epochs", None), ("sft_epochs", 2), ("sft_epochs", True),
     ("sft_global_batch_size", None), ("sft_global_batch_size", 64), ("sft_global_batch_size", 32.0),
-    ("sft_completed_updates", 255), ("sft_target_updates", 257), ("sft_complete", False),
+    ("sft_completed_updates", 287), ("sft_target_updates", 289), ("sft_complete", False),
     ("sft_complete", 1), ("design_b_pairs_applied", 0), ("design_b_pairs_applied", 255),
     ("design_b_weight", 0.0), ("design_b_weight", .3), ("beta_dpo", .11),
     ("rloo_initialized_from_sft", False), ("protocol", "legacy"), ("protocol", None),

@@ -1,5 +1,6 @@
 """Public arithmetic, strict actor boundaries and the matched TRAIN ledger."""
 
+from array import array
 from collections import Counter
 from contextlib import nullcontext
 from dataclasses import replace
@@ -14,6 +15,7 @@ from hegel_o2o import (
     parse_wire_actions, train_sft,
 )
 from hegel_o2o._g1_model import _wire_complete
+from hegel_o2o._g1_policy import _commit_cost, commit_action
 from hegel_o2o._g1_rivals import RivalSession, build_offline_flat_memory_bank
 from hegel_o2o.g1_data import (
     ReleaseManifest, build_release_manifest, canonical_semantic_signature, make_family_spec,
@@ -28,7 +30,7 @@ ARMS = ("hegel_o2o", "flat_memory", "standard_r1")
 ABSTAIN = "<abstain>{}</abstain>"
 MEM = '<mem>{"op":"NOOP"}</mem>'
 PROTOCOL = "closed_menu_v2"
-DATASET_SHA256 = "57a7255a6c3ca1d5c751ec608f1bbaceccfc0e472c9f4198d41e66a9579d53b9"
+DATASET_SHA256 = "239684eb2cbd4873a6c480c8d0c1d7daf6339be4a5c73a607c2d99d01ada2961"
 
 
 class ByteTokenizer:
@@ -36,6 +38,39 @@ class ByteTokenizer:
 
     def encode(self, text, *, add_special_tokens=False):
         return text.encode("utf-8")
+
+
+class BytePairTokenizer:
+    """Pack two bytes per token so full calculations round-trip in the CPU fixture."""
+
+    eos_token_id = 65536
+
+    def encode(self, text, *, add_special_tokens=False):
+        data = text.encode("utf-8")
+        return array("H", data + b"\0" * (len(data) % 2))
+
+    def decode(self, ids):
+        return array("H", ids).tobytes().rstrip(b"\0").decode("utf-8")
+
+
+def test_strict_wire_templates_are_shared_across_closed_menu_arms():
+    templates = (
+        '<probe>{"query":{"name":"<handle>","arguments":{}}}</probe>\n'
+        '<route_tree>{"target_id":"<node>"}</route_tree>\n'
+        '<refute>{"target_id":"<node>","witness":{"version":1,...}}</refute>\n'
+        '<aufhebung_lift>{"target_id":"<node>","mode":"patch"|"schema_lift","artifact":...}</aufhebung_lift>\n'
+        '<commit>{"deliveries":[{"obligation_id":"<id>","target_id":"<node>","value":<val>},...]}</commit>\n'
+        '<abstain>{}</abstain>'
+    )
+    suffix = " then ONE strict XML wire tag (no prose, no markdown):\n" + templates
+    instructions = option.INSTRUCTIONS
+    assert instructions["hegel_o2o"] == instructions["frozen_hegel_tree"]
+    assert instructions["hegel_o2o"] == "Output ONLY optional <calc>...</calc>" + suffix
+    assert instructions["standard_r1"] == instructions["base_cot"]
+    assert instructions["standard_r1"] == "Output ONLY brief <reason>...</reason>" + suffix
+    assert instructions["flat_memory"] == (
+        'Output ONLY optional <calc>...</calc>, then <mem>{"op":"ADD"|"UPDATE"|"DELETE"|"NOOP",...}</mem>,'
+        + suffix)
 
 
 @pytest.fixture(scope="module")
@@ -67,16 +102,14 @@ def canonical():
 
 def test_canonical_lineages_and_fresh_public_paths(canonical):
     manifest, rows, digest, _ = canonical
-    assert len(rows) == 8192 and digest == DATASET_SHA256
+    assert len(rows) == 9216 and digest == DATASET_SHA256
     assert Counter(r.source_kind for r in rows) == {
-        "reference": 3764, "recovery": 3202, "demand_swap": 182, "binding_demand": 364,
-        "fresh_alias_D1": 340, "fresh_alias_D3": 340,
+        "reference": 3764, "recovery": 3202, "demand_swap": 182, "binding_demand": 728,
+        "fresh_alias_D1": 500, "fresh_alias_D3": 680, "fresh_alias_D2": 160,
     }
     parents = {s.parent_id: s for s in training_families(manifest)}
     assert {r.lineage_parent_id for r in rows if r.source_kind == "recovery"} == parents.keys()
     reference = {(r.lineage_parent_id, len(r.prefix)): r for r in rows if r.source_kind == "reference"}
-    fresh = Counter()
-    orientations = Counter()
     for row in rows:
         spec = parents[row.lineage_parent_id]
         state = row.state
@@ -84,12 +117,8 @@ def test_canonical_lineages_and_fresh_public_paths(canonical):
         assert len(row.prefix) == len(state.receipts)
         if row.source_kind == "recovery":
             assert row.prefix and row.prefix[0].action == option._student_probes(row.prefix[0].state)
-        if row.source_kind == "binding_demand":
-            assert not row.prefix and state.remaining_budget == F(1, 5)
-            high = max(state.obligations, key=lambda c: c.weight).query[1]
-            assert _demand_values(state)[1] == (high,)
-            orientations[spec.parent_id, high] += 1
         if row.source_kind.startswith("fresh_alias"):
+            assert not spec.regime.endswith("_twin")
             original = reference[spec.parent_id, len(row.prefix)]
             assert row.calc_fields == original.calc_fields and row.action.verb == original.action.verb
             assert state.nominal == original.state.nominal and state.tariffs == original.state.tariffs
@@ -97,13 +126,53 @@ def test_canonical_lineages_and_fresh_public_paths(canonical):
             assert set(state.targets.values()).isdisjoint(original.state.targets.values())
             assert {q.handle for q in state.probes}.isdisjoint(q.handle for q in original.state.probes)
             assert all(receipt.accepted for receipt in state.receipts)
-            fresh[row.domain, row.action.verb, getattr(row.action.payload, "mode", None)] += 1
-    assert orientations == Counter((s.parent_id, i) for s in parents.values()
+
+
+def test_fresh_alias_quotas_and_distinct_seeds(canonical):
+    _, rows, _, _ = canonical
+    d1, d2, d3 = ([r for r in rows if r.source_kind == "fresh_alias_" + domain]
+                  for domain in ("D1", "D2", "D3"))
+    assert Counter(r.action.verb for r in d1[:340]) == {V.COMMIT: 206, V.REFUTE: 67, V.AUFHEBUNG_LIFT: 67}
+    assert Counter(r.action.verb for r in d1[340:]) == {V.COMMIT: 60, V.REFUTE: 50, V.AUFHEBUNG_LIFT: 50}
+    assert {r.regime for r in d1[340:]} == {"shift_primary"}
+    assert Counter(r.action.verb for r in d2) == {V.REFUTE: 60, V.AUFHEBUNG_LIFT: 60, V.COMMIT: 40}
+    assert {r.regime for r in d2} == {"shift_sort", "shift_both"}
+    for part in (d3[:340], d3[340:]):
+        assert Counter((r.action.verb, getattr(r.action.payload, "mode", None)) for r in part) == {
+            (V.COMMIT, None): 171, (V.AUFHEBUNG_LIFT, "schema_lift"): 57,
+            (V.AUFHEBUNG_LIFT, "patch"): 57, (V.ABSTAIN, None): 55,
+        }
+    for domain_rows in (d1, d3):
+        first = {r.lineage_parent_id: {q.handle for q in r.state.probes} for r in domain_rows[:340]}
+        for row in domain_rows[340:]:
+            assert first[row.lineage_parent_id].isdisjoint(q.handle for q in row.state.probes)
+
+
+def test_binding_demand_stops_after_one_paid_probe_in_both_orientations(canonical):
+    manifest, rows, _, _ = canonical
+    binding = [r for r in rows if r.source_kind == "binding_demand"]
+    orientations = Counter()
+    for probe, commit in zip(binding[::2], binding[1::2], strict=True):
+        assert not probe.prefix and probe.state.remaining_budget == F(1, 5)
+        high = max(probe.state.obligations, key=lambda c: c.weight).query[1]
+        assert _demand_values(probe.state)[1] == (high,)
+        query = next(q for q in probe.state.probes if q.inputs[1] == high)
+        assert probe.action == query.action()
+        assert commit.lineage_parent_id == probe.lineage_parent_id
+        assert commit.prefix == (option.PublicStep(probe.state, probe.action),)
+        assert commit.state.remaining_budget == _commit_cost(commit.state) == F(1, 10)
+        observed = commit.state.observed(query)
+        assert type(observed) is int and observed in (0, 1)
+        assert commit.action == commit_action(commit.state)
+        assert commit.calc_fields == f"B=1/10 obs={high}:{observed} commit"
+        orientations[probe.lineage_parent_id, high] += 1
+    assert orientations == Counter((s.parent_id, i) for s in training_families(manifest)
                                    if s.regime == "demand_twin" for i in (0, 1))
-    assert fresh == {("D1", V.COMMIT, None): 206, ("D1", V.REFUTE, None): 67,
-                     ("D1", V.AUFHEBUNG_LIFT, "schema_lift"): 67, ("D3", V.COMMIT, None): 171,
-                     ("D3", V.AUFHEBUNG_LIFT, "schema_lift"): 57,
-                     ("D3", V.AUFHEBUNG_LIFT, "patch"): 57, ("D3", V.ABSTAIN, None): 55}
+
+    receipt, = commit.state.receipts
+    inconsistent = replace(commit.state, receipts=(replace(receipt, value=1 - observed),))
+    with pytest.raises(ValueError, match="deliveries"):
+        option.compute_calc_fields(inconsistent, commit.action)
 
 
 def test_augmented_semantic_collision_and_small_manifest():
@@ -118,7 +187,7 @@ def test_augmented_semantic_collision_and_small_manifest():
     small = ReleaseManifest("partial", 0, (make_family_spec("D1", "shift_primary"),
                                            make_family_spec("D3", "confounded")))
     paths, digest = option.build_option_a_shared_decisions(small)
-    assert sum(r.source_kind.startswith("fresh_alias") for r in paths) == 4
+    assert sum(r.source_kind.startswith("fresh_alias") for r in paths) == 8
     assert (paths, digest) == option.build_option_a_shared_decisions(small)
     assert option.shared_dataset_sha256(paths[::-1]) != digest
 
@@ -128,7 +197,8 @@ def _expected_d1_commit(st):
     scale = F(st.observed(quote), quote.inputs)
     assert scale.denominator == 1
     clients = {o.obligation_id: o.query for o in st.obligations}
-    parts = [f"s={scale}", f"A={clients['audit'] % st.nominal['audit_mod']}"]
+    audit, mod = clients["audit"], st.nominal["audit_mod"]
+    parts = [f"q={quote.inputs} y={st.observed(quote)} s={scale}", f"A={audit}%{mod}={audit % mod}"]
     for name in ("checkout", "return"):
         chain = [int(scale) * clients[name]]
         for sign, divisor in ((-1, "disc_div"), (1, "tax_div"), (-1, "credit_div")):
@@ -141,9 +211,9 @@ def _expected_d1_commit(st):
     return " ".join(parts)
 
 
-def _expected_d3_fit(st, action):
-    # Use the solver's rational fit as an independent check of the integer teacher.
-    from hegel_o2o._g1_policy import _coefficients
+def _expected_d3_fields(st, action):
+    # Check the displayed arithmetic against the public solver's fit and answers.
+    from hegel_o2o._g1_policy import _answer, _coefficients
     beta, bias = _coefficients(st)
     fields, lags = [], set()
     for receipt in st.receipts:
@@ -151,15 +221,26 @@ def _expected_d3_fit(st, action):
             prev, x, a, y = receipt.value
             lag = x - prev
             lags.add(lag)
-            nominal = st.nominal["alpha"] * x**2 + st.nominal["gamma"] * a
-            fields.append(f"{2*lag},{16*nominal},{16*(y-nominal)}")
+            ax2, ga = st.nominal["alpha"] * x**2, st.nominal["gamma"] * a
+            fields.append(f"t{len(fields)+1}:dx={lag},ax2={ax2},ga={ga},nom={ax2+ga},r={y-ax2-ga}")
     if action.verb == V.ABSTAIN:
         assert len(lags) < 2
         fields.append("rank<2")
     else:
         if len(lags) == 1:
-            fields.append("nominal-only")
-        fields.append(f"B={8*beta} C={16*bias}")
+            fields.append("nominal")
+        fields.append(f"beta={beta} bias={bias}")
+    if action.verb == V.COMMIT:
+        clients = {o.obligation_id: o for o in st.obligations}
+        for name in ("left", "reset", "right"):
+            client = clients[name]
+            prev, x, a = client.query
+            ax2, ga = st.nominal["alpha"] * x**2, st.nominal["gamma"] * a
+            value = _answer(st, client)
+            terms = f"ax2={ax2},ga={ga},nom={ax2+ga}"
+            if name != "reset":
+                terms = f"dx={x-prev},{terms},adj={value-ax2-ga}"
+            fields.append(f"{name}:{terms},v={value}")
     return " ".join(fields)
 
 
@@ -172,6 +253,9 @@ def test_calc_fields_match_independent_review_for_all_training_regimes(canonical
         if row.regime == "demand_twin" and not row.prefix:
             weights = {o.query[1]: o.weight for o in st.obligations}
             assert fields == f"w0={weights[0]} w1={weights[1]} pick={max(weights, key=weights.get)}"
+        elif row.regime == "demand_twin" and action.verb == V.COMMIT and len(row.prefix) == 1:
+            q, = (q for q in st.probes if st.observed(q) is not None)
+            assert fields == f"B={st.remaining_budget} obs={q.inputs[1]}:{st.observed(q)} commit"
         elif row.regime == "xor_twin" and action.verb == V.COMMIT:
             a, b = [st.observed(q) for q in sorted(st.probes, key=lambda q: q.inputs[1])]
             assert fields == f"b0={a} b1={b} xor={a ^ b}"
@@ -183,7 +267,7 @@ def test_calc_fields_match_independent_review_for_all_training_regimes(canonical
             q = next(q for q in st.probes if q.kind == "quote" and q.inputs)
             assert fields == f"s={st.observed(q)//q.inputs} q={q.inputs} y={st.observed(q)}"
         elif row.domain == "D3" and action.verb in (V.COMMIT, V.AUFHEBUNG_LIFT, V.ABSTAIN):
-            assert fields == _expected_d3_fit(st, action)
+            assert fields == _expected_d3_fields(st, action)
         else:
             assert fields is None
 
@@ -261,6 +345,23 @@ def test_d3_teacher_accepts_exact_zero_as_fraction_or_int_but_rejects_bool():
         option.compute_calc_fields(row.state, with_zero(False))
 
 
+def test_d3_teacher_rejects_inexact_or_boolean_public_arithmetic():
+    row = option._trajectory(make_family_spec("D3", "mechanism", seed=21), "reference")[-1]
+    st = row.state
+    trial, *rest = st.receipts
+    for index, value in enumerate(trial.value):
+        bad = list(trial.value)
+        bad[index] = False if value == 0 else float(value)
+        assert tuple(bad) == trial.value
+        with pytest.raises(ValueError):
+            option.compute_calc_fields(replace(st, receipts=(replace(trial, value=tuple(bad)), *rest)), row.action)
+    client, *others = st.obligations
+    prev, x, a = client.query
+    bad_client = replace(client, query=(prev, float(x), a))
+    with pytest.raises(ValueError):
+        option.compute_calc_fields(replace(st, obligations=(bad_client, *others)), row.action)
+
+
 @pytest.mark.parametrize("arm", (*ARMS, "frozen_hegel_tree", "hegel_o2o_no_lift",
                                   "hegel_o2o_no_quarantine", "base_cot"))
 def test_one_envelope_one_wire_and_stopping_parity(arm):
@@ -306,9 +407,12 @@ def test_short_lift_expands_only_at_host_boundary(canonical):
     short = format_wire_action(lift.action, compact=True, short_schema=True)
     with pytest.raises(ValueError):
         parse_wire_actions(short)
-    example, = option.render_option_a_examples([lift], [], "flat_memory", tokenizer=ByteTokenizer())
-    raw = bytes(example.actor_ids[:-1]).decode()
-    assert short in raw and example.actor_ids[-1] == ByteTokenizer.eos_token_id
+    # Force the short-schema fallback with one token per byte and a small envelope.
+    messages = [dict(role="user", content=option.INSTRUCTIONS["flat_memory"])]
+    _, (actor,), _ = option._encode_choices("flat_memory", messages, (lift.action,),
+                                            f"B={lift.state.remaining_budget}", {"op": "NOOP"}, ByteTokenizer())
+    raw = bytes(actor[:-1]).decode()
+    assert short in raw and actor[-1] == ByteTokenizer.eos_token_id
     op, wire, valid = option.parse_closed_menu_v2_output("flat_memory", raw)
     assert valid and op and len(wire.encode()) <= 384 and parse_wire_actions(wire) == (lift.action,)
 
@@ -316,6 +420,7 @@ def test_short_lift_expands_only_at_host_boundary(canonical):
 def test_stratified_ledger_is_fixed_before_attempts_and_skips_ties(canonical):
     manifest, _, _, pairs = canonical
     assert len(pairs) == option.option_a_design_b_attempts(manifest) == 256
+    assert option.shared_dataset_sha256(pairs) == "c2df9b1e32ab432384be9a8e2b1b1359572c13e613a0c50fa51355493e9bbd93"
     assert len({p.parent_id for p in pairs}) == 256
     assert [p.domain for p in pairs] == ["D1"] * 64 + ["D2"] * 96 + ["D3"] * 96
     assert [p.regime for p in pairs[-96:]] == ["mechanism"] * 48 + ["sensor_shift"] * 48
@@ -342,12 +447,14 @@ def test_all_rendered_rows_share_the_frozen_decisions_and_preferences(canonical,
     manifest, rows, digest, pairs = canonical
     bank = build_offline_flat_memory_bank(manifest) if arm == "flat_memory" else None
     before = bank.bank_sha256() if bank else None
-    examples = option.render_option_a_examples(rows, pairs, arm, tokenizer=ByteTokenizer(), memory_bank=bank)
+    tokenizer = BytePairTokenizer()
+    examples = option.render_option_a_examples(rows, pairs, arm, tokenizer=tokenizer, memory_bank=bank)
     assert digest == DATASET_SHA256 and len(examples) == len(rows) + len(pairs)
-    assert sum(not e.preference_only for e in examples) == 8192
+    assert sum(not e.preference_only for e in examples) == 9216
     for i, example in enumerate(examples):
-        prompt = bytes(example.prefix_ids).decode()
+        prompt = tokenizer.decode(example.prefix_ids)
         assert prompt.startswith(option.INSTRUCTIONS[arm] + "\n")
+        assert "<v>{JSON}</v>" not in prompt
         assert (" p=" in prompt) == (arm == "hegel_o2o")
         assert 0 < len(example.prefix_ids) <= 1152
         if i < len(rows):
@@ -360,10 +467,13 @@ def test_all_rendered_rows_share_the_frozen_decisions_and_preferences(canonical,
             targets = [(example.actor_ids, pair.preferred_action), (example.rejected_ids, rejected)]
         envelopes = []
         for ids, action in targets:
-            assert 0 < len(ids) <= 384 and ids[-1] == ByteTokenizer.eos_token_id
-            raw = bytes(ids[:-1]).decode()
+            assert 0 < len(ids) <= 384 and ids[-1] == tokenizer.eos_token_id
+            raw = tokenizer.decode(ids[:-1])
+            if i < len(rows) and rows[i].calc_fields:
+                tag = "reason" if arm == "standard_r1" else "calc"
+                assert raw.startswith(f"<{tag}>{rows[i].calc_fields}</{tag}>")
             _, wire, valid = option.parse_closed_menu_v2_output(arm, raw)
-            assert valid and parse_wire_actions(wire) == (action,)
+            assert valid and len(wire.encode("utf-8")) <= 384 and parse_wire_actions(wire) == (action,)
             envelopes.append(raw.partition("<" + action.verb.value + ">")[0])
         assert len(set(envelopes)) == 1
     if bank:
@@ -373,8 +483,8 @@ def test_all_rendered_rows_share_the_frozen_decisions_and_preferences(canonical,
         parent = next(r.lineage_parent_id for r in rows if r.regime == "shift_primary")
         for row, example in zip(rows, examples):
             if row.source_kind == "reference" and row.lineage_parent_id == parent:
-                assert session.messages(row.state)[0]["content"] == bytes(example.prefix_ids).decode()
-                assert session.consume(row.state, bytes(example.actor_ids[:-1]).decode())[2]
+                assert session.messages(row.state, tokenizer)[0]["content"] == tokenizer.decode(example.prefix_ids)
+                assert session.consume(row.state, tokenizer.decode(example.actor_ids[:-1]))[2]
 
 
 def test_only_ce_tokens_and_pairs_enter_their_own_denominators(monkeypatch):
@@ -396,7 +506,7 @@ def test_preference_slots_do_not_extend_the_canonical_epoch(tmp_path, monkeypatc
     """Exercise the real scheduler and cursor at full size with a scalar CPU adapter."""
     args = train_sft._parse_args(["--protocol", PROTOCOL, "--design-b-weight", "0.25",
                                   "--ckpt-dir", str(tmp_path)])
-    examples = [train_sft.SFTExample((i,), (1,)) for i in range(8192)]
+    examples = [train_sft.SFTExample((i,), (1,)) for i in range(9216)]
     examples.extend(train_sft.SFTExample((i,), (1, 2), rejected_ids=(3,), preference_only=True)
                     for i in range(256))
     ce_ids, preference_ids = [], []
@@ -406,7 +516,8 @@ def test_preference_slots_do_not_extend_the_canonical_epoch(tmp_path, monkeypatc
                              verify_reference=lambda: None, export=lambda *a, **kw: None)
 
     def batch_step(bundle, scaler, batch, args):
-        assert len(batch) == 33 and sum(e.preference_only for e in batch) == 1
+        assert sum(not e.preference_only for e in batch) == 32
+        assert len(batch) in (32, 33)
         for example in batch:
             (preference_ids if example.preference_only else ce_ids).append(example.prefix_ids[0])
         scaler.scale(model.weight.sum()).backward()
@@ -416,12 +527,13 @@ def test_preference_slots_do_not_extend_the_canonical_epoch(tmp_path, monkeypatc
     manifest = build_release_manifest(0, 1, 0, 0)
     result = train_sft._fit_examples(bundle, manifest, args, examples, dict(
         protocol=PROTOCOL, shared_dataset_sha256=DATASET_SHA256))
-    assert result["steps"] == 256 and result["config"]["warmup_steps"] == 12
-    assert sorted(ce_ids) == list(range(8192))
+    assert result["steps"] == 288 and result["config"]["warmup_steps"] == 12
+    assert result["config"]["design_b_pairs_applied"] == 256
+    assert sorted(ce_ids) == list(range(9216))
     assert sorted(preference_ids) == list(range(256))
-    assert result["tokens"] == 8192 and result["preference_tokens"] == 768
+    assert result["tokens"] == 9216 and result["preference_tokens"] == 768
     state = torch.load(tmp_path / "latest.pt", weights_only=True)
-    assert (state["epoch"], state["dataset_cursor"], state["global_step"]) == (1, 0, 256)
+    assert (state["epoch"], state["dataset_cursor"], state["global_step"]) == (1, 0, 288)
 
 
 def test_precision_bridge_preserves_bare_wire_and_matches_the_v2_prompt():
@@ -430,5 +542,5 @@ def test_precision_bridge_preserves_bare_wire_and_matches_the_v2_prompt():
     prefix = option.serialize_episode_prompt(make_episode(spec).public_state())
     turns, result = _replay(spec, {"prefix": prefix}, [ABSTAIN], ByteTokenizer(), protocol=PROTOCOL)
     (prompt_ids, actor_ids), = turns
-    assert bytes(prompt_ids).decode() == option.INSTRUCTIONS["hegel_o2o"] + "\n" + prefix
+    assert bytes(prompt_ids).decode() == option.closed_menu_prompt("hegel_o2o", prefix)
     assert result.parse_ok and bytes(actor_ids[:-1]).decode() == ABSTAIN
