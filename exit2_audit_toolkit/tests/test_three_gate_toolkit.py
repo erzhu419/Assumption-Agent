@@ -547,7 +547,7 @@ class PlanningChecks(unittest.TestCase):
 
 class CommandChecks(unittest.TestCase):
     def test_sibling_discovery_and_failure(self):
-        # Simulate both paths without creating any sibling file.
+        # Simulate both absent and present paths without mutating repository files.
         with patch.object(Path, "is_file", return_value=False):
             self.assertEqual(cli.mcfg_diagnostics_replay(), {"status": "NOT_BUNDLED_YET"})
         with patch.object(Path, "is_file", return_value=True), patch.object(cli, "import_module") as load:

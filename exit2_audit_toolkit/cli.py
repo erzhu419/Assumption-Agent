@@ -2,8 +2,10 @@
 import argparse
 from datetime import datetime, timezone
 from importlib import import_module
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
+import tarfile
+import tempfile
 import time
 
 from . import __version__
@@ -17,14 +19,39 @@ from .planning_appendix import run_planning_appendix
 from .schema import AuditCertificate, canonical_json_bytes, require, sha256_bytes
 
 DATA = Path(__file__).parent / "data"
+ARCHIVE_V1_TAR_SHA256 = "5d3f8f7a1ec92bd8ed5fb71c87fb311032a9e466208debd31d6260fc5e8f435d"
+
+
+def _safe_extract_archive_tar(tar_path: Path, dest: Path) -> Path:
+    require(sha256_bytes(tar_path.read_bytes()) == ARCHIVE_V1_TAR_SHA256,
+            "archive_v1.tar.gz SHA-256 mismatch")
+    with tarfile.open(tar_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            rel = PurePosixPath(member.name)
+            require(not rel.is_absolute() and ".." not in rel.parts, "unsafe tar member path")
+            require(rel.parts and rel.parts[0] == "archive_v1", "unexpected tar root")
+            require(member.isdir() or member.isreg(), "disallowed tar member type")
+            target = dest.joinpath(*rel.parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(member)
+                require(src is not None, "unreadable tar member")
+                target.write_bytes(src.read())
+    return dest / "archive_v1"
 
 
 def mcfg_diagnostics_replay():
     """The sibling verifier owns its archive format. Never run a constructor."""
-    archive = DATA / "mcfg_diagnostics_v1" / "archive_v1"
+    mcfg_dir = DATA / "mcfg_diagnostics_v1"
+    archive = mcfg_dir / "archive_v1"
+    tar_path = mcfg_dir / "archive_v1.tar.gz"
     module = f"{__package__}.mcfg_diagnostics.independent_verifier"
     absent = {"status": "NOT_BUNDLED_YET"}
-    if not (archive / "outcome_ledger.json").is_file():
+    has_raw = (archive / "outcome_ledger.json").is_file()
+    has_tar = tar_path.is_file()
+    if not has_raw and not has_tar:
         return absent
     try:
         verifier = import_module(module)
@@ -33,7 +60,11 @@ def mcfg_diagnostics_replay():
             return absent
         raise
     # An installed verifier's errors must propagate, never become missing data.
-    return verifier.verify_archive(archive, run_mutation_controls=True)
+    if has_raw:
+        return verifier.verify_archive(archive, run_mutation_controls=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        extracted = _safe_extract_archive_tar(tar_path, Path(tmp))
+        return verifier.verify_archive(extracted, run_mutation_controls=True)
 
 
 def build_report():
