@@ -338,6 +338,8 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
     prev = world.get_settings()
     st = world.get_settings()
     st.synchronous_mode = True
+    if isinstance(getattr(st, "no_rendering_mode", None), bool):
+        st.no_rendering_mode = False
     st.fixed_delta_seconds = DT
     verified = []
     bp = world.get_blueprint_library().find("sensor.camera.depth")
@@ -662,7 +664,13 @@ class Episode:
         for actor in reversed(list(self.actors.values())):
             attempt(actor.destroy)
         if self.worker is not None:
-            attempt(self.worker.close)
+            pool = getattr(self, "worker_pool", None)
+            if pool is None:
+                attempt(self.worker.close)
+            else:
+                worker, self.worker = self.worker, None
+                attempt(lambda: pool.release(self.worker_python, self.worker_script, worker,
+                                             healthy=self.worker_healthy and not failures))
         check(not failures, "cleanup failed: " + ", ".join(failures))
 
 

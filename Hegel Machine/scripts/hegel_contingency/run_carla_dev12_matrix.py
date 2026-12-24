@@ -12,6 +12,11 @@ are scenario indices within --partition. The default selects all scenarios
 in discover. Use --manifest-criticality-v1 with --partition dev_criticality
 for the separate E/N/R/E_R benchmark. Use a separate --telemetry-dir per shard.
 
+Use a .jsonl.gz suffix for compressed shards. --arm-batch-json accepts an
+arm-batch/1 document with label, arm and out_jsonl per entry. For CPU runs,
+run --export-corridor-triggers-cache PATH on GPU --in-jsonl shards, then use
+--no-rendering-rollout --corridor-triggers-cache PATH --require-cached-triggers.
+
 --continuation-request-json and --continuation-out-jsonl replay a Discover
 anchor under the same --tree-json and worker settings. Supply one object or
 {"requests":[...]} with root_id (manifest scenario ID), regime, timing,
@@ -22,8 +27,9 @@ includes the verified record, raw branch trace and post-drain measurements.
 import argparse
 import copy
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
+import gzip
 import hashlib
 from itertools import product
 import json
@@ -111,13 +117,22 @@ def policy_seal(arm, config):
 
 def iter_jsonl(path):
     assert_no_forbidden_eval_path(path)
-    with Path(path).open(encoding="utf-8") as stream:
+    path = Path(path)
+    with (gzip.open(path, "rt", encoding="utf-8") if path.suffix == ".gz"
+          else path.open(encoding="utf-8")) as stream:
         for number, line in enumerate(stream, 1):
             if line.strip():
                 try:
                     yield decode_msg(line)
                 except ValueError as exc:
                     raise ValueError("%s:%d: %s" % (path, number, exc)) from exc
+
+
+def _append_jsonl_row(stream, row, is_gz):
+    data = encode_msg(row).encode("utf-8")
+    # Finish each member before flushing so completed rows survive interruption.
+    stream.write(gzip.compress(data, compresslevel=6) if is_gz else data)
+    stream.flush()
 
 
 _TREE_AUTHORITY_FIELDS = ("settings_digest", "authority_mode", "compiled_bytecode_digest", "leaf_support_digest")
@@ -640,6 +655,7 @@ FOLLOWER_COHORTS = ("irreversible_legacy", "continuous_gap_delayed", "late_atten
 V4_ARMS = ("B0_emg", "HEGEL_TREE", "B3_fixture_rule", "Bsim_fixture", "Bretrieval_fixture")
 MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg")
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
+MATRIX_ARMS = tuple((DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",")) + V4_ARMS
 DEFAULT_REGIMES = "E,N,R,E_R,T"
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
 MAX_T0_RETRIES = 6
@@ -673,22 +689,44 @@ def _idle(world):
                            for actor in world.get_actors()), "map change requires an idle server")
 
 
-def _load_town(client, town, *, fresh=False):
+def _load_town(client, town, *, fresh=False, no_rendering=False):
     current = client.get_world()
     _idle(current)
-    if Path(current.get_map().name).name == town:
-        if not fresh:
-            return current
-        current = client.reload_world(True)
+    if no_rendering:
+        st = current.get_settings()
+        st.synchronous_mode = False
+        if isinstance(getattr(st, "no_rendering_mode", None), bool):
+            st.no_rendering_mode = True
+            current.apply_settings(st)
+    same_town = Path(current.get_map().name).name == town
+    if same_town and not fresh:
+        return current
+    if no_rendering:
+        try:
+            current = client.reload_world(False) if same_town else client.load_world(town, reset_settings=False)
+        except TypeError:
+            current = client.load_world(town)
     else:
-        current = client.load_world(town)
+        current = client.reload_world(True) if same_town else client.load_world(town)
     for _ in range(20):
         if Path(current.get_map().name).name == town:
-            return current
+            break
         time.sleep(.25)
         current = client.get_world()
-    fixtures.check(Path(current.get_map().name).name == town, "unexpected discovery map")
+    else:
+        fixtures.check(Path(current.get_map().name).name == town, "unexpected discovery map")
+    if no_rendering:
+        st = current.get_settings()
+        if getattr(st, "no_rendering_mode", None) is False:
+            st.no_rendering_mode = True
+            current.apply_settings(st)
     return current
+
+
+def _load_rollout_town(client, town, args):
+    if getattr(args, "no_rendering_rollout", False):
+        return _load_town(client, town, fresh=True, no_rendering=True)
+    return _load_town(client, town, fresh=True)
 
 
 def _straight_candidates(road_map, extension_points=0):
@@ -871,6 +909,10 @@ def _cached_roots(path, towns, firewall):
 
 def _save_roots(path, towns, roots):
     data = dict(schema="dev12-roots/1", towns=list(towns), roots=roots)
+    _write_sealed_json(path, data)
+
+
+def _write_sealed_json(path, data):
     data["sha256"] = make_packet_digest(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = NamedTemporaryFile(dir=path.parent, delete=False)
@@ -881,6 +923,78 @@ def _save_roots(path, towns, roots):
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+TRIGGER_CACHE_SCHEMA = "corridor-triggers-cache/1"
+
+
+def _corridor_cache_key(root):
+    return root["town"], str(root.get("corridor_uid", root.get("root_id")))
+
+
+def _corridor_geometry_digest(root):
+    return make_packet_digest(dict(town=root["town"], sign=root["sign"], route=root["route"],
+                                   upstream_route=root.get("upstream_extension", {}).get("route", [])))
+
+
+def _validate_trigger_entry(key, entry):
+    if (not isinstance(entry, dict) or not isinstance(entry.get("town"), str) or not entry["town"]
+            or not isinstance(entry.get("corridor_uid"), str) or not entry["corridor_uid"]
+            or key != entry["town"] + ":" + entry["corridor_uid"]
+            or type(entry.get("sign")) is not int or entry["sign"] not in (-1, 1)
+            or not isinstance(entry.get("geometry_digest"), str)
+            or not re.fullmatch("[0-9a-f]{64}", entry["geometry_digest"])
+            or not isinstance(entry.get("triggers"), list)):
+        raise ValueError("invalid corridor trigger entry for " + key)
+    for trigger in entry["triggers"]:
+        if (not isinstance(trigger, dict) or not isinstance(trigger.get("point"), list)
+                or len(trigger["point"]) != 3
+                or any(type(v) not in (int, float) for v in
+                       (*trigger["point"], trigger.get("camera_dist_m"), trigger.get("rendered_depth_m")))):
+            raise ValueError("invalid transparent trigger for " + key)
+
+
+def _load_corridor_triggers_cache(path):
+    assert_no_forbidden_eval_path(path)
+    data = decode_msg(Path(path).read_bytes())
+    digest = data.pop("sha256", None)
+    if data.get("schema") != TRIGGER_CACHE_SCHEMA or digest != make_packet_digest(data):
+        raise ValueError("invalid corridor triggers cache schema or seal")
+    provenance = data.get("provenance")
+    if (not isinstance(data.get("entries"), dict) or not isinstance(provenance, dict)
+            or type(provenance.get("source_count")) is not int or provenance["source_count"] < 0
+            or not isinstance(provenance.get("carla_versions"), list)):
+        raise ValueError("invalid corridor triggers cache structure")
+    entries = {}
+    for key, entry in data["entries"].items():
+        _validate_trigger_entry(key, entry)
+        entries[_corridor_cache_key(entry)] = entry
+    return entries
+
+
+def _export_corridor_triggers_cache(paths, output):
+    assert_no_forbidden_eval_path(output)
+    entries, versions, count = {}, [], 0
+    for path in paths:
+        for row in iter_jsonl(path):
+            run = row.get("run", {})
+            if row.get("status") != "PASS" or "verified_transparent_triggers" not in run:
+                continue
+            root = row["root"]
+            town, uid = _corridor_cache_key(root)
+            key = town + ":" + uid
+            entry = dict(town=town, corridor_uid=uid, sign=root["sign"],
+                         geometry_digest=_corridor_geometry_digest(root),
+                         triggers=run["verified_transparent_triggers"])
+            _validate_trigger_entry(key, entry)
+            if key in entries and encode_msg(entries[key]) != encode_msg(entry):
+                raise ValueError("conflicting corridor geometry or triggers for " + key)
+            entries[key] = entry
+            if "versions" in run and run["versions"] not in versions:
+                versions.append(run["versions"])
+            count += 1
+    _write_sealed_json(output, dict(schema=TRIGGER_CACHE_SCHEMA, entries=entries,
+                                    provenance=dict(carla_versions=versions, source_count=count)))
 
 
 def discover_firewalled_dev12_roots(client, official_xmls, towns=TOWNS, *, xodr_root=None,
@@ -1047,6 +1161,46 @@ def _root_physics(root):
     return dict(profile, is_criticality=True)
 
 
+class _WorkerPool:
+    """Retain one idle process per interpreter and worker script between resets."""
+
+    def __init__(self):
+        self._idle = {}
+
+    @staticmethod
+    def _alive(client):
+        return not client._closed and client.process.poll() is None
+
+    @staticmethod
+    def _close(client):
+        try:
+            client.close()
+        except (BrokenPipeError, EOFError):
+            # WorkerProcessClient finishes the process even when shutdown loses the pipe.
+            pass
+
+    def acquire(self, worker_python, script):
+        key = str(worker_python), str(Path(script).resolve())
+        client = self._idle.pop(key, None)
+        if client is not None:
+            if self._alive(client):
+                return client
+            self._close(client)
+        return WorkerProcessClient(worker_python, script)
+
+    def release(self, worker_python, script, client, healthy=True):
+        key = str(worker_python), str(Path(script).resolve())
+        if healthy and self._alive(client) and key not in self._idle:
+            self._idle[key] = client
+        else:
+            self._close(client)
+
+    def close_all(self):
+        with ExitStack() as stack:
+            while self._idle:
+                stack.callback(self._close, self._idle.popitem()[1])
+
+
 class _Episode(fixtures.Episode):
     """Reuse the validated sensors, actuator feedback, raw rays and collision log."""
 
@@ -1055,10 +1209,15 @@ class _Episode(fixtures.Episode):
     def __init__(self, harness, run):
         self.min_speed_limit_mps = self.base_speed_limit_mps = _root_physics(run)["ego_speed_mps"]
         super().__init__(harness, run)
+        self.worker_pool = getattr(harness, "worker_pool", None)
+        self.worker_healthy = False
 
     def policy(self, mode, config):
         script = Path(__file__).resolve() if config["arm"] == "HEGEL_TREE" else WORKER_SCRIPT
-        self.worker = WorkerProcessClient(self.worker_python, script)
+        self.worker_script = script
+        pool = getattr(self, "worker_pool", None)
+        self.worker = (pool.acquire(self.worker_python, script) if pool is not None
+                       else WorkerProcessClient(self.worker_python, script))
         # WorkerProcessClient calls validate_request for reset, step, feedback and close.
         ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
         fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
@@ -1071,6 +1230,7 @@ class _Episode(fixtures.Episode):
                 self.run[key] = ack[key]
         self.origin_frame = self.frame
         self.run.update(mode=mode, origin_frame=self.frame, origin_m=self.position(self.ego)[0])
+        self.worker_healthy = True
 
     def tick(self, controls=(), target_velocities=()):
         # Queue scripted vehicle controls in the SAME apply_batch_sync(..., True)
@@ -1172,8 +1332,18 @@ def _ego_station(route_points, start_m):
 
 
 @contextmanager
-def _episode(api, client, world, args, root, run, transparent_cache=None):
+def _episode(api, client, world, args, root, run, transparent_cache=None, cached_triggers=None):
     _idle(world)
+    no_rendering = bool(getattr(args, "no_rendering_rollout", False))
+    key = _corridor_cache_key(root)
+    if cached_triggers is None:
+        cached_triggers = vars(args).get("cached_triggers", {})
+    entry = cached_triggers.get(key)
+    if entry is not None:
+        if entry["geometry_digest"] != _corridor_geometry_digest(root) or entry["sign"] != root["sign"]:
+            raise ValueError("corridor geometry mismatch for %s:%s" % key)
+    elif getattr(args, "require_cached_triggers", False) is True:
+        raise ValueError("missing certified corridor triggers for %s:%s" % key)
     upstream = root.get("upstream_extension", {})
     extension_points = len(upstream.get("route", ()))
     # Fixture spawn() is indexed from waypoint 9 in the extended approach.
@@ -1203,7 +1373,6 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     ego_spawn_transform = api.Transform(api.Location(x=x, y=y, z=z + .25),
                                         path[ego_idx].transform.rotation)
     empty_ray_origin = (0., 0.)
-    key = (root["town"], root.get("corridor_uid", root.get("root_id")))
     if route_points:
         ax, ay, az = route_points[len(route_points) // 2]
         sx, sy, sz = route_points[0]
@@ -1217,6 +1386,8 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
                 need_move = False
         if need_move:
             mid_settings = world.get_settings()
+            if no_rendering and isinstance(getattr(mid_settings, "no_rendering_mode", None), bool):
+                mid_settings.no_rendering_mode = True
             if isinstance(getattr(mid_settings, "spectator_as_ego", None), bool):
                 mid_settings.spectator_as_ego = True
             if isinstance(getattr(mid_settings, "tile_stream_distance", None), (int, float)):
@@ -1250,7 +1421,9 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
             api, world, api.Location(x=float(ax), y=float(ay), z=float(az)))
     # Depth proof on the empty map before spawning actors. Episode.sight retains
     # unassigned NONE hits and third parties as opaque, logging all raw_hits.
-    if transparent_cache is None or key not in transparent_cache:
+    if entry is not None:
+        triggers = json.loads(json.dumps(entry["triggers"], allow_nan=False))
+    elif transparent_cache is None or key not in transparent_cache:
         triggers = fixtures.verify_corridor_transparent_triggers(
             api, world, path, root["sign"], ray_origin=empty_ray_origin)
         # The fixture scans from index 0 through 22. Cover the extension too.
@@ -1266,11 +1439,14 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
     run["verified_transparent_triggers"] = triggers
     harness = SimpleNamespace(api=api, client=client, args=args, world=world, path=path,
                               sign=root["sign"], transparent_triggers=triggers,
+                              worker_pool=vars(args).get("worker_pool"),
                               ego_spawn_transform=ego_spawn_transform,
                               ray_origin=empty_ray_origin)
     previous = world.get_settings()
     settings = world.get_settings()
     settings.synchronous_mode = settings.substepping = True
+    if no_rendering and isinstance(getattr(settings, "no_rendering_mode", None), bool):
+        settings.no_rendering_mode = True
     settings.fixed_delta_seconds = fixtures.DT
     settings.max_substep_delta_time = .01
     settings.max_substeps = 10
@@ -1295,6 +1471,9 @@ def _episode(api, client, world, args, root, run, transparent_cache=None):
         try:
             e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
+        except BaseException:
+            e.worker_healthy = False
+            raise
         finally:
             e.close()
             if hasattr(world, "tick"):
@@ -1340,6 +1519,10 @@ def _setup(e, root, tight):
         rear = e.spawn("rear", fixtures.SEDAN, rear_x - 2 * e.ego.bounding_box.extent.x)
         targets.append((rear, phys["rear_speed_mps"]))
     e.settle()
+    if hasattr(e.ego, "get_location") and getattr(e, "ego_spawn_transform", None) is not None:
+        z = getattr(e.ego.get_location(), "z", None)
+        if isinstance(z, (int, float)) and abs(z - (e.ego_spawn_transform.location.z - .25)) > 2.:
+            raise _PhysXT0Mismatch("ego dropped through largemap floor during settle")
     if hasattr(e, "world") and hasattr(e, "api"):
         e.ray_origin = fixtures.detect_largemap_ray_origin(e.api, e.world, e.ego)
         e.run["largemap_ray_origin"] = list(e.ray_origin)
@@ -1895,9 +2078,12 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
     name = "%02d/%s/%s/B0" % (root["root_id"], regime, timing)
     for _ in range(3):
         run = _new_run(args, root, name, regime, config, versions, manifest_digest)
-        with _episode(carla, client, world, args, root, run, transparent_cache=transparent_cache) as e:
-            _setup(e, root, regime in REAR_DELAYS)
-            step, _ = _corridor_observation(e)
+        try:
+            with _episode(carla, client, world, args, root, run, transparent_cache=transparent_cache) as e:
+                _setup(e, root, regime in REAR_DELAYS)
+                step, _ = _corridor_observation(e)
+        except _PhysXT0Mismatch:
+            continue
         observation = encode_msg(step)
         if observation in seen:
             return observation
@@ -2064,12 +2250,16 @@ def _run_continuations(args):
     carla, client, versions = _connect(args)
     current_town = None
     world = None
-    with output.open("x", encoding="utf-8") as stream:
+    args = copy.copy(args)
+    with ExitStack() as stack:
+        args.worker_pool = _WorkerPool()
+        stack.callback(args.worker_pool.close_all)
+        stream = stack.enter_context(output.open("xb"))
         for world_id, (root, regime, timing, tick, trace, selected) in sorted(
                 jobs.items(), key=lambda item: (item[1][0]["town"], item[0])):
             if current_town != root["town"]:
                 current_town = root["town"]
-                world = _load_town(client, current_town, fresh=True)
+                world = _load_rollout_town(client, current_town, args)
             expected_t0 = encode_msg(trace[0]["observation"])
             target = trace[tick]["receipt"]["node_path"]
             for policy in selected:
@@ -2113,18 +2303,84 @@ def _run_continuations(args):
                            versions=versions, timeline=run["timeline"], follower_cohort=args.follower_cohort,
                            physx_t0_retries=run["physx_t0_retries"],
                            **_continuation_telemetry(branch, tick, target, outcome, policy))
-                stream.write(encode_msg(row))
-                stream.flush()
+                _append_jsonl_row(stream, row, output.suffix == ".gz")
+
+
+def _input_paths(args):
+    return [p.resolve() for p in (*args.official_xmls, args.manifest_criticality_v1,
+                                  args.prior_model_json, args.tree_json, args.leaf_support_json,
+                                  args.continuation_request_json, args.arm_batch_json,
+                                  args.corridor_triggers_cache, args.t0_reference_jsonl,
+                                  *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
+
+
+def _load_arm_batch(args):
+    assert_no_forbidden_eval_path(args.arm_batch_json)
+    data = decode_msg(args.arm_batch_json.read_bytes())
+    if data.get("schema") != "arm-batch/1" or not isinstance(data.get("entries"), list) or not data["entries"]:
+        raise ValueError("expected non-empty arm-batch/1 entries")
+    path_fields = {"tree_json", "leaf_support_json", "prior_model_json", "telemetry_dir", "out_jsonl"}
+    choices = dict(library_version=("v1", "v2"), monitor_version=("legacy_v0", "predictive_v1"),
+                   wait_mode=WAIT_MODES, rear_mode=("hard_stop_legacy", "candidate_conditioned"))
+    switches = {"conditional_recovery", "action_consistent", "clean_projection", "discover_prior_probe"}
+    allowed = path_fields.union(switches, choices, {"label", "arm"})
+    inputs = set(_input_paths(args))
+    inputs.update(p.resolve() for p in (args.xodr_root, args.manifest_v2, args.roots_cache) if p)
+    outputs = [args.summary_json.resolve()] if args.summary_json else []
+    labels, shards = set(), []
+    for row in data["entries"]:
+        if (not isinstance(row, dict) or set(row) - allowed or row.get("arm") not in MATRIX_ARMS
+                or not isinstance(row.get("label"), str) or not row["label"].strip()
+                or row["label"] in labels or not row.get("out_jsonl")):
+            raise ValueError("invalid arm batch entry or duplicate label")
+        labels.add(row["label"])
+        entry = copy.copy(args)
+        for name, value in row.items():
+            if name in ("label", "arm") or value is None:
+                continue
+            if name in path_fields:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError("invalid arm batch path " + name)
+                value = Path(value)
+                assert_no_forbidden_eval_path(value)
+            elif ((name in choices and value not in choices[name])
+                  or (name in switches and type(value) is not bool)):
+                raise ValueError("invalid arm batch option " + name)
+            setattr(entry, name, value)
+        if row.get("wait_mode") is not None:
+            entry.wait_mode_explicit = True
+        if entry.discover_prior_probe and entry.partition != "discover":
+            raise ValueError("discover_prior_probe is forbidden outside discover partition")
+        inputs.update(p.resolve() for p in (entry.tree_json, entry.leaf_support_json, entry.prior_model_json) if p)
+        outputs.append(entry.out_jsonl.resolve())
+        if entry.telemetry_dir:
+            outputs.append(entry.telemetry_dir.resolve())
+            for name in SIDECARS:
+                path = entry.telemetry_dir / name
+                assert_no_forbidden_eval_path(path)
+                outputs.append(path.resolve())
+        shards.append((entry, (row["arm"],)))
+    if len(outputs) != len(set(outputs)) or inputs.intersection(outputs):
+        raise ValueError("batch outputs must be distinct from one another and input paths")
+    return shards
+
+
+def _run_matrix_batch(args):
+    shards = _load_arm_batch(args)
+    _collect_matrix(args, shards, batch=True)
+    return [entry.out_jsonl for entry, _ in shards]
 
 
 def _run_matrix(args):
-    arms = _csv(args.arms, (DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",") + list(V4_ARMS))
+    arms = _csv(args.arms, MATRIX_ARMS)
     arms.sort(key=lambda arm: arm != "B0")
+    _collect_matrix(args, [(copy.copy(args), arms)])
+
+
+def _collect_matrix(args, shards, *, batch=False):
     regimes = _csv(args.regimes, DEFAULT_REGIMES.split(","))
     timings = _csv(args.timing_twins, ("exogenous", "native"))
-    configs = {arm: _policy_config(args, arm) for arm in arms}
-    seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
-    baselines = {} if args.telemetry_dir else None
+    baselines = {} if any(entry.telemetry_dir for entry, _ in shards) else None
     critical_path = getattr(args, "manifest_criticality_v1", None)
     critical_roots = None
     if critical_path:
@@ -2133,12 +2389,24 @@ def _run_matrix(args):
         critical_roots = {r["root_id"]: r for r in _partition_roots(manifest, args.partition)}
     t0_ref = (_load_t0_reference(args.t0_reference_jsonl, expected_roots=critical_roots)
               if args.t0_reference_jsonl else {})
-    done, old_roots = _completed(args.out_jsonl, args.resume, seals, baselines=baselines,
-                                 cohort=args.follower_cohort, t0_ref=t0_ref)
+    plans, old_roots = [], {}
+    for index, (entry, arms) in enumerate(shards):
+        configs = {arm: _policy_config(entry, arm) for arm in arms}
+        seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
+        done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
+                                    cohort=args.follower_cohort, t0_ref=t0_ref)
+        if batch and any(key[3] not in seals for key in done):
+            raise ValueError("unexpected arm in batch shard")
+        for i, root in previous.items():
+            if old_roots.setdefault(i, root) != root:
+                raise ValueError("inconsistent completed roots across shards")
+        for arm in arms:
+            plans.append(SimpleNamespace(index=index, args=entry, arm=arm, config=configs[arm],
+                                         seal=seals[arm], done=done))
     crossed = bool(args.manifest_v2 or critical_path or args.prehistory_s)
     if not crossed:
         indices = parse_roots(args.roots or "0-11")
-        if all((i, r, t, a) in done for i in indices for r in regimes for t in timings for a in arms):
+        if all((i, r, t, p.arm) in p.done for i, r, t, p in product(indices, regimes, timings, plans)):
             return
     carla, client, versions = _connect(args)
     if crossed:
@@ -2154,45 +2422,58 @@ def _run_matrix(args):
         roots = discover_firewalled_dev12_roots(client, args.official_xmls, args.towns,
                                                 xodr_root=args.xodr_root, roots_cache=args.roots_cache)
         source_manifest_digest = make_packet_digest(dict(schema="dev12-roots/1", towns=args.towns, roots=roots))
-    keys = [(i, r, t, arm) for i in indices for r in regimes for t in timings for arm in arms
-            if (i, r, t, arm) not in done]
+    keys = [(i, r, t, p) for i, r, t, p in product(indices, regimes, timings, plans)
+            if (i, r, t, p.arm) not in p.done]
     for i, previous in old_roots.items():
         if (crossed and i not in roots) or encode_msg(roots[i]) != encode_msg(previous):
             raise ValueError("root discovery changed since previous run")
-    args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with args.out_jsonl.open("a+b") as stream:
-        if stream.tell():
-            stream.seek(-1, 2)
-            if stream.read(1) != b"\n":
-                stream.write(b"\n")  # valid final object without newline
-        # Stable grouping keeps B0 first and preserves the other arms' order per root.
+    if batch:
+        keys.sort(key=lambda k: (roots[k[0]]["town"], k[0], k[1], k[2], k[3].arm != "B0", k[3].index))
+    else:
+        # Preserve requested root, regime, timing and arm order within each town.
+        keys.sort(key=lambda k: roots[k[0]]["town"])
+    with ExitStack() as stack:
+        pool = _WorkerPool()
+        stack.callback(pool.close_all)
+        streams = {}
+        for entry, _ in shards:
+            entry.worker_pool = pool
+            path = entry.out_jsonl
+            path.parent.mkdir(parents=True, exist_ok=True)
+            is_gz = path.suffix == ".gz"
+            stream = streams[path] = stack.enter_context(path.open("ab" if is_gz else "a+b"))
+            if not is_gz and stream.tell():
+                stream.seek(-1, 2)
+                if stream.read(1) != b"\n":
+                    stream.write(b"\n")  # valid final object without newline
         current_town = None
         transparent_cache = {}
-        for i, regime, timing, arm in sorted(keys, key=lambda k: roots[k[0]]["town"]):
+        for i, regime, timing, plan in keys:
+            entry, arm = plan.args, plan.arm
             root = roots[i]
             key = i, regime, timing
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
-            run_args = (args, root, name, regime, configs[arm], versions, source_manifest_digest)
+            run_args = (entry, root, name, regime, plan.config, versions, source_manifest_digest)
             run = _new_run(*run_args)
             row = dict(root_id=i, regime=regime, timing=timing, arm=arm, mechanism=root["mechanism"],
-                       root=root, run=run, seal=seals[arm], safe=False, status="FAIL")
+                       root=root, run=run, seal=plan.seal, safe=False, status="FAIL")
             try:
                 if current_town != root["town"]:
                     current_town = root["town"]
-                    world = _load_town(client, current_town, fresh=True)
+                    world = _load_rollout_town(client, current_town, args)
                     transparent_cache.clear()
                 expected_t0 = t0_ref.get(key)
                 if (expected_t0 is None and arm == "B0" and root["town"] in ("Town12", "Town13")
                         and hasattr(world, "get_spectator")):
                     expected_t0 = _canonical_largemap_t0(
-                        carla, client, world, args, root, regime, timing, versions,
-                        source_manifest_digest, configs[arm], transparent_cache)
+                        carla, client, world, entry, root, regime, timing, versions,
+                        source_manifest_digest, plan.config, transparent_cache)
                     if expected_t0 is not None:
                         t0_ref[key] = expected_t0
                 for retries in range(MAX_T0_RETRIES):
                     run["physx_t0_retries"] = retries
                     try:
-                        with _episode(carla, client, world, args, root, run,
+                        with _episode(carla, client, world, entry, root, run,
                                       transparent_cache=transparent_cache) as episode:
                             metrics = _rollout(episode, root, regime, timing, expected_t0_obs=expected_t0)
                             rear_samples = getattr(episode, "_rear_samples", ())
@@ -2203,7 +2484,7 @@ def _run_matrix(args):
                             raise
                         run = row["run"] = _new_run(*run_args)
                 _finalize_rear_tracking(run, metrics, regime, rear_samples)
-                safe = _adjudicate(run, metrics, seals[arm]["settings"])
+                safe = _adjudicate(run, metrics, plan.seal["settings"])
                 if arm == "B0" and key not in t0_ref:
                     _freeze_b0_t0(t0_ref, row)
                 row.update(status="PASS", safe=safe)
@@ -2213,12 +2494,11 @@ def _run_matrix(args):
             finally:
                 attempt = telemetry.build_episode_manifest(row)
                 row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
-                stream.write(encode_msg(row).encode("utf-8"))
-                stream.flush()
-                if baselines is not None:
-                    if arm == "B0" and row["status"] == "PASS":
-                        baselines[key] = _baseline(run)
-                    _write_telemetry(args.telemetry_dir, attempt, row, baselines.get(key), args.worker_python)
+                _append_jsonl_row(streams[entry.out_jsonl], row, entry.out_jsonl.suffix == ".gz")
+                if baselines is not None and arm == "B0" and row["status"] == "PASS":
+                    baselines[key] = _baseline(run)
+                if entry.telemetry_dir:
+                    _write_telemetry(entry.telemetry_dir, attempt, row, baselines.get(key), entry.worker_python)
                 print(name, row["status"], "safe=%s" % row["safe"], flush=True)
 
 
@@ -2228,6 +2508,14 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=20000)
     parser.add_argument("--tm-port", type=int, default=8000)
     parser.add_argument("--worker-python", default="python3.11")
+    parser.add_argument("--no-rendering-rollout", action="store_true",
+                        help="disable rendering outside live depth verification")
+    parser.add_argument("--corridor-triggers-cache", type=Path, help="sealed GPU depth proofs")
+    parser.add_argument("--require-cached-triggers", action="store_true",
+                        help="fail before any depth camera check on a cache miss")
+    parser.add_argument("--export-corridor-triggers-cache", type=Path, metavar="OUT_JSON",
+                        help="export depth proofs offline from --in-jsonl shards")
+    parser.add_argument("--arm-batch-json", type=Path, help="run arm-batch/1 entries grouped by town")
     parser.add_argument("--official-xmls", nargs="+", type=Path,
                         default=[Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
     parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
@@ -2287,6 +2575,15 @@ def main(argv=None):
         if args.regimes and "T" in _csv(args.regimes, DEFAULT_REGIMES.split(",")):
             parser.error("T is forbidden for dev-criticality/1")
     continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
+    if args.require_cached_triggers and not args.corridor_triggers_cache:
+        parser.error("--require-cached-triggers requires --corridor-triggers-cache")
+    if args.arm_batch_json and (args.out_jsonl or args.aggregate_only or continuation
+                                or args.export_corridor_triggers_cache):
+        parser.error("--arm-batch-json requires a separate live run")
+    if args.export_corridor_triggers_cache and (not args.in_jsonl or args.out_jsonl or continuation
+                                                or args.aggregate_only or args.corridor_triggers_cache
+                                                or args.summary_json):
+        parser.error("--export-corridor-triggers-cache requires a separate offline run with --in-jsonl")
     if args.timing_twins is None and not args.aggregate_only:
         args.timing_twins = "exogenous"
     if args.regimes is None:
@@ -2302,17 +2599,16 @@ def main(argv=None):
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
                  args.leaf_support_json, args.continuation_request_json, args.continuation_out_jsonl,
                  args.tree_json, args.manifest_v2, args.manifest_criticality_v1, args.telemetry_dir,
+                 args.arm_batch_json, args.corridor_triggers_cache, args.export_corridor_triggers_cache,
                  *sidecars, *args.smoke_jsonl,
                  args.t0_reference_jsonl, args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
     outputs = [p.resolve() for p in (args.roots_cache, args.manifest_v2, args.out_jsonl,
                                       args.continuation_out_jsonl, args.summary_json,
+                                      args.export_corridor_triggers_cache,
                                       args.telemetry_dir, *sidecars) if p]
-    inputs = [p.resolve() for p in (*args.official_xmls, args.manifest_criticality_v1,
-                                     args.prior_model_json, args.tree_json,
-                                     args.leaf_support_json, args.continuation_request_json,
-                                     args.t0_reference_jsonl, *args.smoke_jsonl, *(args.in_jsonl or ())) if p]
+    inputs = _input_paths(args)
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")
     if not math.isfinite(args.prehistory_s) or (args.prehistory_s and args.prehistory_s < 3.5):
@@ -2323,6 +2619,11 @@ def main(argv=None):
         parser.error("--smoke-jsonl requires --manifest-v2")
     if args.partition != "discover" and not (args.manifest_v2 or args.manifest_criticality_v1):
         parser.error("selection and confirmation require --manifest-v2")
+    if args.export_corridor_triggers_cache:
+        _export_corridor_triggers_cache(args.in_jsonl, args.export_corridor_triggers_cache)
+        return 0
+    if args.corridor_triggers_cache:
+        args.cached_triggers = _load_corridor_triggers_cache(args.corridor_triggers_cache)
     if continuation:
         if (not args.continuation_request_json or not args.continuation_out_jsonl
                 or args.out_jsonl or args.summary_json or args.aggregate_only or args.resume):
@@ -2335,6 +2636,8 @@ def main(argv=None):
         if not args.in_jsonl or not args.summary_json:
             parser.error("--aggregate-only requires --in-jsonl and --summary-json")
         paths = args.in_jsonl
+    elif args.arm_batch_json:
+        paths = _run_matrix_batch(args)
     else:
         if not args.out_jsonl and args.manifest_v2 and not args.summary_json:
             if not args.xodr_root and not args.manifest_v2.exists():
