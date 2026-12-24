@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass, replace
 from fractions import Fraction as F
@@ -82,6 +83,7 @@ def parse_closed_menu_v2_output(arm: str, raw: str) -> tuple[dict | None, str, b
     tag = "reason" if arm in ("standard_r1", "base_cot") else "calc"
     if arm in INSTRUCTIONS and wire.startswith(f"<{tag}>"):
         body, close, wire = wire[len(tag)+2:].partition(f"</{tag}>")
+        wire = wire.lstrip()
         # Permit the arithmetic field rank<2, but no nested markup.
         if not close or not body.strip() or re.search(r"<\s*[/a-zA-Z_!?]", body):
             return _INVALID
@@ -90,6 +92,7 @@ def parse_closed_menu_v2_output(arm: str, raw: str) -> tuple[dict | None, str, b
         if not wire.startswith("<mem>"):
             return _INVALID
         op, wire = _memory_suffix(wire)
+        wire = wire.lstrip()
     if not wire.startswith("<") or len(wire.encode("utf-8")) > 384:
         return _INVALID
     try:
@@ -178,8 +181,26 @@ def _d1_fields(state, action):
     return " ".join(fields)
 
 
-def _fraction(v):
+def _frac_str(v):
     return f"{v.numerator}" if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
+
+
+def _frac_diff(a: F, b: F) -> str:
+    result = _frac_str(a - b)
+    if a.denominator == b.denominator == 1:
+        return result
+    d = math.lcm(a.denominator, b.denominator)
+    return f"{int(a * d)}/{d}-{int(b * d)}/{d}={result}"
+
+
+def _frac_sum(a: F, b: F) -> str:
+    if b == 0:
+        return _frac_str(a)
+    result = _frac_str(a + b)
+    if a.denominator == b.denominator == 1:
+        return result
+    d = math.lcm(a.denominator, b.denominator)
+    return f"{int(a * d)}/{d}{int(b * d):+d}/{d}={result}"
 
 
 def _d3_fields(state, action):
@@ -191,7 +212,7 @@ def _d3_fields(state, action):
         ax2 = alpha * x * x
         ga = gamma * a
         nom = ax2 + ga
-        return x - prev, nom, f"ax2={_fraction(ax2)},ga={_fraction(ga)},nom={_fraction(nom)}"
+        return x - prev, nom, f"ax2={_frac_str(ax2)},ga={_frac_str(ga)},nom={_frac_str(nom)}"
 
     fields, residuals = [], {}
     for receipt in state.receipts:
@@ -202,13 +223,14 @@ def _d3_fields(state, action):
         dx, nom, calculation = terms(prev, x, a)
         r = y - nom
         _require(residuals.setdefault(dx, r) == r, "Inconsistent D3 repeated lag")
-        fields.append(f"t{len(fields) + 1}:dx={_fraction(dx)},{calculation},r={_fraction(r)}")
+        fields.append(f"t{len(fields) + 1}:dx={_frac_str(dx)},{calculation},r={_frac_diff(y, nom)}")
 
     if len(residuals) >= 2:
         (dx1, r1), (dx2, r2) = list(residuals.items())[:2]
-        beta = F(r1 - r2, dx1 - dx2)
+        dr, ddx = r1 - r2, dx1 - dx2
+        beta = F(dr, ddx)
         bias = r1 - beta * dx1
-        fields.append(f"beta={_fraction(beta)} bias={_fraction(bias)}")
+        fields.append(f"dr={_frac_str(dr)} ddx={_frac_str(ddx)} beta={_frac_str(beta)} bias={_frac_str(bias)}")
     elif any(dx and r == 0 for dx, r in residuals.items()):
         # Only the current mutually exclusive fault model permits this early stop.
         beta = bias = F(0)
@@ -236,13 +258,12 @@ def _d3_fields(state, action):
         name = client.obligation_id
         dx, nom, calculation = terms(*client.query)
         if client.sentinel:
-            value = nom
+            adj = 0
         else:
             adj = beta * dx + bias
-            value = nom + adj
-            calculation = f"dx={_fraction(dx)},{calculation},adj={_fraction(adj)}"
-        fields.append(f"{name}:{calculation},v={_fraction(value)}")
-        values[name] = value
+            calculation = f"dx={_frac_str(dx)},{calculation},adj={_frac_str(adj)}"
+        fields.append(f"{name}:{calculation},v={_frac_sum(nom, adj)}")
+        values[name] = nom + adj
     _deliveries(state, action, values, value_types=(int, F))
     return " ".join(fields)
 

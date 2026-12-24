@@ -94,9 +94,11 @@ def _arm_header(arm, directory):
     for field in ("manifest_digest", "split", "protocol"):
         if field in summary and arm_summary.get(field, summary[field]) != summary[field]:
             raise ValueError(f"Summary {field} mismatch for {arm}")
-    if (arm_summary is not summary and "profile" in arm_summary and "profile" in summary
-            and _evaluation_protocol(arm_summary) != _evaluation_protocol(summary)):
-        raise ValueError(f"Summary profile protocol mismatch for {arm}")
+    if arm_summary is not summary and "profile" in arm_summary and "profile" in summary:
+        if _evaluation_protocol(arm_summary) != _evaluation_protocol(summary):
+            raise ValueError(f"Summary profile protocol mismatch for {arm}")
+        if arm_summary["profile"].get("syntax_only", False) != summary["profile"].get("syntax_only", False):
+            raise ValueError(f"Summary syntax-only track mismatch for {arm}")
     for field in ("dtype", "profile", "adapter_sha256", "flat_memory_bank_sha256", *TRAINING_PROVENANCE):
         if field in arm_summary:
             summary[field] = arm_summary[field]
@@ -105,6 +107,9 @@ def _arm_header(arm, directory):
         raise ValueError(f"Invalid evaluation profile for {arm}")
     if "protocol" not in profile:
         profile["protocol"] = _evaluation_protocol(summary)
+    syntax_only = profile.setdefault("syntax_only", False)
+    if type(syntax_only) is not bool or (syntax_only and profile["protocol"] != "closed_menu_v2"):
+        raise ValueError(f"Invalid syntax-only profile for {arm}")
     return summary, arm_summary
 
 
@@ -474,6 +479,10 @@ def build_report(eval_dirs, *, primary_arm=None, selected_rival=None, manifest_p
     protocol = _evaluation_protocol(headers[primary_arm][0])
     if any(_evaluation_protocol(headers[a][0]) != protocol for a in ablations):
         raise ValueError("Ablation protocol differs from the primary evaluation")
+    tracks = {header.get("profile", {}).get("syntax_only", False)
+              for arm, (header, _) in headers.items() if arm not in PUBLIC_POLICIES}
+    if len(tracks) > 1:
+        raise ValueError("Raw and syntax-only neural evaluations require separate reports")
     # Incompatible controls remain descriptive, but either v2 declaration requires DEV custody.
     closed = False
     for header, _ in headers.values():
@@ -569,6 +578,8 @@ def build_report(eval_dirs, *, primary_arm=None, selected_rival=None, manifest_p
     )
     if protocol == "closed_menu_v2":
         report["protocol"] = "closed_menu_v2"
+        if tracks == {True}:
+            report["syntax_only"] = True
         screens = report["option_a_dev_screens"] = _option_a_dev_screens(observations, arms)
         warnings = report["closed_menu_v2_warnings"] = []
         learned = {a: info for a, info in arms.items() if a in _TRAINABLE}
@@ -717,6 +728,8 @@ def _markdown(report):
         f"Manifest `{report['manifest_digest']}`.",
         "",
     ]
+    if report.get("syntax_only"):
+        lines.extend(["All neural arms used syntax-only decoding.", ""])
     if report["missing_confirmatory_arms"]:
         names = ", ".join(f"`{arm}`" for arm in report["missing_confirmatory_arms"])
         lines.extend([f"Confirmation is blocked by missing results for {names}.", ""])

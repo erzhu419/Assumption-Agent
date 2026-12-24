@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import nullcontext
 from dataclasses import replace
 from fractions import Fraction as F
+from math import lcm
 from types import SimpleNamespace
 
 import pytest
@@ -30,7 +31,7 @@ ARMS = ("hegel_o2o", "flat_memory", "standard_r1")
 ABSTAIN = "<abstain>{}</abstain>"
 MEM = '<mem>{"op":"NOOP"}</mem>'
 PROTOCOL = "closed_menu_v2"
-DATASET_SHA256 = "239684eb2cbd4873a6c480c8d0c1d7daf6339be4a5c73a607c2d99d01ada2961"
+DATASET_SHA256 = "3ae2f1ecd3f3476213f4331ccf10366cf211182e18e0f0ed91883176fa1b2697"
 
 
 class ByteTokenizer:
@@ -215,20 +216,28 @@ def _expected_d3_fields(st, action):
     # Check the displayed arithmetic against the public solver's fit and answers.
     from hegel_o2o._g1_policy import _answer, _coefficients
     beta, bias = _coefficients(st)
-    fields, lags = [], set()
+    fields, residuals = [], {}
     for receipt in st.receipts:
         if receipt.accepted and receipt.verb == V.PROBE:
             prev, x, a, y = receipt.value
             lag = x - prev
-            lags.add(lag)
             ax2, ga = st.nominal["alpha"] * x**2, st.nominal["gamma"] * a
-            fields.append(f"t{len(fields)+1}:dx={lag},ax2={ax2},ga={ga},nom={ax2+ga},r={y-ax2-ga}")
+            nom = ax2 + ga
+            residuals[lag] = y - nom
+            d = lcm(y.denominator, nom.denominator)
+            diff = f"{y*d}/{d}-{nom*d}/{d}=" if d > 1 else ""
+            fields.append(f"t{len(fields)+1}:dx={lag},ax2={ax2},ga={ga},nom={nom},r={diff}{y-nom}")
     if action.verb == V.ABSTAIN:
-        assert len(lags) < 2
+        assert len(residuals) < 2
         fields.append("rank<2")
     else:
-        if len(lags) == 1:
+        if len(residuals) == 1:
             fields.append("nominal")
+        else:
+            u, v = list(residuals)[:2]
+            dr = residuals[u] - residuals[v]
+            assert F(dr, u - v) == beta
+            fields.append(f"dr={dr} ddx={u-v}")
         fields.append(f"beta={beta} bias={bias}")
     if action.verb == V.COMMIT:
         clients = {o.obligation_id: o for o in st.obligations}
@@ -237,11 +246,25 @@ def _expected_d3_fields(st, action):
             prev, x, a = client.query
             ax2, ga = st.nominal["alpha"] * x**2, st.nominal["gamma"] * a
             value = _answer(st, client)
-            terms = f"ax2={ax2},ga={ga},nom={ax2+ga}"
+            nom = ax2 + ga
+            terms = f"ax2={ax2},ga={ga},nom={nom}"
+            addition = ""
             if name != "reset":
-                terms = f"dx={x-prev},{terms},adj={value-ax2-ga}"
-            fields.append(f"{name}:{terms},v={value}")
+                adj = value - nom
+                terms = f"dx={x-prev},{terms},adj={adj}"
+                d = lcm(nom.denominator, adj.denominator)
+                if adj and d > 1:
+                    addition = f"{nom*d}/{d}{'+' if adj > 0 else ''}{adj*d}/{d}="
+            fields.append(f"{name}:{terms},v={addition}{value}")
     return " ".join(fields)
+
+
+def test_d3_common_denominator_examples_in_train(canonical):
+    _, rows, _, _ = canonical
+    fields = [r.calc_fields for r in rows if r.domain == "D3" and r.calc_fields]
+    assert any("r=79/4-80/4=-1/4" in s and "dr=0 ddx=-2 beta=0 bias=-1/4" in s for s in fields)
+    assert any("r=39/16-24/16=15/16 dr=-35/16 ddx=-7/2 beta=5/8 bias=0" in s for s in fields)
+    assert any("nom=9,adj=-3/8,v=72/8-3/8=69/8" in s for s in fields)
 
 
 def test_calc_fields_match_independent_review_for_all_training_regimes(canonical):
@@ -368,12 +391,12 @@ def test_one_envelope_one_wire_and_stopping_parity(arm):
     tag = "reason" if arm in ("standard_r1", "base_cot") else "calc"
     block = f"<{tag}>rank<2</{tag}>"
     suffix = (MEM if arm == "flat_memory" else "") + ABSTAIN
-    for valid in (suffix, block + suffix):
+    for valid in (suffix, block + suffix, block + " \r\n\t" + suffix):
         op, wire, ok = option.parse_closed_menu_v2_output(arm, valid)
         assert ok and wire == ABSTAIN and op == ({"op": "NOOP"} if arm == "flat_memory" else None)
         assert _wire_complete(valid, protocol=PROTOCOL, arm=arm)
     invalid = [block + suffix + "extra", block + suffix + ABSTAIN, block + block + suffix,
-               f"<{tag}>  </{tag}>" + suffix, f"<{tag}>oops" + suffix, block + " " + suffix,
+               f"<{tag}>  </{tag}>" + suffix, f"<{tag}>oops" + suffix, block + "\n" + block + suffix,
                "<think>x</think>" + suffix, block + MEM + suffix, block + "<abstain>{}"]
     invalid.extend(f"<{tag}><{nested}>1</{nested}></{tag}>" + suffix
                    for nested in ("calc", "think", "mem", "reason", "probe"))
@@ -382,6 +405,26 @@ def test_one_envelope_one_wire_and_stopping_parity(arm):
     for raw in invalid:
         assert option.parse_closed_menu_v2_output(arm, raw) == (None, "", False)
         assert not _wire_complete(raw, protocol=PROTOCOL, arm=arm)
+
+
+@pytest.mark.parametrize("arm, envelope", [
+    ("hegel_o2o", "<calc>1</calc>"),
+    ("frozen_hegel_tree", "<calc>1</calc>"),
+    ("standard_r1", "<reason>1</reason>"),
+    ("base_cot", "<reason>1</reason>"),
+    ("flat_memory", MEM),
+    ("flat_memory", "<calc>1</calc>\n" + MEM),
+])
+def test_newline_before_probe_stops_on_closing_tag(arm, envelope):
+    wire = '<probe>{"query":{"name":"p1","arguments":{}}}</probe>'
+    raw = envelope + "\n" + wire
+    op = {"op": "NOOP"} if arm == "flat_memory" else None
+    assert option.parse_closed_menu_v2_output(arm, raw) == (op, wire, True)
+    assert not _wire_complete(raw[:-1], protocol=PROTOCOL, arm=arm)
+    assert _wire_complete(raw, protocol=PROTOCOL, arm=arm)
+    for extra in ("text", "\n" + ABSTAIN):
+        assert option.parse_closed_menu_v2_output(arm, raw + extra) == (None, "", False)
+        assert not _wire_complete(raw + extra, protocol=PROTOCOL, arm=arm)
 
 
 def test_memory_json_and_utf8_host_limit():
@@ -397,8 +440,10 @@ def test_memory_json_and_utf8_host_limit():
     size = 384 - len(wire.replace("VALUE", "").encode())
     wire = wire.replace("VALUE", "é" + "x" * (size - 2))
     assert len(wire.encode()) == 384
-    assert parse("hegel_o2o", "<calc>x</calc>" + wire)[1:] == (wire, True)
-    assert not parse("hegel_o2o", wire.replace("é", "éx"))[2]
+    for arm, prefix in (("hegel_o2o", ""), ("hegel_o2o", "<calc>x</calc>\n"),
+                        ("flat_memory", MEM + "\n")):
+        assert parse(arm, prefix + wire)[1:] == (wire, True)
+        assert not parse(arm, prefix + wire.replace("é", "éx"))[2]
 
 
 def test_short_lift_expands_only_at_host_boundary(canonical):

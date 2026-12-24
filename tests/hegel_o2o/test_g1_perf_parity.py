@@ -103,6 +103,133 @@ def _request(text):
     return [dict(role="user", content=text)]
 
 
+def _scripted_bundle(pieces, choices):
+    """Rank the next pieces from highest to lowest logit for each previous token."""
+    bundle = _bundle()
+    bundle.tokenizer = _Pieces([pieces.get(i, "") for i in range(32)])
+    with torch.no_grad():
+        weights = bundle.model.lora.default.weight
+        weights.fill_(-100)
+        for src, targets in choices.items():
+            for rank, token in enumerate(targets):
+                weights[src, token] = 80 - 20 * rank
+    return bundle
+
+
+@pytest.mark.parametrize("arm,envelope", [
+    ("hegel_o2o", "<calc>1</calc>"),
+    ("frozen_hegel_tree", "<calc>1</calc>"),
+    ("standard_r1", "<reason>1</reason>"),
+    ("base_cot", "<reason>1</reason>"),
+    ("flat_memory", '<mem>{"op":"NOOP"}</mem>'),
+    ("flat_memory", '<calc>1</calc>\n<mem>{"op":"NOOP"}</mem>'),
+])
+@pytest.mark.parametrize("syntax_only", [False, True])
+def test_newline_stops_at_first_complete_wire_in_single_and_batch(arm, envelope, syntax_only):
+    wire = '<probe>{"query":{"name":"p1","arguments":{}}}</probe>'
+    bundle = _scripted_bundle({1: envelope, 2: "\n", 3: wire, 4: "late"},
+                              {8: [1], 1: [2], 2: [3], 3: [4]})
+    options = dict(protocol="closed_menu_v2", arm=arm, syntax_only=syntax_only,
+                   greedy=True, max_new_tokens=4, return_logprobs=False)
+    requests = [_request("8"), _request("10 8")]
+    turns = bundle.generate_batch(requests, **options)
+    assert bundle.model.calls == [(2, 2), (2, 1), (2, 1)]
+    assert turns == [bundle.generate(req, **options) for req in requests]
+    for turn in turns:
+        assert turn.text == envelope + "\n" + wire
+        assert turn.actor_ids == (1, 2, 3) and turn.stop_reason == "wire_complete"
+
+
+@pytest.mark.parametrize("arm", ["hegel_o2o", "frozen_hegel_tree", "base_cot", "flat_memory", "standard_r1"])
+@pytest.mark.parametrize("greedy", [True, False])
+def test_syntax_only_masks_crossing_pieces_and_preserves_free_handles(arm, greedy):
+    tag = "reason" if arm in ("base_cot", "standard_r1") else "calc"
+    wrong_tag = "<calc>" if tag == "reason" else "<reason>"
+    mem = '<mem>{"op":"NOOP"}</mem>\n'
+    abstain = "<abstain>{}</abstain>"
+    pieces = {
+        1: wrong_tag, 2: f"<{tag}>", 3: "37/8", 4: "a<probe>", 5: "</", 6: tag + ">\n",
+        7: mem, 10: "<probe", 11: '>{"name":"', 12: '>{"query":{"name":"',
+        13: 'unseen\\', 14: '"id-999', 15: '"}}</probe>', 16: '","arg', 17: 'uments":{}}}</probe>',
+        18: abstain, 19: mem + abstain, 20: "<assume>", 21: "<mem>",
+    }
+    # The highest logits favor illegal wrappers, nested tags, wrong keys, and
+    # skipping arguments. The freely chosen identifier includes an escaped quote.
+    bundle = _scripted_bundle(pieces, {
+        8: [1, 2], 9: [20, 18, 19], 2: [4, 3], 3: [4, 5], 5: [4, 6], 6: [2, 10, 7],
+        7: [21, 10], 10: [11, 12], 12: [13], 13: [14], 14: [15, 16], 16: [11, 17],
+    })
+    requests = [_request("9"), _request("23 8"), _request("8")]
+    opts = dict(arm=arm, protocol="closed_menu_v2", syntax_only=True, greedy=greedy, max_new_tokens=16)
+
+    def streams():
+        return [torch.Generator().manual_seed(i) for i in range(3)]
+
+    results = bundle.generate_batch(requests, generators=streams(), **opts)
+    assert results == [bundle.generate(req, generator=rng, **opts)
+                       for req, rng in zip(requests, streams(), strict=True)]
+    prefix = mem if arm == "flat_memory" else ""
+    assert results[0].text == prefix + abstain
+    expected = (f"<{tag}>37/8</{tag}>\n" + prefix
+                + '<probe>{"query":{"name":"unseen\\"id-999","arguments":{}}}</probe>')
+    assert results[1].text == results[2].text == expected
+    assert all(turn.stop_reason == "wire_complete" for turn in results)
+
+
+@pytest.mark.parametrize("verb,prefix,body,tail", [
+    ("route_tree", '{"target_id":"', 'not-on-any-menu"', "}</route_tree>"),
+    ("refute", '{"target_id":"', 'node7","witness":{"unknown":"}","version":91}}', "</refute>"),
+    ("aufhebung_lift", '{"artifact":', '-999,"mode":"patch","target_id":"node9"}', "</aufhebung_lift>"),
+    ("aufhebung_lift", '{"target_id":"', 'node1","mode":"patch","artifact":0}', "</aufhebung_lift>"),
+    ("commit", '{"deliveries":[', '{"obligation_id":"x","target_id":"n","value":-37}]}', "</commit>"),
+])
+def test_syntax_only_forces_wire_keys_and_closures_without_selecting_values(verb, prefix, body, tail):
+    pieces = {1: f"<{verb}>", 2: '{"wrong":', 3: prefix, 4: body, 5: "</probe>", 6: tail}
+    bundle = _scripted_bundle(pieces, {8: [1], 1: [2, 3], 3: [4], 4: [5, 6]})
+    opts = dict(arm="frozen_hegel_tree", protocol="closed_menu_v2", syntax_only=True,
+                greedy=True, max_new_tokens=6, return_logprobs=False)
+    turn = bundle.generate(_request("8"), **opts)
+    assert turn.text == f"<{verb}>" + prefix + body + tail
+    assert turn.stop_reason == "wire_complete"
+    assert bundle.generate_batch([_request("8")] * 2, **opts) == [turn, turn]
+
+
+@pytest.mark.parametrize("arm,tag", [("hegel_o2o", "calc"), ("standard_r1", "reason")])
+def test_syntax_only_closes_long_envelopes_at_240_tokens(arm, tag):
+    bundle = _scripted_bundle({1: f"<{tag}>", 2: "x", 3: f"</{tag}>", 4: "<abstain>{}</abstain>"},
+                              {8: [1], 1: [2], 2: [2, 3], 3: [4]})
+    opts = dict(arm=arm, protocol="closed_menu_v2", greedy=True, max_new_tokens=245, return_logprobs=False)
+    turn = bundle.generate(_request("8"), syntax_only=True, **opts)
+    assert turn.actor_ids == (1,) + (2,) * 239 + (3, 4) and turn.stop_reason == "wire_complete"
+    assert bundle.generate(_request("8"), **opts).stop_reason == "max_new_tokens"
+
+
+def test_syntax_only_preserves_invalid_bodies_and_excludes_padding_logits():
+    # The vocabulary is smaller than the output projection, as on Qwen3-4B.
+    pieces = {1: '<mem>{"op":"ADD","text":"literal </mem>', 2: ' text"}</mem><commit>',
+              3: '{"deliveries":[', 4: ']}</commit>'}
+    bundle = _scripted_bundle(pieces, {8: [1], 1: [29, 2], 2: [3], 3: [29, 4], 4: [0]})
+    bundle.tokenizer.vocab_size = 16
+    turn = bundle.generate(_request("8"), protocol="closed_menu_v2", arm="flat_memory",
+                           syntax_only=True, greedy=True, max_new_tokens=7)
+    assert turn.text == "".join(pieces.values())
+    assert turn.actor_ids == (1, 2, 3, 4, 0) and turn.stop_reason == "eos"
+    assert not _g1_model._wire_complete(turn.text, protocol="closed_menu_v2", arm="flat_memory")
+
+
+def test_raw_decoding_never_builds_or_applies_a_syntax_mask(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Raw decoding must skip the syntax grammar")
+
+    monkeypatch.setattr(_g1_model, "_SyntaxMask", forbidden)
+    bundle = _scripted_bundle({1: "prose", 2: "<abstain>{}</abstain>"}, {8: [1, 2], 1: [0]})
+    for protocol in ("legacy", "closed_menu_v2"):
+        opts = dict(arm="hegel_o2o", protocol=protocol, greedy=True)
+        turn = bundle.generate(_request("8"), **opts)
+        assert turn.text == "prose" and turn.stop_reason == "eos"
+        assert bundle.generate_batch([_request("8")] * 2, syntax_only=False, **opts) == [turn, turn]
+
+
 @pytest.mark.parametrize("arm,raw", [
     ("hegel_o2o", "<calc>rank<2</calc><abstain>{}</abstain> trailing"),
     ("hegel_o2o", "<calc>1<calc>2</calc></calc><abstain>{}</abstain>"),

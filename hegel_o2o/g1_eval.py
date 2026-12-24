@@ -47,14 +47,23 @@ class InferenceProfile:
     max_turns: int = 12
     max_new_tokens: int = 384
     protocol: str = "legacy"
+    syntax_only: bool = False
 
     def __post_init__(self):
         if (self.protocol not in PROTOCOLS or self.precision not in ("auto", "fp16", "bf16")
+                or type(self.syntax_only) is not bool or (self.syntax_only and self.protocol != "closed_menu_v2")
                 or not math.isfinite(self.temperature)
                 or self.temperature <= 0 or type(self.max_turns) is not int
                 or type(self.max_new_tokens) is not int
                 or not 1 <= self.max_new_tokens <= 384 or self.max_turns < 1):
             raise ValueError("Invalid inference profile")
+
+    def metadata(self):
+        """Keep raw profiles byte-compatible with existing summaries and shards."""
+        data = asdict(self)
+        if not self.syntax_only:
+            del data["syntax_only"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -366,6 +375,8 @@ def _neural_batch_driver(arm, profile, model, generators, trained_arms, flat_mem
                    allow_mem=arm == "flat_memory", allow_short_schema=arm in RIVAL_ARMS)
     if closed:
         options.update(protocol=profile.protocol, arm=arm)
+        if profile.syntax_only:
+            options["syntax_only"] = True
     # Older single-turn drivers have no return_logprobs keyword.
     if batched or hasattr(model, "generate_batch"):
         options["return_logprobs"] = sampled_turns is not None
@@ -708,7 +719,7 @@ def _prepare_evaluation(manifest, arms, *, profile, model, split, allow_locked_p
             trained_arms = frozenset()
     trained_arms = _TRAINABLE.intersection(policies, {"hegel_o2o", *trained_arms})
     metadata = dict(split=split.value, manifest_digest=manifest.manifest_digest(),
-                    profile=asdict(profile), trained_arms=sorted(trained_arms), adapter_sha256=None)
+                    profile=profile.metadata(), trained_arms=sorted(trained_arms), adapter_sha256=None)
     if split is Split.DEV:
         # Recreate just the generated DEV cohort for offline diagnostics. Custom
         # releases must supply the frozen manifest if this split digest differs.
@@ -846,6 +857,13 @@ def _summarize_arm(arm, rows, stream, *, protocol="legacy"):
     return metrics.summary(), paired
 
 
+def _check_output_track(header_path, metadata):
+    if header_path.exists():
+        previous = json.loads(header_path.read_text(encoding="utf-8"))
+        if previous.get("profile", {}).get("syntax_only", False) != metadata["profile"].get("syntax_only", False):
+            raise ValueError("Use separate output directories for raw and syntax-only evaluations")
+
+
 def _write_evaluation(output_dir, arms, metadata, rows_for_arm, *, distributed=False):
     """Use the same ordered, streaming reduction for local, gathered and merged traces."""
     writer = not distributed or training.rank() == 0
@@ -856,6 +874,7 @@ def _write_evaluation(output_dir, arms, metadata, rows_for_arm, *, distributed=F
         with sync():
             if writer:
                 path = Path(output_dir)
+                _check_output_track(path / "eval_summary.json", metadata)
                 tmp = files.enter_context(atomic_file(path / "raw_traces.jsonl"))
                 stream = files.enter_context(tmp.open("w", encoding="utf-8"))
         for arm in arms:
@@ -958,6 +977,7 @@ def evaluate(manifest, arm="reference", *, output_dir, profile=None, model=None,
 def _write_shard(manifest, arms, output_dir, shard_index, num_shards, **options):
     arms, metadata, parents, run = _prepare_evaluation(manifest, arms, **options)
     path = Path(output_dir) / f"shard_{shard_index}_of_{num_shards}"
+    _check_output_track(path.with_suffix(".json"), metadata)
     indices = range(shard_index, len(parents), num_shards)
     digest = hashlib.sha256()
     with atomic_file(path.with_suffix(".jsonl")) as tmp, tmp.open("wb") as stream:
@@ -1012,6 +1032,10 @@ def _read_shards(paths):
             raise ValueError("Invalid evaluation shard index or count")
         if index in shards:
             raise ValueError(f"Duplicate evaluation shard {index}")
+        # A dataclass export may spell out the raw default omitted by older writers.
+        profile = header.get("profile")
+        if isinstance(profile, dict) and profile.get("syntax_only") is False:
+            del profile["syntax_only"]
         # Type-sensitive comparison matters for the per-parent seed string.
         identity = json.dumps(header, sort_keys=True, allow_nan=False)
         if not shards:
@@ -1034,7 +1058,7 @@ def _read_shards(paths):
     if (not metadata["manifest_digest"]
             or bool(metadata["adapter_sha256"]) != bool(metadata["trained_arms"])
             or ("flat_memory" in arms and not metadata["flat_memory_bank_sha256"])
-            or asdict(InferenceProfile(**metadata["profile"])) != metadata["profile"]):
+            or InferenceProfile(**metadata["profile"]).metadata() != metadata["profile"]):
         raise ValueError("Incomplete evaluation shard metadata")
     return shards, arms, parents, metadata
 
@@ -1098,6 +1122,9 @@ def main(argv=None):
     run.add_argument("--expected-digests", type=Path, help="JSON file of pinned SHA-256 digests")
     run.add_argument("--precision", choices=("auto", "bf16", "fp16"))
     run.add_argument("--protocol", choices=PROTOCOLS)
+    run.add_argument("--syntax-only-constraint", dest="syntax_only", action="store_true",
+                     help="Apply fixed closed_menu_v2 syntax constraints to all neural arms. "
+                          "Use a separate output directory from raw evaluation.")
     run.add_argument("--temperature", type=float)
     run.add_argument("--greedy", action=argparse.BooleanOptionalAction)
     run.add_argument("--seed", type=int)
@@ -1112,6 +1139,8 @@ def main(argv=None):
         for key, value in vars(args).items():
             if key not in {"manifest_path", "manifest_digest", "output_dir", "merge_shards"}:
                 flag = "no-greedy" if key == "greedy" and not value else key.replace("_", "-")
+                if key == "syntax_only":
+                    flag = "syntax-only-constraint"
                 parser.error(f"--merge-shards cannot be used with --{flag}")
         with training.sync_errors():
             if training.rank() == 0:
@@ -1125,6 +1154,8 @@ def main(argv=None):
                         allow_locked_pilot=False, model=DEFAULT_MODEL, adapter=None, flat_memory_bank=None,
                         expected_digests=None, eval_batch_size=1, **asdict(InferenceProfile()))
         args = argparse.Namespace(**(defaults | vars(args)))
+        if args.syntax_only and args.protocol != "closed_menu_v2":
+            parser.error("--syntax-only-constraint requires --protocol closed_menu_v2")
         distributed = args.distributed or torchrun or training.world_size() > 1
         manual = args.shard_index is not None or args.num_shards is not None
         if manual and distributed:
@@ -1167,7 +1198,7 @@ def _run_cli(parser, args, distributed):
             bank = _evaluation_bank(manifest, adapter=args.adapter, path=args.flat_memory_bank,
                                     expected_sha256=stamp["flat_memory_bank_sha256"] if trained_arms else None)
         profile = InferenceProfile(args.precision, args.temperature, args.greedy, args.seed,
-                                   args.max_turns, args.max_new_tokens, args.protocol)
+                                   args.max_turns, args.max_new_tokens, args.protocol, syntax_only=args.syntax_only)
         neural = bool(set(arms) - PUBLIC_POLICIES.keys())
         expected = json.loads(args.expected_digests.read_text()) if neural and args.expected_digests else None
     with local():

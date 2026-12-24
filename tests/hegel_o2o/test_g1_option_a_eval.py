@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from hegel_o2o import _g1_training, format_wire_action, g1_diagnostics, g1_eval
+from hegel_o2o import _g1_model, _g1_training, format_wire_action, g1_diagnostics, g1_eval, g1_report
 from hegel_o2o._g1_option_a import INSTRUCTIONS
 from hegel_o2o.g1_data import _plain, build_release_manifest, save_release_manifest
 from hegel_o2o.g1_env import PublicReferenceSolver, make_episode, score_sealed_episode
@@ -96,9 +96,10 @@ def test_binding_regret_uses_optimal_continuation_even_when_submission_fails(tmp
     assert g1_diagnostics.build_report([tmp_path], verify_rebuild=True)["verification_passed"]
 
 
-def _neural_model():
+def _neural_model(*, syntax_only=False):
     def generate(messages, *, arm, protocol, frozen, **kwargs):
         assert protocol == "closed_menu_v2"
+        assert kwargs.get("syntax_only", False) is syntax_only
         assert frozen == (arm in ("base_cot", "frozen_hegel_tree"))
         tag = "reason" if arm == "base_cot" else "calc"
         return SimpleNamespace(prompt=messages[0]["content"], text=f"<{tag}>x</{tag}>" + ABSTAIN,
@@ -108,13 +109,67 @@ def _neural_model():
                            dtype=torch.float32, trainable={"p": torch.ones(1)})
 
 
-def test_linear_base_frozen_tree_and_ablations_share_exact_interfaces(tmp_path):
-    release, model = _dev(1), _neural_model()
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_cli_syntax_only_matches_neural_arms_and_preserves_raw_track(tmp_path, monkeypatch, batch_size):
+    manifest = tmp_path / "manifest.json"
+    save_release_manifest(_dev(2), manifest)
+    arms = ("frozen_hegel_tree", "base_cot", "standard_r1", "flat_memory")
+    calls = []
+
+    def generate(messages, *, arm, protocol, **options):
+        assert protocol == PROFILE.protocol
+        calls.append((arm, options.get("syntax_only")))
+        mem = '<mem>{"op":"NOOP"}</mem>' if arm == "flat_memory" else ""
+        return SimpleNamespace(prompt=messages[0]["content"], text=mem + ABSTAIN, actor_ids=(1,),
+                               stop_reason="wire_complete")
+
+    model = _neural_model()
+    model.generate = generate
+    model.generate_batch = lambda requests, **kw: [generate(messages, **kw) for messages in requests]
+    monkeypatch.setattr(_g1_model, "load_model", lambda *args, **kwargs: model)
+    monkeypatch.setitem(g1_report.BOOTSTRAP, "n_boot", 10)
+    args = ["--manifest-path", str(manifest), "--protocol", PROFILE.protocol,
+            "--eval-batch-size", str(batch_size)]
+    for arm in arms:
+        args.extend(["--arm", arm])
+    raw, constrained = tmp_path / "raw", tmp_path / "constrained"
+    for directory, flags in ((raw, []), (constrained, ["--syntax-only-constraint"])):
+        calls.clear()
+        g1_eval.main([*args, "--output-dir", str(directory), *flags])
+        assert set(calls) == {(arm, True if flags else None) for arm in arms}
+        summary = json.loads((directory / "eval_summary.json").read_text())
+        assert summary["profile"].get("syntax_only") is (True if flags else None)
+        report = g1_report.build_report({arm: directory for arm in arms})
+        assert report["same_inference_profile"] and report.get("syntax_only", False) is bool(flags)
+        assert ("syntax-only decoding" in g1_report._markdown(report)) is bool(flags)
+    with pytest.raises(ValueError, match="separate reports"):
+        g1_report.build_report({arms[0]: constrained, arms[1]: raw})
+    with pytest.raises(ValueError, match="separate output"):
+        g1_eval.main([*args, "--output-dir", str(raw), "--syntax-only-constraint"])
+    with pytest.raises(ValueError, match="separate output"):
+        g1_eval.main([*args, "--output-dir", str(constrained)])
+
+
+def test_syntax_only_requires_closed_menu_v2_and_a_boolean(tmp_path, capsys):
+    assert not g1_eval.InferenceProfile().syntax_only
+    with pytest.raises(ValueError, match="profile"):
+        g1_eval.InferenceProfile(syntax_only=True)
+    with pytest.raises(ValueError, match="profile"):
+        replace(PROFILE, syntax_only=1)
+    with pytest.raises(SystemExit):
+        g1_eval.main(["--manifest-path", "unused", "--output-dir", str(tmp_path), "--syntax-only-constraint"])
+    assert "--syntax-only-constraint requires --protocol closed_menu_v2" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("syntax_only", [False, True])
+def test_linear_base_frozen_tree_and_ablations_share_exact_interfaces(tmp_path, syntax_only):
+    release, model = _dev(1), _neural_model(syntax_only=syntax_only)
     tree = ("hegel_o2o", "frozen_hegel_tree", *g1_eval.ABLATION_ARMS)
     stamp = dict(stage="sft", manifest_digest=release.manifest_digest(),
                  adapter_sha256=_g1_training.weights_sha256(model.trainable))
     _g1_training.write_json(tmp_path / "g1_adapter.json", stamp)
-    opts = dict(model=model, adapter_path=tmp_path, output_dir=tmp_path, profile=PROFILE)
+    opts = dict(model=model, adapter_path=tmp_path, output_dir=tmp_path,
+                profile=replace(PROFILE, syntax_only=syntax_only))
     with pytest.raises(ValueError, match="protocol"):
         g1_eval.evaluate_arms(release, tree, **opts)
     stamp.update(protocol=PROFILE.protocol, shared_dataset_sha256="f" * 64)
@@ -288,22 +343,26 @@ def test_merge_rejects_downgraded_profile_before_manifest_load(tmp_path, monkeyp
         g1_eval.merge_eval_shards(tmp_path, tmp_path / "merged", manifest=manifest)
 
 
-@pytest.mark.parametrize("protocol", ["legacy", "closed_menu_v2"])
-def test_cli_merge_matches_serial_with_archived_and_versioned_profile(tmp_path, protocol):
+@pytest.mark.parametrize("protocol,syntax_only", [("legacy", False), ("closed_menu_v2", False),
+                                                  ("closed_menu_v2", True)])
+def test_cli_merge_matches_serial_with_archived_and_versioned_profile(tmp_path, protocol, syntax_only):
     manifest, shards, merged = tmp_path / "manifest.json", tmp_path / "shards", tmp_path / "merged"
     release = _dev(12)
     save_release_manifest(release, manifest)
+    flags = ["--syntax-only-constraint"] if syntax_only else []
     for i in range(2):
         g1_eval.main(["--manifest-path", str(manifest), "--output-dir", str(shards), "--protocol", protocol,
-                      "--shard-index", str(i), "--num-shards", "2"])
+                      "--shard-index", str(i), "--num-shards", "2", *flags])
         if protocol == "legacy":
             header = shards / f"shard_{i}_of_2.json"
             data = json.loads(header.read_text())
             del data["profile"]["protocol"]
+            if i == 1:
+                data["profile"]["syntax_only"] = False
             _g1_training.write_json(header, data)
     g1_eval.main(["--manifest-path", str(manifest), "--output-dir", str(merged),
                   "--merge-shards", str(shards)])
-    profile = g1_eval.InferenceProfile(protocol=protocol)
+    profile = g1_eval.InferenceProfile(protocol=protocol, syntax_only=syntax_only)
     serial = g1_eval.evaluate(release, output_dir=tmp_path, profile=profile)
     assert json.loads((merged / "eval_summary.json").read_text()) == serial
     assert _rows(merged) == _rows(tmp_path)
