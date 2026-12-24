@@ -12,6 +12,7 @@ COMMAND = [
     "-m", "gpt-6.3-astra", "-c", 'model_reasoning_effort="low"', "-",
 ]
 TOKENS = ("input_tokens", "cached_input_tokens", "output_tokens")
+SAFE_ITEM_TYPES = {"agent_message", "reasoning", "error"}
 TOOL_TYPES = {"command_execution", "file_change", "mcp_tool_call", "web_search",
               "collab_tool_call", "dynamic_tool_call"}
 MAX_PROMPT_CHARS = 3000
@@ -63,21 +64,25 @@ def parse_codex_events(stdout):
         if not isinstance(event, dict):
             error = "Malformed CLI event"
             continue
+        event_type = event.get("type")
         item = event.get("item", event)
+        kind = item.get("type") if isinstance(item, dict) else None
+        if isinstance(event_type, str) and event_type.startswith("item."):
+            if not isinstance(kind, str) or kind not in SAFE_ITEM_TYPES:
+                activity = True
         if not isinstance(item, dict):
             error = "Malformed CLI item"
             continue
-        kind = item.get("type")
         if not isinstance(kind, str):
             error = "Missing event type"
             continue
-        if kind in TOOL_TYPES or event.get("type") in TOOL_TYPES:
+        if kind in TOOL_TYPES or (isinstance(event_type, str) and event_type in TOOL_TYPES):
             activity = True
-        if kind == "agent_message" and event.get("type") in ("item.completed", "agent_message"):
+        if kind == "agent_message" and event_type in ("item.completed", "agent_message"):
             message = item.get("text", "")
-        if event.get("type") == "turn.completed":
+        if event_type == "turn.completed":
             usages.append(event.get("usage"))
-        if event.get("type") == "turn.failed":
+        if event_type == "turn.failed":
             error = "CLI turn failed"
     valid = [u for u in usages if isinstance(u, dict)
              and all(type(u.get(k)) is int and u[k] >= 0 for k in TOKENS)]

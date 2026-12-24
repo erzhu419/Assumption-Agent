@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from .benchmarks import SUBSETS, build_train_summary, load_problem
 from .cliff_tree import CliffTree
 from .evaluator import evaluate_candidate, holdout_metrics
-from .llm_client import MAX_EXPR_CHARS, MAX_PROMPT_CHARS, REPAIR, TOKENS, propose
+from .llm_client import MAX_EXPR_CHARS, MAX_PROMPT_CHARS, REPAIR, TOKENS, parse_candidates, propose
 from .prior_alignment import PriorAlignmentState, profile_train_data
 
 ARMS = ("arm0_base_pos", "arm1_raw_reflect", "arm2_bidir_cliff",
@@ -66,6 +66,12 @@ def _atomic_write(path, content):
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, path)
+    # Make the renamed checkpoint durable before any optimizer start.
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def _feedback(row):
@@ -73,9 +79,12 @@ def _feedback(row):
     return {k: row[k] for k in ("expr", "val_nmse", "cliffs", "diagnoses")}
 
 
-def _validate_turn(row):
+def _validate_turn(row, n_vars=None):
     """Cross-check cached turn totals against each actual call and trial."""
-    calls, results = row["attempts"], row["candidates"]
+    if row["status"] == "completed" and row.get("fit_status", "fitted") != "fitted":
+        raise ValueError("Inconsistent fit status on completed turn")
+    calls = row["attempts"]
+    results = row["fitted_candidates"] if row["status"] == "pending" else row["candidates"]
     if not 1 <= len(calls) <= 3 or len(results) != 3:
         raise ValueError("Invalid call or proposal count")
     for i, call in enumerate(calls, 1):
@@ -89,6 +98,14 @@ def _validate_turn(row):
     if (row["tool_activity"] or row["prompt_chars"] != len(row["prompt"])
             or any(sum(a[k] for a in calls) != row[k] for k in TOKENS)):
         raise ValueError("Inconsistent call totals")
+    if n_vars is None:
+        n_vars = row.get("n_vars") or load_problem(row["problem_id"]).n_vars
+    if row["raw_response"] != calls[-1]["raw_response"]:
+        raise ValueError("Inconsistent accepted response")
+    proposals = parse_candidates(row["raw_response"], n_vars)
+    if (row["parsed_candidates"] != proposals
+            or [r["expr"] for r in results] != [c["expr"] for c in proposals]):
+        raise ValueError("Inconsistent fitted proposals")
     if (sum(r["allocated_restarts"] for r in results) > MAX_RESTARTS_PER_TURN
             or sum(r["bfgs_restarts_used"] for r in results) != row["bfgs_restarts_used"]
             or any(r["bfgs_restarts_used"] != len(r["restart_thetas"])
@@ -178,7 +195,7 @@ def _summary(turns):
         winner = min(turn["candidates"], key=lambda r: r["val_nmse"])
         if incumbent is None or winner["val_nmse"] < incumbent["val_nmse"]:
             incumbent = winner
-        if solved is None and incumbent["test_ood_nmse"] <= 1e-4:
+        if solved is None and incumbent["test_ood_nmse"] < 1e-4:
             solved = turn["turn"]
     return {
         **{key: last[key] for key in ("problem_id", "arm", "mock", "cliff_tree", "prior_alignment")},
@@ -200,22 +217,26 @@ def run_one(problem_id, arm, out_dir, *, turns=10, mock=False, resume=False):
     if summary.exists() and not trace.exists():
         raise ValueError("Summary has no supporting trace")
     rows = [json.loads(s) for s in trace.read_text().splitlines()] if trace.exists() else []
+    if turns < len(rows):
+        raise ValueError("Requested fewer turns than the trace already contains")
     for i, row in enumerate(rows, 1):
         if (row["turn"], row["problem_id"], row["arm"], row["mock"]) != (i, problem_id, arm, mock):
             raise ValueError("Incompatible checkpoint")
         if row["status"] != "completed" and (row["status"] != "pending" or i != len(rows)):
             raise ValueError("Incomplete turn inside trace")
-    if rows and rows[-1]["status"] == "completed" and len(rows) >= turns and summary.exists():
+    if rows and rows[-1]["status"] == "completed" and len(rows) == turns and summary.exists():
         cached = json.loads(summary.read_text())
         if cached == _summary(rows):
             return cached
     problem = load_problem(problem_id)
     search = _Search(arm, problem)
     pending = rows.pop() if rows and rows[-1]["status"] == "pending" else None
-    if pending and turns <= len(rows):
-        raise ValueError("Cannot skip a pending turn")
+    if pending and "fit_status" not in pending:
+        # An accepted proposal from an older runner may already have spent restarts.
+        accepted = any(a["status"] == "accepted" for a in pending["attempts"])
+        pending["fit_status"] = "fitting" if accepted else "not_started"
     for row in rows:
-        _validate_turn(row)
+        _validate_turn(row, problem.n_vars)
         search.replay(row["candidates"])
 
     def save():
@@ -227,28 +248,43 @@ def run_one(problem_id, arm, out_dir, *, turns=10, mock=False, resume=False):
         row = pending or {
             "turn": index + 1, "problem_id": problem_id, "arm": arm, "mock": mock,
             "prompt": prompt, "prompt_chars": len(prompt), "attempts": [], "status": "pending",
+            "n_vars": problem.n_vars, "fit_status": "not_started",
         }
         pending = None
         if prompt != row["prompt"]:
             raise ValueError("Prompt changed since interrupted call")
         rows.append(row)
-        candidates, attempts = propose(prompt, problem.n_vars, index, mock=mock,
-                                       attempts=row["attempts"], checkpoint=save)
-        results = search.fit_turn(problem, candidates, index)
-        # The search has already updated from projected validation records.
+        elapsed = row.get("turn_ms", 0.0)
+        if row.get("fitted_candidates"):
+            _validate_turn(row, problem.n_vars)
+            results = row["fitted_candidates"]
+            search.replay(results)
+        elif row["fit_status"] == "not_started":
+            candidates, attempts = propose(prompt, problem.n_vars, index, mock=mock,
+                                           attempts=row["attempts"], checkpoint=save)
+            row.update(
+                fit_status="fitting", raw_response=attempts[-1]["raw_response"],
+                parsed_candidates=candidates, latency_ms=sum(a["latency_ms"] for a in attempts),
+                tool_activity=any(a["tool_activity"] for a in attempts),
+                **{k: sum(a[k] for a in attempts) for k in TOKENS},
+            )
+            save()
+            results = search.fit_turn(problem, candidates, index)
+            row.update(fit_status="fitted", fitted_candidates=results,
+                       bfgs_restarts_used=sum(r["bfgs_restarts_used"] for r in results),
+                       turn_ms=(time.perf_counter() - start) * 1000)
+            save()
+        else:
+            raise RuntimeError("Unresolved fit in ledger. Cannot safely repeat optimizer starts.")
+        # Only validation records have been observed, including on replay.
         for result in results:
             result.update(holdout_metrics(result, problem.X_test_id, problem.y_test_id,
                                           problem.X_test_ood, problem.y_test_ood))
         row.update(
-            status="completed", raw_response=attempts[-1]["raw_response"],
-            parsed_candidates=candidates, candidates=results,
-            bfgs_restarts_used=sum(r["bfgs_restarts_used"] for r in results),
+            status="completed", fit_status="fitted", candidates=row.pop("fitted_candidates"),
             cliff_tree=search.tree.snapshot() if search.tree else {},
             prior_alignment=search.prior.snapshot() if search.prior else {},
-            latency_ms=sum(a["latency_ms"] for a in attempts),
-            turn_ms=(time.perf_counter() - start) * 1000,
-            tool_activity=any(a["tool_activity"] for a in attempts),
-            **{k: sum(a[k] for a in attempts) for k in TOKENS},
+            turn_ms=elapsed + (time.perf_counter() - start) * 1000,
         )
         save()
     metrics = _summary(rows)
@@ -271,14 +307,16 @@ def run_experiment(problems, arms, out_dir, *, turns=10, workers=1, mock=False, 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--subset", choices=SUBSETS, default="canary")
-    parser.add_argument("--arms", default=",".join(ARMS))
+    parser.add_argument("--arms")
     parser.add_argument("--turns", type=int, default=10)
     parser.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--mock", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
-    arms = [a.strip() for a in args.arms.split(",")]
+    arms = ARMS[-1:] if args.subset == "misaligned" else ARMS[:5]
+    if args.arms is not None:
+        arms = [a.strip() for a in args.arms.split(",")]
     if not set(arms) <= set(ARMS) or args.turns < 1:
         parser.error("Unknown arm or nonpositive turn count")
     target = args.out_dir or Path(__file__).parent / "runs" / datetime.now().strftime("%Y%m%d_%H%M%S")

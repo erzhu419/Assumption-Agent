@@ -45,25 +45,25 @@ def _plan(candidates, risks, total_budget, first_scores, top3):
     for i in safe:
         counts[i] = total_budget // n
 
-    # Reserve the saved trials until all three first scores are available.
+    # Apply earned promotions before redistributing the remaining trials.
     promotions = 0
     if first_scores is not None:
         if len(first_scores) != n:
             raise ValueError("Expected a first-trial score per candidate")
+        cutoff = max(top3) if top3 else None
         for i in sorted(high, key=first_scores.__getitem__):
             score = first_scores[i]
-            wins = n > 1 and all(score < first_scores[j] for j in range(n) if i != j)
-            if wins or (top3 and score < max(top3)):
+            if cutoff is None:
+                qualifies = n > 1 and all(score < first_scores[j] for j in range(n) if i != j)
+            else:
+                qualifies = score < cutoff
+            if qualifies:
                 extra = min(2, total_budget - sum(counts))
                 counts[i] += extra
                 promotions += int(extra > 0)
-    # If all families were flagged, wait for actual scores before spending the
-    # reserve. Avoid assigning more than two extra trials to a promotion.
-    eligible = safe
-    if not safe and first_scores is not None:
-        eligible = [i for i in high if counts[i] == 1] or high
-    while eligible and sum(counts) < total_budget:
-        winner = min(eligible, key=lambda i: (risks[i], counts[i], i))
+    # A promotion must not exclude the lowest-risk candidate from the reserve.
+    while sum(counts) < total_budget:
+        winner = min(range(n), key=lambda i: (risks[i], counts[i], i))
         counts[winner] += 1
     return counts, len(high), promotions
 
@@ -78,6 +78,7 @@ class CliffTree:
         self.branches = {cliff: {} for cliff in CLIFFS}
         self.top3 = []
         self.cliff_tree_insertions = 0
+        self.cliff_risk_flags = 0
         self.soft_deprioritizations = 0
         self.soft_promotions = 0
         self.cliff_weakening_events = 0
@@ -150,7 +151,8 @@ class CliffTree:
 
     def allocate_restarts(self, candidates, risks, total_budget=9, first_scores=None):
         counts, high, promoted = _plan(candidates, risks, total_budget, first_scores, self.top3)
-        self.soft_deprioritizations += high
+        self.cliff_risk_flags += high
+        self.soft_deprioritizations += sum(count < 3 for count in counts)
         self.soft_promotions += promoted
         return counts
 
@@ -185,6 +187,7 @@ class CliffTree:
                          for cliff, branch in self.branches.items() if branch},
             "top3": list(self.top3),
             "cliff_tree_insertions": self.cliff_tree_insertions,
+            "cliff_risk_flags": self.cliff_risk_flags,
             "soft_deprioritizations": self.soft_deprioritizations,
             "soft_promotions": self.soft_promotions,
             "cliff_weakening_events": self.cliff_weakening_events,

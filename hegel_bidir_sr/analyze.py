@@ -11,7 +11,7 @@ from scipy.stats import wilcoxon
 from .llm_client import TOKENS
 from .runner import ARMS, _atomic_write, _summary
 
-TREE_KEYS = ("cliff_tree_insertions", "soft_deprioritizations", "soft_promotions",
+TREE_KEYS = ("cliff_tree_insertions", "cliff_risk_flags", "soft_deprioritizations", "soft_promotions",
              "cliff_weakening_events", "prior_seeded_cliffs", "validation_regressions")
 PRIOR_KEYS = ("prior_matched_candidates", "withdrawals_count", "discovery_promotions",
               "aligned_principles_initial")
@@ -19,19 +19,23 @@ PRIOR_KEYS = ("prior_matched_candidates", "withdrawals_count", "discovery_promot
 
 def _paired(runs, reference):
     diffs = []
+    log_ratios = []
     excluded = 0
     for key in sorted(runs.keys() & reference.keys()):
         if runs[key]["turns"] != reference[key]["turns"]:
             excluded += 1
             continue
         a, b = (group[key]["best"]["test_ood_nmse"] for group in (runs, reference))
+        # Subtract logs so a finite penalty divided by a tiny loss cannot overflow.
+        log_ratios.append(math.log10(a + 1e-12) - math.log10(b + 1e-12))
         diffs.append(0.0 if math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12) else a - b)
     p = None
     if len(diffs) >= 6:
         p = float(wilcoxon(diffs).pvalue) if any(diffs) else 1.0
     return dict(n=len(diffs), unequal_turns=excluded, wins=sum(d < 0 for d in diffs), ties=diffs.count(0),
                 losses=sum(d > 0 for d in diffs), wilcoxon_p=p,
-                median_ood_delta=median(diffs) if diffs else None)
+                median_ood_delta=median(diffs) if diffs else None,
+                median_log10_ood_ratio=median(log_ratios) if log_ratios else None)
 
 
 def _aggregate(runs):
@@ -39,8 +43,8 @@ def _aggregate(runs):
     ood = [r["best"]["test_ood_nmse"] for r in data]
     solved = [r["turns_to_solve"] for r in data if r["turns_to_solve"] is not None]
     return {
-        "n": len(data), "ood_solve_1e-4": mean(v <= 1e-4 for v in ood),
-        "ood_solve_1e-2": mean(v <= 1e-2 for v in ood),
+        "n": len(data), "ood_solve_1e-4": mean(v < 1e-4 for v in ood),
+        "ood_solve_1e-2": mean(v < 1e-2 for v in ood),
         "median_ood_nmse": median(ood),
         "median_id_nmse": median(r["best"]["test_id_nmse"] for r in data),
         "mean_turns_to_solve": mean(solved) if solved else None,
@@ -55,8 +59,12 @@ def _audit(runs):
     for section, keys in (("cliff_tree", TREE_KEYS), ("prior_alignment", PRIOR_KEYS)):
         for key in keys:
             counters[key] = sum(r[section].get(key, 0) for r in runs.values())
-    # Regression insertions are already in the tree insertion counter.
-    counters["activation_count"] = sum(counters[k] for k in (*TREE_KEYS[:4], *PRIOR_KEYS[:3]))
+    # Count allocation decisions once. A risk flag alone is not an action.
+    counters["activation_count"] = sum(counters[k] for k in (
+        "cliff_tree_insertions", "soft_deprioritizations", "soft_promotions",
+        "cliff_weakening_events", "prior_matched_candidates", "withdrawals_count",
+        "discovery_promotions",
+    ))
     return counters
 
 
@@ -81,14 +89,15 @@ def _markdown(report):
     def comparison(a, b, c):
         return (f"| {a} | {b} | {c['n']} | {c['unequal_turns']} | "
                 f"{c['wins']}/{c['ties']}/{c['losses']} | "
-                f"{fmt(c['median_ood_delta'])} | {fmt(c['wilcoxon_p'])} |")
+                f"{fmt(c['median_ood_delta'])} | {fmt(c['median_log10_ood_ratio'])} | "
+                f"{fmt(c['wilcoxon_p'])} |")
 
     mode = "Offline mock" if report["mock"] else "Live"
     lines = [
         "# Minimal falsification pilot", "",
         f"{mode} results. Each search selects its lowest validation NMSE.",
-        "Solve rates use the final selection. Turns to solve count the first validation "
-        "incumbent reaching OOD NMSE ≤ 1e-4 and exclude searches that never reach it.",
+        "Solve rates use final OOD NMSE strictly below each threshold. Turns to solve count "
+        "the first validation incumbent with OOD NMSE < 1e-4 and exclude unsolved searches.",
         "Restarts are per search. Total input includes cached tokens. All attempts count.", "",
         "| Arm | N | OOD Solve@1e-4 | OOD Solve@1e-2 | Median OOD NMSE | Median ID NMSE | "
         "Mean turns to solve | Mean BFGS restarts | Billed input | Cached | Output | Tool activity |",
@@ -101,18 +110,22 @@ def _markdown(report):
             f"{fmt(s['mean_turns_to_solve'])} | {fmt(s['mean_bfgs_restarts'])} | "
             f"{s['input_tokens']} | {s['cached_input_tokens']} | {s['output_tokens']} | "
             f"{s['tool_activity_count']} |")
-    header = ["| Arm | Reference | N | Excluded unequal turns | W/T/L | Median OOD difference | Wilcoxon p |",
-              "|---|---|---:|---:|---:|---:|---:|"]
+    header = ["| Arm | Reference | N | Excluded unequal turns | W/T/L | Median OOD difference | "
+              "Median log10 OOD ratio | Wilcoxon p |",
+              "|---|---|---:|---:|---:|---:|---:|---:|"]
     lines += ["", "## Paired head-to-head wins", "",
-              "Negative differences favor the first arm. Ties use relative tolerance 1e-9 "
+              "Negative differences and log10 ratios favor the first arm. Ratios add 1e-12 "
+              "to both OOD losses before division. Ties use relative tolerance 1e-9 "
               "or absolute tolerance 1e-12. Two-sided signed-rank tests require six pairs.", "",
               *header]
     for arm, rivals in report["paired"].items():
         lines.extend(comparison(arm, ref, result) for ref, result in rivals.items())
     lines += ["", "## Mechanism activation audit", "",
-              "| Arm | Insertions | Deprioritizations | Promotions | Weakenings | Prior seeds | "
+              "Risk flags count initial scores ≥ 0.65. Deprioritizations count final allocations "
+              "of fewer than three restarts.", "",
+              "| Arm | Insertions | Risk flags | Deprioritizations | Promotions | Weakenings | Prior seeds | "
               "Validation regressions | Prior matches | Withdrawals | Discoveries | Initial priors |",
-              "|---|" + "---:|" * 10]
+              "|---|" + "---:|" * 11]
     for arm, counts in report["mechanisms"].items():
         lines.append(f"| {arm} | " + " | ".join(str(counts[k]) for k in TREE_KEYS + PRIOR_KEYS) + " |")
     control = report["misaligned_control"]

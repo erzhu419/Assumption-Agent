@@ -7,13 +7,14 @@ from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from hegel_bidir_sr import analyze, benchmarks as bench, llm_client as client, runner
+from hegel_bidir_sr import analyze, benchmarks as bench, evaluator, llm_client as client, runner
 from hegel_bidir_sr.cliff_tree import CliffTree, allocate_restarts
 from hegel_bidir_sr.evaluator import (
     CLIFFS, PENALTY, compile_expression, detect_cliffs, evaluate_candidate,
@@ -28,7 +29,7 @@ SIZES = [
     (4, 400, 200, 2500, 15000), (2, 400, 200, 10000, 10000),
     (3, 400, 200, 10000, 10000), (2, 400, 200, 1442, 738),
     *[(2, 180, 60, 60, 100)] * 8,
-    (1, 112, 38, 38, 48), (1, 102, 34, 35, 43), (1, 80, 27, 27, 34), (2, 61, 20, 21, 26),
+    (1, 112, 38, 38, 48), (1, 101, 34, 34, 45), (1, 80, 27, 27, 34), (2, 60, 20, 20, 28),
 ]
 
 
@@ -56,7 +57,8 @@ def test_split_integrity_and_train_only_inputs(key, expected):
         X = np.vstack(features)
         radius = (X[:, 0] if d == 1 else np.linalg.norm(
             (X - np.median(X, axis=0)) / (X.std(axis=0) + 1e-8), axis=1))
-        assert radius[:-sizes[-1]].max() <= radius[-sizes[-1]:].min()
+        assert radius[:-sizes[-1]].max() < radius[-sizes[-1]:].min()
+        assert set(map(tuple, problem.X_test_ood)).isdisjoint(map(tuple, X[:-sizes[-1]]))
     probe = problem.X_probe
     assert probe.shape == (64, d) and np.isfinite(probe).all()
     np.testing.assert_allclose(np.ptp(probe, axis=0), 1.2 * np.ptp(problem.X_train, axis=0))
@@ -82,6 +84,19 @@ def test_subsets():
     for key, numbers in [("canary", [5]), ("cp1", [1, 2, 5, 6, 9, 12, 13, 15]),
                          ("misaligned", [2, 5, 13, 15])]:
         assert bench.SUBSETS[key] == [bench.SUBSET_FULL[i-1] for i in numbers]
+
+
+@pytest.mark.parametrize("subset", bench.SUBSETS)
+def test_cli_default_and_explicit_arms(subset, monkeypatch):
+    run = Mock(return_value=[])
+    monkeypatch.setattr(runner, "run_experiment", run)
+    args = ["--mock", "--subset", subset]
+    runner.main(args)
+    assert run.call_args.args[0] == bench.SUBSETS[subset]
+    expected = runner.ARMS[-1:] if subset == "misaligned" else runner.ARMS[:5]
+    assert tuple(run.call_args.args[1]) == expected
+    runner.main([*args, "--arms", ",".join(runner.ARMS)])
+    assert tuple(run.call_args.args[1]) == runner.ARMS
 
 
 @pytest.mark.parametrize("expr", [
@@ -197,7 +212,8 @@ def test_tree_preseeding_soft_reversal_and_strict_budget():
     risks = [risk, 0.2, 0.1]
     assert allocate_restarts(candidates, risks) == [1, 3, 5]
     counts = tree.allocate_restarts(candidates, risks, first_scores=[0.1, 1, 2])
-    assert counts == [3, 3, 3] and tree.soft_promotions == tree.soft_deprioritizations == 1
+    assert counts == [3, 3, 3] and tree.soft_promotions == tree.cliff_risk_flags == 1
+    assert tree.soft_deprioritizations == 0
     tree.record_evaluation(_row(candidates[0], 0.1))
     node = tree.branches[CLIFFS[0]]["poly_high_deg"]
     assert (node.count, node.best_val_nmse, node.worst_val_nmse) == (1, 3, 7)
@@ -208,6 +224,36 @@ def test_tree_preseeding_soft_reversal_and_strict_budget():
         for budget in range(3, 10):
             counts = allocate_restarts(candidates, risks, budget, [0.3, 0.2, 0.1])
             assert min(counts) >= 1 and sum(counts) == budget
+
+
+def test_promotions_use_strict_history_and_residual_trials_follow_risk():
+    candidates = ["x0", "x0**2", "x0**3"]
+    risks = [0.65, 0.2, 0.1]
+    assert allocate_restarts(candidates, risks, first_scores=[1, 2, 3]) == [3, 3, 3]
+    assert allocate_restarts(candidates, risks, first_scores=[1, 1, 3]) == [1, 3, 5]
+    tree = CliffTree()
+    tree.top3 = [0.1, 0.2, 0.3]
+    for score in (0.3, 0.4):
+        assert tree.allocate_restarts(candidates, risks, first_scores=[score, 2, 3]) == [1, 3, 5]
+    all_high = [0.65, 0.75, 1]
+    assert allocate_restarts(candidates, all_high) == [7, 1, 1]
+    counts = tree.allocate_restarts(candidates, all_high, first_scores=[0.25, 2, 3])
+    assert counts == [7, 1, 1]
+    snapshot = tree.snapshot()
+    assert snapshot["cliff_risk_flags"] == 5
+    assert snapshot["soft_deprioritizations"] == 4
+    assert snapshot["soft_promotions"] == 1
+
+
+@pytest.mark.parametrize("expr,expected", [
+    ("c0 + exp(x0**2)", False), ("exp(+x0**2)", False), ("exp((-x0)**2)", False),
+    ("exp(-x0) + x0**2", False), ("1/(1-x0**2)", False),
+    ("c0 * exp(-c1 * (x0 - c2)**2)", True), ("exp(-x0**2)", True),
+    ("exp(-((x0-c0)/c1)**2)", True), ("1/(c0+(x0-c1)**2)", True),
+])
+def test_localized_peak_requires_decay(expr, expected):
+    matcher = PRINCIPLES["M07_localized_bell_peak"].ast_matcher
+    assert matcher(extract_structural_signature(expr)) is expected
 
 
 def test_empirical_profiles_and_principle_matchers():
@@ -239,7 +285,7 @@ def test_withdrawal_and_discovery_are_evidence_based():
     assert {key[:3] for key in state.initial_ids} == {"M06", "M07", "M12"}
     # The two bad candidates cover three motifs. One fails by repeated cliffs,
     # the other by validation loss alone.
-    proposals = [_row("c0*sin(x0)", 2, CLIFFS[3]),
+    proposals = [_row("c0*sin(x0)", 25, CLIFFS[3]),
                  _row("c0/(1+x0)*exp(-x0**2)", 50), _row("c0+x0", 1)]
     for turn in range(2):
         state.update_after_turn(proposals, turn == 0)
@@ -251,6 +297,21 @@ def test_withdrawal_and_discovery_are_evidence_based():
     assert "FALSIFIED" in state.render_prior_summary()
     state.update_after_turn([_row("c0+x0", 0.01)], True)
     assert state.discovery_promotions == 1 and state.prior_matched_candidates == 4
+
+
+@pytest.mark.parametrize("score,cliffs,expected", [
+    (8.99, [CLIFFS[3]], "active"), (9, [CLIFFS[3]], "withdrawn"),
+    (12.5, [], "active"), (12.51, [], "withdrawn"),
+])
+def test_withdrawal_boundaries_against_unaligned_median(score, cliffs, expected):
+    x = np.linspace(0, 10, 200)
+    state = PriorAlignmentState(profile_train_data(x[:, None], x/(1+x)), misaligned=True)
+    principle = state.principles["M06_periodic_trigonometric"]
+    proposals = [_row("sin(x0)", score, *cliffs), _row("x0", 1), _row("x0**2", 19)]
+    state.update_after_turn(proposals, True)
+    assert principle["status"] == "active"
+    state.update_after_turn(proposals, False)
+    assert principle["status"] == expected
 
 
 def _events(message, tool=None):
@@ -303,8 +364,10 @@ def test_live_syntax_repair_and_inclusive_billing(monkeypatch, tmp_path):
     assert client.parse_codex_events(_events("a") + "\n" + _events("b"))["input_tokens"] == 220
 
 
-@pytest.mark.parametrize("tool", ["command_execution", "file_change", "mcp_tool_call"])
+@pytest.mark.parametrize("tool", ["command_execution", "file_change", "mcp_tool_call",
+                                  "image_generation", "web_search_call", "unknown_item"])
 def test_tool_activity_aborts_without_retry_and_stays_visible(tool, tmp_path, monkeypatch):
+    assert client.parse_codex_events(_events("{}", tool))["tool_activity"] is True
     requests = _fake_cli(monkeypatch, [_events("{}", tool)])
     for resume in (False, True):
         with pytest.raises(RuntimeError, match="Tool activity"):
@@ -315,6 +378,11 @@ def test_tool_activity_aborts_without_retry_and_stays_visible(tool, tmp_path, mo
     assert call["tool_activity"] and call["status"] == "rejected" and call["input_tokens"] == 110
     with pytest.raises(ValueError, match="Incomplete"):
         analyze.analyze(tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["agent_message", "reasoning", "error"])
+def test_safe_cli_items_do_not_flag_tools(kind):
+    assert client.parse_codex_events(_events("{}", kind))["tool_activity"] is False
 
 
 def test_bounded_failures(monkeypatch):
@@ -347,10 +415,23 @@ def test_inconsistent_ledgers_fail_closed(tmp_path):
     runner.run_one(bench.SUBSET_CANARY[0], runner.ARMS[0], tmp_path, turns=1, mock=True)
     path = next((tmp_path / "traces").glob("*.jsonl"))
     original = json.loads(path.read_text())
-    for fields in [{"input_tokens": 1}, {"bfgs_restarts_used": 10}, {"turn": 3}]:
+    for fields in [{"input_tokens": 1}, {"bfgs_restarts_used": 10}, {"turn": 3}, {"fit_status": "fitting"}]:
         path.write_text(json.dumps({**original, **fields}) + "\n")
         with pytest.raises(ValueError, match="Inconsistent"):
             analyze.analyze(tmp_path)
+    original["candidates"][0]["expr"] = "c0*x0"
+    path.write_text(json.dumps(original) + "\n")
+    with pytest.raises(ValueError, match="Inconsistent fitted proposals"):
+        analyze.analyze(tmp_path)
+    with pytest.raises(ValueError, match="Inconsistent fitted proposals"):
+        runner.run_one(bench.SUBSET_CANARY[0], runner.ARMS[0], tmp_path, turns=1, mock=True, resume=True)
+
+
+def test_resume_rejects_shorter_search(tmp_path):
+    p, arm = bench.SUBSET_CANARY[0], runner.ARMS[0]
+    runner.run_one(p, arm, tmp_path, turns=2, mock=True)
+    with pytest.raises(ValueError, match="fewer turns"):
+        runner.run_one(p, arm, tmp_path, turns=1, mock=True, resume=True)
 
 
 def test_interrupted_turn_reuses_received_proposal_and_completed_prefix(monkeypatch, tmp_path):
@@ -360,10 +441,11 @@ def test_interrupted_turn_reuses_received_proposal_and_completed_prefix(monkeypa
     path = next((out / "traces").glob("*.jsonl"))
     prefix = path.read_bytes()
     with monkeypatch.context() as m:
-        def crash(*args, **kwargs):
+        def crash_after_acceptance(*args, **kwargs):
+            client.propose(*args, **kwargs)
             raise InterruptedError
 
-        m.setattr(runner, "evaluate_candidate", crash)
+        m.setattr(runner, "propose", crash_after_acceptance)
         with pytest.raises(InterruptedError):
             runner.run_one(p, arm, out, turns=2, mock=True, resume=True)
     assert _read(path)[1]["status"] == "pending"
@@ -382,6 +464,58 @@ def test_interrupted_turn_reuses_received_proposal_and_completed_prefix(monkeypa
         runner.run_one(p, arm, out, turns=4, resume=True)
     with pytest.raises(FileExistsError):
         runner.run_one(p, arm, out, turns=4, mock=True)
+
+
+@pytest.mark.parametrize("arm", runner.ARMS)
+def test_interrupted_holdout_reuses_fits_without_extra_optimizer_calls(arm, monkeypatch, tmp_path):
+    p = bench.SUBSET_CANARY[0]
+    reference = runner.run_one(p, arm, tmp_path / "reference", turns=1, mock=True)
+    # Wrap the scipy.optimize.minimize binding used by the evaluator, keeping real fits.
+    optimizer = Mock(wraps=evaluator.minimize)
+    monkeypatch.setattr(evaluator, "minimize", optimizer)
+    with monkeypatch.context() as m:
+        m.setattr(runner, "holdout_metrics", Mock(side_effect=InterruptedError))
+        with pytest.raises(InterruptedError):
+            runner.run_one(p, arm, tmp_path, turns=1, mock=True)
+    path = next((tmp_path / "traces").glob("*.jsonl"))
+    pending, = _read(path)
+    assert pending["status"] == "pending" and pending["fit_status"] == "fitted"
+    assert optimizer.call_count == pending["bfgs_restarts_used"] == 9
+    assert len(pending["fitted_candidates"]) == 3
+    monkeypatch.setattr(client, "_request", lambda *args: pytest.fail("Duplicate request"))
+    resumed = runner.run_one(p, arm, tmp_path, turns=1, mock=True, resume=True)
+    completed, = _read(path)
+    assert optimizer.call_count == resumed["bfgs_restarts_used"] == completed["bfgs_restarts_used"] == 9
+    for saved, result in zip(pending["fitted_candidates"], completed["candidates"], strict=True):
+        assert saved == {k: result[k] for k in saved}
+    for key in ("cliff_tree", "prior_alignment", "call_count"):
+        assert resumed[key] == reference[key]
+
+
+def test_interrupted_optimizer_fails_closed(monkeypatch, tmp_path):
+    p, arm = bench.SUBSET_CANARY[0], runner.ARMS[4]
+    minimize = evaluator.minimize
+
+    def interrupt(*args, **kwargs):
+        minimize(*args, **kwargs)
+        raise InterruptedError
+
+    optimizer = Mock(side_effect=interrupt)
+    monkeypatch.setattr(evaluator, "minimize", optimizer)
+    with pytest.raises(InterruptedError):
+        runner.run_one(p, arm, tmp_path, turns=1, mock=True)
+    path = next((tmp_path / "traces").glob("*.jsonl"))
+    pending, = _read(path)
+    assert pending["fit_status"] == "fitting" and "fitted_candidates" not in pending
+    with pytest.raises(RuntimeError, match="Unresolved fit"):
+        runner.run_one(p, arm, tmp_path, turns=1, mock=True, resume=True)
+    assert _read(path) == [pending]
+    # A legacy accepted proposal cannot prove that fitting never started.
+    del pending["fit_status"]
+    path.write_text(json.dumps(pending) + "\n")
+    with pytest.raises(RuntimeError, match="Unresolved fit"):
+        runner.run_one(p, arm, tmp_path, turns=1, mock=True, resume=True)
+    assert optimizer.call_count == 1
 
 
 def test_holdout_perturbation_never_changes_search(tmp_path, monkeypatch):
@@ -456,13 +590,20 @@ def test_two_problems_all_arms_mock_end_to_end(tmp_path, monkeypatch):
     assert before == [p.stat().st_mtime_ns for p in paths]
     analyze.main(["--run-dir", str(tmp_path)])
     report = json.loads((tmp_path / "summary_metrics.json").read_text())
-    assert "Mechanism activation audit" in (tmp_path / "summary_report.md").read_text()
+    markdown = (tmp_path / "summary_report.md").read_text()
+    assert "Mechanism activation audit" in markdown and "Risk flags | Deprioritizations" in markdown
+    assert "Median log10 OOD ratio" in markdown
     assert set(report["arms"]) == set(runner.ARMS)
     counts = report["mechanisms"][runner.ARMS[4]]
-    for metric in (*analyze.TREE_KEYS[:5], "prior_matched_candidates", "withdrawals_count"):
+    for metric in (*analyze.TREE_KEYS[:6], "prior_matched_candidates", "withdrawals_count"):
         assert counts[metric] > 0
+    screened = [r for path in paths for row in _read(path) if row["arm"] == runner.ARMS[4]
+                for r in row["candidates"]]
+    assert counts["cliff_risk_flags"] == sum(r["cliff_risk"] >= 0.65 for r in screened)
+    assert counts["soft_deprioritizations"] == sum(r["allocated_restarts"] < 3 for r in screened)
     assert report["activation_count"] > 0 and report["misaligned_control"]["withdrawal_rate"] > 0
-    assert report["paired"][runner.ARMS[4]][runner.ARMS[0]]["n"] == 2
+    pair = report["paired"][runner.ARMS[4]][runner.ARMS[0]]
+    assert pair["n"] == 2 and np.isfinite(pair["median_log10_ood_ratio"])
     assert report["arms"][runner.ARMS[0]]["mean_bfgs_restarts"] == 45
     with pytest.raises(ValueError):
         runner.run_experiment(problems, runner.ARMS, tmp_path, workers=4)
@@ -476,6 +617,26 @@ def test_paired_statistics_and_unequal_turn_exclusion():
     b[6]["turns"] = 9
     result = analyze._paired(a, b)
     assert result["n"] == result["wins"] == 6 and result["unequal_turns"] == 1
+    expected = np.median([np.log10((i + 1e-12) / (i + 1 + 1e-12)) for i in range(6)])
+    assert result["median_log10_ood_ratio"] == pytest.approx(expected)
+    assert analyze._paired(b, a)["median_log10_ood_ratio"] == pytest.approx(-expected)
+    assert analyze._paired(a, {})["median_log10_ood_ratio"] is None
+    assert analyze._paired(group([PENALTY]), group([0]))["median_log10_ood_ratio"] == 312
     assert 0 < result["wilcoxon_p"] < 0.05
     assert analyze._paired(a, a)["wilcoxon_p"] == 1.0
     assert analyze._paired(group([1]), group([2]))["wilcoxon_p"] is None
+
+
+def test_solve_thresholds_are_strict(tmp_path):
+    runner.run_one(bench.SUBSET_CANARY[0], runner.ARMS[0], tmp_path, turns=2, mock=True)
+    rows = _read(next((tmp_path / "traces").glob("*.jsonl")))
+    for turn, loss in zip(rows, [1e-4, 1e-2], strict=True):
+        for result in turn["candidates"]:
+            result.update(val_nmse=1 / turn["turn"], test_ood_nmse=loss)
+    first = runner._summary(rows[:1])
+    second = runner._summary(rows)
+    assert first["turns_to_solve"] is second["turns_to_solve"] is None
+    rates = analyze._aggregate({"first": first, "second": second})
+    assert rates["ood_solve_1e-4"] == 0 and rates["ood_solve_1e-2"] == 0.5
+    rows[1]["candidates"][0]["test_ood_nmse"] = 0.99e-4
+    assert runner._summary(rows)["turns_to_solve"] == 2

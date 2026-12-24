@@ -54,7 +54,7 @@ PRINCIPLES = {p.id: p for p in (
                lambda s: s["has_trig"]),
     _principle("M07_localized_bell_peak", "Localize variation around a center.",
                "c_i*exp(-c_j*(x_i-c_k)**2)", _REGIME, "exp_form", "Verify both tails.",
-               lambda s: s["has_exp"] and s["has_even_power"]),
+               lambda s: s["has_localized_peak"]),
     _principle("M08_power_law_allometric", "Scale by a constant exponent.",
                "c_i*abs(x_i)**c_j", _BOUNDARY, "poly_high_deg", "Reduce the exponent.",
                lambda s: s["has_power"] or s["has_sqrt"]),
@@ -299,12 +299,13 @@ class PriorAlignmentState:
                 state["turns_without_gain"] = 0
                 continue
             state["turns_without_gain"] += 1
-            if state["turns_without_gain"] < 2:
+            if state["turns_without_gain"] < 2 or not aligned:
                 continue
             baseline = np.median(other) if other else self.best
-            if aligned and np.median(aligned) > 1.25 * baseline:
+            aligned_median = np.median(aligned)
+            if aligned_median > 1.25 * baseline:
                 reason = "Median validation error exceeded the reference by over 25%."
-            elif state["cliff_hits"] >= 2:
+            elif state["cliff_hits"] >= 2 and aligned_median >= 0.9 * baseline:
                 reason = "At least two cliffs without sustained validation gain."
             else:
                 continue

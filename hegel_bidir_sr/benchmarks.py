@@ -95,9 +95,13 @@ def _extrapolation(rows, retained_fraction, rng):
         distance = X[:, 0]
     else:
         distance = np.linalg.norm((X - np.median(X, axis=0)) / (X.std(axis=0) + 1e-8), axis=1)
-    # Stable ties preserve source order. Round cumulative split boundaries down.
+    # Use the nearest gap to the target row count, keeping equal radii together.
     ordered = np.argsort(distance, kind="stable")
-    n = int(retained_fraction * len(rows))
+    boundaries = np.flatnonzero(np.diff(distance[ordered]) > 0) + 1
+    if boundaries.size == 0:
+        raise ValueError("Extrapolation requires at least two distinct distances")
+    target = int(retained_fraction * len(rows))
+    n = boundaries[np.argmin(np.abs(boundaries - target))]
     shuffled = rng.permutation(ordered[:n])
     a, b = int(0.6 * n), int(0.8 * n)
     return X, y, (shuffled[:a], shuffled[a:b], shuffled[b:], ordered[n:])

@@ -39,6 +39,31 @@ def _literal(node):
     return None
 
 
+def _peak_term(node):
+    """Return (explicit sign, contains a variable square) for a scale or scaled square.
+
+    Free coefficients have positive nominal sign before fitting. A minus inside
+    the base of a square does not make the square negative.
+    """
+    if isinstance(node, ast.Name):
+        return int(node.id.startswith("c")), False
+    if isinstance(node, ast.Constant):
+        return int(node.value > 0), False
+    if isinstance(node, ast.UnaryOp):
+        sign, square = _peak_term(node.operand)
+        return (-sign if isinstance(node.op, ast.USub) else sign), square
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.Pow) and _literal(node.right) == 2:
+            return 1, any(isinstance(t, ast.Name) and t.id.startswith("x")
+                          for t in ast.walk(node.left))
+        if isinstance(node.op, (ast.Mult, ast.Div)):
+            left, left_square = _peak_term(node.left)
+            right, right_square = _peak_term(node.right)
+            if not right_square or (isinstance(node.op, ast.Mult) and not left_square):
+                return left * right, left_square or right_square
+    return 0, False
+
+
 def _guard(value):
     # Propagate invalid intermediates even through expressions such as 1 / exp(x).
     return np.where(np.isfinite(value), value, np.nan)
@@ -83,7 +108,7 @@ class _Expression:
         self._ops = set()
         self.signature = sig = dict.fromkeys((
             "has_cross_term", "has_reciprocal", "has_even_power",
-            "has_odd_power", "has_fractional_power",
+            "has_odd_power", "has_fractional_power", "has_localized_peak",
         ), False)
         sig["max_poly_degree"] = 0
         self.forward, variables, _ = self._visit(tree.body)
@@ -133,6 +158,8 @@ class _Expression:
             self._ops.add(name)
             fn = _FUNCTIONS[name]
             child, deps, _ = self._visit(node.args[0])
+            if name == "exp":
+                sig["has_localized_peak"] |= _peak_term(node.args[0]) == (-1, True)
             if name in {"sin", "cos"}:
                 # Recognize an explicit frequency multiplying a single coordinate.
                 for term in ast.walk(node.args[0]):
@@ -157,6 +184,10 @@ class _Expression:
                 degree = da + db
             elif op == "/":
                 sig["has_reciprocal"] |= not a and bool(b)
+                denominator = node.right
+                if not a and isinstance(denominator, ast.BinOp) and isinstance(denominator.op, ast.Add):
+                    terms = {_peak_term(denominator.left), _peak_term(denominator.right)}
+                    sig["has_localized_peak"] |= terms == {(1, False), (1, True)}
             elif op == "**" and a:
                 power = _literal(node.right)
                 if power is None or not power.is_integer():
