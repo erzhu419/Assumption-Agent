@@ -12,6 +12,7 @@ import runpy
 import signal
 import socket
 from stat import S_IMODE
+import sys
 import time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -277,13 +278,18 @@ def csv_parts(knots):
     return [part.to_csv(index=False) for part in (frame.iloc[:176], frame.iloc[176:])]
 
 
-def http_response(sender, request, body, content_type="application/json", *, truncated=False, gzip=False):
+def http_response(sender, request, body, content_type="application/json", *,
+                  truncated=False, gzip=False, chunk_end=None):
     """Send literal HTTP through http.client, urllib3, Requests and the SDK parser."""
     head = f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nConnection: close\r\n"
     if gzip:
         head += "Content-Encoding: gzip\r\n"
         body = zlib.compress(body, wbits=31)
-    head += f"Content-Length: {len(body)}\r\n\r\n"
+    if chunk_end is None:
+        head += f"Content-Length: {len(body)}\r\n\r\n"
+    else:
+        head += f"Transfer-Encoding: chunked\r\n\r\n{len(body):x}\r\n"
+        body += chunk_end
     stream = BytesIO(head.encode() + (body[:-2] if truncated else body))
     parser = HTTPResponse(SimpleNamespace(makefile=lambda _: stream), method=request.method)
     parser.begin()
@@ -320,6 +326,7 @@ class LocalProvider:
         self.active, self.experiments = [], []
         self.postflight_activity = None
         self.cut = self.timeout = None
+        self.chunk_end = [None, None]
         self.gzip = self.lose_handle = self.omit_start = False
         self.adapters = []
 
@@ -382,7 +389,7 @@ class LocalProvider:
             self.now += self.wall[q]
             mime = f"--B2\r\nContent-Type: text/csv\r\n\r\n{self.parts[q]}\r\n--B2--\r\n".encode()
             response = http_response(sender, request, mime, "multipart/mixed; boundary=B2",
-                                     truncated=self.cut == q, gzip=self.gzip)
+                                     truncated=self.cut == q, gzip=self.gzip, chunk_end=self.chunk_end[q])
             if self.cut == q:
                 self.cut_raw = response.raw
             return response
@@ -591,7 +598,30 @@ def test_negative_sweep_failure_keeps_both_envelopes(case):
         assert (case.out / f"raw_sdk_response_req{q}.csv").read_bytes() == text.encode()
 
 
-@pytest.mark.parametrize("fault", ["surplus", "echo", "fraction", "truncated_rows", "duplicate_column"])
+@pytest.mark.parametrize("short", [False, True])
+def test_stock_sensor_exact_in_live_and_quarantined_frames(case, short):
+    sensor = "-0.014856100082397461"
+    for q, text in enumerate(case.parts):
+        lines = text.splitlines()
+        column = lines[0].split(",").index("current_led_2_ir")
+        row = lines[18].split(",")
+        row[column] = sensor
+        lines[18] = ",".join(row)
+        if short and q == 1:
+            lines.pop()
+        case.parts[q] = "\n".join(lines) + "\n"
+    result = sealed(case, passed=not short)
+    for q, req in enumerate(result.private["requests"]):
+        if short and q == 1:
+            part, = read(case.out / req["raw_filename"])["csv_parts"]
+            assert part["raw_csv_utf8"] == case.parts[q]
+            column = part["columns"].index("current_led_2_ir")
+            assert part["typed_rows"][17][column]["value"] == float(sensor)
+        else:
+            assert req["rows"][17]["current_led_2_ir"] == float(sensor)
+
+
+@pytest.mark.parametrize("fault", ["surplus", "echo", "fraction", "lossy_sensor", "truncated_rows", "duplicate_column"])
 def test_malformed_first_envelope_cannot_release_second(case, fault):
     lines = case.parts[0].splitlines()
     names, row = lines[0].split(","), lines[1].split(",")
@@ -604,6 +634,8 @@ def test_malformed_first_envelope_cannot_release_second(case, fault):
         second = lines[2].split(",")
         second[names.index("counter")] = "1.00000000000000000001"
         lines[2] = ",".join(second)
+    elif fault == "lossy_sensor":
+        row[names.index("current_led_2_ir")] = "-0.0148561000823974611"
     elif fault == "truncated_rows":
         lines.pop()
     else:
@@ -652,6 +684,26 @@ def test_short_fixed_length_quarantines_decoded_tail(case, q, gzip):
 
 
 @pytest.mark.parametrize("q", [0, 1])
+@pytest.mark.parametrize("ending", [b"\r\n0\r\n\r\n", b"\r\n", b"\r", b"", b"XX"])
+def test_chunk_data_survives_delimiter_failure(case, q, ending):
+    case.chunk_end[q] = ending
+    if ending == b"XX":
+        # A malformed delimiter after a single small read leaves no prior captured prefix.
+        case.parts[q] = "counter\n0\n"
+    complete = ending == b"\r\n0\r\n\r\n"
+    result = sealed(case, passed=complete, submissions=2 if complete else q + 1)
+    req = result.private["requests"][q]
+    assert req["csv_roundtrip_verified"] is complete
+    raw = (case.out / req["raw_filename"]).read_bytes()
+    if not complete:
+        assert "IncompleteHttpResponseDefect" in req["schema"]["envelope_defects"]
+        assert not req["rows"]
+        part, = json.loads(raw)["csv_parts"]
+        raw = part["raw_csv_utf8"].encode()
+    assert raw == case.parts[q].encode()
+
+
+@pytest.mark.parametrize("q", [0, 1])
 def test_real_posix_watchdog_interrupts_each_request(case, q):
     case.timeout = q
     result = sealed(case, submissions=q + 1)
@@ -669,6 +721,41 @@ def test_request_cap_is_strict_even_with_skew(case, q):
     assert case.calls.count("stop") == 1 and not result.public["passed"]
 
 
+@pytest.mark.parametrize("q,pause", [(0, 0), (0, 3), (0, 22), (1, 24)])
+def test_suspended_request_charged_to_wall_and_repriced(case, monkeypatch, q, pause):
+    case.boot = 5.
+    utc = case.utc_now
+    monkeypatch.setattr(case, "utc_now", lambda: utc() + timedelta(seconds=pause if len(case.wires) > q else 0))
+    result = sealed(case, passed=not pause, submissions=1 if pause and not q else 2)
+    req = result.private["requests"][q]
+    timing = result.private["timing"]["requests"][q]
+    assert timing["wall_s"] == case.wall[q] + pause and timing["host_s"] == 0.
+    assert (req["sweep"] is None) == (timing["wall_s"] >= 54.)
+    assert case.calls.count("stop") == 1
+
+
+@pytest.mark.parametrize("before,after", [(0., 1.001), (.75, .375)])
+def test_suspension_during_evaluation_debits_host_budget(case, monkeypatch, before, after):
+    evaluate, utc = live.evaluate_sweep, case.utc_now
+
+    def gate_clock():
+        # UTC can advance before dispatch, then lose its lead over the course of the request.
+        sending = not case.wires and getattr(case.adapter, "_before_submit_invoke", None)
+        return utc() + timedelta(seconds=before if sending else 0.)
+
+    def delayed(*args, **kwargs):
+        monkeypatch.setattr(case, "utc_now", lambda: utc() + timedelta(seconds=after))
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(case, "utc_now", gate_clock)
+    monkeypatch.setattr(live, "evaluate_sweep", delayed)
+    result = sealed(case, submissions=1)
+    timing, = result.private["timing"]["requests"]
+    assert timing["wall_s"] == case.wall[0] and timing["host_s"] == after
+    assert "continuation" not in result.private["requests"][0]
+    assert case.calls.count("stop") == 1
+
+
 def test_preopen_refuses_before_intent_at_5647_ms(case):
     case.preopen = 5.647
     with pytest.raises(REFUSAL):
@@ -681,6 +768,23 @@ def test_preopen_uses_unrounded_boundary(case):
     case.preopen = 5.6469
     result = sealed(case, passed=True)
     assert result.private["timing"]["preopen_s"] == pytest.approx(5.6469)
+
+
+def test_preopen_boot_and_close_charge_utc_pauses(case, monkeypatch):
+    utc = case.utc_now
+
+    def paused():
+        extra = .25 if (case.root / "transition-0.json").exists() else 0.
+        if case.active or "stop" in case.calls:
+            extra += 2.125
+        if "stop" in case.calls:
+            extra += 1.
+        return utc() + timedelta(seconds=extra)
+
+    monkeypatch.setattr(case, "utc_now", paused)
+    result = sealed(case, passed=True)
+    timing = result.private["timing"]
+    assert (timing["preopen_s"], timing["boot_s"], result.private["actual_close_s"]) == (5.25, 27.125, 1.75)
 
 
 def test_increased_overhead_alone_exhausts_second_request_budget(case, knots):
@@ -982,6 +1086,21 @@ def test_live_adapter_login_credential_precedence_and_sigint(monkeypatch):
         live.LiveB2ChamberAdapter()
 
 
+def test_live_adapter_steers_from_suspend_inclusive_clock(monkeypatch):
+    boot = [1000.]
+    monkeypatch.setattr(live, "time", SimpleNamespace(CLOCK_BOOTTIME=7, monotonic=lambda: 100.,
+                                                     clock_gettime=lambda clock: boot[0] if clock == 7 else None))
+    monkeypatch.setattr(lab, "login", lambda **kwargs: SimpleNamespace())
+    adapter = live.LiveB2ChamberAdapter()
+    assert adapter._mono_origin == 1000.
+    boot[0] += 60.
+    assert adapter.utc_now() == adapter._utc_origin + timedelta(seconds=60.)
+    for invalid in (1059., float("inf")):
+        boot[0] = invalid
+        with pytest.raises(ValueError):
+            adapter.clock()
+
+
 def test_live_adapter_utc_now_resists_backward_ntp_and_detects_host_suspend(monkeypatch):
     base = datetime(2026, 12, 24, 7, 0, 0, tzinfo=UTC)
     wall = [base + timedelta(seconds=3.)]
@@ -1026,4 +1145,25 @@ def test_alarm_after_complete_opening_200_preserves_identity_for_recovery(case, 
     result = sealed(case, passed=False, reconciled=True, submissions=0)
     assert result.private["opening_identity"]["session_id"] == SID
     assert result.private["cleanup_session_id"] == SID
+    assert case.calls.count("stop") == 1
+
+
+@pytest.mark.parametrize("boundary", ["call", "return"])
+def test_alarm_at_opening_identity_projection_recovers_once(case, boundary):
+    previous = sys.gettrace()
+
+    def interrupt(frame, event, arg):
+        if (event == boundary and frame.f_code.co_filename == live.__file__
+                and frame.f_code.co_name == "project" and frame.f_back.f_code.co_name == "booking"):
+            sys.settrace(None)
+            os.kill(os.getpid(), signal.SIGALRM)
+        return interrupt
+
+    sys.settrace(interrupt)
+    try:
+        result = sealed(case, submissions=0)
+    finally:
+        sys.settrace(previous)
+    assert result.private["interruption"]["diagnostic"]["error_class"] == "TimeoutError"
+    assert result.private["opening_identity"]["session_id"] == result.private["cleanup_session_id"] == SID
     assert case.calls.count("stop") == 1

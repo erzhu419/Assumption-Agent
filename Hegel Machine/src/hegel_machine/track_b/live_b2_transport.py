@@ -388,8 +388,63 @@ class B2AuthorityJournal:
             raise
 
 
+def _elapsed_clock():
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
+
+
+def _chunk_observer(reader, restore):
+    """Keep the last identity payload until B1 accepts its HTTP data delimiter."""
+    source = pending = None
+    offset = 0
+
+    def observe(response, *, transport_complete=None, raw_bytes=None):
+        nonlocal source
+        raw = getattr(response, "raw", None)
+        if (source is None and transport_complete is None and response.status_code == 200
+                and getattr(raw, "chunked", False) and not b1._content_codings(raw)
+                and not b1._invalid_stream_origin(response, cache_only=True)):
+            source = response
+            parser = raw._fp
+            safe_read = parser._safe_read
+
+            def read(amt):
+                nonlocal offset, pending
+                data = safe_read(amt)
+                if pending is not None:
+                    if amt == 2 and data == b"\r\n":
+                        offset += len(pending)
+                        pending = None
+                elif amt == raw.chunk_left:
+                    pending = data[:max(0, b1._JSON_CAPTURE_LIMIT - offset)]
+                else:
+                    offset += len(data)
+                return data
+
+            # Register restoration before the assignment, also covering an alarm during installation.
+            if "_safe_read" in vars(parser):
+                restore.callback(setattr, parser, "_safe_read", safe_read)
+            else:
+                restore.callback(vars(parser).pop, "_safe_read", None)
+            parser._safe_read = read
+        elif transport_complete is False and response is source and pending:
+            retained = raw_bytes or b""
+            if len(retained) == offset:
+                raw_bytes = retained + pending
+        reader.observe_response(response, transport_complete=transport_complete, raw_bytes=raw_bytes)
+
+    return observe
+
+
 class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
     """The shared call() owns SIGALRM, HTTP framing, redirects and the cleanup watchdog."""
+
+    def clock(self):
+        now = _elapsed_clock()
+        require(finite(now) and now >= getattr(self, "_last_clock", now), "invalid B2 clock")
+        self._last_clock = now
+        return now
 
     def utc_now(self):
         origin = getattr(self, "_utc_origin", None)
@@ -398,7 +453,9 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
         if origin is None or mono is None:
             return wall
         # Never reverse on WSL2 backward NTP steps, while still observing genuine forward time after host sleep.
-        steered = origin + timedelta(seconds=time.monotonic() - mono)
+        # A manually supplied origin without a clock sample uses the original monotonic domain.
+        now = self.clock() if hasattr(self, "_last_clock") else time.monotonic()
+        steered = origin + timedelta(seconds=now - mono)
         current = max(steered, wall, getattr(self, "_last_utc", steered))
         self._last_utc = current
         return current
@@ -408,7 +465,7 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
 
         self._opened = self._cleanup_attempted = False
         self._submitted = 0
-        self._mono_origin, self._utc_origin = time.monotonic(), datetime.now(UTC)
+        self._mono_origin, self._utc_origin = self.clock(), datetime.now(UTC)
         self._last_utc = self._utc_origin
         env = os.getenv("CAUSALCHAMBER_USER") or os.getenv("CAUSALCHAMBER_PASSWORD")
         path = None if env else str(Path("~/.config/causalchamber/credentials.ini").expanduser())
@@ -430,7 +487,7 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
         self._opening_receipt_state = self._last_opening_received = self._opening_clock_error = None
         api = self._lab._API
         original = api.make_request
-        requested = pending = capture_started = False
+        requested = pending = projected = conflict = False
         reply = stream = buffered = None
 
         def on_pending(value):
@@ -438,12 +495,14 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
             pending = value
 
         def observe(response, local=None, may_have_relative=False, *, capture=None):
-            nonlocal reply, stream, buffered
+            nonlocal reply, stream, buffered, conflict
             # An unread success or interim status cannot prove a failed booking.
             self._last_opening_identity = {"session_id": None}
             if response is None:
                 return
-            require(reply is None or reply is response, "multiple booking replies")
+            if reply is not None and reply is not response:
+                conflict = True
+                raise ValueError("multiple booking replies")
             reply = response
             if capture is not None:
                 stream = capture
@@ -455,7 +514,7 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
                 b1._stamp_receipt(self, "opening")
 
         def local_body(response):
-            if response is None or response is not reply:
+            if conflict or response is None or response is not reply:
                 return None
             if stream is not None and (
                     not stream.delivered or stream.read_error
@@ -473,14 +532,16 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
             self._last_opening_identity = identity
 
         def booking(method, path, *args, **kwargs):
-            nonlocal requested, capture_started
+            nonlocal requested, projected, conflict
             require(not requested and (method, path) == ("POST", "sessions"), "unexpected B2 booking call")
             requested = True
             response = original(method, path, *args, **kwargs)
             # Preserve the handle for cleanup even if the SDK accepts an invalid body.
             self._last_opening_identity = {"session_id": None}
-            capture_started = True
-            if response is not reply or response.status_code != 200:
+            if response is not reply:
+                conflict = True
+                return response
+            if response.status_code != 200:
                 return response
             local = local_body(response)
             if local is None:
@@ -488,6 +549,7 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
             try:
                 body = b1._decode_opening_json(*local)
                 project(body)
+                projected = True
                 response.json = lambda **kwargs: body
             except (KeyError, TypeError, ValueError, LookupError):
                 pass
@@ -501,7 +563,7 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
         finally:
             api.make_request = original
             try:
-                if (pending or reply is not None) and not capture_started:
+                if (pending or reply is not None) and not projected:
                     # Recover completed local bytes after watchdog disarm without extra I/O.
                     self._last_opening_identity = {"session_id": None}
                     with suppress(Exception):
@@ -523,10 +585,11 @@ class LiveB2ChamberAdapter(b1.LiveB1ChamberAdapter):
                 and digest(batch.instructions) == B2_REQUEST_WIRE_SHA256S[request_index],
                 "invalid B2 submission")
         self._submitted += 1
-        with _sdk_csv_evidence() as reader:
+        with _sdk_csv_evidence() as reader, ExitStack() as restore:
             self._last_csv_reader = reader
-            return self.call(batch.submit, on_response=reader.capture_response, on_observe=reader.observe_response,
-                             before_invoke=self._before_submit_invoke)
+            with _roundtrip_pandas_csv():
+                return self.call(batch.submit, on_response=reader.capture_response,
+                                 on_observe=_chunk_observer(reader, restore), before_invoke=self._before_submit_invoke)
 
 
 def _numeric_rows(q, frame, text):
@@ -557,9 +620,7 @@ def _numeric_rows(q, frame, text):
             else:
                 exact = float(dec)
                 require(finite(exact), "nonfinite B2 CSV cell")
-                matches = (dec == Decimal(str(value)) if _PANDAS_MAJOR >= 3
-                           else (value == exact or math.isclose(value, exact, rel_tol=0., abs_tol=math.ulp(exact))))
-                require(matches, "lossy B2 CSV cell")
+                require(dec == Decimal(str(value)), "lossy B2 CSV cell")
                 if not exact:
                     require(dec.is_signed() == Decimal(saved).is_signed() == (math.copysign(1., value) < 0),
                             "changed CSV zero sign")
@@ -597,9 +658,10 @@ def _capture(fd, req, response, reader):
         raw, valid = text.encode(), True
     except (Exception, KeyboardInterrupt) as exc:
         req["capture_error"] = b1._error_class(exc)
-        payload = b1.seal_and_convert_b1_response(
-            response, csv_parts=reader.parts, envelope_complete=reader.envelope_complete is True,
-            envelope_defects=reader.envelope_defects, quarantine_only=True)
+        with _roundtrip_pandas_csv():
+            payload = b1.seal_and_convert_b1_response(
+                response, csv_parts=reader.parts, envelope_complete=reader.envelope_complete is True,
+                envelope_defects=reader.envelope_defects, quarantine_only=True)
         raw, schema = payload["raw_bytes"], payload["schema"]
         rows, valid = payload["rows"] if req["response_received"] else [], False
     name = _raw_name(q, valid)
@@ -620,7 +682,8 @@ def _verify_raw(fd, req):
         require(req["response_received"] is True and canonical(schema) == canonical(req["schema"])
                 and canonical(rows) == canonical(req["rows"]), "changed B2 CSV or frame")
     else:
-        b1._verify_quarantine(raw, req)
+        with _roundtrip_pandas_csv():
+            b1._verify_quarantine(raw, req)
 
 
 def _prior(prior):
@@ -853,6 +916,46 @@ def _billing(record):
     return audit
 
 
+def _span(m0, m1, u0=None, u1=None):
+    """Use the longer elapsed interval without subtracting any cross-host skew."""
+    elapsed = m1 - m0
+    if u0 is not None and u1 is not None:
+        elapsed = max(elapsed, (_utc(u1) - _utc(u0)).total_seconds())
+    return elapsed
+
+
+def _preopen_span(record, now, stamp):
+    # The first UTC observation is at preflight. Keep the login work before it.
+    checked = record["t_preflight"]
+    return checked - record["t_start"] + _span(checked, now, record["preflight_utc"], stamp)
+
+
+def _request_wall(req):
+    return _span(req["t_send"], req["t_recv"], req.get("t_send_utc"), req.get("t_recv_utc"))
+
+
+def _session_usage(record, q, now, until_utc=None):
+    """Charge each completed request once and preserve host time even with sampling jitter."""
+    opened, origin = record["t_open"], record["t_open_utc"]
+    mono, utc = opened, origin
+    wall = host = 0.
+    for req in record["requests"][:q]:
+        host += _span(mono, req["t_send"], utc, req["t_send_utc"])
+        wall += _request_wall(req)
+        mono, utc = req["t_recv"], req["t_recv_utc"]
+    samples = record["submit_clock_samples"]
+    if until_utc is None:
+        until_utc = next((s["utc"] for s in reversed(samples) if s["mono"] <= now), None)
+    host += _span(mono, now, utc, until_utc)
+    spent = wall + host
+    # A later UTC stall cannot give back a forward step seen at any earlier gate.
+    for sample in samples:
+        at = sample["mono"]
+        if at <= now:
+            spent = max(spent, _span(opened, at, origin, sample["utc"]) + (now - at))
+    return spent, max(host, spent - wall)
+
+
 def _admit_open(preopen, host):
     extra = max(0., preopen - PREOPEN)
     return boundary(BLOCK, 0, elapsed=0., deadline_remaining=B2_GROSS_CAP - extra,
@@ -862,8 +965,7 @@ def _admit_open(preopen, host):
 def _admit_dispatch(record, q, model, now, host_bound):
     """Charge the complete continuation against the session, one request against its watchdog."""
     timing = record["timing"]
-    spent = now - record["t_open"]
-    host = spent - sum(r["t_recv"] - r["t_send"] for r in record["requests"][:q])
+    spent, host = _session_usage(record, q, now)
     require(0 <= host <= host_allowance(BLOCK), "exhausted B2 host allowance")
     elapsed = timing["preopen_s"] + model.boot + spent
     _, _, remaining = _lifetime(record, now)
@@ -914,10 +1016,10 @@ def _recovery_owner(record):
     return None
 
 
-def _request_timing(req, steps, boot, until):
+def _request_timing(req, steps, boot, until, until_utc=None):
     """Partition host time into evaluation, fixed-policy work and the remaining handoff."""
     received = req["t_recv"]
-    host = until - received
+    host = _span(received, until, req.get("t_recv_utc"), until_utc)
     evaluated = req.get("t_evaluated", until)
     released = req.get("t_release", until)
     evaluation = evaluated - received
@@ -926,7 +1028,7 @@ def _request_timing(req, steps, boot, until):
     # Keep floating subtraction from making the partitions exceed their measured sum.
     if evaluation + cpu + release > host:
         release = math.nextafter(release, 0.)
-    return dict(request=req["request"], steps_sha256=digest(steps), wall_s=received - req["t_send"],
+    return dict(request=req["request"], steps_sha256=digest(steps), wall_s=_request_wall(req),
                 host_s=host, evaluation_s=evaluation, policy_cpu_s=cpu, release_to_dispatch_s=release,
                 observed=dict(req.get("observation", asdict(STRESS)), boot=boot))
 
@@ -936,8 +1038,9 @@ def _timing_entries(record, schedule):
     entries = []
     for q, req in enumerate(requests):
         if req["response_received"]:
-            until = requests[q+1]["t_send"] if q+1 < len(requests) else record["t_close_start"]
-            entries.append(_request_timing(req, schedule[q], record["timing"]["boot_s"], until))
+            target, key = (requests[q+1], "t_send") if q+1 < len(requests) else (record, "t_close_start")
+            entries.append(_request_timing(req, schedule[q], record["timing"]["boot_s"],
+                                           target[key], target[key + "_utc"]))
     return entries
 
 
@@ -1006,8 +1109,9 @@ class _Run:
             expiry = min(_project(self.expiry, m, u) for m, u in b1._grant_anchors(record))
             require(at < expiry and checked < self.expiry, "expired B2 grant")
             if booking:
-                price = _admit_open(at - record["t_start"], self.host)
-                last = record["t_start"] + PREOPEN + (B2_GROSS_CAP - price["remaining_s"])
+                preopen = _preopen_span(record, at, checked)
+                price = _admit_open(preopen, self.host)
+                last = at + (PREOPEN - preopen) + (B2_GROSS_CAP - price["remaining_s"])
                 cutoff = record["deadline_ts"]
             else:
                 q = req["request"]
@@ -1016,8 +1120,8 @@ class _Run:
                 start, _, remaining = _lifetime(record, at)
                 _check_start(record, start)
                 cutoff = min(record["deadline_ts"], at + float(remaining - _decimal_seconds(CLEANUP)))
-                host_origin = record["t_open"] + sum(r["t_recv"]-r["t_send"] for r in record["requests"])
-                last = min(host_origin + host_allowance(BLOCK),
+                host_spent = self.host - admission["host_left_s"]
+                last = min(at + (host_allowance(BLOCK) - host_spent),
                            at + admission["host_left_s"] + admission["margin_s"])
                 req["admission"] = admission
             post = adapter.clock()
@@ -1032,7 +1136,7 @@ class _Run:
             post, stamp = samples[-1]["after"], samples[-1]["utc"]
             if booking:
                 record.update(opening_invoked=True, t_open_invoke=post, open_checked_utc=stamp, t0=post)
-                record["timing"]["preopen_s"] = max(PREOPEN, post - record["t_start"])
+                record["timing"]["preopen_s"] = max(PREOPEN, _preopen_span(record, post, stamp))
                 self.step = "open"
             else:
                 req.update(t_send=post, t_send_utc=stamp, sample_count=len(samples))
@@ -1073,7 +1177,7 @@ class _Run:
         opened = record["t_open"] = _sample(adapter, record, "open")
         record["t_open_utc"] = _sample_utc(adapter, record, "open_utc",
                                             previous=record["opening_received_utc"] or record["open_checked_utc"])
-        timing["boot_s"] = opened - record["t0"]
+        timing["boot_s"] = _span(record["t0"], opened, record["open_checked_utc"], record["t_open_utc"])
         identity = session.session_id
         require(_new_id(identity, record["preflight_transactions"]), "reused B2 session")
         record["session_id"] = identity
@@ -1103,6 +1207,14 @@ class _Run:
         self.model = STRESS.observe(boot=timing["boot_s"])
         record["boot_admission"] = _admit_dispatch(record, 0, self.model, opened, self.host)
 
+    def _checkpoint(self, phase):
+        """Record the host clock pair used for dispatch or release, before pricing the next step."""
+        now = _sample(self.adapter, self.record, phase)
+        stamp = _sample_utc(self.adapter, self.record, phase + "_utc", previous=b1._before_close(self.record))
+        self._ready()
+        self.record["submit_clock_samples"].append(dict(mono=now, utc=stamp))
+        return now, stamp
+
     def _submit(self, q):
         record, adapter = self.record, self.adapter
         self.step = "admission"
@@ -1117,9 +1229,9 @@ class _Run:
                 require(op == "MSR", "invalid B2 command")
                 self.batch.measure(key, 0)
         require(self.batch.instructions == self.wires[q], "changed B2 wire")
-        now = _sample(adapter, record, "dispatch")
+        now, stamp = self._checkpoint("dispatch")
         admission = _admit_dispatch(record, q, self.model, now, self.host)
-        event = dict(event="dispatch", request=q, plan_digest=B2_REQUEST_WIRE_SHA256S[q], timestamp=now,
+        event = dict(event="dispatch", request=q, plan_digest=B2_REQUEST_WIRE_SHA256S[q], timestamp=now, utc=stamp,
                      session_id=record["session_id"], admission=admission, retries=0)
         record["dispatches"].append(event)
         _write_event(self.fd, event)
@@ -1143,7 +1255,7 @@ class _Run:
         self._ready()
         require(req["csv_roundtrip_verified"], "unusable B2 envelope")
         self.step = "receipt"
-        wall = req["t_recv"] - req["t_send"]
+        wall = _request_wall(req)
         require(0 < wall < B2_REQUEST_HARD_CAP_S and _lifetime(record, req["t_recv"])[2] >= CLEANUP,
                 "late B2 receipt")
         self.step = "sweep"
@@ -1159,7 +1271,7 @@ class _Run:
         finally:
             req["policy_cpu_s"] = max(0., time.process_time()-cpu)
         self.step = "admission"
-        req["t_release"] = _sample(adapter, record, "release")
+        req["t_release"], req["t_release_utc"] = self._checkpoint("release")
         req["continuation"] = _admit_dispatch(record, q+1, self.model, req["t_release"], self.host)
 
 
@@ -1238,12 +1350,12 @@ class _Run:
         end = record["t_close_end"] = _sample(adapter, record, "close_end")
         record["t_close_end_utc"] = _sample_utc(adapter, record, "close_end_utc",
                                                 previous=record["t_close_invoke_utc"] or stamp)
-        record["actual_close_s"] = end - at
-        record["timing"]["close_s"] = max(CLEANUP, end - at)
+        duration = record["actual_close_s"] = _span(at, end, stamp, record["t_close_end_utc"])
+        record["timing"]["close_s"] = max(CLEANUP, duration)
         if error is not None:
-            event = record["close_interruption"] = _event(error, "close", end-at)
+            event = record["close_interruption"] = _event(error, "close", duration)
             record["interruption"] = record["interruption"] or event
-        if end > adapter.cleanup_ts or end-at > CLEANUP:
+        if end > adapter.cleanup_ts or duration > CLEANUP:
             record["breach"] = record["breach"] or "cleanup_deadline"
 
     def run(self):
@@ -1330,8 +1442,8 @@ def _reports(record, knots):
 def _within_budget(record):
     timing = record["timing"]
     charged = timing["preopen_s"] + max(timing["boot_s"], STRESS.boot)
-    elapsed = record["t_close_start"] - record["t_open"]
-    host = elapsed - sum(entry["wall_s"] for entry in timing["requests"])
+    elapsed, host = _session_usage(record, len(record["requests"]),
+                                   record["t_close_start"], record["t_close_start_utc"])
     return (0 <= host <= host_allowance(BLOCK) and charged + elapsed + timing["close_s"] <= timing["deadline_s"]
             and record["t_close_end"] <= record["cleanup_ts"] and record["actual_close_s"] <= CLEANUP)
 
@@ -1407,11 +1519,19 @@ def _verify_trace(fd, record, grant, knots, billing):
     _admit_open(record["t_preflight"] - record["t_start"], host)
     if record["opening_invoked"]:
         require(record["t_start"] <= record["login_end"] <= record["t_preflight"] <= record["t0"]
-                and timing["preopen_s"] == max(PREOPEN, record["t0"]-record["t_start"])
+                and timing["preopen_s"] == max(PREOPEN, _preopen_span(record, record["t0"], record["open_checked_utc"]))
                 and record["t0"] == record["t_open_invoke"] == record["open_clock_samples"][-1]["after"]
                 and record["open_checked_utc"] == record["open_clock_samples"][-1]["utc"],
                 "changed B2 booking clocks")
         _admit_open(timing["preopen_s"], host)
+    if record["t_open"] is not None:
+        require(timing["boot_s"] == _span(record["t0"], record["t_open"], record["open_checked_utc"],
+                                          record["t_open_utc"]), "changed B2 boot duration")
+    if record["t_close_end"] is not None:
+        duration = _span(record["t_close_start"], record["t_close_end"],
+                         record["t_close_start_utc"], record["t_close_end_utc"])
+        require(record["actual_close_s"] == duration and timing["close_s"] == max(CLEANUP, duration),
+                "changed B2 close duration")
     if record["provider_deadline"] is not None:
         require(canonical(record["provider_deadline"]) == canonical(_provider_deadline(record))
                 and (record["cleanup_ts"], record["deadline_ts"], timing["deadline_s"]) == _cutoffs(record),
@@ -1423,9 +1543,7 @@ def _verify_trace(fd, record, grant, knots, billing):
                 and record["opening_timing"]["duration_seconds"] == B2_GROSS_CAP
                 and record["opening_identity"].get("session_id") == record["session_id"]
                 and b1._identity_agrees(record["opening_identity"], record["session_id"])
-                and not record["provider_deadline"].get("invalid_sources")
-                and timing["boot_s"] == record["t_open"] - record["t0"]
-                and timing["close_s"] == max(CLEANUP, record["t_close_end"]-record["t_close_start"]),
+                and not record["provider_deadline"].get("invalid_sources"),
                 "changed B2 opening")
     if "cleanup_session_id" in record:
         require(_recovery_owner(record) == record["cleanup_session_id"], "changed B2 recovery")
@@ -1437,14 +1555,23 @@ def _verify_trace(fd, record, grant, knots, billing):
     # Keep the same set of provider anchors as was available at each gate.
     prefix = dict(record, submit_clock_samples=[], t_close_start=None, t_close_start_utc=None,
                   t_close_invoke=None, t_close_invoke_utc=None)
+
+    def checkpoint(mono, utc):
+        nonlocal cursor
+        require(cursor < len(samples) and samples[cursor] == dict(mono=mono, utc=utc),
+                "unbound B2 clock sample")
+        cursor += 1
+        prefix["submit_clock_samples"] = samples[:cursor]
+
     if requests:
         require(canonical(record["boot_admission"]) == canonical(
             _admit_dispatch(prefix, 0, model, record["t_open"], host)), "changed B2 boot admission")
     for q, event in enumerate(record["dispatches"]):
         now = event["timestamp"]
         require(previous <= now, "B2 dispatch before release")
+        checkpoint(now, event["utc"])
         admission = _admit_dispatch(prefix, q, model, now, host)
-        events.append(dict(event="dispatch", request=q, plan_digest=digest(wires[q]), timestamp=now,
+        events.append(dict(event="dispatch", request=q, plan_digest=digest(wires[q]), timestamp=now, utc=event["utc"],
                            session_id=record["session_id"], admission=admission, retries=0))
         require(canonical(event) == canonical(events[-1]), "changed B2 dispatch")
         if q == len(requests):
@@ -1466,21 +1593,22 @@ def _verify_trace(fd, record, grant, knots, billing):
         _admit_dispatch(prefix, q, model, req["t_send"], host)
         cursor = count
         if req["response_received"] and req["t_recv_utc"] is not None:
-            require(samples[cursor] == dict(mono=req["t_recv"], utc=req["t_recv_utc"]),
-                    "unbound B2 receipt")
-            cursor += 1
-            prefix["submit_clock_samples"] = samples[:cursor]
+            checkpoint(req["t_recv"], req["t_recv_utc"])
         if req["sweep"] is not None:
-            require(req["csv_roundtrip_verified"] and req["t_send"] < req["t_recv"] <= req["t_evaluated"]
+            wall = _request_wall(req)
+            require(0 < wall < B2_REQUEST_HARD_CAP_S and req["csv_roundtrip_verified"]
+                    and req["t_send"] < req["t_recv"] <= req["t_evaluated"]
                     <= record["t_close_start"] and _lifetime(prefix, req["t_recv"])[2] >= CLEANUP,
                     "late B2 sweep")
             rows = req["rows"]
             reference = validate_request(BLOCK, q, rows, opening=opening)
-            rates = derive_timing(BLOCK, q, rows, req["t_recv"]-req["t_send"], model)
+            rates = derive_timing(BLOCK, q, rows, wall, model)
             sweep = evaluate_sweep(BLOCK, rows, knots, opening=opening)
             require(canonical(req["sweep"]) == canonical(sweep) and rates == req["observation"],
                     "changed B2 sweep or timing observations")
             model, opening, previous = model.observe(**rates), reference, req["t_evaluated"]
+            if "t_release" in req:
+                checkpoint(req["t_release"], req["t_release_utc"])
             if "continuation" in req:
                 previous = req["t_release"]
                 require(req["t_evaluated"] <= previous <= record["t_close_start"]
@@ -1557,10 +1685,10 @@ def execute_b2_live(grant_path, *, campaign_dir=None, adapter_factory=None):
         journal.check_unused(grant["output_dir"])
         require(str(journal.root) == grant["campaign_dir"], "changed B2 root")
         require(_utc(grant["expires_utc"]) > datetime.now(UTC), "expired before B2 login")
-        start = time.monotonic()
+        start = _elapsed_clock()
         adapter = (adapter_factory or LiveB2ChamberAdapter)()
         require(isinstance(adapter, LiveB2ChamberAdapter), "stock B2 transport required")
-        login_end = time.monotonic()
+        login_end = _elapsed_clock()
         try:
             prior, inspection = _preflight(adapter)
         except Exception:
