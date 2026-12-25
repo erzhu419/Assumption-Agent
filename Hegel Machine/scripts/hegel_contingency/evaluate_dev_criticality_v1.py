@@ -5,6 +5,7 @@ can share the native HEGEL_TREE worker name. No model or server is required.
 """
 import argparse
 from collections import defaultdict
+from collections.abc import Mapping
 import json
 from pathlib import Path
 import re
@@ -174,8 +175,8 @@ def _load_groups(manifest, partition, groups, allow_sealed_replication, roots):
     return panels, policies, metadata, drift
 
 
-def _couple_panel(panels, names=None):
-    """F10 applies only to the second comparison, never to the B0 gate."""
+def _couple_panel(panels, names=None, *, allow_diagnostic_f10=False):
+    """Require both direct pairs. Only offline forensic callers can inspect failed F10 pairs."""
     audit = []
     for key, panel in sorted(panels.items()):
         base, emergency = panel["B0"], panel["B0_emg"]
@@ -192,12 +193,16 @@ def _couple_panel(panels, names=None):
                 trial["diverged_vs_ref"]["B0_emg"] = False
                 continue
             direct = matrix._couple(emergency, trial.copy())
+            drift = None
             if not direct.coupled_through_divergence and key[1] == "E_R":
                 direct, drift = loop._reconcile_post_emergency_physx_drift(
                     base, emergency, trial, coupling, direct, regime=key[1])
                 if drift:
                     audit.append(dict(episode_id="/".join(key), arm=name, **drift))
             if not direct.coupled_through_divergence:
+                trial["diverged_vs_ref"]["B0_emg"] = False
+                if drift and allow_diagnostic_f10 is True:
+                    continue
                 raise ValueError(f"uncoupled B0_emg vs {name} {key}: {direct.reason}")
             trial["diverged_vs_ref"]["B0_emg"] = direct.diverged
             del trial["trace"]
@@ -246,8 +251,8 @@ def _comparison(panels, arm, reference):
         episode_id = "/".join(key)
         outcome_reversals.append(episode_id)
         outcome_families.add(ref["family_uid"])
-        # Only direct comparisons can lack the per-reference coupling record.
-        diverged = "diverged_vs_ref" not in trial or trial["diverged_vs_ref"].get(reference) is True
+        diverged = (isinstance(trial.get("diverged_vs_ref"), Mapping)
+                    and trial["diverged_vs_ref"].get(reference) is True)
         if (ref.get("rescue_eligible") is True and ref["contact_profile"].all_roles
                 and not change.full_horizon_regression and diverged):
             contact_rescues.append(episode_id)

@@ -1,6 +1,7 @@
 """Evaluator-only contact evidence on the 20 Hz episode clock (Python 3.8)."""
-from dataclasses import dataclass, fields
-from math import hypot, isfinite
+from collections import defaultdict
+from dataclasses import dataclass, field, fields
+from math import fsum, hypot, isfinite
 import re
 from typing import FrozenSet, Mapping, Optional, Tuple
 
@@ -19,6 +20,10 @@ def _role(name):
     return type(name) is str and bool(name.strip())
 
 
+def _event_key(row):
+    return row[:3], -1. if row[3] is None else row[3]
+
+
 @dataclass(frozen=True)
 class ContactProfile:
     """K=0 primary roles and descriptive windows, retaining all later contacts."""
@@ -31,6 +36,8 @@ class ContactProfile:
     followup_ticks: int
     raw_events_digest: str
     window_roles: Tuple[Tuple[int, Tuple[str, ...]], ...]
+    # Legacy serialized profiles retained only the callback count and digest.
+    raw_events: Optional[Tuple[Tuple[int, str, int, Optional[float]], ...]] = None
 
     def __post_init__(self):
         if (self.first_tick is not None and type(self.first_tick) is not int
@@ -54,24 +61,46 @@ class ContactProfile:
         if (self.window_roles != _windows(first, pairs)
                 or any(type(ms) is not int for ms, _ in self.window_roles)):
             raise ValueError("inconsistent contact windows")
+        if self.raw_events is not None:
+            raw = self.raw_events
+            if type(raw) is not tuple or len(raw) != self.event_count:
+                raise ValueError("inconsistent raw contact count")
+            onsets = {}
+            for row in raw:
+                if (type(row) is not tuple or len(row) != 4 or type(row[0]) is not int or row[0] < 0
+                        or not _role(row[1]) or type(row[2]) is not int
+                        or row[3] is not None and (type(row[3]) is not float or not isfinite(row[3]) or row[3] < 0)):
+                    raise ValueError("invalid raw contact")
+                onsets.setdefault(row[1], row[0])
+            if (tuple(sorted(raw, key=_event_key)) != raw or tuple(sorted(onsets.items())) != pairs
+                    or make_packet_digest(raw) != self.raw_events_digest):
+                raise ValueError("inconsistent raw contact evidence")
 
     def to_dict(self) -> dict:
-        return dict(first_tick=self.first_tick, primary_roles=sorted(self.primary_roles),
+        data = dict(first_tick=self.first_tick, primary_roles=sorted(self.primary_roles),
                     all_roles=sorted(self.all_roles), first_tick_by_role=[list(p) for p in self.first_tick_by_role],
                     event_count=self.event_count, followup_ticks=self.followup_ticks,
                     raw_events_digest=self.raw_events_digest,
                     window_roles=[[ms, list(roles)] for ms, roles in self.window_roles])
+        if self.raw_events is not None:
+            data["raw_events"] = [list(row) for row in self.raw_events]
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping) -> "ContactProfile":
         """Accept only the canonical JSON representation, without coercing numbers."""
-        if not isinstance(data, Mapping) or set(data) != {f.name for f in fields(cls)}:
+        names = {f.name for f in fields(cls)}
+        if not isinstance(data, Mapping) or set(data) not in (names, names - {"raw_events"}):
             raise ValueError("invalid contact profile fields")
+        # asdict() includes a null default when replaying a pre-callback profile.
+        if "raw_events" in data and data["raw_events"] is None:
+            data = {k: v for k, v in data.items() if k != "raw_events"}
         try:
             profile = cls(data["first_tick"], frozenset(data["primary_roles"]), frozenset(data["all_roles"]),
                           tuple(tuple(p) for p in data["first_tick_by_role"]), data["event_count"],
                           data["followup_ticks"], data["raw_events_digest"],
-                          tuple((ms, tuple(roles)) for ms, roles in data["window_roles"]))
+                          tuple((ms, tuple(roles)) for ms, roles in data["window_roles"]),
+                          tuple(tuple(row) for row in data["raw_events"]) if "raw_events" in data else None)
         except (TypeError, ValueError) as exc:
             raise ValueError("invalid contact profile") from exc
         if profile.to_dict() != data:
@@ -136,9 +165,82 @@ def extract_contact_profile(run: Mapping) -> ContactProfile:
     pairs = tuple(sorted(by_role.items()))
     primary = frozenset(role for role, tick in pairs if tick == first)
     followup = 0 if first is None else max(0, len(decisions) - first - 1)
-    raw.sort(key=lambda row: (row[:3], -1. if row[3] is None else row[3]))
+    raw.sort(key=_event_key)
     return ContactProfile(first, primary, frozenset(by_role), pairs, len(raw), followup,
-                          make_packet_digest(raw), _windows(first, pairs))
+                          make_packet_digest(raw), _windows(first, pairs), tuple(raw))
+
+
+@dataclass(frozen=True)
+class NormalizedContactEpisode:
+    """One sensor/other-actor pair on the relative observation clock."""
+
+    actor_role: str
+    other_role: str
+    actor_id: int
+    other_actor_id: int
+    first_tick: int
+    last_tick: int
+    occupied_frames: int
+    recontact_count: int
+    peak_impulse: Optional[float]
+    accumulated_impulse: Optional[float]
+    missing_impulse: bool
+    common_followup_ticks: int
+
+
+@dataclass(frozen=True)
+class NormalizedContactTimelines:
+    ego_episodes: Tuple[NormalizedContactEpisode, ...]
+    scene_episodes: Tuple[NormalizedContactEpisode, ...]
+
+
+def extract_normalized_contact_episodes(run: Mapping, *, separation_ticks: int = 4
+                                        ) -> NormalizedContactTimelines:
+    """Group callbacks without changing the raw evidence or conflating the two sensors.
+
+    A recontact follows at least separation_ticks unoccupied ticks. Follow-up
+    is measured from onset to the last observed decision, so paired reports
+    can use the shorter of the two observed horizons. Severity sums include
+    every available impulse, even when several arrive in the same frame.
+    """
+    if type(separation_ticks) is not int or separation_ticks < 1:
+        raise ValueError("expected positive separation_ticks")
+    extract_contact_profile(run)  # Validate ego actor bindings, clock and callbacks.
+    actors = run["actors"]
+    roles = {actor: role for role, actor in actors.items()}
+    start = run["timeline"]["observation_start_frame"]
+    last = len(run.get("decisions", ())) - 1
+
+    def timeline(events, ego):
+        if not isinstance(events, (list, tuple)):
+            raise ValueError("invalid contact sequence")
+        grouped = defaultdict(list)
+        for event in events:
+            if not isinstance(event, Mapping):
+                raise ValueError("invalid contact event")
+            role = "ego" if ego else event.get("actor_role")
+            actor = event.get("actor_id", actors.get(role) if _role(role) else None)
+            other, frame = event.get("other_actor_id"), event.get("frame")
+            if (type(frame) is not int or frame < start or type(actor) is not int
+                    or type(other) is not int or actor not in roles
+                    or role is not None and roles[actor] != role
+                    or event.get("other_role", roles.get(other, "external")) != roles.get(other, "external")):
+                raise ValueError("invalid contact clock or actor pair")
+            grouped[actor, other].append((frame - start, _impulse_norm(event)))
+
+        episodes = []
+        for (actor, other), callbacks in grouped.items():
+            ticks = sorted({tick for tick, _ in callbacks})
+            impulses = [v for _, v in callbacks if v is not None]
+            episodes.append(NormalizedContactEpisode(
+                roles[actor], roles.get(other, "external"), actor, other, ticks[0], ticks[-1], len(ticks),
+                sum(b - a > separation_ticks for a, b in zip(ticks, ticks[1:])),
+                max(impulses, default=None), fsum(impulses) if impulses else None,
+                len(impulses) != len(callbacks), max(0, last - ticks[0])))
+        return tuple(sorted(episodes, key=lambda e: (e.first_tick, e.actor_id, e.other_actor_id)))
+
+    return NormalizedContactTimelines(timeline(run["collisions"], True),
+                                      timeline(run.get("scene_contacts", ()), False))
 
 
 @dataclass(frozen=True)
@@ -152,17 +254,68 @@ class ContactComparison:
     secondary_regression: bool
     full_horizon_regression: bool
     legacy_veto: bool
+    earlier_role_onsets: Tuple[Tuple[str, int, int], ...] = ()
+    earlier_secondary: bool = False
 
 
 def compare_contact_profiles(ref: ContactProfile, cand: ContactProfile, *,
-                             ref_safe: bool, cand_safe: bool) -> ContactComparison:
+                             ref_safe: bool, cand_safe: bool, onset_tolerance_ticks: int = 0) -> ContactComparison:
     if type(ref_safe) is not bool or type(cand_safe) is not bool:
         raise ValueError("expected explicit Boolean safety outcomes")
+    if type(onset_tolerance_ticks) is not int or onset_tolerance_ticks < 0:
+        raise ValueError("expected nonnegative onset_tolerance_ticks")
     loss = ref_safe and not cand_safe
-    earlier = ref.first_tick is not None and cand.first_tick is not None and cand.first_tick < ref.first_tick
+    earlier = (ref.first_tick is not None and cand.first_tick is not None
+               and cand.first_tick < ref.first_tick - onset_tolerance_ticks)
+    onset = dict(ref.first_tick_by_role)
+    earlier_roles = tuple((role, onset[role], tick) for role, tick in cand.first_tick_by_role
+                          if role in onset and tick < onset[role] - onset_tolerance_ticks)
+    earlier_secondary = any(role not in cand.primary_roles or not earlier for role, _, _ in earlier_roles)
     primary = cand.primary_roles - ref.primary_roles
     new = cand.all_roles - ref.all_roles
     secondary = new - cand.primary_roles
     regression = loss or bool(primary) or earlier
-    return ContactComparison(loss, earlier, primary, new, secondary, regression, bool(secondary),
-                             regression or bool(new), loss or bool(new))
+    secondary_regression = bool(secondary) or earlier_secondary
+    return ContactComparison(loss, earlier, primary, new, secondary, regression, secondary_regression,
+                             regression or secondary_regression, loss or bool(new),
+                             earlier_roles, earlier_secondary)
+
+
+@dataclass(frozen=True, order=True)
+class HarmAtom:
+    """Containment uses the five identity fields. Timing is separate audit evidence."""
+
+    episode_id: str
+    family_uid: str
+    regime: str
+    actor_role: str
+    kind: str
+    onset_tick: Optional[int] = field(default=None, compare=False)
+
+    def __post_init__(self):
+        if (not all(_role(s) for s in (self.episode_id, self.family_uid, self.regime, self.actor_role, self.kind))
+                or self.onset_tick is not None and (type(self.onset_tick) is not int or self.onset_tick < 0)):
+            raise ValueError("invalid harm atom")
+
+
+def extract_harm_atoms(episode_id: str, family_uid: str, regime: str,
+                       ref_profile: ContactProfile, cand_profile: ContactProfile, *,
+                       ref_safe: bool, cand_safe: bool, onset_tolerance_ticks: int = 0) -> FrozenSet[HarmAtom]:
+    change = compare_contact_profiles(ref_profile, cand_profile, ref_safe=ref_safe, cand_safe=cand_safe,
+                                      onset_tolerance_ticks=onset_tolerance_ticks)
+    onsets = dict(cand_profile.first_tick_by_role)
+    identity = episode_id, family_uid, regime
+    atoms = set()
+    if change.safe_loss:
+        atoms.add(HarmAtom(*identity, "safe", "safe_loss", cand_profile.first_tick))
+    for role in change.new_primary_roles:
+        atoms.add(HarmAtom(*identity, role, "primary_role", onsets[role]))
+    for role in change.new_secondary_roles:
+        atoms.add(HarmAtom(*identity, role, "secondary_role", onsets[role]))
+    if change.first_earlier:
+        for role in cand_profile.primary_roles:
+            atoms.add(HarmAtom(*identity, role, "earlier_primary", onsets[role]))
+    for role, _, tick in change.earlier_role_onsets:
+        if role not in cand_profile.primary_roles or not change.first_earlier:
+            atoms.add(HarmAtom(*identity, role, "earlier_secondary", tick))
+    return frozenset(atoms)

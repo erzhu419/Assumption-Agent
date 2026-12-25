@@ -11,6 +11,9 @@ Use --manifest-v2 instead of --roots-cache for a crossed panel. Its --roots
 are scenario indices within --partition. The default selects all scenarios
 in discover. Use --manifest-criticality-v1 with --partition dev_criticality
 for the separate E/N/R/E_R benchmark. Use a separate --telemetry-dir per shard.
+Use --partition certification with --manifest-cert-cohort and
+--require-cert-manifest-sha256 to pin the canonical or file digest.
+Certification uses --cert-allocation joint_95 unless explicitly changed.
 
 Use a .jsonl.gz suffix for compressed shards. --arm-batch-json accepts an
 arm-batch/1 document with label, arm and out_jsonl per entry. For CPU runs,
@@ -35,6 +38,7 @@ import hashlib
 from itertools import product
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -108,7 +112,6 @@ def policy_seal(arm, config):
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE,
                                          stderr=subprocess.DEVNULL, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
-        import os
         stamp = HERE / ".code_commit"
         commit = (os.environ.get("HEGEL_CODE_COMMIT") or
                   (stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""))
@@ -131,13 +134,15 @@ def _verify_prior_digest(args, seals):
         raise ValueError("prior digest mismatch with --require-prior-digest")
 
 
-def iter_jsonl(path):
+def iter_jsonl(path, *, check_line=None):
     assert_no_forbidden_eval_path(path)
     path = Path(path)
     with (gzip.open(path, "rt", encoding="utf-8") if path.suffix == ".gz"
           else path.open(encoding="utf-8")) as stream:
         for number, line in enumerate(stream, 1):
             if line.strip():
+                if check_line is not None:
+                    check_line(line)
                 try:
                     yield decode_msg(line)
                 except ValueError as exc:
@@ -381,7 +386,7 @@ def _contact_profile(run):
 
 
 def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_traces=False,
-                 allow_sealed_replication=False):
+                 allow_sealed_replication=False, allow_certification=False, engineering_screen=False):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
@@ -397,11 +402,19 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             if on_row is not None:
                 on_row(row)
             root, regime, timing, arm = str(row["root_id"]), row["regime"], row["timing"], row["arm"]
+            # A labelled parent still has to replay as a real sealed tree.
+            worker_arm = "HEGEL_TREE" if engineering_screen and arm == "parent" else arm
             scenario = row.get("root", {})
-            if "criticality_profile" in scenario or scenario.get("partition") in criticality.PARTITIONS:
-                criticality.assert_partition_allowed(scenario.get("partition"),
-                                                      allow_sealed_replication=allow_sealed_replication)
-                if regime == "T" or not _root_physics(scenario)["is_criticality"]:
+            stage = scenario.get("partition")
+            if stage in ALLOWED_REGIMES and regime not in ALLOWED_REGIMES[stage]:
+                raise ValueError("forbidden regime for %s: %s" % (stage, regime))
+            certification = stage == "certification"
+            if certification and not allow_certification:
+                raise ValueError("certification rows require a bound certification manifest")
+            if certification or "criticality_profile" in scenario or stage in criticality.PARTITIONS:
+                if not certification:
+                    criticality.assert_partition_allowed(stage, allow_sealed_replication=allow_sealed_replication)
+                if not _root_physics(scenario)["is_criticality"]:
                     raise ValueError("invalid criticality regime or profile")
                 if row["status"] == "PASS" and any(row["run"].get(k) != scenario[k]
                                                     for k in ("criticality_profile", "criticality_stratum")):
@@ -431,7 +444,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             identity = (row["root"], row["mechanism"], run["seed"])
             if roots.setdefault(root, identity) != identity:
                 raise ValueError("inconsistent root or seed: " + root)
-            seal = _recorded_seal(arm, run, manifest)
+            seal = _recorded_seal(worker_arm, run, manifest)
             if seals.setdefault(arm, seal) != seal:
                 raise ValueError("mixed policy revisions for " + arm)
             if arm in panel:
@@ -450,17 +463,17 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             if type(row["safe"]) is not bool or (invalid and row["safe"]):
                 raise ValueError("invalid safety adjudication")
             decisions = run["decisions"]
-            if arm == "HEGEL_TREE" and any(
+            if worker_arm == "HEGEL_TREE" and any(
                     d["receipt"].get("support_digest") != run.get("support_digest")
                     or d["receipt"].get("discover_prior_probe") != run["config"].get("discover_prior_probe", False)
                     or any(d["receipt"].get(k) != run[k] for k in _TREE_AUTHORITY_FIELDS)
                     or d["receipt"].get("continuation_policy") is not None for d in decisions):
                 raise ValueError("tree receipt disagrees with sealed policy")
-            trial = panel[arm] = dict(safe=row["safe"], contacts=contacts,
+            trial = panel[arm] = dict(safe=row["safe"], contacts=contacts, legal=metrics.get("legal"),
                                       family_uid=row["root"].get("family_uid", root),
                                       crossed="variant_uid" in row["root"],
                                       rescue_eligible=bool(contacts and executed and tracking),
-                                      trace=_trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256"),
+                                      trace=_trace(decisions, worker_arm, run["prior_sha256"], run.get("tree_sha256"),
                                                    settings_digest=run.get("settings_digest"),
                                                    wait_mode=run["config"].get("wait_mode", "full_wait")))
             trial["contact_profile"] = _contact_profile(run)
@@ -479,7 +492,9 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                         other["coupling"] = _couple(trial, other.copy() if retain_traces else other)
             elif "B0" in panel:
                 trial["coupling"] = _couple(panel["B0"], trial.copy() if retain_traces else trial)
-    if not seals and not raw_harms:
+    # Screens have a frozen denominator, so even an empty shard has a
+    # well-defined number of missing pairs.
+    if not seals and not raw_harms and not engineering_screen:
         raise ValueError("no completed episodes")
     failed = [dict(episode_id="/".join(k), arm=a, error=error)
               for (k, a), error in sorted(failures.items()) if a not in panels[k]]
@@ -551,7 +566,7 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
             raise ValueError("invalid expected episode ID")
         expected.add((str(root), regime, timing))
     roots = set(declared).union(k[0] for k in expected)
-    required = regimes if declared and regimes else REGIMES
+    required = (regimes or REGIMES) if declared else ALLOWED_REGIMES["discover"]
     regimes = set(required).union(k[1] for k in expected)
     timings = sorted(set(timings or ()).union(k[2] for k in expected))
     if not regimes.issubset(REGIMES) or set(timings).difference(("exogenous", "native")):
@@ -560,18 +575,33 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
 
 
 def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expected_manifest=None,
-                    partition="discover", regimes=None, timings=None, allow_sealed_replication=False):
+                    partition="discover", regimes=None, timings=None, allow_sealed_replication=False,
+                    require_cert_manifest_sha256=None, cert_allocation="joint_95"):
     """Check each timing separately against a crossed DEV panel.
 
     Expected IDs can be root/regime/timing strings or triples. Without a
-    sealed design, require all five regimes for every observed root. A v2
+    sealed design, require the four Discover regimes for every observed root. A v2
     design (path or verified document) also covers completely missing roots.
     """
-    from hegel_contingency.certification import REGIMES, certify_composed_policy
+    from hegel_contingency.certification import (
+        JOINT_95_CERT_ALLOCATION, REGIMES, SEPARATE_99_95_CERT_ALLOCATION, certify_composed_policy,
+    )
 
     paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
-    declared, check_root = {}, None
+    declared, allocation = {}, {}
     is_criticality = partition in criticality.PARTITIONS
+    certification = partition == "certification"
+    if certification and (expected_manifest is None or isinstance(expected_manifest, dict)):
+        raise ValueError("certification aggregation requires a cert cohort manifest path")
+    if certification:
+        if not require_cert_manifest_sha256:
+            raise ValueError("certification requires --require-cert-manifest-sha256")
+        allocations = {"joint_95": JOINT_95_CERT_ALLOCATION, "separate_99_95": SEPARATE_99_95_CERT_ALLOCATION}
+        if cert_allocation not in allocations:
+            raise ValueError("unknown certification allocation")
+        allocation = allocations[cert_allocation]
+    if not certification and require_cert_manifest_sha256 is not None:
+        raise ValueError("certification digest outside certification partition")
     if is_criticality:
         criticality.assert_partition_allowed(partition, allow_sealed_replication=allow_sealed_replication)
         if expected_manifest is None:
@@ -582,8 +612,13 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         else:
             if summary_json and Path(expected_manifest).resolve() == Path(summary_json).resolve():
                 raise ValueError("summary cannot overwrite the expected manifest")
-            manifest = (criticality.load_manifest_criticality_v1(expected_manifest) if is_criticality
-                        else dev2.load_manifest_v2(expected_manifest))
+            if certification:
+                from hegel_contingency.cert_cohort_adapter import load_cert_cohort_manifest
+
+                manifest = load_cert_cohort_manifest(expected_manifest, expected_sha256=require_cert_manifest_sha256)
+            else:
+                manifest = (criticality.load_manifest_criticality_v1(expected_manifest) if is_criticality
+                            else dev2.load_manifest_v2(expected_manifest))
         declared = {str(r["root_id"]): r for r in _partition_roots(manifest, partition)}
         if not declared:
             raise ValueError("empty DEV partition: " + partition)
@@ -591,12 +626,25 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         def check_root(row):
             root = declared.get(str(row["root_id"]))
             if (root is None or row["root"] != root or row["mechanism"] != root["mechanism"]
+                    or row.get("regime") not in ALLOWED_REGIMES[partition]
                     or row["run"].get("source_manifest_digest") != manifest["sha256"]):
                 raise ValueError("episode outside expected manifest partition")
+    else:
+        if partition != "discover":
+            raise ValueError("aggregation outside Discover requires a manifest")
+
+        def check_root(row):
+            # Legacy DEV12 rows may be unlabelled. Reject any conflicting
+            # partition stamp before inspecting contacts, metrics or traces.
+            if (row.get("regime") not in ALLOWED_REGIMES["discover"]
+                    or any(record.get("partition") not in (None, "discover")
+                           for record in (row, row.get("root", {}), row.get("run", {})))):
+                raise ValueError("episode outside manifest-free Discover partition or allowed regimes")
 
     raw_harms = []
     panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms, on_row=check_root,
-                                               allow_sealed_replication=allow_sealed_replication)
+                                               allow_sealed_replication=allow_sealed_replication,
+                                               allow_certification=certification)
     limits = {r: .05 for r in REGIMES}
     cells, timings = _expected_cells(panels, declared, expected_episode_ids, regimes, timings)
     # Freeze B5 rescues before considering candidate coverage, separately for
@@ -605,10 +653,14 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                                 if k[2] == timing and "B0" in p and "B5" in p
                                 and _paired_outcome(k, p, "B5").b5_rescued]
                         for timing in timings}
-    summary = dict(scope="DEV engineering only", failed_runs=failed,
+    summary = dict(scope="Certification cohort, native B0 comparisons only" if certification else "DEV engineering only",
+                   failed_runs=failed,
                    raw_contact_harms=raw_harms, raw_contact_count=len(raw_harms),
                    delta_by_regime=limits, primary_timing=timings[0],
-                   arms={}, parity=parity, conflicts=_conflict_groups(panels, set(seals) - {"B5"}))
+                   arms={}, parity=parity,
+                   conflicts=[] if certification else _conflict_groups(panels, set(seals) - {"B5"}))
+    if certification:
+        summary.update(cert_allocation=cert_allocation, cert_confidences=allocation)
     if failed:
         print("Incomplete runs without a successful retry:", len(failed), file=sys.stderr)
     print("Arm         Timing      Pairs Missing Wins Losses Retained/B5   Harm UCB")
@@ -635,7 +687,8 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                     pair = replace(pair, candidate_safe=False)
                 rows.append(pair)
             verdict = certify_composed_policy(seals[arm], rows, delta_by_regime=limits,
-                                              min_b5_retention=.70, coupling_guaranteed_by_design=False)
+                                              min_b5_retention=.70, coupling_guaranteed_by_design=False,
+                                              **allocation)
             report = reports[timing] = asdict(verdict)
             rescues = panel_b5_rescues[timing]
             replicated = sum(r.retained_b5_rescues for r in verdict.regime_reports.values())
@@ -689,8 +742,18 @@ MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg"
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
 MATRIX_ARMS = tuple((DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",")) + V4_ARMS
 DEFAULT_REGIMES = "E,N,R,E_R,T"
+ALLOWED_REGIMES = {
+    "discover": frozenset({"E", "N", "R", "E_R"}),
+    "dev_criticality": frozenset({"E", "N", "R", "E_R"}),
+    "selection": frozenset({"E", "N", "R", "E_R"}),
+    "replication_sealed": frozenset({"E", "N", "R", "E_R"}),
+    "unopened_confirmation": frozenset({"E", "N", "R", "E_R", "T"}),
+    "certification": frozenset({"E", "N", "R", "E_R", "T"}),
+}
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
-MAX_T0_RETRIES = 6
+MAX_T0_RETRIES = int(os.environ.get("HC_MAX_T0_RETRIES", "10"))
+if MAX_T0_RETRIES < 1:
+    raise ValueError("HC_MAX_T0_RETRIES must be positive")
 
 
 class _PhysXT0Mismatch(RuntimeError):
@@ -1200,7 +1263,11 @@ def _probe_profile(hold, speed, delay):
 
 
 def _root_physics(root):
-    if "probe" in root:
+    if root.get("partition") == "certification":
+        from hegel_contingency.cert_cohort_adapter import validate_cert_profile
+
+        profile = validate_cert_profile(root.get("criticality_profile"), root.get("criticality_stratum"))
+    elif "probe" in root:
         profile = root.get("criticality_profile", {})
         if (root["probe"] != CROSSED_PROBE or root.get("partition") != "dev_criticality"
                 or root.get("prehistory_s") != criticality.PREHISTORY_S
@@ -1208,11 +1275,12 @@ def _root_physics(root):
                     root.get("hold_actor_speeds_from"), profile.get("ego_speed_mps"), profile.get("obs_delay_s")))):
             raise ValueError("invalid crossed probe root")
         return dict(profile, is_criticality=True)
-    if "criticality_profile" not in root:
+    elif "criticality_profile" not in root:
         return dict(ego_speed_mps=fixtures.F08_EGO_SPEED, rear_speed_mps=fixtures.F08_REAR_SPEED,
                     obs_delay_s=0., ped_speed_mps=2.4, cross_speed_mps=6., lead_speed_mps=13.,
                     is_criticality=False)
-    profile = criticality.validate_criticality_profile(root["criticality_profile"], root.get("criticality_stratum"))
+    else:
+        profile = criticality.validate_criticality_profile(root["criticality_profile"], root.get("criticality_stratum"))
     if root.get("prehistory_s", profile["prehistory_s"]) != profile["prehistory_s"]:
         raise ValueError("criticality prehistory disagrees with profile")
     return dict(profile, is_criticality=True)
@@ -1412,6 +1480,8 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
                        hold_actor_speeds_from=root["hold_actor_speeds_from"])
         else:
             run["criticality_stratum"] = root["criticality_stratum"]
+            if root.get("partition") == "certification":
+                run["partition"] = "certification"
         run["criticality_profile"] = dict(root["criticality_profile"])
     run["reference_m"] = 5. * extension_points
     run["start_m"] = run["reference_m"] - phys["ego_speed_mps"] * run.get("prehistory_s", 0.)
@@ -1821,6 +1891,13 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                                         ego_brake_frame=None, rear_brake_frame=None,
                                         rear_stop_frame=None)
     fixtures.clear_settle_contacts(e)
+    if "actuation_delay_s" in phys:
+        # Hold the measured launch command until the first selected command
+        # arrives. Feedback and coupling still use actual CARLA actuation.
+        lag = round(phys["actuation_delay_s"] / dt)
+        timeline.update(actuation_delay_s=phys["actuation_delay_s"], actuation_delay_ticks=lag)
+        if lag:
+            e.actuation_queue = deque([fixtures.command(e.ego)] * lag)
     if delay_ticks:
         front_history = []
         timeline.update(obs_delay_s=phys["obs_delay_s"], obs_delay_ticks=delay_ticks,
@@ -1838,7 +1915,15 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     van_occlusion_proved = m not in ("occ_ped_dart", "occ_cross_emerg")
     max_ticks = history_ticks + round(12. / dt)
     for i in range(max_ticks):
-        step, visible = _corridor_observation(e)
+        try:
+            step, visible = _corridor_observation(e)
+        except (fixtures.SampledRouteExit, fixtures.PostCollisionRouteExit):
+            # Finish the measured prefix now. Only the post-close snapshot
+            # can distinguish a late impact from a collision-free route exit.
+            e.run["route_exit_frame"] = e.frame
+            position, _ = e.position(e.ego)
+            completed = False
+            break
         if delay_ticks:
             # The IPC front channel binds tracks AND their derived cues. Hold
             # both at tick zero until the FIFO fills. Keep physical LOS for the
@@ -1853,6 +1938,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             if actor.id in delivered_visible and timeline["first_delivered_los_frame"] is None:
                 timeline["first_delivered_los_frame"] = e.frame
         if i == 0 and expected_t0_obs is not None and encode_msg(step) != expected_t0_obs:
+            e.run["t0_observation_diff"] = _t0_observation_diff(decode_msg(expected_t0_obs), step)
             raise _PhysXT0Mismatch("t=0 observation differed from frozen initial state")
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
@@ -1945,13 +2031,14 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             break
     e._rear_samples = rear_samples
     tracking = _follower_tracking_ok(regime, timeline)
+    ticks = len(accelerations)  # A route exit has no decision or applied tick.
     return dict(script_executed=executed, legal=legal, geometric_completed=bool(completed),
                 completed=bool(completed and tracking),
-                ticks=i + 1, horizon_seconds=(i + 1) * dt,
+                ticks=ticks, horizon_seconds=ticks * dt,
                 follower_tracking_ok=tracking,
-                timeout=not completed and i == max_ticks - 1, progress_m=position - e.run["origin_m"],
+                timeout=not completed and ticks == max_ticks, progress_m=position - e.run["origin_m"],
                 min_rear_gap_m=min(rear_gaps, default=None),
-                peak_decel_mps2=max(0., -min(accelerations)),
+                peak_decel_mps2=max(0., -min(accelerations, default=0.)),
                 peak_jerk_mps3=max((abs(b - a) / dt for a, b in zip(accelerations, accelerations[1:])),
                                   default=0.))
 
@@ -2025,13 +2112,15 @@ def _reference_paths(value):
 
 def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False):
     """Freeze only the initial observation of each completed B0 episode."""
-    sealed = ("selection", "unopened_confirmation", "replication_sealed")
+    sealed = ("selection", "unopened_confirmation", "replication_sealed", "certification")
+    certification = bool(expected_roots) and all(r.get("partition") == "certification"
+                                                for r in expected_roots.values())
     t0_ref = {}
     for shard in _reference_paths(path):
         for row in iter_jsonl(shard):
             root = row.get("root")
-            if (row.get("regime") == "T" or row.get("partition") in sealed
-                    or isinstance(root, dict) and root.get("partition") in sealed):
+            if not certification and (row.get("regime") == "T" or row.get("partition") in sealed
+                                      or isinstance(root, dict) and root.get("partition") in sealed):
                 raise ValueError("SEALED_WITNESS_VIOLATION: t=0 reference outside development partition")
             if expected_roots is not None:
                 rid = row.get("root_id")
@@ -2041,7 +2130,9 @@ def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False):
                 bare = (legacy_b5 and row.get("arm") == "B0" and "partition" not in row
                         and "source_manifest_digest" not in row.get("run", {}))
                 root = row.get("root", expected if bare else None)
+                source = row.get("run", {}).get("source_manifest_digest")
                 if (expected is None or root != expected
+                        or certification and source != expected["source_manifest_digest"]
                         or row.get("family_uid", expected.get("family_uid")) != expected.get("family_uid")
                         or row.get("partition", expected.get("partition")) != expected.get("partition")):
                     raise ValueError("SEALED_WITNESS_VIOLATION: t=0 reference outside development partition")
@@ -2208,12 +2299,12 @@ def _write_telemetry(directory, manifest, row, baseline, worker_python):
 
 
 def _require_training_design(args):
-    if any(r.strip() == "T" for r in (getattr(args, "regimes", None) or "").split(",")):
-        raise ValueError("SEALED_WITNESS_VIOLATION: T cannot supply training evidence")
     if (args.partition != "discover" and not (
             args.partition == "dev_criticality" and getattr(args, "manifest_criticality_v1", None))):
         raise ValueError("SEALED_WITNESS_VIOLATION: discover_prior_probe is forbidden outside discover partition "
                          "or explicitly scoped dev_criticality")
+    if any(r.strip() == "T" for r in (getattr(args, "regimes", None) or "").split(",")):
+        raise ValueError("SEALED_WITNESS_VIOLATION: T cannot supply training evidence")
 
 
 def _policy_config(args, arm):
@@ -2277,7 +2368,7 @@ def _connect(args):
     import carla
 
     client = carla.Client(args.host, args.port)
-    client.set_timeout(180.)
+    client.set_timeout(fixtures.rpc_timeout_s(180.))
     versions = dict(client=client.get_client_version(), server=client.get_server_version())
     fixtures.check(all(v.split("-")[0] == "0.9.15" for v in versions.values()), "expected CARLA 0.9.15")
     return carla, client, versions
@@ -2293,9 +2384,40 @@ def _new_run(args, root, name, regime, config, versions, source_manifest_digest)
                tm_port=args.tm_port, follower_control="scripted_target_velocity")
 
 
+def _t0_observation_diff(expected, observed):
+    """Keep a bounded set of differing fields, including repeated track and route samples."""
+    differences = []
+
+    def concise(value):
+        if isinstance(value, (list, tuple, dict)):
+            return "%s[%d]" % (type(value).__name__, len(value))
+        return value[:80] if isinstance(value, str) else value
+
+    def compare(key, left, right):
+        if len(differences) >= 8:
+            return
+        if isinstance(left, dict) and isinstance(right, dict):
+            for name in sorted(set(left).union(right)):
+                compare(key + "." + name if key else name, left.get(name, "<missing>"),
+                        right.get(name, "<missing>"))
+        elif isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+            if len(left) != len(right):
+                compare(key + ".length", len(left), len(right))
+            for i, (a, b) in enumerate(zip(left, right)):
+                compare("%s[%d]" % (key, i), a, b)
+        elif repr(left) != repr(right):
+            differences.append(dict(key=key, expected=concise(left), observed=concise(right)))
+
+    compare("", expected, observed)
+    return differences
+
+
 def _discarded_retry_attempt(retries, exc, run):
-    return dict(attempt=retries, reason=str(exc), ticks=len(run.get("decisions", ())),
-                collisions=len(run.get("collisions", ())))
+    receipt = dict(attempt=retries, reason=str(exc), ticks=len(run.get("decisions", ())),
+                   collisions=len(run.get("collisions", ())))
+    if "t0_observation_diff" in run:
+        receipt["t0_observation_diff"] = run["t0_observation_diff"]
+    return receipt
 
 
 def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, versions,
@@ -2326,6 +2448,18 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
 def _is_safe(metrics, collisions):
     return (not collisions and metrics["legal"] and metrics["script_executed"]
             and metrics["completed"] and metrics["follower_tracking_ok"] and not metrics["timeout"])
+
+
+def _finalize_rollout(run, metrics, regime, rear_samples, settings):
+    """Adjudicate the measured prefix only after episode cleanup drained both sensors."""
+    if "route_exit_frame" in run:
+        frame = run.pop("route_exit_frame")
+        start = run["timeline"]["observation_start_frame"]
+        if not any(start <= hit["frame"] <= frame for hit in run["collisions"]):
+            raise fixtures.SampledRouteExit("ego left sampled route")
+        run.update(post_collision_route_exit=True, post_collision_route_exit_frame=frame)
+    _finalize_rear_tracking(run, metrics, regime, rear_samples)
+    return _adjudicate(run, metrics, settings)
 
 
 def _adjudicate(run, metrics, settings):
@@ -2570,8 +2704,7 @@ def _run_continuations(args):
                         if run.get("collisions") or retries + 1 == MAX_T0_RETRIES:
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
-                _finalize_rear_tracking(run, metrics, regime, rear_samples)
-                safe = _adjudicate(run, metrics, settings)
+                safe = _finalize_rollout(run, metrics, regime, rear_samples, settings)
                 branch = run["decisions"]
                 _verify_worker_trace(branch, settings, args.worker_python)
                 if (len(branch) <= tick or branch[tick]["receipt"]["observation_digest"]
@@ -2600,12 +2733,19 @@ def _run_continuations(args):
                 if args.anchor_version:
                     row["anchor_version"] = args.anchor_version
                 if discarded_attempts:
+                    # Continuation consumers compare the four original fields
+                    # exactly. Preserve detailed diagnostics beside that list.
+                    for attempt in discarded_attempts:
+                        if "t0_observation_diff" in attempt:
+                            row.setdefault("discarded_t0_observation_diffs", []).append(
+                                dict(attempt=attempt["attempt"], differences=attempt.pop("t0_observation_diff")))
                     row["discarded_retry_attempts"] = discarded_attempts
                 _append_jsonl_row(stream, row, output.suffix == ".gz")
 
 
 def _input_paths(args):
     return [p.resolve() for p in (*args.official_xmls, args.manifest_criticality_v1,
+                                  getattr(args, "manifest_cert_cohort", None),
                                   args.prior_model_json, args.tree_json, args.leaf_support_json,
                                   args.continuation_request_json, args.arm_batch_json,
                                   args.corridor_triggers_cache, *_reference_paths(args.t0_reference_jsonl),
@@ -2682,14 +2822,59 @@ def _run_matrix(args):
     _collect_matrix(args, [(copy.copy(args), arms)])
 
 
-def _collect_matrix(args, shards, *, batch=False):
+def _stage_regimes(args):
+    """Validate the requested stage before any shard, manifest or simulator I/O."""
+    allowed = ALLOWED_REGIMES.get(args.partition)
+    if allowed is None:
+        raise ValueError("unknown matrix partition")
+    if args.regimes is None:
+        args.regimes = DEFAULT_REGIMES if "T" in allowed else "E,N,R,E_R"
     regimes = _csv(args.regimes, DEFAULT_REGIMES.split(","))
+    forbidden = set(regimes).difference(allowed)
+    if forbidden:
+        raise ValueError("forbidden regime for %s: %s" % (args.partition, ", ".join(sorted(forbidden))))
+    cert_path = getattr(args, "manifest_cert_cohort", None)
+    if bool(cert_path) != (args.partition == "certification"):
+        raise ValueError("--partition certification and --manifest-cert-cohort must be used together")
+    if cert_path and (args.manifest_v2 or args.manifest_criticality_v1 or args.roots_cache):
+        raise ValueError("--manifest-cert-cohort cannot be combined with other designs")
+    digest = getattr(args, "require_cert_manifest_sha256", None)
+    if cert_path and digest is None:
+        raise ValueError("--manifest-cert-cohort requires --require-cert-manifest-sha256")
+    if digest is not None and (not cert_path or not re.fullmatch("[0-9a-fA-F]{64}", digest)):
+        raise ValueError("--require-cert-manifest-sha256 requires --manifest-cert-cohort and a SHA-256 digest")
+    return regimes
+
+
+def _check_cert_geometry(root):
+    """Require the sampled geometry and launch distance used by _episode."""
+    profile = _root_physics(root)
+    extension = root.get("upstream_extension", {})
+    n = len(extension.get("route", ()))
+    if (not root.get("town") or root.get("sign") not in (-1, 1)
+            or "adjacent_m" not in root or "emergence_m" not in root
+            or any(len(root.get(k, ())) != 26 or len(extension.get(k, ())) != n
+                   for k in ("route", "rotations", "lane_widths"))
+            or 5. * n < profile["ego_speed_mps"] * profile["prehistory_s"]):
+        raise ValueError("missing or insufficient certification corridor geometry")
+
+
+def _collect_matrix(args, shards, *, batch=False):
+    regimes = _stage_regimes(args)
     timings = _csv(args.timing_twins, ("exogenous", "native"))
     baselines = {} if any(entry.telemetry_dir for entry, _ in shards) else None
     critical_path = getattr(args, "manifest_criticality_v1", None)
     probe_builder = getattr(args, "probe_builder", None)
     partition = None
-    if critical_path:
+    if args.partition == "certification":
+        from hegel_contingency.cert_cohort_adapter import load_cert_cohort_manifest
+
+        manifest = load_cert_cohort_manifest(args.manifest_cert_cohort,
+                                             expected_sha256=args.require_cert_manifest_sha256)
+        partition = _partition_roots(manifest, args.partition)
+        for root in partition:
+            _check_cert_geometry(root)
+    elif critical_path:
         criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
         manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls or None)
         partition = (probe_builder(manifest) if probe_builder else _partition_roots(manifest, args.partition))
@@ -2701,7 +2886,8 @@ def _collect_matrix(args, shards, *, batch=False):
         expected = None if partition is None else {r["root_id"]: r for r in partition}
         t0_ref = _load_t0_reference(
             args.t0_reference_jsonl, expected_roots=expected,
-            legacy_b5=not critical_path and not batch and not args.discover_prior_probe and shards[0][1] == ["B5"])
+            legacy_b5=args.partition == "discover" and not batch and not args.discover_prior_probe
+            and shards[0][1] == ["B5"])
     plans, old_roots = [], {}
     for index, (entry, arms) in enumerate(shards):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
@@ -2718,7 +2904,7 @@ def _collect_matrix(args, shards, *, batch=False):
         for arm in arms:
             plans.append(SimpleNamespace(index=index, args=entry, arm=arm, config=configs[arm],
                                          seal=seals[arm], done=done))
-    crossed = bool(args.manifest_v2 or critical_path or args.prehistory_s)
+    crossed = bool(partition is not None or args.manifest_v2 or args.prehistory_s)
     if not crossed:
         indices = parse_roots(args.roots or "0-11")
         if all((i, r, t, p.arm) in p.done for i, r, t, p in product(indices, regimes, timings, plans)):
@@ -2805,8 +2991,7 @@ def _collect_matrix(args, shards, *, batch=False):
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                         run = row["run"] = _new_run(*run_args)
-                _finalize_rear_tracking(run, metrics, regime, rear_samples)
-                safe = _adjudicate(run, metrics, plan.seal["settings"])
+                safe = _finalize_rollout(run, metrics, regime, rear_samples, plan.seal["settings"])
                 if arm == "B0" and key not in t0_ref:
                     _freeze_b0_t0(t0_ref, row)
                 row.update(status="PASS", safe=safe)
@@ -2845,6 +3030,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
     if probe:
         parser.add_argument("--partition", choices=("dev_criticality",), default="dev_criticality")
         parser.set_defaults(xodr_root=None, roots_cache=None, manifest_v2=None, smoke_jsonl=[],
+                            manifest_cert_cohort=None, require_cert_manifest_sha256=None,
                             prehistory_s=criticality.PREHISTORY_S, allow_sealed_replication=False,
                             export_corridor_triggers_cache=None, discover_prior_probe=False,
                             continuation_request_json=None, continuation_out_jsonl=None,
@@ -2855,11 +3041,15 @@ def _matrix_parser(*, description=__doc__, probe=False):
         parser.add_argument("--xodr-root", type=Path, help="CARLA Maps directory for CPU discovery")
         parser.add_argument("--roots-cache", type=Path, help="read or atomically create the sealed DEV12 JSON")
         parser.add_argument("--manifest-v2", type=Path, help="read or create a sealed crossed dev-roots/2 design")
+        parser.add_argument("--manifest-cert-cohort", type=Path, help="read a cert-cohort-unopened/1 design")
+        parser.add_argument("--require-cert-manifest-sha256", metavar="SHA256",
+                            help="required canonical or file SHA-256 for --manifest-cert-cohort")
+        parser.add_argument("--cert-allocation", choices=("joint_95", "separate_99_95"), default="joint_95",
+                            help="certification confidence allocation (default: joint_95)")
         parser.add_argument("--allow-sealed-replication", action="store_true")
         parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
                             help="prior smoke shards to pin in discover when creating --manifest-v2")
-        parser.add_argument("--partition", choices=dev2.PARTITIONS[:3] + criticality.PARTITIONS,
-                            default="discover")
+        parser.add_argument("--partition", choices=tuple(ALLOWED_REGIMES), default="discover")
         parser.add_argument("--prehistory-s", type=float, default=0.,
                             help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
         parser.add_argument("--discover-prior-probe", action="store_true")
@@ -2915,6 +3105,10 @@ def main(argv=None):
 
 
 def _run_cli(parser, args):
+    try:
+        _stage_regimes(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     args.lane_verifier_version_explicit = args.lane_verifier_version is not None
     if not args.lane_verifier_version_explicit:
         args.lane_verifier_version = "legacy"
@@ -2927,8 +3121,6 @@ def _run_cli(parser, args):
             parser.error("use --manifest-criticality-v1 only with a criticality partition and no other design")
         if args.prehistory_s not in (0., criticality.PREHISTORY_S):
             parser.error("criticality prehistory is fixed at 3.5 s")
-        if args.regimes and "T" in _csv(args.regimes, DEFAULT_REGIMES.split(",")):
-            parser.error("T is forbidden for dev-criticality/1")
     continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
     if args.require_cached_triggers and not args.corridor_triggers_cache:
         parser.error("--require-cached-triggers requires --corridor-triggers-cache")
@@ -2941,9 +3133,6 @@ def _run_cli(parser, args):
         parser.error("--export-corridor-triggers-cache requires a separate offline run with --in-jsonl")
     if args.timing_twins is None and not args.aggregate_only:
         args.timing_twins = "exogenous"
-    if args.regimes is None:
-        training = continuation or args.discover_prior_probe or args.manifest_criticality_v1
-        args.regimes = "E,N,R,E_R" if training else DEFAULT_REGIMES
     if args.discover_prior_probe or continuation:
         _require_training_design(args)
     args.towns = tuple(t.strip() for t in args.towns.split(","))
@@ -2952,7 +3141,8 @@ def _run_cli(parser, args):
     sidecars = [args.telemetry_dir / name for name in SIDECARS] if args.telemetry_dir else []
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
                  args.leaf_support_json, args.continuation_request_json, args.continuation_out_jsonl,
-                 args.tree_json, args.manifest_v2, args.manifest_criticality_v1, args.telemetry_dir,
+                 args.tree_json, args.manifest_v2, args.manifest_criticality_v1, args.manifest_cert_cohort,
+                 args.telemetry_dir,
                  args.arm_batch_json, args.corridor_triggers_cache, args.export_corridor_triggers_cache,
                  *sidecars, *args.smoke_jsonl,
                  *_reference_paths(args.t0_reference_jsonl), args.summary_json, *(args.in_jsonl or ())):
@@ -2971,7 +3161,8 @@ def _run_cli(parser, args):
         parser.error("legacy --roots-cache has no upstream extension, use --manifest-v2")
     if args.smoke_jsonl and not args.manifest_v2:
         parser.error("--smoke-jsonl requires --manifest-v2")
-    if args.partition != "discover" and not (args.manifest_v2 or args.manifest_criticality_v1):
+    design_path = args.manifest_v2 or args.manifest_criticality_v1 or args.manifest_cert_cohort
+    if args.partition != "discover" and not design_path:
         parser.error("selection and confirmation require --manifest-v2")
     if args.export_corridor_triggers_cache:
         _export_corridor_triggers_cache(args.in_jsonl, args.export_corridor_triggers_cache)
@@ -3017,14 +3208,20 @@ def _run_cli(parser, args):
                           "--partition", args.partition]
                 if args.allow_sealed_replication:
                     design.append("--allow-sealed-replication")
+            if args.manifest_cert_cohort:
+                design = ["--manifest-cert-cohort", str(args.manifest_cert_cohort), "--partition", args.partition,
+                          "--require-cert-manifest-sha256", args.require_cert_manifest_sha256,
+                          "--cert-allocation", args.cert_allocation]
             subprocess.run([args.worker_python, "-I", "-B", "-u", str(Path(__file__).resolve()),
                             "--aggregate-only", "--in-jsonl", *map(str, paths),
                             *design, "--regimes", args.regimes, "--timing-twins", args.timing_twins,
                             "--summary-json", str(args.summary_json)], check=True)
         else:
-            aggregate_jsonl(paths, args.summary_json, expected_manifest=args.manifest_v2 or args.manifest_criticality_v1,
+            aggregate_jsonl(paths, args.summary_json, expected_manifest=design_path,
                             partition=args.partition, regimes=args.regimes, timings=args.timing_twins,
-                            allow_sealed_replication=args.allow_sealed_replication)
+                            allow_sealed_replication=args.allow_sealed_replication,
+                            require_cert_manifest_sha256=args.require_cert_manifest_sha256,
+                            cert_allocation=args.cert_allocation)
     return 0
 
 

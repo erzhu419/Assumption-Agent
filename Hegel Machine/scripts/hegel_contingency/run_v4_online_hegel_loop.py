@@ -31,7 +31,7 @@ sys.path.insert(0, str(HERE.parents[1] / "src"))
 import run_carla_dev12_matrix as matrix
 from hegel_contingency import continuation_bank as bank, dev_criticality_v1, dev_manifest_v2, tree_guard
 from hegel_contingency import tree_promotion, tree_proposer, tree_revision, tree_runtime
-from hegel_contingency.contact_adjudication import compare_contact_profiles, extract_contact_profile
+from hegel_contingency.contact_adjudication import ContactProfile, compare_contact_profiles, extract_contact_profile
 from hegel_contingency.firewall import assert_no_forbidden_eval_path, assert_official_xml_path
 from hegel_contingency.receipts import EpisodeCouplingOutcome, canonical_digest
 from hegel_contingency.tree_compile import compile_tree
@@ -240,14 +240,14 @@ def _same_contact_semantics(ref_trial, trial):
         # Legacy shards retain role sets even when there is no contact clock.
         return ref is candidate and ref_trial.get("contacts") == trial.get("contacts")
     left, right = _json(ref), _json(candidate)
-    fields = ("all_roles", "primary_roles", "first_tick", "first_tick_by_role", "event_count", "window_roles")
+    fields = ("all_roles", "primary_roles", "first_tick", "first_tick_by_role", "window_roles")
     return (isinstance(left, dict) and isinstance(right, dict)
             and all(k in left and k in right and left[k] == right[k] for k in fields))
 
 
 def _reconcile_post_emergency_physx_drift(base, ref_trial, trial, b0_coupling, direct, *,
                                          regime=None, v_ref=None):
-    """Accept late sensor drift only after a shared, independently B0-verified emergency."""
+    """Describe equivalent outcomes after a shared emergency without repairing coupling."""
     if direct.coupled_through_divergence is True:
         return direct, None
     if b0_coupling.coupled_through_divergence is not True or b0_coupling.diverged is not True:
@@ -278,10 +278,27 @@ def _reconcile_post_emergency_physx_drift(base, ref_trial, trial, b0_coupling, d
         if not isfinite(delta) or delta > 1e-4:
             return direct, None
 
-    audit = dict(b0_divergence_tick=int(t_emg), raw_failure_tick=int(failure), raw_reason=str(direct.reason),
-                 safe=bool(trial["safe"]), ref_len=len(ref_trace), trial_len=len(trial_trace))
-    return EpisodeCouplingOutcome(
-        True, False, None, None, "coupled_through_visible_emergency_post_emg_physx_drift"), audit
+    # Raw callback counts may differ. Each serialized receipt must still be
+    # internally consistent before quoting it in a diagnostic.
+    def contacts(row):
+        profile = row.get("contact_profile")
+        if isinstance(profile, dict):
+            profile = ContactProfile.from_dict(profile)
+        if profile is None:
+            return dict(all_roles=sorted(row.get("contacts", ())))
+        return dict(first_tick=profile.first_tick, first_tick_by_role=_json(profile.first_tick_by_role),
+                    primary_roles=sorted(profile.primary_roles), event_count=profile.event_count)
+
+    try:
+        ref_contacts, trial_contacts = contacts(ref_trial), contacts(trial)
+    except ValueError:
+        return direct, None
+    status = "POST_EMERGENCY_OUTCOME_EQUIVALENT"
+    audit = dict(status=status, grants_admission_or_certification_authority=False,
+                 b0_divergence_tick=t_emg, raw_failure_tick=failure, raw_reason=direct.reason,
+                 safe=trial["safe"], ref_len=len(ref_trace), trial_len=len(trial_trace),
+                 ref_contacts=ref_contacts, trial_contacts=trial_contacts)
+    return EpisodeCouplingOutcome(False, False, None, failure, status), audit
 
 
 def _name(key):
@@ -673,6 +690,10 @@ class DiscoverPanel:
             coupling = matrix._couple(self.reference[key]["B0"], panel[ARM].copy())
             if not coupling.coupled_through_divergence:
                 raise ValueError(f"uncoupled Discover probe: {key}")
+            if getattr(self, "emergency_reference", None) is not None:
+                direct = matrix._couple(self.emergency_reference[key]["B0_emg"], panel[ARM].copy())
+                if not direct.coupled_through_divergence:
+                    raise ValueError(f"uncoupled B0_emg vs Discover probe: {key}")
 
     def probe(self, stem, tree, tree_path):
         samples = []
@@ -731,6 +752,7 @@ class DiscoverPanel:
             if self.emergency_reference is not None:
                 self.emergency_coupling[episode_id] = compare(
                     self.emergency_reference[key]["B0_emg"], "emergency_coupling")
+                verified &= self.emergency_coupling[episode_id].coupled_through_divergence
             burden = _burden(base, trial["motion"], v_ref=v_ref) if key[1] in ("N", "R") else 0.
             if key[1] in ("N", "R"):
                 self.burden_vectors[episode_id] = matrix.telemetry.compute_full_horizon_burden(
@@ -1144,6 +1166,7 @@ def _discover_evidence(k, args, panel, proposer, tree, tree_path, support_path, 
                   incumbent=parent, incumbent_policy_digest=panel.policy_digest,
                   b0=panel.b0, noncontact_failures=panel.noncontact_failures,
                   incumbent_b0_emg=panel.emergency_outcomes(), skipped_residuals=skipped,
+                  incumbent_emergency_coupling=panel.emergency_coupling,
                   incumbent_post_emergency_physx_drift=getattr(panel, "post_emergency_physx_drift", {}),
                   no_actionable_anchors=getattr(panel, "no_actionable_anchors", []),
                   status="NO_ADMISSIBLE_PROPOSAL", search_advancement=None,
@@ -1214,7 +1237,8 @@ def run_loop(args):
     cache = stasis_from = None
     # Search can start from a tree that never qualifies for deployment.
     admitted = dict(admitted_status="B0_FALLBACK", admitted_round=None, admitted_tree=None,
-                    admitted_support=None, admitted_policy_digest=panel.seal_digests["B0"])
+                    admitted_support=None, admitted_policy_digest=panel.seal_digests["B0"],
+                    parent_seal_digest=None)
     admitted_curve = [(0, 0.)]
     balanced_scores = []
     admitted_wins = frozenset()
@@ -1223,8 +1247,10 @@ def run_loop(args):
 
     def admit(index, entry, budget):
         nonlocal admitted_wins, first_admission
+        # Keep the parent of the admitted snapshot even if later search rounds advance.
         admitted.update(admitted_status=entry.status.value, admitted_round=index,
-                        admitted_tree=tree, admitted_support=support, admitted_policy_digest=panel.policy_digest)
+                        admitted_tree=tree, admitted_support=support, admitted_policy_digest=panel.policy_digest,
+                        parent_seal_digest=ledger["incumbent_policy_digest"])
         admitted_wins = entry.vs_b0.wins
         if first_admission is None:
             first_admission = budget

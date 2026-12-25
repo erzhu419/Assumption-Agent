@@ -239,7 +239,7 @@ def test_r2_rescues_require_eligibility_contact_no_regression_and_reference_dive
     for i, regime in enumerate(("E", "E_R", "E", "E_R", "E", "E", "E_R", "N")):
         ref = dict(family_uid=str(i // 2), safe=False, rescue_eligible=i != 2,
                    contact_profile=clean if i == 3 else hit)
-        trial = dict(safe=True, contact_profile=clean)
+        trial = dict(safe=True, contact_profile=clean, diverged_vs_ref={"B0": True, "B0_emg": True})
         if i == 4:
             trial["diverged_vs_ref"] = {"B0": True, "B0_emg": False}
         elif i == 5:
@@ -306,7 +306,9 @@ def test_scene_contact_reports_and_legacy_shards(tmp_path, small, monkeypatch):
 
 def test_per_reference_divergence_and_strict_f10_cli(tmp_path, small, monkeypatch):
     panel = dict(B0=_f10_trial(None), B0_emg=_f10_trial(), candidate=_f10_trial(drift=146))
-    audit = evaluator._couple_panel({("0", "E_R", "exogenous"): panel})
+    with pytest.raises(ValueError, match="uncoupled B0_emg"):
+        evaluator._couple_panel({("0", "E_R", "exogenous"): panel})
+    audit = evaluator._couple_panel({("0", "E_R", "exogenous"): panel}, allow_diagnostic_f10=True)
     assert len(audit) == 1 and audit[0]["raw_failure_tick"] == 146
     assert panel["candidate"]["diverged_vs_ref"] == {"B0": True, "B0_emg": False}
     manifest = tmp_path / "manifest.json"

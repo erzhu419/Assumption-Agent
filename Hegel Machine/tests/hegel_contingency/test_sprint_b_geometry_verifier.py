@@ -984,7 +984,8 @@ class StagedScreenTests(unittest.TestCase):
                 def evaluate():
                     read.side_effect = ([(self.panel(False), seals)] if locked else []) + [(panels, seals)]
                     if locked:
-                        return screen.evaluate_locked_confirmation(None, None, None, [1], [2], ["emg"])
+                        return screen.evaluate_locked_confirmation(
+                            None, None, None, [1], [2], ["emg"], confirmation_b0_emg_shards=["confirmation_emg"])
                     return screen.evaluate_selection_only(None, None, None, [1], ["emg"])
 
                 report = evaluate()
@@ -1036,7 +1037,8 @@ class StagedScreenTests(unittest.TestCase):
                     read.side_effect = ([(self.panel(False), seals)] if locked else []) + [
                         (self.panel(locked, **case), seals)]
                     if locked:
-                        report = screen.evaluate_locked_confirmation(None, None, None, [1], [2], ["emg"])
+                        report = screen.evaluate_locked_confirmation(
+                            None, None, None, [1], [2], ["emg"], confirmation_b0_emg_shards=["confirmation_emg"])
                     else:
                         report = screen.evaluate_selection_only(None, None, None, [1], ["emg"])
                     if failed:
@@ -1053,7 +1055,8 @@ class StagedScreenTests(unittest.TestCase):
             self.assertEqual(rejected["status"], "REJECTED")  # No second read after failed selection.
             with patch.object(matrix.telemetry, "compute_legacy_profile_burden", return_value=.05):
                 read.side_effect = [(self.panel(False), seals), (self.panel(True), seals)]
-                tie = screen.evaluate_locked_confirmation(None, None, None, [1], [2], ["emg"])
+                tie = screen.evaluate_locked_confirmation(
+                    None, None, None, [1], [2], ["emg"], confirmation_b0_emg_shards=["confirmation_emg"])
                 self.assertEqual(tie["failed_gates"], [])
 
 

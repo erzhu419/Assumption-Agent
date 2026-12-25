@@ -466,13 +466,16 @@ def test_b0_coupling_is_strict_and_f10_only_reconciles_late_emergency_drift():
             trace.append(TickReceipt(Observation(i, (packet,)), receipt, "f" * 64))
         return dict(trace=trace, safe=True, contacts=set())
 
-    def check(regime, drift):
+    def check(regime, drift, **options):
         return evaluator._couple_panel({("0", regime, "exogenous"): {
-            "B0": trial(False), "B0_emg": trial(True), "T3": trial(True, drift)}})
+            "B0": trial(False), "B0_emg": trial(True), "T3": trial(True, drift)}}, **options)
 
     with pytest.raises(ValueError, match="uncoupled B0 vs"):
         check("E_R", 2)
     with pytest.raises(ValueError, match="uncoupled B0_emg vs"):
         check("E", 4)
-    audit, = check("E_R", 4)
+    with pytest.raises(ValueError, match="POST_EMERGENCY_OUTCOME_EQUIVALENT"):
+        check("E_R", 4)
+    audit, = check("E_R", 4, allow_diagnostic_f10=True)
+    assert audit["grants_admission_or_certification_authority"] is False
     assert audit["raw_failure_tick"] == 4 and audit["b0_divergence_tick"] == 2

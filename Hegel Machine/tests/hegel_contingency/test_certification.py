@@ -129,9 +129,10 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(guaranteed.exposure_bound.ucb_coupling_failure, 0.)
         self.assertAlmostEqual(guaranteed.exposure_bound.ucb_harm, .059629492)
         rows[0] = replace(rows[0], coupling=FAILED)
-        with self.assertRaisesRegex(
-                ValueError, "observed coupling failure contradicts structural coupling guarantee"):
-            confirm(rows, coupling_guaranteed_by_design=True)
+        contradicted = confirm(rows, coupling_guaranteed_by_design=True)
+        self.assertFalse(contradicted.approved)
+        self.assertIn("uncoupled_pairs", contradicted.failed_gates)
+        self.assertEqual(contradicted.exposure_bound, exposure_factorized_harm_bound(60, 59, 0, 1))
 
     def test_complete_paired_panel(self):
         result = confirm(panel())
@@ -197,7 +198,7 @@ class ConfirmationTests(unittest.TestCase):
                   else e for e in panel()]
         result = confirm(broken)
         self.assertEqual(result.exposure_bound.n_coupling_failures, 59)
-        self.assertEqual(result.failed_gates, ("exposure_harm_ucb",))
+        self.assertEqual(result.failed_gates, ("exposure_harm_ucb", "uncoupled_pairs"))
         self.assertIn("exposure_harm_ucb", confirm(panel(), max_exposure_harm=.05).failed_gates)
 
     def test_anti_abstention_boundary_and_missing_reference(self):
@@ -262,7 +263,7 @@ class ConfirmationTests(unittest.TestCase):
         self.assertAlmostEqual(extreme.delta_lower, -.016003, places=6)
         self.assertNotIn(rows[18].episode_id, extreme.newly_protected)
         self.assertFalse(result.approved)
-        self.assertEqual(result.failed_gates, ("E:superiority",))
+        self.assertEqual(result.failed_gates, ("E:superiority", "uncoupled_pairs"))
 
     def test_protected_harm_blocks_both_superiority_and_rescue_credit(self):
         rows = panel()

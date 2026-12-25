@@ -10,16 +10,23 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import expm1, fsum, log, log1p, sqrt
 from statistics import stdev
 
+from .contact_adjudication import HarmAtom
 from .contracts import _digest
 from .receipts import EpisodeCouplingOutcome
 from .seal import PARTS, PolicySeal
 
 
 REGIMES = ("E", "N", "R", "E_R", "T")
+# The first allocation spends .005 in each regime and .025 on E superiority.
+# Exposure is reported separately in both designs.
+JOINT_95_CERT_ALLOCATION = dict(harm_confidence=.995, efficacy_confidence=.975,
+                                exposure_confidence=.95)
+SEPARATE_99_95_CERT_ALLOCATION = dict(harm_confidence=.99, efficacy_confidence=.95,
+                                      exposure_confidence=.95)
 
 
 def _counts(k: int, n: int) -> None:
@@ -209,18 +216,29 @@ class CertificationVerdict:
     b5_retention: float
 
 
-def _report(regime: str, rows: list[PairedEpisodeOutcome], confidence: float,
-            limit: float) -> RegimeCertificationReport:
+def _verified_win(pair: PairedEpisodeOutcome) -> bool:
+    return (pair.win and pair.coupling.coupled_through_divergence
+            and pair.coupling.diverged and not pair.harm)
+
+
+def _report(regime: str, rows: list[PairedEpisodeOutcome], harm_confidence: float,
+            efficacy_confidence: float, limit: float,
+            native_rescues: Mapping[str, tuple[bool, bool]] | None) -> RegimeCertificationReport:
     wins = set()
     losses = frozenset(e.episode_id for e in rows if e.loss)
-    retained_b5_rescues = 0
+    candidate_count = b5_count = retained_b5_rescues = 0
     by_root = defaultdict(list)
     for e in rows:
-        verified_win = (e.win and e.coupling.coupled_through_divergence
-                        and e.coupling.diverged and not e.harm)
+        verified_win = _verified_win(e)
         if verified_win:
             wins.add(e.episode_id)
-            retained_b5_rescues += int(e.b5_rescued)
+        # Superiority can be emergency-relative. Rescue retention always
+        # uses the intersection on the native reference's episode IDs.
+        b5, candidate = ((e.b5_rescued, verified_win) if native_rescues is None
+                         else native_rescues[e.episode_id])
+        candidate_count += candidate
+        b5_count += b5
+        retained_b5_rescues += b5 and candidate
         by_root[e.root_id].append(int(verified_win) - int(e.loss))
     changes = [sum(values) / len(values) for values in by_root.values()]
     n = len(changes)
@@ -230,23 +248,33 @@ def _report(regime: str, rows: list[PairedEpisodeOutcome], confidence: float,
     # conservative even when the observed cluster variance vanishes.
     lower, upper = -1., 1.
     if n:
-        radius = sqrt(-2 * log1p(-confidence) / n)
+        radius = sqrt(-2 * log1p(-efficacy_confidence) / n)
         lower, upper = max(-1., delta - radius), min(1., delta + radius)
     # Any harm in a family upper-bounds that family's fraction of losses.
     harmed = len({e.root_id for e in rows if e.harm})
     return RegimeCertificationReport(
         regime, len(rows), n, frozenset(wins), losses, delta, se, lower, upper,
-        sum(e.harm for e in rows), harmed, clopper_pearson_upper(harmed, n, confidence), limit,
-        len(wins), sum(e.b5_rescued for e in rows), retained_b5_rescues,
+        sum(e.harm for e in rows), harmed, clopper_pearson_upper(harmed, n, harm_confidence), limit,
+        candidate_count, b5_count, retained_b5_rescues,
     )
+
+
+def _direct_coupled(coupling: EpisodeCouplingOutcome) -> bool:
+    """Reject historical F10 or diagnostic receipts even if coupled was serialized True."""
+    expected = "applied_divergence" if coupling.diverged else "no_divergence"
+    return bool(coupling.coupled_through_divergence and coupling.reason == expected)
 
 
 def _exposure(rows: Collection[PairedEpisodeOutcome], confidence: float, *,
               coupling_guaranteed_by_design: bool) -> ExposureBoundResult:
     roots = {e.root_id for e in rows}
-    failed = {e.root_id for e in rows if not e.coupling.coupled_through_divergence}
+    failed = {e.root_id for e in rows if not _direct_coupled(e.coupling)}
     exposed = {e.root_id for e in rows if e.coupling.diverged} - failed
     harmed = {e.root_id for e in rows if e.harm}
+    # Observed failures invalidate the design guarantee. Report the full
+    # three-term bound alongside the rejection, even if a guarantee was claimed.
+    if failed and coupling_guaranteed_by_design is True:
+        coupling_guaranteed_by_design = False
     return exposure_factorized_harm_bound(
         len(roots), len(exposed), len(exposed & harmed), len(failed), confidence,
         coupling_guaranteed_by_design=coupling_guaranteed_by_design,
@@ -260,6 +288,8 @@ def certify_composed_policy(
     confidence: float = .95, joint_confidence: float = .95,
     max_exposure_harm: float | None = None,
     coupling_guaranteed_by_design: bool = False,
+    harm_confidence: float | None = None, efficacy_confidence: float | None = None,
+    exposure_confidence: float | None = None,
 ) -> CertificationVerdict:
     """Evaluate five marginal regime gates and a joint exposure bound.
 
@@ -271,10 +301,30 @@ def certify_composed_policy(
     Rescue retention counts B5 rescues replicated on the same episodes.
     Check it in each regime with a B5 reference and over the complete panel.
     Only verified, harm-free wins count for superiority and rescue credit.
+    Harm and efficacy default to confidence. Exposure defaults to joint_confidence.
     """
+    return _certify(
+        seal, episodes, delta_by_regime=delta_by_regime, protected_regimes=protected_regimes,
+        discovery_roots=discovery_roots, min_b5_retention=min_b5_retention,
+        harm_confidence=confidence if harm_confidence is None else harm_confidence,
+        efficacy_confidence=confidence if efficacy_confidence is None else efficacy_confidence,
+        exposure_confidence=joint_confidence if exposure_confidence is None else exposure_confidence,
+        max_exposure_harm=max_exposure_harm, coupling_guaranteed_by_design=coupling_guaranteed_by_design,
+    )
+
+
+def _certify(
+    seal: PolicySeal, episodes: Iterable[PairedEpisodeOutcome], *,
+    delta_by_regime: Mapping[str, float], protected_regimes: Collection[str],
+    discovery_roots: Collection[str], min_b5_retention: float,
+    harm_confidence: float, efficacy_confidence: float, exposure_confidence: float,
+    max_exposure_harm: float | None, coupling_guaranteed_by_design: bool,
+    native_rescues: Mapping[str, tuple[bool, bool]] | None = None,
+) -> CertificationVerdict:
     if type(seal) is not PolicySeal:
         raise TypeError("confirmation requires a complete policy seal")
-    _alpha(confidence)
+    for confidence in (harm_confidence, efficacy_confidence, exposure_confidence):
+        _alpha(confidence)
     protected = set(protected_regimes)
     if (set(delta_by_regime) != set(REGIMES) or not protected.issubset(REGIMES)
             or any(not 0 <= v <= 1 for v in delta_by_regime.values())
@@ -290,7 +340,8 @@ def certify_composed_policy(
     failed, reports = [], {}
     for r in REGIMES:
         subset = [e for e in rows if e.regime == r]
-        report = reports[r] = _report(r, subset, confidence, delta_by_regime[r])
+        report = reports[r] = _report(r, subset, harm_confidence, efficacy_confidence,
+                                      delta_by_regime[r], native_rescues)
         if not subset:
             failed.append(f"{r}:missing")
             continue
@@ -304,7 +355,7 @@ def certify_composed_policy(
         if ratio is not None and ratio < min_b5_retention:
             failed.append(f"{r}:b5_retention")
 
-    exposure = _exposure(rows, joint_confidence,
+    exposure = _exposure(rows, exposure_confidence,
                          coupling_guaranteed_by_design=coupling_guaranteed_by_design)
     if exposure.conditional_harm_unknown:
         failed.append("no_coupled_exposure")
@@ -319,7 +370,143 @@ def certify_composed_policy(
         failed.append("no_b5_rescues")
     elif retention < min_b5_retention:
         failed.append("b5_retention")
+    if exposure.n_coupling_failures:
+        failed.append("uncoupled_pairs")
     return CertificationVerdict(not failed, seal.digest(), tuple(failed), reports, exposure, retention)
+
+
+@dataclass(frozen=True, slots=True)
+class DualReferenceEpisodeOutcome:
+    """Three independent applied-command receipts for one frozen candidate.
+
+    The B5 pair's b5_rescued flag records eligibility of the native failure.
+    It earns denominator credit only with a verified native-to-B5 rescue.
+    """
+
+    native_pair: PairedEpisodeOutcome
+    emergency_pair: PairedEpisodeOutcome
+    b5_native_pair: PairedEpisodeOutcome
+    candidate_native_rescue: bool
+    incremental_harm_atoms: frozenset[HarmAtom]
+    native_harm_atoms: frozenset[HarmAtom]
+    m_native_harm_atoms: frozenset[HarmAtom]
+    family_uid: str
+    policy_seal_digest: str
+
+    def __post_init__(self):
+        _digest(self.policy_seal_digest)
+        pairs = self.native_pair, self.emergency_pair, self.b5_native_pair
+        if (type(self.family_uid) is not str or not self.family_uid.strip()
+                or any(type(p) is not PairedEpisodeOutcome for p in pairs)
+                or len({(p.episode_id, p.root_id, p.regime) for p in pairs}) != 1
+                or self.native_pair.parent_safe != self.b5_native_pair.parent_safe
+                or self.native_pair.candidate_safe != self.emergency_pair.candidate_safe):
+            raise ValueError("inconsistent dual-reference episode")
+        # Historical post-emergency reconciliations could set coupled=True.
+        # Only the two direct outcomes of the applied-command audit qualify.
+        for pair in pairs:
+            receipt = pair.coupling
+            reason = "applied_divergence" if receipt.diverged else "no_divergence"
+            if receipt.coupled_through_divergence and receipt.reason != reason:
+                raise ValueError("expected direct applied-command coupling")
+        key = self.native_pair.episode_id, self.family_uid, self.native_pair.regime
+        for atoms in (self.incremental_harm_atoms, self.native_harm_atoms, self.m_native_harm_atoms):
+            if type(atoms) is not frozenset or any(
+                    type(a) is not HarmAtom or (a.episode_id, a.family_uid, a.regime) != key for a in atoms):
+                raise ValueError("expected immutable harm atoms bound to this family and episode")
+        if (type(self.candidate_native_rescue) is not bool or self.candidate_native_rescue
+                and (not _verified_win(self.native_pair) or self.native_harm_atoms)):
+            raise ValueError("native rescue requires a verified harm-free native win")
+
+
+@dataclass(frozen=True, slots=True)
+class IncrementalOverlayCertificationVerdict(CertificationVerdict):
+    incremental_harm_atoms: frozenset[HarmAtom]
+    native_harm_atoms: frozenset[HarmAtom]
+    m_native_harm_atoms: frozenset[HarmAtom]
+    design_proof_token: str | None
+
+    @property
+    def extra_native_harm_atoms(self) -> frozenset[HarmAtom]:
+        return self.native_harm_atoms - self.m_native_harm_atoms
+
+
+def certify_incremental_overlay_policy(
+    seal: PolicySeal, episodes: Iterable[DualReferenceEpisodeOutcome], *,
+    delta_by_regime: Mapping[str, float], discovery_roots: Collection[str] = (),
+    min_b5_retention: float = .70, harm_confidence: float = .995,
+    efficacy_confidence: float = .975, exposure_confidence: float = .95,
+    max_exposure_harm: float | None = None, coupling_guaranteed_by_design: bool = False,
+    design_proof_token: str | None = None,
+    expected_episode_ids: Collection[str] | None = None,
+) -> IncrementalOverlayCertificationVerdict:
+    """Certify incremental safety, efficacy and exposure against B0_emg.
+
+    Family means determine superiority. Any incremental harm in a family
+    counts against the regime bound. B5 retention stays native-relative on
+    E and E_R, even when B0_emg already rescued the same episode. A design
+    proof token identifies the caller's independent coupling proof. The
+    required expected_episode_ids must come from the preassigned panel to
+    detect missing trials even when all three arms are absent.
+    """
+    if type(seal) is not PolicySeal:
+        raise TypeError("confirmation requires a complete policy seal")
+    if coupling_guaranteed_by_design and (
+            type(design_proof_token) is not str or not design_proof_token.strip()):
+        raise ValueError("structural coupling requires a design proof token")
+    if (not expected_episode_ids or isinstance(expected_episode_ids, str)
+            or any(type(key) is not str or not key.strip() for key in expected_episode_ids)):
+        raise ValueError("a nonempty expected episode panel is required")
+    expected = frozenset(expected_episode_ids)
+    if len(expected) != len(expected_episode_ids):
+        raise ValueError("duplicate expected episode IDs")
+    digest = seal.digest()
+    emergency_rows, rescues, families = [], {}, {}
+    family_counts = defaultdict(int)
+    incremental, native, inherited = set(), set(), set()
+    uncoupled = missing_native_atoms = False
+    for row in episodes:
+        if type(row) is not DualReferenceEpisodeOutcome or row.policy_seal_digest != digest:
+            raise ValueError("dual-reference episode does not match the policy seal")
+        base, emergency, b5 = row.native_pair, row.emergency_pair, row.b5_native_pair
+        if families.setdefault(base.root_id, row.family_uid) != row.family_uid:
+            raise ValueError("one confirmation root cannot represent multiple families")
+        family_counts[row.family_uid, base.regime] += 1
+        uncoupled |= any(not p.coupling.coupled_through_divergence for p in (base, emergency, b5))
+        missing_native_atoms |= base.harm and not row.native_harm_atoms
+        incremental.update(row.incremental_harm_atoms)
+        native.update(row.native_harm_atoms)
+        inherited.update(row.m_native_harm_atoms)
+        emergency_rows.append(replace(
+            emergency, root_id=row.family_uid, b5_rescued=False,
+            protected_harm=emergency.protected_harm or bool(row.incremental_harm_atoms)))
+        denominator = base.regime in ("E", "E_R") and b5.b5_rescued and _verified_win(b5)
+        rescues[base.episode_id] = denominator, row.candidate_native_rescue
+    if set(discovery_roots).intersection(families):
+        raise ValueError("confirmation and discovery roots must be disjoint")
+    if expected != rescues.keys():
+        raise ValueError("dual-reference records do not cover the expected episode panel")
+    verdict = _certify(
+        seal, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
+        discovery_roots=discovery_roots, min_b5_retention=min_b5_retention,
+        harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
+        coupling_guaranteed_by_design=coupling_guaranteed_by_design, native_rescues=rescues,
+    )
+    failed = list(verdict.failed_gates)
+    if any(len({family_counts[f, r] for r in REGIMES}) != 1 for f in set(families.values())):
+        failed.append("panel_incomplete")
+    if uncoupled and "uncoupled_pairs" not in failed:
+        failed.append("uncoupled_pairs")
+    if missing_native_atoms:
+        failed.append("missing_native_harm_atoms")
+    if not native <= inherited:
+        failed.append("native_harm_containment")
+    return IncrementalOverlayCertificationVerdict(
+        not failed, digest, tuple(failed), verdict.regime_reports, verdict.exposure_bound,
+        verdict.b5_retention, frozenset(incremental), frozenset(native), frozenset(inherited),
+        design_proof_token,
+    )
 
 
 class PolicyRegistry:

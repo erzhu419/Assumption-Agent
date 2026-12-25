@@ -12,6 +12,7 @@ import argparse
 from contextlib import contextmanager
 import json
 import math
+import os
 from pathlib import Path
 import sys
 from threading import Condition
@@ -40,6 +41,25 @@ def check(condition, message):
 
 class ActorFloorDrop(AssertionError):
     """An actor failed to settle on the streamed road surface."""
+
+
+class EgoSettleTimeout(ActorFloorDrop):
+    """A collision-free ego failed to come to rest before observation."""
+
+
+class SampledRouteExit(AssertionError):
+    """The ego left the route without a confirmed impact at observation time."""
+
+
+class PostCollisionRouteExit(RuntimeError):
+    """A recorded ego impact left no remaining forward route samples."""
+
+
+def rpc_timeout_s(default):
+    value = float(os.environ.get("HC_CARLA_RPC_TIMEOUT_S", default))
+    if not math.isfinite(value) or value <= 0.:
+        raise ValueError("HC_CARLA_RPC_TIMEOUT_S must be finite and positive")
+    return value
 
 
 def xyz(vector):
@@ -543,7 +563,23 @@ class Episode:
             if (isinstance(z, (int, float)) and isinstance(vz, (int, float))
                     and not (z - self.spawn_road_z[role] >= -1. and abs(vz) <= 2.)):
                 raise ActorFloorDrop("actor floor-drop during settle: " + role)
-        check(speed(self.ego) < .05, "ego failed to settle")
+        residual = speed(self.ego)
+        if .05 <= residual < .15:
+            for _ in range(8):
+                self.tick()
+                residual = speed(self.ego)
+                if residual < .05:
+                    break
+        if residual >= .05 and self.run.get("timeline", {}).get("observation_start_frame") is None:
+            # Reject spawn overlaps before classifying a timeout as retryable.
+            logs = (getattr(self, "log", None), *getattr(self, "scene_logs", {}).values())
+            for log in logs:
+                if log is not None:
+                    log.drain()
+            clear_settle_contacts(self)
+            if not self.run.get("collisions") and not any(log.snapshot() for log in logs if log is not None):
+                raise EgoSettleTimeout("ego failed to settle")
+        check(residual < .05, "ego failed to settle")
         if initial_speed:
             moving = [a for role, a in self.actors.items() if role in ("ego", "rear")]
             # Allow the wheels to spin up before measuring the initial condition.
@@ -652,7 +688,18 @@ class Episode:
         near = min(self.path, key=lambda wp: tf.location.distance(wp.transform.location))
         route = [list(project(tf, wp.transform.location)) for wp in self.path]
         route = [p for p in route if 0. < p[0] <= 30.]
-        check(route, "ego left sampled route")
+        if not route:
+            # Live callbacks are normally copied only at close. Count only
+            # impacts within observation, never an early ground landing.
+            start = self.run.get("timeline", {}).get("observation_start_frame")
+            log = getattr(self, "log", None)
+            if start is not None and log is not None:
+                log.drain()
+                self.run["collisions"] = [hit for hit in log.snapshot() if hit["frame"] >= start]
+            if not self.run.get("collisions"):
+                raise SampledRouteExit("ego left sampled route")
+            self.run.update(post_collision_route_exit=True, post_collision_route_exit_frame=self.frame)
+            raise PostCollisionRouteExit("ego left sampled route after collision")
         stop = None
         if ego.is_at_traffic_light() and ego.get_traffic_light_state() == self.api.TrafficLightState.Red:
             stops = ego.get_traffic_light().get_stop_waypoints()
@@ -709,7 +756,12 @@ class Episode:
         start = time.monotonic_ns()
         offer = self.worker.request(step)
         latency = time.monotonic_ns() - start
-        self.tick([(self.ego, self.api.VehicleControl(**offer["u_selected"]))], target_velocities)
+        selected = offer["u_selected"]
+        queue = getattr(self, "actuation_queue", None)
+        if queue is not None:
+            queue.append(selected)
+            selected = queue.popleft()
+        self.tick([(self.ego, self.api.VehicleControl(**selected))], target_velocities)
         actual = command(self.ego)
         final = self.worker.request(dict(cmd="feedback", applied=actual))
         check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
@@ -745,7 +797,6 @@ class Episode:
             clear_settle_contacts(self)
         except RuntimeError as exc:
             overlap = exc
-        self.run["collisions"] = self.log.snapshot()
         roles = {actor_id: role for role, actor_id in self.run.get("actors", {}).items()}
         contacts = {}
         for role, log in self.scene_logs.items():
@@ -773,6 +824,15 @@ class Episode:
                 worker, self.worker = self.worker, None
                 attempt(lambda: pool.release(self.worker_python, self.worker_script, worker,
                                              healthy=self.worker_healthy and not failures and overlap is None))
+        if "route_exit_frame" in self.run:
+            # An already dispatched impact can finish during actor or worker teardown.
+            # Recheck its clock before taking the final snapshot.
+            attempt(self.log.drain)
+            try:
+                clear_settle_contacts(self)
+            except RuntimeError as exc:
+                overlap = exc
+        self.run["collisions"] = self.log.snapshot()
         if overlap is not None:
             raise overlap
         check(not failures, "cleanup failed: " + ", ".join(failures))
@@ -782,7 +842,7 @@ class Harness:
     def __init__(self, api, args, report):
         self.api, self.args = api, args
         self.client = api.Client(args.host, args.port)
-        self.client.set_timeout(60.)
+        self.client.set_timeout(rpc_timeout_s(120.))
         report["client_version"] = self.client.get_client_version()
         report["server_version"] = self.client.get_server_version()
         for key in ("client_version", "server_version"):

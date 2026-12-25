@@ -761,8 +761,10 @@ def test_f10_preserves_traces_and_already_coupled_results(drift_pair):
     ref["contact_profile"] = trial["contact_profile"] = None
     result, audit = loop._reconcile_post_emergency_physx_drift(*drift_pair)
     assert result == EpisodeCouplingOutcome(
-        True, False, None, None, "coupled_through_visible_emergency_post_emg_physx_drift")
+        False, False, None, 146, "POST_EMERGENCY_OUTCOME_EQUIVALENT")
     assert audit == dict(b0_divergence_tick=100, raw_failure_tick=146, raw_reason="observation_mismatch",
+                         status=result.reason, grants_admission_or_certification_authority=False,
+                         ref_contacts=dict(all_roles=[]), trial_contacts=dict(all_roles=[]),
                          safe=True, ref_len=195, trial_len=194)
     assert matrix._couple(ref, trial.copy()) == direct
     assert matrix._couple(base, ref.copy()) == b0
@@ -898,37 +900,33 @@ def test_f10_round_audits_and_engineering_replay(tmp_path, monkeypatch, propose)
     ledger = loop.run_loop(args)
     first, second = screen._discover_rounds(args.out_dir, ledger)
     world = "0/E_R/exogenous"
+    contacts = dict(first_tick=120, first_tick_by_role=[["cross", 120]], primary_roles=["cross"], event_count=1)
     raw = dict(b0_divergence_tick=100, raw_failure_tick=146, raw_reason="observation_mismatch",
+               status="POST_EMERGENCY_OUTCOME_EQUIVALENT", grants_admission_or_certification_authority=False,
+               ref_contacts=contacts, trial_contacts=contacts,
                safe=False, ref_len=195, trial_len=195)
     assert first["incumbent_post_emergency_physx_drift"] == {
         "parent_coupling": {}, "emergency_coupling": {world: raw}}
-    assert all(e["verified"] for e in first["incumbent_b0_emg"])
-    assert first["t0_qualification"]["status"] == "QUALIFIED_T0"
+    assert [e["episode_id"] for e in first["incumbent_b0_emg"] if not e["verified"]] == [world]
+    assert first["t0_qualification"]["status"] == "REJECTED"
+    assert "unverified_emergency_pair" in first["t0_qualification"]["failed_gates"]
     assert second["incumbent_post_emergency_physx_drift"] == {"parent_coupling": {}, "emergency_coupling": {}}
     assert "post_emergency_physx_drift" not in second
     if propose:
-        for label in ("parent_coupling", "emergency_coupling"):
+        for label, tick in (("parent_coupling", 146), ("emergency_coupling", 151)):
             assert first[label][world] == dict(
-                coupled_through_divergence=True, diverged=False, first_divergence_tick=None,
-                coupling_failure_tick=None, reason="coupled_through_visible_emergency_post_emg_physx_drift")
+                coupled_through_divergence=False, diverged=False, first_divergence_tick=None,
+                coupling_failure_tick=tick, reason=raw["status"])
         assert first["post_emergency_physx_drift"] == {
             "parent_coupling": {world: dict(raw, trial_len=194)},
             "emergency_coupling": {world: dict(raw, raw_failure_tick=151, trial_len=194)}}
-        assert all(e["verified"] for e in first["candidate"] + first["b0_emg"])
-        assert first["search_advancement"]["failed_gates"] == []
-        assert first["status"] == "ADMITTED_FOR_DEV"
+        for rows in (first["candidate"], first["b0_emg"]):
+            assert [e["episode_id"] for e in rows if not e["verified"]] == [world]
+        assert "incomplete_panel" in first["search_advancement"]["failed_gates"]
+        assert first["status"] == "REJECTED"
     else:
         assert "post_emergency_physx_drift" not in first
-    _, entry, digest = screen._admission(args.out_dir, manifest)
-    assert digest == ledger["admitted_policy_digest"]
-    assert entry.status == ("ADMITTED_FOR_DEV" if propose else "QUALIFIED_T0")
+    assert ledger["admitted_status"] == "B0_FALLBACK"
+    with pytest.raises(ValueError, match="no seal-bound Discover admission"):
+        screen._admission(args.out_dir, manifest)
     assert screen._verified_admitted_curve(args.out_dir, ledger)[0] == ledger["admitted_curve"]
-    if propose:
-        # Even with the drift reason and audit, a failed parent flag vetoes replay.
-        first["parent_coupling"][world]["coupled_through_divergence"] = False
-        path = args.out_dir / "round_0.json"
-        path.write_text(json.dumps(first))
-        ledger["rounds"][0]["sha256"] = loop._digest(path)
-        (args.out_dir / "ledger.json").write_text(json.dumps(ledger))
-        with pytest.raises(ValueError, match="uncoupled Discover candidate and parent"):
-            screen._admission(args.out_dir, manifest)

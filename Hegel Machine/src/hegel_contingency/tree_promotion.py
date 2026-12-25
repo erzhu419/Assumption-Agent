@@ -5,18 +5,20 @@ Development admission does not run or replace independent release certification.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from dataclasses import KW_ONLY, dataclass, fields
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import KW_ONLY, asdict, dataclass, fields, replace
 from enum import Enum
 from math import fsum, inf, isfinite
 from numbers import Real
 
+from .canonical import canonical_digest
 from .certification import (
     REGIMES, CertificationVerdict, ExposureBoundResult, RegimeCertificationReport,
 )
-from .contact_adjudication import ContactProfile, compare_contact_profiles
+from .contact_adjudication import ContactProfile, HarmAtom, compare_contact_profiles, extract_harm_atoms
 from .continuation_bank import DISCOVER_REGIMES, DevelopmentScope, _require_discover
 from .contracts import _digest
+from .receipts import EpisodeCouplingOutcome
 
 
 class PromotionStatus(str, Enum):
@@ -24,6 +26,7 @@ class PromotionStatus(str, Enum):
     SEARCH_CANDIDATE = "SEARCH_CANDIDATE"
     REPAIR_ONLY = "REPAIR_ONLY"
     ADMITTED_FOR_DEV = "ADMITTED_FOR_DEV"
+    QUALIFIED_STANDALONE_OVERLAY = "QUALIFIED_STANDALONE_OVERLAY"
     PASSED_ENGINEERING_SCREEN = "PASSED_ENGINEERING_SCREEN"
     CERTIFIED_WITHIN_SCOPE = "CERTIFIED_WITHIN_SCOPE"
     REJECTED = "REJECTED"
@@ -53,6 +56,11 @@ class DevEpisodeOutcome:
     burden: float = 0.
     verified: bool = True
     contact_profile: ContactProfile | None = None
+    # Optional per-reference evidence used only for incremental screening.
+    legal: bool | None = None
+    rescue_eligible: bool | None = None
+    diverged: bool | None = None  # Applied divergence against native B0.
+    diverged_vs_emg: bool | None = None
 
     def __post_init__(self):
         if (any(type(s) is not str or not s.strip() for s in (self.episode_id, self.root_id))
@@ -60,6 +68,9 @@ class DevEpisodeOutcome:
             raise ValueError("expected a declared episode, root and regime")
         if any(type(x) is not bool for x in (self.safe, self.protected_harm, self.verified)):
             raise ValueError("expected explicit Boolean outcomes")
+        if any(x is not None and type(x) is not bool
+               for x in (self.legal, self.rescue_eligible, self.diverged, self.diverged_vs_emg)):
+            raise ValueError("expected optional Boolean evidence")
         if isinstance(self.contact_profile, dict):
             object.__setattr__(self, "contact_profile", ContactProfile.from_dict(self.contact_profile))
         if self.contact_profile is not None and (type(self.contact_profile) is not ContactProfile
@@ -421,6 +432,231 @@ def evaluate_dev_promotion(
                            frozenset(e.root_id for e in b0.values()), emergency, scope, errors)
 
 
+admit_dev_candidate = evaluate_dev_promotion
+
+
+OVERLAY_PROTOCOL_VERSION = "incremental-overlay-v1"
+OVERLAY_PROTOCOL_SPEC = {
+    "version": OVERLAY_PROTOCOL_VERSION,
+    "references": {"B": "B0", "M": "B0_emg"},
+    "harm": "full horizon, zero onset tolerance, including earlier shared-role contact",
+    "atom": ("family_uid", "episode_id", "regime", "actor_role", "kind"),
+    "gates": ("H_M(T) empty", "H_B(T) subset H_B(M)", "complete direct pairs", "support",
+              "N/R legal", "c_n <= eps_n", "c_r <= eps_r", "delta_e_vs_emg > 0"),
+    "required_regimes": ("E", "E_R", "N", "R"),
+    "direct": ("native_to_emergency", "native_to_candidate", "emergency_to_candidate"),
+    "when_present": ("native_to_b5", "parent_to_candidate"),
+    "accepted_reasons": ("applied_divergence", "no_divergence"),
+    "burden": "profile-normalized vs B, equal family weights",
+    "defaults": {"eps_n": .05, "eps_r": .05, "min_b5_retention": None},
+    "gain": "equal-family net wins, eligible failures and verified direct applied divergence",
+    "retention": "per-regime native B5 rescues retained on E and E_R",
+    "score": "0.5*delta_e_vs_emg + 0.5*delta_er_vs_emg - c_n - c_r, veto = -inf",
+}
+OVERLAY_PROTOCOL_DIGEST = canonical_digest(OVERLAY_PROTOCOL_SPEC)
+
+
+@dataclass(frozen=True, slots=True)
+class IncrementalOverlayVerdict:
+    """A standalone qualification never authorizes native HEGEL admission."""
+
+    status: PromotionStatus
+    failed_gates: tuple[str, ...]
+    overlay_score: float
+    delta_e_vs_emg: float | None
+    delta_er_vs_emg: float | None
+    c_n: float | None
+    c_r: float | None
+    uncoupled_pairs: int
+    missing_pairs: int
+    native_zero_harm_passed: bool
+    native_harm_count: int
+    emg_native_harm_count: int
+    extra_native_harm_atoms: frozenset[HarmAtom]
+    incremental_harm_atoms: frozenset[HarmAtom]
+    native_harm_atoms: frozenset[HarmAtom]
+    m_native_harm_atoms: frozenset[HarmAtom]
+    b5_native_retention: dict | None
+    protocol_version: str = OVERLAY_PROTOCOL_VERSION
+    protocol_digest: str = OVERLAY_PROTOCOL_DIGEST
+
+    def to_dict(self) -> dict:
+        result = asdict(self)
+        result["status"] = self.status.value
+        result["failed_gates"] = list(self.failed_gates)
+        if self.overlay_score == -inf:
+            result["overlay_score"] = "-inf"
+        for key in ("extra_native_harm_atoms", "incremental_harm_atoms",
+                    "native_harm_atoms", "m_native_harm_atoms"):
+            result[key] = [asdict(atom) for atom in sorted(result[key])]
+        return result
+
+
+def _eligible_rescue(ref, trial, diverged):
+    eligible = ref.rescue_eligible
+    if eligible is None:
+        eligible = ref.contact_profile is not None and bool(ref.contact_profile.all_roles)
+    return (ref.verified and not ref.safe and eligible and trial.verified and trial.safe
+            and not trial.protected_harm and diverged is True)
+
+
+def compute_b5_native_retention(b0_outcomes, b5_outcomes, candidate_outcomes, *,
+                                regimes=("E", "E_R")) -> dict:
+    """Freeze D_r against native B0 before examining any candidate rescues.
+
+    Explicit applied divergence is required on both comparisons. Missing
+    candidate rows receive zero credit and cannot shrink the denominator.
+    """
+    if isinstance(regimes, str):
+        raise ValueError("expected a sequence of retention regimes")
+    b0 = _index(b0_outcomes)
+    b5 = _paired_index(b0, b5_outcomes)
+    trial = _paired_index(b0, candidate_outcomes, allow_missing=True)
+    result = {}
+    for regime in regimes:
+        if regime not in REGIMES or regime in result:
+            raise ValueError("expected distinct known retention regimes")
+        ids = {k for k, ref in b0.items() if ref.regime == regime
+               and _eligible_rescue(ref, b5[k], b5[k].diverged)}
+        retained = {k for k in ids if k in trial and _eligible_rescue(b0[k], trial[k], trial[k].diverged)}
+        result[regime] = dict(denominator=len(ids), retained=len(retained),
+                              rho=len(retained) / len(ids) if ids else None,
+                              denominator_ids=sorted(ids), retained_ids=sorted(retained))
+    return result
+
+
+def _overlay_pair_evidence(b0, emergency, trial, b5, receipts):
+    """Validate direct receipts per comparison, without transitive coupling."""
+    pairs = {"native_to_emergency": (b0, emergency), "native_to_candidate": (b0, trial),
+             "emergency_to_candidate": (emergency, trial)}
+    if b5 is not None:
+        pairs["native_to_b5"] = b0, b5
+    # A policy's generic verified flag cannot attest to any particular edge.
+    if receipts is None:
+        receipts = {}
+    if not isinstance(receipts, Mapping):
+        raise ValueError("expected direct receipts by comparator and episode")
+    if "parent_to_candidate" in receipts:
+        pairs["parent_to_candidate"] = b0, trial  # Parent identities match the frozen panel.
+    if receipts.keys() - pairs.keys():
+        raise ValueError("unexpected overlay comparator")
+
+    missing = uncoupled = 0
+    for name, (left, right) in pairs.items():
+        rows = receipts.get(name)
+        if rows is None:
+            rows = {}
+        if not isinstance(rows, Mapping) or rows.keys() - b0.keys():
+            raise ValueError("unexpected overlay pair identities")
+        for key in b0:
+            if key not in left or key not in right:
+                missing += 1
+                continue
+            receipt = rows.get(key)
+            if receipt is None:
+                missing += 1
+                diverged = False
+            else:
+                if isinstance(receipt, Mapping):
+                    try:
+                        receipt = EpisodeCouplingOutcome(**receipt)
+                    except TypeError as exc:
+                        raise ValueError("invalid overlay pair fields") from exc
+                if type(receipt) is not EpisodeCouplingOutcome:
+                    raise ValueError("expected direct coupling receipt")
+                # Reject historical F10 receipts even when their coupled flag
+                # was set before the diagnostic-only rule took effect, and
+                # reject contradictory no_divergence receipts with changed safety.
+                reason = "applied_divergence" if receipt.diverged else "no_divergence"
+                consistent = receipt.diverged or left[key].safe == right[key].safe
+                coupled = receipt.coupled_through_divergence and receipt.reason == reason and consistent
+                uncoupled += not coupled
+                diverged = coupled and receipt.diverged
+            if name == "emergency_to_candidate":
+                trial[key] = replace(trial[key], diverged_vs_emg=diverged)
+            elif name in ("native_to_candidate", "native_to_b5"):
+                right[key] = replace(right[key], diverged=diverged)
+    return missing, uncoupled
+
+
+def _panel_atoms(reference, outcomes):
+    atoms = set()
+    for key in outcomes.keys() & reference.keys():
+        ref, row = reference[key], outcomes[key]
+        if ref.contact_profile is not None and row.contact_profile is not None:
+            atoms.update(extract_harm_atoms(key, row.root_id, row.regime, ref.contact_profile, row.contact_profile,
+                                            ref_safe=ref.safe, cand_safe=row.safe))
+    return frozenset(atoms)
+
+
+def qualify_standalone_overlay(
+    b0_outcomes: Iterable[DevEpisodeOutcome], b0_emg_outcomes: Iterable[DevEpisodeOutcome],
+    candidate_outcomes: Iterable[DevEpisodeOutcome], *, b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
+    pair_couplings: Mapping | None = None, uncoupled_pairs: int = 0, missing_pairs: int = 0,
+    eps_n: float = .05, eps_r: float = .05, support_ok: bool = True, panel_complete: bool = True,
+    min_b5_retention: float | None = None,
+) -> IncrementalOverlayVerdict:
+    """Evaluate an overlay against M while retaining the independent native verdict.
+
+    Candidate burden must already be computed against B0 at the root profile
+    speed. Supply direct pair receipts by comparator and episode ID and
+    explicit legality evidence for every N/R candidate episode.
+    """
+    if (type(support_ok) is not bool or type(panel_complete) is not bool
+            or any(type(n) is not int or n < 0 for n in (missing_pairs, uncoupled_pairs))
+            or not _nonnegative(eps_n) or not _nonnegative(eps_r)
+            or min_b5_retention is not None and (not _nonnegative(min_b5_retention) or min_b5_retention > 1)):
+        raise ValueError("invalid overlay gates")
+    b0 = _index(b0_outcomes)
+    emg = _paired_index(b0, b0_emg_outcomes, allow_missing=True)
+    trial = _paired_index(b0, candidate_outcomes, allow_missing=True)
+    b5 = None if b5_outcomes is None else _paired_index(b0, b5_outcomes, allow_missing=True)
+    missing, uncoupled = _overlay_pair_evidence(b0, emg, trial, b5, pair_couplings)
+    # Caller summaries can also cover cells missing from the native panel.
+    missing_pairs = max(missing_pairs, missing)
+    uncoupled_pairs = max(uncoupled_pairs, uncoupled)
+    panel_complete = (panel_complete and {"E", "E_R", "N", "R"} <= {e.regime for e in b0.values()}
+                      and all(e.verified for arm in (b0, emg, trial, b5 or {}) for e in arm.values()))
+    clocked = _clocked(b0.values(), emg.values(), trial.values())
+    incremental = _panel_atoms(emg, trial)
+    native = _panel_atoms(b0, trial)
+    inherited = _panel_atoms(b0, emg)
+    extra = native - inherited
+
+    def net(row):
+        ref = emg[row.episode_id]
+        return int(_eligible_rescue(ref, row, row.diverged_vs_emg)) - int(ref.safe and not row.safe)
+
+    paired = {k: row for k, row in trial.items() if k in emg}
+    delta_e, delta_er = (_root_mean(paired, net, r) for r in ("E", "E_R"))
+    c_n, c_r = (_root_mean(trial, lambda e: e.burden, r) for r in ("N", "R"))
+    illegal = any(row.legal is not True for row in trial.values() if row.regime in ("N", "R"))
+    retention = None
+    if b5 is not None and b5.keys() == b0.keys():
+        retention = compute_b5_native_retention(b0.values(), b5.values(), trial.values())
+    ratios = [row["rho"] for row in (retention or {}).values() if row["denominator"]]
+    failed = tuple(name for name, bad in (
+        ("missing_contact_clock", not clocked),
+        ("incremental_harm", incremental),
+        ("extra_native_harm_atoms", extra),
+        ("c_n", c_n is None or c_n > eps_n),
+        ("c_r", c_r is None or c_r > eps_r),
+        ("legality", illegal),
+        ("uncoupled_pairs", uncoupled_pairs),
+        ("missing_pairs", missing_pairs),
+        ("incomplete_panel", not panel_complete or delta_er is None),
+        ("support_ok", not support_ok),
+        ("delta_e_vs_emg", delta_e is None or delta_e <= 0),
+        ("b5_native_retention", min_b5_retention is not None and (not ratios or min(ratios) < min_b5_retention)),
+    ) if bad)
+    status = PromotionStatus.REJECTED if failed else PromotionStatus.QUALIFIED_STANDALONE_OVERLAY
+    score = -inf if failed else .5 * delta_e + .5 * delta_er - c_n - c_r
+    return IncrementalOverlayVerdict(
+        status, failed, score, delta_e, delta_er, c_n, c_r, uncoupled_pairs, missing_pairs,
+        not native and clocked and not missing_pairs and not uncoupled_pairs and panel_complete,
+        len(native), len(inherited), extra, incremental, native, inherited, retention)
+
+
 Violation = tuple[str, str, str, str]
 
 
@@ -458,6 +694,9 @@ def violation_set(outcomes, b0_outcomes, b0_emg_outcomes=None) -> frozenset[Viol
             primary = row.contact_profile.primary_roles if cmp.first_earlier else cmp.new_primary_roles
             violations.update((key, name, "primary_role", role) for role in primary)
             violations.update((key, name, "secondary_role", role) for role in cmp.new_secondary_roles)
+            violations.update((key, name, "earlier_secondary", role)
+                              for role, _, _ in cmp.earlier_role_onsets
+                              if not cmp.first_earlier or role not in row.contact_profile.primary_roles)
     return frozenset(violations)
 
 
@@ -659,6 +898,7 @@ def evaluate_release_certification(
             or certificate.failed_gates != () or type(certificate.regime_reports) is not dict
             or set(certificate.regime_reports) != set(REGIMES)
             or type(certificate.exposure_bound) is not ExposureBoundResult
+            or certificate.exposure_bound.n_coupling_failures != 0
             or certificate.exposure_bound.conditional_harm_unknown):
         return PromotionStatus.REJECTED
     try:

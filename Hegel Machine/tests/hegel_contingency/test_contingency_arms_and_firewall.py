@@ -827,7 +827,7 @@ class MatrixTests(unittest.TestCase):
         for arm in ("G6", "Bforward", "B5", "B0"):
             config = reset(arm)["config"]
             seal = self.runner.policy_seal(arm, config)
-            for regime in ("E", "N", "R", "E_R", "T"):
+            for regime in ("E", "N", "R", "E_R"):
                 message = step(rear=18. if regime in ("R", "E_R", "T") else None)
                 server = worker(arm)
                 collision = arm == "B0" and regime == "E"
@@ -851,10 +851,10 @@ class MatrixTests(unittest.TestCase):
                                                "--summary-json", "summary.json"]), 0)
         self.assertIn("Retained/B5", table.getvalue())
         summary = json.loads(write.call_args.args[0])
-        self.assertEqual(summary["parity"]["parity_checked"], 5 * 97)
+        self.assertEqual(summary["parity"]["parity_checked"], 4 * 97)
         self.assertEqual(summary["parity"]["false_safe"], 0)
         report = summary["arms"]["G6"]
-        self.assertEqual(len(report["pairs"]), 5)
+        self.assertEqual(len(report["pairs"]), 4)
         pair = next(p for p in report["pairs"] if p["regime"] == "E")
         self.assertTrue(pair["b5_rescued"])
         self.assertEqual(pair["coupling"]["first_divergence_tick"], 0)
@@ -877,10 +877,10 @@ class MatrixTests(unittest.TestCase):
             done, _ = self.runner._completed(Path("dev.jsonl"), True, {"G6": rows[1]["seal"]})
         self.assertEqual(done, {(0, "N", "exogenous", "G6")})
         rows[0]["run"]["decisions"] = [logged_step(worker("G6"), step(gap=26.))]
-        rows = [r for r in rows if (r["arm"], r["regime"]) != ("B5", "T")]
+        rows = [r for r in rows if (r["arm"], r["regime"]) != ("B5", "R")]
         with patch.object(self.runner, "iter_jsonl", return_value=rows), redirect_stdout(io.StringIO()):
             arm = self.runner.aggregate_jsonl("dev.jsonl")["arms"]["G6"]
-        self.assertEqual(arm["missing_pairs"], [{"episode_id": "0/T/exogenous", "missing": ["B5"]}])
+        self.assertEqual(arm["missing_pairs"], [{"episode_id": "0/R/exogenous", "missing": ["B5"]}])
         self.assertEqual(arm["certification"]["b5_retention"], 0.)
         self.assertEqual(arm["certification"]["exposure_bound"]["n_coupling_failures"], 1)
         self.assertIn("b5_retention", arm["certification"]["failed_gates"])
