@@ -2223,7 +2223,7 @@ def _reference_paths(value):
     return value if isinstance(value, (list, tuple)) else (value,)
 
 
-def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False):
+def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized=None):
     """Freeze only the initial observation of each completed B0 episode."""
     sealed = ("selection", "unopened_confirmation", "replication_sealed", "certification")
     certification = bool(expected_roots) and all(r.get("partition") == "certification"
@@ -2251,6 +2251,8 @@ def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False):
                     raise ValueError("SEALED_WITNESS_VIOLATION: t=0 reference outside development partition")
             if row.get("status") == "PASS" and row.get("arm") == "B0":
                 _freeze_b0_t0(t0_ref, row)
+                if stabilized is not None and row.get("run", {}).get("largemap_origin_stabilized") is True:
+                    stabilized.add((row["root_id"], row["regime"], row["timing"]))
     return t0_ref
 
 
@@ -2757,6 +2759,7 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
     # Only physical evidence crosses arms. Policy authority and retry history belong to this execution.
     physical = ("actors", "collisions", "scene_contacts", "snapshots", "rays", "verified_transparent_triggers",
                 "timeline", "origin_frame", "origin_m", "start_m", "reference_m", "largemap_ray_origin",
+                "largemap_origin_stabilized",
                 "posted_speed_limit_mps", "controller_speed_limit_mps", "follower_cohort", "follower_control",
                 "follower_response_delay_s", "prehistory_s", "seed", "tm_port", "models", "versions",
                 "source_manifest_digest", "criticality_stratum", "criticality_profile", "partition",
@@ -2989,7 +2992,7 @@ def _run_continuations(args):
     output = args.continuation_out_jsonl
     output.parent.mkdir(parents=True, exist_ok=True)
     carla, client, versions = _connect(args)
-    current_town = None
+    current_town = stabilized_corridor = None
     world = None
     args = copy.copy(args)
     with ExitStack() as stack:
@@ -3001,6 +3004,11 @@ def _run_continuations(args):
             if current_town != root["town"]:
                 current_town = root["town"]
                 world = _load_rollout_town(client, current_town, args)
+                stabilized_corridor = None
+            corridor = current_town, root.get("corridor_uid", root["root_id"])
+            if current_town in LARGEMAP_TOWNS and stabilized_corridor != corridor:
+                _stabilize_largemap_origin(carla, world, root, args)
+                stabilized_corridor = corridor
             expected_t0 = encode_msg(trace[0]["observation"])
             target = trace[tick]["receipt"]["node_path"]
             for policy in selected:
@@ -3206,12 +3214,14 @@ def _collect_matrix(args, shards, *, batch=False):
         manifest = _v2_manifest(args, None)
         partition = _partition_roots(manifest, args.partition)
     t0_ref = {}
+    t0_ref_stabilized = set()
     if args.t0_reference_jsonl:
         expected = None if partition is None else {r["root_id"]: r for r in partition}
         t0_ref = _load_t0_reference(
             args.t0_reference_jsonl, expected_roots=expected,
             legacy_b5=args.partition == "discover" and not batch and not args.discover_prior_probe
-            and shards[0][1] == ["B5"])
+            and shards[0][1] == ["B5"],
+            stabilized=t0_ref_stabilized)
     plans, old_roots = [], {}
     for index, (entry, arms) in enumerate(shards):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
@@ -3307,10 +3317,14 @@ def _collect_matrix(args, shards, *, batch=False):
                     transparent_cache.clear()
                     stabilized_corridor = None
                 corridor = current_town, root.get("corridor_uid", root["root_id"])
-                if (current_town in LARGEMAP_TOWNS and not args.t0_reference_jsonl
-                        and stabilized_corridor != corridor):
-                    _stabilize_largemap_origin(carla, world, root, entry)
-                    stabilized_corridor = corridor
+                need_stabilize = current_town in LARGEMAP_TOWNS and (
+                    not args.t0_reference_jsonl or key in t0_ref_stabilized
+                )
+                if need_stabilize:
+                    if stabilized_corridor != corridor:
+                        _stabilize_largemap_origin(carla, world, root, entry)
+                        stabilized_corridor = corridor
+                    run["largemap_origin_stabilized"] = True
                 expected_t0 = t0_ref.get(key)
                 refs = {}
                 if arm in ("B0_emg", "B5", "HEGEL_TREE") and "continuation_policy" not in plan.config:
@@ -3361,6 +3375,8 @@ def _collect_matrix(args, shards, *, batch=False):
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                         run = row["run"] = _new_run(*run_args)
+                        if need_stabilize:
+                            run["largemap_origin_stabilized"] = True
                 safe = _finalize_rollout(run, metrics, regime, rear_samples, plan.seal["settings"])
                 if arm == "B0" and key not in t0_ref:
                     _freeze_b0_t0(t0_ref, row)

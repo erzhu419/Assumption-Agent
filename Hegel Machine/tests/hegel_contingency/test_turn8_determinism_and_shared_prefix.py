@@ -774,8 +774,25 @@ class MatrixCollectionTests(unittest.TestCase):
                 expected.append(("canonical", i))
             expected.extend([("episode", i, "B0"), ("episode", i, "B5")])
         self.assertEqual(self.events, expected)
-        self._collect("--out-jsonl", str(self.folder / "legacy.jsonl"), "--arms", "B0",
+        # Replaying against a stabilized B0 reference preserves corridor stabilization.
+        self._collect("--out-jsonl", str(self.folder / "stabilized_replay.jsonl"), "--arms", "B0",
                       "--t0-reference-jsonl", str(path))
+        expected_stabilized = []
+        for i in range(7):
+            if i in (0, 2, 3, 4, 5):
+                expected_stabilized.append(("warm", i))
+            expected_stabilized.append(("episode", i, "B0"))
+        self.assertEqual(self.events, expected_stabilized)
+        # Replaying against a legacy unstabilized B0 reference skips corridor stabilization.
+        legacy_ref = self.folder / "legacy_ref.jsonl"
+        legacy_rows = []
+        for row in matrix.iter_jsonl(path):
+            if row["arm"] == "B0":
+                row["run"].pop("largemap_origin_stabilized", None)
+                legacy_rows.append(matrix.encode_msg(row))
+        legacy_ref.write_text("".join(legacy_rows))
+        self._collect("--out-jsonl", str(self.folder / "legacy.jsonl"), "--arms", "B0",
+                      "--t0-reference-jsonl", str(legacy_ref))
         self.assertEqual(self.events, [("episode", i, "B0") for i in range(7)])
 
     def test_batch_order_live_reuse_telemetry_and_reordered_resume(self):
@@ -923,3 +940,129 @@ class MatrixCollectionTests(unittest.TestCase):
         ref["status"] = "FAIL"
         self.assertIsNone(reuse())
         pool.acquire.assert_not_called()
+
+    def test_t0_reference_still_stabilizes_largemap_origin_once_per_corridor(self):
+        self.roots = [
+            dict(self.roots[0], root_id=0, town="Town13", corridor_uid="c0"),
+            dict(self.roots[0], root_id=1, town="Town13", corridor_uid="c0"),
+            dict(self.roots[0], root_id=2, town="Town13", corridor_uid="c1"),
+        ]
+        frozen = self.folder / "b0_t13.jsonl"
+        frozen.write_text("".join(
+            matrix.encode_msg(dict(root_id=i, regime="E", timing="exogenous", arm="B0",
+                                   status="PASS", run=dict(largemap_origin_stabilized=True,
+                                                           decisions=[dict(observation=_observation())])))
+            for i in range(3)
+        ))
+        plan = _plan(self.folder)
+        self._collect(
+            "--out-jsonl", str(self.folder / "tree_t13.jsonl"), "--arms", loop.ARM,
+            "--tree-json", str(plan.args.tree_json), "--leaf-support-json", str(plan.args.leaf_support_json),
+            "--t0-reference-jsonl", str(frozen),
+        )
+        self.assertEqual([ev for ev in self.events if ev[0] == "warm"], [("warm", 0), ("warm", 2)])
+
+    def test_continuations_stabilize_largemap_origin_per_corridor_and_reset_across_towns(self):
+        plan = _plan(self.folder)
+        tree_raw = plan.args.tree_json.read_bytes()
+        tree_sha = matrix.make_packet_digest(matrix.decode_msg(tree_raw))
+        r0 = dict(self.roots[0], root_id=0, town="Town12", corridor_uid="c0", family_uid="f0", partition="discover", prehistory_s=3.5)
+        r1 = dict(self.roots[0], root_id=1, town="Town12", corridor_uid="c0", family_uid="f0", partition="discover", prehistory_s=3.5)
+        r2 = dict(self.roots[0], root_id=2, town="Town13", corridor_uid="c0", family_uid="f1", partition="discover", prehistory_s=3.5)
+        manifest = dict(schema="dev-roots/2", sha256="a" * 64, prehistory_s=3.5, scenarios=[r0, r1, r2])
+        manifest_path = self.folder / "m.json"
+        manifest_path.write_text(json.dumps(manifest))
+        receipt0 = dict(node_path="", raw_route_status="PASS", route_status="PASS", raw_mask=[], mask=[],
+                        wait_mode="full_wait", support_digest=plan.seal["settings"]["leaf_support_sha256"],
+                        discover_prior_probe=False, observation_digest="d0", monitor_record={"monitor_version": "legacy_v0"},
+                        **{k: plan.seal["settings"].get(k, "x") for k in matrix._TREE_AUTHORITY_FIELDS})
+        trace = [dict(frame=1, applied_frame=2, observation=_observation(), receipt=receipt0)]
+        reqs = [
+            dict(partition="discover", root_id=r["root_id"], regime="E", timing="exogenous",
+                 anchor_tick=0, world_id=f"{r['root_id']}/E/exogenous/0", library_version="v2",
+                 tree_sha256=tree_sha, continuation_leaf_path="", policies=["PASS"],
+                 anchor_trace_decisions=trace)
+            for r in (r0, r1, r2)
+        ]
+        req_path = self.folder / "cont_req.json"
+        req_path.write_text(json.dumps(dict(partition="discover", requests=reqs)))
+        out_path = self.folder / "cont_out.jsonl"
+        warms = []
+
+        def fake_warm(api, world, root, entry):
+            warms.append((root["town"], root["root_id"]))
+
+        args = SimpleNamespace(
+            continuation_request_json=req_path, continuation_out_jsonl=out_path,
+            regimes="E", partition="discover", anchor_version=None,
+            manifest_criticality_v1=None, manifest_v2=manifest_path,
+            tree_json=plan.args.tree_json, leaf_support_json=plan.args.leaf_support_json,
+            official_xmls=[], roots="0-2", monitor_version=None, wait_mode="full_wait",
+            wait_mode_explicit=False, library_version="v2", lane_verifier_version="legacy",
+            lane_verifier_version_explicit=True, conditional_recovery=False,
+            rear_mode="hard_stop_legacy", clean_projection=False, action_consistent=False,
+            prior_model_json=None, require_prior_digest=None, allow_learned_residual=False,
+            discover_prior_probe=False, worker_python=sys.executable, follower_cohort="irreversible_legacy",
+            prehistory_s=3.5, host="127.0.0.1", port=20000, tm_port=8000,
+            no_rendering_rollout=True, corridor_triggers_cache=None, require_cached_triggers=False,
+            include_lane_geometry=False, smoke_jsonl=[],
+        )
+
+        class StopAfterWarm(RuntimeError):
+            pass
+
+        def stop_episode(*a, **kw):
+            if len(warms) >= 2:
+                raise StopAfterWarm()
+            raise matrix._PhysXT0Mismatch("skip")
+
+        with patch.multiple(
+            matrix,
+            _v2_manifest=Mock(return_value=manifest),
+            _partition_roots=Mock(return_value=[r0, r1, r2]),
+            _verify_incumbent=Mock(),
+            _connect=Mock(return_value=(None, None, VERSIONS)),
+            _load_rollout_town=Mock(return_value=SimpleNamespace()),
+            _stabilize_largemap_origin=fake_warm,
+            _episode=Mock(side_effect=stop_episode),
+            MAX_T0_RETRIES=1,
+        ):
+            with self.assertRaises(matrix._PhysXT0Mismatch):
+                matrix._run_continuations(args)
+        # First job (Town12, root 0) warmed immediately before episode ran.
+        self.assertEqual(warms, [("Town12", 0)])
+
+        # Now run all 3 jobs cleanly through warm tracking by mocking rollout + finalize + trace checks.
+        warms.clear()
+        if out_path.exists():
+            out_path.unlink()
+        fake_rec = matrix.bank.ContinuationRecord("w", "f0", 0, "0" * 64, "PASS", status="FEASIBLE", loss=0., acceptable=True)
+
+        @contextmanager
+        def ok_episode(api, client, world, a, root, run):
+            run["decisions"] = [dict(frame=1, applied_frame=2, observation=_observation(),
+                                     receipt=dict(receipt0, continuation_policy="PASS"))]
+            run["timeline"] = {}
+            run["tree_sha256"] = tree_sha
+            yield SimpleNamespace(_rear_samples=())
+
+        with patch.multiple(
+            matrix,
+            _v2_manifest=Mock(return_value=manifest),
+            _partition_roots=Mock(return_value=[r0, r1, r2]),
+            _verify_incumbent=Mock(),
+            _verify_worker_trace=Mock(),
+            _connect=Mock(return_value=(None, None, VERSIONS)),
+            _load_rollout_town=Mock(return_value=SimpleNamespace()),
+            _stabilize_largemap_origin=fake_warm,
+            _episode=ok_episode,
+            _rollout=Mock(return_value=dict(legal=True, script_executed=True, completed=True,
+                                            follower_tracking_ok=True, ticks=1, horizon_seconds=0.05, timeout=False)),
+            _finalize_rollout=Mock(return_value=True),
+            _continuation_outcome=Mock(return_value=dict(status="FEASIBLE", loss=0., acceptable=True)),
+            _continuation_telemetry=Mock(return_value={}),
+            _append_jsonl_row=Mock(),
+        ), patch.object(matrix.bank, "build_verified_continuation_records", Mock(return_value=(fake_rec,))):
+            matrix._run_continuations(args)
+        # Town12 corridor c0 warmed once (root 0, reused by root 1); Town13 corridor c0 warmed once (reset on town change)!
+        self.assertEqual(warms, [("Town12", 0), ("Town13", 2)])
