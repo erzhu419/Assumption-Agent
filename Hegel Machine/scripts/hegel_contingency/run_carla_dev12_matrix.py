@@ -63,7 +63,7 @@ from hegel_contingency.firewall import (
     OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
 )
 from hegel_contingency.ipc_protocol import (
-    SCHEMA_VERSION, WorkerProcessClient, decode_msg, encode_msg, make_packet_digest,
+    SCHEMA_VERSION, WorkerProcessClient, _EGO_OPTIONAL, decode_msg, encode_msg, make_packet_digest,
 )
 
 
@@ -338,6 +338,11 @@ def _recorded_seal(arm, run, manifest):
         dict(part=part, manifest=manifest)).encode()).hexdigest()) for part in PARTS)
     seal = PolicySeal("S", manifest["code_commit"], components)
     if arm == "B0":
+        # B0 has no digest in its tick receipts. Check the reset acknowledgement
+        # against the same executor defaults without changing the legacy seal.
+        if ("settings_digest" in run
+                and run["settings_digest"] != UnifiedContingencyExecutor.from_reset_config(config).settings_digest):
+            raise ValueError("B0 worker settings_digest disagrees with policy manifest")
         return seal
     # Reapply the worker's defaults without depending on the collector's local
     # paths. Restore only the file identities recorded by the worker and seal.
@@ -733,6 +738,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
 # LIVE MATRIX
 
 TOWNS = ("Town06", "Town11", "Town12", "Town13", "Town15")
+LARGEMAP_TOWNS = ("Town11", "Town12", "Town13")
 PRIOR_ARMS = ("B4a", "B4b", "B4c", "G1", "G4", "G6", "Bforward", "HEGEL_TREE")
 REAR_DELAYS = {"R": 1.3, "E_R": 1.3, "T": 1.45}
 FOLLOWER_COHORTS = ("irreversible_legacy", "continuous_gap_delayed", "late_attentive",
@@ -751,6 +757,7 @@ ALLOWED_REGIMES = {
     "certification": frozenset({"E", "N", "R", "E_R", "T"}),
 }
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
+_REUSE_REFERENCE = {"B0_emg": "B0", "HEGEL_TREE": "B0_emg"}
 MAX_T0_RETRIES = int(os.environ.get("HC_MAX_T0_RETRIES", "10"))
 if MAX_T0_RETRIES < 1:
     raise ValueError("HC_MAX_T0_RETRIES must be positive")
@@ -822,6 +829,55 @@ def _load_rollout_town(client, town, args):
     if getattr(args, "no_rendering_rollout", False):
         return _load_town(client, town, fresh=True, no_rendering=True)
     return _load_town(client, town, fresh=True)
+
+
+def _stabilize_largemap_origin(api, world, root, args):
+    """Visit both ends before freezing t=0 so a late origin rebase cannot change the spawn."""
+    if (root.get("town") not in LARGEMAP_TOWNS or not hasattr(world, "get_blueprint_library")
+            or not hasattr(world, "try_spawn_actor") or not hasattr(world, "get_settings")):
+        return
+    upstream = root.get("upstream_extension", {})
+    route = list(upstream.get("route", ())) + list(root.get("route", ()))
+    rots = list(upstream.get("rotations", ())) + list(root.get("rotations", ()))
+    if not route or not rots:
+        return
+    prev = world.get_settings()
+    settings = world.get_settings()
+    if settings is prev:
+        settings = copy.copy(prev)
+    settings.synchronous_mode = True
+    settings.fixed_delta_seconds = fixtures.DT
+    if (getattr(args, "no_rendering_rollout", False)
+            and isinstance(getattr(settings, "no_rendering_mode", None), bool)):
+        settings.no_rendering_mode = True
+    if isinstance(getattr(settings, "spectator_as_ego", None), bool):
+        settings.spectator_as_ego = False
+    try:
+        world.apply_settings(settings)
+        library = world.get_blueprint_library()
+        try:
+            bp = library.find(fixtures.SEDAN)
+        except (LookupError, RuntimeError):
+            bp = None
+        if bp is None:
+            bp = library.filter("vehicle.*")[0]
+        if hasattr(bp, "has_attribute") and bp.has_attribute("role_name"):
+            bp.set_attribute("role_name", "hero")
+        for idx in (0, -1):
+            x, y, z = route[idx]
+            pitch, yaw, roll = rots[idx]
+            actor = world.try_spawn_actor(bp, api.Transform(
+                api.Location(x=float(x), y=float(y), z=float(z) + .5),
+                api.Rotation(pitch=float(pitch), yaw=float(yaw), roll=float(roll))))
+            if actor is not None:
+                try:
+                    for _ in range(3):
+                        world.tick()
+                finally:
+                    actor.destroy()
+                    world.tick()
+    finally:
+        world.apply_settings(prev)
 
 
 def _straight_candidates(road_map, extension_points=0):
@@ -1326,6 +1382,19 @@ class _WorkerPool:
                 stack.callback(self._close, self._idle.popitem()[1])
 
 
+def _reset_policy(worker, run, mode, config):
+    """Bind the run to the policy actually loaded by the isolated worker."""
+    ack = worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
+    fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
+    run["prior_sha256"] = ack["prior_sha256"]
+    if config["arm"] == "HEGEL_TREE":
+        run["tree_sha256"] = ack.get("tree_sha256")
+        run["tree_file_sha256"] = ack["tree_file_sha256"]
+    for key in ("parent_digest", "support_digest", "feature_catalog_digest") + _TREE_AUTHORITY_FIELDS:
+        if key in ack:
+            run[key] = ack[key]
+
+
 class _Episode(fixtures.Episode):
     """Reuse the validated sensors, actuator feedback, raw rays and collision log."""
 
@@ -1343,16 +1412,7 @@ class _Episode(fixtures.Episode):
         pool = getattr(self, "worker_pool", None)
         self.worker = (pool.acquire(self.worker_python, script) if pool is not None
                        else WorkerProcessClient(self.worker_python, script))
-        # WorkerProcessClient calls validate_request for reset, step, feedback and close.
-        ack = self.worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
-        fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
-        self.run["prior_sha256"] = ack["prior_sha256"]
-        if "tree_json_path" in config:
-            self.run["tree_sha256"] = ack.get("tree_sha256")
-            self.run["tree_file_sha256"] = ack["tree_file_sha256"]
-        for key in ("parent_digest", "support_digest", "feature_catalog_digest") + _TREE_AUTHORITY_FIELDS:
-            if key in ack:
-                self.run[key] = ack[key]
+        _reset_policy(self.worker, self.run, mode, config)
         self.origin_frame = self.frame
         self.run.update(mode=mode, origin_frame=self.frame, origin_m=self.position(self.ego)[0])
         self.worker_healthy = True
@@ -1456,10 +1516,12 @@ def _ego_station(route_points, start_m):
     return idx, route_points[idx]
 
 
-@contextmanager
-def _episode(api, client, world, args, root, run, transparent_cache=None, cached_triggers=None):
-    _idle(world)
-    no_rendering = bool(getattr(args, "no_rendering_rollout", False))
+def _include_lane_geometry(args, config):
+    return bool(vars(args).get("include_lane_geometry") or config.get("lane_verifier_version") == "actual_v1"
+                or config.get("library_version") == "v3")
+
+
+def _trigger_entry(args, root, cached_triggers=None):
     key = _corridor_cache_key(root)
     if cached_triggers is None:
         cached_triggers = vars(args).get("cached_triggers", {})
@@ -1469,6 +1531,15 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
             raise ValueError("corridor geometry mismatch for %s:%s" % key)
     elif getattr(args, "require_cached_triggers", False) is True:
         raise ValueError("missing certified corridor triggers for %s:%s" % key)
+    return entry
+
+
+@contextmanager
+def _episode(api, client, world, args, root, run, transparent_cache=None, cached_triggers=None):
+    _idle(world)
+    no_rendering = bool(getattr(args, "no_rendering_rollout", False))
+    key = _corridor_cache_key(root)
+    entry = _trigger_entry(args, root, cached_triggers)
     upstream = root.get("upstream_extension", {})
     extension_points = len(upstream.get("route", ()))
     # Fixture spawn() is indexed from waypoint 9 in the extended approach.
@@ -1599,10 +1670,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
         manager.set_random_device_seed(run["seed"])
         config = run.get("config", {})
         cls = _BranchEpisode if "continuation_policy" in config else _Episode
-        include_lane_geometry = bool(vars(args).get("include_lane_geometry")
-                                     or config.get("lane_verifier_version") == "actual_v1"
-                                     or config.get("library_version") == "v3")
-        e = cls(harness, run, include_lane_geometry=include_lane_geometry)
+        e = cls(harness, run, include_lane_geometry=_include_lane_geometry(args, config))
         try:
             e.spawn("ego", fixtures.SEDAN, run["start_m"])
             yield e
@@ -1822,6 +1890,38 @@ def _check_ego_floor_integrity(ego_z, road_z, ego_vz, tick):
             f"ego floor-drop at tick {tick}: z={ego_z}, road_z={road_z}, vz={ego_vz}")
 
 
+def _has_observed_contact(e, start_frame):
+    """Preserve pending impacts before deciding whether the episode can be retried."""
+    scene_logs = getattr(e, "scene_logs", None) or {}
+    logs = list(scene_logs.items())
+    if getattr(e, "log", None) is not None:
+        logs.append((None, e.log))
+    # Draining waits for callbacks without consuming them. Episode.close() will
+    # take the final snapshots and group repeated scene callbacks.
+    for _, log in logs:
+        log.drain()
+
+    roles = {actor_id: role for role, actor_id in e.run.get("actors", {}).items()}
+    for role, log in logs:
+        recorded = e.run.setdefault("collisions" if role is None else "scene_contacts", [])
+        # A floor check may have seen this log already. Match callbacks one
+        # for one so identical hits in the same frame retain their multiplicity.
+        previous = list(recorded)
+        for hit in log.snapshot():
+            if start_frame is not None and hit["frame"] < start_frame:
+                continue
+            if role is not None:
+                other = hit.get("other_actor_id")
+                other_role = roles.get(other, "external") if type(other) is int else "external"
+                hit = dict(hit, actor_role=role, other_role=other_role, raw_event_count=1)
+            if hit in previous:
+                previous.remove(hit)
+            else:
+                recorded.append(hit)
+
+    return bool(e.run.get("collisions") or e.run.get("scene_contacts"))
+
+
 def _check_ego_floor(e, tick):
     """Use local road height throughout the approach, including the final applied tick."""
     if (e.run.get("collisions") or not callable(getattr(e.ego, "get_velocity", None))
@@ -1839,27 +1939,19 @@ def _check_ego_floor(e, tick):
     try:
         _check_ego_floor_integrity(z, road_z, vz, tick)
     except _PhysXT0Mismatch:
-        # Live episodes normally copy the asynchronous collision log only
-        # at close. Check pending impacts before classifying a drop.
-        log = getattr(e, "log", None)
-        if log is None:
-            raise
-        # A settle contact cannot explain a floor drop during observation.
+        # At tick zero the observation timeline has not yet been installed.
+        # Record both ego and scene logs so retries cannot discard a scene hit,
+        # but only an actual ego collision can explain an ego floor drop.
         start = e.frame if tick == 0 else e.run.get("timeline", {}).get("observation_start_frame")
-
-        def observed_hits():
-            return [hit for hit in log.snapshot() if start is None or hit["frame"] >= start]
-
-        hits = observed_hits()
-        if not hits:
-            log.drain()
-            hits = observed_hits()
-        e.run["collisions"] = hits
-        if not e.run["collisions"]:
+        _has_observed_contact(e, start)
+        if not e.run.get("collisions"):
+            if e.run.get("scene_contacts"):
+                raise RuntimeError("ego floor-drop with concurrent scene contact")
             raise
 
 
-def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None, expected_t0_obs=None):
+def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None, expected_t0_obs=None,
+             prefix_refs=None):
     if follower_cohort is None:
         follower_cohort = e.run.get("follower_cohort", "irreversible_legacy")
     if prehistory_s is None:
@@ -1881,6 +1973,9 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     responsive = _GapFollower(delay, rear_speed) if delay is not None and not legacy else None
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
+    # The episode may have verified this corridor lazily, after prefix selection.
+    active_refs = [(name, decisions) for name, decisions, triggers in prefix_refs or ()
+                   if triggers == e.run.get("verified_transparent_triggers")]
     _check_ego_floor(e, 0)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
                "lead_hard_brake": .75, "occ_cross_emerg": 1.85}[m]
@@ -1939,7 +2034,19 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                 timeline["first_delivered_los_frame"] = e.frame
         if i == 0 and expected_t0_obs is not None and encode_msg(step) != expected_t0_obs:
             e.run["t0_observation_diff"] = _t0_observation_diff(decode_msg(expected_t0_obs), step)
+            if _has_observed_contact(e, timeline["observation_start_frame"]):
+                raise RuntimeError("t=0 observation differed from frozen initial state with recorded contact")
             raise _PhysXT0Mismatch("t=0 observation differed from frozen initial state")
+        if active_refs:
+            observed = encode_msg(step)
+            for ref_name, ref_decs in active_refs:
+                if i >= len(ref_decs) or observed == encode_msg(ref_decs[i]["observation"]):
+                    continue
+                if _has_observed_contact(e, timeline["observation_start_frame"]):
+                    active_refs.clear()
+                    break
+                e.run["t0_observation_diff"] = _t0_observation_diff(ref_decs[i]["observation"], step)
+                raise _PhysXT0Mismatch("pre-divergence %s observation mismatch at tick %d" % (ref_name, i))
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
         if van.id in visible and i <= history_ticks:
@@ -1987,6 +2094,12 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                 rear_target, cruising = rear_speed, True
             targets.append((e.actors["rear"], rear_target))
         receipt = e.drive(step, target_velocities=targets)
+        if active_refs:
+            # Retry eligibility is stricter than coupling, which tolerates rounding and gear shifts.
+            applied = receipt["u_applied"]
+            active_refs = [(name, decs) for name, decs in active_refs
+                           if i < len(decs) and not _control_diverged(applied, decs[i]["receipt"]["u_applied"])
+                           and encode_msg(applied) == encode_msg(decs[i]["receipt"]["u_applied"])]
         _check_ego_floor(e, i + 1)
         accelerations.append(step["ego"]["accel_mps2"])
         if receipt["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
@@ -2435,9 +2548,11 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                 run["timeline"] = dict(observation_start_frame=e.frame)
                 step, _ = _corridor_observation(e)
         except _PhysXT0Mismatch:
-            if run.get("collisions"):
+            if run.get("collisions") or run.get("scene_contacts"):
                 raise
             continue
+        if run.get("collisions") or run.get("scene_contacts"):
+            raise RuntimeError("contact during canonical largemap t=0 calibration")
         observation = encode_msg(step)
         if observation in seen:
             return observation
@@ -2475,6 +2590,208 @@ def _adjudicate(run, metrics, settings):
     if set(run.get("missing_actor_ids", ())).difference(contacts):
         raise RuntimeError("missing actor without corresponding raw collision")
     return _is_safe(metrics, run["collisions"])
+
+
+_VERIFIED_REF_SEALS = set()
+
+
+def _verify_ref_seal(arm, reference, seal, worker_python=None):
+    digest = reference.get("settings_digest")
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError(arm + " reference requires worker settings_digest")
+    cache_key = (arm, digest, "prior_sha256" in reference, reference.get("prior_sha256"),
+                 reference.get("tree_sha256"), reference.get("tree_file_sha256"),
+                 reference.get("support_digest"),
+                 tuple(reference.get(k) for k in _TREE_AUTHORITY_FIELDS),
+                 make_packet_digest(reference.get("config", {})), make_packet_digest(seal))
+    if cache_key in _VERIFIED_REF_SEALS:
+        return
+    if sys.version_info >= (3, 10):
+        _recorded_seal(arm, reference, seal)
+    elif worker_python:
+        meta = {k: v for k, v in reference.items()
+                if k not in ("decisions", "snapshots", "rays", "verified_transparent_triggers",
+                             "collisions", "scene_contacts", "actors", "models", "timeline")}
+        proc = subprocess.run(
+            [worker_python, "-I", "-B", str(Path(__file__).resolve()), "--verify-ref-seal"],
+            input=encode_msg(dict(arm=arm, run=meta, manifest=seal)),
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise ValueError((proc.stderr or proc.stdout or "reference seal verification failed").strip())
+    else:
+        raise ValueError("worker_python required to verify reference seal on Python < 3.10")
+    _VERIFIED_REF_SEALS.add(cache_key)
+
+
+def _verify_ref_trajectory(ref_row, worker_python=None):
+    """Require one decision per physical tick from observation start through the recorded end."""
+    arm, reference = ref_row["arm"], ref_row["run"]
+    source = reference.get("decisions")
+    metrics = ref_row.get("metrics", {})
+    horizon = metrics.get("horizon_seconds")
+    if (not source or type(metrics.get("ticks")) is not int or metrics["ticks"] != len(source)
+            or type(horizon) not in (int, float)
+            or not math.isclose(horizon, len(source) * fixtures.DT, rel_tol=0., abs_tol=1e-9)):
+        raise ValueError(arm + " trajectory disagrees with recorded ticks or horizon")
+    if metrics.get("geometric_completed") is True or metrics.get("completed") is True:
+        history_ticks = math.ceil(reference.get("prehistory_s", 0.) / fixtures.DT - 1e-9)
+        if len(source) < history_ticks + 87:
+            raise ValueError(arm + " trajectory is shorter than the minimum completion horizon")
+    expected_frame = reference.get("timeline", {}).get("observation_start_frame")
+    step_ns = round(fixtures.DT * 1e9)
+    for k, tick in enumerate(source):
+        frame, applied = tick.get("frame"), tick.get("applied_frame")
+        if (type(frame) is not int or type(applied) is not int or frame != expected_frame or applied != frame + 1
+                or tick["observation"].get("decision_ns") != k * step_ns):
+            raise ValueError(arm + " trajectory has inconsistent frames or decision time at tick %d" % k)
+        expected_frame = applied
+    # A route exit occurs on observation, before another drive. The cleanup world.tick()
+    # after close does not append a snapshot, so both clocks end at the last applied frame.
+    end_frame = source[-1]["applied_frame"]
+    snapshots = reference.get("snapshots")
+    if not isinstance(snapshots, list) or not snapshots:
+        raise ValueError(arm + " trajectory requires a non-empty snapshot list")
+    if snapshots[-1].get("frame") != end_frame:
+        raise ValueError(arm + " trajectory does not end at the last snapshot")
+    if reference.get("post_collision_route_exit") and not reference.get("collisions"):
+        raise ValueError("post_collision_route_exit requires recorded collisions")
+    if ((reference.get("post_collision_route_exit") or "post_collision_route_exit_frame" in reference)
+            and reference.get("post_collision_route_exit_frame") != end_frame):
+        raise ValueError(arm + " trajectory does not end at the post-collision route exit")
+    if "seal" not in ref_row:
+        raise ValueError(arm + " reference requires policy seal")
+    _verify_ref_seal(arm, reference, ref_row["seal"], worker_python=worker_python)
+
+
+def _verify_shared_prefix(rows, allow_certification, allow_sealed_replication,
+                          ref_arm="B0_emg", cand_arm="HEGEL_TREE"):
+    """Apply the ordinary shard seal, trace and contact checks before publishing a pair."""
+    if cand_arm not in _REUSE_REFERENCE or _REUSE_REFERENCE[cand_arm] != ref_arm:
+        raise ValueError("unsupported shared prefix pair")
+    for row in rows:
+        if row["arm"] == ref_arm:
+            _verify_ref_trajectory(row)
+    panels, _, _, _ = _load_panels([rows], iter_rows=iter, retain_traces=True,
+                                   allow_certification=allow_certification,
+                                   allow_sealed_replication=allow_sealed_replication)
+    panel, = panels.values()
+    direct = _couple(panel[ref_arm], panel[cand_arm])
+    if direct.coupled_through_divergence is not True or direct.first_divergence_tick is not None:
+        raise ValueError("shared prefix failed direct %s coupling" % ref_arm)
+
+
+def _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions, source_manifest_digest,
+                      transparent_cache):
+    """Use the same observation schema and physical evidence for replay and live prefix checks."""
+    if not ref_row or ref_row.get("status") != "PASS":
+        return None
+    reference = ref_row["run"]
+    source = reference.get("decisions")
+    if not source:
+        return None
+    # Episode.observe adds the entire optional ego geometry block or none of it.
+    geometry = set(_EGO_OPTIONAL)
+    expected = geometry if _include_lane_geometry(entry, plan.config) else set()
+    if any(geometry.intersection(d["observation"].get("ego", {})) != expected for d in source):
+        return None
+    _verify_ref_trajectory(ref_row, worker_python=getattr(entry, "worker_python", None))
+    if (ref_row["root_id"] != root["root_id"] or ref_row["regime"] != regime or ref_row["timing"] != timing
+            or ref_row["mechanism"] != root["mechanism"] or encode_msg(ref_row["root"]) != encode_msg(root)
+            or reference["versions"] != versions or reference["source_manifest_digest"] != source_manifest_digest
+            or reference["seed"] != fixtures.SEED + root["root_id"]
+            or reference["follower_cohort"] != getattr(entry, "follower_cohort", "irreversible_legacy")
+            or reference["prehistory_s"] != root.get("prehistory_s", getattr(entry, "prehistory_s", 0.))):
+        raise ValueError(ref_row["arm"] + " reference disagrees with the requested episode")
+    cached = _trigger_entry(entry, root)
+    if cached is not None and reference.get("verified_transparent_triggers") != cached["triggers"]:
+        return None
+    corridor_key = _corridor_cache_key(root)
+    if (transparent_cache is not None and corridor_key in transparent_cache
+            and reference.get("verified_transparent_triggers") != json.loads(transparent_cache[corridor_key])):
+        return None
+    return source
+
+
+def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, versions,
+                             source_manifest_digest, pool, *, transparent_cache=None):
+    """Replay measured feedback only while every selected command is identical."""
+    ref_arm = _REUSE_REFERENCE.get(plan.arm)
+    if (not ref_arm or "continuation_policy" in plan.config or getattr(entry, "probe_builder", None)
+            or getattr(entry, "no_shared_prefix_reuse", False) or not ref_row or ref_row.get("arm") != ref_arm):
+        return None
+    source = _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions, source_manifest_digest,
+                               transparent_cache)
+    if not source:
+        return None
+    reference = ref_row["run"]
+
+    decisions = []
+    run = dict(name=name, mode="contingency", config=copy.deepcopy(plan.config), decisions=decisions,
+               physx_t0_retries=0)
+    script = Path(__file__).resolve() if plan.arm == "HEGEL_TREE" else WORKER_SCRIPT
+    worker = pool.acquire(entry.worker_python, script)
+    healthy = False
+    try:
+        _reset_policy(worker, run, "contingency", plan.config)
+        for tick in source:
+            observation, receipt = tick["observation"], tick["receipt"]
+            start = time.monotonic_ns()
+            offer = worker.request(observation)
+            latency = time.monotonic_ns() - start
+            if encode_msg(offer["u_selected"]) != encode_msg(receipt["u_selected"]):
+                # The next reset discards the outstanding offer. Never feed it the other arm's control.
+                healthy = True
+                return None
+            applied = receipt["u_applied"]
+            final = worker.request(dict(cmd="feedback", applied=applied))
+            if (encode_msg(final["u_applied"]) != encode_msg(applied)
+                    or encode_msg(final["u_selected"]) != encode_msg(offer["u_selected"])):
+                raise ValueError("shared prefix worker feedback mismatch")
+            decisions.append(dict(frame=tick["frame"], applied_frame=tick["applied_frame"],
+                                  observation=copy.deepcopy(observation), policy_ns=latency,
+                                  offered_trace=offer["trace_digest"], receipt=final))
+        healthy = True
+    finally:
+        pool.release(entry.worker_python, script, worker, healthy=healthy)
+
+    # Only physical evidence crosses arms. Policy authority and retry history belong to this execution.
+    physical = ("actors", "collisions", "scene_contacts", "snapshots", "rays", "verified_transparent_triggers",
+                "timeline", "origin_frame", "origin_m", "start_m", "reference_m", "largemap_ray_origin",
+                "posted_speed_limit_mps", "controller_speed_limit_mps", "follower_cohort", "follower_control",
+                "follower_response_delay_s", "prehistory_s", "seed", "tm_port", "models", "versions",
+                "source_manifest_digest", "criticality_stratum", "criticality_profile", "partition",
+                "post_collision_route_exit", "post_collision_route_exit_frame", "missing_actor_ids")
+    run.update(copy.deepcopy({k: reference[k] for k in physical if k in reference}))
+    run["shared_prefix_execution"] = dict(
+        schema="shared-prefix-reuse/1", reference_arm=ref_arm,
+        reference_seal_digest=make_packet_digest(ref_row["seal"]), verified_ticks=len(decisions),
+        first_divergence_tick=None, carla_rollout_reused=True)
+    metrics = copy.deepcopy(ref_row["metrics"])
+    safe = _adjudicate(run, metrics, plan.seal["settings"])
+    if safe != bool(ref_row["safe"]):
+        raise ValueError("shared prefix safety disagrees with " + ref_arm)
+    row = dict(root_id=root["root_id"], regime=regime, timing=timing, arm=plan.arm, mechanism=root["mechanism"],
+               root=root, run=run, seal=plan.seal, safe=safe, status="PASS", metrics=metrics)
+    request = dict(rows=[ref_row, row], ref_arm=ref_arm, cand_arm=plan.arm,
+                   allow_certification=getattr(entry, "partition", None) == "certification",
+                   allow_sealed_replication=getattr(entry, "allow_sealed_replication", False))
+    if sys.version_info < (3, 10):
+        # Receipt classes require 3.10+. Keep this offline check separate from the policy process.
+        # Retain the terminal snapshot so the isolated verifier also checks the physical end.
+        request["rows"] = [dict(r, run={k: v[-1:] if k == "snapshots" else v for k, v in r["run"].items()
+                                       if k not in ("rays", "verified_transparent_triggers")})
+                           for r in request["rows"]]
+        subprocess.run([entry.worker_python, "-I", "-B", str(Path(__file__).resolve()), "--verify-shared-prefix"],
+                       input=encode_msg(request), text=True, check=True)
+    else:
+        _verify_shared_prefix(**request)
+    return row
+
+
+def _try_shared_prefix_emg_reuse(entry, root, name, regime, timing, plan, emg_row, versions,
+                                 source_manifest_digest, pool, *, transparent_cache=None):
+    return _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, emg_row, versions,
+                                    source_manifest_digest, pool, transparent_cache=transparent_cache)
 
 
 def _continuation_outcome(safe, metrics, collisions, *, anchor_receipt=None):
@@ -2701,7 +3018,7 @@ def _run_continuations(args):
                             rear_samples = getattr(episode, "_rear_samples", ())
                         break
                     except _PhysXT0Mismatch as exc:
-                        if run.get("collisions") or retries + 1 == MAX_T0_RETRIES:
+                        if run.get("collisions") or run.get("scene_contacts") or retries + 1 == MAX_T0_RETRIES:
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                 safe = _finalize_rollout(run, metrics, regime, rear_samples, settings)
@@ -2859,6 +3176,13 @@ def _check_cert_geometry(root):
         raise ValueError("missing or insufficient certification corridor geometry")
 
 
+def _observation_only_b0(row):
+    """A bare initial observation can freeze t=0 but cannot authorize reuse or a later retry."""
+    decisions = row["run"].get("decisions", ())
+    return (row["arm"] == "B0" and len(decisions) == 1 and set(decisions[0]) == {"observation"}
+            and "ticks" not in row.get("metrics", {}))
+
+
 def _collect_matrix(args, shards, *, batch=False):
     regimes = _stage_regimes(args)
     timings = _csv(args.timing_twins, ("exogenous", "native"))
@@ -2931,7 +3255,8 @@ def _collect_matrix(args, shards, *, batch=False):
         if (crossed and i not in roots) or encode_msg(roots[i]) != encode_msg(previous):
             raise ValueError("root discovery changed since previous run")
     if batch:
-        keys.sort(key=lambda k: (roots[k[0]]["town"], k[0], k[1], k[2], k[3].arm != "B0", k[3].index))
+        priority = {"B0": 0, "B0_emg": 1}
+        keys.sort(key=lambda k: (roots[k[0]]["town"], k[0], k[1], k[2], priority.get(k[3].arm, 2), k[3].index))
     else:
         # Preserve requested root, regime, timing and arm order within each town.
         keys.sort(key=lambda k: roots[k[0]]["town"])
@@ -2949,12 +3274,24 @@ def _collect_matrix(args, shards, *, batch=False):
                 stream.seek(-1, 2)
                 if stream.read(1) != b"\n":
                     stream.write(b"\n")  # valid final object without newline
-        current_town = None
+        # Only PASS rows from this collection can supply a shared prefix, including on resume.
+        b0_plan = emg_plan = None
+        b0_completed, emg_completed = {}, {}
+        if batch and not probe_builder and not getattr(args, "no_shared_prefix_reuse", False):
+            # If multiple comparator configurations were requested, use the last in batch order.
+            b0_plan = next((p for p in reversed(plans) if p.arm == "B0"), None)
+            emg_plan = next((p for p in reversed(plans) if p.arm == "B0_emg"), None)
+        references = [(p, cache) for p, cache in ((b0_plan, b0_completed), (emg_plan, emg_completed))
+                      if p is not None]
+        current_town = stabilized_corridor = None
         transparent_cache = {}
         for i, regime, timing, plan in keys:
             entry, arm = plan.args, plan.arm
             root = roots[i]
             key = i, regime, timing
+            for _, completed in references:
+                if key not in completed:
+                    completed.clear()
             name = "%02d/%s/%s/%s" % (i, regime, timing, arm)
             run_args = (entry, root, name, regime, plan.config, versions, source_manifest_digest)
             run = _new_run(*run_args)
@@ -2968,26 +3305,59 @@ def _collect_matrix(args, shards, *, batch=False):
                     current_town = root["town"]
                     world = _load_rollout_town(client, current_town, args)
                     transparent_cache.clear()
+                    stabilized_corridor = None
+                corridor = current_town, root.get("corridor_uid", root["root_id"])
+                if (current_town in LARGEMAP_TOWNS and not args.t0_reference_jsonl
+                        and stabilized_corridor != corridor):
+                    _stabilize_largemap_origin(carla, world, root, entry)
+                    stabilized_corridor = corridor
                 expected_t0 = t0_ref.get(key)
-                if (expected_t0 is None and arm == "B0" and root["town"] in ("Town12", "Town13")
+                refs = {}
+                if arm in ("B0_emg", "B5", "HEGEL_TREE") and "continuation_policy" not in plan.config:
+                    for ref_plan, completed in references:
+                        if ref_plan is emg_plan and arm != "HEGEL_TREE":
+                            continue
+                        if key in completed:
+                            refs[ref_plan.arm] = completed[key]
+                ref_arm = _REUSE_REFERENCE.get(arm)
+                if ref_arm in refs:
+                    candidate = _try_shared_prefix_reuse(
+                        entry, root, name, regime, timing, plan, refs[ref_arm], versions,
+                        source_manifest_digest, pool, transparent_cache=transparent_cache)
+                    if candidate is not None:
+                        if (expected_t0 is not None
+                                and encode_msg(candidate["run"]["decisions"][0]["observation"]) != expected_t0):
+                            raise _PhysXT0Mismatch("shared prefix differed from frozen initial state")
+                        row, run = candidate, candidate["run"]
+                        continue  # Publish through the same attempt and sidecar path below.
+                prefix_refs = []
+                for ref_name, ref_row in refs.items():
+                    source = _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions,
+                                               source_manifest_digest, transparent_cache)
+                    if source:
+                        prefix_refs.append((ref_name, source, ref_row["run"].get("verified_transparent_triggers")))
+                if (expected_t0 is None and arm == "B0" and current_town in LARGEMAP_TOWNS
                         and hasattr(world, "get_spectator")):
                     expected_t0 = _canonical_largemap_t0(
                         carla, client, world, entry, root, regime, timing, versions,
                         source_manifest_digest, plan.config, transparent_cache)
                     if expected_t0 is not None:
                         t0_ref[key] = expected_t0
+                rollout_options = dict(expected_t0_obs=expected_t0)
+                if prefix_refs:
+                    rollout_options["prefix_refs"] = prefix_refs
                 for retries in range(MAX_T0_RETRIES):
                     run["physx_t0_retries"] = retries
                     try:
                         with _episode(carla, client, world, entry, root, run,
                                       transparent_cache=transparent_cache) as episode:
-                            metrics = _rollout(episode, root, regime, timing, expected_t0_obs=expected_t0)
+                            metrics = _rollout(episode, root, regime, timing, **rollout_options)
                             rear_samples = getattr(episode, "_rear_samples", ())
                             row["metrics"] = metrics
                         break
                     except _PhysXT0Mismatch as exc:
                         # A late sensor callback during close must preserve the failed row.
-                        if run.get("collisions") or retries + 1 == MAX_T0_RETRIES:
+                        if run.get("collisions") or run.get("scene_contacts") or retries + 1 == MAX_T0_RETRIES:
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                         run = row["run"] = _new_run(*run_args)
@@ -3001,6 +3371,9 @@ def _collect_matrix(args, shards, *, batch=False):
             finally:
                 if discarded_attempts:
                     run["discarded_retry_attempts"] = discarded_attempts
+                for ref_plan, completed in references:
+                    if plan is ref_plan and row["status"] == "PASS" and not _observation_only_b0(row):
+                        completed[key] = row
                 attempt = telemetry.build_episode_manifest(row)
                 row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
                 _append_jsonl_row(streams[entry.out_jsonl], row, entry.out_jsonl.suffix == ".gz")
@@ -3008,7 +3381,9 @@ def _collect_matrix(args, shards, *, batch=False):
                     baselines[key] = _baseline(run)
                 if entry.telemetry_dir:
                     _write_telemetry(entry.telemetry_dir, attempt, row, baselines.get(key), entry.worker_python)
-                print(name, row["status"], "safe=%s" % row["safe"], flush=True)
+                shared = run.get("shared_prefix_execution")
+                suffix = " [shared-prefix=%s]" % shared["reference_arm"] if shared else ""
+                print(name, row["status"], "safe=%s%s" % (row["safe"], suffix), flush=True)
 
 
 def _matrix_parser(*, description=__doc__, probe=False):
@@ -3023,6 +3398,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--require-cached-triggers", action="store_true",
                         help="fail before any depth camera check on a cache miss")
     parser.add_argument("--arm-batch-json", type=Path, help="run arm-batch/1 entries grouped by town")
+    parser.add_argument("--no-shared-prefix-reuse", action="store_true",
+                        help="disable rollout reuse and pre-divergence prefix retries in arm batches")
     parser.add_argument("--official-xmls", nargs="+", type=Path,
                         default=[] if probe else [Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
     parser.add_argument("--manifest-criticality-v1", type=Path, required=probe,
@@ -3226,6 +3603,12 @@ def _run_cli(parser, args):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--verify-ref-seal"]:
+        _recorded_seal(**decode_msg(sys.stdin.readline()))
+        sys.exit(0)
+    if sys.argv[1:] == ["--verify-shared-prefix"]:
+        _verify_shared_prefix(**decode_msg(sys.stdin.readline()))
+        sys.exit(0)
     if sys.argv[1:] == ["--verify-anchor"]:
         _trace(**decode_msg(sys.stdin.readline()))
         sys.exit(0)
