@@ -1475,13 +1475,22 @@ class _BranchEpisode(_Episode):
     def drive(self, step=None, target_velocities=()):
         replay = getattr(self, "anchor_prefix", ())
         index = len(self.run["decisions"])
+        # The anchor shares the incumbent observation, but chooses its own command.
+        expected = replay[index] if index < len(replay) else None
+        if index == len(replay):
+            expected = getattr(self, "anchor_decision", None)
+        if expected is not None and encode_msg(step) != encode_msg(expected["observation"]):
+            self.run["t0_observation_diff"] = _t0_observation_diff(expected["observation"], step)
+            start_frame = self.run.get("timeline", {}).get(
+                "observation_start_frame", getattr(self, "origin_frame", None))
+            reason = "common prefix observation mismatch at tick %d" % index
+            if _has_observed_contact(self, start_frame):
+                raise ValueError(reason + " with recorded contact")
+            raise _PhysXT0Mismatch(reason)
         if index >= len(replay):
             return super().drive(step, target_velocities)
         # Rebuild the incumbent's controller memory from live observations and
         # sensor feedback. Dispatch exactly the previously *applied* command.
-        expected = replay[index]
-        if encode_msg(step) != encode_msg(expected["observation"]):
-            raise ValueError("common prefix observation mismatch at tick %d" % index)
         frame = self.frame
         start = time.monotonic_ns()
         offer = self.worker.request(step)
@@ -2223,8 +2232,8 @@ def _reference_paths(value):
     return value if isinstance(value, (list, tuple)) else (value,)
 
 
-def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized=None):
-    """Freeze only the initial observation of each completed B0 episode."""
+def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized=None, ref_rows=None):
+    """Freeze B0 initial observations and optionally retain full rows for live prefix checks."""
     sealed = ("selection", "unopened_confirmation", "replication_sealed", "certification")
     certification = bool(expected_roots) and all(r.get("partition") == "certification"
                                                 for r in expected_roots.values())
@@ -2251,6 +2260,9 @@ def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized
                     raise ValueError("SEALED_WITNESS_VIOLATION: t=0 reference outside development partition")
             if row.get("status") == "PASS" and row.get("arm") == "B0":
                 _freeze_b0_t0(t0_ref, row)
+                if (ref_rows is not None and "seal" in row and "snapshots" in row.get("run", {})
+                        and not _observation_only_b0(row)):
+                    ref_rows[row["root_id"], row["regime"], row["timing"]] = row
                 if stabilized is not None and row.get("run", {}).get("largemap_origin_stabilized") is True:
                     stabilized.add((row["root_id"], row["regime"], row["timing"]))
     return t0_ref
@@ -3019,14 +3031,21 @@ def _run_continuations(args):
                     run = _new_run(args, root, world_id + "/" + policy, regime, branch_config,
                                    versions, manifest["sha256"])
                     run["physx_t0_retries"] = retries
+                    if current_town in LARGEMAP_TOWNS:
+                        run["largemap_origin_stabilized"] = True
                     try:
                         with _episode(carla, client, world, args, root, run) as episode:
                             episode.anchor_prefix = trace[:tick]
+                            episode.anchor_decision = trace[tick]
                             metrics = _rollout(episode, root, regime, timing, expected_t0_obs=expected_t0)
                             rear_samples = getattr(episode, "_rear_samples", ())
                         break
                     except _PhysXT0Mismatch as exc:
-                        if run.get("collisions") or run.get("scene_contacts") or retries + 1 == MAX_T0_RETRIES:
+                        contact = run.get("collisions") or run.get("scene_contacts")
+                        # A callback first seen during close also invalidates the prefix.
+                        if contact and "t0_observation_diff" in run:
+                            raise ValueError("%s with recorded contact" % exc) from exc
+                        if contact or retries + 1 == MAX_T0_RETRIES:
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                 safe = _finalize_rollout(run, metrics, regime, rear_samples, settings)
@@ -3215,13 +3234,14 @@ def _collect_matrix(args, shards, *, batch=False):
         partition = _partition_roots(manifest, args.partition)
     t0_ref = {}
     t0_ref_stabilized = set()
+    t0_ref_b0_rows = {}
     if args.t0_reference_jsonl:
         expected = None if partition is None else {r["root_id"]: r for r in partition}
         t0_ref = _load_t0_reference(
             args.t0_reference_jsonl, expected_roots=expected,
             legacy_b5=args.partition == "discover" and not batch and not args.discover_prior_probe
             and shards[0][1] == ["B5"],
-            stabilized=t0_ref_stabilized)
+            stabilized=t0_ref_stabilized, ref_rows=t0_ref_b0_rows)
     plans, old_roots = [], {}
     for index, (entry, arms) in enumerate(shards):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
@@ -3284,7 +3304,7 @@ def _collect_matrix(args, shards, *, batch=False):
                 stream.seek(-1, 2)
                 if stream.read(1) != b"\n":
                     stream.write(b"\n")  # valid final object without newline
-        # Only PASS rows from this collection can supply a shared prefix, including on resume.
+        # Only PASS rows from this collection can supply rollout reuse, including on resume.
         b0_plan = emg_plan = None
         b0_completed, emg_completed = {}, {}
         if batch and not probe_builder and not getattr(args, "no_shared_prefix_reuse", False):
@@ -3327,7 +3347,9 @@ def _collect_matrix(args, shards, *, batch=False):
                     run["largemap_origin_stabilized"] = True
                 expected_t0 = t0_ref.get(key)
                 refs = {}
-                if arm in ("B0_emg", "B5", "HEGEL_TREE") and "continuation_policy" not in plan.config:
+                check_prefix = (arm in ("B0_emg", "B5", "HEGEL_TREE")
+                                and "continuation_policy" not in plan.config)
+                if check_prefix:
                     for ref_plan, completed in references:
                         if ref_plan is emg_plan and arm != "HEGEL_TREE":
                             continue
@@ -3350,6 +3372,16 @@ def _collect_matrix(args, shards, *, batch=False):
                                                source_manifest_digest, transparent_cache)
                     if source:
                         prefix_refs.append((ref_name, source, ref_row["run"].get("verified_transparent_triggers")))
+                # External B0 evidence can constrain live observations only, never authorize rollout reuse.
+                if (check_prefix and "B0" not in refs and not probe_builder
+                        and not getattr(args, "no_shared_prefix_reuse", False)):
+                    ext_b0 = t0_ref_b0_rows.get(key)
+                    if (ext_b0 is not None and ext_b0["run"].get("versions") == versions
+                            and ext_b0["run"].get("source_manifest_digest") == source_manifest_digest):
+                        source = _prefix_decisions(entry, root, regime, timing, plan, ext_b0, versions,
+                                                   source_manifest_digest, transparent_cache)
+                        if source:
+                            prefix_refs.append(("B0", source, ext_b0["run"].get("verified_transparent_triggers")))
                 if (expected_t0 is None and arm == "B0" and current_town in LARGEMAP_TOWNS
                         and hasattr(world, "get_spectator")):
                     expected_t0 = _canonical_largemap_t0(
@@ -3415,7 +3447,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="fail before any depth camera check on a cache miss")
     parser.add_argument("--arm-batch-json", type=Path, help="run arm-batch/1 entries grouped by town")
     parser.add_argument("--no-shared-prefix-reuse", action="store_true",
-                        help="disable rollout reuse and pre-divergence prefix retries in arm batches")
+                        help="disable rollout reuse and pre-divergence prefix retries")
     parser.add_argument("--official-xmls", nargs="+", type=Path,
                         default=[] if probe else [Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
     parser.add_argument("--manifest-criticality-v1", type=Path, required=probe,
@@ -3475,7 +3507,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--action-consistent", action="store_true")
     parser.add_argument("--telemetry-dir", type=Path)
     parser.add_argument("--t0-reference-jsonl", type=Path, action="append",
-                        help="match initial observations from a frozen B0 shard (repeat for multiple shards)")
+                        help="match B0 initial observations and eligible live prefixes (repeat for multiple shards)")
     parser.add_argument("--towns", default=",".join(TOWNS), help="comma-separated discovery towns")
     parser.add_argument("--arms", default=DEFAULT_ARMS)
     parser.add_argument("--roots", help=("development corridor indices (all mechanisms)" if probe

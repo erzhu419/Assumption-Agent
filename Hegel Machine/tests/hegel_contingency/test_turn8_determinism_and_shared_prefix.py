@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from test_contingency_arms_and_firewall import step
+from test_contingency_arms_and_firewall import logged_step, step
 
 with patch.object(sys, "path", sys.path.copy()):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/hegel_contingency"))
@@ -380,6 +380,140 @@ def _observation(geometry=False, i=0):
     return obs
 
 
+class ContinuationRetryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        plan = _plan(self.folder)
+        self.args = plan.args
+        self.args.regimes = "N"
+        self.manifest = dict(
+            sha256="d" * 64, corridors=[dict(corridor_uid="c", town="Town12", family_uid="f")],
+            scenarios=[dict(root_id=0, partition="discover", corridor_uid="c", mechanism="adj_cut_in")])
+        self.args.manifest_v2 = loop._write(self.folder / "manifest.json", self.manifest)
+        incumbent = matrix._tree_worker()
+        incumbent.handle(dict(cmd="reset", mode="contingency", episode_id="episode", config=plan.config))
+        self.trace = [logged_step(incumbent, step(i)) for i in range(3)]
+        self.args.continuation_request_json = loop._write(self.folder / "request.json", dict(
+            root_id=0, regime="N", timing="exogenous", anchor_tick=2, policies=["PASS"],
+            anchor_trace_decisions=self.trace))
+
+    def _run(self, name, drift_ticks=(), on_setup=None):
+        """Use real branch replay, worker feedback, sensor cleanup and trace verification."""
+        self.args.continuation_out_jsonl = self.folder / (name + ".jsonl")
+        self.runs = []
+
+        @contextmanager
+        def episode(api, client, world, args, root, run):
+            self.runs.append(run)
+            attempt = run["physx_t0_retries"]
+            drift = drift_ticks[attempt] if attempt < len(drift_ticks) else None
+            e = matrix._BranchEpisode(SimpleNamespace(api=api, world=world, args=args, path=[], sign=1), run)
+            e.frame = e.origin_frame = 100
+            e.ego = SimpleNamespace(get_control=lambda: e.actual)
+            e.position = lambda actor: (56., 0.)
+            e.log.drain = Mock()
+            e.worker = SimpleNamespace(request=matrix._tree_worker().handle, close=Mock())
+            matrix._reset_policy(e.worker, run, "contingency", run["config"])
+            run.update(origin_m=0., actors=dict(ego=1, van=2, rear=4))
+
+            def advance(controls, targets):
+                e.actual = controls[0][1]
+                e.frame += 1
+
+            def observe():
+                i = e.frame - e.origin_frame
+                return (step(i, v=DRIFT_SPEED) if i == drift else step(i)), {2}
+
+            e.tick, e.observe = advance, observe
+            if on_setup:
+                on_setup(e)
+            try:
+                yield e
+            finally:
+                e.close()
+
+        api = SimpleNamespace(VehicleControl=SimpleNamespace)
+        with patch.multiple(matrix, _v2_manifest=Mock(return_value=self.manifest),
+                            _connect=Mock(return_value=(api, None, VERSIONS)), _load_rollout_town=Mock(),
+                            _stabilize_largemap_origin=Mock(), _episode=episode,
+                            _setup=Mock(return_value=(SimpleNamespace(id=2), SimpleNamespace(id=3))),
+                            _lane_footprint=Mock(return_value=(0., True))):
+            matrix._run_continuations(self.args)
+
+    def test_retries_prefix_and_anchor_before_dispatch_and_records_both_diffs(self):
+        self._run("retry", drift_ticks=(1, 2))
+        row, = matrix.iter_jsonl(self.args.continuation_out_jsonl)
+        self.assertEqual([len(run["decisions"]) for run in self.runs], [1, 2, 87])
+        self.assertTrue(all(run["largemap_origin_stabilized"] for run in self.runs))
+        self.assertEqual((row["safe"], row["physx_t0_retries"]), (True, 2))
+        self.assertEqual(row["discarded_retry_attempts"], [
+            dict(attempt=n, reason="common prefix observation mismatch at tick %d" % i, ticks=i, collisions=0)
+            for n, i in enumerate((1, 2))])
+        self.assertEqual(row["discarded_t0_observation_diffs"], [
+            dict(attempt=n, differences=matrix._t0_observation_diff(step(i), step(i, v=DRIFT_SPEED)))
+            for n, i in enumerate((1, 2))])
+        self.assertNotIn("t0_observation_diff", self.runs[-1])
+        self.assertEqual(row["prefix_digest"], matrix.bank.verify_common_prefix(self.trace, row["branch_trace"], 2))
+        self.assertEqual(row["branch_trace"][2]["observation"], self.trace[2]["observation"])
+
+    def test_ego_and_scene_contacts_block_retry_even_on_drain_or_close(self):
+        for role, tick in (("ego", 1), ("rear", 2)):
+            for arrival in ("recorded", "pending", "close"):
+                with self.subTest(role=role, arrival=arrival):
+                    def contact(e):
+                        if role == "ego":
+                            log = e.log
+                            sensor = e.sensor = Mock()
+                        else:
+                            log = e.scene_logs[role] = matrix.fixtures.CollisionLog(role)
+                            sensor = e.scene_sensors[role] = Mock()
+                        log.drain = Mock()
+                        hit = dict(frame=100 + tick, actor_id=e.run["actors"][role], other_actor_id=2)
+                        if arrival == "recorded":
+                            log.events.append(hit)
+                        elif arrival == "pending":
+                            log.drain.side_effect = lambda: log.events.append(hit) if not log.events else None
+                        else:
+                            sensor.stop.side_effect = lambda: log.events.append(hit)
+
+                    reason = "common prefix observation mismatch at tick %d with recorded contact" % tick
+                    with self.assertRaisesRegex(ValueError, reason) as failure:
+                        self._run(role + arrival, drift_ticks=(tick,), on_setup=contact)
+                    # Only a late callback should reach the retry handler after cleanup.
+                    if arrival == "close":
+                        self.assertIsInstance(failure.exception.__cause__, matrix._PhysXT0Mismatch)
+                    else:
+                        self.assertIsNone(failure.exception.__cause__)
+                    run, = self.runs
+                    self.assertEqual(run["physx_t0_retries"], 0)
+                    self.assertTrue(run["t0_observation_diff"])
+                    self.assertTrue(run["collisions" if role == "ego" else "scene_contacts"])
+                    self.assertEqual(self.args.continuation_out_jsonl.read_bytes(), b"")
+
+    def test_offer_and_feedback_mismatches_never_retry(self):
+        for cmd, reason in (("step", "incumbent offer"), ("feedback", "common prefix feedback")):
+            with self.subTest(cmd=cmd):
+                def corrupt(e):
+                    request = e.worker.request
+
+                    def reply(message):
+                        result = request(message)
+                        if message["cmd"] == cmd and len(e.run["decisions"]) == 1:
+                            result["trace_digest"] = "0" * 64
+                        return result
+
+                    e.worker.request = reply
+
+                with self.assertRaisesRegex(ValueError, reason + " mismatch at tick 1"):
+                    self._run(cmd, on_setup=corrupt)
+                run, = self.runs
+                self.assertEqual(run["physx_t0_retries"], 0)
+                self.assertNotIn("t0_observation_diff", run)
+                self.assertEqual(self.args.continuation_out_jsonl.read_bytes(), b"")
+
+
 class MatrixCollectionTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -458,8 +592,8 @@ class MatrixCollectionTests(unittest.TestCase):
         path = loop._write(self.folder / ("-".join(arms) + ".json"), dict(schema="arm-batch/1", entries=entries))
         return ["--arm-batch-json", str(path)]
 
-    def _drive_batch(self, arms, *, regimes="E", drift=None, on_setup=None):
-        """Run the real rollout loop and both worker types against a scripted world."""
+    @contextmanager
+    def _scripted_world(self, regimes, drift=None, on_setup=None):
         self.roots = [dict(self.roots[0], mechanism="adj_cut_in")]
 
         def setup(e, root, tight):
@@ -489,6 +623,11 @@ class MatrixCollectionTests(unittest.TestCase):
 
         with patch.multiple(matrix, _setup=setup, _hazard=Mock(return_value=[]),
                             _lane_footprint=Mock(return_value=(0., True))):
+            yield
+
+    def _drive_batch(self, arms, *, regimes="E", drift=None, on_setup=None):
+        """Run the real rollout loop and both worker types against a scripted world."""
+        with self._scripted_world(regimes, drift, on_setup):
             self._collect(*self._batch(arms), "--regimes", regimes, rollout=matrix._rollout)
         return {arm: list(matrix.iter_jsonl(self.folder / (arm + ".jsonl.gz"))) for arm in arms}
 
@@ -869,6 +1008,79 @@ class MatrixCollectionTests(unittest.TestCase):
         reuse.assert_not_called()
         self.assertFalse(any(refs for _, refs in self.prefixes))
         self.assertEqual(self.events, [("episode", i, arm) for i in (0, 1) for arm in ("B0_emg", loop.ARM)])
+
+    def test_single_tree_retries_live_b0_prefix_only_before_applied_divergence(self):
+        base, = self._drive_batch(["B0"])["B0"]
+        tree = _plan(self.folder).args
+        output = self.folder / "tree.jsonl"
+
+        def drift(e, i):
+            # The tree brakes at tick 71. Later observations may differ from B0.
+            return i == 73 or (i == 36 and not e.run["physx_t0_retries"])
+
+        rollout = Mock(wraps=matrix._rollout)
+        with self._scripted_world("E", drift), patch.object(matrix, "_try_shared_prefix_reuse") as reuse:
+            self._collect("--arms", loop.ARM, "--tree-json", str(tree.tree_json),
+                          "--leaf-support-json", str(tree.leaf_support_json), "--out-jsonl", str(output),
+                          "--t0-reference-jsonl", str(self.folder / "B0.jsonl.gz"), rollout=rollout)
+        reuse.assert_not_called()
+        self.assertEqual(self.events, [("episode", 0, loop.ARM)] * 2)
+        for attempt in rollout.call_args_list:
+            self.assertEqual(attempt.kwargs["prefix_refs"], [
+                ("B0", base["run"]["decisions"], base["run"]["verified_transparent_triggers"])])
+        row, = matrix.iter_jsonl(output)
+        run = row["run"]
+        self.assertEqual((row["status"], run["physx_t0_retries"], len(run["decisions"])), ("PASS", 1, 87))
+        self.assertNotIn("shared_prefix_execution", run)
+        self.assertEqual(run["discarded_retry_attempts"], [dict(
+            attempt=0, reason="pre-divergence B0 observation mismatch at tick 36", ticks=36, collisions=0,
+            t0_observation_diff=matrix._t0_observation_diff(
+                step(36, gap=None), step(36, gap=None, v=DRIFT_SPEED)))])
+        self.assertNotEqual(run["decisions"][73]["observation"], base["run"]["decisions"][73]["observation"])
+
+    def test_external_b0_never_authorizes_emergency_reuse_or_duplicates_a_live_b0(self):
+        self.roots = self.roots[:1]
+        ref = self.folder / "external.jsonl"
+        self._collect("--arms", "B0", "--out-jsonl", str(ref))
+        with patch.object(matrix, "_try_shared_prefix_reuse") as reuse:
+            self._collect("--arms", "B0_emg,B5", "--out-jsonl", str(self.folder / "live.jsonl"),
+                          "--t0-reference-jsonl", str(ref))
+        reuse.assert_not_called()
+        self.assertEqual(self.prefixes, [("B0_emg", ["B0"]), ("B5", ["B0"])])
+        self._collect(*self._batch(["B0", "B5"]), "--t0-reference-jsonl", str(ref))
+        self.assertEqual(self.prefixes, [("B0", []), ("B5", ["B0"])])
+
+    def test_external_b0_keeps_t0_only_when_ineligible_or_disabled(self):
+        base, = self._drive_batch(["B0"])["B0"]
+        first = base["run"]["decisions"][0]["observation"]
+        tree = _plan(self.folder).args
+        ref = self.folder / "external.jsonl"
+        for case in ("observation_only", "no_seal", "no_snapshots", "versions", "source_manifest_digest", "disabled"):
+            with self.subTest(case=case):
+                row = deepcopy(base)
+                if case == "observation_only":
+                    row["run"]["decisions"] = [dict(observation=first)]
+                    row.pop("metrics")
+                elif case == "no_seal":
+                    row.pop("seal")
+                elif case == "no_snapshots":
+                    row["run"].pop("snapshots")
+                elif case == "versions":
+                    row["run"]["versions"] = dict(VERSIONS, server="0.9.14")
+                elif case == "source_manifest_digest":
+                    row["run"]["source_manifest_digest"] = "e" * 64
+                ref.write_text(matrix.encode_msg(row))
+                flags = ["--no-shared-prefix-reuse"] if case == "disabled" else []
+                rollout = Mock(wraps=self._rollout)
+                with patch.object(matrix, "_try_shared_prefix_reuse") as reuse:
+                    self._collect("--arms", loop.ARM, "--tree-json", str(tree.tree_json),
+                                  "--leaf-support-json", str(tree.leaf_support_json),
+                                  "--out-jsonl", str(self.folder / (case + ".jsonl")),
+                                  "--t0-reference-jsonl", str(ref), *flags, rollout=rollout)
+                reuse.assert_not_called()
+                rollout.assert_called_once()
+                self.assertEqual(rollout.call_args.kwargs["expected_t0_obs"], matrix.encode_msg(first))
+                self.assertFalse(rollout.call_args.kwargs.get("prefix_refs"))
 
     def test_divergence_resets_worker_and_runs_full_episode(self):
         self.roots = self.roots[:1]

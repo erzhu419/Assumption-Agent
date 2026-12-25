@@ -643,7 +643,10 @@ class PhysXT0Tests(unittest.TestCase):
         steps = [self.step(tick) for tick in range(3)]
         early = [self.step(offset=2. ** -12)]
         late = [steps[0], self.step(1, offset=2. ** -12)]
-        with TemporaryDirectory() as temp, self.episodes(Path(temp), steps, early, steps, late) as data:
+        limit = 3
+        success, exhaustion = [early, late, steps], [late] * limit
+        with TemporaryDirectory() as temp, patch.object(matrix, "MAX_T0_RETRIES", limit), \
+                self.episodes(Path(temp), steps, *success, *exhaustion, late) as data:
             cli, attempts = data
             tree, incumbent, request, output = [Path(temp) / name for name in
                                                ("tree.json", "incumbent.jsonl", "request.json", "branches.jsonl")]
@@ -657,14 +660,29 @@ class PhysXT0Tests(unittest.TestCase):
             cli += ["--continuation-request-json", str(request), "--continuation-out-jsonl"]
             matrix.main(cli + [str(output)])
             branch, = matrix.iter_jsonl(output)
-            _, rejected, accepted = attempts
-            self.assertIsNot(rejected.run, accepted.run)
-            self.assertEqual((rejected.frame, rejected.run["decisions"]), (0, []))
-            self.assertEqual(branch["physx_t0_retries"], 1)
+            _, initial, mid_prefix, accepted = attempts
+            self.assertIsNot(initial.run, mid_prefix.run)
+            self.assertIsNot(mid_prefix.run, accepted.run)
+            self.assertEqual((initial.frame, initial.run["decisions"]), (0, []))
+            self.assertEqual((mid_prefix.frame, len(mid_prefix.run["decisions"])), (1, 1))
+            self.assertEqual(branch["physx_t0_retries"], 2)
             self.assertEqual(branch["prefix_digest"], bank.verify_common_prefix(trace, branch["branch_trace"], 2))
-            with self.assertRaisesRegex(ValueError, "common prefix observation mismatch at tick 1"):
-                matrix.main(cli + [str(Path(temp) / "late.jsonl")])
-            self.assertEqual([e.frame for e in attempts], [3, 0, 3, 1])
+
+            mismatch = "common prefix observation mismatch at tick 1"
+            exhausted = Path(temp) / "exhausted.jsonl"
+            before = len(attempts)
+            with self.assertRaisesRegex(matrix._PhysXT0Mismatch, mismatch):
+                matrix.main(cli + [str(exhausted)])
+            self.assertEqual([e.run["physx_t0_retries"] for e in attempts[before:]], list(range(limit)))
+            self.assertEqual(exhausted.read_bytes(), b"")
+
+            contact = Path(temp) / "contact.jsonl"
+            with patch.object(matrix.fixtures.CollisionLog, "snapshot", return_value=[dict(frame=1)]), \
+                    self.assertRaisesRegex(ValueError, mismatch + " with recorded contact"):
+                matrix.main(cli + [str(contact)])
+            self.assertEqual(attempts[-1].run["physx_t0_retries"], 0)
+            self.assertEqual(attempts[-1].run["collisions"], [dict(frame=1)])
+            self.assertEqual(contact.read_bytes(), b"")
 
     def test_largemap_probes_ignore_one_outlier_and_never_drive(self):
         first, jitter = self.step(), self.step(offset=2. ** -12)
