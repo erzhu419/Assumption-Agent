@@ -1,4 +1,4 @@
-"""g2a_v1 public protocol, memory views and persistent neutral execution."""
+"""g2a_v2 public protocol, memory views and persistent neutral execution."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction as F
 from functools import lru_cache
 from hashlib import sha256
+from math import gcd
 from types import MappingProxyType
 from typing import Mapping
 
@@ -22,7 +23,8 @@ from .types import Action, Expr, H, PersistentWorldSpec, PublicEpisode, Reply, S
 
 
 NEURAL_ARMS = ("hegel_o2o", "graph_cache", "flat_rl", "r1_tool")
-RENDERER_VERSION = "g2a_v1_r2"
+PROTOCOL = "g2a_v2"
+RENDERER_VERSION = "g2a_v2_r1"
 MAX_PROMPT_TOKENS = 1152
 MAX_GEN_TOKENS = 384
 DEFAULT_ROLLOUT_MAX_NEW_TOKENS = 96
@@ -60,7 +62,7 @@ def tariff_line():
 def validate_g2a_turn_tokens(prefix_ids, actor_ids):
     n, m = len(prefix_ids), len(actor_ids)
     if n > MAX_PROMPT_TOKENS or not 1 <= m <= MAX_GEN_TOKENS or n + m > MAX_TOTAL_TOKENS:
-        raise ValueError(f"g2a_v1 token overflow or empty action (prompt={n}, action={m})")
+        raise ValueError(f"{PROTOCOL} token overflow or empty action (prompt={n}, action={m})")
 
 
 def token_count(text, tokenizer=None):
@@ -145,8 +147,11 @@ def _command(op, args):
             return NeuralCommand(op)
         if len(args) == 1 and isinstance(args[0], dict) and args[0]:
             return NeuralCommand(op, deliveries=tuple(sorted(args[0].items())))
-    if op == "O" and len(args) == 1:
-        return NeuralCommand(op, index=_index(args[0]))
+    if op == "O" and len(args) == 2:
+        query = _rational(args[1])
+        if str(query) != args[1]:
+            raise ValueError("Expected canonical probe query")
+        return NeuralCommand(op, (_index(args[0]),), query=query)
     if op in ("I", "V") and 1 <= len(args) <= (6 if op == "I" else 8):
         ids = tuple(_index(i) for i in args)
         if op == "I" and len(set(ids)) != len(ids):
@@ -173,15 +178,21 @@ def _check_episode(command, ep):
     nodes = {n.node_id for n in ep.nodes}
     if any(f"n{i:02d}" not in nodes for i in command.ids):
         raise ValueError("Unknown node ID")
-    if command.op == "O" and command.index >= len(ep.probes):
-        raise ValueError("Unknown probe index")
+    if command.op == "O":
+        if len(command.ids) != 1 or command.query is None or command.index is not None:
+            raise ValueError("Unknown probe")
+        address = f"n{command.ids[0]:02d}", command.query
+        matches = [p for p in ep.probes if (p.node_id, p.query) == address]
+        if len(matches) != 1:
+            raise ValueError("Unknown probe")
+        return matches[0]
     if command.deliveries and set(dict(command.deliveries)) != {o.node_id for o in ep.obligations}:
         raise ValueError("Literal submission must contain exactly the complete obligation set")
 
 
 def parse_command(text: str, ep: PublicEpisode | None = None) -> NeuralCommand:
     if not isinstance(text, str) or _G2aSyntaxMask.advance("", text) != "done":
-        raise ValueError("Expected one g2a_v1 JSON array")
+        raise ValueError(f"Expected one {PROTOCOL} JSON array")
     obj = json.loads(text, object_pairs_hook=_literal)
     if not isinstance(obj, list) or not obj or not isinstance(obj[0], str):
         raise ValueError("Missing command")
@@ -197,13 +208,13 @@ def compile_command(command: NeuralCommand | str, ep: PublicEpisode, *,
                     released=False) -> tuple[Action, ...]:
     """Pure expansion. A bare submit template is filled only from its own evaluations."""
     cmd = parse_command(command) if isinstance(command, str) else command
-    _check_episode(cmd, ep)
+    probe = _check_episode(cmd, ep)
     op = cmd.op
     keys = tuple(f"n{i:02d}" for i in cmd.ids)
     if op in ("I", "V"):
         return tuple(Action("inspect_dep" if op == "I" else "read", k) for k in keys)
     if op == "O":
-        return (Action("observe", probe_id=ep.probes[cmd.index].probe_id),)
+        return (Action("observe", probe_id=probe.probe_id),)
     if op == "E":
         return (Action("evaluate", keys[0], ep.query if cmd.query is None else cmd.query),)
     if op == "P":
@@ -278,6 +289,61 @@ class _MemoryLine:
     value: object = None
 
 
+def _rejection_code(reason):
+    """Translate executor failures to a fixed public vocabulary."""
+    if reason == "Unknown probe":
+        return "probe"
+    if reason.startswith(("Unknown node", "ID outside")):
+        return "node"
+    if "budget" in reason:
+        return "budget"
+    if reason == "Duplicate inspection":
+        return "dup"
+    if "inspect_dep" in reason or reason == "Rejected evaluate":
+        return "eval"
+    if reason == "Rejected write":
+        return "write"
+    if reason == "Rejected rebind":
+        return "rebind"
+    if "limit" in reason:
+        return "limit"
+    return "syntax"
+
+
+def _rejection_marker(text, reason):
+    """Echo at most two short public arguments, never the executor message."""
+    code = _rejection_code(reason)
+    match = re.match(r'\[ *"([IOEVPLRSA])"', text) if isinstance(text, str) else None
+    if not match:
+        return f"!?:{code}"
+    op, args = match[1], ()
+    # The mask can already have rejected a duplicate I or out-of-range ID
+    # before parsing. Diagnose these without accepting the command.
+    if len(text) <= MAX_TOTAL_TOKENS:
+        try:
+            obj = json.loads(text)
+        except (ValueError, RecursionError):
+            obj = []
+        if isinstance(obj, list):
+            args = obj[1:]
+    if op in "SA":
+        return f"!{op}:{code}"
+    ids = args if op in "IV" else args[:1]
+    if ids and all(type(i) is int for i in ids):
+        if any(not 0 <= i <= 99 for i in ids):
+            code = "node"
+        elif op == "I" and len(set(ids)) != len(ids):
+            code = "dup"
+        shown = list(map(str, ids[:2]))
+        if (op in "OE" and len(args) == 2 and isinstance(args[1], str)
+                and re.fullmatch(r"-?[0-9]+(?:/[0-9]+)?", args[1])):
+            shown.append(args[1])
+        detail = ",".join(shown)
+        if len(detail) <= 7:
+            return f"!{op}({detail}):{code}"
+    return f"!{op}:{code}"
+
+
 class _Evidence:
     """Scratch evidence is public and reset for every arm at episode boundaries."""
 
@@ -329,6 +395,8 @@ class _Evidence:
             item = (f"R{k[1:]}={action.clause_idx}" if verb == "rebind" else
                     f"{'P' if action.scope is not None else 'L'}{k[1:]}={_program(action.program_spec)}")
             item += "+" if v else "!"
+            if not v and len(item) > 10:
+                item = f"!{item[0]}({k[1:]}):{_rejection_code('Rejected ' + verb)}"
         else:
             return
         self.evidence.append(item)
@@ -461,6 +529,11 @@ class HegelNeuralMemory(GraphNeuralMemory):
         self.lift_versions = {}
         self.witnesses = {}
         self.exceptions = {}
+        self.current_episode_witnesses = set()
+
+    def begin(self, ep):
+        super().begin(ep)
+        self.current_episode_witnesses.clear()
 
     def persistent_fingerprint(self):
         def points(records):
@@ -477,6 +550,7 @@ class HegelNeuralMemory(GraphNeuralMemory):
             if (p.query != self.ep.query and k in self.programs
                     and execute(self.programs[k], p.query) == reply.value):
                 self.witnesses[k][self.ep.t, p.query] = reply.value
+                self.current_episode_witnesses.add((k, self.ep.t, p.query))
         elif action.verb == "write" and reply.value:
             k = action.node_id
             if action.mode == "schema_lift":
@@ -486,8 +560,32 @@ class HegelNeuralMemory(GraphNeuralMemory):
                     (self.ep.t, q): v for (n, q), v in self.observations.items()
                     if n == k and q != self.ep.query and execute(action.program_spec, q) == v
                 }
+                self.current_episode_witnesses = {
+                    point for point in self.current_episode_witnesses if point[0] != k
+                }
+                self.current_episode_witnesses.update((k, t, q) for t, q in self.witnesses[k])
             elif k in self.programs:
                 self.exceptions[k][self.ep.t, action.scope] = action.program_spec
+
+    @staticmethod
+    def _scope_text(k, tag, points):
+        text = ",".join(f"{q}={v}" for q, v in points)
+        return f"{k[1:]} {tag}[{text}]"
+
+    def masked_records(self, fitted, mask_current, mask_history):
+        """Filter individual dated points within already fitted W/X groups."""
+        for line in fitted:
+            tag, k = line.kind, line.key
+            if tag not in ("W", "X"):
+                yield line.text
+                continue
+            source = self.witnesses[k] if tag == "W" else self.exceptions[k]
+            points = [(q, v) for (t, q), v in source.items()
+                      if not (mask_history and t != self.ep.t)
+                      and not (mask_current and tag == "W" and
+                               (k, t, q) in self.current_episode_witnesses)]
+            if points:
+                yield self._scope_text(k, tag, points)
 
     def _program_records(self):
         for k, expr in self.programs.items():
@@ -496,8 +594,7 @@ class HegelNeuralMemory(GraphNeuralMemory):
             for tag, records in (("W", self.witnesses[k]), ("X", self.exceptions[k])):
                 if records:
                     points = tuple((q, v) for (_, q), v in records.items())
-                    text = ",".join(f"{q}={v}" for q, v in points)
-                    yield _MemoryLine(f"{k[1:]} {tag}[{text}]", tag, k, points)
+                    yield _MemoryLine(self._scope_text(k, tag, points), tag, k, points)
         for k, (q, v) in self.last_patches.items():
             if (self.ep.t, q) in self.exceptions.get(k, {}) or k not in self.programs:
                 yield _MemoryLine(f"{k[1:]}#{self.versions[k]} P({q},{v})",
@@ -597,9 +694,9 @@ def _public_header(ep):
     demand = "D " + " ".join(f"{o.node_id[1:]}:{o.weight}" for o in ep.obligations)
     nodes = "N " + " ".join(f"{n.node_id[1:]}:{n.scale},{n.offset}"
                             for n in ep.nodes if n.scale is not None)
-    menu = "Q " + " ".join(f"{i}={p.node_id[1:]}@{p.query}" +
+    menu = "Q " + " ".join(f"{p.node_id[1:]}@{p.query}" +
                            (f"*{_cents(p.cost)}" if p.cost != prices.PROBE else "")
-                           for i, p in enumerate(ep.probes))
+                           for p in ep.probes)
     return header, "\n".join((tariff_line(), demand, nodes, menu))
 
 
@@ -612,6 +709,9 @@ def _visible_receipts(reply):
 
 def _public_text(session):
     header, menu = getattr(session, "header", None) or _public_header(session.ep)
+    header += (f" calls={MAX_PRIMITIVE_CALLS - session.primitive_calls}"
+               f" turns={MAX_MODEL_DECISIONS - session.model_decisions}"
+               f" scalls={len(session.ep.obligations) + 1}")
     r = session.reply
     budget = (f"B={_cents(r.remaining)} sub={_cents(r.submit_cost)} free={_cents(r.spendable)}"
               f" abst={_cents(prices.ABSTAIN)}")
@@ -641,12 +741,30 @@ def _rendered(session, memory_override, tokenizer):
                 break
             limit -= 1
         else:
-            raise ValueError("Essential public evidence exceeds the g2a_v1 prompt budget")
+            raise ValueError(f"Essential public evidence exceeds the {PROTOCOL} prompt budget")
     return base + block, records
 
 
-def render_prompt(session, *, memory_override=None, tokenizer=None) -> str:
-    return _rendered(session, memory_override, tokenizer)[0]
+def render_prompt(session, *, memory_override=None, tokenizer=None, memory_header_override=None,
+                  mask_current_witnesses=False, mask_historical_scope=False) -> str:
+    """Apply attribution controls after both normal token-budget checks."""
+    prompt, records = _rendered(session, memory_override, tokenizer)
+    if memory_header_override is None and not (mask_current_witnesses or mask_historical_scope):
+        return prompt
+    public, block = prompt.rsplit("\n", 1)
+    memory = session.memory if memory_override is None else session.alternate
+    if isinstance(memory, HegelNeuralMemory) and (mask_current_witnesses or mask_historical_scope):
+        lines = memory.masked_records(records, mask_current_witnesses, mask_historical_scope)
+        block = " ".join((memory.header, *lines))
+    if memory_header_override is not None:
+        if not re.fullmatch(r"M [A-Z]", memory_header_override):
+            raise ValueError("Expected a single memory header")
+        block = memory_header_override + block[3:]
+    result = public + "\n" + block
+    tok = getattr(session, "tokenizer", None) if tokenizer is None else tokenizer
+    if token_count(block, tok) > MAX_MEMORY_TOKENS or token_count(result, tok) > MAX_PROMPT_TOKENS:
+        raise ValueError("Attribution control exceeds token limit")
+    return result
 
 
 @dataclass(frozen=True)
@@ -762,6 +880,7 @@ class G2aNeuralSession:
         self.results: list[CommandResult] = []
         self.truncations = self.illegal_actions = self.repeat_stops = 0
         self.truncated = False
+        self.had_rejection = False
 
     @property
     def world_scores(self):
@@ -798,6 +917,7 @@ class G2aNeuralSession:
         self.model_decisions = self.consecutive_repeats = 0
         self.last_command = None
         self.truncated = False
+        self.had_rejection = False
         return self.ep
 
     def _step(self, action):
@@ -811,10 +931,17 @@ class G2aNeuralSession:
         self.ep = self.reply.episode
         return self.reply.value
 
-    def _finish_turn(self, syntax, valid, error="", *, truncate=False):
+    def _finish_turn(self, syntax, valid, error="", *, text="", truncate=False):
         if not valid:
             self.illegal_actions += 1
-        if self.ep is not None and syntax:
+            self.had_rejection = True
+            # False write/rebind replies already left a compact "!" in record().
+            if self.ep is not None and error not in ("Rejected write", "Rejected rebind"):
+                marker = _rejection_marker(text, error)
+                self.memory.evidence.append(marker)
+                if self.alternate is not None:
+                    self.alternate.evidence.append(marker)
+        if self.ep is not None:
             # Preserve all current evidence. A pathological synthetic execution
             # can yield hundreds of digits even from a short legal command.
             base = _public_text(self)
@@ -855,22 +982,33 @@ class G2aNeuralSession:
         self.model_decisions += 1
         try:
             cmd = parse_command(text)
+        except (TypeError, ValueError, RecursionError) as exc:
+            cmd = None
+            parse_error = str(exc)
+        # Count every attempt, including failures before execution. Parsed
+        # commands share an identity even when padding exceeds the token limit.
+        key = cmd if cmd is not None else (
+            "malformed", text.strip() if isinstance(text, str) else None)
+        self.consecutive_repeats = self.consecutive_repeats + 1 if key == self.last_command else 1
+        self.last_command = key
+        if self.consecutive_repeats > MAX_CONSECUTIVE_REPEATS:
+            self.repeat_stops += 1
+            return self._finish_turn(cmd is not None, False, "Repeated command limit",
+                                     text=text, truncate=True)
+        if cmd is None:
+            return self._finish_turn(False, False, parse_error, text=text)
+        try:
             if token_count(text, self.tokenizer) > MAX_GEN_TOKENS:
                 raise ValueError("Action exceeds generation limit")
         except (TypeError, ValueError, RecursionError) as exc:
-            return self._finish_turn(False, False, str(exc))
-        self.consecutive_repeats = self.consecutive_repeats + 1 if cmd == self.last_command else 1
-        self.last_command = cmd
-        if self.consecutive_repeats > MAX_CONSECUTIVE_REPEATS:
-            self.repeat_stops += 1
-            return self._finish_turn(True, False, "Repeated command limit", truncate=True)
+            return self._finish_turn(False, False, str(exc), text=text)
         try:
             released = self.ep.clamp is not None and any(
                 q != self.ep.clamp for _, q in self.memory.observations)
             actions = compile_command(cmd, self.ep, released=released)
             terminal = cmd.op in ("S", "A")
             if self.primitive_calls + len(actions) + int(not terminal) > MAX_PRIMITIVE_CALLS:
-                return self._finish_turn(True, False, "Primitive call limit", truncate=True)
+                return self._finish_turn(True, False, "Primitive call limit", text=text, truncate=True)
             self._check_budget(actions)
             answers = {}
             for action in actions:
@@ -880,9 +1018,9 @@ class G2aNeuralSession:
                 if action.verb == "evaluate":
                     answers[action.node_id] = value
                 if value is False:
-                    return self._finish_turn(True, False, f"Rejected {action.verb}")
+                    return self._finish_turn(True, False, f"Rejected {action.verb}", text=text)
         except (KeyError, ValueError) as exc:
-            return self._finish_turn(True, False, str(exc))
+            return self._finish_turn(True, False, str(exc), text=text)
         return self._finish_turn(True, True)
 
     def run_episode(self, decision_fn):
@@ -910,6 +1048,14 @@ _WIRE_SPACE = frozenset((
     "entry_end", "end",
 ))
 _WIRE_CHARS = frozenset(' 0123456789IOEVPLRSAxn"+-*/[]{}:,')
+
+
+def _possible_denominator(n, d, remaining):
+    """Keep only prefixes with a reduced, non-integer completion."""
+    if d > 1 and gcd(n, d) == 1:
+        return True
+    return remaining > 0 and any(_possible_denominator(n, 10 * d + i, remaining - 1)
+                                 for i in range(10))
 
 
 @lru_cache(maxsize=32768)
@@ -950,7 +1096,7 @@ def _wire_char(state, c):
         if c == "]" and op in "SA":
             return "done"
         if c == "," and op != "A":
-            return go({"O": "index", "S": "object"}.get(op, "node"))
+            return go("object" if op == "S" else "node")
     if phase in ("node", "node_digits"):
         if digit:
             key = word + c
@@ -995,6 +1141,30 @@ def _wire_char(state, c):
             return go("key")
     if phase == "affine_tail" and c == ",":
         return _WireState("scalar", "intercept")
+    if phase == "scalar" and op == "O" and c == '"':
+        return go("probe_query")
+    if phase == "probe_query":
+        # A probe has exactly one wire spelling. Track both components here
+        # so reducible fractions and integer aliases cannot close the query.
+        numerator, slash, denominator = word.partition("/")
+        if not slash:
+            if c == "-" and not word:
+                return go(phase, c)
+            if digit and word != "0" and word + c != "-0":
+                return go(phase, word + c, digits=state.digits + 1)
+            if c == "/" and state.digits and word != "0":
+                return go(phase, word + c)
+            if c == '"' and state.digits:
+                return go("end")
+        elif digit and (denominator or c != "0"):
+            d = int(denominator + c)
+            if not _possible_denominator(int(numerator), d, _MAX_DIGITS - state.digits - 1):
+                return None
+            return go(phase, word + c, digits=state.digits + 1)
+        elif c == '"' and denominator and int(denominator) > 1:
+            if gcd(int(numerator), int(denominator)) == 1:
+                return go("end")
+        return None
     if phase in ("scalar", "expr") and c == '"':
         return go("leaf" if phase == "expr" else "fraction")
     scalar_only = stack and stack[-1][0] == "/" and stack[-1][1] is not None

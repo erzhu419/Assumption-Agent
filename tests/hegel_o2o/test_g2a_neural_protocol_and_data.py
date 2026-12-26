@@ -12,17 +12,22 @@ from types import SimpleNamespace
 import pytest
 
 from hegel_o2o.manifest import SplitCustodyError
+from hegel_o2o.g2a.benchmark import _or_assignment
+from hegel_o2o.g2a.env import execute
 from hegel_o2o.g2a.neural_data import (
-    ArmTeacher, NeuralExample, _alternate_prompt, build_g2a_training_datasets, build_rloo_prefix_bank,
-    load_g2a_dataset, save_g2a_dataset, train_diag_worlds, train_worlds,
-    verify_dataset_provenance, verify_prefix_consistency,
+    B0_REQUIRED_CHECKS, FROZEN_TRAIN_DIAG_SCREEN_INDICES, LOCKED_G0_DIGESTS,
+    REPAIR_MODES, RLOO_PREFIX_FAMILIES, ArmTeacher, NeuralExample, RlooPrefix, _alternate_prompt,
+    b0_qualification_profile, build_g2a_training_datasets, build_rloo_prefix_bank,
+    load_g2a_dataset, project_run2_gpu_hours, save_g2a_dataset, stratified_rloo_prefix_schedule,
+    stratified_rloo_world_schedule, train_diag_screen_worlds, train_diag_worlds, train_worlds,
+    validate_b0_report, verify_dataset_provenance, verify_prefix_consistency,
 )
 from hegel_o2o.g2a.neural_protocol import (
     DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_CONSECUTIVE_REPEATS, MAX_GEN_TOKENS,
     MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
     MAX_PROMPT_TOKENS, MAX_TOTAL_TOKENS, NEURAL_ARMS, G2aNeuralSession, GraphNeuralMemory,
     HegelNeuralMemory, NeuralCommand, R1NeuralMemory, StrongFlatBank, _G2aSyntaxMask,
-    RENDERER_VERSION, compile_command, parse_command, render_prompt, tariff_line,
+    PROTOCOL, RENDERER_VERSION, compile_command, parse_command, render_prompt, tariff_line,
     tokenizer_provenance, validate_g2a_turn_tokens, visible_memory,
 )
 from hegel_o2o.g2a.types import (
@@ -36,12 +41,21 @@ def worlds():
     return train_worlds(train_blocks=1)
 
 
+@pytest.fixture(scope="module")
+def diagnostic():
+    return train_diag_worlds()
+
+
 def _cmd(*args):
     return json.dumps(args, separators=(",", ":"))
 
 
 def _id(key):
     return int(key[1:])
+
+
+def _probe(p):
+    return "O", _id(p.node_id), str(p.query)
 
 
 def _apply(session, *args):
@@ -81,7 +95,7 @@ def test_r1_persistent_fingerprint_only_changes_for_durable_environment_mutation
     monitor = next(_id(n.node_id) for n in world.nodes if len(n.support_clauses) > 1)
     sensor = next(n for n in ep.nodes if n.node_id == ep.probes[0].node_id)
     key = _id(sensor.node_id)
-    for args in (("I", monitor), ("O", 0), ("E", key), ("V", monitor)):
+    for args in (("I", monitor), _probe(ep.probes[0]), ("E", key), ("V", monitor)):
         _apply(s, *args)
         assert s.persistent_fingerprint() == before
     if op == "R":
@@ -164,7 +178,7 @@ def test_macro_compilation_is_explicit_and_exact(worlds):
         ids = list(reversed(range(count)))
         assert compile_array(code, *ids) == tuple(Action(verb, f"n{i:02d}") for i in ids)
     assert s.probes == ep.probes
-    assert compile_array("O", 2) == (Action("observe", probe_id=ep.probes[2].probe_id),)
+    assert compile_array(*_probe(ep.probes[2])) == (Action("observe", probe_id=ep.probes[2].probe_id),)
     assert compile_array("P", 3, "-1/2") == (
         Action("write", "n03", mode="local_patch", program_spec=F(-1, 2), scope=ep.query),)
     assert compile_array("L", 3, "-1/2", "7") == (
@@ -257,11 +271,55 @@ class _ByteTokenizer:
         return data.encode("latin1").decode("utf8", errors="replace")
 
 
+def test_probe_address_is_bijective_and_menu_is_in_public_order(worlds):
+    mask = _G2aSyntaxMask(_ByteTokenizer())
+    for world in (worlds[0], next(w for w in worlds if w.solvable and w.episodes[0].clamp)):
+        s = G2aNeuralSession(world, "hegel_o2o")
+        ep = s.open_episode()
+        menu = "Q " + " ".join(
+            f"{p.node_id[1:]}@{p.query}" + ("" if p.cost == PROBE else f"*{int(p.cost * 100)}")
+            for p in ep.probes)
+        assert menu in render_prompt(s).splitlines()
+        shuffled = replace(ep, probes=tuple(reversed(ep.probes)))
+        for probe in ep.probes:
+            text = _cmd(*_probe(probe))
+            assert mask.accepts(text)
+            command = parse_command(text, ep)
+            assert command == NeuralCommand("O", (_id(probe.node_id),), query=probe.query)
+            for public in (ep, shuffled):
+                assert compile_command(command, public) == (Action("observe", probe_id=probe.probe_id),)
+        unknown = _cmd("O", _id(ep.probes[0].node_id), "-7/2")
+        assert mask.accepts(unknown)
+        with pytest.raises(ValueError, match="^Unknown probe$"):
+            parse_command(unknown, ep)
+        with pytest.raises(ValueError, match="^Unknown probe$"):
+            compile_command(parse_command(unknown), ep)
+        with pytest.raises(ValueError, match="^Unknown probe$"):
+            compile_command(NeuralCommand("O", index=0), ep)
+        duplicate = replace(ep.probes[0], probe_id="other")
+        ambiguous = replace(ep, probes=(*ep.probes, duplicate))
+        with pytest.raises(ValueError, match="^Unknown probe$"):
+            compile_command(_cmd(*_probe(duplicate)), ambiguous)
+
+
+@pytest.mark.parametrize("args", [
+    (0,), (1, 42), (100, "1"), (-1, "2"), (0, "01"), (0, "-0"), (1, "1/1"),
+    (1, "6/4"), (2, "0/3"), (2, "7/02"), (3, "+1"), (4, "1/0"),
+])
+def test_mask_and_parser_reject_positional_or_noncanonical_probes(args):
+    text = _cmd("O", *args)
+    assert not _G2aSyntaxMask(_ByteTokenizer()).accepts(text)
+    with pytest.raises(ValueError):
+        parse_command(text)
+
+
 def test_generation_and_replay_share_a_mask_even_for_byte_fragments():
     tok = _ByteTokenizer()
     mask = _G2aSyntaxMask(tok, stop_ids=(0, 1))
-    valid = ['["I",12, 34]', '["V",1,2,3,4,5,6,7,8]', '["O",11]', '["E",0]',
+    valid = ['["I",12, 34]', '["V",1,2,3,4,5,6,7,8]', '["O",11,"-7/2"]', '["E",0]',
              '["E",1,"-7/2"]', '["P",2,"0"]', '["L",2,"-3/4","1"]',
+             '["L",27,"2","5"]', '["L",27,["+",["*",["/",["-","253","5"],"124"],"x"],"5"]]',
+             '["L",27,["+","8",["*",["/",["-","18","8"],"2"],["-","x","2"]]]]',
              '["L",2,["+",["*","x",2],"1/2"]]', '["R",13,1]', '["S"]',
              '["S",{"n00":"7","03":"1/2"}]', '["A"]']
     assert tok.decode([tok.vocab["Â"], tok.vocab["ł"]]) == "\xa0"
@@ -291,7 +349,7 @@ def test_generation_and_replay_share_a_mask_even_for_byte_fragments():
 @pytest.mark.parametrize("prefix,suffix", [
     ('["P",1,"-', '/123456789012"]'), ('["E",1,"-123456789012/', '"]'),
     ('["S",{"01":"', '"}]'), ('["L",1,"1","', '"]'),
-    ('["L",1,["*","x",-', ']]'), ('["O",', ']'), ('["R",1,', ']'),
+    ('["L",1,["*","x",-', ']]'), ('["O",1,"', '"]'), ('["R",1,', ']'),
 ])
 def test_digit_limit_counts_across_tokens_and_blocks_overlong_merges(prefix, suffix):
     tok = _ByteTokenizer()
@@ -308,6 +366,8 @@ def test_digit_limit_counts_across_tokens_and_blocks_overlong_merges(prefix, suf
 
 def test_nonzero_divisors_keep_a_legal_exit_and_depth_four_accepts_cubics():
     mask = _G2aSyntaxMask(_ByteTokenizer())
+    # Every possible final digit would leave the probe fraction reducible.
+    assert mask.advance(mask.start, '["O",1,"2310/10000000112') is None
     for prefix, suffix in (('["P",1,"-1/', '"]'), ('["L",1,["/","x","-', '"]]')):
         state = mask.advance(mask.start, prefix + "0" * 11)
         assert mask.advance(state, "0") is None
@@ -348,7 +408,7 @@ def test_clone_isolates_memory_executor_receipts_and_episode_iterator(worlds, ar
     journal = tuple(root.journal)
     sensor = next(n for n in root.ep.nodes if n.node_id == root.probes[0].node_id)
     nominal = sensor.scale * root.ep.query + sensor.offset
-    _apply(a, "O", 0)
+    _apply(a, *_probe(a.probes[0]))
     _apply(a, "R", i, 1 - binding)
     _apply(a, "P", _id(sensor.node_id), str(nominal))
     assert a.reply.receipts
@@ -467,8 +527,7 @@ def test_witness_is_public_but_lineage_is_specific_to_hegel(worlds):
             s.run_episode(teacher)
         s.open_episode()
         for point in (event.query, event.query + 1):
-            idx = next(i for i, p in enumerate(s.probes) if p.node_id == key and p.query == point)
-            _apply(s, "O", idx)
+            _apply(s, "O", _id(key), str(point))
         assert key in s.memory.quarantined
         evidence = render_prompt(s)
         assert f"@{event.query + 1}={s.reply.value}" in evidence
@@ -484,6 +543,163 @@ def test_witness_is_public_but_lineage_is_specific_to_hegel(worlds):
             assert not visible_memory(s, memory_override=s.alternate_arm).witnesses
         else:
             assert "W[" not in block and "X[" not in block
+
+
+def test_attribution_controls_mask_only_fitted_records_and_only_in_memory(worlds):
+    world = next(w for w in worlds if w.anti_transfer and w.episodes[w.reversal_at].exceptions)
+    shock = world.episodes[world.reversal_at]
+    key = shock.exceptions[0][0]
+    s = G2aNeuralSession(world, "hegel_o2o")
+    teacher = ArmTeacher(s.arm)
+    for _ in range(shock.t + 1):
+        s.run_episode(teacher)
+    assert s.memory.current_episode_witnesses
+    ep = s.open_episode()
+    assert not s.memory.current_episode_witnesses
+    _apply(s, "O", _id(key), str(ep.query + 1))
+    assert s.memory.current_episode_witnesses
+    view = visible_memory(s)
+    ((past, old), (current, new)) = view.witnesses[key]
+    ((point, patch),) = view.exceptions[key]
+    assert (past, current, point) == (shock.query + 1, ep.query + 1, shock.query)
+
+    # Fit only the lift and its W/X records. Either mask would otherwise make
+    # room for "changed=" and graph facts. M X is deliberately cheaper than M H.
+    full = render_prompt(s)
+    base, body = full.rsplit("\n", 1)
+    fitted, separator, _ = body.partition(" changed=")
+    assert separator and "Q[" in body
+
+    class TightTokenizer:
+        def encode(self, text, add_special_tokens=False):
+            return range(len(text) + (288 - len(fitted) if text.startswith("M H") else 0))
+
+    tok = TightTokenizer()
+    assert render_prompt(s, tokenizer=tok) == base + "\n" + fitted
+    for header in ("M X", "M H", "M G"):
+        assert render_prompt(s, tokenizer=tok, memory_header_override=header) == (
+            base + "\n" + header + fitted[3:])
+    for current_mask in (False, True):
+        for history_mask in (False, True):
+            text = render_prompt(s, tokenizer=tok, mask_current_witnesses=current_mask,
+                                 mask_historical_scope=history_mask)
+            public, block = text.rsplit("\n", 1)
+            assert public == base and "L(" in block
+            assert (f"{current}={new}" in block) == (not current_mask)
+            assert (f"{past}={old}" in block) == (not history_mask)
+            assert (f"X[{point}={patch}]" in block) == (not history_mask)
+            assert not any(extra in block for extra in ("changed=", "Q[", "G["))
+    with pytest.raises(ValueError):
+        render_prompt(s, memory_header_override="M X unexpected")
+    graph = render_prompt(s, memory_override="graph_cache")
+    assert render_prompt(s, memory_override="graph_cache", memory_header_override="M H") == (
+        graph.replace("\nM G", "\nM H"))
+    assert render_prompt(s) == full and visible_memory(s) == view
+
+
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_rejections_change_public_evidence_and_live_allowances(worlds, arm):
+    s = G2aNeuralSession(worlds[0], arm)
+    ep = s.open_episode()
+    sensor = next(n for n in ep.nodes if n.node_id == ep.probes[0].node_id)
+    key = _id(sensor.node_id)
+    hidden = next(_id(n.node_id) for n in ep.nodes if n.scale is None)
+    wrong = str(sensor.scale * ep.query + sensor.offset + 1)
+
+    def prompt():
+        text = render_prompt(s)
+        assert text.splitlines()[0].endswith(
+            f" calls={32 - s.primitive_calls} turns={24 - s.model_decisions} scalls={len(ep.obligations) + 1}")
+        return text
+
+    def reject(text, marker, calls=0, fee=F()):
+        before = prompt()
+        n, turn, charged = s.primitive_calls, s.model_decisions, s.reply.remaining
+        size = len(s.memory.evidence)
+        outcome = s.apply_command(text)
+        assert not outcome.exec_valid and not outcome.truncated and s.had_rejection
+        assert s.ep == ep and s.primitive_calls == n + calls and s.model_decisions == turn + 1
+        assert s.reply.remaining == charged - fee
+        after = prompt()
+        assert before != after
+        new = s.memory.evidence[size:]
+        assert new and marker in " ".join(new)
+        assert "E " + " ".join(s.memory.evidence) in after.splitlines()
+        if s.alternate is not None:
+            assert s.alternate.evidence == s.memory.evidence
+
+    assert not s.had_rejection
+    reject(_cmd("O", key, "-1"), ":probe")
+    reject(_cmd("I", 99), ":node")
+    reject(_cmd("V", 100), ":node")
+    reject(_cmd("O", -1, "\nM X"), ":node")
+    reject(_cmd("I", key, key), ":dup")
+    reject(_cmd("O", key), ":syntax")
+    reject('["S",', ":syntax")
+    reject(_cmd("S", {"n99": "1"}), ":syntax")
+    reject('["A"' + " " * MAX_GEN_TOKENS + "]", ":limit")
+    reject(_cmd("E", hidden), ":eval", 1)
+    reject(_cmd("R", key, 99), f"R{key:02d}=99!", 1, REBIND)
+    reject(_cmd("R", key, 999999999999), ":rebind", 1, REBIND)
+    reject(_cmd("P", key, wrong), f"P{key:02d}={wrong}!", 1, PATCH + VERIFY)
+    reject(_cmd("L", key, "999999999999", "1"), ":write", 1, LIFT + VERIFY)
+    reject(_cmd("I", 0, 1, 2), ":budget")
+    _apply(s, "S")
+    assert s.had_rejection and not s.truncated
+    s.open_episode()
+    assert not s.had_rejection and not s.memory.evidence
+    assert s.alternate is None or not s.alternate.evidence
+    assert "E " in render_prompt(s).splitlines()
+
+
+def test_fourth_identical_unknown_probe_forces_abstention(worlds):
+    s = G2aNeuralSession(worlds[0], "hegel_o2o")
+    ep = s.open_episode()
+    bad = _cmd("O", _id(ep.probes[0].node_id), "-1")
+    for count in range(1, 5):
+        before = render_prompt(s)
+        result = s.apply_command(bad)
+        assert result.syntax_valid and not result.exec_valid and result.truncated == (count == 4)
+        assert s.consecutive_repeats == s.model_decisions == s.illegal_actions == count
+        if count < 4:
+            assert s.primitive_calls == 1 and render_prompt(s) != before
+            assert render_prompt(s).count(":probe") == count
+    assert s.ep is None and s.primitive_calls == 2 and s.repeat_stops == 1
+    assert s.journal[-1][0] == Action("abstain") and s.world_scores[-1].cost == ABSTAIN
+
+
+@pytest.mark.parametrize("text, marker", [
+    pytest.param(_cmd("I", 5, 5), ":dup", id="duplicate-inspection"),
+    pytest.param('["A"' + " " * MAX_GEN_TOKENS + "]", ":limit", id="overlength"),
+    pytest.param('["V",', ":syntax", id="malformed"),
+])
+def test_repeat_limit_counts_rejected_attempts(worlds, text, marker):
+    s = G2aNeuralSession(worlds[0], "hegel_o2o")
+    s.open_episode()
+    for count in range(1, MAX_CONSECUTIVE_REPEATS + 1):
+        result = s.apply_command(text)
+        assert not result.syntax_valid and not result.exec_valid and not result.truncated
+        assert s.consecutive_repeats == count and s.primitive_calls == 1
+        assert marker in s.memory.evidence[-1]
+    result = s.apply_command(text)
+    assert result.error == "Repeated command limit" and result.truncated and not result.exec_valid
+    assert s.consecutive_repeats == s.model_decisions == s.illegal_actions == 4
+    assert s.ep is None and s.repeat_stops == s.truncations == 1
+    assert s.journal[-1][0] == Action("abstain") and s.world_scores[-1].cost == ABSTAIN
+
+
+def test_repeat_keys_normalize_and_reset_between_attempts(worlds):
+    s = G2aNeuralSession(worlds[0], "hegel_o2o")
+    s.open_episode()
+    _apply(s, "V", 0)
+    padded = '["V",0' + " " * MAX_GEN_TOKENS + "]"
+    assert s.apply_command(padded).error == "Action exceeds generation limit"
+    assert s.consecutive_repeats == 2 and s.last_command == parse_command(_cmd("V", 0))
+    for count, text in enumerate(('["V",', '  ["V", '), 1):
+        assert not s.apply_command(text).syntax_valid
+        assert s.consecutive_repeats == count
+    _apply(s, "V", 0)
+    assert s.consecutive_repeats == 1
 
 
 def test_session_invalid_decisions_and_safety_stops(worlds):
@@ -556,11 +772,11 @@ def test_released_clamp_patches_the_current_query(worlds):
     s = G2aNeuralSession(w, "graph_cache")
     ep = s.open_episode()
     key = ep.obligations[0].node_id
-    _apply(s, "O", 0)
+    _apply(s, *_probe(s.probes[0]))
     base = s.reply.value
-    release = next(i for i, p in enumerate(s.probes) if p.query != ep.clamp)
-    _apply(s, "O", release)
-    slope = (s.reply.value - base) / (s.probes[release].query - ep.clamp)
+    release = next(p for p in s.probes if p.query != ep.clamp)
+    _apply(s, *_probe(release))
+    slope = (s.reply.value - base) / (release.query - ep.clamp)
     _apply(s, "P", _id(key), str(base + slope * (ep.query - ep.clamp)))
     assert s.journal[-1][0].scope == ep.query
 
@@ -577,7 +793,9 @@ def _demonstrate(world, arm):
             memory = copy(memory)
             del memory.bank  # Only recalled records may participate.
         action = teacher(SimpleNamespace(arm=arm, ep=session.ep, reply=session.reply,
-                                         probes=session.probes, memory=memory))
+                                         probes=session.probes, memory=memory,
+                                         primitive_calls=session.primitive_calls,
+                                         model_decisions=session.model_decisions))
         prompt = render_prompt(session)
         assert len(prompt.encode()) <= 1152
         assert not any(word in prompt for word in (
@@ -664,6 +882,84 @@ def test_teacher_certification_and_behavior_by_mechanism(worlds, arm):
 
 
 @pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_diag_affine_and_ast_execute_identically_with_paid_witnesses(diagnostic, arm):
+    assert REPAIR_MODES == ("affine", "ast")
+    teachers = [ArmTeacher(arm, repair_mode=mode) for mode in REPAIR_MODES]
+    mask = _G2aSyntaxMask(_ByteTokenizer())
+    counts = Counter()
+    rows = defaultdict(list)
+    for world in diagnostic:
+        sessions = [G2aNeuralSession(world, arm) for _ in teachers]
+        direct, ast = sessions
+        for t in range(H):
+            ep = direct.open_episode()
+            assert ast.open_episode() == ep
+            commands = []
+            while direct.ep is not None:
+                texts = [teacher(s) for teacher, s in zip(teachers, sessions)]
+                args, tree = map(json.loads, texts)
+                op = args[0]
+                if op == "L":
+                    _, i, slope, intercept = args
+                    key = f"n{i:02d}"
+                    if ep.clamp is None:
+                        if (key, ep.query) in ast.memory.observations:
+                            x, y = str(ep.query), str(ast.memory.observations[key, ep.query])
+                        else:
+                            assert ep.single_setting
+                            x, y = ast.memory.reads[key].last_accepted_summary.split("->")
+                        b = str(next(n.offset for n in ep.nodes if n.node_id == key))
+                        expr = ["+", ["*", ["/", ["-", y, b], x], "x"], b]
+                        counts["one"] += 1
+                    else:
+                        ell = str(ep.clamp)
+                        z, y = (str(ast.memory.observations[key, q]) for q in (ep.clamp, 2 * ep.clamp))
+                        expr = ["+", z, ["*", ["/", ["-", y, z], ell], ["-", "x", ell]]]
+                        counts["two"] += 1
+                    assert tree == ["L", i, expr]
+                    assert mask.accepts(texts[1])
+                    expected = affine(F(slope), F(intercept))
+                    program = parse_command(texts[1], ep).program
+                    assert all(execute(program, F(x)) == execute(expected, F(x)) for x in range(5))
+                else:
+                    assert args == tree
+                if t == world.reversal_at and op in ("L", "P"):
+                    i = args[1]
+                    key, u = f"n{i:02d}", ep.query + 1
+                    assert commands[-4:] == [["E", i], ["O", i, str(ep.query)],
+                                             ["E", i, str(u)], ["O", i, str(u)]]
+                    for s in sessions:
+                        same = s.memory.evaluations[key, u] == s.memory.observations[key, u]
+                        assert same == (op == "P")
+                    counts[op] += 1
+                if t == 0 and op == "P":
+                    assert arm == "r1_tool" and commands[-1] == ["E", args[1]]
+                    for s in sessions:
+                        assert F(args[2]) == s.memory.evaluations[f"n{args[1]:02d}", ep.query]
+                    counts["marker"] += 1
+                commands.append(args)
+                for mode, s, text in zip(REPAIR_MODES, sessions, texts):
+                    rows[mode].append(NeuralExample(arm, render_prompt(s), text, "diag", world.world_id, t))
+                    remaining = s.reply.remaining
+                    outcome = s.apply_command(text)
+                    assert outcome.syntax_valid and outcome.exec_valid and not outcome.truncated
+                    if op == "E":
+                        fee = PROBE if len(args) == 3 and F(args[2]) != ep.query else F()
+                        assert s.reply.remaining == remaining - fee
+                    if op == "O" and t == world.reversal_at:
+                        assert s.reply.remaining == remaining - PROBE
+            assert ast.ep is None and direct.world_scores == ast.world_scores
+            for s in sessions:
+                assert not (s.illegal_actions or s.truncations or s.had_rejection)
+                assert s.primitive_calls <= 32 and s.model_decisions <= 24
+    assert counts["one"] > 0 and counts["two"] == 2
+    assert counts["P"] == counts["L"] == 4
+    assert (counts["marker"] > 0) == (arm == "r1_tool")
+    for examples in rows.values():
+        verify_prefix_consistency(examples)
+
+
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
 def test_two_episode_receipt_patches_save_exactly_two_hundredths_task_b(worlds, arm):
     world = next(w for w in worlds if w.episodes[0].single_setting and w.shift_at == H - 2)
     s = G2aNeuralSession(world, arm)
@@ -728,8 +1024,8 @@ def test_r1_no_ambiguous_targets_on_the_59_train_twin_prefixes():
             verify_prefix_consistency([bad])
 
 
-def test_training_and_diagnostic_parents_are_disjoint():
-    bank, diagnostic = train_worlds(), train_diag_worlds()
+def test_training_and_diagnostic_parents_are_disjoint(diagnostic):
+    bank = train_worlds()
     assert len(bank) == 512 and len(diagnostic) == 64
     assert all(w.split == Split.TRAIN for w in (*bank, *diagnostic))
     clusters = {w.cluster_id for w in bank}
@@ -737,6 +1033,61 @@ def test_training_and_diagnostic_parents_are_disjoint():
     assert clusters.isdisjoint(w.cluster_id for w in diagnostic)
     with pytest.raises(ValueError):
         train_worlds(train_blocks=9)
+
+
+def test_diagnostic_block_cannot_enter_training_or_rloo(diagnostic, monkeypatch):
+    prefix = RlooPrefix("hegel_o2o", "commissioning", diagnostic[0], 0, "", (), ())
+    with pytest.raises(SplitCustodyError, match="TRAIN"):
+        stratified_rloo_world_schedule(diagnostic, 16)
+    with pytest.raises(SplitCustodyError, match="TRAIN"):
+        prefix.restore()
+    with pytest.raises(SplitCustodyError, match="TRAIN"):
+        stratified_rloo_prefix_schedule([prefix], 24)
+    monkeypatch.setattr("hegel_o2o.g2a.neural_data.train_worlds", lambda blocks: diagnostic)
+    with pytest.raises(SplitCustodyError, match="TRAIN"):
+        build_rloo_prefix_bank("hegel_o2o")
+    with pytest.raises(SplitCustodyError, match="TRAIN"):
+        build_g2a_training_datasets("hegel_o2o")
+
+
+def test_frozen_train_diag_screen_matches_always_submit(diagnostic):
+    indices = (0, 7, 14, 18, 12, 24, 26, 27, 25, 40, 41, 56, 57, 58, 59, 60)
+    assert FROZEN_TRAIN_DIAG_SCREEN_INDICES == indices
+    screen = train_diag_screen_worlds()
+    assert tuple(screen) == tuple(diagnostic[i] for i in indices)
+    total = F()
+    for world in screen:
+        s = G2aNeuralSession(world, "r1_tool")
+        for _ in range(H):
+            total += s.run_episode(lambda _: _cmd("S")).task_b
+        assert not (s.illegal_actions or s.truncations)
+    assert total / len(screen) == F("3.0703125")
+
+
+@pytest.mark.parametrize("updates,counts", [(16, (2, 3, 4, 2, 4, 1)), (8, (1, 2, 2, 1, 1, 1))])
+def test_stratified_world_schedule_matches_frozen_motif_counts(worlds, updates, counts):
+    motifs = ("reconvergent_shift", "or_preservation", "amortized_lift_vs_patch",
+              "dependency_swapped_twins", "true_identifiability", "stationary_negative_control")
+    selected = stratified_rloo_world_schedule(worlds, updates, seed=17)
+    assert selected == stratified_rloo_world_schedule(worlds, updates, seed=17)
+    assert len({w.world_id for w in selected}) == updates
+    assert Counter(w.motif for w in selected) == dict(zip(motifs, counts))
+    assignments = {_or_assignment(w) for w in selected if w.motif == motifs[1]}
+    assert assignments <= {"rebind_1", "rebind_0", "keep_0"} and len(assignments) == counts[1]
+    lifts = [w for w in selected if w.motif == motifs[2]]
+    assert {bool(w.episodes[w.reversal_at].exceptions) for w in lifts if w.anti_transfer} == {False, True}
+    if updates == 16:
+        assert any(not w.anti_transfer for w in lifts)
+        twins = [w for w in selected if w.motif == motifs[3]]
+        d3 = [w for w in selected if w.motif == motifs[4]]
+        assert twins[0].cluster_id == twins[1].cluster_id
+        assert sorted(Counter(w.cluster_id for w in d3).values()) == [2, 2]
+        assert sum(w.solvable for w in d3) == 2
+    else:
+        # Each fallback has two OR slots. All three assignments remain eligible.
+        assert {_or_assignment(w) for seed in range(8)
+                for w in stratified_rloo_world_schedule(worlds, 8, seed=seed)
+                if w.motif == motifs[1]} == {"rebind_1", "rebind_0", "keep_0"}
 
 
 @pytest.fixture(scope="module", params=NEURAL_ARMS)
@@ -749,26 +1100,38 @@ def test_balanced_datasets_and_round_trip(tmp_path, dataset):
     tag, opposite = {"hegel_o2o": ("H", "G"), "graph_cache": ("G", "H"),
                      "flat_rl": ("F", None), "r1_tool": ("R", None)}[arm]
     rows, pairs = dataset.sft_rows, dataset.preference_pairs
-    assert len(rows) == 2048 and len(pairs) == 128
-    assert Counter(r.category for r in rows) == dict(
-        commissioning=448, evidence=320, first_repair=320, second_shock=384,
-        or_preservation=288, terminal=288)
+    assert len(rows) == 8192 and len(pairs) == 128
+    assert Counter(r.bank for r in rows) == dict(A=3072, B=4096, C=1024)
+    assert all(r.t == 0 for r in rows if r.bank == "A")
+    assert all(r.t > 0 for r in rows if r.bank == "B")
+    verbs = Counter(json.loads(r.action_text)[0] for r in rows if r.bank == "B")
+    assert sum(verbs.pop(k, 0) for k in "IVO") == 256 + 512 + 1024
+    assert verbs == dict(E=400, L=512, P=128, R=128, S=1024, A=112)
+    recoveries = [r for r in rows if r.bank == "C"]
+    assert Counter(r.corruption for r in recoveries) == dict(
+        budget=256, probe=256, node=128, rebind=128, write=128, redundant=128)
+    assert all(r.corrupted_text and r.corrupted_text != r.action_text for r in recoveries)
     assert Counter(p.category for p in pairs) == dict(
         localized=32, global_reversal=32, or_rebind=24, twins=16, continuation=16, d3=8)
-    assert sum(r.is_alt_view for r in rows) == (205 if opposite else 0)
+    assert sum(r.is_alt_view for r in rows) == (819 if opposite else 0)
+    assert dataset.provenance["alt_view_fraction"] == (.1 if opposite else 0.0)
     for row in rows:
         assert f"M {opposite if row.is_alt_view else tag}" in row.prompt_text
     for row in (*rows, *pairs):
         assert len(row.prompt_text.encode()) <= MAX_PROMPT_TOKENS
         assert all(token not in row.prompt_text for token in (
             "recommended", "global_reversal", "best_clause", "seed", "motif"))
-    verify_prefix_consistency(rows)
+    audit = verify_prefix_consistency(rows)
+    assert audit["prefix_conflicts"] == audit["illegal_actions"] == audit["truncations"] == 0
+    assert audit["max_prompt_tokens"] <= MAX_PROMPT_TOKENS
     mask = _G2aSyntaxMask(_ByteTokenizer())
     for pair in pairs:
         assert pair.chosen != pair.rejected
         assert mask.accepts(pair.chosen) and mask.accepts(pair.rejected)
     path = tmp_path / "data.jsonl"
     save_g2a_dataset(dataset, path)
+    header = json.loads(path.read_text().splitlines()[0])
+    assert header["protocol"] == PROTOCOL and header["repair_mode"] == "affine"
     assert load_g2a_dataset(path) == dataset
     if arm == "hegel_o2o":
         lines = path.read_text().splitlines()
@@ -784,12 +1147,85 @@ def test_balanced_datasets_and_round_trip(tmp_path, dataset):
         assert dataset.preference_sha256 == again.preference_sha256
 
 
+def test_scaled_ast_recovery_replays_paid_prefix_and_binds_repair_mode(tmp_path, worlds):
+    arm = "hegel_o2o"
+    config = dict(arm=arm, expected_train_blocks=1, expected_sft_rows=256, expected_pref_pairs=4)
+    dataset = build_g2a_training_datasets(arm, train_blocks=1, sft_rows=256, pref_pairs=4,
+                                          repair_mode="ast", seed=17)
+    assert Counter(r.bank for r in dataset.sft_rows) == dict(A=96, B=128, C=32)
+    assert verify_dataset_provenance(dataset, **config, expected_repair_mode="ast")["repair_mode"] == "ast"
+    with pytest.raises(ValueError, match="repair_mode"):
+        verify_dataset_provenance(dataset, **config, expected_repair_mode="affine")
+    with pytest.raises(ValueError, match="repair_mode"):
+        ArmTeacher(arm, "invalid")
+    path = tmp_path / "ast.jsonl"
+    save_g2a_dataset(dataset, path, repair_mode="ast")
+    assert load_g2a_dataset(path, repair_mode="ast") == dataset
+    with pytest.raises(ValueError, match="repair_mode"):
+        load_g2a_dataset(path, repair_mode="affine")
+    header, body = path.read_text().split("\n", 1)
+    path.write_text(json.dumps({**json.loads(header), "repair_mode": "affine"}) + "\n" + body)
+    with pytest.raises(ValueError, match="repair_mode"):
+        load_g2a_dataset(path)
+
+    _replay_recoveries(worlds, ArmTeacher(arm, "ast"), [r for r in dataset.sft_rows if r.bank == "C"])
+    verify_prefix_consistency(dataset.sft_rows)
+
+
+def test_redundant_recoveries_are_paid_reinspections(dataset, worlds):
+    rows = [r for r in dataset.sft_rows if r.corruption == "redundant"]
+    assert len(rows) == 128
+    _replay_recoveries(worlds, ArmTeacher(dataset.arm), rows)
+    assert dataset.audit["sft"]["examples"] == 8192
+    assert dataset.audit["sft"]["prefix_conflicts"] == 0
+
+
+def _replay_recoveries(worlds, teacher, rows):
+    mask = _G2aSyntaxMask(_ByteTokenizer())
+    lookup = {w.world_id: w for w in worlds}
+    for row in rows:
+        root = G2aNeuralSession(lookup[row.world_id], teacher.arm)
+        root.open_episode()
+        for _ in range(row.prefix_length):
+            _apply(root, *json.loads(teacher(root)))
+            if root.ep is None:
+                root.open_episode()
+        assert root.ep.t == row.t and not root.had_rejection
+        branch = root.clone()
+        result = branch.apply_command(row.corrupted_text)
+        assert not result.truncated and branch.ep is not None
+        assert render_prompt(root) != render_prompt(branch)
+        redundant = row.corruption == "redundant"
+        if redundant:
+            assert mask.accepts(row.corrupted_text)
+            op, key = json.loads(row.corrupted_text)
+            assert op == "I" and f"n{key:02d}" in root.memory.inspected
+            assert result.syntax_valid and result.exec_valid and not branch.had_rejection
+            assert branch.reply.remaining == root.reply.remaining - INSPECT
+            assert branch.primitive_calls == root.primitive_calls + 1
+            assert branch.model_decisions == root.model_decisions + 1
+            assert branch.memory.inspected == root.memory.inspected
+            assert branch.memory.evidence[-1].startswith(f"I{key:02d}=")
+            assert branch.memory.evidence[-1] in root.memory.evidence
+        else:
+            assert not result.exec_valid and branch.had_rejection
+        override = branch.alternate_arm if row.is_alt_view else None
+        assert row.prompt_text == render_prompt(branch, memory_override=override)
+        assert row.corrupted_text != row.action_text == teacher(branch)
+        _apply(branch, *json.loads(row.action_text))
+        while len(branch.world_scores) < H:
+            branch.run_episode(teacher)
+        assert branch.illegal_actions == (0 if redundant else 1) and branch.truncations == 0
+
+
 def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, dataset):
     arm, pairs = dataset.arm, dataset.preference_pairs
     pending = defaultdict(set)
     for pair in pairs:
         pending[pair.world_id, pair.t, pair.prompt_text].add(pair)
     teacher = ArmTeacher(arm)
+    selected = {(r.world_id, r.prompt_text, r.action_text) for r in dataset.sft_rows if r.bank != "C"}
+    sequences = []
 
     def suffix(root, text):
         branch = root.clone()
@@ -804,19 +1240,79 @@ def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, datas
         s = G2aNeuralSession(w, arm)
         for t in range(H):
             s.open_episode()
+            sequence = ""
             while s.ep is not None:
                 chosen = teacher(s)
-                for pair in pending.pop((w.world_id, t, render_prompt(s)), ()):
+                prompt = render_prompt(s)
+                covered = (w.world_id, prompt, chosen) in selected
+                if not covered and s.alternate is not None:
+                    covered = (w.world_id, render_prompt(s, memory_override=s.alternate_arm), chosen) in selected
+                if t == 0:
+                    assert covered  # Commissioning must include every teacher decision.
+                sequence += json.loads(chosen)[0] if covered else "-"
+                for pair in pending.pop((w.world_id, t, prompt), ()):
                     assert pair.chosen == chosen
                     assert suffix(s, chosen) > suffix(s, pair.rejected), pair
                 _apply(s, *json.loads(chosen))
+            if t:
+                sequences.append(sequence)
     assert not pending
+    for transition in ("EO", "OS", "OL", "OEOP", "OEOL", "VR", "LS", "PS", "VOA"):
+        assert any(transition in sequence for sequence in sequences), transition
+
+
+def test_full_train_prefix_schedules_match_every_parent_across_arms():
+    plans, populations = {}, {}
+    for arm in NEURAL_ARMS:
+        bank = build_rloo_prefix_bank(arm, train_blocks=8, seed=0)
+        populations[arm] = {(p.category, p.world.world_id) for p in bank}
+        assert len(populations[arm]) == len(bank)
+        assert len({p.world.world_id for p in bank}) == 512
+        # Seed 1 also ranks an unaffordable R1 repair among the first eight.
+        for seed, count in ((0, 48), (0, 24), (1, 48)):
+            schedule = stratified_rloo_prefix_schedule(bank, count, seed=seed)
+            assert tuple(p.category for p in schedule) == RLOO_PREFIX_FAMILIES * (count // 6)
+            parents = tuple(p.world.world_id for p in schedule)
+            assert parents == plans.setdefault((seed, count), parents)
+            assert len({(p.category, p.world.world_id) for p in schedule}) == count
+            assert all(p.arm == arm for p in schedule)
+            if seed == 0 and count == 48:
+                for prefix in schedule:
+                    assert prefix.restore().arm == arm
+    assert plans[0, 24] == plans[0, 48][:24]
+    assert plans[0, 48] != plans[1, 48]
+    # The R1 bank is the common eligible population. Only first-repair
+    # decisions on these two motifs can be missing after paid acquisition.
+    motifs = {w.world_id: w.motif for w in train_worlds()}
+    common = populations["r1_tool"]
+    for population in populations.values():
+        assert common <= population
+        assert all(family == "first_repair" and motifs[wid] in ("or_preservation", "reconvergent_shift")
+                   for family, wid in population - common)
+
+
+def test_prefix_sampling_is_independent_of_world_iteration_order(worlds, monkeypatch):
+    def sample(batch):
+        monkeypatch.setattr("hegel_o2o.g2a.neural_data.train_worlds", lambda blocks: batch)
+        bank = build_rloo_prefix_bank("flat_rl", seed=7)
+        return {(p.category, p.world.world_id): p.commands for p in bank}
+
+    assert sample(worlds[:6]) == sample(worlds[:6][::-1])
 
 
 def test_critical_prefix_replay_restores_live_sibling_states():
-    bank = build_rloo_prefix_bank("graph_cache", train_blocks=1, seed=17)
+    bank = build_rloo_prefix_bank("graph_cache", train_blocks=1, seed=17, repair_mode="ast")
     samples = {p.category: p for p in bank}
-    assert set(samples) == {"first_repair", "second_shock", "or_preservation", "stopping", "twins"}
+    assert set(samples) == set(RLOO_PREFIX_FAMILIES) == {
+        "commissioning", "first_repair", "second_shock", "or_preservation", "d3_or_stopping", "twins"}
+    assert all(p.t == 0 for p in bank if p.category == "commissioning")
+    assert any(p.t == 0 and p.category == "d3_or_stopping" for p in bank)
+    for total in (48, 24):
+        schedule = stratified_rloo_prefix_schedule(bank, total, seed=4)
+        assert schedule == stratified_rloo_prefix_schedule(reversed(bank), total, seed=4)
+        assert Counter(p.category for p in schedule) == {k: total // 6 for k in samples}
+    uneven = stratified_rloo_prefix_schedule(bank, 8, seed=4)
+    assert tuple(p.category for p in uneven) == RLOO_PREFIX_FAMILIES + RLOO_PREFIX_FAMILIES[:2]
     for p in samples.values():
         session = p.restore()
         assert session.ep is not None and render_prompt(session) == p.prompt_text
@@ -867,17 +1363,20 @@ def test_tokenizer_provenance_uses_g0_bytes_and_binds_both_digests(tmp_path):
 def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
     bank = build_g2a_training_datasets("hegel_o2o", train_blocks=1)
     p = verify_dataset_provenance(bank, arm=bank.arm, expected_train_blocks=1)
-    assert p == dict(arm=bank.arm, renderer_version=RENDERER_VERSION, train_blocks=1,
-                     world_count=64, cluster_count=54, sft_rows=2048, pref_pairs=128,
+    assert p == dict(arm=bank.arm, protocol=PROTOCOL, repair_mode="affine",
+                     renderer_version=RENDERER_VERSION, train_blocks=1,
+                     world_count=64, cluster_count=54, sft_rows=8192, pref_pairs=128,
                      seed=0, alt_view_fraction=0.1, dataset_sha256=bank.dataset_sha256,
                      preference_sha256=bank.preference_sha256, **tokenizer_provenance(None),
                      world_ids_sha256=sha256("\n".join(sorted(w.world_id for w in worlds)).encode()).hexdigest())
-    assert RENDERER_VERSION == "g2a_v1_r2" and p["tokenizer_kind"] == "fallback"
+    assert (PROTOCOL, RENDERER_VERSION) == ("g2a_v2", "g2a_v2_r1")
+    assert p["tokenizer_kind"] == "fallback"
     with pytest.raises(ValueError, match="HF"):
         verify_dataset_provenance(bank, arm=bank.arm, expected_train_blocks=1, require_hf_tokenizer=True)
     with pytest.raises(ValueError, match="train_blocks"):
         verify_dataset_provenance(bank, arm=bank.arm)
-    for key, value in (("renderer_version", "stale"), ("world_ids_sha256", "f" * 64),
+    for key, value in (("protocol", "stale"), ("repair_mode", "ast"),
+                       ("renderer_version", "stale"), ("world_ids_sha256", "f" * 64),
                        ("cluster_count", 432), ("sft_rows", 8), ("pref_pairs", 4),
                        ("alt_view_fraction", 0.7)):
         with pytest.raises(ValueError, match=key):
@@ -891,3 +1390,130 @@ def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
                      audit=dict(bank.audit, worlds=512, clusters=432, world_ids_sha256=digest))
     with pytest.raises(ValueError, match="world coverage"):
         verify_dataset_provenance(forged, arm=bank.arm)
+
+
+def _b0_report(profile="full_16u", *, mode="affine", sft=5, rloo=.5, evaluation=1, prior=0.0):
+    """Production-shaped evidence with simulated hardware measurements."""
+    banks = {
+        arm: dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, repair_mode=mode,
+                  sft_rows=8192, pref_pairs=128, teacher_actions=8448, syntax_accepted=8448,
+                  teacher_rejected=0, teacher_exclusions=0, teacher_truncations=0, truncations=0,
+                  prefix_conflicts=0, prompt_overflows=0, max_prompt_tokens=850,
+                  dataset_sha256=sha256(arm.encode()).hexdigest(),
+                  preference_sha256=sha256((arm + "_pref").encode()).hexdigest())
+        for arm in NEURAL_ARMS
+    }
+    checks = dict.fromkeys(B0_REQUIRED_CHECKS, True)
+    checks.update(rloo_throughput=rloo >= .261, eval_throughput=evaluation >= .569)
+    return dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, repair_mode=mode,
+                B0_CANARY_PASS=True, qualification_profile=profile, checks=checks,
+                digests=LOCKED_G0_DIGESTS.copy(), model_digests=LOCKED_G0_DIGESTS.copy(),
+                world_size=4, precision="torch.float16", gpu_uuids=[f"GPU-{i}" for i in range(4)],
+                nvml_peak_gib=9.5, nvml_peak_gib_by_rank=[8, 8.5, 9, 9.5], max_new_tokens=96,
+                sibling_leaks=0, budget_version_mismatches=0, rollout_prompt_overflows=0,
+                replay_tolerance=.50, replay_p95_tolerance=.025,
+                p95_abs_sampling_replay_logprob_diff=.025, max_abs_sampling_replay_logprob_diff=.50,
+                datasets=banks, dataset_sha256={arm: b["dataset_sha256"] for arm, b in banks.items()},
+                preference_sha256={arm: b["preference_sha256"] for arm, b in banks.items()},
+                elapsed_seconds=600, sft_rows_per_sec=sft, sampled_episodes_per_sec=rloo,
+                eval_episodes_per_sec=evaluation,
+                **project_run2_gpu_hours(600, sft, rloo, evaluation, prior_gpu_hours=prior))
+
+
+def test_run2_projection_prices_both_modes_attribution_and_prior_time():
+    projection = project_run2_gpu_hours(600, 5, .15, .60, prior_gpu_hours=1.25)
+    common = 2 * 600 + (4 * 8192 + 2 * 4096) / 5 + (512 + 4096 + 3072 + 11264) / .60
+    assert projection == dict(
+        gpu_hour_cap=48., b0_canaries_budget=2, sft_rows_budget=40960, diag_episodes_budget=7680,
+        attribution_episodes_budget=3072, eval_episodes_budget=11264, prior_gpu_hours=1.25,
+        projected_gpu_hours_full_16u=pytest.approx(1.25 + 4 * (common + 2816 / .15) / 3600),
+        projected_gpu_hours_scaled_8u=pytest.approx(1.25 + 4 * (common + 1408 / .15) / 3600))
+    # The audit's 47.30-hour false pass costs over 55 hours even without prior expenditure.
+    report = _b0_report("scaled_8u", rloo=.15, evaluation=.60)
+    assert report["projected_gpu_hours_scaled_8u"] > 55
+    assert not validate_b0_report(report) and b0_qualification_profile(report) == "failed"
+
+
+@pytest.mark.parametrize("profile,options,limit", [
+    ("full_16u", {}, 48 / 1.10),
+    ("scaled_8u", dict(mode="ast", sft=40, rloo=.25, evaluation=.56), 48.),
+])
+def test_b0_profile_enforces_recomputed_cap_even_with_rounding(profile, options, limit):
+    key = "projected_gpu_hours_" + profile
+    prior = limit - _b0_report(profile, **options)[key]
+    assert prior > 0
+    report = _b0_report(profile, prior=prior, **options)
+    assert report[key] == limit
+    assert validate_b0_report(report) and b0_qualification_profile(report) == profile
+    report["b0_projection_elapsed_seconds"] = report.pop("elapsed_seconds")
+    assert validate_b0_report(report)
+    for field in ("projected_gpu_hours_full_16u", "projected_gpu_hours_scaled_8u"):
+        assert validate_b0_report({**report, field: report[field] - 5e-7})
+        assert not validate_b0_report({**report, field: report[field] - 2e-6})
+    over = _b0_report(profile, prior=prior + 5e-7, **options)
+    assert not validate_b0_report(over)
+    over[key] = limit
+    assert not validate_b0_report(over) and b0_qualification_profile(over) == "failed"
+
+
+def test_b0_checks_cannot_be_omitted_or_replaced_with_truthy_values():
+    report = _b0_report()
+    assert len(B0_REQUIRED_CHECKS) == 14 and "real_model" in B0_REQUIRED_CHECKS
+    for key in B0_REQUIRED_CHECKS:
+        checks = report["checks"].copy()
+        del checks[key]
+        assert not validate_b0_report(dict(report, checks=checks))
+        for value in (False, 1):
+            checks[key] = value
+            invalid = dict(report, checks=checks)
+            assert not validate_b0_report(invalid) and b0_qualification_profile(invalid) == "failed"
+    scaled = _b0_report("scaled_8u", sft=40, rloo=.25, evaluation=.56)
+    scaled["checks"]["real_model"] = False
+    assert not validate_b0_report(scaled, allow_synthetic=True)
+    for rates in (dict(rloo=.26, sft=100), dict(evaluation=.56, rloo=2, sft=100)):
+        slow = _b0_report(**rates)
+        assert slow["projected_gpu_hours_full_16u"] * 1.1 < 48
+        slow["checks"] = report["checks"]
+        assert not validate_b0_report(slow)
+
+
+def test_b0_rejects_incomplete_or_inconsistent_measurements():
+    report = _b0_report()
+    for key in report:
+        assert not validate_b0_report({k: v for k, v in report.items() if k != key}), key
+    for key, value in (
+        ("error", None), ("B0_CANARY_PASS", 1), ("renderer_version", "old"), ("digests", {}),
+        ("model_digests", {}), ("repair_mode", "invalid"), ("qualification_profile", "failed"),
+        ("world_size", 3), ("precision", "fp32"), ("nvml_peak_gib", 9.51),
+        ("nvml_peak_gib_by_rank", [8] * 3), ("nvml_peak_gib_by_rank", [8, 0, 8, 8]),
+        ("gpu_uuids", ["a", "b", "c", " a"]), ("gpu_uuids", ["a", "b", "c", " "]),
+        ("max_new_tokens", True), ("max_new_tokens", 0), ("max_new_tokens", MAX_GEN_TOKENS + 1),
+        ("sibling_leaks", 1), ("budget_version_mismatches", 1), ("rollout_prompt_overflows", 1),
+        ("replay_tolerance", .51), ("replay_p95_tolerance", .03),
+        ("p95_abs_sampling_replay_logprob_diff", .026), ("max_abs_sampling_replay_logprob_diff", .51),
+        ("b0_canaries_budget", 1), ("sft_rows_budget", 32768), ("diag_episodes_budget", 4352),
+        ("attribution_episodes_budget", 0), ("eval_episodes_budget", 10240), ("gpu_hour_cap", 49),
+        ("elapsed_seconds", 1), ("sft_rows_per_sec", 0), ("sampled_episodes_per_sec", float("nan")),
+        ("eval_episodes_per_sec", float("inf")), ("prior_gpu_hours", -1),
+        ("projected_gpu_hours_full_16u", 10 ** 400),
+        ("projected_gpu_hours_scaled_8u", float("nan")), ("projected_gpu_hours_full_16u", 1),
+    ):
+        invalid = {**report, key: value}
+        assert not validate_b0_report(invalid) and b0_qualification_profile(invalid) == "failed", key
+
+
+def test_b0_requires_four_complete_mode_matched_banks_and_both_hashes():
+    report = _b0_report()
+    for arm, bank in report["datasets"].items():
+        for key in ("protocol", "renderer_version"):
+            banks = {**report["datasets"], arm: {k: v for k, v in bank.items() if k != key}}
+            assert not validate_b0_report(dict(report, datasets=banks)), key
+        for key, value in (("sft_rows", 4096), ("pref_pairs", 127), ("teacher_actions", 8192),
+                           ("protocol", "old"), ("renderer_version", "old"),
+                           ("syntax_accepted", 8447), ("repair_mode", "ast"), ("prefix_conflicts", 1),
+                           ("max_prompt_tokens", 1153), ("teacher_rejected", 1), ("truncations", 1)):
+            banks = {**report["datasets"], arm: {**bank, key: value}}
+            assert not validate_b0_report(dict(report, datasets=banks))
+        for key in ("dataset_sha256", "preference_sha256"):
+            hashes = {**report[key], arm: "a" * 64}
+            assert not validate_b0_report({**report, key: hashes})

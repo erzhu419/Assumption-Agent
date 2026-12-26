@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from fractions import Fraction as F
+from hashlib import sha256
 import json
 import math
 import sys
@@ -19,10 +20,11 @@ from hegel_o2o import _g1_training as training
 from hegel_o2o._g1_model import ModelBundle
 from hegel_o2o.g2a import neural_train as train
 from hegel_o2o.g2a.neural_data import (
-    ArmTeacher, RlooPrefix, build_g2a_training_datasets, load_g2a_dataset, save_g2a_dataset,
+    B0_REQUIRED_CHECKS, RLOO_PREFIX_FAMILIES, ArmTeacher, RlooPrefix, build_g2a_training_datasets, load_g2a_dataset,
+    save_g2a_dataset, stratified_rloo_world_schedule,
 )
 from hegel_o2o.g2a.neural_protocol import (
-    G2aNeuralSession, MAX_PROMPT_TOKENS, NEURAL_ARMS, _G2aSyntaxMask,
+    G2aNeuralSession, MAX_PROMPT_TOKENS, NEURAL_ARMS, PROTOCOL, RENDERER_VERSION, _G2aSyntaxMask,
 )
 from hegel_o2o.g2a.types import H
 
@@ -268,6 +270,7 @@ def _distributed_replay(rank, path):
         bundle.model.zero_grad(set_to_none=True)
         train.g2a_score_batch(bundle, pairs)[0].sum().backward()
         torch.testing.assert_close(target.grad, expected)
+        _check_distributed_sft(bundle)
     finally:
         torch.distributed.destroy_process_group()
 
@@ -275,6 +278,34 @@ def _distributed_replay(rank, path):
 @pytest.mark.skipif(not torch.distributed.is_gloo_available(), reason="Requires Gloo")
 def test_distributed_score_and_explicit_ragged_reduction_agree(tmp_path):
     torch.multiprocessing.spawn(_distributed_replay, args=(str(tmp_path / "gloo"),), nprocs=2)
+
+
+def _check_distributed_sft(bundle):
+    # Three variable-length decisions and one preference leave unequal work on the two ranks.
+    examples = [train._label(train._grammar(bundle), (ord(">"),), action)
+                for action in ('["S"]', '["I",1]', '["P",29,"-12/7"]')]
+    params = tuple(bundle.trainable.values())
+    with bundle.no_sync():
+        scores = train.g2a_score_batch(bundle, examples, temperature=1.)
+        ce = -torch.stack([s.mean() for s in scores]).mean()
+        token_ce = -torch.cat(scores).mean()
+        reference = train.g2a_score_batch(bundle, examples[:2], temperature=1., reference=True)
+        pref = train.g2a_design_b_preference_loss(*scores[:2], *reference, weight=.25)
+        ce_grad = torch.autograd.grad(ce, params, retain_graph=True)
+        pref_grad = torch.autograd.grad(pref, params)
+
+    def norm(grads):
+        return torch.cat([g.flatten() for g in grads]).norm().item()
+
+    optim = training.make_optimizer(bundle, 1e-4, 1)
+    stats = train._sft_step(bundle, optim, examples, [examples[:2]], warmup_steps=0)
+    assert stats["effective_design_b_weight"] == .25
+    assert stats["ce_loss"] == pytest.approx(ce.item())
+    assert stats["token_ce_loss"] == pytest.approx(token_ce.item())
+    assert stats["pref_loss"] == pytest.approx(pref.item())
+    assert stats["ce_grad_norm"] == pytest.approx(norm(ce_grad))
+    assert stats["pref_grad_norm"] == pytest.approx(norm(pref_grad))
+    assert stats["grad_norm"] == pytest.approx(norm(a + b for a, b in zip(ce_grad, pref_grad, strict=True)))
 
 
 def test_world_credit_preserves_external_utility_and_episode_alignment():
@@ -291,15 +322,14 @@ def test_world_credit_preserves_external_utility_and_episode_alignment():
     assert advantages[0][0] == 0 and advantages[0][1] == F(1, 2)
 
 
-def test_detached_kl_suffix_crosses_persistent_boundary_and_resets_on_other():
+def test_detached_kl_suffix_crosses_every_episode_boundary():
     ratios = [[2., -1.], [3.], [4., -2.], [1.], [9.]]
     actor = [torch.full((len(r),), -5., requires_grad=True) for r in ratios]
     reference = [(a.detach() - torch.tensor(r)).requires_grad_()
                  for a, r in zip(actor, ratios, strict=True)]
     suffix = train.detached_kl_suffix(actor, reference, [0, 0, 1, 1, 2],
                                       [True, False, False, False, False])
-    # The episode-zero mutation can still matter two episodes later.
-    assert [x.tolist() for x in suffix] == [[16., 14.], [15.], [3., -1.], [1.], [9.]]
+    assert [x.tolist() for x in suffix] == [[16., 14.], [15.], [12., 8.], [10.], [9.]]
     assert all(not x.requires_grad for x in suffix)
     (torch.cat(actor) * torch.cat(suffix)).sum().backward()
     assert all(r.grad is None for r in reference)
@@ -307,13 +337,43 @@ def test_detached_kl_suffix_crosses_persistent_boundary_and_resets_on_other():
         torch.testing.assert_close(a.grad, cost)
 
 
+def test_exact_two_action_kl_gradient_is_zero_for_a_cost_independent_of_the_flip():
+    # The first action either leaves a flag alone or flips it. Its frozen
+    # reference agrees at this logit, so only future KL can affect its gradient.
+    logit = torch.tensor(.4, dtype=torch.float64, requires_grad=True)
+    first = torch.stack((torch.zeros_like(logit), logit)).log_softmax(0)
+    second = torch.tensor([.2, .8], dtype=logit.dtype).log()
+    frozen = torch.full_like(second, .5).log()
+    k = (second.exp() * (second - frozen)).sum()
+    assert k > 0
+
+    expected = gated = 0.
+    for flip in (0, 1):
+        for action in (0, 1):
+            # Enumerate the four on-policy draws. Differentiate only the score
+            # factors, exactly as in replay of already sampled actor tokens.
+            probability = (first[flip].detach() + second[action]).exp()
+            actor = [first[flip:flip + 1], second[action:action + 1]]
+            reference = [actor[0].detach(), frozen[action:action + 1]]
+            suffix = train.detached_kl_suffix(actor, reference, [0, 1], [bool(flip), False])
+            expected += probability * torch.cat(actor).dot(torch.cat(suffix))
+            if flip:
+                gated += probability * first[flip] * (second[action] - frozen[action])
+
+    gradient, = torch.autograd.grad(expected, logit, retain_graph=True)
+    biased, = torch.autograd.grad(gated, logit)
+    p = logit.detach().sigmoid()
+    torch.testing.assert_close(biased, k * p * (1 - p))
+    assert biased > .01 and abs(gradient) < 1e-6
+
+
 def test_ragged_replay_gradient_uses_episode_credit_and_fixed_length_norm():
     bundle = _bundle()
     with torch.no_grad():
         bundle.model.lora.default[1].weight[ord("S")].fill_(.25)
     turns = train.g2a_generate_batch(bundle, ["~ inspect", "submit", "next episode"], greedy=True)
-    trajectory = [train._Decision(0, turns[0], True), train._Decision(0, turns[1], False),
-                  train._Decision(1, turns[2], False)]
+    trajectory = [train._Decision(0, turns[0]), train._Decision(0, turns[1]),
+                  train._Decision(1, turns[2])]
     pairs = [(turn.prefix_ids, turn.actor_ids) for turn in turns]
     ref = torch.cat(train.g2a_score_batch(bundle, pairs, temperature=.8, reference=True))
     actor = train.g2a_score_batch(bundle, pairs, temperature=.8)
@@ -337,6 +397,40 @@ def test_replay_quantiles_use_exact_token_ranks():
     stats = train._replay_quantiles(values)
     assert stats == {f"{key}_abs_sampling_replay_logprob_diff": value
                      for key, value in (("p50", 49), ("p95", 94), ("p99", 98), ("max", 99))}
+
+
+def test_replay_quantiles_separate_selectable_and_grammar_forced_tokens(monkeypatch):
+    bundle = _bundle(torch.float16)
+    # The three merged-command cursors each admit multiple tokens, even when
+    # the model puts nearly all probability on one. Only EOS is forced.
+    bundle.tokenizer.eot_token_id = None
+    grammar = train._grammar(bundle)
+    generate = train.g2a_generate_batch
+
+    def sample(bundle, prompts, **options):
+        result = []
+        for turn in generate(bundle, prompts, **options):
+            selectable = [sum(grammar.step_mask(bundle.tokenizer.vocab_size, state, i)) > 1
+                          for state, i in train._actor_cursors(grammar, turn.actor_ids)]
+            assert selectable == [True, True, True, False]
+            shifted = tuple(x - gap for x, gap in zip(
+                turn.sampled_logprobs, (0., .001, .002, .01), strict=True))
+            result.append(replace(turn, sampled_logprobs=shifted))
+        return result
+
+    monkeypatch.setattr(train, "g2a_generate_batch", sample)
+    stats, groups = train._rloo_step(
+        bundle, ARM, training.make_optimizer(bundle, 5e-6, 16), train.train_worlds(1)[:1],
+        [], step=1, seed=17, sft_anchor_weight=0., replay_micro_batch_size=3)
+    for row in (stats, groups[0]):
+        assert row["forced_tokens"] == 4 * H
+        assert row["selectable_tokens"] == 3 * row["forced_tokens"]
+        assert row["tokens"] == row["selectable_tokens"] + row["forced_tokens"]
+        for q in ("p50", "p95", "p99", "max"):
+            key = f"{q}_abs_sampling_replay_logprob_diff"
+            assert row[key] == pytest.approx(.001 if q == "p50" else .01, abs=1e-6)
+            assert row[f"selectable_{key}"] == pytest.approx(.001 if q == "p50" else .002, abs=1e-6)
+            assert row[f"forced_{key}"] == pytest.approx(.01, abs=1e-6)
 
 
 @pytest.mark.parametrize("dtype,tail,bulk,passes", [
@@ -434,7 +528,10 @@ def test_sft_two_adamw_steps_both_dpo_branches_and_adapter_reload(sft_run, datas
     stamp = json.loads((directory / "g2a_adapter.json").read_text())
     digest = training.weights_sha256(bundle.trainable)
     assert digest != bundle.verify_reference()
-    for key, value in dict(arm=ARM, protocol="g2a_v1", stage=f"sft_{ARM}",
+    assert stamp == bundle.training_provenance
+    assert report["elapsed_seconds"] > 0
+    for key, value in dict(arm=ARM, protocol="g2a_v2", renderer_version="g2a_v2_r1",
+                           repair_mode="affine", stage=f"sft_{ARM}", sft_rows=8, sft_target_updates=2,
                            dataset_sha256=dataset.dataset_sha256, digests=bundle.digests,
                            preference_sha256=dataset.preference_sha256, adapter_sha256=digest,
                            sft_updates=2, design_b_pairs=4, model_digests=bundle.digests,
@@ -465,10 +562,114 @@ def test_on_the_fly_sft_matches_data_and_design_b_changes_the_update(sft_run, tm
                              design_b_weight=0., allow_unpinned_model=True)
     assert ce["dataset_sha256"] == preferred["dataset_sha256"]
     assert ce["reference_sha256"] == preferred["reference_sha256"]
-    # The first policy/reference margin is zero. G1 Design-B uses fixed scale 384.
+    # The first policy/reference margin is zero and the first weight is 1/16 of the target.
     difference = preferred["steps"][0]["loss"] - ce["steps"][0]["loss"]
-    assert difference == pytest.approx(.25 * math.log(2) / 384, abs=1e-6)
+    assert difference == pytest.approx(.25 * math.log(2) / 16, abs=1e-6)
+    assert all(s["pref_loss"] == s["pref_grad_norm"] == 0 for s in ce["steps"])
     assert ce["adapter_sha256"] != preferred["adapter_sha256"]
+
+
+@pytest.mark.parametrize("micro_batch_size", [1, 2])
+def test_short_and_long_decisions_have_equal_ce_weight(monkeypatch, micro_batch_size):
+    scores = [torch.full((n,), -value, requires_grad=True) for n, value in ((4, 1.), (35, 3.))]
+    batch = [((i,), range(len(s))) for i, s in enumerate(scores)]
+
+    def score(bundle, pairs, **kwargs):
+        return [scores[prefix[0]] for prefix, _ in pairs]
+
+    monkeypatch.setattr(train, "g2a_score_batch", score)
+    scaler = torch.amp.GradScaler("cpu", enabled=False)
+    ce, token_ce = train._ce_backward(_bundle(), scaler, batch, micro_batch_size, return_token_loss=True)
+    assert ce == pytest.approx(2.)
+    assert token_ce == pytest.approx((4 + 3 * 35) / 39)
+    for s in scores:
+        assert s.grad.sum().item() == pytest.approx(-.5)
+        torch.testing.assert_close(s.grad, torch.full_like(s, -.5 / len(s)))
+
+
+def test_design_b_uses_whole_sequence_margin_without_length_attenuation():
+    chosen = torch.full((35,), -2., requires_grad=True)
+    rejected = torch.full((4,), -3., requires_grad=True)
+    loss = train.g2a_design_b_preference_loss(chosen, rejected, chosen.detach(), rejected.detach(),
+                                             weight=.25)
+    assert loss.item() == pytest.approx(.25 * math.log(2))
+    loss.backward()
+    torch.testing.assert_close(chosen.grad, torch.full_like(chosen, -.0125))
+    torch.testing.assert_close(rejected.grad, torch.full_like(rejected, .0125))
+    loss = train.g2a_design_b_preference_loss(chosen, rejected, chosen.detach() - 1,
+                                             rejected.detach() - 2, weight=.25)
+    assert loss.item() == pytest.approx(.25 * math.log1p(math.exp(-.1 * (35 - 8))))
+
+
+def test_production_pair_exposures_are_four_reshuffled_traversals():
+    def schedule():
+        return list(train._sft_batches(range(8192), range(128), 32, 1, seed=17))
+
+    batches = schedule()
+    assert len(batches) == 256 and schedule() == batches
+    assert sorted(row for batch, _ in batches for row in batch) == list(range(8192))
+    assert all(len(batch) == 32 and len(pairs) == 2 for batch, pairs in batches)
+    pairs = [p for _, prefs in batches for p in prefs]
+    traversals = [tuple(pairs[i:i + 128]) for i in range(0, len(pairs), 128)]
+    assert len(set(traversals)) == 4
+    assert all(sorted(t) == list(range(128)) for t in traversals)
+
+
+def test_sft_exact_pause_resume_with_scaler_optimizer_rng_and_metrics(dataset_dir, tmp_path, monkeypatch):
+    options = dict(dataset_path=dataset_dir / f"{ARM}.jsonl", train_blocks=1, global_batch_size=1,
+                   seed=31, warmup_steps=2, allow_unpinned_model=True)
+    # Make the backward sensitive to the restored model RNG even with this dropout-free double.
+    original = train.g2a_score_batch
+
+    def score(*args, **kwargs):
+        values = original(*args, **kwargs)
+        return [s * (.95 + .05 * torch.rand_like(s)) for s in values]
+
+    monkeypatch.setattr(train, "g2a_score_batch", score)
+
+    def run(folder, **overrides):
+        return train.train_g2a_sft(ARM, bundle=_bundle(torch.float16), output_dir=tmp_path / folder,
+                                   **{**options, **overrides})
+
+    control = run("control")
+    paused = run("split", stop_after_updates=4)
+    path = tmp_path / "split" / "step_sft_4"
+    assert json.loads((path.parent / "sft_partial_report.json").read_text()) == paused
+    assert not (path.parent / "step_0").exists() and not (path.parent / "sft_report.json").exists()
+    assert paused["sft_updates"] == 4 and paused["sft_target_updates"] == 8
+    assert paused["steps"] == control["steps"][:4] and paused["design_b_pairs"] == 8
+    state = torch.load(path / "checkpoint.pt", weights_only=True)
+    assert state["global_step"] == state["dataset_cursor"] == state["scheduler"]["last_epoch"] == 4
+    assert state["epoch"] == 0 and len(state["rng"]) == 1
+    assert state["scaler"] and state["optimizer"]["state"]
+    # The saved LR is already in cosine decay at (4 - 2) / (8 - 2) of the decay horizon.
+    assert state["optimizer"]["param_groups"][0]["lr"] == pytest.approx(7.5e-5)
+    bundle = _bundle(torch.float16)
+    stamp = train.load_g2a_adapter(bundle, path, arm=ARM, allow_unpinned_model=True)
+    assert stamp == bundle.training_provenance and stamp["sft_updates"] == 4
+    with pytest.raises(ValueError, match="completed SFT"):
+        train.load_g2a_adapter(bundle, path, arm=ARM, mode="rloo_init", allow_unpinned_model=True)
+    for changed in (dict(seed=32), dict(warmup_steps=3), dict(stop_after_updates=4)):
+        with pytest.raises(ValueError, match="resume"):
+            run("split", resume_from=path, **changed)
+
+    resumed = run("split", resume_from=path)
+    assert json.loads((path.parent / "sft_report.json").read_text()) == resumed
+    assert resumed["sft_updates"] == resumed["sft_target_updates"] == 8
+    assert resumed["elapsed_seconds"] > paused["elapsed_seconds"] > 0
+    assert resumed["adapter_sha256"] == control["adapter_sha256"]
+    assert resumed["steps"] == control["steps"]
+    assert [s["effective_design_b_weight"] for s in resumed["steps"]] == [.125] + [.25] * 7
+    for row in resumed["steps"]:
+        assert row["design_b_pairs"] == 2
+        assert all(0 < row[k] < math.inf for k in ("ce_grad_norm", "pref_grad_norm", "pref_loss"))
+        assert row["loss"] == row["ce_loss"] + row["pref_loss"]
+        assert row["token_ce_loss"] == pytest.approx(row["ce_loss"])
+    a, b = [torch.load(tmp_path / folder / "step_0" / "checkpoint.pt", weights_only=True)
+            for folder in ("control", "split")]
+    for key in ("adapter", "optimizer", "scaler", "scheduler", "rng"):
+        torch.testing.assert_close(a[key], b[key], rtol=0, atol=0)
+    assert a["restart_sha256"] == b["restart_sha256"]
 
 
 @pytest.mark.parametrize("force_ties", [False, True])
@@ -525,6 +726,10 @@ def test_rloo_complete_world_and_prefix_clones_and_anchor(
             assert group["mean_world_task_b"] == pytest.approx(float(utility))
     assert completed == 2
     step, = report["steps"]
+    assert report["elapsed_seconds"] > 0
+    for group in groups:
+        key = f"{group['group_kind']}_mean_task_b"
+        assert report[key] == step[key] == group["mean_world_task_b"]
     assert 0 < step["grad_norm"] < math.inf
     assert step["anchor_loss"] > 0
     if force_ties:
@@ -541,16 +746,40 @@ def test_rloo_complete_world_and_prefix_clones_and_anchor(
     assert state["adapter_sha256"] == training.weights_sha256(bundle.trainable)
 
 
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
+@pytest.mark.parametrize("repair_mode", ["affine", "ast"])
+def test_b0_isolation_uses_a_public_node_query_probe(arm, repair_mode, monkeypatch):
+    world = next(w for w in train.train_worlds(1) if w.motif == "or_preservation")
+    apply = G2aNeuralSession.apply_command
+    probes = []
+
+    def audit(session, text):
+        command = json.loads(text)
+        if command[0] == "O":
+            _, node, query = command
+            assert (node, query) in {(int(p.node_id[1:]), str(p.query)) for p in session.ep.probes}
+            probes.append((node, query))
+        return apply(session, text)
+
+    monkeypatch.setattr(G2aNeuralSession, "apply_command", audit)
+    assert train._isolation_audit(world, arm, _Tokenizer(), repair_mode) == (0, 0)
+    assert probes
+
+
 def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
         dataset_dir, tmp_path):
     # FP32 trainable weights with a CPU GradScaler exercise the FP16 control flow.
+    bundle = _bundle(torch.float16)
+    bundle.tokenizer.eot_token_id = None  # Make EOS grammar-forced.
     report = train.run_b0_canary(
-        ARM, bundle=_bundle(torch.float16), precision="fp16", output_dir=tmp_path,
+        ARM, bundle=bundle, precision="fp16", output_dir=tmp_path, prior_gpu_hours=1.25,
         dataset_dir=dataset_dir, train_blocks=1, allow_unpinned_model=True, replay_micro_batch_size=2)
     assert json.loads((tmp_path / "b0_canary_report.json").read_text()) == report
     assert report["B0_CANARY_PASS"] is False
+    assert report["protocol"] == "g2a_v2" and report["repair_mode"] == "affine"
+    assert report["renderer_version"] == RENDERER_VERSION
     checks = report["checks"]
-    assert checks["real_model"] is False and checks["nvml"] is False
+    assert not checks["real_model"] and not checks["nvml"] and not checks["full_datasets"]
     for key in ("teacher_inclusion", "prompt_budget", "sibling_isolation", "budget_version_replay",
                 "logprob_replay", "overflow_recovery", "checkpoint_parity"):
         assert checks[key] is True, key
@@ -561,9 +790,8 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
     assert report["replay_micro_batch_size"] == 2 and report["eval_batch_size"] == 8
     assert report["full_world_groups"] == report["prefix_groups"] == 2
     assert report["sampled_episodes"] == 4 * (2 * H + 2)
-    assert [g["motif"] for g in report["groups"]] == [
-        "reconvergent_shift", "or_preservation", "amortized_lift_vs_patch", "stationary_negative_control"]
-    assert [g["prefix_category"] for g in report["groups"]] == [None, None, "second_shock", "stopping"]
+    assert [g["motif"] for g in report["groups"][:2]] == ["reconvergent_shift", "or_preservation"]
+    assert {g["prefix_category"] for g in report["groups"][2:]} == {"second_shock", "commissioning"}
     assert report["eval_episodes"] == 32 * H and checks["canary_workload"]
     assert Counter(report["eval_worlds"].values()) == dict(
         reconvergent_shift=8, or_preservation=8, amortized_lift_vs_patch=8,
@@ -576,11 +804,15 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
         assert sorted(bool(w.episodes[w.reversal_at].exceptions) for w in shocks) == [False, True]
     assert report["replay_tolerance"] == .50 and report["replay_p95_tolerance"] == .025
     assert report["max_new_tokens"] == 96
-    for q in ("p50", "p95", "p99", "max"):
-        assert report[f"{q}_abs_sampling_replay_logprob_diff"] < 1e-5
+    assert 0 < report["forced_tokens"] < report["tokens"]
+    assert report["tokens"] == report["selectable_tokens"] + report["forced_tokens"]
+    for prefix in ("", "selectable_", "forced_"):
+        for q in ("p50", "p95", "p99", "max"):
+            assert report[f"{prefix}{q}_abs_sampling_replay_logprob_diff"] < 1e-5
     assert set(report["datasets"]) == set(NEURAL_ARMS)
     for arm in NEURAL_ARMS:
         data = load_g2a_dataset(dataset_dir / f"{arm}.jsonl")
+        assert report["datasets"][arm]["repair_mode"] == data.repair_mode == "affine"
         for key in ("dataset_sha256", "preference_sha256"):
             assert report[key][arm] == report["datasets"][arm][key] == getattr(data, key)
     assert report["teacher_actions"] == len(NEURAL_ARMS) * (8 + 2 * 4)
@@ -589,8 +821,16 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
     assert report["sft_timed_step"] == 1 and report["sft_timed_rows"] == 32
     assert report["sft_rows_per_sec"] == 32 / report["sft_seconds"]
     assert report["nvml_peak_gib"] is None
-    assert 0 < report["projected_4gpu_hours"] < math.inf
-    assert report["projected_4gpu_hours"] == pytest.approx(sum(report["projected_4gpu_stage_hours"].values()))
+    assert report["elapsed_seconds"] == report["b0_projection_elapsed_seconds"] > 0
+    assert report["prior_gpu_hours"] == 1.25
+    assert report["gpu_hour_cap"] == 48.
+    assert report["eval_episodes_budget"] == 11264 and report["diag_episodes_budget"] == 7680
+    assert report["b0_canaries_budget"] == 2 and report["sft_rows_budget"] == 40960
+    assert report["attribution_episodes_budget"] == 3072
+    assert report["projected_4gpu_hours"] is None
+    seconds = (2 * report["b0_projection_elapsed_seconds"] + 40960 / report["sft_rows_per_sec"]
+               + 2816 / report["sampled_episodes_per_sec"] + 18944 / report["eval_episodes_per_sec"])
+    assert report["projected_gpu_hours_full_16u"] == pytest.approx(1.25 + 4 * seconds / 3600)
     for metric, gate, limit in (("sampled_episodes_per_sec", "rloo_throughput", .261),
                                 ("eval_episodes_per_sec", "eval_throughput", .569)):
         assert 0 < report[metric] < math.inf
@@ -600,7 +840,14 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
 def test_canary_sft_resumes_step_two_then_consumes_six_fresh_batches(dataset_dir, tmp_path, monkeypatch):
     bundle = _bundle(torch.float16)
     data = load_g2a_dataset(dataset_dir / f"{ARM}.jsonl")
-    rows = tuple(replace(data.sft_rows[0], prompt_text=str(i)) for i in range(256))
+    # Place every critical transition beyond the initial 256 rows to catch blind slicing.
+    base = replace(data.sft_rows[0], t=1, bank="B", action_text='["S"]')
+    rows = tuple(replace(base, prompt_text=str(i)) for i in range(256)) + (
+        replace(base, prompt_text="commissioning", t=0, bank="A"),
+        replace(base, prompt_text="lift", action_text='["L",1,"2","3"]'),
+        replace(base, prompt_text="patch", action_text='["P",1,"4"]'),
+        replace(base, prompt_text="recovery", bank="C", corruption="probe", corrupted_text='["O",1,"0"]'),
+    )
     data = replace(data, sft_rows=rows)
     calls = []
     update = train._sft_step
@@ -626,8 +873,9 @@ def test_canary_sft_resumes_step_two_then_consumes_six_fresh_batches(dataset_dir
     assert [step for step, _, _ in calls] == [1, 2, 2, 3, 4, 5, 6, 7, 8]
     assert calls[1] == calls[2]
     calls.pop(1)
-    examples, _ = train._supervision(train._grammar(bundle), rows, ())
-    assert [item for _, batch, _ in calls for item in batch] == examples
+    critical, _ = train._supervision(train._grammar(bundle), rows[-4:], ())
+    assert set(critical) <= set(calls[0][1])
+    assert len({item for _, batch, _ in calls for item in batch}) == 256
     assert all(len(batch) == 32 and len(prefs) == 2 for _, batch, prefs in calls)
 
 
@@ -654,6 +902,8 @@ def test_b0_reports_replay_failure_and_final_nvml_sample(dataset_dir, tmp_path, 
     assert report["nvml_peak_gib"] == 9 and report["nvml_peak_gib_by_rank"] == [9]
     for q in ("p50", "p95", "p99", "max"):
         assert report[f"{q}_abs_sampling_replay_logprob_diff"] == pytest.approx(.03, abs=1e-6)
+    for q in ("p95", "max"):
+        assert report[f"selectable_{q}_abs_sampling_replay_logprob_diff"] == pytest.approx(.03, abs=1e-6)
     assert json.loads((tmp_path / "b0_canary_report.json").read_text()) == report
 
 
@@ -661,7 +911,7 @@ def test_b0_enforces_900_seconds_and_clears_deadline(tmp_path, monkeypatch):
     now = 100.
     monkeypatch.setattr(train, "time", SimpleNamespace(perf_counter=lambda: now))
 
-    def expire(*args):
+    def expire(*args, **kwargs):
         nonlocal now
         now += 899
         train._check_deadline()
@@ -773,6 +1023,9 @@ def _distributed_canary(rank, output, directory):
             report = train.run_b0_canary(bundle=bundle, output_dir=output, dataset_dir=directory,
                                          train_blocks=1, seed=seed, allow_unpinned_model=True)
         assert "error" not in report, report.get("error")
+        for key in ("b0_projection_elapsed_seconds", "projected_gpu_hours_full_16u",
+                    "projected_gpu_hours_scaled_8u"):
+            assert len(set(training.gather(report[key]))) == 1
         groups = report["groups"]
         assert all(other == groups for other in training.gather(groups))
         by_rank = training.gather(replays)
@@ -821,18 +1074,54 @@ def test_checkpoint_schedule_and_restart_with_original_sft_reference(
     steps = (0, updates // 2, updates)
     assert {p.name for p in tmp_path.glob("step_*")} == {f"step_{n}" for n in steps}
     assert sum(s["sampled_episodes"] for s in report["steps"]) == updates * 4 * (H + 3)
+    full = [g for g in report["groups"] if g["group_kind"] == "full_world"]
+    expected = stratified_rloo_world_schedule(train.train_worlds(1), updates, seed=0)
+    assert [g["world_id"] for g in full] == [w.world_id for w in expected]
+    assert len({g["motif"] for g in full}) == 6
+    families = Counter(g["prefix_category"] for g in report["groups"] if g["group_kind"] == "prefix")
+    assert families == dict.fromkeys(RLOO_PREFIX_FAMILIES, updates // 2)
+    for step in report["steps"]:
+        assert step["full_world_groups"] == 1 and step["prefix_groups"] == 3
+        # The default tokenizer permits two stop IDs, so even EOS is selectable.
+        assert step["selectable_tokens"] == step["tokens"] > 0 and step["forced_tokens"] == 0
+        for q in ("p50", "p95", "p99", "max"):
+            key = f"{q}_abs_sampling_replay_logprob_diff"
+            assert 0 <= step[key] <= 1e-5 and 0 <= step[f"selectable_{key}"] <= 1e-5
+            assert step[f"forced_{key}"] is None
     for n in steps:
         stamp = json.loads((tmp_path / f"step_{n}" / "g2a_adapter.json").read_text())
         assert stamp["target_rloo_updates"] == updates and stamp["rloo_updates"] == n
         assert stamp["qualification_profile"] == profile
-        for key in ("dataset_sha256", "preference_sha256", "model_digests", "sft_adapter_sha256"):
+        if n:
+            assert stamp["stage"] == f"rloo_{ARM}"
+            assert stamp["reference_sha256"] == stamp["sft_adapter_sha256"] == sft["adapter_sha256"]
+        for key in ("dataset_sha256", "preference_sha256", "model_digests", "sft_adapter_sha256",
+                    "sft_updates", "sft_target_updates", "sft_rows", "protocol", "renderer_version", "repair_mode"):
             assert stamp[key] == sft[key]
 
     middle = tmp_path / f"step_{updates // 2}"
     options = dict(arm=ARM, allow_unpinned_model=True)
     bundle = _bundle()
     base = bundle.verify_reference()
+    step_zero = tmp_path / "step_0"
+    original = train.load_g2a_adapter(bundle, sft_path, mode="inference", **options)
+    copied = train.load_g2a_adapter(bundle, step_zero, mode="inference", **options)
+    assert copied == dict(original, target_rloo_updates=updates, qualification_profile=profile)
+    assert copied["stage"] == f"sft_{ARM}" and copied["rloo_updates"] == 0
+    assert copied["reference_sha256"] == sft["reference_sha256"] == base
+    assert copied["sft_adapter_sha256"] == copied["adapter_sha256"] != base
+    source, exported = [torch.load(path / "checkpoint.pt", weights_only=True)
+                        for path in (sft_path, step_zero)]
+    assert exported["global_step"] == source["global_step"] == sft["sft_updates"] > 0
+    assert exported["extra"]["steps"] == source["extra"]["steps"] == sft["steps"]
+    for key in ("epoch", "dataset_cursor", "adapter", "optimizer", "scaler", "scheduler", "rng"):
+        torch.testing.assert_close(exported[key], source[key], rtol=0, atol=0)
+    if updates == sft["target_rloo_updates"]:
+        for name in ("checkpoint.pt", "g2a_adapter.json"):
+            assert (step_zero / name).read_bytes() == (sft_path / name).read_bytes()
     actor = train.load_g2a_adapter(bundle, middle, mode="inference", **options)
+    assert actor == bundle.training_provenance
+    assert actor["sft_checkpoint_sha256"] == sft["adapter_sha256"]
     assert bundle.verify_reference() == base
     assert training.weights_sha256(bundle.trainable) == actor["adapter_sha256"] != sft["adapter_sha256"]
     with pytest.raises(ValueError, match="precision"):
@@ -857,45 +1146,137 @@ def test_checkpoint_schedule_and_restart_with_original_sft_reference(
     assert restarted.verify_reference() == sft["adapter_sha256"]
 
 
-def test_compute_projection_prices_all_six_cells_and_three_controls():
-    report = dict(world_size=4, sft_rows_per_sec=2., sampled_episodes_per_sec=.261,
+def test_ast_training_and_teacher_completion_use_same_repair_mode(tmp_path, monkeypatch):
+    bank = build_g2a_training_datasets(ARM, train_blocks=1, sft_rows=64, pref_pairs=4,
+                                      repair_mode="ast", tokenizer=_Tokenizer())
+    assert any(isinstance(a[2], list) for a in (json.loads(r.action_text) for r in bank.sft_rows)
+               if a[0] == "L")
+    path = tmp_path / f"g2a_train_{ARM}_ast.json"
+    save_g2a_dataset(bank, path)
+    options = dict(output_dir=tmp_path, dataset_path=path, train_blocks=1, repair_mode="ast",
+                   precision="fp32", rloo_updates=8, allow_unpinned_model=True)
+    sft = train.train_g2a_sft(ARM, bundle=_bundle(), micro_batch_size=4, warmup_steps=0, **options)
+    assert all(s["effective_design_b_weight"] == .25 for s in sft["steps"])
+    with pytest.raises(ValueError, match="repair_mode"):
+        train.train_g2a_rloo(ARM, bundle=_bundle(), **dict(options, repair_mode="affine"))
+    modes = []
+    decide = ArmTeacher.decide
+
+    def observe(teacher, session):
+        modes.append(teacher.repair_mode)
+        return decide(teacher, session)
+
+    monkeypatch.setattr(ArmTeacher, "decide", observe)
+    bundle = _bundle()
+    rloo = train.train_g2a_rloo(ARM, bundle=bundle, groups_per_update=2, group_size=2,
+                               replay_micro_batch_size=4, **options)
+    assert set(modes) == {"ast"}
+    assert rloo["reference_sha256"] == bundle.verify_reference() == sft["adapter_sha256"]
+    for report in (sft, rloo, bundle.training_provenance):
+        assert report["protocol"] == PROTOCOL and report["renderer_version"] == RENDERER_VERSION
+        assert report["repair_mode"] == "ast" and report["dataset_sha256"] == bank.dataset_sha256
+    assert json.loads((tmp_path / "rloo_report.json").read_text()) == rloo
+    assert json.loads((tmp_path / "step_8" / "g2a_adapter.json").read_text()) == bundle.training_provenance
+
+
+def _b0_report(data=None, *, profile="full_16u", mode="affine", rloo=.5, evaluation=1., prior=0.):
+    """Complete, simulated four-rank evidence with optional hashes from a real test bank."""
+    banks = {
+        arm: dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, repair_mode=mode,
+                  sft_rows=8192, pref_pairs=128, teacher_actions=8448, syntax_accepted=8448,
+                  teacher_rejected=0, teacher_exclusions=0, teacher_truncations=0, truncations=0,
+                  prompt_overflows=0, prefix_conflicts=0, max_prompt_tokens=850,
+                  dataset_sha256=sha256(arm.encode()).hexdigest(),
+                  preference_sha256=sha256(f"{arm}_pref".encode()).hexdigest())
+        for arm in NEURAL_ARMS
+    }
+    if data is not None:
+        banks[data.arm].update(dataset_sha256=data.dataset_sha256, preference_sha256=data.preference_sha256)
+    checks = dict.fromkeys(B0_REQUIRED_CHECKS, True)
+    checks.update(rloo_throughput=rloo >= .261, eval_throughput=evaluation >= .569)
+    report = dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, repair_mode=mode,
+                  B0_CANARY_PASS=True, qualification_profile=profile, checks=checks,
+                  model_digests=train.LOCKED_G0_DIGESTS.copy(), digests=train.LOCKED_G0_DIGESTS.copy(),
+                  world_size=4, gpu_uuids=[f"GPU-{i}" for i in range(4)], precision="torch.float16",
+                  nvml_peak_gib=9.5, nvml_peak_gib_by_rank=[8, 8.5, 9, 9.5], max_new_tokens=96,
+                  sibling_leaks=0, budget_version_mismatches=0, rollout_prompt_overflows=0,
+                  replay_tolerance=.50, replay_p95_tolerance=.025,
+                  p95_abs_sampling_replay_logprob_diff=.025, max_abs_sampling_replay_logprob_diff=.50,
+                  datasets=banks, dataset_sha256={arm: bank["dataset_sha256"] for arm, bank in banks.items()},
+                  preference_sha256={arm: bank["preference_sha256"] for arm, bank in banks.items()},
+                  b0_projection_elapsed_seconds=600., prior_gpu_hours=prior, sft_rows_per_sec=5.,
+                  sampled_episodes_per_sec=rloo, eval_episodes_per_sec=evaluation)
+    train._project(report)
+    return report
+
+
+def test_compute_projection_prices_both_canaries_both_screens_attribution_and_dev():
+    report = dict(world_size=4, elapsed_seconds=451., b0_projection_elapsed_seconds=450.,
+                  prior_gpu_hours=1.25, sft_rows_per_sec=2., sampled_episodes_per_sec=.261,
                   eval_episodes_per_sec=.569)
     train._project(report)
     workload = report["production_workload"]
+    assert workload["b0_canaries"] == report["b0_canaries_budget"] == 2
+    assert workload["sft_updates_per_arm"] == 256
+    assert workload["sft_rows"] == report["sft_rows_budget"] == 40960
     assert workload["sampled_episodes"] == {"full_16u": 2816, "scaled_8u": 1408}
     assert workload["primary_eval_episodes"] + workload["crossover_eval_episodes"] == 6144
-    assert workload["internalization_eval_episodes"] == 1024
+    assert workload["internalization_eval_episodes"] == 2048
     assert workload["control_episodes"] == dict(episode_reset=1024, scope_blind=1024,
                                                 blanket_invalidation=1024)
-    assert workload["eval_episodes"] == 10240
+    assert workload["eval_episodes"] == report["eval_episodes_budget"] == 11264
+    assert workload["diag_episodes"] == report["diag_episodes_budget"] == 7680
+    assert workload["attribution_episodes"] == report["attribution_episodes_budget"] == 3072
+    assert report["gpu_hour_cap"] == train.GPU_HOUR_CAP == 48.0
+    assert train.FULL_16U_CONTINGENCY_FACTOR == 1.10
     for profile, count in workload["sampled_episodes"].items():
-        wall = (8192 / 2 + count / .261 + 10240 / .569) / 3600
+        wall = 1.25 / 4 + (2 * 450 + 40960 / 2 + count / .261 + (7680 + 11264) / .569) / 3600
         assert report[f"projected_wall_hours_{profile}"] == pytest.approx(wall)
         assert report[f"projected_gpu_hours_{profile}"] == pytest.approx(wall * 4)
+        assert sum(train._stage_hours(report, profile).values()) == pytest.approx(wall)
+
+
+def test_audit_false_pass_exceeds_the_cap_even_on_the_scaled_schedule():
+    report = _b0_report(profile="scaled_8u", rloo=.15, evaluation=.60)
+    assert round(report["projected_gpu_hours_scaled_8u"], 2) == 55.95
+    assert train._qualification_profile(report) == "failed"
+    assert train.b0_qualification_profile(report) == "failed"
 
 
 def test_rollout_group_enforces_split_custody_error():
     from hegel_o2o.g2a.generator import generate_worlds
     from hegel_o2o.manifest import SplitCustodyError
 
-    dev_world = generate_worlds("dev", 1)[0]
-    with pytest.raises(SplitCustodyError):
-        train._rollout_group(None, "hegel_o2o", dev_world, 4, .8, 0)
+    for world in (generate_worlds("dev", 1)[0], train.train_diag_worlds()[0]):
+        with pytest.raises(SplitCustodyError):
+            train._rollout_group(None, ARM, world, 4, .8, 0)
 
 
-@pytest.mark.parametrize("full,scaled,rloo,eval_ok,nvml,expected", [
-    (35., 27., True, True, True, "full_16u"),
-    (35.01, 35., True, True, True, "scaled_8u"),
-    (32., 25., False, True, True, "scaled_8u"),
-    (32., 25., True, False, True, "scaled_8u"),
-    (40., 35.01, False, True, True, "failed"),
-    (32., 25., True, True, False, "failed"),
+@pytest.mark.parametrize("boundary,extra,expected", [
+    ("full_16u", 0., "full_16u"),
+    ("full_16u", .0001, "scaled_8u"),
+    ("scaled_8u", 0., "scaled_8u"),
+    ("scaled_8u", .0001, "failed"),
 ])
-def test_canary_qualification_profiles(full, scaled, rloo, eval_ok, nvml, expected):
-    checks = dict(rloo_throughput=rloo, eval_throughput=eval_ok, nvml=nvml, logprob_replay=True)
-    report = dict(checks=checks, projected_gpu_hours_full_16u=full, projected_gpu_hours_scaled_8u=scaled)
+def test_canary_qualification_prices_prior_hours_at_both_boundaries(boundary, extra, expected):
+    limit = 48 / 1.10 if boundary == "full_16u" else 48.
+    prior = limit - _b0_report()[f"projected_gpu_hours_{boundary}"] + extra
+    report = _b0_report(prior=prior)
+    report.update(B0_CANARY_PASS=False, qualification_profile="failed")
     assert train._qualification_profile(report) == expected
-    checks["logprob_replay"] = False
+    if expected == "failed":
+        assert report["projected_4gpu_hours"] is None
+    else:
+        assert report["projected_4gpu_hours"] == report[f"projected_gpu_hours_{expected}"] / 4
+
+
+@pytest.mark.parametrize("check", ["rloo_throughput", "eval_throughput", "nvml", "logprob_replay"])
+def test_canary_qualification_only_relaxes_throughput_for_scaled(check):
+    report = _b0_report()
+    report["checks"][check] = False
+    expected = "scaled_8u" if check.endswith("_throughput") else "failed"
+    assert train._qualification_profile(report) == expected
+    report["checks"]["logprob_replay"] = False
     assert train._qualification_profile(report) == "failed"
 
 
@@ -935,6 +1316,23 @@ def test_live_loaders_pin_all_g0_digests_and_reject_cpu_bypass_on_cuda(monkeypat
         train.load_g2a_adapter(bundle, sft_run[1], arm=ARM, allow_unpinned_model=True)
 
 
+@pytest.mark.parametrize("mode", ["affine", "ast"])
+def test_b0_bank_path_prefers_exact_mode_and_falls_back_to_generic(tmp_path, mode):
+    generic = tmp_path / f"g2a_train_{ARM}.json"
+    generic.touch()
+    assert train._bank_path(tmp_path, ARM, repair_mode=mode) == generic
+    exact = tmp_path / f"g2a_train_{ARM}_{mode}.json"
+    exact.touch()
+    assert train._bank_path(tmp_path, ARM, repair_mode=mode) == exact
+
+
+def test_b0_rejects_generic_bank_with_wrong_repair_mode(dataset_dir, tmp_path):
+    report = train.run_b0_canary(bundle=_bundle(), dataset_dir=dataset_dir, output_dir=tmp_path,
+                                 train_blocks=1, repair_mode="ast", allow_unpinned_model=True)
+    assert not report["B0_CANARY_PASS"] and "repair_mode" in report["error"]
+    assert not (tmp_path / "b0_sft_checkpoint.pt").exists()
+
+
 def test_build_datasets_cli_pins_tokenizer_and_verifies_all_production_banks(
         monkeypatch, tmp_path, dataset_dir):
     tokenizer = _Tokenizer()
@@ -944,8 +1342,9 @@ def test_build_datasets_cli_pins_tokenizer_and_verifies_all_production_banks(
         assert model == train.DEFAULT_MODEL and local_files_only
         return tokenizer
 
-    def build(arm, *, train_blocks, seed, tokenizer):
+    def build(arm, *, train_blocks, seed, tokenizer, repair_mode):
         assert train_blocks == 8 and seed == 17 and isinstance(tokenizer, _Tokenizer)
+        assert repair_mode == "affine"
         return load_g2a_dataset(dataset_dir / f"{arm}.jsonl")
 
     def verify(data, *, arm, **kwargs):
@@ -966,19 +1365,24 @@ def test_build_datasets_cli_pins_tokenizer_and_verifies_all_production_banks(
     monkeypatch.setattr(train, "tokenizer_provenance", lambda tok: dict(pinned, tokenizer_kind="hf"))
     train.main(args)
     for arm in NEURAL_ARMS:
-        assert seen[arm] == dict(expected_train_blocks=8, expected_sft_rows=2048, expected_pref_pairs=128,
+        assert seen[arm] == dict(expected_train_blocks=8, expected_sft_rows=8192, expected_pref_pairs=128,
+                                 expected_repair_mode="affine",
                                  expected_tokenizer_sha256=pinned["tokenizer_sha256"],
                                  expected_chat_template_sha256=pinned["chat_template_sha256"],
                                  require_hf_tokenizer=True)
+        assert train._bank_path(tmp_path, arm) == tmp_path / f"g2a_train_{arm}_affine.json"
         assert load_g2a_dataset(train._bank_path(tmp_path, arm)).arm == arm
 
 
 def test_training_binds_b0_to_both_row_hashes_and_update_budget(dataset_dir, tmp_path):
     bank_path = dataset_dir / f"{ARM}.jsonl"
     data = load_g2a_dataset(bank_path)
-    bank = dict(dataset_sha256=data.dataset_sha256, preference_sha256=data.preference_sha256)
-    report = dict(protocol=train.PROTOCOL, B0_CANARY_PASS=True, model_digests=train.LOCKED_G0_DIGESTS,
-                  qualification_profile="scaled_8u", datasets={ARM: bank})
+    report = _b0_report(data, profile="scaled_8u", rloo=.25)
+    assert train._training_profile(data, report, None, False) == dict(
+        target_rloo_updates=8, qualification_profile="scaled_8u")
+    report["synthetic"] = True
+    with pytest.raises(ValueError, match="B0 did not certify"):
+        train._training_profile(data, report, None, False)
     path = tmp_path / "b0.json"
     path.write_text(json.dumps(report))
     options = dict(output_dir=tmp_path, dataset_path=bank_path, train_blocks=1, b0_report=path,
@@ -989,14 +1393,101 @@ def test_training_binds_b0_to_both_row_hashes_and_update_budget(dataset_dir, tmp
         train.train_g2a_rloo(ARM, bundle=_bundle(), rloo_updates=16, **options)
     with pytest.raises(ValueError, match="step_0 has a different"):
         train.train_g2a_rloo(ARM, bundle=_bundle(), rloo_updates=16, **dict(options, b0_report=None))
-    for key in bank:
-        path.write_text(json.dumps(dict(report, datasets={ARM: dict(bank, **{key: "0" * 64})})))
-        for stage in (train.train_g2a_sft, train.train_g2a_rloo):
-            with pytest.raises(ValueError, match="B0 did not certify"):
-                stage(ARM, bundle=_bundle(), **options)
-    path.write_text(json.dumps(dict(report, B0_CANARY_PASS=False)))
+
+
+@pytest.mark.parametrize("fault", [
+    "error", "real_model", "over_budget", "understated_projection", "sft_rows_budget",
+    "diag_episodes_budget", "b0_canaries_budget", "B0_CANARY_PASS", "repair_mode", "protocol",
+    "renderer_version", "dataset_sha256", "preference_sha256", "digests",
+])
+def test_training_rejects_invalid_b0_evidence_before_any_update(fault, dataset_dir, sft_run, tmp_path):
+    bank_path = dataset_dir / f"{ARM}.jsonl"
+    data = load_g2a_dataset(bank_path)
+    report = _b0_report(data)
+    if fault == "error":
+        report["error"] = "failed"
+    elif fault == "real_model":
+        report["checks"]["real_model"] = False
+    elif fault == "over_budget":
+        report = _b0_report(data, profile="scaled_8u", rloo=.15, evaluation=.60)
+    elif fault == "understated_projection":
+        report["projected_gpu_hours_full_16u"] -= 1
+    elif fault.endswith("_budget"):
+        report[fault] -= 1
+    elif fault == "repair_mode":
+        report = _b0_report(data, mode="ast")
+    elif fault in ("dataset_sha256", "preference_sha256"):
+        # Internally consistent B0 evidence for a different TRAIN bank.
+        report[fault][ARM] = report["datasets"][ARM][fault] = "0" * 64
+    else:
+        report[fault] = {"B0_CANARY_PASS": False, "protocol": "g2a_v1",
+                         "renderer_version": "g2a_v1_r1", "digests": {}}[fault]
+    path = tmp_path / "b0.json"
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="B0 did not certify"):
+        train._training_profile(data, path, None, False)
+    options = dict(output_dir=tmp_path, dataset_path=bank_path, train_blocks=1, b0_report=path,
+                   allow_unpinned_model=True)
     with pytest.raises(ValueError, match="B0 did not certify"):
         train.train_g2a_sft(ARM, bundle=_bundle(), **options)
+    with pytest.raises(ValueError, match="B0 did not certify"):
+        train.train_g2a_rloo(ARM, bundle=_bundle(), sft_adapter=sft_run[1], **options)
+    assert not (tmp_path / "step_0").exists()
+
+
+def test_training_enforces_prior_gpu_hours_against_selected_projection_and_cap(dataset_dir, sft_run, tmp_path):
+    bank_path = dataset_dir / f"{ARM}.jsonl"
+    data = load_g2a_dataset(bank_path)
+    report = _b0_report(data, profile="scaled_8u", rloo=.25, prior=1.25)
+    limit = report["projected_gpu_hours_scaled_8u"]
+    assert limit < report["projected_gpu_hours_full_16u"] < 48
+    assert train._training_profile(data, report, None, False, prior_gpu_hours=limit)["target_rloo_updates"] == 8
+    options = dict(output_dir=tmp_path, dataset_path=bank_path, train_blocks=1, allow_unpinned_model=True)
+    for evidence, prior in ((report, limit + .001), (report, 48.), (None, 48.), (None, 49.)):
+        opts = dict(options, b0_report=evidence, prior_gpu_hours=prior)
+        with pytest.raises(ValueError, match="Aggregate 48 GPU-hour cap exceeded"):
+            train._training_profile(data, evidence, None, True, prior_gpu_hours=prior)
+        with pytest.raises(ValueError, match="Aggregate 48 GPU-hour cap exceeded"):
+            train.train_g2a_sft(ARM, bundle=_bundle(), **opts)
+        with pytest.raises(ValueError, match="Aggregate 48 GPU-hour cap exceeded"):
+            train.train_g2a_rloo(ARM, bundle=_bundle(), sft_adapter=sft_run[1], **opts)
+    for prior in (-1., math.inf, math.nan):
+        with pytest.raises(ValueError, match="finite and nonnegative"):
+            train._training_profile(data, report, None, False, prior_gpu_hours=prior)
+
+
+def test_pending_arm_exceeds_48_hours_despite_passing_scaled_projection(
+        dataset_dir, sft_run, tmp_path, monkeypatch):
+    bank_path = dataset_dir / f"{ARM}.jsonl"
+    report = _b0_report(load_g2a_dataset(bank_path), profile="scaled_8u", rloo=.25, evaluation=.69)
+    report["b0_projection_elapsed_seconds"] = 850.
+    train._project(report)
+    assert train.b0_qualification_profile(report) == "scaled_8u"
+    assert round(report["projected_gpu_hours_scaled_8u"], 5) == 47.75452
+    path = tmp_path / "b0.json"
+    path.write_text(json.dumps(report))
+    options = dict(output_dir=tmp_path, dataset_path=bank_path, train_blocks=1,
+                   allow_unpinned_model=True, prior_gpu_hours=47.60)
+    # Simulate the production row count without materializing 8192 tokenized examples.
+    monkeypatch.setattr(train, "_supervision", lambda *args: (range(8192), []))
+    with pytest.raises(ValueError, match="Aggregate 48 GPU-hour cap exceeded"):
+        train.train_g2a_sft(ARM, bundle=_bundle(), b0_report=path, **options)
+    with pytest.raises(ValueError, match="Aggregate 48 GPU-hour cap exceeded"):
+        train.train_g2a_rloo(ARM, bundle=_bundle(), b0_report=report, sft_adapter=sft_run[1], **options)
+    assert not (tmp_path / "step_0").exists()
+
+
+def test_exhausted_budget_stops_all_launches_before_model_loading(tmp_path, monkeypatch):
+    def unexpected_load(*args, **kwargs):
+        pytest.fail("Attempted to load a model after exhausting the GPU-hour cap")
+
+    monkeypatch.setattr(train, "load_model", unexpected_load)
+    for launch in (train.train_g2a_sft, train.train_g2a_rloo):
+        with pytest.raises(ValueError, match="Aggregate 48 GPU-hour cap exceeded"):
+            launch(ARM, output_dir=tmp_path, prior_gpu_hours=48.)
+    failed = train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, prior_gpu_hours=48.)
+    assert failed["prior_gpu_hours"] == 48.
+    assert not failed["B0_CANARY_PASS"] and "Aggregate 48 GPU-hour cap exceeded" in failed["error"]
 
 
 def test_tokenizer_and_generator_provenance_rechecked_for_training_and_b0(
@@ -1025,17 +1516,33 @@ def test_cli_routes_canary_replay_and_rloo_updates_and_rejects_cross_mode_flags(
         return dict(B0_CANARY_PASS=True)
 
     monkeypatch.setattr(train, "run_b0_canary", run)
+    monkeypatch.setattr(train, "build_datasets", run)
+    monkeypatch.setattr(train, "train_g2a_sft", run)
     monkeypatch.setattr(train, "train_g2a_rloo", run)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    common = ["--output-dir", str(tmp_path)]
+    common = ["--output-dir", str(tmp_path), "--repair-mode", "ast"]
+    train.main(["--mode", "build-datasets", *common])
+    assert seen.pop("repair_mode") == "ast"
+    train.main(["--mode", "sft", *common, "--stop-after-updates", "128", "--prior-gpu-hours", "2.5"])
+    assert seen.pop("prior_gpu_hours") == 2.5
+    assert seen.pop("repair_mode") == "ast" and seen.pop("stop_after_updates") == 128
+    train.main(["--mode", "sft", *common, "--resume-from", str(tmp_path / "step_sft_128")])
+    assert seen.pop("resume_from") == tmp_path / "step_sft_128"
+    seen.clear()
     train.main(["--mode", "canary", *common, "--dataset-dir", str(tmp_path),
-                "--replay-micro-batch-size", "3"])
-    assert seen["replay_micro_batch_size"] == 3
+                "--replay-micro-batch-size", "3", "--prior-gpu-hours", "1.25"])
+    assert seen.pop("prior_gpu_hours") == 1.25
+    assert seen.pop("repair_mode") == "ast" and seen["replay_micro_batch_size"] == 3
     for updates in (8, 16):
         train.main(["--mode", "rloo", *common, "--rloo-updates", str(updates),
-                    "--b0-report", str(tmp_path / "report.json")])
+                    "--b0-report", str(tmp_path / "report.json"), "--prior-gpu-hours", "12.75"])
+        assert seen.pop("prior_gpu_hours") == 12.75
+        assert seen.pop("repair_mode") == "ast"
         assert seen["rloo_updates"] == updates and seen["b0_report"] == tmp_path / "report.json"
-    for args in (["--mode", "sft", "--eval-batch-size", "2"],
+    for args in (["--mode", "build-datasets", "--prior-gpu-hours", "1"],
+                 ["--mode", "sft", "--eval-batch-size", "2"],
+                 ["--mode", "canary", "--dataset-dir", str(tmp_path), "--stop-after-updates", "128"],
+                 ["--mode", "rloo", "--resume-from", str(tmp_path)],
                  ["--mode", "rloo", "--rloo-updates", "12"]):
         with pytest.raises(SystemExit) as exc:
             train.main([*common, *args])
@@ -1053,6 +1560,9 @@ def _check_rollout_kl(monkeypatch, world, arm, episode, command, changed):
             if session.ep.t < episode:
                 action = teacher(session)
             elif session.ep.t == episode and session.model_decisions == 0:
+                probe = session.clone()
+                assert probe.apply_command(text).exec_valid
+                assert (probe.persistent_fingerprint() != session.persistent_fingerprint()) is changed
                 action = text
             else:
                 action = '["A"]'
@@ -1064,13 +1574,12 @@ def _check_rollout_kl(monkeypatch, world, arm, episode, command, changed):
     assert metrics["illegal_actions"] == metrics["truncations"] == 0
     for trajectory, _ in samples:
         episodes = [d.t for d in trajectory]
-        flags = [d.persistent for d in trajectory]
         i = episodes.index(episode)
-        assert trajectory[i].turn.text == text and flags[i] is changed
+        assert trajectory[i].turn.text == text
         # The only nonzero KL term is in a later episode, after the target command.
         actor = [torch.tensor([float(t == H - 1)]) for t in episodes]
-        suffix = train.detached_kl_suffix(actor, [torch.zeros(1)] * len(actor), episodes, flags)
-        assert suffix[i].item() == float(changed)
+        suffix = train.detached_kl_suffix(actor, [torch.zeros(1)] * len(actor))
+        assert suffix[i].item() == 1.
 
 
 @pytest.mark.parametrize("arm,op,changed", [
@@ -1081,14 +1590,15 @@ def _check_rollout_kl(monkeypatch, world, arm, episode, command, changed):
     ("hegel_o2o", "V", True), ("hegel_o2o", "I", True),
     ("graph_cache", "V", True), ("graph_cache", "I", True),
 ])
-def test_real_rollout_kl_uses_bank_graph_and_environment_changes(monkeypatch, arm, op, changed):
+def test_real_rollout_kl_crosses_boundaries_with_or_without_a_mutation(monkeypatch, arm, op, changed):
     world = next(w for w in train.train_worlds(1) if w.motif == "or_preservation")
     ep = world.episodes[0].public()
     monitor = next(n for n in world.nodes if len(n.support_clauses) > 1)
     sensor = next(n for n in ep.nodes if n.node_id == ep.probes[0].node_id)
     client, key = int(monitor.node_id[1:]), int(sensor.node_id[1:])
     commands = {
-        "S": ["S"], "E": ["E", key], "V": ["V", client], "I": ["I", client], "O": ["O", 0],
+        "S": ["S"], "E": ["E", key], "V": ["V", client], "I": ["I", client],
+        "O": ["O", key, str(ep.probes[0].query)],
         "P": ["P", key, str(sensor.scale * ep.query + sensor.offset)],
         "L": ["L", key, str(sensor.scale), str(sensor.offset)],
         "R": ["R", client, 1 - monitor.initial_clause_idx],
@@ -1106,6 +1616,6 @@ def test_real_rollout_kl_for_cache_invalidation_and_lift_witness(monkeypatch, ar
     episode = world.reversal_at if witness else world.shift_at
     ep = world.episodes[episode]
     key = world.episodes[world.reversal_at].exceptions[0][0]
-    index = next(i for i, p in enumerate(ep.probes)
-                 if p.node_id == key and (p.query != ep.query) == witness)
-    _check_rollout_kl(monkeypatch, world, arm, episode, ["O", index], changed)
+    probe = next(p for p in ep.probes if p.node_id == key and (p.query != ep.query) == witness)
+    _check_rollout_kl(monkeypatch, world, arm, episode,
+                      ["O", int(key[1:]), str(probe.query)], changed)

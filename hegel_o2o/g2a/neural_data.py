@@ -1,47 +1,209 @@
-"""TRAIN-only public teachers, replayable prefixes and balanced offline datasets."""
+"""TRAIN-only teachers, replayable prefixes, offline datasets and shared B0 qualification."""
 
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction as F
 from functools import lru_cache
 from hashlib import sha256
+from itertools import chain, groupby, islice
 from pathlib import Path
 from random import Random
+from sys import float_info
 
 from hegel_o2o.manifest import SplitCustodyError
 
 from .generator import generate_worlds
 from .neural_protocol import (
-    G2aNeuralSession, MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
-    NEURAL_ARMS, RENDERER_VERSION, _G2aSyntaxMask, render_prompt, token_count,
-    tokenizer_provenance, validate_g2a_turn_tokens, visible_memory,
+    G2aNeuralSession, MAX_GEN_TOKENS, MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS, MAX_PROMPT_TOKENS,
+    NEURAL_ARMS, PROTOCOL, RENDERER_VERSION, REPLAY_MAX_TOLERANCE, REPLAY_P95_TOLERANCE,
+    _G2aSyntaxMask, _rejection_code, _replay_ok, render_prompt, token_count, tokenizer_provenance,
+    validate_g2a_turn_tokens, visible_memory,
 )
 from .types import (
-    H, INSPECT, LIFT, PATCH, PROBE, REBIND, VERIFY, Action, PersistentWorldSpec, Split,
+    ABSTAIN, H, INSPECT, LIFT, PATCH, PROBE, REBIND, VERIFY, Action, PersistentWorldSpec, Split,
 )
 
 
 TRAIN_BLOCKS = 8
 TRAIN_DIAG_BLOCK = 8
+FROZEN_TRAIN_DIAG_SCREEN_INDICES = (0, 7, 14, 18, 12, 24, 26, 27, 25, 40, 41, 56, 57, 58, 59, 60)
+REPAIR_MODES = ("affine", "ast")
 _PATCH, _LIFT = PATCH + VERIFY, LIFT + VERIFY
 
 
+LOCKED_G0_DIGESTS = {
+    "snapshot_sha256": "dadfa946b81ca150f7797d05e5e7daf58801cf4d0f79c78816c9e0619837d0b9",
+    "tokenizer_sha256": "a63080b4b30dc861fe1b0e420c53a241304dc81aff3d9bb315e6e33e2a1ab794",
+    "chat_template_sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541",
+}
+GPU_HOUR_CAP = 48.0
+FULL_16U_CONTINGENCY_FACTOR = 1.10
+B0_CANARIES_BUDGET = 2
+SFT_ROWS_BUDGET = 4 * 8192 + 2 * 4096  # Include both half-runs of the losing representation.
+STAGE1_DIAG_EPISODES_BUDGET = 2 * 2 * 128
+STAGE2_3_DIAG_EPISODES_BUDGET = 2 * 4 * 512
+ATTRIBUTION_DIAG_EPISODES_BUDGET = 6 * 512
+TOTAL_DIAG_EPISODES_BUDGET = (STAGE1_DIAG_EPISODES_BUDGET + STAGE2_3_DIAG_EPISODES_BUDGET
+                              + ATTRIBUTION_DIAG_EPISODES_BUDGET)
+DEV_EVAL_EPISODES_BUDGET = 11 * 1024
+B0_REQUIRED_CHECKS = frozenset({
+    "real_model", "teacher_inclusion", "full_datasets", "prompt_budget", "sibling_isolation",
+    "budget_version_replay", "logprob_replay", "overflow_recovery", "checkpoint_parity",
+    "nvml", "four_gpu_profile", "canary_workload", "rloo_throughput", "eval_throughput",
+})
+
+
+def _positive_finite(value):
+    # JSON integers can exceed the range accepted by floating-point arithmetic.
+    return type(value) in (int, float) and 0 < value <= float_info.max
+
+
+def project_run2_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec, eval_eps_per_sec,
+                           *, prior_gpu_hours=0.0) -> dict:
+    """Price both Run 2 schedules at aggregate four-GPU rates, including time already spent."""
+    if not all(map(_positive_finite, (b0_elapsed_seconds, sft_rows_per_sec,
+                                      rloo_eps_per_sec, eval_eps_per_sec))):
+        raise ValueError("B0 elapsed time and throughput rates must be finite and positive")
+    if type(prior_gpu_hours) not in (int, float) or not 0 <= prior_gpu_hours <= float_info.max:
+        raise ValueError("Prior GPU-hours must be finite and nonnegative")
+    common_seconds = (B0_CANARIES_BUDGET * b0_elapsed_seconds + SFT_ROWS_BUDGET / sft_rows_per_sec
+                      + (TOTAL_DIAG_EPISODES_BUDGET + DEV_EVAL_EPISODES_BUDGET) / eval_eps_per_sec)
+
+    def hours(updates):
+        # Four arms, each sampling four siblings of one full world and three single episodes.
+        rloo_seconds = 4 * updates * 44 / rloo_eps_per_sec
+        projected = prior_gpu_hours + 4 * (common_seconds + rloo_seconds) / 3600
+        if not _positive_finite(projected):
+            raise ValueError("Non-finite Run 2 projection")
+        return projected
+
+    return dict(gpu_hour_cap=GPU_HOUR_CAP, b0_canaries_budget=B0_CANARIES_BUDGET,
+                sft_rows_budget=SFT_ROWS_BUDGET, diag_episodes_budget=TOTAL_DIAG_EPISODES_BUDGET,
+                attribution_episodes_budget=ATTRIBUTION_DIAG_EPISODES_BUDGET,
+                eval_episodes_budget=DEV_EVAL_EPISODES_BUDGET, prior_gpu_hours=prior_gpu_hours,
+                projected_gpu_hours_full_16u=hours(16), projected_gpu_hours_scaled_8u=hours(8))
+
+
+def _b0_budget_ok(report):
+    try:
+        expected = project_run2_gpu_hours(
+            report.get("b0_projection_elapsed_seconds", report.get("elapsed_seconds")),
+            report.get("sft_rows_per_sec"), report.get("sampled_episodes_per_sec"),
+            report.get("eval_episodes_per_sec"), prior_gpu_hours=report.get("prior_gpu_hours"))
+    except (ValueError, OverflowError):
+        return False
+    for key, value in expected.items():
+        recorded = report.get(key)
+        if key.startswith("projected_gpu_hours_"):
+            if (not _positive_finite(recorded)
+                    or not math.isclose(recorded, value, rel_tol=0, abs_tol=1e-6)):
+                return False
+        elif recorded != value or (type(value) is int and type(recorded) is not int):
+            return False
+    # Rounding tolerance must never move either side of the comparison under the cap.
+    full = report["qualification_profile"] == "full_16u"
+    if full and (report["sampled_episodes_per_sec"] < .261 or report["eval_episodes_per_sec"] < .569):
+        return False
+    key = "projected_gpu_hours_" + report["qualification_profile"]
+    factor = FULL_16U_CONTINGENCY_FACTOR if full else 1
+    return max(expected[key], report[key]) * factor <= GPU_HOUR_CAP
+
+
+def _b0_banks_ok(report):
+    banks = report.get("datasets")
+    hashes = ("dataset_sha256", "preference_sha256")
+    if (not isinstance(banks, Mapping) or set(banks) != set(NEURAL_ARMS)
+            or any(not isinstance(report.get(k), Mapping) or report[k].keys() != banks.keys()
+                   for k in hashes)):
+        return False
+    counts = dict(sft_rows=8192, pref_pairs=128, teacher_actions=8448, syntax_accepted=8448,
+                  teacher_rejected=0, teacher_exclusions=0, teacher_truncations=0, truncations=0,
+                  prompt_overflows=0, prefix_conflicts=0)
+    for arm, bank in banks.items():
+        if (not isinstance(bank, Mapping) or bank.get("repair_mode") != report["repair_mode"]
+                or bank.get("protocol") != PROTOCOL
+                or bank.get("renderer_version") != RENDERER_VERSION
+                or type(bank.get("max_prompt_tokens")) is not int
+                or not 0 < bank["max_prompt_tokens"] <= MAX_PROMPT_TOKENS
+                or any(type(bank.get(k)) is not int or bank[k] != n for k, n in counts.items())
+                or bank.get("illegal_actions", 0) != 0 or "error" in bank):
+            return False
+        for key in hashes:
+            digest = bank.get(key)
+            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest)
+                    or report[key][arm] != digest):
+                return False
+    return True
+
+
+def validate_b0_report(report, *, allow_synthetic=False) -> bool:
+    """Validate a completed B0 report. Synthetic fixtures must meet the same evidence checks."""
+    if (not isinstance(report, Mapping) or "error" in report or report.get("B0_CANARY_PASS") is not True
+            or (report.get("synthetic", False) and not allow_synthetic)
+            or report.get("protocol") != PROTOCOL or report.get("renderer_version") != RENDERER_VERSION
+            or report.get("repair_mode") not in REPAIR_MODES
+            or report.get("qualification_profile") not in ("full_16u", "scaled_8u")
+            or report.get("model_digests") != LOCKED_G0_DIGESTS or report.get("digests") != LOCKED_G0_DIGESTS):
+        return False
+    checks = report.get("checks")
+    exempt = ("rloo_throughput", "eval_throughput") if report["qualification_profile"] == "scaled_8u" else ()
+    if (not isinstance(checks, Mapping) or not B0_REQUIRED_CHECKS.issubset(checks)
+            or any(type(v) is not bool or (not v and k not in exempt) for k, v in checks.items())):
+        return False
+    peak, peaks = report.get("nvml_peak_gib"), report.get("nvml_peak_gib_by_rank")
+    uuids = report.get("gpu_uuids")
+    if (type(report.get("world_size")) is not int or report["world_size"] != 4
+            or report.get("precision") not in ("torch.float16", "fp16")
+            or not _positive_finite(peak) or peak > 9.50
+            or not isinstance(peaks, (list, tuple)) or len(peaks) != 4
+            or any(not _positive_finite(p) or p > peak for p in peaks)
+            or not isinstance(uuids, (list, tuple)) or len(uuids) != 4
+            or len({u.strip() for u in uuids if isinstance(u, str) and u.strip()}) != 4):
+        return False
+    counters = ("sibling_leaks", "budget_version_mismatches", "rollout_prompt_overflows")
+    if (type(report.get("max_new_tokens")) is not int or not 1 <= report["max_new_tokens"] <= MAX_GEN_TOKENS
+            or any(type(report.get(k)) is not int or report[k] != 0 for k in counters)
+            or any(report.get(k, 0) != 0 for k in ("prompt_overflows", "teacher_rejected", "teacher_truncations"))
+            or not _replay_ok(report) or report.get("replay_tolerance") != REPLAY_MAX_TOLERANCE
+            or report.get("replay_p95_tolerance") != REPLAY_P95_TOLERANCE):
+        return False
+    return _b0_budget_ok(report) and _b0_banks_ok(report)
+
+
+def b0_qualification_profile(report) -> str:
+    """Return only the profile certified by a complete, independently validated report."""
+    return report["qualification_profile"] if validate_b0_report(report) else "failed"
+
+
+def _check_mode(repair_mode):
+    if repair_mode not in REPAIR_MODES:
+        raise ValueError(f"Invalid repair_mode {repair_mode!r}")
+    return repair_mode
+
+
 def _require_train(world):
-    if world.split is not Split.TRAIN:
-        raise SplitCustodyError("Offline supervision is restricted to TRAIN")
+    # Block 8 shares the TRAIN enum but is held out for diagnostics.
+    if world.split is not Split.TRAIN or world.world_id not in _train_coverage(TRAIN_BLOCKS)[0]:
+        raise SplitCustodyError("Offline supervision is restricted to canonical TRAIN blocks 0..7")
+
+
+def _train_population(blocks):
+    worlds = generate_worlds(Split.TRAIN, 64 * blocks)
+    if any(w.split is not Split.TRAIN for w in worlds):
+        raise SplitCustodyError("Expected TRAIN worlds")
+    return worlds
 
 
 def train_worlds(train_blocks=TRAIN_BLOCKS):
     if type(train_blocks) is not int or not 1 <= train_blocks <= TRAIN_BLOCKS:
         raise ValueError("Expected between one and eight TRAIN blocks")
-    worlds = generate_worlds(Split.TRAIN, 64 * train_blocks)
-    for world in worlds:
-        _require_train(world)
-    return worlds
+    return _train_population(train_blocks)
 
 
 def _world_ids_sha256(ids):
@@ -51,15 +213,17 @@ def _world_ids_sha256(ids):
 
 @lru_cache(maxsize=TRAIN_BLOCKS)
 def _train_coverage(blocks):
-    worlds = train_worlds(blocks)
+    worlds = _train_population(blocks)
     return frozenset(w.world_id for w in worlds), len({w.cluster_id for w in worlds})
 
 
 def train_diag_worlds():
-    worlds = generate_worlds(Split.TRAIN, 64 * (TRAIN_DIAG_BLOCK + 1))[-64:]
-    for world in worlds:
-        _require_train(world)
-    return worlds
+    return _train_population(TRAIN_DIAG_BLOCK + 1)[-64:]
+
+
+def train_diag_screen_worlds():
+    worlds = train_diag_worlds()
+    return tuple(worlds[i] for i in FROZEN_TRAIN_DIAG_SCREEN_INDICES)
 
 
 def _wire(*args):
@@ -85,16 +249,18 @@ _SUBMIT = _Decision(_wire("S"), "terminal")
 class ArmTeacher:
     """Stateless policy. A new decision receives only native memory and public inputs."""
 
-    def __init__(self, arm):
+    def __init__(self, arm, repair_mode: str = "affine"):
         if arm not in NEURAL_ARMS:
             raise ValueError(f"Unknown neural arm {arm}")
         self.arm = arm
+        self.repair_mode = _check_mode(repair_mode)
 
     def _decision_and_view(self, session, *, memory_override=None):
         if session.arm != self.arm:
             raise ValueError("Teacher and memory arm differ")
         view = visible_memory(session, memory_override=memory_override)
-        decision = _Policy(session.ep, view, session.reply.spendable, view.receipts, self.arm).decide()
+        decision = _Policy(session.ep, view, session.reply.spendable, view.receipts,
+                           self.arm, self.repair_mode).decide()
         return decision, view
 
     def decide(self, session):
@@ -107,19 +273,31 @@ class ArmTeacher:
 class _Policy:
     """Recompute the next decision from visible evidence, including partially traced paths."""
 
-    def __init__(self, ep, memory, spendable, receipts, arm):
+    def __init__(self, ep, memory, spendable, receipts, arm, repair_mode):
         self.ep, self.m, self.free = ep, memory, spendable
         self.receipts, self.arm = receipts, arm
+        self.repair_mode = repair_mode
         self.indexed = arm in ("graph_cache", "hegel_o2o")
         self.x = ep.query
         self.nodes = {n.node_id: n for n in ep.nodes}
-        self.probes = {(p.node_id, p.query): i for i, p in enumerate(ep.probes) if not p.aggregate}
-        self.sensors = sorted(k for k, q in self.probes if q == self.x)
+        self.sensors = sorted(p.node_id for p in ep.probes if not p.aggregate and p.query == self.x)
         self.demand = sorted(ep.obligations, key=lambda o: -o.weight)
         self.twin = len(self.sensors) == 2 and len(self.demand) == 2
 
     def _observe(self, key, q, category="evidence", prefix=""):
-        return _Decision(_wire("O", self.probes[key, q]), category, prefix=prefix)
+        return _Decision(_wire("O", _id(key), str(q)), category, prefix=prefix)
+
+    def _lift(self, k, y, b, x, *, origin=None):
+        """Interpolate from the public points (0, b), (x, y) or (ell, z), (2*ell, y)."""
+        if self.repair_mode == "ast":
+            slope = ["/", ["-", str(y), str(b)], str(x)]
+            if origin is None:
+                expr = ["+", ["*", slope, "x"], str(b)]
+            else:
+                expr = ["+", str(b), ["*", slope, ["-", "x", str(origin)]]]
+            return _wire("L", _id(k), expr)
+        a = (y - b) / x
+        return _wire("L", _id(k), str(a), str(b - a * (origin or 0)))
 
     def _clamped(self):
         k = self.demand[0].node_id
@@ -138,8 +316,7 @@ class _Policy:
         y = self.m.observations.get((k, release.query))
         if y is None:
             return self._observe(k, release.query)
-        a = (y - r) / (release.query - ell)
-        return _Decision(_wire("L", _id(k), str(a), str(r - a * ell)), "first_repair",
+        return _Decision(self._lift(k, y, r, release.query - ell, origin=ell), "first_repair",
                          prefix="first_repair")
 
     def _trace(self, roots):
@@ -201,8 +378,9 @@ class _Policy:
             if not paths:
                 return _SUBMIT
             k = paths.most_common(1)[0][0]
-            return _Decision(_wire("P", _id(k), str(self.nodes[k].scale * self.x
-                                                    + self.nodes[k].offset)), "commissioning")
+            if (k, self.x) not in self.m.evaluations:
+                return _Decision(_wire("E", _id(k)), "commissioning")
+            return _Decision(_wire("P", _id(k), str(self.m.evaluations[k, self.x])), "commissioning")
         missing, _ = self._trace(targets)
         if missing:
             return self._inspect(missing) or _SUBMIT
@@ -278,21 +456,24 @@ class _Policy:
                                  "or_rebind", _wire("A"), "or_preservation")
         return None
 
-    def _repair(self, k, y, installed, prediction, *, slope=None):
+    def _repair(self, k, y, installed, *, receipt=None):
         b = self.nodes[k].offset
-        if slope is None:
-            slope = (y - b) / self.x
-        lift = _wire("L", _id(k), str(slope), str(b))
+        q, value = receipt or (self.x, y)
+        lift = self._lift(k, value, b, q)
         patch = _wire("P", _id(k), str(y))
         if installed:
             witness = next((p for p in self.ep.probes if p.node_id == k and p.query != self.x), None)
             if witness:
-                z = self.m.observations.get((k, witness.query))
-                if z is None and self.free >= witness.cost + _PATCH:
+                point = k, witness.query
+                observe_cost = 0 if point in self.m.observations else witness.cost
+                if point not in self.m.evaluations and self.free >= PROBE + observe_cost + _PATCH:
+                    return _Decision(_wire("E", _id(k), str(witness.query)), "second_shock",
+                                     prefix="second_shock")
+                if (point in self.m.evaluations and point not in self.m.observations
+                        and self.free >= witness.cost + _PATCH):
                     return self._observe(k, witness.query, "second_shock", "second_shock")
-                if z is not None:
-                    expected = (prediction - b) * witness.query / self.x + b
-                    if z == expected:
+                if point in self.m.evaluations and point in self.m.observations:
+                    if self.m.evaluations[point] == self.m.observations[point] and self.free >= _PATCH:
                         return _Decision(patch, "second_shock", "localized", lift, "second_shock")
                     if self.free >= _LIFT:
                         return _Decision(lift, "second_shock", "global_reversal", patch, "second_shock")
@@ -331,7 +512,7 @@ class _Policy:
             if slope == node.scale:  # R1's commissioning marker predates the shift.
                 continue
             y = slope * self.x + node.offset
-            return self._repair(k, y, False, node.scale * self.x + node.offset, slope=slope)
+            return self._repair(k, y, False, receipt=(q, value))
         return None
 
     def decide(self):
@@ -377,7 +558,7 @@ class _Policy:
                     break
                 return self._observe(k, self.x, prefix="twins" if self.twin else "")
             if measured != prediction:
-                return self._preserve(k) or self._repair(k, measured, installed, prediction)
+                return self._preserve(k) or self._repair(k, measured, installed)
         return _Decision(_wire("S"), "terminal", prefix="stopping")
 
 
@@ -396,6 +577,10 @@ class NeuralExample:
     syntax_valid: bool = True
     exec_valid: bool = True
     truncated: bool = False
+    bank: str = ""
+    corruption: str = ""
+    corrupted_text: str = ""
+    prefix_length: int = 0
 
 
 def verify_prefix_consistency(examples, *, tokenizer=None):
@@ -467,15 +652,23 @@ def _rejected_return(session, teacher, command):
     return sum(score.task_b for score in branch.world_scores[t:])
 
 
-def collect_teacher_examples(arm, *, train_blocks=TRAIN_BLOCKS, tokenizer=None):
-    worlds = train_worlds(train_blocks)
-    teacher, rows = ArmTeacher(arm), []
+def collect_teacher_examples(arm, *, train_blocks=TRAIN_BLOCKS, tokenizer=None,
+                             repair_mode: str = "affine"):
+    return _collect(ArmTeacher(arm, repair_mode), train_worlds(train_blocks), tokenizer)
+
+
+def _collect(teacher, worlds, tokenizer, corruptions=None):
+    arm, rows = teacher.arm, []
     total_a = total_b = F()
     episodes = calls = turns = 0
     for world in worlds:
+        _require_train(world)
         session = G2aNeuralSession(world, arm, tokenizer)
         counterfactuals = {}
         for d, view in _steps(session, teacher):
+            if corruptions is not None:
+                for kind, text in _corruptions(session, view, d):
+                    corruptions[kind].append((len(rows), text))
             alt = _alternate_prompt(session, teacher, d, view)
             if d.preference:
                 counterfactuals[len(rows)] = _rejected_return(session, teacher, d.rejected)
@@ -498,7 +691,8 @@ def collect_teacher_examples(arm, *, train_blocks=TRAIN_BLOCKS, tokenizer=None):
             total_a += score.task_a
             total_b += score.task_b
     audit = verify_prefix_consistency(rows, tokenizer=tokenizer)
-    audit.update(worlds=len(worlds), clusters=len({w.cluster_id for w in worlds}),
+    audit.update(repair_mode=teacher.repair_mode, worlds=len(worlds),
+                 clusters=len({w.cluster_id for w in worlds}),
                  world_ids_sha256=_world_ids_sha256(w.world_id for w in worlds),
                  episodes=episodes, task_a=float(total_a / len(worlds)),
                  task_b=float(total_b / len(worlds)), max_decisions=turns,
@@ -537,27 +731,113 @@ class RlooPrefix:
         return session
 
 
-def build_rloo_prefix_bank(arm, *, train_blocks=TRAIN_BLOCKS, seed=0, tokenizer=None):
+RLOO_PREFIX_FAMILIES = ("commissioning", "twins", "first_repair", "or_preservation",
+                        "second_shock", "d3_or_stopping")
+
+
+def _prefix_key(seed, family, world_id):
+    return sha256(_wire(seed, family, world_id).encode()).digest()
+
+
+def build_rloo_prefix_bank(arm, *, train_blocks=TRAIN_BLOCKS, seed=0, tokenizer=None,
+                           repair_mode: str = "affine"):
     """Sample one state per represented critical category per TRAIN world."""
-    teacher, rng, bank = ArmTeacher(arm), Random(seed), []
+    teacher, bank = ArmTeacher(arm, repair_mode), []
     for world in train_worlds(train_blocks):
+        _require_train(world)
         session = G2aNeuralSession(world, arm, tokenizer)
-        commands, selected, counts = [], {}, Counter()
+        commands, selected, counts, rngs = [], {}, Counter(), {}
         for d, view in _steps(session, teacher):
-            if d.prefix:
-                counts[d.prefix] += 1
-                if rng.randrange(counts[d.prefix]) == 0:
-                    selected[d.prefix] = RlooPrefix(
-                        arm, d.prefix, world, session.ep.t, view.prompt_text,
+            families = []
+            if session.ep.t == 0:
+                families.append("commissioning")
+            if d.prefix and d.prefix != "stopping":
+                families.append(d.prefix)
+            if session.ep.clamp is not None or d.text in (_SUBMIT.text, _wire("A")):
+                families.append("d3_or_stopping")
+            for family in families:
+                if family not in rngs:
+                    rngs[family] = Random(_prefix_key(seed, family, world.world_id))
+                counts[family] += 1
+                if rngs[family].randrange(counts[family]) == 0:
+                    selected[family] = RlooPrefix(
+                        arm, family, world, session.ep.t, view.prompt_text,
                         tuple(a for a, _ in session.journal), tuple(commands), tokenizer)
             commands.append(d.text)
         bank.extend(selected.values())
-    rng.shuffle(bank)
     return tuple(bank)
 
 
-SFT_QUOTAS = dict(commissioning=448, evidence=320, first_repair=320,
-                  second_shock=384, or_preservation=288, terminal=288)
+def stratified_rloo_world_schedule(worlds, updates, seed=0):
+    """Choose whole TRAIN worlds before any arm runs. Pair by parent, never by adjacency."""
+    from .benchmark import CONTROL, D3, LIFT as AMORTIZED, OR, TWINS, _or_assignment, _second_shock
+
+    if type(updates) is not int or updates not in (8, 16):
+        raise ValueError("Expected 8 or 16 RLOO updates")
+    rng, pools, parents = Random(seed), defaultdict(list), defaultdict(list)
+    for w in worlds:
+        _require_train(w)
+        if w.motif in (TWINS, D3):
+            parents[w.cluster_id].append(w)
+        elif w.motif == OR:
+            pools[_or_assignment(w)].append(w)
+        elif w.motif == AMORTIZED and w.anti_transfer:
+            pools[_second_shock(w)].append(w)
+        else:
+            pools[w.motif].append(w)
+    for pair in parents.values():
+        if len(pair) == 2 and pair[0].world_id != pair[1].world_id:
+            key = TWINS if pair[0].motif == TWINS else pair[0].solvable
+            pools[key].append(pair)
+
+    full = updates == 16
+    result = rng.sample(pools["reconvergent_shift"], 2 if full else 1)
+    assignments = rng.sample(("rebind_1", "rebind_0", "keep_0"), 3 if full else 2)
+    for key in (*assignments, "localized", "global", CONTROL):
+        result.extend(rng.sample(pools[key], 1))
+    result.extend(rng.sample(pools[AMORTIZED], 2 if full else 0))
+    for key in (TWINS, True, False) if full else (TWINS, rng.choice((True, False))):
+        pair, = rng.sample(pools[key], 1)
+        result.extend(pair if full else rng.sample(pair, 1))
+    rng.shuffle(result)
+    return tuple(result)
+
+
+def _shared_first_repair(prefix):
+    # R1 can spend its repair allowance tracing these two motifs. All other
+    # first-repair parents are shared. Stop at the first eligible decision,
+    # before its lift representation can affect any later decisions.
+    if prefix.arm == "r1_tool" or prefix.world.motif not in ("or_preservation", "reconvergent_shift"):
+        return True
+    session = G2aNeuralSession(prefix.world, "r1_tool", prefix.tokenizer)
+    return any(d.prefix == "first_repair" for d, _ in _steps(session, ArmTeacher("r1_tool")))
+
+
+def stratified_rloo_prefix_schedule(prefixes, total_groups, seed=0):
+    """Interleave canonical family rounds, ranking common parents independently of arm."""
+    if type(total_groups) is not int or total_groups < 0:
+        raise ValueError("Expected a nonnegative RLOO group count")
+    pools = defaultdict(dict)
+    for prefix in prefixes:
+        _require_train(prefix.world)
+        pools[prefix.category].setdefault(prefix.world.world_id, prefix)
+    families = RLOO_PREFIX_FAMILIES
+    if total_groups and set(pools) != set(families):
+        raise ValueError("Expected all six RLOO prefix families")
+    rounds, extra = divmod(total_groups, len(families))
+    result = [None] * total_groups
+    for i, family in enumerate(families):
+        count = rounds + (i < extra)
+        pool = sorted(pools[family].values(), key=lambda p: _prefix_key(seed, family, p.world.world_id))
+        if family == "first_repair":
+            pool = list(islice(filter(_shared_first_repair, pool), count))
+        result[i::len(families)] = _cycle(pool, count)
+    return tuple(result)
+
+
+SFT_QUOTAS = dict(A=3072, B=4096, C=1024)
+LATER_QUOTAS = dict(I=256, V=512, O=1024, E=400, L=512, P=128, R=128, S=1024, A=112)
+RECOVERY_QUOTAS = dict(budget=256, probe=256, node=128, rebind=128, write=128, redundant=128)
 PREF_QUOTAS = dict(localized=32, global_reversal=32, or_rebind=24,
                    twins=16, continuation=16, d3=8)
 
@@ -593,6 +873,10 @@ class G2aTrainingDatasets:
     provenance: dict
 
     @property
+    def repair_mode(self):
+        return self.provenance["repair_mode"]
+
+    @property
     def dataset_sha256(self):
         return _rows_sha256(self.sft_rows)
 
@@ -602,7 +886,8 @@ class G2aTrainingDatasets:
 
 
 def verify_dataset_provenance(dataset, *, arm, expected_train_blocks=TRAIN_BLOCKS,
-                              expected_sft_rows=2048, expected_pref_pairs=128,
+                              expected_sft_rows=8192, expected_pref_pairs=128,
+                              repair_mode=None, expected_repair_mode=None,
                               expected_tokenizer_sha256=None, expected_chat_template_sha256=None,
                               require_hf_tokenizer=False):
     """Bind a sampled bank to its generator population, renderer and ordered rows."""
@@ -614,7 +899,12 @@ def verify_dataset_provenance(dataset, *, arm, expected_train_blocks=TRAIN_BLOCK
     if type(expected_train_blocks) is not int or not 1 <= expected_train_blocks <= TRAIN_BLOCKS:
         raise ValueError("Invalid TRAIN dataset train_blocks")
     ids, clusters = _train_coverage(expected_train_blocks)
-    expected = dict(arm=arm, renderer_version=RENDERER_VERSION, train_blocks=expected_train_blocks,
+    if repair_mode is not None and expected_repair_mode not in (None, repair_mode):
+        raise ValueError("Conflicting repair_mode requirements")
+    if expected_repair_mode is None:
+        expected_repair_mode = "affine" if repair_mode is None else repair_mode
+    expected = dict(arm=arm, protocol=PROTOCOL, repair_mode=_check_mode(expected_repair_mode),
+                    renderer_version=RENDERER_VERSION, train_blocks=expected_train_blocks,
                     world_count=len(ids), cluster_count=clusters, world_ids_sha256=_world_ids_sha256(ids),
                     sft_rows=expected_sft_rows, pref_pairs=expected_pref_pairs)
     if expected_tokenizer_sha256 is not None:
@@ -624,6 +914,8 @@ def verify_dataset_provenance(dataset, *, arm, expected_train_blocks=TRAIN_BLOCK
     for k, value in expected.items():
         if type(p.get(k)) is not type(value) or p[k] != value:
             raise ValueError(f"TRAIN dataset provenance mismatch for {k}")
+    if dataset.audit.get("repair_mode") != p["repair_mode"]:
+        raise ValueError("TRAIN teacher audit disagrees with repair_mode")
     if (dataset.audit.get("worlds") != len(ids) or dataset.audit.get("clusters") != clusters
             or dataset.audit.get("world_ids_sha256") != p["world_ids_sha256"]):
         raise ValueError("TRAIN generator coverage disagrees with teacher audit")
@@ -646,6 +938,19 @@ def verify_dataset_provenance(dataset, *, arm, expected_train_blocks=TRAIN_BLOCK
         raise ValueError("Dataset SHA-256 mismatch")
     if any(row.arm != arm or row.world_id not in ids for row in (*sft, *pairs)):
         raise ValueError("Dataset row arm or TRAIN world mismatch")
+    ast = expected_repair_mode == "ast"
+    for text in chain((r.action_text for r in sft), (x for r in pairs for x in (r.chosen, r.rejected))):
+        command = json.loads(text)
+        if command[0] == "L" and (len(command) != (3 if ast else 4) or isinstance(command[2], list) != ast):
+            raise ValueError("Lift representation disagrees with repair_mode")
+    sizes = _scaled(SFT_QUOTAS, len(sft))
+    expected_recovery = _scaled(RECOVERY_QUOTAS, sizes["C"])
+    if (Counter(r.bank for r in sft) != Counter(sizes)
+            or Counter(r.corruption for r in sft if r.bank == "C") != Counter(expected_recovery)):
+        raise ValueError("Incorrect SFT bank or recovery quotas")
+    if any((r.bank == "A" and r.t != 0) or (r.bank == "B" and r.t == 0)
+           or (r.bank == "C" and (not r.corrupted_text or r.corrupted_text == r.action_text)) for r in sft):
+        raise ValueError("Invalid commissioning, later episode or recovery example")
     expected_alt = round(len(sft) * fraction) if arm in ("hegel_o2o", "graph_cache") else 0
     if sum(row.is_alt_view for row in sft) != expected_alt:
         raise ValueError("Dataset alternate views disagree with alt_view_fraction")
@@ -655,17 +960,206 @@ def verify_dataset_provenance(dataset, *, arm, expected_train_blocks=TRAIN_BLOCK
     return p
 
 
-def _balanced_sample(examples, quotas, size, rng, *, preference=False):
-    """Use largest remainders for scaled runs, then cover scarce strata first."""
+def _scaled(quotas, size):
+    """Largest remainders with stable dictionary-order tie breaking."""
     total = sum(quotas.values())
     counts = {k: size * n // total for k, n in quotas.items()}
     order = sorted(quotas, key=lambda k: size * quotas[k] % total, reverse=True)
     for k in order[:size - sum(counts.values())]:
         counts[k] += 1
+    return counts
 
+
+def _verb(row):
+    return json.loads(row.action_text)[0]
+
+
+def _cycle(pool, n):
+    if not n:
+        return []
+    if not pool:
+        raise ValueError("Empty TRAIN stratum")
+    cycles, tail = divmod(n, len(pool))
+    return pool * cycles + pool[:tail]
+
+
+def _commissioning_bank(examples, size, rng):
+    rows = [r for r in examples if r.t == 0]
+    if size < len(rows):
+        # Preserve each kind of decision even when a CPU fixture cannot fit all worlds.
+        by_verb = defaultdict(list)
+        for row in rows:
+            by_verb[_verb(row)].append(row)
+        counts = _scaled({k: len(pool) for k, pool in by_verb.items()}, size)
+        rows = [r for k, pool in by_verb.items() for r in rng.sample(pool, counts[k])]
+    elif size > len(rows):
+        stops = defaultdict(list)
+        for _, group in groupby(rows, key=lambda r: r.world_id):
+            episode = list(group)
+            stop = episode[-1]
+            last = _verb(episode[-2]) if len(episode) > 1 else ""
+            free = int(re.search(r" free=([0-9]+)", stop.prompt_text)[1])
+            if not free:
+                stops["exhausted"].append(stop)
+            elif free <= 100 * PROBE:
+                stops["near"].append(stop)
+            if _verb(stop) == "A":
+                stops["abstain"].append(stop)
+            elif last in ("P", "V", "L"):
+                stops[last].append(stop)
+            else:
+                stops["frontier"].append(stop)
+        weights = {k: 2 if k in ("exhausted", "near") else 1 for k in stops}
+        for kind, n in _scaled(weights, size - len(rows)).items():
+            rng.shuffle(stops[kind])
+            rows.extend(_cycle(stops[kind], n))
+    return [replace(r, bank="A") for r in rows]
+
+
+def _later_bank(examples, size, rng):
+    """Select whole transition spans within paid episodes before filling verb quotas."""
+    if not size:
+        return []
+    pools, spans = defaultdict(list), defaultdict(list)
+    # Longest critical suffixes first. Shorter overlapping suffixes are fallback
+    # candidates only, e.g. an O-L-S must not consume the tail of a paid comparison.
+    patterns = ("EOEO[PL]S", "VOA", "VRR[PL]?S", "EOS", "O[PL]S", "[PL]S", "OS")
+    for (_, t), group in groupby(examples, key=lambda r: (r.world_id, r.t)):
+        if not t:
+            continue
+        episode = list(group)
+        verbs = "".join(map(_verb, episode))
+        for verb, row in zip(verbs, episode):
+            pools[verb].append(row)
+        for pattern in patterns:
+            match = re.search(pattern + "$", verbs)
+            if match:
+                spans[pattern].append((match[0], episode[match.start():]))
+
+    need = _scaled(LATER_QUOTAS, size)
+    if examples[0].arm in ("hegel_o2o", "graph_cache"):
+        # Indexed recall can eliminate later I completely. Transfer the shortfall
+        # to native observations and exhaust distinct O prompts before cycling.
+        for verb in "IV":
+            transfer = max(0, need[verb] - len(pools[verb]))
+            need[verb] -= transfer
+            need["O"] += transfer
+
+    selected, used = [], set()
+    for pattern in patterns:
+        pool = spans[pattern]
+        rng.shuffle(pool)
+        for verbs, span in pool:
+            if used.isdisjoint(span) and all(need[v] >= n for v, n in Counter(verbs).items()):
+                selected.extend(span)
+                used.update(span)
+                for v in verbs:
+                    need[v] -= 1
+
+    for v, n in need.items():
+        pool = pools[v]
+        rng.shuffle(pool)
+        # Preserve both worlds of paired D3 trajectories above, but prefer
+        # distinct prompts to duplicates for every residual slot.
+        seen = {r.prompt_text for r in selected}
+        fresh, duplicate = [], []
+        for row in pool:
+            if row not in used:
+                (duplicate if row.prompt_text in seen else fresh).append(row)
+                seen.add(row.prompt_text)
+        selected.extend((fresh + duplicate)[:n])
+        selected.extend(_cycle(pool, max(0, n - len(fresh) - len(duplicate))))
+    return [replace(r, bank="B") for r in selected]
+
+
+def _corruptions(session, view, decision):
+    """Public, deterministic single-call mistakes, indexed before any branch is cloned."""
+    ep, reply = session.ep, session.reply
+    probe = ep.probes[0]
+    yield "probe", _wire("O", _id(probe.node_id), str(max(p.query for p in ep.probes) + 1))
+    ids = {_id(n.node_id) for n in ep.nodes}
+    missing = next((i for i in range(99, -1, -1) if i not in ids), None)
+    if missing is not None:
+        yield "node", _wire("I", missing)
+    if reply.remaining < _LIFT + ABSTAIN:
+        yield "budget", _wire("L", _id(probe.node_id), "0")
+    if ep.t and ep.clamp is None and reply.spendable >= REBIND:
+        yield "rebind", _wire("R", _id(ep.obligations[0].node_id), 99)
+    if ep.clamp is None and reply.spendable >= _PATCH:
+        for (key, q), y in view.observations.items():
+            if q == ep.query:
+                yield "write", _wire("P", _id(key), str(y + 1))
+                break
+    # Repeat an inspection already in E, leaving room for the complete submit macro.
+    if (decision.text == _SUBMIT.text and session.memory.inspected and reply.spendable >= INSPECT
+            and session.primitive_calls + 1 + len(ep.obligations) + 1 <= MAX_PRIMITIVE_CALLS
+            and session.model_decisions + 2 <= MAX_MODEL_DECISIONS):
+        yield "redundant", _wire("I", _id(next(iter(session.memory.inspected))))
+
+
+def _recovery_bank(teacher, worlds, examples, candidates, size, rng, tokenizer):
+    """Replay a native prefix, then fork one rejected call or paid re-inspection."""
+    if not size:
+        return []
+    selected = defaultdict(list)
+    for kind, count in _scaled(RECOVERY_QUOTAS, size).items():
+        pool = candidates[kind]
+        rng.shuffle(pool)
+        for i, text in _cycle(pool, count):
+            selected[i].append((kind, text))
+
+    mask = _G2aSyntaxMask(tokenizer)
+    rows = []
+    by_id = {w.world_id: w for w in worlds}
+    for wid, group in groupby(enumerate(examples), key=lambda item: item[1].world_id):
+        trajectory = list(group)
+        last = max((j for j, (i, _) in enumerate(trajectory) if i in selected), default=-1)
+        if last < 0:
+            continue
+        session = G2aNeuralSession(by_id[wid], teacher.arm, tokenizer)
+        for j, (i, clean) in enumerate(trajectory[:last + 1]):
+            if session.ep is None:
+                session.open_episode()
+            if session.ep.t != clean.t or render_prompt(session) != clean.prompt_text:
+                raise ValueError("Clean recovery prefix diverged on replay")
+            for kind, text in selected.get(i, ()):
+                branch = session.clone()
+                result = branch.apply_command(text)
+                if result.truncated or branch.ep is None:
+                    raise ValueError(f"Expected open episode after {kind} corruption")
+                redundant = kind == "redundant"
+                if redundant:
+                    if (not mask.accepts(text) or not result.exec_valid or branch.had_rejection
+                            or session.reply.remaining - branch.reply.remaining != INSPECT
+                            or branch.memory.inspected != session.memory.inspected):
+                        raise ValueError("Expected a paid re-inspection of a known dependency")
+                elif result.exec_valid or not branch.had_rejection or _rejection_code(result.error) != kind:
+                    raise ValueError(f"Unexpected {kind} rejection: {result.error}")
+                decision, view = teacher._decision_and_view(branch)
+                alt = _alternate_prompt(branch, teacher, decision, view)
+                if view.prompt_text == clean.prompt_text or decision.text == text:
+                    raise ValueError("Recovery must change the prompt and exclude the corrupted call")
+                outcome = branch.apply_command(decision.text)
+                if not outcome.syntax_valid or not outcome.exec_valid or outcome.truncated:
+                    raise ValueError(f"Invalid recovery {decision.text}: {outcome}")
+                while len(branch.world_scores) < H:
+                    branch.run_episode(teacher)
+                if branch.illegal_actions != (0 if redundant else 1) or branch.truncations:
+                    raise ValueError(f"Invalid continuation after {kind} at {wid} t={clean.t}")
+                rows.append(NeuralExample(teacher.arm, view.prompt_text, decision.text, "recovery",
+                                          wid, clean.t, alt_prompt_text=alt, bank="C",
+                                          corruption=kind, corrupted_text=text, prefix_length=j))
+            step = session.apply_command(clean.action_text)
+            if not step.exec_valid or step.truncated:
+                raise ValueError("Invalid clean recovery prefix")
+    return rows
+
+
+def _sample_preferences(examples, size, rng):
+    counts = _scaled(PREF_QUOTAS, size)
     pools = defaultdict(list)
     for row in examples:
-        k = row.preference_category if preference else row.category
+        k = row.preference_category
         if counts.get(k):
             pools[k].append(row)
 
@@ -686,17 +1180,16 @@ def _balanced_sample(examples, quotas, size, rng, *, preference=False):
             ranked.append((rank[row.world_id], row))
             rank[row.world_id] += 1
         ordered = [r for _, r in sorted(ranked, key=lambda item: item[0])]
-        cycles, tail = divmod(counts[k], len(ordered))
-        picked = ordered * cycles + ordered[:tail]
+        picked = _cycle(ordered, counts[k])
         coverage.update(r.world_id for r in picked)
         selected.extend(picked)
     rng.shuffle(selected)
     return selected
 
 
-def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=2048,
+def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=8192,
                                 pref_pairs=128, alt_view_fraction=0.10, seed=0,
-                                tokenizer=None) -> G2aTrainingDatasets:
+                                tokenizer=None, repair_mode: str = "affine") -> G2aTrainingDatasets:
     """Sample only after certifying the full native TRAIN demonstrations."""
     if any(type(n) is not int or n < 0 for n in (sft_rows, pref_pairs)):
         raise ValueError("Dataset sizes must be nonnegative integers")
@@ -704,34 +1197,47 @@ def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=2048
         raise ValueError("Expected an integer seed")
     if not 0 <= alt_view_fraction <= 1:
         raise ValueError("Invalid alternate view fraction")
-    examples, audit = collect_teacher_examples(arm, train_blocks=train_blocks, tokenizer=tokenizer)
     rng = Random(seed)
-    rows = _balanced_sample(examples, SFT_QUOTAS, sft_rows, rng)
+    sizes = _scaled(SFT_QUOTAS, sft_rows)
+    teacher = ArmTeacher(arm, repair_mode)
+    worlds, corruptions = train_worlds(train_blocks), defaultdict(list)
+    examples, audit = _collect(teacher, worlds, tokenizer, corruptions if sizes["C"] else None)
+    rows = _commissioning_bank(examples, sizes["A"], rng)
+    rows.extend(_later_bank(examples, sizes["B"], rng))
+    rows.extend(_recovery_bank(teacher, worlds, examples, corruptions, sizes["C"], rng, tokenizer))
+    rng.shuffle(rows)
     alternate = set()
     if arm in ("hegel_o2o", "graph_cache"):
         eligible = [i for i, row in enumerate(rows) if row.alt_prompt_text]
         target = round(sft_rows * alt_view_fraction)
         if len(eligible) < target:
-            # High exposure settings can exhaust the compatible rows of the
-            # first sample. Preserve quotas by resampling from verified views.
-            rows = _balanced_sample((r for r in examples if r.alt_prompt_text), SFT_QUOTAS, sft_rows, rng)
-            eligible = range(len(rows))
+            raise ValueError("Insufficient equivalent alternate views for requested alt_view_fraction")
         alternate = set(rng.sample(eligible, target))
+    else:
+        alt_view_fraction = 0.0
     sft = tuple(replace(row, is_alt_view=i in alternate,
                         prompt_text=row.alt_prompt_text if i in alternate else row.prompt_text,
                         alt_prompt_text="", preference_category="", rejected_text="")
                 for i, row in enumerate(rows))
-    verify_prefix_consistency(sft, tokenizer=tokenizer)
+    sample = verify_prefix_consistency(sft, tokenizer=tokenizer)
+    audit.update(sft=sample, bank_counts=dict(Counter(r.bank for r in sft)),
+                 bank_verbs={b: dict(Counter(_verb(r) for r in sft if r.bank == b)) for b in sizes},
+                 recovery_counts=dict(Counter(r.corruption for r in sft if r.bank == "C")))
 
     mask = _G2aSyntaxMask(tokenizer)
     pairs = []
-    for row in _balanced_sample(examples, PREF_QUOTAS, pref_pairs, rng, preference=True):
+    for row in _sample_preferences(examples, pref_pairs, rng):
         chosen, rejected = row.action_text, row.rejected_text
         if chosen == rejected or not mask.accepts(chosen) or not mask.accepts(rejected):
             raise ValueError(f"Invalid preference for {row.world_id} t={row.t}: {chosen}, {rejected}")
         pairs.append(PreferencePair(arm, row.prompt_text, chosen, rejected,
                                     row.preference_category, row.world_id, row.t))
-    provenance = dict(arm=arm, renderer_version=RENDERER_VERSION, train_blocks=train_blocks,
+    audit["unique_preference_pairs"] = len({(p.prompt_text, p.chosen, p.rejected) for p in pairs})
+    if (train_blocks == TRAIN_BLOCKS and pref_pairs <= sum(PREF_QUOTAS.values())
+            and audit["unique_preference_pairs"] != pref_pairs):
+        raise ValueError("Duplicate Design-B preference pairs")
+    provenance = dict(arm=arm, protocol=PROTOCOL, repair_mode=repair_mode,
+                      renderer_version=RENDERER_VERSION, train_blocks=train_blocks,
                       world_count=audit["worlds"], cluster_count=audit["clusters"],
                       world_ids_sha256=audit["world_ids_sha256"], sft_rows=sft_rows,
                       pref_pairs=pref_pairs, alt_view_fraction=alt_view_fraction, seed=seed,
@@ -740,13 +1246,16 @@ def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=2048
     return G2aTrainingDatasets(arm, sft, tuple(pairs), audit, provenance)
 
 
-def save_g2a_dataset(dataset: G2aTrainingDatasets, path: str | Path) -> None:
+def save_g2a_dataset(dataset: G2aTrainingDatasets, path: str | Path, *, repair_mode=None) -> None:
     """Write one manifest line, followed by the ordered SFT and Design-B rows."""
+    mode = _check_mode(dataset.repair_mode if repair_mode is None else repair_mode)
+    if mode != dataset.repair_mode or dataset.audit.get("repair_mode") != mode:
+        raise ValueError("Dataset repair_mode mismatch")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     provenance = dict(dataset.provenance, dataset_sha256=dataset.dataset_sha256,
                       preference_sha256=dataset.preference_sha256)
-    header = dict(protocol="g2a_v1", split=Split.TRAIN.value, arm=dataset.arm,
+    header = dict(protocol=PROTOCOL, repair_mode=mode, split=Split.TRAIN.value, arm=dataset.arm,
                   sft_rows=len(dataset.sft_rows), pref_pairs=len(dataset.preference_pairs),
                   dataset_sha256=provenance["dataset_sha256"],
                   preference_sha256=provenance["preference_sha256"],
@@ -758,15 +1267,18 @@ def save_g2a_dataset(dataset: G2aTrainingDatasets, path: str | Path) -> None:
             stream.writelines(_json_line(vars(row)) for row in rows)
 
 
-def load_g2a_dataset(path: str | Path) -> G2aTrainingDatasets:
+def load_g2a_dataset(path: str | Path, *, repair_mode=None) -> G2aTrainingDatasets:
     """Validate the provenance stamp, generator coverage and both ordered row digests."""
     with Path(path).open(encoding="utf-8") as stream:
         header = json.loads(stream.readline())
-        if (not isinstance(header, dict) or header.get("protocol") != "g2a_v1"
+        if (not isinstance(header, dict) or header.get("protocol") != PROTOCOL
                 or header.get("split") != Split.TRAIN.value or header.get("arm") not in NEURAL_ARMS
                 or not isinstance(header.get("audit"), dict)
                 or any(type(header.get(k)) is not int or header[k] < 0 for k in ("sft_rows", "pref_pairs"))):
-            raise ValueError("Expected a g2a_v1 TRAIN dataset")
+            raise ValueError(f"Expected a {PROTOCOL} TRAIN dataset")
+        mode = _check_mode(header.get("repair_mode"))
+        if repair_mode is not None and mode != repair_mode:
+            raise ValueError("Dataset repair_mode mismatch")
         p = header.get("provenance")
         if (not isinstance(p, dict)
                 or header.get("provenance_sha256") != sha256(_json_line(p).encode()).hexdigest()):
@@ -778,6 +1290,35 @@ def load_g2a_dataset(path: str | Path) -> G2aTrainingDatasets:
         if stream.readline():
             raise ValueError("Unexpected dataset rows")
     dataset = G2aTrainingDatasets(header["arm"], sft, pairs, header["audit"], p)
-    verify_dataset_provenance(dataset, arm=dataset.arm, expected_train_blocks=p.get("train_blocks"),
+    verify_dataset_provenance(dataset, arm=dataset.arm, repair_mode=mode,
+                              expected_train_blocks=p.get("train_blocks"),
                               expected_sft_rows=header["sft_rows"], expected_pref_pairs=header["pref_pairs"])
     return dataset
+
+
+def main(argv=None):
+    """Build a standalone TRAIN bank without importing the GPU training runner."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arm", choices=NEURAL_ARMS, required=True)
+    parser.add_argument("--repair-mode", choices=REPAIR_MODES, default="affine")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tokenizer", type=Path, help="Local HF tokenizer directory (default: CPU byte count)")
+    parser.add_argument("--train-blocks", type=int, default=TRAIN_BLOCKS)
+    parser.add_argument("--sft-rows", type=int, default=sum(SFT_QUOTAS.values()))
+    parser.add_argument("--pref-pairs", type=int, default=sum(PREF_QUOTAS.values()))
+    parser.add_argument("--alt-view-fraction", type=float, default=0.10)
+    parser.add_argument("--seed", type=int, default=0)
+    options = vars(parser.parse_args(argv))
+    path = options.pop("output")
+    if options["tokenizer"] is not None:
+        from transformers import AutoTokenizer
+
+        options["tokenizer"] = AutoTokenizer.from_pretrained(options["tokenizer"], local_files_only=True)
+    dataset = build_g2a_training_datasets(**options)
+    save_g2a_dataset(dataset, path)
+
+
+if __name__ == "__main__":
+    main()
