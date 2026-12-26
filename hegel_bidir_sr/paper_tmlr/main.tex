@@ -1,0 +1,340 @@
+\documentclass[10pt]{article}
+\usepackage{tmlr}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{xcolor}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\cU}{\mathcal{U}}
+\newcommand{\cB}{\mathcal{B}}
+\newcommand{\cL}{\mathcal{L}}
+\newcommand{\cI}{\mathcal{I}}
+\newcommand{\cT}{\mathcal{T}}
+\newcommand{\cA}{\mathcal{A}}
+\newcommand{\cC}{\mathcal{C}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prb}{\mathbb{P}}
+\newcommand{\pending}[1]{\textcolor{red!70!black}{[\textbf{DATA NEEDED:} #1]}}
+
+\title{When Can Failure Information Prevent Generation Cost?\\
+Access Boundaries, Coupling Separation, and Finite-Precision Realizability}
+
+\author{\name Anonymous Authors \\
+\addr Anonymous Affiliation}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Systems that reuse verifier failures or correlate parallel decoding trajectories aim to prevent wasted generation before paying full evaluation cost. Yet across repeated empirical tests, such mechanisms frequently tie or lose to ordinary matched-access filters and simple randomized baselines. We analyze when failure information and coupled sampling can genuinely reduce cost by separating three orthogonal boundaries: \emph{information access and release timing}, \emph{admissible coupling classes}, and \emph{finite-precision realizability}. First, under binary pass@$2$ rewards, we distinguish unrestricted whole-path couplings ($\cU$), bicausal online couplings ($\cB$), and shared prefix-order shifted arithmetic lattices ($\cL$). Building on the discrete-time bicausal dynamic programming recursion, we prove a sharp two-step separation of $3 - 2\sqrt{2} \approx 17.157$ percentage points (pp) between $\cU$ and $\cB$, establish an improved depth-$3$ lower bound of $(\sqrt{2}-1)/2 \approx 20.711$ pp with an asymptotic $25$ pp limit, and exhibit an exact three-branch witness where $\cU$ and $\cB$ both achieve $100\%$ while all $48$ shared prefix-order shifted-lattice tables score $75\%$. Second, we give exact touch-certificate headroom bounds and demonstrate asynchronous delayed-lane precision exhaustion in float64 arithmetic decoding: at lag $80$, float64 fails in $100/100$ runs at step $51$ ($49.2\%$ bit match) and an unmasked terminated lane decouples active lanes in $50/50$ runs, whereas exact rational arithmetic passes $100/100$ runs and masking eliminates premature resets. Third, we validate an access--cost four-tuple prospectively across four external solver backends ($27/30 = 90.0\%$ accuracy; $10/10$ asymmetric early-certificate wins closed by matched-access controls), isolate a $+32.5$ pp accuracy advantage over an access-only rule on a fresh $40$-stream crossed access-by-cost suite ($38/40$ vs.\ $25/40$, McNemar $p = 1/4096$), and synthesize a tamper-evident archive of $95$ distinct mechanisms into four primary boundary categories. Finally, we evaluate controlled zero-predictor decoding variants on real $4\text{B}$ language models against strong ordering and jittered-strata baselines \pending{JTL110GPU2\_MATH500\_6ARM}.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+A recurring aspiration in reasoning, constraint solving, and scientific search is to turn past failures into future savings: if a partial candidate violates a constraint or duplicates a previously failing mode, subsequent generation should steer away from it before paying for another expensive verification call. Parallel developments in quasi-Monte Carlo (QMC) decoding seek a complementary gain by replacing independent rollouts with negatively correlated sequences that preserve exact single-sample marginals while increasing group-level coverage \citep{vilnis2023arithmetic,parashar2025quasirandom,li2026quasimotto}.
+
+In practice, however, strict equal-budget evaluations reveal a sharp paradox. Across diverse domains---symbolic regression, relational query optimization, SAT/MILP verification, formal checking, and low-precision inference---mechanisms advertised as reusing failure structure or improving coupled diversity routinely collapse onto existing filters, exhaust their savings on bookkeeping overhead, or lose outright to simple matched baselines. When an apparent speedup survives, it is often unclear whether the gain reflects a superior inference algorithm, earlier access to a failure witness, a favorable coupling assumption unavailable to autoregressive decoders, or an artifact of finite-precision arithmetic.
+
+This paper resolves that ambiguity by separating three distinct boundaries that are routinely conflated:
+\begin{enumerate}
+    \item \textbf{Admissible coupling class (Section~\ref{sec:coupling}).} Even under exact arithmetic and identical single-sample marginals, the achievable pass@$2$ depends sharply on whether a sampler preserves whole-path marginals unconditionally ($\cU$), next-token conditional laws given both histories ($\cB$), or uses a shared prefix-indexed shifted arithmetic lattice ($\cL$).
+    \item \textbf{Finite-precision realizability (Section~\ref{sec:precision}).} Exact conditional-intersection redraw preserves the ideal joint law while preventing support collapse on fair binary trees, yet asynchronous termination or delayed lanes expose precision exhaustion and early-decoupling bugs invisible to standard marginal diagnostics.
+    \item \textbf{Information access and cost structure (Section~\ref{sec:access}).} Under a four-tuple specification $(\cI, \cT, \cA, \cC)$ of information, release timing, actions, and costs, many apparent failure-reuse wins vanish once the comparator receives identical release timing or runs a service-local filter.
+\end{enumerate}
+
+\paragraph{Contributions.}
+\begin{itemize}
+    \item \textbf{Sharp binary-reward coupling separation and three-class incomparability.} Crediting the bicausal Bellman recursion to \citet{backhoff2017causal}, we prove that the supremum pass@$2$ gap between unrestricted and bicausal couplings over all finite two-step trees is exactly $3 - 2\sqrt{2} \approx 17.157$ pp. We show that a natural single-path depth-$T$ lower-bound family $G_T = (2^{1-1/T}-1)^T \to 25$ pp is strictly suboptimal already at $T=3$ via an asymmetric-reveal tree attaining $(\sqrt{2}-1)/2 \approx 20.711$ pp (rational witness $119/576 > G_3$). We further prove that $\cB$ and $\cL$ are incomparable via a root-$(1/2, 1/4, 1/4)$ witness on which $\cU$ and $\cB$ achieve $100\%$ while all $48$ shared prefix-order shifted-lattice tables achieve $75\%$.
+    \item \textbf{Touch-certificate headroom and finite-precision diagnostics.} We derive an exact upper bound constraining how much any alternative coupling can improve pass@$k$ over a baseline when untouched lanes remain fixed, and we verify single-seed support collapse, two-step ordering reversals, asynchronous delayed-lane precision exhaustion (float64 breaks at step $51$ in $100/100$ lag-$80$ runs; exact rational passes $100/100$), and early-EOS done-lane decoupling ($50/50$ unmasked vs.\ $0/50$ masked resets).
+    \item \textbf{Prospective access-boundary validation and $95$-route archive.} On $30$ fresh streams spanning PySAT, SQLite, SciPy HiGHS, and SymPy, a frozen four-tuple classifier achieves $27/30$ ($90.0\%$) accuracy; all $10/10$ asymmetric early-certificate wins are neutralized under matched access and a service-local Hall filter. On a fresh $40$-stream crossed access-by-cost suite ($0$ false prunes across $3{,}200$ audited requests), the four-tuple beats an access-only rule by $+32.5$ pp ($38/40$ vs.\ $25/40$, paired bootstrap 95\% CI $[+27.5, +37.5]$ pp, exact McNemar $p=1/4096$). We pair this with a tamper-evident archive of $95$ distinct mechanisms into four primary failure boundaries.
+    \item \textbf{Controlled $4\text{B}$ LLM decoding benchmarks.} We frame zero-predictor orientation variants (reflected midpoint and prefix-keyed random orientation) as a controlled evaluation against shared per-timestep random vocabulary permutations \citep{vilnis2023arithmetic,parashar2025quasirandom} and independently jittered equal strata \citep{li2026quasimotto} on coding and non-saturated competition mathematics \pending{NODE007\_DEV64; JTL110GPU2\_MATH500\_6ARM}.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Causal and bicausal optimal transport.}
+Discrete-time causal and bicausal transport plans constrain couplings between stochastic processes to respect chronological filtrations, admitting a recursive dynamic programming principle \citep{backhoff2017causal}. We rely directly on that classical Bellman recursion to characterize optimal online couplings $\cB$; our contribution lies in the sharp binary-reward separation constants against unrestricted couplings $\cU$ and in proving incomparability with shared prefix-order shifted arithmetic lattices $\cL$.
+
+\paragraph{Arithmetic sampling, QMC decoding, and nested scrambling.}
+\citet{vilnis2023arithmetic} introduced parallel arithmetic sampling for diverse language-model decoding, and its reference T5X implementation already applies a shared random vocabulary permutation at each timestep across the batch. \citet{parashar2025quasirandom} further analyzed quasi-random multi-sample inference and documented random vocabulary ordering. \citet{li2026quasimotto} formalized QMC test-time scaling via arithmetic coding, including independently jittered equal strata that guarantee at least i.i.d.\ expected pass@$k$ under exact arithmetic. \citet{sato2026dast} studied semantic token orderings (DAST/TokenTour) to improve diversity without marginal distortion. Classical nested uniform scrambling \citep{owen1995randomly,basu2015scrambled} coincides in distribution with prefix-keyed independent random permutations on equal-mass branching trees; unequal autoregressive branch masses mark the remaining distinction. Finally, conditional systematic resampling \citep{finke2026resampling} provides a close mathematical precedent for conditional interval refreshes that preserve exact joint laws.
+
+\paragraph{Constraint filtering and negative-certificate reuse.}
+Hall's marriage condition \citep{hall1935representatives} and R{\'e}gin's all-different filtering \citep{regin1994filtering}, together with semijoin reduction and negative caching, fully explain domain-union unsatisfiability witnesses in assignment constraints. Our empirical solver experiments therefore treat such witnesses not as algorithmic novelty, but as a controlled testbed for separating release-timing advantages from equal-access computation.
+
+\section{Admissible Coupling Classes and Separation Bounds}
+\label{sec:coupling}
+
+Consider a finite rooted autoregressive tree with binary leaf rewards $r(y) \in \{0,1\}$ and single-sample marginal pass probability $p = \E[r(Y)]$. For a pair of trajectories $(Y^{(1)}, Y^{(2)})$, our objective is $\mathrm{pass@}2 = \Prb(\max\{r(Y^{(1)}), r(Y^{(2)})\} = 1) = 2p - \Prb(r(Y^{(1)}) = r(Y^{(2)}) = 1)$.
+
+\begin{definition}[Three coupling classes]
+\label{def:classes}
+\begin{enumerate}
+    \item \emph{Unrestricted whole-path coupling ($\cU$):} Each lane has the exact unconditional trajectory distribution $\mu$, with no sequential constraint. For binary rewards, minimizing joint success yields $P_{\cU}^* = \min(1, 2p)$.
+    \item \emph{Bicausal online coupling ($\cB$):} At every prefix pair $(h_1, h_2)$, the joint next-token law satisfies the policy's conditional marginals given both histories \citep{backhoff2017causal}. The minimum joint success probability obeys the backward Bellman recursion over transports on the local product simplex.
+    \item \emph{Shared prefix-order shifted arithmetic lattice ($\cL$):} A single prefix-indexed token ordering, independent of a shared uniform shift $U \sim \mathrm{Unif}[0,1)$, maps offsets $\{U, U + \tfrac{1}{2} \bmod 1\}$ deterministically through nested inverse-CDF intervals.
+\end{enumerate}
+\end{definition}
+
+Independent draws achieve $2p - p^2$. Note that exact conditional posterior refreshes preserve the induced whole-group law and therefore do not enlarge the ideal-arithmetic class.
+
+\begin{theorem}[Sharp two-step separation between $\cU$ and $\cB$]
+\label{thm:two_step}
+Over all finite two-step trees with binary rewards,
+\[
+    \sup \bigl(P_{\cU}^* - P_{\cB}^*\bigr) = 3 - 2\sqrt{2} \approx 0.17157288.
+\]
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+Let $r$ be the first-step branch distribution and $q_i$ the conditional success probability in branch $i$. Under $\cB$, opposite thresholds at step two attain the minimal joint success $(q_i + q_j - 1)_+$, so $P_{\cU}^* - P_{\cB}^* = J(r,q) - (2p-1)_+$ where $J(r,q) = \min_{\pi \in \Pi(r,r)} \sum_{ij} \pi_{ij}(q_i + q_j - 1)_+$. Complementing rewards leaves the gap invariant, and raising $q$ coordinatewise when $p < 1/2$ cannot decrease $J$. By convexity of $J(\cdot, q)$ under the mean constraint, the maximum is attained at a two-point support with conditional probabilities $1/2 - s$ and $1/2 + t$ ($0 < s \le t \le 1/2$) and high-branch mass $s/(s+t)$. Zero high-high coupling is optimal, yielding gap $2t\,x(1-x)/(1+x) \le x(1-x)/(1+x)$ for $x = s/t$. Setting $u = \sqrt{2}-1$, the identity $u^2(1+x) - x(1-x) = (x-u)^2 \ge 0$ proves sharpness at $t=1/2$, $x=u$, giving $u^2 = 3 - 2\sqrt{2}$. A simple rational witness with $r = (3/4, 1/4)$ and $q = (1/3, 1)$ gives $P_{\cB}^* = 5/6$ versus $P_{\cU}^* = 1$ (gap $1/6$). Full details appear in Appendix~\ref{app:proofs}.
+\end{proof}
+
+\begin{theorem}[Finite-depth lower bounds and asymptotic ceiling]
+\label{thm:depth}
+Let $G_T = (2^{1-1/T}-1)^T$ denote the gap attained by the single-accepting-path depth-$T$ tree with branch probability $a = 2^{-1/T}$ at every fork. Then $G_T$ is an attained lower bound on $\sup_{\text{depth-}T}(P_{\cU}^* - P_{\cB}^*)$ and satisfies $G_T \to 1/4$ as $T \to \infty$ (the universal ceiling $\sup_p[\min(1,2p)-(2p-p^2)] = 1/4$). Moreover, $G_T$ is strictly suboptimal at $T=3$: a fair root fork where branch $A$ reveals Bernoulli success with mean $x = 1 - 1/\sqrt{2}$ at step $2$ and branch $B$ reveals Bernoulli success with mean $y = 1/\sqrt{2}$ at step $3$ attains
+\[
+    G_3^\star \ge \frac{\sqrt{2}-1}{2} \approx 0.20710678 > G_3 \approx 0.20267686,
+\]
+with exact rational witness $x = 7/24$ yielding gap $119/576 \approx 0.20659722 > G_3$.
+\end{theorem}
+
+\begin{proposition}[Three-class incomparability]
+\label{prop:incomparable}
+Classes $\cB$ and $\cL$ are incomparable: there exists a finite tree with root distribution $(1/2, 1/4, 1/4)$ and a fair final success bit in every branch such that $P_{\cU}^* = P_{\cB}^* = 1$, whereas every one of the $48$ shared prefix-order shifted-lattice tables in $\cL$ achieves pass@$2$ equal to $3/4$.
+\end{proposition}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Exact separation and incomparability results across coupling classes (pass@$2$, percentage points for gaps). Table values match exact rational/algebraic verification scripts.}
+\label{tab:coupling-separation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrl}
+\toprule
+Depth / Witness & Family & Gap (pp) & Exact / Bound & Scope \\
+\midrule
+$T=2$, rational $(r=(3/4,1/4), q=(1/3,1))$ & $\cU$ vs.\ $\cB$ & $16.6667$ & $1 - 5/6 = 1/6$ & Attained witness \\
+$T=2$, optimal $(x = \sqrt{2}-1, t=1/2)$ & $\cU$ vs.\ $\cB$ & $17.1573$ & $3 - 2\sqrt{2}$ & Sharp \\
+$T=3$, single accepting path & $\cU$ vs.\ $\cB$ & $20.2677$ & $(2^{2/3}-1)^3$ & Attained (suboptimal) \\
+$T=3$, rational asymmetric reveal ($x=7/24$) & $\cU$ vs.\ $\cB$ & $20.6597$ & $119/576$ & Attained $> G_3$ \\
+$T=3$, asymmetric reveal ($x=1-1/\sqrt{2}$) & $\cU$ vs.\ $\cB$ & $20.7107$ & $(\sqrt{2}-1)/2$ & Lower bound on $G_3^\star$ \\
+$T=4$ / $8$ / $16$ / $64$ / $256$ & $\cU$ vs.\ $\cB$ & $21.61$ / $23.41$ / $24.23$ / $24.81$ / $24.95$ & $(2^{1-1/T}-1)^T$ & Attained lower bounds \\
+$T \to \infty$ & $\cU$ vs.\ $\cB$ & $25.0000$ & $1/4$ & Universal ceiling \\
+Root $(1/2, 1/4, 1/4)$ + fair bit ($48$ tables) & $\cB$ vs.\ $\cL$ & $25.0000$ & $1 - 3/4 = 1/4$ & All $48$ tables $= 75\%$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{proposition}[Touch-certificate headroom bound]
+\label{prop:touch}
+For any baseline and equal-marginal alternative with success counts $N, M$, untouched success count $R \le M$, and gain $g = \ind_{M>0} - \ind_{N>0}$, define $A = \ind_{N=0,\,\mathrm{any\ touch}}$ and $B = (N-1)_+ - (R-1)_+$. Then $\E[g] \le \min\{\E[A], \E[B]\}$.
+\end{proposition}
+
+Exhaustive enumeration over all $36$ two-lane and $1{,}296$ four-lane admissible bit-triple masks ($1{,}332$ triples, $2{,}664$ inequalities) verifies Proposition~\ref{prop:touch}, with $1{,}244$ tight cases for $A$ and $500$ tight cases for $B$.
+
+\paragraph{Empirical comparison on random binary trees.}
+Table~\ref{tab:random-trees} compares stateful half-shift orderings against the exact bicausal DP optimum on $1{,}000$ random full binary trees per depth (uniform left masses on $\{1,\dots,15\}/16$, uniform Boolean reward tables). While the omniscient global-success-grouped oracle achieves zero losses by construction, practical prefix-agnostic orderings (descending mass, local success, leaf mass) lose to the online optimum increasingly with depth: at $T=4$, descending arithmetic loses on $551/1{,}000$ trees ($-4.078$ pp).
+
+\begin{table}[t]
+\centering
+\small
+\caption{Stateful half-shift ordering minus exact bicausal online pass@$2$ (pp) across $1{,}000$ random binary trees per depth ($5{,}000$-draw within-depth bootstrap 95\% CIs).}
+\label{tab:random-trees}
+\begin{tabular}{llrrrrr}
+\toprule
+Depth & Ordering & Wins & Ties & Losses & Mean (pp) & 95\% CI \\
+\midrule
+2 & Descending & 144 & 806 & 50 & $+0.310$ & $[0.011, 0.610]$ \\
+2 & Local success & 134 & 775 & 91 & $-0.292$ & $[-0.648, 0.055]$ \\
+2 & Global success (oracle) & 144 & 856 & 0 & $+0.987$ & $[0.818, 1.163]$ \\
+3 & Descending & 288 & 401 & 311 & $-1.950$ & $[-2.437, -1.492]$ \\
+3 & Local success & 287 & 404 & 309 & $-2.260$ & $[-2.767, -1.777]$ \\
+3 & Global success (oracle) & 454 & 546 & 0 & $+2.406$ & $[2.165, 2.641]$ \\
+4 & Descending & 335 & 114 & 551 & $-4.078$ & $[-4.583, -3.578]$ \\
+4 & Local success & 363 & 113 & 524 & $-3.692$ & $[-4.190, -3.218]$ \\
+4 & Global success (oracle) & 793 & 207 & 0 & $+3.978$ & $[3.716, 4.238]$ \\
+Mixed & Descending & 265 & 438 & 297 & $-1.833$ & $[-2.269, -1.418]$ \\
+Mixed & Global success (oracle) & 466 & 534 & 0 & $+2.400$ & $[2.172, 2.624]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Finite-Precision Realizability and Ordering Counterexamples}
+\label{sec:precision}
+
+Even within valid coupling classes, finite-precision arithmetic introduces two subtle failure modes: fixed-table support collapse and asynchronous delayed-lane precision exhaustion. Under a fixed permutation table, capping total shift randomness to $b$ bits on a fair binary tree of length $T > b$ forces terminal total-variation error at least $1 - 2^{b-T}$ (for $b=53, T=64$, $\mathrm{TV} \ge 2047/2048 = 0.99951$). Fresh per-step permutation randomness invalidates a fixed-table support bound and must be distinguished from unconditional TV.
+
+\paragraph{Asynchronous delayed-lane falsifier and done-lane decoupling.}
+In descending arithmetic sampling at $k=2$ with a fair root, let Lane~A emit $80$ fair bits followed by EOS while Lane~B waits $81$ deterministic steps and then emits $80$ fair bits. Exact joint fidelity requires Lane~B to reproduce Lane~A's complete $80$-bit word identically, even after Lane~A terminates. Standard marginal-TV and zero-reset checks miss floating-point width underflow and unmasked done-lane shrinkage. Table~\ref{tab:delayed-lane} summarizes our sweep across lags $T_{\mathrm{lag}} \in [16, 128]$ ($100$ seeds each): float64 preserves all bits through $T_{\mathrm{lag}} = 48$, but hits the $10^{-15}$ width guard ($2^{-50}$) at step $51$ in $100/100$ runs for every $T_{\mathrm{lag}} \ge 50$ ($3{,}937/8{,}000 = 49.21\%$ bit match at lag $80$; mean $0.91$ leading matches; all $4$ algebraic witness words fail). In contrast, exact rational arithmetic (\texttt{Fraction}) passes $100/100$ random runs and all $4$ witnesses with zero resets (requiring $T_{\mathrm{lag}}$ significant offset bits in the worst case). Separately, at $k=4$ when Lane~0 emits EOS at step $5$, an unmasked float64 implementation keeps halving the dead lane's width via $w' = w(\mathrm{hi}-\mathrm{lo})$ even though its EOS cell $[0,1]$ never tightens the active intersection, triggering premature fallback at step $54$ in $50/50$ fair runs (steps $48$--$64$ in $50/50$ skewed runs). Masking terminated lanes out of the intersection and reset check reduces resets from $50$ to $0$ in both regimes. Finally, we note two measure-zero endpoint rounding edge cases independent of the width guard (at $\mathrm{nextafter}(1,0)$ and $\mathrm{nextafter}(0.5,0)$), underscoring the need for exact arithmetic when strict pathwise guarantees are claimed.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Asynchronous delayed-lane precision exhaustion ($k=2$, $100$ seeds per lag). Both float64 variants match identically and fail at step $51$ for all $T_{\mathrm{lag}} \ge 50$.}
+\label{tab:delayed-lane}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{rrrrrrr}
+\toprule
+Lag $T_{\mathrm{lag}}$ & Float64 bit matches & `deg' step & Fallback rate & Exact rational matches & Min.\ offset bits & Max.\ num/den bits \\
+\midrule
+16 & 1{,}600 / 1{,}600 & --- & 0\% & 1{,}600 / 1{,}600 & 16 & 16 / 17 \\
+32 & 3{,}200 / 3{,}200 & --- & 0\% & 3{,}200 / 3{,}200 & 32 & 32 / 33 \\
+48 & 4{,}800 / 4{,}800 & --- & 0\% & 4{,}800 / 4{,}800 & 48 & 48 / 49 \\
+50 & 2{,}508 / 5{,}000 & 51 & 100\% & 5{,}000 / 5{,}000 & 50 & 50 / 51 \\
+64 & 3{,}227 / 6{,}400 & 51 & 100\% & 6{,}400 / 6{,}400 & 64 & 64 / 65 \\
+80 & 3{,}937 / 8{,}000 & 51 & 100\% & 8{,}000 / 8{,}000 & 80 & 80 / 81 \\
+128 & 6{,}551 / 12{,}800 & 51 & 100\% & 12{,}800 / 12{,}800 & 128 & 128 / 129 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Exact $k=2$ ordering counterexamples.}
+Simple two-step binary trees show why heuristic orientation rules cannot claim uniform superiority without comparing against both i.i.d.\ and jittered equal strata (Table~\ref{tab:counterexamples}). In particular, \emph{RandPrefix-Arith} beats \emph{Desc-Arith} by $12.5$ pp on the rare-second case while losing to both \emph{IID} and \emph{Jittered-Strata} by $6.25$ pp, and \emph{Mirror-Arith} experiences a complete $50$ pp reversal under a simple reward relabeling.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Exact two-step pass@$2$ on fair-root $k=2$ counterexample trees.}
+\label{tab:counterexamples}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+Reward structure & \emph{Desc-Arith} & \emph{Mirror-Arith} & \emph{RandPrefix-Arith} & \emph{IID} & \emph{Jittered-Strata} \\
+\midrule
+Rare second token ($q=1/4$) & $1/4$ (25.0\%) & $1/2$ (50.0\%) & $3/8$ (37.5\%) & $7/16$ (43.75\%) & $7/16$ (43.75\%) \\
+Equal ranks agree ($q=1/2$) & $1$ (100.0\%) & $1/2$ (50.0\%) & $3/4$ (75.0\%) & $3/4$ (75.0\%) & $3/4$ (75.0\%) \\
+Second rank equals $1$ ($q=1/2$) & $1/2$ (50.0\%) & $1$ (100.0\%) & $3/4$ (75.0\%) & $3/4$ (75.0\%) & $3/4$ (75.0\%) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Information Access Boundaries and Real-Solver Evidence}
+\label{sec:access}
+
+We formalize failure-reuse settings as a four-tuple $(\cI, \cT, \cA, \cC)$ specifying domain information, witness release timing (shared before first dispatch vs.\ delayed incumbent release), admissible actions, and fixed/dispatch prices.
+
+\paragraph{Prospective three-regime external-solver validation.}
+Across $30$ fresh assignment streams executed on real PySAT MiniSat22, SQLite prepared joins, SciPy HiGHS, and SymPy DPLL2 backends (three shuffled cold timing blocks per stream; $0$ false prunes across $1{,}228$ audited requests), a frozen forecast rule achieved $27/30$ ($90.0\%$) accuracy (macro-F1 $0.902$; Table~\ref{tab:solvers-y02}). In the asymmetric delayed-release bank, early certificate inspection won $10/10$ raw streams ($111$ vs.\ $193$ exact calls, $1.830\times$ speedup vs.\ delayed incumbent). However, restoring equal information access eliminated every extra rejection: matched-access hindsight ran in $16.928$ ms ($0.954\times$ of forecast time) and a service-local Hall filter ran in $16.881$ ms ($0.952\times$, $111$ calls) compared to $17.739$ ms for the forecast policy.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Prospective three-regime solver validation ($30$ streams, $0$ false prunes). Observed labels require $>5\%$ time savings over native for \emph{Hindsight}/\emph{Pilot-Ratio}, and $>5\%$ time savings plus fewer calls against both for \emph{Forecast-Early}.}
+\label{tab:solvers-y02}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrr}
+\toprule
+Regime & Forecast & Observed (Nat./Hind./Early) & Correct & Raw wins & Calls (Early/Hind./Pilot) & Hind./Early time \\
+\midrule
+Symmetric & Hindsight & 0 / 10 / 0 & 10/10 & 0/10 & 187 / 187 / 215 & 0.979 \\
+Classical & Native & 9 / 1 / 0 & 9/10 & 0/10 & 251 / 250 / 251 & 0.984 \\
+Asymmetric & Early & 0 / 2 / 8 & 8/10 & 10/10 & 111 / 193 / 193 & 1.830 \\
+\midrule
+All & Mixed & 9 / 13 / 8 & 27/30 & 10/30 & 549 / 630 / 659 & 1.087 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Access-only ablation and crossed $(\text{access} \times \text{cost})$ test.}
+On the $30$ streams above, a two-field access-only rule (predict early on delayed release, hindsight on shared repeats, native otherwise) reproduced all $30$ four-tuple forecasts ($27/30 = 90.0\%$, macro-F1 $0.902$, Brier $0.200$, $0/30$ error difference), because release timing and cost regime were not independently crossed. We therefore executed a fresh $40$-stream balanced $2 \times 2 \times 2$ crossed study ($\text{release} \in \{\text{shared}, \text{delayed}\} \times \text{cost} \in \{\text{cheap-overhead}, \text{expensive-solver}\} \times \text{repeats} \in \{\text{none}, \text{high}\}$) across PySAT MiniSat22, SQLite, SciPy HiGHS, and SymPy DPLL2 ($3$ shuffled cold timing blocks; $0$ false prunes across $3{,}200$ audited requests and $76{,}800$ checked outputs). Cost variation used a validated YAML serialization record (overhead-dominated) versus packed domain bytes (solver-dominated) with no artificial sleeps. Table~\ref{tab:solvers-y02b} shows that the four-tuple rule achieved $38/40$ ($95.0\%$, macro-F1 $0.947$, Brier $0.100$) versus $25/40$ ($62.5\%$, macro-F1 $0.616$, Brier $0.750$) for access alone---a $+32.5$ pp gain (10{,}000-draw stratified paired bootstrap 95\% CI $[+27.5, +37.5]$ pp; discordant counts $13$ vs.\ $0$; exact two-sided McNemar $p = 1/4096 \approx 2.44 \times 10^{-4}$). On all $10$ delayed-release cheap-solver streams, unconditional early certification lost wall time against legal hindsight (proof overhead alone exceeded hindsight on $10/10$ streams); the two four-tuple misses occurred at the $5\%$ timing boundary between equal-call native and index plans.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Fresh $40$-stream crossed $(\text{access} \times \text{cost} \times \text{repeats})$ solver ablation ($0$ false prunes). Cell accuracy counts are out of $5$ streams. Positive \emph{Replay vs.\ Hind.} indicates net time savings from unconditional early certification.}
+\label{tab:solvers-y02b}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllrrrr}
+\toprule
+Release & Cost regime & Repeats & Observed (Nat./Hind./Early) & Four-tuple & Access-only & Replay vs.\ Hind. \\
+\midrule
+Shared & Cheap overhead & None & 5 / 0 / 0 & 5/5 & 5/5 & $-1359.3\%$ \\
+Shared & Cheap overhead & High & 0 / 5 / 0 & 5/5 & 5/5 & $-1365.9\%$ \\
+Shared & Expensive solver & None & 0 / 5 / 0 & 5/5 & 0/5 & $+0.0\%$ \\
+Shared & Expensive solver & High & 0 / 5 / 0 & 5/5 & 5/5 & $-3.2\%$ \\
+Delayed & Cheap overhead & None & 3 / 2 / 0 & 3/5 & 0/5 & $-1465.4\%$ \\
+Delayed & Cheap overhead & High & 0 / 5 / 0 & 5/5 & 0/5 & $-1345.5\%$ \\
+Delayed & Expensive solver & None & 0 / 0 / 5 & 5/5 & 5/5 & $+53.1\%$ \\
+Delayed & Expensive solver & High & 0 / 0 / 5 & 5/5 & 5/5 & $+58.1\%$ \\
+\midrule
+All & --- & --- & 8 / 22 / 10 & 38/40 (95.0\%) & 25/40 (62.5\%) & --- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Condensed $95$-route empirical failure-boundary archive.}
+Table~\ref{tab:archive-summary} summarizes $95$ distinct failure-reuse and coupled-generation mechanisms evaluated under matched baselines across seven experimental waves (all $95$ reporting zero false prunes; $94$ logged valid finishes plus one entry whose two earlier failed attempts are preserved and independently replayed in Appendix~\ref{app:archive}). Primary failure boundaries partition cleanly into subsumption ($44$), prior-art overlap ($17$), budget/overhead failure ($20$), and empirical tie ($14$).
+
+\begin{table}[t]
+\centering
+\small
+\caption{Primary failure boundary across the $95$-route archive (unblinded editorial coding; one primary category per route).}
+\label{tab:archive-summary}
+\begin{tabular}{lrrrrr}
+\toprule
+Batch & Subsumption & Prior art & Budget & Empirical tie & Total \\
+\midrule
+1 & 24 & 0 & 0 & 1 & 25 \\
+2 & 6 & 4 & 8 & 2 & 20 \\
+3 & 6 & 8 & 2 & 0 & 16 \\
+4 & 2 & 2 & 2 & 0 & 6 \\
+5 & 3 & 3 & 3 & 3 & 12 \\
+6 & 2 & 0 & 3 & 5 & 10 \\
+7 & 1 & 0 & 2 & 3 & 6 \\
+\midrule
+All & 44 & 17 & 20 & 14 & 95 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Controlled LLM Decoding Evaluation and Limitations}
+\label{sec:llm}
+
+To test whether zero-predictor orientation rules transfer from synthetic trees to autoregressive reasoning models, we evaluate \texttt{Qwen3-4B-Instruct-2507} (4-bit NF4) on two regimes:
+\begin{itemize}
+    \item \textbf{Saturated coding screen (\texttt{HumanEval} + \texttt{MBPP}, $64$ tasks, FP16):} \pending{NODE007\_DEV64: insert merged 4-shard pass@$k$, touch-bound check, and KV-parity metrics.}
+    \item \textbf{Non-saturated competition math (\texttt{MATH-500} Levels 4--5, $64$ tasks, BF16):} We compare all six zero-predictor arms under matched seeds, temperature $0.8$, and $768$-token cap: \emph{IID}, \emph{Desc-Arith}, \emph{Mirror-Arith}, \emph{RandPrefix-Arith}, \emph{SharedPerm-Arith} (shared per-timestep random vocabulary permutation matching \citealp{vilnis2023arithmetic}), and \emph{Jittered-Strata} (independently jittered equal strata matching \citealp{li2026quasimotto}). \pending{JTL110GPU2\_MATH500\_6ARM: insert merged 6-arm table with problem-clustered paired 95\% CIs, overhead, reset counts, and touch-certificate checks.}
+\end{itemize}
+
+\paragraph{Limitations.}
+Local SHA-256 hashes bind file bytes locally and do not provide an external third-party preregistration timestamp. The $95$-route primary taxonomy is an unblinded editorial assignment by the authors rather than a multi-rater blinded audit. The prospective solver study evaluates one structured assignment problem family under in-process simulated release protocols rather than distributed network latency. Finally, any claim of standalone decoding superiority for \emph{Mirror-Arith} or \emph{RandPrefix-Arith} remains held pending significant gains ($\ge +1.0$ pp, problem-clustered 95\% lower bound $> 0$, $<3\%$ end-to-end overhead) over \emph{Desc-Arith}, \emph{SharedPerm-Arith}, and \emph{Jittered-Strata} on a fresh confirmation split or second model.
+
+\bibliography{references}
+\bibliographystyle{tmlr}
+
+\appendix
+
+\section{Extended Proofs and Verification Details}
+\label{app:proofs}
+\pending{Copy full algebraic derivations from Theorems~\ref{thm:two_step}--\ref{thm:depth} and Proposition~\ref{prop:incomparable} after Check B emits verified LaTeX tables.}
+
+\section{Archive Parity, Failed-Attempt Preservation, and Record Recovery}
+\label{app:archive}
+\pending{Insert condensed 14-route normalized replay parity summary (noting the 47/512 timing-selector differences reconciled to 512/512 exact lexical parity), transparent note preserving both original failed attempts of the single unlogged historical run, and the 5-reader publication record-recovery table.}
+
+\end{document}
