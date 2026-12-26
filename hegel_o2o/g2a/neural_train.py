@@ -1541,6 +1541,7 @@ def _canary_rows(rows, batch_size, updates):
             counts[kind] += 1
         else:
             rest.append(row)
+    Random(0).shuffle(rest)
     result = []
     offset = 0
     for batch in reserved:
@@ -1558,7 +1559,7 @@ def _canary_sft(bundle, data, path, micro_batch_size):
     with training.sync_errors():
         rows = _canary_rows(data.sft_rows, batch_size, updates)
         examples, prefs = _supervision(_grammar(bundle), rows, data.preference_pairs[:_PAIRS_PER_UPDATE * updates])
-        optim = training.make_optimizer(bundle, 1e-4, _SFT_ROWS // batch_size, _SFT_WARMUP)
+        optim = training.make_optimizer(bundle, 1e-4, _SFT_ROWS // batch_size, 4)
         if not optim[1].is_enabled() and bundle.device.type == "cpu":
             # Exercise real scaling and backoff with CPU test doubles.
             optim = optim[0], torch.amp.GradScaler("cpu", init_scale=1024.), optim[2]
@@ -1723,26 +1724,31 @@ def _canary_checks(report, bundle, arm, directory, output_dir, train_blocks, see
     max_new_tokens = report["max_new_tokens"]
     with training.sync_errors():
         grammar = _grammar(bundle)
-        audits = {}
-        loaded_banks = {}
-        for name in NEURAL_ARMS:
+        rank_i, wsize = training.rank(), training.world_size()
+        local_audits = {}
+        data = None
+        for idx in range(rank_i, len(NEURAL_ARMS), wsize):
+            name = NEURAL_ARMS[idx]
             bank = load_g2a_dataset(_bank_path(directory, name, repair_mode), repair_mode=repair_mode)
             _check_bank(bank, name, bundle.tokenizer, train_blocks, allow_unpinned_model, repair_mode)
-            loaded_banks[name] = bank
-            audits[name] = _audit_teachers(bank, grammar)
-            if name == arm:
-                data = bank
-        if not allow_unpinned_model:
-            # Verify loaded banks match deterministic regeneration (1 arm per rank in parallel).
-            rank_i, wsize = training.rank(), training.world_size()
-            for idx in range(rank_i, len(NEURAL_ARMS), wsize):
-                name = NEURAL_ARMS[idx]
+            local_audits[name] = _audit_teachers(bank, grammar)
+            if not allow_unpinned_model:
                 rebuilt = build_g2a_training_datasets(
                     name, train_blocks=train_blocks, sft_rows=_SFT_ROWS, pref_pairs=_PREF_PAIRS,
                     alt_view_fraction=.10, seed=seed, tokenizer=bundle.tokenizer, repair_mode=repair_mode)
-                if (rebuilt.dataset_sha256 != loaded_banks[name].dataset_sha256
-                        or rebuilt.preference_sha256 != loaded_banks[name].preference_sha256):
+                if (rebuilt.dataset_sha256 != bank.dataset_sha256
+                        or rebuilt.preference_sha256 != bank.preference_sha256):
                     raise ValueError(f"Loaded TRAIN bank for {name} does not match deterministic regeneration")
+            if name == arm:
+                data = bank
+        if data is None:
+            data = load_g2a_dataset(_bank_path(directory, arm, repair_mode), repair_mode=repair_mode)
+            _check_bank(data, arm, bundle.tokenizer, train_blocks, allow_unpinned_model, repair_mode)
+    gathered_audits = training.gather(local_audits)
+    with training.sync_errors():
+        audits = {name: row for part in gathered_audits for name, row in part.items()}
+        if set(audits) != set(NEURAL_ARMS):
+            raise ValueError("Missing arm audit across B0 ranks")
         report["datasets"] = audits
         for key in ("dataset_sha256", "preference_sha256"):
             report[key] = {name: row[key] for name, row in audits.items()}
