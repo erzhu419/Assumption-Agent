@@ -957,7 +957,7 @@ def test_b2_twelve_forced_terminations_despite_1608_valid_commands(experiment, w
     turns = iter(commands)
     block = ev.evaluate_arm_on_worlds(block=0, batch_size=1, generate_batch_fn=lambda p: [next(turns)])
     stats = block["telemetry"]
-    assert stats["total_decisions"] == stats["exec_valid_decisions"] == stats["syntax_valid_decisions"] == 1608
+    assert stats["total_decisions"] == stats["exec_valid_decisions"] == stats["syntax_valid_decisions"] == len(commands) == 1893
     assert stats["turn_truncations"] == 12 and stats["valid_terminal_episodes"] == 500
     assert stats["forced_abstention_episodes"] == 12 and stats["terminal_forcing_reasons"] == {"decision_limit": 12}
     assert not stats["first_error_counts"] and stats["clean_no_rejection_episodes"] == 500

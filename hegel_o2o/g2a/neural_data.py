@@ -403,6 +403,11 @@ class _Policy:
             # A single full client suffices for a reconvergent control signal. For
             # redundant monitors trace both alternatives, never the unrelated AND load.
             if self.ep.single_setting or len(targets) == 1:
+                if self.ep.single_setting and self.arm == "flat_rl":
+                    prior = [r.key for r in self.m.recalled if r.kind == "obs"
+                             and r.key in self.sensors]
+                    if prior:
+                        return prior
                 targets = targets[:1]
             else:
                 missing = [k for k in targets if not self.m.lookup(k)]
@@ -547,15 +552,13 @@ class _Policy:
             return keys
         for k in keys:
             installed = k in lifted
-            prediction = self.m.evaluations.get((k, self.x))
-            if installed and prediction is None:
-                return _Decision(_wire("E", _id(k)), "evidence")
-            if prediction is None:
-                prediction = self.nodes[k].scale * self.x + self.nodes[k].offset
             measured = self.m.observations.get((k, self.x))
+            if measured is None and self.free < PROBE:
+                break
+            prediction = self.m.evaluations.get((k, self.x))
+            if prediction is None:
+                return _Decision(_wire("E", _id(k)), "evidence")
             if measured is None:
-                if self.free < PROBE:
-                    break
                 return self._observe(k, self.x, prefix="twins" if self.twin else "")
             if measured != prediction:
                 return self._preserve(k) or self._repair(k, measured, installed)
@@ -836,7 +839,7 @@ def stratified_rloo_prefix_schedule(prefixes, total_groups, seed=0):
 
 
 SFT_QUOTAS = dict(A=3072, B=4096, C=1024)
-LATER_QUOTAS = dict(I=256, V=512, O=1024, E=400, L=512, P=128, R=128, S=1024, A=112)
+LATER_QUOTAS = dict(I=384, V=384, O=768, E=768, L=512, P=128, R=128, S=912, A=112)
 RECOVERY_QUOTAS = dict(budget=256, probe=256, node=128, rebind=128, write=128, redundant=128)
 PREF_QUOTAS = dict(localized=32, global_reversal=32, or_rebind=24,
                    twins=16, continuation=16, d3=8)
@@ -1023,7 +1026,7 @@ def _later_bank(examples, size, rng):
     pools, spans = defaultdict(list), defaultdict(list)
     # Longest critical suffixes first. Shorter overlapping suffixes are fallback
     # candidates only, e.g. an O-L-S must not consume the tail of a paid comparison.
-    patterns = ("EOEO[PL]S", "VOA", "VRR[PL]?S", "EOS", "O[PL]S", "[PL]S", "OS")
+    patterns = ("EOEO[PL]S", "VOA", "EOVRR[PL]?S", "VRR[PL]?S", "EO[PL]S", "EOS", "O[PL]S", "[PL]S", "OS")
     for (_, t), group in groupby(examples, key=lambda r: (r.world_id, r.t)):
         if not t:
             continue
@@ -1038,12 +1041,14 @@ def _later_bank(examples, size, rng):
 
     need = _scaled(LATER_QUOTAS, size)
     if examples[0].arm in ("hegel_o2o", "graph_cache"):
-        # Indexed recall can eliminate later I completely. Transfer the shortfall
-        # to native observations and exhaust distinct O prompts before cycling.
+        # Indexed recall can eliminate later I/V. Transfer the shortfall evenly
+        # to paired E/O comparisons so complete E->O transition spans stay intact.
         for verb in "IV":
             transfer = max(0, need[verb] - len(pools[verb]))
             need[verb] -= transfer
-            need["O"] += transfer
+            half = transfer // 2
+            need["E"] += half
+            need["O"] += transfer - half
 
     selected, used = [], set()
     for pattern in patterns:

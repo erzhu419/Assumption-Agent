@@ -1105,8 +1105,8 @@ def test_balanced_datasets_and_round_trip(tmp_path, dataset):
     assert all(r.t == 0 for r in rows if r.bank == "A")
     assert all(r.t > 0 for r in rows if r.bank == "B")
     verbs = Counter(json.loads(r.action_text)[0] for r in rows if r.bank == "B")
-    assert sum(verbs.pop(k, 0) for k in "IVO") == 256 + 512 + 1024
-    assert verbs == dict(E=400, L=512, P=128, R=128, S=1024, A=112)
+    assert sum(verbs.pop(k, 0) for k in "IVOE") == 384 + 384 + 768 + 768
+    assert verbs == dict(L=512, P=128, R=128, S=912, A=112)
     recoveries = [r for r in rows if r.bank == "C"]
     assert Counter(r.corruption for r in recoveries) == dict(
         budget=256, probe=256, node=128, rebind=128, write=128, redundant=128)
