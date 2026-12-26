@@ -124,31 +124,66 @@ def _wire_triggers(tokenizer):
 
 @dataclass(frozen=True)
 class _FreeField:
-    """Only delimiter state survives a token boundary. No field contents are stored."""
+    """Only syntax state survives a token boundary. No field contents are stored."""
 
     tag: str
     quoted: bool = False
-    escaped: bool = False
-    depth: int = 0
+    closers: str = ""  # Pending JSON delimiters, innermost last.
+    expect: str = "end"  # JSON continuation, after the string if quoted.
+    escape: int = 0  # -1 after a backslash, positive for remaining Unicode digits.
     nonempty: bool = False
+    pending: str = ""
 
 
 _WIRE_STARTS = (
+    ('<probe>{"query":{"arguments":{},"name":"', _FreeField("probe_sorted", quoted=True)),
     ('<probe>{"query":{"name":"', _FreeField("probe", quoted=True)),
     ('<route_tree>{"target_id":"', _FreeField("route_tree", quoted=True)),
-    ('<refute>{"target_id":"', _FreeField("refute", quoted=True, depth=1)),
-    ('<aufhebung_lift>{"target_id":"', _FreeField("aufhebung_lift", quoted=True, depth=1)),
-    ('<aufhebung_lift>{"artifact":', _FreeField("aufhebung_lift", depth=1)),
-    ('<commit>{"deliveries":[', _FreeField("commit", depth=1)),
+    ('<refute>{"target_id":"', _FreeField("refute", quoted=True, closers="}")),
+    ('<aufhebung_lift>{"target_id":"', _FreeField("aufhebung_lift", quoted=True, closers="}")),
+    ('<aufhebung_lift>{"artifact":', _FreeField("aufhebung_lift", closers="}", expect="value")),
+    ('<commit>{"deliveries":[', _FreeField("commit", closers="}]", expect="array")),
     ("<abstain>{}</abstain>", "done"),
 )
-_MEM_START = (("<mem>", _FreeField("mem")),)
+_QUOTED_TAILS = {
+    "probe_sorted": '}}</probe>',
+    "probe": ',"arguments":{}}}</probe>',
+    "route_tree": '}</route_tree>',
+}
+_MEM_START = (("<mem>{", _FreeField("mem", closers="}", expect="object")),)
+_END_SPECIALS = frozenset({
+    "<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|eom_id|>", "<|end_of_text|>",
+    "<|end_of_turn|>", "<|endofturn|>", "<end_of_turn>", "<|end_of_message|>",
+    "<|end|>", "<|stop|>", "<|eot|>", "<|eos|>", "<eos>", "</s>",
+})
+_JSON_WORDS = {"t": "rue", "f": "alse", "n": "ull"}
+_JSON_SPACE = " \t\r\n"
+_DIGITS = "0123456789"
+_COMPARISON_STARTS = _DIGITS + "=-"
+_INVALID_COMPARISON = re.compile(f"<(?![{_COMPARISON_STARTS}])")
+_HEX = _DIGITS + "abcdefABCDEF"
+_ESCAPES = '"\\/bfnrtu'
+_STRING_BREAK = re.compile(r'["\\\x00-\x1f]')
+
+
+def _token_ids(value):
+    return (value,) if isinstance(value, int) else value or ()
+
+
+def _configured_stops(*sources):
+    stops = set()
+    for source in sources:
+        for config in (source, getattr(source, "generation_config", None), getattr(source, "config", None)):
+            for name in ("eos_token_id", "eos_token_ids", "eot_token_id", "stop_token_id",
+                         "stop_token_ids", "stop_ids"):
+                stops.update(_token_ids(getattr(config, name, None)))
+    return frozenset(stops)
 
 
 class _SyntaxMask:
     """Incremental closed-menu grammar over decoded pieces, independent of the prompt."""
 
-    def __init__(self, arm, protocol, tokenizer):
+    def __init__(self, arm, protocol, tokenizer, stop_ids=()):
         if protocol != "closed_menu_v2" or arm not in option_a.INSTRUCTIONS:
             raise ValueError("Syntax-only decoding requires a closed_menu_v2 neural arm")
         self.arm, self.tokenizer = arm, tokenizer
@@ -156,25 +191,50 @@ class _SyntaxMask:
         self.after_calc = _MEM_START if arm == "flat_memory" else _WIRE_STARTS
         self.start = ((f"<{self.tag}>", _FreeField(self.tag)), *self.after_calc)
         self.close = ((f"</{self.tag}>", "after_calc"),)
+        self.close_after_angle = ((f"/{self.tag}>", "after_calc"),)
         self.masks = {}
         self.tokens = defaultdict(list)
         self.separators = []
-        self.contains = {c: [] for c in '<"}'}
+        self.ends = []
+        self.angles = []
+        self.after_angle = []
+        self.string_breaks = []
+        self.json_starts = []
+        self.escape_starts = []
         size = max(getattr(tokenizer, "vocab_size", 0),
                    len(tokenizer) if hasattr(tokenizer, "__len__") else 0)
         if not size:
             raise ValueError("Syntax-only decoding requires an enumerable vocabulary")
         self.pieces = []
+        self.configured_stops = _configured_stops(tokenizer).union(_token_ids(stop_ids))
+        stops = set(self.configured_stops)
+        special = set(getattr(tokenizer, "all_special_ids", ()) or ())
         for i in range(size):
             piece = tokenizer.decode([i], skip_special_tokens=False)
             self.pieces.append(piece)
+            if i in special and piece.strip() in _END_SPECIALS:
+                stops.add(i)
+            if not piece.strip() or i in stops:
+                self.ends.append(i)
+            if i in stops:
+                # Stop IDs never enter a pre-completion allow list.
+                continue
             if piece:
+                if piece[0] in _COMPARISON_STARTS + "/":
+                    self.after_angle.append(i)
                 self.tokens[piece].append(i)
                 if piece.isspace() or piece.lstrip().startswith("<"):
                     self.separators.append(i)
-                for char, tokens in self.contains.items():
-                    if char in piece:
-                        tokens.append(i)
+                if "<" in piece:
+                    self.angles.append(i)
+                if _STRING_BREAK.search(piece):
+                    self.string_breaks.append(i)
+                start = piece.lstrip(_JSON_SPACE)
+                if not start or start[0] in _DIGITS + '"{}[],:-tfn':
+                    self.json_starts.append(i)
+                if piece[0] in _ESCAPES + _HEX:
+                    self.escape_starts.append(i)
+        self.stop_ids = frozenset(stops)
         self.spellings = sorted(self.tokens)
 
     def _literal_candidates(self, choices):
@@ -191,9 +251,14 @@ class _SyntaxMask:
 
     def advance(self, state, piece):
         """Consume the entire piece, including merges such as '><', '>{"' and '","'."""
-        if state == "done":
-            # A syntactically closed but invalid action still goes to the ordinary host.
-            return state
+        if state is None:
+            return None
+        # ByteLevel can decode a partial UTF-8 sequence as U+FFFD, then
+        # turn it into whitespace when the full run is decoded. Keep the
+        # entire token after '<' ASCII, including during forced closure.
+        if not piece.isascii() and (state == self.close_after_angle
+                                    or isinstance(state, _FreeField) and state.pending):
+            return None
         while piece:
             if state == "done":
                 return state if piece.isspace() else None
@@ -213,39 +278,90 @@ class _SyntaxMask:
                 continue
             tag = state.tag
             if tag == self.tag:
-                body, angle, rest = piece.partition("<")
-                if not angle:
-                    return _FreeField(tag, nonempty=True) if body.strip() else state
-                if not state.nonempty and not body.strip():
+                body, close, rest = (state.pending + piece).partition("</")
+                pending = ""
+                if not close and body.endswith("<"):
+                    pending, body = "<", body[:-1]
+                # Only the exact closing literal may consume a slash. All
+                # other '<' characters must start an ASCII comparison.
+                if _INVALID_COMPARISON.search(body):
                     return None
-                state, piece = self.close, angle + rest
+                # Visible ASCII survives ByteLevel reassembly. Individually
+                # decoded U+FFFD pieces can join into Unicode whitespace.
+                nonempty = state.nonempty or any("!" <= ch <= "~" for ch in body)
+                if not close:
+                    return _FreeField(tag, nonempty=nonempty, pending=pending)
+                if not nonempty:
+                    return None
+                state, piece = self.close, close + rest
                 continue
-            quoted, escaped, depth = state.quoted, state.escaped, state.depth
+            # Free JSON values still have to be syntactically complete. Keep
+            # object/array context and integer syntax, leaving keys and values
+            # (including unknown handles and empty deliveries) to the host.
+            quoted, escape = state.quoted, state.escape
+            closers, expect = state.closers, state.expect
             for i, char in enumerate(piece):
-                if escaped:
-                    escaped = False
-                elif quoted and char == "\\":
-                    escaped = True
-                elif char == '"':
-                    quoted = not quoted
-                    if not quoted and tag in ("probe", "route_tree"):
-                        tail = ',"arguments":{}}}</probe>' if tag == "probe" else '}</route_tree>'
-                        state = ((tail, "done"),)
+                if quoted:
+                    if escape == -1:
+                        if char not in _ESCAPES:
+                            return None
+                        escape = 4 if char == "u" else 0
+                    elif escape:
+                        if char not in _HEX:
+                            return None
+                        escape -= 1
+                    elif char == "\\":
+                        escape = -1
+                    elif char == '"':
+                        quoted = False
+                        if tag in _QUOTED_TAILS:
+                            state = ((_QUOTED_TAILS[tag], "done"),)
+                            break
+                    elif ord(char) < 32:
+                        return None
+                    continue
+                if expect == "digits":
+                    if char in _DIGITS:
+                        continue
+                    expect = "end"
+                if expect == "minus":
+                    if char not in _DIGITS:
+                        return None
+                    expect = "value"
+                if char in _JSON_SPACE:
+                    continue
+                if char in "}]":
+                    if expect not in ("end", "object", "array") or not closers.endswith(char):
+                        return None
+                    closers, expect = closers[:-1], "end"
+                    if not closers:
+                        state = ((f"</{tag}>", "after_mem" if tag == "mem" else "done"),)
                         break
-                elif not quoted:
-                    if tag == "mem":
-                        if char == "<":
-                            state = (("/mem>", "after_mem"),)
-                            break
-                    elif char == "{":
-                        depth += 1
-                    elif char == "}":
-                        depth -= 1
-                        if not depth:
-                            state = ((f"</{tag}>", "done"),)
-                            break
+                elif expect == "end" and char == ",":
+                    expect = "key" if closers.endswith("}") else "value"
+                elif expect in ("key", "object") and char == '"':
+                    quoted, expect = True, "colon"
+                elif expect == "colon" and char == ":":
+                    expect = "value"
+                elif expect not in ("array", "value"):
+                    return None
+                elif char == '"':
+                    quoted, expect = True, "end"
+                elif char == "{":
+                    closers, expect = closers + "}", "object"
+                elif char == "[":
+                    closers, expect = closers + "]", "array"
+                elif char == "-":
+                    expect = "minus"
+                elif char in _DIGITS:
+                    expect = "end" if char == "0" else "digits"
+                elif char in _JSON_WORDS:
+                    state = ((_JSON_WORDS[char], _FreeField(tag, closers=closers)),)
+                    break
+                else:
+                    return None
             else:
-                return _FreeField(tag, quoted, escaped, depth)
+                return _FreeField(tag, quoted, closers, expect, escape)
             piece = piece[i + 1:]
         return state
 
@@ -253,26 +369,39 @@ class _SyntaxMask:
         """Cache sparse allow lists for literals and deny lists for crossed delimiters."""
         import torch
 
-        if step >= 240 and isinstance(state, _FreeField) and state.tag == self.tag:
-            state = self.close
+        # Teacher inclusion applies before the cap. From step 240 the close
+        # takes priority even over a valid continuation such as '2' after 'rank<'.
+        if step >= 240 and isinstance(state, _FreeField) and state.tag == self.tag and state.nonempty:
+            state = self.close_after_angle if state.pending else self.close
         # The Qwen output projection is padded beyond the tokenizer vocabulary.
         if logits.numel() > len(self.pieces):
             logits[len(self.pieces):].fill_(-torch.inf)
-        if state == "done":
-            return state
         key = state, logits.device, logits.numel()
         if key not in self.masks:
             allow = not isinstance(state, _FreeField)
             if isinstance(state, tuple):
                 candidates = self._literal_candidates(state)
+            elif state == "done":
+                # Semantically invalid actions can reach this state before the
+                # host accepts a wire. Still allow EOS, never another action.
+                candidates = self.ends
             elif allow:
                 candidates = self.separators
+            elif state.tag == self.tag:
+                candidates = self.angles
+                if state.pending:
+                    allow, candidates = True, self.after_angle
+            elif state.escape:
+                allow, candidates = True, self.escape_starts
+            elif state.quoted:
+                candidates = self.string_breaks
             else:
-                marker = ("<" if state.tag in (self.tag, "mem") else
-                          '"' if state.tag in ("probe", "route_tree") else "}")
-                candidates = self.contains[marker]
+                allow, candidates = True, self.json_starts
             ids = [i for i in candidates if i < logits.numel()
-                   and (self.advance(state, self.pieces[i]) is not None) == allow]
+                   and (state == "done" or (self.advance(state, self.pieces[i]) is not None) == allow)]
+            if not allow:
+                # Free fields use sparse deny lists even for ordinary-looking EOS pieces.
+                ids.extend(i for i in self.stop_ids if 0 <= i < logits.numel())
             if allow and not ids:
                 raise ValueError("Tokenizer cannot express a required closed-menu literal")
             self.masks[key] = allow, torch.tensor(ids, dtype=torch.long, device=logits.device)
@@ -528,7 +657,7 @@ class ModelBundle:
         width = max(map(len, rows))
         pad = getattr(self.tokenizer, "pad_token_id", None)
         if pad is None:
-            pad = getattr(self.tokenizer, "eos_token_id", None)
+            pad = next(iter(_token_ids(getattr(self.tokenizer, "eos_token_id", None))), None)
         if pad is None and any(len(row) < width for row in rows):
             raise ValueError("Padding requires a pad or EOS token")
         sequences, masks, positions = [], [], []
@@ -652,20 +781,23 @@ class ModelBundle:
         import torch
 
         base = self.base_model
-        eos = getattr(getattr(base, "generation_config", None), "eos_token_id", None)
-        stops = set(eos if isinstance(eos, (tuple, list)) else [eos])
-        stops.add(getattr(self.tokenizer, "eos_token_id", None))
         active = list(range(len(prompts)))
         if syntax_only:
+            stops = _configured_stops(self.tokenizer, self.model, base)
             arm = wire_options.get("arm")
             if arm is None:
                 arm = _default_closed_menu_arm(wire_options.get("allow_mem"), wire_options.get("allow_short_schema"))
             protocol = wire_options.get("protocol")
             grammar = getattr(self, "_syntax_mask", None)
             if (grammar is None or grammar.tokenizer is not self.tokenizer
-                    or grammar.arm != arm or protocol != "closed_menu_v2"):
-                grammar = self._syntax_mask = _SyntaxMask(arm, protocol, self.tokenizer)
+                    or grammar.arm != arm or grammar.configured_stops != stops or protocol != "closed_menu_v2"):
+                grammar = self._syntax_mask = _SyntaxMask(arm, protocol, self.tokenizer, stop_ids=stops)
+            stops = grammar.stop_ids
             cursors = [grammar.start] * len(prompts)
+        else:
+            eos = getattr(getattr(base, "generation_config", None), "eos_token_id", None)
+            stops = set(_token_ids(eos))
+            stops.update(_token_ids(getattr(self.tokenizer, "eos_token_id", None)))
         if len(active) == 1:
             inputs = torch.tensor([prompts[0][1]], device=self.device)
             options = {}
@@ -716,6 +848,9 @@ class ModelBundle:
                 tokens = ids[row]
                 tokens.append(token)
                 if token in stops:
+                    if syntax_only and cursors[row] != "done":
+                        # argmax on all -inf logits can still return index zero.
+                        raise ValueError("No finite continuation before the closed-menu action was complete")
                     # EOS belongs to the sampled trajectory but never to the host text.
                     texts[row] = self.tokenizer.decode(tokens[:-1], skip_special_tokens=False) if len(tokens) > 1 else ""
                     reasons[row] = "eos"
