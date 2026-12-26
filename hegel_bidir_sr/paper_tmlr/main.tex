@@ -6,6 +6,8 @@
 \usepackage{hyperref}
 \usepackage{url}
 \usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{proposition}{Proposition}
@@ -63,6 +65,8 @@ This paper resolves that ambiguity by separating three distinct boundaries that 
     \item \textbf{Prospective access-boundary validation and $95$-route archive.} On $30$ fresh streams spanning PySAT, SQLite, SciPy HiGHS, and SymPy, a frozen four-tuple classifier achieves $27/30$ ($90.0\%$) accuracy; all $10/10$ asymmetric early-certificate wins are neutralized under matched access and a service-local Hall filter. On a fresh $40$-stream crossed access-by-cost suite ($0$ false prunes across $3{,}200$ audited requests), the four-tuple beats an access-only rule by $+32.5$ pp ($38/40$ vs.\ $25/40$, paired bootstrap 95\% CI $[+27.5, +37.5]$ pp, exact McNemar $p=1/4096$). We pair this with a tamper-evident archive of $95$ distinct mechanisms into four primary failure boundaries.
     \item \textbf{Controlled $4\text{B}$ LLM decoding benchmarks.} We evaluate \texttt{Qwen3-4B-Instruct-2507} on a saturated coding screen (\texttt{HumanEval}+\texttt{MBPP}, $64$ tasks, FP16; $51/64 = 79.7\%$ saturated), where \emph{Desc-Arith} edges \emph{IID} by $+1.17$ pp at $k=2$ ($3$ wins, $0$ losses) and $+2.34$ pp at $k=4$ ($2$ wins, $0$ losses) with $24$ unmasked lattice resets, and we prepare a non-saturated \texttt{MATH-500} Levels 4--5 six-arm comparison against shared per-timestep random permutations \citep{vilnis2023arithmetic,parashar2025quasirandom} and independently jittered equal strata \citep{li2026quasimotto} \pending{JTL110GPU2\_MATH500\_6ARM}.
 \end{itemize}
+
+\input{fig1_architecture.tex}
 
 \section{Related Work}
 \label{sec:related}
@@ -176,6 +180,13 @@ Mixed & Global success (oracle) & 466 & 534 & 0 & $+2.400$ & $[2.172, 2.624]$ \\
 \end{tabular}
 \end{table}
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_coupling_separation.pdf}
+\caption{Coupling-class separation and empirical random-tree comparison. (a)~Attained gap $G_T$ across depth $T$ alongside the sharp $T=2$ constant ($17.16$ pp), refined $T=3$ asymmetric-reveal bound ($20.71$ pp), and universal $25$ pp ceiling. (b)~Mean pass@$2$ difference (pp, with 95\% bootstrap CIs) of stateful half-shift orderings relative to exact bicausal online DP across $1{,}000$ random binary trees per depth.}
+\label{fig:coupling-sep}
+\end{figure}
+
 \section{Finite-Precision Realizability and Ordering Counterexamples}
 \label{sec:precision}
 
@@ -206,6 +217,13 @@ Lag $T_{\mathrm{lag}}$ & Float64 bit matches & `deg' step & Fallback rate & Exac
 \end{tabular}%
 }
 \end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_delayed_lane_precision.pdf}
+\caption{Finite-precision failure modes and remedies. (a)~Delayed-lane bit-match rate vs.\ lag $T_{\mathrm{lag}}$ ($100$ seeds/lag): float64 collapses at step $51$ ($T_{\mathrm{lag}} \ge 50$), whereas exact rational arithmetic preserves $100\%$ fidelity. (b)~Premature resets over $60$ post-EOS steps at $k=4$ ($50$ seeds): masking terminated lanes eliminates all $50/50$ dead-lane-triggered resets.}
+\label{fig:precision}
+\end{figure}
 
 \paragraph{Exact $k=2$ ordering counterexamples.}
 Simple two-step binary trees show why heuristic orientation rules cannot claim uniform superiority without comparing against both i.i.d.\ and jittered equal strata (Table~\ref{tab:counterexamples}). In particular, \emph{RandPrefix-Arith} beats \emph{Desc-Arith} by $12.5$ pp on the rare-second case while losing to both \emph{IID} and \emph{Jittered-Strata} by $6.25$ pp, and \emph{Mirror-Arith} experiences a complete $50$ pp reversal under a simple reward relabeling.
@@ -312,13 +330,20 @@ All & 44 & 17 & 20 & 14 & 95 \\
 \end{tabular}
 \end{table}
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_archive_and_y02b.pdf}
+\caption{Empirical boundary synthesis and crossed access-by-cost ablation. (a)~Distribution of primary failure boundaries across all $95$ archived routes by batch. (b)~Per-cell classification accuracy ($5$ streams/cell) comparing the four-tuple cost model ($38/40 = 95.0\%$) against the two-field access-only rule ($25/40 = 62.5\%$).}
+\label{fig:archive-y02b}
+\end{figure}
+
 \section{Controlled LLM Decoding Evaluation and Limitations}
 \label{sec:llm}
 
 To test whether zero-predictor orientation rules transfer from synthetic trees to autoregressive reasoning models, we evaluate \texttt{Qwen3-4B-Instruct-2507} (4-bit NF4) on two regimes:
 \begin{itemize}
     \item \textbf{Saturated coding screen (\texttt{HumanEval} + \texttt{MBPP}, $64$ tasks, FP16):} Across $355{,}282$ generated tokens ($4$ shards, temperature $0.8$, $512$-token cap, $\max\mathrm{TV}_{\mathrm{clamp}} = 2.73\times 10^{-11}$), $51/64$ tasks ($79.69\%$) saturated across all $24$ combined draws ($44$ always pass, $7$ always fail, only $13$ mixed). Table~\ref{tab:node007-dev64} reports paired problem-clustered results: \emph{Desc-Arith} ties or beats \emph{IID} on all $64$ tasks ($+1.172$ pp at $k=2$, 95\% CI $[0.000, +2.734]$, $3$ wins / $61$ ties / $0$ losses; $+2.344$ pp at $k=4$, 95\% CI $[0.000, +6.250]$, $2$ wins / $62$ ties / $0$ losses). Notably, the unmasked decoder logged $24$ lattice resets across $384$ groups ($6.25\%$), empirically motivating the done-lane masking fix analyzed in Section~\ref{sec:precision}. Touch-certificate diagnostics (Proposition~\ref{prop:touch}) yield descriptive upper bounds of $17.188$ pp ($k=2$, fixed-task 95\% bound $24.186$ pp) and $13.281$ pp ($k=4$, fixed-task 95\% bound $22.756$ pp) on potential orientation gains over \emph{Desc-Arith}.
-    \item \textbf{Non-saturated competition math (\texttt{MATH-500} Levels 4--5, $64$ tasks, BF16):} We compare all six zero-predictor arms under matched seeds, temperature $0.8$, and $768$-token cap: \emph{IID}, \emph{Desc-Arith}, \emph{Mirror-Arith}, \emph{RandPrefix-Arith}, \emph{SharedPerm-Arith} (shared per-timestep random vocabulary permutation matching \citealp{vilnis2023arithmetic}), and \emph{Jittered-Strata} (independently jittered equal strata matching \citealp{li2026quasimotto}). \pending{JTL110GPU2\_MATH500\_6ARM: insert merged 6-arm table with problem-clustered paired 95\% CIs, overhead, reset counts, and touch-certificate checks.}
+    \item \textbf{Non-saturated competition math (\texttt{MATH-500}, BF16):} An initial $19$-problem Level 4--5 pilot at a $768$-token cap revealed severe truncation rather than reasoning failure: across $1{,}216$ decoded lanes, $420$ ($34.54\%$) passed, $792$ ($65.13\%$) truncated without producing a boxed answer, and only $4$ ($0.33\%$) yielded a wrong or unparseable answer. We therefore evaluate a balanced, non-truncated $64$-problem Level 3--4 split ($32$ Level~3, $32$ Level~4) at a $1{,}280$-token cap and temperature $0.8$, comparing all six zero-predictor arms under matched seeds: \emph{IID}, \emph{Desc-Arith}, \emph{Mirror-Arith}, \emph{RandPrefix-Arith}, \emph{SharedPerm-Arith} (shared per-timestep random vocabulary permutation matching \citealp{vilnis2023arithmetic}), and \emph{Jittered-Strata} (independently jittered equal strata matching \citealp{li2026quasimotto}). \pending{JTL110GPU2\_MATH500\_6ARM: insert merged 6-arm table with problem-clustered paired 95\% CIs, overhead, reset counts, truncation rates, and touch-certificate checks.}
 \end{itemize}
 
 \begin{table}[t]
@@ -353,10 +378,113 @@ Local SHA-256 hashes bind file bytes locally and do not provide an external thir
 
 \section{Extended Proofs and Verification Details}
 \label{app:proofs}
-\pending{Copy full algebraic derivations from Theorems~\ref{thm:two_step}--\ref{thm:depth} and Proposition~\ref{prop:incomparable} after Check B emits verified LaTeX tables.}
+
+\subsection*{Proof of Theorem~\ref{thm:two_step} (Sharp Two-Step Separation)}
+Let $r = (r_1, \dots, r_m)$ be the first-step branch distribution and $q_i \in [0,1]$ the conditional pass probability in branch $i$, so $p = \sum_i r_i q_i$. Under $\cU$, minimizing joint success over all couplings with marginal $\mu$ gives $\Prb(r(Y^{(1)}) = r(Y^{(2)}) = 1) = (2p - 1)_+$, hence $P_{\cU}^* = \min(1, 2p)$.
+
+Under $\cB$, conditional on the first-step branch pair $(i, j)$, the second-step marginals are Bernoulli($q_i$) and Bernoulli($q_j$). By the Fr\'echet--Hoeffding lower bound, their minimal joint success probability is $(q_i + q_j - 1)_+$, attained by opposite thresholds on a shared uniform interval. Therefore the bicausal Bellman value at the root is
+\[
+    J(r, q) = \min_{\pi \in \Pi(r, r)} \sum_{i,j=1}^m \pi_{ij} (q_i + q_j - 1)_+,
+\]
+and the separation gap is $\Delta(r, q) = P_{\cU}^* - P_{\cB}^* = J(r, q) - (2p - 1)_+$.
+
+Replacing every $q_i$ by $1 - q_i$ sends $p \mapsto 1 - p$ and transforms $(q_i + q_j - 1)_+ = (1 - q_i - q_j)_+ + (q_i + q_j - 1)$. Summing over any $\pi \in \Pi(r,r)$ shifts $J(r,q)$ by $2p - 1$, leaving $\Delta(r,q)$ unchanged. Thus we may assume $p \le 1/2$ without loss of generality (otherwise complement rewards). When $p < 1/2$, raising $q$ coordinatewise to mean $1/2$ cannot decrease any term $(q_i + q_j - 1)_+$ while keeping $(2p - 1)_+ = 0$, so $\Delta$ can only increase. Hence the supremum is attained at $p = 1/2$.
+
+For fixed $q$, $J(\cdot, q)$ is convex in $r$ (averaging optimal transports for $r^{(1)}, r^{(2)}$ yields a feasible transport for their mixture). Therefore maximizing $J(r, q)$ over the simplex subject to $\sum_i r_i q_i = 1/2$ attains its maximum at an extreme point with support size at most $2$. A singleton gives $q_1 = 1/2$ and $\Delta = 0$. For a two-point support, write the two values as $q_1 = 1/2 - s$ and $q_2 = 1/2 + t$ with $0 < s \le t \le 1/2$ (after complementing if needed so $s \le t$). The mean constraint forces $r_2 = s/(s+t)$ and $r_1 = t/(s+t)$. Parameterizing a feasible transport $\pi \in \Pi(r,r)$ by $h = \pi_{22} \in [\max(0, 2r_2 - 1), r_2]$ gives
+\[
+    \sum_{i,j} \pi_{ij}(q_i + q_j - 1)_+ = h(2t) + 2(r_2 - h)(t - s) = 2r_2(t - s) + 2sh.
+\]
+Since $r_2 \le 1/2$ (from $s \le t$) and $s > 0$, the minimum occurs at $h = 0$, yielding
+\[
+    \Delta = 2r_2(t - s) = 2t\,\frac{s(t-s)}{t(t+s)} = 2t\,\frac{x(1-x)}{1+x}, \qquad x = \frac{s}{t} \in (0, 1].
+\]
+Since $t \le 1/2$, $\Delta \le x(1-x)/(1+x)$. Letting $u = \sqrt{2} - 1$, we have $u^2 + 2u = (3 - 2\sqrt{2}) + (2\sqrt{2} - 2) = 1$, hence $u^2 - 1 = -2u$, and therefore
+\[
+    u^2(1+x) - x(1-x) = x^2 + (u^2 - 1)x + u^2 = x^2 - 2ux + u^2 = (x - u)^2 \ge 0.
+\]
+Equality holds at $t = 1/2$ and $x = u = \sqrt{2} - 1$, giving $\Delta_2^\star = u^2 = 3 - 2\sqrt{2} \approx 0.17157288$. At $r = (3/4, 1/4)$, $q = (1/3, 1)$, we have $s = 1/6, t = 1/2$, $h = 0$, and $\Delta = 2(1/4)(1/3) = 1/6$. \hfill $\square$
+
+\subsection*{Proof of Theorem~\ref{thm:depth} (Finite-Depth Lower Bounds and $T=3$ Refinement)}
+For the single-accepting-path depth-$T$ tree with branch probability $a = 2^{-1/T}$ at every fork, the accepting leaf has probability $a^T = 1/2$. Because it occupies a single contiguous interval of length $1/2$, a half-shift achieves $P_{\cU}^* = 1$. Under $\cB$, as long as both lanes remain on the accepting prefix, each step minimizes the joint continuation probability via opposite thresholds, attaining $b = 2a - 1$. By backward induction, $V_0(\varnothing, \varnothing) = b^T = (2^{1-1/T}-1)^T$, giving $G_T = 1 - (1 - b^T) = (2^{1-1/T}-1)^T$. Writing $d = 2^{1/T} - 1$, Bernoulli's inequality applied to $(1+d)^T = 2$ gives $d \le 1/T$. Since $(1+d)^T = 2$ and $b = 2a - 1 = \frac{2}{1+d} - 1 = \frac{1-d}{1+d}$, we obtain
+\[
+    4G_T = (1+d)^{2T} b^T = \bigl((1-d)(1+d)\bigr)^T = (1-d^2)^T \ge 1 - Td^2 \ge 1 - \frac{1}{T},
+\]
+using Bernoulli's inequality twice (first $(1+d)^T \ge 1 + Td \implies d \le 1/T$, then $(1-d^2)^T \ge 1 - Td^2$), while clearly $4G_T \le 1$. Thus $G_T \to 1/4$ as $T \to \infty$, matching the universal ceiling $\sup_{p \in [0,1]} [\min(1,2p) - (2p-p^2)] = 1/4$.
+
+At $T = 3$, consider a fair root fork between branches $A$ and $B$. Branch $A$ reveals a Bernoulli($x$) success at step $2$ ($x \le 1/2$), followed by a deterministic step $3$. Branch $B$ takes a deterministic step $2$ and reveals a Bernoulli($1-x$) success at step $3$. Then $p = \tfrac{1}{2}(x + (1-x)) = 1/2$ and $P_{\cU}^* = 1$. Under $\cB$, cross-branch pairs $(A, B)$ and $(B, A)$ must have independent outcomes because $A$ reveals success before $B$ branches, contributing joint success $x(1-x)$. Same-branch pairs $(A, A)$ and $(B, B)$ minimize joint success to $0$ and $1 - 2x$, respectively. Writing $h \in [0, 1/2]$ for the root weight on $(A, A)$ gives
+\[
+    V_0(\varnothing, \varnothing) = \min_{h \in [0, 1/2]} \bigl[h \cdot 0 + (1 - 2h)x(1-x) + h(1-2x)\bigr] = \min\Bigl\{x(1-x),\, \frac{1-2x}{2}\Bigr\}.
+\]
+Equating the two branches yields $2x^2 - 4x + 1 = 0$, so $x = 1 - 1/\sqrt{2} \in (0, 1/2)$ and $G_3^\star \ge (1 - 2x)/2 = (\sqrt{2}-1)/2 \approx 0.20710678$. For the rational choice $x = 7/24$, we have $x(1-x) = 119/576$ and $(1-2x)/2 = 5/24 = 120/576$, so $\min(119/576, 120/576) = 119/576 \approx 0.20659722$. Since $(1.59)^3 = 4.019679 > 4$, we have $G_3 = (4^{1/3}-1)^3 < 0.59^3 = 0.205379 < 119/576$. \hfill $\square$
+
+\subsection*{Proof of Proposition~\ref{prop:incomparable} (Three-Class Incomparability)}
+With root distribution $(1/2, 1/4, 1/4)$ and a fair final success bit in every branch, $p = 1/2$ and $P_{\cU}^* = 1$. Under $\cB$, any root transport can couple the final fair bits oppositely for every pair of root choices, achieving zero joint success and $P_{\cB}^* = 1$. Conversely, in $\cL$, the unit circle partitions into $8$ equal atoms of width $1/8$: branch $1$ occupies $4$ atoms (two pass, two fail) and branches $2, 3$ occupy $2$ atoms each (one pass, one fail). Because a single prefix-order table fixes the ordering before the uniform shift, each branch forms a contiguous block of atoms split into two half-blocks of pass and fail. Exhaustively evaluating the half-circle shift $i \mapsto (i + 4) \bmod 8$ over all $3! \cdot 2^3 = 48$ permutations and per-branch reversals yields pass@$2$ equal to $3/4$ on every single table. Combined with Theorem~\ref{thm:two_step} (where a lattice achieves $1$ on the two-step witness while $\cB$ achieves $5/6$), classes $\cB$ and $\cL$ are incomparable. \hfill $\square$
+
+\subsection*{Proof of Proposition~\ref{prop:touch} (Touch-Certificate Headroom Bound)}
+Let $N, M$ be baseline and alternative success counts across $k$ lanes, and $R \le M$ the number of untouched successes. Since $g = \ind_{M>0} - \ind_{N>0}$ can equal $+1$ only when $N = 0$ and $M > 0$ (which requires at least one touched lane, as $N = 0 \implies R = 0$), we have $g \le \ind_{N=0, \text{any touch}} = A$ pointwise. Second, using the identity $\ind_{x>0} - x = -(x-1)_+$ for all integers $x \ge 0$, we obtain
+\[
+    g - (M - N) = (N - 1)_+ - (M - 1)_+ \le (N - 1)_+ - (R - 1)_+ = B,
+\]
+since $M \ge R$ and $x \mapsto (x-1)_+$ is non-decreasing. Taking expectations and using equal single-lane marginals ($\E[M] = \E[N]$) gives $\E[g] \le \min\{\E[A], \E[B]\}$. \hfill $\square$
 
 \section{Archive Parity, Failed-Attempt Preservation, and Record Recovery}
 \label{app:archive}
-\pending{Insert condensed 14-route normalized replay parity summary (noting the 47/512 timing-selector differences reconciled to 512/512 exact lexical parity), transparent note preserving both original failed attempts of the single unlogged historical run, and the 5-reader publication record-recovery table.}
+
+Table~\ref{tab:app-parity} summarizes historical count parity across the $12$ core and $2$ supplemental archived routes rerun for reproducibility. Exact call counts match on $14/14$ routes for both the primary mechanism and the unassisted baseline; the single strict-parity discrepancy arose from wall-time tie-breaking on one route, switching $47/512$ choices between two equal-cost policies. Replacing the timing tie-breaker with a deterministic lexical/cost rule restores $512/512$ exact parity and yields $14/14$ normalized parity.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Historical replay parity across $14$ archived routes ($12$ core, $2$ supplemental). Strict parity requires exact match on all recorded counts and ratios; normalized parity replaces the single timing-sensitive selector with the deterministic lexical/cost rule.}
+\label{tab:app-parity}
+\begin{tabular}{llrrrr}
+\toprule
+Archive entry & Set & Mechanism calls & Baseline calls & Strict & Normalized \\
+\midrule
+Entry 1 (3-F06) & Core & 12{,}105 & 43{,}008 & Yes & Yes \\
+Entry 2 (3-F12) & Core & 179 & 345 & Yes & Yes \\
+Entry 3 (3-F13) & Core & 1{,}021 & 12{,}626 & Yes & Yes \\
+Entry 4 (4-P01) & Core & 617 & 6{,}326 & Yes & Yes \\
+Entry 5 (4-P02) & Core & 3{,}298 & 1{,}179 & Yes & Yes \\
+Entry 6 (4-P06) & Core & 40{,}680 & 56{,}872 & No & Yes \\
+Entry 7 (1-R11) & Core & 802 & 802 & Yes & Yes \\
+Entry 8 (1-R14) & Core & 385 & 385 & Yes & Yes \\
+Entry 9 (1-R22) & Core & 409 & 409 & Yes & Yes \\
+Entry 10 (2-W01) & Core & 3{,}535 & 2{,}878 & Yes & Yes \\
+Entry 11 (2-W12) & Core & 19{,}536 & 697{,}705 & Yes & Yes \\
+Entry 12 (2-W18) & Core & 214 & 222 & Yes & Yes \\
+Entry 13 (3-F07) & Supplement & 5{,}022 & 60{,}087 & Yes & Yes \\
+Entry 14 (3-F08) & Supplement & 754 & 764 & Yes & Yes \\
+\midrule
+All & $14$ routes & --- & --- & $13/14$ & $14/14$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Transparent preservation of one unlogged historical run.}
+Among the $95$ archived routes, $94$ have a logged valid runner exit, whereas one Batch-1 entry (1-R08) retains complete output artifacts alongside two failed historical runner log entries (attempt~1 timed out after $901.4$ s with exit code $-9$; attempt~2 exited with code $1$ after $25.63$ s). Both original failed log records are preserved unmodified in the archive. An independent read-only replay of that entry in an isolated temporary directory completed cleanly in $6.657$ s (exit code $0$), confirming $0/1{,}048{,}488$ false prunes and exact key parity on primary counts ($401/401$ calls, $0$ unique rejections beyond the matched baseline).
+
+\paragraph{Publication record-recovery check.}
+Table~\ref{tab:app-readers} evaluates five automated readers recovering exact five-field tuples across the $67$ common routes and the full $95$-route archive: a pooled modal baseline (6/67), a summary-Markdown reader (95/95 in 7 reads), a raw-JSON reader (95/95 in 190 reads), a prior-snapshot reader (67/67 in 1 read), and a full source-bundle verifier (95/95 in 761 reads).
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\caption{Exact five-field publication record recovery across the $67$ common routes and the full $95$-route archive.}
+\label{tab:app-readers}
+\begin{tabular}{lrrrr}
+\toprule
+Reader & Correct / 67 & Available / 95 & Correct / 95 & File reads \\
+\midrule
+Pooled modal baseline & 6 & 95 & 6 & 7 \\
+Summary-Markdown reader & 67 & 95 & 95 & 7 \\
+Raw-JSON reader & 67 & 95 & 95 & 190 \\
+Prior-snapshot reader & 67 & 67 & 67 & 1 \\
+Full bundle verifier & 67 & 95 & 95 & 761 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \end{document}

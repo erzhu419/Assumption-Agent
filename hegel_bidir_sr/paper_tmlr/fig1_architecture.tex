@@ -1,0 +1,71 @@
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Latex,
+    font=\small,
+    box/.style={
+        draw=#1!75!black,
+        fill=#1!8,
+        rounded corners=4pt,
+        line width=0.9pt,
+        minimum height=2.3cm,
+        text width=4.1cm,
+        align=left,
+        inner sep=7pt
+    },
+    tag/.style={
+        draw=#1!75!black,
+        fill=#1!20,
+        rounded corners=2pt,
+        font=\scriptsize\bfseries,
+        inner sep=2.5pt
+    },
+    arr/.style={->, line width=1.1pt, draw=black!65}
+]
+
+\node[box=blue] (L1) at (0,0) {
+    \textbf{Information Access \& Cost}\\[3pt]
+    {\footnotesize $(\cI, \cT, \cA, \cC)$ specification}\\[2pt]
+    {\scriptsize
+    $\bullet$ Shared vs.\ delayed witness release\\
+    $\bullet$ Wire/proof vs.\ solver cost\\
+    $\bullet$ Matched-access \& local filter controls
+    }
+};
+\node[tag=blue] at (L1.north) {LAYER 1};
+
+\node[box=teal] (L2) at (5.3,0) {
+    \textbf{Admissible Coupling Class}\\[3pt]
+    {\footnotesize Unrestricted $\cU$ / Bicausal $\cB$ / Lattice $\cL$}\\[2pt]
+    {\scriptsize
+    $\bullet$ $\sup(\cU - \cB) = 3 - 2\sqrt{2}$ ($T{=}2$)\\
+    $\bullet$ $G_3^\star \ge (\sqrt{2}-1)/2 > G_3$\\
+    $\bullet$ $\cB$ vs.\ $\cL$: $100\%$ vs.\ $75\%$ ($48$ tables)
+    }
+};
+\node[tag=teal] at (L2.north) {LAYER 2};
+
+\node[box=orange] (L3) at (10.6,0) {
+    \textbf{Finite-Precision Realizability}\\[3pt]
+    {\footnotesize Exact arithmetic vs.\ float64 guards}\\[2pt]
+    {\scriptsize
+    $\bullet$ Fixed-table collapse ($b < T$)\\
+    $\bullet$ Lag-$80$ break at step $51$ (float64)\\
+    $\bullet$ Done-lane masking \& $S$/$J$ controls
+    }
+};
+\node[tag=orange] at (L3.north) {LAYER 3};
+
+\draw[arr] (L1.east) -- node[above, font=\scriptsize, align=center]{equal\\access} (L2.west);
+\draw[arr] (L2.east) -- node[above, font=\scriptsize, align=center]{exact\\law} (L3.west);
+
+\node[draw=black!40, dashed, rounded corners=3pt, fill=black!3, text width=14.6cm, align=center, font=\scriptsize, inner sep=4.5pt] at (5.3,-1.85) {
+    \textbf{Diagnostic attribution rule:} Only gains that survive Layer~1 (matched access \& cost accounting), Layer~2 (admissible coupling bounds), and Layer~3 (joint-law fidelity \& strong randomized baselines) represent genuine algorithmic advances.
+};
+
+\end{tikzpicture}%
+}
+\caption{Three-layer boundary framework separating why failure-reuse and coupled-generation mechanisms appear to win---and why they frequently tie or lose under strict controls.}
+\label{fig:three-layer}
+\end{figure}
