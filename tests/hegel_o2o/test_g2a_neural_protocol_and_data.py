@@ -18,7 +18,8 @@ from hegel_o2o.g2a.neural_data import (
     verify_dataset_provenance, verify_prefix_consistency,
 )
 from hegel_o2o.g2a.neural_protocol import (
-    MAX_CONSECUTIVE_REPEATS, MAX_GEN_TOKENS, MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
+    DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_CONSECUTIVE_REPEATS, MAX_GEN_TOKENS,
+    MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
     MAX_PROMPT_TOKENS, MAX_TOTAL_TOKENS, NEURAL_ARMS, G2aNeuralSession, GraphNeuralMemory,
     HegelNeuralMemory, NeuralCommand, R1NeuralMemory, StrongFlatBank, _G2aSyntaxMask,
     RENDERER_VERSION, compile_command, parse_command, render_prompt, tariff_line,
@@ -127,6 +128,7 @@ def test_executable_tariffs_and_exact_turn_limits(worlds, monkeypatch):
         f"{tag}{100 * price}" for tag, price in zip("IOXPLRSA", prices, strict=True))
     assert tariff_line() == "P I4 O8 X8 P20 L48 R2 S10 A8"
     assert (MAX_PROMPT_TOKENS, MAX_GEN_TOKENS, MAX_TOTAL_TOKENS) == (1152, 384, 1536)
+    assert DEFAULT_ROLLOUT_MAX_NEW_TOKENS == 96
     assert (MAX_PRIMITIVE_CALLS, MAX_MODEL_DECISIONS, MAX_CONSECUTIVE_REPEATS) == (32, 24, 3)
     validate_g2a_turn_tokens(range(1152), range(384))
     for n, k in ((1153, 1), (10, 0), (100, 385), (1153, 384)):
@@ -284,6 +286,40 @@ def test_generation_and_replay_share_a_mask_even_for_byte_fragments():
                  '["A"]\n', '["L",0,["?",0,1]]', '["R",false]', '["A","é"]',
                  '["P",1,"1/0"]', '["S",{}]', '["S",{"01":"1"}', '["S"][1]'):
         assert mask.advance(mask.initial_state, text) != "done"
+
+
+@pytest.mark.parametrize("prefix,suffix", [
+    ('["P",1,"-', '/123456789012"]'), ('["E",1,"-123456789012/', '"]'),
+    ('["S",{"01":"', '"}]'), ('["L",1,"1","', '"]'),
+    ('["L",1,["*","x",-', ']]'), ('["O",', ']'), ('["R",1,', ']'),
+])
+def test_digit_limit_counts_across_tokens_and_blocks_overlong_merges(prefix, suffix):
+    tok = _ByteTokenizer()
+    mask = _G2aSyntaxMask(tok)
+    state = mask.advance(mask.start, prefix + "9" * 11)
+    keep = mask.step_mask(tok.vocab_size, state, 0)
+    assert keep[tok.vocab["1"]] and not keep[tok.vocab["12"]]
+    assert mask.accepts(prefix + "9" * 12 + suffix)
+    assert mask.advance(state, "9" + suffix) == "done"
+    assert mask.advance(state, "99") is None
+    with pytest.raises(ValueError):
+        parse_command(prefix + "9" * 13 + suffix)
+
+
+def test_nonzero_divisors_keep_a_legal_exit_and_depth_four_accepts_cubics():
+    mask = _G2aSyntaxMask(_ByteTokenizer())
+    for prefix, suffix in (('["P",1,"-1/', '"]'), ('["L",1,["/","x","-', '"]]')):
+        state = mask.advance(mask.start, prefix + "0" * 11)
+        assert mask.advance(state, "0") is None
+        assert mask.advance(state, "1" + suffix) == "done"
+    assert mask.accepts(_cmd("P", 1, "0" * 12 + "/1"))
+    cubic = ["+", ["*", "3/4", ["*", "x", ["*", "x", "x"]]], "-2"]
+    text = _cmd("L", 12, cubic)
+    assert mask.accepts(text) and parse_command(text).op == "L"
+    assert not mask.accepts(_cmd("L", 12, ["+", cubic, "0"]))
+    state = mask.advance(mask.start, '["L",12,' + '["+",' * 4)
+    assert mask.advance(state, "[") is None
+    assert mask.advance(state, '"x"' + ',0]' * 4 + ']') == "done"
 
 
 @pytest.mark.parametrize("arm,kind,tag", [
@@ -501,10 +537,14 @@ def test_failed_calls_and_long_evidence_cannot_bypass_limits(worlds):
     assert calls[-1].verb == "abstain"
 
     s.open_episode()
-    sensor = _id(s.probes[0].node_id)
-    for i in range(4):
+    # A verbose yet equivalent affine lift creates long version reads with legal literals.
+    sensor = next(n for n in s.ep.nodes if n.node_id == s.probes[0].node_id)
+    key = _id(sensor.node_id)
+    q = "999999999999/999999999991"
+    _apply(s, "L", key, ["+", ["*", str(sensor.scale), "x"], ["+", str(sensor.offset), ["-", q, q]]])
+    for _ in range(3):
         assert len(render_prompt(s)) <= MAX_PROMPT_TOKENS
-        result = s.apply_command(_cmd("E", sensor, str(10**140 + i)))
+        result = s.apply_command(_cmd("V", key, key, key, key))
         if result.truncated:
             break
     assert result.truncated and "prompt" in result.error

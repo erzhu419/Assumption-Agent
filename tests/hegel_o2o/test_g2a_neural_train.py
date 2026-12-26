@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from fractions import Fraction as F
@@ -183,6 +184,39 @@ def test_generation_limit_and_replay_envelope():
             train.g2a_score_batch(bundle, [(turn.prefix_ids, turn.actor_ids), invalid])
 
 
+def test_live_generation_defaults_to_96_and_accepts_explicit_384():
+    bundle = _bundle()
+    # Keep the grammar at the first quote via legal whitespace.
+    bundle.model.logits[ord(">"), ord("[")] = 60
+    bundle.model.logits[[ord("["), ord(" ")], ord(" ")] = 60
+    for options, limit in (({}, 96), (dict(max_new_tokens=384), 384)):
+        turn, = train.g2a_generate_batch(bundle, ["short"], greedy=True, **options)
+        assert turn.stop_reason == "max_new_tokens"
+        assert len(turn.actor_ids) == len(turn.sampled_logprobs) == limit
+    with pytest.raises(ValueError):
+        train.g2a_generate_batch(bundle, ["short"], max_new_tokens=385)
+
+
+def test_overflow_keeps_remaining_siblings_batched_with_original_streams(monkeypatch):
+    bundle = _bundle()
+    prompts = ["short", "x" * MAX_PROMPT_TOKENS, "last"]
+    streams = [torch.Generator().manual_seed(i) for i in range(3)]
+    calls = []
+    generate = train.g2a_generate_batch
+
+    def sample(model, rows, **options):
+        turns = generate(model, rows, **options)
+        calls.append([g.initial_seed() for g in options["generators"]])
+        return turns
+
+    monkeypatch.setattr(train, "render_prompt", lambda prompt: prompt)
+    monkeypatch.setattr(train, "g2a_generate_batch", sample)
+    first, overflow, last = train._live_turns(bundle, prompts, generators=streams)
+    assert calls == [[0, 2]] and overflow is None
+    assert [first, last] == generate(bundle, prompts[::2], generators=[
+        torch.Generator().manual_seed(i) for i in (0, 2)])
+
+
 def test_default_sampling_and_replay_temperature_match_exactly():
     bundle = _bundle()
     turns = train.g2a_generate_batch(bundle, ["test", "~long response"])
@@ -296,6 +330,63 @@ def test_ragged_replay_gradient_uses_episode_credit_and_fixed_length_norm():
                            kl_coef=.01, length_norm=384, replay_micro_batch_size=2)
     for parameter, gradient in zip(bundle.trainable.values(), gradients, strict=True):
         torch.testing.assert_close(parameter.grad, gradient, atol=1e-8, rtol=1e-5)
+
+
+def test_replay_quantiles_use_exact_token_ranks():
+    values = list(reversed(range(100))) + [0]
+    stats = train._replay_quantiles(values)
+    assert stats == {f"{key}_abs_sampling_replay_logprob_diff": value
+                     for key, value in (("p50", 49), ("p95", 94), ("p99", 98), ("max", 99))}
+
+
+@pytest.mark.parametrize("dtype,tail,bulk,passes", [
+    (torch.float16, .50, 0., True), (torch.bfloat16, .306, 0., True),
+    (torch.float16, .51, 0., False), (torch.bfloat16, .306, .02, False),
+    (torch.float32, .00002, 0., False),
+])
+def test_rloo_replay_guard_checks_token_p95_and_max_before_stepping(
+        monkeypatch, dtype, tail, bulk, passes):
+    bundle = _bundle(dtype)
+    optim = training.make_optimizer(bundle, 5e-6, 16)
+    before = training.weights_sha256(bundle.trainable)
+    assert train._replay_limit(bundle) == (1e-5 if dtype == torch.float32 else .50)
+    generate = train.g2a_generate_batch
+    seen = []
+
+    def sample(bundle, prompts, **options):
+        assert options["max_new_tokens"] == 384
+        seen.append([g.initial_seed() for g in options["generators"]])
+        turns = generate(bundle, prompts, **options)
+        # One outlier among 128 tokens. Shift the bulk independently.
+        result = []
+        for i, turn in enumerate(turns):
+            gaps = [tail if len(seen) == 1 and i == j == 0 else bulk
+                    for j in range(len(turn.actor_ids))]
+            result.append(replace(turn, sampled_logprobs=tuple(
+                x - gap for x, gap in zip(turn.sampled_logprobs, gaps, strict=True))))
+        return result
+
+    monkeypatch.setattr(train, "g2a_generate_batch", sample)
+
+    def step():
+        return train._rloo_step(bundle, ARM, optim, train.train_worlds(1)[:1], [],
+                                step=3, seed=17, sft_anchor_weight=0., max_new_tokens=384)
+
+    if passes:
+        stats, groups = step()
+        assert stats["tokens"] == groups[0]["tokens"] == 4 * H * 4
+        assert optim[2].last_epoch == 1
+    else:
+        with pytest.raises(FloatingPointError, match="logprob mismatch") as exc:
+            step()
+        stats = exc.value.stats
+        assert not optim[0].state and optim[2].last_epoch == 0
+        assert training.weights_sha256(bundle.trainable) == before
+        assert all(p.grad is None for p in bundle.trainable.values())
+    assert seen == [[25, 26, 27, 28]] * H
+    assert stats["max_abs_sampling_replay_logprob_diff"] == pytest.approx(tail)
+    for q in (50, 95, 99):
+        assert stats[f"p{q}_abs_sampling_replay_logprob_diff"] == pytest.approx(bulk, abs=1e-6)
 
 
 @pytest.fixture(scope="module")
@@ -473,10 +564,20 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
     assert [g["motif"] for g in report["groups"]] == [
         "reconvergent_shift", "or_preservation", "amortized_lift_vs_patch", "stationary_negative_control"]
     assert [g["prefix_category"] for g in report["groups"]] == [None, None, "second_shock", "stopping"]
-    assert report["eval_episodes"] == 8 * H and checks["canary_workload"]
-    assert Counter(report["eval_worlds"].values()) == {g["motif"]: 2 for g in report["groups"]}
-    assert set(report["eval_worlds"]) <= {w.world_id for w in train.train_diag_worlds()}
-    assert report["max_abs_sampling_replay_logprob_diff"] < 1e-5
+    assert report["eval_episodes"] == 32 * H and checks["canary_workload"]
+    assert Counter(report["eval_worlds"].values()) == dict(
+        reconvergent_shift=8, or_preservation=8, amortized_lift_vs_patch=8,
+        stationary_negative_control=4, dependency_swapped_twins=4)
+    diag = {w.world_id: w for w in train.train_diag_worlds()}
+    selected = [diag[key] for key in report["eval_worlds"]]
+    assert not set(report["eval_worlds"]).intersection(w.world_id for w in train.train_worlds())
+    for rank in range(4):
+        shocks = [w for w in selected[rank::4] if w.anti_transfer]
+        assert sorted(bool(w.episodes[w.reversal_at].exceptions) for w in shocks) == [False, True]
+    assert report["replay_tolerance"] == .50 and report["replay_p95_tolerance"] == .01
+    assert report["max_new_tokens"] == 96
+    for q in ("p50", "p95", "p99", "max"):
+        assert report[f"{q}_abs_sampling_replay_logprob_diff"] < 1e-5
     assert set(report["datasets"]) == set(NEURAL_ARMS)
     for arm in NEURAL_ARMS:
         data = load_g2a_dataset(dataset_dir / f"{arm}.jsonl")
@@ -484,6 +585,9 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
             assert report[key][arm] == report["datasets"][arm][key] == getattr(data, key)
     assert report["teacher_actions"] == len(NEURAL_ARMS) * (8 + 2 * 4)
     assert report["sft_scale"] == 512 and report["sft_grad_norm"] > 0
+    assert report["sft_updates"] == 8 and report["sft_rows"] == 256
+    assert report["sft_timed_step"] == 1 and report["sft_timed_rows"] == 32
+    assert report["sft_rows_per_sec"] == 32 / report["sft_seconds"]
     assert report["nvml_peak_gib"] is None
     assert 0 < report["projected_4gpu_hours"] < math.inf
     assert report["projected_4gpu_hours"] == pytest.approx(sum(report["projected_4gpu_stage_hours"].values()))
@@ -491,6 +595,84 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
                                 ("eval_episodes_per_sec", "eval_throughput", .569)):
         assert 0 < report[metric] < math.inf
         assert checks[gate] == (report[metric] >= limit)
+
+
+def test_canary_sft_resumes_step_two_then_consumes_six_fresh_batches(dataset_dir, tmp_path, monkeypatch):
+    bundle = _bundle(torch.float16)
+    data = load_g2a_dataset(dataset_dir / f"{ARM}.jsonl")
+    rows = tuple(replace(data.sft_rows[0], prompt_text=str(i)) for i in range(256))
+    data = replace(data, sft_rows=rows)
+    calls = []
+    update = train._sft_step
+    optimizer_step = train._optimizer_step
+    inject = True
+
+    def trace(bundle, optim, examples, prefs, **options):
+        calls.append((options["step"], examples, prefs))
+        return update(bundle, optim, examples, prefs, **options)
+
+    def overflow_once(optim, max_grad_norm):
+        nonlocal inject
+        if inject:
+            next(iter(bundle.trainable.values())).grad.fill_(torch.inf)
+            inject = False
+        return optimizer_step(optim, max_grad_norm)
+
+    monkeypatch.setattr(train, "_sft_step", trace)
+    monkeypatch.setattr(train, "_optimizer_step", overflow_once)
+    stats = train._canary_sft(bundle, data, tmp_path / "checkpoint.pt", 8)
+    assert stats["checkpoint_parity"] and stats["overflow_recovery"]
+    assert stats["sft_first_overflow_skips"] == 1 and stats["sft_timed_step"] == 3
+    assert [step for step, _, _ in calls] == [1, 2, 2, 3, 4, 5, 6, 7, 8]
+    assert calls[1] == calls[2]
+    calls.pop(1)
+    examples, _ = train._supervision(train._grammar(bundle), rows, ())
+    assert [item for _, batch, _ in calls for item in batch] == examples
+    assert all(len(batch) == 32 and len(prefs) == 2 for _, batch, prefs in calls)
+
+
+def test_b0_reports_replay_failure_and_final_nvml_sample(dataset_dir, tmp_path, monkeypatch):
+    @contextmanager
+    def monitor(device, memory):
+        memory["nvml_peak_bytes"] = 2**30
+        yield
+        memory["nvml_peak_bytes"] = 9 * 2**30
+
+    generate = train.g2a_generate_batch
+
+    def drift(bundle, prompts, **options):
+        assert not options.get("greedy")  # The guard stops B0 before eval.
+        turns = generate(bundle, prompts, **options)
+        return [replace(t, sampled_logprobs=tuple(x - .02 for x in t.sampled_logprobs)) for t in turns]
+
+    monkeypatch.setattr(training, "monitor", monitor)
+    monkeypatch.setattr(train, "g2a_generate_batch", drift)
+    report = train.run_b0_canary(bundle=_bundle(torch.float16), output_dir=tmp_path, dataset_dir=dataset_dir,
+                                 train_blocks=1, allow_unpinned_model=True, micro_batch_size=8)
+    assert not report["B0_CANARY_PASS"] and not report["checks"]["logprob_replay"]
+    assert "logprob mismatch" in report["error"]
+    assert report["nvml_peak_gib"] == 9 and report["nvml_peak_gib_by_rank"] == [9]
+    for q in ("p50", "p95", "p99", "max"):
+        assert report[f"{q}_abs_sampling_replay_logprob_diff"] == pytest.approx(.02, abs=1e-6)
+    assert json.loads((tmp_path / "b0_canary_report.json").read_text()) == report
+
+
+def test_b0_enforces_900_seconds_and_clears_deadline(tmp_path, monkeypatch):
+    now = 100.
+    monkeypatch.setattr(train, "time", SimpleNamespace(perf_counter=lambda: now))
+
+    def expire(*args):
+        nonlocal now
+        now += 899
+        train._check_deadline()
+        now += 1
+        train._check_deadline()
+
+    monkeypatch.setattr(train, "_canary_checks", expire)
+    report = train.run_b0_canary(bundle=_bundle(), output_dir=tmp_path, dataset_dir=tmp_path,
+                                 allow_unpinned_model=True)
+    assert not report["B0_CANARY_PASS"] and report["error"].startswith("TimeoutError")
+    assert report["elapsed_seconds"] == 900 and train._DEADLINE.get() is None
 
 
 def test_b0_blocks_bad_teacher_in_another_arm_before_training(dataset_dir, tmp_path):
@@ -512,38 +694,119 @@ def test_b0_blocks_bad_teacher_in_another_arm_before_training(dataset_dir, tmp_p
     assert training.weights_sha256(bundle.trainable) == before
 
 
+def _check_production_sharding(bundle, rank, sources):
+    world = sources[1]
+    root = G2aNeuralSession(world, ARM, bundle.tokenizer)
+    root.open_episode()
+    prefix = RlooPrefix(ARM, "commissioning", world, 0, train.render_prompt(root),
+                        tuple(a for a, _ in root.journal), ())
+    generate = train.g2a_generate_batch
+    streams = []
+
+    def sample(bundle, prompts, **options):
+        streams.append([g.initial_seed() for g in options["generators"]])
+        turns = generate(bundle, prompts, **options)
+        if rank == 0 and len(streams) == 1:
+            # Four outliers are >5% of rank zero's 44 tokens, but <5% of the global 176.
+            turns[1] = replace(turns[1], sampled_logprobs=tuple(
+                x - .25 for x in turns[1].sampled_logprobs))
+        return turns
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(train, "g2a_generate_batch", sample)
+        stats, groups = train._rloo_step(
+            bundle, ARM, training.make_optimizer(bundle, 5e-6, 16),
+            [sources[0], prefix, *sources[2:]], [], step=2, seed=17, sft_anchor_weight=0.)
+    seeds = [17 + 16 + i * 4 + rank for i in range(4)]
+    assert streams == [seeds] + [seeds[:1]] * (H - 1)
+    assert stats["sampled_episodes"] == 4 * (H + 3) and stats["tokens"] == 176
+    assert groups[1]["p95_abs_sampling_replay_logprob_diff"] == pytest.approx(.25)
+    assert stats["p95_abs_sampling_replay_logprob_diff"] < 1e-5
+    assert stats["p99_abs_sampling_replay_logprob_diff"] == pytest.approx(.25)
+    assert stats["max_abs_sampling_replay_logprob_diff"] == pytest.approx(.25)
+
+
 def _distributed_canary(rank, output, directory):
     torch.set_num_threads(1)
     torch.distributed.init_process_group("gloo", init_method=f"file://{output / 'gloo'}",
                                          rank=rank, world_size=4, timeout=timedelta(seconds=90))
     try:
-        groups, evaluations = [], []
-        rollout, greedy = train._rollout_group, train._greedy_batch
+        seed = 17
+        bundle = _bundle(torch.float16)
+        sources, clones, batches, replays = [], [], [], []
+        evaluations, eval_widths = [], []
+        step, clone = train._rloo_step, G2aNeuralSession.clone
+        generate, replay, greedy = train.g2a_generate_batch, train._replay_backward, train._greedy_batch
 
-        def sample(bundle, arm, source, *args):
-            groups.append((source.world if isinstance(source, RlooPrefix) else source).world_id)
-            return rollout(bundle, arm, source, *args)
+        def trace_clone(root):
+            sibling = clone(root)
+            clones.append((root, sibling, tuple(root.journal), root.persistent_fingerprint()))
+            return sibling
 
-        def evaluate(bundle, arm, worlds):
+        def trace_step(bundle, arm, optim, groups, *args, **kwargs):
+            sources.extend(groups)
+            # Exclude the intentional mutations made by B0's separate isolation probe.
+            with pytest.MonkeyPatch.context() as trace:
+                trace.setattr(G2aNeuralSession, "clone", trace_clone)
+                return step(bundle, arm, optim, groups, *args, **kwargs)
+
+        def sample(bundle, prompts, **kwargs):
+            if kwargs.get("greedy"):
+                eval_widths.append(len(prompts))
+            else:
+                batches.append([g.initial_seed() for g in kwargs["generators"]])
+            return generate(bundle, prompts, **kwargs)
+
+        def trace_replay(bundle, trajectory, advantages, scaler, **kwargs):
+            replays.append((tuple(trajectory), tuple(advantages)))
+            return replay(bundle, trajectory, advantages, scaler, **kwargs)
+
+        def evaluate(bundle, arm, worlds, **kwargs):
             evaluations.append([w.world_id for w in worlds])
-            return greedy(bundle, arm, worlds)
+            return greedy(bundle, arm, worlds, **kwargs)
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(train, "_rollout_group", sample)
+            patch.setattr(train, "_rloo_step", trace_step)
+            patch.setattr(train, "g2a_generate_batch", sample)
+            patch.setattr(train, "_replay_backward", trace_replay)
             patch.setattr(train, "_greedy_batch", evaluate)
-            report = train.run_b0_canary(bundle=_bundle(torch.float16), output_dir=output,
-                                         dataset_dir=directory, train_blocks=1, allow_unpinned_model=True)
+            report = train.run_b0_canary(bundle=bundle, output_dir=output, dataset_dir=directory,
+                                         train_blocks=1, seed=seed, allow_unpinned_model=True)
         assert "error" not in report, report.get("error")
-        assert groups == [report["groups"][rank]["world_id"]]
+        groups = report["groups"]
+        assert all(other == groups for other in training.gather(groups))
+        by_rank = training.gather(replays)
+        # The tiny LM terminates each episode in one turn. Only full worlds continue.
+        streams = [seed + 4 * i + rank for i in range(4)]
+        assert batches == [streams] + [streams[:2]] * (H - 1)
+        assert len(clones) == len(replays) == 4
+        assert sum(len(row) for row, _ in replays) == 2 * H + 2
+        for root, sibling, journal, state in clones:
+            assert tuple(root.journal) == journal and root.persistent_fingerprint() == state
+            assert len(sibling.world_scores) == H
+            for key in ("env", "journal", "memory", "alternate"):
+                assert getattr(root, key) is not getattr(sibling, key)
+        assert report["sibling_leaks"] == report["budget_version_mismatches"] == 0
         assert evaluations == [list(report["eval_worlds"])[rank::4]]
+        assert eval_widths == [8] * H and report["eval_episodes"] == 32 * H
         assert report["checks"]["canary_workload"] and report["checks"]["checkpoint_parity"]
         assert not report["checks"]["four_gpu_profile"] and not report["B0_CANARY_PASS"]
+        _check_production_sharding(bundle, rank, sources)
     finally:
         torch.distributed.destroy_process_group()
 
+    if rank == 0:
+        # The frozen SFT reference still holds the exact pre-RLOO actor.
+        bundle.set_adapter("reference")
+        for i, source in enumerate(sources):
+            expected, siblings = train._rollout_group(bundle, ARM, source, 4, .8, seed + 4 * i)
+            assert {k: groups[i][k] for k in expected} == expected
+            for j, (trajectory, advantages) in enumerate(siblings):
+                assert by_rank[j][i] == (tuple(trajectory), tuple(advantages))
+
 
 @pytest.mark.skipif(not torch.distributed.is_gloo_available(), reason="Requires Gloo")
-def test_canary_four_ranks_each_sample_one_group_and_evaluate_two_worlds(tmp_path, dataset_dir):
+def test_canary_four_ranks_shard_siblings_match_serial_and_evaluate_eight_worlds(tmp_path, dataset_dir):
     torch.multiprocessing.spawn(_distributed_canary, args=(tmp_path, dataset_dir), nprocs=4)
 
 

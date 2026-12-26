@@ -337,7 +337,8 @@ def test_four_rank_merge_is_identical_and_rejects_missing_or_mixed_shards(worlds
             ev.merge_eval_shards(tmp_path)
 
 
-def test_live_wrapper_cli_lazy_mask_full_turn_and_prompt_overflow(worlds, tmp_path, monkeypatch):
+@pytest.mark.parametrize("options,limit", [([], 96), (["--max-new-tokens", "384"], 384)])
+def test_live_wrapper_cli_lazy_mask_full_turn_and_prompt_overflow(worlds, tmp_path, monkeypatch, options, limit):
     bundle = SimpleNamespace(tokenizer=SimpleNamespace(encode=lambda s, **kw: list(s)),
                              digests=ev.LOCKED_G0_DIGESTS, adapter_arm=ev.HEGEL, sft_adapter_sha256="f" * 64)
     masks = set()
@@ -345,7 +346,7 @@ def test_live_wrapper_cli_lazy_mask_full_turn_and_prompt_overflow(worlds, tmp_pa
     def generate(model, prompts, *, mask, **kwargs):
         assert model is bundle and isinstance(mask, _G2aSyntaxMask) and mask.tokenizer is bundle.tokenizer
         masks.add(mask)
-        assert kwargs == dict(greedy=True, syntax_only=True, return_logprobs=False, max_new_tokens=384)
+        assert kwargs == dict(greedy=True, syntax_only=True, return_logprobs=False, max_new_tokens=limit)
         assert all("M G" in p for p in prompts)
         if any(p.startswith("t=1/") and p == first for p in prompts):
             raise ValueError("g2a_v1 prompt length 1154 outside 1..1152")
@@ -374,11 +375,14 @@ def test_live_wrapper_cli_lazy_mask_full_turn_and_prompt_overflow(worlds, tmp_pa
     monkeypatch.setitem(sys.modules, "hegel_o2o.g2a.neural_train", stub)
     (tmp_path / "step_0").mkdir()
     args = ["--arm", ev.HEGEL, "--memory-override", ev.GRAPH, "--adapter", str(tmp_path / "step_8"),
-            "--out-dir", str(tmp_path), "--world-size", "64", "--world-rank", "0"]
+            "--out-dir", str(tmp_path), "--world-size", "64", "--world-rank", "0", *options]
     with pytest.raises(SplitCustodyError):
         ev.main([*args, "--split", "D4"])
+    with pytest.raises(ValueError, match="max_new_tokens"):
+        ev.main([*args, "--max-new-tokens", "385"])
     assert ev.main(args) == 0
     cell = ev.load_eval_cell(tmp_path / "eval_shard_rank0.json")
+    assert cell["max_new_tokens"] == limit
     assert len(masks) == 1 and cell["adapter_sha256"] == ADAPTERS[ev.HEGEL]
     assert cell["step"] == cell["rloo_updates"] == 8 and cell["generator_kind"] == "model_bundle"
     assert cell["sft_checkpoint_sha256"] == cell["sft_adapter_sha256"] == bundle.sft_adapter_sha256
@@ -469,6 +473,9 @@ def _certification_fixture(experiment, controls, step):
                                        truncations=0, max_prompt_tokens=817))
     b0 = dict(protocol="g2a_v1", B0_CANARY_PASS=True, qualification_profile=profile, datasets=banks,
               projected_gpu_hours_full_16u=32, projected_gpu_hours_scaled_8u=25,
+              precision="torch.float16", replay_tolerance=.50, replay_p95_tolerance=.01,
+              p50_abs_sampling_replay_logprob_diff=.001, p95_abs_sampling_replay_logprob_diff=.009,
+              p99_abs_sampling_replay_logprob_diff=.03, max_abs_sampling_replay_logprob_diff=.306,
               checks=dict(dict.fromkeys(ev._B0_CHECKS, True), rloo_throughput=step == 16),
               model_digests=ev.LOCKED_G0_DIGESTS)
 
@@ -771,6 +778,23 @@ def test_certify_cli_reads_trainer_headers_and_control_cells(experiment, control
 def test_b0_ok_rejects_contradictory_hardware_measurements(experiment, controls, bad_field):
     b0 = dict(_certification_fixture(experiment, controls, 16)["b0_report"], **bad_field)
     assert not ev._b0_ok(b0)
+
+
+@pytest.mark.parametrize("step", [8, 16])
+def test_b0_reconciles_both_token_replay_limits_even_without_reported_tolerances(experiment, controls, step):
+    b0 = _certification_fixture(experiment, controls, step)["b0_report"]
+    p95, maximum = "p95_abs_sampling_replay_logprob_diff", "max_abs_sampling_replay_logprob_diff"
+    b0.update({p95: .01, maximum: .50})
+    assert ev._b0_ok(b0)
+    assert not ev._b0_ok(dict(b0, replay_tolerance=.51))
+    assert not ev._b0_ok(dict(b0, replay_p95_tolerance=.02))
+    del b0["replay_tolerance"], b0["replay_p95_tolerance"]
+    assert ev._b0_ok(b0)
+    for key in (p95, maximum):
+        assert not ev._b0_ok({k: v for k, v in b0.items() if k != key})
+        for value in (b0[key] + 1e-7, -1, float("nan"), None, False, "0"):
+            assert not ev._b0_ok({**b0, key: value})
+    assert not ev._b0_ok({**b0, maximum: .009})
 
 
 def test_evaluate_rejects_stale_checkpoint_metadata_against_live_weights(worlds):

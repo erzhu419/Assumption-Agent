@@ -25,15 +25,30 @@ NEURAL_ARMS = ("hegel_o2o", "graph_cache", "flat_rl", "r1_tool")
 RENDERER_VERSION = "g2a_v1_r2"
 MAX_PROMPT_TOKENS = 1152
 MAX_GEN_TOKENS = 384
+DEFAULT_ROLLOUT_MAX_NEW_TOKENS = 96
 MAX_TOTAL_TOKENS = 1536
 MAX_MEMORY_TOKENS = 288
 MAX_PRIMITIVE_CALLS = 32
 MAX_MODEL_DECISIONS = 24
 MAX_CONSECUTIVE_REPEATS = 3
+_MAX_DIGITS = 12
+_MAX_EXPRESSION_DEPTH = 4
+REPLAY_FP32_TOLERANCE = 1e-5
+REPLAY_P95_TOLERANCE = .01
+REPLAY_MAX_TOLERANCE = .50
 
 
 def _cents(price):
     return int(100 * price)
+
+
+def _replay_ok(stats, *, fp32=False):
+    """Check the token distribution and its tail against fixed protocol limits."""
+    p95 = stats.get("p95_abs_sampling_replay_logprob_diff")
+    peak = stats.get("max_abs_sampling_replay_logprob_diff")
+    return (type(p95) in (int, float) and type(peak) in (int, float)
+            and 0 <= p95 <= peak <= (REPLAY_FP32_TOLERANCE if fp32 else REPLAY_MAX_TOLERANCE)
+            and p95 <= (REPLAY_FP32_TOLERANCE if fp32 else REPLAY_P95_TOLERANCE))
 
 
 def tariff_line():
@@ -95,7 +110,7 @@ def _rational(s):
 
 
 def _expression(obj, depth=0):
-    if depth > 8:
+    if depth > _MAX_EXPRESSION_DEPTH:
         raise ValueError("Expression too deep")
     if type(obj) is int or obj == "x":
         return obj
@@ -886,6 +901,7 @@ class _WireState:
     ids: tuple[str, ...] = ()
     # Bounded stack of (operator, degree of completed left child).
     stack: tuple[tuple[str, int | None], ...] = ()
+    digits: int = 0
 
 
 _WIRE_SPACE = frozenset((
@@ -905,11 +921,13 @@ def _wire_char(state, c):
         return None
     phase, op, word, ids, stack = state.phase, state.op, state.token, state.ids, state.stack
     digit = "0" <= c <= "9"
+    if digit and state.digits == _MAX_DIGITS:
+        return None
     if c == " " and phase in _WIRE_SPACE:
         return state
 
-    def go(phase, token="", *, ids=ids, stack=stack):
-        return _WireState(phase, op, token, ids, stack)
+    def go(phase, token="", *, ids=ids, stack=stack, digits=0):
+        return _WireState(phase, op, token, ids, stack, digits)
 
     def finish(degree, *, quoted=False, zero=False):
         if not stack:
@@ -949,9 +967,9 @@ def _wire_char(state, c):
                 return go("node") if len(ids) < (6 if op == "I" else 8) else None
             return go({"R": "index", "L": "expr"}.get(op, "scalar"))
     if phase == "index" and digit:
-        return go("end" if c == "0" else "index_digits")
+        return go("end") if c == "0" else go("index_digits", digits=1)
     if phase == "index_digits":
-        return state if digit else _wire_char(go("end"), c)
+        return go(phase, digits=state.digits + 1) if digit else _wire_char(go("end"), c)
     if phase == "object" and c == "{":
         return go("key")
     if phase == "key" and c == '"':
@@ -988,19 +1006,22 @@ def _wire_char(state, c):
         return go("x_end")
     if phase == "x_end" and c == '"':
         return finish(1)
-    # Quoted exact scalars allow a leading minus and a nonzero denominator.
-    # Only zero/nonzero matters to the grammar. The compiler checks magnitude.
-    if phase in ("leaf", "fraction"):
-        if c == "-":
-            return go("numerator_start")
-        if digit:
-            return go("numerator", "0" if c == "0" else "1")
-    if phase in ("numerator_start", "numerator") and digit:
-        return go("numerator", "0" if c == "0" and word != "1" else "1")
+    # Count each component independently, retaining only the numerator's zero flag.
+    # Reserve the final digit for a nonzero value where zero cannot close the literal.
+    if phase in ("leaf", "fraction") and c == "-":
+        return go("numerator_start")
+    if phase in ("leaf", "fraction", "numerator_start", "numerator") and digit:
+        zero = c == "0" and word != "1"
+        if scalar_only and zero and state.digits + 1 == _MAX_DIGITS:
+            return None
+        return go("numerator", "0" if zero else "1", digits=state.digits + 1)
     if phase == "numerator" and c == "/" and not (scalar_only and word == "0"):
         return go("denominator_start", word)
     if phase in ("denominator_start", "denominator") and digit:
-        return go("denominator" if c != "0" or phase == "denominator" else phase, word)
+        zero = c == "0" and phase == "denominator_start"
+        if zero and state.digits + 1 == _MAX_DIGITS:
+            return None
+        return go("denominator_start" if zero else "denominator", word, digits=state.digits + 1)
     if phase in ("numerator", "denominator") and c == '"':
         if op == "S":
             return go("entry_end")
@@ -1008,17 +1029,17 @@ def _wire_char(state, c):
             return finish(0, quoted=True, zero=word == "0")
         return go("end")
     if phase == "expr":
-        if c == "[" and len(stack) < 8 and not scalar_only:
+        if c == "[" and len(stack) < _MAX_EXPRESSION_DEPTH and not scalar_only:
             return go("op_quote")
         if c == "-":
             return go("integer_start")
     if phase in ("expr", "integer_start") and digit:
         if scalar_only and c == "0":
             return None
-        return go("integer", "0" if c == "0" else "1")
+        return go("integer", "0" if c == "0" else "1", digits=1)
     if phase == "integer":
         if digit:
-            return state if word != "0" else None
+            return go(phase, word, digits=state.digits + 1) if word != "0" else None
         return _wire_char(finish(0, zero=word == "0"), c)
     if phase == "op_quote" and c == '"':
         return go("operator")

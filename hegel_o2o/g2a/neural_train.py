@@ -14,7 +14,7 @@ import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,10 +34,12 @@ from .neural_data import (
     verify_dataset_provenance, verify_prefix_consistency,
 )
 from .neural_protocol import (
-    MAX_GEN_TOKENS, MAX_PROMPT_TOKENS, NEURAL_ARMS, G2aNeuralSession,
-    _G2aSyntaxMask, render_prompt, tokenizer_provenance, validate_g2a_turn_tokens,
+    DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_GEN_TOKENS, MAX_PROMPT_TOKENS, NEURAL_ARMS,
+    REPLAY_FP32_TOLERANCE, REPLAY_MAX_TOLERANCE, REPLAY_P95_TOLERANCE,
+    G2aNeuralSession, _G2aSyntaxMask, _replay_ok, render_prompt, tokenizer_provenance,
+    validate_g2a_turn_tokens,
 )
-from .types import H, Split
+from .types import EpisodeScore, H, Split
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -148,7 +150,8 @@ def _advance(grammar, state, token):
 
 
 def g2a_generate_batch(bundle, prompts: Sequence[str], *, mask: _G2aSyntaxMask | None = None,
-                       temperature: float = _TEMPERATURE, greedy: bool = False, max_new_tokens: int = 384,
+                       temperature: float = _TEMPERATURE, greedy: bool = False,
+                       max_new_tokens: int = DEFAULT_ROLLOUT_MAX_NEW_TOKENS,
                        generators=None, return_logprobs: bool = True,
                        syntax_only: bool = True) -> list[G2aGeneratedTurn]:
     """Left-pad prefill, evict stopped rows and keep one grammar cursor and RNG per row."""
@@ -614,7 +617,7 @@ def _optimizer_step(optim, max_grad_norm):
         return success, float(norm)
 
 
-def _update(bundle, optim, backward, max_grad_norm):
+def _update(bundle, optim, backward, max_grad_norm, *, reconcile=None):
     """One global step. Retry identical examples or trajectories on FP16 overflow."""
     import torch
 
@@ -626,6 +629,10 @@ def _update(bundle, optim, backward, max_grad_norm):
             # Even a rank with no local examples must participate in unscale.
             scaler.scale(torch.zeros((), device=bundle.device))
             stats = backward(scaler)
+        # Collect only after every local backward succeeded. A failed global
+        # replay check must precede any optimizer or scheduler mutation.
+        if reconcile is not None:
+            stats = reconcile(training.gather(stats))
         training.sync_gradients(bundle)
         success, norm = _optimizer_step(optim, max_grad_norm)
         if success:
@@ -802,91 +809,151 @@ def _live_turns(bundle, sessions, **options):
         return g2a_generate_batch(bundle, prompts, **options)
     except _PromptOverflow:
         # Batched encoding finishes before sampling, so RNG streams are still intact.
-        result = []
-        generators = options.pop("generators", [None] * len(prompts))
-        for prompt, rng in zip(prompts, generators, strict=True):
+        valid = []
+        for i, prompt in enumerate(prompts):
             try:
-                turn, = g2a_generate_batch(bundle, [prompt], generators=[rng], **options)
+                encode_g2a_prompt(bundle.tokenizer, prompt)
             except _PromptOverflow:
-                turn = None
-            result.append(turn)
+                continue
+            valid.append(i)
+        result = [None] * len(prompts)
+        if valid:
+            if "generators" in options:
+                options["generators"] = [options["generators"][i] for i in valid]
+            turns = g2a_generate_batch(bundle, [prompts[i] for i in valid], **options)
+            for i, turn in zip(valid, turns, strict=True):
+                result[i] = turn
         return result
 
 
-def _rollout_group(bundle, arm, source, group_size, temperature, seed):
+@dataclass(frozen=True)
+class _Sibling:
+    trajectory: list[_Decision]
+    scores: tuple[EpisodeScore, ...]
+    prompt_overflows: int
+    sibling_leaks: int
+    budget_version_mismatches: int
+    repeat_stops: int
+    truncations: int
+    illegal_actions: int
+
+
+def _rollout_shard(bundle, arm, sources, group_size, temperature, seed, *,
+                   rank, size, max_new_tokens):
+    """Stride over siblings and run all unfinished local sessions in one decode batch."""
     import torch
 
+    def snapshot(root):
+        return render_prompt(root), tuple(root.journal), root.persistent_fingerprint()
+
+    roots, sessions, generators = {}, {}, {}
+    for index in range(rank, len(sources) * group_size, size):
+        i, j = divmod(index, group_size)
+        if i not in roots:
+            source = sources[i]
+            prefix = isinstance(source, RlooPrefix)
+            world = source.world if prefix else source
+            if world.split is not Split.TRAIN:
+                raise SplitCustodyError("RLOO requires a TRAIN world")
+            if prefix:
+                root = source.restore(tokenizer=bundle.tokenizer)
+            else:
+                root = G2aNeuralSession(world, arm, bundle.tokenizer)
+                root.open_episode()
+            if root.arm != arm:
+                raise ValueError("RLOO prefix arm mismatch")
+            roots[i] = root, world, snapshot(root)
+        sessions[i, j] = roots[i][0].clone()
+        generators[i, j] = torch.Generator(device=bundle.device).manual_seed(seed + index)
+
+    actors = [root for root, *_ in roots.values()] + list(sessions.values())
+    for attr in ("env", "memory", "alternate", "journal"):
+        objects = [getattr(s, attr) for s in actors if getattr(s, attr) is not None]
+        if len({id(obj) for obj in objects}) != len(objects):
+            raise ValueError("Cross-sibling session alias")
+    trajectories = {key: [] for key in sessions}
+    overflows = dict.fromkeys(sessions, 0)
+    active = list(sessions)
+    while active:
+        turns = _live_turns(bundle, [sessions[k] for k in active],
+                            generators=[generators[k] for k in active],
+                            temperature=temperature, max_new_tokens=max_new_tokens)
+        pending = []
+        for key, turn in zip(active, turns, strict=True):
+            session = sessions[key]
+            if turn is None:
+                session.apply_command('["A"]')
+                overflows[key] += 1
+            else:
+                t, before = session.ep.t, session.persistent_fingerprint()
+                session.apply_command(turn.text if turn.stop_reason == "eos" else "")
+                changed = before != session.persistent_fingerprint()
+                trajectories[key].append(_Decision(t, turn, changed))
+            # Full worlds advance independently. A prefix samples only its open episode.
+            if (session.ep is None and len(session.world_scores) < H
+                    and not isinstance(sources[key[0]], RlooPrefix)):
+                session.open_episode()
+            if session.ep is not None:
+                pending.append(key)
+        active = pending
+
+    teacher = ArmTeacher(arm)
+    local = {}
+    for (i, j), session in sessions.items():
+        root, world, initial = roots[i]
+        if isinstance(sources[i], RlooPrefix):
+            while len(session.world_scores) < H:
+                session.run_episode(teacher)
+        if len(session.world_scores) != H:
+            raise RuntimeError("Incomplete persistent world")
+        local[i, j] = _Sibling(
+            trajectories[i, j], session.world_scores, overflows[i, j],
+            int(snapshot(root) != initial),
+            _replay_mismatches(world, session), session.repeat_stops,
+            session.truncations, session.illegal_actions)
+    return local
+
+
+def _align_group(source, siblings):
+    """Use exact Task B suffixes at the original episode indices, including teacher tails."""
     prefix = isinstance(source, RlooPrefix)
     world = source.world if prefix else source
-    if world.split is not Split.TRAIN:
-        raise SplitCustodyError("RLOO requires a TRAIN world")
-    if prefix:
-        root = source.restore(tokenizer=bundle.tokenizer)
-    else:
-        root = G2aNeuralSession(world, arm, bundle.tokenizer)
-        root.open_episode()
-    if root.arm != arm:
-        raise ValueError("RLOO prefix arm mismatch")
-    prompt, history = render_prompt(root), tuple(root.journal)
-    siblings = [root.clone() for _ in range(group_size)]
-    sessions = [root, *siblings]
-    if any(len({id(getattr(s, key)) for s in sessions}) != len(sessions)
-           for key in ("env", "memory", "journal")):
-        raise ValueError("Cross-sibling session alias")
-    trajectories = [[] for _ in siblings]
-    generators = [torch.Generator(device=bundle.device).manual_seed(seed + i)
-                  for i in range(group_size)]
-    last = root.ep.t if prefix else H - 1
-    overflows = 0
-    for t in range(root.ep.t, last + 1):
-        for s in siblings:
-            if s.ep is None:
-                s.open_episode()
-        active = list(range(group_size))
-        while active:
-            turns = _live_turns(bundle, [siblings[i] for i in active],
-                                generators=[generators[i] for i in active], temperature=temperature)
-            for i, turn in zip(active, turns, strict=True):
-                session = siblings[i]
-                if turn is None:
-                    # Same terminal reserve and host behavior as the evaluation harness.
-                    session.apply_command('["A"]')
-                    overflows += 1
-                    continue
-                text = turn.text if turn.stop_reason == "eos" else ""
-                before_fp = session.persistent_fingerprint()
-                session.apply_command(text)
-                after_fp = session.persistent_fingerprint()
-                changed_persistent = before_fp != after_fp
-                trajectories[i].append(_Decision(t, turn, changed_persistent))
-            active = [i for i in active if siblings[i].ep is not None]
-    if prefix:
-        teacher = ArmTeacher(arm)
-        for s in siblings:
-            while len(s.world_scores) < H:
-                s.run_episode(teacher)
-    if any(len(s.world_scores) != H for s in siblings):
-        raise RuntimeError("Incomplete persistent world")
-    returns = tuple(world_returns([score.task_b for score in s.world_scores]) for s in siblings)
+    returns = [world_returns([score.task_b for score in s.scores]) for s in siblings]
     advantages = leave_one_out_advantages(returns)
-    scores = [score for s in siblings for score in s.world_scores]
+    work = [(s.trajectory, a) for s, a in zip(siblings, advantages, strict=True)]
+    scores = [score for s in siblings for score in s.scores]
     metrics = dict(
         group_kind="prefix" if prefix else "full_world", world_id=world.world_id, motif=world.motif,
-        prefix_category=source.category if prefix else None, start_episode=root.ep.t,
-        sibling_count=group_size, sampled_episodes=sum(len({d.t for d in row}) for row in trajectories),
-        sampled_turns=sum(map(len, trajectories)), prompt_overflows=overflows,
-        all_tied=all(a[d.t] == 0 for trajectory, a in zip(trajectories, advantages, strict=True)
-                     for d in trajectory),
-        mean_world_task_b=float(sum(s.task_b for s in scores) / group_size),
-        mean_world_task_a=float(sum(s.task_a for s in scores) / group_size),
+        prefix_category=source.category if prefix else None, start_episode=source.t if prefix else 0,
+        sibling_count=len(siblings), sampled_episodes=sum(len({d.t for d in row}) for row, _ in work),
+        sampled_turns=sum(len(s.trajectory) for s in siblings),
+        all_tied=all(a[d.t] == 0 for row, a in work for d in row),
+        mean_world_task_b=float(sum(s.task_b for s in scores) / len(siblings)),
+        mean_world_task_a=float(sum(s.task_a for s in scores) / len(siblings)),
         mean_delivery=float(sum(s.delivery for s in scores) / len(scores)),
-        sibling_leaks=int(render_prompt(root) != prompt or tuple(root.journal) != history),
-        budget_version_mismatches=sum(_replay_mismatches(world, s) for s in siblings),
+        prompt_overflows=sum(s.prompt_overflows for s in siblings),
+        sibling_leaks=sum(s.sibling_leaks for s in siblings),
+        budget_version_mismatches=sum(s.budget_version_mismatches for s in siblings),
         repeat_stops=sum(s.repeat_stops for s in siblings),
         truncations=sum(s.truncations for s in siblings),
         illegal_actions=sum(s.illegal_actions for s in siblings),
     )
-    return metrics, list(zip(trajectories, advantages, strict=True))
+    return metrics, work
+
+
+def _rollout_group(bundle, arm, source, group_size, temperature, seed, *,
+                   max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS):
+    """Single-process reference for one complete group."""
+    local = _rollout_shard(bundle, arm, [source], group_size, temperature, seed,
+                           rank=0, size=1, max_new_tokens=max_new_tokens)
+    return _align_group(source, list(local.values()))
+
+
+@dataclass(frozen=True)
+class _Replay:
+    kl_sum: float
+    gaps: list[float]
+    loss: float
 
 
 def _replay_backward(bundle, trajectory, advantages, scaler, *, weight, temperature,
@@ -894,7 +961,7 @@ def _replay_backward(bundle, trajectory, advantages, scaler, *, weight, temperat
     import torch
 
     if not trajectory:
-        return 0, 0., 0., 0.
+        return _Replay(0., [], 0.)
     suffix = _KLSuffix({d.t for d in trajectory if d.persistent})
     ratios, gaps, losses = [], [], []
     reverse = trajectory[::-1]
@@ -907,6 +974,8 @@ def _replay_backward(bundle, trajectory, advantages, scaler, *, weight, temperat
         policy = g2a_score_batch(bundle, pairs, temperature=temperature, syntax_only=True)
         terms = []
         for d, actor, ref in zip(batch, policy, reference, strict=True):
+            if len(d.turn.sampled_logprobs) != len(actor):
+                raise ValueError("Missing token-level sampling logprobs")
             future = suffix.push(actor, ref, d.t)
             terms.append(((kl_coef * future - float(advantages[d.t])) * actor).sum())
             ratios.append(actor.detach() - ref)
@@ -914,69 +983,92 @@ def _replay_backward(bundle, trajectory, advantages, scaler, *, weight, temperat
         loss = torch.stack(terms).sum() / length_norm
         scaler.scale(weight * loss).backward()
         losses.append(loss.detach())
-    ratio = torch.cat(ratios)
-    result = (len(ratio), float(ratio.sum()), float(torch.cat(gaps).max()),
-              float(torch.stack(losses).sum()))
-    if not all(map(math.isfinite, result)):
+    result = _Replay(float(torch.cat(ratios).sum()), torch.cat(gaps).tolist(),
+                     float(torch.stack(losses).sum()))
+    if not (math.isfinite(result.kl_sum) and math.isfinite(result.loss)
+            and all(map(math.isfinite, result.gaps))):
         raise FloatingPointError("Non-finite RLOO scores")
     return result
 
 
-def _rloo_step(bundle, arm, optim, sources, anchors, *, step, seed, group_size=4,
-               temperature=.8, kl_coef=.01, length_norm=384, sft_anchor_weight=.05,
-               max_grad_norm=1., replay_micro_batch_size=1, canary=False):
-    """Sample whole groups, then spread sibling backwards across all ranks."""
-    size, rank = training.world_size(), training.rank()
-    with training.sync_errors(), bundle.no_sync():
-        local = [(i, _rollout_group(bundle, arm, sources[i], group_size, temperature,
-                                    seed + ((step - 1) * len(sources) + i) * group_size))
-                 for i in range(rank, len(sources), size)]
-    groups = [group for _, group in sorted(item for shard in training.gather(local) for item in shard)]
-    count = len(groups) * group_size
-    work = [(i, trajectory, adv) for i, (_, siblings) in enumerate(groups)
-            for trajectory, adv in siblings]
-    if any(m["sibling_leaks"] or m["budget_version_mismatches"] for m, _ in groups):
-        raise RuntimeError("Sibling isolation or primitive replay mismatch")
+def _replay_quantiles(gaps):
+    """Exact nearest ranks over individual tokens, as in Option A's group audit."""
+    values = sorted(gaps)
+    return {f"{name}_abs_sampling_replay_logprob_diff":
+            values[(q * len(values) - 1) // 100] if values else None
+            for name, q in (("p50", 50), ("p95", 95), ("p99", 99), ("max", 100))}
 
-    def backward(scaler):
-        replays = [(i, _replay_backward(
-            bundle, trajectory, adv, scaler, weight=size / count, temperature=temperature,
-            kl_coef=kl_coef, length_norm=length_norm, replay_micro_batch_size=replay_micro_batch_size))
-                   for i, trajectory, adv in work[rank::size]]
-        gap = max((row[2] for _, row in replays), default=0.)
-        if not canary and gap >= _replay_limit(bundle):
-            raise FloatingPointError(f"Sampling vs replay logprob mismatch {gap}")
-        anchor = _ce_backward(bundle, scaler, anchors, 1, sft_anchor_weight) if sft_anchor_weight else 0.
-        return replays, float(anchor)
 
-    (replays, anchor), stats = _update(bundle, optim, backward, max_grad_norm)
-    shards = training.gather((replays, anchor))
-    records = [record for shard, _ in shards for record in shard]
-    anchor_loss = sum(x for _, x in shards) / size
-    metrics = []
-    for i, (group, _) in enumerate(groups):
-        rows = [values for index, values in records if index == i]
-        tokens = sum(row[0] for row in rows)
-        metrics.append(dict(group, step=step, group_index=i, tokens=tokens,
-                            sampled_kl=sum(row[1] for row in rows) / max(tokens, 1),
-                            max_abs_sampling_replay_logprob_diff=max(row[2] for row in rows),
-                            policy_loss=sum(row[3] for row in rows) / group_size))
-    gap = max(m["max_abs_sampling_replay_logprob_diff"] for m in metrics)
-    averages = {k: math.fsum(m[k] for m in metrics) / len(groups)
-                for k in ("mean_world_task_b", "mean_world_task_a", "mean_delivery", "policy_loss")}
-    full = sum(m["group_kind"] == "full_world" for m in metrics)
-    total_tokens = sum(m["tokens"] for m in metrics)
-    return dict(stats, **averages, step=step, full_world_groups=full, prefix_groups=len(groups) - full,
-                anchor_loss=anchor_loss, loss=averages["policy_loss"] + anchor_loss,
-                sampled_kl=sum(m["sampled_kl"] * m["tokens"] for m in metrics) / max(1, total_tokens),
-                max_abs_sampling_replay_logprob_diff=gap,
-                sampled_episodes=sum(m["sampled_episodes"] for m in metrics)), metrics
+class _ReplayMismatch(FloatingPointError):
+    def __init__(self, stats):
+        self.stats = stats
+        super().__init__(f"Sampling vs replay logprob mismatch {stats}")
 
 
 def _replay_limit(bundle):
     import torch
 
-    return 1e-5 if bundle.dtype == torch.float32 else 1e-2
+    return REPLAY_FP32_TOLERANCE if bundle.dtype == torch.float32 else REPLAY_MAX_TOLERANCE
+
+
+def _rloo_step(bundle, arm, optim, sources, anchors, *, step, seed, group_size=4,
+               temperature=.8, kl_coef=.01, length_norm=384, sft_anchor_weight=.05,
+               max_grad_norm=1., replay_micro_batch_size=1, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS):
+    """Sample and replay the same strided sibling partition on every update."""
+    import torch
+
+    size, rank = training.world_size(), training.rank()
+    count = len(sources) * group_size
+    with training.sync_errors(), bundle.no_sync():
+        local = _rollout_shard(bundle, arm, sources, group_size, temperature,
+                               seed + (step - 1) * count, rank=rank, size=size,
+                               max_new_tokens=max_new_tokens)
+    shards = training.gather(local)
+    samples = {key: row for shard in shards for key, row in shard.items()}
+    if len(samples) != count or sum(map(len, shards)) != count:
+        raise RuntimeError("Missing or duplicate RLOO sibling")
+    if any(s.sibling_leaks or s.budget_version_mismatches for s in samples.values()):
+        raise RuntimeError("Sibling isolation or primitive replay mismatch")
+    groups = [_align_group(source, [samples[i, j] for j in range(group_size)])
+              for i, source in enumerate(sources)]
+
+    def backward(scaler):
+        replays = {}
+        for i, j in local:
+            trajectory, adv = groups[i][1][j]
+            replays[i, j] = _replay_backward(
+                bundle, trajectory, adv, scaler, weight=size / count, temperature=temperature,
+                kl_coef=kl_coef, length_norm=length_norm, replay_micro_batch_size=replay_micro_batch_size)
+        anchor = _ce_backward(bundle, scaler, anchors, 1, sft_anchor_weight) if sft_anchor_weight else 0.
+        return replays, float(anchor)
+
+    def reconcile(shards):
+        records = {key: row for shard, _ in shards for key, row in shard.items()}
+        drift = _replay_quantiles(gap for row in records.values() for gap in row.gaps)
+        if not _replay_ok(drift, fp32=bundle.dtype == torch.float32):
+            optim[0].zero_grad(set_to_none=True)
+            raise _ReplayMismatch(drift)
+        return records, math.fsum(x for _, x in shards) / size, drift
+
+    (records, anchor_loss, drift), stats = _update(
+        bundle, optim, backward, max_grad_norm, reconcile=reconcile)
+    metrics = []
+    for i, (group, _) in enumerate(groups):
+        rows = [records[i, j] for j in range(group_size)]
+        gaps = [gap for row in rows for gap in row.gaps]
+        metrics.append(dict(group, step=step, group_index=i, tokens=len(gaps),
+                            sampled_kl=math.fsum(row.kl_sum for row in rows) / max(len(gaps), 1),
+                            policy_loss=math.fsum(row.loss for row in rows) / group_size,
+                            **_replay_quantiles(gaps)))
+    averages = {k: math.fsum(m[k] for m in metrics) / len(groups)
+                for k in ("mean_world_task_b", "mean_world_task_a", "mean_delivery", "policy_loss")}
+    full = sum(m["group_kind"] == "full_world" for m in metrics)
+    total_tokens = sum(m["tokens"] for m in metrics)
+    return dict(stats, **averages, **drift, step=step, full_world_groups=full,
+                prefix_groups=len(groups) - full, tokens=total_tokens,
+                anchor_loss=anchor_loss, loss=averages["policy_loss"] + anchor_loss,
+                sampled_kl=math.fsum(row.kl_sum for row in records.values()) / total_tokens,
+                sampled_episodes=sum(m["sampled_episodes"] for m in metrics)), metrics
 
 
 def _anchors(data, worlds, grammar, seed):
@@ -1010,13 +1102,15 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
                    updates=None, groups_per_update=4, group_size=4, lr=5e-6, kl_coef=.01,
                    length_norm=384, sft_anchor_weight=.05, temperature=.8, max_grad_norm=1.,
                    precision="fp16", seed=0, replay_micro_batch_size=1, b0_report=None,
-                   rloo_updates=None, allow_unpinned_model=False):
+                   rloo_updates=None, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS,
+                   allow_unpinned_model=False):
     """Optimize episode-aligned world returns against an immutable arm-specific SFT."""
     if updates is not None and rloo_updates is not None and updates != rloo_updates:
         raise ValueError("Conflicting RLOO update budgets")
     if rloo_updates is not None:
         updates = rloo_updates
     if (min(groups_per_update, replay_micro_batch_size) < 1 or group_size < 2
+            or type(max_new_tokens) is not int or not 1 <= max_new_tokens <= MAX_GEN_TOKENS
             or not 0 < length_norm < math.inf or not 0 <= kl_coef < math.inf
             or not 0 <= sft_anchor_weight < math.inf):
         raise ValueError("Invalid RLOO configuration")
@@ -1056,6 +1150,7 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
     config = dict(sft, stage=f"rloo_{arm}", sft_adapter_sha256=sft["adapter_sha256"],
                   updates=updates, groups_per_update=groups_per_update, group_size=group_size,
                   kl_coef=kl_coef, lr=lr, length_norm=length_norm, temperature=temperature,
+                  max_new_tokens=max_new_tokens,
                   max_grad_norm=max_grad_norm, sft_anchor_weight=sft_anchor_weight, seed=seed,
                   warmup_steps=0, precision=str(bundle.dtype))
     steps, groups, memory = [], [], {}
@@ -1071,7 +1166,7 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
                 bundle, arm, optim, sources, batch, step=step, seed=seed, group_size=group_size,
                 kl_coef=kl_coef, length_norm=length_norm, sft_anchor_weight=sft_anchor_weight,
                 temperature=temperature, max_grad_norm=max_grad_norm,
-                replay_micro_batch_size=replay_micro_batch_size)
+                replay_micro_batch_size=replay_micro_batch_size, max_new_tokens=max_new_tokens)
             stats["nvml_peak_gib"] = _global_peak(memory)
             steps.append(stats)
             groups.extend(logs)
@@ -1204,70 +1299,94 @@ def _overflow_probe(bundle, optim):
         if training.rank() == 0:
             p.grad.reshape(-1)[0] = torch.inf
     success, _ = training.optimizer_step(*optim)
-    ok = (not success and scaler.is_enabled() and not optimizer.state
-          and scheduler.last_epoch == epoch and scaler.get_scale() == scale * scaler.get_backoff_factor()
-          and training.weights_sha256(bundle.trainable) == before)
+    with training.sync_errors():
+        ok = (not success and scaler.is_enabled() and not optimizer.state
+              and scheduler.last_epoch == epoch and scaler.get_scale() == scale * scaler.get_backoff_factor()
+              and training.weights_sha256(bundle.trainable) == before)
     return all(training.gather(ok))
 
 
 def _canary_sft(bundle, data, path, micro_batch_size):
     import torch
 
+    batch_size, updates = 32, 8
     with training.sync_errors():
-        examples, prefs = _supervision(_grammar(bundle), data.sft_rows[:32], data.preference_pairs[:2])
+        examples, prefs = _supervision(_grammar(bundle), data.sft_rows[:batch_size * updates],
+                                       data.preference_pairs[:2 * updates])
         optim = training.make_optimizer(bundle, 1e-4, 64, 4)
         if not optim[1].is_enabled() and bundle.device.type == "cpu":
             # Exercise real scaling and backoff with CPU test doubles.
             optim = optim[0], torch.amp.GradScaler("cpu", init_scale=1024.), optim[2]
     skipped = _overflow_probe(bundle, optim)
 
-    def update():
-        return _sft_step(bundle, optim, examples, prefs, micro_batch_size=micro_batch_size)
+    def update(step):
+        # Only miniature CPU banks wrap. The live bank supplies 256 consecutive rows.
+        def batch(items, width):
+            return [items[i % len(items)] for i in range((step - 1) * width, step * width)]
 
-    first, seconds = _timed(bundle, update)
+        return _sft_step(bundle, optim, batch(examples, batch_size), batch(prefs, 2) if prefs else (),
+                         step=step, micro_batch_size=micro_batch_size)
+
+    first, seconds = _timed(bundle, lambda: update(1))
     stage = f"sft_{data.arm}"
     digest = data.dataset_sha256
     training.save_checkpoint(path, bundle, *optim, manifest_digest=digest, stage=stage,
-                             global_step=1, epoch=0, dataset_cursor=len(examples))
+                             global_step=1, epoch=0, dataset_cursor=batch_size)
 
     def state():
-        optimizer, scaler, scheduler = optim
-        restart = dict(optimizer=optimizer.state_dict(), scaler=scaler.state_dict(),
-                       scheduler=scheduler.state_dict(), rng=training.rng_state(bundle.device),
-                       epoch=0, global_step=scheduler.last_epoch, dataset_cursor=len(examples),
-                       dual_multipliers=None, extra=None)
-        return training.weights_sha256(bundle.trainable), training._restart_sha256(restart)
+        with training.sync_errors():
+            optimizer, scaler, scheduler = optim
+            restart = dict(optimizer=optimizer.state_dict(), scaler=scaler.state_dict(),
+                           scheduler=scheduler.state_dict(), rng=training.rng_state(bundle.device),
+                           epoch=0, global_step=scheduler.last_epoch,
+                           dataset_cursor=batch_size * scheduler.last_epoch, dual_multipliers=None, extra=None)
+            return training.weights_sha256(bundle.trainable), training._restart_sha256(restart)
 
     before = state()
-    control = update()
+    control = update(2)
     uninterrupted = state()
-    training.load_checkpoint(path, bundle, *optim, manifest_digest=digest, expected_stage=stage)
-    restored = state() == before
-    resumed = update()
-    parity = (restored and control == resumed and state() == uninterrupted
+    saved = training.load_checkpoint(path, bundle, *optim, manifest_digest=digest, expected_stage=stage)
+    restored = state() == before and saved["global_step"] == 1 and saved["dataset_cursor"] == batch_size
+    resumed = update(2)
+    parity = (state() == uninterrupted and restored and control == resumed
               and before[0] != uninterrupted[0])
-    return dict(sft_seconds=seconds, sft_rows_per_sec=len(examples) / seconds,
+    parity = all(training.gather(parity))
+    timed = first
+    for step in range(3, updates + 1):
+        if timed["overflow_skips"]:
+            # Never price a retry or the checkpoint control in the throughput projection.
+            timed, seconds = _timed(bundle, lambda: update(step))
+        else:
+            update(step)
+    if timed["overflow_skips"]:
+        raise FloatingPointError("No clean SFT update for the B0 throughput measurement")
+    return dict(sft_seconds=seconds, sft_rows_per_sec=batch_size / seconds,
+                sft_updates=updates, sft_rows=updates * batch_size, sft_timed_rows=batch_size,
+                sft_timed_step=timed["step"], sft_first_overflow_skips=first["overflow_skips"],
                 sft_grad_norm=first["grad_norm"], sft_scale=first["scale"],
                 overflow_recovery=skipped and 0 < first["grad_norm"] < math.inf,
-                checkpoint_parity=all(training.gather(parity)))
+                checkpoint_parity=parity)
 
 
-def _greedy_batch(bundle, arm, worlds):
+def _greedy_batch(bundle, arm, worlds, *, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS):
     sessions = [G2aNeuralSession(world, arm, bundle.tokenizer) for world in worlds]
     overflows = 0
-    for _ in range(H):
-        for session in sessions:
-            session.open_episode()
-        active = sessions
-        while active:
-            turns = _live_turns(bundle, active, greedy=True, return_logprobs=False)
-            for session, turn in zip(active, turns, strict=True):
-                if turn is None:
-                    session.apply_command('["A"]')
-                    overflows += 1
-                else:
-                    session.apply_command(turn.text if turn.stop_reason == "eos" else "")
-            active = [s for s in active if s.ep is not None]
+    for session in sessions:
+        session.open_episode()
+    active = sessions
+    while active:
+        turns = _live_turns(bundle, active, greedy=True, return_logprobs=False,
+                            max_new_tokens=max_new_tokens)
+        for session, turn in zip(active, turns, strict=True):
+            if turn is None:
+                session.apply_command('["A"]')
+                overflows += 1
+            else:
+                session.apply_command(turn.text if turn.stop_reason == "eos" else "")
+            # Match live DEV evaluation. Shorter episodes continue on the next turn.
+            if session.ep is None and len(session.world_scores) < H:
+                session.open_episode()
+        active = [s for s in active if s.ep is not None]
     return (sum(len(s.world_scores) for s in sessions), overflows,
             sum(_replay_mismatches(w, s) for w, s in zip(worlds, sessions, strict=True)))
 
@@ -1315,8 +1434,7 @@ def _qualification_profile(report):
 
 
 def _canary_workload(worlds, prefixes):
-    # Stationary worlds have stopping prefixes only. Use a paid second-shock
-    # decision for the other prefix, so each sampling rank covers a distinct motif.
+    # Every rank samples both full worlds and both paid prefixes.
     sources = [
         next(w for w in worlds if w.motif == "reconvergent_shift"),
         next(w for w in worlds if w.motif == "or_preservation"),
@@ -1324,25 +1442,33 @@ def _canary_workload(worlds, prefixes):
         next(p for p in prefixes if p.world.motif == "stationary_negative_control"),
     ]
     diag = train_diag_worlds()
-    evaluation = []
-    for motif in ("reconvergent_shift", "or_preservation", "amortized_lift_vs_patch",
-                  "stationary_negative_control"):
+
+    def select(motif, count, localized=None):
         pool = [w for w in diag if w.motif == motif]
-        if motif == "amortized_lift_vs_patch":
-            # Include a localized exception and a global reversal.
-            pool = [next(w for w in pool if w.anti_transfer
-                         and bool(w.episodes[w.reversal_at].exceptions) == local)
-                    for local in (True, False)]
-        evaluation.extend(pool[:2])
+        if localized is not None:
+            pool = [w for w in pool if w.anti_transfer
+                    and bool(w.episodes[w.reversal_at].exceptions) == localized]
+        return pool[:count]
+
+    # Striding these strata across four cards gives each card the same mix.
+    evaluation = [
+        *select("reconvergent_shift", 8), *select("or_preservation", 8),
+        *select("amortized_lift_vs_patch", 4, localized=True),
+        *select("amortized_lift_vs_patch", 4, localized=False),
+        *select("stationary_negative_control", 4), *select("dependency_swapped_twins", 4),
+    ]
     ids = {w.world_id for w in evaluation}
-    if len(ids) != 8 or not ids.isdisjoint(w.world_id for w in worlds):
-        raise ValueError("Expected eight distinct held-out TRAIN diagnostic worlds")
+    if len(ids) != 32 or not ids.isdisjoint(w.world_id for w in worlds):
+        raise ValueError("Expected 32 distinct held-out TRAIN diagnostic worlds")
     return sources, evaluation
 
 
 def _canary_checks(report, bundle, arm, directory, output_dir, train_blocks, seed,
                    micro_batch_size, eval_batch_size, replay_micro_batch_size, allow_unpinned_model):
+    import torch
+
     checks = report["checks"]
+    max_new_tokens = report["max_new_tokens"]
     with training.sync_errors():
         grammar = _grammar(bundle)
         audits = {}
@@ -1401,32 +1527,39 @@ def _canary_checks(report, bundle, arm, directory, output_dir, train_blocks, see
                       eval_batch_size=eval_batch_size, train_diag_block=TRAIN_DIAG_BLOCK,
                       replay_micro_batch_size=replay_micro_batch_size)
         local = evaluation[training.rank()::training.world_size()]
-    (stats, logs), seconds = _timed(bundle, lambda: _rloo_step(
-        bundle, arm, optim, sources, anchors, step=1, seed=seed, canary=True,
-        replay_micro_batch_size=replay_micro_batch_size))
+    try:
+        (stats, logs), seconds = _timed(bundle, lambda: _rloo_step(
+            bundle, arm, optim, sources, anchors, step=1, seed=seed, max_new_tokens=max_new_tokens,
+            replay_micro_batch_size=replay_micro_batch_size))
+    except _ReplayMismatch as exc:
+        report.update(exc.stats)
+        raise
     report.update(stats, groups=logs, rloo_seconds=seconds,
                   sampled_episodes_per_sec=stats["sampled_episodes"] / seconds)
     checks["logprob_replay"] = (all(g["tokens"] for g in logs)
-                                and stats["max_abs_sampling_replay_logprob_diff"] < _replay_limit(bundle))
+                                and _replay_ok(stats, fp32=bundle.dtype == torch.float32))
     checks["rloo_throughput"] = report["sampled_episodes_per_sec"] >= .261
     report["sibling_leaks"] += sum(g["sibling_leaks"] for g in logs)
     report["budget_version_mismatches"] += sum(g["budget_version_mismatches"] for g in logs)
 
     def evaluate():
         with training.sync_errors():
-            batches = [_greedy_batch(bundle, arm, local[i:i+eval_batch_size])
+            batches = [_greedy_batch(bundle, arm, local[i:i+eval_batch_size], max_new_tokens=max_new_tokens)
                        for i in range(0, len(local), eval_batch_size)]
             return tuple(map(sum, zip(*batches))) if batches else (0, 0, 0)
 
     result, seconds = _timed(bundle, evaluate)
-    episodes, overflows, errors = map(sum, zip(*training.gather(result)))
-    report.update(eval_seconds=seconds, eval_episodes=episodes, eval_episodes_per_sec=episodes / seconds)
+    results = training.gather(result)
+    episodes, overflows, errors = map(sum, zip(*results))
+    report.update(eval_seconds=seconds, eval_episodes=episodes, eval_episodes_per_sec=episodes / seconds,
+                  eval_episodes_by_rank=[n for n, _, _ in results])
     report["budget_version_mismatches"] += errors
     report["rollout_prompt_overflows"] = overflows + sum(g["prompt_overflows"] for g in logs)
     checks["prompt_budget"] &= report["rollout_prompt_overflows"] == 0
     checks["eval_throughput"] = report["eval_episodes_per_sec"] >= .569
     checks["canary_workload"] = (stats["sampled_episodes"] == 4 * (2 * H + 2)
-                                  and episodes == 8 * H and eval_batch_size == 8)
+                                  and episodes == len(evaluation) * H and eval_batch_size == 8
+                                  and all(n > 0 and n % (8 * H) == 0 for n, _, _ in results))
     checks["sibling_isolation"] = report["sibling_leaks"] == 0
     checks["budget_version_replay"] = report["budget_version_mismatches"] == 0
     if report["sampled_episodes_per_sec"] and episodes:
@@ -1442,9 +1575,31 @@ def _four_gpu_profile(cards):
                                      card.get("name", "").strip(), re.I) for card in cards))
 
 
+@contextmanager
+def _canary_monitor(device, report):
+    """Let the monitor take its final sample even when a launch check raises."""
+    memory = {}
+    failure = None
+    try:
+        with training.monitor(device, memory):
+            try:
+                yield memory
+            except Exception as exc:
+                failure = exc
+    finally:
+        peaks = training.gather(_peak(memory))
+        report.update(nvml_peak_gib_by_rank=peaks, nvml_peak_gib=max(
+            (value for value in peaks if value is not None), default=None))
+        report["checks"]["nvml"] = (len(peaks) == 4
+                                    and all(p is not None and 0 < p <= 9.50 for p in peaks))
+    if failure is not None:
+        raise failure
+
+
 def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None,
                   train_blocks=8, seed=0, precision="fp16", micro_batch_size=1, eval_batch_size=8,
-                  replay_micro_batch_size=1, allow_unpinned_model=False):
+                  replay_micro_batch_size=1, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS,
+                  allow_unpinned_model=False):
     """Run the launch gates on TRAIN and TRAIN diagnostic worlds. Fail closed on CPU."""
     import torch
 
@@ -1455,20 +1610,20 @@ def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MOD
                             "four_gpu_profile", "canary_workload", "rloo_throughput", "eval_throughput"), False)
     report = dict(protocol=PROTOCOL, arm=arm, checks=checks, B0_CANARY_PASS=False,
                   qualification_profile="failed", projected_gpu_hours_full_16u=None,
-                  projected_gpu_hours_scaled_8u=None,
+                  projected_gpu_hours_scaled_8u=None, max_new_tokens=max_new_tokens,
                   world_size=training.world_size(), projected_4gpu_hours=None, nvml_peak_gib=None)
     output_dir = Path(output_dir)
-    memory = {}
     deadline = _DEADLINE.set(start + 15 * 60)
     try:
-        if arm not in NEURAL_ARMS or min(micro_batch_size, replay_micro_batch_size, eval_batch_size) < 1:
-            raise ValueError("Invalid B0 arm or batch size")
+        if (arm not in NEURAL_ARMS or min(micro_batch_size, replay_micro_batch_size, eval_batch_size) < 1
+                or type(max_new_tokens) is not int or not 1 <= max_new_tokens <= MAX_GEN_TOKENS):
+            raise ValueError("Invalid B0 arm, batch size or generation limit")
         if not allow_unpinned_model and (precision != "fp16" or eval_batch_size != 8
                                          or train_blocks != TRAIN_BLOCKS):
             raise ValueError("B0 requires FP16, eval batch size 8 and all eight TRAIN blocks")
         loaded = bundle is None
         device = training.device() if loaded else bundle.device
-        with training.monitor(device, memory):
+        with _canary_monitor(device, report) as memory:
             cards = training.gather(memory.get("card", {}))
             report.update(cards=cards, gpu_uuids=[card.get("uuid") for card in cards])
             checks["four_gpu_profile"] = training.world_size() == 4 and _four_gpu_profile(cards)
@@ -1479,13 +1634,11 @@ def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MOD
                                     and precision == "fp16" and bundle.dtype == torch.float16
                                     and bundle.digests == LOCKED_G0_DIGESTS)
             report.update(digests=bundle.digests, model_digests=bundle.digests, precision=str(bundle.dtype),
-                          replay_tolerance=_replay_limit(bundle))
+                          replay_tolerance=_replay_limit(bundle),
+                          replay_p95_tolerance=(REPLAY_FP32_TOLERANCE if bundle.dtype == torch.float32
+                                                else REPLAY_P95_TOLERANCE))
             _canary_checks(report, bundle, arm, dataset_dir, output_dir, train_blocks, seed,
                            micro_batch_size, eval_batch_size, replay_micro_batch_size, allow_unpinned_model)
-        peaks = training.gather(_peak(memory))
-        report.update(nvml_peak_gib_by_rank=peaks, nvml_peak_gib=max(
-            (value for value in peaks if value is not None), default=None))
-        checks["nvml"] = len(peaks) == 4 and all(value is not None and 0 < value <= 9.50 for value in peaks)
         with training.sync_errors():
             _check_deadline()
             profile = _qualification_profile(report)
@@ -1530,6 +1683,7 @@ def main(argv=None):
         parser.add_argument("--micro-batch-size", type=int)
     if mode in ("canary", "rloo"):
         parser.add_argument("--replay-micro-batch-size", type=int)
+        parser.add_argument("--max-new-tokens", type=int)
     if mode == "canary":
         parser.add_argument("--dataset-dir", type=Path, required=True, help="All four TRAIN banks for B0")
         parser.add_argument("--eval-batch-size", type=int, choices=(8,))

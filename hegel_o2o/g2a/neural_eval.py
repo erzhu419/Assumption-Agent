@@ -30,8 +30,9 @@ from .env import NeutralPersistentEnv
 from .generator import generate_worlds
 from .neural_data import TRAIN_DIAG_BLOCK, train_diag_worlds
 from .neural_protocol import (
-    MAX_GEN_TOKENS, MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS, MAX_PROMPT_TOKENS,
-    NEURAL_ARMS, G2aNeuralSession, HegelNeuralMemory, _G2aSyntaxMask, render_prompt, token_count,
+    DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_GEN_TOKENS, MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
+    MAX_PROMPT_TOKENS, NEURAL_ARMS, REPLAY_MAX_TOLERANCE, REPLAY_P95_TOLERANCE,
+    G2aNeuralSession, HegelNeuralMemory, _G2aSyntaxMask, _replay_ok, render_prompt, token_count,
 )
 from .types import H, PersistentWorldSpec, Split
 
@@ -101,7 +102,7 @@ def _metadata(world, block):
                 shift_at=world.shift_at, reversal_at=world.reversal_at)
 
 
-def _live_generator(bundle):
+def _live_generator(bundle, *, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS):
     from .neural_train import g2a_generate_batch
 
     mask = _G2aSyntaxMask(bundle.tokenizer)
@@ -109,7 +110,7 @@ def _live_generator(bundle):
     def generate(prompts):
         try:
             return g2a_generate_batch(bundle, prompts, greedy=True, syntax_only=True,
-                                      return_logprobs=False, max_new_tokens=384, mask=mask)
+                                      return_logprobs=False, max_new_tokens=max_new_tokens, mask=mask)
         except ValueError as exc:
             # B3 checks chat-template overhead before decoding any row. Isolate
             # the failed prompt without throwing away other worlds in this batch.
@@ -289,7 +290,7 @@ def evaluate_arm_on_worlds(
     generate_batch_fn: Callable[[Sequence[str]], Sequence] | None = None, *,
     bundle=None, tokenizer=None, memory_override=None, split=Split.DEV, block=None,
     batch_size=8, world_rank=0, world_size=1, out_dir=None, step=None, adapter_sha256=None,
-    control_mode=None, checkpoint_metadata=None,
+    control_mode=None, checkpoint_metadata=None, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS,
 ):
     """Evaluate a cell or its strided rank. Use the same world list on every rank.
 
@@ -342,12 +343,15 @@ def evaluate_arm_on_worlds(
             raise ValueError("Requested adapter does not match the checkpoint")
         step = updates
     if bundle is not None:
+        if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= MAX_GEN_TOKENS:
+            raise ValueError(f"Expected max_new_tokens in 1..{MAX_GEN_TOKENS}")
         if getattr(bundle, "adapter_arm", None) not in (None, arm):
             raise ValueError("Checkpoint arm does not match the evaluation arm")
         if getattr(bundle, "digests", None) != LOCKED_G0_DIGESTS:
             raise ValueError("Model digests differ from locked G0")
-        metadata["model_digests"] = dict(bundle.digests)
-        tokenizer, generate_batch_fn = bundle.tokenizer, _live_generator(bundle)
+        metadata.update(model_digests=dict(bundle.digests), max_new_tokens=max_new_tokens)
+        tokenizer = bundle.tokenizer
+        generate_batch_fn = _live_generator(bundle, max_new_tokens=max_new_tokens)
 
     rows = []
     shard = worlds[world_rank::world_size]
@@ -724,8 +728,11 @@ def _b0_ok(report):
             return False
     if any(report.get(k, 0) != 0 for k in ("sibling_leaks", "budget_version_mismatches")):
         return False
-    if ("max_abs_sampling_replay_logprob_diff" in report and "replay_tolerance" in report
-            and report["max_abs_sampling_replay_logprob_diff"] > report["replay_tolerance"]):
+    # The hardware gate above restricts B0 to FP16. Bind the recorded
+    # measurements to the protocol limits even if a report omits its tolerances.
+    if (not _replay_ok(report)
+            or report.get("replay_tolerance", REPLAY_MAX_TOLERANCE) != REPLAY_MAX_TOLERANCE
+            or report.get("replay_p95_tolerance", REPLAY_P95_TOLERANCE) != REPLAY_P95_TOLERANCE):
         return False
     if profile == "full_16u":
         if "sampled_episodes_per_sec" in report and report["sampled_episodes_per_sec"] < 0.261:
@@ -1152,6 +1159,7 @@ def main(argv=None):
     parser.add_argument("--checkpoint", "--adapter", dest="checkpoint", type=Path)
     parser.add_argument("--step", type=int, help="Check the update count inferred from the adapter")
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--max-new-tokens", type=int, default=DEFAULT_ROLLOUT_MAX_NEW_TOKENS)
     parser.add_argument("--world-rank", type=int, default=int(os.environ.get("RANK", 0)))
     parser.add_argument("--world-size", type=int, default=int(os.environ.get("WORLD_SIZE", 1)))
     parser.add_argument("--cells", nargs="+", type=Path, default=[],
@@ -1174,7 +1182,8 @@ def main(argv=None):
     bundle, stamp = _load_bundle(args)
     evaluate_arm_on_worlds(arm=args.arm, split=split, block=args.block, bundle=bundle,
                            checkpoint_metadata=stamp, control_mode=args.control_mode,
-                           batch_size=args.batch_size, memory_override=args.memory_override,
+                           batch_size=args.batch_size, max_new_tokens=args.max_new_tokens,
+                           memory_override=args.memory_override,
                            world_rank=args.world_rank, world_size=args.world_size, step=args.step,
                            out_dir=args.out_dir)
     return 0
