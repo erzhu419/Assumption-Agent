@@ -38,7 +38,7 @@ All three Option A `step_128` adapters were SHA-256-pinned before evaluation (`h
 | `hegel_raw` (`syntax=False`) | `masked_p` (uniform `p=_____`) | 0.4988 | 70.40% | 81.64% | 1.95% | **-0.0982 [-0.1413, -0.0573]** | 0 / 0 |
 | `hegel_raw` (`syntax=False`) | `shuffled_p` (0 self-loops, multiset=1.0) | 0.5794 | 79.43% | 91.02% | 1.56% | **-0.0176 [-0.0351, -0.0027]** | 0 / 0 |
 | `hegel_raw` (`syntax=False`) | `accepted_receipt` (untrained cue) | 0.4264 | 66.72% | 76.17% | 0.39% | -0.1706 [-0.2285, -0.1217] | 0 / 0 |
-| `hegel_syntax_v2` (`syntax=True`) | `original` | **0.5970** | 81.26% | 92.58% | 1.17% | **+0.2084 vs broken v1 mask (`0.3886`)** | 0 / 0 |
+| `hegel_syntax_v2` (`syntax=True`) | `original` | **0.5970** | 81.26% | 92.58% | 1.17% | **+0.0103 vs Option A published syntax-only (`0.5867`); exact parity with `hegel_raw`** | 0 / 0 |
 | `hegel_syntax_v2` (`syntax=True`) | `accepted_receipt` (untrained cue) | 0.4210 | 66.72% | 76.17% | 0.39% | -0.1760 [-0.2339, -0.1267] | 0 / 0 |
 | `stdr1_raw` (`syntax=False`) | `original` | **0.6047** | 82.93% | 94.92% | 0.78% | — | 0 / 0 |
 | `stdr1_raw` (`syntax=False`) | `accepted_receipt` (untrained cue) | 0.4720 | 69.79% | 80.86% | 2.73% | -0.1327 [-0.1749, -0.0916] | 0 / 0 |
@@ -53,11 +53,11 @@ All three Option A `step_128` adapters were SHA-256-pinned before evaluation (`h
 | `flat_raw` | **88 / 90** (43/45 pairs) | 21 / 90 | 28 / 45 | 20 / 45 (`extra_probe=30/90`) |
 
 #### Three Key Empirical Takeaways from Track 1A
-1. **Broken-grammar artifact fully eliminated**: Replacing the legacy `_SyntaxMask` immediately restored frozen `hegel_o2o` syntax-constrained DEV utility from `0.3886` -> **`0.5970`** (`+0.2084`, exact 4-decimal parity with unconstrained `hegel_raw = 0.5970`) with **zero retraining**.
-2. **Direct neural proof of G1 star degeneracy vs multi-hop lineage sensitivity**: Under constrained multiset-preserving `shuffled_p` (`0` self-loops, `27.96%` of `5,126` visible frontier edges changed; `492/867` frontiers are unchangeable pure stars, `720/867` star-degenerate):
+1. **Grammar-constraint parity restored**: Replacing the legacy `_SyntaxMask` brought frozen `hegel_o2o` syntax-constrained DEV utility to **`0.5970`** (improving over Option A's published legacy syntax-only score `0.5867` by `+0.0103` and achieving exact 4-decimal parity with unconstrained `hegel_raw = 0.5970`, while fixing the `37.39%` sorted-key `<probe>` and `rank<2` teacher rejections) with **zero retraining**.
+2. **Direct neural proof of G1 star degeneracy vs multi-hop parent-field sensitivity**: Under constrained multiset-preserving `shuffled_p` (`0` self-loops, `27.96%` of `5,126` visible frontier edges changed; `492/867` frontiers are unchangeable pure stars, `720/867` star-degenerate):
    - On **D1** and **D2** (pure star frontiers), `shuffled_p` changed utility by **`0.0000`** on every regime (`D1: 0.6951 -> 0.6951`, `D2: 0.6385 -> 0.6385`), and `masked_p` slightly *improved* D2 (`0.6385 -> 0.6668`).
    - On **D3** (the only non-star multi-hop domain in G1), `shuffled_p` caused a clear drop (`D3: 0.4569 -> 0.4040`, driven by `D3/sensor_shift: -0.1930`, `D3/stationary: -0.0667`, `D3/mechanism: -0.0541`), and `masked_p` dropped `D3/sensor_shift` by `-0.2643`.
-   - **Implication**: The trained `hegel_o2o` policy *does* attend to multi-hop `p=` lineage when non-star topology exists (D3), confirming empirically why single-episode star-dominated G1 (`stdr1 0.6047 > hegel 0.5970 > flat 0.5860`) cannot separate topology-aware epistemic memory from flat reasoning and why **Gate G2a** is necessary.
+   - **Caveat & Implication**: Because `shuffled_p` forbids self-loops but permits longer directed cycles (`66/85` initial D3 pages contain cycles vs `0/85` originals), the D3 drop reflects genuine neural sensitivity to parent-field corruption (potentially including cyclic-graph inconsistency). Clean semantic topology testing is therefore carried out via G2a's valid acyclic Dependency-Swapped Twins, confirming empirically why single-episode star-dominated G1 (`stdr1 0.6047 > hegel 0.5970 > flat 0.5860`) must give way to **Gate G2a**.
 3. **Post-hoc zero-shot prompt cues fail on frozen adapters**: Appending untrained `accepted_receipt` or `reserve_cue` lines caused OOD degradation across all 3 frozen adapters (`-0.0302` to `-0.1760`; crossover drops across all arms). Versioned receipts and explicit `spendable` reserve accounting must therefore be **native environment prompt fields from step 0** of Phase B G2a training (already native in `NeutralPersistentEnv.Reply`).
 
 ---
@@ -65,7 +65,7 @@ All three Option A `step_128` adapters were SHA-256-pinned before evaluation (`h
 ## Part II — Track 1B: Hardened Gate G2a Persistent Multi-Episode World & CPU Structural Proof
 
 Built under `hegel_o2o/g2a/` per `docs/hegel_o2o/G2A_PERSISTENT_ARCHITECTURE_SPEC.md`, implementing the 3-layer separation:
-- **Layer 1 (`env.py`)**: 100% neutral execution, identical action space & tariffs across all arms (`INSPECT=2/25`, `PROBE=2/25`, `PATCH=2/25`, `LIFT=3/5`, `VERIFY=4/25`, `REBIND=1/25`, `SUBMIT=1/10`, `ABSTAIN=1/25`), behavioral-equivalence polynomial DSL verification (degree <= 3 across 4 separating points — zero AST-name bias), strict separation of `store="installed"` (used by `evaluate()`, never peeks at hidden `"live"` drift) vs `store="deploy"` (used only in `_score()` for held-out physical execution), and paid synthetic off-query `evaluate()` (`2/25`).
+- **Layer 1 (`env.py`, `types.py`)**: 100% neutral execution, identical action space & executable tariffs across all arms (`INSPECT=1/25 [0.04]`, `PROBE=2/25 [0.08]`, `synthetic_evaluate=2/25 [0.08]`, `PATCH+VERIFY=4/25+1/25 [0.20]`, `LIFT+VERIFY=11/25+1/25 [0.48]`, `REBIND=1/50 [0.02]`, `SUBMIT=1/10 [0.10]`, `ABSTAIN=2/25 [0.08]`, `INTERVENTION=1/4 [0.25]`), behavioral-equivalence polynomial DSL verification (degree <= 3 across 4 separating points — zero AST-name bias), strict separation of `store="installed"` (used by `evaluate()`, never peeks at hidden `"live"` drift) vs `store="deploy"` (used only in `_score()` for held-out physical execution), and paid synthetic off-query `evaluate()` (`2/25`).
 - **Layer 2 (`generator.py`)**: Randomized 32–44 node, 3–5 hop AND/OR persistent DAGs (`H = 8` episodes/world, 64 worlds / 54 parent clusters per block):
   - `role_reconstruction_rate = 15/64` (`<= 0.35`, leak-free).
   - 8 certified Dependency-Swapped Twin pairs (`blind regret = 2/5`, `Hegel regret = 0`, exact 100% pre-shift public parity).
