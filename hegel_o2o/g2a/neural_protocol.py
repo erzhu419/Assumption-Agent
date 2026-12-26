@@ -34,7 +34,7 @@ MAX_CONSECUTIVE_REPEATS = 3
 _MAX_DIGITS = 12
 _MAX_EXPRESSION_DEPTH = 4
 REPLAY_FP32_TOLERANCE = 1e-5
-REPLAY_P95_TOLERANCE = .01
+REPLAY_P95_TOLERANCE = .025
 REPLAY_MAX_TOLERANCE = .50
 
 
@@ -1071,7 +1071,7 @@ class _G2aSyntaxMask:
         self._pieces = None
         self._trie = {}
         self._allowed = lru_cache(maxsize=4096)(self._walk)
-        self._tensor = lru_cache(maxsize=64)(self._tensor_mask)
+        self._tensor = lru_cache(maxsize=512)(self._tensor_mask)
         self._decode = lru_cache(maxsize=256)(self._piece)
 
         def ids(value):

@@ -341,7 +341,7 @@ def test_replay_quantiles_use_exact_token_ranks():
 
 @pytest.mark.parametrize("dtype,tail,bulk,passes", [
     (torch.float16, .50, 0., True), (torch.bfloat16, .306, 0., True),
-    (torch.float16, .51, 0., False), (torch.bfloat16, .306, .02, False),
+    (torch.float16, .51, 0., False), (torch.bfloat16, .306, .03, False),
     (torch.float32, .00002, 0., False),
 ])
 def test_rloo_replay_guard_checks_token_p95_and_max_before_stepping(
@@ -574,7 +574,7 @@ def test_b0_exercises_real_grad_scaler_restart_and_never_certifies_dummy(
     for rank in range(4):
         shocks = [w for w in selected[rank::4] if w.anti_transfer]
         assert sorted(bool(w.episodes[w.reversal_at].exceptions) for w in shocks) == [False, True]
-    assert report["replay_tolerance"] == .50 and report["replay_p95_tolerance"] == .01
+    assert report["replay_tolerance"] == .50 and report["replay_p95_tolerance"] == .025
     assert report["max_new_tokens"] == 96
     for q in ("p50", "p95", "p99", "max"):
         assert report[f"{q}_abs_sampling_replay_logprob_diff"] < 1e-5
@@ -643,7 +643,7 @@ def test_b0_reports_replay_failure_and_final_nvml_sample(dataset_dir, tmp_path, 
     def drift(bundle, prompts, **options):
         assert not options.get("greedy")  # The guard stops B0 before eval.
         turns = generate(bundle, prompts, **options)
-        return [replace(t, sampled_logprobs=tuple(x - .02 for x in t.sampled_logprobs)) for t in turns]
+        return [replace(t, sampled_logprobs=tuple(x - .03 for x in t.sampled_logprobs)) for t in turns]
 
     monkeypatch.setattr(training, "monitor", monitor)
     monkeypatch.setattr(train, "g2a_generate_batch", drift)
@@ -653,7 +653,7 @@ def test_b0_reports_replay_failure_and_final_nvml_sample(dataset_dir, tmp_path, 
     assert "logprob mismatch" in report["error"]
     assert report["nvml_peak_gib"] == 9 and report["nvml_peak_gib_by_rank"] == [9]
     for q in ("p50", "p95", "p99", "max"):
-        assert report[f"{q}_abs_sampling_replay_logprob_diff"] == pytest.approx(.02, abs=1e-6)
+        assert report[f"{q}_abs_sampling_replay_logprob_diff"] == pytest.approx(.03, abs=1e-6)
     assert json.loads((tmp_path / "b0_canary_report.json").read_text()) == report
 
 

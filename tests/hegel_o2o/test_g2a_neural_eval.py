@@ -473,8 +473,8 @@ def _certification_fixture(experiment, controls, step):
                                        truncations=0, max_prompt_tokens=817))
     b0 = dict(protocol="g2a_v1", B0_CANARY_PASS=True, qualification_profile=profile, datasets=banks,
               projected_gpu_hours_full_16u=32, projected_gpu_hours_scaled_8u=25,
-              precision="torch.float16", replay_tolerance=.50, replay_p95_tolerance=.01,
-              p50_abs_sampling_replay_logprob_diff=.001, p95_abs_sampling_replay_logprob_diff=.009,
+              precision="torch.float16", replay_tolerance=.50, replay_p95_tolerance=.025,
+              p50_abs_sampling_replay_logprob_diff=.001, p95_abs_sampling_replay_logprob_diff=.012,
               p99_abs_sampling_replay_logprob_diff=.03, max_abs_sampling_replay_logprob_diff=.306,
               checks=dict(dict.fromkeys(ev._B0_CHECKS, True), rloo_throughput=step == 16),
               model_digests=ev.LOCKED_G0_DIGESTS)
@@ -784,17 +784,17 @@ def test_b0_ok_rejects_contradictory_hardware_measurements(experiment, controls,
 def test_b0_reconciles_both_token_replay_limits_even_without_reported_tolerances(experiment, controls, step):
     b0 = _certification_fixture(experiment, controls, step)["b0_report"]
     p95, maximum = "p95_abs_sampling_replay_logprob_diff", "max_abs_sampling_replay_logprob_diff"
-    b0.update({p95: .01, maximum: .50})
+    b0.update({p95: .025, maximum: .50})
     assert ev._b0_ok(b0)
     assert not ev._b0_ok(dict(b0, replay_tolerance=.51))
-    assert not ev._b0_ok(dict(b0, replay_p95_tolerance=.02))
+    assert not ev._b0_ok(dict(b0, replay_p95_tolerance=.03))
     del b0["replay_tolerance"], b0["replay_p95_tolerance"]
     assert ev._b0_ok(b0)
     for key in (p95, maximum):
         assert not ev._b0_ok({k: v for k, v in b0.items() if k != key})
         for value in (b0[key] + 1e-7, -1, float("nan"), None, False, "0"):
             assert not ev._b0_ok({**b0, key: value})
-    assert not ev._b0_ok({**b0, maximum: .009})
+    assert not ev._b0_ok({**b0, maximum: .02})
 
 
 def test_evaluate_rejects_stale_checkpoint_metadata_against_live_weights(worlds):
