@@ -1,0 +1,1567 @@
+"""TRAIN-only g2a_v1 policy training, masked decoding and B0 launch checks.
+
+Use one process per card. SFT writes step_0, which is the frozen reference
+for RLOO. Neither stage imports an adapter from an earlier gate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import tempfile
+import time
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
+from contextvars import ContextVar
+from dataclasses import dataclass
+from pathlib import Path
+from random import Random
+from typing import TYPE_CHECKING
+
+from .. import _g1_training as training
+from .._g1_model import ModelBundle, _configured_stops, _select_cache, load_model
+from .._g1_objective import _future
+from ..canary import DEFAULT_MODEL, _uuid
+from ..manifest import SplitCustodyError
+from ..train_sft import design_b_preference_loss
+from .env import NeutralPersistentEnv
+from .neural_data import (
+    TRAIN_BLOCKS, TRAIN_DIAG_BLOCK, ArmTeacher, RlooPrefix, build_g2a_training_datasets,
+    build_rloo_prefix_bank, load_g2a_dataset, save_g2a_dataset, train_diag_worlds, train_worlds,
+    verify_dataset_provenance, verify_prefix_consistency,
+)
+from .neural_protocol import (
+    MAX_GEN_TOKENS, MAX_PROMPT_TOKENS, NEURAL_ARMS, G2aNeuralSession,
+    _G2aSyntaxMask, render_prompt, tokenizer_provenance, validate_g2a_turn_tokens,
+)
+from .types import H, Split
+
+if TYPE_CHECKING:
+    from torch import Tensor
+
+
+PROTOCOL = "g2a_v1"
+LOCKED_G0_DIGESTS = {
+    "snapshot_sha256": "dadfa946b81ca150f7797d05e5e7daf58801cf4d0f79c78816c9e0619837d0b9",
+    "tokenizer_sha256": "a63080b4b30dc861fe1b0e420c53a241304dc81aff3d9bb315e6e33e2a1ab794",
+    "chat_template_sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541",
+}
+_PROFILES = {16: "full_16u", 8: "scaled_8u"}
+_TEMPERATURE = 0.8
+_DEADLINE = ContextVar("g2a_canary_deadline", default=None)
+
+
+def _check_deadline():
+    limit = _DEADLINE.get()
+    if limit is not None and time.perf_counter() >= limit:
+        raise TimeoutError("B0 exceeded its 15-minute wall-clock budget")
+
+
+class _PromptOverflow(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class G2aGeneratedTurn:
+    prompt: str
+    text: str
+    prefix_ids: tuple[int, ...]
+    actor_ids: tuple[int, ...]
+    sampled_logprobs: tuple[float, ...]
+    stop_reason: str
+
+
+def _encode(tokenizer, text):
+    try:
+        result = tokenizer.encode(text, add_special_tokens=False)
+    except TypeError:
+        result = tokenizer.encode(text)
+    return tuple(getattr(result, "ids", result))
+
+
+def _decode(tokenizer, ids):
+    try:
+        return tokenizer.decode(list(ids), skip_special_tokens=False)
+    except TypeError:
+        return tokenizer.decode(list(ids))
+
+
+def encode_g2a_prompt(tokenizer, prompt_text: str) -> tuple[str, tuple[int, ...]]:
+    """Use the actual generation prefix, including the assistant role delimiter."""
+    template = getattr(tokenizer, "apply_chat_template", None)
+    if template and getattr(tokenizer, "chat_template", True):
+        encoded = template([{"role": "user", "content": prompt_text}],
+                           tokenize=True, add_generation_prompt=True)
+        if isinstance(encoded, Mapping):
+            encoded = encoded["input_ids"]
+        ids = tuple(int(i) for i in getattr(encoded, "input_ids", encoded))
+        text = (_decode(tokenizer, ids) if hasattr(tokenizer, "decode") else
+                template([{"role": "user", "content": prompt_text}],
+                         tokenize=False, add_generation_prompt=True))
+    else:
+        text, ids = prompt_text, _encode(tokenizer, prompt_text)
+    if not 0 < len(ids) <= MAX_PROMPT_TOKENS:
+        raise _PromptOverflow(f"g2a_v1 prompt length {len(ids)} outside 1..{MAX_PROMPT_TOKENS}")
+    return text, ids
+
+
+def _grammar(bundle, mask=None):
+    stops = _configured_stops(bundle.tokenizer, getattr(bundle, "model", None), bundle.base_model)
+    if mask is not None:
+        if stops <= mask.stop_ids:
+            return mask
+        stops = stops.union(mask.stop_ids)
+    cached = getattr(bundle, "_g2a_mask", None)
+    if (cached is None or cached.tokenizer is not bundle.tokenizer
+            or bundle._g2a_stops != stops):
+        cached = _G2aSyntaxMask(bundle.tokenizer, stops)
+        bundle._g2a_mask, bundle._g2a_stops = cached, stops
+    return cached
+
+
+def _distribution(logits, grammar, cursors, temperature):
+    """One normalization path for sampling, teacher forcing, replay and reference."""
+    import torch
+
+    if grammar is not None:
+        keep = torch.stack([grammar.step_mask(logits.size(-1), state, step, device=logits.device)
+                            for state, step in cursors])
+        logits = logits.masked_fill(~keep, -torch.inf)
+    return (logits.float() / temperature).log_softmax(-1)
+
+
+def _advance(grammar, state, token):
+    if token in grammar.stop_ids:
+        if state != "done":
+            raise ValueError("Premature g2a_v1 stop token")
+        return None
+    if not 0 <= token < len(grammar.pieces) or token in grammar._special:
+        raise ValueError("Token outside the g2a_v1 alphabet")
+    piece = grammar.pieces[token]
+    following = grammar.advance(state, piece)
+    if following is None or not piece:
+        raise ValueError("Invalid g2a_v1 token transition")
+    return following
+
+
+def g2a_generate_batch(bundle, prompts: Sequence[str], *, mask: _G2aSyntaxMask | None = None,
+                       temperature: float = _TEMPERATURE, greedy: bool = False, max_new_tokens: int = 384,
+                       generators=None, return_logprobs: bool = True,
+                       syntax_only: bool = True) -> list[G2aGeneratedTurn]:
+    """Left-pad prefill, evict stopped rows and keep one grammar cursor and RNG per row."""
+    import torch
+
+    if not 0 < temperature < math.inf or not 1 <= max_new_tokens <= MAX_GEN_TOKENS:
+        raise ValueError("Invalid sampling profile")
+    if generators is None:
+        generators = [None] * len(prompts)
+    if len(generators) != len(prompts):
+        raise ValueError("Expected one generator per prompt")
+    if not prompts:
+        return []
+    encoded = [encode_g2a_prompt(bundle.tokenizer, p) for p in prompts]
+    base = bundle.base_model
+    model = getattr(bundle, "model", base.base_model)
+    grammar = _grammar(bundle, mask) if syntax_only else None
+    stops = grammar.stop_ids if syntax_only else _configured_stops(bundle.tokenizer, model, base)
+    if syntax_only and not stops:
+        raise ValueError("Masked generation requires a configured stop token")
+    states = [grammar.start if grammar else None for _ in prompts]
+    active = list(range(len(prompts)))
+    ids, scores = [[] for _ in prompts], [[] for _ in prompts]
+    reasons = ["max_new_tokens"] * len(prompts)
+    cache = None
+    was_training = model.training
+    try:
+        model.eval()
+        with torch.no_grad(), bundle._autocast():
+            for step in range(max_new_tokens):
+                _check_deadline()
+                if cache is None:
+                    rows = [(*encoded[i][1], *ids[i]) for i in active]
+                    inputs, options = bundle._padded_inputs(rows, left=True)
+                past = {} if cache is None else {"past_key_values": cache}
+                result = base.base_model(input_ids=inputs, **options, use_cache=True,
+                                         **past, return_dict=True)
+                cache = getattr(result, "past_key_values", None)
+                logits = base.get_output_embeddings()(result.last_hidden_state[:, -1])
+                del result
+                logps = _distribution(logits, grammar, [(states[i], step) for i in active],
+                                      temperature)
+                if greedy:
+                    selected = logps.argmax(-1, keepdim=True)
+                else:
+                    probs = logps.exp()
+                    selected = torch.stack([torch.multinomial(p, 1, generator=generators[i])
+                                            for i, p in zip(active, probs, strict=True)])
+                values = logps.gather(-1, selected).flatten()
+                keep = []
+                for j, token in enumerate(selected.flatten().tolist()):
+                    i = active[j]
+                    if grammar:
+                        states[i] = _advance(grammar, states[i], token)
+                    ids[i].append(token)
+                    if return_logprobs:
+                        scores[i].append(values[j])
+                    if token in stops:
+                        reasons[i] = "eos"
+                    else:
+                        keep.append(j)
+                if not keep or step + 1 == max_new_tokens:
+                    break
+                inputs = selected
+                if len(keep) < len(active):
+                    indices = torch.tensor(keep, device=bundle.device)
+                    active = [active[j] for j in keep]
+                    if cache is not None:
+                        cache = _select_cache(cache, indices)
+                        inputs = inputs.index_select(0, indices)
+                        options = {k: v.index_select(0, indices) for k, v in options.items()}
+                if cache is not None and options:
+                    attention = options["attention_mask"]
+                    options["attention_mask"] = torch.cat(
+                        (attention, torch.ones_like(attention[:, :1])), dim=1)
+                    options["position_ids"] = options["position_ids"][:, -1:] + 1
+    finally:
+        model.train(was_training)
+    turns = []
+    for i, (prompt, prefix) in enumerate(encoded):
+        validate_g2a_turn_tokens(prefix, ids[i])
+        text = _decode(bundle.tokenizer, ids[i][:-1] if reasons[i] == "eos" else ids[i])
+        sampled = tuple(torch.stack(scores[i]).tolist()) if return_logprobs else ()
+        turns.append(G2aGeneratedTurn(prompt, text, prefix, tuple(ids[i]), sampled, reasons[i]))
+    return turns
+
+
+def _actor_cursors(grammar, actor):
+    state = grammar.start
+    for step, token in enumerate(actor):
+        yield state, step
+        state = _advance(grammar, state, token)
+        if state is None and step != len(actor) - 1:
+            raise ValueError("Actor tokens after EOS")
+
+
+def g2a_score_batch(bundle, pairs: Sequence[tuple[Sequence[int], Sequence[int]]], *,
+                    mask: _G2aSyntaxMask | None = None, temperature: float = _TEMPERATURE,
+                    reference: bool = False, syntax_only: bool = True,
+                    chunk_size: int = 32) -> list[Tensor]:
+    """Score causal actor positions, recomputing only small masked head chunks."""
+    import torch
+    from torch.utils.checkpoint import checkpoint
+
+    if not 0 < temperature < math.inf or not isinstance(chunk_size, int) or chunk_size < 1:
+        raise ValueError("Invalid scoring profile")
+    if not pairs:
+        return []
+    grammar = _grammar(bundle, mask) if syntax_only else None
+    cursors, lengths, rows = [], [], []
+    for prefix, actor in pairs:
+        validate_g2a_turn_tokens(prefix, actor)
+        if not len(prefix):
+            raise ValueError("Empty causal prefix")
+        rows.append((*prefix, *actor))
+        lengths.append(len(actor))
+        if grammar:
+            cursors.extend(_actor_cursors(grammar, actor))
+
+    def score():
+        inputs, options = bundle._padded_inputs(rows, left=False)
+        positions = torch.zeros_like(inputs[:, 1:], dtype=torch.bool)
+        for i, (prefix, actor) in enumerate(pairs):
+            start = len(prefix) - 1
+            positions[i, start:start + len(actor)] = True
+        targets = inputs[:, 1:][positions]
+        base = bundle.base_model
+        head = base.get_output_embeddings()
+
+        def project(x, tokens, states):
+            logps = _distribution(head(x), grammar, states, temperature)
+            return logps.gather(-1, tokens[:, None]).flatten()
+
+        with bundle._autocast():
+            hidden = base.base_model(input_ids=inputs, **options, use_cache=False,
+                                     return_dict=True).last_hidden_state
+            selected = hidden[:, :-1][positions]
+            chunks = []
+            for offset in range(0, len(targets), chunk_size):
+                span = slice(offset, offset + chunk_size)
+                args = selected[span], targets[span], cursors[span]
+                chunks.append(checkpoint(project, *args, use_reentrant=False)
+                              if torch.is_grad_enabled() else project(*args))
+            return list(torch.cat(chunks).split(lengths))
+
+    if reference:
+        try:
+            with torch.no_grad():
+                bundle.set_adapter("reference")
+                return score()
+        finally:
+            bundle.set_adapter("default")
+    ddp = getattr(bundle, "ddp", None)
+    if ddp is not None and torch.is_grad_enabled() and ddp.require_backward_grad_sync:
+        # G1's adapter-only DDP module delegates to its own unmasked scorer.
+        # Reuse its reducer and route just this forward through the G2a head.
+        module = ddp.module
+        original = vars(module).get("forward")
+        try:
+            module.forward = score
+            return ddp()
+        finally:
+            if original is None:
+                del module.forward
+            else:
+                module.forward = original
+    return score()
+
+
+def _check_bank(data, arm, tokenizer, train_blocks, allow_unpinned_model):
+    if not allow_unpinned_model and train_blocks != TRAIN_BLOCKS:
+        raise ValueError("Production TRAIN requires all eight generator blocks")
+    expected = tokenizer_provenance(tokenizer) if allow_unpinned_model else LOCKED_G0_DIGESTS
+    return verify_dataset_provenance(
+        data, arm=arm, expected_train_blocks=train_blocks,
+        expected_sft_rows=len(data.sft_rows) if allow_unpinned_model else 2048,
+        expected_pref_pairs=len(data.preference_pairs) if allow_unpinned_model else 128,
+        expected_tokenizer_sha256=expected["tokenizer_sha256"],
+        expected_chat_template_sha256=expected["chat_template_sha256"],
+        require_hf_tokenizer=not allow_unpinned_model)
+
+
+def build_datasets(*, output_dir, model=DEFAULT_MODEL, seed=0):
+    """Build all production TRAIN banks with just the local G0 tokenizer."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
+    actual = tokenizer_provenance(tokenizer)
+    if actual["tokenizer_kind"] != "hf" or any(
+            actual[k] != LOCKED_G0_DIGESTS[k] for k in ("tokenizer_sha256", "chat_template_sha256")):
+        raise ValueError("Tokenizer or chat template differs from locked G0")
+    # Teacher rollouts are CPU-bound. Build independent arms concurrently and
+    # verify all four before replacing any bank on disk.
+    with ProcessPoolExecutor(max_workers=len(NEURAL_ARMS)) as pool:
+        jobs = {arm: pool.submit(build_g2a_training_datasets, arm, train_blocks=TRAIN_BLOCKS,
+                                 seed=seed, tokenizer=tokenizer) for arm in NEURAL_ARMS}
+        datasets = {arm: job.result() for arm, job in jobs.items()}
+    banks = {arm: _check_bank(data, arm, tokenizer, TRAIN_BLOCKS, False)
+             for arm, data in datasets.items()}
+    for arm, data in datasets.items():
+        path = Path(output_dir) / f"g2a_train_{arm}.json"
+        with training.atomic_file(path) as tmp:
+            save_g2a_dataset(data, tmp)
+    return dict(protocol=PROTOCOL, datasets=banks)
+
+
+def _training_profile(data, b0_report, updates, allow_unpinned_model):
+    if b0_report is None and not allow_unpinned_model:
+        raise ValueError("Production SFT/RLOO requires a passing --b0-report")
+    if b0_report is not None:
+        report = json.loads(Path(b0_report).read_text(encoding="utf-8"))
+        bank = report.get("datasets", {}).get(data.arm, {})
+        profile = report.get("qualification_profile")
+        if (report.get("protocol") != PROTOCOL or report.get("B0_CANARY_PASS") is not True
+                or report.get("model_digests") != LOCKED_G0_DIGESTS
+                or report.get("digests", LOCKED_G0_DIGESTS) != LOCKED_G0_DIGESTS
+                or profile not in _PROFILES.values()
+                or bank.get("dataset_sha256") != data.dataset_sha256
+                or bank.get("preference_sha256") != data.preference_sha256
+                or any(k in report and report[k].get(data.arm) != bank[k]
+                       for k in ("dataset_sha256", "preference_sha256"))):
+            raise ValueError("B0 did not certify this model and TRAIN bank")
+        if updates is None:
+            updates = next(n for n, name in _PROFILES.items() if name == profile)
+        if _PROFILES.get(updates) != profile:
+            raise ValueError("RLOO update budget disagrees with B0 qualification")
+    if updates is None:
+        updates = 16
+    if type(updates) is not int or updates < 1 or (updates not in _PROFILES and not allow_unpinned_model):
+        raise ValueError("Expected 8 or 16 RLOO updates")
+    return dict(target_rloo_updates=updates, qualification_profile=_PROFILES.get(updates, "test"))
+
+
+def _dataset(arm, tokenizer, dataset_path, train_blocks, sft_rows, pref_pairs,
+             alt_view_fraction, seed, *, b0_report, updates, allow_unpinned_model):
+    with training.sync_errors():
+        if dataset_path is None:
+            data = build_g2a_training_datasets(
+                arm, train_blocks=train_blocks, sft_rows=sft_rows, pref_pairs=pref_pairs,
+                alt_view_fraction=alt_view_fraction, seed=seed, tokenizer=tokenizer)
+        else:
+            data = load_g2a_dataset(dataset_path)
+            verify_prefix_consistency(data.sft_rows, tokenizer=tokenizer)
+        _check_bank(data, arm, tokenizer, train_blocks, allow_unpinned_model)
+        if not data.sft_rows:
+            raise ValueError("Empty TRAIN dataset")
+        profile = _training_profile(data, b0_report, updates, allow_unpinned_model)
+        identity = data.dataset_sha256, data.preference_sha256, profile
+    if any(other != identity for other in training.gather(identity)):
+        raise ValueError("Workers loaded different TRAIN datasets")
+    return data, profile
+
+
+def _label(grammar, prefix, text):
+    tok = grammar.tokenizer
+    if not grammar.accepts(text) or not grammar.stop_ids:
+        raise ValueError(f"Teacher action excluded by g2a_v1 grammar: {text!r}")
+    eos = getattr(tok, "eos_token_id", None)
+    stop = eos if isinstance(eos, int) and eos in grammar.stop_ids else min(grammar.stop_ids)
+    actor = (*_encode(tok, text), stop)
+    validate_g2a_turn_tokens(prefix, actor)
+    return prefix, actor
+
+
+def _supervision(grammar, rows, preferences):
+    examples, pairs = [], []
+    for row in rows:
+        prefix = encode_g2a_prompt(grammar.tokenizer, row.prompt_text)[1]
+        examples.append(_label(grammar, prefix, row.action_text))
+    for p in preferences:
+        if p.chosen == p.rejected:
+            raise ValueError("Identical Design-B alternatives")
+        prefix = encode_g2a_prompt(grammar.tokenizer, p.prompt_text)[1]
+        pairs.append((_label(grammar, prefix, p.chosen), _label(grammar, prefix, p.rejected)))
+    return examples, pairs
+
+
+def _set_reference(bundle, weights=None):
+    import torch
+
+    if weights is None:
+        weights = bundle.trainable
+    with torch.no_grad():
+        for key, p in bundle.reference.items():
+            p.copy_(weights[key]).requires_grad_(False)
+    bundle.reference_sha256 = training.weights_sha256(bundle.reference)
+    bundle.set_adapter("default")
+    bundle.verify_reference()
+
+
+def _check_model(bundle, allow_unpinned_model):
+    if allow_unpinned_model:
+        if bundle.device.type != "cpu" or hasattr(bundle.tokenizer, "backend_tokenizer"):
+            raise ValueError("Only CPU test doubles may use an unpinned model")
+    elif bundle.digests != LOCKED_G0_DIGESTS:
+        raise ValueError("Model digests differ from locked G0")
+
+
+def _backbone(bundle, model, precision, seed, allow_unpinned_model):
+    training.seed_all(seed)
+    if bundle is None:
+        if allow_unpinned_model:
+            raise ValueError("Unpinned mode requires an injected CPU test double")
+        bundle = load_model(model, precision=precision, expected_digests=LOCKED_G0_DIGESTS)
+    with training.sync_errors():
+        _check_model(bundle, allow_unpinned_model)
+    return bundle
+
+
+def _fresh(bundle, model, precision, seed, allow_unpinned_model):
+    bundle = _backbone(bundle, model, precision, seed, allow_unpinned_model)
+    with training.sync_errors():
+        if (getattr(bundle, "adapter_path", None) is not None
+                or training.weights_sha256(bundle.trainable) != bundle.verify_reference()):
+            raise ValueError("Stage 1 requires a fresh base and identical frozen reference")
+        bundle.set_adapter("default")
+        bundle.model.train()
+    return bundle
+
+
+def _publish(folder, bundle, optim, metadata, *, step, epoch, cursor, steps):
+    """Publish the PEFT export, restart state and provenance as one directory."""
+    folder = Path(folder)
+    with training.sync_errors():
+        stamp = dict(metadata, digests=bundle.digests, model_digests=bundle.digests,
+                     adapter_sha256=training.weights_sha256(bundle.trainable),
+                     reference_sha256=bundle.verify_reference())
+        if stamp["stage"] == f"sft_{stamp['arm']}":
+            stamp.update(sft_adapter_sha256=stamp["adapter_sha256"], rloo_updates=0)
+        elif stamp["sft_adapter_sha256"] != stamp["reference_sha256"]:
+            raise ValueError("RLOO reference differs from its original SFT adapter")
+        if training.rank() == 0:
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            if folder.exists():
+                raise FileExistsError(f"Checkpoint already exists: {folder}")
+    if any(other != stamp for other in training.gather(stamp)):
+        raise ValueError("Checkpoint provenance differs across workers")
+    with ExitStack() as stack:
+        with training.sync_errors():
+            path = folder
+            if training.rank() == 0:
+                path = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=folder.parent)))
+        # save_checkpoint writes only on rank zero and gathers every rank's RNG.
+        training.save_checkpoint(path / "checkpoint.pt", bundle, *optim,
+                                 manifest_digest=stamp["dataset_sha256"], stage=stamp["stage"],
+                                 global_step=step, epoch=epoch, dataset_cursor=cursor,
+                                 extra=dict(config=stamp, steps=steps))
+        with training.sync_errors():
+            if training.rank() == 0:
+                if hasattr(bundle.model, "save_pretrained"):
+                    bundle.model.save_pretrained(path, selected_adapters=["default"],
+                                                 safe_serialization=True, save_embedding_layers=False)
+                training.write_json(path / "g2a_adapter.json", stamp)
+                path.rename(folder)
+    return stamp
+
+
+def _read_adapter(bundle, path, arm, expected_stage):
+    """Validate all checkpoint material before mutating either adapter."""
+    import torch
+
+    path = Path(path)
+    if path.is_dir():
+        path = path / "checkpoint.pt"
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    stamp = state["extra"]["config"]
+    if stamp.get("precision") != str(bundle.dtype) or state.get("dtype") != str(bundle.dtype):
+        raise ValueError("G2a adapter runtime precision mismatch")
+    if (stamp != json.loads((path.parent / "g2a_adapter.json").read_text(encoding="utf-8"))
+            or stamp["protocol"] != PROTOCOL or stamp["arm"] != arm
+            or stamp["stage"] not in (f"sft_{arm}", f"rloo_{arm}")
+            or (expected_stage is not None and stamp["stage"] != expected_stage)
+            or stamp["dataset_sha256"] != state["manifest_digest"]
+            or any(stamp[k] != state[k] for k in ("adapter_sha256", "reference_sha256", "stage", "digests"))
+            or stamp["digests"] != bundle.digests or stamp.get("model_digests") != bundle.digests
+            or stamp.get("sft_adapter_sha256") != (stamp["adapter_sha256"] if stamp["stage"] == f"sft_{arm}"
+                                                   else stamp["reference_sha256"])
+            or state["restart_sha256"] != training._restart_sha256(state)):
+        raise ValueError("G2a adapter provenance or checkpoint mismatch")
+    weights = state["adapter"]
+    if (weights.keys() != bundle.trainable.keys()
+            or training.weights_sha256(weights) != stamp["adapter_sha256"]
+            or any(weights[k].shape != p.shape or weights[k].dtype != p.dtype
+                   for k, p in bundle.trainable.items())):
+        raise ValueError("G2a adapter tensor or SHA-256 mismatch")
+    return path, stamp, weights
+
+
+def load_g2a_adapter(bundle, path, *, arm, expected_stage=None, mode="inference",
+                     sft_reference_path=None, allow_unpinned_model=False):
+    """Install an actor and, for training only, its verified frozen SFT reference."""
+    import torch
+
+    _check_model(bundle, allow_unpinned_model)
+    if mode not in ("inference", "rloo_init", "rloo_restart"):
+        raise ValueError("Unknown G2a adapter loading mode")
+    if (mode == "rloo_restart") != (sft_reference_path is not None):
+        raise ValueError("sft_reference_path is required exclusively for rloo_restart")
+    path, stamp, weights = _read_adapter(bundle, path, arm, expected_stage)
+    if mode == "inference" and stamp["stage"] == f"rloo_{arm}":
+        sibling = path.parent.parent / "step_0"
+        if sibling.is_dir():
+            _, sft, _ = _read_adapter(bundle, sibling, arm, f"sft_{arm}")
+            if (sft["adapter_sha256"] != stamp["sft_adapter_sha256"]
+                    or any(sft[k] != stamp[k] for k in ("dataset_sha256", "preference_sha256", "sft_updates"))):
+                raise ValueError("Mismatched step_0 sibling checkpoint")
+            stamp = dict(stamp, sft_checkpoint_sha256=sft["adapter_sha256"])
+    reference = None
+    if mode == "rloo_init":
+        if stamp["stage"] != f"sft_{arm}":
+            raise ValueError("RLOO initialization requires the SFT checkpoint")
+        reference = weights
+    elif mode == "rloo_restart":
+        if stamp["stage"] != f"rloo_{arm}":
+            raise ValueError("RLOO restart requires an RLOO checkpoint")
+        _, sft, reference = _read_adapter(bundle, sft_reference_path, arm, f"sft_{arm}")
+        if (sft["adapter_sha256"] != stamp["sft_adapter_sha256"]
+                or any(sft[k] != stamp[k] for k in ("dataset_sha256", "preference_sha256"))):
+            raise ValueError("RLOO restart requires the original SFT reference")
+    with torch.no_grad():
+        for k, p in bundle.trainable.items():
+            p.copy_(weights[k])
+    if reference is not None:
+        _set_reference(bundle, reference)
+        if bundle.verify_reference() != stamp["sft_adapter_sha256"]:
+            raise ValueError("Frozen SFT reference SHA-256 mismatch")
+    else:
+        bundle.set_adapter("default")
+    bundle.sft_adapter_sha256 = stamp["sft_adapter_sha256"]
+    bundle.adapter_arm, bundle.adapter_stage = arm, stamp["stage"]
+    bundle.adapter_path, bundle.adapter_protocol = path, PROTOCOL
+    bundle.training_provenance = json.loads(json.dumps(stamp))
+    return stamp
+
+
+def _optimizer_step(optim, max_grad_norm):
+    """Use the G1 synchronized scaler path, with an optional custom clipping limit."""
+    if max_grad_norm == 1.:
+        return training.optimizer_step(*optim)
+    import torch
+    import torch.distributed as dist
+
+    optimizer, scaler, scheduler = optim
+    with training.sync_errors():
+        if not 0 < max_grad_norm < math.inf:
+            raise ValueError("Invalid clipping limit")
+        scaler.unscale_(optimizer)
+        params = [p for group in optimizer.param_groups for p in group["params"]]
+        norm = torch.nn.utils.clip_grad_norm_(params, max_grad_norm, foreach=False)
+        overflow = (~torch.isfinite(norm)).int()
+    if training.world_size() > 1:
+        dist.all_reduce(overflow, op=dist.ReduceOp.MAX)
+    with training.sync_errors():
+        success = not overflow.item()
+        if success:
+            scaler.step(optimizer)
+            scaler.update()
+            scheduler.step()
+        elif scaler.is_enabled():
+            scaler.update(new_scale=scaler.get_scale() * scaler.get_backoff_factor())
+            scaler.load_state_dict({**scaler.state_dict(), "_growth_tracker": 0})
+        optimizer.zero_grad(set_to_none=True)
+        return success, float(norm)
+
+
+def _update(bundle, optim, backward, max_grad_norm):
+    """One global step. Retry identical examples or trajectories on FP16 overflow."""
+    import torch
+
+    optimizer, scaler, _ = optim
+    for retry in range(16):
+        with training.sync_errors(), bundle.no_sync():
+            _check_deadline()
+            optimizer.zero_grad(set_to_none=True)
+            # Even a rank with no local examples must participate in unscale.
+            scaler.scale(torch.zeros((), device=bundle.device))
+            stats = backward(scaler)
+        training.sync_gradients(bundle)
+        success, norm = _optimizer_step(optim, max_grad_norm)
+        if success:
+            return stats, dict(grad_norm=norm, overflow_skips=retry, scale=scaler.get_scale())
+        if not scaler.is_enabled() or not scaler.get_scale():
+            break
+    raise FloatingPointError("Unable to recover a finite synchronized gradient")
+
+
+def _ce_backward(bundle, scaler, batch, micro_batch_size, weight=1.):
+    import torch
+
+    size = training.world_size()
+    local = batch[training.rank()::size]
+    coeff = weight * size / sum(len(actor) for _, actor in batch)
+    total = torch.zeros((), device=bundle.device)
+    for i in range(0, len(local), micro_batch_size):
+        _check_deadline()
+        scores = g2a_score_batch(bundle, local[i:i+micro_batch_size], temperature=1., syntax_only=True)
+        loss = -coeff * torch.cat(scores).sum()
+        scaler.scale(loss).backward()
+        total += loss.detach()
+    return total
+
+
+def _sft_step(bundle, optim, examples, preferences, *, micro_batch_size=1,
+              max_grad_norm=1., design_b_weight=.25, beta_dpo=.1, step=1):
+    size = training.world_size()
+    if not design_b_weight:
+        preferences = ()
+
+    def backward(scaler):
+        total = _ce_backward(bundle, scaler, examples, micro_batch_size)
+        # Rotate the extra pair forwards when there are fewer pairs than ranks.
+        for pair in preferences[(training.rank() + step - 1) % size::size]:
+            reference = g2a_score_batch(bundle, pair, temperature=1., syntax_only=True, reference=True)
+            policy = g2a_score_batch(bundle, pair, temperature=1., syntax_only=True)
+            loss = design_b_preference_loss(*policy, *reference, beta_pref=design_b_weight,
+                                            beta_dpo=beta_dpo) * (size / len(preferences))
+            scaler.scale(loss).backward()
+            total += loss.detach()
+        return float(total)
+
+    local, stats = _update(bundle, optim, backward, max_grad_norm)
+    return dict(step=step, loss=math.fsum(training.gather(local)) / size,
+                sft_rows=len(examples), design_b_pairs=len(preferences), **stats)
+
+
+def _peak(report):
+    value = report.get("nvml_peak_bytes")
+    return None if value is None else value / 2**30
+
+
+def _global_peak(memory):
+    return max((v for v in training.gather(_peak(memory)) if v is not None), default=None)
+
+
+def _write(path, payload):
+    with training.sync_errors():
+        if training.rank() == 0:
+            training.write_json(path, payload)
+
+
+def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bundle=None,
+                  train_blocks=8, sft_rows=2048, pref_pairs=128, alt_view_fraction=.10,
+                  global_batch_size=32, epochs=1, lr=1e-4, warmup_steps=4, max_grad_norm=1.,
+                  design_b_weight=.25, beta_dpo=.1, precision="fp16", seed=0, micro_batch_size=1,
+                  b0_report=None, rloo_updates=None, allow_unpinned_model=False):
+    """Consume one shuffled global permutation per epoch and spread DPO evenly."""
+    if (min(global_batch_size, epochs, micro_batch_size) < 1 or warmup_steps < 0
+            or not 0 <= design_b_weight < math.inf or not 0 < beta_dpo < math.inf):
+        raise ValueError("Invalid SFT schedule")
+    if b0_report is not None and (epochs, global_batch_size) != (1, 32):
+        raise ValueError("B0 budgets one SFT epoch with global batch size 32")
+    bundle = _fresh(bundle, model, precision, seed, allow_unpinned_model)
+    data, profile = _dataset(arm, bundle.tokenizer, dataset_path, train_blocks, sft_rows, pref_pairs,
+                             alt_view_fraction, seed, b0_report=b0_report, updates=rloo_updates,
+                             allow_unpinned_model=allow_unpinned_model)
+    with training.sync_errors():
+        examples, pairs = _supervision(_grammar(bundle), data.sft_rows, data.preference_pairs)
+        per_epoch = math.ceil(len(examples) / global_batch_size)
+        updates = per_epoch * epochs
+        warmup = min(warmup_steps, updates)
+        optim = training.make_optimizer(bundle, lr, updates, warmup, "cosine")
+    rng, steps, memory = Random(seed), [], {}
+    with training.monitor(bundle.device, memory):
+        for epoch in range(epochs):
+            rng.shuffle(examples)
+            rng.shuffle(pairs)
+            for i in range(per_epoch):
+                batch = examples[i * global_batch_size:(i + 1) * global_batch_size]
+                prefs = pairs[i * len(pairs) // per_epoch:(i + 1) * len(pairs) // per_epoch]
+                steps.append(_sft_step(bundle, optim, batch, prefs, step=len(steps) + 1,
+                                       micro_batch_size=micro_batch_size, max_grad_norm=max_grad_norm,
+                                       design_b_weight=design_b_weight, beta_dpo=beta_dpo))
+    config = dict(profile, arm=arm, protocol=PROTOCOL, stage=f"sft_{arm}", dataset_sha256=data.dataset_sha256,
+                  preference_sha256=data.preference_sha256, sft_updates=updates, sft_rows=len(examples),
+                  design_b_pairs=sum(s["design_b_pairs"] for s in steps), beta_dpo=beta_dpo,
+                  design_b_weight=design_b_weight, epochs=epochs, global_batch_size=global_batch_size,
+                  seed=seed, lr=lr, warmup_steps=warmup, schedule="cosine", max_grad_norm=max_grad_norm,
+                  precision=str(bundle.dtype), alternate_views=sum(r.is_alt_view for r in data.sft_rows))
+    stamp = _publish(Path(output_dir) / "step_0", bundle, optim, config,
+                     step=updates, epoch=epochs, cursor=0, steps=steps)
+    report = dict(stamp, steps=steps, nvml_peak_gib=_global_peak(memory))
+    _write(Path(output_dir) / "sft_report.json", report)
+    return report
+
+
+def world_returns(rewards):
+    """Undiscounted remaining external utility, preserving the scorer's Fractions."""
+    total, suffix = 0, []
+    for reward in reversed(rewards):
+        total += reward
+        suffix.append(total)
+    return tuple(reversed(suffix))
+
+
+def leave_one_out_advantages(returns):
+    if len(returns) < 2:
+        raise ValueError("RLOO needs at least two siblings")
+    totals = tuple(map(sum, zip(*returns, strict=True)))
+    return tuple(tuple(value - (total - value) / (len(returns) - 1)
+                       for total, value in zip(totals, sibling, strict=True))
+                 for sibling in returns)
+
+
+class _KLSuffix:
+    """Stream turns in reverse, releasing each backward graph before the next one."""
+
+    def __init__(self, changed):
+        self.changed = changed
+        self.episode = None
+        self.world = self.local = 0.
+
+    def push(self, actor, reference, episode):
+        if actor.shape != reference.shape or actor.ndim != 1 or not actor.numel():
+            raise ValueError("Misaligned trajectory scores")
+        if episode != self.episode:
+            self.episode, self.local = episode, 0.
+        future = _future(actor.detach() - reference.detach())
+        # An installed artifact can survive several intervening read-only episodes.
+        result = future + (self.world if episode in self.changed else self.local)
+        self.local = future[0] + self.local
+        self.world = future[0] + self.world
+        return result
+
+
+def detached_kl_suffix(actor, reference, episodes, persistent):
+    changed = {t for t, flag in zip(episodes, persistent, strict=True) if flag}
+    suffix = _KLSuffix(changed)
+    result = [suffix.push(a, r, t) for a, r, t in
+              zip(reversed(actor), reversed(reference), reversed(episodes), strict=True)]
+    return result[::-1]
+
+
+@dataclass(frozen=True)
+class _Decision:
+    t: int
+    turn: G2aGeneratedTurn
+    persistent: bool
+
+
+def _replay_mismatches(world, session):
+    """Independently replay paid primitives, comparing balances, versions and scores."""
+    replay = NeutralPersistentEnv(world)
+    errors = sum(replay.step(a) != reply for a, reply in session.journal)
+    return errors + int(tuple(replay.scores) != session.world_scores)
+
+
+def _live_turns(bundle, sessions, **options):
+    """A chat-template overflow is local to one sibling. Never truncate its evidence."""
+    prompts = [render_prompt(s) for s in sessions]
+    try:
+        return g2a_generate_batch(bundle, prompts, **options)
+    except _PromptOverflow:
+        # Batched encoding finishes before sampling, so RNG streams are still intact.
+        result = []
+        generators = options.pop("generators", [None] * len(prompts))
+        for prompt, rng in zip(prompts, generators, strict=True):
+            try:
+                turn, = g2a_generate_batch(bundle, [prompt], generators=[rng], **options)
+            except _PromptOverflow:
+                turn = None
+            result.append(turn)
+        return result
+
+
+def _rollout_group(bundle, arm, source, group_size, temperature, seed):
+    import torch
+
+    prefix = isinstance(source, RlooPrefix)
+    world = source.world if prefix else source
+    if world.split is not Split.TRAIN:
+        raise SplitCustodyError("RLOO requires a TRAIN world")
+    if prefix:
+        root = source.restore(tokenizer=bundle.tokenizer)
+    else:
+        root = G2aNeuralSession(world, arm, bundle.tokenizer)
+        root.open_episode()
+    if root.arm != arm:
+        raise ValueError("RLOO prefix arm mismatch")
+    prompt, history = render_prompt(root), tuple(root.journal)
+    siblings = [root.clone() for _ in range(group_size)]
+    sessions = [root, *siblings]
+    if any(len({id(getattr(s, key)) for s in sessions}) != len(sessions)
+           for key in ("env", "memory", "journal")):
+        raise ValueError("Cross-sibling session alias")
+    trajectories = [[] for _ in siblings]
+    generators = [torch.Generator(device=bundle.device).manual_seed(seed + i)
+                  for i in range(group_size)]
+    last = root.ep.t if prefix else H - 1
+    overflows = 0
+    for t in range(root.ep.t, last + 1):
+        for s in siblings:
+            if s.ep is None:
+                s.open_episode()
+        active = list(range(group_size))
+        while active:
+            turns = _live_turns(bundle, [siblings[i] for i in active],
+                                generators=[generators[i] for i in active], temperature=temperature)
+            for i, turn in zip(active, turns, strict=True):
+                session = siblings[i]
+                if turn is None:
+                    # Same terminal reserve and host behavior as the evaluation harness.
+                    session.apply_command('["A"]')
+                    overflows += 1
+                    continue
+                text = turn.text if turn.stop_reason == "eos" else ""
+                before_fp = session.persistent_fingerprint()
+                session.apply_command(text)
+                after_fp = session.persistent_fingerprint()
+                changed_persistent = before_fp != after_fp
+                trajectories[i].append(_Decision(t, turn, changed_persistent))
+            active = [i for i in active if siblings[i].ep is not None]
+    if prefix:
+        teacher = ArmTeacher(arm)
+        for s in siblings:
+            while len(s.world_scores) < H:
+                s.run_episode(teacher)
+    if any(len(s.world_scores) != H for s in siblings):
+        raise RuntimeError("Incomplete persistent world")
+    returns = tuple(world_returns([score.task_b for score in s.world_scores]) for s in siblings)
+    advantages = leave_one_out_advantages(returns)
+    scores = [score for s in siblings for score in s.world_scores]
+    metrics = dict(
+        group_kind="prefix" if prefix else "full_world", world_id=world.world_id, motif=world.motif,
+        prefix_category=source.category if prefix else None, start_episode=root.ep.t,
+        sibling_count=group_size, sampled_episodes=sum(len({d.t for d in row}) for row in trajectories),
+        sampled_turns=sum(map(len, trajectories)), prompt_overflows=overflows,
+        all_tied=all(a[d.t] == 0 for trajectory, a in zip(trajectories, advantages, strict=True)
+                     for d in trajectory),
+        mean_world_task_b=float(sum(s.task_b for s in scores) / group_size),
+        mean_world_task_a=float(sum(s.task_a for s in scores) / group_size),
+        mean_delivery=float(sum(s.delivery for s in scores) / len(scores)),
+        sibling_leaks=int(render_prompt(root) != prompt or tuple(root.journal) != history),
+        budget_version_mismatches=sum(_replay_mismatches(world, s) for s in siblings),
+        repeat_stops=sum(s.repeat_stops for s in siblings),
+        truncations=sum(s.truncations for s in siblings),
+        illegal_actions=sum(s.illegal_actions for s in siblings),
+    )
+    return metrics, list(zip(trajectories, advantages, strict=True))
+
+
+def _replay_backward(bundle, trajectory, advantages, scaler, *, weight, temperature,
+                     kl_coef, length_norm, replay_micro_batch_size):
+    import torch
+
+    if not trajectory:
+        return 0, 0., 0., 0.
+    suffix = _KLSuffix({d.t for d in trajectory if d.persistent})
+    ratios, gaps, losses = [], [], []
+    reverse = trajectory[::-1]
+    for i in range(0, len(reverse), replay_micro_batch_size):
+        _check_deadline()
+        batch = reverse[i:i+replay_micro_batch_size]
+        pairs = [(d.turn.prefix_ids, d.turn.actor_ids) for d in batch]
+        reference = g2a_score_batch(bundle, pairs, temperature=temperature, reference=True,
+                                    syntax_only=True)
+        policy = g2a_score_batch(bundle, pairs, temperature=temperature, syntax_only=True)
+        terms = []
+        for d, actor, ref in zip(batch, policy, reference, strict=True):
+            future = suffix.push(actor, ref, d.t)
+            terms.append(((kl_coef * future - float(advantages[d.t])) * actor).sum())
+            ratios.append(actor.detach() - ref)
+            gaps.append((actor.detach() - actor.new_tensor(d.turn.sampled_logprobs)).abs())
+        loss = torch.stack(terms).sum() / length_norm
+        scaler.scale(weight * loss).backward()
+        losses.append(loss.detach())
+    ratio = torch.cat(ratios)
+    result = (len(ratio), float(ratio.sum()), float(torch.cat(gaps).max()),
+              float(torch.stack(losses).sum()))
+    if not all(map(math.isfinite, result)):
+        raise FloatingPointError("Non-finite RLOO scores")
+    return result
+
+
+def _rloo_step(bundle, arm, optim, sources, anchors, *, step, seed, group_size=4,
+               temperature=.8, kl_coef=.01, length_norm=384, sft_anchor_weight=.05,
+               max_grad_norm=1., replay_micro_batch_size=1, canary=False):
+    """Sample whole groups, then spread sibling backwards across all ranks."""
+    size, rank = training.world_size(), training.rank()
+    with training.sync_errors(), bundle.no_sync():
+        local = [(i, _rollout_group(bundle, arm, sources[i], group_size, temperature,
+                                    seed + ((step - 1) * len(sources) + i) * group_size))
+                 for i in range(rank, len(sources), size)]
+    groups = [group for _, group in sorted(item for shard in training.gather(local) for item in shard)]
+    count = len(groups) * group_size
+    work = [(i, trajectory, adv) for i, (_, siblings) in enumerate(groups)
+            for trajectory, adv in siblings]
+    if any(m["sibling_leaks"] or m["budget_version_mismatches"] for m, _ in groups):
+        raise RuntimeError("Sibling isolation or primitive replay mismatch")
+
+    def backward(scaler):
+        replays = [(i, _replay_backward(
+            bundle, trajectory, adv, scaler, weight=size / count, temperature=temperature,
+            kl_coef=kl_coef, length_norm=length_norm, replay_micro_batch_size=replay_micro_batch_size))
+                   for i, trajectory, adv in work[rank::size]]
+        gap = max((row[2] for _, row in replays), default=0.)
+        if not canary and gap >= _replay_limit(bundle):
+            raise FloatingPointError(f"Sampling vs replay logprob mismatch {gap}")
+        anchor = _ce_backward(bundle, scaler, anchors, 1, sft_anchor_weight) if sft_anchor_weight else 0.
+        return replays, float(anchor)
+
+    (replays, anchor), stats = _update(bundle, optim, backward, max_grad_norm)
+    shards = training.gather((replays, anchor))
+    records = [record for shard, _ in shards for record in shard]
+    anchor_loss = sum(x for _, x in shards) / size
+    metrics = []
+    for i, (group, _) in enumerate(groups):
+        rows = [values for index, values in records if index == i]
+        tokens = sum(row[0] for row in rows)
+        metrics.append(dict(group, step=step, group_index=i, tokens=tokens,
+                            sampled_kl=sum(row[1] for row in rows) / max(tokens, 1),
+                            max_abs_sampling_replay_logprob_diff=max(row[2] for row in rows),
+                            policy_loss=sum(row[3] for row in rows) / group_size))
+    gap = max(m["max_abs_sampling_replay_logprob_diff"] for m in metrics)
+    averages = {k: math.fsum(m[k] for m in metrics) / len(groups)
+                for k in ("mean_world_task_b", "mean_world_task_a", "mean_delivery", "policy_loss")}
+    full = sum(m["group_kind"] == "full_world" for m in metrics)
+    total_tokens = sum(m["tokens"] for m in metrics)
+    return dict(stats, **averages, step=step, full_world_groups=full, prefix_groups=len(groups) - full,
+                anchor_loss=anchor_loss, loss=averages["policy_loss"] + anchor_loss,
+                sampled_kl=sum(m["sampled_kl"] * m["tokens"] for m in metrics) / max(1, total_tokens),
+                max_abs_sampling_replay_logprob_diff=gap,
+                sampled_episodes=sum(m["sampled_episodes"] for m in metrics)), metrics
+
+
+def _replay_limit(bundle):
+    import torch
+
+    return 1e-5 if bundle.dtype == torch.float32 else 1e-2
+
+
+def _anchors(data, worlds, grammar, seed):
+    twins = {w.world_id for w in worlds if w.motif == "dependency_swapped_twins"}
+    categories = {"second_shock", "or_preservation", "twins", "first_repair", "terminal"}
+    rows = [r for r in data.sft_rows if r.category in categories or r.world_id in twins]
+    if not rows:
+        raise ValueError("Missing critical TRAIN anchor decisions")
+    Random(seed).shuffle(rows)
+    return _supervision(grammar, rows, ())[0]
+
+
+def _sources(arm, worlds, train_blocks, tokenizer, seed):
+    """Interleave one persistent world and three distinct paid prefixes per update."""
+    rng = Random(seed)
+    worlds = list(worlds)
+    rng.shuffle(worlds)
+    prefixes = build_rloo_prefix_bank(arm, train_blocks=train_blocks, seed=seed, tokenizer=tokenizer)
+    # Cycle through decision types to keep common stopping states from crowding out twins.
+    buckets = {}
+    for p in prefixes:
+        buckets.setdefault(p.category, []).append(p)
+    order = []
+    while any(buckets.values()):
+        order.extend(bucket.pop() for bucket in buckets.values() if bucket)
+    return worlds, order
+
+
+def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, dataset_path=None,
+                   bundle=None, train_blocks=8, sft_rows=2048, pref_pairs=128, alt_view_fraction=.10,
+                   updates=None, groups_per_update=4, group_size=4, lr=5e-6, kl_coef=.01,
+                   length_norm=384, sft_anchor_weight=.05, temperature=.8, max_grad_norm=1.,
+                   precision="fp16", seed=0, replay_micro_batch_size=1, b0_report=None,
+                   rloo_updates=None, allow_unpinned_model=False):
+    """Optimize episode-aligned world returns against an immutable arm-specific SFT."""
+    if updates is not None and rloo_updates is not None and updates != rloo_updates:
+        raise ValueError("Conflicting RLOO update budgets")
+    if rloo_updates is not None:
+        updates = rloo_updates
+    if (min(groups_per_update, replay_micro_batch_size) < 1 or group_size < 2
+            or not 0 < length_norm < math.inf or not 0 <= kl_coef < math.inf
+            or not 0 <= sft_anchor_weight < math.inf):
+        raise ValueError("Invalid RLOO configuration")
+    if b0_report is not None and (groups_per_update, group_size) != (4, 4):
+        raise ValueError("B0 budgets four RLOO groups of four siblings per update")
+    output_dir = Path(output_dir)
+    sft_adapter = Path(sft_adapter or output_dir / "step_0")
+    bundle = _backbone(bundle, model, precision, seed, allow_unpinned_model)
+    with training.sync_errors():
+        sft = load_g2a_adapter(bundle, sft_adapter, arm=arm, mode="rloo_init",
+                               allow_unpinned_model=allow_unpinned_model)
+        bundle.model.train()
+    if any(stamp != sft for stamp in training.gather(sft)):
+        raise ValueError("Ranks loaded different SFT adapters")
+    if updates is None and b0_report is None:
+        updates = sft["target_rloo_updates"]
+    data, profile = _dataset(arm, bundle.tokenizer, dataset_path, train_blocks, sft_rows, pref_pairs,
+                             alt_view_fraction, seed, b0_report=b0_report, updates=updates,
+                             allow_unpinned_model=allow_unpinned_model)
+    updates = profile["target_rloo_updates"]
+    step_zero = output_dir / "step_0"
+    reuse_sft = step_zero.resolve() == bundle.adapter_path.parent.resolve()
+    with training.sync_errors():
+        if (sft["dataset_sha256"] != data.dataset_sha256
+                or sft["preference_sha256"] != data.preference_sha256):
+            raise ValueError("RLOO requires the SFT arm's original TRAIN bank")
+        if reuse_sft and any(sft[key] != value for key, value in profile.items()):
+            raise ValueError("Existing step_0 has a different RLOO profile. Use a separate output "
+                             "directory with --sft-adapter to export a matching step_0.")
+        worlds, prefixes = _sources(arm, train_worlds(train_blocks), train_blocks,
+                                    bundle.tokenizer, seed)
+        anchors = _anchors(data, worlds, _grammar(bundle), seed) if sft_anchor_weight else []
+        optim = training.make_optimizer(bundle, lr, updates)
+    sft.update(profile)
+    if not reuse_sft:
+        _publish(step_zero, bundle, optim, sft, step=0, epoch=0, cursor=0, steps=[])
+    config = dict(sft, stage=f"rloo_{arm}", sft_adapter_sha256=sft["adapter_sha256"],
+                  updates=updates, groups_per_update=groups_per_update, group_size=group_size,
+                  kl_coef=kl_coef, lr=lr, length_norm=length_norm, temperature=temperature,
+                  max_grad_norm=max_grad_norm, sft_anchor_weight=sft_anchor_weight, seed=seed,
+                  warmup_steps=0, precision=str(bundle.dtype))
+    steps, groups, memory = [], [], {}
+    with training.monitor(bundle.device, memory):
+        for index in range(updates):
+            start = index * (groups_per_update - 1)
+            sources = [worlds[index % len(worlds)]]
+            sources.extend(prefixes[i % len(prefixes)] for i in range(start, start+groups_per_update-1))
+            batch = [anchors[i % len(anchors)] for i in range(index * groups_per_update,
+                     (index + 1) * groups_per_update)] if anchors else []
+            step = index + 1
+            stats, logs = _rloo_step(
+                bundle, arm, optim, sources, batch, step=step, seed=seed, group_size=group_size,
+                kl_coef=kl_coef, length_norm=length_norm, sft_anchor_weight=sft_anchor_weight,
+                temperature=temperature, max_grad_norm=max_grad_norm,
+                replay_micro_batch_size=replay_micro_batch_size)
+            stats["nvml_peak_gib"] = _global_peak(memory)
+            steps.append(stats)
+            groups.extend(logs)
+            _write(output_dir / "rloo_groups.json", groups)
+            if step in (updates // 2, updates):
+                stamp = _publish(output_dir / f"step_{step}", bundle, optim,
+                                 dict(config, rloo_updates=step), step=step,
+                                 epoch=0, cursor=len(groups), steps=steps)
+    full = sum(s["full_world_groups"] for s in steps)
+    report = dict(stamp, steps=steps, groups=groups, full_world_groups=full,
+                  prefix_groups=len(groups) - full, nvml_peak_gib=_global_peak(memory),
+                  max_abs_sampling_replay_logprob_diff=max(
+                      s["max_abs_sampling_replay_logprob_diff"] for s in steps))
+    _write(output_dir / "rloo_report.json", report)
+    return report
+
+
+def _bank_path(directory, arm):
+    for name in (f"g2a_train_{arm}.json", f"{arm}.jsonl", f"{arm}.json", f"g2a_train_{arm}.jsonl"):
+        path = Path(directory) / name
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"Missing g2a_v1 dataset for {arm} in {directory}")
+
+
+def _audit_teachers(data, grammar):
+    """Check actual chat lengths and token support, including both preference branches."""
+    rejected = overflow = truncated = maximum = actions = conflicts = 0
+    seen, checked = {}, {}
+    for row in (*data.sft_rows, *data.preference_pairs):
+        _check_deadline()
+        if hasattr(row, "action_text"):
+            labels = (row.action_text,)
+            rejected += int(not row.exec_valid or not row.syntax_valid)
+            truncated += int(row.truncated)
+        else:
+            labels = (row.chosen, row.rejected)
+            rejected += int(row.chosen == row.rejected)
+        conflicts += int(seen.setdefault(row.prompt_text, labels[0]) != labels[0])
+        try:
+            _, prefix = encode_g2a_prompt(grammar.tokenizer, row.prompt_text)
+            maximum = max(maximum, len(prefix))
+        except ValueError:
+            overflow += 1
+        for text in labels:
+            actions += 1
+            if text not in checked:
+                valid = grammar.accepts(text) and bool(grammar.stop_ids)
+                too_long = len(_encode(grammar.tokenizer, text)) + 1 > MAX_GEN_TOKENS
+                if valid and not too_long:
+                    _, tokens = _label(grammar, (), text)
+                    valid = all(tokens[i] in grammar._allowed(state)
+                                for state, i in _actor_cursors(grammar, tokens))
+                checked[text] = valid, too_long
+            valid, too_long = checked[text]
+            rejected += int(not valid)
+            truncated += int(too_long)
+    return dict(teacher_actions=actions, teacher_rejected=rejected, prompt_overflows=overflow,
+                examples=actions, syntax_accepted=actions - rejected, prefix_conflicts=conflicts,
+                teacher_exclusions=rejected, truncations=truncated,
+                teacher_truncations=truncated, max_prompt_tokens=maximum, sft_rows=len(data.sft_rows),
+                pref_pairs=len(data.preference_pairs), dataset_sha256=data.dataset_sha256,
+                preference_sha256=data.preference_sha256)
+
+
+def _isolation_audit(world, arm, tokenizer):
+    """Force a successful write and rebind even if every sampled command abstains."""
+    root = G2aNeuralSession(world, arm, tokenizer)
+    ep = root.open_episode()
+
+    def act(session, *args):
+        result = session.apply_command(json.dumps(args, separators=(",", ":")))
+        if not result.exec_valid or result.truncated:
+            raise RuntimeError(f"Isolation probe failed: {result.error}")
+        return session.reply.value
+
+    monitor = next(n for n in world.nodes if len(n.support_clauses) == 2)
+    key = int(monitor.node_id[1:])
+    sensor = next(n for n in ep.nodes if n.node_id == ep.probes[0].node_id)
+    node = int(sensor.node_id[1:])
+    act(root, "I", key)
+    old = act(root, "V", key).active_clause_idx
+    original = render_prompt(root), tuple(root.journal)
+    mutated, *others = [root.clone() for _ in range(4)]
+    act(mutated, "O", 0)
+    act(mutated, "R", key, 1 - old)
+    act(mutated, "P", node, str(sensor.scale * ep.query + sensor.offset))
+    act(mutated, "S")
+    mutated.open_episode()
+    leaks = int(act(mutated, "V", node).version != 1)
+    leaks += int(act(mutated, "V", key).active_clause_idx != 1 - old)
+    for s in [root, *others]:
+        leaks += int((render_prompt(s), tuple(s.journal)) != original or bool(s.world_scores))
+        leaks += int(act(s, "V", node).version != 0)
+        leaks += int(act(s, "V", key).active_clause_idx != old)
+        act(s, "S")
+        leaks += int(s.open_episode().t != 1)
+    return leaks, sum(_replay_mismatches(world, s) for s in (root, mutated, *others))
+
+
+def _timed(bundle, fn):
+    import torch
+
+    def sync():
+        if bundle.device.type == "cuda":
+            torch.cuda.synchronize(bundle.device)
+
+    with training.sync_errors():
+        sync()
+    training.barrier()
+    start = time.perf_counter()
+    result = fn()
+    with training.sync_errors():
+        sync()
+        _check_deadline()
+    seconds = max(training.gather(time.perf_counter() - start))
+    return result, seconds
+
+
+def _overflow_probe(bundle, optim):
+    """Inject on just one rank after reduction to test the global skip decision."""
+    import torch
+
+    optimizer, scaler, scheduler = optim
+    with training.sync_errors(), bundle.no_sync():
+        before = training.weights_sha256(bundle.trainable)
+        scale, epoch = scaler.get_scale(), scheduler.last_epoch
+        p = next(iter(bundle.trainable.values()))
+        scaler.scale(p.reshape(-1)[0] * 0.).backward()
+        if training.rank() == 0:
+            p.grad.reshape(-1)[0] = torch.inf
+    success, _ = training.optimizer_step(*optim)
+    ok = (not success and scaler.is_enabled() and not optimizer.state
+          and scheduler.last_epoch == epoch and scaler.get_scale() == scale * scaler.get_backoff_factor()
+          and training.weights_sha256(bundle.trainable) == before)
+    return all(training.gather(ok))
+
+
+def _canary_sft(bundle, data, path, micro_batch_size):
+    import torch
+
+    with training.sync_errors():
+        examples, prefs = _supervision(_grammar(bundle), data.sft_rows[:32], data.preference_pairs[:2])
+        optim = training.make_optimizer(bundle, 1e-4, 64, 4)
+        if not optim[1].is_enabled() and bundle.device.type == "cpu":
+            # Exercise real scaling and backoff with CPU test doubles.
+            optim = optim[0], torch.amp.GradScaler("cpu", init_scale=1024.), optim[2]
+    skipped = _overflow_probe(bundle, optim)
+
+    def update():
+        return _sft_step(bundle, optim, examples, prefs, micro_batch_size=micro_batch_size)
+
+    first, seconds = _timed(bundle, update)
+    stage = f"sft_{data.arm}"
+    digest = data.dataset_sha256
+    training.save_checkpoint(path, bundle, *optim, manifest_digest=digest, stage=stage,
+                             global_step=1, epoch=0, dataset_cursor=len(examples))
+
+    def state():
+        optimizer, scaler, scheduler = optim
+        restart = dict(optimizer=optimizer.state_dict(), scaler=scaler.state_dict(),
+                       scheduler=scheduler.state_dict(), rng=training.rng_state(bundle.device),
+                       epoch=0, global_step=scheduler.last_epoch, dataset_cursor=len(examples),
+                       dual_multipliers=None, extra=None)
+        return training.weights_sha256(bundle.trainable), training._restart_sha256(restart)
+
+    before = state()
+    control = update()
+    uninterrupted = state()
+    training.load_checkpoint(path, bundle, *optim, manifest_digest=digest, expected_stage=stage)
+    restored = state() == before
+    resumed = update()
+    parity = (restored and control == resumed and state() == uninterrupted
+              and before[0] != uninterrupted[0])
+    return dict(sft_seconds=seconds, sft_rows_per_sec=len(examples) / seconds,
+                sft_grad_norm=first["grad_norm"], sft_scale=first["scale"],
+                overflow_recovery=skipped and 0 < first["grad_norm"] < math.inf,
+                checkpoint_parity=all(training.gather(parity)))
+
+
+def _greedy_batch(bundle, arm, worlds):
+    sessions = [G2aNeuralSession(world, arm, bundle.tokenizer) for world in worlds]
+    overflows = 0
+    for _ in range(H):
+        for session in sessions:
+            session.open_episode()
+        active = sessions
+        while active:
+            turns = _live_turns(bundle, active, greedy=True, return_logprobs=False)
+            for session, turn in zip(active, turns, strict=True):
+                if turn is None:
+                    session.apply_command('["A"]')
+                    overflows += 1
+                else:
+                    session.apply_command(turn.text if turn.stop_reason == "eos" else "")
+            active = [s for s in active if s.ep is not None]
+    return (sum(len(s.world_scores) for s in sessions), overflows,
+            sum(_replay_mismatches(w, s) for w, s in zip(worlds, sessions, strict=True)))
+
+
+def _project(report):
+    """Project aggregate four-rank rates onto the production schedule, including B4."""
+    arms = len(NEURAL_ARMS)
+    cell = 128 * H
+    controls = dict.fromkeys(("episode_reset", "scope_blind", "blanket_invalidation"), cell)
+    # Production samples one full world and three prefixes, each with four siblings.
+    episodes = {name: arms * n * (H + 3) * 4 for n, name in _PROFILES.items()}
+    report["production_workload"] = dict(
+        arms=arms, sft_updates_per_arm=64, sft_rows=arms * 64 * 32,
+        sampled_episodes=episodes, primary_eval_episodes=arms * cell,
+        crossover_eval_episodes=2 * cell, internalization_eval_episodes=cell,
+        control_episodes=controls,
+        eval_episodes=(arms + 3) * cell + sum(controls.values()))
+    eval_rate = report["eval_episodes_per_sec"]
+    for name, count in episodes.items():
+        hours = dict(sft=arms * 64 * 32 / report["sft_rows_per_sec"] / 3600,
+                     rloo=count / report["sampled_episodes_per_sec"] / 3600,
+                     primary_eval=arms * cell / eval_rate / 3600,
+                     crossover_eval=2 * cell / eval_rate / 3600,
+                     internalization=cell / eval_rate / 3600,
+                     controls=sum(controls.values()) / eval_rate / 3600)
+        wall = sum(hours.values())
+        report[f"projected_wall_hours_{name}"] = wall
+        report[f"projected_gpu_hours_{name}"] = 4 * wall
+        if name == "full_16u":
+            report.update(projected_4gpu_hours=wall, projected_4gpu_stage_hours=hours)
+
+
+def _qualification_profile(report):
+    # The rate floors apply to the full schedule. Both schedules require every
+    # correctness and hardware check, including the independent 9.50 GiB limit.
+    checks = report["checks"]
+    if not all(ok for k, ok in checks.items() if k not in ("rloo_throughput", "eval_throughput")):
+        return "failed"
+    if (checks["rloo_throughput"] and checks["eval_throughput"]
+            and report.get("projected_gpu_hours_full_16u", math.inf) <= 35.0):
+        return "full_16u"
+    if report.get("projected_gpu_hours_scaled_8u", math.inf) <= 35.0:
+        return "scaled_8u"
+    return "failed"
+
+
+def _canary_workload(worlds, prefixes):
+    # Stationary worlds have stopping prefixes only. Use a paid second-shock
+    # decision for the other prefix, so each sampling rank covers a distinct motif.
+    sources = [
+        next(w for w in worlds if w.motif == "reconvergent_shift"),
+        next(w for w in worlds if w.motif == "or_preservation"),
+        next(p for p in prefixes if p.category == "second_shock" and p.world.anti_transfer),
+        next(p for p in prefixes if p.world.motif == "stationary_negative_control"),
+    ]
+    diag = train_diag_worlds()
+    evaluation = []
+    for motif in ("reconvergent_shift", "or_preservation", "amortized_lift_vs_patch",
+                  "stationary_negative_control"):
+        pool = [w for w in diag if w.motif == motif]
+        if motif == "amortized_lift_vs_patch":
+            # Include a localized exception and a global reversal.
+            pool = [next(w for w in pool if w.anti_transfer
+                         and bool(w.episodes[w.reversal_at].exceptions) == local)
+                    for local in (True, False)]
+        evaluation.extend(pool[:2])
+    ids = {w.world_id for w in evaluation}
+    if len(ids) != 8 or not ids.isdisjoint(w.world_id for w in worlds):
+        raise ValueError("Expected eight distinct held-out TRAIN diagnostic worlds")
+    return sources, evaluation
+
+
+def _canary_checks(report, bundle, arm, directory, output_dir, train_blocks, seed,
+                   micro_batch_size, eval_batch_size, replay_micro_batch_size, allow_unpinned_model):
+    checks = report["checks"]
+    with training.sync_errors():
+        grammar = _grammar(bundle)
+        audits = {}
+        loaded_banks = {}
+        for name in NEURAL_ARMS:
+            bank = load_g2a_dataset(_bank_path(directory, name))
+            _check_bank(bank, name, bundle.tokenizer, train_blocks, allow_unpinned_model)
+            loaded_banks[name] = bank
+            audits[name] = _audit_teachers(bank, grammar)
+            if name == arm:
+                data = bank
+        if not allow_unpinned_model:
+            # Verify loaded banks match deterministic regeneration (1 arm per rank in parallel).
+            rank_i, wsize = training.rank(), training.world_size()
+            for idx in range(rank_i, len(NEURAL_ARMS), wsize):
+                name = NEURAL_ARMS[idx]
+                rebuilt = build_g2a_training_datasets(
+                    name, train_blocks=train_blocks, sft_rows=2048, pref_pairs=128,
+                    alt_view_fraction=.10, seed=seed, tokenizer=bundle.tokenizer)
+                if (rebuilt.dataset_sha256 != loaded_banks[name].dataset_sha256
+                        or rebuilt.preference_sha256 != loaded_banks[name].preference_sha256):
+                    raise ValueError(f"Loaded TRAIN bank for {name} does not match deterministic regeneration")
+        report["datasets"] = audits
+        for key in ("dataset_sha256", "preference_sha256"):
+            report[key] = {name: row[key] for name, row in audits.items()}
+        for key in ("teacher_actions", "teacher_rejected", "prompt_overflows", "teacher_truncations"):
+            report[key] = sum(row[key] for row in audits.values())
+        checks["teacher_inclusion"] = (report["teacher_rejected"] == 0
+                                       and all(row["teacher_actions"] and not row["prefix_conflicts"]
+                                               for row in audits.values()))
+        checks["prompt_budget"] = report["prompt_overflows"] == report["teacher_truncations"] == 0
+        checks["full_datasets"] = all(row["sft_rows"] == 2048 and row["pref_pairs"] == 128
+                                      for row in audits.values())
+        worlds = train_worlds(train_blocks)
+        probe = next(w for w in worlds if w.motif == "or_preservation")
+        isolated = [_isolation_audit(probe, name, bundle.tokenizer) for name in NEURAL_ARMS]
+    probes = training.gather(tuple(map(sum, zip(*isolated))))
+    report["sibling_leaks"], report["budget_version_mismatches"] = map(sum, zip(*probes))
+    checks["sibling_isolation"] = report["sibling_leaks"] == 0
+    checks["budget_version_replay"] = report["budget_version_mismatches"] == 0
+    if any(other != audits for other in training.gather(audits)):
+        raise ValueError("B0 TRAIN bank or tokenizer differs across workers")
+    if not all(checks[key] for key in ("teacher_inclusion", "prompt_budget", "sibling_isolation",
+                                       "budget_version_replay")):
+        return
+    sft = _canary_sft(bundle, data, output_dir / "b0_sft_checkpoint.pt", micro_batch_size)
+    report.update(sft)
+    checks.update(overflow_recovery=sft["overflow_recovery"], checkpoint_parity=sft["checkpoint_parity"])
+    with training.sync_errors():
+        _set_reference(bundle)
+        optim = training.make_optimizer(bundle, 5e-6, 16)
+        prefixes = build_rloo_prefix_bank(arm, train_blocks=1, seed=seed, tokenizer=bundle.tokenizer)
+        sources, evaluation = _canary_workload(worlds, prefixes)
+        anchors = _anchors(data, worlds, grammar, seed)[:4]
+        report.update(eval_worlds={w.world_id: w.motif for w in evaluation},
+                      eval_batch_size=eval_batch_size, train_diag_block=TRAIN_DIAG_BLOCK,
+                      replay_micro_batch_size=replay_micro_batch_size)
+        local = evaluation[training.rank()::training.world_size()]
+    (stats, logs), seconds = _timed(bundle, lambda: _rloo_step(
+        bundle, arm, optim, sources, anchors, step=1, seed=seed, canary=True,
+        replay_micro_batch_size=replay_micro_batch_size))
+    report.update(stats, groups=logs, rloo_seconds=seconds,
+                  sampled_episodes_per_sec=stats["sampled_episodes"] / seconds)
+    checks["logprob_replay"] = (all(g["tokens"] for g in logs)
+                                and stats["max_abs_sampling_replay_logprob_diff"] < _replay_limit(bundle))
+    checks["rloo_throughput"] = report["sampled_episodes_per_sec"] >= .261
+    report["sibling_leaks"] += sum(g["sibling_leaks"] for g in logs)
+    report["budget_version_mismatches"] += sum(g["budget_version_mismatches"] for g in logs)
+
+    def evaluate():
+        with training.sync_errors():
+            batches = [_greedy_batch(bundle, arm, local[i:i+eval_batch_size])
+                       for i in range(0, len(local), eval_batch_size)]
+            return tuple(map(sum, zip(*batches))) if batches else (0, 0, 0)
+
+    result, seconds = _timed(bundle, evaluate)
+    episodes, overflows, errors = map(sum, zip(*training.gather(result)))
+    report.update(eval_seconds=seconds, eval_episodes=episodes, eval_episodes_per_sec=episodes / seconds)
+    report["budget_version_mismatches"] += errors
+    report["rollout_prompt_overflows"] = overflows + sum(g["prompt_overflows"] for g in logs)
+    checks["prompt_budget"] &= report["rollout_prompt_overflows"] == 0
+    checks["eval_throughput"] = report["eval_episodes_per_sec"] >= .569
+    checks["canary_workload"] = (stats["sampled_episodes"] == 4 * (2 * H + 2)
+                                  and episodes == 8 * H and eval_batch_size == 8)
+    checks["sibling_isolation"] = report["sibling_leaks"] == 0
+    checks["budget_version_replay"] = report["budget_version_mismatches"] == 0
+    if report["sampled_episodes_per_sec"] and episodes:
+        _project(report)
+
+
+def _four_gpu_profile(cards):
+    """Use each rank's physical NVML card, matched to its CUDA device by the G0 monitor."""
+    uuids = {_uuid(card.get("uuid") or "").strip() for card in cards}
+    return (len(cards) == len(uuids) == 4 and "" not in uuids
+            and all(card.get("source") == "NVML" and card.get("compute_capability") == "7.5"
+                    and re.fullmatch(r"(?:NVIDIA )?(?:GeForce )?RTX 2080 Ti",
+                                     card.get("name", "").strip(), re.I) for card in cards))
+
+
+def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None,
+                  train_blocks=8, seed=0, precision="fp16", micro_batch_size=1, eval_batch_size=8,
+                  replay_micro_batch_size=1, allow_unpinned_model=False):
+    """Run the launch gates on TRAIN and TRAIN diagnostic worlds. Fail closed on CPU."""
+    import torch
+
+    start = time.perf_counter()
+    checks = dict.fromkeys(("real_model", "teacher_inclusion", "full_datasets", "prompt_budget",
+                            "sibling_isolation", "budget_version_replay", "logprob_replay",
+                            "overflow_recovery", "checkpoint_parity", "nvml",
+                            "four_gpu_profile", "canary_workload", "rloo_throughput", "eval_throughput"), False)
+    report = dict(protocol=PROTOCOL, arm=arm, checks=checks, B0_CANARY_PASS=False,
+                  qualification_profile="failed", projected_gpu_hours_full_16u=None,
+                  projected_gpu_hours_scaled_8u=None,
+                  world_size=training.world_size(), projected_4gpu_hours=None, nvml_peak_gib=None)
+    output_dir = Path(output_dir)
+    memory = {}
+    deadline = _DEADLINE.set(start + 15 * 60)
+    try:
+        if arm not in NEURAL_ARMS or min(micro_batch_size, replay_micro_batch_size, eval_batch_size) < 1:
+            raise ValueError("Invalid B0 arm or batch size")
+        if not allow_unpinned_model and (precision != "fp16" or eval_batch_size != 8
+                                         or train_blocks != TRAIN_BLOCKS):
+            raise ValueError("B0 requires FP16, eval batch size 8 and all eight TRAIN blocks")
+        loaded = bundle is None
+        device = training.device() if loaded else bundle.device
+        with training.monitor(device, memory):
+            cards = training.gather(memory.get("card", {}))
+            report.update(cards=cards, gpu_uuids=[card.get("uuid") for card in cards])
+            checks["four_gpu_profile"] = training.world_size() == 4 and _four_gpu_profile(cards)
+            if not allow_unpinned_model and not checks["four_gpu_profile"]:
+                raise ValueError("B0 requires four DDP ranks on four distinct RTX 2080 Ti GPUs")
+            bundle = _fresh(bundle, model, precision, seed, allow_unpinned_model)
+            checks["real_model"] = (loaded and isinstance(bundle, ModelBundle) and device.type == "cuda"
+                                    and precision == "fp16" and bundle.dtype == torch.float16
+                                    and bundle.digests == LOCKED_G0_DIGESTS)
+            report.update(digests=bundle.digests, model_digests=bundle.digests, precision=str(bundle.dtype),
+                          replay_tolerance=_replay_limit(bundle))
+            _canary_checks(report, bundle, arm, dataset_dir, output_dir, train_blocks, seed,
+                           micro_batch_size, eval_batch_size, replay_micro_batch_size, allow_unpinned_model)
+        peaks = training.gather(_peak(memory))
+        report.update(nvml_peak_gib_by_rank=peaks, nvml_peak_gib=max(
+            (value for value in peaks if value is not None), default=None))
+        checks["nvml"] = len(peaks) == 4 and all(value is not None and 0 < value <= 9.50 for value in peaks)
+        with training.sync_errors():
+            _check_deadline()
+            profile = _qualification_profile(report)
+        profiles = training.gather(profile)
+        if len(set(profiles)) == 1:
+            report["qualification_profile"] = profiles[0]
+            report["B0_CANARY_PASS"] = profiles[0] != "failed"
+    except Exception as exc:
+        report["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        _DEADLINE.reset(deadline)
+    report["elapsed_seconds"] = time.perf_counter() - start
+    _write(output_dir / "b0_canary_report.json", report)
+    return report
+
+
+def main(argv=None):
+    # Discover the mode first so argparse can reject flags belonging to another stage.
+    selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    selector.add_argument("--mode")
+    mode = selector.parse_known_args(argv)[0].mode
+    parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS,
+                                     allow_abbrev=False)
+    parser.add_argument("--mode", choices=("sft", "rloo", "canary", "build-datasets"), required=True)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--seed", type=int)
+    if mode == "build-datasets":
+        parser.add_argument("--output-dir", "--dataset-dir", type=Path, required=True)
+    else:
+        parser.add_argument("--output-dir", type=Path, required=True)
+        parser.add_argument("--arm", choices=NEURAL_ARMS, default="hegel_o2o")
+        parser.add_argument("--precision", choices=("fp16", "bf16", "auto"), default="fp16")
+        parser.add_argument("--train-blocks", type=int)
+    if mode in ("sft", "rloo"):
+        parser.add_argument("--dataset-path", type=Path, help="Prebuilt g2a_v1 TRAIN bank")
+        parser.add_argument("--b0-report", type=Path, help="Verify bank hashes and B0 qualification")
+        for name in ("sft-rows", "pref-pairs"):
+            parser.add_argument("--" + name, type=int)
+        for name in ("lr", "max-grad-norm", "alt-view-fraction"):
+            parser.add_argument("--" + name, type=float)
+    if mode in ("sft", "canary"):
+        parser.add_argument("--micro-batch-size", type=int)
+    if mode in ("canary", "rloo"):
+        parser.add_argument("--replay-micro-batch-size", type=int)
+    if mode == "canary":
+        parser.add_argument("--dataset-dir", type=Path, required=True, help="All four TRAIN banks for B0")
+        parser.add_argument("--eval-batch-size", type=int, choices=(8,))
+    elif mode == "sft":
+        parser.add_argument("--rloo-updates", type=int, choices=(8, 16))
+        for name in ("global-batch-size", "epochs", "warmup-steps"):
+            parser.add_argument("--" + name, type=int)
+        for name in ("design-b-weight", "beta-dpo"):
+            parser.add_argument("--" + name, type=float)
+    elif mode == "rloo":
+        parser.add_argument("--rloo-updates", "--updates", type=int, choices=(8, 16))
+        parser.add_argument("--sft-adapter", type=Path, help="RLOO source, defaults to OUTPUT_DIR/step_0")
+        for name in ("groups-per-update", "group-size", "length-norm"):
+            parser.add_argument("--" + name, type=int)
+        for name in ("kl-coef", "sft-anchor-weight", "temperature"):
+            parser.add_argument("--" + name, type=float)
+    args = parser.parse_args(argv)
+    options = vars(args).copy()
+    options.pop("mode")
+    if mode == "build-datasets":
+        print(json.dumps(build_datasets(**options), indent=2, sort_keys=True, allow_nan=False))
+        return
+    launch = dict(sft=train_g2a_sft, rloo=train_g2a_rloo, canary=run_b0_canary)[args.mode]
+    with training.distributed():
+        training.check_launch(args)
+        result = launch(**options)
+        if training.rank() == 0:
+            print(json.dumps({k: v for k, v in result.items() if k not in ("steps", "groups")},
+                             indent=2, sort_keys=True, allow_nan=False))
+        if args.mode == "canary" and not result["B0_CANARY_PASS"]:
+            raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
