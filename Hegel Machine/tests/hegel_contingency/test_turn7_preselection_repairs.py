@@ -34,7 +34,7 @@ with patch.object(sys, "path", sys.path.copy()):
     import run_v4_online_hegel_loop as loop
 
 fixtures = matrix.fixtures
-DIVERGED = EpisodeCouplingOutcome(True, True, 1, None, "applied_divergence")
+DIVERGED = EpisodeCouplingOutcome(True, True, 1, None, "applied_divergence", first_divergence_applied_frame=2)
 FAILED = EpisodeCouplingOutcome(False, False, None, 2, "observation_mismatch")
 
 
@@ -114,7 +114,7 @@ class ContactAndCouplingTests(unittest.TestCase):
         trial = _arm([0, 1, 0] + [1]*6, (4, 2), (7, 2), mismatch=2)
         native = matrix._couple(base, trial.copy())
         direct = matrix._couple(emergency, trial.copy())
-        self.assertEqual(native, DIVERGED)
+        self.assertEqual(native, replace(DIVERGED, first_divergence_applied_frame=2))
         self.assertEqual(direct, FAILED)
         self.assertTrue(loop._same_contact_semantics(emergency, trial))
         result, audit = loop._reconcile_post_emergency_physx_drift(
@@ -127,7 +127,8 @@ class ContactAndCouplingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "uncoupled B0_emg vs candidate"):
             screen._vs_emergency({key: panel}, staged=True)
         prevention = _arm([0, 1, .3] + [1]*6, (4, 2), preventive=2)
-        self.assertEqual(matrix._couple(emergency, prevention.copy()), replace(DIVERGED, first_divergence_tick=2))
+        self.assertEqual(matrix._couple(emergency, prevention.copy()),
+                         replace(DIVERGED, first_divergence_tick=2, first_divergence_applied_frame=3))
         mismatched = _arm([0, 1, .3] + [1]*6, (4, 2), mismatch=2, preventive=2)
         self.assertEqual(loop._reconcile_post_emergency_physx_drift(
             base, emergency, mismatched, native, FAILED, regime="E_R"), (FAILED, None))
@@ -169,7 +170,8 @@ class ContactAndCouplingTests(unittest.TestCase):
         self.assertEqual((audit["missing_pairs"], audit["uncoupled_pairs"]), (5, 2))
         self.assertTrue(all("trace" in row for row in panel.values()))
         self.assertEqual(pairs["emergency_to_candidate"]["0/E/exogenous"], FAILED)
-        self.assertEqual(pairs["native_to_candidate"]["0/E/exogenous"], DIVERGED)
+        self.assertEqual(pairs["native_to_candidate"]["0/E/exogenous"],
+                         replace(DIVERGED, first_divergence_applied_frame=2))
 
 
 class CarlaStabilityTests(unittest.TestCase):
@@ -436,6 +438,7 @@ class MatrixAggregationTests(unittest.TestCase):
                     for regime in cert.REGIMES:
                         hit = regime == "E" and i < wins
                         base = dict(family_uid=f"f{i//4}", safe=not hit, rescue_eligible=hit,
+                                    contact_profile=_profile((4, 2)) if hit else _profile(),
                                     contacts={"lead"} if hit else set())
                         trial = dict(safe=True, contacts=set(), coupling=DIVERGED)
                         panels[str(i), regime, "exogenous"] = dict(B0=base, B5=trial, G6=trial)
@@ -567,10 +570,13 @@ class OverlayTests(unittest.TestCase):
     def test_retention_uses_exact_native_denominator(self):
         extra = [_outcome(f"{i}/E", "E", (3, 2), rescue_eligible=i != 1) for i in range(4)]
         base = self.base + extra
-        b5 = [_outcome(e.episode_id, e.regime, diverged=True) for e in base]
+        b5 = [_outcome(e.episode_id, e.regime, diverged=True, first_divergence_tick=1,
+                       first_divergence_applied_frame=2) for e in base]
         b5[-2] = replace(b5[-2], diverged=False)
         b5[-1] = replace(b5[-1], verified=False)
-        result = promotion.compute_b5_native_retention(base, b5, self.trial)
+        trial = [replace(row, first_divergence_tick=1, first_divergence_applied_frame=2)
+                 if row.diverged else row for row in self.trial]
+        result = promotion.compute_b5_native_retention(base, b5, trial)
         self.assertEqual(result["E"]["denominator_ids"], ["0/E", "79/E"])
         self.assertEqual(result["E"]["retained_ids"], ["79/E"])
         self.assertEqual(result["E"]["rho"], .5)
@@ -626,8 +632,10 @@ class CertificationTests(unittest.TestCase):
                 # retention there must still be computed against native B0.
                 key = f"{i}/{regime}", str(i), regime
                 failure = regime in ("E", "E_R")
-                native = cert.PairedEpisodeOutcome(*key, not failure, True, failure, DIVERGED)
-                emergency = cert.PairedEpisodeOutcome(*key, regime != "E", True, False, DIVERGED)
+                native = cert.PairedEpisodeOutcome(*key, not failure, True, failure, DIVERGED,
+                                                   rescue_eligible=True, ref_first_contact_tick=4)
+                emergency = cert.PairedEpisodeOutcome(*key, regime != "E", True, False, DIVERGED,
+                                                      rescue_eligible=True, ref_first_contact_tick=4)
                 cls.rows.append(cert.DualReferenceEpisodeOutcome(
                     native, emergency, native, failure, frozenset(), frozenset(), frozenset(),
                     f"family-{i}", cls.seal.digest()))
@@ -712,7 +720,9 @@ class CertificationTests(unittest.TestCase):
         self.assertEqual(proof.exposure_bound.ucb_coupling_failure, 0.)
         dropped = [replace(row, candidate_native_rescue=False) if row.native_pair.regime == "E_R" else row
                    for row in self.rows]
-        self.assertIn("E_R:b5_retention", self.certify(dropped).failed_gates)
+        self.assertEqual(self.certify(dropped).failed_gates, ("b5_retention",))
+        self.assertEqual(self.certify(dropped, retention_contract="option_a").failed_gates,
+                         ("E_R:b5_retention", "b5_retention"))
         no_gain = [replace(row, emergency_pair=replace(row.emergency_pair, parent_safe=True)) for row in self.rows]
         self.assertIn("E:superiority", self.certify(no_gain).failed_gates)
 
@@ -800,6 +810,16 @@ def _synthetic_corridors():
     data = dict(schema="cert-cohort-unopened/1", status="100_PERCENT_UNOPENED_PROSPECTIVE_ONLY",
                 protocol_seed_tag="synthetic", sampling_frame_digest="a"*64,
                 excluded_dev_v2_sha256="b"*64, excluded_dev_crit_v1_sha256="c"*64, corridors=rows)
+    return _seal_synthetic(data)
+
+
+def _disjoint_cohort(criticality):
+    data = _synthetic_corridors()
+    data.update(excluded_dev_v2_sha256=criticality["excluded_manifest_sha256"],
+                excluded_dev_crit_v1_sha256=criticality["sha256"])
+    for row in data["corridors"]:
+        for point in row["upstream_extension"]["route"] + row["route"]:
+            point[0] += 500.
     return _seal_synthetic(data)
 
 
@@ -932,17 +952,48 @@ class CohortTests(unittest.TestCase):
                     cohort.validate_cert_profile(dict(profile, **{key: value}), "S1")
 
     def test_builder_corridors_cross_all_mechanisms_at_matrix_preflight(self):
-        data = _synthetic_corridors()
+        import test_v4_carla_dev29_and_telemetry as v4
+        from hegel_contingency.canonical import canonical_digest
+
+        criticality = dev.build_manifest_criticality_v1(
+            [v4.corridor(i, samples=42) for i in range(40, 43)], excluded_manifest=v4.design(),
+            n_dev=3, n_replication=0, official_xmls=v4.official_xmls())
+        data = _disjoint_cohort(criticality)
         raw = json.dumps(data, indent=2).encode()
         with (TemporaryDirectory() as tmp,
               patch.object(matrix, "_check_cert_geometry", wraps=matrix._check_cert_geometry) as check,
+              patch.object(matrix, "_preflight_seals") as authorize,
               patch.object(matrix, "_connect", side_effect=RuntimeError("stop before CARLA")) as connect):
             path = Path(tmp) / "synthetic.json"
             path.write_bytes(raw)
+            cli = ["--manifest-cert-cohort", str(path), "--partition", "certification",
+                   "--require-cert-manifest-sha256", data["sha256"], "--arms", "B0",
+                   "--out-jsonl", str(Path(tmp) / "unused.jsonl")]
+            with self.assertRaisesRegex(ValueError, "registration"):
+                matrix.main(cli)
+            connect.assert_not_called()
+            authorize.assert_not_called()
+            self.assertEqual(check.call_count, 480)
+            check.reset_mock()
+            excluded = ["external-dev-family"]
+            pins = dict(selection=data["excluded_dev_v2_sha256"], dev_criticality=criticality["sha256"],
+                        excluded_family_uids=canonical_digest(excluded))
+            registration = loop._write(Path(tmp) / "registered.json",
+                                       dict(before_selection=dict(stage_specific_manifest_digests=pins)))
+            exclusions = loop._write(Path(tmp) / "excluded.json", excluded)
+            critical_path = loop._write(Path(tmp) / "criticality.json", criticality)
             with self.assertRaisesRegex(RuntimeError, "stop before CARLA"):
-                matrix.main(["--manifest-cert-cohort", str(path), "--partition", "certification",
-                             "--require-cert-manifest-sha256", data["sha256"], "--arms", "B0",
-                             "--out-jsonl", str(Path(tmp) / "unused.jsonl")])
+                matrix.main([*cli, "--registration-json", str(registration), "--selection-lock-json", "lock.json",
+                             "--incremental-overlay", "--confirmation-report-json", "confirmation.json",
+                             "--dual-dev-evidence-json", "w17.json", "--dev-criticality-manifest", str(critical_path),
+                             "--require-cert-file-sha256", sha256(raw).hexdigest(),
+                             "--require-cert-canonical-sha256", data["sha256"],
+                             "--require-sampling-frame-digest", data["sampling_frame_digest"],
+                             "--excluded-dev-digests", pins["selection"], pins["dev_criticality"],
+                             "--excluded-family-uids-json", str(exclusions),
+                             "--expected-selection-lock-digest", "a"*64])
+            authorize.assert_called_once()
+            self.assertEqual(authorize.call_args.kwargs["manifest_digest"], sha256(raw).hexdigest())
             connect.assert_called_once()
         roots = [call.args[0] for call in check.call_args_list]
         self.assertEqual([r["root_id"] for r in roots], list(range(480)))

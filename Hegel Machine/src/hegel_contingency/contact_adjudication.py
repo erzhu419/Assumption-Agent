@@ -1,9 +1,10 @@
 """Evaluator-only contact evidence on the 20 Hz episode clock (Python 3.8)."""
 from collections import defaultdict
-from dataclasses import dataclass, field, fields
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, fields
 from math import fsum, hypot, isfinite
 import re
-from typing import FrozenSet, Mapping, Optional, Tuple
+from typing import FrozenSet, Optional, Tuple
 
 from .ipc_protocol import make_packet_digest
 
@@ -108,6 +109,30 @@ class ContactProfile:
         return profile
 
 
+def contact_signature(profile: Optional[ContactProfile]) -> tuple:
+    """Protected endpoints ignore duplicate callbacks, actor IDs and severity."""
+    if profile is None or not profile.all_roles:
+        return ()
+    return (profile.first_tick, profile.primary_roles, profile.all_roles,
+            profile.first_tick_by_role, profile.window_roles)
+
+
+def contact_prefix_before(profile: Optional[ContactProfile], applied_frame: int) -> tuple:
+    """Preserve role onsets and occupied role-frames strictly before actuation.
+
+    Older profiles only attest to first onsets. A duplicate callback on an
+    occupied frame adds no evidence of a distinct contact.
+    """
+    if profile is None:
+        return (), frozenset()
+    onsets = tuple((role, tick) for role, tick in profile.first_tick_by_role if tick < applied_frame)
+    if profile.raw_events is None:
+        occupied = frozenset((tick, role) for role, tick in onsets)
+    else:
+        occupied = frozenset((tick, role) for tick, role, _, _ in profile.raw_events if tick < applied_frame)
+    return onsets, occupied
+
+
 def _impulse_norm(event):
     """Keep missing severity distinct from a measured zero impulse."""
     if "normal_impulse" in event:
@@ -123,6 +148,44 @@ def _impulse_norm(event):
     if type(norm) not in (int, float) or not isfinite(norm) or norm < 0:
         raise ValueError("invalid contact impulse norm")
     return abs(float(norm))  # Canonicalize a supplied negative zero as well.
+
+
+def validate_trajectory_frames(run, start, *, require_decision_frames=False):
+    """Bound both sensors by the decision count, independent of the terminal timestamp."""
+    timeline, decisions = run.get("timeline", {}), run.get("decisions", ())
+    if type(start) is not int:
+        raise ValueError("invalid observation_start_frame")
+    bounds = [timeline[k] for k in ("last_frame", "end_frame")
+              if type(timeline.get(k)) is int and timeline[k] >= start]
+    if decisions:
+        end = start + len(decisions)
+        applications = require_decision_frames or any(
+            isinstance(d, Mapping) and "applied_frame" in d for d in decisions)
+        if (not applications and len(decisions) == 1 and isinstance(decisions[0], Mapping)
+                and type(decisions[0].get("frame")) is int and "source_manifest_digest" not in run):
+            # A historical diagnostic may retain a single late observation.
+            # It can document earlier impacts but cannot attest to actuation.
+            end = max(end, decisions[0]["frame"])
+        elif applications or any(isinstance(d, Mapping) and "frame" in d for d in decisions):
+            for tick, step in enumerate(decisions):
+                if (not isinstance(step, Mapping) or type(step.get("frame")) is not int
+                        or step["frame"] != start + tick
+                        or applications and (type(step.get("applied_frame")) is not int
+                                           or step["applied_frame"] != step["frame"] + 1)):
+                    raise ValueError("uncoupled trajectory: inconsistent frame or applied_frame at tick %d" % tick)
+        bounds.append(end)
+        snapshots = run.get("snapshots", ())
+        if not isinstance(snapshots, (list, tuple)):
+            raise ValueError("invalid snapshot sequence")
+        if any(isinstance(s, Mapping) and type(s.get("frame")) is int and s["frame"] > end for s in snapshots):
+            raise ValueError("snapshot frame exceeds observed trajectory horizon")
+    horizon = min(bounds, default=None)
+    for log in (run.get("collisions", ()), run.get("scene_contacts", ())):
+        for event in log:
+            if not isinstance(event, Mapping) or type(event.get("frame")) is not int or event["frame"] < start:
+                raise ValueError("invalid collision frame")
+            if horizon is not None and event["frame"] > horizon:
+                raise ValueError("collision frame exceeds observed trajectory horizon")
 
 
 def extract_contact_profile(run: Mapping) -> ContactProfile:
@@ -141,17 +204,17 @@ def extract_contact_profile(run: Mapping) -> ContactProfile:
     if len(roles) != len(actors):
         raise ValueError("ambiguous actor role map")
     events, decisions = run.get("collisions"), run.get("decisions", ())
-    if not isinstance(events, (list, tuple)) or not isinstance(decisions, (list, tuple)):
+    scene = run.get("scene_contacts", ())
+    if not all(isinstance(seq, (list, tuple)) for seq in (events, decisions, scene)):
         raise ValueError("expected collision and decision sequences")
+    validate_trajectory_frames(run, start)
 
     by_role = {}
     raw = []
     for event in events:
-        if not isinstance(event, Mapping):
-            raise ValueError("invalid collision event")
-        frame, other = event.get("frame"), event.get("other_actor_id")
-        if type(frame) is not int or frame < start or type(other) is not int:
-            raise ValueError("invalid collision frame or other_actor_id")
+        frame, other = event["frame"], event.get("other_actor_id")
+        if type(other) is not int:
+            raise ValueError("invalid collision other_actor_id")
         if "actor_id" in event and (type(event["actor_id"]) is not int or event["actor_id"] != actors.get("ego")):
             raise ValueError("collision not bound to ego")
         tick, role = frame - start, roles.get(other, "external")
@@ -205,7 +268,7 @@ def extract_normalized_contact_episodes(run: Mapping, *, separation_ticks: int =
     """
     if type(separation_ticks) is not int or separation_ticks < 1:
         raise ValueError("expected positive separation_ticks")
-    extract_contact_profile(run)  # Validate ego actor bindings, clock and callbacks.
+    extract_contact_profile(run)  # Check the horizon for both sensors and validate ego bindings.
     actors = run["actors"]
     roles = {actor: role for role, actor in actors.items()}
     start = run["timeline"]["observation_start_frame"]
@@ -296,6 +359,29 @@ class HarmAtom:
         if (not all(_role(s) for s in (self.episode_id, self.family_uid, self.regime, self.actor_role, self.kind))
                 or self.onset_tick is not None and (type(self.onset_tick) is not int or self.onset_tick < 0)):
             raise ValueError("invalid harm atom")
+
+    def __iter__(self):
+        # dataclasses.asdict leaves atoms nested in frozensets as objects.
+        # Keep their field names when the legacy JSON encoder calls sorted().
+        return iter(asdict(self).items())
+
+
+def serialize_harm_atoms(atoms) -> list:
+    """Keep onset evidence in the canonical order of unique atom identities."""
+    atoms = tuple(atoms)
+    if any(type(atom) is not HarmAtom for atom in atoms) or len(set(atoms)) != len(atoms):
+        raise ValueError("expected unique harm atoms")
+    return [asdict(atom) for atom in sorted(atoms)]
+
+
+def deserialize_harm_atoms(rows) -> FrozenSet[HarmAtom]:
+    names = {f.name for f in fields(HarmAtom)}
+    if not isinstance(rows, list) or any(not isinstance(row, Mapping) or set(row) != names for row in rows):
+        raise ValueError("invalid harm atom rows")
+    atoms = frozenset(HarmAtom(**row) for row in rows)
+    if len(atoms) != len(rows):
+        raise ValueError("duplicate harm atom identity")
+    return atoms
 
 
 def extract_harm_atoms(episode_id: str, family_uid: str, regime: str,

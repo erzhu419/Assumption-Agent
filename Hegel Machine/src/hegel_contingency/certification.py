@@ -8,16 +8,22 @@ Use a representative panel for population claims, never mix in stress samples.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
-from math import expm1, fsum, log, log1p, sqrt
+from dataclasses import asdict, dataclass, field, replace
+from math import expm1, fsum, isclose, log, log1p, sqrt
 from statistics import stdev
+from typing import TYPE_CHECKING
 
-from .contact_adjudication import HarmAtom
+from .canonical import canonical_digest
+from .contact_adjudication import HarmAtom, deserialize_harm_atoms, serialize_harm_atoms
 from .contracts import _digest
-from .receipts import EpisodeCouplingOutcome
+from .dev_criticality_v1 import MECHANISMS, STRATA
+from .receipts import EpisodeCouplingOutcome, verified_rescue
 from .seal import PARTS, PolicySeal
+
+if TYPE_CHECKING:
+    from .tree_promotion import RetentionReport
 
 
 REGIMES = ("E", "N", "R", "E_R", "T")
@@ -153,15 +159,23 @@ class PairedEpisodeOutcome:
     b5_rescued: bool
     coupling: EpisodeCouplingOutcome
     protected_harm: bool = False
+    # The old native-only API did not record eligibility or causal clocks.
+    # Missing evidence is distinguishable from an explicit eligible failure.
+    rescue_eligible: bool | None = None
+    ref_first_contact_tick: int | None = None
 
     def __post_init__(self):
         if (self.regime not in REGIMES or
                 any(type(s) is not str or not s.strip() for s in (self.episode_id, self.root_id))):
             raise ValueError("expected a declared regime, episode and root")
         if (type(self.coupling) is not EpisodeCouplingOutcome or
-                any(type(v) is not bool for v in
-                    (self.parent_safe, self.candidate_safe, self.b5_rescued, self.protected_harm))):
+                (self.rescue_eligible is not None and type(self.rescue_eligible) is not bool) or
+                any(type(v) is not bool for v in (self.parent_safe, self.candidate_safe,
+                    self.b5_rescued, self.protected_harm))):
             raise ValueError("explicit paired outcomes and applied-command audit required")
+        if self.ref_first_contact_tick is not None and (
+                type(self.ref_first_contact_tick) is not int or self.ref_first_contact_tick < 0):
+            raise ValueError("invalid reference contact tick")
         if self.parent_safe and self.b5_rescued:
             raise ValueError("B5 rescue requires a parent failure")
         if (self.coupling.coupled_through_divergence and not self.coupling.diverged
@@ -217,8 +231,33 @@ class CertificationVerdict:
 
 
 def _verified_win(pair: PairedEpisodeOutcome) -> bool:
-    return (pair.win and pair.coupling.coupled_through_divergence
-            and pair.coupling.diverged and not pair.harm)
+    return verified_rescue(
+        reference_safe=pair.parent_safe, candidate_safe=pair.candidate_safe,
+        rescue_eligible=pair.rescue_eligible, protected_harm=pair.harm, coupling=pair.coupling,
+        ref_first_contact_tick=pair.ref_first_contact_tick)
+
+
+def _raw_rescue(pair: PairedEpisodeOutcome) -> bool:
+    """Check a claimed transition before requiring its missing evidence."""
+    return (pair.win and pair.rescue_eligible is not False and not pair.harm
+            and _direct_coupled(pair.coupling) and pair.coupling.diverged)
+
+
+def _missing_causal_clock(pair: PairedEpisodeOutcome) -> bool:
+    return ((not pair.parent_safe and pair.rescue_eligible is not False
+             and pair.ref_first_contact_tick is None)
+            or (pair.coupling.diverged and pair.coupling.first_divergence_applied_frame is None))
+
+
+def _late_divergence(pair: PairedEpisodeOutcome) -> bool:
+    return (pair.win and pair.coupling.diverged and pair.ref_first_contact_tick is not None
+            and not pair.coupling.precedes_contact(pair.ref_first_contact_tick))
+
+
+def _valid_rescue_claim(pair: PairedEpisodeOutcome) -> bool:
+    """Keep incomplete or late claims for a failed audit without counting them."""
+    return _verified_win(pair) or (_raw_rescue(pair) and (
+        _missing_causal_clock(pair) or _late_divergence(pair)))
 
 
 def _report(regime: str, rows: list[PairedEpisodeOutcome], harm_confidence: float,
@@ -229,7 +268,13 @@ def _report(regime: str, rows: list[PairedEpisodeOutcome], harm_confidence: floa
     candidate_count = b5_count = retained_b5_rescues = 0
     by_root = defaultdict(list)
     for e in rows:
-        verified_win = _verified_win(e)
+        # Only the original native-only component API accepts historical
+        # clockless receipts. Incremental panels always supply native_rescues.
+        if (native_rescues is None and e.ref_first_contact_tick is None
+                and e.coupling.first_divergence_applied_frame is None):
+            verified_win = _raw_rescue(e)
+        else:
+            verified_win = _verified_win(e)
         if verified_win:
             wins.add(e.episode_id)
         # Superiority can be emergency-relative. Rescue retention always
@@ -352,7 +397,8 @@ def _certify(
         if report.harm_ucb > report.delta_limit:
             failed.append(f"{r}:harm_ucb")
         ratio = report.b5_rescue_retention
-        if ratio is not None and ratio < min_b5_retention:
+        # Incremental overlays use the centralized ID-based retention contract.
+        if native_rescues is None and ratio is not None and ratio < min_b5_retention:
             failed.append(f"{r}:b5_retention")
 
     exposure = _exposure(rows, exposure_confidence,
@@ -366,10 +412,11 @@ def _certify(
     b5 = sum(report.b5_rescues for report in reports.values())
     retained = sum(report.retained_b5_rescues for report in reports.values())
     retention = retained / b5 if b5 else 0.
-    if not b5:
-        failed.append("no_b5_rescues")
-    elif retention < min_b5_retention:
-        failed.append("b5_retention")
+    if native_rescues is None:
+        if not b5:
+            failed.append("no_b5_rescues")
+        elif retention < min_b5_retention:
+            failed.append("b5_retention")
     if exposure.n_coupling_failures:
         failed.append("uncoupled_pairs")
     return CertificationVerdict(not failed, seal.digest(), tuple(failed), reports, exposure, retention)
@@ -377,10 +424,11 @@ def _certify(
 
 @dataclass(frozen=True, slots=True)
 class DualReferenceEpisodeOutcome:
-    """Three independent applied-command receipts for one frozen candidate.
+    """Direct applied-command receipts for one frozen candidate.
 
     The B5 pair's b5_rescued flag records eligibility of the native failure.
     It earns denominator credit only with a verified native-to-B5 rescue.
+    Integrated certification also requires the native-to-emergency edge.
     """
 
     native_pair: PairedEpisodeOutcome
@@ -392,22 +440,51 @@ class DualReferenceEpisodeOutcome:
     m_native_harm_atoms: frozenset[HarmAtom]
     family_uid: str
     policy_seal_digest: str
+    emergency_native_pair: PairedEpisodeOutcome | None = None
+    emergency_native_rescue: bool | None = None
+    assignment_identity: tuple | None = None
+    late_divergence_comparison: bool = field(init=False)
 
     def __post_init__(self):
         _digest(self.policy_seal_digest)
         pairs = self.native_pair, self.emergency_pair, self.b5_native_pair
+        edge = self.emergency_native_pair
+        if edge is not None:
+            pairs += (edge,)
         if (type(self.family_uid) is not str or not self.family_uid.strip()
                 or any(type(p) is not PairedEpisodeOutcome for p in pairs)
                 or len({(p.episode_id, p.root_id, p.regime) for p in pairs}) != 1
                 or self.native_pair.parent_safe != self.b5_native_pair.parent_safe
                 or self.native_pair.candidate_safe != self.emergency_pair.candidate_safe):
             raise ValueError("inconsistent dual-reference episode")
+        # Check every raw win, including edges that would otherwise disappear
+        # from the B5 denominator or the emergency preservation obligation.
+        object.__setattr__(self, "late_divergence_comparison", any(_late_divergence(p) for p in pairs))
+        base, b5 = self.native_pair, self.b5_native_pair
+        if any(p.rescue_eligible != base.rescue_eligible or p.ref_first_contact_tick != base.ref_first_contact_tick
+               for p in (b5, edge) if p is not None):
+            raise ValueError("inconsistent native reference eligibility or contact tick")
+        if (b5.b5_rescued and not _valid_rescue_claim(b5)
+                or base.regime in ("E", "E_R") and _verified_win(b5) and not b5.b5_rescued):
+            raise ValueError("inconsistent b5_rescued flag")
+        if self.assignment_identity is not None and (
+                type(self.assignment_identity) is not tuple or len(self.assignment_identity) != 8):
+            raise ValueError("expected eight certification assignment fields")
+        if self.emergency_native_rescue is not None and type(self.emergency_native_rescue) is not bool:
+            raise ValueError("expected a Boolean emergency native rescue")
+        if edge is not None:
+            if (edge.parent_safe != self.native_pair.parent_safe
+                    or edge.candidate_safe != self.emergency_pair.parent_safe):
+                raise ValueError("inconsistent native-to-emergency safety")
+            rescue = _verified_win(edge)
+            if (self.emergency_native_rescue is not None and self.emergency_native_rescue != rescue
+                    and not (_late_divergence(edge) and _raw_rescue(edge))):
+                raise ValueError("inconsistent native-to-emergency rescue")
+            object.__setattr__(self, "emergency_native_rescue", rescue)
         # Historical post-emergency reconciliations could set coupled=True.
         # Only the two direct outcomes of the applied-command audit qualify.
         for pair in pairs:
-            receipt = pair.coupling
-            reason = "applied_divergence" if receipt.diverged else "no_divergence"
-            if receipt.coupled_through_divergence and receipt.reason != reason:
+            if pair.coupling.coupled_through_divergence and not _direct_coupled(pair.coupling):
                 raise ValueError("expected direct applied-command coupling")
         key = self.native_pair.episode_id, self.family_uid, self.native_pair.regime
         for atoms in (self.incremental_harm_atoms, self.native_harm_atoms, self.m_native_harm_atoms):
@@ -415,7 +492,7 @@ class DualReferenceEpisodeOutcome:
                     type(a) is not HarmAtom or (a.episode_id, a.family_uid, a.regime) != key for a in atoms):
                 raise ValueError("expected immutable harm atoms bound to this family and episode")
         if (type(self.candidate_native_rescue) is not bool or self.candidate_native_rescue
-                and (not _verified_win(self.native_pair) or self.native_harm_atoms)):
+                and (not _valid_rescue_claim(base) or self.native_harm_atoms)):
             raise ValueError("native rescue requires a verified harm-free native win")
 
 
@@ -425,10 +502,328 @@ class IncrementalOverlayCertificationVerdict(CertificationVerdict):
     native_harm_atoms: frozenset[HarmAtom]
     m_native_harm_atoms: frozenset[HarmAtom]
     design_proof_token: str | None
+    retention_report: RetentionReport | None = None
+    retention_contract: str = "option_b"
+    harm_confidence: float = .995
+    efficacy_confidence: float = .975
+    exposure_confidence: float = .95
+    coupling_guaranteed_by_design: bool = False
+    max_exposure_harm: float = .25
+    protocol_digest: str | None = None
+    assignment_digest: str | None = None
+    assignment_map_digest: str | None = None
+    assignment_map_verified: bool = False
+    four_edges_verified: bool = False
+    causal_clocks_verified: bool = False
 
     @property
     def extra_native_harm_atoms(self) -> frozenset[HarmAtom]:
         return self.native_harm_atoms - self.m_native_harm_atoms
+
+    def to_dict(self) -> dict:
+        return serialize_cert_verdict(self)
+
+    def validate_statistics(self, *, expected_assignment_map_digest: str | None = None,
+                            expected_assignment_map: Mapping[str, tuple] | None = None) -> None:
+        """Rebuild statistics and gates from the evidence at each trust boundary."""
+        from .tree_promotion import OVERLAY_PROTOCOL_V2_DIGEST, RetentionReport
+
+        _digest(self.policy_digest)
+        if (self.protocol_digest != OVERLAY_PROTOCOL_V2_DIGEST
+                or self.retention_contract not in ("option_a", "option_b")
+                or type(self.failed_gates) is not tuple or len(set(self.failed_gates)) != len(self.failed_gates)
+                or self.approved is not (self.failed_gates == ())
+                or any(type(flag) is not bool for flag in (
+                    self.assignment_map_verified, self.four_edges_verified, self.causal_clocks_verified,
+                    self.coupling_guaranteed_by_design))):
+            raise ValueError("inconsistent certification attestations")
+        if self.assignment_map_verified:
+            _digest(self.assignment_map_digest)
+        if (self.assignment_map_verified != (self.assignment_map_digest is not None)
+                or self.assignment_digest != self.assignment_map_digest
+                or expected_assignment_map_digest is not None
+                and self.assignment_map_digest != expected_assignment_map_digest):
+            raise ValueError("certification assignment digest mismatch")
+        assignments = None
+        if expected_assignment_map is not None:
+            assignments = _checked_assignments(expected_assignment_map)
+            if canonical_digest(assignments) != self.assignment_map_digest:
+                raise ValueError("certification assignment digest mismatch")
+        if self.coupling_guaranteed_by_design and (
+                type(self.design_proof_token) is not str or not self.design_proof_token.strip()):
+            raise ValueError("structural coupling requires a design proof token")
+        for confidence in (self.harm_confidence, self.efficacy_confidence, self.exposure_confidence):
+            _alpha(confidence)
+        if (type(self.regime_reports) is not dict or set(self.regime_reports) != set(REGIMES)
+                or type(self.retention_report) is not RetentionReport
+                or type(self.exposure_bound) is not ExposureBoundResult
+                or any(type(atoms) is not frozenset or any(type(a) is not HarmAtom for a in atoms)
+                       for atoms in (self.incremental_harm_atoms, self.native_harm_atoms, self.m_native_harm_atoms))
+                or type(self.max_exposure_harm) not in (float, int) or not 0 <= self.max_exposure_harm <= 1):
+            raise ValueError("invalid incremental certification reports")
+        retention = RetentionReport.from_dict(self.retention_report.to_dict())
+        if not _same_stat(self.b5_retention, retention.pooled_ratio or 0.):
+            raise ValueError("inconsistent pooled B5 retention")
+        failed = set(retention.failed_gates if self.retention_contract == "option_b"
+                     else retention.strict_A_failed_gates)
+        exposure = self.exposure_bound
+        if self.assignment_map_verified and exposure.n_total != _COHORT_FAMILIES:
+            raise ValueError("incomplete certification exposure cohort")
+        expected = exposure_factorized_harm_bound(
+            exposure.n_total, exposure.n_coupled_exposed, exposure.n_exposed_harm, exposure.n_coupling_failures,
+            self.exposure_confidence, coupling_guaranteed_by_design=self.coupling_guaranteed_by_design)
+        if (self.four_edges_verified and expected.n_coupling_failures
+                or any(not _same_stat(getattr(exposure, name), value) for name, value in asdict(expected).items())):
+            raise ValueError("inconsistent certification exposure bound")
+        if expected.conditional_harm_unknown:
+            failed.add("no_coupled_exposure")
+        if expected.ucb_harm > self.max_exposure_harm:
+            failed.add("exposure_harm_ucb")
+        if expected.n_coupling_failures or self.assignment_map_verified and not self.four_edges_verified:
+            failed.add("uncoupled_pairs")
+        if self.extra_native_harm_atoms:
+            failed.add("native_harm_containment")
+        causal_failures = {"missing_causal_clock", "missing_rescue_eligibility",
+                           "late_divergence_comparison"}.intersection(self.failed_gates)
+        if "late_divergence_comparison" in causal_failures:
+            if self.four_edges_verified:
+                raise ValueError("late divergence contradicts direct edge verification")
+            failed.add("uncoupled_pairs")
+        if self.causal_clocks_verified == bool(causal_failures):
+            raise ValueError("inconsistent causal clock attestation")
+        failed.update(causal_failures)
+        # Legacy component verdicts may use root/regime throughout. Registered
+        # assignments always include the exogenous timing segment.
+        id_width = 3 if self.assignment_map_verified else None
+        winning_families = set()
+        for regime, report in self.regime_reports.items():
+            if type(report) is not RegimeCertificationReport or report.regime != regime:
+                raise ValueError("inconsistent certification regime")
+            if self.assignment_map_verified and (report.n_roots != _COHORT_FAMILIES
+                    or report.n_episodes != _COHORT_FAMILIES * len(MECHANISMS)):
+                raise ValueError("incomplete certification cohort")
+            _validate_regime(report, self.harm_confidence, self.efficacy_confidence, retention)
+            id_width = _validate_episode_ids(report, id_width, retention, assignments)
+            if self.assignment_map_verified:
+                winning_families.update(_validate_family_changes(report, assignments))
+            if report.n_roots > exposure.n_total:
+                raise ValueError("inconsistent certification family count")
+            if report.n_roots < exposure.n_total:
+                failed.add("panel_incomplete")
+            if not report.n_episodes:
+                failed.add(f"{regime}:missing")
+                continue
+            # A coupled family can account for at most one win per mechanism.
+            per_family = report.n_episodes // report.n_roots
+            if len(report.newly_protected) > exposure.n_coupled_exposed * per_family:
+                raise ValueError("too few coupled exposed families for verified wins")
+            if regime == "E" and report.delta_lower <= 0:
+                failed.add("E:superiority")
+            if report.protected_harm_count:
+                failed.add(f"{regime}:observed_harm")
+            if report.harm_ucb > report.delta_limit:
+                failed.add(f"{regime}:harm_ucb")
+        if len(winning_families) > exposure.n_coupled_exposed:
+            raise ValueError("too few coupled exposed families for verified wins")
+        if exposure.n_exposed_harm > sum(r.harmed_roots for r in self.regime_reports.values()):
+            raise ValueError("exposed harms exceed observed harmed families")
+        # These vetoes also depend on raw edges or family counts that the
+        # legacy component summaries do not contain.
+        raw_vetoes = {"missing_native_harm_atoms"}
+        if not self.assignment_map_verified:
+            raw_vetoes.update({"uncoupled_pairs", "panel_incomplete", "family_assignment"})
+        if not failed <= set(self.failed_gates) <= failed | raw_vetoes:
+            raise ValueError("inconsistent certification gates")
+
+    @classmethod
+    def from_dict(cls, data: Mapping, *, expected_assignment_map_digest: str | None = None,
+                  expected_assignment_map: Mapping[str, tuple] | None = None
+                  ) -> IncrementalOverlayCertificationVerdict:
+        """Restore typed immutable sets and verify all derived JSON fields."""
+        from .tree_promotion import RetentionReport
+
+        try:
+            fields = dict(data)
+            fields.pop("extra_native_harm_atoms")  # Recomputed and checked below.
+            for name in _ATOM_FIELDS:
+                fields[name] = deserialize_harm_atoms(fields[name])
+            fields["failed_gates"] = tuple(fields["failed_gates"])
+            fields["exposure_bound"] = ExposureBoundResult(**fields["exposure_bound"])
+            if fields["retention_report"] is not None:
+                fields["retention_report"] = RetentionReport.from_dict(fields["retention_report"])
+            reports = {}
+            for regime, report in fields["regime_reports"].items():
+                reports[regime] = RegimeCertificationReport(**dict(
+                    report, newly_protected=frozenset(report["newly_protected"]),
+                    newly_lost=frozenset(report["newly_lost"])))
+            fields["regime_reports"] = reports
+            verdict = cls(**fields)
+            verdict.validate_statistics(expected_assignment_map_digest=expected_assignment_map_digest,
+                                        expected_assignment_map=expected_assignment_map)
+            if canonical_digest(verdict.to_dict()) != canonical_digest(data):
+                raise ValueError("noncanonical incremental verdict")
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("invalid incremental certification verdict") from exc
+        return verdict
+
+
+_ATOM_FIELDS = ("incremental_harm_atoms", "native_harm_atoms", "m_native_harm_atoms")
+
+
+def _same_stat(actual, expected) -> bool:
+    if type(expected) is float:
+        return type(actual) in (int, float) and isclose(actual, expected, rel_tol=0., abs_tol=1e-12)
+    return type(actual) is type(expected) and actual == expected
+
+
+def _validate_episode_ids(report, width, retention, assignments):
+    """One schema per verdict and at most one outcome per root within a regime."""
+    roots = set()
+    ids = report.newly_protected | report.newly_lost | retention.episode_ids(report.regime)
+    for key in ids:
+        parts = key.split("/") if type(key) is str else ()
+        if (len(parts) not in (2, 3) or width is not None and len(parts) != width
+                or parts[1] != report.regime or len(parts) == 3 and parts[2] != "exogenous"):
+            raise ValueError("inconsistent certification episode schema")
+        width = len(parts)
+        root = parts[0]
+        if (not root.strip() or root in roots
+                or report.n_episodes == len(_COHORT_ROOTS) and root not in _COHORT_ROOTS):
+            raise ValueError("invalid or duplicate certification root")
+        roots.add(root)
+        if assignments is not None and (key not in assignments or assignments[key][4] != report.regime):
+            raise ValueError("unassigned certification episode")
+    return width
+
+
+def _validate_family_changes(report, assignments):
+    """Replay the registered equal-weight family means, including unchanged families."""
+    def family(key):
+        if assignments is not None:
+            return assignments[key][0]
+        # The cohort adapter assigns consecutive mechanism roots to each slot.
+        return int(key.partition("/")[0]) // len(MECHANISMS)
+
+    net = Counter(family(key) for key in report.newly_protected)
+    winners = set(net)
+    net.subtract(family(key) for key in report.newly_lost)
+    changes = [value / len(MECHANISMS) for value in net.values()]
+    changes.extend([0.] * (report.n_roots - len(net)))
+    if not _same_stat(report.cluster_se, stdev(changes) / sqrt(report.n_roots)):
+        raise ValueError("inconsistent certification cluster standard error")
+    return winners
+
+
+def _validate_regime(report, harm_confidence, efficacy_confidence, retention):
+    """The registered cohort has equal family sizes in every regime."""
+    r, n = report, report.n_episodes
+    _counts(r.n_roots, n)
+    _counts(r.protected_harm_count, n)
+    _counts(r.harmed_roots, r.protected_harm_count)
+    _counts(r.candidate_rescues, n)
+    _counts(r.b5_rescues, n)
+    _counts(r.retained_b5_rescues, min(r.b5_rescues, r.candidate_rescues))
+    wins, losses = r.newly_protected, r.newly_lost
+    if (type(wins) is not frozenset or type(losses) is not frozenset
+            or wins & losses or len(wins) + len(losses) > n
+            or len(losses) > r.protected_harm_count
+            or bool(n) != bool(r.n_roots) or bool(r.protected_harm_count) != bool(r.harmed_roots)
+            or type(r.delta_limit) not in (float, int) or not 0 <= r.delta_limit <= 1):
+        raise ValueError("inconsistent regime counts or episode IDs")
+    if (r.b5_rescues != len(retention.denominator_ids_by_regime.get(r.regime, ()))
+            or r.retained_b5_rescues != len(retention.retained_ids_by_regime.get(r.regime, ()))):
+        raise ValueError("inconsistent B5 retention counts")
+    if not wins.isdisjoint(retention.emergency_common_ids_by_regime.get(r.regime, ())):
+        raise ValueError("emergency rescue contradicts emergency-relative win")
+    harm = clopper_pearson_upper(r.harmed_roots, r.n_roots, harm_confidence)
+    delta, lower, upper = None, -1., 1.
+    if n:
+        delta = (len(wins) - len(losses)) / n
+        radius = sqrt(-2 * log1p(-efficacy_confidence) / r.n_roots)
+        lower, upper = max(-1., delta - radius), min(1., delta + radius)
+    if (not _same_stat(r.harm_ucb, harm) or not _same_stat(r.delta_m, delta)
+            or not _same_stat(r.delta_lower, lower) or not _same_stat(r.delta_upper, upper)
+            or (r.n_roots < 2 and r.cluster_se is not None)
+            or (r.n_roots >= 2 and (type(r.cluster_se) not in (float, int)
+                                   or not 0 <= r.cluster_se <= 1 / sqrt(r.n_roots - 1) + 1e-9))):
+        raise ValueError("inconsistent regime statistics")
+
+
+def serialize_cert_verdict(verdict: CertificationVerdict) -> dict:
+    """Emit stable JSON lists for episode and atom sets, including derived harms."""
+    if type(verdict) not in (CertificationVerdict, IncrementalOverlayCertificationVerdict):
+        raise TypeError("expected a certification verdict")
+    reports = {
+        k: dict(asdict(r), newly_protected=sorted(r.newly_protected), newly_lost=sorted(r.newly_lost))
+        for k, r in verdict.regime_reports.items()
+    }
+    data = dict(approved=verdict.approved, policy_digest=verdict.policy_digest,
+                failed_gates=list(verdict.failed_gates), regime_reports=reports,
+                exposure_bound=asdict(verdict.exposure_bound), b5_retention=verdict.b5_retention)
+    if type(verdict) is IncrementalOverlayCertificationVerdict:
+        for name in (*_ATOM_FIELDS, "extra_native_harm_atoms"):
+            data[name] = serialize_harm_atoms(getattr(verdict, name))
+        report = verdict.retention_report
+        data.update(design_proof_token=verdict.design_proof_token,
+                    retention_report=report.to_dict() if report is not None else None,
+                    retention_contract=verdict.retention_contract,
+                    harm_confidence=verdict.harm_confidence, efficacy_confidence=verdict.efficacy_confidence,
+                    exposure_confidence=verdict.exposure_confidence,
+                    coupling_guaranteed_by_design=verdict.coupling_guaranteed_by_design,
+                    max_exposure_harm=verdict.max_exposure_harm,
+                    protocol_digest=verdict.protocol_digest, assignment_digest=verdict.assignment_digest,
+                    assignment_map_digest=verdict.assignment_map_digest,
+                    assignment_map_verified=verdict.assignment_map_verified,
+                    four_edges_verified=verdict.four_edges_verified,
+                    causal_clocks_verified=verdict.causal_clocks_verified)
+    return data
+
+
+_ASSIGNMENT_FIELDS = ("family_uid", "corridor_uid", "root_id", "mechanism", "regime", "timing",
+                      "criticality_stratum", "profile_digest")
+_COHORT_FAMILIES = 120
+_COHORT_ROOTS = frozenset(str(i) for i in range(_COHORT_FAMILIES * len(MECHANISMS)))
+_COHORT_CELLS = len(_COHORT_ROOTS) * len(REGIMES)
+
+
+def _checked_assignments(expected: Mapping) -> dict[str, tuple]:
+    """Snapshot the prospective design before consuming any trial records."""
+    if not isinstance(expected, Mapping) or len(expected) != _COHORT_CELLS:
+        raise ValueError("expected a complete certification assignment map")
+    assignments, families, roots, cells = {}, {}, {}, set()
+    for episode_id, entry in expected.items():
+        if isinstance(entry, Mapping) and set(entry) == set(_ASSIGNMENT_FIELDS):
+            entry = tuple(entry[k] for k in _ASSIGNMENT_FIELDS)
+        if type(entry) is not tuple or len(entry) != len(_ASSIGNMENT_FIELDS):
+            raise ValueError("expected eight certification assignment fields")
+        family, corridor, root, mechanism, regime, timing, stratum, profile = entry
+        if type(root) is int:
+            root = str(root)
+        _digest(profile)
+        if (any(type(s) is not str or not s.strip() for s in (family, corridor, root, stratum))
+                or regime not in REGIMES or timing != "exogenous" or mechanism not in MECHANISMS
+                or stratum not in STRATA or episode_id != f"{root}/{regime}/{timing}"):
+            raise ValueError("invalid certification episode assignment")
+        physical = corridor, stratum
+        instance = family, mechanism, profile
+        if (families.setdefault(family, physical) != physical
+                or roots.setdefault(root, instance) != instance):
+            raise ValueError("inconsistent physical family or mechanism assignment")
+        cells.add((family, mechanism, regime))
+        assignments[episode_id] = (family, corridor, root, mechanism, regime, timing, stratum, profile)
+    # Every cell is a member of the 120 x 4 x 5 Cartesian product. Requiring
+    # all 2,400 distinct cells enforces all four mechanisms for every family.
+    if (len(families) != _COHORT_FAMILIES or len({v[0] for v in families.values()}) != len(families)
+            or len(roots) != len(families) * len(MECHANISMS) or len(cells) != _COHORT_CELLS):
+        raise ValueError("invalid certification family, corridor or mechanism coverage")
+    if Counter(stratum for _, stratum in families.values()) != dict.fromkeys(STRATA, 40):
+        raise ValueError("expected 40 certification families in each stratum")
+    return assignments
+
+
+def assignment_map_digest(expected: Mapping) -> str:
+    """Hash the validated, normalized eight-field assignments, independent of row order."""
+    return canonical_digest(_checked_assignments(expected))
 
 
 def certify_incremental_overlay_policy(
@@ -439,40 +834,80 @@ def certify_incremental_overlay_policy(
     max_exposure_harm: float | None = None, coupling_guaranteed_by_design: bool = False,
     design_proof_token: str | None = None,
     expected_episode_ids: Collection[str] | None = None,
+    expected_assignment_map: Mapping[str, tuple | Mapping] | None = None,
+    require_emergency_native_pair: bool = False,
+    require_causal_clocks: bool = True,
+    retention_contract: str = "option_b",
 ) -> IncrementalOverlayCertificationVerdict:
     """Certify incremental safety, efficacy and exposure against B0_emg.
 
     Family means determine superiority. Any incremental harm in a family
     counts against the regime bound. B5 retention stays native-relative on
     E and E_R, even when B0_emg already rescued the same episode. A design
-    proof token identifies the caller's independent coupling proof. The
-    required expected_episode_ids must come from the preassigned panel to
-    detect missing trials even when all three arms are absent.
+    proof token identifies the caller's independent coupling proof. Supply
+    the complete assignment map and require all four direct receipts for
+    integrated certification. ID-only panels support legacy component tests.
     """
+    from .tree_promotion import OVERLAY_PROTOCOL_V2_DIGEST, compute_overlay_retention_report
+
     if type(seal) is not PolicySeal:
         raise TypeError("confirmation requires a complete policy seal")
+    if retention_contract not in ("option_a", "option_b") or min_b5_retention != .70:
+        raise ValueError("invalid incremental retention contract or threshold")
+    if type(require_emergency_native_pair) is not bool or type(require_causal_clocks) is not bool:
+        raise ValueError("expected Boolean causal clock and emergency native pair requirements")
     if coupling_guaranteed_by_design and (
             type(design_proof_token) is not str or not design_proof_token.strip()):
         raise ValueError("structural coupling requires a design proof token")
+    assignments = None
+    if expected_assignment_map is not None:
+        assignments = _checked_assignments(expected_assignment_map)
+        require_emergency_native_pair = True
+        if expected_episode_ids is None:
+            expected_episode_ids = assignments.keys()
+    if not require_causal_clocks and not require_emergency_native_pair:
+        raise ValueError("incremental certification requires causal clocks")
     if (not expected_episode_ids or isinstance(expected_episode_ids, str)
             or any(type(key) is not str or not key.strip() for key in expected_episode_ids)):
         raise ValueError("a nonempty expected episode panel is required")
     expected = frozenset(expected_episode_ids)
     if len(expected) != len(expected_episode_ids):
         raise ValueError("duplicate expected episode IDs")
+    if assignments is not None and expected != assignments.keys():
+        raise ValueError("expected episode IDs disagree with the certification assignment map")
     digest = seal.digest()
     emergency_rows, rescues, families = [], {}, {}
     family_counts = defaultdict(int)
+    denominator_ids, candidate_ids, emergency_ids = (
+        {"E": set(), "E_R": set()} for _ in range(3))
     incremental, native, inherited = set(), set(), set()
-    uncoupled = missing_native_atoms = False
+    uncoupled = missing_native_atoms = missing_edge = missing_clock = missing_eligibility = False
+    late_divergence = False
     for row in episodes:
         if type(row) is not DualReferenceEpisodeOutcome or row.policy_seal_digest != digest:
             raise ValueError("dual-reference episode does not match the policy seal")
         base, emergency, b5 = row.native_pair, row.emergency_pair, row.b5_native_pair
+        if base.episode_id in rescues:
+            raise ValueError("duplicate paired episode")
+        if assignments is not None:
+            entry = assignments.get(base.episode_id)
+            if (entry is None or row.assignment_identity != entry
+                    or (entry[0], entry[2], entry[4]) != (row.family_uid, base.root_id, base.regime)):
+                raise ValueError("episode identity does not match the expected assignment")
+        edge = row.emergency_native_pair
+        if require_emergency_native_pair and (edge is None or not _direct_coupled(edge.coupling)):
+            raise ValueError("required emergency_native_pair is missing or uncoupled")
         if families.setdefault(base.root_id, row.family_uid) != row.family_uid:
             raise ValueError("one confirmation root cannot represent multiple families")
         family_counts[row.family_uid, base.regime] += 1
-        uncoupled |= any(not p.coupling.coupled_through_divergence for p in (base, emergency, b5))
+        missing_edge |= edge is None
+        late_divergence |= row.late_divergence_comparison
+        uncoupled |= row.late_divergence_comparison
+        for pair in (base, emergency, b5, edge):
+            if pair is not None:
+                uncoupled |= not _direct_coupled(pair.coupling)
+                missing_clock |= _missing_causal_clock(pair)
+                missing_eligibility |= not pair.parent_safe and pair.rescue_eligible is None
         missing_native_atoms |= base.harm and not row.native_harm_atoms
         incremental.update(row.incremental_harm_atoms)
         native.update(row.native_harm_atoms)
@@ -480,12 +915,23 @@ def certify_incremental_overlay_policy(
         emergency_rows.append(replace(
             emergency, root_id=row.family_uid, b5_rescued=False,
             protected_harm=emergency.protected_harm or bool(row.incremental_harm_atoms)))
-        denominator = base.regime in ("E", "E_R") and b5.b5_rescued and _verified_win(b5)
-        rescues[base.episode_id] = denominator, row.candidate_native_rescue
+        denominator = base.regime in denominator_ids and _verified_win(b5)
+        retained = row.candidate_native_rescue and _verified_win(base)
+        rescues[base.episode_id] = denominator, retained
+        if base.regime in denominator_ids:
+            if denominator:
+                denominator_ids[base.regime].add(base.episode_id)
+            if retained:
+                candidate_ids[base.regime].add(base.episode_id)
+            if edge is not None and _verified_win(edge):
+                emergency_ids[base.regime].add(base.episode_id)
     if set(discovery_roots).intersection(families):
         raise ValueError("confirmation and discovery roots must be disjoint")
     if expected != rescues.keys():
         raise ValueError("dual-reference records do not cover the expected episode panel")
+    retention = compute_overlay_retention_report(
+        denominator_ids_by_regime=denominator_ids, candidate_ids_by_regime=candidate_ids,
+        emergency_ids_by_regime=emergency_ids)
     verdict = _certify(
         seal, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
         discovery_roots=discovery_roots, min_b5_retention=min_b5_retention,
@@ -494,18 +940,42 @@ def certify_incremental_overlay_policy(
         coupling_guaranteed_by_design=coupling_guaranteed_by_design, native_rescues=rescues,
     )
     failed = list(verdict.failed_gates)
-    if any(len({family_counts[f, r] for r in REGIMES}) != 1 for f in set(families.values())):
+    failed.extend(retention.failed_gates if retention_contract == "option_b" else retention.strict_A_failed_gates)
+    family_ids = set(families.values())
+    if any(len({family_counts[f, r] for r in REGIMES}) != 1 for f in family_ids):
         failed.append("panel_incomplete")
+    # Even a legacy ID-only full panel cannot treat mechanism roots as
+    # independent families. Exact identity still requires the manifest map.
+    if len(expected) == _COHORT_CELLS and (
+            len(family_ids) != _COHORT_FAMILIES or len(families) != _COHORT_FAMILIES * len(MECHANISMS)
+            or any(n != len(MECHANISMS) for n in family_counts.values())):
+        failed.append("family_assignment")
     if uncoupled and "uncoupled_pairs" not in failed:
         failed.append("uncoupled_pairs")
+    if late_divergence:
+        failed.append("late_divergence_comparison")
+    if missing_clock:
+        failed.append("missing_causal_clock")
+    if missing_eligibility:
+        failed.append("missing_rescue_eligibility")
     if missing_native_atoms:
         failed.append("missing_native_harm_atoms")
     if not native <= inherited:
         failed.append("native_harm_containment")
+    map_digest = canonical_digest(assignments) if assignments is not None else None
     return IncrementalOverlayCertificationVerdict(
         not failed, digest, tuple(failed), verdict.regime_reports, verdict.exposure_bound,
         verdict.b5_retention, frozenset(incremental), frozenset(native), frozenset(inherited),
-        design_proof_token,
+        design_proof_token, retention_report=retention, retention_contract=retention_contract,
+        harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+        exposure_confidence=exposure_confidence,
+        coupling_guaranteed_by_design=coupling_guaranteed_by_design and not verdict.exposure_bound.n_coupling_failures,
+        max_exposure_harm=min(1., fsum(delta_by_regime.values())) if max_exposure_harm is None else max_exposure_harm,
+        protocol_digest=OVERLAY_PROTOCOL_V2_DIGEST,
+        assignment_digest=map_digest, assignment_map_digest=map_digest,
+        assignment_map_verified=assignments is not None,
+        four_edges_verified=not missing_edge and not uncoupled,
+        causal_clocks_verified=not missing_clock and not missing_eligibility and not late_divergence,
     )
 
 

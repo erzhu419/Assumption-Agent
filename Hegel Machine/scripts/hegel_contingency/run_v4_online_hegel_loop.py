@@ -334,7 +334,7 @@ def _burden_summary(outcomes, vectors):
     return legacy, full
 
 
-def _verify_trajectory(root, run, metrics, partition, *, rescue_eligible=False):
+def _verify_trajectory(root, run, metrics, partition, *, rescue_eligible=False, diagnostic_only=False):
     """Check the rollout clock before crediting execution, rescue or completion."""
     decisions = run["decisions"]
     count = len(decisions)
@@ -354,26 +354,28 @@ def _verify_trajectory(root, run, metrics, partition, *, rescue_eligible=False):
             or frames is not None and len(frames) != count
             or any(t["observation"]["decision_ns"] != i * 50_000_000 for i, t in enumerate(decisions))):
         raise ValueError(f"incomplete {partition} trajectory or inconsistent episode duration")
+    config = run.get("config", {})
+    measured = config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1"
+    if ((measured and not diagnostic_only) or "origin_frame" in run
+            or any("frame" in d or "applied_frame" in d for d in decisions)):
+        start = run["timeline"].get("observation_start_frame", decisions[0].get("frame"))
+        matrix.validate_trajectory_frames(run, start, require_decision_frames=True)
 
 
 def _dev_gate(parent, candidate, b0, *, b5, noncontact_failures, support_ok, panel_complete,
               qualify_t0=False, b0_emg=None, require_b0_emg=False, partition="discover", scope=None,
               require_repair_clocks=False):
+    # Noncontact failures affect reference eligibility only. Preserve the raw
+    # candidate for residuals, losses and comparisons against both references.
+    if noncontact_failures:
+        b0 = [replace(e, rescue_eligible=False) if e.episode_id in noncontact_failures else e for e in b0]
     options = dict(b5_rescue_ids=b5, support_ok=support_ok, panel_complete=panel_complete,
                    b0_emg_outcomes=b0_emg, partition=partition, scope=scope,
                    require_b0_emg=require_b0_emg or b0_emg is not None or partition == "dev_criticality")
     if qualify_t0:
-        entry = tree_promotion.evaluate_t0_qualification(candidate, b0, **options)
-    else:
-        entry = tree_promotion.evaluate_dev_promotion(
-            parent, candidate, b0, require_repair_clocks=require_repair_clocks, **options)
-    # Keep actual outcomes for residuals and parent regressions. Only B0
-    # contact rescues contribute to the frozen-reference wins and D_E.
-    if entry.vs_b0.wins & noncontact_failures:
-        credited = {e.episode_id: replace(e, safe=False) if e.episode_id in noncontact_failures else e
-                    for e in candidate}
-        entry = replace(entry, vs_b0=tree_promotion._compare({e.episode_id: e for e in b0}, credited))
-    return entry
+        return tree_promotion.evaluate_t0_qualification(candidate, b0, **options)
+    return tree_promotion.evaluate_dev_promotion(
+        parent, candidate, b0, require_repair_clocks=require_repair_clocks, **options)
 
 
 class DiscoverPanel:
@@ -382,6 +384,7 @@ class DiscoverPanel:
     partition = "discover"
     scope = None
     lane_verifier_version = "legacy"
+    diagnostic_only = False
 
     def __init__(self, args):
         self.args = args
@@ -398,6 +401,10 @@ class DiscoverPanel:
             raise ValueError("SEALED_WITNESS_VIOLATION: incompatible training manifest and partition")
         self.manifest_digest = manifest["sha256"]
         available = matrix._partition_roots(manifest, self.partition)
+        # Geometry-free in-memory diagnostics have no measured CARLA clock.
+        # Verified Criticality manifests always carry all three design fields.
+        self.diagnostic_only = (self.partition == "dev_criticality" and "scenario_sha256" not in manifest
+                                and all("route" not in r and "variant_uid" not in r for r in available))
         indices = matrix.parse_roots(args.roots or ":", len(available))
         self.excluded = set()
         if getattr(args, "exclude_roots", None):
@@ -435,12 +442,22 @@ class DiscoverPanel:
             # _load verified execution and tracking even for timeouts and lane exits.
             self.b0.append(tree_promotion.DevEpisodeOutcome(
                 _name(key), base["family_uid"], key[1], base["safe"], verified=True,
-                contact_profile=base.get("contact_profile")))
+                contact_profile=base.get("contact_profile"), rescue_eligible=base["rescue_eligible"]))
             if not base["safe"] and not base["rescue_eligible"]:
                 self.noncontact_failures.add(_name(key))
-            if not pair["B5"]["coupling"].coupled_through_divergence:
+            coupling = pair["B5"]["coupling"]
+            if not coupling.coupled_through_divergence:
                 raise ValueError("uncoupled frozen B5 reference")
-            if matrix._paired_outcome(key, pair, "B5").b5_rescued:
+            outcome = matrix._paired_outcome(key, pair, "B5")
+            # Pre-clock Discover dry runs reproduce their historical role-only
+            # ledger. Live and v3 evaluations require the causal B5 receipt.
+            historical = (self.partition == "discover" and self.version in ("v1", "v2")
+                          and getattr(args, "dry_run_replay", False) and base.get("contacts")
+                          and base.get("contact_profile") is None and pair["B5"].get("contact_profile") is None
+                          and outcome.win and outcome.rescue_eligible and not outcome.harm
+                          and coupling.diverged and coupling.reason == "applied_divergence")
+            if historical or (not self.diagnostic_only and outcome.b5_rescued
+                              and coupling.precedes_contact(outcome.ref_first_contact_tick)):
                 self.b5.add(_name(key))
             pair["B5"].pop("trace", None)
         if "B0_emg" in next(iter(self.reference.values())):
@@ -532,8 +549,7 @@ class DiscoverPanel:
             run, root = row["run"], row["root"]
             rid = str(row["root_id"])
             key = rid, row["regime"], row["timing"]
-            if (root.get("partition") != self.partition or row.get("partition", self.partition) != self.partition
-                    or "regimes" in row or row["regime"] not in REGIMES or row["timing"] != "exogenous"
+            if ("regimes" in row or row["regime"] not in REGIMES or row["timing"] != "exogenous"
                     or row["arm"] not in allowed or row["status"] != "PASS"
                     or root != self.roots.get(rid) or row["mechanism"] != root["mechanism"]
                     or run["source_manifest_digest"] != self.manifest_digest
@@ -546,7 +562,8 @@ class DiscoverPanel:
                 raise ValueError("unknown follower cohort or incompatible CARLA version")
             metrics = row["metrics"]
             label = "Discover" if self.partition == "discover" else self.partition
-            _verify_trajectory(root, run, metrics, label, rescue_eligible=row.get("rescue_eligible"))
+            _verify_trajectory(root, run, metrics, label, rescue_eligible=row.get("rescue_eligible"),
+                               diagnostic_only=self.diagnostic_only)
             if (metrics["script_executed"] is not True or not metrics["follower_tracking_ok"]
                     or not matrix._follower_tracking_ok(row["regime"], run["timeline"], metrics)
                     or row["safe"] != matrix._is_safe(metrics, run["collisions"])):
@@ -612,11 +629,16 @@ class DiscoverPanel:
 
         def rows(shard):
             for row in matrix.iter_jsonl(shard):
+                # Reject a sealed partition before interpreting any attempt metadata.
+                if (row["root"].get("partition") != self.partition or any(
+                        source.get("partition", self.partition) != self.partition for source in (row, row["run"]))):
+                    raise ValueError("SEALED_WITNESS_VIOLATION: episode outside sealed Discover "
+                                     "or scoped dev_criticality panel")
                 if isinstance(path, tuple) and row["arm"] != ("B0" if shard in self.args.b0_shards else "B5"):
                     raise ValueError("unexpected arm in separate reference shard")
                 if row["root_id"] in getattr(self, "excluded", ()):
                     if (row.get("root") != self.roots[str(row["root_id"])] or row.get("regime") not in REGIMES
-                            or row.get("partition", self.partition) != self.partition or "probe" in row):
+                            or "probe" in row):
                         raise ValueError("SEALED_WITNESS_VIOLATION: invalid excluded reference")
                     continue
                 # Early Discover recordings have a relative 20 Hz decision
@@ -633,8 +655,10 @@ class DiscoverPanel:
                     row = dict(row, run=dict(run, timeline=dict(run["timeline"], observation_start_frame=start)))
                 yield row
 
+        measured = self.version == "v3" or self.lane_verifier_version == "actual_v1"
         panels, seals, _, failures = matrix._load_panels(
-            paths, on_row=observe, iter_rows=rows, retain_traces=combined)
+            paths, on_row=observe, iter_rows=rows, retain_traces=combined,
+            require_decision_frames=measured and not self.diagnostic_only, diagnostic_only=self.diagnostic_only)
         expected = allowed if combined and "B0_emg" in seals else arms
         if failures or any(set(panels.get(k, {})) != expected for k in self.keys):
             raise ValueError("incomplete Discover or dev_criticality matrix")
@@ -757,10 +781,17 @@ class DiscoverPanel:
             if key[1] in ("N", "R"):
                 self.burden_vectors[episode_id] = matrix.telemetry.compute_full_horizon_burden(
                     base["motion"], trial["motion"], v_ref=v_ref)
+            # Preserve the direct native receipt when projecting physical traces
+            # onto the DEV ledger. Legacy role-only dry runs have no such clock.
+            clocks = {}
+            if not self.diagnostic_only and (base.get("contact_profile") is not None
+                                             or trial.get("contact_profile") is not None):
+                clocks = dict(diverged=coupling.diverged, first_divergence_tick=coupling.first_divergence_tick,
+                              first_divergence_applied_frame=coupling.first_divergence_applied_frame)
             outcome = tree_promotion.DevEpisodeOutcome(
                 episode_id, base["family_uid"], key[1], trial["safe"],
                 protected_harm=matrix._protected_harm(base, trial), contact_profile=trial.get("contact_profile"),
-                verified=verified, burden=burden,
+                verified=verified, burden=burden, **clocks,
                 target_residual=float(not trial["safe"]) + burden)
             outcomes.append(outcome)
         if not collect_anchors:

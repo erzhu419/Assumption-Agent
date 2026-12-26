@@ -75,6 +75,7 @@ class EpisodeCouplingOutcome:
     first_divergence_tick: int | None
     coupling_failure_tick: int | None
     reason: str
+    first_divergence_applied_frame: int | None = None
 
     def __post_init__(self):
         if (type(self.coupled_through_divergence) is not bool or type(self.diverged) is not bool
@@ -85,6 +86,38 @@ class EpisodeCouplingOutcome:
                                (not self.coupled_through_divergence, self.coupling_failure_tick)):
             if occurred != (tick is not None) or (occurred and (type(tick) is not int or tick < 0)):
                 raise ValueError("inconsistent event tick")
+        applied = self.first_divergence_applied_frame
+        if applied is not None and (not self.diverged or type(applied) is not int
+                                    or applied < self.first_divergence_tick):
+            raise ValueError("inconsistent divergence applied frame")
+
+    @property
+    def applied_frame(self) -> int | None:
+        """Legacy receipts use the frame immediately after the decision."""
+        if self.diverged and self.first_divergence_applied_frame is None:
+            return self.first_divergence_tick + 1
+        return self.first_divergence_applied_frame
+
+    def precedes_contact(self, first_tick: int | None, *, require_applied_frame: bool = True) -> bool:
+        """Both clocks are relative to the arm's own observation start."""
+        if not self.diverged or type(first_tick) is not int:
+            return False
+        applied = self.applied_frame if require_applied_frame is False else self.first_divergence_applied_frame
+        return (applied is not None and self.first_divergence_tick < first_tick
+                and applied <= first_tick)
+
+
+def verified_rescue(*, reference_safe: bool, candidate_safe: bool, rescue_eligible: bool,
+                    protected_harm: bool, coupling: EpisodeCouplingOutcome,
+                    ref_first_contact_tick: int | None = None,
+                    reference_verified: bool = True, candidate_verified: bool = True) -> bool:
+    """Credit an eligible failure only on a direct, causally prior intervention."""
+    if (reference_verified is not True or reference_safe is not False or rescue_eligible is not True
+            or candidate_verified is not True or candidate_safe is not True or protected_harm is not False
+            or type(coupling) is not EpisodeCouplingOutcome or not coupling.coupled_through_divergence
+            or not coupling.diverged or coupling.reason != "applied_divergence"):
+        return False
+    return coupling.precedes_contact(ref_first_contact_tick)
 
 
 def analyze_applied_divergence(base_trace: Sequence[TickReceipt],

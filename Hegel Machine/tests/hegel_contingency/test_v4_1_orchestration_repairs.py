@@ -168,11 +168,12 @@ def _emergency_reference(example):
     worker = fixtures.UnifiedPolicyWorkerServer()
     ack = worker.handle(dict(cmd="reset", mode="contingency", episode_id="emergency", config=config))
     decisions = []
-    for tick in example.runs["B0"]["decisions"]:
+    for i, tick in enumerate(example.runs["B0"]["decisions"]):
         step = tick["observation"]
         offer = worker.handle(step)
         receipt = worker.handle(dict(cmd="feedback", applied=tick["receipt"]["u_applied"]))
-        decisions.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
+        decisions.append(dict(frame=100 + i, applied_frame=101 + i,
+                              observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
     return dict(ack, config=config, decisions=decisions), seal
 
 
@@ -190,11 +191,17 @@ def test_screen_matches_sealed_emergency_shard_across_both_partitions(
     for name in ("selection", "unopened_confirmation"):
         shards[name] = list(case.rows(name))
         for row in shards[name]:
+            row["attempt_uid"] = f'{name}-{row["root_id"]}-{row["regime"]}-{row["arm"]}'
             row["run"]["timeline"]["observation_start_frame"] = 100
+            row["run"]["decisions"] = [
+                dict(tick, frame=100 + i, applied_frame=101 + i)
+                for i, tick in enumerate(row["run"]["decisions"])
+            ]
             for event in row["run"]["collisions"]:
                 event["frame"] = 170
             if row["arm"] == "B0":
-                shards["emergency"].append(dict(row, arm="B0_emg", seal=seal, run=dict(row["run"], **run)))
+                shards["emergency"].append(dict(row, arm="B0_emg", attempt_uid=row["attempt_uid"] + "_emg",
+                                                seal=seal, run=dict(row["run"], **run)))
     monkeypatch.setattr(matrix, "iter_jsonl", lambda path: iter(shards[Path(path).name]))
 
     # Each fixture arm reuses a single immutable trace for every manifest cell.
@@ -743,7 +750,8 @@ def _f10_trial(emergency=100, *, drift=None, length=195, impulse=None):
         run["collisions"][0]["impulse_norm"] = impulse
     profile = extract_contact_profile(dict(run, decisions=trace))
     return dict(trace=trace, safe=not profile.event_count, contacts=set(profile.all_roles),
-                contact_profile=profile, rescue_eligible=bool(profile.event_count))
+                contact_profile=profile, rescue_eligible=bool(profile.event_count),
+                decision_rel_frames=tuple(range(length)), applied_rel_frames=tuple(range(1, length + 1)))
 
 
 @pytest.fixture
@@ -790,6 +798,8 @@ def test_f10_requires_two_complete_emergency_only_traces(drift_pair, side, fault
         trace[99] = _f10_trial(drift=99)["trace"][99]
     elif fault == "no_divergence":
         row["trace"] = base["trace"]
+        row["decision_rel_frames"] = base["decision_rel_frames"]
+        row["applied_rel_frames"] = base["applied_rel_frames"]
     elif fault == "missing_trace":
         del row["trace"]
     elif fault == "short_trace":

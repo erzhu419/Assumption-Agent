@@ -14,6 +14,21 @@ for the separate E/N/R/E_R benchmark. Use a separate --telemetry-dir per shard.
 Use --partition certification with --manifest-cert-cohort and
 --require-cert-manifest-sha256 to pin the canonical or file digest.
 Certification uses --cert-allocation joint_95 unless explicitly changed.
+Use --preflight-only with collection options to verify a design without CARLA.
+Sealed preflight and collection require --dual-dev-evidence-json with the
+successful W17 replay pinned in the registration.
+For --incremental-overlay, supply --registration-json and the exact tree and
+support artifacts. Certification also requires both independent manifest pins,
+the sampling frame, both excluded DEV digests and --excluded-family-uids-json.
+Supply --dev-criticality-manifest for physical exclusion. Its sealed exclusion
+geometry covers Discover too. An optional --discover-manifest is checked against
+the same v2 pin.
+Pin the canonical digest of that JSON array as excluded_family_uids in
+before_selection.stage_specific_manifest_digests. For a post-QC assignment
+also supply its original unopened design via --source-cert-cohort.
+After Selection, supply --selection-lock-json and --expected-selection-lock-digest
+for registered collection and aggregation. Certification preflight, collection
+and incremental release require --incremental-overlay and --confirmation-report-json.
 
 Use a .jsonl.gz suffix for compressed shards. --arm-batch-json accepts an
 arm-batch/1 document with label, arm and out_jsonl per entry. For CPU runs,
@@ -31,8 +46,10 @@ includes the verified record, raw branch trace and post-drain measurements.
 import argparse
 import copy
 from collections import deque
+from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, fields, replace
+from datetime import datetime, timezone
 import gzip
 import hashlib
 from itertools import product
@@ -46,6 +63,8 @@ import sys
 from tempfile import NamedTemporaryFile
 import time
 from types import SimpleNamespace
+from uuid import uuid4
+import zlib
 
 
 HERE = Path(__file__).resolve().parent
@@ -58,7 +77,9 @@ from hegel_contingency import dev_criticality_v1 as criticality
 from hegel_contingency import dev_manifest_v2 as dev2
 from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
-from hegel_contingency.contact_adjudication import compare_contact_profiles, extract_contact_profile
+from hegel_contingency.contact_adjudication import (
+    compare_contact_profiles, extract_contact_profile, validate_trajectory_frames,
+)
 from hegel_contingency.firewall import (
     OfficialFirewall, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
 )
@@ -134,19 +155,46 @@ def _verify_prior_digest(args, seals):
         raise ValueError("prior digest mismatch with --require-prior-digest")
 
 
+def _legacy_retry_metadata(row):
+    """Keep compact continuation and manifest-free DEV12 receipts readable.
+
+    Those two schemas compare the original retry fields exactly. Keep the
+    forensic extensions next to that list, joined by the attempt number.
+    Partitioned matrix rows and the serialized shards retain inline fields.
+    """
+    if not isinstance(row, dict):
+        return row
+    if "branch_trace" in row:
+        source = row
+    elif isinstance(row.get("root"), dict) and "partition" not in row["root"]:
+        source = row.get("run")
+    else:
+        return row
+    if isinstance(source, dict):
+        for attempt in source.get("discarded_retry_attempts", ()):
+            if "attempt_uid" in attempt and "timestamp_utc" in attempt and "attempt" in attempt:
+                fields = {k: attempt.pop(k) for k in ("attempt_uid", "timestamp_utc", "scene_contacts")
+                          if k in attempt}
+                source.setdefault("discarded_retry_metadata", []).append(dict(attempt=attempt["attempt"], **fields))
+    return row
+
+
 def iter_jsonl(path, *, check_line=None):
     assert_no_forbidden_eval_path(path)
     path = Path(path)
-    with (gzip.open(path, "rt", encoding="utf-8") if path.suffix == ".gz"
-          else path.open(encoding="utf-8")) as stream:
-        for number, line in enumerate(stream, 1):
-            if line.strip():
-                if check_line is not None:
-                    check_line(line)
-                try:
-                    yield decode_msg(line)
-                except ValueError as exc:
-                    raise ValueError("%s:%d: %s" % (path, number, exc)) from exc
+    try:
+        with (gzip.open(path, "rt", encoding="utf-8") if path.suffix == ".gz"
+              else path.open(encoding="utf-8")) as stream:
+            for number, line in enumerate(stream, 1):
+                if line.strip():
+                    if check_line is not None:
+                        check_line(line)
+                    try:
+                        yield _legacy_retry_metadata(decode_msg(line))
+                    except ValueError as exc:
+                        raise ValueError("%s:%d: %s" % (path, number, exc)) from exc
+    except (EOFError, OSError, gzip.BadGzipFile, zlib.error) as exc:
+        raise ValueError(f"truncated or corrupt shard {path}: {exc}") from exc
 
 
 def _append_jsonl_row(stream, row, is_gz):
@@ -282,18 +330,50 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
 def _couple(base, trial):
     """Check observations through the first physical change in CARLA actuation."""
     from hegel_contingency.receipts import EpisodeCouplingOutcome
+    from hegel_contingency.contact_adjudication import ContactProfile, contact_prefix_before, contact_signature
 
     left, right = base["trace"], trial.pop("trace")
+    ref, cand = base.get("contact_profile"), trial.get("contact_profile")
+    if isinstance(ref, Mapping):
+        ref = ContactProfile.from_dict(ref)
+    if isinstance(cand, Mapping):
+        cand = ContactProfile.from_dict(cand)
     if not left and not right:
         raise ValueError("empty traces")
     for tick, (a, b) in enumerate(zip(left, right)):
         if a.observation != b.observation:
             return EpisodeCouplingOutcome(False, False, None, tick, "observation_mismatch")
+        for field in ("decision_rel_frames", "applied_rel_frames"):
+            if field in base and field in trial and base[field][tick] != trial[field][tick]:
+                return EpisodeCouplingOutcome(False, False, None, tick, "frame_mismatch")
         if _control_diverged(asdict(a.receipt.u_applied), asdict(b.receipt.u_applied)):
-            return EpisodeCouplingOutcome(True, True, tick, None, "applied_divergence")
+            if base.get("diagnostic_only") or trial.get("diagnostic_only"):
+                # Actuator feedback can attest to a different command, never
+                # its application relative to a contact without a CARLA clock.
+                return EpisodeCouplingOutcome(True, True, tick, None, "unclocked_feedback")
+            if any(("decision_rel_frames" in row) != ("applied_rel_frames" in row)
+                   for row in (base, trial)):
+                return EpisodeCouplingOutcome(False, False, None, tick, "missing_applied_frame")
+            decisions = trial.get("decision_rel_frames", base.get("decision_rel_frames"))
+            applications = trial.get("applied_rel_frames", base.get("applied_rel_frames"))
+            decision = decisions[tick] if decisions is not None else tick
+            applied = applications[tick] if applications is not None else tick + 1
+            if applied is None:
+                return EpisodeCouplingOutcome(False, False, None, tick, "missing_applied_frame")
+            # Legacy DEV12 had applied commands but no measured frame clock.
+            unclocked = base.get("legacy_unclocked") and trial.get("legacy_unclocked")
+            receipt = EpisodeCouplingOutcome(True, True, decision, None, "applied_divergence",
+                                             first_divergence_applied_frame=None if unclocked else applied)
+            # A decision on the contact frame itself cannot rescue the reference.
+            rescue = ref is not None and ref.first_tick is not None and trial.get("safe") is True
+            if (contact_prefix_before(ref, applied) != contact_prefix_before(cand, applied)
+                    or rescue and not receipt.precedes_contact(ref.first_tick)):
+                return EpisodeCouplingOutcome(False, False, None, tick, "pre_divergence_contact_mismatch")
+            return receipt
     if len(left) != len(right):
         return EpisodeCouplingOutcome(False, False, None, min(len(left), len(right)), "unmatched_end")
-    if base["safe"] != trial["safe"] or base["contacts"] != trial["contacts"]:
+    if (base["safe"] != trial["safe"] or base["contacts"] != trial["contacts"]
+            or contact_signature(ref) != contact_signature(cand)):
         return EpisodeCouplingOutcome(False, False, None, len(left), "outcome_mismatch")
     return EpisodeCouplingOutcome(True, False, None, None, "no_divergence")
 
@@ -390,12 +470,163 @@ def _contact_profile(run):
     return extract_contact_profile(run)
 
 
+def _sealed_attempt(row):
+    return any(isinstance(source, Mapping) and source.get("partition") in SEALED_STAGES
+               for source in (row, row.get("root", {}), row.get("run", {})))
+
+
+def _attempt_records(row, episode_id, legacy_retries=None):
+    """Snapshot each attempt independently of the final disposition of its cell."""
+    run = row.get("run") or {}
+
+    def record(status, data, **extra):
+        failed = status == "FAIL" and _sealed_attempt(row)
+        default = None if failed or status == "DISCARDED" else ()
+        ego, scene = data.get("collisions", default), data.get("scene_contacts", default)
+        measured = [events if not failed or isinstance(events, list) else None for events in (ego, scene)]
+        contact = any(measured)
+        if not contact and None in measured:
+            contact = None  # Unknown sensor count, never a measured zero.
+        # Older discarded records may lack a UID. Never borrow a final
+        # attempt's identity or clock to fill a gap in that history.
+        sources = (data,) if status == "DISCARDED" else (row, data)
+        metadata = {k: source[k] for source in sources for k in source
+                    if k in ("attempt_uid", "timestamp_utc", "timestamp", "started_at", "finished_at",
+                             "start_ns", "end_ns")}
+        return dict(episode_id=episode_id, arm=row["arm"], status=status, **metadata,
+                    collisions=copy.deepcopy(ego), scene_contacts=copy.deepcopy(scene),
+                    had_contact=contact, prior_contact=status != "PASS" and contact,
+                    **extra)
+
+    for source in (row, run):
+        metadata = {entry["attempt"]: entry for entry in source.get("discarded_retry_metadata", ())}
+        records = source.get("discarded_retry_attempts", ())
+        if not isinstance(records, (list, tuple)) or any(not isinstance(a, Mapping) for a in records):
+            raise ValueError("invalid retry history: malformed attempts")
+        for index, attempt in enumerate(records):
+            attempt = {**metadata.get(attempt.get("attempt"), {}), **attempt}
+            extra = {}
+            if source is run and legacy_retries and index in legacy_retries:
+                attempt.update(attempt_uid=legacy_retries[index], legacy_retry_schema=True)
+                extra["legacy_retry_schema"] = True
+            yield record("DISCARDED", attempt, discarded_retry_attempt=copy.deepcopy(attempt), **extra)
+    yield record(row["status"], run, error=row.get("error"))
+
+
+def _relative_frames(run, start, *, require_decision_frames=False):
+    decisions = run["decisions"]
+    if any(not isinstance(step, Mapping) for step in decisions):
+        raise ValueError("invalid decision")
+    if require_decision_frames or any("frame" in d or "applied_frame" in d for d in decisions):
+        validate_trajectory_frames(run, start, require_decision_frames=True)
+        return (tuple(d["frame"] - start for d in decisions),
+                tuple(d["applied_frame"] - start for d in decisions))
+    # Early, entirely frame-free traces used the 20 Hz observation index.
+    return tuple(range(len(decisions))), tuple(range(1, len(decisions) + 1))
+
+
+def _reject_exhausted_retries(row):
+    if any(source.get("retry_exhaustion_warning") or source.get("retry_exhausted")
+           for source in (row, row.get("run", {}), row.get("metrics", {})) if isinstance(source, Mapping)):
+        raise ValueError("retry exhaustion in sealed-stage row")
+
+
+def _validate_retry_history(row, attempts_by_cell):
+    """Reconcile the declared retry count and every discarded attempt before scoring."""
+    run = row.get("run") or {}
+    retries = run.get("physx_t0_retries", 0)
+    discarded = run.get("discarded_retry_attempts", ())
+    if (type(retries) is not int or retries < 0 or not isinstance(discarded, (list, tuple))
+            or "physx_t0_retries" in run and len(discarded) != retries):
+        raise ValueError("invalid retry history: inconsistent PhysX retry count")
+    final = row.get("attempt_uid", run.get("attempt_uid"))
+    if row.get("status") == "FAIL" and (not isinstance(row.get("attempt_uid"), str) or not final.strip()):
+        raise ValueError("invalid retry history: missing failed attempt UID")
+    sealed = _sealed_attempt(row)
+    if sealed and row.get("status") == "PASS" and (
+            not isinstance(row.get("attempt_uid"), str) or not final.strip()
+            or final != final.strip() or not final.isprintable()):
+        raise ValueError("invalid retry history: missing or invalid PASS attempt UID")
+    cell = tuple(row.get(k) for k in ("root_id", "regime", "timing", "arm"))
+    seen = attempts_by_cell.setdefault(cell, set())
+    if final is not None:
+        if (not isinstance(final, str) or not final.strip() or run.get("attempt_uid", final) != final
+                or final in seen):
+            raise ValueError("invalid retry history: invalid final attempt UID")
+        seen.add(final)
+    legacy_retries = {}
+    stage = row.get("root", {}).get("partition")
+    archived = (bool(discarded) and stage in ("discover", "dev_criticality")
+                and row.get("partition", stage) == run.get("partition", stage) == stage)
+    if archived:
+        from hegel_contingency.overlay_screen import AUTHORITATIVE_ORIGINAL_COMMIT
+        archived = row.get("seal", {}).get("code_commit") == AUTHORITATIVE_ORIGINAL_COMMIT
+    for source in (row, run):
+        records = source.get("discarded_retry_attempts", ())
+        if not isinstance(records, (list, tuple)):
+            raise ValueError("invalid retry history: malformed attempts")
+        for index, attempt in enumerate(records):
+            if not isinstance(attempt, Mapping):
+                raise ValueError("invalid retry history: malformed attempt")
+            if (archived and source is run and final is not None and len(discarded) == retries
+                    and set(attempt) - {"t0_observation_diff"} == {"attempt", "reason", "ticks", "collisions"}
+                    and type(attempt["attempt"]) is int and attempt["attempt"] >= 0
+                    and isinstance(attempt["reason"], str) and attempt["reason"].strip()
+                    and all(type(attempt[k]) is int and attempt[k] >= 0 for k in ("ticks", "collisions"))):
+                uid = f"{final}:legacy_retry_{index}"
+                if uid in seen:
+                    raise ValueError("invalid retry history: duplicate attempt UID")
+                seen.add(uid)
+                legacy_retries[index] = uid
+                continue
+            uid, stamp = attempt.get("attempt_uid"), attempt.get("timestamp_utc")
+            if final is None or not isinstance(uid, str) or not uid.strip() or uid in seen:
+                raise ValueError("invalid retry history: missing or duplicate attempt UID")
+            seen.add(uid)
+            try:
+                if not isinstance(stamp, str) or "T" not in stamp:
+                    raise ValueError
+                timestamp = datetime.fromisoformat(stamp[:-1] + "+00:00" if stamp.endswith("Z") else stamp)
+                if timestamp.tzinfo is None or timestamp.utcoffset().total_seconds() != 0:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError("invalid retry history: expected an ISO-8601 UTC timestamp") from exc
+            if (not isinstance(attempt.get("reason"), str) or not attempt["reason"].strip()
+                    or any(type(attempt.get(k)) is not int or attempt[k] < 0
+                           for k in ("collisions", "scene_contacts"))):
+                raise ValueError("incomplete discarded retry metadata")
+    if sealed and row.get("status") == "FAIL" and any(
+            not isinstance(run.get(k), list) for k in ("collisions", "scene_contacts")):
+        raise ValueError("invalid retry history: sealed FAIL requires collisions and scene_contacts lists")
+    return legacy_retries
+
+
+def _role_only_sample(row):
+    """The legacy v1/v2 engineering screen also compares unmeasured dry runs."""
+    run = row.get("run", {})
+    return (row.get("status") == "PASS" and row.get("root", {}).get("partition") in (
+                "selection", "unopened_confirmation")
+            and run.get("config", {}).get("library_version") in ("v1", "v2")
+            and "ego" not in run.get("actors", {}) and "observation_start_frame" not in run.get("timeline", {})
+            and not any(k in source for source in (row, run) for k in (
+                "episode_uid", "attempt_uid", "origin_frame", "physx_t0_retries", "discarded_retry_attempts",
+                "scene_contacts", "partition"))
+            and not any("applied_frame" in step for step in run.get("decisions", ())))
+
+
 def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_traces=False,
-                 allow_sealed_replication=False, allow_certification=False, engineering_screen=False):
+                 allow_sealed_replication=False, allow_certification=False, engineering_screen=False,
+                 attempt_audit=None, normalize_contacts=False, require_decision_frames=False, legacy_partition=None,
+                 diagnostic_only=False, legacy_role_only=False):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
+    if legacy_partition == "selection":
+        raise ValueError("Selection-16 must be adjudicated across all three frozen entrants via "
+                         "evaluate_overlay_selection_only()")
     panels, roots, seals, failures = {}, {}, {}, {}
+    attempts_by_cell = {}
+    unmeasured_panel = None
     if raw_harms is None:
         raw_harms = []
     stack = None
@@ -404,13 +635,38 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
         for row in (iter_rows or iter_jsonl)(path):
             if "probe" in row or "probe" in row.get("root", {}):
                 raise ValueError("developmental probe rows cannot enter matrix aggregation")
+            stage = row.get("root", {}).get("partition")
+            legacy_retries = None
+            # Unregistered v1/v2 dry runs have no measured or retained attempts.
+            # They cannot be mixed with recorded trials, in either order.
+            role_only = (legacy_role_only and engineering_screen and not normalize_contacts
+                         and not require_decision_frames and attempt_audit is None and _role_only_sample(row))
+            if unmeasured_panel is None:
+                unmeasured_panel = role_only
+            elif role_only != unmeasured_panel:
+                raise ValueError("mixed role-only diagnostics and recorded attempts")
+            sealed = _sealed_attempt(row)
+            try:
+                if (sealed and not role_only or normalize_contacts
+                        or stage in ("discover", "dev_criticality") and (
+                            row.get("status") == "FAIL" or "discarded_retry_attempts" in row
+                            or "discarded_retry_attempts" in row.get("run", {}))):
+                    legacy_retries = _validate_retry_history(row, attempts_by_cell)
+            finally:
+                # Preserve the forensic ledger even when a row stops adjudication.
+                if attempt_audit is not None and {"root_id", "regime", "timing", "arm", "status"} <= row.keys():
+                    episode = "%s/%s/%s" % (row["root_id"], row["regime"], row["timing"])
+                    attempt_audit.extend(_attempt_records(row, episode, legacy_retries))
             if on_row is not None:
                 on_row(row)
             root, regime, timing, arm = str(row["root_id"]), row["regime"], row["timing"], row["arm"]
             # A labelled parent still has to replay as a real sealed tree.
             worker_arm = "HEGEL_TREE" if engineering_screen and arm == "parent" else arm
             scenario = row.get("root", {})
-            stage = scenario.get("partition")
+            if stage in SEALED_STAGES:
+                _reject_exhausted_retries(row)
+                if timing != "exogenous":
+                    raise ValueError("sealed stages require exogenous timing")
             if stage in ALLOWED_REGIMES and regime not in ALLOWED_REGIMES[stage]:
                 raise ValueError("forbidden regime for %s: %s" % (stage, regime))
             certification = stage == "certification"
@@ -433,12 +689,38 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             for event in row.get("run", {}).get("collisions", ()):
                 raw_harms.append(dict(episode_id="/".join(key), arm=arm, status=row["status"],
                                       attempt_uid=row.get("attempt_uid"), contact=event))
+            run = row.get("run") or {}
+            decisions, timeline = run.get("decisions", ()), run.get("timeline", {})
+            if decisions:
+                if not isinstance(decisions[0], Mapping):
+                    raise ValueError("invalid first decision")
+                start = timeline.get("observation_start_frame", decisions[0].get("frame"))
+                settings = run.get("config", {})
+                measured = (settings.get("library_version") == "v3"
+                            or settings.get("lane_verifier_version") == "actual_v1")
+                strict = (require_decision_frames or normalize_contacts or "origin_frame" in run
+                          or sealed and not role_only)
+                if diagnostic_only:
+                    if (strict or stage != "dev_criticality" or "route" in scenario or "variant_uid" in scenario
+                            or any("frame" in d or "applied_frame" in d for d in decisions)):
+                        raise ValueError("clockless diagnostics cannot consume physical trajectories")
+                    clocks = None
+                elif (not strict and not measured and stage is None and "partition" not in row and len(decisions) == 1
+                        and type(decisions[0].get("frame")) is int and "applied_frame" not in decisions[0]
+                        and "source_manifest_digest" not in run and "origin_frame" not in run
+                        and "ticks" not in row.get("metrics", {})):
+                    # Preserve detached telemetry samples as diagnostics only.
+                    clocks = ((decisions[0]["frame"] - start,), (None,))
+                else:
+                    clocks = _relative_frames(run, start, require_decision_frames=strict or measured)
             if row["status"] == "FAIL":
                 failures[key, arm] = row.get("error", "unspecified failure")
                 continue
             if row["status"] != "PASS":
                 raise ValueError("unknown run status")
-            run, manifest = row["run"], row["seal"]
+            if not decisions:
+                raise ValueError("missing decision trace")
+            manifest = row["seal"]
             current = (manifest["code_commit"], manifest["sources"], run.get("versions"),
                        run.get("follower_cohort", "irreversible_legacy"), run.get("prehistory_s", 0.),
                        row["root"].get("source_manifest_digest"), row["root"].get("partition"))
@@ -458,7 +740,6 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             contacts = {roles.get(e.get("other_actor_id"), "external") for e in run["collisions"]}
             metrics = row.get("metrics", {})
             executed = metrics.get("script_executed", True)
-            timeline = run.get("timeline", {})
             if run.get("follower_cohort", "irreversible_legacy") != timeline.get(
                     "follower_cohort", "irreversible_legacy"):
                 raise ValueError("inconsistent follower cohort")
@@ -467,7 +748,6 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                        or not metrics.get("completed", True) or metrics.get("timeout", False))
             if type(row["safe"]) is not bool or (invalid and row["safe"]):
                 raise ValueError("invalid safety adjudication")
-            decisions = run["decisions"]
             if worker_arm == "HEGEL_TREE" and any(
                     d["receipt"].get("support_digest") != run.get("support_digest")
                     or d["receipt"].get("discover_prior_probe") != run["config"].get("discover_prior_probe", False)
@@ -477,11 +757,31 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts, legal=metrics.get("legal"),
                                       family_uid=row["root"].get("family_uid", root),
                                       crossed="variant_uid" in row["root"],
-                                      rescue_eligible=bool(contacts and executed and tracking),
+                                      rescue_eligible=bool(contacts and executed and tracking and all(
+                                          source.get("rescue_eligible", True) is True for source in (row, run, metrics))),
                                       trace=_trace(decisions, worker_arm, run["prior_sha256"], run.get("tree_sha256"),
                                                    settings_digest=run.get("settings_digest"),
                                                    wait_mode=run["config"].get("wait_mode", "full_wait")))
-            trial["contact_profile"] = _contact_profile(run)
+            if diagnostic_only:
+                trial.update(diagnostic_only=True, rescue_eligible=False)
+            else:
+                trial["decision_rel_frames"], trial["applied_rel_frames"] = clocks
+                if "frame" not in decisions[0]:
+                    trial["reconstructed_frames"] = True
+            clocked = run
+            if type(start) is int and "observation_start_frame" not in timeline:
+                clocked = dict(run, timeline=dict(timeline, observation_start_frame=start))
+            # Native legacy shards can carry role-only contacts without event frames.
+            # The overlay route always validates a complete contact clock.
+            trial["contact_profile"] = _contact_profile(clocked if normalize_contacts else run)
+            if (stage is None and not strict and trial["contact_profile"] is None
+                    and "observation_start_frame" not in timeline and "origin_frame" not in run
+                    and all("frame" not in d and "applied_frame" not in d for d in decisions)):
+                trial["legacy_unclocked"] = True
+            if normalize_contacts:
+                from hegel_contingency.contact_adjudication import extract_normalized_contact_episodes
+
+                trial["normalized_contacts"] = asdict(extract_normalized_contact_episodes(clocked))
             if regime in ("N", "R"):
                 trial["motion"] = telemetry.reference_motion(dict(run, metrics=metrics))
             if arm == "Bforward":
@@ -499,7 +799,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                 trial["coupling"] = _couple(panel["B0"], trial.copy() if retain_traces else trial)
     # Screens have a frozen denominator, so even an empty shard has a
     # well-defined number of missing pairs.
-    if not seals and not raw_harms and not engineering_screen:
+    if not seals and not raw_harms and not failures and not engineering_screen:
         raise ValueError("no completed episodes")
     failed = [dict(episode_id="/".join(k), arm=a, error=error)
               for (k, a), error in sorted(failures.items()) if a not in panels[k]]
@@ -549,11 +849,25 @@ def _protected_harm(base, trial):
 def _paired_outcome(key, panel, arm):
     from hegel_contingency.certification import PairedEpisodeOutcome
 
+    from hegel_contingency.receipts import verified_rescue
+
     base, ref, trial = panel["B0"], panel["B5"], panel[arm]
-    b5_rescued = base["rescue_eligible"] and ref["safe"] and ref["coupling"].diverged
+    first = getattr(base.get("contact_profile"), "first_tick", None)
+    b5_rescued = verified_rescue(
+        reference_safe=base["safe"], candidate_safe=ref["safe"], rescue_eligible=base["rescue_eligible"],
+        protected_harm=_protected_harm(base, ref), coupling=ref["coupling"], ref_first_contact_tick=first)
+    # Only pre-clock native summaries and manifest-free DEV12 had roles
+    # without a physical clock. The integrated overlay uses four direct edges.
+    if (all(row.get("legacy_unclocked", "contact_profile" not in row)
+            for row in (base, ref)) and base["contacts"]
+            and ref["coupling"].first_divergence_applied_frame is None):
+        b5_rescued = (not base["safe"] and base["rescue_eligible"] and ref["safe"]
+                      and not _protected_harm(base, ref) and ref["coupling"].coupled_through_divergence
+                      and ref["coupling"].diverged and ref["coupling"].reason == "applied_divergence")
     return PairedEpisodeOutcome("/".join(key), base.get("family_uid", key[0]), key[1], base["safe"], trial["safe"],
                                 b5_rescued, trial["coupling"],
-                                protected_harm=_protected_harm(base, trial))
+                                protected_harm=_protected_harm(base, trial),
+                                rescue_eligible=base["rescue_eligible"], ref_first_contact_tick=first)
 
 
 def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
@@ -579,9 +893,73 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
     return sorted(product(roots, regimes)), timings
 
 
+def _load_cohort(path, *, require_cert_manifest_sha256=None, require_cert_file_sha256=None,
+                 require_cert_canonical_sha256=None, require_sampling_frame_digest=None,
+                 excluded_dev_v2_sha256=None, excluded_dev_crit_v1_sha256=None,
+                 discover_manifest=None, dev_criticality_manifest=None,
+                 excluded_family_uids_json=None, source_cert_cohort=None, incremental_overlay=False,
+                 registration_json=None):
+    from hegel_contingency.canonical import canonical_digest
+    from hegel_contingency.cert_cohort_adapter import load_cert_cohort_manifest
+
+    if registration_json is not None and not incremental_overlay:
+        raise ValueError("registered certification requires --incremental-overlay")
+    both = require_cert_file_sha256 and require_cert_canonical_sha256
+    if not (require_cert_manifest_sha256 or both):
+        raise ValueError("certification requires --require-cert-manifest-sha256 or both independent pins")
+    digests = excluded_dev_v2_sha256, excluded_dev_crit_v1_sha256
+    if any(digests) and not all(digests):
+        raise ValueError("expected both DEV exclusion pins")
+    excluded = ()
+    if excluded_family_uids_json is not None:
+        assert_no_forbidden_eval_path(excluded_family_uids_json)
+        excluded = json.loads(Path(excluded_family_uids_json).read_bytes())
+        if not isinstance(excluded, list) or not all(type(s) is str and s.strip() for s in excluded):
+            raise ValueError("expected an array of excluded family UIDs")
+    if incremental_overlay and not (both and require_sampling_frame_digest and all(digests) and excluded):
+        raise ValueError("incremental certification requires both pins, sampling frame and external DEV exclusions")
+    if registration_json is not None:
+        registration = registration_json
+        if isinstance(registration, (str, Path)):
+            assert_no_forbidden_eval_path(registration)
+            registration = decode_msg(Path(registration).read_bytes())
+        pins = registration.get("before_selection", {}).get("stage_specific_manifest_digests", {})
+        if pins.get("excluded_family_uids") != canonical_digest(excluded):
+            raise ValueError("unregistered external DEV exclusion list")
+        if (pins.get("selection"), pins.get("dev_criticality")) != digests:
+            raise ValueError("DEV exclusion pins differ from registered designs")
+        # A digest and a list of UIDs cannot establish physical clearance.
+        if dev_criticality_manifest is None:
+            raise ValueError("physical DEV exclusion requires --dev-criticality-manifest")
+    checks = dict(
+        expected_sampling_frame_digest=require_sampling_frame_digest,
+        excluded_dev_digests=digests if any(digests) else (), excluded_family_uids=excluded,
+        discover_manifest=discover_manifest, dev_criticality_manifest=dev_criticality_manifest,
+        expected_reserve_count=11 if incremental_overlay else None)
+    source = load_cert_cohort_manifest(source_cert_cohort, **checks) if source_cert_cohort is not None else None
+    manifest = load_cert_cohort_manifest(
+        path, expected_sha256=require_cert_manifest_sha256, expected_file_sha256=require_cert_file_sha256,
+        expected_canonical_sha256=require_cert_canonical_sha256, source_cohort=source, **checks)
+    if "qc_failures" in manifest and source is None:
+        raise ValueError("post-QC certification requires --source-cert-cohort")
+    return manifest
+
+
+def _check_manifest_digest(manifest, required):
+    if required is not None and manifest["sha256"] != required.lower():
+        raise ValueError("registered manifest sha256 mismatch")
+
+
 def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expected_manifest=None,
                     partition="discover", regimes=None, timings=None, allow_sealed_replication=False,
-                    require_cert_manifest_sha256=None, cert_allocation="joint_95"):
+                    require_cert_manifest_sha256=None, cert_allocation="joint_95", incremental_overlay=False,
+                    require_manifest_sha256=None, require_cert_file_sha256=None, require_cert_canonical_sha256=None,
+                    require_sampling_frame_digest=None, excluded_dev_v2_sha256=None, excluded_dev_crit_v1_sha256=None,
+                    discover_manifest=None, dev_criticality_manifest=None,
+                    excluded_family_uids_json=None, source_cert_cohort=None, registration_json=None,
+                    confirmation_report_json=None,
+                    tree_json=None, leaf_support_json=None, selection_lock_json=None,
+                    expected_selection_lock_digest=None, dual_dev_evidence_json=None):
     """Check each timing separately against a crossed DEV panel.
 
     Expected IDs can be root/regime/timing strings or triples. Without a
@@ -592,6 +970,14 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         JOINT_95_CERT_ALLOCATION, REGIMES, SEPARATE_99_95_CERT_ALLOCATION, certify_composed_policy,
     )
 
+    if partition == "selection" and (incremental_overlay or expected_manifest is None):
+        raise ValueError("Selection-16 must be adjudicated across all three frozen entrants via "
+                         "evaluate_overlay_selection_only()")
+    if (incremental_overlay and partition in SEALED_STAGES
+            and (not registration_json or not selection_lock_json)):
+        raise ValueError("post-Selection aggregation requires registration and a verified Selection lock")
+    if partition == "certification" and incremental_overlay and not confirmation_report_json:
+        raise ValueError("certification requires --confirmation-report-json")
     paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
     declared, allocation = {}, {}
     is_criticality = partition in criticality.PARTITIONS
@@ -599,14 +985,18 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
     if certification and (expected_manifest is None or isinstance(expected_manifest, dict)):
         raise ValueError("certification aggregation requires a cert cohort manifest path")
     if certification:
-        if not require_cert_manifest_sha256:
-            raise ValueError("certification requires --require-cert-manifest-sha256")
         allocations = {"joint_95": JOINT_95_CERT_ALLOCATION, "separate_99_95": SEPARATE_99_95_CERT_ALLOCATION}
         if cert_allocation not in allocations:
             raise ValueError("unknown certification allocation")
         allocation = allocations[cert_allocation]
-    if not certification and require_cert_manifest_sha256 is not None:
-        raise ValueError("certification digest outside certification partition")
+    if not certification and any(value is not None for value in (
+            require_cert_manifest_sha256, require_cert_file_sha256, require_cert_canonical_sha256,
+            require_sampling_frame_digest, excluded_dev_v2_sha256, excluded_dev_crit_v1_sha256,
+            discover_manifest, dev_criticality_manifest, excluded_family_uids_json, source_cert_cohort,
+            confirmation_report_json)):
+        raise ValueError("certification digest or input outside certification partition")
+    if require_manifest_sha256 and expected_manifest is None:
+        raise ValueError("manifest pin without a manifest")
     if is_criticality:
         criticality.assert_partition_allowed(partition, allow_sealed_replication=allow_sealed_replication)
         if expected_manifest is None:
@@ -615,15 +1005,23 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         if isinstance(expected_manifest, dict):
             manifest = (criticality if is_criticality else dev2)._verify(expected_manifest)
         else:
-            if summary_json and Path(expected_manifest).resolve() == Path(summary_json).resolve():
+            if summary_json and any(Path(p).resolve() == Path(summary_json).resolve()
+                                    for p in (expected_manifest, source_cert_cohort) if p is not None):
                 raise ValueError("summary cannot overwrite the expected manifest")
             if certification:
-                from hegel_contingency.cert_cohort_adapter import load_cert_cohort_manifest
-
-                manifest = load_cert_cohort_manifest(expected_manifest, expected_sha256=require_cert_manifest_sha256)
+                manifest = _load_cohort(
+                    expected_manifest, require_cert_manifest_sha256=require_cert_manifest_sha256,
+                    require_cert_file_sha256=require_cert_file_sha256,
+                    require_cert_canonical_sha256=require_cert_canonical_sha256,
+                    require_sampling_frame_digest=require_sampling_frame_digest,
+                    excluded_dev_v2_sha256=excluded_dev_v2_sha256, excluded_dev_crit_v1_sha256=excluded_dev_crit_v1_sha256,
+                    discover_manifest=discover_manifest, dev_criticality_manifest=dev_criticality_manifest,
+                    excluded_family_uids_json=excluded_family_uids_json, source_cert_cohort=source_cert_cohort,
+                    incremental_overlay=incremental_overlay, registration_json=registration_json)
             else:
                 manifest = (criticality.load_manifest_criticality_v1(expected_manifest) if is_criticality
                             else dev2.load_manifest_v2(expected_manifest))
+        _check_manifest_digest(manifest, require_manifest_sha256)
         declared = {str(r["root_id"]): r for r in _partition_roots(manifest, partition)}
         if not declared:
             raise ValueError("empty DEV partition: " + partition)
@@ -646,10 +1044,39 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                            for record in (row, row.get("root", {}), row.get("run", {})))):
                 raise ValueError("episode outside manifest-free Discover partition or allowed regimes")
 
-    raw_harms = []
-    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms, on_row=check_root,
+    if incremental_overlay:
+        from hegel_contingency.overlay_screen import (
+            aggregate_overlay, attempt_report, validate_dual_dev_evidence, validate_overlay_registration,
+        )
+
+        if not declared or cert_allocation != "joint_95":
+            raise ValueError("incremental overlay requires a registered manifest and joint_95")
+        if dual_dev_evidence_json is not None:
+            validate_dual_dev_evidence(dual_dev_evidence_json, validate_overlay_registration(registration_json),
+                                       selection_manifest=manifest if partition in dev2.PARTITIONS else discover_manifest)
+        if (timings and timings not in ("exogenous", ["exogenous"], ("exogenous",))
+                or regimes and set(regimes.split(",") if isinstance(regimes, str) else regimes)
+                != ALLOWED_REGIMES[partition]):
+            raise ValueError("incremental overlay requires the full exogenous stage")
+        attempts = []
+        try:
+            summary = aggregate_overlay(
+                paths, manifest, partition, registration=registration_json, confirmation_report=confirmation_report_json,
+                selection_lock=selection_lock_json, expected_lock_digest=expected_selection_lock_digest,
+                tree_and_support_paths=(tree_json, leaf_support_json), attempt_audit=attempts)
+        except ValueError as exc:
+            if partition != "unopened_confirmation":
+                raise
+            summary = dict(status="STOP_INVALID_PANEL", automatic_stage3=False, error=str(exc),
+                           **attempt_report(attempts))
+        return _write_summary(summary, summary_json, paths)
+
+    raw_harms, attempts = [], []
+    panels, seals, parity, failed = _load_panels(paths, raw_harms=raw_harms, on_row=check_root, attempt_audit=attempts,
                                                allow_sealed_replication=allow_sealed_replication,
-                                               allow_certification=certification)
+                                               allow_certification=certification,
+                                               require_decision_frames=partition in SEALED_STAGES,
+                                               legacy_partition=partition)
     limits = {r: .05 for r in REGIMES}
     cells, timings = _expected_cells(panels, declared, expected_episode_ids, regimes, timings)
     # Freeze B5 rescues before considering candidate coverage, separately for
@@ -659,11 +1086,12 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                                 and _paired_outcome(k, p, "B5").b5_rescued]
                         for timing in timings}
     summary = dict(scope="Certification cohort, native B0 comparisons only" if certification else "DEV engineering only",
-                   failed_runs=failed,
+                   failed_runs=failed, all_attempt_records=attempts,
+                   prior_contact_attempts=[a for a in attempts if a["prior_contact"]],
                    raw_contact_harms=raw_harms, raw_contact_count=len(raw_harms),
                    delta_by_regime=limits, primary_timing=timings[0],
                    arms={}, parity=parity,
-                   conflicts=[] if certification else _conflict_groups(panels, set(seals) - {"B5"}))
+                   conflicts=[] if partition in SEALED_STAGES else _conflict_groups(panels, set(seals) - {"B5"}))
     if certification:
         summary.update(cert_allocation=cert_allocation, cert_confidences=allocation)
     if failed:
@@ -689,7 +1117,6 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                 # scripts, retaining all other trials in harm/exposure denominators.
                 if pair.win and not panel["B0"]["rescue_eligible"]:
                     uncredited.append(pair.episode_id)
-                    pair = replace(pair, candidate_safe=False)
                 rows.append(pair)
             verdict = certify_composed_policy(seals[arm], rows, delta_by_regime=limits,
                                               min_b5_retention=.70, coupling_guaranteed_by_design=False,
@@ -723,8 +1150,12 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                                     benign_burden=burden,
                                     uncredited_noncontact_or_suppressed=uncredited,
                                     certification=reports[timings[0]], by_timing=reports)
-    # Frozen result sets are serialized in deterministic order.
-    data = json.dumps(summary, default=sorted, allow_nan=False, sort_keys=True, indent=2)
+    return _write_summary(summary, summary_json, paths, legacy=True)
+
+
+def _write_summary(summary, summary_json, paths, *, legacy=False):
+    # Legacy native reports contain sets of strings. Overlay reports are JSON-native.
+    data = json.dumps(summary, default=sorted if legacy else None, allow_nan=False, sort_keys=True, indent=2)
     if summary_json is not None:
         dest = Path(summary_json)
         assert_no_forbidden_eval_path(dest)
@@ -748,6 +1179,7 @@ MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg"
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
 MATRIX_ARMS = tuple((DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",")) + V4_ARMS
 DEFAULT_REGIMES = "E,N,R,E_R,T"
+SEALED_STAGES = ("selection", "unopened_confirmation", "replication_sealed", "certification")
 ALLOWED_REGIMES = {
     "discover": frozenset({"E", "N", "R", "E_R"}),
     "dev_criticality": frozenset({"E", "N", "R", "E_R"}),
@@ -942,8 +1374,16 @@ def _v2_candidates(road_map, extension_points):
         yield dict(row, sign=sign, adjacent_m=offsets[15], emergence_m=offsets[16])
 
 
+def _require_registered_manifest(partition, path):
+    if partition in SEALED_STAGES and (not path or not Path(path).is_file()):
+        raise ValueError("sealed stage requires an existing registered manifest; auto-generation is disabled")
+
+
 def _v2_manifest(args, client):
     path = args.manifest_v2
+    _require_registered_manifest(getattr(args, "partition", None), path)
+    if getattr(args, "partition", None) in SEALED_STAGES and not getattr(args, "registration_json", None):
+        raise ValueError("sealed collection requires --registration-json")
     smoke = {}
     for shard in args.smoke_jsonl:
         for row in iter_jsonl(shard):
@@ -2269,12 +2709,26 @@ def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized
 
 
 def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
-               probe=None):
+               probe=None, expected_partition=None, expected_manifest_digest=None):
     done, roots = set(), {}
+    attempts_by_cell = {}
     if path.exists() and path.stat().st_size:
         if not resume:
             raise FileExistsError("use --resume to continue an existing shard")
         for row in iter_jsonl(path):
+            if expected_partition is not None:
+                root, run = row.get("root"), row.get("run")
+                if (not isinstance(root, Mapping) or root.get("partition") != expected_partition
+                        or row.get("partition", expected_partition) != expected_partition
+                        or row.get("regime") not in ALLOWED_REGIMES[expected_partition]):
+                    raise ValueError("mixed-stage row in resume shard")
+                if expected_partition in SEALED_STAGES:
+                    if (row.get("timing") != "exogenous"
+                            or not isinstance(run, Mapping) or run.get("partition", expected_partition) != expected_partition
+                            or not expected_manifest_digest or run.get("source_manifest_digest") != expected_manifest_digest):
+                        raise ValueError("mixed-stage row in resume shard or incorrect source manifest")
+                    _validate_retry_history(row, attempts_by_cell)
+                    _reject_exhausted_retries(row)
             if row.get("probe") != probe or row.get("root", {}).get("probe") != probe:
                 raise ValueError("probe and official shards cannot be resumed together")
             if row["status"] != "PASS":
@@ -2540,8 +2994,10 @@ def _t0_observation_diff(expected, observed):
 
 
 def _discarded_retry_attempt(retries, exc, run):
-    receipt = dict(attempt=retries, reason=str(exc), ticks=len(run.get("decisions", ())),
-                   collisions=len(run.get("collisions", ())))
+    receipt = dict(attempt=retries, attempt_uid=uuid4().hex,
+                   timestamp_utc=datetime.now(timezone.utc).isoformat(),
+                   reason=str(exc), ticks=len(run.get("decisions", ())),
+                   collisions=len(run.get("collisions", ())), scene_contacts=len(run.get("scene_contacts", ())))
     if "t0_observation_diff" in run:
         receipt["t0_observation_diff"] = run["t0_observation_diff"]
     return receipt
@@ -3183,10 +3639,45 @@ def _stage_regimes(args):
     if cert_path and (args.manifest_v2 or args.manifest_criticality_v1 or args.roots_cache):
         raise ValueError("--manifest-cert-cohort cannot be combined with other designs")
     digest = getattr(args, "require_cert_manifest_sha256", None)
-    if cert_path and digest is None:
+    if cert_path and digest is None and not (getattr(args, "require_cert_file_sha256", None)
+                                           and getattr(args, "require_cert_canonical_sha256", None)):
         raise ValueError("--manifest-cert-cohort requires --require-cert-manifest-sha256")
     if digest is not None and (not cert_path or not re.fullmatch("[0-9a-fA-F]{64}", digest)):
         raise ValueError("--require-cert-manifest-sha256 requires --manifest-cert-cohort and a SHA-256 digest")
+    if any(getattr(args, k, None) for k in _CERT_INPUTS) and not cert_path:
+        raise ValueError("cohort pins and exclusions require certification")
+    registered = getattr(args, "registration_json", None)
+    lock = getattr(args, "selection_lock_json", None)
+    pin = getattr(args, "expected_selection_lock_digest", None)
+    if (args.partition in SEALED_STAGES and getattr(args, "timing_twins", None) not in (None, "exogenous")
+            and not (args.partition == "selection" and args.aggregate_only and not args.incremental_overlay)):
+        raise ValueError("sealed stages require exogenous timing")
+    if args.partition in SEALED_STAGES and (
+            getattr(args, "preflight_only", False) or registered or getattr(args, "incremental_overlay", False)):
+        if not registered:
+            raise ValueError("sealed preflight requires --registration-json")
+        if set(regimes) != allowed:
+            raise ValueError("sealed preflight requires the complete stage regime set")
+        if args.partition != "selection" and not lock:
+            raise ValueError("post-Selection stages require --selection-lock-json")
+    if lock or pin is not None:
+        if (not lock or not registered or args.partition not in SEALED_STAGES or args.partition == "selection"
+                or not re.fullmatch("[0-9a-f]{64}", pin or "")):
+            raise ValueError("expected --selection-lock-json with --expected-selection-lock-digest "
+                             "for a registered post-Selection stage")
+    if getattr(args, "incremental_overlay", False):
+        if getattr(args, "probe_builder", None) or not getattr(args, "cert_allocation", None):
+            raise ValueError("incremental overlay cannot consume probe data")
+        if set(regimes) != allowed:
+            raise ValueError("incremental overlay requires the complete stage regime set")
+        if args.cert_allocation != "joint_95" or not args.registration_json:
+            raise ValueError("incremental overlay requires joint_95 and --registration-json")
+        if args.timing_twins not in (None, "exogenous"):
+            raise ValueError("incremental overlay requires exogenous timing")
+    if getattr(args, "registration_json", None) and args.aggregate_only and not args.incremental_overlay:
+        raise ValueError("registered aggregation requires --incremental-overlay")
+    if getattr(args, "confirmation_report_json", None) and not (cert_path and args.incremental_overlay):
+        raise ValueError("confirmation report requires incremental certification")
     return regimes
 
 
@@ -3210,18 +3701,83 @@ def _observation_only_b0(row):
             and "ticks" not in row.get("metrics", {}))
 
 
+def _preflight_seals(plans, partition, manifest_digest, registration=None, confirmation=None,
+                     selection_lock=None, expected_lock_digest=None, dual_dev_evidence_json=None,
+                     selection_manifest=None):
+    """Rebuild the requested full worker seals without connecting to CARLA."""
+    from hegel_contingency.contingency_arms import UnifiedContingencyExecutor
+    from hegel_contingency.overlay_screen import (
+        check_stage_pin, read_document, validate_confirmation_report, validate_overlay_registration,
+        validate_dual_dev_evidence, validate_selection_lock, verify_support,
+    )
+
+    registration = read_document(registration)
+    reg = validate_overlay_registration(registration) if registration or partition in SEALED_STAGES else None
+    if reg:
+        check_stage_pin(reg, partition, manifest_digest)
+    if partition in SEALED_STAGES:
+        if not dual_dev_evidence_json:
+            raise ValueError("sealed collection requires --dual-dev-evidence-json")
+        validate_dual_dev_evidence(dual_dev_evidence_json, reg, selection_manifest=selection_manifest)
+    if partition == "certification" and not confirmation:
+        raise ValueError("certification requires --confirmation-report-json")
+    winner = None
+    if partition in SEALED_STAGES and partition != "selection":
+        if not selection_lock or not expected_lock_digest:
+            raise ValueError("post-Selection preflight requires an independently pinned Selection lock")
+        lock = read_document(selection_lock)
+        if not isinstance(lock, Mapping):
+            raise ValueError("expected a Selection lock")
+        winner = validate_selection_lock(lock.get("selection_lock", lock), registration,
+                                         expected_lock_digest=expected_lock_digest)
+    if confirmation is not None and validate_confirmation_report(
+            confirmation, registration, expected_lock_digest=expected_lock_digest) != winner:
+        raise ValueError("confirmation winner differs from the Selection lock")
+    for arm, config, seal in plans:
+        if partition in SEALED_STAGES and arm == "B5" and (
+                config.get("library_version") != "v2" or config.get("lane_verifier_version", "legacy") != "legacy"):
+            raise ValueError("sealed B5 requires canonical v2 + legacy settings")
+        executor = UnifiedContingencyExecutor.from_reset_config(config)
+        settings = seal["settings"]
+        run = dict(config=config, settings_digest=executor.settings_digest, prior_sha256=executor.prior_sha256,
+                   tree_sha256=executor.tree_sha256, tree_file_sha256=settings.get("tree_file_sha256"),
+                   support_digest=settings.get("leaf_support_sha256"), **executor.authority_settings())
+        digest = _recorded_seal(arm, run, seal).digest()
+        if reg:
+            if arm == "HEGEL_TREE":
+                names = [k for k in reg["entrants"] if reg["active_seals"][k] == digest]
+                if len(names) != 1 or winner is not None and names[0] != winner:
+                    raise ValueError("unregistered candidate or substituted winner")
+                verify_support(reg["entrants"][names[0]], (config["tree_json_path"], config["leaf_support_path"]))
+            elif arm not in ("B0", "B0_emg", "B5") or reg["active_seals"][arm] != digest:
+                raise ValueError("unregistered comparator seal: " + arm)
+
+
 def _collect_matrix(args, shards, *, batch=False):
     regimes = _stage_regimes(args)
-    timings = _csv(args.timing_twins, ("exogenous", "native"))
+    preflight = getattr(args, "preflight_only", False)
+    design = (getattr(args, "manifest_cert_cohort", None) or getattr(args, "manifest_criticality_v1", None)
+              or args.manifest_v2)
+    # V2 checks file existence and registration in _v2_manifest. The other
+    # two loaders validate their own design pins before the registration check.
+    external_sealed = args.partition in ("replication_sealed", "certification")
+    if external_sealed or preflight or getattr(args, "registration_json", None):
+        _require_registered_manifest(args.partition, design)
+    if (preflight or getattr(args, "registration_json", None)
+            or getattr(args, "require_manifest_sha256", None)) and not (design and design.is_file()):
+        raise ValueError("preflight requires an existing registered manifest")
+    timings = _csv(args.timing_twins or "exogenous", ("exogenous", "native"))
+    if args.partition in SEALED_STAGES and timings != ["exogenous"]:
+        raise ValueError("sealed stages require exogenous timing")
     baselines = {} if any(entry.telemetry_dir for entry, _ in shards) else None
     critical_path = getattr(args, "manifest_criticality_v1", None)
     probe_builder = getattr(args, "probe_builder", None)
     partition = None
     if args.partition == "certification":
-        from hegel_contingency.cert_cohort_adapter import load_cert_cohort_manifest
-
-        manifest = load_cert_cohort_manifest(args.manifest_cert_cohort,
-                                             expected_sha256=args.require_cert_manifest_sha256)
+        if args.registration_json and not args.confirmation_report_json:
+            raise ValueError("certification requires --confirmation-report-json")
+        manifest = _load_cohort(args.manifest_cert_cohort, **{k: getattr(args, k, None) for k in _CERT_INPUTS},
+                                incremental_overlay=args.incremental_overlay, registration_json=args.registration_json)
         partition = _partition_roots(manifest, args.partition)
         for root in partition:
             _check_cert_geometry(root)
@@ -3229,9 +3785,17 @@ def _collect_matrix(args, shards, *, batch=False):
         criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
         manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls or None)
         partition = (probe_builder(manifest) if probe_builder else _partition_roots(manifest, args.partition))
-    elif args.t0_reference_jsonl and args.manifest_v2 and args.partition == "discover":
+    elif (args.partition in SEALED_STAGES or preflight or getattr(args, "registration_json", None)
+          or getattr(args, "require_manifest_sha256", None)
+          or args.t0_reference_jsonl and args.manifest_v2 and args.partition == "discover"):
         manifest = _v2_manifest(args, None)
         partition = _partition_roots(manifest, args.partition)
+    if partition is not None:
+        _check_manifest_digest(manifest, getattr(args, "require_manifest_sha256", None))
+        if not partition:
+            raise ValueError("empty DEV partition: " + args.partition)
+    if external_sealed and not getattr(args, "registration_json", None):
+        raise ValueError("sealed collection requires --registration-json")
     t0_ref = {}
     t0_ref_stabilized = set()
     t0_ref_b0_rows = {}
@@ -3247,9 +3811,13 @@ def _collect_matrix(args, shards, *, batch=False):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
         seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
         _verify_prior_digest(entry, seals)
-        done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
-                                    cohort=args.follower_cohort, t0_ref=t0_ref,
-                                    probe=CROSSED_PROBE if probe_builder else None)
+        done, previous = set(), {}
+        if entry.out_jsonl:
+            done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
+                                        cohort=args.follower_cohort, t0_ref=t0_ref,
+                                        expected_partition=args.partition if partition is not None else None,
+                                        expected_manifest_digest=manifest["sha256"] if partition is not None else None,
+                                        probe=CROSSED_PROBE if probe_builder else None)
         if batch and any(key[3] not in seals for key in done):
             raise ValueError("unexpected arm in batch shard")
         for i, root in previous.items():
@@ -3258,6 +3826,27 @@ def _collect_matrix(args, shards, *, batch=False):
         for arm in arms:
             plans.append(SimpleNamespace(index=index, args=entry, arm=arm, config=configs[arm],
                                          seal=seals[arm], done=done))
+    if preflight or getattr(args, "registration_json", None):
+        by_id = {r["root_id"]: r for r in partition}
+        if any(by_id.get(uid) != root for uid, root in old_roots.items()):
+            raise ValueError("resumed shard outside registered partition")
+        parse_roots(args.roots or ":", len(partition))
+        selection_manifest = args.manifest_v2 or args.discover_manifest
+        request = dict(plans=[(p.arm, p.config, p.seal) for p in plans], partition=args.partition,
+                       manifest_digest=manifest["sha256"],
+                       selection_manifest=str(selection_manifest) if selection_manifest else None,
+                       dual_dev_evidence_json=str(args.dual_dev_evidence_json) if args.dual_dev_evidence_json else None,
+                       registration=str(args.registration_json) if args.registration_json else None,
+                       selection_lock=str(args.selection_lock_json) if args.selection_lock_json else None,
+                       expected_lock_digest=args.expected_selection_lock_digest,
+                       confirmation=str(args.confirmation_report_json) if args.confirmation_report_json else None)
+        if sys.version_info < (3, 10):
+            subprocess.run([args.worker_python, "-I", "-B", str(Path(__file__).resolve()),
+                            "--verify-overlay-preflight"], input=encode_msg(request), text=True, check=True)
+        else:
+            _preflight_seals(**request)
+        if preflight:
+            return
     crossed = bool(partition is not None or args.manifest_v2 or args.prehistory_s)
     if not crossed:
         indices = parse_roots(args.roots or "0-11")
@@ -3431,7 +4020,41 @@ def _collect_matrix(args, shards, *, batch=False):
                     _write_telemetry(entry.telemetry_dir, attempt, row, baselines.get(key), entry.worker_python)
                 shared = run.get("shared_prefix_execution")
                 suffix = " [shared-prefix=%s]" % shared["reference_arm"] if shared else ""
-                print(name, row["status"], "safe=%s%s" % (row["safe"], suffix), flush=True)
+                if args.partition in SEALED_STAGES:
+                    print(name, row["status"], flush=True)
+                else:
+                    print(name, row["status"], "safe=%s%s" % (row["safe"], suffix), flush=True)
+
+
+_CERT_DIGESTS = ("require_cert_file_sha256", "require_cert_canonical_sha256", "require_sampling_frame_digest",
+                 "excluded_dev_v2_sha256", "excluded_dev_crit_v1_sha256")
+_CERT_PATHS = ("excluded_family_uids_json", "source_cert_cohort", "discover_manifest", "dev_criticality_manifest")
+_CERT_INPUTS = ("require_cert_manifest_sha256", *_CERT_DIGESTS, *_CERT_PATHS)
+_OVERLAY_PATHS = ("registration_json", "confirmation_report_json", "selection_lock_json", "dual_dev_evidence_json",
+                  *_CERT_PATHS)
+
+
+def _aggregation_options(args):
+    # Keep direct dispatch and the isolated interpreter on the same argument list.
+    return {name: getattr(args, name) for name in (
+        *_CERT_INPUTS, "cert_allocation", "incremental_overlay", "registration_json", "confirmation_report_json",
+        "selection_lock_json", "expected_selection_lock_digest", "dual_dev_evidence_json",
+        "require_manifest_sha256", "tree_json", "leaf_support_json", "partition", "allow_sealed_replication",
+        "regimes")}
+
+
+def _aggregation_command(args, paths):
+    cmd = [args.worker_python, "-I", "-B", "-u", str(Path(__file__).resolve()),
+           "--aggregate-only", "--aggregation-worker", "--in-jsonl", *map(str, paths)]
+    options = dict(_aggregation_options(args), timing_twins=args.timing_twins, summary_json=args.summary_json,
+                   manifest_v2=args.manifest_v2, manifest_criticality_v1=args.manifest_criticality_v1,
+                   manifest_cert_cohort=args.manifest_cert_cohort)
+    for name, value in options.items():
+        if value is not None and value is not False:
+            cmd.append("--" + name.replace("_", "-"))
+            if value is not True:
+                cmd.append(str(value))
+    return cmd
 
 
 def _matrix_parser(*, description=__doc__, probe=False):
@@ -3452,6 +4075,15 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         default=[] if probe else [Path("bench2drive220.xml"), Path("bench2drive_0.0.4_val.xml")])
     parser.add_argument("--manifest-criticality-v1", type=Path, required=probe,
                         help="read a sealed dev-criticality/1 design")
+    parser.add_argument("--preflight-only", action="store_true", help="verify design and policy seals offline")
+    parser.add_argument("--incremental-overlay", action="store_true")
+    parser.add_argument("--expected-selection-lock-digest", metavar="SHA256")
+    parser.add_argument("--require-manifest-sha256")
+    parser.add_argument("--excluded-dev-digests", nargs=2, metavar=("DEV_V2", "DEV_CRIT_V1"))
+    for name in _CERT_DIGESTS:
+        parser.add_argument("--" + name.replace("_", "-"), metavar="SHA256")
+    for name in _OVERLAY_PATHS:
+        parser.add_argument("--" + name.replace("_", "-"), type=Path)
     if probe:
         parser.add_argument("--partition", choices=("dev_criticality",), default="dev_criticality")
         parser.set_defaults(xodr_root=None, roots_cache=None, manifest_v2=None, smoke_jsonl=[],
@@ -3484,6 +4116,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
                             help="bind continuation rows to the online loop's anchor rule")
         parser.add_argument("--summary-json", type=Path)
         parser.add_argument("--aggregate-only", action="store_true")
+        parser.add_argument("--aggregation-worker", action="store_true", help=argparse.SUPPRESS)
         parser.add_argument("--in-jsonl", nargs="+", type=Path)
     parser.add_argument("--follower-cohort", choices=FOLLOWER_COHORTS, default="irreversible_legacy")
     parser.add_argument("--tree-json", type=Path)
@@ -3530,6 +4163,10 @@ def main(argv=None):
 
 
 def _run_cli(parser, args):
+    if args.excluded_dev_digests:
+        if args.excluded_dev_v2_sha256 or args.excluded_dev_crit_v1_sha256:
+            parser.error("specify the two DEV exclusion digests only once")
+        args.excluded_dev_v2_sha256, args.excluded_dev_crit_v1_sha256 = args.excluded_dev_digests
     try:
         _stage_regimes(args)
     except ValueError as exc:
@@ -3552,7 +4189,7 @@ def _run_cli(parser, args):
     if args.arm_batch_json and (args.out_jsonl or args.aggregate_only or continuation
                                 or args.export_corridor_triggers_cache):
         parser.error("--arm-batch-json requires a separate live run")
-    if args.export_corridor_triggers_cache and (not args.in_jsonl or args.out_jsonl or continuation
+    if args.export_corridor_triggers_cache and (args.preflight_only or not args.in_jsonl or args.out_jsonl or continuation
                                                 or args.aggregate_only or args.corridor_triggers_cache
                                                 or args.summary_json):
         parser.error("--export-corridor-triggers-cache requires a separate offline run with --in-jsonl")
@@ -3563,13 +4200,14 @@ def _run_cli(parser, args):
     args.towns = tuple(t.strip() for t in args.towns.split(","))
     for path in args.official_xmls:
         assert_official_xml_path(path)
+    overlay_inputs = [getattr(args, k) for k in _OVERLAY_PATHS if getattr(args, k, None)]
     sidecars = [args.telemetry_dir / name for name in SIDECARS] if args.telemetry_dir else []
     for path in (args.xodr_root, args.roots_cache, args.prior_model_json, args.out_jsonl,
                  args.leaf_support_json, args.continuation_request_json, args.continuation_out_jsonl,
                  args.tree_json, args.manifest_v2, args.manifest_criticality_v1, args.manifest_cert_cohort,
                  args.telemetry_dir,
                  args.arm_batch_json, args.corridor_triggers_cache, args.export_corridor_triggers_cache,
-                 *sidecars, *args.smoke_jsonl,
+                 *sidecars, *overlay_inputs, *args.smoke_jsonl,
                  *_reference_paths(args.t0_reference_jsonl), args.summary_json, *(args.in_jsonl or ())):
         if path is not None:
             assert_no_forbidden_eval_path(path)
@@ -3577,7 +4215,7 @@ def _run_cli(parser, args):
                                       args.continuation_out_jsonl, args.summary_json,
                                       args.export_corridor_triggers_cache,
                                       args.telemetry_dir, *sidecars) if p]
-    inputs = _input_paths(args)
+    inputs = _input_paths(args) + [p.resolve() for p in overlay_inputs]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")
     if not math.isfinite(args.prehistory_s) or (args.prehistory_s and args.prehistory_s < 3.5):
@@ -3594,6 +4232,14 @@ def _run_cli(parser, args):
         return 0
     if args.corridor_triggers_cache:
         args.cached_triggers = _load_corridor_triggers_cache(args.corridor_triggers_cache)
+    if args.preflight_only:
+        if continuation or args.aggregate_only or args.in_jsonl:
+            parser.error("--preflight-only does not consume trajectories or produce summaries")
+        if args.arm_batch_json:
+            _run_matrix_batch(args)
+        else:
+            _run_matrix(args)
+        return 0
     if continuation:
         if (not args.continuation_request_json or not args.continuation_out_jsonl
                 or args.out_jsonl or args.summary_json or args.aggregate_only or args.resume):
@@ -3601,8 +4247,10 @@ def _run_cli(parser, args):
         _run_continuations(args)
         return 0
     if args.aggregate_only:
-        if sys.version_info < (3, 10):
-            parser.error("run standalone aggregation with Python 3.10+")
+        # A 3.8 launcher can itself be isolated. Only prevent recursive dispatch
+        # when the designated aggregation interpreter is too old.
+        if sys.version_info < (3, 10) and args.aggregation_worker:
+            parser.error("the isolated aggregation worker requires Python 3.10+")
         if not args.in_jsonl or not args.summary_json:
             parser.error("--aggregate-only requires --in-jsonl and --summary-json")
         paths = args.in_jsonl
@@ -3610,6 +4258,7 @@ def _run_cli(parser, args):
         paths = _run_matrix_batch(args)
     else:
         if not args.out_jsonl and args.manifest_v2 and not args.summary_json:
+            _require_registered_manifest(args.partition, args.manifest_v2)
             if not args.xodr_root and not args.manifest_v2.exists():
                 parser.error("creating a manifest without a server requires --xodr-root")
             _v2_manifest(args, None)
@@ -3626,31 +4275,19 @@ def _run_cli(parser, args):
         _run_matrix(args)
     if args.summary_json:
         if sys.version_info < (3, 10):
-            design = (["--manifest-v2", str(args.manifest_v2), "--partition", args.partition]
-                      if args.manifest_v2 else [])
-            if args.manifest_criticality_v1:
-                design = ["--manifest-criticality-v1", str(args.manifest_criticality_v1),
-                          "--partition", args.partition]
-                if args.allow_sealed_replication:
-                    design.append("--allow-sealed-replication")
-            if args.manifest_cert_cohort:
-                design = ["--manifest-cert-cohort", str(args.manifest_cert_cohort), "--partition", args.partition,
-                          "--require-cert-manifest-sha256", args.require_cert_manifest_sha256,
-                          "--cert-allocation", args.cert_allocation]
-            subprocess.run([args.worker_python, "-I", "-B", "-u", str(Path(__file__).resolve()),
-                            "--aggregate-only", "--in-jsonl", *map(str, paths),
-                            *design, "--regimes", args.regimes, "--timing-twins", args.timing_twins,
-                            "--summary-json", str(args.summary_json)], check=True)
+            subprocess.run(_aggregation_command(args, paths), check=True)
         else:
-            aggregate_jsonl(paths, args.summary_json, expected_manifest=design_path,
-                            partition=args.partition, regimes=args.regimes, timings=args.timing_twins,
-                            allow_sealed_replication=args.allow_sealed_replication,
-                            require_cert_manifest_sha256=args.require_cert_manifest_sha256,
-                            cert_allocation=args.cert_allocation)
+            report = aggregate_jsonl(paths, args.summary_json, expected_manifest=design_path,
+                                     timings=args.timing_twins, **_aggregation_options(args))
+            if report.get("status") == "STOP_INVALID_PANEL":
+                return 1
     return 0
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--verify-overlay-preflight"]:
+        _preflight_seals(**decode_msg(sys.stdin.readline()))
+        sys.exit(0)
     if sys.argv[1:] == ["--verify-ref-seal"]:
         _recorded_seal(**decode_msg(sys.stdin.readline()))
         sys.exit(0)

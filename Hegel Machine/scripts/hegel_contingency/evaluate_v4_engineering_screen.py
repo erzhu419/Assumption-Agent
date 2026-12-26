@@ -1,6 +1,12 @@
 """Read-only V4 engineering screen or three-round Discover AULC comparison.
 
-Supply --discover-dir (the online loop output), --manifest-v2, --official-xmls,
+For standalone overlays pass --registration-json, --manifest-v2, --reference-shard
+and --tree-support NAME=TREE:SUPPORT. Selection uses --stage selection_only,
+--dual-dev-evidence-json and repeatable --candidate-shard NAME=PATH. For
+--stage locked_confirmation pass --selection-lock-json, --expected-selection-lock-digest
+and --confirmation-shard.
+
+For native admission supply --discover-dir (the online loop output), --manifest-v2, --official-xmls,
 --selection-shard and --confirmation-shard. Each exogenous matrix needs B0 and
 HEGEL_TREE, plus B5 on Unopened Confirmation. Shards may be split across files.
 An optional arm labelled parent must retain its HEGEL_TREE worker receipts
@@ -26,6 +32,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_v4_online_hegel_loop as loop
 from hegel_contingency import dev_manifest_v2, tree_promotion
 from hegel_contingency.certification import REGIMES
+from hegel_contingency.overlay_screen import (
+    evaluate_overlay_selection_only, evaluate_locked_overlay_confirmation, evaluate_incremental_overlay_release,
+    validate_overlay_registration, compute_runtime_dependency_digest, read_document,
+    _direct_pairs, _pair_report, _overlay_report as _score_overlay, _invalid,
+)
 from hegel_contingency.continuation_bank import DevelopmentScope, _require_discover, eligible_family_digest
 from hegel_contingency.firewall import assert_no_forbidden_eval_path
 from hegel_contingency.tree_promotion import DevEpisodeOutcome, PromotionStatus
@@ -34,6 +45,10 @@ matrix = loop.matrix
 ARM = loop.ARM
 _STAGED_SEARCH = ("staged_search_v1", "repair_staged_v1")
 _REJECTED_EMERGENCY_HARM = "REJECTED_EMERGENCY_HARM"
+
+
+def _overlay_report(*args, **kwargs):
+    return dict(_score_overlay(*args, **kwargs), authority="DIAGNOSTIC_ONLY_NOT_RELEASE_AUTHORITATIVE")
 
 
 def _read(path, expected_sha=None):
@@ -59,6 +74,17 @@ def _discover_rounds(directory, ledger):
             raise ValueError("inconsistent Discover round")
         if row.get("scope") != ledger.get("scope"):
             raise ValueError("inconsistent development scope in round")
+        # Keep the historical F10 diagnostic shape after checking the file
+        # digest. A failed comparison has no application event to serialize.
+        for field in ("parent_coupling", "emergency_coupling", "incumbent_emergency_coupling"):
+            pairs = row.get(field)
+            if not isinstance(pairs, dict):
+                continue
+            for pair in pairs.values():
+                if (isinstance(pair, dict) and pair.get("reason") == "POST_EMERGENCY_OUTCOME_EQUIVALENT"
+                        and pair.get("diverged") is False and pair.get("coupled_through_divergence") is False
+                        and pair.get("first_divergence_applied_frame") is None):
+                    pair.pop("first_divergence_applied_frame", None)
         yield row
 
 
@@ -179,47 +205,6 @@ def _admission(directory, manifest):
     return ledger, entry, winner["policy_digest"]
 
 
-_DIRECT_PAIRS = {
-    "native_to_emergency": ("B0", "B0_emg"),
-    "native_to_candidate": ("B0", ARM),
-    "emergency_to_candidate": ("B0_emg", ARM),
-    "native_to_b5": ("B0", "B5"),
-    "parent_to_candidate": ("parent", ARM),
-}
-
-
-def _direct_pairs(panels, expected, arms):
-    """Count missing edges even when an entire manifest cell is absent."""
-    pairs = {}
-    for name, (left, right) in _DIRECT_PAIRS.items():
-        if left not in arms or right not in arms:
-            continue
-        receipts = pairs[name] = {}
-        for key in sorted(expected):
-            panel = panels.get(key, {})
-            a, b = panel.get(left), panel.get(right)
-            receipts[loop._name(key)] = (matrix._couple(a, b.copy())
-                                         if a and b and a.get("trace") and b.get("trace") else None)
-    return pairs
-
-
-def _pair_report(partitions):
-    summaries = {}
-    missing = uncoupled = 0
-    for partition, pairs in partitions.items():
-        summary = summaries[partition] = {}
-        for name, receipts in pairs.items():
-            absent = sorted(k for k, result in receipts.items() if result is None)
-            failures = {k: loop._json(r) for k, r in receipts.items()
-                        if r is not None and not r.coupled_through_divergence}
-            missing += len(absent)
-            uncoupled += len(failures)
-            summary[name] = dict(expected=len(receipts), coupled=len(receipts) - len(absent) - len(failures),
-                                 diverged=sum(r.diverged for r in receipts.values() if r is not None),
-                                 missing=absent, uncoupled=failures)
-    return dict(missing_pairs=missing, uncoupled_pairs=uncoupled, direct_pair_couplings=summaries)
-
-
 class _PairFailure(ValueError):
     """A missing or uncoupled pair precludes scoring a partial panel."""
 
@@ -312,7 +297,8 @@ def _partition(paths, manifest, partition, ledger, policy_digest, b0_emg_shards=
                 raise ValueError(f"unmatched {partition} B0_emg execution settings")
 
     panels, seals, _, failed = matrix._load_panels(
-        [*paths, *emergency], on_row=verify, iter_rows=rows, retain_traces=True, engineering_screen=True)
+        [*paths, *emergency], on_row=verify, iter_rows=rows, retain_traces=True, engineering_screen=True,
+        legacy_role_only=not staged and b0_emg_shards is None and ledger.get("library_version") in ("v1", "v2"))
     arms = {"B0", ARM}
     if b0_emg_shards is not None:
         arms.add("B0_emg")
@@ -354,20 +340,27 @@ def _outcomes(panels, comparator="B0"):
     for key, panel in sorted(panels.items()):
         base, trial = panel[comparator], panel[ARM]
         identity = loop._name(key), base["family_uid"], key[1]
-        b0.append(DevEpisodeOutcome(*identity, base["safe"], contact_profile=base.get("contact_profile")))
+
+        def clocks(row):
+            receipt = row.get("coupling")
+            if comparator != "B0" or receipt is None or getattr(base.get("contact_profile"), "first_tick", None) is None:
+                return {}
+            return dict(diverged=receipt.diverged, first_divergence_tick=receipt.first_divergence_tick,
+                        first_divergence_applied_frame=receipt.first_divergence_applied_frame)
+
+        b0.append(DevEpisodeOutcome(*identity, base["safe"], contact_profile=base.get("contact_profile"),
+                                    rescue_eligible=base.get("rescue_eligible")))
         if comparator == "B0" and "B5" in panel:
-            pair = matrix._paired_outcome(key, panel, "B5")
-            b5.append(DevEpisodeOutcome(*identity, (base["safe"] and panel["B5"]["safe"]) or pair.b5_rescued,
-                                        contact_profile=panel["B5"].get("contact_profile")))
+            b5.append(DevEpisodeOutcome(*identity, panel["B5"]["safe"],
+                                        contact_profile=panel["B5"].get("contact_profile"), **clocks(panel["B5"])))
         # Selection has no separate B0 argument at the screen boundary.
         harm = matrix._protected_harm(base, trial) or (base["safe"] and not trial["safe"])
-        credited = trial["safe"] and (base["safe"] or base["rescue_eligible"])
         burden = 0.
         if comparator == "B0" and key[1] in ("N", "R"):
             burden = matrix.telemetry.compute_legacy_profile_burden(
                 base["motion"], trial["motion"], v_ref=base.get("v_ref", matrix.fixtures.F08_EGO_SPEED))
-        candidate.append(DevEpisodeOutcome(*identity, credited, protected_harm=harm, burden=burden,
-                                           contact_profile=trial.get("contact_profile")))
+        candidate.append(DevEpisodeOutcome(*identity, trial["safe"], protected_harm=harm, burden=burden,
+                                           contact_profile=trial.get("contact_profile"), **clocks(trial)))
     return candidate, b0, b5
 
 
@@ -404,25 +397,6 @@ def _stage_report(emergency, candidate, seals, digest):
     ) if bad]
     return dict(policy_digest=digest, failed_gates=failed, c_n=c_n, c_r=c_r,
                 b0_emg_seal_digest=seals["B0_emg"].digest(), vs_b0_emg=emergency)
-
-
-def _overlay_report(panels, candidates, pairs):
-    """Score the standalone route separately, using actual safety and native burden."""
-    burden = {e.episode_id: e.burden for e in candidates}
-
-    def outcomes(arm):
-        for key, panel in sorted(panels.items()):
-            row = panel[arm]
-            episode = loop._name(key)
-            yield DevEpisodeOutcome(
-                episode, row["family_uid"], key[1], row["safe"],
-                contact_profile=row.get("contact_profile"), legal=row.get("legal"),
-                rescue_eligible=row.get("rescue_eligible"), burden=burden[episode] if arm == ARM else 0.)
-
-    verdict = tree_promotion.qualify_standalone_overlay(
-        outcomes("B0"), outcomes("B0_emg"), outcomes(ARM),
-        b5_outcomes=outcomes("B5") if "native_to_b5" in pairs else None, pair_couplings=pairs)
-    return verdict.to_dict()
 
 
 def evaluate_selection_only(discover_dir, manifest_v2, official_xmls, selection_shards,
@@ -781,10 +755,43 @@ def compare_aulc_dirs(directories):
     return report
 
 
+def _standalone_cli(args):
+    from readjudicate_dev_overlays import _named_paths
+
+    if (not args.manifest_v2 or not args.reference_shard or not args.tree_support
+            or args.selection_shard or args.b0_emg_shard or args.confirmation_b0_emg_shard):
+        raise ValueError("overlay screens require --manifest-v2, --reference-shard and --tree-support")
+    options = dict(official_xmls=args.official_xmls, tree_and_support_paths=_named_paths(args.tree_support, support=True))
+    if args.stage == "selection_only":
+        if (not args.dual_dev_evidence_json or not args.candidate_shard or args.selection_lock_json
+                or args.expected_selection_lock_digest or args.confirmation_shard):
+            raise ValueError("selection requires only dual DEV evidence and three named candidate shard sets")
+        candidates = _named_paths(args.candidate_shard)
+        return evaluate_overlay_selection_only(args.registration_json, args.dual_dev_evidence_json, args.manifest_v2,
+                                               args.reference_shard, candidates,
+                                               sealed_audit_sink=args.sealed_audit_sink, **options)
+    if (args.stage != "locked_confirmation" or not args.selection_lock_json or not args.confirmation_shard
+            or args.dual_dev_evidence_json or args.candidate_shard or args.sealed_audit_sink):
+        raise ValueError("locked confirmation requires only the selection lock and winner shards")
+    lock = read_document(args.selection_lock_json)
+    return evaluate_locked_overlay_confirmation(args.registration_json, lock.get("selection_lock", lock),
+                                                args.manifest_v2, args.reference_shard,
+                                                args.confirmation_shard,
+                                                expected_lock_digest=args.expected_selection_lock_digest, **options)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--discover-dir", type=Path)
+    mode.add_argument("--registration-json", type=Path, help="standalone overlay registration")
+    parser.add_argument("--dual-dev-evidence-json", type=Path)
+    parser.add_argument("--sealed-audit-sink", type=Path, help="exclusive forensic ledger for invalid Selection")
+    parser.add_argument("--reference-shard", type=Path, nargs="+", action="extend")
+    parser.add_argument("--candidate-shard", metavar="NAME=PATH", action="append")
+    parser.add_argument("--tree-support", metavar="NAME=TREE:SUPPORT", action="append")
+    parser.add_argument("--selection-lock-json", type=Path)
+    parser.add_argument("--expected-selection-lock-digest")
     mode.add_argument("--compare-aulc-dirs", type=Path, nargs="+")
     parser.add_argument("--stage", choices=("full", "selection_only", "locked_confirmation"),
                         default="full")
@@ -798,7 +805,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     inputs = args.manifest_v2, args.official_xmls, args.selection_shard, args.confirmation_shard
     try:
-        if args.compare_aulc_dirs:
+        if args.registration_json:
+            report = _standalone_cli(args)
+        elif any((args.dual_dev_evidence_json, args.reference_shard, args.candidate_shard, args.tree_support,
+                  args.selection_lock_json, args.expected_selection_lock_digest, args.sealed_audit_sink)):
+            parser.error("standalone overlay arguments require --registration-json")
+        elif args.compare_aulc_dirs:
             if (any(inputs) or args.b0_emg_shard or args.confirmation_b0_emg_shard
                     or args.require_b0_emg or args.stage != "full"):
                 parser.error("screen inputs cannot be used with --compare-aulc-dirs")
@@ -817,14 +829,17 @@ def main(argv=None):
                 report = evaluate_screen(args.discover_dir, *inputs, require_b0_emg=args.require_b0_emg, **options)
     except _InconsistentOutcome as exc:
         report = exc.report
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
-        parser.error(str(exc))
+    except (OSError, EOFError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        if not args.registration_json:
+            parser.error(str(exc))
+        report = _invalid(exc)
     # Preserve the original compact, native-only full-screen CLI schema.
     # The Python report and all dual-reference and rejected screens include the audit.
     if not args.b0_emg_shard and report.get("status") == PromotionStatus.PASSED_ENGINEERING_SCREEN:
         report.pop("direct_pair_couplings", None)
     print(json.dumps(loop._json(report), sort_keys=True, allow_nan=False))
-    return int(report.get("status") in (PromotionStatus.REJECTED, _REJECTED_EMERGENCY_HARM))
+    return int(report.get("status") in (PromotionStatus.REJECTED, _REJECTED_EMERGENCY_HARM)
+               or str(report.get("status")).startswith("STOP_"))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1264 @@
+"""Standalone overlay evaluation with one frozen reference panel and isolated candidate arms."""
+from __future__ import annotations
+
+import ast
+from collections import Counter, defaultdict, deque
+from collections.abc import Mapping
+from copy import copy, deepcopy
+from dataclasses import asdict, replace
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from types import MappingProxyType
+
+from . import dev_criticality_v1, dev_manifest_v2
+from .canonical import canonical_digest
+from .certification import (
+    JOINT_95_CERT_ALLOCATION, REGIMES, DualReferenceEpisodeOutcome,
+    IncrementalOverlayCertificationVerdict, PairedEpisodeOutcome,
+    _verified_win, assignment_map_digest, certify_incremental_overlay_policy,
+)
+from .contact_adjudication import deserialize_harm_atoms, extract_harm_atoms
+from .contracts import _digest
+from .firewall import assert_no_forbidden_eval_path
+from .ipc_protocol import decode_msg, make_packet_digest
+from .tree_promotion import (
+    OVERLAY_PROTOCOL_V2_DIGEST, DevEpisodeOutcome, PromotionStatus, RetentionReport,
+    compute_overlay_retention_report, qualify_standalone_overlay,
+)
+
+# Independent acquisition identities from the Turn 8 review contract, controls.
+AUTHORITATIVE_ORIGINAL_COMMIT = "56640365092962653c94c3543c0d32d265651bee"
+PIN = AUTHORITATIVE_ORIGINAL_COMMIT
+AUTHORITATIVE_5664036_ENTRANTS = MappingProxyType({
+    "empty_v3_T1": MappingProxyType(dict(
+        tree_sha256="ad2924638c98ac4b4ef092151890b067e9fd5cf168dc0c9ffcfa947df0511fa8",
+        leaf_support_sha256="d17812bfb5d26f6a9baee77d27a4a8a8282d537d4c85788f378f00977d30e25f",
+        original_policy_seal="c1084733f6da97480ddf35e91a4d9098280a210a6de9cdbcc1129de8c3e4020b")),
+    "video_v3_cand0": MappingProxyType(dict(
+        tree_sha256="1a8dad20ef8c6a791d0da3969935970fa3615b3e1076d8759784789cd61bef51",
+        leaf_support_sha256="964749384615e1b7508a5b05e43fc7d25897fe8c0ab83510b9020bedb5529d95",
+        original_policy_seal="5d484c413888c1d8af2d14c3b2e0479383294eb01e1e199e9da92e0ebc076096")),
+    "empty_v3_cand1": MappingProxyType(dict(
+        tree_sha256="8c76a88a400f6b7d3e0d1b71326894ca1fdc9ad83cfb32ce10f0f7f54e7c0738",
+        leaf_support_sha256="e37a35d3ebbb23f4afdd42c0d939766a988bc13337a5aab6e47a9770c8192f65",
+        original_policy_seal="3669938f4c4e19c5378f31259cd18b7205fe4f02456f673702bc4a94af943fbb")),
+})
+AUTHORITATIVE_5664036_COMPARATORS = MappingProxyType({
+    "B0": "d970289122b67183340cfe458f45a395b2f90f5a9c6de42ae05ae56477c6d18a",
+    "B0_emg": "05af918e2f882390b48814d2d24efd85975b08bd36eaba765e4783ce35706d9f",
+    "B5": "dc3e428f0d17be21903316a20bf438b179eeb717af9551e334f6916791b4cee5",
+})
+FROZEN_CRITICALITY_EXCLUSIONS = frozenset((*range(16, 20), *range(52, 56), *range(72, 76)))
+ENTRANTS = ("empty_v3_T1", "video_v3_cand0", "empty_v3_cand1")
+COMPARATORS = ("B0", "B0_emg", "B5")
+TREE = "HEGEL_TREE"
+ARMS = frozenset((*COMPARATORS, TREE))
+STAGE_CELLS = dict(discover=192, dev_criticality=336, selection=64, unopened_confirmation=240,
+                   replication_sealed=192, certification=2400)
+PROJECT = Path(__file__).resolve().parents[2]
+
+
+def _scripts():
+    directory = str(PROJECT / "scripts/hegel_contingency")
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    import run_v4_online_hegel_loop as loop
+    return loop
+
+
+def read_document(value):
+    if isinstance(value, (str, Path)):
+        assert_no_forbidden_eval_path(value)
+        return decode_msg(Path(value).read_bytes())
+    return value
+
+
+_PACKAGE = Path("src/hegel_contingency")
+_RUNNER = "run_carla_dev12_matrix.py"
+_FIXTURE = "run_carla_8fixtures.py"
+_SCRIPTS = tuple(Path("scripts/hegel_contingency") / name for name in (_RUNNER, _FIXTURE))
+_EVALUATOR = frozenset({"cert_cohort_adapter.py", "certification.py", "receipts.py",
+                        "contact_adjudication.py", "tree_promotion.py", "overlay_screen.py", _RUNNER})
+
+
+def _project(repo_root):
+    root = Path(repo_root).resolve()
+    return root / "Hegel Machine" if (root / "Hegel Machine").is_dir() else root
+
+
+def _git(project, *args, data=None):
+    return subprocess.check_output(["git", *args], cwd=project, input=data)
+
+
+def _source_bytes(project, commit):
+    """Match policy_seal's package-relative keys and its two extra script keys."""
+    if commit is None:
+        files = {p.relative_to(project): p.read_bytes() for p in (project / _PACKAGE).rglob("*")
+                 if p.suffix in (".py", ".json") and p.is_file()}
+        files.update({p: (project / p).read_bytes() for p in _SCRIPTS})
+    else:
+        if not re.fullmatch(r"[0-9a-f]{7,40}|HEAD", commit):
+            raise ValueError("expected a git revision")
+        tree = _git(project, "ls-tree", "-rz", commit, "--", _PACKAGE, *_SCRIPTS)
+        blobs = []
+        for entry in tree.split(b"\0"):
+            if entry:
+                metadata, name = entry.split(b"\t", 1)
+                path = Path(name.decode())
+                if path.suffix in (".py", ".json"):
+                    blobs.append((path, metadata.split()[-1]))
+        stream = BytesIO(_git(project, "cat-file", "--batch", data=b"".join(k + b"\n" for _, k in blobs)))
+        files = {}
+        for path, blob in blobs:
+            key, kind, size = stream.readline().split()
+            files[path] = stream.read(int(size))
+            if key != blob or kind != b"blob" or stream.read(1) != b"\n":
+                raise ValueError("invalid pinned source object")
+    sources = {p.relative_to(_PACKAGE).as_posix(): data for p, data in files.items() if _PACKAGE in p.parents}
+    for path in _SCRIPTS:
+        sources[("scripts/" if path.name in sources else "") + path.name] = files[path]
+    return sources
+
+
+def _hashes(sources):
+    return {k: sha256(v).hexdigest() for k, v in sorted(sources.items())}
+
+
+def source_hashes_at(repo_root, commit):
+    return _hashes(_source_bytes(_project(repo_root), commit))
+
+
+def _runtime_digest(hashes):
+    # At the evaluated pin, lattice.py owns lane verification and contingency_arms.py
+    # owns emergency control. Include every other immutable package source too.
+    required = {"contingency_arms.py", "lattice.py", "tree_compile.py", "tree_schema.py",
+                "tree_telemetry.py", "tree_runtime.py", "guard.py", "tree_guard.py", "contracts.py",
+                "ipc_protocol.py", "collision_log.py", _FIXTURE}
+    if not required <= hashes.keys():
+        raise ValueError("incomplete runtime dependency evidence")
+    return make_packet_digest({k: v for k, v in hashes.items() if k not in _EVALUATOR})
+
+
+def compute_runtime_dependency_digest(repo_root):
+    return _runtime_digest(source_hashes_at(repo_root, None))
+
+
+def _execution_nodes(source):
+    """Protect existing implementation bodies, classes and rollout constants."""
+    offline = {"_couple", "_load_panels", "_paired_outcome", "aggregate_jsonl", "_v2_manifest",
+               "iter_jsonl", "_completed", "_discarded_retry_attempt",
+               "_stage_regimes", "_matrix_parser", "_run_cli", "main", "EpisodeCouplingOutcome"}
+    nodes = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            name = node.name
+            if name in offline:
+                continue
+            if name == "_collect_matrix":
+                # Manifest and seal preflight run before this exact boundary.
+                connect = ast.dump(ast.parse("carla, client, versions = _connect(args)").body[0])
+                start = next((i for i, stmt in enumerate(node.body) if ast.dump(stmt) == connect), None)
+                if start is None:
+                    raise ValueError("missing matrix rollout boundary")
+                node.body = node.body[start:]
+                # The sole permitted change after _connect is redacting the
+                # final safety label. Compare every other statement verbatim.
+                logged = ast.parse('if args.partition in SEALED_STAGES:\n'
+                                   '    print(name, row["status"], flush=True)\n'
+                                   'else:\n'
+                                   '    print(name, row["status"], "safe=%s%s" % (row["safe"], suffix), flush=True)').body[0]
+                for block in ast.walk(node):
+                    if (isinstance(block, ast.Try) and block.finalbody
+                            and ast.dump(block.finalbody[-1]) == ast.dump(logged)):
+                        block.finalbody[-1] = logged.orelse[0]
+        elif isinstance(node, ast.Assign):
+            name = ast.dump(node.targets[0])
+        else:
+            continue
+        if name in nodes:
+            raise ValueError("duplicate matrix execution definition")
+        nodes[name] = ast.dump(node)
+    return nodes
+
+
+def execution_equivalence(repo_root, old_commit=PIN):
+    """Verify the evaluated pin against HEAD and all local policy_seal inputs."""
+    if old_commit != PIN:
+        raise ValueError("expected the registered evaluated commit")
+    project = _project(repo_root)
+    head = _git(project, "rev-parse", "HEAD").decode().strip()
+    before = _source_bytes(project, old_commit)
+    current = _source_bytes(project, None)
+    old, new = _hashes(before), _hashes(current)
+    runtime = _runtime_digest(old)
+    # CommandReceipt and TickReceipt share a module with the evaluator-only
+    # coupling outcome, so compare those execution definitions independently.
+    protected = {k: _execution_nodes(before[k]) for k in (_RUNNER, "receipts.py")}
+    for sources in (_source_bytes(project, head), current):
+        if _runtime_digest(_hashes(sources)) != runtime:
+            raise ValueError("runtime dependency drift since evaluated pin")
+        for filename, definitions in protected.items():
+            actual = _execution_nodes(sources[filename])
+            for key, code in definitions.items():
+                if actual.get(key) != code:
+                    raise ValueError(f"execution drift in {filename} {key}")
+    changed = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+    return dict(old_commit=old_commit, new_commit=head, changed_source_files=changed,
+                runtime_dependency_digest=runtime, old_sources=old, new_sources=new)
+
+
+def _normalize_draft(data):
+    """Translate the review layout only once the final protocol is pinned."""
+    controls, gates = data["controls"], data["common_gates"]
+    prospective, selection = data["prospective_certification"], data["selection"]
+    locked = data["before_selection"]
+    if (controls["support_refit"] is not False or controls["learned_runtime_residual"] is not False
+            or controls["guard"] != "CALIBRATED_GUARD" or controls["canonical_B5"] != "v2+legacy"
+            or prospective["harm_limit_each"] != .05 or prospective["separate_exposure"]["cap"] != .25
+            or prospective["separate_exposure"]["coupling_guaranteed_by_design"] is not False
+            or prospective["min_net_credited_E_of_480"] != 120 or prospective["observed_harm_allowed"] != 0
+            or prospective["initial_primary"] != 120 or prospective["ordered_reserves"] != 11
+            or selection["automatic_stage3"] is not False or selection["B5_threshold_enabled"] is not False
+            or selection["B5_required"] is not True or selection["winner_count_if_passed"] != 1
+            or gates["legal_N_R_fraction"] != 1 or gates["incremental_harm_atoms"] != 0
+            or gates["extra_native_harm_atoms"] != 0 or controls["timing"] != "exogenous"):
+        raise ValueError("altered review thresholds")
+    fields = dict(entrants=controls["three_frozen_entrants"],
+                  comparator_seals=controls["original_comparator_seals"], preset=prospective["preset"],
+                  harm_confidence=prospective["confidence_harm_each"],
+                  efficacy_confidence=prospective["confidence_efficacy"],
+                  exposure_confidence=prospective["separate_exposure"]["confidence"],
+                  eps_n=gates["c_n_max"], eps_r=gates["c_r_max"],
+                  protocol_digest=locked["final_protocol_sha256"])
+    if any(data.get(key, value) != value for key, value in fields.items()):
+        raise ValueError("conflicting review registration fields")
+    data.update(fields)
+
+
+_RECEIPT_DIGESTS = (
+    "final_protocol_sha256", "freeze_and_test_receipts_digest",
+    "launcher_environment_and_observation_schema_digest", "runtime_equivalence_and_DEV_readjudication_digest",
+    "synthetic_end_to_end_CLI_and_release_test_digest",
+    "predeclared_stage3_confirmation_and_replication_stop_rules_digest",
+)
+_ACQUISITION = "new_seals_and_six_old_to_new_mappings_or_unchanged_acquisition_pin"
+
+
+def _check_receipts(data):
+    if data["status"] != "LOCKED_FOR_SELECTION":
+        raise ValueError("registration is not locked for Selection")
+    receipts = data["before_selection"]
+    for key in _RECEIPT_DIGESTS:
+        _digest(receipts[key])
+    pins = receipts["stage_specific_manifest_digests"]
+    acquisition = receipts[_ACQUISITION]
+    if (not re.fullmatch("[0-9a-f]{40}", receipts["wiring_commit"]) or receipts["wiring_commit"] == "0"*40
+            or receipts["final_protocol_sha256"] != OVERLAY_PROTOCOL_V2_DIGEST
+            or not isinstance(pins, dict) or "selection" not in pins
+            or data.get("stage_specific_manifest_digests", pins) != pins):
+        raise ValueError("incomplete or conflicting before_selection receipts")
+    for digest in pins.values():
+        _digest(digest)
+    if "seal_migration" in data:
+        _digest(acquisition)
+        if acquisition != canonical_digest(data["seal_migration"]):
+            raise ValueError("acquisition receipt differs from the seal migration")
+        unchanged = None
+    else:
+        if acquisition != AUTHORITATIVE_ORIGINAL_COMMIT:
+            raise ValueError("missing original acquisition pin")
+        unchanged = acquisition
+    if any(source.get("unchanged_acquisition_pin", unchanged) != unchanged for source in (data, receipts)):
+        raise ValueError("expected either the unchanged acquisition pin or a seal migration")
+
+
+def validate_overlay_registration(registration, *, allow_synthetic_identities=False):
+    """Bind both original and active identities before inspecting any outcomes."""
+
+    registration = read_document(registration)
+    if not isinstance(registration, dict):
+        raise ValueError("expected an overlay registration object")
+    data = deepcopy(registration)
+    try:
+        _check_receipts(data)
+        if data["schema"] == "turn8-review-contract-draft/1":
+            _normalize_draft(data)
+        elif data["schema"] != "turn8-overlay-registration/1":
+            raise ValueError("invalid overlay registration schema")
+        required = dict(preset="joint_95", harm_confidence=.995, efficacy_confidence=.975,
+                        exposure_confidence=.95, eps_n=.05, eps_r=.05, protocol_digest=OVERLAY_PROTOCOL_V2_DIGEST)
+        if (any(data.get(k) != v for k, v in required.items())
+                or data.get("automatic_stage3", False) is not False
+                or data.get("cert_allocation", "joint_95") != "joint_95"
+                or data.get("harm_limit_each", .05) != .05
+                or data.get("min_b5_retention", .70) != .70 or data.get("max_exposure_harm", .25) != .25
+                or data.get("retention_contract", "option_b") != "option_b"):
+            raise ValueError("altered overlay protocol, confidence allocation or threshold")
+        entrants, comparators = data["entrants"], data["comparator_seals"]
+        if set(entrants) != set(ENTRANTS) or set(comparators) != set(COMPARATORS):
+            raise ValueError("expected three frozen entrants and all three comparator seals")
+        if allow_synthetic_identities is not True and (
+                comparators != AUTHORITATIVE_5664036_COMPARATORS or any(
+                    entrants[name][k] != v for name, identity in AUTHORITATIVE_5664036_ENTRANTS.items()
+                    for k, v in identity.items())):
+            raise ValueError("unregistered original policy identity at 566403650")
+        original = dict(comparators)
+        for name, policy in entrants.items():
+            _digest(policy["tree_sha256"])
+            _digest(policy["leaf_support_sha256"])
+            original[name] = policy["original_policy_seal"]
+        for digest in original.values():
+            _digest(digest)
+        if len(set(original.values())) != 6:
+            raise ValueError("expected six distinct original policy seals")
+        active = original.copy()
+        if "seal_migration" in data:
+            table = data["seal_migration"]
+            if set(table) != set(original):
+                raise ValueError("seal migration must cover all six policies")
+            proof = execution_equivalence(PROJECT)
+            if proof["runtime_dependency_digest"] != compute_runtime_dependency_digest(PROJECT):
+                raise ValueError("runtime dependency mismatch")
+            schema = proof["new_sources"]["ipc_protocol.py"]
+            for name, row in table.items():
+                if (row["new_commit"] != data["before_selection"]["wiring_commit"]
+                        or row["observation_schema_digest"] != schema
+                        or row["old_policy_seal"] != original[name] or row["new_policy_seal"] == original[name] or any(
+                        row[key] != proof[key] for key in _PROOF_FIELDS)):
+                    raise ValueError("inconsistent seal migration or runtime proof")
+                _digest(row["new_policy_seal"])
+                active[name] = row["new_policy_seal"]
+                reset, settings = row["worker_reset"], row["settings"]
+                _digest(reset["settings_digest"])
+                if (not reset["config"] or not settings
+                        or row.get("settings_digest", reset["settings_digest"]) != reset["settings_digest"]):
+                    raise ValueError("incomplete worker reset or settings")
+                arm = name if name in COMPARATORS else TREE
+                for side in ("old", "new"):
+                    manifest = dict(code_commit=proof[side + "_commit"], sources=proof[side + "_sources"],
+                                    settings=settings)
+                    computed = _scripts().matrix._recorded_seal(arm, reset, manifest)
+                    if computed.digest() != row[side + "_policy_seal"]:
+                        raise ValueError("migration disagrees with worker reset")
+                if name in entrants and any(settings[k] != entrants[name][k] or row.get(k, settings[k]) != settings[k]
+                                            for k in ("tree_sha256", "leaf_support_sha256")):
+                    raise ValueError("migration changes the frozen tree or support")
+        if (len(set(active.values())) != 6 or data.get("active_seals", active) != active
+                or any(p.get("active_policy_seal", active[n]) != active[n] for n, p in entrants.items())):
+            raise ValueError("inconsistent active policy seals")
+        data["active_seals"] = active
+        return data
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("incomplete overlay registration") from exc
+
+
+_PROOF_FIELDS = ("old_commit", "new_commit", "changed_source_files", "runtime_dependency_digest")
+
+
+def migrate_policy_seals(archived, proof):
+    """Replay both seal computations against the same recorded worker reset."""
+
+    matrix = _scripts().matrix
+    if set(archived) != set(COMPARATORS + ENTRANTS):
+        raise ValueError("missing archived policy")
+    table = {}
+    for name, (run, manifest) in archived.items():
+        if (manifest["code_commit"] != proof["old_commit"] or manifest["sources"] != proof["old_sources"]):
+            raise ValueError("archived policy did not use the evaluated source pin")
+        arm = name if name in COMPARATORS else "HEGEL_TREE"
+        original = matrix._recorded_seal(arm, run, manifest).digest()
+        migrated = dict(manifest, code_commit=proof["new_commit"], sources=proof["new_sources"])
+        active = matrix._recorded_seal(arm, run, migrated).digest()
+        settings = manifest["settings"]
+        table[name] = dict(
+            {key: proof[key] for key in _PROOF_FIELDS},
+            old_policy_seal=original, new_policy_seal=active,
+            tree_sha256=settings.get("tree_sha256"), tree_file_sha256=settings.get("tree_file_sha256"),
+            leaf_support_sha256=settings.get("leaf_support_sha256"), prior_sha256=settings.get("prior_sha256"),
+            settings_digest=run.get("settings_digest"), settings=settings, worker_reset=run,
+            observation_schema_digest=proof["new_sources"]["ipc_protocol.py"],
+            carla_versions=run.get("versions"))
+    return table
+
+
+def verify_support(entry, paths):
+    """Compile the actual tree and load calibrated guards for every actuating leaf."""
+    from . import tree_guard, tree_schema
+    from .tree_compile import compile_tree
+
+    if not paths or len(paths) != 2:
+        raise ValueError("missing tree or leaf support")
+    tree_path, support_path = map(Path, paths)
+    for path in (tree_path, support_path):
+        assert_no_forbidden_eval_path(path)
+    raw, support_bytes = tree_path.read_bytes(), support_path.read_bytes()
+    tree, support = tree_schema.parse(raw), decode_msg(support_bytes)
+    compiled = compile_tree(tree, library_version="v3", upgrade_v2=True)
+    if (compiled.tree_sha256 != entry["tree_sha256"]
+            or sha256(support_bytes).hexdigest() != entry["leaf_support_sha256"]):
+        raise ValueError("tree or support digest mismatch")
+    guards = tree_guard.load_leaf_guards(compiled, support)
+    for row in compiled.bytecode:
+        if row[0] == "L" and any(row[2][:3]):
+            leaf = support["leaves"].get(row[1], {})
+            if leaf.get("status") != "ACTIVE_ELIGIBLE" or not guards or row[1] not in guards:
+                raise ValueError("unsupported active leaf")
+    return dict(tree_sha256=compiled.tree_sha256, tree_file_sha256=sha256(raw).hexdigest(),
+                support_digest=entry["leaf_support_sha256"], leaf_support_digest=canonical_digest(support),
+                compiled_bytecode_digest=compiled.compiled_bytecode_digest, authority_mode="CALIBRATED_GUARD")
+
+
+def _paths(value):
+    if isinstance(value, Mapping):
+        if set(value) != set(COMPARATORS):
+            raise ValueError("expected all comparator shards")
+        return [path for name in COMPARATORS for path in _paths(value[name])]
+    return [value] if isinstance(value, (str, Path)) else list(value)
+
+
+def _check_stage_line(line, stage):
+    # Check stamps before decoding trajectories from a mixed holdout file.
+    if r"\u" in line:
+        line = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), line)
+    if set(re.findall(r'"partition"\s*:\s*"([^"]*)"', line)) != {stage}:
+        raise ValueError("mixed or missing partition stamp")
+
+
+_DIRECT_PAIRS = {
+    "native_to_emergency": ("B0", "B0_emg"),
+    "native_to_candidate": ("B0", TREE),
+    "emergency_to_candidate": ("B0_emg", TREE),
+    "native_to_b5": ("B0", "B5"),
+    "parent_to_candidate": ("parent", TREE),
+}
+
+
+def _direct_pairs(panels, expected, arms):
+    """Count missing edges even when an entire manifest cell is absent."""
+    matrix = _scripts().matrix
+    pairs = {}
+    for name, (left, right) in _DIRECT_PAIRS.items():
+        if left not in arms or right not in arms:
+            continue
+        receipts = pairs[name] = {}
+        for key in sorted(expected):
+            panel = panels.get(key, {})
+            a, b = panel.get(left), panel.get(right)
+            receipts["/".join(key)] = (matrix._couple(a, b.copy())
+                                         if a and b and a.get("trace") and b.get("trace") else None)
+    return pairs
+
+
+def _pair_report(partitions):
+    summaries = {}
+    missing = uncoupled = 0
+    for partition, pairs in partitions.items():
+        summary = summaries[partition] = {}
+        for name, receipts in pairs.items():
+            absent = sorted(k for k, result in receipts.items() if result is None)
+            failures = {k: asdict(r) for k, r in receipts.items()
+                        if r is not None and not r.coupled_through_divergence}
+            missing += len(absent)
+            uncoupled += len(failures)
+            summary[name] = dict(expected=len(receipts), coupled=len(receipts) - len(absent) - len(failures),
+                                 diverged=sum(r.diverged for r in receipts.values() if r is not None),
+                                 missing=absent, uncoupled=failures)
+    return dict(missing_pairs=missing, uncoupled_pairs=uncoupled, direct_pair_couplings=summaries)
+
+
+def _overlay_report(panels, candidates, pairs, *, support_ok=True, panel_complete=True, retention_contract=None):
+    """Score the standalone route separately, using actual safety and native burden."""
+    burden = {e.episode_id: e.burden for e in candidates}
+
+    def outcomes(arm):
+        for key, panel in sorted(panels.items()):
+            row = panel[arm]
+            episode = "/".join(key)
+            yield DevEpisodeOutcome(
+                episode, row["family_uid"], key[1], row["safe"],
+                contact_profile=row.get("contact_profile"), legal=row.get("legal"),
+                rescue_eligible=row.get("rescue_eligible"), burden=burden[episode] if arm == TREE else 0.)
+
+    verdict = qualify_standalone_overlay(
+        outcomes("B0"), outcomes("B0_emg"), outcomes(TREE),
+        b5_outcomes=outcomes("B5") if "native_to_b5" in pairs else None, pair_couplings=pairs,
+        support_ok=support_ok, panel_complete=panel_complete, retention_contract=retention_contract)
+    return verdict.to_dict()
+
+
+class OverlayPanel:
+    """A fixed design shared by all isolated loads, including their stack checks."""
+
+    def __init__(self, partition, manifest, *, registration=None, archived=None, excluded_root_ids=(),
+                 attempt_audit=None):
+        matrix = _scripts().matrix
+        self.stage = partition
+        self.manifest = manifest
+        self.registration = registration
+        if registration:
+            check_stage_pin(registration, partition, manifest["sha256"])
+        self.archived = archived
+        self.stack = None
+        rows = matrix._partition_roots(manifest, partition)
+        excluded = tuple(excluded_root_ids)
+        if partition == "dev_criticality":
+            if (manifest["n_dev"] != 24 or len(rows) != 96 or len({r["family_uid"] for r in rows}) != 24
+                    or len(excluded) != 12 or any(type(i) is not int for i in excluded)
+                    or set(excluded) != FROZEN_CRITICALITY_EXCLUSIONS):
+                raise ValueError("expected the original 24-family Criticality design and frozen exclusions")
+        elif excluded:
+            raise ValueError("root exclusions are restricted to DEV Criticality")
+        self.roots = {str(r["root_id"]): r for r in rows if r["root_id"] not in excluded}
+        families = defaultdict(set)
+        for row in self.roots.values():
+            families[row["family_uid"]].add(row["mechanism"])
+        regimes = matrix.ALLOWED_REGIMES[partition]
+        self.expected = {(uid, regime, "exogenous") for uid in self.roots for regime in regimes}
+        if (len(self.expected) != STAGE_CELLS[partition] or len(self.roots) != 4 * len(families)
+                or any(v != set(matrix.MECHANISMS) for v in families.values())):
+            raise ValueError(f"wrong {partition} family or mechanism coverage")
+        self.references = {}
+        self.reference_trajectory_digests = {}
+        self.family_count = len(families)
+        self.attempts = [] if attempt_audit is None else attempt_audit
+
+    def load(self, paths, arms, *, candidate=None, support=None, raw_harms=None):
+        loop = _scripts()
+        matrix = loop.matrix
+        hashes = defaultdict(dict)
+        stage = self.stage
+        migrated = (self.registration or {}).get("seal_migration")
+        pinned_sources = source_hashes_at(PROJECT, PIN) if migrated else None
+
+        def rows(path):
+            yield from matrix.iter_jsonl(path, check_line=lambda line: _check_stage_line(line, stage))
+
+        def verify(row):
+            key = str(row["root_id"]), row["regime"], row["timing"]
+            arm, run = row["arm"], row["run"]
+            root = self.roots.get(key[0])
+            if (key not in self.expected or arm not in arms or row["root"] != root
+                    or row["root_id"] != root["root_id"] or row["mechanism"] != root["mechanism"]
+                    or "regimes" in row or any(x.get("partition", stage) != stage for x in (row, run))
+                    or run["source_manifest_digest"] != self.manifest["sha256"]):
+                raise ValueError(f"episode outside {stage} assignment")
+            if row["status"] == "FAIL":
+                return  # The loader retains every prior attempt and rejects unresolved cells.
+            metrics, seal = row["metrics"], row["seal"]
+            if (not seal["sources"] or run["seed"] != matrix.fixtures.SEED + root["root_id"]
+                    or run["prehistory_s"] != root["prehistory_s"]
+                    or run["follower_cohort"] not in matrix.FOLLOWER_COHORTS
+                    or any(run["versions"][k].split("-")[0] != "0.9.15" for k in ("client", "server"))):
+                raise ValueError("unbound overlay execution stack")
+            stack = seal["sources"], seal["code_commit"], run["versions"], run["follower_cohort"]
+            if self.stack is None:
+                self.stack = stack
+            if self.stack != stack:
+                raise ValueError("mixed execution stacks across policies")
+            loop._verify_trajectory(root, run, metrics, stage)
+            if (metrics["script_executed"] is not True or metrics["follower_tracking_ok"] is not True
+                    or not matrix._follower_tracking_ok(key[1], run["timeline"], metrics)
+                    or row["safe"] != matrix._adjudicate(run, metrics, seal["settings"])):
+                raise ValueError("unverified overlay outcome")
+            if arm == TREE:
+                config = run["config"]
+                if (not support or any(run.get(k) != v for k, v in support.items())
+                        or config.get("library_version") != "v3" or config.get("allow_learned_residual")
+                        or config.get("discover_prior_probe")):
+                    raise ValueError("unbound tree, support or authority")
+            name = candidate if arm == TREE else arm
+            if migrated and not hashes[arm]:
+                old = dict(seal, code_commit=PIN, sources=pinned_sources)
+                if matrix._recorded_seal(arm, run, old).digest() != migrated[name]["old_policy_seal"]:
+                    raise ValueError("active worker settings differ from original policy")
+            if self.archived is not None:
+                meta = {k: run[k] for k in (*matrix._TREE_AUTHORITY_FIELDS, "prior_sha256", "support_digest",
+                                              "tree_sha256", "tree_file_sha256", "config", "versions") if k in run}
+                previous = self.archived.setdefault(name, (meta, seal))
+                if previous[1] != seal or previous[0].get("settings_digest") != meta.get("settings_digest"):
+                    raise ValueError("different archived policy across DEV panels")
+            # Each validated trace digest already binds packet, command and controller memory.
+            hashes[arm]["/".join(key)] = make_packet_digest([
+                [(d.get("frame"), d.get("applied_frame"), d["receipt"]["trace_digest"]) for d in run["decisions"]],
+                run["timeline"].get("observation_start_frame"), run["actors"], run["collisions"],
+                run.get("scene_contacts", []), metrics, row["safe"]])
+
+        first_attempt = len(self.attempts)
+        try:
+            panels, seals, parity, failures = matrix._load_panels(
+                _paths(paths), on_row=verify, iter_rows=rows, retain_traces=True, normalize_contacts=True,
+                allow_certification=stage == "certification", allow_sealed_replication=stage == "replication_sealed",
+                attempt_audit=self.attempts, raw_harms=raw_harms, engineering_screen=True, require_decision_frames=True)
+        finally:
+            for attempt in self.attempts[first_attempt:]:
+                attempt["policy_name"] = candidate if attempt["arm"] == TREE else attempt["arm"]
+                attempt["partition"] = stage
+        if (failures or set(panels) != self.expected or set(seals) != set(arms)
+                or any(set(p) != set(arms) for p in panels.values())):
+            raise ValueError(f"incomplete {stage} panel")
+        if self.registration or self.archived is not None:
+            for arm, seal in seals.items():
+                name = candidate if arm == TREE else arm
+                if self.registration:
+                    expected = self.registration["active_seals"][name]
+                elif arm == TREE:
+                    expected = AUTHORITATIVE_5664036_ENTRANTS[name]["original_policy_seal"]
+                else:
+                    expected = AUTHORITATIVE_5664036_COMPARATORS[name]
+                if seal.digest() != expected:
+                    raise ValueError(f"wrong {name} policy seal")
+        self.reference_trajectory_digests.update(
+            {arm: canonical_digest(hashes[arm]) for arm in COMPARATORS if arm in arms})
+        return panels, seals, parity
+
+
+    def evaluate(self, panels, *, support_ok):
+        loop = _scripts()
+        matrix = loop.matrix
+        pairs = _direct_pairs(panels, self.expected, ARMS)
+        counts = _pair_report({self.stage: pairs})
+        complete = (set(panels) == self.expected and all(p.keys() == ARMS for p in panels.values())
+                    and len(pairs) == 4 and not counts["missing_pairs"])
+        if not complete or counts["uncoupled_pairs"]:
+            raise ValueError(f"incomplete or uncoupled {self.stage} panel: "
+                             f"{counts['missing_pairs']} missing, {counts['uncoupled_pairs']} uncoupled")
+        candidates, vectors, timelines = [], {}, {}
+        for key, panel in sorted(panels.items()):
+            uid, regime, _ = key
+            episode = "/".join(key)
+            timelines[episode] = {arm: row["normalized_contacts"] for arm, row in panel.items()}
+            base, trial = panel["B0"], panel[TREE]
+            burden = 0.
+            if regime in ("N", "R"):
+                speed = matrix._root_physics(self.roots[uid])["ego_speed_mps"]
+                motion = base["motion"], trial["motion"]
+                burden = matrix.telemetry.compute_legacy_profile_burden(*motion, v_ref=speed)
+                vectors[episode] = matrix.telemetry.compute_full_horizon_burden(*motion, v_ref=speed)
+            candidates.append(DevEpisodeOutcome(episode, trial["family_uid"], regime, trial["safe"],
+                                                 burden=burden, legal=trial["legal"]))
+        legacy, full = loop._burden_summary(candidates, vectors)
+        binding = self.stage in ("unopened_confirmation", "certification")
+        report = _overlay_report(panels, candidates, pairs, support_ok=support_ok,
+                                        panel_complete=complete, retention_contract="option_b" if binding
+                                        else "descriptive")
+        if (report["uncoupled_pairs"] or report["missing_pairs"] or "missing_contact_clock" in report["failed_gates"]
+                or report["retention_report"] is None):
+            raise ValueError("invalid overlay comparison evidence")
+        report.update(support_ok=support_ok, panel_complete=complete, cells_per_arm=len(panels),
+                      root_count=len(self.roots), family_count=self.family_count,
+                      direct_edge_count=sum(map(len, pairs.values())), manifest_sha256=self.manifest["sha256"],
+                      direct_pair_couplings=counts["direct_pair_couplings"],
+                      reference_trajectory_digests=dict(self.reference_trajectory_digests),
+                      normalized_contact_timelines=timelines, full_horizon_burden=full,
+                      burden_report=dict(c_n=legacy["N"], c_r=legacy["R"]),
+                      legality_ok=all(e.legal is True for e in candidates if e.regime in ("N", "R")))
+        return report, pairs
+
+    def compare(self, reference_shards, candidates, supports, *, executor=None):
+        if executor is None:
+            self.references, _, _ = self.load(reference_shards, COMPARATORS)
+            trials = ((name, self.load(paths, {TREE}, candidate=name, support=supports[name]))
+                      for name, paths in candidates.items())
+        else:
+            trials = self._parallel_dev_loads(executor, reference_shards, candidates, supports)
+        reports = {}
+        for name, (loaded, seals, _) in trials:
+            support = supports[name]
+            panels = {key: {**refs, **loaded[key]} for key, refs in self.references.items()}
+            report, _ = self.evaluate(panels, support_ok=bool(support))
+            report.update(tree_sha256=support["tree_sha256"], leaf_support_sha256=support["support_digest"],
+                          active_policy_seal=seals[TREE].digest())
+            reports[name] = report
+        return reports
+
+    def _parallel_dev_loads(self, executor, reference_shards, candidates, supports):
+        """One job per independent policy. Never send a loaded reference panel to a worker."""
+        if self.stage not in ("dev_criticality", "discover") or self.archived is None:
+            raise ValueError("parallel loads require archived DEV panels")
+        refs = _paths(reference_shards)
+        # HPC archives use one named file per reference. Keep combined or
+        # striped inputs together so all attempts for an arm share one reader.
+        labels = [Path(path).name.removesuffix(".gz").removesuffix(".jsonl") for path in refs]
+        if len(labels) == len(COMPARATORS) and set(labels) == set(COMPARATORS):
+            groups = [(None, [path], (arm,), None) for arm, path in zip(labels, refs)]
+        else:
+            groups = [(None, refs, COMPARATORS, None)]
+        groups.extend((name, paths, (TREE,), supports[name]) for name, paths in candidates.items())
+        # Snapshot the design before consuming any results. The previous DEV
+        # stage's worker resets remain bound in every independent reader.
+        design = copy(self)
+        design.attempts, design.archived = [], self.archived.copy()
+        design.references, design.reference_trajectory_digests = {}, {}
+        jobs = deque(executor.submit(_load_dev_group, design, *group) for group in groups)
+        # Always reconcile stacks, attempts and references in input order.
+        for name, _, arms, _ in groups:
+            result, stack, archived, hashes, attempts, error = jobs.popleft().result()
+            self.attempts.extend(attempts)
+            if error is not None:
+                raise ValueError(error)
+            if self.stack is None:
+                self.stack = stack
+            if self.stack != stack:
+                raise ValueError("mixed execution stacks across policies")
+            for arm in arms:
+                policy = name or arm
+                self.archived[policy] = archived[policy]
+            if name is None:
+                self.reference_trajectory_digests.update(hashes)
+                for key, panel in result[0].items():
+                    self.references.setdefault(key, {}).update(panel)
+            else:
+                yield name, result
+
+
+def _load_dev_group(panel, name, paths, arms, support):
+    try:
+        result = panel.load(paths, arms, candidate=name, support=support)
+    except _INVALID_INPUT as exc:
+        return None, None, None, None, panel.attempts, str(exc)
+    return result, panel.stack, panel.archived, panel.reference_trajectory_digests, panel.attempts, None
+
+
+def readjudicate_panel(partition, manifest, reference_shards, candidate_shards_by_name,
+                       tree_and_support_paths, archived, *, excluded_root_ids=(), attempt_audit=None, executor=None):
+    if partition not in ("dev_criticality", "discover") or set(candidate_shards_by_name) != set(ENTRANTS):
+        raise ValueError("expected three frozen DEV overlays")
+    design = dev_criticality_v1 if partition == "dev_criticality" else dev_manifest_v2
+    panel = OverlayPanel(partition, design._verify(read_document(manifest)), archived=archived,
+                         excluded_root_ids=excluded_root_ids, attempt_audit=attempt_audit)
+    supports = {name: verify_support(AUTHORITATIVE_5664036_ENTRANTS[name], tree_and_support_paths[name])
+                for name in ENTRANTS}
+    reports = panel.compare(reference_shards, candidate_shards_by_name, supports, executor=executor)
+    families = sorted({r["family_uid"] for r in panel.roots.values()})
+    for report in reports.values():
+        report.update(original_policy_seal=report["active_policy_seal"],
+                      manifest_sha256=panel.manifest["sha256"], family_uids=families)
+        if partition == "dev_criticality" and "excluded_manifest_sha256" in panel.manifest:
+            report["excluded_manifest_sha256"] = panel.manifest["excluded_manifest_sha256"]
+    return reports
+
+
+def _bounded(value, low, high):
+    return type(value) in (int, float) and low <= value <= high
+
+
+def _qualification_failures(row):
+    """Reconstruct the common screen gates from explicit evidence."""
+    if (any(type(row[k]) is not bool for k in ("support_ok", "panel_complete", "legality_ok"))
+            or any(type(row[k]) is not int or row[k] < 0 for k in ("missing_pairs", "uncoupled_pairs"))
+            or any(type(row[k]) is not list for k in ("incremental_harm_atoms", "extra_native_harm_atoms",
+                                                       "failed_gates"))
+            or not _bounded(row["delta_e_vs_emg"], -1, 1)
+            or any(not _bounded(row[k], 0, sys.float_info.max) for k in ("c_n", "c_r"))):
+        raise ValueError("invalid qualification evidence")
+    return [name for name, bad in (
+        ("incremental_harm", row["incremental_harm_atoms"]),
+        ("extra_native_harm_atoms", row["extra_native_harm_atoms"]),
+        ("c_n", row["c_n"] > .05), ("c_r", row["c_r"] > .05), ("legality", not row["legality_ok"]),
+        ("uncoupled_pairs", row["uncoupled_pairs"]), ("missing_pairs", row["missing_pairs"]),
+        ("incomplete_panel", not row["panel_complete"]), ("support_ok", not row["support_ok"]),
+        ("delta_e_vs_emg", row["delta_e_vs_emg"] <= 0),
+    ) if bad]
+
+
+def _check_coverage(row, stage):
+    cells = STAGE_CELLS[stage]
+    roots = cells // len(_scripts().matrix.ALLOWED_REGIMES[stage])
+    counts = dict(cells_per_arm=cells, direct_edge_count=cells * 4, root_count=roots, family_count=roots // 4)
+    if (row["protocol_digest"] != OVERLAY_PROTOCOL_V2_DIGEST
+            or any(type(row[k]) is not int or row[k] != v for k, v in counts.items())):
+        raise ValueError(f"invalid {stage} protocol or coverage")
+    # Compact DEV summaries may omit the edge ledger. Confirmation may not.
+    ledgers = [row[k] for k in ("direct_pair_couplings", "pair_audit") if k in row]
+    if stage == "unopened_confirmation" and "direct_pair_couplings" not in row:
+        raise ValueError("missing Confirmation direct edges")
+    for ledger in ledgers:
+        edges = ledger.get(stage, ledger)
+        if (set(edges) != set(_DIRECT_PAIRS) - {"parent_to_candidate"} or any(
+                any(type(r[k]) is not int or r[k] != cells for k in ("expected", "coupled"))
+                or type(r["diverged"]) is not int or not 0 <= r["diverged"] <= cells
+                or r["missing"] != [] or r["uncoupled"] != {}
+                for r in edges.values())):
+            raise ValueError(f"incomplete {stage} direct edges")
+        if stage == "unopened_confirmation":
+            gains = max(0, row["net_verified_E"]) + max(0, row["net_verified_ER"])
+            if edges["emergency_to_candidate"]["diverged"] < gains:
+                raise ValueError("Confirmation gains exceed emergency-to-candidate divergences")
+            retention = row["retention_report"]
+            if (edges["native_to_b5"]["diverged"] < retention["pooled_denominator"]
+                    or edges["native_to_candidate"]["diverged"] < retention["pooled_numerator"]):
+                raise ValueError("Confirmation rescues exceed native direct-edge divergences")
+
+
+def _check_effects(row):
+    for regime in ("E", "ER"):
+        net, delta = row["net_verified_" + regime], row["delta_" + regime.lower() + "_vs_emg"]
+        if (type(net) is not int or abs(net) > row["root_count"] or not _bounded(delta, -1, 1)
+                or abs(delta - net / row["root_count"]) > 1e-9):
+            raise ValueError("inconsistent verified gains and effect estimates")
+    if row["net_verified_E"] <= 0:
+        raise ValueError("nonpositive verified E gain")
+
+
+def _family_set(values, count):
+    if (not isinstance(values, list) or len(values) != count
+            or any(not isinstance(uid, str) or not uid.strip() for uid in values) or len(set(values)) != count):
+        raise ValueError("incomplete or duplicate panel family identities")
+    return set(values)
+
+
+def manifest_families(manifest, partition):
+    return {r["family_uid"] for r in manifest["scenarios"] if r["partition"] == partition}
+
+
+def check_dev_exclusion(stage, design, families, held_out, discover_digest):
+    # Older W17 summaries omit the exclusion witness. When present it is the
+    # digest of the whole dev-roots/2 design, including both sealed partitions.
+    if stage == "dev_criticality" and design.get("excluded_manifest_sha256", discover_digest) != discover_digest:
+        raise ValueError("Criticality exclusion differs from the Discover manifest")
+    if not families.isdisjoint(held_out):
+        raise ValueError(f"{stage} overlaps Selection or Confirmation families")
+
+
+def validate_dual_dev_evidence(dual_dev_evidence, registration, *, selection_manifest=None, official_xmls=None):
+    """Check the pinned W17 replay before any sealed collection or Selection scoring."""
+    reg = registration
+    evidence = read_document(dual_dev_evidence)
+    if (not isinstance(evidence, Mapping) or evidence.get("status") != "READJUDICATED_DEV_PASS"
+            or canonical_digest(evidence) != reg["before_selection"]["runtime_equivalence_and_DEV_readjudication_digest"]):
+        raise ValueError("unverified DEV replay receipt or status")
+    pins = reg["before_selection"]["stage_specific_manifest_digests"]
+    manifest = None
+    if selection_manifest is not None:
+        manifest = dev_manifest_v2._verify(read_document(selection_manifest), official_xmls=official_xmls)
+        check_stage_pin(reg, "selection", manifest["sha256"])
+        selected = manifest_families(manifest, "selection")
+        confirmation = manifest_families(manifest, "unopened_confirmation")
+        discovered = manifest_families(manifest, "discover")
+    else:
+        # Replication and certification use other designs. Their independent
+        # Selection lock pins the same v2 digest and the entire W17 receipt.
+        selected = _family_set(evidence.get("selection_family_uids"), 4)
+        confirmation = set()
+        discovered = None
+    if "selection_family_uids" in evidence and _family_set(evidence["selection_family_uids"], 4) != selected:
+        raise ValueError("inconsistent W17 Selection families")
+    if "confirmation_family_uids" in evidence:
+        recorded = _family_set(evidence["confirmation_family_uids"], 12)
+        if manifest is not None and recorded != confirmation:
+            raise ValueError("inconsistent W17 Confirmation families")
+        confirmation = recorded
+    held_out = selected | confirmation
+    evidence = evidence["dual_dev_evidence"]
+    if set(evidence) != set(ENTRANTS):
+        raise ValueError("missing shortlisted qualification")
+    designs = {}
+    for name, entry in reg["entrants"].items():
+        for stage in ("discover", "dev_criticality"):
+            row = evidence[name][stage]
+            _check_coverage(row, stage)
+            _check_effects(row)
+            digest = row.get("manifest_sha256")
+            _digest(digest)
+            families = _family_set(row.get("family_uids"), row["family_count"])
+            if designs.setdefault(stage, (digest, families)) != (digest, families):
+                raise ValueError("mixed DEV replay designs")
+            check_dev_exclusion(stage, row, families, held_out, pins["selection"])
+            if stage == "discover" and (digest != pins["selection"] or discovered is not None and families != discovered):
+                raise ValueError("Discover replay differs from the Selection design")
+            if stage in pins:
+                check_stage_pin(reg, stage, digest)
+            if (row["status"] != PromotionStatus.QUALIFIED_STANDALONE_OVERLAY
+                    or row["failed_gates"] != [] or _qualification_failures(row)
+                    or row["active_policy_seal"] != reg["active_seals"][name]
+                    or any(row[k] != entry[k] for k in ("tree_sha256", "leaf_support_sha256", "original_policy_seal"))):
+                raise ValueError(f"unverified {stage} qualification for {name}")
+    return manifest
+
+
+def _winner(reg, name):
+    entry = reg["entrants"][name]
+    return dict(winner_name=name, winner_original_policy_seal=entry["original_policy_seal"],
+                winner_active_policy_seal=reg["active_seals"][name], winner_tree_sha256=entry["tree_sha256"],
+                winner_leaf_support_sha256=entry["leaf_support_sha256"])
+
+
+def ranking_key(row):
+    return (-(row["net_verified_E"] + row["net_verified_ER"]), row["c_n"] + row["c_r"],
+            row["original_policy_seal_digest"])
+
+
+_RANK_FIELDS = ("net_verified_E", "net_verified_ER", "c_n", "c_r")
+_LOCK_FIELDS = (*_RANK_FIELDS, "status", "failed_gates", "delta_e_vs_emg", "uncoupled_pairs", "missing_pairs",
+                "incremental_harm_atoms", "extra_native_harm_atoms", "support_ok", "panel_complete",
+                "legality_ok", "active_policy_seal")
+
+
+def _ranking(reg, verdicts):
+    if set(verdicts) != set(ENTRANTS):
+        raise ValueError("expected verdicts for all three entrants")
+    survivors = []
+    for name, row in verdicts.items():
+        failed = _qualification_failures(row)
+        status = PromotionStatus.REJECTED if failed else PromotionStatus.QUALIFIED_STANDALONE_OVERLAY
+        if (row["status"] != status or row["failed_gates"] != failed
+                or not row["panel_complete"] or not row["support_ok"] or row["missing_pairs"] or row["uncoupled_pairs"]
+                or row["original_policy_seal"] != reg["entrants"][name]["original_policy_seal"]
+                or row["active_policy_seal"] != reg["active_seals"][name]
+                or any(type(row[k]) is not int or abs(row[k]) > 16 for k in _RANK_FIELDS[:2])
+                or row["delta_e_vs_emg"] != row["net_verified_E"] / 16):
+            raise ValueError(f"inconsistent Selection verdict for {name}")
+        if not failed:
+            survivors.append(dict(name=name, original_policy_seal_digest=row["original_policy_seal"],
+                                  **{k: row[k] for k in _RANK_FIELDS}))
+    return sorted(survivors, key=ranking_key)
+
+
+def attempt_report(attempts):
+    return dict(all_attempt_records=attempts, prior_contact_attempts=[a for a in attempts if a["prior_contact"]])
+
+
+def _invalid(exc, attempts=()):
+    return dict(status="STOP_INVALID_PANEL", automatic_stage3=False, failed_gates=[str(exc)],
+                **attempt_report(list(attempts)))
+
+
+def _invalid_selection(exc, attempts, sealed_audit_sink):
+    # Do not echo shard contents, candidate identities or per-episode diagnostics.
+    message = str(exc)
+    reason = next((label for label in (
+        "truncated or corrupt shard", "collision frame exceeds observed trajectory horizon",
+        "snapshot frame exceeds observed trajectory horizon", "invalid collision frame",
+        "retry exhaustion", "invalid retry history", "mixed or missing partition stamp",
+        "unverified DEV replay receipt or status", "incomplete selection panel",
+    ) if label in message), "invalid trajectory frames" if "frame" in message else "invalid Selection evidence")
+    counts = defaultdict(Counter)
+    for item in attempts:
+        arm = item["arm"] if isinstance(item["arm"], str) and item["arm"] in ARMS else "unknown"
+        status = item["status"] if item["status"] in ("PASS", "FAIL", "DISCARDED") else "unknown"
+        counts[arm][status] += 1
+    if sealed_audit_sink is not None:
+        assert_no_forbidden_eval_path(sealed_audit_sink)
+        path = Path(sealed_audit_sink)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Exclusive creation keeps existing shards and previous audits immutable.
+        with open(path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
+            json.dump(_invalid(exc, attempts), stream, sort_keys=True, allow_nan=False)
+    return dict(status="STOP_INVALID_PANEL", automatic_stage3=False, failed_gates=[reason],
+                redacted_attempt_summary={arm: dict(values) for arm, values in counts.items()})
+
+
+def _registration_digest(registration):
+    # A separately pinned lock can be appended after Selection without a circular hash.
+    return canonical_digest({k: v for k, v in registration.items() if k != "selection_lock_digest"})
+
+
+def _lock_pin(registration, expected):
+    registered = registration.get("selection_lock_digest") if isinstance(registration, Mapping) else None
+    if expected is None:
+        expected = registered
+    if expected is None:
+        raise ValueError("independent expected_lock_digest is required")
+    _digest(expected)
+    if registered is not None and registered != expected:
+        raise ValueError("conflicting independent Selection lock pins")
+    return expected
+
+
+def check_stage_pin(reg, stage, digest):
+    receipts = reg.get("before_selection")
+    pins = receipts.get("stage_specific_manifest_digests") if isinstance(receipts, dict) else None
+    if not isinstance(pins, dict) or pins.get(stage) != digest:
+        raise ValueError(f"unregistered {stage} manifest")
+    _digest(digest)
+
+
+_INVALID_INPUT = (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, IndexError,
+                  OverflowError)
+
+
+def evaluate_overlay_selection_only(registration, dual_dev_evidence, selection_manifest, reference_shards,
+                                    candidate_shards_by_name, *, official_xmls=None, tree_and_support_paths=None,
+                                    sealed_audit_sink=None):
+    """Return no intermediate scores on invalid or incomplete evidence."""
+    attempts = []
+    try:
+        registration = read_document(registration)
+        reg = validate_overlay_registration(registration)
+        manifest = validate_dual_dev_evidence(dual_dev_evidence, reg, selection_manifest=selection_manifest,
+                                               official_xmls=official_xmls)
+        if set(candidate_shards_by_name) != set(ENTRANTS) or set(tree_and_support_paths) != set(ENTRANTS):
+            raise ValueError("expected exactly the three shortlisted candidates")
+        supports = {name: verify_support(entry, tree_and_support_paths[name])
+                    for name, entry in reg["entrants"].items()}
+        panel = OverlayPanel("selection", manifest, registration=reg, attempt_audit=attempts)
+        reports = panel.compare(reference_shards, candidate_shards_by_name, supports)
+        opportunities = sum(k[1] == "E" and not p["B0_emg"]["safe"] and p["B0_emg"]["rescue_eligible"]
+                            for k, p in panel.references.items())
+        verdicts = {name: dict({k: report[k] for k in _LOCK_FIELDS},
+                               original_policy_seal=reg["entrants"][name]["original_policy_seal"])
+                    for name, report in reports.items()}
+        ranking = _ranking(reg, verdicts)
+        result = dict(candidates=reports, eligible_emergency_e_failures=opportunities,
+                      reference_trajectory_digests=panel.reference_trajectory_digests, automatic_stage3=False,
+                      ranking_table=ranking, **attempt_report(attempts))
+        if not opportunities:
+            return dict(result, status="STOP_NO_OPPORTUNITY")
+        if not ranking:
+            return dict(result, status="STOP_NO_WINNER")
+        lock = dict(_winner(reg, ranking[0]["name"]), ranking_table=ranking, automatic_stage3=False,
+                    selection_manifest_sha256=manifest["sha256"], registration_digest=_registration_digest(registration),
+                    qualification_digest=reg["before_selection"]["runtime_equivalence_and_DEV_readjudication_digest"],
+                    entrant_verdicts=verdicts,
+                    comparator_trajectory_digests=panel.reference_trajectory_digests)
+        lock["selection_lock_digest"] = canonical_digest(lock)
+        return dict(result, status="LOCKED_SINGLE_WINNER", selection_lock=lock)
+    except _INVALID_INPUT as exc:
+        return _invalid_selection(exc, attempts, sealed_audit_sink)
+
+
+def validate_selection_lock(selection_lock, registration, *, expected_lock_digest=None):
+    """Bind an externally pinned lock and reconstruct the winner from every entrant."""
+    registration = read_document(registration)
+    reg = validate_overlay_registration(registration)
+    return _verify_lock(read_document(selection_lock), reg, _registration_digest(registration), expected_lock_digest)
+
+
+def _verify_lock(selection_lock, reg, registration_digest, expected_lock_digest):
+    expected_lock_digest = _lock_pin(reg, expected_lock_digest)
+    try:
+        lock = dict(selection_lock)
+        digest = lock.pop("selection_lock_digest")
+        if (canonical_digest(lock) != digest or lock["automatic_stage3"] is not False
+                or digest != expected_lock_digest
+                or lock["qualification_digest"] != reg["before_selection"]["runtime_equivalence_and_DEV_readjudication_digest"]
+                or lock["registration_digest"] != registration_digest):
+            raise ValueError("invalid selection lock")
+        check_stage_pin(reg, "selection", lock["selection_manifest_sha256"])
+        _digest(lock["qualification_digest"])
+        comparators = lock["comparator_trajectory_digests"]
+        if set(comparators) != set(COMPARATORS):
+            raise ValueError("incomplete comparator trajectory digests")
+        for value in comparators.values():
+            _digest(value)
+        ranking = _ranking(reg, lock["entrant_verdicts"])
+        if (not ranking or canonical_digest(lock["ranking_table"]) != canonical_digest(ranking)
+                or any(lock[k] != v for k, v in _winner(reg, ranking[0]["name"]).items())):
+            raise ValueError("winner substitution or inconsistent ranking")
+        return ranking[0]["name"]
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("incomplete selection lock") from exc
+
+
+def evaluate_locked_overlay_confirmation(registration, selection_lock, confirmation_manifest, reference_shards,
+                                         candidate_shards, *, official_xmls=None, tree_and_support_paths=None,
+                                         expected_lock_digest=None):
+    registration = read_document(registration)
+    expected_lock_digest = _lock_pin(registration, expected_lock_digest)
+    attempts = []
+    try:
+        reg = validate_overlay_registration(registration)
+        lock = read_document(selection_lock)
+        reg_digest = _registration_digest(registration)
+        name = _verify_lock(lock, reg, reg_digest, expected_lock_digest)
+        if isinstance(candidate_shards, Mapping):
+            if set(candidate_shards) != {name}:
+                raise ValueError("candidate substitution")
+            candidate_shards = candidate_shards[name]
+        paths = tree_and_support_paths[name] if isinstance(tree_and_support_paths, Mapping) else tree_and_support_paths
+        support = verify_support(reg["entrants"][name], paths)
+        stage = "unopened_confirmation"
+        manifest = dev_manifest_v2._verify(read_document(confirmation_manifest), official_xmls=official_xmls)
+        if manifest["sha256"] != lock["selection_manifest_sha256"]:
+            raise ValueError("confirmation design differs from the locked v2 design")
+        panel = OverlayPanel(stage, manifest, registration=reg, attempt_audit=attempts)
+        report = panel.compare(reference_shards, {name: candidate_shards}, {name: support})[name]
+        passed = report["status"] == PromotionStatus.QUALIFIED_STANDALONE_OVERLAY
+        return dict(report, **_winner(reg, name), **attempt_report(attempts),
+                    selection_lock=lock, selection_lock_digest=lock["selection_lock_digest"],
+                    registration_digest=reg_digest, confirmation_cells=report["cells_per_arm"],
+                    expected_edges=report["direct_edge_count"],
+                    status="PASSED_OVERLAY_CONFIRMATION" if passed else PromotionStatus.REJECTED)
+    except _INVALID_INPUT as exc:
+        return _invalid(exc, attempts)
+
+
+def validate_confirmation_report(confirmation, registration, *, expected_lock_digest=None):
+    registration = read_document(registration)
+    reg = validate_overlay_registration(registration)
+    return _verify_confirmation(read_document(confirmation), reg, _registration_digest(registration), expected_lock_digest)
+
+
+def _verify_confirmation(report, reg, registration_digest, expected_lock_digest):
+    try:
+        lock = report["selection_lock"]
+        name = _verify_lock(lock, reg, registration_digest, expected_lock_digest)
+        check_stage_pin(reg, "unopened_confirmation", report["manifest_sha256"])
+        _check_coverage(report, "unopened_confirmation")
+        _check_effects(report)
+        if report["incremental_harm_atoms"] == [] and report["net_verified_ER"] < 0:
+            raise ValueError("negative Confirmation E_R gain without incremental harm")
+        if "burden_report" in report and any(
+                not _bounded(report["burden_report"][key], 0, .05) or report["burden_report"][key] != report[key]
+                for key in ("c_n", "c_r")):
+            raise ValueError("contradictory Confirmation burden")
+        native = deserialize_harm_atoms(report["native_harm_atoms"])
+        inherited = deserialize_harm_atoms(report["m_native_harm_atoms"])
+        extra = native - inherited
+        if extra or extra != deserialize_harm_atoms(report["extra_native_harm_atoms"]):
+            raise ValueError("unmatched Confirmation harm atoms")
+        retention = RetentionReport.from_dict(report["retention_report"])
+        if (report["status"] != "PASSED_OVERLAY_CONFIRMATION" or report["failed_gates"] != []
+                or report["registration_digest"] != registration_digest
+                or report["selection_lock_digest"] != lock["selection_lock_digest"]
+                or report["manifest_sha256"] != lock["selection_manifest_sha256"]
+                or any(report[k] != v for k, v in _winner(reg, name).items())
+                or report["active_policy_seal"] != lock["winner_active_policy_seal"]
+                or report["tree_sha256"] != lock["winner_tree_sha256"]
+                or report["leaf_support_sha256"] != lock["winner_leaf_support_sha256"]
+                or report["confirmation_cells"] != 240 or report["expected_edges"] != 960
+                or _qualification_failures(report) or retention.incremental_B_pass is not True
+                or abs(report["delta_e_vs_emg"] - report["net_verified_E"] / 48) > 1e-12):
+            raise ValueError("contradictory Confirmation evidence")
+        return name
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("incomplete Confirmation evidence") from exc
+
+
+def evaluate_incremental_overlay_release(confirmation_report, certificate, *, registration,
+                                         burden_report, legality_ok, support_ok, expected_lock_digest=None,
+                                         expected_assignment_map_digest=None,
+                                         expected_assignment_map: Mapping[str, tuple] | None = None):
+    """Independently reconstruct the Confirmation and certification decisions."""
+    registration = read_document(registration)
+    expected_lock_digest = _lock_pin(registration, expected_lock_digest)
+    rejected = PromotionStatus.REJECTED
+    if type(certificate) is not IncrementalOverlayCertificationVerdict:
+        return dict(status=rejected, failed_gates=["certificate_type"])
+    try:
+        confirmation_report = read_document(confirmation_report)
+        validate_confirmation_report(confirmation_report, registration, expected_lock_digest=expected_lock_digest)
+    except _INVALID_INPUT as exc:
+        return dict(status=rejected, failed_gates=["registration_or_confirmation"], error=str(exc))
+    c = certificate
+    try:
+        c.validate_statistics(expected_assignment_map_digest=expected_assignment_map_digest,
+                              expected_assignment_map=expected_assignment_map)
+        if (not all(x is True for x in (c.assignment_map_verified, c.four_edges_verified, c.causal_clocks_verified))
+                or c.approved is not True or c.failed_gates != ()
+                or c.policy_digest != confirmation_report["winner_active_policy_seal"]
+                or c.protocol_digest != OVERLAY_PROTOCOL_V2_DIGEST or c.retention_contract != "option_b"
+                or c.retention_report.incremental_B_pass is not True
+                or c.harm_confidence != .995 or c.efficacy_confidence != .975 or c.exposure_confidence != .95
+                or c.max_exposure_harm != .25 or c.coupling_guaranteed_by_design is not False
+                or c.exposure_bound.n_total != 120 or c.exposure_bound.n_coupling_failures != 0
+                or c.exposure_bound.conditional_harm_unknown is not False or c.exposure_bound.ucb_harm > .25
+                or c.incremental_harm_atoms or c.extra_native_harm_atoms
+                or any(row.n_roots != 120 or row.n_episodes != 480 or row.delta_limit != .05
+                       or row.protected_harm_count or row.newly_lost or not 0 <= row.harm_ucb <= .05
+                       or regime == "E" and not row.delta_lower > 0 for regime, row in c.regime_reports.items())):
+            raise ValueError("unverified incremental certification")
+    except _INVALID_INPUT as exc:
+        return dict(status=rejected, failed_gates=["certificate"], error=str(exc))
+    failed = [key for key, ok in (("support_ok", support_ok), ("legality", legality_ok)) if ok is not True]
+    for key in ("c_n", "c_r"):
+        if not isinstance(burden_report, Mapping) or not _bounded(burden_report.get(key), 0, .05):
+            failed.append(key)
+    return dict(status=rejected if failed else PromotionStatus.CERTIFIED_WITHIN_SCOPE, failed_gates=failed)
+
+
+def _dual_rows(panels, edges, digest, roots):
+    for key, panel in sorted(panels.items()):
+        episode, root, regime = "/".join(key), key[0], key[1]
+        family = panel["B0"]["family_uid"]
+
+        def comparison(name, left, right):
+            ref, trial = panel[left], panel[right]
+            atoms = extract_harm_atoms(episode, family, regime, ref["contact_profile"], trial["contact_profile"],
+                                       ref_safe=ref["safe"], cand_safe=trial["safe"])
+            pair = PairedEpisodeOutcome(
+                episode, root, regime, ref["safe"], trial["safe"], False, edges[name][episode],
+                protected_harm=bool(atoms), rescue_eligible=ref["rescue_eligible"],
+                ref_first_contact_tick=ref["contact_profile"].first_tick)
+            return pair, atoms
+
+        native, harms = comparison("native_to_candidate", "B0", TREE)
+        emergency, incremental = comparison("emergency_to_candidate", "B0_emg", TREE)
+        edge, inherited = comparison("native_to_emergency", "B0", "B0_emg")
+        b5, _ = comparison("native_to_b5", "B0", "B5")
+        if regime in ("E", "E_R") and _verified_win(b5):
+            b5 = replace(b5, b5_rescued=True)
+        scenario = roots[root]
+        identity = (family, scenario["corridor_uid"], root, scenario["mechanism"], regime, key[2],
+                    scenario["criticality_stratum"], make_packet_digest(scenario["criticality_profile"]))
+        yield DualReferenceEpisodeOutcome(native, emergency, b5, _verified_win(native), incremental,
+                                          harms, inherited, family, digest, emergency_native_pair=edge,
+                                          assignment_identity=identity)
+
+
+def aggregate_overlay(paths, manifest, partition, *, registration, confirmation_report, tree_and_support_paths,
+                      selection_lock=None, expected_lock_digest=None, attempt_audit=None):
+    """Adjudicate one registered arm. Selection ranking is a separate all-candidate operation."""
+    from .cert_cohort_adapter import build_cert_expected_assignment_map
+
+    if partition == "selection":
+        raise ValueError("Selection-16 must be adjudicated across all three frozen entrants via "
+                         "evaluate_overlay_selection_only()")
+    registration = read_document(registration)
+    reg = validate_overlay_registration(registration)
+    reg_digest = _registration_digest(registration)
+    confirmation = read_document(confirmation_report)
+    tree, support = tree_and_support_paths
+    if not tree or not support:
+        raise ValueError("incremental evaluation requires tree and support artifacts")
+    assert_no_forbidden_eval_path(support)
+    support_hash = sha256(Path(support).read_bytes()).hexdigest()
+    names = [k for k, entry in reg["entrants"].items() if entry["leaf_support_sha256"] == support_hash]
+    if len(names) != 1:
+        raise ValueError("unregistered or ambiguous candidate")
+    name, = names
+    if partition in ("unopened_confirmation", "replication_sealed", "certification"):
+        lock = read_document(selection_lock)
+        if not isinstance(lock, Mapping):
+            raise ValueError("sealed aggregation requires a selection lock")
+        lock = lock.get("selection_lock", lock)
+        if _verify_lock(lock, reg, reg_digest, expected_lock_digest) != name:
+            raise ValueError("locked candidate substitution")
+        expected_lock_digest = lock["selection_lock_digest"]
+    if confirmation is not None:
+        if _verify_confirmation(confirmation, reg, reg_digest, expected_lock_digest) != name:
+            raise ValueError("confirmation winner substitution")
+    authority = verify_support(reg["entrants"][name], (tree, support))
+    design = OverlayPanel(partition, manifest, registration=reg, attempt_audit=attempt_audit)
+    assignments = build_cert_expected_assignment_map(manifest) if partition == "certification" else None
+    raw = []
+    panels, seals, parity = design.load(paths, ARMS, candidate=name, support=authority, raw_harms=raw)
+    report, pairs = design.evaluate(panels, support_ok=bool(authority))
+    report.update(scope="Incremental overlay", partition=partition, failed_runs=[], conflicts=[], parity=parity,
+                  raw_contact_harms=raw, raw_contact_count=len(raw), **attempt_report(design.attempts),
+                  policy_seals={arm: seal.digest() for arm, seal in seals.items()})
+    if partition == "certification":
+        seal = seals[TREE]
+        certificate = certify_incremental_overlay_policy(
+            seal, _dual_rows(panels, pairs, seal.digest(), design.roots), expected_assignment_map=assignments,
+            require_emergency_native_pair=True, delta_by_regime=dict.fromkeys(REGIMES, .05),
+            **JOINT_95_CERT_ALLOCATION)
+        if certificate.retention_report.to_dict() != report["retention_report"]:
+            raise ValueError("inconsistent native retention across screen and certificate")
+        report.update(incremental_certification=certificate.to_dict(), cert_allocation="joint_95",
+                      cert_confidences=JOINT_95_CERT_ALLOCATION, cert_file_sha256=manifest["file_sha256"],
+                      cert_canonical_sha256=manifest["canonical_sha256"],
+                      sampling_frame_digest=manifest["sampling_frame_digest"])
+        if confirmation is not None:
+            report["release"] = evaluate_incremental_overlay_release(
+                confirmation, certificate, registration=registration, burden_report=report["burden_report"],
+                expected_assignment_map_digest=assignment_map_digest(assignments), expected_assignment_map=assignments,
+                expected_lock_digest=expected_lock_digest,
+                legality_ok=report["legality_ok"], support_ok=report["support_ok"])
+    return report

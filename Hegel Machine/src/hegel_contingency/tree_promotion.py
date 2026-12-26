@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import KW_ONLY, asdict, dataclass, fields, replace
+from dataclasses import KW_ONLY, dataclass, fields, replace
 from enum import Enum
 from math import fsum, inf, isfinite
 from numbers import Real
@@ -15,10 +15,13 @@ from .canonical import canonical_digest
 from .certification import (
     REGIMES, CertificationVerdict, ExposureBoundResult, RegimeCertificationReport,
 )
-from .contact_adjudication import ContactProfile, HarmAtom, compare_contact_profiles, extract_harm_atoms
+from .contact_adjudication import (
+    ContactProfile, HarmAtom, compare_contact_profiles, contact_prefix_before, contact_signature,
+    extract_harm_atoms, serialize_harm_atoms,
+)
 from .continuation_bank import DISCOVER_REGIMES, DevelopmentScope, _require_discover
 from .contracts import _digest
-from .receipts import EpisodeCouplingOutcome
+from .receipts import EpisodeCouplingOutcome, verified_rescue
 
 
 class PromotionStatus(str, Enum):
@@ -61,6 +64,10 @@ class DevEpisodeOutcome:
     rescue_eligible: bool | None = None
     diverged: bool | None = None  # Applied divergence against native B0.
     diverged_vs_emg: bool | None = None
+    first_divergence_tick: int | None = None
+    first_divergence_applied_frame: int | None = None
+    emg_divergence_tick: int | None = None
+    emg_divergence_applied_frame: int | None = None
 
     def __post_init__(self):
         if (any(type(s) is not str or not s.strip() for s in (self.episode_id, self.root_id))
@@ -71,6 +78,11 @@ class DevEpisodeOutcome:
         if any(x is not None and type(x) is not bool
                for x in (self.legal, self.rescue_eligible, self.diverged, self.diverged_vs_emg)):
             raise ValueError("expected optional Boolean evidence")
+        for decision, applied in ((self.first_divergence_tick, self.first_divergence_applied_frame),
+                                  (self.emg_divergence_tick, self.emg_divergence_applied_frame)):
+            if (decision is not None and (type(decision) is not int or decision < 0)
+                    or applied is not None and (type(applied) is not int or decision is None or applied < decision)):
+                raise ValueError("invalid development divergence clock")
         if isinstance(self.contact_profile, dict):
             object.__setattr__(self, "contact_profile", ContactProfile.from_dict(self.contact_profile))
         if self.contact_profile is not None and (type(self.contact_profile) is not ContactProfile
@@ -229,7 +241,7 @@ def _root_mean(rows, value, regime=None):
     return average([average(xs) for xs in groups.values()])
 
 
-def _compare(reference, candidate) -> ComparisonLedger:
+def _compare(reference, candidate, *, native=False, frozen_b5=False) -> ComparisonLedger:
     wins, losses, harms = set(), set(), set()
     primary, secondary = set(), set()
     for key, trial in candidate.items():
@@ -247,8 +259,15 @@ def _compare(reference, candidate) -> ComparisonLedger:
                 secondary.add(key)
         elif trial.protected_harm and not ref.protected_harm:
             harms.add(key)
-        if (not ref.safe and trial.safe and not trial.protected_harm
-                and ref.verified and trial.verified):
+        # A native clock cannot attest to a comparison against a parent or M.
+        # Preserve Boolean-only historical snapshots with no timing evidence.
+        timed = trial.diverged is not None or trial.first_divergence_tick is not None
+        profiled = ref.contact_profile is not None or trial.contact_profile is not None
+        if (native and timed) or (frozen_b5 and (timed or profiled)):
+            if _eligible_rescue(ref, trial, trial.diverged):
+                wins.add(key)
+        elif (not ref.safe and trial.safe and not trial.protected_harm
+              and ref.rescue_eligible is not False and ref.verified and trial.verified):
             wins.add(key)
     d_e = _root_mean(candidate, lambda e: int(e.episode_id in wins) - int(e.episode_id in losses), "E")
     d_er = _root_mean(candidate, lambda e: int(e.episode_id in wins) - int(e.episode_id in losses), "E_R")
@@ -259,14 +278,16 @@ def _compare(reference, candidate) -> ComparisonLedger:
 def frozen_b5_rescue_ids(
     b0_outcomes: Iterable[DevEpisodeOutcome], b5_outcomes: Iterable[DevEpisodeOutcome],
     *, partition: str = "discover", scope: DevelopmentScope | None = None,
+    require_clocks: bool = False,
 ) -> frozenset[str]:
-    """Collect verified, harm-free B5 wins before examining the candidate."""
+    """Only unscoped historical summaries with opaque IDs may lack event clocks."""
     b0_outcomes, b5_outcomes = _development_panels(partition, scope, b0_outcomes, b5_outcomes)
     b0 = _index(b0_outcomes)
-    return _compare(b0, _paired_index(b0, b5_outcomes)).wins
+    strict = require_clocks or scope is not None or partition != "discover" or any("/" in key for key in b0)
+    return _b5_reference(b0, None, b5_outcomes, require_clocks=strict)[0]
 
 
-def _b5_reference(b0, b5_rescue_ids, b5_outcomes):
+def _b5_reference(b0, b5_rescue_ids, b5_outcomes, *, require_clocks=True):
     if isinstance(b5_rescue_ids, str) or (b5_rescue_ids is None and b5_outcomes is None):
         raise ValueError("expected B5 outcomes or frozen B5 rescue IDs")
     supplied = None if b5_rescue_ids is None else frozenset(b5_rescue_ids)
@@ -275,7 +296,10 @@ def _b5_reference(b0, b5_rescue_ids, b5_outcomes):
     if b5_outcomes is None:
         return supplied, True
     b5 = _paired_index(b0, b5_outcomes)
-    rescues = _compare(b0, b5).wins
+    if require_clocks:
+        rescues = frozenset(k for k, ref in b0.items() if _eligible_rescue(ref, b5[k], b5[k].diverged))
+    else:
+        rescues = _compare(b0, b5, frozen_b5=True).wins
     if supplied is not None and supplied != rescues:
         raise ValueError("supplied rescue IDs disagree with frozen B5 outcomes")
     return rescues, all(e.verified for e in b5.values())
@@ -343,14 +367,15 @@ def evaluate_t0_qualification(
     trial = _paired_index(b0, t0_outcomes, allow_missing=True)
     if b5_rescue_ids is None and b5_outcomes is None:
         b5_rescue_ids = ()
-    rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes)
+    rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes,
+                                         require_clocks=scope is not None or partition != "discover")
     failed = []
     emergency, emg_verified, errors = _emergency_reference(
         b0, trial, b0_emg_outcomes, require_b0_emg, failed, scope=scope)
     complete = (panel_complete and b5_verified and emg_verified and trial.keys() == b0.keys()
                 and _covers_regimes(b0, scope)
                 and all(e.verified for arm in (b0, trial) for e in arm.values()))
-    vs_b0 = _compare(b0, trial)
+    vs_b0 = _compare(b0, trial, native=True)
     c_n = _root_mean(trial, lambda e: e.burden, "N")
     c_r = _root_mean(trial, lambda e: e.burden, "R")
     failed.extend(name for name, bad in (
@@ -389,15 +414,16 @@ def evaluate_dev_promotion(
     b0 = _index(b0_outcomes)
     parent = _paired_index(b0, parent_outcomes)
     candidate = _paired_index(b0, candidate_outcomes, allow_missing=True)
-    rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes)
+    rescues, b5_verified = _b5_reference(b0, b5_rescue_ids, b5_outcomes,
+                                         require_clocks=scope is not None or partition != "discover")
     failed = []
     emergency, emg_verified, errors = _emergency_reference(
         b0, candidate, b0_emg_outcomes, require_b0_emg, failed, scope=scope, parent=parent.values(),
         require_repair_clocks=require_repair_clocks)
     panel_complete = panel_complete and b5_verified and emg_verified
 
-    vs_parent, vs_b0 = _compare(parent, candidate), _compare(b0, candidate)
-    lost = _compare(b0, parent).wins - vs_b0.wins
+    vs_parent, vs_b0 = _compare(parent, candidate), _compare(b0, candidate, native=True)
+    lost = _compare(b0, parent, native=True).wins - vs_b0.wins
     delta = _root_mean(candidate, lambda e: e.residual - parent[e.episode_id].residual)
     panel_complete = (panel_complete and candidate.keys() == b0.keys()
                       and _covers_regimes(b0, scope)
@@ -455,6 +481,171 @@ OVERLAY_PROTOCOL_SPEC = {
 }
 OVERLAY_PROTOCOL_DIGEST = canonical_digest(OVERLAY_PROTOCOL_SPEC)
 
+OVERLAY_PROTOCOL_V2_VERSION = "incremental-overlay-v2"
+OVERLAY_PROTOCOL_V2_SPEC = {
+    **OVERLAY_PROTOCOL_SPEC,
+    "version": OVERLAY_PROTOCOL_V2_VERSION,
+    "direct": (*OVERLAY_PROTOCOL_SPEC["direct"], "native_to_b5"),
+    "when_present": ("parent_to_candidate",),
+    "chronology": ("equal protected contact history before applied frame",
+                   "equal protected endpoints without divergence",
+                   "decision < reference contact and applied <= reference contact"),
+    "retention": {
+        "denominator": "verified native B0 to B5 rescues in E and E_R",
+        "option_b": ("d_E > 0", "10*n_E >= 7*d_E", "10*(n_E+n_ER) >= 7*(d_E+d_ER)",
+                     "retain every verified emergency rescue in the E_R denominator"),
+        "option_a": ("d_E > 0", "10*n_E >= 7*d_E", "10*n_ER >= 7*d_ER"),
+        "binding": ("unopened_confirmation", "certification"),
+    },
+    "selection_rank": ("descending net credited E + E_R", "ascending unrounded c_n + c_r",
+                       "ascending original policy seal"),
+    "joint_95": {"harm_confidence": .995, "efficacy_confidence": .975, "exposure_confidence": .95},
+}
+OVERLAY_PROTOCOL_V2_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V2_SPEC)
+
+_RETENTION_REGIMES = ("E", "E_R")
+
+
+class _RetentionMap(dict):
+    """Read-only dict with immutable values, compatible with dataclasses.asdict."""
+
+    def _readonly(self, *args, **kwargs):
+        raise TypeError("read-only retention report")
+
+    __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _readonly
+
+    def __deepcopy__(self, memo):
+        return type(self)(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionReport:
+    """Native B5 rescue identities with both predeclared retention decisions."""
+
+    denominator_ids_by_regime: dict[str, tuple[str, ...]]
+    retained_ids_by_regime: dict[str, tuple[str, ...]]
+    emergency_common_ids_by_regime: dict[str, tuple[str, ...]]
+    lost_emergency_er_ids: tuple[str, ...]
+    newly_retained_er_ids: tuple[str, ...]
+    er_opportunity_ids: tuple[str, ...]
+    rho_new_er: float | None
+    pooled_numerator: int
+    pooled_denominator: int
+    pooled_ratio: float | None
+    ratios_by_regime: dict[str, float | None]
+    d_e_status: str
+    d_er_status: str
+    incremental_B_pass: bool
+    strict_A_pass: bool
+    failed_gates: tuple[str, ...]
+    strict_A_failed_gates: tuple[str, ...]
+
+    def __post_init__(self):
+        for name in ("denominator_ids_by_regime", "retained_ids_by_regime",
+                     "emergency_common_ids_by_regime", "ratios_by_regime"):
+            object.__setattr__(self, name, _RetentionMap(getattr(self, name)))
+
+    def episode_ids(self, regime: str) -> frozenset[str]:
+        """Collect all retention claims for the corresponding assignment panel."""
+        ids = frozenset(self.denominator_ids_by_regime.get(regime, ())).union(
+            self.retained_ids_by_regime.get(regime, ()), self.emergency_common_ids_by_regime.get(regime, ()))
+        if regime == "E_R":
+            ids = ids.union(self.lost_emergency_er_ids, self.newly_retained_er_ids, self.er_opportunity_ids)
+        return ids
+
+    def to_dict(self) -> dict:
+        def encode(value):
+            if isinstance(value, Mapping):
+                return {key: encode(v) for key, v in value.items()}
+            return list(value) if isinstance(value, tuple) else value
+
+        return {f.name: encode(getattr(self, f.name)) for f in fields(self)}
+
+    @classmethod
+    def from_dict(cls, data: Mapping) -> RetentionReport:
+        """Recompute every summary and decision from the three identity sets."""
+        if not isinstance(data, Mapping) or set(data) != {f.name for f in fields(cls)}:
+            raise ValueError("invalid retention report fields")
+        report = compute_overlay_retention_report(
+            denominator_ids_by_regime=data["denominator_ids_by_regime"],
+            candidate_ids_by_regime=data["retained_ids_by_regime"],
+            emergency_ids_by_regime=data["emergency_common_ids_by_regime"])
+        if canonical_digest(report.to_dict()) != canonical_digest(data):
+            raise ValueError("inconsistent retention report")
+        return report
+
+
+def _verified_ids(reference, outcomes, regime):
+    return {k for k, ref in reference.items() if ref.regime == regime and k in outcomes
+            and _eligible_rescue(ref, outcomes[k], outcomes[k].diverged)}
+
+
+def compute_overlay_retention_report(
+    b0_outcomes=None, b5_outcomes=None, b0_emg_outcomes=None, candidate_outcomes=None, *,
+    denominator_ids_by_regime=None, candidate_ids_by_regime=None, emergency_ids_by_regime=None,
+) -> RetentionReport:
+    """Use either four aligned DEV panels or three native-relative verified win sets.
+
+    The certification adapter supplies the latter after checking each direct edge.
+    Candidate omissions can never reduce the B5 denominator.
+    """
+    panels = (b0_outcomes, b5_outcomes, b0_emg_outcomes, candidate_outcomes)
+    ids = (denominator_ids_by_regime, candidate_ids_by_regime, emergency_ids_by_regime)
+    if any(panel is not None for panel in panels):
+        if any(group is not None for group in ids):
+            raise ValueError("supply panels or verified ID sets exclusively")
+        native = _index(b0_outcomes)
+        b5 = _paired_index(native, b5_outcomes)
+        emergency = _paired_index(native, b0_emg_outcomes)
+        candidate = _paired_index(native, candidate_outcomes, allow_missing=True)
+        ids = tuple({r: _verified_ids(native, arm, r) for r in _RETENTION_REGIMES}
+                    for arm in (b5, candidate, emergency))
+
+    def checked(group):
+        if not isinstance(group, Mapping) or set(group) != set(_RETENTION_REGIMES):
+            raise ValueError("expected E and E_R rescue ID sets")
+        result = {}
+        for regime, values in group.items():
+            if (not isinstance(values, (tuple, list, set, frozenset))
+                    or any(type(k) is not str or not k.strip() for k in values)
+                    or len(set(values)) != len(values)):
+                raise ValueError("invalid rescue IDs")
+            result[regime] = set(values)
+        return result
+
+    denominator, candidate, emergency = map(checked, ids)
+    if ((denominator["E"] | candidate["E"] | emergency["E"])
+            & (denominator["E_R"] | candidate["E_R"] | emergency["E_R"])):
+        raise ValueError("rescue ID reused across regimes")
+    retained = {r: group & candidate[r] for r, group in denominator.items()}
+    common = {r: group & emergency[r] for r, group in denominator.items()}
+    lost = common["E_R"] - retained["E_R"]
+    new = retained["E_R"] - common["E_R"]
+    opportunities = denominator["E_R"] - common["E_R"]
+    d_e, d_er = (len(denominator[r]) for r in _RETENTION_REGIMES)
+    n_e, n_er = (len(retained[r]) for r in _RETENTION_REGIMES)
+    n, d = n_e + n_er, d_e + d_er
+    baseline = tuple(gate for gate, bad in (
+        ("d_E_zero", not d_e), ("E:b5_retention", 10 * n_e < 7 * d_e)) if bad)
+    pooled = ("b5_retention",) if not d or 10 * n < 7 * d else ()
+    option_b = baseline + pooled + (("emergency_er_b5_preservation",) if lost else ())
+    option_a = baseline + (("E_R:b5_retention",) if 10 * n_er < 7 * d_er else ()) + pooled
+
+    def ordered(groups):
+        return {r: tuple(sorted(groups[r])) for r in _RETENTION_REGIMES}
+
+    return RetentionReport(
+        denominator_ids_by_regime=ordered(denominator), retained_ids_by_regime=ordered(retained),
+        emergency_common_ids_by_regime=ordered(common), lost_emergency_er_ids=tuple(sorted(lost)),
+        newly_retained_er_ids=tuple(sorted(new)), er_opportunity_ids=tuple(sorted(opportunities)),
+        rho_new_er=len(new) / len(opportunities) if opportunities else None,
+        pooled_numerator=n, pooled_denominator=d, pooled_ratio=n / d if d else None,
+        ratios_by_regime={"E": n_e / d_e if d_e else None, "E_R": n_er / d_er if d_er else None},
+        d_e_status="OK" if d_e else "INCONCLUSIVE_NO_PASS",
+        d_er_status="OK" if d_er else "NA_NO_REAR_COVERAGE_CLAIM",
+        incremental_B_pass=not option_b, strict_A_pass=not option_a,
+        failed_gates=option_b, strict_A_failed_gates=option_a)
+
 
 @dataclass(frozen=True, slots=True)
 class IncrementalOverlayVerdict:
@@ -479,25 +670,44 @@ class IncrementalOverlayVerdict:
     b5_native_retention: dict | None
     protocol_version: str = OVERLAY_PROTOCOL_VERSION
     protocol_digest: str = OVERLAY_PROTOCOL_DIGEST
+    retention_report: RetentionReport | None = None
+    net_verified_E: int = 0
+    net_verified_ER: int = 0
 
     def to_dict(self) -> dict:
-        result = asdict(self)
+        result = {f.name: getattr(self, f.name) for f in fields(self)}
         result["status"] = self.status.value
         result["failed_gates"] = list(self.failed_gates)
+        if self.retention_report is not None:
+            result["retention_report"] = self.retention_report.to_dict()
         if self.overlay_score == -inf:
             result["overlay_score"] = "-inf"
         for key in ("extra_native_harm_atoms", "incremental_harm_atoms",
                     "native_harm_atoms", "m_native_harm_atoms"):
-            result[key] = [asdict(atom) for atom in sorted(result[key])]
+            result[key] = serialize_harm_atoms(result[key])
         return result
 
 
-def _eligible_rescue(ref, trial, diverged):
+def _eligible_rescue(ref, trial, diverged, *, emergency=False):
+    """Use a direct receipt or its verified projection on a DEV outcome."""
+    if ref.contact_profile is None or trial.contact_profile is None:
+        return False
     eligible = ref.rescue_eligible
     if eligible is None:
-        eligible = ref.contact_profile is not None and bool(ref.contact_profile.all_roles)
-    return (ref.verified and not ref.safe and eligible and trial.verified and trial.safe
-            and not trial.protected_harm and diverged is True)
+        eligible = bool(ref.contact_profile.all_roles)
+    if type(diverged) is EpisodeCouplingOutcome:
+        coupling = diverged
+    else:
+        decision = trial.emg_divergence_tick if emergency else trial.first_divergence_tick
+        applied = trial.emg_divergence_applied_frame if emergency else trial.first_divergence_applied_frame
+        if diverged is not True or decision is None:
+            return False
+        coupling = EpisodeCouplingOutcome(True, True, decision, None, "applied_divergence", applied)
+    return verified_rescue(
+        reference_safe=ref.safe, candidate_safe=trial.safe, rescue_eligible=eligible,
+        protected_harm=trial.protected_harm, coupling=coupling,
+        ref_first_contact_tick=ref.contact_profile.first_tick,
+        reference_verified=ref.verified, candidate_verified=trial.verified)
 
 
 def compute_b5_native_retention(b0_outcomes, b5_outcomes, candidate_outcomes, *,
@@ -516,13 +726,28 @@ def compute_b5_native_retention(b0_outcomes, b5_outcomes, candidate_outcomes, *,
     for regime in regimes:
         if regime not in REGIMES or regime in result:
             raise ValueError("expected distinct known retention regimes")
-        ids = {k for k, ref in b0.items() if ref.regime == regime
-               and _eligible_rescue(ref, b5[k], b5[k].diverged)}
-        retained = {k for k in ids if k in trial and _eligible_rescue(b0[k], trial[k], trial[k].diverged)}
+        ids = _verified_ids(b0, b5, regime)
+        retained = ids & _verified_ids(b0, trial, regime)
         result[regime] = dict(denominator=len(ids), retained=len(retained),
                               rho=len(retained) / len(ids) if ids else None,
                               denominator_ids=sorted(ids), retained_ids=sorted(retained))
     return result
+
+
+def _consistent_endpoints(ref, trial, receipt):
+    left, right = ref.contact_profile, trial.contact_profile
+    if not receipt.diverged:
+        return ref.safe == trial.safe and contact_signature(left) == contact_signature(right)
+    if left is None or right is None:
+        return True  # Missing clocks are a separate mandatory veto.
+    applied = receipt.first_divergence_applied_frame
+    if applied is None:
+        return False
+    if contact_prefix_before(left, applied) != contact_prefix_before(right, applied):
+        return False
+    # A decision on the contact frame itself cannot explain a rescue.
+    return (ref.safe or not trial.safe or left.first_tick is None and ref.rescue_eligible is False
+            or receipt.precedes_contact(left.first_tick))
 
 
 def _overlay_pair_evidence(b0, emergency, trial, b5, receipts):
@@ -568,14 +793,21 @@ def _overlay_pair_evidence(b0, emergency, trial, b5, receipts):
                 # was set before the diagnostic-only rule took effect, and
                 # reject contradictory no_divergence receipts with changed safety.
                 reason = "applied_divergence" if receipt.diverged else "no_divergence"
-                consistent = receipt.diverged or left[key].safe == right[key].safe
-                coupled = receipt.coupled_through_divergence and receipt.reason == reason and consistent
+                consistent = (receipt.diverged or left[key].safe == right[key].safe
+                              if name == "parent_to_candidate"
+                              else _consistent_endpoints(left[key], right[key], receipt))
+                timed = not receipt.diverged or receipt.first_divergence_applied_frame is not None
+                coupled = receipt.coupled_through_divergence and receipt.reason == reason and consistent and timed
                 uncoupled += not coupled
                 diverged = coupled and receipt.diverged
+            decision = receipt.first_divergence_tick if diverged else None
+            applied = receipt.first_divergence_applied_frame if diverged else None
             if name == "emergency_to_candidate":
-                trial[key] = replace(trial[key], diverged_vs_emg=diverged)
-            elif name in ("native_to_candidate", "native_to_b5"):
-                right[key] = replace(right[key], diverged=diverged)
+                trial[key] = replace(trial[key], diverged_vs_emg=diverged, emg_divergence_tick=decision,
+                                     emg_divergence_applied_frame=applied)
+            elif name in ("native_to_candidate", "native_to_b5", "native_to_emergency"):
+                right[key] = replace(right[key], diverged=diverged, first_divergence_tick=decision,
+                                     first_divergence_applied_frame=applied)
     return missing, uncoupled
 
 
@@ -594,46 +826,60 @@ def qualify_standalone_overlay(
     candidate_outcomes: Iterable[DevEpisodeOutcome], *, b5_outcomes: Iterable[DevEpisodeOutcome] | None = None,
     pair_couplings: Mapping | None = None, uncoupled_pairs: int = 0, missing_pairs: int = 0,
     eps_n: float = .05, eps_r: float = .05, support_ok: bool = True, panel_complete: bool = True,
-    min_b5_retention: float | None = None,
+    min_b5_retention: float | None = None, retention_contract: str | None = None,
+    b5_retention_report: RetentionReport | None = None,
 ) -> IncrementalOverlayVerdict:
     """Evaluate an overlay against M while retaining the independent native verdict.
 
     Candidate burden must already be computed against B0 at the root profile
     speed. Supply direct pair receipts by comparator and episode ID and
-    explicit legality evidence for every N/R candidate episode.
+    explicit legality evidence for every N/R candidate episode. V2 uses
+    descriptive retention on DEV/Selection and binding Option B (or the
+    separate Option A diagnostic) on complete Confirmation panels.
     """
     if (type(support_ok) is not bool or type(panel_complete) is not bool
             or any(type(n) is not int or n < 0 for n in (missing_pairs, uncoupled_pairs))
             or not _nonnegative(eps_n) or not _nonnegative(eps_r)
             or min_b5_retention is not None and (not _nonnegative(min_b5_retention) or min_b5_retention > 1)):
         raise ValueError("invalid overlay gates")
+    if (retention_contract not in (None, "descriptive", "option_b", "option_a")
+            or retention_contract is not None and min_b5_retention is not None):
+        raise ValueError("invalid overlay retention contract")
     b0 = _index(b0_outcomes)
     emg = _paired_index(b0, b0_emg_outcomes, allow_missing=True)
     trial = _paired_index(b0, candidate_outcomes, allow_missing=True)
     b5 = None if b5_outcomes is None else _paired_index(b0, b5_outcomes, allow_missing=True)
+    if retention_contract is not None and b5 is None:
+        b5 = {}  # A missing V2 comparison arm cannot masquerade as d_E = 0.
     missing, uncoupled = _overlay_pair_evidence(b0, emg, trial, b5, pair_couplings)
     # Caller summaries can also cover cells missing from the native panel.
     missing_pairs = max(missing_pairs, missing)
     uncoupled_pairs = max(uncoupled_pairs, uncoupled)
     panel_complete = (panel_complete and {"E", "E_R", "N", "R"} <= {e.regime for e in b0.values()}
                       and all(e.verified for arm in (b0, emg, trial, b5 or {}) for e in arm.values()))
-    clocked = _clocked(b0.values(), emg.values(), trial.values())
+    clocked = _clocked(b0.values(), emg.values(), trial.values(), (b5 or {}).values())
     incremental = _panel_atoms(emg, trial)
     native = _panel_atoms(b0, trial)
     inherited = _panel_atoms(b0, emg)
     extra = native - inherited
 
-    def net(row):
-        ref = emg[row.episode_id]
-        return int(_eligible_rescue(ref, row, row.diverged_vs_emg)) - int(ref.safe and not row.safe)
-
     paired = {k: row for k, row in trial.items() if k in emg}
-    delta_e, delta_er = (_root_mean(paired, net, r) for r in ("E", "E_R"))
+    net = {k: int(_eligible_rescue(emg[k], row, row.diverged_vs_emg, emergency=True))
+           - int(emg[k].safe and not row.safe) for k, row in paired.items()}
+    delta_e, delta_er = (_root_mean(paired, lambda row: net[row.episode_id], r) for r in _RETENTION_REGIMES)
+    net_e, net_er = (sum(net[k] for k in paired if paired[k].regime == r) for r in _RETENTION_REGIMES)
     c_n, c_r = (_root_mean(trial, lambda e: e.burden, r) for r in ("N", "R"))
     illegal = any(row.legal is not True for row in trial.values() if row.regime in ("N", "R"))
-    retention = None
+    retention = report = None
     if b5 is not None and b5.keys() == b0.keys():
         retention = compute_b5_native_retention(b0.values(), b5.values(), trial.values())
+        if emg.keys() == b0.keys():
+            report = compute_overlay_retention_report(
+                denominator_ids_by_regime={r: row["denominator_ids"] for r, row in retention.items()},
+                candidate_ids_by_regime={r: row["retained_ids"] for r, row in retention.items()},
+                emergency_ids_by_regime={r: _verified_ids(b0, emg, r) for r in _RETENTION_REGIMES})
+    if b5_retention_report is not None and b5_retention_report != report:
+        raise ValueError("supplied retention report disagrees with direct pair evidence")
     ratios = [row["rho"] for row in (retention or {}).values() if row["denominator"]]
     failed = tuple(name for name, bad in (
         ("missing_contact_clock", not clocked),
@@ -649,12 +895,17 @@ def qualify_standalone_overlay(
         ("delta_e_vs_emg", delta_e is None or delta_e <= 0),
         ("b5_native_retention", min_b5_retention is not None and (not ratios or min(ratios) < min_b5_retention)),
     ) if bad)
+    if report is not None and retention_contract in ("option_b", "option_a"):
+        failed += report.failed_gates if retention_contract == "option_b" else report.strict_A_failed_gates
     status = PromotionStatus.REJECTED if failed else PromotionStatus.QUALIFIED_STANDALONE_OVERLAY
     score = -inf if failed else .5 * delta_e + .5 * delta_er - c_n - c_r
     return IncrementalOverlayVerdict(
         status, failed, score, delta_e, delta_er, c_n, c_r, uncoupled_pairs, missing_pairs,
         not native and clocked and not missing_pairs and not uncoupled_pairs and panel_complete,
-        len(native), len(inherited), extra, incremental, native, inherited, retention)
+        len(native), len(inherited), extra, incremental, native, inherited, retention,
+        protocol_version=OVERLAY_PROTOCOL_VERSION if retention_contract is None else OVERLAY_PROTOCOL_V2_VERSION,
+        protocol_digest=OVERLAY_PROTOCOL_DIGEST if retention_contract is None else OVERLAY_PROTOCOL_V2_DIGEST,
+        retention_report=report, net_verified_E=net_e, net_verified_ER=net_er)
 
 
 Violation = tuple[str, str, str, str]
@@ -871,8 +1122,8 @@ def evaluate_engineering_screen(
             or any(e.protected_harm for arm in (selection, candidate) for e in arm.values())):
         return rejected
 
-    ledger = _compare(b0, candidate)
-    rescues = _compare(b0, b5).wins
+    ledger = _compare(b0, candidate, native=True)
+    rescues = _compare(b0, b5, native=True).wins
     if ledger.protected_harms or ledger.d_e <= 0 or not rescues:
         return rejected
     for regime in REGIMES:

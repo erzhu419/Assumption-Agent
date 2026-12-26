@@ -310,7 +310,7 @@ def test_causal_fifo_observations_and_symmetric_coupling(stratum, delay):
     assert matrix._couple(simulate("B0"), simulate("B0_emg")).coupled_through_divergence
 
 
-def worker_trace(arm, observations, pulse):
+def worker_trace(arm, observations, pulse, start_frame=0):
     config = dict(matrix.fixtures.F08_CONFIG, arm=arm, follower_tail=True, library_version="v2")
     worker = UnifiedPolicyWorkerServer()
     ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="test"))
@@ -320,7 +320,10 @@ def worker_trace(arm, observations, pulse):
         applied = dict(throttle=0., steer=0., brake=pulse if not i else 0., gear=1, hand_brake=False,
                        reverse=False, manual_gear_shift=False)
         receipt = worker.handle(dict(cmd="feedback", applied=applied))
-        decisions.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
+        decision = dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"])
+        if start_frame is not None:
+            decision.update(frame=start_frame + i, applied_frame=start_frame + i + 1)
+        decisions.append(decision)
     return dict(ack, config=config), decisions
 
 
@@ -333,7 +336,9 @@ def synthetic_rows(manifest, arm):
         rid, speed = root["root_id"], profile["ego_speed_mps"]
         if stratum not in cache:
             steps = [observation(i, speed, .5 if i and arm == "G6" else 0.) for i in range(157)]
-            reset, decisions = worker_trace(arm, steps, pulse)
+            # Geometry-free replay diagnostics have no simulated CARLA frame origin.
+            diagnostic = "scenario_sha256" not in manifest and "route" not in root and "variant_uid" not in root
+            reset, decisions = worker_trace(arm, steps, pulse, start_frame=None if diagnostic else 10)
             seal = matrix.policy_seal(arm, reset["config"])
             cache[stratum] = (reset, decisions, seal)
         reset, decisions, seal = cache[stratum]
@@ -464,7 +469,8 @@ def test_b0_coupling_is_strict_and_f10_only_reconciles_late_emergency_drift():
             receipt = CommandReceipt.create(command, command, command, command, reason, "ACTIVE")
             packet = Packet("speed", i, i, ("b" if i == drift else "a") * 64)
             trace.append(TickReceipt(Observation(i, (packet,)), receipt, "f" * 64))
-        return dict(trace=trace, safe=True, contacts=set())
+        return dict(trace=trace, safe=True, contacts=set(),
+                    decision_rel_frames=tuple(range(5)), applied_rel_frames=tuple(range(1, 6)))
 
     def check(regime, drift, **options):
         return evaluator._couple_panel({("0", regime, "exogenous"): {

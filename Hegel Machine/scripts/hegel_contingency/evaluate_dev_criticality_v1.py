@@ -140,7 +140,8 @@ def _load_groups(manifest, partition, groups, allow_sealed_replication, roots):
     for label, native, paths in groups:
         evidence = {}
         loaded, seals, _, failed = matrix._load_panels(
-            paths, on_row=verify, retain_traces=True, allow_sealed_replication=allow_sealed_replication)
+            paths, on_row=verify, retain_traces=True, allow_sealed_replication=allow_sealed_replication,
+            require_decision_frames=True)
         if label is not None:
             if len(seals) != 1 or set(seals).intersection(("B0", "B5", "B0_emg")):
                 raise ValueError("expected a single candidate policy for " + label)
@@ -164,9 +165,9 @@ def _load_groups(manifest, partition, groups, allow_sealed_replication, roots):
         # References arrive first. Free each candidate's tick receipts before
         # loading another tree, retaining only outcomes and motion for scoring.
         if "B0_emg" in native:
-            drift.extend(_couple_panel(panels))
+            drift.extend(_couple_panel(panels, require_clocks=True))
         elif label is not None:
-            drift.extend(_couple_panel(panels, names=[label]))
+            drift.extend(_couple_panel(panels, names=[label], require_clocks=True))
     for panel in panels.values():
         for ref in REFERENCES:
             del panel[ref]["trace"]
@@ -175,11 +176,20 @@ def _load_groups(manifest, partition, groups, allow_sealed_replication, roots):
     return panels, policies, metadata, drift
 
 
-def _couple_panel(panels, names=None, *, allow_diagnostic_f10=False):
+def _couple_panel(panels, names=None, *, allow_diagnostic_f10=False, require_clocks=True):
     """Require both direct pairs. Only offline forensic callers can inspect failed F10 pairs."""
     audit = []
     for key, panel in sorted(panels.items()):
         base, emergency = panel["B0"], panel["B0_emg"]
+        if require_clocks:
+            for arm in panel if names is None else ("B0", "B0_emg", *names):
+                row = panel[arm]
+                for field, offset in (("decision_rel_frames", 0), ("applied_rel_frames", 1)):
+                    frames = row.get(field)
+                    if (row.get("reconstructed_frames") or not isinstance(frames, (list, tuple))
+                            or len(frames) != len(row["trace"])
+                            or any(type(f) is not int or f != i for i, f in enumerate(frames, offset))):
+                        raise ValueError(f"missing or invalid measured {field} for {arm} {key}")
         for name in panel if names is None else names:
             if name == "B0":
                 continue
@@ -188,8 +198,10 @@ def _couple_panel(panels, names=None, *, allow_diagnostic_f10=False):
             if not coupling.coupled_through_divergence:
                 raise ValueError(f"uncoupled B0 vs {name} {key}: {coupling.reason}")
             trial["diverged_vs_ref"] = {"B0": coupling.diverged}
+            trial["coupling_vs_ref"] = {"B0": coupling}
             if name == "B0_emg":
                 base["diverged_vs_ref"] = {"B0": False, "B0_emg": coupling.diverged}
+                base["coupling_vs_ref"] = {"B0_emg": coupling}
                 trial["diverged_vs_ref"]["B0_emg"] = False
                 continue
             direct = matrix._couple(emergency, trial.copy())
@@ -205,6 +217,7 @@ def _couple_panel(panels, names=None, *, allow_diagnostic_f10=False):
                     continue
                 raise ValueError(f"uncoupled B0_emg vs {name} {key}: {direct.reason}")
             trial["diverged_vs_ref"]["B0_emg"] = direct.diverged
+            trial["coupling_vs_ref"]["B0_emg"] = direct
             del trial["trace"]
     return audit
 
@@ -231,7 +244,43 @@ def _headroom(panels, regime):
                 by_scenario=scenarios, by_family=families, los_delay=_delay_summary(delays))
 
 
-def _comparison(panels, arm, reference):
+def _comparison(panels, arm, reference, *, require_clocks: bool = False):
+    from hegel_contingency.receipts import EpisodeCouplingOutcome
+
+    def prior_intervention(trial, first_tick):
+        edges = trial.get("diverged_vs_ref")
+        if not isinstance(edges, Mapping) or type(first_tick) is not int:
+            return False
+        evidence = edges.get(reference)
+        if evidence is True and require_clocks:
+            receipts = trial.get("coupling_vs_ref")
+            if not isinstance(receipts, Mapping):
+                return False
+            evidence = receipts.get(reference)
+        if type(evidence) is EpisodeCouplingOutcome:
+            receipt = evidence
+        else:
+            # Boolean-only attestations are for historical direct callers.
+            if evidence is True and not require_clocks:
+                clocks = {"first_divergence_tick", "first_divergence_applied_frame"}
+                source = trial if clocks.isdisjoint(edges) else edges
+                if clocks.isdisjoint(source):
+                    return True
+            elif isinstance(evidence, Mapping) and evidence.get("diverged") is True:
+                source = evidence
+                if require_clocks and source.get("coupled_through_divergence") is not True:
+                    return False
+            else:
+                return False
+            try:
+                receipt = EpisodeCouplingOutcome(
+                    source.get("coupled_through_divergence", True), True,
+                    source.get("first_divergence_tick"), source.get("coupling_failure_tick"),
+                    source.get("reason", "applied_divergence"), source.get("first_divergence_applied_frame"))
+            except ValueError:
+                return False
+        return receipt.reason == "applied_divergence" and receipt.precedes_contact(first_tick)
+
     wins = losses = primary = secondary = 0
     outcome_reversals, outcome_families = [], set()
     contact_rescues, contact_families = [], set()
@@ -251,10 +300,10 @@ def _comparison(panels, arm, reference):
         episode_id = "/".join(key)
         outcome_reversals.append(episode_id)
         outcome_families.add(ref["family_uid"])
-        diverged = (isinstance(trial.get("diverged_vs_ref"), Mapping)
-                    and trial["diverged_vs_ref"].get(reference) is True)
         if (ref.get("rescue_eligible") is True and ref["contact_profile"].all_roles
-                and not change.full_horizon_regression and diverged):
+                and not change.full_horizon_regression
+                and not (ref.get("reconstructed_frames") or trial.get("reconstructed_frames"))
+                and prior_intervention(trial, ref["contact_profile"].first_tick)):
             contact_rescues.append(episode_id)
             contact_families.add(ref["family_uid"])
     return dict(wins=wins, losses=losses, H_full=primary + secondary,
@@ -302,7 +351,8 @@ def _arm_report(roots, panels, name):
     return dict(safety=safety, c_n=c_n, c_r=c_r, full_horizon_burden=dict(N=n, R=r),
                 scene_contacts=scene,
                 los_delay=_delay_summary([p[name]["los"] for p in panels.values()]),
-                vs_b0=_comparison(panels, name, "B0"), vs_b0_emg=_comparison(panels, name, "B0_emg"))
+                vs_b0=_comparison(panels, name, "B0", require_clocks=True),
+                vs_b0_emg=_comparison(panels, name, "B0_emg", require_clocks=True))
 
 
 def _frontier(arms, comparator):
