@@ -47,7 +47,7 @@ We characterize when negative failure information and coupled sampling can actua
 | Prospective 3-regime external-solver test ($27/30$, matched-access parity) | Sec. 5 | `Y02` / `Z03/tmlr_tables.md` | **Verified** |
 | Access-only ablation + fresh crossed `Y02b` | Sec. 5 | Check B (`results.json`, `summary.md`) | **Verified** |
 | 95-route archive (44/17/20/14), 14/14 normalized parity, record recovery | Sec. 5 / App. B | `Z03` + `r08_reconcile.json` | **Verified** |
-| Real `Qwen3-4B` `HumanEval+MBPP` (`dev_64`) | Sec. 6 | `<!-- DATA_NEEDED: NODE007_DEV64 -->` | Running (`node007`) |
+| Real `Qwen3-4B` `HumanEval+MBPP` (`dev_64`) | Sec. 6 | `node007_dev64_aggregate.json` (4 shards done, 51/64 saturated) | **Verified** |
 | Real `Qwen3-4B` `MATH-500` L4–5 (6 arms: E/C/M/R/S/J) | Sec. 6 | `<!-- DATA_NEEDED: JTL110GPU2_MATH500_6ARM -->` | Running (`jtl110gpu2` + Check C) |
 
 ## Planned Figures

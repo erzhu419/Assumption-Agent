@@ -61,7 +61,7 @@ This paper resolves that ambiguity by separating three distinct boundaries that 
     \item \textbf{Sharp binary-reward coupling separation and three-class incomparability.} Crediting the bicausal Bellman recursion to \citet{backhoff2017causal}, we prove that the supremum pass@$2$ gap between unrestricted and bicausal couplings over all finite two-step trees is exactly $3 - 2\sqrt{2} \approx 17.157$ pp. We show that a natural single-path depth-$T$ lower-bound family $G_T = (2^{1-1/T}-1)^T \to 25$ pp is strictly suboptimal already at $T=3$ via an asymmetric-reveal tree attaining $(\sqrt{2}-1)/2 \approx 20.711$ pp (rational witness $119/576 > G_3$). We further prove that $\cB$ and $\cL$ are incomparable via a root-$(1/2, 1/4, 1/4)$ witness on which $\cU$ and $\cB$ achieve $100\%$ while all $48$ shared prefix-order shifted-lattice tables achieve $75\%$.
     \item \textbf{Touch-certificate headroom and finite-precision diagnostics.} We derive an exact upper bound constraining how much any alternative coupling can improve pass@$k$ over a baseline when untouched lanes remain fixed, and we verify single-seed support collapse, two-step ordering reversals, asynchronous delayed-lane precision exhaustion (float64 breaks at step $51$ in $100/100$ lag-$80$ runs; exact rational passes $100/100$), and early-EOS done-lane decoupling ($50/50$ unmasked vs.\ $0/50$ masked resets).
     \item \textbf{Prospective access-boundary validation and $95$-route archive.} On $30$ fresh streams spanning PySAT, SQLite, SciPy HiGHS, and SymPy, a frozen four-tuple classifier achieves $27/30$ ($90.0\%$) accuracy; all $10/10$ asymmetric early-certificate wins are neutralized under matched access and a service-local Hall filter. On a fresh $40$-stream crossed access-by-cost suite ($0$ false prunes across $3{,}200$ audited requests), the four-tuple beats an access-only rule by $+32.5$ pp ($38/40$ vs.\ $25/40$, paired bootstrap 95\% CI $[+27.5, +37.5]$ pp, exact McNemar $p=1/4096$). We pair this with a tamper-evident archive of $95$ distinct mechanisms into four primary failure boundaries.
-    \item \textbf{Controlled $4\text{B}$ LLM decoding benchmarks.} We frame zero-predictor orientation variants (reflected midpoint and prefix-keyed random orientation) as a controlled evaluation against shared per-timestep random vocabulary permutations \citep{vilnis2023arithmetic,parashar2025quasirandom} and independently jittered equal strata \citep{li2026quasimotto} on coding and non-saturated competition mathematics \pending{NODE007\_DEV64; JTL110GPU2\_MATH500\_6ARM}.
+    \item \textbf{Controlled $4\text{B}$ LLM decoding benchmarks.} We evaluate \texttt{Qwen3-4B-Instruct-2507} on a saturated coding screen (\texttt{HumanEval}+\texttt{MBPP}, $64$ tasks, FP16; $51/64 = 79.7\%$ saturated), where \emph{Desc-Arith} edges \emph{IID} by $+1.17$ pp at $k=2$ ($3$ wins, $0$ losses) and $+2.34$ pp at $k=4$ ($2$ wins, $0$ losses) with $24$ unmasked lattice resets, and we prepare a non-saturated \texttt{MATH-500} Levels 4--5 six-arm comparison against shared per-timestep random permutations \citep{vilnis2023arithmetic,parashar2025quasirandom} and independently jittered equal strata \citep{li2026quasimotto} \pending{JTL110GPU2\_MATH500\_6ARM}.
 \end{itemize}
 
 \section{Related Work}
@@ -317,9 +317,31 @@ All & 44 & 17 & 20 & 14 & 95 \\
 
 To test whether zero-predictor orientation rules transfer from synthetic trees to autoregressive reasoning models, we evaluate \texttt{Qwen3-4B-Instruct-2507} (4-bit NF4) on two regimes:
 \begin{itemize}
-    \item \textbf{Saturated coding screen (\texttt{HumanEval} + \texttt{MBPP}, $64$ tasks, FP16):} \pending{NODE007\_DEV64: insert merged 4-shard pass@$k$, touch-bound check, and KV-parity metrics.}
+    \item \textbf{Saturated coding screen (\texttt{HumanEval} + \texttt{MBPP}, $64$ tasks, FP16):} Across $355{,}282$ generated tokens ($4$ shards, temperature $0.8$, $512$-token cap, $\max\mathrm{TV}_{\mathrm{clamp}} = 2.73\times 10^{-11}$), $51/64$ tasks ($79.69\%$) saturated across all $24$ combined draws ($44$ always pass, $7$ always fail, only $13$ mixed). Table~\ref{tab:node007-dev64} reports paired problem-clustered results: \emph{Desc-Arith} ties or beats \emph{IID} on all $64$ tasks ($+1.172$ pp at $k=2$, 95\% CI $[0.000, +2.734]$, $3$ wins / $61$ ties / $0$ losses; $+2.344$ pp at $k=4$, 95\% CI $[0.000, +6.250]$, $2$ wins / $62$ ties / $0$ losses). Notably, the unmasked decoder logged $24$ lattice resets across $384$ groups ($6.25\%$), empirically motivating the done-lane masking fix analyzed in Section~\ref{sec:precision}. Touch-certificate diagnostics (Proposition~\ref{prop:touch}) yield descriptive upper bounds of $17.188$ pp ($k=2$, fixed-task 95\% bound $24.186$ pp) and $13.281$ pp ($k=4$, fixed-task 95\% bound $22.756$ pp) on potential orientation gains over \emph{Desc-Arith}.
     \item \textbf{Non-saturated competition math (\texttt{MATH-500} Levels 4--5, $64$ tasks, BF16):} We compare all six zero-predictor arms under matched seeds, temperature $0.8$, and $768$-token cap: \emph{IID}, \emph{Desc-Arith}, \emph{Mirror-Arith}, \emph{RandPrefix-Arith}, \emph{SharedPerm-Arith} (shared per-timestep random vocabulary permutation matching \citealp{vilnis2023arithmetic}), and \emph{Jittered-Strata} (independently jittered equal strata matching \citealp{li2026quasimotto}). \pending{JTL110GPU2\_MATH500\_6ARM: insert merged 6-arm table with problem-clustered paired 95\% CIs, overhead, reset counts, and touch-certificate checks.}
 \end{itemize}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Real \texttt{Qwen3-4B-Instruct} saturated coding screen (\texttt{HumanEval} $32$ + \texttt{MBPP} $32$, FP16, $256$ groups/arm at $k=2$, $128$ groups/arm at $k=4$; 10{,}000-draw problem-clustered paired bootstrap 95\% CIs).}
+\label{tab:node007-dev64}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Subset & $k$ & \emph{IID} pass@$1$ & \emph{Desc-Arith} pass@$1$ & \emph{IID} pass@$k$ & \emph{Desc-Arith} pass@$k$ & $\Delta$ pass@$k$ (pp) [95\% CI] & W / T / L \\
+\midrule
+All ($64$) & 2 & 77.930\% & 79.102\% & 80.078\% & 81.250\% & $+1.172$ $[0.000, +2.734]$ & 3 / 61 / 0 \\
+All ($64$) & 4 & 80.078\% & 79.492\% & 82.812\% & 85.156\% & $+2.344$ $[0.000, +6.250]$ & 2 / 62 / 0 \\
+\texttt{HumanEval} ($32$) & 2 & 85.547\% & 87.500\% & 86.719\% & 88.281\% & $+1.562$ $[0.000, +3.906]$ & 2 / 30 / 0 \\
+\texttt{HumanEval} ($32$) & 4 & 87.109\% & 87.500\% & 87.500\% & 89.062\% & $+1.562$ $[0.000, +4.688]$ & 1 / 31 / 0 \\
+\texttt{MBPP} ($32$) & 2 & 70.312\% & 70.703\% & 73.438\% & 74.219\% & $+0.781$ $[0.000, +2.344]$ & 1 / 31 / 0 \\
+\texttt{MBPP} ($32$) & 4 & 73.047\% & 71.484\% & 78.125\% & 81.250\% & $+3.125$ $[0.000, +9.375]$ & 1 / 31 / 0 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
 
 \paragraph{Limitations.}
 Local SHA-256 hashes bind file bytes locally and do not provide an external third-party preregistration timestamp. The $95$-route primary taxonomy is an unblinded editorial assignment by the authors rather than a multi-rater blinded audit. The prospective solver study evaluates one structured assignment problem family under in-process simulated release protocols rather than distributed network latency. Finally, any claim of standalone decoding superiority for \emph{Mirror-Arith} or \emph{RandPrefix-Arith} remains held pending significant gains ($\ge +1.0$ pp, problem-clustered 95\% lower bound $> 0$, $<3\%$ end-to-end overhead) over \emph{Desc-Arith}, \emph{SharedPerm-Arith}, and \emph{Jittered-Strata} on a fresh confirmation split or second model.
