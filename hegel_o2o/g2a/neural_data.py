@@ -500,7 +500,11 @@ class _Policy:
                     if self.m.evaluations[point] == self.m.observations[point] and self.free >= _PATCH:
                         return _Decision(patch, "second_shock", "localized", lift, "second_shock")
                     if self.free >= _LIFT:
-                        return _Decision(lift, "second_shock", "global_reversal", patch, "second_shock")
+                        global_lift = lift
+                        if self.repair_mode == "ast" and witness.query == self.x + 1:
+                            z = self.m.observations[point]
+                            global_lift = _wire("L", _id(k), ["+", ["*", ["-", str(z), str(y)], "x"], str(b)])
+                        return _Decision(global_lift, "second_shock", "global_reversal", patch, "second_shock")
         # On fixed demand the first shifted patch receipt prices every later
         # patch without another probe. A lift also ends monitoring immediately.
         remaining = H - self.ep.t
@@ -1169,29 +1173,42 @@ def _span_coverage(worlds, examples, later):
             **{f"total_{k}_worlds": totals[k] for k in _CRITICAL_SPANS}}
 
 
-def _later_bank(examples, size, rng):
-    """Select whole transition spans within paid episodes before filling verb quotas."""
-    if not size:
-        return []
-    pools, spans = defaultdict(list), defaultdict(list)
-    # Longest critical suffixes first. Shorter overlapping suffixes are fallback
-    # candidates only, e.g. an O-L-S must not consume the tail of a paid comparison.
-    patterns = (_CRITICAL_SPANS["second_shock"], "VOA", _CRITICAL_SPANS["or_rebind"],
-                _CRITICAL_SPANS["or_keep"], "EO[PL]S", "EOS", "O[PL]S", "[PL]S", "OS")
-    for (_, t), group in groupby(examples, key=lambda r: (r.world_id, r.t)):
-        if not t:
-            continue
-        episode = list(group)
-        verbs = "".join(map(_verb, episode))
-        for verb, row in zip(verbs, episode):
-            pools[verb].append(row)
-        for pattern in patterns:
-            match = re.search(pattern + "$", verbs)
-            if match:
-                spans[pattern].append((match[0], episode[match.start():]))
+def _receipt_patch(world, row):
+    """A late scalar write derived without measuring this node at the current query."""
+    ep = world.episodes[row.t]
+    if not (row.t and ep.single_setting and _verb(row) == "P"):
+        return False
+    key = json.loads(row.action_text)[1]
+    evidence = row.prompt_text.partition("\nE ")[2].partition("\n")[0]
+    return f"O{key:02d}@{ep.query}=" not in evidence
 
+
+def _least_exposed(pool, count, exposure, rng):
+    """Balance distinct paid prompts, counting copies already selected in whole spans."""
+    rng.shuffle(pool)
+    distinct = {r.prompt_text: r for r in pool}
+    queue = [(exposure[prompt], i, row) for i, (prompt, row) in enumerate(distinct.items())]
+    heapify(queue)
+    for _ in range(count):
+        n, i, row = queue[0]
+        yield row
+        heapreplace(queue, (n + 1, i, row))
+
+
+def _later_quotas(arm, pools, size):
+    """Split L by repair family and R by assignment and position within the shift."""
     need = _scaled(LATER_QUOTAS, size)
-    if examples[0].arm in ("hegel_o2o", "graph_cache"):
+    # Keep the production targets fixed in oversized banks. Additional L and R
+    # slots go to other first repairs and second rebinds respectively.
+    lifts = _scaled({"global": 160, "reconvergent": 160, "L": 576},
+                    min(need["L"], LATER_QUOTAS["L"]))
+    lifts["L"] += max(0, need["L"] - LATER_QUOTAS["L"])
+    need.update(lifts)
+    rebinds = need.pop("R")
+    for assignment, n in _scaled(dict(rebind_0=1, rebind_1=1), rebinds).items():
+        need[assignment, 1] = min(64, (n + 1) // 2)
+        need[assignment, 2] = n - need[assignment, 1]
+    if arm in ("hegel_o2o", "graph_cache"):
         # Indexed recall can eliminate later I/V. Transfer the shortfall evenly
         # to paired E/O comparisons so complete E->O transition spans stay intact.
         for verb in "IV":
@@ -1200,49 +1217,123 @@ def _later_bank(examples, size, rng):
             half = transfer // 2
             need["E"] += half
             need["O"] += transfer - half
+    return need
 
+
+def _run23_balance(by_id, selected, first):
+    """Audit actual native decisions before alternate-view substitution."""
+    counts = Counter(first[r] for r in selected if r in first)
+    receipt_counts = Counter(r for r in selected if _receipt_patch(by_id[r.world_id], r))
+    lifts = [r for r in selected if _verb(r) == "L"]
+    return dict(
+        first_post_v_or={k: counts[k] for k in ("keep_0", "rebind_0", "rebind_1")},
+        bank_b_global_lifts=sum(r.category == "second_shock" for r in lifts),
+        bank_b_reconvergent_lifts=sum(by_id[r.world_id].motif == "reconvergent_shift" for r in lifts),
+        bank_b_receipt_patches_distinct=len(receipt_counts),
+        bank_b_receipt_patches_total=sum(receipt_counts.values()),
+    )
+
+
+def _later_bank(worlds, examples, size, rng):
+    """Reserve paid transitions before cycling distinct prompts within each stratum."""
+    from .benchmark import OR, _or_assignment
+
+    by_id = {w.world_id: w for w in worlds}
+    pools, spans = defaultdict(list), defaultdict(list)
+    first, keep, receipts = {}, defaultdict(list), []
+    # Preserve the initial V when paid, inspections between O and a repair,
+    # and PS or VPS when the teacher reuses a receipt.
+    reconvergent = "V?(?:EOI*)?[PL]S"
+    critical = (_CRITICAL_SPANS["second_shock"], _CRITICAL_SPANS["or_rebind"],
+                _CRITICAL_SPANS["or_keep"], reconvergent, "VOA")
+    fallback = ("EO[PL]S", "EOS", "O[PL]S", "[PL]S", "OS")
+    for (wid, t), group in groupby(examples, key=lambda r: (r.world_id, r.t)):
+        if not t:
+            continue
+        w, episode = by_id[wid], list(group)
+        verbs = "".join(map(_verb, episode))
+        keys = list(verbs)
+        if w.motif == OR and t == w.shift_at:
+            assignment = _or_assignment(w)
+            pos = verbs.rindex("V") + 1
+            first[episode[pos]] = assignment
+            if assignment == "keep_0":
+                keep[verbs[pos]].append(episode[pos])
+            else:
+                # The two paid rebinds are different decisions in the same episode.
+                keys[pos] = (assignment, 1)
+                keys[verbs.rindex("R")] = (assignment, 2)
+        for i, (verb, row) in enumerate(zip(verbs, episode)):
+            if verb == "L":
+                if row.category == "second_shock":
+                    keys[i] = "global"
+                elif w.motif == "reconvergent_shift":
+                    keys[i] = "reconvergent"
+            elif verb == "P" and _receipt_patch(w, row):
+                receipts.append(row)
+            # First keep decisions have their own exposure limit, including bare S.
+            if first.get(row) != "keep_0":
+                pools[keys[i]].append(row)
+        for pattern in (*critical, *fallback):
+            if pattern == reconvergent and w.motif != "reconvergent_shift":
+                continue
+            match = re.search(pattern + "$", verbs)
+            if match:
+                start = match.start()
+                spans[pattern].append((Counter(keys[start:]), episode[start:]))
+
+    need = _later_quotas(examples[0].arm, pools, size)
+    keep_target = min(64, round(64 * size / SFT_QUOTAS["B"]))
+    first_keep = {r for rows in keep.values() for r in rows}
     selected, used = [], set()
-    for pattern in patterns:
-        pool = spans[pattern]
-        rng.shuffle(pool)
-        for verbs, span in pool:
-            if used.isdisjoint(span) and all(need[v] >= n for v, n in Counter(verbs).items()):
+
+    def take_spans(patterns):
+        for pattern in patterns:
+            pool = spans[pattern]
+            rng.shuffle(pool)
+            for costs, span in pool:
+                if not used.isdisjoint(span) or any(need[k] < n for k, n in costs.items()):
+                    continue
+                if not first_keep.isdisjoint(span) and len(used & first_keep) >= keep_target:
+                    continue
                 selected.extend(span)
                 used.update(span)
-                for v in verbs:
-                    need[v] -= 1
+                for k, n in costs.items():
+                    need[k] -= n
 
-    # Balance post-V OR actions 1:1:1 across rebind_0 (128), rebind_1 (128), and keep_0 (32+96=128).
-    keep_repairs = [row for _, span in spans[_CRITICAL_SPANS["or_keep"]]
-                    for row in span if _verb(row) in ("L", "P")]
-    if keep_repairs:
-        rng.shuffle(keep_repairs)
-        by_verb = defaultdict(list)
-        for row in keep_repairs:
-            by_verb[_verb(row)].append(row)
-        target_extra = round(96 * size / SFT_QUOTAS["B"])
-        for v, count in _scaled({v: len(pool) for v, pool in by_verb.items()}, target_extra).items():
-            take = min(count, need[v])
-            if take > 0:
-                selected.extend(_cycle(by_verb[v], take))
-                need[v] -= take
-
+    take_spans(critical)
     exposure = Counter(r.prompt_text for r in selected)
-    for v, n in need.items():
-        if not n:
-            continue
-        pool = pools[v]
-        rng.shuffle(pool)
-        # Paired trajectories may have identical paid prefixes. Always choose
-        # the least exposed prompt, counting any copies already in whole spans.
-        distinct = {r.prompt_text: r for r in pool}
-        queue = [(exposure[prompt], i, row) for i, (prompt, row) in enumerate(distinct.items())]
-        heapify(queue)
-        for _ in range(n):
-            count, i, row = queue[0]
-            selected.append(row)
-            heapreplace(queue, (count + 1, i, row))
-    return [replace(r, bank="B") for r in selected]
+    # Guarantee a second exposure to each natural receipt before generic P fill.
+    receipt_target = round(32 * size / SFT_QUOTAS["B"])
+    extra = min(need["P"], max(0, receipt_target - len(used.intersection(receipts))))
+    selected.extend(_least_exposed(receipts, extra, exposure, rng))
+    need["P"] -= extra
+
+    # Match native keep proportions as closely as the remaining verb quotas
+    # allow. Only another native keep verb may absorb a shortfall.
+    remaining = keep_target - len(used & first_keep)
+    weights = {v: len(rows) for v, rows in keep.items() if need[v]}
+    while remaining and weights:
+        for v, n in _scaled(weights, remaining).items():
+            take = min(n, need[v])
+            copies = list(_least_exposed(keep[v], take, exposure, rng))
+            selected.extend(copies)
+            exposure.update(r.prompt_text for r in copies)
+            remaining -= take
+            need[v] -= take
+            if not need[v]:
+                del weights[v]
+
+    # Even an overlapping shorter fallback must never add a first keep.
+    used.update(first_keep)
+    take_spans(fallback)
+    exposure = Counter(r.prompt_text for r in selected)
+    for k, n in need.items():
+        if n:
+            selected.extend(_least_exposed(pools[k], n, exposure, rng))
+
+    balance = _run23_balance(by_id, selected, first)
+    return [replace(r, bank="B") for r in selected], balance
 
 
 def _bad_lift(ep, cmd, index):
@@ -1261,7 +1352,9 @@ def _bad_lift(ep, cmd, index):
             expr[2] = str(adjacent)
         elif mode == 1 and b:
             expr[2] = str(-b)
-        elif mode == 2 and F(slope[1][1]) != b:
+        elif mode == 2 and slope[0] == "-":
+            slope[1] = str(F(slope[1]) + 1)
+        elif mode == 2 and slope[0] == "/" and F(slope[1][1]) != b:
             slope[2] = str(F(slope[2]) + 1)
         else:
             expr[2] = str(b + 1)
@@ -1298,6 +1391,9 @@ def _corruptions(session, view, decision, *, lift_index=0):
             if text != decision.text:
                 yield "redundant_rebind", text
     if ep.clamp is None and reply.spendable >= _PATCH:
+        if (cmd[0] == "P" and ep.single_setting and ep.t > 0
+                and (f"n{cmd[1]:02d}", ep.query) not in view.observations):
+            yield "write", _wire("P", cmd[1], str(F(cmd[2]) + 1))
         for (key, q), y in view.observations.items():
             if q == ep.query:
                 yield "write", _wire("P", _id(key), str(y + 1))
@@ -1313,16 +1409,27 @@ def _recovery_bank(teacher, worlds, examples, candidates, size, rng, tokenizer):
     """Replay a native prefix, then fork one rejected call or paid redundant operation."""
     if not size:
         return []
+    by_id = {w.world_id: w for w in worlds}
     selected = defaultdict(list)
     for kind, count in _scaled(RECOVERY_QUOTAS, size).items():
         pool = candidates[kind]
         rng.shuffle(pool)
+        if kind == "write":
+            # Reserve up to a quarter for receipt-derived errors before random fill.
+            late = []
+            for i, text in pool:
+                if len(late) == count // 4:
+                    break
+                row = examples[i]
+                if _receipt_patch(by_id[row.world_id], row):
+                    late.append((i, text))
+            reserved = set(late)
+            pool = late + [item for item in pool if item not in reserved]
         for i, text in _cycle(pool, count):
             selected[i].append((kind, text))
 
     mask = _G2aSyntaxMask(tokenizer)
     rows = []
-    by_id = {w.world_id: w for w in worlds}
     for wid, group in groupby(enumerate(examples), key=lambda item: item[1].world_id):
         trajectory = list(group)
         last = max((j for j, (i, _) in enumerate(trajectory) if i in selected), default=-1)
@@ -1431,9 +1538,16 @@ def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=8192
     corruptions = defaultdict(list)
     examples, audit = _collect(teacher, worlds, tokenizer, corruptions if sizes["C"] else None)
     rows = _commissioning_bank(examples, sizes["A"], rng)
-    later = _later_bank(examples, sizes["B"], rng)
+    later, balance = _later_bank(worlds, examples, sizes["B"], rng)
+    audit["run23_balance"] = balance
     coverage = audit["span_coverage"] = _span_coverage(worlds, examples, later)
     if train_blocks == TRAIN_BLOCKS and sft_rows >= sum(SFT_QUOTAS.values()):
+        if (balance["first_post_v_or"] != dict(keep_0=64, rebind_0=64, rebind_1=64)
+                or balance["bank_b_global_lifts"] != 160
+                or balance["bank_b_reconvergent_lifts"] != 160
+                or balance["bank_b_receipt_patches_distinct"] != 16
+                or balance["bank_b_receipt_patches_total"] < 32):
+            raise ValueError(f"Incorrect Run 2.3 TRAIN balance: {balance}")
         for kind, total in (("or_rebind", 64), ("or_keep", 32), ("second_shock", 64)):
             if not coverage[f"complete_{kind}_spans"] == coverage[f"total_{kind}_worlds"] == total:
                 raise ValueError(f"Incomplete TRAIN {kind} coverage: {coverage}")

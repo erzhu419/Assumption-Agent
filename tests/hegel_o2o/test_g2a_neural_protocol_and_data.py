@@ -6,28 +6,30 @@ from dataclasses import replace
 from fractions import Fraction as F
 from hashlib import sha256
 import json
+import re
 import string
 from types import SimpleNamespace
 
 import pytest
 
 from hegel_o2o.manifest import SplitCustodyError
-from hegel_o2o.g2a.benchmark import _or_assignment
+from hegel_o2o.g2a.benchmark import OR, _or_assignment
 from hegel_o2o.g2a.env import execute
 from hegel_o2o.g2a.neural_data import (
     B0_REQUIRED_CHECKS, FROZEN_TRAIN_DIAG_SCREEN_INDICES, LOCKED_G0_DIGESTS,
     REPAIR_MODES, RLOO_PREFIX_FAMILIES, ArmTeacher, NeuralExample, RlooPrefix, _alternate_prompt,
-    b0_qualification_profile, build_g2a_training_datasets, build_rloo_prefix_bank,
+    _bad_lift, _steps, b0_qualification_profile, build_g2a_training_datasets, build_rloo_prefix_bank,
     load_g2a_dataset, project_run2_gpu_hours, save_g2a_dataset, stratified_rloo_prefix_schedule,
     stratified_rloo_world_schedule, train_diag_screen_worlds, train_diag_worlds, train_worlds,
     validate_b0_report, verify_dataset_provenance, verify_prefix_consistency,
 )
 from hegel_o2o.g2a.neural_protocol import (
     DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_CONSECUTIVE_REPEATS, MAX_GEN_TOKENS,
-    MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
+    MAX_MEMORY_TOKENS, MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS,
     MAX_PROMPT_TOKENS, MAX_TOTAL_TOKENS, NEURAL_ARMS, G2aNeuralSession, GraphNeuralMemory,
     HegelNeuralMemory, NeuralCommand, R1NeuralMemory, StrongFlatBank, _G2aSyntaxMask,
-    PROTOCOL, RENDERER_VERSION, compile_command, parse_command, render_prompt, tariff_line,
+    PROTOCOL, RENDERER_VERSION, _MemoryLine, _annotate_visible_or_clauses,
+    compile_command, parse_command, render_prompt, tariff_line, token_count,
     tokenizer_provenance, validate_g2a_turn_tokens, visible_memory,
 )
 from hegel_o2o.g2a.types import (
@@ -545,6 +547,47 @@ def test_witness_is_public_but_lineage_is_specific_to_hegel(worlds):
             assert "W[" not in block and "X[" not in block
 
 
+def test_or_annotations_require_both_visible_ids_and_are_reversible():
+    block = ("M H Q[03,05,07,08] G[02,10,12,13,14] 17#1=(14)|(08) a=0 "
+             "19#2=(03)|(12) a=1 20#1=(14)|(09) a=? 21#1=(03&08)|(13) a=0")
+    tagged = _annotate_visible_or_clauses(block)
+    assert tagged == block.replace("(14)|(08)", "(14G)|(08Q)").replace("(03)|(12)", "(03Q)|(12G)")
+    assert re.sub(r"(\(\d\d)[QG](\))", r"\1\2", tagged) == block
+    assert _annotate_visible_or_clauses(tagged) == tagged
+    for text in ("M R I17=(14)|(08)", "M F dep17=(14)|(08)#1", "M H Q[08] G[] (14)|(08)"):
+        assert _annotate_visible_or_clauses(text) == text
+
+
+@pytest.mark.parametrize("arm", ["graph_cache", "hegel_o2o"])
+def test_or_annotations_refit_complete_records_and_follow_masked_lists(worlds, arm, monkeypatch):
+    s = G2aNeuralSession(worlds[0], arm)
+    s.open_episode()
+    records = (_MemoryLine("Q[08]", "Q"), _MemoryLine("G[14]", "G"),
+               _MemoryLine("17#1=(14)|(08) a=0", "dep"), _MemoryLine("21=14", "dep"))
+    monkeypatch.setattr(s.memory, "_records", lambda: iter(records))
+    raw = " ".join((s.memory.header, *(r.text for r in records)))
+    tagged = raw.replace("(14)|(08)", "(14G)|(08Q)")
+    assert render_prompt(s).endswith("\n" + tagged)
+    assert render_prompt(s, memory_header_override="M X").endswith("\nM X" + tagged[3:])
+    tok = _ByteTokenizer()
+    limit = token_count(raw, tok)
+    block, fitted = s.memory._fitted(tok, limit)
+    assert token_count(block, tok) <= limit < token_count(tagged, tok)
+    assert block == tagged.removesuffix(" 21=14") and fitted == records[:-1]
+    if arm == "hegel_o2o":
+        assert render_prompt(s, mask_historical_scope=True).endswith("\n" + tagged)
+
+        def mask(fitted, current, history):
+            assert current and history
+            return (r.text for r in fitted if r.kind != "Q")
+
+        monkeypatch.setattr(s.memory, "masked_records", mask)
+        prompt = render_prompt(s, mask_current_witnesses=True, mask_historical_scope=True,
+                               memory_header_override="M X")
+        assert prompt.endswith("\nM X G[14] 17#1=(14)|(08) a=0 21=14")
+        assert render_prompt(s).endswith("\n" + tagged)
+
+
 def test_attribution_controls_mask_only_fitted_records_and_only_in_memory(worlds):
     world = next(w for w in worlds if w.anti_transfer and w.episodes[w.reversal_at].exceptions)
     shock = world.episodes[world.reversal_at]
@@ -909,8 +952,25 @@ def test_diag_affine_and_ast_execute_identically_with_paid_witnesses(diagnostic,
                             assert ep.single_setting
                             x, y = ast.memory.reads[key].last_accepted_summary.split("->")
                         b = str(next(n.offset for n in ep.nodes if n.node_id == key))
-                        expr = ["+", ["*", ["/", ["-", y, b], x], "x"], b]
-                        counts["one"] += 1
+                        if t == world.reversal_at:
+                            z = str(ast.memory.observations[key, ep.query + 1])
+                            expr = ["+", ["*", ["-", z, y], "x"], b]
+                            decision = teachers[1].decide(ast)
+                            assert decision.preference == "global_reversal"
+                            assert decision.rejected == _cmd("P", i, y)
+                        else:
+                            expr = ["+", ["*", ["/", ["-", y, b], x], "x"], b]
+                            counts["one"] += 1
+                        for mode in range(4):
+                            branch = ast.clone()
+                            bad = _bad_lift(ep, json.loads(texts[1]), mode)
+                            assert bad != texts[1] and mask.accepts(bad)
+                            result = branch.apply_command(bad)
+                            assert result.syntax_valid and not result.exec_valid and not result.truncated
+                            assert result.error == "Rejected write" and branch.had_rejection
+                            assert ast.reply.remaining - branch.reply.remaining == LIFT + VERIFY
+                            if mode == 2 and t == world.reversal_at:
+                                assert json.loads(bad)[2][1][1] == ["-", str(F(z) + 1), y]
                     else:
                         ell = str(ep.clamp)
                         z, y = (str(ast.memory.observations[key, q]) for q in (ep.clamp, 2 * ep.clamp))
@@ -1095,9 +1155,10 @@ def dataset(request):
     return build_g2a_training_datasets(request.param, train_blocks=1)
 
 
-def test_eight_block_mastery_bank():
-    bank = build_g2a_training_datasets("hegel_o2o", repair_mode="ast", alt_view_fraction=0)
-    verify_dataset_provenance(bank, arm="hegel_o2o", repair_mode="ast")
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_eight_block_mastery_bank(arm):
+    bank = build_g2a_training_datasets(arm, repair_mode="ast", alt_view_fraction=0)
+    verify_dataset_provenance(bank, arm=arm, repair_mode="ast")
     assert bank.audit["span_coverage"] == dict(
         complete_or_rebind_spans=64, total_or_rebind_worlds=64,
         complete_or_keep_spans=32, total_or_keep_worlds=32,
@@ -1108,21 +1169,97 @@ def test_eight_block_mastery_bank():
         localized=16, global_reversal=16, or_rebind=16, or_redundant_rebind=16,
         or_keep_0=16, twins=16, continuation=16, d3=8, d3_solvable=8)
     commissioning = [r for r in bank.sft_rows if r.bank == "A"]
-    assert len({(r.world_id, r.prompt_text) for r in commissioning}) == 2853
+    assert len({(r.world_id, r.prompt_text) for r in commissioning}) == (2776 if arm == "r1_tool" else 2853)
     assert sum(json.loads(r.action_text)[0] == "L" for r in commissioning) == 112
     assert sum(json.loads(r.action_text)[0] == "O" and " clamp=" in r.prompt_text
                and f" clamp={json.loads(r.action_text)[2]} " not in r.prompt_text
                for r in commissioning) == 112
-    for verb, expected in (("P", 64), ("R", 128)):
-        exposure = Counter(r.prompt_text for r in bank.sft_rows
-                           if r.bank == "B" and json.loads(r.action_text)[0] == verb)
+    later = [r for r in bank.sft_rows if r.bank == "B"]
+    verbs = Counter(json.loads(r.action_text)[0] for r in later)
+    assert sum(verbs.pop(k, 0) for k in "IVOE") == 1920
+    assert verbs == dict(L=896, P=192, R=256, S=720, A=112)
+    indexed = arm in ("hegel_o2o", "graph_cache")
+    expected_prompts = {"R": 128, "P": 64} if indexed else {"R": 128}
+    for verb, expected in expected_prompts.items():
+        exposure = Counter(r.prompt_text for r in later if json.loads(r.action_text)[0] == verb)
         assert len(exposure) == expected and max(exposure.values()) - min(exposure.values()) <= 1
-    lift_exposure = Counter(r.prompt_text for r in bank.sft_rows
-                            if r.bank == "B" and json.loads(r.action_text)[0] == "L")
-    assert len(lift_exposure) == 464 and min(lift_exposure.values()) >= 1
+    if indexed:
+        assert len({r.prompt_text for r in later if json.loads(r.action_text)[0] == "L"}) == 464
+    _check_run23_balance(bank, later, indexed)
     for audit in (bank.audit, bank.audit["sft"]):
         assert audit["prefix_conflicts"] == audit["illegal_actions"] == 0
         assert audit["prompt_overflows"] == audit["truncations"] == 0
+
+
+def _check_run23_balance(bank, later, indexed):
+    worlds = {w.world_id: w for w in train_worlds()}
+    first, second, keep = Counter(), Counter(), Counter()
+    global_lifts, reconvergent, receipts = Counter(), Counter(), Counter()
+    for row in later:
+        w = worlds[row.world_id]
+        cmd = json.loads(row.action_text)
+        verb = cmd[0]
+        evidence = next(line for line in row.prompt_text.splitlines() if line.startswith("E "))
+        if w.motif == OR and row.t == w.shift_at:
+            assignment = _or_assignment(w)
+            if evidence.split()[-1].startswith("V"):
+                assert " R" not in evidence
+                first[assignment] += 1
+                if assignment == "keep_0":
+                    keep[verb] += 1
+                else:
+                    assert verb == "R"
+                block = row.prompt_text.splitlines()[-1]
+                assert len(re.findall(r"\(\d\d[QG]\)\|\(\d\d[QG]\)", block)) == (2 if indexed else 0)
+                assert token_count(block) <= MAX_MEMORY_TOKENS
+            elif verb == "R":
+                assert evidence.count(" R") == 1
+                second[assignment] += 1
+        if verb == "L":
+            if w.anti_transfer and row.t == w.reversal_at:
+                assert cmd[2][1][1][0] == "-"
+                global_lifts[row.prompt_text] += 1
+            else:
+                assert row.category == "first_repair" and cmd[2][1][1][0] == "/"
+                if w.motif == "reconvergent_shift":
+                    reconvergent[row.prompt_text] += 1
+        if verb == "P" and w.episodes[row.t].single_setting:
+            if f" O{cmd[1]:02d}@{w.episodes[row.t].query}=" not in evidence:
+                receipts[row.world_id, row.t] += 1
+    assert first == dict(keep_0=64, rebind_0=64, rebind_1=64)
+    assert second == dict(rebind_0=64, rebind_1=64)
+    assert keep == {"hegel_o2o": {"L": 64}, "graph_cache": {"L": 64},
+                    "flat_rl": {"P": 51, "L": 13}, "r1_tool": {"P": 44, "S": 20}}[bank.arm]
+    assert len(global_lifts) == 32 and set(global_lifts.values()) == {5}
+    assert sum(reconvergent.values()) == 160 and max(reconvergent.values()) - min(reconvergent.values()) <= 1
+    assert len(receipts) == 16 and min(receipts.values()) >= 2
+    assert bank.audit["run23_balance"] == dict(
+        first_post_v_or=first, bank_b_global_lifts=160, bank_b_reconvergent_lifts=160,
+        bank_b_receipt_patches_distinct=16, bank_b_receipt_patches_total=sum(receipts.values()))
+    errors = [r for r in bank.sft_rows if r.corruption == "write" and (r.world_id, r.t) in receipts]
+    assert {(r.world_id, r.t) for r in errors} == set(receipts)
+    for r in errors:
+        op, key, value = json.loads(r.action_text)
+        assert op == "P" and r.corrupted_text == _cmd("P", key, str(F(value) + 1))
+
+    # Replay natural reconvergent repairs independently of the sampler's labels.
+    selected = {(r.prompt_text, r.action_text) for r in later}
+    teacher = ArmTeacher(bank.arm, "ast")
+    for w in worlds.values():
+        if w.motif != "reconvergent_shift":
+            continue
+        s = G2aNeuralSession(w, bank.arm)
+        episode = []
+        for decision, view in _steps(s, teacher):
+            if not s.ep.t:
+                continue
+            episode.append((view.prompt_text, decision.text))
+            if decision.text == _cmd("S"):
+                verbs = "".join(json.loads(text)[0] for _, text in episode)
+                if verbs.endswith(("PS", "LS")):
+                    start = next(i for i, op in enumerate(verbs) if op != "I")
+                    assert selected.issuperset(episode[start:])
+                episode = []
 
 
 @pytest.mark.parametrize("mode", REPAIR_MODES)
@@ -1207,6 +1344,9 @@ def test_scaled_ast_recovery_replays_paid_prefix_and_binds_repair_mode(tmp_path,
     dataset = build_g2a_training_datasets(arm, train_blocks=1, sft_rows=256, pref_pairs=4,
                                           repair_mode="ast", seed=17)
     assert Counter(r.bank for r in dataset.sft_rows) == dict(A=96, B=128, C=32)
+    balance = dataset.audit["run23_balance"]
+    assert balance["first_post_v_or"] == dict(keep_0=2, rebind_0=2, rebind_1=2)
+    assert balance["bank_b_global_lifts"] == balance["bank_b_reconvergent_lifts"] == 5
     assert verify_dataset_provenance(dataset, **config, expected_repair_mode="ast")["repair_mode"] == "ast"
     with pytest.raises(ValueError, match="repair_mode"):
         verify_dataset_provenance(dataset, **config, expected_repair_mode="affine")
@@ -1495,7 +1635,7 @@ def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
                      seed=0, alt_view_fraction=0.1, dataset_sha256=bank.dataset_sha256,
                      preference_sha256=bank.preference_sha256, **tokenizer_provenance(None),
                      world_ids_sha256=sha256("\n".join(sorted(w.world_id for w in worlds)).encode()).hexdigest())
-    assert (PROTOCOL, RENDERER_VERSION) == ("g2a_v2", "g2a_v2_r2")
+    assert (PROTOCOL, RENDERER_VERSION) == ("g2a_v2", "g2a_v2_r3")
     assert p["tokenizer_kind"] == "fallback"
     with pytest.raises(ValueError, match="HF"):
         verify_dataset_provenance(bank, **config, require_hf_tokenizer=True)

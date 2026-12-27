@@ -24,7 +24,7 @@ from .types import Action, Expr, H, PersistentWorldSpec, PublicEpisode, Reply, S
 
 NEURAL_ARMS = ("hegel_o2o", "graph_cache", "flat_rl", "r1_tool")
 PROTOCOL = "g2a_v2"
-RENDERER_VERSION = "g2a_v2_r2"
+RENDERER_VERSION = "g2a_v2_r3"
 MAX_PROMPT_TOKENS = 1152
 MAX_GEN_TOKENS = 384
 DEFAULT_ROLLOUT_MAX_NEW_TOKENS = 96
@@ -239,6 +239,20 @@ def _support(dep):
                     for clause in dep.support_clauses) or "-"
 
 
+def _annotate_visible_or_clauses(block: str) -> str:
+    """Repeat Q/G membership on both alternatives only when both IDs are visible."""
+    visible = {key: tag for tag, body in re.findall(r"\b([QG])\[([,\d]*)\]", block)
+               for key in body.split(",") if key}
+
+    def mark(match):
+        a, b = match.groups()
+        if a not in visible or b not in visible:
+            return match[0]
+        return f"({a}{visible[a]})|({b}{visible[b]})"
+
+    return re.sub(r"\((\d\d)\)\|\((\d\d)\)", mark, block)
+
+
 def _program(expr):
     if isinstance(expr, tuple):
         op, a, b = expr
@@ -346,11 +360,6 @@ def _rejection_marker(text, reason):
 
 class _Evidence:
     """Scratch evidence is public and reset for every arm at episode boundaries."""
-
-    def _fitted(self, tokenizer, limit):
-        records = tuple(self._records())
-        block, count = _fit(self.header, (r.text for r in records), tokenizer, limit)
-        return block, records[:count]
 
     def render(self, tokenizer=None, *, limit=MAX_MEMORY_TOKENS):
         return self._fitted(tokenizer, limit)[0]
@@ -474,6 +483,19 @@ class GraphNeuralMemory(_Evidence, DependencyIndex):
         else:
             return
         self.quarantine(self.contradictions, self.sensors)
+
+    def _fitted(self, tokenizer, limit):
+        records = tuple(self._records())
+        while True:
+            block, count = _fit(self.header, (r.text for r in records), tokenizer, limit)
+            records = records[:count]
+            if ")|(" not in block:
+                return block, records
+            block = _annotate_visible_or_clauses(block)
+            if token_count(block, tokenizer) <= limit:
+                return block, records
+            # Drop a whole trailing record and recompute from the surviving lists.
+            records = records[:-1]
 
     def _program_records(self):
         for k, expr in self.programs.items():
@@ -753,13 +775,16 @@ def render_prompt(session, *, memory_override=None, tokenizer=None, memory_heade
         return prompt
     public, block = prompt.rsplit("\n", 1)
     memory = session.memory if memory_override is None else session.alternate
-    if isinstance(memory, HegelNeuralMemory) and (mask_current_witnesses or mask_historical_scope):
-        lines = memory.masked_records(records, mask_current_witnesses, mask_historical_scope)
-        block = " ".join((memory.header, *lines))
     if memory_header_override is not None:
         if not re.fullmatch(r"M [A-Z]", memory_header_override):
             raise ValueError("Expected a single memory header")
         block = memory_header_override + block[3:]
+    if isinstance(memory, GraphNeuralMemory):
+        # Start from the unannotated fitted records, without backfilling masked space.
+        lines = (r.text for r in records)
+        if isinstance(memory, HegelNeuralMemory) and (mask_current_witnesses or mask_historical_scope):
+            lines = memory.masked_records(records, mask_current_witnesses, mask_historical_scope)
+        block = _annotate_visible_or_clauses(" ".join((block[:3], *lines)))
     result = public + "\n" + block
     tok = getattr(session, "tokenizer", None) if tokenizer is None else tokenizer
     if token_count(block, tok) > MAX_MEMORY_TOKENS or token_count(result, tok) > MAX_PROMPT_TOKENS:

@@ -1141,13 +1141,17 @@ def _align_group(source, siblings):
     returns = [world_returns([score.task_b for score in s.scores]) for s in siblings]
     advantages = leave_one_out_advantages(returns)
     work = [(s.trajectory, a) for s, a in zip(siblings, advantages, strict=True)]
+    totals = [r[0] for r in returns]
+    nonzero = sum(1 for row, a in work for d in row if a[d.t] != 0)
     scores = [score for s in siblings for score in s.scores]
     metrics = dict(
         group_kind="prefix" if prefix else "full_world", world_id=world.world_id, motif=world.motif,
         prefix_category=source.category if prefix else None, start_episode=source.t if prefix else 0,
         sibling_count=len(siblings), sampled_episodes=sum(len({d.t for d in row}) for row, _ in work),
         sampled_turns=sum(len(s.trajectory) for s in siblings),
-        all_tied=all(a[d.t] == 0 for row, a in work for d in row),
+        all_tied=nonzero == 0, nonzero_advantages=nonzero,
+        return_spread=float(max(totals) - min(totals)),
+        distinct_first_actions=len({s.trajectory[0].turn.text for s in siblings if s.trajectory}),
         mean_world_task_b=float(sum(s.task_b for s in scores) / len(siblings)),
         mean_world_task_a=float(sum(s.task_a for s in scores) / len(siblings)),
         mean_delivery=float(sum(s.delivery for s in scores) / len(scores)),
@@ -1316,20 +1320,38 @@ def _rloo_step(bundle, arm, optim, sources, anchors, *, step, seed, group_size=4
 
 def _anchors(data, worlds, grammar, seed, *, count=64):
     """Interleave repair families, rotating subtypes and distinct paid prompts within each."""
-    clamps = {w.world_id: str(w.episodes[0].clamp) for w in worlds if w.episodes[0].clamp is not None}
-    pools = dict(lift={}, rebind={}, d3={}, second_shock={}, recovery={})
+    from .benchmark import OR, _or_assignment
+
+    clamps, or_assignments = {}, {}
+    for w in worlds:
+        if w.episodes[0].clamp is not None:
+            clamps[w.world_id] = str(w.episodes[0].clamp)
+        if w.motif == OR:
+            or_assignments[w.world_id] = w.shift_at, _or_assignment(w)
+    pools = dict(lift={}, or_decision={}, d3={}, second_shock={}, recovery={})
     for row in data.sft_rows:
         cmd = json.loads(row.action_text)
         verb = cmd[0]
         if row.bank == "C":
             family, kind = "recovery", row.corruption
+        elif row.world_id in or_assignments:
+            shift_at, kind = or_assignments[row.world_id]
+            expected = ("L", "P", "S") if kind == "keep_0" else ("R",)
+            if row.t != shift_at or verb not in expected:
+                continue
+            # A batched read ends in multiple V records. Exclude both later
+            # rebinds and the submit after a keep repair on the same episode.
+            evidence = row.prompt_text.partition("\nE ")[2].partition("\n")[0]
+            if " R" in evidence or not evidence.rsplit(" ", 1)[-1].startswith("V"):
+                continue
+            family = "or_decision"
         elif row.t == 0 and row.world_id in clamps and (
                 verb in ("L", "A") or (verb == "O" and cmd[2] != clamps[row.world_id])):
             family, kind = "d3", verb
         elif row.category == "second_shock" and verb in ("P", "L"):
             family, kind = "second_shock", verb
-        elif verb in ("L", "R"):
-            family, kind = ("lift" if verb == "L" else "rebind"), verb
+        elif verb == "L":
+            family, kind = "lift", verb
         else:
             continue
         pools[family].setdefault(kind, {})[row.prompt_text] = row
@@ -1340,6 +1362,7 @@ def _anchors(data, worlds, grammar, seed, *, count=64):
         if not pool:  # Small CPU fixtures can lack entire families.
             continue
         subtypes = []
+        # Lexical OR order cycles keep_0, rebind_0, rebind_1 for either update budget.
         for kind in sorted(pool, key=lambda k: (k not in ("lift_write", "redundant_rebind"), k)):
             rows = list(pool[kind].values())
             rng.shuffle(rows)

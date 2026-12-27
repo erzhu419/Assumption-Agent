@@ -19,6 +19,7 @@ from torch import nn
 from hegel_o2o import _g1_training as training
 from hegel_o2o._g1_model import ModelBundle
 from hegel_o2o.g2a import neural_train as train
+from hegel_o2o.g2a.benchmark import D3, OR, _or_assignment, _second_shock
 from hegel_o2o.g2a.neural_data import (
     B0_REQUIRED_CHECKS, RLOO_PREFIX_FAMILIES, ArmTeacher, RlooPrefix, build_g2a_training_datasets, load_g2a_dataset,
     save_g2a_dataset, stratified_rloo_world_schedule,
@@ -322,6 +323,26 @@ def test_world_credit_preserves_external_utility_and_episode_alignment():
     assert advantages[0][0] == 0 and advantages[0][1] == F(1, 2)
 
 
+def test_group_variance_counts_sampled_turns_and_includes_empty_sibling_returns():
+    def sibling(rewards, turns):
+        scores = tuple(SimpleNamespace(task_a=0, task_b=F(r), delivery=0) for r in rewards)
+        trajectory = [train._Decision(t, SimpleNamespace(text=text)) for t, text in turns]
+        return train._Sibling(trajectory, scores, 0, 0, 0, 0, 0, 0)
+
+    siblings = [
+        sibling((0, 1, 0), [(0, "A"), (1, "S")]),
+        sibling((1, 0, 0), [(0, "S"), (1, "A")]),
+        sibling((2, 0, 0), [(0, "A"), (0, "L"), (1, "S"), (2, "S")]),
+        sibling((0, 0, 0), []),
+    ]
+    metrics, work = train._align_group(train.train_worlds(1)[0], siblings)
+    assert metrics["return_spread"] == 2.0
+    assert metrics["distinct_first_actions"] == 2
+    # The first two siblings tie the world mean. At t=1 every sibling differs.
+    assert metrics["nonzero_advantages"] == 5 and not metrics["all_tied"]
+    assert [a[0] for _, a in work] == [0, 0, F(4, 3), F(-4, 3)]
+
+
 def test_detached_kl_suffix_crosses_every_episode_boundary():
     ratios = [[2., -1.], [3.], [4., -2.], [1.], [9.]]
     actor = [torch.full((len(r),), -5., requires_grad=True) for r in ratios]
@@ -530,7 +551,7 @@ def test_sft_two_adamw_steps_both_dpo_branches_and_adapter_reload(sft_run, datas
     assert digest != bundle.verify_reference()
     assert stamp == bundle.training_provenance
     assert report["elapsed_seconds"] > 0
-    for key, value in dict(arm=ARM, protocol="g2a_v2", renderer_version="g2a_v2_r2",
+    for key, value in dict(arm=ARM, protocol="g2a_v2", renderer_version="g2a_v2_r3",
                            repair_mode="affine", stage=f"sft_{ARM}", sft_rows=8, sft_target_updates=2,
                            dataset_sha256=dataset.dataset_sha256, digests=bundle.digests,
                            preference_sha256=dataset.preference_sha256, adapter_sha256=digest,
@@ -768,6 +789,9 @@ def test_rloo_complete_world_and_prefix_clones_and_anchor(
         "full_world": 4 * H, "prefix": 4}
     assert all(g["sibling_count"] == 4 and g["sibling_leaks"] == 0 for g in groups)
     assert all(g["all_tied"] for g in groups) == force_ties
+    if force_ties:
+        assert all(g["return_spread"] == g["nonzero_advantages"] == 0
+                   and g["distinct_first_actions"] == 1 for g in groups)
     completed = 0
     for root, (journal, siblings) in roots.items():
         finished = [s for s in siblings if len(s.world_scores) == H]
@@ -1246,28 +1270,55 @@ def test_ast_training_and_teacher_completion_use_same_repair_mode(tmp_path, monk
     assert json.loads((tmp_path / "step_8" / "g2a_adapter.json").read_text()) == bundle.training_provenance
 
 
-def test_anchor_schedule_rotates_critical_families_and_subtypes(monkeypatch):
-    bank = build_g2a_training_datasets(ARM, train_blocks=1, sft_rows=1024, pref_pairs=8, repair_mode="ast")
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_anchor_schedule_rotates_critical_families_and_subtypes(monkeypatch, arm):
+    bank = build_g2a_training_datasets(arm, train_blocks=1, sft_rows=1024, pref_pairs=8, repair_mode="ast")
     worlds = train.train_worlds(1)
     d3 = {w.world_id for w in worlds if w.episodes[0].clamp is not None}
+    monitors = {w.world_id: w for w in worlds if w.motif == OR}
     monkeypatch.setattr(train, "_supervision", lambda grammar, rows, pairs: (rows, []))
-    rows = train._anchors(bank, worlds, None, seed=11)
-    assert len(rows) == 64 and rows == train._anchors(bank, worlds, None, seed=11)
-    assert rows[:32] == train._anchors(bank, worlds, None, seed=11, count=32)
+    rows = train._anchors(bank, worlds, None, seed=0)
+    assert len(rows) == 64 and rows == train._anchors(bank, worlds, None, seed=0)
+    assert rows[:32] == train._anchors(bank, worlds, None, seed=0, count=32)
+    assert Counter(_or_assignment(monitors[r.world_id]) for r in rows[1:32:5]) == {
+        "keep_0": 3, "rebind_0": 2, "rebind_1": 2}
 
     def verbs(selected):
         return Counter(json.loads(r.action_text)[0] for r in selected)
 
     for count in (32, 64):
-        lifts, rebinds, clamped, shocks, recovery = [rows[i:count:5] for i in range(5)]
+        lifts, decisions, clamped, shocks, recovery = [rows[i:count:5] for i in range(5)]
         assert verbs(lifts) == {"L": len(lifts)} and all(isinstance(json.loads(r.action_text)[2], list)
                                                          for r in lifts)
-        assert verbs(rebinds) == {"R": len(rebinds)}
+        assert all(r.world_id not in monitors for r in lifts)
+        for i, row in enumerate(decisions):
+            world = monitors[row.world_id]
+            assert row.bank == "B" and row.t == world.shift_at
+            assignment = _or_assignment(world)
+            assert assignment == ("keep_0", "rebind_0", "rebind_1")[i % 3]
+            evidence = next(line for line in row.prompt_text.splitlines() if line.startswith("E "))
+            assert evidence.split()[-1].startswith("V") and " R" not in evidence
+            expected = {"L", "P", "S"} if assignment == "keep_0" else {"R"}
+            assert json.loads(row.action_text)[0] in expected
         assert all(r.world_id in d3 and r.t == 0 for r in clamped) and set(verbs(clamped)) == set("OLA")
         assert all(r.category == "second_shock" for r in shocks)
         assert abs(verbs(shocks)["P"] - verbs(shocks)["L"]) <= 1 and set(verbs(shocks)) == set("PL")
         assert all(r.bank == "C" for r in recovery)
         assert {"lift_write", "redundant_rebind"} <= {r.corruption for r in recovery}
+
+
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_eight_update_combined_schedule_covers_critical_strata(arm):
+    full, prefixes = train._sources(arm, train.train_worlds(1), 1, None, 0,
+                                    updates=8, groups_per_update=4, repair_mode="ast")
+    assert (len(full), len(prefixes)) == (8, 24)
+    assert [_or_assignment(p.world) for p in prefixes if p.category == "or_preservation"] == [
+        "rebind_0", "rebind_1", "keep_0", "rebind_0"]
+    critical = {"or_preservation", "second_shock", "d3_or_stopping"}
+    combined = list(full) + [p.world for p in prefixes if p.category in critical]
+    assert {_or_assignment(w) for w in combined if w.motif == OR} == {"keep_0", "rebind_0", "rebind_1"}
+    assert {_second_shock(w) for w in combined if w.anti_transfer} == {"global", "localized"}
+    assert {w.solvable for w in combined if w.motif == D3} == {True, False}
 
 
 def _b0_report(data=None, *, profile="full_16u", mode="affine", rloo=.5, evaluation=1., prior=0.):
