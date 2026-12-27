@@ -8,6 +8,7 @@
 \usepackage{xcolor}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
+\usepackage[section]{placeins}
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{proposition}{Proposition}
@@ -410,6 +411,7 @@ All ($64$) & 4 & 80.078\% & 79.492\% & 82.812\% & 85.156\% & $+2.344$ $[0.000, +
 \paragraph{Limitations.}
 Local SHA-256 hashes bind file bytes locally and do not provide an external third-party preregistration timestamp. The $95$-route primary taxonomy is an unblinded editorial assignment by the authors rather than a multi-rater blinded audit. The prospective solver study evaluates one structured assignment problem family under in-process simulated release protocols rather than distributed network latency. Finally, any claim of standalone decoding superiority for \emph{Mirror-Arith} or \emph{RandPrefix-Arith} remains held pending significant gains ($\ge +1.0$ pp, problem-clustered 95\% lower bound $> 0$, $<3\%$ end-to-end overhead) over \emph{Desc-Arith}, \emph{SharedPerm-Arith}, and \emph{Jittered-Strata} on a fresh confirmation split or second model.
 
+\FloatBarrier
 \bibliography{references}
 \bibliographystyle{tmlr}
 
@@ -471,9 +473,9 @@ since $M \ge R$ and $x \mapsto (x-1)_+$ is non-decreasing. Taking expectations a
 
 Table~\ref{tab:app-parity} summarizes historical count parity across the $12$ core and $2$ supplemental archived routes rerun for reproducibility (parenthetical identifiers such as `3-F06' or `1-R08' index the companion reproducibility archive manifest). Exact call counts match on $14/14$ routes for both the primary mechanism and the unassisted baseline; the single strict-parity discrepancy arose from historical wall-time tie-breaking on one route, which changed $47/512$ choices and shifted the baseline count from $42{,}344$ to $42{,}402$ (individual changed cell IDs were not retained in the aggregate replay log). A separate deterministic lexical/cost reconstruction matches the archived $512$-cell cost digest and yields $14/14$ normalized parity.
 
-\begin{table}[h]
+\begin{table}[!htbp]
 \centering
-\footnotesize
+\scriptsize
 \setlength{\tabcolsep}{4pt}
 \caption{Historical replay parity across $14$ archived routes ($12$ core, $2$ supplemental). Strict parity requires exact match on all recorded counts and ratios; normalized parity replaces the single timing-sensitive selector with the deterministic lexical/cost rule.}
 \label{tab:app-parity}
@@ -507,9 +509,9 @@ Among the $95$ archived routes, $94$ have a logged valid runner exit, whereas on
 \paragraph{Publication record-recovery check.}
 Table~\ref{tab:app-readers} evaluates five automated readers recovering exact five-field tuples across the $67$ common routes and the full $95$-route archive: a pooled modal baseline (6/67), a summary-Markdown reader (95/95 in 7 reads), a raw-JSON reader (95/95 in 190 reads), a prior-snapshot reader (67/67 in 1 read), and a full source-bundle verifier (95/95 in 761 reads).
 
-\begin{table}[h]
+\begin{table}[!htbp]
 \centering
-\footnotesize
+\scriptsize
 \setlength{\tabcolsep}{5pt}
 \caption{Exact five-field publication record recovery across the $67$ common routes and the full $95$-route archive.}
 \label{tab:app-readers}
