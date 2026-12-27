@@ -482,8 +482,11 @@ class TestSelectionGeometry(unittest.TestCase):
             </signals></road></OpenDRIVE>"""
         parse = design.opendrive_xml_traffic_light_landmarks
         self.assertEqual(parse({"Town11_Opt": xml}), {"Town11": [(106., -13.), (110., -8.), (0., -13.)]})
-        for invalid in (xml.replace('s="6"', 's="60"'), xml.replace('s="6"', 's="nan"'),
-                        xml.replace("<line/>", "<spiral/>"), "<OpenDRIVE>"):
+        # Real CARLA 0.9.15 OpenDRIVE maps exhibit ~1e-13..1e-16 m s-rounding at segment boundaries.
+        ulp_xml = xml.replace('s="6"', 's="-3.9e-13"').replace('s="10"', 's="20.000000000000004"')
+        self.assertEqual(len(parse({"Town11": ulp_xml})["Town11"]), 3)
+        for invalid in (xml.replace('s="6"', 's="60"'), xml.replace('s="6"', 's="20.001"'),
+                        xml.replace('s="6"', 's="nan"'), xml.replace("<line/>", "<spiral/>"), "<OpenDRIVE>"):
             with self.assertRaises(ValueError):
                 parse({"Town12": invalid})
 

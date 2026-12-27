@@ -332,14 +332,16 @@ def _signal_point(road, signal):
         x, y = (float(node.attrib[k]) for k in ("x", "y"))
     else:
         s, t = (float(signal.attrib[k]) for k in ("s", "t"))
-        segments = [g for g in road.findall("planView/geometry") if float(g.attrib["s"]) <= s]
+        tol = 1e-6
+        segments = [g for g in road.findall("planView/geometry") if float(g.attrib["s"]) <= s + tol]
         if not segments:
             raise ValueError("missing OpenDRIVE signal geometry")
         g = max(segments, key=lambda g: float(g.attrib["s"]))
         x, y, heading, start, length = (float(g.attrib[k]) for k in ("x", "y", "hdg", "s", "length"))
         distance = s - start
-        if not 0. <= distance <= length:
+        if not -tol <= distance <= length + tol:
             raise ValueError("traffic light outside OpenDRIVE geometry")
+        distance = min(max(distance, 0.), length)
         if g.find("line") is not None:
             x, y = x + distance * math.cos(heading), y + distance * math.sin(heading)
         elif g.find("arc") is not None:
