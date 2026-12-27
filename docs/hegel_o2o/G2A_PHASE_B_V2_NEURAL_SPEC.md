@@ -102,10 +102,10 @@ The [Tier-W ruling](../../workflow/08_g2a_phase_b_run2_diag/gpt_web_run2_diag_ru
 | Bank | Rows per epoch | Revised sampling |
 |---|---:|---|
 | A | 3,072 | Keep 2,853 native commissioning decisions (2,776 for R1). Add 96 solvable D3 release probes and 96 clamped lifts, then 27 stratified stops (104 for R1). |
-| B | 4,096 | I 320, V 320, O 640, E 640, L 768, P 192, R 384, S 720, A 112. Split unavailable indexed I/V slots evenly between E/O. Cover all 64 `EOV(RE+){2}[PL]?S` rebinds, 32 `EOV[PL]?S` keep events and 64 `EOEO[PL]S` second shocks before balancing repeated prompts. |
+| B | 4,096 | I 320, V 320, O 640, E 640, L 896, P 192, R 256, S 720, A 112. Split unavailable indexed I/V slots evenly between E/O. Cover all 64 `EOV(RE+){2}[PL]?S` rebinds, 32 `EOV[PL]?S` keep events (upsampling post-`V` `keep_0` repairs by +96 to match `rebind_0`/`rebind_1` 128:128:128) and 64 `EOEO[PL]S` second shocks before balancing repeated prompts. |
 | C | 1,024 | Use the teacher after 192 rejected lifts, 64 rejected patches, 192 paid active-clause rebinds, 128 invalid rebinds, 128 budget errors, 128 unknown probes, 96 unknown nodes and 96 paid re-inspections. Replay every continuation through the final episode. |
 
-Design-B uses 128 distinct triples with strictly positive charged suffix margins. Allocate 16 localized, 24 global, 16 rebind versus abstain, 24 rebind versus redundant rebind, 16 twins, 16 amortization, 8 unidentifiable D3 and 8 solvable D3 pairs.
+Design-B uses 128 distinct triples with strictly positive charged suffix margins. Allocate 16 localized, 16 global, 16 rebind versus abstain, 16 rebind versus redundant rebind, 16 `keep_0` repair versus spurious rebind, 16 twins, 16 amortization, 8 unidentifiable D3 and 8 solvable D3 pairs.
 
 Run SFT with `--repair-mode ast --epochs 2 --design-b-weight 0.06 --save-milestones 256 384 --diagnostic-proof` and the current `--prior-gpu-hours` ledger. Use batch 32, 16 warmup updates and one cosine schedule through update 512. The intermediate checkpoints preserve the optimizer and RNG. The prespecified endpoint is `step_0` at 512. Proof checkpoints are restricted to TRAIN_DIAG. B0 defaults to one epoch and 48 GPU-hours, with explicit `--sft-epochs` and `--gpu-hour-cap` for requalification. The two-epoch B0 projection prices 81,920 rows including both half-runs.
 

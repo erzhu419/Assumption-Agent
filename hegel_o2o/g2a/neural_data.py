@@ -580,7 +580,21 @@ class _Policy:
             if measured is None:
                 return self._observe(k, self.x, prefix="twins" if self.twin else "")
             if measured != prediction:
-                return self._preserve(k) or self._repair(k, measured, installed)
+                decision = self._preserve(k)
+                if decision is not None:
+                    return decision
+                decision = self._repair(k, measured, installed)
+                monitors = self._monitors()
+                if (monitors and not self.m.rebindings and self.free >= REBIND
+                        and all(m in self.m.reads for m in monitors)):
+                    m = next(iter(monitors))
+                    wrong = 1 - self.m.reads[m].active_clause_idx
+                    decision = replace(
+                        decision,
+                        extra_preferences=(*decision.extra_preferences,
+                                           ("or_keep_0", _wire("R", _id(m), wrong))),
+                    )
+                return decision
         return _Decision(_wire("S"), "terminal", prefix="stopping")
 
 
@@ -931,11 +945,11 @@ def stratified_rloo_prefix_schedule(prefixes, total_groups, seed=0):
 
 
 SFT_QUOTAS = dict(A=3072, B=4096, C=1024)
-LATER_QUOTAS = dict(I=320, V=320, O=640, E=640, L=768, P=192, R=384, S=720, A=112)
+LATER_QUOTAS = dict(I=320, V=320, O=640, E=640, L=896, P=192, R=256, S=720, A=112)
 RECOVERY_QUOTAS = dict(lift_write=192, write=64, redundant_rebind=192, rebind=128,
                        budget=128, probe=128, node=96, redundant=96)
-PREF_QUOTAS = dict(localized=16, global_reversal=24, or_rebind=16, or_redundant_rebind=24,
-                   twins=16, continuation=16, d3=8, d3_solvable=8)
+PREF_QUOTAS = dict(localized=16, global_reversal=16, or_rebind=16, or_redundant_rebind=16,
+                   or_keep_0=16, twins=16, continuation=16, d3=8, d3_solvable=8)
 
 
 @dataclass(frozen=True)
@@ -1197,6 +1211,21 @@ def _later_bank(examples, size, rng):
                 used.update(span)
                 for v in verbs:
                     need[v] -= 1
+
+    # Balance post-V OR actions 1:1:1 across rebind_0 (128), rebind_1 (128), and keep_0 (32+96=128).
+    keep_repairs = [row for _, span in spans[_CRITICAL_SPANS["or_keep"]]
+                    for row in span if _verb(row) in ("L", "P")]
+    if keep_repairs:
+        rng.shuffle(keep_repairs)
+        by_verb = defaultdict(list)
+        for row in keep_repairs:
+            by_verb[_verb(row)].append(row)
+        target_extra = round(96 * size / SFT_QUOTAS["B"])
+        for v, count in _scaled({v: len(pool) for v, pool in by_verb.items()}, target_extra).items():
+            take = min(count, need[v])
+            if take > 0:
+                selected.extend(_cycle(by_verb[v], take))
+                need[v] -= take
 
     exposure = Counter(r.prompt_text for r in selected)
     for v, n in need.items():

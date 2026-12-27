@@ -1105,18 +1105,21 @@ def test_eight_block_mastery_bank():
     assert bank.audit["unique_preference_pairs"] == len({
         (p.prompt_text, p.chosen, p.rejected) for p in bank.preference_pairs}) == 128
     assert Counter(p.category for p in bank.preference_pairs) == dict(
-        localized=16, global_reversal=24, or_rebind=16, or_redundant_rebind=24,
-        twins=16, continuation=16, d3=8, d3_solvable=8)
+        localized=16, global_reversal=16, or_rebind=16, or_redundant_rebind=16,
+        or_keep_0=16, twins=16, continuation=16, d3=8, d3_solvable=8)
     commissioning = [r for r in bank.sft_rows if r.bank == "A"]
     assert len({(r.world_id, r.prompt_text) for r in commissioning}) == 2853
     assert sum(json.loads(r.action_text)[0] == "L" for r in commissioning) == 112
     assert sum(json.loads(r.action_text)[0] == "O" and " clamp=" in r.prompt_text
                and f" clamp={json.loads(r.action_text)[2]} " not in r.prompt_text
                for r in commissioning) == 112
-    for verb, expected in (("L", 464), ("P", 64), ("R", 128)):
+    for verb, expected in (("P", 64), ("R", 128)):
         exposure = Counter(r.prompt_text for r in bank.sft_rows
                            if r.bank == "B" and json.loads(r.action_text)[0] == verb)
         assert len(exposure) == expected and max(exposure.values()) - min(exposure.values()) <= 1
+    lift_exposure = Counter(r.prompt_text for r in bank.sft_rows
+                            if r.bank == "B" and json.loads(r.action_text)[0] == "L")
+    assert len(lift_exposure) == 464 and min(lift_exposure.values()) >= 1
     for audit in (bank.audit, bank.audit["sft"]):
         assert audit["prefix_conflicts"] == audit["illegal_actions"] == 0
         assert audit["prompt_overflows"] == audit["truncations"] == 0
@@ -1155,15 +1158,15 @@ def test_balanced_datasets_and_round_trip(tmp_path, dataset):
     assert all(r.t > 0 for r in rows if r.bank == "B")
     verbs = Counter(json.loads(r.action_text)[0] for r in rows if r.bank == "B")
     assert sum(verbs.pop(k, 0) for k in "IVOE") == 320 + 320 + 640 + 640
-    assert verbs == dict(L=768, P=192, R=384, S=720, A=112)
+    assert verbs == dict(L=896, P=192, R=256, S=720, A=112)
     recoveries = [r for r in rows if r.bank == "C"]
     assert Counter(r.corruption for r in recoveries) == dict(
         lift_write=192, write=64, redundant_rebind=192, rebind=128,
         budget=128, probe=128, node=96, redundant=96)
     assert all(r.corrupted_text and r.corrupted_text != r.action_text for r in recoveries)
     assert Counter(p.category for p in pairs) == dict(
-        localized=2, global_reversal=3, or_rebind=2, or_redundant_rebind=3,
-        twins=2, continuation=2, d3=1, d3_solvable=1)
+        localized=2, global_reversal=2, or_rebind=2, or_redundant_rebind=2,
+        or_keep_0=2, twins=2, continuation=2, d3=1, d3_solvable=1)
     assert sum(r.is_alt_view for r in rows) == (819 if opposite else 0)
     assert dataset.provenance["alt_view_fraction"] == (.1 if opposite else 0.0)
     for row in rows:
@@ -1306,7 +1309,7 @@ def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, datas
         return sum(x.task_b for x in branch.world_scores[root.ep.t:])
 
     assert len(pairs) == len({(p.prompt_text, p.chosen, p.rejected) for p in pairs}) == 16
-    assert {p.category for p in pairs} >= {"d3_solvable", "or_redundant_rebind"}
+    assert {p.category for p in pairs} >= {"d3_solvable", "or_redundant_rebind", "or_keep_0"}
     for w in worlds:
         s = G2aNeuralSession(w, arm)
         for t in range(H):
@@ -1329,6 +1332,9 @@ def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, datas
                     if pair.category == "or_redundant_rebind":
                         op, key, clause = json.loads(pair.rejected)
                         assert op == "R" and json.loads(chosen) == ["R", key, 1 - clause]
+                    if pair.category == "or_keep_0":
+                        op, key, clause = json.loads(pair.rejected)
+                        assert op == "R" and clause == 1 and json.loads(chosen)[0] in ("L", "P", "S")
                     assert suffix(s, chosen) > suffix(s, pair.rejected), pair
                 _apply(s, *json.loads(chosen))
             if t:
