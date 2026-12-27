@@ -238,10 +238,17 @@ class TestSelectionGeometry(unittest.TestCase):
         projected["geometry_sha256"] = make_packet_digest(projected["corridors"])
         with self.assertRaises(ValueError):
             build(excluded_manifests=source)
-        # Unlisted roads on an upstream sample of the last reserve also exclude candidates.
+        # Unlisted roads on an upstream sample of the last reserve also exclude same-town candidates.
         docs = source_documents()
         cert = docs["cert_cohort_n120_v1"]
-        cert["corridors"][-1]["upstream_extension"]["road_ids"][0] = 1000
+        last = cert["corridors"][-1]
+        last["upstream_extension"]["road_ids"][0] = 1000
+        # OpenDRIVE road IDs are scoped per town: another town sharing road 1000 is distinct.
+        if design.normalize_town(last["town"]) != "Town12":
+            source[2] = design.load_exclusion_source_v3("cert_cohort_n120_v1", reseal(cert))
+            build(excluded_manifests=source)
+        last["town"] = "Town12"
+        last["firewall"].update(town="Town12", normalized_town="Town12")
         source[2] = design.load_exclusion_source_v3("cert_cohort_n120_v1", reseal(cert))
         with self.assertRaisesRegex(ValueError, "insufficient independent"):
             build(excluded_manifests=source)
@@ -341,6 +348,8 @@ class TestSelectionGeometry(unittest.TestCase):
             sources = exclusions()
             cohort = deepcopy(docs[cert])
             reserve = cohort["corridors"][-1]
+            reserve["town"] = "/Game/Carla/Maps/" + other["town"] + "_Opt"
+            reserve["firewall"].update(town=reserve["town"], normalized_town=other["town"])
             reserve["upstream_extension"]["road_ids"][0] = other["upstream_extension"]["road_ids"][0]
             sources[2] = design.load_exclusion_source_v3(cert, reseal(cohort))
             with self.subTest(road=other["corridor_uid"]), self.assertRaisesRegex(ValueError, "shares roads"):
@@ -379,13 +388,21 @@ class TestSelectionGeometry(unittest.TestCase):
                 build(excluded_manifests=sources)
 
     def test_road_and_direct_clearance_include_all_samples_and_reserves(self):
+        reserve_town = design.normalize_town(source_documents()["cert_cohort_n120_v1"]["corridors"][-1]["town"])
+        lights = {"Town12": [(0., -900.)], "Town11": [(0., -900.)], reserve_town: [(0., -900.)]}
         for replacement in (
-            corridor(1, 200.), corridor(30, 200.), corridor(196, 200.), corridor(198, 200.),
+            corridor(1, 200.), corridor(30, 200.), corridor(196, 200., town=reserve_town),
+            corridor(198, 200., town="Town11"),
             corridor(1001, 200.), corridor(1000, 149.99), corridor(1000, 250.01),
             corridor(1000, 200., n=38), corridor(1000, 200., n=40),
         ):
             with self.subTest(replacement=replacement["route"][0]), self.assertRaises(ValueError):
-                build([replacement] + candidates()[1:], traffic_light_landmarks={"Town12": [(0., -900.)]})
+                build([replacement] + candidates()[1:], traffic_light_landmarks=lights,
+                      allowed_unlisted_towns={"Town11"})
+        # OpenDRIVE road ID 198 on Town12 does NOT collide with Town11 road ID 198.
+        cross_town = build([corridor(198, 200., town="Town12")] + candidates()[1:],
+                           traffic_light_landmarks={"Town12": [(0., -900.)]})
+        self.assertEqual(len(cross_town["corridors"]), 24)
         # At exactly 150 m the corridor qualifies. Its first upstream sample
         # is the witness, well before the original 26-point fixture.
         rows = [corridor(1000, 150.)] + candidates()[1:]

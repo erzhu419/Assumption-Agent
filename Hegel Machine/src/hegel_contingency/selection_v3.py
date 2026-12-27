@@ -475,10 +475,12 @@ def _clear(path, others, minimum, witness=None):
     left, right, bottom, top = path.bounds
     best = minimum if witness is None else witness.get("distance_m", math.inf)
     for other in others:
-        if path.roads & other.roads or path.uid == other.uid:
+        if path.uid == other.uid:
             return False
         if path.town != other.town:
             continue
+        if path.roads & other.roads:
+            return False
         x0, x1, y0, y1 = other.bounds
         if max(x0 - right, left - x1, y0 - top, bottom - y1) >= best:
             continue
