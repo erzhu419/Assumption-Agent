@@ -90,11 +90,11 @@ class TestYieldBank(unittest.TestCase):
         self.assertEqual(self.bank(targets=[lattice.GRID[21]]),
                          self.bank(targets=[lattice.GRID[21]], allow_yield_bank=False))
 
-    def test_firm_full_authority_survives_an_exhausted_standard_lattice(self):
-        for index in (21, 23):
+    def test_stronger_firm_full_preserves_direction_and_dropped_lateral_constraints(self):
+        for index in (15, 17):
             prep = replace(self.prep, contract=lattice.GRID[index])
             targets = (lattice.GRID[24], self.straight, lattice.GRID[20], self.straight)
-            self.assertFalse(rv.is_strengthening(prep.contract, self.straight))
+            self.assertTrue(rv.is_yield_authority(prep.contract, self.straight))
             result = self.bank(prep=prep, targets=iter(targets))
             self.assertTrue(result.activate)
             signs = [0., .4] if prep.contract.lateral else [0., -.4, .4]
@@ -104,6 +104,17 @@ class TestYieldBank(unittest.TestCase):
             self.assertEqual({r.target.lateral for r in dropped.evaluations}, {0.})
             self.assertFalse(self.bank(prep=replace(prep, lateral_dropped=True),
                                        targets=[lattice.GRID[24]]).evaluations)
+
+    def test_firm_full_at_the_braking_ceiling_cannot_unlock_yield(self):
+        targets = (lattice.GRID[24], self.straight, lattice.GRID[20])
+        for index in (21, 23):
+            prep = replace(self.prep, contract=lattice.GRID[index])
+            self.assertEqual(prep.contract.delta_v, 3.)
+            self.assertFalse(any(rv.is_yield_authority(prep.contract, q) for q in targets))
+            result = self.bank(prep=prep, targets=targets)
+            self.assertEqual(result.keep_eval.reason, "front")
+            self.assertFalse(result.activate)
+            self.assertEqual(result, self.bank(prep=prep, targets=targets, allow_yield_bank=False))
 
     def test_wait_preemption_budget_and_cost_still_apply(self):
         scene = replace(self.scene, obstacle=replace(self.scene.obstacle, s_lo=33., s_hi=34.))

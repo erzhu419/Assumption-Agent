@@ -37,8 +37,9 @@ def is_strengthening(owned: lattice.PreventiveContract, target: lattice.Preventi
 
 
 def is_yield_authority(owned: lattice.PreventiveContract, target: lattice.PreventiveContract) -> bool:
-    """A leaf's FIRM/FULL request authorizes this direction even at the GRID_V3 cap."""
-    return target.delta_v == 3. and target.duration_fraction == 1. and owned.lateral * target.lateral >= 0.
+    """A leaf's FIRM/FULL request authorizes yield escalation only when it strictly strengthens braking."""
+    return (owned.delta_v < target.delta_v and target.delta_v == 3.
+            and target.duration_fraction == 1. and owned.lateral * target.lateral >= 0.)
 
 
 def _unit(t, start, duration):

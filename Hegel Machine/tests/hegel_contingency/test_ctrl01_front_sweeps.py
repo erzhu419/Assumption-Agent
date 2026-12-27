@@ -292,8 +292,10 @@ class ProtectiveFrontTest(unittest.TestCase):
                 executor.machine.phase = ManeuverPhase.COMMITTED
                 executor.preparation = arms._Preparation(
                     lattice.GRID[18], 0, 13., 0., 0., override_s=override, continuation_mode="YIELD_RELEASE")
-                first = _observation(_track("pedestrian", 30., 2.4), tick=14, blocked=True)
+                # The pedestrian intersects the shift but clears a straight KEEP.
+                first = _observation(_track("pedestrian", 30., 1.7), tick=14, blocked=True)
                 receipt = executor.evaluate(first, BASE)
+                self.assertFalse(executor._physical_checks["front_ok"])
                 self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
                 self.assertTrue(executor.preparation.lateral_dropped)
                 executor.advance(receipt.u_applied)

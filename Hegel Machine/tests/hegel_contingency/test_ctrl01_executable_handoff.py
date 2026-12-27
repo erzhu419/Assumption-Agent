@@ -43,6 +43,14 @@ def _executor(*, revision=False, handoff=True, monitor="predictive_v1", delay=.2
     return executor
 
 
+def _shifted_stop(deadline, *, revised):
+    # C01 owns the shift from the start. C11 adds it to the same dv2 brake.
+    overlay = (arms.RevisionOverlay(250_000_000, 2.25, 0., .4, "dv2/y0.4/full", "1",
+                                    override_s=deadline) if revised else None)
+    return arms._Preparation(lattice.GRID[16 if revised else 18], 0, 13., 0., 0.,
+                             override_s=deadline, revision=overlay)
+
+
 class TestExecutableHandoff(unittest.TestCase):
     def test_queued_braking_prevents_far_face_escape(self):
         obs = _observation(15, blocked=True, kind="occluder", front=(.6, 3.4))
@@ -86,7 +94,7 @@ class TestExecutableHandoff(unittest.TestCase):
             for first in (13, 14, 15):
                 with self.subTest(revision=revision, first=first):
                     executor = _executor(revision=revision)
-                    executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=.95)
+                    executor.preparation = _shifted_stop(.95, revised=revision)
                     # The tick at .70 reaches .95 after the FIFO and command.
                     if first == 13:
                         receipt = executor.evaluate(_observation(13, blocked=True, kind="occluder",
@@ -103,7 +111,9 @@ class TestExecutableHandoff(unittest.TestCase):
         # The stopped vehicle would still occupy the crossing at that time.
         obs = _observation(15, blocked=True, kind="occluder", front=(6.9, 5.))
         executor = _executor()
-        executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=.95)
+        executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0.,
+                                                 override_s=1.5, lateral_dropped=True)
+        self.assertFalse(executor.preparation.stop_due(obs, executor.config))
         receipt = executor.evaluate(obs, Command(0., 0., 0.))
         self.assertFalse(executor._physical_checks["front_ok"])
         self.assertEqual(executor.protective_handoff_mode, "BOUNDED_DECEL")
@@ -167,9 +177,10 @@ class TestExecutableHandoff(unittest.TestCase):
             with self.subTest(revision=revision, handoff=handoff):
                 executor = _executor(revision=revision, handoff=handoff)
                 # C10 owns the straight contract directly. C01 and C11 first earn a safe KEEP.
-                contract = lattice.GRID[18 if handoff else 16]
-                executor.preparation = arms._Preparation(contract, 0, 13., 0., 0., override_s=1.5)
-                first = executor.evaluate(_observation(14, blocked=True), base)
+                executor.preparation = (_shifted_stop(1.5, revised=revision) if handoff else
+                                        arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=1.5))
+                # The parked vehicle intersects only the shifted corridor.
+                first = executor.evaluate(_observation(14, blocked=True, front=(30., 2.25)), base)
                 self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
                 if handoff:
                     self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
@@ -201,7 +212,12 @@ class TestExecutableHandoff(unittest.TestCase):
         for revision, handoff in ((True, False), (False, True), (True, True)):
             with self.subTest(revision=revision, handoff=handoff):
                 executor = _executor(revision=revision, handoff=handoff)
-                prep = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=.95)
+                if revision:
+                    overlay = arms.RevisionOverlay(250_000_000, 2.25, 1., 0., "dv2/y0/full", "1", override_s=.95)
+                    prep = arms._Preparation(lattice.GRID[10], 0, 13., 0., 0., override_s=.95, revision=overlay)
+                else:
+                    # C01 is holding a previously accepted KEEP with time left on its clock.
+                    prep = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=1.5, lateral_dropped=True)
                 executor.preparation = prep
                 first = executor.evaluate(_observation(14), base)
                 executor.advance(first.u_applied)
@@ -218,7 +234,7 @@ class TestExecutableHandoff(unittest.TestCase):
                 self.assertTrue(executor.monitor_record["override_applied"])
 
     def test_keep_accounts_for_queued_throttle_and_a_secondary_front_track(self):
-        obs = _observation(15, blocked=True, front=(11., 4.))
+        obs = _observation(15, blocked=True, front=(11., 2.25))
         secondary = dict(kind="pedestrian", gap_m=14.2, speed_mps=0., lateral_m=0.)
         obs = replace(obs, visible_front_tracks=(*obs.visible_front_tracks, secondary))
         for throttle in (0., 1.):
@@ -287,7 +303,7 @@ class TestExecutableHandoff(unittest.TestCase):
                     self.assertAlmostEqual(record["rear_margin_m"], -2.69 if selected == brake else .222)
 
     def test_fractional_delay_includes_the_oldest_twenty_milliseconds(self):
-        obs = _observation(31, blocked=True, rears=((5.8, 13.),))
+        obs = _observation(31, blocked=True, rears=((5.8, 13.),), front=(30., 2.25))
         for revision in (False, True):
             for delay in (.20, .22):
                 with self.subTest(revision=revision, delay=delay):
@@ -302,7 +318,10 @@ class TestExecutableHandoff(unittest.TestCase):
                     expected = ([.02] if delay == .22 else []) + [.05] * 4
                     np.testing.assert_allclose(durations, expected, rtol=0., atol=1.e-15)
                     executor.evaluate(obs, Command(0., 0., 0.))
-                    self.assertEqual(executor.protective_handoff_mode == "KEEP_LONGITUDINAL", delay == .20)
+                    # The unrevised C11 owner releases directly even if a straight brake would fit.
+                    expected_mode = "PHYSICAL_FALLBACK" if revision else (
+                        "KEEP_LONGITUDINAL" if delay == .20 else "YIELD_RELEASE")
+                    self.assertEqual(executor.protective_handoff_mode, expected_mode)
                     self.assertIs(executor.last_v42_telemetry["physical_checks"]["rear_ok"], delay == .20)
 
     def test_long_delay_cannot_clip_queued_braking_at_three_seconds(self):
@@ -412,7 +431,8 @@ class TestExecutableHandoff(unittest.TestCase):
     def test_stronger_base_brake_rechecked_on_tick_after_keep(self):
         executor = _executor()
         rears = ((10., 13.),)
-        receipt = executor.evaluate(_observation(31, blocked=True, rears=rears), Command(0., 0., 0.))
+        obs = _observation(31, blocked=True, rears=rears, front=(30., 2.25))
+        receipt = executor.evaluate(obs, Command(0., 0., 0.))
         self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
         self.assertTrue(executor.preparation.lateral_dropped)
         executor.advance(receipt.u_applied)
@@ -513,7 +533,7 @@ class TestHandoffFreshness(unittest.TestCase):
         self.assertGreater(receipt.u_selected.steer, 0.)
         for tick in (31, 32):
             executor.advance(receipt.u_applied)
-            receipt = executor.evaluate(_observation(tick, stale="lidar"), base)
+            receipt = executor.evaluate(_observation(tick, stale="lidar", front=(30., 2.25)), base)
             if tick == 31:
                 self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
             self.assertTrue(executor.preparation.lateral_dropped)

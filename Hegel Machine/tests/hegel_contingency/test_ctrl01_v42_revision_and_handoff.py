@@ -790,17 +790,18 @@ class ProtectiveHandoffTests(unittest.TestCase):
         return executor
 
     def test_keep_longitudinal_drops_only_the_vetoed_shift(self):
-        # A narrowing lane and a blocked side are independent reasons to drop
-        # the owned +0.4 m shift. The original 2 m/s brake continues on its clock.
+        # The lead intersects the +0.4 m shift. With either a narrow lane or
+        # a blocked side, the straight 2 m/s brake can continue on its clock.
         base = arms.Command(0., .1, 0.)
         for options, steer in ((dict(half=1.3), .1), (dict(blocked=True), 0.)):
             with self.subTest(options=options):
                 executor = self.executor()
                 prep = executor.preparation
-                obs = self.observation(**options)
+                obs = self.observation(y=2.2, **options)
                 expected = prep.command(obs, base, executor.config)
                 self.assertGreater(expected.brake, 0.)
                 receipt = executor.evaluate(obs, base)
+                self.assertFalse(executor._physical_checks["front_ok"])
                 self.assertEqual(receipt.arbitration_reason, "protective_handoff_keep_longitudinal")
                 self.assertEqual(receipt.u_selected, replace(expected, steer=steer))
                 self.assertEqual(executor.preparation, replace(prep, lateral_dropped=True))
@@ -814,17 +815,16 @@ class ProtectiveHandoffTests(unittest.TestCase):
                                                                steer=base.steer))
 
     def test_bounded_decel_rechecks_front_and_inflight_commands(self):
-        # At 31 m the original shift clears the solid, while a straight
-        # benign suffix hits it. Four queued throttle ticks veto -3 m/s².
+        # Both suffixes hit the lead. Four queued throttle ticks veto -3 m/s².
         for throttle, decel in ((0., 3.), (1., 4.5)):
             with self.subTest(throttle=throttle):
                 executor = self.executor()
                 for _ in range(4):
                     executor.advance(arms.Command(throttle, 0., 0.))
-                obs = self.observation(gap=31., y=-1.8, blocked=True)
+                obs = self.observation(gap=31., y=0., blocked=True)
                 scene = arms.observation_to_scene_geometry(
                     obs, executor.config, rear_mode=executor.rear_mode, lane_verifier_version="actual_v1")
-                self.assertTrue(executor._front_solid_check(obs, scene, executor.preparation))
+                self.assertFalse(executor._front_solid_check(obs, scene, executor.preparation))
                 self.assertFalse(executor._front_solid_check(
                     obs, scene, replace(executor.preparation, lateral_dropped=True)))
                 receipt = executor.evaluate(obs, arms.Command(0., .1, 0.))

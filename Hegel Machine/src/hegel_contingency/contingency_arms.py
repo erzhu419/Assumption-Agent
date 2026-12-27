@@ -1365,6 +1365,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self.active_region = self.previous = self.preparation = None
         self._recovery_side = 0.
         self._recovery_mode = None
+        self._handoff_rearm_required = False
         self._front_history = []
         self._queued_accels = deque(maxlen=max(1, round(config.ego_delay_s / DT)))
         if enable_owned_revision or enable_protective_handoff:
@@ -1446,6 +1447,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def _clear_telemetry(self):
         self.revision_applied = False
+        self._legacy_stop_fallback = False
         self.protective_handoff_mode = self._revision_decision = self._physical_checks = None
         self._active_thresholds = self.thresholds
         self.trigger_activate = False
@@ -2081,13 +2083,22 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 or self.machine.phase not in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)):
             return True
         elapsed = (obs.decision_ns - prep.start_ns) / 1e9
+        legacy_scene = None
         if self.enable_owned_revision or self.enable_protective_handoff:
-            return revised_front_contact(
-                scene, prep, elapsed, conditional_recovery=self.conditional_recovery,
-                extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene)) is False
-        contact = committed_front_contact(scene, prep.contract, elapsed, prep.a0, prep.y0, prep.override_s,
-                                          continuation_mode=prep.continuation_mode,
-                                          conditional_recovery=self.conditional_recovery)
+            if self.arm != "HEGEL_TREE" or prep.revision is not None or prep.lateral_dropped:
+                return revised_front_contact(
+                    scene, prep, elapsed, conditional_recovery=self.conditional_recovery,
+                    extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene)) is False
+            # Certify the unrevised tree suffix with T1's configured geometry.
+            # The revision bank and shared monitor keep the measured box.
+            if scene.ego.lane_verifier_version != self.lane_verifier_version:
+                legacy_scene = observation_to_scene_geometry(
+                    obs, self.config, follower_tail=self.follower_tail, previous=self.previous,
+                    rear_mode=self.rear_mode, lane_verifier_version=self.lane_verifier_version)
+                legacy_scene = replace(legacy_scene, rear=scene.rear, additional_rears=scene.additional_rears)
+        contact = committed_front_contact(
+            legacy_scene or scene, prep.contract, elapsed, prep.a0, prep.y0, prep.override_s,
+            continuation_mode=prep.continuation_mode, conditional_recovery=self.conditional_recovery)
         if contact is not None:
             return not contact
         if prep.continuation_mode != "STOP":
@@ -2095,7 +2106,18 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return elapsed >= prep.handback_s
         # An immediate row restarts the quintic. Only use it when the owned
         # suffix could not be evaluated. Unresolved rows carry a sentinel -inf.
-        row = self._immediate.get(prep.contract.contract_id)
+        fallback_scene = legacy_scene or scene
+        if legacy_scene is None:
+            row = self._immediate.get(prep.contract.contract_id)
+        else:
+            # The cached immediate rows were scored with the measured box.
+            library = build_nested_delay_library(
+                legacy_scene, contracts=(self.grid[0], prep.contract), delays=(0.,),
+                conditional_recovery=self.conditional_recovery)
+            library = _side_filtered(library, obs, ego=legacy_scene.ego if self.common_monitor else None)
+            row = library.evaluations[1]
+        if fallback_scene.ego.lane_verifier_version == "legacy":
+            self._legacy_stop_fallback = True
         if row is None or row.status != Feasibility.PHYSICALLY_INFEASIBLE:
             return True
         return row.front_margin >= 0. and row.reason not in ("front", "occluder", "solid", "benign_solid")
@@ -2149,8 +2171,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return prep.command(obs, base, self.config, prev_accel=previous,
                             j_max=scene.ego.j_max if scene else KinematicEnvelope().j_max)
 
+    def _handoff_eligible(self, prep, front_ok, rear_ok):
+        # C01 has no revision bank. Both arms require a longitudinal veto.
+        # A restarted legacy STOP alone does not prove owned suffix contact.
+        return ((prep.revision is not None or not self.enable_owned_revision)
+                and (not rear_ok or (not front_ok and not self._legacy_stop_fallback)))
+
     def _protective_handoff(self, obs, base_plan, scene, prep, *, front_ok, rear_ok, side_ok, lane_ok):
         """Verify a straight continuation independently of the vetoed preparation."""
+        if not self._handoff_eligible(prep, front_ok, rear_ok):
+            return None
         if not all(_fresh(obs, sensor) for sensor in ("front", "speed", "rear")):
             return None
         config = self.config
@@ -2175,7 +2205,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if scene is None:
             return None
         banks = []
-        if not (front_ok and lane_ok and side_ok) and (rear_ok or not front_ok):
+        if not front_ok:
             banks.append(("BOUNDED_DECEL", (-1.5, -3., -4.5)))
         if not rear_ok:
             banks.append(("YIELD_RELEASE", (0., -.5, -1.)))
@@ -2307,9 +2337,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         elif self.trigger_activate:
             self.trigger_status = "ACTIVATE"
 
+        # The worker reports insufficient leaf support as OUT in the receipt.
+        # It ends the start window without cancelling an owned maneuver.
+        command_guard = "OUT" if self.route_status == "UNSUPPORTED_LEAF_PASS" else guard
+        if command_guard != "ACTIVE":
+            self._handoff_rearm_required = False
+        machine = self.machine
+        if self._handoff_rearm_required and machine.phase == ManeuverPhase.BASE:
+            if candidate is not None:
+                self.trigger_activate = False
+                self.trigger_status, self.trigger_reason = "PASS", "handoff_cooldown"
+                candidate = None
+
         # Commit the duration and reference once. A later trigger miss does
         # not reset progress or cancel an already selected safe maneuver.
-        machine = self.machine
         prep = self.preparation
         if machine.phase == ManeuverPhase.BASE and candidate and guard == "ACTIVE":
             ego = obs.ego
@@ -2432,15 +2473,18 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     obs, scene, base_plan, (_command_accel(checked, self.config),))
         else:
             front_ok = self._front_solid_check(obs, scene, prep)
-        # A newly adopted preparation can already owe a STOP on this tick,
-        # before the state machine grants ownership for the next tick.
         if front_ok and v42 and prep is not None and not bounded:
+            # Only an active lateral dodge relies on T1's suffix certificate.
+            unrevised_tree_lateral = (owned and self.arm == "HEGEL_TREE"
+                                      and prep.revision is None and not prep.lateral_dropped
+                                      and prep.effective_lateral != 0. and proposed.brake < 1.)
             # KEEP needs the executable stop even on a rolling release.
             if prep.lateral_dropped:
                 front_ok = (not prep.stop_due(obs, self.config)
                             and self._executable_stop_clear(obs, scene, checked, include_hidden=True))
-            elif prep.continuation_mode == "STOP" and (
-                    prep.override_s is not None or (prep.revision is not None and prep.revision.override_s is not None)):
+            elif (not unrevised_tree_lateral and prep.continuation_mode == "STOP"
+                  and (prep.override_s is not None
+                       or (prep.revision is not None and prep.revision.override_s is not None))):
                 front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=False)
                 # Once the active STOP is due, its anchored switch can
                 # precede the earliest brake that can reach the actuator.
@@ -2487,8 +2531,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             if self.enable_protective_handoff:
                 self.protective_handoff_mode = "PHYSICAL_FALLBACK"
         elif self.enable_protective_handoff and owned and prep is not None and not physical_ok:
-            handoff = (None if bounded and ramp is not None else
-                       self._protective_handoff(obs, base_plan, scene, prep, **self._physical_checks))
+            handoff = None
+            if self._handoff_eligible(prep, front_ok, rear_ok) and not (bounded and ramp is not None):
+                handoff = self._protective_handoff(obs, base_plan, scene, prep, **self._physical_checks)
             if handoff is None:
                 self.protective_handoff_mode = "PHYSICAL_FALLBACK"
             else:
@@ -2505,6 +2550,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.physically_feasible = physical_ok
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
+        # A revision consumes this window even on a pure lane or side veto.
+        if (v42 and owned and prior_prep is not None and command_guard == "ACTIVE"
+                and phase in (ManeuverPhase.RECOVERING, ManeuverPhase.PHYSICAL_FALLBACK)
+                and (handoff_reason or prior_prep.revision is not None
+                     or prior_prep.lateral_dropped or bounded)):
+            self._handoff_rearm_required = True
+        if self._handoff_rearm_required:
+            state["handoff_rearm_required"] = True
         if self.tree:
             self.owner_leaf = self.tree.ownership.update(phase.value, self.authority_path)
         self._recovery_side = side if phase != ManeuverPhase.PHYSICAL_FALLBACK else 0.
@@ -2598,11 +2651,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      recovery={**asdict(machine), "phase": phase.value, "side": self._recovery_side},
                      previous_front=asdict(self.previous) if self.previous else None)
         self.previous = obs
-        # CommandReceipt has a fixed guard vocabulary. Keep OUT in its trace
-        # and expose the specific cause on both worker responses.
-        if self.route_status == "UNSUPPORTED_LEAF_PASS":
-            guard = "OUT"
-        return self._offer(obs, base_plan, proposed, selected, reason, guard, state)
+        return self._offer(obs, base_plan, proposed, selected, reason, command_guard, state)
 
 
 class UnifiedPolicyWorkerServer(PolicyWorkerServer):
