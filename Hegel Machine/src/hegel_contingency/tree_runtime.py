@@ -107,29 +107,75 @@ def route(compiled: Union[CompiledTree, tuple], obs: dict, sign: int = 0) -> Rou
     raise ValueError("tree traversal exceeded depth bound")
 
 
+def _revision_limit(value: int) -> int:
+    if type(value) is not int or value < 1:
+        raise ValueError("expected a positive revision limit")
+    return value
+
+
+def _request_path(leaf: Optional[Union[str, RouteDecision]]) -> str:
+    if isinstance(leaf, RouteDecision):
+        if leaf.status != "REQUEST" or type(leaf.mask) is not int or leaf.mask <= 0:
+            raise ValueError("expected a nonempty requesting leaf")
+        leaf = leaf.path
+    if type(leaf) is not str or not re.fullmatch("[01]{0,3}", leaf):
+        raise ValueError("expected a requesting leaf")
+    return leaf
+
+
 @dataclass
 class ManeuverOwnershipTracker:
     """One per episode. Observe the recovery machine's phase after each tick."""
 
+    max_revisions: int = 1
     owner_leaf_path: Optional[str] = field(default=None, init=False)
     _phase: str = field(default="BASE", init=False)
+    revision_count: int = field(default=0, init=False)
+    revision_history: Tuple[str, ...] = field(default=(), init=False)
+
+    def __post_init__(self) -> None:
+        _revision_limit(self.max_revisions)
+
+    def __setattr__(self, name, value) -> None:
+        if name == "max_revisions" and name in self.__dict__:
+            raise AttributeError("max_revisions is immutable")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name) -> None:
+        if name == "max_revisions":
+            raise AttributeError("max_revisions is immutable")
+        super().__delattr__(name)
 
     @property
     def can_start(self) -> bool:
         return self._phase == "BASE"
 
+    def revise(self, leaf_path: Union[str, RouteDecision], *, max_revisions: Optional[int] = None) -> str:
+        """Transfer the current maneuver. History records the original leaf then each new owner."""
+        limit = self.max_revisions
+        if max_revisions is not None:
+            limit = min(limit, _revision_limit(max_revisions))
+        if self._phase not in ("PREPARING", "COMMITTED") or self.owner_leaf_path is None:
+            raise ValueError("revision requires an owned maneuver")
+        if self.revision_count >= limit:
+            raise ValueError("revision limit reached")
+        leaf_path = _request_path(leaf_path)
+        self.revision_history = (self.revision_history or (self.owner_leaf_path,)) + (leaf_path,)
+        self.owner_leaf_path = leaf_path
+        self.revision_count += 1
+        return self.owner_leaf_path
+
     def update(self, phase: str, leaf_path: Optional[Union[str, RouteDecision]] = None) -> Optional[str]:
         """Claim a verified start once. Only the handoff to BASE releases it."""
         if phase == "BASE":
             self.owner_leaf_path = None
+            self.revision_count = 0
+            self.revision_history = ()
         elif phase in ("PREPARING", "COMMITTED"):
             if self.owner_leaf_path is None:
-                if isinstance(leaf_path, RouteDecision):
-                    leaf_path = leaf_path.path if leaf_path.status == "REQUEST" else None
-                if (not self.can_start or type(leaf_path) is not str
-                        or not re.fullmatch("[01]{0,3}", leaf_path)):
+                if not self.can_start:
                     raise ValueError("a maneuver start requires a requesting leaf")
-                self.owner_leaf_path = leaf_path
+                self.owner_leaf_path = _request_path(leaf_path)
         elif phase not in ("RECOVERING", "PHYSICAL_FALLBACK"):
             raise ValueError("unknown maneuver phase")
         self._phase = phase

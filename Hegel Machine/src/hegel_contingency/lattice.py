@@ -219,14 +219,43 @@ def _lane_needs_numpy_promotion(e, params, elapsed_s):
 
 
 def continuous_gap_follower_min_gap(ego_x_samples, ego_v_samples, rear_gap0, rear_v0, rho_f,
-                                    follower_brake_mps2, dt=.05, prior_history=None):
+                                    follower_brake_mps2, dt=.05, prior_history=None, *, sample_counts=None):
     """Replay CARLA's delayed gap controller on one trajectory or a batch of rows.
 
     Samples start at t=0 and include all ego braking. Beyond the last sample
     the ego holds its terminal speed. History contains (ego speed, bumper gap)
     pairs, oldest first, ending one tick before t=0. Missing approach samples
     use the initial state. The new target speed applies to the entire next tick.
+
+    For a padded batch, sample_counts gives the valid prefix of each row.
+    Both replay kernels start the settling budget at the last valid sample.
     """
+    if sample_counts is not None:
+        x, v = np.asarray(ego_x_samples, float), np.asarray(ego_v_samples, float)
+        counts = np.asarray(sample_counts)
+        if (x.ndim != 2 or not x.size or x.shape != v.shape or counts.shape != (len(x),)
+                or counts.dtype.kind not in "iu" or np.any(counts < 1) or np.any(counts > x.shape[1])):
+            raise ValueError("invalid follower sample counts")
+        if np.any(counts != x.shape[1]) or (_SINGLE_ZERO_MODE != _ZERO_MODE and len(x) == 1):
+            history = None if prior_history is None else tuple(prior_history)
+            minimum = np.empty(len(x), float)
+            for count in np.unique(counts):
+                rows = counts == count
+                px, pv = x[rows, :count], v[rows, :count]
+                size = len(px)
+                # A singleton prefix group must use the same signed-zero
+                # tie rule as a larger bank, even when KEEP is the only row.
+                if _SINGLE_ZERO_MODE != _ZERO_MODE and size == 1:
+                    px, pv = px.repeat(2, axis=0), pv.repeat(2, axis=0)
+                minimum[rows] = _replay_follower(px, pv, rear_gap0, rear_v0, rho_f,
+                                                 follower_brake_mps2, dt, history)[:size]
+            return minimum
+    return _replay_follower(ego_x_samples, ego_v_samples, rear_gap0, rear_v0, rho_f,
+                            follower_brake_mps2, dt, prior_history)
+
+
+def _replay_follower(ego_x_samples, ego_v_samples, rear_gap0, rear_v0, rho_f,
+                     follower_brake_mps2, dt, prior_history):
     lib = _native_kernel._library()
     # Preserve scalar types and one-shot histories while inspecting all
     # entries, including samples older than the observation queue.
@@ -1267,12 +1296,13 @@ def _follower_ticks(stops):
     return np.arange(ceil(stops.max() / _FOLLOWER_DT) + 1) * _FOLLOWER_DT
 
 
-def _continuous_rear(rear, positions, speeds):
+def _continuous_rear(rear, positions, speeds, *, sample_counts=None):
     gap = np.full(len(positions), inf)
     positions, speeds = np.ascontiguousarray(positions), np.ascontiguousarray(speeds)
+    options = {} if sample_counts is None else {"sample_counts": sample_counts}
     for bf, rho in rear.realizations:
         replay = continuous_gap_follower_min_gap(
-            positions, speeds, rear.gap0, rear.v_f, rho, bf, _FOLLOWER_DT, rear.prior_history)
+            positions, speeds, rear.gap0, rear.v_f, rho, bf, _FOLLOWER_DT, rear.prior_history, **options)
         np.minimum(gap, replay, out=gap)
     return gap
 

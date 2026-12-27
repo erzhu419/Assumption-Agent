@@ -247,7 +247,8 @@ def _tree_decision_digest(receipt):
     if any(key not in receipt for key in fields):
         raise ValueError("missing tree decision evidence")
     fields += tuple(k for k in ("command_guard_state", "monitor_record", "continuation_mode",
-                                "physically_feasible") if k in receipt)
+                                "physically_feasible", "revision_count", "revision_applied",
+                                "protective_handoff_mode") if k in receipt)
     # Keep legacy offers byte-identical while binding alternative wait rules.
     if receipt.get("wait_mode", "full_wait") != "full_wait":
         fields += ("wait_mode",)
@@ -2991,6 +2992,10 @@ def _policy_config(args, arm):
         wait_mode = getattr(args, "wait_mode", "full_wait")
         if wait_mode != "full_wait" or getattr(args, "wait_mode_explicit", False):
             config["wait_mode"] = wait_mode
+    if arm == "HEGEL_TREE" and getattr(args, "enable_owned_revision", False):
+        config.update(enable_owned_revision=True, revision_cost=getattr(args, "revision_cost", 0.))
+    if getattr(args, "enable_protective_handoff", False) and arm not in ("B0", "B0_emg"):
+        config["enable_protective_handoff"] = True
     return config
 
 
@@ -3612,8 +3617,9 @@ def _load_arm_batch(args):
                    lane_verifier_version=("legacy", "actual_v1"),
                    wait_mode=WAIT_MODES, rear_mode=("hard_stop_legacy", "candidate_conditioned"))
     switches = {"conditional_recovery", "action_consistent", "clean_projection", "discover_prior_probe",
-                "include_lane_geometry", "allow_learned_residual"}
-    allowed = path_fields.union(switches, choices, {"label", "arm", "require_prior_digest"})
+                "include_lane_geometry", "allow_learned_residual", "enable_owned_revision",
+                "enable_protective_handoff"}
+    allowed = path_fields.union(switches, choices, {"label", "arm", "require_prior_digest", "revision_cost"})
     inputs = set(_input_paths(args))
     inputs.update(p.resolve() for p in (args.xodr_root, args.manifest_v2, args.roots_cache) if p)
     outputs = [args.summary_json.resolve()] if args.summary_json else []
@@ -3637,6 +3643,8 @@ def _load_arm_batch(args):
                 value = Path(value)
                 assert_no_forbidden_eval_path(value)
             elif ((name in choices and value not in choices[name])
+                  or (name == "revision_cost" and (type(value) not in (int, float)
+                                                    or not math.isfinite(value) or value < 0.))
                   or (name in switches and type(value) is not bool)):
                 raise ValueError("invalid arm batch option " + name)
             setattr(entry, name, value)
@@ -4208,6 +4216,9 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--monitor-version", choices=("legacy_v0", "predictive_v1"),
                         help="use predictive_v1 by default for v3 and for v2 tree and comparator runs")
     parser.add_argument("--wait-mode", choices=WAIT_MODES, default="full_wait", action=_WaitModeAction)
+    parser.add_argument("--enable-owned-revision", action="store_true")
+    parser.add_argument("--enable-protective-handoff", action="store_true")
+    parser.add_argument("--revision-cost", type=float, default=0.)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")
     recovery.add_argument("--no-conditional-recovery", dest="conditional_recovery", action="store_false")
