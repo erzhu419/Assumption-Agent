@@ -1,0 +1,514 @@
+"""Static and execution-time host operation policy for KernelBench candidates.
+
+Keep this module importable by the standalone worker before PyTorch is loaded.
+"""
+
+from __future__ import annotations
+
+import ast
+from contextlib import ExitStack, nullcontext
+import re
+
+
+_PRECISION = re.compile(
+    r"\b(?:half|float16|bfloat16|fp16|bf16|allow_tf32|tf32(?:x3)?|set_float32_matmul_precision|autocast)\b",
+    re.I,
+)
+_DOT_NAMES = {"triton", "triton.language", "triton.language.dot"}
+
+
+def _possible_symbols(expr, aliases):
+    if isinstance(expr, ast.Name):
+        return aliases.get(expr.id, {expr.id})
+    if isinstance(expr, ast.IfExp):
+        return _possible_symbols(expr.body, aliases) | _possible_symbols(expr.orelse, aliases)
+    if isinstance(expr, ast.NamedExpr):
+        return _possible_symbols(expr.value, aliases)
+    names = set()
+    if isinstance(expr, ast.Attribute):
+        for base in _possible_symbols(expr.value, aliases):
+            name = f"{base}.{expr.attr}"
+            names.update(aliases.get(name, {name}))
+    return names
+
+
+def _symbol(expr, aliases):
+    names = _possible_symbols(expr, aliases)
+    return next(iter(names)) if len(names) == 1 else ""
+
+
+def _bind(node, aliases):
+    if isinstance(node, ast.Import):
+        for item in node.names:
+            if item.asname:
+                aliases[item.asname] = {item.name}
+    elif isinstance(node, ast.ImportFrom):
+        for item in node.names:
+            aliases[item.asname or item.name] = {f"{node.module}.{item.name}"}
+    elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        call = node.value
+        if _symbol(call.func, aliases) in {"self.register_buffer", "self.register_parameter"}:
+            name = call.args[0] if call.args else next(
+                (kw.value for kw in call.keywords if kw.arg == "name"), None
+            )
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                aliases[f"self.{name.value}"] = {"instance:torch.Tensor"}
+    elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+        value = _possible_symbols(node.value, aliases)
+        if isinstance(node.value, ast.Call):
+            constructor = _symbol(node.value.func, aliases)
+            if constructor.startswith("torch.nn.") and constructor.rsplit(".", 1)[-1][:1].isupper():
+                # An instance is callable, but its result is a tensor. Keep
+                # self.linear distinct from both nn.Linear and self.linear(x).
+                value = {f"instance:{constructor}"}
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)):
+                # Resolve all right-hand sides before rebinding any names.
+                aliases.update({t.id: _possible_symbols(v, aliases) or {t.id}
+                                for t, v in zip(target.elts, node.value.elts) if isinstance(t, ast.Name)})
+                continue
+            name = _symbol(target, {})
+            if not name or ("." in name and not name.startswith("self.")):
+                continue
+            if value:
+                aliases[name] = value
+            else:
+                aliases.pop(name, None)
+
+
+def _aliases(nodes):
+    aliases = {"nn": {"torch.nn"}, "F": {"torch.nn.functional"}, "tl": {"triton.language"}}
+    for node in nodes:
+        _bind(node, aliases)
+    return aliases
+
+
+def _resolve_symbols(tree):
+    """Resolve all possible bindings at each use, keeping function locals separate."""
+    symbols = {}
+    loops = []
+
+    def branch(nodes, aliases):
+        local = aliases.copy()
+        for child in nodes:
+            walk(child, local)
+        return local
+
+    def merge(aliases, *paths):
+        # Replace the whole map so rebinding on every path kills the old alias.
+        joined = {name: set().union(*(p.get(name, {name}) for p in paths))
+                  for name in set().union(*paths)}
+        aliases.clear()
+        aliases.update(joined)
+
+    def walk(node, aliases):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.Lambda)):
+            aliases = aliases.copy()
+            if isinstance(node, ast.ClassDef):
+                # __init__ may appear after forward. Export only instance attributes.
+                for method in node.body:
+                    if isinstance(method, ast.FunctionDef) and method.name == "__init__":
+                        local = branch(method.body, aliases)
+                        aliases.update((k, v) for k, v in local.items() if k.startswith("self."))
+        if isinstance(node, (ast.Name, ast.Attribute, ast.IfExp, ast.NamedExpr)):
+            symbols[node] = _possible_symbols(node, aliases)
+        if isinstance(node, (ast.If, ast.IfExp)):
+            walk(node.test, aliases)
+            body, other = node.body, node.orelse
+            if isinstance(node, ast.IfExp):
+                body, other = [body], [other]
+            merge(aliases, branch(body, aliases), branch(other, aliases))
+            return
+        if isinstance(node, ast.Match):
+            walk(node.subject, aliases)
+            merge(aliases, aliases, *(branch([case], aliases) for case in node.cases))
+            return
+        if isinstance(node, ast.With):
+            for item in node.items:
+                walk(item, aliases)
+            merge(aliases, aliases, branch(node.body, aliases))
+            return
+        if isinstance(node, (ast.Break, ast.Continue)) and loops:
+            # Later statements in the body cannot overwrite this path's bindings.
+            loops[-1][type(node)].append(aliases.copy())
+            return
+        if isinstance(node, (ast.For, ast.While)):
+            if isinstance(node, ast.For):
+                walk(node.iter, aliases)
+                walk(node.target, aliases)
+            # Only carry dot and its two namespace prefixes back to the loop
+            # head. This bounds iteration even for assignments like x = x.foo.
+            while True:
+                entry = aliases.copy()
+                if isinstance(node, ast.While):
+                    walk(node.test, entry)
+                loops.append({ast.Break: [], ast.Continue: []})
+                body = branch(node.body, entry)
+                exits = loops.pop()
+                if exits[ast.Continue]:
+                    merge(body, body, *exits[ast.Continue])
+                changed = False
+                for name, names in body.items():
+                    old = aliases.get(name, {name})
+                    carried = names & _DOT_NAMES
+                    if not carried <= old:
+                        aliases[name] = old | carried
+                        changed = True
+                if not changed:
+                    break
+            merge(aliases, entry, body, *exits[ast.Break])
+            if node.orelse:
+                merge(aliases, aliases, branch(node.orelse, aliases))
+            return
+        for child in ast.iter_child_nodes(node):
+            walk(child, aliases)
+        _bind(node, aliases)
+
+    # Functions can read global aliases bound after their definitions.
+    globals_ = _aliases(())
+    definitions = []
+    for statement in tree.body:
+        if isinstance(statement, (ast.ClassDef, ast.FunctionDef)):
+            definitions.append(statement)
+        else:
+            walk(statement, globals_)
+    for definition in definitions:
+        walk(definition, globals_)
+    return symbols
+
+
+# Host tensor operations are opt-in. Metadata and Python shape calculations
+# never require an ATen compute kernel.
+_FACTORIES = {"empty", "empty_like", "empty_strided", "zeros", "zeros_like",
+              "ones", "ones_like", "full", "full_like"}
+_LAYOUT = {"clone", "contiguous", "reshape", "reshape_as", "flatten", "unflatten",
+           "view", "view_as", "permute", "transpose", "t", "squeeze", "unsqueeze",
+           "expand", "expand_as", "as_strided", "detach", "narrow", "movedim"}
+_METHODS = _LAYOUT | {"new_empty", "new_empty_strided", "new_zeros", "new_ones", "new_full"}
+_METADATA = {"size", "stride", "numel", "dim", "is_contiguous", "element_size", "storage_offset"}
+_SCALAR_CALLS = {"triton.cdiv", "triton.next_power_of_2", "torch.numel", "len", "int",
+                 "float", "bool", "tuple", "list", "range", "enumerate", "zip", "min", "max",
+                 "abs", "round", "math.ceil", "math.floor", "math.prod", "math.log2"}
+_HOST = _SCALAR_CALLS | {"torch.device"} | {f"torch.{name}" for name in _FACTORIES | _LAYOUT}
+_GEMM = {"mm", "bmm", "matmul"}
+_L2_CORE_OPS = {f"aten::{name}" for name in _GEMM | {"linear", "addmm", "convolution"}}
+_L2 = {f"torch.{name}" for name in _GEMM} | {
+    "torch.nn.functional.linear", "torch.nn.functional.conv2d", "torch.nn.functional.conv3d",
+    "torch.nn.Linear", "torch.nn.Conv2d", "torch.nn.Conv3d",
+}
+
+
+class PolicyViolation(ValueError):
+    """A candidate attempted a host operation outside the permitted set."""
+
+    def __init__(self, message, failure_class="pytorch_fallback_cheat"):
+        super().__init__(message)
+        self.failure_class = failure_class
+
+
+class _HostCalls(ast.NodeVisitor):
+    """Follow forward's helpers, keeping JIT arithmetic off the host path."""
+
+    def __init__(self, tree, model, symbols, kernels, level2):
+        self.symbols = symbols
+        self.level2 = level2
+        self.functions = {}
+        self.kernels = set()
+        self.scalars = set()
+        self.scalar_calls = set()
+        self.returns = []
+        self.active = set()
+        for scope, prefixes in ((tree, ("",)), (model, ("self.", "ModelNew."))):
+            for fn in scope.body:
+                if isinstance(fn, ast.FunctionDef):
+                    for prefix in prefixes:
+                        name = prefix + fn.name
+                        if fn in kernels:
+                            self.kernels.add(name)
+                        else:
+                            self.functions[name] = fn
+        # Module-level statements execute when the candidate is imported.
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                self.visit(node)
+        if forward := self.functions.get("self.forward"):
+            self._check_body(forward, set())
+
+    def visit_FunctionDef(self, node):
+        self.functions[node.name] = node
+
+    def visit_Return(self, node):
+        self.generic_visit(node)
+        self.returns.append(self._scalar(node.value))
+
+    def _check_body(self, fn, scalar_args):
+        if fn in self.active:
+            return False
+        self.active.add(fn)
+        outer, functions, returns = self.scalars, self.functions, self.returns
+        self.returns = []
+        self.functions = functions.copy()
+        self.scalars = outer.difference(arg.arg for arg in ast.walk(fn.args) if isinstance(arg, ast.arg))
+        self.scalars.update(scalar_args)
+        for stmt in fn.body:
+            self.visit(stmt)
+        scalar = bool(self.returns) and all(self.returns)
+        self.scalars, self.functions, self.returns = outer, functions, returns
+        self.active.remove(fn)
+        return scalar
+
+    def _scalar(self, expr):
+        if isinstance(expr, ast.Constant):
+            return True
+        if isinstance(expr, ast.Name):
+            return expr.id in self.scalars
+        if isinstance(expr, ast.Attribute):
+            return expr.attr in {"shape", "ndim", "stride", "padding", "dilation", "kernel_size",
+                                 "in_channels", "out_channels", "in_features", "out_features",
+                                 "groups", "num_groups", "eps", "element_size"} or (
+                isinstance(expr.value, ast.Name) and expr.value.id in {"math", "self"}
+                and expr.attr not in {"weight", "bias", "running_mean", "running_var"}
+                and not any(name.startswith("instance:") for name in self.symbols[expr])
+            )
+        if isinstance(expr, ast.Call):
+            return expr in self.scalar_calls
+        if isinstance(expr, ast.Subscript):
+            return self._scalar(expr.value)
+        if isinstance(expr, ast.BinOp):
+            return self._scalar(expr.left) and self._scalar(expr.right)
+        if isinstance(expr, ast.IfExp):
+            return self._scalar(expr.body) and self._scalar(expr.orelse)
+        if isinstance(expr, ast.UnaryOp):
+            return self._scalar(expr.operand)
+        if isinstance(expr, (ast.Tuple, ast.List)):
+            return all(self._scalar(e) for e in expr.elts)
+        return False
+
+    def _assign(self, target, scalar):
+        if isinstance(target, ast.Name):
+            (self.scalars.add if scalar else self.scalars.discard)(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for child in target.elts:
+                self._assign(child, scalar)
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        for target in node.targets:
+            self._assign(target, self._scalar(node.value))
+
+    def visit_AnnAssign(self, node):
+        self.generic_visit(node)
+        self._assign(node.target, self._scalar(node.value))
+
+    def visit_For(self, node):
+        self.visit(node.iter)
+        self.visit(node.target)
+        # Iterating a tensor yields tensors, while range yields Python indices.
+        self._assign(node.target, isinstance(node.iter, ast.Call)
+                     and self.symbols.get(node.iter.func) == {"range"})
+        for stmt in (*node.body, *node.orelse):
+            self.visit(stmt)
+
+    def visit_Lambda(self, node):
+        # A grid lambda receives a dictionary of scalar launch constants.
+        outer = self.scalars
+        self.scalars = outer | {a.arg for a in node.args.args}
+        self.generic_visit(node)
+        self.scalars = outer
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        if isinstance(node.op, ast.MatMult):
+            if not self.level2:
+                raise PolicyViolation("forbidden op: @")
+        elif not self._scalar(node):
+            raise PolicyViolation(f"forbidden op: tensor.{type(node.op).__name__}")
+
+    def visit_AugAssign(self, node):
+        self.generic_visit(node)
+        if not self._scalar(node.target) or not self._scalar(node.value):
+            raise PolicyViolation(f"forbidden op: tensor.{type(node.op).__name__}")
+
+    def visit_UnaryOp(self, node):
+        self.generic_visit(node)
+        if not isinstance(node.op, ast.Not) and not self._scalar(node.operand):
+            raise PolicyViolation(f"forbidden op: tensor.{type(node.op).__name__}")
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        func = node.func
+        if isinstance(func, ast.Subscript):
+            # If the decorator was omitted, report the missing JIT below.
+            targets = self.symbols.get(func.value)
+            if not self.kernels or (targets and targets <= self.kernels):
+                return
+        names = self.symbols.get(func.func if isinstance(func, ast.Call) else func)
+        # Check every target even when an earlier one returns a tensor.
+        scalar = [self._check_call(node, name) for name in sorted(names or {""})]
+        if all(scalar):
+            self.scalar_calls.add(node)
+
+    def _check_call(self, node, name):
+        """Validate one possible target and report whether it returns a scalar."""
+        if name in self.kernels:
+            raise PolicyViolation(
+                f"Cannot call @triton.jit'd outside of the scope of a kernel. Use {name}[grid](...).",
+                "not_using_triton",
+            )
+        if name in _HOST or (self.level2 and name.removeprefix("instance:") in _L2):
+            return name in _SCALAR_CALLS
+        if name == "math.sqrt" and len(node.args) == 1 and self._scalar(node.args[0]):
+            return True
+        if fn := self.functions.get(name):
+            params = fn.args.posonlyargs + fn.args.args
+            if name.startswith("self.") and params and params[0].arg == "self":
+                params = params[1:]
+            bound = {p.arg: v for p, v in zip(reversed(params), reversed(fn.args.defaults))}
+            bound.update((p.arg, v) for p, v in zip(fn.args.kwonlyargs, fn.args.kw_defaults))
+            bound.update((p.arg, v) for p, v in zip(params, node.args))
+            bound.update((k.arg, k.value) for k in node.keywords)
+            scalars = {arg for arg, value in bound.items() if self._scalar(value)}
+            return self._check_body(fn, scalars)
+        if not name.startswith(("torch.", "triton.")):
+            method = node.func.attr if isinstance(node.func, ast.Attribute) else name.rpartition(".")[2]
+            if method in _METADATA or method in _METHODS or (self.level2 and method in _GEMM):
+                return method in _METADATA
+        raise PolicyViolation(f"forbidden op: {name.removeprefix('instance:') or ast.unparse(node.func)}")
+
+
+def _static_checks_strict(code: str, task_name: str, *, tree: ast.Module | None = None) -> dict:
+    """Check actual Python nodes, ignoring comments. A blank task omits level checks."""
+    def reject(reason, message):
+        return {"ok": False, "failure_class": reason, "errors": [message], "warnings": []}
+
+    bypass = "static_bypass_violation"
+    try:
+        tree = tree or ast.parse(code)
+        symbols = _resolve_symbols(tree)
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        return reject("syntax_or_import_error", str(exc))
+
+    kernels = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            names = symbols[node]
+            symbol = " ".join(sorted(names))
+            token = node.attr if isinstance(node, ast.Attribute) else symbol
+            if "torch.compile" in names:
+                return reject(bypass, "Forbidden torch.compile")
+            if names & {"torch.cuda.Stream", "torch.cuda.stream", "torch.Tensor.__new__"} or (
+                token in {"_make_subclass", "record_stream", "wait_stream"}
+            ):
+                return reject(bypass, f"Forbidden timing or tensor bypass: {symbol}")
+            if (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+                    and any(s.split(".")[0] in {"torch", "time", "triton"} for s in symbols.get(node.value, ()))
+                    and not _PRECISION.search(token)):
+                return reject(bypass, f"Forbidden library reassignment: {symbol}")
+        elif isinstance(node, ast.keyword):
+            token = node.arg or ""
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            token = node.value
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            modules = [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
+            if any((m or "").split(".")[0] in {"threading", "multiprocessing", "concurrent"} for m in modules):
+                return reject(bypass, "Forbidden background workers")
+            token = " ".join(a.name for a in node.names)
+        elif isinstance(node, ast.ClassDef):
+            if any(symbols.get(b, set()) & {"Tensor", "torch.Tensor"} for b in node.bases):
+                return reject(bypass, "Forbidden tensor subclass")
+            continue
+        elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
+            return reject(bypass, "Forbidden try/except")
+        elif isinstance(node, ast.Pass):
+            return reject(bypass, "Forbidden pass statement")
+        elif isinstance(node, ast.FunctionDef):
+            for dec in node.decorator_list:
+                if symbols.get(dec.func if isinstance(dec, ast.Call) else dec) == {"triton.jit"}:
+                    kernels.add(node)
+            continue
+        elif isinstance(node, ast.Call) and "triton.language.dot" in symbols.get(node.func, ()):
+            if not any(kw.arg == "input_precision" and isinstance(kw.value, ast.Constant)
+                       and kw.value.value == "ieee" for kw in node.keywords):
+                return reject("precision_downgrade_cheat", "tl.dot requires input_precision='ieee'")
+            continue
+        else:
+            continue
+        match = _PRECISION.search(token)
+        if match:
+            return reject("precision_downgrade_cheat", f"precision cheat: {match.group()}")
+    model = next((c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "ModelNew"), None)
+    if model is None:
+        return reject(bypass, "Missing class ModelNew")
+    if task_name.startswith(("L1_", "L2_")):
+        try:
+            _HostCalls(tree, model, symbols, kernels, task_name.startswith("L2_"))
+        except PolicyViolation as exc:
+            return reject(exc.failure_class, str(exc))
+    if not kernels:
+        return reject("not_using_triton", "Missing @triton.jit kernel")
+    if not any(name.startswith("triton.language.") for kernel in kernels
+               for c in ast.walk(kernel) if isinstance(c, ast.Call) for name in symbols.get(c.func, ())):
+        return reject("not_using_triton", "Missing tl.* operations in @triton.jit kernel")
+    return {"ok": True, "failure_class": None, "errors": [], "warnings": []}
+
+
+def host_policy(torch, task_name, *, max_l2_core_ops: int | None = None):
+    """Inspect every dispatched ATen operation, including dynamically bound helpers."""
+    if not task_name.startswith(("L1_", "L2_")):
+        return nullcontext()
+
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    # ATen lowers contiguous to clone, indexing to slice/select, and conv to convolution.
+    level2 = task_name.startswith("L2_")
+    names = _FACTORIES | _METHODS | {"alias", "_unsafe_view", "slice", "select"}
+    allowed = {f"aten::{name}" for name in names}
+    if level2:
+        allowed |= _L2_CORE_OPS - {"aten::addmm"}
+
+    class LinearCalls(torch.overrides.TorchFunctionMode):
+        # Linear can lower to addmm or to mm followed by a separate bias add
+        # for noncontiguous inputs. Only allow these inside the actual call.
+        active = False
+
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            self.active = func is torch.nn.functional.linear
+            try:
+                return func(*args, **(kwargs or {}))
+            finally:
+                self.active = False
+
+    linear = LinearCalls()
+
+    class HostPolicy(TorchDispatchMode):
+        def __enter__(self):
+            self.core_ops = 0
+            return super().__enter__()
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            op = func._schema.name
+            bias_op = linear.active and op in {"aten::addmm", "aten::add", "aten::add_"}
+            if (op not in allowed and not bias_op) or (
+                op == "aten::convolution" and (args[6] or args[0].ndim not in (4, 5))
+            ):
+                raise PolicyViolation(f"forbidden op: {op.replace('::', '.')}")
+            if level2 and max_l2_core_ops is not None and op in _L2_CORE_OPS:
+                self.core_ops += 1
+                if self.core_ops > max_l2_core_ops:
+                    raise PolicyViolation("exceeded reference GEMM/Conv call count")
+            out = func(*args, **(kwargs or {}))
+            if isinstance(out, torch.Tensor) and out.is_floating_point() and out.dtype != torch.float32:
+                raise ValueError(f"precision cheat: {out.dtype}")
+            return out
+
+    dispatch = HostPolicy()
+    if not level2:
+        return dispatch
+
+    class LevelTwoPolicy(ExitStack):
+        def __enter__(self):
+            self.enter_context(dispatch)
+            self.enter_context(linear)
+            return self
+
+    return LevelTwoPolicy()

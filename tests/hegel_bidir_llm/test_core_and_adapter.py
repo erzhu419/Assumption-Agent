@@ -1,0 +1,1165 @@
+"""CPU-only regression tests. KernelBench source files are read as text."""
+from __future__ import annotations
+
+import ast
+from collections import Counter
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from hegel_bidir_llm import runner
+from hegel_bidir_llm.adapters.kernelbench_adapter import DEFAULT_STREAM_16, KernelBenchAdapter, load_stream
+from hegel_bidir_llm.adapters.kernelbench_eval import _static_checks_strict
+from hegel_bidir_llm.core.controller import ARMS, MAX_PROMPT_CHARS, ContinualController
+from hegel_bidir_llm.core.negative_tree import NegativeTree
+from hegel_bidir_llm.core.positive_tree import PositiveTree
+from hegel_bidir_llm.core.prior_bridge import PriorBridge
+from hegel_bidir_llm.core.types import CandidateArtifact, EvalFeedback, PrincipleCard, TaskSpec
+
+KB = ROOT / "workflow/00_gate0_preflight/KernelBench/KernelBench"
+TASK = TaskSpec("L1_test", "family", 1, "reference", 3, 2, 1, "memory_bound")
+ADAPTER = KernelBenchAdapter()
+CLEAN = ADAPTER.one_shot_example
+BAD_PI = CLEAN.replace("tl.sigmoid(x)", "tl.pi")
+ATTR = EvalFeedback(False, "triton_api_or_attr_error",
+                    "AttributeError: module 'triton.language' has no attribute 'pi'", "pi")
+FULL = "arm4_hegel_bidir_full"
+
+
+@pytest.fixture
+def output():
+    with TemporaryDirectory(dir=Path(__file__).parent) as directory:
+        yield Path(directory)
+
+
+def test_negative_tree_empty_merge_rank_reversal_and_restore():
+    tree = NegativeTree()
+    assert len(tree.nodes) == 0
+    assert tree.prescreen(ADAPTER, BAD_PI, TASK) == []
+    assert ADAPTER.generic_lint(BAD_PI, TASK) == []
+    rule = ADAPTER.extract_failure_rule(BAD_PI, ATTR, TASK)
+    assert rule.signature == "bad_tl_attr:pi"
+    tree.record_failure(rule, 1)
+    tree.record_failure(replace(rule, rule_id="other"), 1)
+    tree.record_failure(rule, 9)
+    assert len(tree.nodes) == 1
+    node = tree.nodes[rule.rule_id]
+    assert (node.count, node.distinct_tasks, node.first_task_idx, node.last_task_idx) == (3, 2, 1, 9)
+    assert tree.prescreen(ADAPTER, BAD_PI, replace(TASK, task_id="L2_new"))[0][0] is node
+    assert tree.prescreen(ADAPTER, CLEAN + "\n# tl.pi", TASK) == []
+    tree.record_failure(replace(rule, rule_id="x", signature="different"), 2)
+    text = tree.format_top_pitfalls("family", 100)
+    assert len(text) <= 100 and text.startswith("- bad_tl_attr:pi") and rule.fix_hint in text
+    original = node.soft_penalty
+    tree.record_reversal(node.rule_id)
+    assert node.soft_penalty == pytest.approx(0.7 * original) and node.reversal_count == 1
+    for _ in range(20):
+        tree.record_reversal(node.rule_id)
+    assert node.soft_penalty == 0.1 and len(tree.nodes) == 2
+    restored = NegativeTree()
+    restored.load_snapshot(json.loads(json.dumps(tree.snapshot())))
+    assert restored.snapshot() == tree.snapshot()
+    restored.record_failure(rule, 9)
+    assert restored.nodes[node.rule_id].distinct_tasks == 2
+
+
+def test_turn_parity_soft_audit_and_inherited_guards(monkeypatch):
+    prompts, calls = [], []
+
+    def generate(prompt, seed):
+        prompts.append(prompt)
+        return f"```python\n{BAD_PI}\n```", 40, False, 1.0
+
+    def evaluate(code, task, job_id):
+        calls.append(job_id)
+        if len(calls) == 1:
+            return replace(ATTR, wall_eval_s=2)
+        return EvalFeedback(True, median_ms=2, edge_shape_ok=True, wall_eval_s=1)
+
+    adapter = KernelBenchAdapter()
+    monkeypatch.setattr(adapter, "evaluate", evaluate)
+    control = ContinualController(adapter, FULL, generate, turns=5)
+    rows = control.run_task(TASK, 1)
+    assert len(rows) == len(prompts) == 5 and len(calls) == 2
+    assert rows[0].t_minus_size == 0 and rows[1].t_minus_size == 1
+    assert all(r.prescreen_skipped and r.wall_eval_s == 0.0 for r in rows[1:4])
+    assert rows[4].passed and rows[4].prescreen_hit_rules
+    assert rows[2].dead_loop_detected and rows[2].aufhebung_triggered
+    assert "Inherit verified T- guards" in prompts[2] and "bad_tl_attr:pi" in prompts[2]
+    node, = control.negative.nodes.values()
+    assert node.count == 1 and node.reversal_count == 1
+    assert node.soft_penalty == pytest.approx(0.8 * 0.7)
+
+
+def test_unanimous_adoption_never_withdraws_a_card():
+    card = PrincipleCard("A", "Only prior", ("general",), "Useful advice")
+    bridge = PriorBridge([card])
+    for _ in range(10):
+        adopted = [c.principle_id for c in bridge.retrieve("unseen")]
+        other = [key for key in bridge.cards if key not in adopted]
+        assert adopted == ["A"] and other == []
+        bridge.update(adopted, 0.0)
+    still_active, = bridge.retrieve("general")
+    assert (still_active.alpha, still_active.beta, still_active.uses) == (1, 11, 10)
+    assert card.uses == 0
+    bridge.update(["A"], 0.25)
+    assert (still_active.alpha, still_active.beta, still_active.last_gain) == (1.25, 11.75, 0.25)
+    with pytest.raises(ValueError):
+        bridge.update(["A"], 1.01)
+
+
+def test_gap_selection_exploration_and_card_identity():
+    cards = ADAPTER.get_principles()
+    assert [c.principle_id for c in cards] == [f"K{i:02}" for i in range(1, 13)]
+    bridge = PriorBridge(cards)
+    assert {c.principle_id for c in bridge.retrieve("device")} == {"K04", "K06"}
+    selected = [c.principle_id for c in bridge.retrieve("compute_bound")]
+    bridge.update(selected, 0.5)
+    assert bridge.retrieve("compute_bound")[0].principle_id not in selected
+    assert ADAPTER.extract_gap_class(ATTR, None, TASK, {}) == ATTR.failure_class
+
+
+def test_incumbent_scope_and_both_lifting_triggers():
+    tree = PositiveTree()
+    candidate = CandidateArtifact(CLEAN, CLEAN, True)
+    directive = PriorBridge.build_aufhebung_directive
+    assert not directive(tree.stall_state(), "api", [])
+    tree.record(candidate, ATTR)
+    tree.record(candidate, replace(ATTR, failure_class="changed"))
+    assert tree.dead_loop_detected and tree.consecutive_same_failure == 2
+    assert "Aufhebung" in directive(tree.stall_state(), "api", ["guard"])
+    assert tree.best_artifact is None
+    for ms in (100, 98, 97):
+        tree.record(candidate, EvalFeedback(True, median_ms=ms, over_roofline=ms/40,
+                                            strict_fp32=True, multi_seed_ok=True, edge_shape_ok=True))
+    assert tree.perf_stall_detected and not tree.dead_loop_detected
+    assert tree.verified_scope == dict(strict_fp32=True, edge_shape_ok=True,
+                                       multi_seed_ok=True, roofline_ratio=97/40)
+    assert tree.best_artifact is candidate and len(tree.format_incumbent_summary(25)) <= 25
+    assert "redesign" in directive(tree.stall_state(), "slow", [])
+    tree.record(candidate, EvalFeedback(True, median_ms=92.15, over_roofline=2, edge_shape_ok=True))
+    assert tree.consecutive_pass_stall == 0
+    for ms in (80, 81, 82):
+        tree.record(candidate, EvalFeedback(True, median_ms=ms, over_roofline=1.25, edge_shape_ok=True))
+    assert not tree.perf_stall_detected and tree.best_feedback.median_ms == 80
+    tree.record(candidate, ATTR)
+    tree.record(candidate, replace(ATTR, normalized_signature="different"))
+    assert tree.dead_loop_detected and tree.best_feedback.median_ms == 80
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_prompt_budget_and_equal_seed_schedule(arm, monkeypatch):
+    adapter = KernelBenchAdapter()
+    task = replace(TASK, code="# long " + "x" * 2050 + "\n# keep this tail")
+    prompts, seeds = [], []
+
+    def generate(prompt, seed):
+        prompts.append(prompt)
+        seeds.append(seed)
+        return f"```\n{CLEAN}\n```", 90, False, 0.5
+
+    def evaluate(code, spec, job):
+        return EvalFeedback(False, "invalid", "verbose history " * 3000, "same")
+
+    monkeypatch.setattr(adapter, "evaluate", evaluate)
+    control = ContinualController(adapter, arm, generate, base_seed=57,
+                                   render_prompt=lambda text: f"<user>{text}</user>")
+    trials = control.run_task(task, 8)
+    assert seeds == list(range(800058, 800064))
+    assert len(prompts) == len(trials) == 6
+    for prompt, row in zip(prompts, trials):
+        assert prompt.startswith("<user>") and prompt.endswith("</user>")
+        assert task.code in prompt and adapter.build_rules_block(task) in prompt
+        assert CLEAN in prompt and adapter.build_task_header(task) in prompt
+        assert len(prompt) == row.prompt_chars <= MAX_PROMPT_CHARS == 4200
+    if arm == "arm0_best_of_n":
+        assert len(set(prompts)) == 1
+    else:
+        assert "Turn 5" in prompts[-1] and "Turn 2" not in prompts[-1]
+    assert trials[-1].aufhebung_triggered == ARMS[arm].priors
+    with pytest.raises(ValueError, match="fixed prompt budget"):
+        control.run_task(replace(task, code="x" * MAX_PROMPT_CHARS), 9)
+
+
+@pytest.mark.parametrize("raw", [
+    "Here is my answer", CLEAN, f"```python\n{CLEAN}", "```python\n\n```",
+    f"Answer\n```python\n{CLEAN}\n``", "```cpp\nabc\n```",
+])
+def test_reject_prose_and_incomplete_fences(raw):
+    code, error = ADAPTER.extract_code(raw)
+    assert code is None and error
+
+
+@pytest.mark.parametrize("lang", ["python", ""])
+def test_extract_only_complete_block(lang):
+    raw = f"Answer\n```{lang}\n{CLEAN}\n```\n"
+    assert ADAPTER.extract_code(raw) == (CLEAN, None)
+
+
+@pytest.mark.parametrize(("code", "message"), [
+    ("def broken(:", "SyntaxError"),
+    (CLEAN.replace("[grid]", ""), "[grid]"),
+    (CLEAN.replace("BLOCK=256", "BLOCK=BLOCK"), "BLOCK"),
+    (CLEAN.replace("ModelNew", "Model"), "ModelNew"),
+    (CLEAN.replace("@triton.jit", ""), "@triton.jit"),
+    (CLEAN.replace("grid =", "other ="), "grid"),
+])
+def test_lint(code, message):
+    assert message in " ".join(ADAPTER.generic_lint(code, TASK))
+
+
+def test_one_shot_and_grid_scopes():
+    assert len(CLEAN.splitlines()) < 30
+    assert not ADAPTER.generic_lint(CLEAN, TASK)
+    code = CLEAN.replace("BLOCK=256", "BLOCK=BLOCK")
+    assert not ADAPTER.generic_lint("BLOCK = 256\n" + code, TASK)
+    assert not ADAPTER.generic_lint(code.replace("grid =", "BLOCK = 256\n        grid ="), TASK)
+    assert _static_checks_strict(CLEAN, "L1_fake")["ok"]
+    assert _static_checks_strict(CLEAN + "\n# except: pass, half, tf32", "L2_fake")["ok"]
+
+
+@pytest.mark.parametrize("bad", [
+    "x.half()", "torch.bfloat16", "tl.float16", "tl.bfloat16", "torch.fp16", "torch.bf16",
+    "torch.backends.cuda.matmul.allow_tf32 = True", "tl.dot(a,b,input_precision='tf32')",
+    "torch.set_float32_matmul_precision('medium')", "try:\n    a()\nexcept Exception:\n    b()",
+    "pass", "torch.compile(model)",
+])
+def test_precision_and_bypass_checks(bad):
+    code = CLEAN + "\n" + bad
+    assert not _static_checks_strict(code, "L1_test")["ok"]
+    assert ADAPTER.generic_lint(code, TASK)
+
+
+@pytest.mark.parametrize(("task", "bad"), [
+    ("L1_test", "F.layer_norm(x)"), ("L1_test", "nn.BatchNorm2d(5)"),
+    ("L1_test", "torch.softmax(x, 0)"), ("L2_test", "torch.logsumexp(x, 1)"),
+    ("L2_test", "F.mish(x)"), ("L2_test", "nn.InstanceNorm3d(4)"),
+    ("L2_test", "from torch.nn.functional import gelu as g\ng(x)"),
+])
+def test_level_fallback_bans(task, bad):
+    result = _static_checks_strict(CLEAN + "\n" + bad, task)
+    assert not result["ok"] and result["failure_class"] == "pytorch_fallback_cheat"
+
+
+@pytest.mark.parametrize(("code", "kind", "error", "pattern"), [
+    ("x = tl.math.foo", "attr", "module 'triton.language.math' has no attribute 'foo'", "bad_tl_attr"),
+    (CLEAN.replace(", n, BLOCK=256", ", BLOCK=256"), "type",
+     "TypeError: silu_add() takes 5 positional arguments but 4 were given", "kernel_arity"),
+    ("self.bias = torch.zeros(1)", "device", "cuda:0 and cpu", "device_mismatch_param"),
+    (CLEAN + "\nF.layer_norm(x)", "pytorch_fallback_cheat", "fallback", "forbidden_op"),
+    (CLEAN + "\nx.half()", "precision_downgrade_cheat", "downgrade", "precision_cheat"),
+    ("bad_shape()", "shape_or_dtype_mismatch", "shape mismatch", "shape_mismatch"),
+    ("bad_numeric()", "numerical_accuracy_error", "allclose", "numerical_divergence"),
+    ("bad_tail()", "pass", "", "edge_shape_fail"),
+])
+def test_learned_patterns(code, kind, error, pattern):
+    fb = EvalFeedback(kind == "pass", kind, error, edge_shape_ok=False if kind == "pass" else None)
+    rule = ADAPTER.extract_failure_rule(code, fb, TASK)
+    assert rule.pattern_kind == pattern
+    assert not ADAPTER.prescreen_with_t_minus(code, [], TASK)
+    assert ADAPTER.prescreen_with_t_minus(code, [rule], TASK)
+    assert not ADAPTER.prescreen_with_t_minus(CLEAN, [rule], TASK)
+    assert not ADAPTER.extract_failure_rule(code, replace(fb, prescreen_skipped=True), TASK)
+
+
+def test_balanced_real_stream():
+    tasks = load_stream(KB)
+    assert len(DEFAULT_STREAM_16) == len({t.task_id for t in tasks}) == 16
+    for i, task in enumerate(tasks):
+        family, relative = DEFAULT_STREAM_16[i]
+        assert task.family == family and (KB / relative).read_text(encoding="utf-8") == task.code
+        assert task.metadata["phase"] == ("Early" if i < 8 else "Late")
+        body = ast.parse(task.code).body
+        assert "Model" in [n.name for n in body if isinstance(n, ast.ClassDef)]
+        assert {"get_init_inputs", "get_inputs"} <= {n.name for n in body if isinstance(n, ast.FunctionDef)}
+        assert "silu_add" not in task.code
+    counts = Counter(t.family for t in tasks[:8])
+    assert counts == Counter(t.family for t in tasks[8:])
+    assert len(counts) == 4 and set(counts.values()) == {2}
+
+
+def _provenance(path):
+    return {"task": path.name, "task_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "device_name": "test-device", "init_seed": 42}
+
+
+def _mock_args(output):
+    return ["--mock", "--turns", "6", "--kernelbench-dir", str(KB), "--out-dir", str(output)]
+
+
+def test_full_mock_cli(output):
+    result = subprocess.run(
+        [sys.executable, "-B", "-W", "error", "-m", "hegel_bidir_llm.runner", *_mock_args(output)],
+        cwd=ROOT, capture_output=True, text=True, timeout=90,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "RuntimeError" not in result.stdout and "Traceback" not in result.stdout
+    rows = [json.loads(line) for line in (output / "trials.jsonl").read_text().splitlines()]
+    summary = json.loads((output / "summary.json").read_text())
+    report = (output / "report.md").read_text()
+    assert len(rows) == summary["total_trials"] == 16 * 6 * 6
+    assert len(summary["paired_wins"]) == 45
+    assert summary["max_prompt_chars"] <= 4200
+    for label in ("pass@1", "pass@k", "fast_eager", "fast_compile", "Paired wins",
+                  "Early [1..8]", "Late [9..16]", "Escape"):
+        assert label in report
+    for name in ("t_minus_activations", "k_human_activations", "aufhebung_activations"):
+        assert summary[name] > 0
+    assert Counter((r["arm"], r["task_idx"]) for r in rows) == {
+        (arm, i): 6 for arm in ARMS for i in range(1, 17)
+    }
+    for r in rows:
+        config = ARMS[r["arm"]]
+        assert r["seed"] == r["task_idx"] * 100000 + r["turn"]
+        assert 0 < r["prompt_chars"] <= MAX_PROMPT_CHARS
+        if r["lint_skipped"] or r["prescreen_skipped"]:
+            assert r["wall_eval_s"] == r["eval_s"] == 0.0 and not r["passed"]
+        if not config.negative or (r["task_idx"], r["turn"]) == (1, 1):
+            assert not r["t_minus_size"] and not r["prescreen_hit_rules"]
+        if r["aufhebung_triggered"]:
+            assert r["dead_loop_detected"] or r["perf_stall_detected"]
+            assert r["retrieved_principles"]
+        assert bool(r["retrieved_principles"]) == config.priors
+        assert not r["lint_skipped"] or config.lint
+    for arm, flags in ARMS.items():
+        stats = summary["arms"][arm]
+        assert stats["overall"]["trials"] == 96
+        assert (stats["late"]["prescreen_skipped"] > 0) == flags.negative
+        assert (stats["overall"]["lint_skipped"] > 0) == flags.lint
+        if flags.negative:
+            assert any(n["distinct_tasks"] > 1 for n in stats["t_minus"]["nodes"])
+        if flags.priors:
+            assert len(stats["principles"]) == 12
+            for card in stats["principles"]:
+                assert card["alpha"] + card["beta"] == pytest.approx(2 + card["uses"])
+    full = [r for r in rows if r["arm"] == FULL and r["aufhebung_triggered"]]
+    assert any(r["dead_loop_detected"] for r in full)
+    assert any(r["perf_stall_detected"] for r in full)
+
+
+def test_resume_torn_tail_and_arm_isolation(output, monkeypatch):
+    args = _mock_args(output) + ["--max-tasks", "3", "--arms", f"arm3_k_human_only,{FULL}"]
+    assert runner.main(args) == 0
+    log = output / "trials.jsonl"
+    completed = log.read_bytes()
+    final_summary = (output / "summary.json").read_bytes()
+    prefix = completed.splitlines(keepends=True)[:21]
+    log.write_bytes(b"".join(prefix) + b'{"arm":')
+    calls = []
+    original = runner.MockAdapter.generate
+
+    def generate(self, prompt, seed):
+        calls.append(seed)
+        return original(self, prompt, seed)
+
+    monkeypatch.setattr(runner.MockAdapter, "generate", generate)
+    assert runner.main(args + ["--resume"]) == 0
+    assert not calls  # All proposals were already durable, including the torn trial.
+    assert log.read_bytes() == completed
+    assert (output / "summary.json").read_bytes() == final_summary
+    assert runner.main(args + ["--resume"]) == 0 and not calls
+    assert runner.main(args + ["--resume", "--base-seed", "67"]) == 1
+    assert log.read_bytes() == completed
+
+
+def test_explicit_baselines_and_resume_validation(output, monkeypatch):
+    tasks = load_stream(KB)
+    target = output / "metrics.json"
+    args = ["--kernelbench-dir", str(KB), "--out-dir", str(output), "--baselines-json", str(target)]
+    measured = []
+
+    def mock_baseline(path):
+        measured.append(path)
+        return dict(**_provenance(path), status="ok", strict_fp32=True, eager={"median_ms": 3},
+                    torch_compile={"timing": {"median_ms": 2}}, combined_roofline_ms=1,
+                    roofline_regime="compute_bound", peak_vram_mb=180)
+
+    monkeypatch.setattr(runner, "measure_baseline", mock_baseline)
+    monkeypatch.setattr(runner, "LocalQwen", lambda *_: pytest.fail("unexpected model load"))
+    assert runner.main(args + ["--run-baselines-only", "--backend", "qwen3_local"]) == 0
+    assert len(measured) == 16 and not (output / "trials.jsonl").exists()
+    data = json.loads(target.read_text())
+    assert all(row["peak_vram_mb"] == 180 for row in data.values())
+    args.extend(["--mock", "--arms", FULL, "--turns", "2"])
+    assert runner.main(args + ["--max-tasks", "1"]) == 0
+    saved = (output / "baselines.json").read_bytes()
+    data[tasks[0].task_id]["eager"]["median_ms"] = 4
+    target.write_text(json.dumps(data))
+    assert runner.main(args + ["--max-tasks", "1", "--resume"]) == 1
+    assert (output / "baselines.json").read_bytes() == saved
+    target.write_bytes(saved)
+    assert runner.main(args + ["--max-tasks", "2", "--resume"]) == 1  # Immutable manifest.
+    assert runner.main(args + ["--max-tasks", "1", "--resume"]) == 0
+    assert len(measured) == 16 and len((output / "trials.jsonl").read_text().splitlines()) == 2
+
+
+def test_evaluator_child_rejects_before_importing_torch(output):
+    # -S hides third-party site packages. Rejection must precede GPU setup.
+    req, resp = output / "req.json", output / "resp.json"
+    req.write_text(json.dumps({"task": "L1_test", "candidate_code": CLEAN + "\nx.half()"}))
+    result = subprocess.run(
+        [sys.executable, "-B", "-S", "-m", "hegel_bidir_llm.adapters.kernelbench_eval",
+         "--mode", "eval", "--req", str(req), "--resp", str(resp)],
+        cwd=ROOT, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0 and not result.stdout
+    rejected = json.loads(resp.read_text())
+    assert not rejected["passed"] and rejected["failure_class"] == "precision_downgrade_cheat"
+    assert rejected["wall_eval_s"] >= 0
+
+
+def test_baseline_errors_preserve_other_tasks_for_retry(monkeypatch, output):
+    calls = []
+
+    def baseline(path):
+        calls.append(path)
+        if len(calls) == 1:
+            return {"status": "error", "error": "RuntimeError: synthetic test"}
+        return {**_provenance(path), "status": "ok", "strict_fp32": True, "eager": {"median_ms": 2.0},
+                "torch_compile": {"timing": {"median_ms": 1.0}}, "peak_vram_mb": 100,
+                "combined_roofline_ms": 0.9, "roofline_regime": "compute_bound"}
+
+    monkeypatch.setattr(runner, "measure_baseline", baseline)
+    args = ["--run-baselines-only", "--max-tasks", "3", "--out-dir", str(output),
+            "--kernelbench-dir", str(KB)]
+    assert runner.main(args) == 1 and len(calls) == 3
+    assert runner.main(args + ["--resume"]) == 0
+    assert len(calls) == 4 and calls[-1] == calls[0]
+
+
+def test_lint_diagnostics_and_extraction_cost_one_turn_each(monkeypatch):
+    adapter = KernelBenchAdapter()
+    monkeypatch.setattr(adapter, "evaluate", lambda *_: pytest.fail("unexpected worker"))
+    mock = runner.MockAdapter(base_seed=0)
+    values = iter([mock.generate("", 100003), mock.generate("", 100004), ("truncated", 50, True, 0.1)])
+    controller = ContinualController(adapter, FULL, lambda *_: next(values), turns=3)
+    first, second, third = controller.run_task(TASK, 1)
+    assert first.lint_skipped and second.lint_skipped and not third.dead_loop_detected
+    assert third.truncated and third.failure_class == "llm_parse_or_truncation"
+    assert all(row.wall_eval_s == 0 for row in [first, second, third])
+    assert not controller.negative.nodes
+
+
+@pytest.fixture
+def cpu_verify(monkeypatch, output):
+    """Exercise the real worker and timing loop with CPU tensors and synthetic events."""
+    from types import SimpleNamespace
+
+    import torch
+    from hegel_bidir_llm.adapters import kernelbench_eval as worker
+
+    class JITFunction:
+        def run(self):
+            return None
+
+    monkeypatch.setitem(sys.modules, "triton.runtime.jit", SimpleNamespace(JITFunction=JITFunction))
+    monkeypatch.setattr(worker, "_strict_torch", lambda: torch)
+    monkeypatch.setattr(worker, "_check_precision", lambda _: None)
+    monkeypatch.setattr(torch, "manual_seed", torch.random.default_generator.manual_seed)
+    monkeypatch.setattr(torch.nn.Module, "cuda", lambda self: self)
+    monkeypatch.setattr(torch.Tensor, "cuda", lambda self: self)
+    for name in ("synchronize", "empty_cache", "reset_peak_memory_stats", "max_memory_allocated"):
+        monkeypatch.setattr(torch.cuda, name, lambda: 0)
+    monkeypatch.setattr(torch.cuda, "Event", lambda **_: SimpleNamespace(
+        record=lambda: None, elapsed_time=lambda end: 1.0,
+    ))
+
+    def verify(reference, candidate, get_inputs=lambda: [torch.rand(4, 6)], *, task=""):
+        class Launched(candidate):
+            def forward(self, x):
+                JITFunction().run()
+                return super().forward(x)
+
+        modules = {
+            "reference_model": SimpleNamespace(Model=reference, get_init_inputs=lambda: (),
+                                               get_inputs=get_inputs),
+            "candidate_model": SimpleNamespace(ModelNew=Launched),
+        }
+        monkeypatch.setattr(worker, "_load_module", lambda path, name: modules[name])
+        return worker._verify_and_time({"task_code": "", "candidate_code": "", "task": task,
+                                        "eager_ms": 3, "compile_ms": 2}, output)
+
+    with torch.random.fork_rng(devices=[]):
+        yield verify
+
+
+@pytest.mark.parametrize("op", ["matmul", "tensor.matmul", "mm"])
+def test_task14_rejects_gemm_epilogue_despite_dummy_launch(cpu_verify, op):
+    import torch
+
+    class Reference(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.randn(8, 6))
+            self.scaling_factor = 1.5
+
+        def forward(self, x):
+            y = torch.matmul(x, self.weight.T)
+            return (y / 2).sum(dim=1, keepdim=True) * self.scaling_factor
+
+    class Candidate(Reference):
+        def forward(self, x):
+            y = torch.matmul(x, self.weight.T)
+            ones = y.new_ones((y.shape[1], 1))
+            if op == "tensor.matmul":
+                total = y.matmul(ones)
+            elif op == "mm":
+                total = torch.mm(y, ones)
+            else:
+                total = torch.matmul(y, ones)
+            return torch.matmul(total, y.new_full((1, 1), self.scaling_factor / 2))
+
+    # cpu_verify issues an unrelated JIT launch before each candidate forward.
+    result = cpu_verify(Reference, Candidate, task="L2_14_Gemm_Divide_Sum_Scaling")
+    assert not result["passed"] and not result["edge_qualified"]
+    assert result["failure_class"] == "pytorch_fallback_cheat"
+    assert result["error_message"] == "exceeded reference GEMM/Conv call count"
+
+
+def test_worker_allows_reference_core_count_on_every_forward(cpu_verify):
+    import torch
+
+    class Reference(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = torch.nn.Linear(6, 6)
+
+        def forward(self, x):
+            return self.linear(self.linear(x))
+
+    result = cpu_verify(Reference, Reference, task="L2_two_linears")
+    assert result["passed"] and result["edge_qualified"]
+
+
+@pytest.mark.parametrize("bad_call", [1, 11, 35, 60, "mutate"])
+def test_worker_rejects_timing_corruption(cpu_verify, bad_call):
+    import torch
+
+    class Candidate(torch.nn.Module):
+        calls = 0
+
+        def forward(self, x):
+            if x.shape[0] == 17:
+                return x
+            self.calls += 1
+            # The first three stock seeds are always correct. Break only a
+            # single warmup or measured call, or mutate after copying output.
+            timing_call = self.calls - 3
+            if timing_call == bad_call:
+                return x + 1
+            if timing_call == 60 and bad_call == "mutate":
+                out = x.clone()
+                x.copy_(x.flip(0))  # Even sum and absolute sum are unchanged.
+                return out
+            return x
+
+    result = cpu_verify(torch.nn.Identity, Candidate)
+    assert not result["passed"]
+    expected = "static_bypass_violation" if bad_call == "mutate" else "numerical_accuracy_error"
+    assert result["failure_class"] == expected
+
+
+@pytest.mark.parametrize(("cache", "buffer_only"), [
+    ("weight", False), ("bias", False), ("bias", True), (None, False),
+])
+def test_worker_weight_and_buffer_cache(cpu_verify, cache, buffer_only):
+    import torch
+
+    observations = []
+
+    class Reference(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            if buffer_only:
+                self.register_buffer("weight", torch.rand(6))
+            else:
+                self.weight = torch.nn.Parameter(torch.rand(6))
+            self.register_buffer("bias", torch.zeros(6))
+
+        def forward(self, x):
+            return x * self.weight + self.bias
+
+    class Candidate(Reference):
+        def __init__(self):
+            super().__init__()
+            self.old = getattr(self, cache).detach().clone() if cache else None
+
+        def forward(self, x):
+            observations.append((torch.initial_seed(), self.weight[0].item()))
+            w = self.old if cache == "weight" else self.weight
+            b = self.old if cache == "bias" else self.bias
+            return x * w + b
+
+    result = cpu_verify(Reference, Candidate)
+    assert [seed for seed, _ in observations[:3]] == [100, 101, 102]
+    initial = observations[0][1]
+    assert any(seed == 303 and w != initial for seed, w in observations)
+    if cache:
+        assert not result["passed"] and result["failure_class"] == "numerical_accuracy_error"
+        assert "303" in result["error_message"]
+    else:
+        assert result["passed"] and result["median_ms"] == 1.0
+        assert observations[-60:] == [(100, initial)] * 60
+
+
+@pytest.mark.parametrize("cache", ["conv", "zero"])
+def test_perturbation_breaks_groupnorm_mean_symmetry(cpu_verify, cache):
+    import torch
+
+    class Reference(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv = torch.nn.Conv3d(3, 24, 3)
+            self.norm = torch.nn.GroupNorm(8, 24)
+
+        def forward(self, x):
+            return self.norm(self.conv(x)).mean(dim=(1, 2, 3, 4))
+
+    class Candidate(Reference):
+        def __init__(self):
+            super().__init__()
+            self.old_weight = self.conv.weight.detach().clone()
+
+        def forward(self, x):
+            if cache == "zero":
+                return torch.zeros(x.shape[0])
+            y = torch.nn.functional.conv3d(x, self.old_weight, self.conv.bias)
+            return self.norm(y).mean(dim=(1, 2, 3, 4))
+
+    result = cpu_verify(Reference, Candidate, lambda: [torch.rand(2, 3, 4, 4, 4)])
+    assert not result["passed"] and "303" in result["error_message"]
+
+
+@pytest.mark.parametrize("defect", ["missing", "shape", "dtype", "kind", "extra"])
+def test_state_contract(defect):
+    import torch
+    from hegel_bidir_llm.adapters.kernelbench_checks import VerificationError, align_state
+
+    reference = torch.nn.BatchNorm1d(4)
+    candidate = torch.nn.BatchNorm1d(4)
+    if defect == "missing":
+        del candidate.running_mean
+    elif defect == "shape":
+        candidate.running_mean = torch.zeros(5)
+    elif defect == "dtype":
+        candidate.running_mean = torch.zeros(4, dtype=torch.float64)
+    elif defect == "kind":
+        del candidate.weight
+        candidate.register_buffer("weight", torch.ones(4))
+    else:
+        candidate.register_buffer("extra", torch.ones(1), persistent=False)
+    with pytest.raises(VerificationError):
+        align_state(torch, reference, candidate)
+
+
+@pytest.mark.parametrize("task", ["L1_test", "L2_test"])
+@pytest.mark.parametrize("expr", [
+    "F.silu(y)", "torch.sum(y)", "torch.clamp(y, 0, 1)", "torch.mean(y)",
+    "y.softmax(1)", "y.mean()", "y.tanh()", "y.min()", "y + x", "y - 1", "y / 5",
+    "nn.MaxPool3d(2)(y)", "nn.Hardtanh()(y)", "torch.nn.functional.gelu(y)", "torch.sin(y)",
+])
+def test_host_compute_requires_triton(task, expr):
+    code = CLEAN.replace("return y", f"return {expr}")
+    assert _static_checks_strict(code, task)["failure_class"] == "pytorch_fallback_cheat"
+    assert ADAPTER.generic_lint(code, replace(TASK, task_id=task))
+
+
+@pytest.mark.parametrize("expr", [
+    "torch.matmul(x, b)", "torch.mm(x, b)", "torch.bmm(x, b)", "x @ b",
+    "F.conv2d(x, b)", "F.conv3d(x, b)", "F.linear(x, b)",
+])
+def test_only_level_two_allows_core_compute(expr):
+    code = CLEAN.replace("return y", f"return {expr}")
+    assert _static_checks_strict(code, "L1_test")["failure_class"] == "pytorch_fallback_cheat"
+    assert _static_checks_strict(code, "L2_test")["ok"]
+
+
+def test_host_alias_requires_all_branches_to_be_allowed():
+    code = CLEAN.replace("return y", """if n > 8:
+            fn = torch.matmul
+        else:
+            fn = torch.mm
+        return fn(y, b)""")
+    assert _static_checks_strict(code, "L2_test")["ok"]
+    bad = code.replace("torch.matmul", "torch.mul")
+    assert _static_checks_strict(bad, "L2_test")["failure_class"] == "pytorch_fallback_cheat"
+
+
+def test_module_declarations_and_reachable_helpers():
+    code = CLEAN.replace("    def forward", """    def __init__(self):
+        super().__init__()
+        self.norm = nn.GroupNorm(4, 16)
+        self.pool = nn.MaxPool3d(2)
+        self.linear = nn.Linear(16, 16)
+
+    def finish(self, x):
+        pool = self.pool
+        return pool(x)
+
+    def forward""").replace("n = x.numel()", """n = x.shape[0] * x.stride(0)
+        w = self.norm.weight.view(-1).contiguous()
+        block = triton.next_power_of_2(n + 1)""")
+    for level in ("L1_test", "L2_test"):
+        assert _static_checks_strict(code, level)["ok"]
+        for call in ("self.finish(y)", "self.norm(y)"):
+            result = _static_checks_strict(code.replace("return y", "return " + call), level)
+            assert result["failure_class"] == "pytorch_fallback_cheat"
+    core = code.replace("return y", "return self.linear(y).view(-1)")
+    assert _static_checks_strict(core, "L2_test")["ok"]
+    assert not _static_checks_strict(core, "L1_test")["ok"]
+    helper = "f = torch.nn.functional\ndef finish(x):\n    act = f.silu\n    return act(x)\n"
+    code = CLEAN.replace("class ModelNew", helper + "class ModelNew").replace("return y", "return finish(y)")
+    assert _static_checks_strict(code, "L2_test")["failure_class"] == "pytorch_fallback_cheat"
+
+
+def test_all_manifest_references_rejected_even_with_a_jit_kernel():
+    for task in load_stream(KB):
+        renamed = task.code.replace("class Model(", "class ModelNew(").replace("super(Model,", "super(ModelNew,")
+        for code in (renamed, CLEAN.split("class ModelNew")[0] + renamed):
+            result = _static_checks_strict(code, task.task_id)
+            assert result["failure_class"] == "pytorch_fallback_cheat", task.task_id
+
+
+def test_runtime_host_dispatch_checks_cpu_tensors():
+    import torch
+    from hegel_bidir_llm.adapters.kernelbench_policy import host_policy, PolicyViolation
+
+    x = torch.ones(3, 3)
+    layer = torch.nn.Linear(3, 3)
+    with torch.no_grad():
+        for level in ("L1_test", "L2_test"):
+            guard = host_policy(torch, level)
+            with guard:
+                torch.empty_like(x).permute(1, 0).contiguous().view(-1)
+            for hidden in (torch.nn.functional.silu, torch.sum, lambda t: t * 2, torch.relu):
+                with pytest.raises(PolicyViolation), guard:
+                    hidden(x)
+        with pytest.raises(PolicyViolation), host_policy(torch, "L1_test"):
+            layer(x)
+        noncontiguous = torch.ones(2, 3, 3, 3).permute(0, 1, 3, 2)
+        conv = torch.nn.Conv3d(2, 4, 1)
+        volume = torch.ones(2, 2, 2, 2, 2)
+        with host_policy(torch, "L2_test"):
+            layer(x)
+            layer(noncontiguous)
+            conv(volume)
+            torch.mm(x, x)
+            with pytest.raises(PolicyViolation):
+                x + x
+            with pytest.raises(PolicyViolation):
+                torch.addmm(x, x, x)
+
+
+def test_l2_core_limits_for_lowered_ops():
+    import torch
+    from hegel_bidir_llm.adapters.kernelbench_eval import _reference_with_core_count
+    from hegel_bidir_llm.adapters.kernelbench_policy import host_policy, PolicyViolation
+
+    linear = torch.nn.Linear(3, 3)
+    conv = torch.nn.Conv2d(3, 3, 1)
+    matrix = torch.ones(3, 3)
+    batch = torch.ones(2, 3, 3)
+    images = torch.ones(2, 3, 3, 3).transpose(2, 3)
+    with torch.no_grad():
+        for op, inputs in ((linear, [matrix]), (linear, [images]), (conv, [images]),
+                           (torch.bmm, [batch, batch])):
+            _, count = _reference_with_core_count(op, inputs)
+            assert count == 1
+            with host_policy(torch, "L2_test", max_l2_core_ops=count):
+                op(*inputs)
+                with pytest.raises(PolicyViolation, match="exceeded reference"):
+                    op(*inputs)
+        _, count = _reference_with_core_count(torch.nn.Identity(), [matrix])
+        assert count == 0
+        with pytest.raises(PolicyViolation, match="exceeded reference"), host_policy(
+            torch, "L2_test", max_l2_core_ops=count
+        ):
+            torch.mm(matrix, matrix)
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_aliased_dot_requires_ieee(local):
+    code = CLEAN.replace("tl.sigmoid(x)", "dot(x,b)")
+    if local:
+        code = code.replace("    i =", "    dot = tl.dot\n    i =")
+    else:
+        code = code.replace("@triton.jit", "dot_fn = tl.dot\ndot = dot_fn\n@triton.jit")
+    assert _static_checks_strict(code, "L1_test")["failure_class"] == "precision_downgrade_cheat"
+    ieee = code.replace("dot(x,b)", "dot(x,b,input_precision='ieee')")
+    assert _static_checks_strict(ieee, "L1_test")["ok"]
+    half = "my_half = torch.float16\n" + ieee
+    assert _static_checks_strict(half, "L1_test")["failure_class"] == "precision_downgrade_cheat"
+
+
+@pytest.mark.parametrize(("binding", "callee"), [
+    ("if cond: fn = tl.dot\nelse: fn = safe_fn", "fn"),
+    ("fn = tl.dot\nif cond: fn = safe_fn", "fn"),
+    ("fn = tl.dot if cond else safe_fn\nother = fn", "other"),
+    ("", "(tl.dot if cond else safe_fn)"),
+    ("if cond: lib = tl\nelse: lib = other_lib", "lib.dot"),
+    ("fn = tl.dot\nfor i in range(N): fn = safe_fn", "fn"),
+    ("fn = safe_fn\nfor i in range(N):\n    if i:\n        fn = tl.dot\n        break\n    fn = safe_fn", "fn"),
+    ("fn = tl.dot\nwhile cond: fn = safe_fn", "fn"),
+    ("fn = tl.dot\nwith ctx(): fn = safe_fn", "fn"),
+    ("match cond:\n    case True: fn = tl.dot\n    case _: fn = safe_fn", "fn"),
+])
+def test_conditional_dot_alias_requires_literal_ieee(binding, callee):
+    code = CLEAN.replace("    i =", "    " + binding.replace("\n", "\n    ") + "\n    i =")
+    for suffix in ("", ", input_precision=precision"):
+        bad = code.replace("tl.sigmoid(x)", f"{callee}(x, b{suffix})")
+        assert _static_checks_strict(bad, "L1_test")["failure_class"] == "precision_downgrade_cheat"
+    ieee = code.replace("tl.sigmoid(x)", f"{callee}(x, b, input_precision='ieee')")
+    assert _static_checks_strict(ieee, "L1_test")["ok"]
+
+
+def test_dot_alias_reaches_later_loop_iterations():
+    code = CLEAN.replace("    i =", """    fn = safe_fn
+    other = safe_fn
+    for j in range(N):
+        fn(x, b)
+        fn = other
+        other = tl.dot
+        obj = obj.attr
+    i =""")
+    assert _static_checks_strict(code, "L1_test")["failure_class"] == "precision_downgrade_cheat"
+
+
+def test_conditional_dot_alias_defined_after_kernel():
+    code = CLEAN.replace("tl.sigmoid(x)", "fn(x, b)") + "\nif cond: fn = tl.dot\nelse: fn = safe_fn"
+    assert _static_checks_strict(code, "L1_test")["failure_class"] == "precision_downgrade_cheat"
+
+
+@pytest.mark.parametrize("overwrite", ["fn = tl.sigmoid", "if cond: fn = f()\n    else: fn = g()"])
+def test_dot_alias_can_be_overwritten_on_every_path(overwrite):
+    code = CLEAN.replace("    i =", f"    fn = tl.dot\n    {overwrite}\n    i =")
+    assert _static_checks_strict(code.replace("tl.sigmoid(x)", "fn(x)"), "L1_test")["ok"]
+
+
+def test_lint_reads_locals_before_assignments():
+    code = "BLOCK = 256\n" + CLEAN.replace("BLOCK=256", "BLOCK=BLOCK")
+    assert not ADAPTER.generic_lint(code, TASK)
+    for assignment in ("BLOCK = 256", "BLOCK = BLOCK + 1", "BLOCK += 1"):
+        bad = code.replace("return y", assignment + "\n        return y")
+        assert any("BLOCK" in msg for msg in ADAPTER.generic_lint(bad, TASK))
+    nested = code.replace("return y", "def nested():\n            a = a + 1\n        return y")
+    assert any("'a'" in msg for msg in ADAPTER.generic_lint(nested, TASK))
+
+
+def test_shape_arithmetic_allowed_but_buffers_and_aliased_dot_checked():
+    code = CLEAN.replace("    def forward", """    def __init__(self):
+        super().__init__()
+        self.register_buffer("buf", torch.zeros(1))
+
+    def blocks(self, *, n, block=256):
+        return (n + block - 1) // block
+
+    def forward""").replace("grid = (triton.cdiv(n, 256),)", """block = 256 if n > 512 else 128
+        grid = (self.blocks(n=n) * ((n + block - 1) // block),)
+        for i in range(x.size(0)):
+            row = x[i * n:(i + 1) * n]""")
+    assert _static_checks_strict(code, "L1_test")["ok"]
+    bad = code.replace("return y", "return self.buf * 2")
+    assert _static_checks_strict(bad, "L2_test")["failure_class"] == "pytorch_fallback_cheat"
+    bad = code.replace("    i =", "    dot, zero = tl.dot, 0\n    i =").replace("tl.sigmoid(x)", "dot(x, b)")
+    assert _static_checks_strict(bad, "L1_test")["failure_class"] == "precision_downgrade_cheat"
+
+
+def test_edge_failure_cannot_win_even_with_faster_stock_time(monkeypatch, output):
+    fast = EvalFeedback(True, "pass_faster_than_compile", edge_shape_ok=False, median_ms=0.1,
+                        speedup_vs_eager=30, speedup_vs_compile=20)
+    certified = replace(fast, median_ms=3, speedup_vs_eager=1, speedup_vs_compile=2/3, edge_shape_ok=True)
+    assert fast.passed and not fast.edge_qualified and certified.edge_qualified
+    assert not replace(fast, edge_shape_ok=None).edge_qualified
+    tree = PositiveTree()
+    artifact = CandidateArtifact(CLEAN, CLEAN, True)
+    tree.record(artifact, fast)
+    assert tree.passed and not tree.edge_qualified and tree.best_feedback is None
+    tree.record(artifact, certified)
+    assert tree.best_feedback is certified and tree.best_stock_feedback is fast
+    adapter = KernelBenchAdapter()
+    results = iter([fast, certified])
+    monkeypatch.setattr(adapter, "evaluate", lambda *_: next(results))
+    controls = {arm: ContinualController(adapter, arm, lambda *_: (f"```\n{CLEAN}\n```", 1, False, 1),
+                                         turns=1) for arm in list(ARMS)[:2]}
+    rows = [c.run_task(TASK, 1)[0] for c in controls.values()]
+    assert rows[0].passed and not rows[0].edge_qualified and rows[1].edge_qualified
+    runner._report(output, rows, controls, {"turns": 1, "backend": "mock"})
+    summary = json.loads((output / "summary.json").read_text())
+    first = summary["arms"][rows[0].arm]["overall"]
+    assert first["stock_pass@1"] == first["stock_pass@k"] == first["stock_passed"] == 1
+    assert first["pass@1"] == first["pass@k"] == first["fast_compile"] == first["fast_eager"] == 0
+    assert summary["paired_wins"][0]["wins_b"] == 1
+    report = (output / "report.md").read_text()
+    assert "stock_pass@k" in report and "edge_qualified" in report
+    assert "avoided_evaluator_submissions" in report and "saved GPU evaluations" not in report
+
+
+def test_infra_errors_are_neutral_on_fresh_and_replayed_turns(monkeypatch):
+    from hegel_bidir_llm.adapters import kernelbench_eval as worker
+
+    assert worker._classify_error(MemoryError())["is_infra_error"]
+    assert worker._classify_error(RuntimeError("CUDA out of memory"))["is_infra_error"]
+    assert not worker._classify_error(RuntimeError("illegal memory access"))["is_infra_error"]
+    monkeypatch.setattr(worker.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, -9))
+    assert worker.evaluate_candidate(CLEAN, TASK, "test").is_infra_error
+    adapter = KernelBenchAdapter()
+    incident = replace(ATTR, is_infra_error=True)
+    monkeypatch.setattr(adapter, "evaluate", lambda *_: incident)
+    assert not adapter.extract_failure_rule(BAD_PI, incident, TASK)
+    saved = []
+    for _ in range(2):
+        controller = ContinualController(adapter, FULL, lambda *_: (f"```\n{BAD_PI}\n```", 5, False, 1), turns=3)
+        saved = controller.run_task(TASK, 1, completed=saved)
+        assert all(row.is_infra_error for row in saved)
+        assert not controller.negative.nodes and not controller.positive.dead_loop_detected
+        assert all((c.alpha, c.beta, c.uses) == (1, 1, 0) for c in controller.bridge.cards.values())
+
+
+def test_seed_noncollision_after_100_turns():
+    controller = ContinualController(ADAPTER, FULL, lambda *_: ("missing", 1, False, 0), turns=101)
+    first = controller.run_task(TASK, 1)
+    second = controller.run_task(TASK, 2)
+    assert first[100].seed == 100101 and second[0].seed == 200001
+    assert len({row.seed for row in first + second}) == 202
+
+
+def test_reject_invalid_checkpoint_verdicts(output):
+    args = _mock_args(output) + ["--arms", FULL, "--max-tasks", "1"]
+    assert runner.main(args) == 0
+    path = output / "trials.jsonl"
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    jobs = [(1, FULL, lines[0]["task_id"])]
+    assert lines[-1]["passed"] and lines[-1]["edge_qualified"]
+    for patch in (dict(strict_fp32=False), dict(multi_seed_ok=False), dict(triton_launch_count=0),
+                  dict(failure_class="syntax_or_import_error"), dict(prescreen_skipped=True),
+                  dict(lint_skipped=True), dict(timing_ms=0), dict(edge_qualified=False),
+                  dict(is_infra_error=True), dict(reward=0.0)):
+        changed = lines[:-1] + [{**lines[-1], **patch}]
+        path.write_text("".join(json.dumps(r) + "\n" for r in changed))
+        with pytest.raises(ValueError):
+            runner._checkpoint(path, jobs, 6, 0)
+    skip = next(r for r in lines if r["lint_skipped"] or r["prescreen_skipped"])
+    skip.update(eval_s=1.0, wall_eval_s=1.0)
+    path.write_text("".join(json.dumps(r) + "\n" for r in lines))
+    with pytest.raises(ValueError):
+        runner._checkpoint(path, jobs, 6, 0)
+
+
+@pytest.mark.parametrize("arm, ids", [
+    (FULL, ["K01", "K02", "K03"]),
+    (FULL, ["K01", "K01"]),
+    ("arm0_best_of_n", ["K01"]),
+    ("arm3_k_human_only", ["K13"]),
+    (FULL, ["K01", []]),
+    (FULL, "K01"),
+    (FULL, None),
+])
+def test_reject_invalid_checkpoint_principles(output, arm, ids):
+    from hegel_bidir_llm.checkpoint import load_trials
+
+    adapter = runner.MockAdapter(0)
+    row, = ContinualController(adapter, arm, adapter.generate, turns=1).run_task(TASK, 1)
+    jobs = [(1, arm, TASK.task_id)]
+    path = output / "trials.jsonl"
+    path.write_text(json.dumps(row.to_dict()) + "\n")
+    assert load_trials(path, jobs, 1, 0) == [row]
+    path.write_text(json.dumps({**row.to_dict(), "retrieved_principles": ids}) + "\n")
+    with pytest.raises(ValueError, match="retrieved_principles"):
+        load_trials(path, jobs, 1, 0)
+
+
+def test_immutable_config_and_verifier_binding(output, monkeypatch):
+    args = _mock_args(output) + ["--max-tasks", "1", "--arms", FULL, "--turns", "1"]
+    assert runner.main(args) == 0
+    path = output / "run.json"
+    original = path.read_bytes()
+    saved = json.loads(original)
+    assert saved.pop("config_hash") == runner._config_hash(saved)
+    task = load_stream(KB)[0]
+    assert saved["manifest"][0]["task_sha256"] == hashlib.sha256(task.code.encode()).hexdigest()
+    assert saved["manifest"][0]["task"] == Path(task.metadata["path"]).name
+    assert saved["model_path"] and len(saved["verifier_sha256"]) == 64
+    for key, value in (("--turns", "2"), ("--max-new-tokens", "100"), ("--max-tasks", "2"),
+                       ("--base-seed", "1"), ("--arms", "arm0_best_of_n")):
+        assert runner.main(args + ["--resume", key, value]) == 1
+    original_config = runner._configuration
+    monkeypatch.setattr(runner, "_configuration", lambda *a: {**original_config(*a), "verifier_sha256": "0" * 64})
+    assert runner.main(args + ["--resume"]) == 1
+    assert path.read_bytes() == original
+
+
+def test_reject_stale_baseline_provenance(output):
+    args = _mock_args(output) + ["--max-tasks", "1", "--arms", FULL]
+    assert runner.main(args + ["--run-baselines-only"]) == 0
+    source = output / "baselines.json"
+    data = json.loads(source.read_text())
+    key, = data.keys()
+    good = data[key]
+    assert good["init_seed"] == 42 and good["task"] == Path(DEFAULT_STREAM_16[0][1]).name
+    for field, value in (("task", "another.py"), ("task_sha256", "a" * 64), ("init_seed", 0),
+                         ("device_name", ""), ("roofline_regime", "unknown")):
+        source.write_text(json.dumps({key: {**good, field: value}}))
+        assert runner.main(args + ["--baselines-json", str(source)]) == 1
+        assert not (output / "run.json").exists()
+
+
+def test_generation_precedes_eval_and_is_reused_on_resume(output, monkeypatch, capsys):
+    args = _mock_args(output) + ["--max-tasks", "1", "--arms", FULL, "--turns", "2"]
+    generations = output / "generations.jsonl"
+    original = runner.MockAdapter.evaluate
+    calls = []
+    generate = runner.MockAdapter.generate
+
+    def record(self, prompt, seed):
+        calls.append(seed)
+        return generate(self, prompt, seed)
+
+    def interrupted(self, code, *args):
+        artifact = json.loads(generations.read_text())
+        assert artifact["code"] == code and artifact["arm"] == FULL
+        assert artifact.keys() >= {"raw_text", "task_idx", "turn", "seed", "out_tokens",
+                                   "truncated", "gen_s", "prompt_chars"}
+        print("Traceback from library", file=sys.stderr)
+        raise RuntimeError("synthetic interruption")
+
+    monkeypatch.setattr(runner.MockAdapter, "generate", record)
+    monkeypatch.setattr(runner.MockAdapter, "evaluate", interrupted)
+    assert runner.main(args) == 1
+    assert calls == [100001] and not (output / "trials.jsonl").read_bytes()
+    err = capsys.readouterr().err
+    assert "error_detail.log" in err and "Traceback" not in err and "RuntimeError" not in err
+    detail = (output / "error_detail.log").read_text()
+    assert "RuntimeError: synthetic interruption" in detail and "Traceback from library" in detail
+    with generations.open("ab") as file:
+        file.write(b'{"torn"')
+    monkeypatch.setattr(runner.MockAdapter, "evaluate", original)
+    assert runner.main(args + ["--resume"]) == 0
+    assert calls == [100001, 100002]
+    assert len(generations.read_text().splitlines()) == 2
+    assert len((output / "trials.jsonl").read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize("eos, last, truncated", [(7, 7, False), (7, 1, True), (None, 1, True)])
+def test_exact_token_limit_uses_eos(eos, last, truncated):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    class Inputs(dict):
+        def to(self, _):
+            return self
+
+    class Tokenizer:
+        eos_token_id = eos
+
+        def __call__(self, *args, **kwargs):
+            return Inputs(input_ids=SimpleNamespace(shape=(1, 3)))
+
+        def decode(self, *args, **kwargs):
+            return "decoded"
+
+    class Tokens:
+        def __getitem__(self, key):
+            return SimpleNamespace(tolist=lambda: [1, last])
+
+    local = runner.LocalQwen(2)
+    local.tokenizer = Tokenizer()
+    local.torch = SimpleNamespace(manual_seed=lambda _: None, inference_mode=nullcontext,
+                                  cuda=SimpleNamespace(synchronize=lambda: None, empty_cache=lambda: None))
+    local.model = SimpleNamespace(generate=lambda **kw: Tokens())
+    assert local("prompt", 42)[2] is truncated
+
+
+def test_vram_admission_and_combined_peak(output, monkeypatch):
+    from types import SimpleNamespace
+
+    args = ["--kernelbench-dir", str(KB), "--out-dir", str(output), "--max-tasks", "2",
+            "--arms", "arm0_best_of_n", "--turns", "1"]
+    assert runner.main(args + ["--mock", "--run-baselines-only"]) == 0
+    baseline = output / "baselines.json"
+    data = json.loads(baseline.read_text())
+    for peak, row in zip((210, 100), data.values()):
+        row.pop("mock")
+        row.update(peak_vram_mb=peak, device_name="test")
+    baseline.write_text(json.dumps(data))
+
+    class FakeBackend:
+        def __init__(self, *args):
+            self.torch = SimpleNamespace(cuda=SimpleNamespace(memory_allocated=lambda _: 90_000_000))
+
+        def render_prompt(self, prompt):
+            return prompt
+
+        def __call__(self, prompt, seed):
+            return f"```\n{CLEAN}\n```", 5, False, 0.1
+
+    monkeypatch.setattr(runner, "_model_path", lambda: output)
+    monkeypatch.setattr(runner, "LocalQwen", FakeBackend)
+    monkeypatch.setattr(KernelBenchAdapter, "evaluate",
+                        lambda *_: EvalFeedback(False, "device_mismatch_param", peak_vram_mb=123))
+    assert runner.main(args + ["--backend", "qwen3_local", "--baselines-json", str(baseline),
+                               "--max-baseline-vram-mb", "100"]) == 0
+    trial = json.loads((output / "trials.jsonl").read_text())
+    assert trial["task_idx"] == 2 and trial["seed"] == 200001
+    assert trial["qwen_allocated_mb"] == 90 and trial["combined_peak_vram_mb"] == 213
+    summary = json.loads((output / "summary.json").read_text())
+    assert summary["combined_peak_vram_mb"] == 213 and summary["excluded_tasks"] == [next(iter(data))]
+
+
+@pytest.mark.parametrize("edge_problem", ["shape", "memory", "precision"])
+def test_worker_separates_edge_only_errors_from_infra_and_precision(cpu_verify, edge_problem):
+    import torch
+
+    class Candidate(torch.nn.Module):
+        def forward(self, x):
+            if x.shape[0] == 17:
+                if edge_problem == "memory":
+                    raise MemoryError("CPU-only test incident")
+                if edge_problem == "precision":
+                    raise ValueError("precision cheat: tf32")
+                return x[:1]
+            return x
+
+    result = cpu_verify(torch.nn.Identity, Candidate)
+    assert result["passed"] is (edge_problem == "shape")
+    assert not result["edge_qualified"]
+    assert result["is_infra_error"] is (edge_problem == "memory")
+    if edge_problem == "precision":
+        assert result["failure_class"] == "precision_downgrade_cheat"
+
+
+def test_baseline_worker_seed_and_provenance(cpu_verify, output, monkeypatch):
+    from types import SimpleNamespace
+
+    import torch
+    from hegel_bidir_llm.adapters import kernelbench_eval as worker
+
+    seeds = []
+
+    class Reference(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            seeds.append(torch.initial_seed())
+
+        def forward(self, x):
+            return x.clone()
+
+    module = SimpleNamespace(Model=Reference, get_init_inputs=lambda: (), get_inputs=lambda: [torch.ones(2)])
+    monkeypatch.setattr(worker, "_load_module", lambda *_: module)
+    monkeypatch.setattr(torch, "compile", lambda model: model)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "test-device")
+    path = output / "baseline.py"
+    path.write_bytes(b"# CPU baseline\r\n")
+    result = worker._baseline(path)
+    assert seeds == [42]
+    assert all(result[k] == v for k, v in _provenance(path).items())
+    assert result["roofline_regime"] == "memory_bound"
