@@ -2474,10 +2474,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         else:
             front_ok = self._front_solid_check(obs, scene, prep)
         if front_ok and v42 and prep is not None and not bounded:
-            # Only an active lateral dodge relies on T1's suffix certificate.
-            unrevised_tree_lateral = (owned and self.arm == "HEGEL_TREE"
-                                      and prep.revision is None and not prep.lateral_dropped
-                                      and prep.effective_lateral != 0. and proposed.brake < 1.)
+            unrevised_tree_owned = (owned and self.arm == "HEGEL_TREE"
+                                    and prep.revision is None and not prep.lateral_dropped
+                                    and proposed.brake < 1.)
+            unrevised_tree_lateral = unrevised_tree_owned and prep.effective_lateral != 0.
             # KEEP needs the executable stop even on a rolling release.
             if prep.lateral_dropped:
                 front_ok = (not prep.stop_due(obs, self.config)
@@ -2488,8 +2488,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=False)
                 # Once the active STOP is due, its anchored switch can
                 # precede the earliest brake that can reach the actuator.
+                # Only veto an unrevised straight tree owner on the hidden STOP
+                # when protective handoff can replace it (C01). Under owned
+                # revision (C10/C11) an unrevised veto would release BASE throttle.
                 if (front_ok and prep.stop_due(obs, self.config)
-                        and scene is not None and scene.occluder is not None):
+                        and scene is not None and scene.occluder is not None
+                        and not (unrevised_tree_owned and self.enable_owned_revision)):
                     front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=True)
         # Retain the historical binary override only for legacy policies.
         protecting = (machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)

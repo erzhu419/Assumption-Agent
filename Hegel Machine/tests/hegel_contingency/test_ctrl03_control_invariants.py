@@ -55,18 +55,21 @@ class TestOwnedControl(unittest.TestCase):
 
     def test_due_straight_tree_stop_requires_executable_hidden_clearance(self):
         leaf = dict(mode="PREP", dv="FIRM", lat="ZERO", duration="FULL", gate="STANDARD")
-        for revision in (False, True):
-            with self.subTest(revision=revision, tick=56), TemporaryDirectory() as directory:
+        selected = {}
+        for revision, handoff in ((False, False), (False, True), (True, False), (True, True)):
+            arm = f"C{int(revision)}{int(handoff)}"
+            with self.subTest(arm=arm, tick=56), TemporaryDirectory() as directory:
                 tree = Path(directory) / "tree.json"
                 tree.write_text(json.dumps(dict(schema="hegel-tree/1", library_version="v3",
                                                 root=dict(leaf=leaf))))
                 config = dict(arm="HEGEL_TREE", tree_json_path=str(tree), library_version="v3",
                               discover_prior_probe=True, monitor_version="predictive_v1",
                               lane_verifier_version="actual_v1", enable_owned_revision=revision,
-                              enable_protective_handoff=True)
+                              enable_protective_handoff=handoff)
                 worker = arms.UnifiedPolicyWorkerServer()
                 worker.handle(dict(cmd="reset", mode="contingency", episode_id="straight", config=config))
                 executor = worker.executor
+                executor.enable_v42_telemetry()
                 gap, speed, accel = 40., 13., 0.
                 queue = deque([asdict(front.BASE)] * 4)
                 for tick in range(57):
@@ -88,16 +91,21 @@ class TestOwnedControl(unittest.TestCase):
                     accel = arms._command_accel(Command(**applied), executor.config)
                     gap -= DT * (speed + .5 * DT * accel)
                     speed += DT * accel
-                self._check_straight_veto(executor, offer["u_selected"]["brake"], .587491)
+                selected[arm, 56] = Command(**offer["u_selected"])
+                self._check_straight_stop(executor, selected[arm, 56], .587491)
 
-            with self.subTest(revision=revision, tick=25):
+            with self.subTest(arm=arm, tick=25):
                 prep = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=1.45)
-                executor = _committed(prep, revision=revision)
+                executor = _committed(prep, revision=revision, handoff=handoff)
                 obs = front._observation(front._track("occluder", 4.640625, 2.4), tick=25,
                                          speed_mps=12., accel_mps2=-1.5)
                 self._check_due_owner(executor, obs, "dv2/y0/full", -.358907)
-                receipt = executor.evaluate(obs, front.BASE)
-                self._check_straight_veto(executor, receipt.u_selected.brake, .35)
+                selected[arm, 25] = executor.evaluate(obs, front.BASE).u_selected
+                self._check_straight_stop(executor, selected[arm, 25], .35)
+
+        for tick in (56, 25):
+            for arm in ("C10", "C11"):
+                self.assertEqual(selected[arm, tick], selected["C00", tick], (arm, tick))
 
     def _check_due_owner(self, executor, obs, contract_id, expected_margin):
         prep = executor.preparation
@@ -107,6 +115,8 @@ class TestOwnedControl(unittest.TestCase):
         self.assertFalse(prep.lateral_dropped)
         self.assertEqual(prep.effective_lateral, 0.)
         self.assertTrue(prep.stop_due(obs, executor.config))
+        if not (executor.enable_owned_revision or executor.enable_protective_handoff):
+            return  # C00 has no V4.2 delay queues.
         scene = front._scene(obs, executor.previous)
         command = executor._owned_command(obs, scene, prep, front.BASE)
         fast, slow = executor._v42_delay_bounds(obs)
@@ -116,16 +126,70 @@ class TestOwnedControl(unittest.TestCase):
             horizon=horizon, include_hidden=True, stop_only=True)
         self.assertAlmostEqual(margin, expected_margin, places=6)
 
-    def _check_straight_veto(self, executor, brake, expected_brake):
-        self.assertFalse(executor._physical_checks["front_ok"])
-        if executor.enable_owned_revision:
-            self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
-            self.assertFalse(executor.physically_feasible)
-            self.assertIsNone(executor.preparation)
-        else:
+    def _check_straight_stop(self, executor, selected, bounded_brake):
+        if executor.enable_protective_handoff and not executor.enable_owned_revision:
+            self.assertFalse(executor._physical_checks["front_ok"])
             self.assertEqual(executor.protective_handoff_mode, "BOUNDED_DECEL")
             self.assertIsNotNone(executor.preparation.protective_decel_mps2)
-            self.assertAlmostEqual(brake, expected_brake, places=6)
+            self.assertAlmostEqual(selected.brake, bounded_brake, places=6)
+        else:
+            self.assertTrue(executor._physical_checks["front_ok"])
+            self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
+            self.assertIsNone(executor.protective_handoff_mode)
+            self.assertGreater(selected.brake, 0.)
+            self.assertLess(selected.brake, 1.)
+
+    def _evaluate_with_stop_checks(self, executor, obs, base, expected_checks):
+        with patch.object(executor, "_executable_stop_clear", wraps=executor._executable_stop_clear) as stop:
+            receipt = executor.evaluate(obs, base)
+        self.assertEqual([call.kwargs["include_hidden"] for call in stop.call_args_list], expected_checks)
+        return receipt
+
+    def test_due_early_tree_preserves_c00_cap_instead_of_full_base_throttle(self):
+        # Synthetic pre-emergence states for crit_v1 44/E, 80/E and Discover-48 44/E.
+        # The early profile has just finished its 1.5 s speed reduction.
+        base = Command(1., 0., 0.)
+        for tick, contract_id, a0, gap, speed, throttle, brake in (
+                (101, "dv2/y0/early", .61, 12., 13., .49, 0.),
+                (100, "dv3/y0/early", 1.03, 9.7, 12., .83, 0.),
+                (99, "dv3/y0/early", 0., 10.2, 12.3, 0., .05)):
+            contract = next(q for q in lattice.GRID_V3 if q.contract_id == contract_id)
+            prep = arms._Preparation(contract, (tick - 30)*van.TICK_NS, 15., a0, 0., override_s=1.8)
+            obs = van._observation(tick, gap, speed, 0.)
+            scene = van._scene(obs)
+            self.assertIsNotNone(scene.occluder)
+            self.assertTrue(prep.stop_due(obs, van.CONFIG))
+            c00 = _committed(prep, revision=False, handoff=False, config=van.CONFIG)
+            expected = c00.evaluate(obs, base).u_selected
+            self.assertEqual(c00.machine.phase, ManeuverPhase.COMMITTED)
+            self.assertAlmostEqual(expected.throttle, throttle, places=2)
+            self.assertAlmostEqual(expected.brake, brake, places=2)
+            for handoff in (False, True):
+                with self.subTest(tick=tick, handoff=handoff):
+                    executor = _committed(prep, handoff=handoff, config=van.CONFIG)
+                    self.assertTrue(executor._executable_stop_clear(obs, scene, expected, include_hidden=False))
+                    self.assertFalse(executor._executable_stop_clear(obs, scene, expected, include_hidden=True))
+                    receipt = self._evaluate_with_stop_checks(executor, obs, base, [False])
+                    self.assertTrue(executor._physical_checks["front_ok"])
+                    self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
+                    self.assertEqual(receipt.u_proposed, expected)
+                    self.assertEqual(receipt.u_selected, expected)
+
+    def test_due_straight_tree_still_vetoes_visible_revised_and_full_brake_stops(self):
+        prep = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=1.35)
+        revision = arms.RevisionOverlay(250_000_000, 2.25, 1., 0., "dv3/y0/full", "1", override_s=1.35)
+        occluder = front._track("occluder", 4.4, 2.4)
+        for case, owner, track, base, checks in (
+                ("visible", prep, front._track("pedestrian", 11.3, 0.), front.BASE, [False]),
+                ("revised", replace(prep, revision=revision), occluder, front.BASE, [False, True]),
+                ("full brake", prep, occluder, Command(0., 0., 1.), [False, True])):
+            obs = front._observation(track, tick=25, speed_mps=12., accel_mps2=-1.5)
+            for handoff in (False, True):
+                with self.subTest(case=case, handoff=handoff):
+                    executor = _committed(owner, handoff=handoff)
+                    self.assertTrue(owner.stop_due(obs, executor.config))
+                    self._evaluate_with_stop_checks(executor, obs, base, checks)
+                    self.assertFalse(executor._physical_checks["front_ok"])
 
     def test_full_brake_drops_tree_dodge_and_requires_executable_hidden_stop(self):
         leaf = dict(mode="PREP", dv="ZERO", lat="AWAY", duration="FULL", gate="STANDARD")
