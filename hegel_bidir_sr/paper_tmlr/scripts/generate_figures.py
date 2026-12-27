@@ -1,19 +1,21 @@
-"""Rebuild the three two-panel TMLR figures from the local experiment records."""
+"""Rebuild the two-panel TMLR figures from the local experiment records."""
 
 import json
 import os
 import sys
 from collections import Counter
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = Path(__file__).resolve().parents[1] / "figures"
-DATA = ROOT / "workflow/01_brainstorm"
+DATA = REPO_ROOT / "workflow/01_brainstorm"
 TREES = DATA / "wave7_turn4_priorities/Y01_option_c_89route_archive_and_coupling_theorem"
 ARCHIVE = DATA / "wave8_mirror_qmc_and_tmlr/Z03_option_c_tmlr_95route_repro_package"
 CHECKS = DATA / "wave9_tmlr_and_math500/turn5_verifications"
+MATH500 = REPO_ROOT / "workflow/01_brainstorm/wave9_tmlr_and_math500/math500_6arm_merged/math500_6arm_aggregate.json"
 
 # Okabe–Ito colors for data, neutral grays for axes and reference lines.
 BLUE, VERMILION, GREEN, PURPLE = "#0072B2", "#D55E00", "#009E73", "#CC79A7"
@@ -27,10 +29,10 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def panels(*, height=3.6, top=0.89, widths=(1, 1)):
+def panels(*, width=9.5, height=3.6, top=0.89, widths=(1, 1)):
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(9.5, height))
+    fig = Figure(figsize=(width, height))
     left, right = fig.subplots(1, 2, width_ratios=widths)
     fig.subplots_adjust(left=0.084, right=0.985, bottom=0.21, top=top, wspace=0.27)
     for ax in (left, right):
@@ -229,6 +231,56 @@ def solver_accuracy(ax, study):
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=2)
 
 
+def math500_six_arm(results):
+    labels = {
+        "e": "IID", "c": "Desc-Arith", "m": "Mirror-Arith", "r": "RandPrefix-Arith",
+        "s": "SharedPerm (T5X)", "j": "Jittered-Strata",
+    }
+    arms = results["overall"]["arms"]
+    fig, left, right = panels(width=9.6, height=3.7, top=0.82)
+    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.23, wspace=0.20)
+    for ax in (left, right):
+        ax.set_xlim(-0.5, len(labels) - 0.5)
+        ax.set_xticks(range(len(labels)), labels=labels.values(), fontsize=9.5,
+                      rotation=32, rotation_mode="anchor", ha="right")
+
+    left.set_title("(a) MATH-500 Levels 3–4 (six arms)", pad=26)
+    left.set(ylabel="pass@k (%)", ylim=(58, 76), yticks=range(58, 77, 2))
+    right.set_title("(b) Active-entropy resets and overhead", pad=26)
+    right.set(ylabel="Reset rate (%)", ylim=(0, 61), yticks=range(0, 51, 10))
+    # Center one label over the two baseline markers when both rates are zero.
+    zero_pairs = {code for code in labels
+                  if arms[code]["k2"]["reset_rate_pct"] == arms[code]["k4"]["reset_rate_pct"] == 0}
+    value_box = dict(facecolor="white", edgecolor="none", pad=0.3)
+    for k, side, color in ((2, -1, BLUE), (4, 1, VERMILION)):
+        rows = [arms[code][f"k{k}"] for code in labels]
+        passes = [row["passk_pct"] for row in rows]
+        resets = [row["reset_rate_pct"] for row in rows]
+        left.axhline(arms["e"][f"k{k}"]["passk_pct"], color=GRAY, ls="--", lw=1.2,
+                     label="IID baselines" if k == 2 else None)
+        bars = paired_bars(left, passes, side, 0.42, color, f"pass@{k}")
+        left.bar_label(bars, fmt="%.1f", padding=2, fontsize=9, bbox=value_box)
+        bars = paired_bars(right, resets, side, 0.42, color, f"k = {k}")
+        rates = ["" if code in zero_pairs else f"{v:.1f}" for code, v in zip(labels, resets)]
+        right.bar_label(bars, rates, padding=2, fontsize=9, bbox=value_box)
+
+    left.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=3)
+    right.legend(loc="lower left", bbox_to_anchor=(0, 1), ncols=2)
+    tag = dict(boxstyle="round,pad=0.22", facecolor="#E1F3ED", edgecolor="none")
+    right.text(1, 1.07, "Wall-clock overhead vs. IID", transform=right.transAxes,
+               ha="right", va="center", bbox=tag)
+    for i, code in enumerate(labels):
+        if code in zero_pairs:
+            rate = arms[code]["k2"]["reset_rate_pct"]
+            right.annotate(f"{rate:.1f}%", (i, rate), xytext=(0, 4), textcoords="offset points",
+                           ha="center", weight="bold", fontsize=9)
+        overhead = Decimal(str(results["arm_runtime"][code]["overhead_vs_e_pct"]))
+        rounded = overhead.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        right.text(i, 0.94, f"{rounded:+.1f}%", transform=right.get_xaxis_transform(),
+                   ha="center", va="center", fontsize=9.5, weight="bold", bbox=tag)
+    return fig
+
+
 def main():
     import matplotlib as mpl
 
@@ -262,6 +314,9 @@ def main():
     fig.text(0.52, -0.02, "S/D = shared/delayed     C/E = cheap/expensive     0/H = no/high repeats",
              ha="center", color=GRAY)
     save(fig, "fig4_archive_and_y02b.pdf")
+
+    with mpl.rc_context({"font.size": 10, "axes.titlesize": 12.5, "axes.labelsize": 11}):
+        save(math500_six_arm(read(MATH500)), "fig5_math500_6arm.pdf")
 
 
 if __name__ == "__main__":
